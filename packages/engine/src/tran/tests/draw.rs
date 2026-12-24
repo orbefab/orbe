@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::active::{run_active, volts};
 use super::radio::{NETWORK, stock_wifi_with};
-use crate::mcu::esp32s3::DRAW_RAMP_PS;
+use crate::mcu::espressif::DRAW_RAMP_PS;
 use crate::name::{Name, Quantity, Ref};
 use crate::trace::Trace;
 

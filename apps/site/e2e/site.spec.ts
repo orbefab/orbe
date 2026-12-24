@@ -1603,7 +1603,7 @@ test("a card on the Blocks page shows its Block's picture once one is drawn, and
 test("a Block below real time says its speed on its page, and a Block at real time says none", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto(`${host.base}/orbe/blocks/nano-max7219-scroll/`);
+  await page.goto(`${host.base}/orbe/blocks/nano-dc-motor-mosfet/`);
   await openFolds(page);
   await expect(page.locator("[data-speed]")).toHaveText(/^In orbe it plays at 0\.\d+x real time\.$/);
   await page.goto(`${host.base}/orbe/blocks/nano-led-fade/`);

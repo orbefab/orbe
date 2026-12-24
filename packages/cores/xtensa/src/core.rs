@@ -66,9 +66,6 @@ pub enum Stop {
     Spin,
     /// The bus asked the core to return before its next step.
     Yield,
-    /// A load or a store hit a data breakpoint, on a chip whose core takes no exception for one.
-    /// The core stopped before the access, at `pc`.
-    Watchpoint { pc: u32, addr: u32 },
     /// The step that just ran entered `WAITI` or took the interrupt that ended one, and its
     /// owner asked for this stop with [`Core::stop_at_waits`]. The core stands after that step.
     Wait,
@@ -509,8 +506,9 @@ impl<C: Config> Core<C> {
         self.watching = self.watches.iter().any(|watch| watch.load || watch.store);
     }
 
-    /// Stops before the access, or raises the debug exception in its place, when a watch's window
-    /// holds one of its bytes. The exception names the first watch that does.
+    /// Raises the debug exception in place of the access when a watch's window holds one of its
+    /// bytes and `CINTLEVEL` is below `DEBUG_LEVEL`, as the ISA has it (4.7.6). The exception
+    /// names the first watch that does.
     fn watch_hit(&self, addr: u32, width: Width, store: bool) -> Result<(), Trap> {
         let bytes = width.bytes();
         let hit = self.watches.iter().position(|watch| {
@@ -519,9 +517,6 @@ impl<C: Config> Core<C> {
         });
         match hit {
             None => Ok(()),
-            Some(_) if !C::data_breaks_except() => {
-                Err(Trap::Stop(Stop::Watchpoint { pc: self.pc, addr }))
-            }
             Some(watch) if self.debug_allowed() => {
                 let number = (watch as u32) << DEBUGCAUSE_DBNUM_SHIFT;
                 Err(Trap::Debug(DEBUGCAUSE_DBREAK | number))

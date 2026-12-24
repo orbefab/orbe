@@ -14,6 +14,7 @@ mod cst816;
 mod detent_knob;
 mod dht22;
 mod ds18b20;
+mod esp32;
 mod esp32s3;
 mod fade;
 mod floating_input;

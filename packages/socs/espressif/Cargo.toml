@@ -14,5 +14,9 @@ orbe-mcu.workspace = true
 orbe-model.workspace = true
 object.workspace = true
 
+# An access point for the radio's tests to join.
+[dev-dependencies]
+orbe-net.workspace = true
+
 [lints]
 workspace = true

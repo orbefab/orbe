@@ -16,7 +16,7 @@ use crate::device::{
     Max7219, Mpu6050, PulsesReplay, QuadratureEncoder, Sg90, SpiReplay, Ssd1306, St7789, St77916,
     Ws2812,
 };
-use crate::mcu::{Atmega328p, Esp32s3};
+use crate::mcu::{Atmega328p, Esp32, Esp32s3};
 use crate::netlist::{NetId, PartId};
 
 use crate::netlist::Chip;
@@ -125,6 +125,7 @@ pub(crate) enum Active<'n> {
     Ahct125(&'n Ahct125),
     HcSr04(&'n HcSr04),
     Max7219(&'n Max7219),
+    Esp32(&'n Esp32),
     Esp32s3(&'n Esp32s3),
     Ws2812(&'n Ws2812),
     PulsesReplay(&'n PulsesReplay),
@@ -159,6 +160,7 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Ahct125(dev) => Kind::Active(Active::Ahct125(dev)),
         Chip::HcSr04(dev) => Kind::Active(Active::HcSr04(dev)),
         Chip::Max7219(dev) => Kind::Active(Active::Max7219(dev)),
+        Chip::Esp32(mcu) => Kind::Active(Active::Esp32(mcu)),
         Chip::Esp32s3(mcu) => Kind::Active(Active::Esp32s3(mcu)),
         Chip::Ws2812(chain) => Kind::Active(Active::Ws2812(chain)),
         Chip::PulsesReplay(replay) => Kind::Active(Active::PulsesReplay(replay)),
@@ -211,6 +213,7 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Ahct125(_)
         | Chip::HcSr04(_)
         | Chip::Max7219(_)
+        | Chip::Esp32(_)
         | Chip::Esp32s3(_)
         | Chip::Ws2812(_)
         | Chip::PulsesReplay(_)
@@ -248,6 +251,7 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Ahct125(_)
         | Chip::HcSr04(_)
         | Chip::Max7219(_)
+        | Chip::Esp32(_)
         | Chip::Esp32s3(_)
         | Chip::Ws2812(_)
         | Chip::PulsesReplay(_)
@@ -345,6 +349,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::Ahct125(_) => &crate::device::ahct125::DC_PATHS,
         Chip::HcSr04(_) => &crate::device::hc_sr04::DC_PATHS,
         Chip::Max7219(_) => &crate::device::max7219::DC_PATHS,
+        Chip::Esp32(mcu) => crate::mcu::esp32::dc_paths(mcu),
         Chip::Esp32s3(mcu) => crate::mcu::esp32s3::dc_paths(mcu),
         Chip::Ws2812(chain) => crate::device::ws2812::dc_paths(chain),
         Chip::PulsesReplay(_) => &crate::device::pulses_replay::DC_PATHS,
@@ -369,6 +374,7 @@ pub(crate) fn temperature_rating(
         }
         Chip::Mpu6050(dev) => Some((dev.ratings.temperature.as_ref()?, dev.supplies())),
         Chip::Atmega328p(_)
+        | Chip::Esp32(_)
         | Chip::Esp32s3(_)
         | Chip::HcSr501(_)
         | Chip::Hc595(_)
@@ -421,6 +427,7 @@ pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
         }
         Chip::St77916(panel) => device::st77916::input_bands(panel),
         Chip::Atmega328p(_)
+        | Chip::Esp32(_)
         | Chip::Esp32s3(_)
         | Chip::HcSr501(_)
         | Chip::QuadratureEncoder(_)
@@ -443,7 +450,8 @@ pub(crate) fn blocks_reversed_supply(chip: &Chip) -> bool {
 pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
     match chip {
         Chip::Atmega328p(mcu) => crate::mcu::atmega328p::pin_ratings(mcu),
-        Chip::Esp32s3(mcu) => crate::mcu::esp32s3::pin_ratings(mcu),
+        Chip::Esp32(mcu) => mcu.pin_ratings(),
+        Chip::Esp32s3(mcu) => mcu.pin_ratings(),
         Chip::Bmp280(dev) | Chip::Bme280(dev) => crate::device::bmp280::pin_ratings(dev),
         Chip::Mpu6050(dev) => crate::device::mpu6050::pin_ratings(dev),
         Chip::Hc595(dev) => crate::device::hc595::pin_ratings(dev),

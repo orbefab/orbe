@@ -157,7 +157,7 @@ Each curve is monotonic in `w` over the range of a quantity it may read, except 
 
 ## Network
 
-`network` is one access point on the air and the subnet behind it, which `orbe-net` runs. A scene's `network` writes it. A netlist without it builds no air, and its runs are the runs it had before the air existed. An `esp32s3` in a netlist with it is built with its radio, as [esp32s3.md](esp32s3.md#the-wi-fi-radio) says.
+`network` is one access point on the air and the subnet behind it, which `orbe-net` runs. A scene's `network` writes it. A netlist without it builds no air, and its runs are the runs it had before the air existed. An `esp32s3` or an `esp32` in a netlist with it is built with its radio, as [esp32s3.md](esp32s3.md#the-wi-fi-radio) and [esp32.md](esp32.md#wi-fi) say.
 
 ```json
 "network": {
@@ -1772,6 +1772,34 @@ The example's values are Table 5-4 of the ESP32-S3 Series Datasheet v2.2, at 3.3
 
 Each GPIO with a net is a DC path to `VCC` and to `GND` in every drive state, through its leakage. An `esp32s3` has no `i`, `v`, or `p`. Its `ratings` object is optional, with `rail_margin`, `supply_voltage`, `supply_min`, `pin_current` and `supply_current`. With `pin_current`, each GPIO with a net is rated by its current out of the pin, through its stage, its pulls and its leakage. With `supply_current`, `VCC` and `GND` are rated by the sums of those currents and the chip's own draw. With `rail_margin`, `CHIP_PU` has no ceiling over `VCC` where its net holds only resistors to `VCC` or `GND`, switches to `GND` and at most 1 uF to `GND` without an `initial` voltage, and no other pin of the chip. Espressif recommends 10 kohm and 1 uF there (ESP32-S3 Hardware Design Guidelines, Schematic Checklist, "Chip Power-up and Reset Timing"), and that capacitor holds the pin over a supply that falls faster. Any other part on the net keeps the ceiling. With `draw`, the chip draws its own current from `VCC` to `GND` through a conductance, the current of the row it stands in over 3.3 V, the supply ESP32-S3 Series Datasheet v2.2 Section 5.6.1 measures each current at, which moves linearly to a new row's over 5 us. [esp32s3.md](esp32s3.md#its-supply-draw) says which row it stands in. Without `draw` it draws only what its pins pass. Its logic signals are its GPIOs with nets and `CHIP_PU` when wired, each the level that pin reads, such as `#u1.logic.GPIO21` or `#u1.logic.CHIP_PU`. Its console writes `traces/serial.csv` as usart `USB_SERIAL_JTAG`, and each UART byte as `UART0`, `UART1` or `UART2`. Its SPI2 sends each transfer as a `Spi` record with the nets of the GPIOs the matrix routed its CS, SCLK and data lines to, as [esp32s3.md](esp32s3.md#behind-the-seam) says, so an `st77916` on those nets takes it. `traces/link.csv` holds the records, and the file is written for every `esp32s3`, as the header alone when SPI2 sent none.
 
+### ESP32
+
+`kind` is `esp32`, a classic ESP32 that starts from its mask ROM and its flash, as [esp32.md](esp32.md) describes. A part file can name it in a build with the preview gate open only. Pins are `VCC`, `GND`, the GPIOs a board can wire (`GPIO0` to `GPIO5`, `GPIO12` to `GPIO19`, `GPIO21` to `GPIO23`, `GPIO25` to `GPIO27` and `GPIO32` to `GPIO39`), and `CHIP_PU`, which boards label EN. GPIO6 to GPIO11 carry the flash, GPIO20 is on one package only, and the numbers left out do not exist. `VCC` and `GND` are required.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `rom` | a blob | the ROM of chip revision 0, which revision 1 also carries, or revision 3, then the [Blobs](#blobs) rules |
+| `firmware.flash` | blobs, each at an `offset` | the [Blobs](#blobs) rules for each, then a 4 MB flash the ROM can start from |
+| `output` | | as an `esp32s3`'s |
+| `sdio_high_resistance` | `ohm` | the resistor's |
+| `pull_up_resistance`, `pull_down_resistance`, `leakage_resistance` | `ohm` | the resistor's |
+| `input_threshold.low`, `input_threshold.high` | `1` | as an `esp32s3`'s |
+| `mac` | a MAC | optional, as an `esp32s3`'s |
+| `draw.off`, `draw.light_sleep`, `draw.deep_sleep`, `draw.wifi_rx`, `draw.wifi_tx.dsss`, `draw.wifi_tx.ofdm`, `draw.wifi_tx.ht`, and `idle`, `one_core` and `two_cores` of each of `draw.cpu.mhz_40`, `draw.cpu.mhz_80`, `draw.cpu.mhz_160` and `draw.cpu.mhz_240` | `A` | optional `draw` object, with every key; each greater than 0 |
+| `ratings` | | optional, as an `esp32s3`'s, with optional `sdio_current` and `sink_current` in `A` |
+
+`rom` picks the chip's revision. Its SHA-256 and length are `bef39889393de40d7ae8dcf1cfe0bba32435a96a0b6ec35839724a9fddd6049f` and 845,900 bytes for revision 1, or `920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31` and 857,500 bytes for revision 3. Another value is `netlist.firmware` rule `rom`. The ROM reads the bootloader at `0x1000`, and the bootloader the partition table at `0x8000`. A flash without either is rule `image`. What the bootloader finds past those it prints, as on a board. A region past the end of the 4 MB, or on a byte an earlier region placed, is rule `region`.
+
+Each GPIO with a net drives, pulls and leaks as an `esp32s3`'s does, but for two groups. GPIO16 and GPIO17, in the `VDD_SDIO` domain, drive high through `sdio_high_resistance`. GPIO34 to GPIO39 neither drive nor pull. A GPIO reads its level through `input_threshold`. The ones an ADC has a channel on, GPIO0, GPIO2, GPIO4, GPIO12 to GPIO15, GPIO25 to GPIO27 and GPIO32 to GPIO39, are also sampled as `V(pin) - V(GND)`.
+
+The values are Table 5-3 of the ESP32 Series Datasheet v5.3, at 3.3 V and 25 C. They are an `esp32s3`'s, with `sdio_high_resistance` 33 ohm beside them, from `IOH` 20 mA at `VOH` 2.64 V.
+
+The table gives them at the most of the pad's four drive strengths, and so do `output` and `sdio_high_resistance`. Table IO_MUX's note 8 puts the strengths at about 5, 10, 20 and 40 mA, so each step down doubles a pad's resistances. That doubling is an estimate, since the sheet's table has no figure for a lower strength. A pad starts one step down, at 33 ohm high and 35.36 ohm low, and at 66 ohm high on GPIO16 and GPIO17. `gpio_set_drive_capability()` sets another.
+
+`ratings.pin_current` bounds what a GPIO sources. `ratings.sdio_current` bounds it on GPIO16 and GPIO17, and `ratings.sink_current` what any GPIO sinks. Without either, `pin_current` holds there too. The sheet characterizes 40 mA, 20 mA and 28 mA.
+
+With `draw`, the chip draws the current of the row it stands in, at 3.3 V, as [esp32.md](esp32.md#its-supply-draw) says. Without it, the chip draws only what its pins pass.
+
 ### Blobs
 
 A blob is an input file the document names instead of holding, such as a firmware image. It is `{ "sha256", "bytes" }`. `sha256` is the file's SHA-256 as 64 lowercase hex digits, and `bytes` is its length, an unsigned integer. The document never holds a blob's contents.
@@ -1782,7 +1810,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050` and `ahct125`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050` and `ahct125`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1800,7 +1828,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `op_amp` | optional `supply_voltage`, `supply_min`, `input_voltage`, `input_below_gnd` | `vcc` over `gnd`, and `in_p`/`in_n` over and below `gnd` |
 | `analog_temp_sensor` | optional `supply_min`, `supply_max`, `supply_voltage` | `vs` over `gnd`, named `#<part>.pin.vs` |
 | `atmega328p` | `pin_current`, `supply_current`, `rail_margin`, `reset_voltage`, `supply_voltage`, optional `supply_min` | each port pin's current, the current through `VCC` and `GND_8`, and each pin's voltage over `GND_8`, each named `#<part>.pin.<pin>` |
-| `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min`, `pin_current`, `supply_current` | each wired GPIO's current, the current through `VCC` and `GND` with the chip's own draw, and `VCC`, each wired GPIO, and `CHIP_PU` when wired, over `GND`, each named `#<part>.pin.<pin>` |
+| `esp32`, `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min`, `pin_current`, `supply_current`, and on `esp32` `sdio_current` and `sink_current` | each wired GPIO's current, the current through `VCC` and `GND` with the chip's own draw, and `VCC`, each wired GPIO, and `CHIP_PU` when wired, over `GND`, each named `#<part>.pin.<pin>` |
 | `bmp280`, `bme280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |
@@ -1822,7 +1850,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |
 | `current_source`, `inductor`, `spi_replay`, `pulses_replay` | none | |
 
-A `current`, `power`, `pin_current`, `supply_current` or `contact_current` value object may also carry `basis`, the datasheet's basis for the figure, and `"characterized": true` when the figure is the largest load its datasheet characterizes rather than an absolute maximum. `"peak"` bounds each sample. `{ "sustained": { "average": "rms" | "mean", "tau": { "value": <s>, "unit": "s" } } }` bounds a first-order filter of the samples with time constant `tau`: of their squares for `rms`, read back as the root, and of their magnitudes for `mean`. A sustained basis may also carry `peak`, the sheet's peak or surge limit in the rating's unit, such as a diode's IFSM beside its average forward current. Each sample is checked against it as a peak rating. A `tau` or `peak` of 0 or below is `netlist.value` with rule `positive` on `ratings.<key>.basis.sustained.tau` or `.peak`, and a wrong unit is `netlist.unit` on that field. A rating with no `basis` takes its kind's: a `power` is a 10.2 ms `mean`, a `voltage_source`'s `current` and an `atmega328p`'s, an `esp32s3`'s, an `hc595`'s or an `ahct125`'s `pin_current` and `supply_current` are a 10.2 ms `rms`, a `relay`'s `contact_current` is a 10.2 ms `rms`, and every other `current` is a `peak`.
+A `current`, `power`, `pin_current`, `supply_current` or `contact_current` value object may also carry `basis`, the datasheet's basis for the figure, and `"characterized": true` when the figure is the largest load its datasheet characterizes rather than an absolute maximum. `"peak"` bounds each sample. `{ "sustained": { "average": "rms" | "mean", "tau": { "value": <s>, "unit": "s" } } }` bounds a first-order filter of the samples with time constant `tau`: of their squares for `rms`, read back as the root, and of their magnitudes for `mean`. A sustained basis may also carry `peak`, the sheet's peak or surge limit in the rating's unit, such as a diode's IFSM beside its average forward current. Each sample is checked against it as a peak rating. A `tau` or `peak` of 0 or below is `netlist.value` with rule `positive` on `ratings.<key>.basis.sustained.tau` or `.peak`, and a wrong unit is `netlist.unit` on that field. A rating with no `basis` takes its kind's: a `power` is a 10.2 ms `mean`, a `voltage_source`'s `current` and an `atmega328p`'s, an `esp32`'s, an `esp32s3`'s, an `hc595`'s or an `ahct125`'s `pin_current` and `supply_current` are a 10.2 ms `rms`, a `relay`'s `contact_current` is a 10.2 ms `rms`, and every other `current` is a `peak`.
 
 ```json
 "current": { "value": 0.5, "unit": "A", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.055, "unit": "s" }, "peak": { "value": 5.5, "unit": "A" } } } }

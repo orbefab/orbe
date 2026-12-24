@@ -78,9 +78,9 @@ pub(super) fn role(kind: &str) -> Option<Role> {
         "resistor" | "capacitor" | "inductor" | "diode" | "zener" | "npn" | "pnp" | "nmos"
         | "pmos" | "switch" | "potentiometer" | "voltage_source" | "current_source"
         | "linear_regulator" | "op_amp" | "analog_temp_sensor" | "ne555" | "atmega328p"
-        | "esp32s3" | "hc595" | "ahct125" | "cst816" | "dht22" | "ds18b20" | "hc_sr04"
-        | "hc_sr501" | "bmp280" | "bme280" | "mpu6050" | "quadrature_encoder" | "detent_knob"
-        | "spi_replay" | "pulses_replay" | "test_live" => Role::Quiet,
+        | "esp32" | "esp32s3" | "hc595" | "ahct125" | "cst816" | "dht22" | "ds18b20"
+        | "hc_sr04" | "hc_sr501" | "bmp280" | "bme280" | "mpu6050" | "quadrature_encoder"
+        | "detent_knob" | "spi_replay" | "pulses_replay" | "test_live" => Role::Quiet,
         _ => return None,
     })
 }

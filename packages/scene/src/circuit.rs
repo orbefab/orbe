@@ -1871,7 +1871,7 @@ impl<'p> Circuit<'p> {
                 if body.kind == "esp32s3" && !self.usb_host(inst, body) {
                     object.insert("usb_host".into(), Value::Bool(false));
                 }
-                if body.kind == "esp32s3" {
+                if matches!(body.kind.as_str(), "esp32" | "esp32s3") {
                     let mut path = self.insts[inst].dotted();
                     if let Some(name) = &body.name {
                         path = format!("{path}.{name}");

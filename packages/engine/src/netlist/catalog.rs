@@ -226,7 +226,7 @@ macro_rules! define_kinds {
         }
 
         impl Model {
-            /// Pin names in the order of `pins()`. An `esp32s3` or an `atmega328p` lists only the pins
+            /// Pin names in the order of `pins()`. An `esp32`, an `esp32s3` or an `atmega328p` lists only the pins
             /// it has nets on.
             pub fn pin_names(&self) -> &[&'static str] {
                 match self {
@@ -462,7 +462,7 @@ macro_rules! define_kinds {
 /// Every kind name, in wire order, with its pin names and how many of them are required.
 ///
 /// The required pins are the first `n` of the names, and a part must give each a net. The rest
-/// may go unwired. Every kind requires all its pins but `esp32s3`, which requires `VCC` and
+/// may go unwired. Every kind requires all its pins but `esp32` and `esp32s3`, which require `VCC` and
 /// `GND` and takes any of its GPIOs, `atmega328p`, which requires the DIP's 28 and takes `ADC6`
 /// and `ADC7` where the package has them, and `ws2812`, whose `DOUT` is optional.
 pub fn engine_kinds() -> &'static [(&'static str, &'static [&'static str], usize)] {
@@ -554,6 +554,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Ahct125(_) => &crate::device::Ahct125::PINS,
         Chip::HcSr04(_) => &HcSr04::PINS,
         Chip::Max7219(_) => &Max7219::PINS,
+        Chip::Esp32(mcu) => &mcu.names,
         Chip::Esp32s3(mcu) => &mcu.names,
         Chip::Ws2812(part) => &Ws2812::PINS[..part.pins.len()],
         Chip::PulsesReplay(_) => &PulsesReplay::PINS,
@@ -587,6 +588,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Max7219(part) => &part.pins,
         Chip::Ws2812(part) => &part.pins,
         Chip::PulsesReplay(part) => &part.pins,
+        Chip::Esp32(part) => &part.pins,
         Chip::Esp32s3(part) => &part.pins,
         Chip::Sg90(part) => &part.pins,
         Chip::QuadratureEncoder(part) => &part.pins,
@@ -729,6 +731,9 @@ define_kinds! {
         Mpu6050, "mpu6050",
             crate::device::mpu6050::WireMpu6050, crate::device::mpu6050::resolve_mpu6050,
             &crate::device::Mpu6050::PINS;
+        Esp32 required crate::mcu::Esp32::REQUIRED, "esp32",
+            crate::mcu::esp32::WireEsp32, crate::mcu::esp32::resolve_esp32,
+            &crate::mcu::Esp32::PINS;
         Esp32s3 required crate::mcu::Esp32s3::REQUIRED, "esp32s3",
             crate::mcu::esp32s3::WireEsp32s3, crate::mcu::esp32s3::resolve_esp32s3,
             &crate::mcu::Esp32s3::PINS;
@@ -795,9 +800,9 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_but_esp32s3_atmega328p_and_ws2812_requires_all_its_pins() {
+    fn every_kind_but_the_esp32s_atmega328p_and_ws2812_requires_all_its_pins() {
         for &(name, pins, required) in engine_kinds() {
-            if name == "esp32s3" {
+            if name == "esp32" || name == "esp32s3" {
                 assert_eq!(&pins[..required], ["VCC", "GND"]);
             } else if name == "atmega328p" {
                 assert_eq!(&pins[required..], ["ADC6", "ADC7"]);

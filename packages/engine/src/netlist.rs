@@ -30,7 +30,7 @@ use crate::device::{
     LiveInputs, Max7219, Mpu6050, PulsesReplay, QuadratureEncoder, Row, Sg90, SpiReplay, Ssd1306,
     St7789, St77916, Ws2812,
 };
-use crate::mcu::{Atmega328p, Esp32s3};
+use crate::mcu::{Atmega328p, Esp32, Esp32s3};
 
 pub use waveform::{Baud, Frame, Pulse, Serial, SerialEvent, SerialSend, Shape, Step, Waveform};
 
@@ -387,6 +387,7 @@ impl Model {
             return Vec::new();
         };
         match chip {
+            Chip::Esp32(mcu) => mcu.blobs(),
             Chip::Esp32s3(mcu) => mcu.firmware.blobs(),
             Chip::Ne555(_)
             | Chip::Atmega328p(_)
@@ -466,7 +467,7 @@ impl Model {
             }
             #[cfg(any(test, feature = "test-live"))]
             Chip::TestLive(dev) => Some((&crate::device::test_live::ROW, no_events, &dev.inputs)),
-            Chip::Ne555(_) | Chip::Atmega328p(_) | Chip::Esp32s3(_) => None,
+            Chip::Ne555(_) | Chip::Atmega328p(_) | Chip::Esp32(_) | Chip::Esp32s3(_) => None,
         }
     }
 
@@ -500,6 +501,7 @@ impl Model {
             | Chip::Max7219(_)
             | Chip::Ws2812(_)
             | Chip::PulsesReplay(_)
+            | Chip::Esp32(_)
             | Chip::Esp32s3(_)
             | Chip::Sg90(_)
             | Chip::QuadratureEncoder(_)
@@ -545,6 +547,7 @@ impl Model {
             | Chip::Max7219(_)
             | Chip::Ws2812(_)
             | Chip::PulsesReplay(_)
+            | Chip::Esp32(_)
             | Chip::Esp32s3(_)
             | Chip::Sg90(_) => None,
         }
@@ -759,6 +762,7 @@ pub enum Chip {
     Max7219(Box<Max7219>),
     Ws2812(Box<Ws2812>),
     PulsesReplay(Box<PulsesReplay>),
+    Esp32(Box<Esp32>),
     Esp32s3(Box<Esp32s3>),
     Sg90(Box<Sg90>),
     QuadratureEncoder(Box<QuadratureEncoder>),

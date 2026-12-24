@@ -37,13 +37,13 @@ under() {
 }
 
 # Read by no job: the top-level notes, the docs no test reads, and .github/ files other
-# than CI, its setup action and the site deploy. docs/engine/ and docs/registry.md are read
+# than CI, its setup action and the two deploys. docs/engine/ and docs/registry.md are read
 # by Rust tests.
 none() {
   local path=$1
   case $path in
     README.md | AGENTS.md) return 0 ;;
-    .github/workflows/ci.yml | .github/workflows/site.yml) return 1 ;;
+    .github/workflows/ci.yml | .github/workflows/site.yml | .github/workflows/deploy-home.yml) return 1 ;;
   esac
   under "$path" docs/engine && return 1
   [[ $path != docs/registry.md ]] || return 1
@@ -60,9 +60,12 @@ site_own() {
   under "$path" apps/site || under "$path" .github/wrangler || [[ $path == .github/workflows/site.yml ]]
 }
 
-# The home page's own source and its check, which only its own job reads.
+# The home page's own source, its check and its deploy, which only its own job reads.
 home_own() {
-  under "$1" apps/home || [[ $1 == scripts/check-home.sh ]]
+  case $1 in
+    scripts/check-home.sh | scripts/home-deployed.sh | .github/workflows/deploy-home.yml) return 0 ;;
+  esac
+  under "$1" apps/home
 }
 
 # The contributor skills. A Rust test checks their folders and links.
@@ -164,7 +167,7 @@ free_home() {
   local path=$1
   case $path in
     skills/orbe/SKILL.md | packages/viewer/tsconfig.json | packages/viewer/src/registry.ts) return 1 ;;
-    scripts/check-home.sh | scripts/check-lock.sh | scripts/need-node-deps.sh | scripts/site-port.sh) return 1 ;;
+    scripts/check-home.sh | scripts/home-deployed.sh | scripts/check-lock.sh | scripts/need-node-deps.sh | scripts/site-port.sh) return 1 ;;
     docs/registry.md) return 0 ;;
   esac
   none "$path" || site_own "$path" || contributor_skills "$path" && return 0

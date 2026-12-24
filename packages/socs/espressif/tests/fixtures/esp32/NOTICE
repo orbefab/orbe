@@ -1,0 +1,202 @@
+The sketches in this directory are Arduino-ESP32 programs. They were compiled with Arduino CLI
+1.5.1 and esp32:esp32 3.3.12, fqbn esp32:esp32:esp32, which is the ESP32 Dev Module defaults:
+240 MHz, 4MB flash, QIO 80MHz, the default partition table, and the sketch on core 1.
+packages/socs/espressif/scripts/esp32-arduino.sh builds each one to the bytes kept here.
+
+The core is not kept here. Its package is LGPL-2.1-or-later. The HAL files it builds with are
+Apache-2.0. The prebuilt libraries under esp32-libs are ESP-IDF's, under the terms named in
+packages/engine/tests/firmware/esp32s3/idf/NOTICE. Every app also links Mbed TLS objects (sha.c,
+platform.c and platform_util.c from libmbedcrypto.a), Copyright The Mbed TLS Contributors, which
+ESP-IDF carries under Apache-2.0 OR GPL-2.0-or-later, used here under the Apache License 2.0.
+
+bootloader.bin is ESP-IDF's second stage bootloader as the core ships it, under those same terms.
+partitions.bin is the core's default 4MB table and boot_app0.bin its empty OTA record. The three
+are the same bytes for every sketch.
+
+The compile rewrites source paths with -ffile-prefix-map, so an app does not record the build
+directory. A sketch built without that map is the same program with different path strings.
+
+The servo sketch also links ESP32Servo 3.2.1, Copyright (c) 2017 John K. Bennett and Kevin
+Harrington, under LGPL-2.1-or-later. Its source is
+https://github.com/madhephaestus/ESP32Servo/archive/refs/tags/3.2.1.tar.gz
+
+The pixels sketch also links Adafruit NeoPixel 1.15.5, by Phil "Paint Your Dragon" Burgess and
+others for Adafruit Industries, under LGPL-3.0-or-later. Its source is
+https://github.com/adafruit/Adafruit_NeoPixel/archive/refs/tags/1.15.5.tar.gz
+
+The fastled sketch also links FastLED 3.10.3, Copyright (c) 2013 FastLED, under the MIT License
+below. Its source is
+https://github.com/FastLED/FastLED/archive/refs/tags/3.10.3.tar.gz
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this
+  software and associated documentation files (the "Software"), to deal in the Software
+  without restriction, including without limitation the rights to use, copy, modify, merge,
+  publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+  to whom the Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or
+  substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+  INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+  PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+  FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+  DEALINGS IN THE SOFTWARE.
+
+The encoder sketch also links ESP32Encoder 5.0.0, by Kevin Harrington, under the license below. Its
+source is
+https://github.com/madhephaestus/ESP32Encoder/archive/refs/tags/5.0.0.tar.gz
+
+  Redistribution and use in source and binary forms, with or without modification, are
+  permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright notice, this list of
+     conditions and the following disclaimer.
+  2. Redistributions in binary form must reproduce the above copyright notice, this list of
+     conditions and the following disclaimer in the documentation and/or other materials
+     provided with the distribution.
+  3. Neither the name of the copyright holder nor the names of its contributors may be used to
+     endorse or promote products derived from this software without specific prior written
+     permission.
+  4. Redistributions of any form whatsoever must retain the following acknowledgment: 'This
+     product includes software developed by the "Universidad de Palermo, Argentina"
+     (http://www.palermo.edu/).'
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS
+  OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+  COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+  EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+  HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR
+  TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
+  EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The together sketch links Adafruit NeoPixel 1.15.5 too.
+
+The sensor and screen sketches also link Adafruit BusIO 1.17.4, Copyright (c) 2017 Adafruit
+Industries, under the MIT License in blocks/devkitc-bme280/firmware/LICENSE-busio, and Adafruit GFX
+Library 1.13.0, Copyright (c) 2012 Adafruit Industries, under the BSD License in
+blocks/devkitc-lcd-st7789/firmware/LICENSE-gfx. Their sources are
+https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.4.tar.gz
+https://github.com/adafruit/Adafruit-GFX-Library/archive/refs/tags/1.13.0.tar.gz
+
+The sensor sketch also links Adafruit BME280 Library 2.3.0, Copyright (c) 2015, Limor Fried and
+Kevin Townsend for Adafruit Industries, under the BSD License in
+blocks/devkitc-bme280/firmware/LICENSE-bme280, and Adafruit SSD1306 2.5.17, Copyright (c) 2012,
+Adafruit Industries, under the BSD License in blocks/nano-oled/firmware/LICENSE-ssd1306. Its build
+reads the headers of Adafruit Unified Sensor 1.1.15 (Apache-2.0) and the app holds none of its
+code. The sources are
+https://github.com/adafruit/Adafruit_BME280_Library/archive/refs/tags/2.3.0.tar.gz
+https://github.com/adafruit/Adafruit_SSD1306/archive/refs/tags/2.5.17.tar.gz
+https://github.com/adafruit/Adafruit_Sensor/archive/refs/tags/1.1.15.tar.gz
+
+The screen sketch also links Adafruit ST7735 and ST7789 Library 1.12.0, by Limor Fried for Adafruit
+Industries, under the MIT License in blocks/devkitc-lcd-st7789/firmware/LICENSE-st7735. Its source
+is
+https://github.com/adafruit/Adafruit-ST7735-Library/archive/refs/tags/1.12.0.tar.gz
+It also links FatFs from ESP-IDF, under these terms.
+
+  Copyright (C) 2022, ChaN, all right reserved.
+
+  FatFs module is an open source software. Redistribution and use of FatFs in source and binary
+  forms, with or without modification, are permitted provided that the following condition is met:
+
+  1. Redistributions of source code must retain the above copyright notice, this condition and
+     the following disclaimer.
+
+  This software is provided by the copyright holder and contributors "AS IS" and any warranties
+  related to this software are DISCLAIMED. The copyright owner or contributors be NOT LIABLE for
+  any damages caused by use of this software.
+
+bootloader.bin   24992 47bbbfca119fe87190f63a67af9d85adff6433bcf3812ec92a9b9c9416a53ad1
+partitions.bin    3072 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1
+boot_app0.bin     8192 f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0
+blink           272832 d7801b1485a1c30bd2ec97f220e8c1e9e5c118bf229a98aecf6e9fa3364a9b81
+echo            269024 742d679886fa023de0b6af16c491dec6f809479b704b17c47403302f5d4d714a
+timers          279136 df1919c8e9909c3fdc4e9817e5fba0b7b395494ae0681aa0f5fcf54838a93529
+preferences     278224 c54c501f6a402184d98c54b0c4b5b1cd95acf4fabbec25d5ac5fc2327a2676fe
+resets          270880 1c1d1de055d0cce0c6c2c06230f3cfb0e3291b16b678a86b5fddb683d2668eb8
+refused         371088 24d6180592868bde921b03458321f0cab3d7ea69add65b785b579b1e9f714f21
+fade            281376 bef4b248063e200aa31901f1ee2ba12de1366d4e72aa9ebb78b41ba81c1ee066
+pwm             279376 bc8007e32d76aec51494959e2cb42e0e1320a7d22345f249c9c2e4742da22144
+pwmread         281232 daa8cfa037a4e097715388fa5ac7ee9b88898d2a070e294d00b6de9183f75fe9
+servo           284224 4129a8a2272bd79e62decdd4ccebf87b9a03051dde4178087ad7cbe7dab24039
+motor           280192 56661f09ebd623851177e50b47e15f32a57105914315ab489ce186852bfe40d4
+pixels          289744 57b4ea5db6bb4cd2e31e9d2b6ffc7f5fa664c23dd73a7b970326dff4de6117a7
+symbols         287840 b34bbaf14b15219a379675c0b2d3ef16d38c8265ac3d5f31cfbed13c3fb530ab
+counter         288608 3baa39e490503d8bf6079ccead3286d6a4bab57256b3d48c9f293b60bee5238b
+encoder         278336 82164a10f16ba9fdeaa563b7f7bb585cc452954806e1b7ce936055669e02bc8a
+fastled         295696 a422442dc572591565802331c297bc80099a3bd99c17dbafa8c01b7b6842585a
+analog          287056 87b1aef6503bb411dae06435d4c62bc8fd44bcca114f967f3dcda3b5ae8424ae
+mishaps         293680 87c9e298e80ac5820e8bb06ff158b40f38d117e202f4aafd07549710a6ff9ffe
+baud            269696 f8a0abd7353d3b445e66d340034db228d4885e74ab4fa5f4628fa9c4c6334c19
+limits          279280 ded659f52466d64d8e8da302a0221e3a0afc178795b96828a32dc74d7243d538
+receivers       289776 2c98ff47bd823bec7a591aa985e676dc8144397cb481372f4c24312e7acd98ae
+spi             280048 bb5360016266b25278b98731c038ad59e6336ee11c706dc3d3df3ebd3f4b5548
+spidma          291056 cfcd30105c9fbe13ed854579e1db30a90df722ba91b5fb85a4ec44d869cf8439
+wire            294400 021aa1466991751c26c1fb1ba18c0ff80b39e6204624c3221e57cc309c153891
+wireheld        293888 f0feab1b83b18b4c76dac6a585cf012e3d71c725ba9f9f65fd374b246100df0a
+wires           294224 c95bbe10938f2142278f464a0125ef91b4e8e4a6cce613615d62e9bdafb186d3
+screen          360592 227853f475ab58c8a3a2eb88de944abc7828fd1d02cde50b80e9a87213ba95ca
+sensor          311440 39a9e621e6af0ca9f06511e326d3c91c8977719b09676784d96a33823f71f5c2
+together        330112 43f9dc016349184123ef520ac6cb5c7271c023deb57171bf134e5f1481b6c3b0
+pads            279536 f0f6e1e7b7012508a074b676a8a24bc85696b4d26262a16b79b20b71cbf4443e
+button          271904 56a5787e9ec64b4b794e33fbfec681f4ba2e8d1697518954aa0fd5faf80f0351
+crashes         269840 9bba13150074ccd87d1f13ea1f65a133f53c3cd3ce282b689ee9197501847518
+ranger          272208 813d6f4b19f4ca9107e14f489a6182cc67102776148c46d06f1e4a8d7a0daeb2
+station         905536 f2d4c4c1c51509e47f81d1c4b2f3b0f6549aff2607d249bbf85e026bf3faf3db
+joins           881088 f3fbeee8cf0354423b7aaa4bcf6415579aafc0dee7263a8321caf073c71c249a
+servers        1062016 4c8d71605b9efaaf62665f034959423a50036d31df4ff086086866ef9c26104e
+adc2wifi        887552 f35d2802acaaa6f04a3770838552d15f6fb3fba8e40f84ca716a9412b67f6136
+naps            285312 a0d2a01d417e3220c04a786f31b494ce0e8eca5f69bd9d33ba59a7c48dccfe9d
+battery        1024064 c4c47a05c1ebc5fc526f5028186c54ad52cab634c0e033b8c5a9ff4d62a7dc7a
+lightsleep      899952 3723827c70ea13af944d1f73b2b686bd4a5f6fc7f240887a459c13f982b34c66
+nightlight      280096 f727a6a94019982cfc0ddf1c135a363ee03af2307f54b86cd03c53bd866cea77
+
+ESP32 mask ROMs, revisions 0 and 3
+==================================
+
+The sketches start from the chip's mask ROM. The two ROM files are not kept here.
+packages/engine/scripts/blobs.sh fetches them into the blob cache.
+
+File: esp32_rev0_rom.elf
+SHA-256: bef39889393de40d7ae8dcf1cfe0bba32435a96a0b6ec35839724a9fddd6049f
+Length: 845900 bytes
+
+File: esp32_rev300_rom.elf
+SHA-256: 920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31
+Length: 857500 bytes
+
+Taken from Espressif's esp-rom-elfs release 20241011, the files of those names inside
+esp-rom-elfs-20241011.tar.gz. The ELFs are usable under the Apache License 2.0, whose text is
+packages/scene/rom/LICENSE, copied unchanged from
+https://github.com/espressif/esp-rom-elfs/blob/master/LICENSE
+
+From the README of https://github.com/espressif/esp-rom-elfs:
+
+    The ROMs of ESP32 series of chips are Copyright (c) 2015-2022
+    Espressif Systems (Shanghai) Co. Ltd.
+
+    The ROM code of the currently available ESP32 series of chips is not
+    open-source. You can use the ELF files in this repository under the
+    terms of Apache License 2.0.
+
+The ROMs also include third-party libraries. ESP-IDF v5.5.5 lists them for all its chips under
+"ROM Source Code Copyrights" in docs/en/COPYRIGHT.rst, and does not say which portions each ROM
+has. packages/scene/rom/NOTICE has that text and the notices it names.
+
+The station, joins, servers, adc2wifi, battery and lightsleep sketches also link ESP-IDF's Wi-Fi,
+PHY and coexistence libraries (esp_wifi/lib, esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which
+Espressif ships as object code under the Apache License 2.0, and more of Mbed TLS, under the terms above. They link lwIP,
+Copyright (c) 2001, 2002 Swedish Institute of Computer Science, under the BSD 3-clause license
+whose notice is in LICENSE-lwip, wpa_supplicant, Copyright (c) 2002-2022 Jouni Malinen and
+contributors, under the BSD license whose notice is in LICENSE-wpa_supplicant, and cJSON,
+Copyright (c) 2009-2017 Dave Gamble and cJSON contributors, under the MIT license whose notice is
+in LICENSE-cjson. The three files are in
+packages/engine/tests/firmware/esp32s3/arduino/stock/station.
+
+The servers sketch also links the whole TLS client of Mbed TLS and ESP-IDF's esp-mqtt, under the
+terms of ESP-IDF above. It and the battery sketch link the core's HTTPClient,
+Copyright (c) 2015 Markus Sattler, and NetworkClientSecure, Copyright (c) 2011 Adrian McEwen and (C) 2017 Evandro Luis Copercini, under
+LGPL-2.1-or-later. The two certificates in its source are public and for tests.

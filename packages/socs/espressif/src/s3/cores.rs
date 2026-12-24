@@ -30,8 +30,8 @@
 //!
 //! On a chip that follows its draw, each core stops where it enters `WAITI` and where it takes
 //! the interrupt that ends one, so the run sees each change of how many cores run at its cycle.
-//! The chip draws by a new count once it has held for [`SETTLE`], at that tick, which
-//! [`Cores::settle`] gives [`Soc::redraw`]. A count that holds for less, such as an interrupt
+//! The chip draws by a new count once it has held for [`crate::running::SETTLE`], at that tick,
+//! which [`Cores::settle`] gives [`Soc::redraw`]. A count that holds for less, such as an interrupt
 //! that wakes an idle core for a few microseconds, leaves the draw as it was.
 //!
 //! A core that stops at a slice's limit inside a spin on one SRAM word, which it found as a
@@ -60,12 +60,14 @@
 //! [`APP_RESET_BOUND`] PRO CPU cycles pass with no reset. The bound is the model's, not a chip
 //! figure. A jump to itself while that release is pending ends at the bound, not as a halt.
 
-use orbe_xtensa::{Core, Cycle, Decodes, Raise, RamSpin, Sr, Stop};
+use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::app::{Move, Steer};
-use super::clock::{TICK_HZ, Tick};
+use super::clock::Tick;
 use super::soc::{CoreBus, Ending, Soc, Step};
-use super::{Crash, CrashKind, Refused, ResetCause};
+use super::{Crash, CrashKind, Refused};
+use crate::host::{crash_sign, panicked};
+use crate::running::Running;
 
 /// Which of the S3's two CPUs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -155,18 +157,6 @@ struct ProReset {
     app: bool,
 }
 
-/// `DEBUGCAUSE` bit 2 is a data breakpoint, and bits 8 to 11 its number. FreeRTOS guards the end
-/// of the running task's stack with number 1, `XCHAL_NUM_DBREAK - 1`, as IDF v5.5.5's
-/// `components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c` sets it, and its panic handler
-/// reads the same two fields to name the stack canary.
-const DEBUGCAUSE_DBREAK: u32 = 1 << 2;
-const STACK_BREAK: u32 = 1;
-
-/// How long a new count of running cores holds before the chip draws by it, 100 us in ticks.
-/// The datasheet's current tables give steady states, so a core's few microseconds in an
-/// interrupt between waits is left out of its draw, and the run does not stop for it.
-pub(crate) const SETTLE: u64 = TICK_HZ / 10_000;
-
 #[derive(Clone, Debug)]
 pub(crate) struct Cores {
     pro: Lane,
@@ -184,12 +174,8 @@ pub(crate) struct Cores {
     /// The core the bus stopped to list an access, which runs its next step before the other
     /// core runs, while it may run.
     rerun: Option<CoreId>,
-    /// How many cores the chip draws for, as [`Cores::running`] gave it once it held for
-    /// [`SETTLE`].
-    running: u8,
-    /// A new count of running cores and the tick it started at, until it has held for
-    /// [`SETTLE`] or the count goes back.
-    pending: Option<(u8, Tick)>,
+    /// How many cores the chip draws for, as [`Cores::running`] gives it.
+    running: Running,
     /// Whether each core stops where its `WAITI` starts and ends, so the run follows `running`.
     waits: bool,
     /// How many more slices a test lets the cores run before it fails, so that a test whose run
@@ -213,8 +199,7 @@ impl Cores {
             crash: None,
             crashed: false,
             rerun: None,
-            running,
-            pending: None,
+            running: Running::new(running),
             waits: false,
             #[cfg(test)]
             slices_left: 1_000_000,
@@ -342,33 +327,28 @@ impl Cores {
 
     /// How many cores the chip draws for.
     pub(crate) fn counted(&self) -> u8 {
-        self.running
+        self.running.counted()
     }
 
     /// Draws for the cores that run now, with nothing pending, as after a wake from sleep.
     pub(crate) fn recounted(&mut self, soc: &Soc) {
-        self.running = self.running(soc);
-        self.pending = None;
+        self.running = Running::new(self.running(soc));
     }
 
-    /// The tick a pending count of running cores has held for [`SETTLE`] by.
+    /// The tick by which a new count of running cores counts, as [`Running::settles`] gives it.
     pub(crate) fn settles(&self) -> Option<Tick> {
-        self.pending.map(|(_, since)| Tick(since.0 + SETTLE))
+        self.running.settles()
     }
 
-    /// Draws for a pending count that has held for [`SETTLE`] by `now`, from the tick it did,
-    /// which [`Soc::redraw`] takes.
+    /// Draws for a new count that has held by `now`, from the tick it did, which [`Soc::redraw`]
+    /// takes.
     pub(crate) fn settle(&mut self, now: Tick, soc: &mut Soc) {
-        if let Some(at) = self.settles()
-            && at <= now
-        {
-            self.running = self.pending.take().expect("a pending count").0;
+        if let Some(at) = self.running.settle(now) {
             soc.redraw(at);
         }
     }
 
-    /// After `id`'s step, which may have changed how many cores run: a new count is pending
-    /// from that step's tick, and a count back at the one the chip draws for is no longer.
+    /// After `id`'s step, which may have changed how many cores run.
     fn recount(&mut self, id: CoreId, soc: &mut Soc) {
         if !self.waits {
             return;
@@ -376,12 +356,7 @@ impl Cores {
         let cycle = self.lane(id).expect("a core that ran").core.cycle();
         let now = soc.clock.tick(cycle);
         self.settle(now, soc);
-        let running = self.running(soc);
-        self.pending = match self.pending {
-            _ if running == self.running => None,
-            Some((count, since)) if count == running => Some((count, since)),
-            _ => Some((running, now)),
-        };
+        self.running.recount(self.running(soc), now);
     }
 
     /// Sets `reached` to the lowest key, or to `until` when no core may run.
@@ -675,12 +650,7 @@ impl Cores {
     /// recorded in `RTC_CNTL_STORE6_REG`. A program built for one core stalls no other in its
     /// panic, so its crash shows here first.
     pub(crate) fn crash_at_boot(&mut self, at: Tick, soc: &Soc) {
-        let cause = soc.reset_cause();
-        let panicked = matches!(
-            cause,
-            Some(ResetCause::Panic | ResetCause::InterruptWatchdog | ResetCause::TaskWatchdog)
-        );
-        if self.crashed || !panicked {
+        if self.crashed || !panicked(soc.reset_cause()) {
             return;
         }
         let found = [CoreId::Pro, CoreId::App]
@@ -692,40 +662,21 @@ impl Cores {
         self.crash = Some(Crash { at, core, kind, pc });
     }
 
-    /// What the program on `core` crashed with, when that core is in a panic handler, and the PC
-    /// it crashed at. Each sign is one no sound program leaves there:
-    ///
-    /// - IDF's task watchdog handler records its reset reason in `RTC_CNTL_STORE6_REG` before it
-    ///   calls the panic handler, with no exception.
-    /// - The core raised an exception that no handler has returned from.
-    /// - Timer group 1's watchdog, which IDF uses to find interrupts off for too long, raised its
-    ///   interrupt. Only the panic handler takes it, at level 4.
+    /// What the program on `core` crashed with, as [`crash_sign`] says. The panic handler takes
+    /// the interrupt watchdog at level 4.
     fn crash(&self, core: CoreId, soc: &Soc) -> Option<(CrashKind, Option<u32>)> {
-        if soc.reset_cause() == Some(ResetCause::TaskWatchdog) {
-            return Some((CrashKind::TaskWatchdog, None));
-        }
         let core = self.core(core);
-        if let Some(raised) = core.raised() {
-            let kind = match raised.why {
-                Raise::Fault(cause) => CrashKind::Exception(cause),
-                Raise::Debug(cause)
-                    if cause & DEBUGCAUSE_DBREAK != 0 && (cause >> 8) & 0xf == STACK_BREAK =>
-                {
-                    CrashKind::StackCanary
-                }
-                Raise::Debug(_) => CrashKind::Debug,
-            };
-            return Some((kind, Some(raised.pc)));
-        }
-        (soc.watchdogs.timg1_raised())
-            .then(|| (CrashKind::InterruptWatchdog, Some(core.special(Sr::Epc4))))
+        let interrupted = soc.watchdogs.timg1_raised();
+        let interrupted = interrupted.then(|| core.special(Sr::Epc4));
+        crash_sign(soc.reset_cause(), core.raised(), interrupted)
     }
 
     /// Draws on for the cores that ran before the chip booted again at `now`, until the new
     /// count has held.
     pub(crate) fn draw_as(&mut self, old: &Cores, now: Tick) {
-        self.pending = (self.running != old.running).then_some((self.running, now));
-        self.running = old.running;
+        let running = self.running.counted();
+        self.running = Running::new(old.running.counted());
+        self.running.recount(running, now);
         #[cfg(test)]
         {
             self.slices_left = old.slices_left;

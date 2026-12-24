@@ -55,6 +55,7 @@ use super::uart::{self, Uarts};
 use super::usb::{self, UsbSerialJtag};
 use super::wifi::{self, Radio, Store};
 use super::{Duty, Pc, RAM, Refused, ResetCause, Touch};
+use crate::host::recorded_cause;
 
 pub(crate) const SRAM: usize = 512 * 1024;
 /// RTC fast memory, on both buses at one address.
@@ -283,7 +284,7 @@ pub(crate) struct Soc {
     tsens: Tsens,
     /// The Wi-Fi radio's registers, on a chip built with its radio.
     radio: Option<Box<Radio>>,
-    spi1: Spi1,
+    pub(super) spi1: Spi1,
     matrix: Matrix,
     /// Each timer group's RTC clock calibration.
     calibration: [Calibration; 2],
@@ -429,6 +430,8 @@ pub(crate) enum Ending {
     EfuseProgram,
     /// It sent the flash a command the model refuses.
     FlashCommand(FlashRefusal),
+    /// It took this pad of the flash for another use.
+    FlashPin(u8),
     /// It reset the whole chip, or the PRO CPU of a chip not booted from flash, from
     /// `esp_restart` when the cause is `None`.
     Restart(Option<ResetCause>),
@@ -450,30 +453,6 @@ const SYS_RST: u32 = 1 << 31;
 /// `RTC_CNTL_STORE6_REG`, where ESP-IDF records why it resets the chip. IDF v5.5.5,
 /// `components/esp_system/port/soc/esp32s3/reset_reason.c`.
 const STORE6: u32 = 0xc8;
-
-/// Why the chip resets, from `store6`, the word in `RTC_CNTL_STORE6_REG`. IDF records a hint
-/// there as `hint | hint << 16 | 1 << 31` before a panic or watchdog reset, and `esp_restart`
-/// leaves it 0, which is `None`. Any other word, or none, is a cause the model cannot read.
-fn reset_cause(store6: Option<u32>) -> Option<ResetCause> {
-    let word = match store6 {
-        Some(0) => return None,
-        Some(word) => word,
-        None => return Some(ResetCause::Unreadable),
-    };
-    let hint = word & 0x7fff;
-    if word & 1 << 31 == 0 || (word >> 16) & 0x7fff != hint {
-        return Some(ResetCause::Unreadable);
-    }
-    Some(match hint {
-        3 => return None,
-        4 => ResetCause::Panic,
-        5 => ResetCause::InterruptWatchdog,
-        6 => ResetCause::TaskWatchdog,
-        7 => ResetCause::Watchdog,
-        9 => ResetCause::Brownout,
-        _ => ResetCause::Unreadable,
-    })
-}
 
 /// An access whose effect on a pin, a clock or a reading is nil with Wi-Fi and Bluetooth off.
 /// A read returns 0 and a store is dropped, and the run does not list it. Any other address
@@ -504,8 +483,9 @@ fn quiet(word: u32, write: bool, value: u32) -> bool {
 enum Effect {
     /// The write ends the run when it leaves any of these bits set.
     Refuse(u32, Ending),
-    /// The write ends the run unless it leaves these bits at this value.
-    Pin(u32, u32, Ending),
+    /// The write ends the run when it gives this pad of the flash another IO_MUX function, or turns
+    /// its input off, unless the flash runs on without that.
+    FlashPad(u8),
     /// Each write that changes these bits is listed as an unmodeled register, and then kept.
     Report(u32),
     /// A write to SYSTEM's gates is listed when it changes a bit the model keeps without
@@ -519,7 +499,7 @@ fn effect(addr: u32) -> Option<Effect> {
     let interrupt = |peripheral| Ending::Refused(Refused::Interrupt(peripheral));
     let dma = |setting| Ending::Refused(Refused::Register("GDMA", setting));
     let pin_hold = Ending::Refused(Refused::Register("RTC_CNTL", "pin_hold"));
-    let pads = Ending::FlashCommand(FlashRefusal::Pads);
+    let psram_cs = Ending::FlashCommand(FlashRefusal::Pads);
     Some(match (base, offset) {
         (RTC_CNTL, 0x74) => Effect::Report(!(tsens::CLK_CONF_RUN | sleep::CLK_CONF_RUN)),
         // `RTC_CNTL_PAD_FORCE_HOLD` (bit 21), `RTC_CNTL_DG_PAD_FORCE_HOLD` (bit 15) and
@@ -575,12 +555,11 @@ fn effect(addr: u32) -> Option<Effect> {
             Ending::Refused(Refused::Register("SPI1", "auto_suspend")),
         ),
         (SYSTEM, _) if gates::OFFSETS.contains(&offset) => Effect::Gates,
-        // The flash's pads, GPIO26 to GPIO32, keep IO_MUX function 0, SPI0's and SPI1's, their
-        // GPIO output enables clear, and their matrix outputs at the reset value.
-        (IO_MUX, 0x6c..=0x84) => Effect::Pin(gpio::MCU_SEL, 0, pads),
-        (GPIO, 0x20 | 0x24) => Effect::Refuse(0xfc00_0000, pads),
-        (GPIO, 0x2c | 0x30) => Effect::Refuse(1, pads),
-        (GPIO, 0x5bc..=0x5d4) => Effect::Pin(0xfff, 0x100, pads),
+        // GPIO26, a PSRAM's CS, and the flash's pads, GPIO27 to GPIO32, are SPI0's and SPI1's on
+        // IO_MUX function 0. The GPIO output enables and the matrix reach a pad only on the GPIO
+        // function, so a write of theirs takes none of these.
+        (IO_MUX, 0x6c) => Effect::Refuse(gpio::MCU_SEL, psram_cs),
+        (IO_MUX, 0x70..=0x84) => Effect::FlashPad((27 + (offset - 0x70) / 4) as u8),
         (GPIO, 0x74..=0x134) => Effect::Report(gpio::PIN_UNRUN),
         (I2C0 | I2C1, 0x04) => Effect::Report(i2c::CTR_UNRUN),
         (I2C0 | I2C1, 0x10 | 0x78 | 0x7c | 0x84) => Effect::Report(u32::MAX),
@@ -834,7 +813,7 @@ impl Soc {
     }
 
     pub(crate) fn use_radio(&mut self, now: Tick) {
-        let mut radio = Box::new(Radio::new());
+        let mut radio = Box::new(Radio::new(&wifi::S3));
         let ana_conf = self.plain.get(&(RTC_CNTL + wifi::ANA_CONF)).copied();
         radio.power(now, ana_conf.unwrap_or(0));
         let dig_pwc = self
@@ -1399,7 +1378,7 @@ impl Soc {
     /// Why the program resets the chip, as `RTC_CNTL_STORE6_REG` holds it, which is `None` from
     /// `esp_restart`.
     pub(crate) fn reset_cause(&self) -> Option<ResetCause> {
-        reset_cause(self.plain.get(&(RTC_CNTL + STORE6)).copied())
+        recorded_cause(self.plain.get(&(RTC_CNTL + STORE6)).copied())
     }
 
     /// Keeps `steer` unless the step already has a stronger one.
@@ -3287,6 +3266,31 @@ impl Soc {
         Ok(())
     }
 
+    /// How the run ends as the flash loses `pad`, or `None` when the flash runs on.
+    ///
+    /// GPIO27 and GPIO28 are HD and WP, which carry data only when the flash is read on four
+    /// lines. On fewer they are its HOLD and WP pins, as `esp32/pins.rs` says. The model starts at
+    /// the app, past the bootloader that picks the lines, so it takes them from the app's own
+    /// reads through SPI1, which IDF does in the same mode. Before the first it can't tell.
+    fn without_flash_pad(&self, pad: u8) -> Option<Ending> {
+        let quad_pin = |name| Ending::Refused(Refused::Register(name, "flash_quad_pin"));
+        match (pad, self.spi1.lines()) {
+            (27, 0..4) => Some(quad_pin("GPIO27")),
+            (28, 0) => Some(quad_pin("GPIO28")),
+            (28, 1..4) => None,
+            _ => Some(Ending::FlashPin(pad)),
+        }
+    }
+
+    /// As [`Soc::without_flash_pad`], as `pad` turns its input off. GPIO31 is Q, which each read
+    /// needs, and GPIO32 is D, which carries data from two lines up.
+    fn without_flash_input(&self, pad: u8) -> Option<Ending> {
+        match (pad, self.spi1.lines()) {
+            (27 | 28, 0 | 4) | (31, _) | (32, 2..) => self.without_flash_pad(pad),
+            _ => None,
+        }
+    }
+
     /// A store to the peripheral register at `addr`.
     fn store_register(
         &mut self,
@@ -3330,7 +3334,15 @@ impl Soc {
                 self.ending = Some(ending);
                 return Err(Exit::Stop);
             }
-            Some(Effect::Pin(bits, held, ending)) if value & bits != held => {
+            Some(Effect::FlashPad(pad))
+                if let Some(ending) = if value & gpio::MCU_SEL != 0 {
+                    self.without_flash_pad(pad)
+                } else if value & gpio::FUN_IE == 0 {
+                    self.without_flash_input(pad)
+                } else {
+                    None
+                } =>
+            {
                 self.ending = Some(ending);
                 return Err(Exit::Stop);
             }

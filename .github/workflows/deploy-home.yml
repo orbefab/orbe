@@ -1,0 +1,151 @@
+# Builds orbe's home page, apps/home, and deploys it to the Worker orbefab-home.
+#
+# A push to main that changes what the page is built from deploys it, when the repository variable
+# DEPLOY_HOME is `1`. Until then the push skips both jobs and spends no minutes. A run by hand
+# always builds. It deploys too on main, when DEPLOY_HOME is `1`.
+#
+# The build job runs the workspace's npm packages, so it never sees a secret. The deploy job alone
+# uses the deploy-home environment, limited to main, which holds the two deploy secrets. It
+# installs only wrangler, from the lock in .github/wrangler with no install scripts, and uploads the
+# build as it is. The Worker's name and settings come from the checkout.
+#
+# The Worker renders each request, so the build is also the code that answers. A bad npm package in
+# the workspace's lock could change anything orbefab.com serves outside /orbe. It could not read the
+# token, or touch /orbe, its install script or its catalog, which another Worker serves.
+#
+# CI runs scripts/check-home.sh on every change to the page. docs/site.md says what the token allows
+# and how to go back to an earlier version.
+name: Deploy home page
+
+on:
+  push:
+    branches:
+      - main
+    # What the build reads, and what deploys it.
+    paths:
+      - apps/home/**
+      - "!apps/home/e2e/**"
+      - packages/brand/**
+      - packages/viewer/tsconfig.json
+      - skills/orbe/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/actions/setup/**
+      - .github/wrangler/**
+      - .github/workflows/deploy-home.yml
+      - scripts/home-deployed.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# On main one run goes at a time. A deploy that has started finishes, and the newest run that waits
+# replaces any other that does.
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'deploy-home' || format('build-home-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || vars.DEPLOY_HOME == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      NO_COLOR: "1"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          node: "true"
+          cache-save: "false"
+
+      - name: Build the page
+        run: pnpm --filter @orbe/home build
+
+      # client/ holds the page's files and server/ the Worker.
+      - name: Upload the build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: home
+          path: apps/home/dist
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    if: vars.DEPLOY_HOME == '1' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: deploy-home
+    timeout-minutes: 15
+    env:
+      NO_COLOR: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Download the build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: home
+          path: ${{ runner.temp }}/home
+
+      # A link could make wrangler upload a file of this job's.
+      - name: Check the build holds only files
+        run: |
+          odd=$(find "$RUNNER_TEMP/home" ! -type f ! -type d)
+          if [[ -n $odd ]]; then
+            echo "the build has something that is neither a file nor a folder: $odd" >&2
+            exit 1
+          fi
+
+      # npm ci installs exactly the lock, each package checked against its integrity hash.
+      - name: Install wrangler
+        run: |
+          scripts/site-wrangler.sh check
+          cd .github/wrangler
+          npm ci --ignore-scripts --no-audit --no-fund
+          node_modules/.bin/wrangler --version
+
+      # The run's log is public, so the account's workers.dev name stays out of it, here and below.
+      # After an error with the token, wrangler looks up the account and prints its name, which can
+      # be an email. The error comes first, so the log ends where that lookup starts.
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/deployed.ndjson
+        run: |
+          set -o pipefail
+          .github/wrangler/node_modules/.bin/wrangler deploy "$RUNNER_TEMP/home/server/index.js" --no-bundle \
+            --assets "$RUNNER_TEMP/home/client" --config apps/home/wrangler.jsonc 2>&1 |
+            sed -E 's/[A-Za-z0-9-]+\.workers\.dev/<account>.workers.dev/g; /Getting User settings/,$d'
+
+      # wrangler writes the workers.dev address it deployed to. orbefab.com is checked too, unless
+      # its /commit.txt is missing: then the domain still points to a Worker this repo does not build.
+      - name: Check the live page
+        run: |
+          host=$(jq -r 'select(.type == "deploy") | .targets[] | select(endswith(".workers.dev"))' "$RUNNER_TEMP/deployed.ndjson")
+          host=${host#https://}
+          echo "::add-mask::$host"
+          scripts/home-deployed.sh "https://$host"
+          if [[ $(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' https://orbefab.com/commit.txt) == 404 ]]; then
+            echo "::notice title=Home page::orbefab.com is not served by orbefab-home yet, so only its workers.dev address was checked"
+          else
+            scripts/home-deployed.sh https://orbefab.com
+          fi

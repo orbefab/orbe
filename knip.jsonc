@@ -4,8 +4,8 @@
   // playwright.config.ts exits unless ORBE_E2E is set. Listing it as an entry
   // makes knip read the file and not run it. The plugin stays off for the same reason.
   "playwright": false,
-  // .github/workflows/site.yml runs wrangler. The dependency is on apps/site
-  // and .github/wrangler, not the workspace root.
+  // .github/workflows/site.yml and deploy-home.yml run wrangler. The dependency is on
+  // apps/site, apps/home and .github/wrangler, not the workspace root.
   "ignoreBinaries": ["wrangler"],
   // wasm-bindgen writes orbe_wasm.js when the package is built. The speed page
   // imports the worker by the URL the browser serves.

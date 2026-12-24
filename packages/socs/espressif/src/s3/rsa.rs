@@ -21,6 +21,9 @@
 //!     is `bits` when `CONSTANT_TIME` is set or the Hamming weight of `Y[0..bits]` when clear.
 //!
 //! Registers come from IDF's `soc/esp32s3/include/soc/hwcrypto_reg.h` and `hal/mpi_ll.h`.
+//!
+//! The classic ESP32's block has the same memories and does its sums the same way, so its model
+//! runs them here ([`Rsa::begin`]) and keeps its own registers in `esp32/rsa.rs`.
 
 use orbe_crypto::rsa::{self as math, MAX_WORDS};
 
@@ -68,6 +71,23 @@ const CLEAN_CYCLES: u64 = 104;
 /// Whether `SYSTEM_RSA_PD_CTRL_REG` leaves the RSA memory powered up.
 pub(crate) fn powered(pd_ctrl: u32) -> bool {
     pd_ctrl & MEM_FORCE_PD == 0 && (pd_ctrl & MEM_PD == 0 || pd_ctrl & MEM_FORCE_PU != 0)
+}
+
+/// A calculation on operands of `n` words.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Op {
+    /// `X * Y`, with `X` in the low half of its memory and `Y` in the high half of `Z`'s.
+    Mult { n: usize },
+    /// One Montgomery stage, `X * Z / 2^(32 n) mod M`.
+    Montgomery { n: usize },
+    /// `X * Y mod M`, with `R^2 mod M` in `Z`'s memory.
+    ModMult { n: usize },
+    /// `X^Y mod M`, with `R^2 mod M` in `Z`'s memory, over the bits of `Y` up to `top_bit`.
+    ModExp {
+        n: usize,
+        top_bit: usize,
+        constant_time: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,6 +165,48 @@ impl Rsa {
         }
     }
 
+    /// The word at `offset`, which lies in one of the four memories.
+    pub(crate) fn memory(&self, offset: u32) -> Option<u32> {
+        let word = (offset % M_END / 4) as usize;
+        Some(match offset {
+            M_BASE..M_END => self.m[word],
+            Z_BASE..Z_END => self.z[word],
+            Y_BASE..Y_END => self.y[word],
+            X_BASE..X_END => self.x[word],
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn memory_mut(&mut self, offset: u32) -> Option<&mut u32> {
+        let word = (offset % M_END / 4) as usize;
+        Some(match offset {
+            M_BASE..M_END => &mut self.m[word],
+            Z_BASE..Z_END => &mut self.z[word],
+            Y_BASE..Y_END => &mut self.y[word],
+            X_BASE..X_END => &mut self.x[word],
+            _ => return None,
+        })
+    }
+
+    /// `M'`, the modulus's word for the Montgomery steps.
+    pub(crate) fn m_dash(&mut self) -> &mut u32 {
+        &mut self.m_dash
+    }
+
+    /// Whether the memories hold their zeros after a reset.
+    pub(crate) fn clean(&self) -> bool {
+        self.clean
+    }
+
+    /// Whether a calculation has ended since [`Rsa::clear`].
+    pub(crate) fn done(&self) -> bool {
+        self.int_raw
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.int_raw = false;
+    }
+
     /// Whether an RSA calculation is currently running at `now`.
     pub(crate) fn busy(&self, now: Tick) -> bool {
         self.pending.as_ref().is_some_and(|op| now < op.done_at)
@@ -177,10 +239,7 @@ impl Rsa {
     pub(crate) fn read(&mut self, now: Tick, offset: u32) -> Option<u32> {
         self.settle(now);
         Some(match offset {
-            M_BASE..M_END => self.m[((offset - M_BASE) / 4) as usize],
-            Z_BASE..Z_END => self.z[((offset - Z_BASE) / 4) as usize],
-            Y_BASE..Y_END => self.y[((offset - Y_BASE) / 4) as usize],
-            X_BASE..X_END => self.x[((offset - X_BASE) / 4) as usize],
+            M_BASE..X_END => self.memory(offset)?,
             M_DASH => self.m_dash,
             LENGTH => self.length,
             QUERY_CLEAN => u32::from(self.clean),
@@ -203,33 +262,21 @@ impl Rsa {
         value: u32,
     ) -> Result<bool, &'static str> {
         self.settle(now);
+        if let Some(word) = self.memory_mut(offset) {
+            *word = value;
+            return Ok(true);
+        }
         match offset {
-            M_BASE..M_END => self.m[((offset - M_BASE) / 4) as usize] = value,
-            Z_BASE..Z_END => self.z[((offset - Z_BASE) / 4) as usize] = value,
-            Y_BASE..Y_END => self.y[((offset - Y_BASE) / 4) as usize] = value,
-            X_BASE..X_END => self.x[((offset - X_BASE) / 4) as usize] = value,
             M_DASH => self.m_dash = value,
             LENGTH => self.length = value & 0x7f,
             CONSTANT_TIME => self.constant_time = value & 1 != 0,
             SEARCH_OPEN => self.search_open = value & 1 != 0,
             SEARCH_POS => self.search_pos = value & 0xfff,
             INT_ENA => self.int_ena = value & 1 != 0,
-            CLEAR_INT => {
-                if value & 1 != 0 {
-                    self.int_raw = false;
-                }
-            }
+            CLEAR_INT if value & 1 != 0 => self.clear(),
+            CLEAR_INT => {}
             MODEXP_START | MOD_MULT_START | MULT_START if value & 1 != 0 => {
-                if !self.active {
-                    return Err("power_down");
-                }
-                if !self.clean {
-                    return Err("not_clean");
-                }
-                if self.pending.is_some() {
-                    return Ok(true);
-                }
-                self.start(now, apb_ticks, offset)?;
+                self.begin(now, apb_ticks, self.op(offset))?;
             }
             MODEXP_START | MOD_MULT_START | MULT_START | QUERY_CLEAN | QUERY_IDLE | DATE => {}
             _ => return Ok(false),
@@ -237,25 +284,64 @@ impl Rsa {
         Ok(true)
     }
 
-    fn start(&mut self, now: Tick, apb_ticks: u64, op: u32) -> Result<(), &'static str> {
+    /// The calculation a store to the start register at `offset` asks for, `None` for a length it
+    /// does not have.
+    fn op(&self, offset: u32) -> Option<Op> {
+        let n = self.length as usize + 1;
+        match offset {
+            // TRM §20.3.3: RSA_LENGTH_REG = 2*n - 1 (odd, 1..=127), X in X_MEM[0..n],
+            // Y in Z_MEM[n..2n], result Z in Z_MEM[0..2n].
+            MULT_START => n.is_multiple_of(2).then_some(Op::Mult { n: n / 2 }),
+            MOD_MULT_START => Some(Op::ModMult { n }),
+            _ => {
+                let max_bit = 32 * n - 1;
+                Some(Op::ModExp {
+                    n,
+                    top_bit: if self.search_open {
+                        (self.search_pos as usize).min(max_bit)
+                    } else {
+                        max_bit
+                    },
+                    constant_time: self.constant_time,
+                })
+            }
+        }
+    }
+
+    /// Starts `op` at `now`, unless a calculation runs. `None` is a length the block does not have.
+    pub(crate) fn begin(
+        &mut self,
+        now: Tick,
+        apb_ticks: u64,
+        op: Option<Op>,
+    ) -> Result<(), &'static str> {
+        if !self.active {
+            return Err("power_down");
+        }
+        if !self.clean {
+            return Err("not_clean");
+        }
+        if self.pending.is_some() {
+            return Ok(());
+        }
         let mut result = [0u32; MAX_WORDS];
-        let (words, cycles) = match op {
-            MULT_START => {
-                // TRM §20.3.3: RSA_LENGTH_REG = 2*n - 1 (odd, 1..=127), X in X_MEM[0..n],
-                // Y in Z_MEM[n..2n], result Z in Z_MEM[0..2n].
-                let total = (self.length as usize) + 1;
-                if !(2..=MAX_WORDS).contains(&total) || !total.is_multiple_of(2) {
-                    return Err("length");
-                }
-                let n = total / 2;
+        let (words, cycles) = match op.ok_or("length")? {
+            Op::Mult { n } => {
+                let total = 2 * n;
                 math::mul(&self.x[..n], &self.z[n..total], &mut result[..total]);
                 (total, mac_cycles(n))
             }
-            MOD_MULT_START => {
-                let n = (self.length as usize) + 1;
-                if n > MAX_WORDS {
-                    return Err("length");
-                }
+            Op::Montgomery { n } => {
+                math::mont_mul(
+                    &self.x[..n],
+                    &self.z[..n],
+                    &self.m[..n],
+                    self.m_dash,
+                    &mut result[..n],
+                );
+                (n, mac_cycles(n))
+            }
+            Op::ModMult { n } => {
                 math::mod_mult(
                     &self.x[..n],
                     &self.y[..n],
@@ -266,17 +352,11 @@ impl Rsa {
                 );
                 (n, 2 * mac_cycles(n))
             }
-            MODEXP_START => {
-                let n = (self.length as usize) + 1;
-                if n > MAX_WORDS {
-                    return Err("length");
-                }
-                let max_bit = 32 * n - 1;
-                let top_bit = if self.search_open {
-                    (self.search_pos as usize).min(max_bit)
-                } else {
-                    max_bit
-                };
+            Op::ModExp {
+                n,
+                top_bit,
+                constant_time,
+            } => {
                 math::mod_exp(
                     &self.x[..n],
                     &self.y[..n],
@@ -287,7 +367,7 @@ impl Rsa {
                     &mut result[..n],
                 );
                 let bits = (top_bit + 1) as u64;
-                let mults = if self.constant_time {
+                let mults = if constant_time {
                     bits
                 } else {
                     math::popcount_up_to(&self.y[..n], top_bit) as u64
@@ -295,7 +375,6 @@ impl Rsa {
                 let stages = 3u64.saturating_add(bits).saturating_add(mults);
                 (n, stages.saturating_mul(mac_cycles(n)))
             }
-            _ => unreachable!("start op"),
         };
 
         let done_at = Tick(now.0.saturating_add(cycles.saturating_mul(apb_ticks)));

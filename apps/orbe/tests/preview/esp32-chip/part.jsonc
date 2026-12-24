@@ -1,0 +1,86 @@
+// The classic ESP32 as a bare chip, for the runs in apps/orbe/tests/preview/esp32.rs. The pins are
+// numbered in their order here, not by a package. The electrical values are ESP32 Series Datasheet
+// v5.3's at 3.3 V and 25 C, and the
+// radio's currents the ESP32-WROOM-32E Datasheet v2.1's.
+{
+  "format": 14,
+  "part": "esp32-chip",
+  "version": "0.1.0",
+  "title": "ESP32",
+  "license": "MIT",
+  "pins": {
+    "VCC": [1], "GND": [2], "CHIP_PU": [3], "GPIO0": [4], "GPIO1": [5], "GPIO2": [6],
+    "GPIO3": [7], "GPIO4": [8], "GPIO5": [9], "GPIO12": [10], "GPIO13": [11], "GPIO14": [12],
+    "GPIO15": [13], "GPIO16": [14], "GPIO17": [15], "GPIO18": [16], "GPIO19": [17], "GPIO21": [18],
+    "GPIO22": [19], "GPIO23": [20], "GPIO25": [21], "GPIO26": [22], "GPIO27": [23], "GPIO32": [24],
+    "GPIO33": [25], "GPIO34": [26], "GPIO35": [27], "GPIO36": [28], "GPIO37": [29], "GPIO38": [30],
+    "GPIO39": [31],
+  },
+  "params": {
+    "rom": { "file": "elf", "as": "blob", "required": true, "sets": "/rom" },
+    "bootloader": { "file": "bin", "as": "blob", "required": true, "sets": "/firmware/flash/0" },
+    "partitions": { "file": "bin", "as": "blob", "required": true, "sets": "/firmware/flash/1" },
+    "app": { "file": "bin", "as": "blob", "required": true, "sets": "/firmware/flash/2" },
+  },
+  "model": {
+    "kind": "esp32",
+    "pin_capacitance": { "value": 2e-12, "unit": "F", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, CIN, pin capacitance, 2 pF", "basis": "typical" } } },
+    "firmware": { "flash": [{ "offset": 4096 }, { "offset": 32768 }, { "offset": 65536 }] },
+    "output": {
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "the high stage as a resistance from VCC" } } },
+      "high_resistance": { "value": 16.5, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-3: IOH 40 mA typical at VOH >= 2.64 V in the VDD3P3_CPU and VDD3P3_RTC domains, VDD = 3.3 V and the drive strength at its most, so 0.66 V / 40 mA" } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "the low stage as a resistance into GND" } } },
+      "low_resistance": { "value": 17.68, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-3: IOL 28 mA typical at VOL = 0.495 V, so 0.495 V / 28 mA" } } },
+    },
+    "sdio_high_resistance": { "value": 33.0, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-3: IOH 20 mA typical at VOH >= 2.64 V in the VDD_SDIO domain, so 0.66 V / 20 mA" } } },
+    "pull_up_resistance": { "value": 45000.0, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, RPU", "basis": "typical" } } },
+    "pull_down_resistance": { "value": 45000.0, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, RPD", "basis": "typical" } } },
+    "leakage_resistance": { "value": 66000000.0, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-3: IIH and IIL at most 50 nA, so 3.3 V / 50 nA" } } },
+    "input_threshold": {
+      "low": { "value": 0.25, "unit": "1", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, VIL at most 0.25 x VDD", "basis": "max" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so this is the midpoint of its guaranteed low and high." } } } },
+      "high": { "value": 0.75, "unit": "1", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, VIH at least 0.75 x VDD", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so this is the midpoint of its guaranteed low and high." } } } },
+    },
+    "draw": {
+      "off": { "value": 1e-6, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, power off, CHIP_PU low, 1 uA", "basis": "typical" } } },
+      "light_sleep": { "value": 0.0008, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Light-sleep, 0.8 mA", "basis": "typical" } } },
+      "deep_sleep": { "value": 1e-5, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Deep-sleep, RTC timer + RTC memory, 10 uA", "basis": "typical" } } },
+      "wifi_rx": { "value": 0.112, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, RX 802.11b/g/n, 20 MHz, peak 112 mA", "basis": "typical" } } },
+      "wifi_tx": {
+        "dsss": { "value": 0.379, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, TX 802.11b, 20 MHz, 1 Mbps, 19.5 dBm, peak 379 mA at a 100% duty cycle", "basis": "typical" } } },
+        "ofdm": { "value": 0.276, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, TX 802.11g, 20 MHz, 54 Mbps, 15 dBm, peak 276 mA at a 100% duty cycle", "basis": "typical" } } },
+        "ht": { "value": 0.258, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, TX 802.11n, 20 MHz, MCS7, 13 dBm, peak 258 mA at a 100% duty cycle", "basis": "typical" } } },
+      },
+      "cpu": {
+        "mhz_40": {
+          "idle": { "value": 0.0165, "unit": "A", "source": { "estimate": { "note": "The sheet has no 40 MHz row, so this goes on down the line from its 160 MHz and 80 MHz ones." } } },
+          "one_core": { "value": 0.0205, "unit": "A", "source": { "estimate": { "note": "The sheet has no 40 MHz row, so this goes on down the line from its 160 MHz and 80 MHz ones." } } },
+          "two_cores": { "value": 0.0245, "unit": "A", "source": { "estimate": { "note": "The sheet has no 40 MHz row, so this goes on down the line from its 160 MHz and 80 MHz ones." } } },
+        },
+        "mhz_80": {
+          "idle": { "value": 0.02, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 80 MHz, dual-core chips, 20 mA to 31 mA, the low end, taken as both cores idle", "basis": "typical" } } },
+          "one_core": { "value": 0.0255, "unit": "A", "source": { "estimate": { "note": "The sheet gives a range and no row for one core, so this is halfway along Table 4-2's 80 MHz range." } } },
+          "two_cores": { "value": 0.031, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 80 MHz, dual-core chips, 20 mA to 31 mA, the high end, taken as both cores running", "basis": "typical" } } },
+        },
+        "mhz_160": {
+          "idle": { "value": 0.027, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 160 MHz, dual-core chips, 27 mA to 44 mA, the low end, taken as both cores idle", "basis": "typical" } } },
+          "one_core": { "value": 0.0355, "unit": "A", "source": { "estimate": { "note": "The sheet gives a range and no row for one core, so this is halfway along Table 4-2's 160 MHz range." } } },
+          "two_cores": { "value": 0.044, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 160 MHz, dual-core chips, 27 mA to 44 mA, the high end, taken as both cores running", "basis": "typical" } } },
+        },
+        "mhz_240": {
+          "idle": { "value": 0.03, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 240 MHz, dual-core chips, 30 mA to 68 mA, the low end, taken as both cores idle", "basis": "typical" } } },
+          "one_core": { "value": 0.049, "unit": "A", "source": { "estimate": { "note": "The sheet gives a range and no row for one core, so this is halfway along Table 4-2's 240 MHz range." } } },
+          "two_cores": { "value": 0.068, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 240 MHz, dual-core chips, 30 mA to 68 mA, the high end, taken as both cores running", "basis": "typical" } } },
+        },
+      },
+    },
+    "ratings": {
+      "pin_current": { "value": 0.04, "unit": "A", "characterized": true, "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, IOH 40 mA at VOH >= 2.64 V, the largest pin load the sheet characterizes", "basis": "typical" } } },
+      "sdio_current": { "value": 0.02, "unit": "A", "characterized": true, "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, IOH 20 mA at VOH >= 2.64 V in the VDD_SDIO domain, which powers GPIO16 and GPIO17", "basis": "typical" } } },
+      "sink_current": { "value": 0.028, "unit": "A", "characterized": true, "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, IOL 28 mA at VOL 0.495 V", "basis": "typical" } } },
+      "supply_current": { "value": 1.2, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-1, cumulative IO output current, 1200 mA; VCC and GND carry it here", "basis": "absolute_max" } } },
+      "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, VIH at most VDD + 0.3 V and VIL at least -0.3 V", "basis": "absolute_max" } } },
+      "supply_voltage": { "value": 3.6, "unit": "V", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-1, voltage on the power supply pins, -0.3 V to 3.6 V", "basis": "absolute_max" } } },
+      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-2, 3.0 V with a 3.3 V flash", "basis": "min" } }, "typical": { "value": 3.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so this is its guaranteed minimum." } } } },
+    },
+  },
+}
