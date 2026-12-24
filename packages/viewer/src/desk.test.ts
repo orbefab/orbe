@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { CARD_MIN_PX, type CardId, chips, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, type Seen, shows, squeezed, type Surface, TITLE_PX, titleAction, withoutInputs } from "./desk";
+import { CARD_MIN_PX, type CardId, chips, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, type Seen, shows, squeezed, type Surface, TITLE_PX, titleAction, without } from "./desk";
 
 const run = (desk: Desk, ...actions: DeskAction[]) => actions.reduce(deskReducer, desk);
 const openCards = (desk: Desk) => Object.entries(desk.cards).filter(([, state]) => state !== "closed").map(([card]) => card);
@@ -36,8 +36,8 @@ test("Serial opening by itself on a phone does not cover the card a person has u
 
 test("a scene with nothing to set shows no Inputs card, and the saved desk keeps it", () => {
   const desk = run(defaultDesk("cli"), { type: "raise", card: "inputs" }, { type: "raise", card: "probes" });
-  expect(openCards(withoutInputs(desk))).toEqual(["probes"]);
-  expect(phoneCard(run(withoutInputs(desk), { type: "close", card: "probes" }))).toBeNull();
+  expect(openCards(without(desk, "inputs"))).toEqual(["probes"]);
+  expect(phoneCard(run(without(desk, "inputs"), { type: "close", card: "probes" }))).toBeNull();
   expect(openCards(desk)).toEqual(["probes", "inputs"]);
 });
 
@@ -107,7 +107,7 @@ test("a saved desk comes back whole, the selected part too, and anything else fa
     part: "closed",
     serial: "closed",
     first: "inputs",
-    count: 6,
+    count: 7,
   });
 });
 
@@ -178,7 +178,7 @@ test("a chip on a card the stage folds to its title reads unpressed, and one pre
 });
 
 describe("the chips", () => {
-  const nothing: Seen = { printed: false, warned: false, diagnosed: false, settable: false, networked: false, probes: 0 };
+  const nothing: Seen = { printed: false, warned: false, diagnosed: false, settable: false, networked: false, probes: 0, tested: false };
   const shown = (surface: Surface, seen: Partial<Seen> = {}, open: CardId[] = []) =>
     chips(open.reduce((desk, card) => deskReducer(desk, { type: "raise", card }), defaultDesk(surface)), surface, { ...nothing, ...seen });
 
@@ -208,6 +208,11 @@ describe("the chips", () => {
 
   test("shows Network once a board did something on one", () => {
     expect(shown("site", { networked: true })).toEqual(["network"]);
+  });
+
+  test("shows Test first once the session says what the last run found", () => {
+    expect(shown("cli", { tested: true, printed: true })).toEqual(["test", "serial", "probes"]);
+    expect(shown("site", { printed: true })).not.toContain("test");
   });
 
   test("shows Probes on the site once one is pinned", () => {

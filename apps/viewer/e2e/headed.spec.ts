@@ -42,6 +42,8 @@ const WORST_CELL = 80;
 const RING = ".scratch/headed-ring";
 /** The first target with its LED on 5 V through too little resistance. */
 const BURNING = ".scratch/headed-burning";
+/** The first target as a project whose tests the page follows. */
+const TESTED = ".scratch/headed-tested";
 
 /** Damping on or off. Off, the camera stops where a drag leaves it. */
 function damping(page: Page, on: boolean): Promise<void> {
@@ -606,6 +608,84 @@ test.describe("live session", () => {
       }
     });
   }
+
+  test("the page follows the last test run by itself, and the Test card points at a part no test read", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const text = readFileSync(join(REPO, SCENE), "utf8");
+    blockCopy("blocks/nano-button-led", TESTED, ["build/button.ino.hex"], text);
+    const at = (name: string) => join(REPO, TESTED, name);
+    mkdirSync(at("tests"));
+    mkdirSync(at("firmware/button"), { recursive: true });
+    copyFileSync(join(REPO, "blocks/nano-button-led/firmware/button/button.ino"), at("firmware/button/button.ino"));
+    // The project keeps the board itself, so its own two lights are read too.
+    const presses = "open\nstep 100ms\npress @btn1\nstep 20ms\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\nexpect no diagnostics\n";
+    writeFileSync(at("tests/a.test"), `${presses}expect @led1 lit\n`);
+    writeFileSync(at("orbe.jsonc"), '{ "format": 1 }\n');
+    const run = () => orbe("test", TESTED);
+    const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
+    const context = await browser.newContext({ viewport: VIEW });
+    try {
+      const opened = orbe("open", `${TESTED}/scene.jsonc`, "--session", name);
+      expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+      await page.goto("about:blank");
+      const watch = await context.newPage();
+      await watch.goto(session.url ?? "");
+      const label = watch.getByTestId("chip-test").getByTestId("test-label");
+      const says = (text: string) => expect(label).toHaveText(text, { timeout: 30_000 });
+      await says("not run yet");
+      expect(run().ok).toBe(true);
+      await says("clean");
+      await expect(watch.getByTestId("test-status")).toHaveText("Last test: clean");
+      await shot(watch, "headed-tested-clean");
+
+      writeFileSync(at("firmware/button/button.ino"), "void setup() {}\nvoid loop() {}\n");
+      await says("out of date");
+      await shot(watch, "headed-tested-out-of-date");
+
+      writeFileSync(at("tests/a.test"), presses);
+      expect(run().ok).toBe(true);
+      await says("led1 never checked");
+      await watch.getByTestId("chip-test").focus();
+      await watch.keyboard.press("Enter");
+      const card = watch.getByTestId("test-card");
+      await expect(card.getByTestId("test-ago")).toHaveText("just now");
+      const part = card.getByRole("button", { name: "Point at led1" });
+      await part.click();
+      const mark = watch.getByTestId("pointed-part");
+      await expect(mark).toBeVisible();
+      await viewSettled(watch);
+      const middle = await watch.evaluate(() => {
+        const { scene, camera, size } = window.orbeViewer.get();
+        const at = camera.position.clone();
+        scene.getObjectByName("@led1").children[0].getWorldPosition(at);
+        at.project(camera);
+        return { x: ((at.x + 1) / 2) * size.width, y: ((1 - at.y) / 2) * size.height };
+      });
+      const box = await mark.boundingBox();
+      expect(box !== null && middle.x > box.x && middle.x < box.x + box.width && middle.y > box.y && middle.y < box.y + box.height, JSON.stringify({ middle, box })).toBe(true);
+      await shot(watch, "headed-tested-never-checked");
+      await part.click();
+      await expect(mark).toHaveCount(0);
+
+      writeFileSync(at("scene.jsonc"), text.replace('"resistance": "220"', '"resistance": "10"'));
+      await says("out of date");
+      expect(orbe("open", `${TESTED}/scene.jsonc`, "--session", name).ok).toBe(true);
+      expect(run().ok).toBe(false);
+      await expect(label).toHaveAttribute("data-state", "problems", { timeout: 30_000 });
+      await expect(card).toContainText("rating.current");
+      await shot(watch, "headed-tested-problems");
+      await watch.setViewportSize({ width: 390, height: 844 });
+      await expect(card).toBeVisible();
+      await expect(watch.getByTestId("chip-test")).toBeInViewport({ ratio: 1 });
+      await viewSettled(watch);
+      await shot(watch, "headed-tested-problems-390");
+    } finally {
+      await context.close();
+      await page.goto(session.url ?? "");
+      await page.waitForSelector('[data-testid="state"]', { timeout: 30_000 });
+      rmSync(join(REPO, TESTED), { recursive: true, force: true });
+    }
+  });
 
   test("the session refused no command the page sent", async () => {
     expect(await textOf(page, "errors")).toBeNull();

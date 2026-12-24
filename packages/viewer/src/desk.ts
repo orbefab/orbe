@@ -5,7 +5,7 @@
 
 import type { Ref } from "./protocol";
 
-export type CardId = "part" | "probes" | "inputs" | "serial" | "warnings" | "network";
+export type CardId = "part" | "probes" | "inputs" | "serial" | "warnings" | "network" | "test";
 export type Rail = "left" | "right";
 /** A folded card shows only its title bar. */
 export type CardState = "closed" | "open" | "folded";
@@ -28,12 +28,13 @@ export const CARDS: Readonly<Record<CardId, CardInfo>> = {
   serial: { title: "Serial", rail: "left", stream: true },
   warnings: { title: "Warnings", rail: "left", stream: false },
   network: { title: "Network", rail: "left", stream: true },
+  test: { title: "Test", rail: "left", stream: false },
 };
 
 export const CARD_IDS = Object.keys(CARDS) as readonly CardId[];
 
 /** The cards the bar has a chip for, in their order. A click on a part opens the Part card. */
-const CHIPS: readonly CardId[] = ["serial", "warnings", "inputs", "probes", "network"];
+const CHIPS: readonly CardId[] = ["test", "serial", "warnings", "inputs", "probes", "network"];
 
 /** What the circuit has given the cards since its scene opened. */
 export interface Seen {
@@ -48,6 +49,8 @@ export interface Seen {
   /** A board did something on the network. */
   readonly networked: boolean;
   readonly probes: number;
+  /** The session says what the last test run found, or that none ran. */
+  readonly tested: boolean;
 }
 
 /** The chips the bar shows, in their order: a card that holds something, and one that is up. A
@@ -56,6 +59,7 @@ export interface Seen {
 export function chips(desk: Desk, surface: Surface, seen: Seen): CardId[] {
   const own = surface === "cli";
   const holds: Readonly<Partial<Record<CardId, boolean>>> = {
+    test: seen.tested,
     serial: seen.printed,
     warnings: seen.warned || (own && seen.diagnosed),
     inputs: seen.settable,
@@ -254,8 +258,8 @@ export function crowded(desk: Desk, between: number, rail: number): ReadonlySet<
   return new Set(latest(left) > latest(right) ? right : left);
 }
 
-/** `desk` as a scene with nothing to set shows it: with no Inputs card. */
-export const withoutInputs = (desk: Desk): Desk => (desk.cards.inputs === "closed" ? desk : withCard(desk, "inputs", "closed"));
+/** `desk` with no `card`, as a scene that gives the card nothing shows it. */
+export const without = (desk: Desk, card: CardId): Desk => (desk.cards[card] === "closed" ? desk : withCard(desk, card, "closed"));
 
 /** The one card a phone shows: the latest raised that is not closed. */
 export function phoneCard(desk: Desk): CardId | null {
