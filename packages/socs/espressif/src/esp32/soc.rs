@@ -31,6 +31,7 @@ use super::records::Record;
 use super::rom::Rom;
 use super::rsa::{self, Rsa};
 use super::rtc::{self, ResetCause, Rtc};
+use super::sensors::Sensors;
 use super::sha::{self, Sha};
 use super::timers::{self, Group};
 use super::uart::{self, Clocks, Uart};
@@ -122,6 +123,8 @@ pub(crate) struct Soc {
     analog: Analog,
     /// The Wi-Fi radio, on a chip built with it.
     radio: Option<Box<Radio>>,
+    /// The chip's readings of itself, which its radio's PHY makes too.
+    sensors: Option<Sensors>,
     timers: [Group; 2],
     pins: Pins,
     matrix: Matrix,
@@ -198,6 +201,7 @@ impl Soc {
             adc: Adc::new(),
             analog: Analog::default(),
             radio: None,
+            sensors: None,
             timers: [0, 1].map(|index| Group::new(index, Tick(0), RESET_CLOCK.apb())),
             shown: std::array::from_fn(|pad| (pins.drive(pad as u8), pins.weaker(pad as u8))),
             pins,
@@ -534,6 +538,7 @@ impl Soc {
         let rtc = |register| self.kept.read(register).expect("a kept register");
         self.radio = Some(Box::new(wifi::radio(now, rtc)));
         self.analog = Analog::new(true);
+        self.sensors = Some(Sensors::default());
     }
 
     /// The Wi-Fi radio, on a chip built with it.
@@ -892,6 +897,7 @@ impl Soc {
             _ => None,
         }
         .or_else(|| wifi::read(self.radio.as_deref_mut()?, now, addr))
+        .or_else(|| self.sensors.as_ref()?.load(addr))
         .or_else(|| self.kept.read(addr))
         .ok_or_else(|| blocks::unkept(addr))
     }
@@ -1023,6 +1029,7 @@ impl Soc {
             _ => None,
         }
         .or_else(|| self.write_radio(now, addr, value))
+        .or_else(|| told(self.sensors.as_mut()?.store(addr, value)))
         .or_else(|| {
             let crashed = panicked(self.recorded());
             let stored = self.kept.write(addr, value);
@@ -1053,6 +1060,12 @@ impl Soc {
     fn write_radio(&mut self, now: Tick, addr: u32, value: u32) -> Option<Result<(), Why>> {
         let before = self.on_radio();
         let radio = self.radio.as_deref_mut()?;
+        if self.adc.on_test_input() && wifi::measures(radio, addr, value) {
+            let sensors = self.sensors.as_mut().expect("a chip with its radio");
+            if !sensors.reads_supply(radio.rf_on()) {
+                return Some(Err(adc::TEST.into()));
+            }
+        }
         let byte = sram_byte(&self.memory);
         match wifi::write(radio, now, addr, value, byte) {
             Store::Unkept => return None,
@@ -1390,6 +1403,9 @@ impl Soc {
                     self.rtc.note_reset(id, ResetCause::SoftwareCpu);
                     if id == CoreId::Pro {
                         self.flash.restart(now);
+                        if let Some(sensors) = &mut self.sensors {
+                            sensors.restart();
+                        }
                     }
                 }
             }

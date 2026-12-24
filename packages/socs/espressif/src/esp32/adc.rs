@@ -70,10 +70,17 @@ const DIG_FORCE: [u32; 2] = [1 << 27, 1 << 28];
 const PWDET_FORCE: [u32; 2] = [0, 1 << 27];
 const SAMPLE_NUM: u32 = 0xff << 19;
 const FORCE_XPD_SAR: u32 = 0x3 << 18;
-/// The ULP's two start bits, `SAR1_STOP`, `SAR2_STOP`, `SAR2_PWDET_EN` and `SAR2_EN_TEST`.
+/// The ULP's two start bits, `SAR1_STOP`, `SAR2_STOP`, `SAR2_PWDET_EN` and `SAR2_EN_TEST`, which
+/// connects ADC2 to the chip's own supply or its reference voltage.
 const ULP_START: u32 = 0x3 << 8;
 const STOPS: [u32; 2] = [1 << 23, 1 << 22 | 1 << 24];
 const EN_TEST: u32 = 1 << 4;
+/// The refusal of a reading of ADC2's test input. The bootloader connects it too, for noise to seed
+/// the random numbers with, and reads nothing.
+pub(crate) const TEST: Refused = Refused::Setting(
+    "the ADC (SENS)",
+    "a reading of the chip's own supply or reference voltage",
+);
 const EN_PAD_FORCE: u32 = 1 << 31;
 const EN_PAD_SHIFT: u32 = 19;
 const MEAS_START_FORCE: u32 = 1 << 18;
@@ -211,6 +218,11 @@ impl Adc {
         self.words[index(offset).expect("a kept register")]
     }
 
+    /// Whether ADC2 is on its test input.
+    pub(crate) fn on_test_input(&self) -> bool {
+        self.word(START_FORCE) & EN_TEST != 0
+    }
+
     fn converts(&self, unit: usize, now: Tick) -> bool {
         self.last[unit].is_some_and(|last| now < last.end)
     }
@@ -293,6 +305,10 @@ impl Adc {
             ),
             (channel >= CHANNELS[unit].len(), "a channel with no pin"),
             (
+                unit == 1 && force & EN_TEST != 0,
+                "a conversion of the reference voltage",
+            ),
+            (
                 read & DIG_FORCE[unit] != 0,
                 "a conversion for the digital controller",
             ),
@@ -301,10 +317,6 @@ impl Adc {
                 "a conversion of ADC2 while the radio has it",
             ),
             (force & STOPS[unit] != 0, "a stopped conversion"),
-            (
-                unit == 1 && force & EN_TEST != 0,
-                "a conversion of the reference voltage",
-            ),
             (
                 wait2 & FORCE_XPD_SAR != FORCE_XPD_SAR,
                 "a use with its power off",

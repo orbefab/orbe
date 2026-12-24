@@ -33,6 +33,7 @@ mod rmt;
 mod rom;
 mod rsa;
 mod rtc;
+mod sensors;
 mod sha;
 mod soc;
 mod spi;

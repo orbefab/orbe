@@ -10,6 +10,8 @@
 
 use super::blocks::Refused;
 
+/// `RTC_CNTL_ANA_CONF_REG`, with `RTC_CNTL_PLLA_FORCE_PU` in bit 24.
+pub(crate) const ANA_CONF: u32 = 0x3ff4_8030;
 /// `RTC_CNTL_PWC_REG`, which has each part of the RTC keep or lose its power in a sleep.
 pub(crate) const PWC: u32 = 0x3ff4_8080;
 /// `RTC_CNTL_DIG_PWC_REG`, with `RTC_CNTL_DG_WRAP_PD_EN`, which a deep sleep sets, in bit 31.
@@ -79,7 +81,7 @@ const ROWS: &[Row] = &[
     free(0x3ff4_6090, 0),
     // RTC_CNTL: wait times, words software keeps, regulators and power domains.
     free(0x3ff4_8024, 0x1416_0a08),
-    free(0x3ff4_8030, 0x0080_0000),
+    but(ANA_CONF, 0x0080_0000, 1 << 24, "the audio PLL (APLL)"),
     free(0x3ff4_804c, 0),
     free(0x3ff4_8050, 0),
     free(0x3ff4_8054, 0),
