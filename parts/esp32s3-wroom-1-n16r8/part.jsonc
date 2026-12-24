@@ -18,7 +18,7 @@
 {
   "format": 7,
   "part": "esp32s3-wroom-1-n16r8",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "title": "ESP32-S3-WROOM-1-N16R8",
   "summary": "Espressif ESP32-S3-WROOM-1-N16R8 module, 18 x 25.5 mm: an ESP32-S3 with 16 MB of flash, 8 MB of octal PSRAM and a PCB antenna.",
   "tags": ["microcontroller", "esp32-s3", "module"],
@@ -28,7 +28,7 @@
     "ESP32-S3 Series Datasheet v2.2": "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf"
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-WROOM-1-N16R8", "datasheet": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8" },
-  "uses": { "capacitor-0603": "0.2.0", "esp32s3-qfn56": "0.2.8" },
+  "uses": { "capacitor-0603": "0.2.0", "esp32s3-qfn56": "0.2.9" },
   "params": {
     "app": {},
     "partitions": {}
@@ -133,6 +133,7 @@
     { "what": "PSRAM", "why": "The real N16R8 has 8 MB of octal PSRAM, and the simulated module has none, so an app built with PSRAM=opi stops at boot with chip.flash_command." },
     { "what": "GPIOs the module does not bring out", "why": "The real module keeps some chip pins inside for its flash and PSRAM, and the simulation leaves those pins unconnected." },
     { "what": "crystal, flash, PSRAM and RF passives", "why": "The real module carries a crystal, RF matching parts and supply filters, and the simulated module runs from a fixed 40 MHz clock without them." },
+    { "what": "time to read flash", "why": "The real module waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
     { "what": "flash and PSRAM current", "why": "The real module's flash and octal PSRAM draw supply current of their own, and the simulated module draws only the chip's." },
     { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." }
   ]

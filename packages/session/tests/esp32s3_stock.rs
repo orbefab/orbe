@@ -876,6 +876,34 @@ fn a_stock_sketch_configures_rtc_pads_with_no_diagnostics() {
     );
 }
 
+/// The sketch leaves GPIO0 on `pinMode(0, INPUT)`, with no pull of the chip's own. The board's
+/// upload circuit holds the idle pin near 3 V, so it reads high again after a press of BOOT. The
+/// levels are those of the schematic's Q1, Q2, R10 and R12 wired to the bridge's idle DTR and RTS.
+#[test]
+fn the_devkitc_boot_button_reads_high_again_after_a_press() {
+    play(
+        "esp32s3-stock-rtcio",
+        &[
+            r#"step --until serial contains "ready" --timeout 1s"#,
+            "step 10ms",
+            "expect @board.GPIO0 high",
+            "expect @board.GPIO0 > 2.95V",
+            "expect @board.GPIO0 < 2.96V",
+            "press @board.sw_boot",
+            "step 20ms",
+            "expect @board.GPIO0 low",
+            "expect @board.sw_boot.i > 7.43mA",
+            "expect @board.sw_boot.i < 7.57mA",
+            "release @board.sw_boot",
+            "step 20ms",
+            "expect @board.GPIO0 high",
+            "expect @board.GPIO0 > 2.95V",
+            "expect @board.GPIO0 < 2.96V",
+            "expect no diagnostics",
+        ],
+    );
+}
+
 /// Opens `fixture` with `scene` replacing its `scene.jsonc`. A stick below its 3.7 V minimum
 /// supply, from 3.3 V or unpowered, warns `rating.supply_low` on its pixels, an unpowered one
 /// warns `rating.voltage` on the DIN the board holds above it, one with its 5V open warns

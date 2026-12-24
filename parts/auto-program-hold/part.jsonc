@@ -1,0 +1,24 @@
+// What an idle auto-program circuit does to GPIO0 of an ESP32 board, as one part. On the board DTR
+// and RTS of the USB bridge idle high. DTR feeds the emitter of Q2, RTS feeds its base through 10k,
+// and its collector is on GPIO0. The base-collector junction then conducts, and Q2, run backwards,
+// passes most of the current from DTR. So the pin sees a junction in series with the base's
+// resistance divided by the reverse gain. Unlisted: a board wires it from 3V3 to GPIO0.
+{
+  "format": 5, "part": "auto-program-hold", "version": "0.1.0", "title": "Auto-program circuit's hold on GPIO0 (internal)", "license": "MIT OR Apache-2.0",
+  "summary": "Unlisted stand-in for the transistor and resistor that hold an idle GPIO0 near 3 V on an ESP32 board with a CP2102N.",
+  "tags": ["esp32", "boot", "gpio0", "pull-up"],
+  "docs": { "Leshan Radio L8050QLT1G Rev.D Jun. 2023": "https://www.lrc.cn/Upload/PDF/Product/GPBJ/L8050QLT1G.pdf" },
+  "real": { "generic": true, "maker": "Leshan Radio Company", "number": "L8050QLT1G", "datasheet": "Leshan Radio L8050QLT1G Rev.D Jun. 2023" },
+  "pins": { "anode": [1], "cathode": [2] },
+  "model": {
+    "kind": "diode",
+    "saturation_current": { "value": 9.755e-14, "unit": "A", "source": { "closed_form": { "note": "npn-l8050-sot23 run backwards: IS x (1 - VBC / VAF + 1 / BR) = 9.476e-14 x (1 - 0.65 / 100 + 1 / 27.75), with VBC near 0.65 V" } } },
+    "emission_coefficient": { "value": 1.0, "unit": "1", "source": { "closed_form": { "note": "npn-l8050-sot23's reverse emission coefficient" } } },
+    "series_resistance": { "value": 353.8, "unit": "ohm", "source": { "closed_form": { "note": "10 kohm to the base, 100 ohm of cp2102n-qfn28's RTS and 4.3 ohm of the base, over 1 + the reverse gain: 10104.3 / (1 + 27.75 x (1 - 0.7 / 100))" } } },
+    "ratings": { "current": null, "power": null },
+  },
+  "not_simulated": [
+    { "what": "an upload", "why": "On a real board Q2 pulls GPIO0 low when an upload drives DTR low, and this part only holds the pin high." },
+    { "what": "capacitance", "why": "A real L8050 adds about 11 pF to GPIO0, and this part adds none." },
+  ],
+}

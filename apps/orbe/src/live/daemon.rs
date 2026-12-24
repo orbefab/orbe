@@ -965,10 +965,10 @@ fn unopened_timer(events: Sender<Event>, wait: Duration, reading: Arc<AtomicUsiz
 }
 
 /// `ORBE_TEST_IDLE_TIMEOUT`, which also caps `UNOPENED`, and `ORBE_TEST_READ_DELAY`, how long
-/// the process waits before it reads its first connection's request. A release build has
-/// neither switch.
+/// the process waits before it reads its first connection's request. `ORBE_TEST_LISTEN_WAIT` is
+/// how long `open` waits for the process to listen. A release build has none of these switches.
 #[cfg(debug_assertions)]
-fn test_duration(name: &str) -> Option<Duration> {
+pub(super) fn test_duration(name: &str) -> Option<Duration> {
     std::env::var(name)
         .ok()
         .and_then(|text| orbe_session::Duration::parse(&text).ok())
