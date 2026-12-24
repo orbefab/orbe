@@ -305,7 +305,7 @@
     { "what": "the USB diodes D1 and D7", "why": "The real board feeds 5V from either USB port through a Schottky, and the simulated one joins both straight, so two cables stop the run with solver.singular." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32-S3 into its bootloader for an upload, and the simulated board runs no upload." },
     { "what": "download boot", "pins": ["GPIO0"], "why": "Holding BOOT while RST releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
-    { "what": "Q2's pull on GPIO0", "pins": ["GPIO0"], "why": "On the real board Q2 and R12 hold an idle GPIO0 near 3 V. One diode with 354 ohm from 3V3 stands in for them, within 0.2% of a steady voltage at the pin. It leaves out the short current pulse Q2 adds when a contact pulls GPIO0 low, about 30 mA for under 1 us." },
+    { "what": "Q2's pull on GPIO0", "pins": ["GPIO0"], "why": "One diode with 354 ohm stands in for Q2 and R12, within 0.2% at rest. The real Q2 adds about 30 mA for under 1 us when a contact grounds the pin." },
     { "what": "Q1's pull on the reset pin", "pins": ["RST"], "why": "On the real board Q1 and R10 also pull RST up, so it rises faster and takes about 8 mA to hold low, and here only R5's 10k pulls it." },
     { "what": "time to read flash", "why": "The real board waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
     { "what": "parts the sheet shows and this board does not place", "why": "The real board also carries a red power LED and a few bridge parts, and the simulated board leaves them out." },
