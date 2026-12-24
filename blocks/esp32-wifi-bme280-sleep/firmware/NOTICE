@@ -1,0 +1,78 @@
+`build/sleeper.ino.bin`, `build/sleeper.ino.bootloader.bin` and
+`build/sleeper.ino.partitions.bin` are built from `firmware/sleeper/sleeper.ino` with Arduino
+CLI 1.5.1 and esp32:esp32 3.3.12, fqbn `esp32:esp32:esp32`. That is the ESP32 Dev Module
+defaults: 240 MHz, 4MB flash, the default partition table, QIO 80MHz, and the sketch on core 1.
+The sketch is copied into an empty temporary directory and compiled from there, with
+`SOURCE_DATE_EPOCH=1767225600` and `-ffile-prefix-map=$work=/src
+-ffile-prefix-map=$HOME/.arduino15=/arduino15` on the C, C++ and assembler flags. `$work` is
+that directory. The libraries below are unpacked into the `libraries` folder of `$user`, the
+folder `arduino-cli config get directories.user` prints, and
+`-ffile-prefix-map=$user/libraries=/libraries` joins those flags. The repo's script
+`packages/socs/espressif/scripts/esp32-arduino.sh --out "$out" firmware/sleeper` runs that
+build. Two such builds in different directories are the same bytes. The app is 1058240 bytes,
+96b1e78d118ea95eb1a7c06178fd6c99ea60144f0b9751912f61b08e7c8572ae. The ELF is
+a17b4deca4e178f79b026b315317340b4400f8f6434b62be807903f6c3b3fa76. The bootloader is 24992 bytes,
+47bbbfca119fe87190f63a67af9d85adff6433bcf3812ec92a9b9c9416a53ad1. It is ESP-IDF's second stage
+bootloader as the core ships it. The partition table is 3072 bytes,
+148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.
+
+The sketch links the Arduino-ESP32 core, with its WiFi, Network, HTTPClient,
+NetworkClientSecure, Wire and SPI libraries. The core is free software under the GNU Lesser
+General Public License, version 2.1 or any later version, whose text is in LICENSE-runtime. Its
+package is the one Arduino publishes as esp32:esp32 3.3.12. The sketch is under MIT or
+Apache-2.0, and those terms permit modifying the image and reverse engineering it to debug such
+modifications.
+
+The image also links Adafruit BME280 2.3.0, which is free software under the BSD 3-clause
+license (BSD-3-Clause). Its notice is in LICENSE-bme280. Its source is the archive at
+https://github.com/adafruit/Adafruit_BME280_Library/archive/refs/tags/2.3.0.tar.gz with SHA-256
+0dce42a4de868fdbf8792f710634679818aab6a3600b6acdecad907357db5379.
+
+The image also links Adafruit BusIO 1.17.4, which is free software under the MIT license. Its
+text is in LICENSE-busio. Its source is the archive at
+https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.4.tar.gz with SHA-256
+59efa3acd5466e381c1b0313d5f0e824832db1bb24e4e328667e12b7d235d56d.
+
+Adafruit_BME280.h includes the headers of Adafruit Unified Sensor 1.1.15 (Apache-2.0) during
+compilation, and the image holds none of its code. Its source is the archive at
+https://github.com/adafruit/Adafruit_Sensor/archive/refs/tags/1.1.15.tar.gz with SHA-256
+1763c21c969a74d69e4d29082c7458a2d474d51e5ad0e2c4803dda8e1c372d9a.
+
+The image also links ESP-IDF's components, the ones that core builds with, and Espressif's Wi-Fi
+and PHY libraries. They are under the Apache License 2.0, whose text is in LICENSE-apache, apart
+from the files whose headers name other terms. Among those, the FreeRTOS kernel is under the MIT
+License, reproduced with its notice in LICENSE-freertos, and the Xtensa core HAL under the
+notice reproduced in LICENSE-xtensa. The FreeRTOS Xtensa port and the Xtensa interrupt, context
+and vector files are under that same notice, with the line Copyright (c) 2015-2019 Cadence
+Design Systems, Inc. The TLSF heap allocator is under the BSD-3-Clause License, reproduced with
+its notice in LICENSE-tlsf, and the undefined behaviour sanitizer hooks under the BSD-2-Clause
+terms reproduced with their notice in LICENSE-ubsan. The lwIP TCP/IP stack is under the
+BSD-3-Clause terms reproduced with its notice in LICENSE-lwip. The Wi-Fi supplicant, from
+hostap's wpa_supplicant, is used under the BSD-3-Clause terms of LICENSE-wpa-supplicant, one of
+the two licences its headers offer. cJSON is under the MIT License, reproduced with its notice
+in LICENSE-cjson. The image also holds routines of the toolchain's C library, newlib, under the
+notices of LICENSE-newlib, and of GCC's runtime libraries (`libgcc` and `libstdc++`), under
+GPL-3.0-or-later with the GCC Runtime Library Exception 3.1, whose text is in
+LICENSE-gcc-exception. That exception lets the compiled runtime ship inside the program under
+the program's own terms.
+
+The image also links Mbed TLS, Copyright The Mbed TLS Contributors, which ESP-IDF carries under
+Apache-2.0 OR GPL-2.0-or-later, used here under the Apache License 2.0. HTTPClient links its TLS
+client, and the Wi-Fi supplicant uses its crypto.
+
+These files and their licences:
+
+`block.jsonc`, `README.md`, `scene.jsonc`, `firmware/NOTICE`, `firmware/sleeper/sleeper.ino` and
+`tests/sleeper.test` are under MIT OR Apache-2.0.
+
+`build/sleeper.ino.bin`, `build/sleeper.ino.partitions.bin` and `firmware/LICENSE-runtime` are
+under LGPL-2.1-or-later. `build/sleeper.ino.bootloader.bin` is under Apache-2.0, apart from the
+parts whose terms are named above.
+
+`firmware/LICENSE-apache` is under Apache-2.0. `firmware/LICENSE-freertos`,
+`firmware/LICENSE-busio` and `firmware/LICENSE-cjson` are under MIT. `firmware/LICENSE-tlsf`,
+`firmware/LICENSE-bme280`, `firmware/LICENSE-lwip` and `firmware/LICENSE-wpa-supplicant` are
+under BSD-3-Clause. `firmware/LICENSE-ubsan` is under BSD-2-Clause. `firmware/LICENSE-newlib`
+holds newlib's notices. `firmware/LICENSE-xtensa` is under the notice in that file.
+`firmware/LICENSE-gcc-exception` holds the GCC Runtime Library Exception 3.1 (GPL-3.0-or-later
+WITH GCC-exception-3.1). In `block.jsonc`, `LicenseRef-newlib` names `firmware/LICENSE-newlib`.
