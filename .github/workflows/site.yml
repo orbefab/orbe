@@ -51,6 +51,8 @@ on:
       - .github/workflows/ci.yml
       - .github/workflows/release.yml
       - .github/workflows/block-timing.yml
+      - .github/workflows/deploy-home.yml
+      - scripts/home-deployed.sh
   workflow_dispatch:
     inputs:
       deploy:
