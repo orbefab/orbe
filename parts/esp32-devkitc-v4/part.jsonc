@@ -4,11 +4,13 @@
 // USB's VBUS reaches the 5 V rail through D3, a BAT760, and the rail feeds the AMS1117-3.3. The
 // 5V header pin is on the rail, after the diode. The sheet names the rails EXT_5V and VDD33.
 // R17 and R18 are 0 ohm, and resistor-0603 cannot be 0, so each is a wire. R23 and C15 are marked
-// NC on the sheet. Q1 and Q2 with R21 and R22 are the auto-program circuit from the bridge's DTR
-// and RTS to EN and GPIO0. Both lines idle high, so Q1 and Q2 stay off, and R22 through Q2's
-// base-collector junction holds an idle GPIO0 high. npn-l8050-sot23 stands in for the sheet's
-// SS8050-G. The schematic names no part for the two buttons, so tactile-switch-pts820 stands in,
-// a switch of that size with one pad at each end.
+// NC on the sheet. Q1 and Q2 with R21 and R22, the auto-program circuit from the bridge's DTR and
+// RTS to EN and GPIO0, are drawn and left unwired. DTR and RTS idle high, so R21 through Q1's
+// base-collector junction pulls EN up, R22 through Q2's holds an idle GPIO0 near 3 V, and an
+// auto-program-hold stands in for each. With both transistors wired as the sheet has them, the
+// slowest-hit Block took 39% longer to run. The sheet's Q1 and Q2 are the SS8050-G, whose values the
+// two holds take, and npn-l8050-sot23 draws them. The schematic names no part for the two buttons,
+// so tactile-switch-pts820 stands in, a switch of that size with one pad at each end.
 // D2, D3, CMD, D1, D0 and CLK of the headers reach the module's leads 17 to 22, which are NC in a
 // WROOM-32E, so they stay unwired.
 {
@@ -30,7 +32,7 @@
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/3269", "checked": "2026-12-23" }
   ],
   "uses": {
-    "ams1117-3v3-sot223": "0.1.0", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.4", "diode-bat760-sod323": "0.1.0",
+    "ams1117-3v3-sot223": "0.1.0", "auto-program-hold": "0.1.0", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.4", "diode-bat760-sod323": "0.1.0",
     "esp32-wroom-32e": "0.1.0", "led-0603": "0.2.4", "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.6",
     "pin-header-1x19": "0.1.0", "resistor-0603": "0.2.0", "tactile-switch-pts820": "0.1.0", "usb-micro-b": "0.3.1"
   },
@@ -50,15 +52,17 @@
     "d4": { "type": "lesd5d5-sod523" },
     "d5": { "type": "lesd5d5-sod523" },
     "d6": { "type": "lesd5d5-sod523" },
-    "q1": { "type": "npn-l8050-sot23" },
-    "q2": { "type": "npn-l8050-sot23" },
+    "q1": { "type": "npn-l8050-sot23", "not_simulated": "hold_en stands in for its pull on EN. It also pulls EN low to reset the real board for an upload, and the simulation runs no upload." },
+    "q2": { "type": "npn-l8050-sot23", "not_simulated": "hold_io0 stands in for its pull on an idle GPIO0. It also pulls IO0 low to start the real board's upload mode, and the simulation runs no upload." },
+    "hold_en": { "type": "auto-program-hold", "transistor": "ss8050-g" }, // Q1 and R21 on EN, drawn inside Q1's outline
+    "hold_io0": { "type": "auto-program-hold", "transistor": "ss8050-g" }, // Q2 and R22 on an idle GPIO0, drawn inside Q2's outline
     "r_led": { "type": "resistor-0603", "resistance": { "value": 2000, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "R2, 2K(5%), EXT_5V to the red power LED D1", "basis": "nominal" } } } },
     "r_en": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "R11, 10K(5%), VDD33 to EN", "basis": "nominal" } } } },
     "r_rst": { "type": "resistor-0603", "resistance": { "value": 2000, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "R24, 2K(5%), VDD33 to the bridge's RSTb", "basis": "nominal" } } } },
     "r_vbus1": { "type": "resistor-0603", "resistance": { "value": 22100, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "R25, 22.1K(1%), USB VBUS to the bridge's VBUS", "basis": "nominal" } } } },
     "r_vbus2": { "type": "resistor-0603", "resistance": { "value": 47500, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "R26, 47.5K(1%), the bridge's VBUS to GND", "basis": "nominal" } } } },
-    "r_dtr": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "R21, 10K(5%), DTR to Q1's base", "basis": "nominal" } } } },
-    "r_rts": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "R22, 10K(5%), RTS to Q2's base", "basis": "nominal" } } } },
+    "r_dtr": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "R21, 10K(5%), DTR to Q1's base", "basis": "nominal" } } }, "not_simulated": "It feeds Q1's base from the bridge's DTR, and hold_en stands in for the two on EN." },
+    "r_rts": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "R22, 10K(5%), RTS to Q2's base", "basis": "nominal" } } }, "not_simulated": "It feeds Q2's base from the bridge's RTS, and hold_io0 stands in for the two on an idle GPIO0." },
     "c1": { "type": "capacitor-0603", "capacitance": { "value": 2.2e-5, "unit": "F", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "C1, 22uF/10V(20%), EXT_5V to GND at U2 VIN", "basis": "nominal" } } } },
     "c3": { "type": "capacitor-0603", "capacitance": { "value": 2.2e-5, "unit": "F", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "C3, 22uF/10V(20%), VDD33 to GND at U2 VOUT", "basis": "nominal" } } } },
     "c21": { "type": "capacitor-0603", "capacitance": { "value": 2.2e-5, "unit": "F", "source": { "datasheet": { "doc": "ESP32-DevKitC V4 schematic, Rev V4, Feb 25 2020", "at": "C21, 22uF/10V(20%), VDD33 to GND at the module", "basis": "nominal" } } } },
@@ -124,14 +128,10 @@
     ["d5.b", "mod.GND", { "kind": "trace" }],
     ["j1.VBUS", "d6.a", { "kind": "trace" }],
     ["d6.b", "mod.GND", { "kind": "trace" }],
-    ["bridge.DTR", "r_dtr.a", { "kind": "trace" }],
-    ["r_dtr.b", "q1.base", { "kind": "trace" }],
-    ["bridge.RTS", "q1.emitter", { "kind": "trace" }],
-    ["q1.collector", "mod.EN", { "kind": "trace" }],
-    ["bridge.RTS", "r_rts.a", { "kind": "trace" }],
-    ["r_rts.b", "q2.base", { "kind": "trace" }],
-    ["bridge.DTR", "q2.emitter", { "kind": "trace" }],
-    ["q2.collector", "mod.IO0", { "kind": "trace" }],
+    ["ldo.OUT", "hold_en.anode", { "kind": "trace" }],
+    ["hold_en.cathode", "mod.EN", { "kind": "trace" }],
+    ["ldo.OUT", "hold_io0.anode", { "kind": "trace" }],
+    ["hold_io0.cathode", "mod.IO0", { "kind": "trace" }],
     ["j2.3", "mod.SENSOR_VP", { "kind": "trace" }],
     ["j2.4", "mod.SENSOR_VN", { "kind": "trace" }],
     ["j2.5", "mod.IO34", { "kind": "trace" }],
@@ -175,6 +175,8 @@
     "ldo": { "at": [-0.05, -4.953, 4.14], "rotate": [0, 0, 180] },
     "q1": { "at": [7.62, -12.57, 4.14], "rotate": [0, 0, 180] },
     "q2": { "at": [7.62, -4.7, 4.14] },
+    "hold_en": { "at": [7.62, -12.57, 4.24] },
+    "hold_io0": { "at": [7.62, -4.7, 4.24] },
     "led": { "at": [-7.747, -11.011, 4.14], "rotate": [0, 0, 90] },
     "d3": { "at": [-4.825, -15.748, 4.14] },
     "d6": { "at": [-1.524, -16.256, 4.14], "rotate": [0, 0, 90] },
@@ -228,6 +230,8 @@
     { "what": "temperature and Hall sensors", "why": "The real board has both, and a sketch that reads one stops the run with chip.unsupported_setting, which names it, with Wi-Fi on or off." },
     { "what": "time to read flash", "why": "The real board waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32 into its bootloader for an upload, and the simulated board runs no upload." },
+    { "what": "Q1's pull on EN and Q2's on GPIO0", "pins": ["EN", "GPIO0"], "why": "One diode with 496 ohm stands in for each, within 0.1% at rest. The real one adds about 25 mA for under 1 us when a contact grounds the pin." },
+    { "what": "GPIO0 while EN is low", "pins": ["GPIO0"], "why": "While EN is low, Q1 loads the bridge's RTS on the real board and an idle GPIO0 drops to about 2.5 V, and in the simulation it stays near 3 V." },
     { "what": "two supplies at once", "pins": ["5V", "3V3"], "why": "Feed the board from USB, from 5V or from 3V3, only one at a time. Two at once can damage the real board or a supply, and the simulation does not warn." },
     { "what": "a newer regulator", "pins": ["3V3"], "why": "Newer real boards can carry an SGM2212, which keeps 3.3 V down to a lower 5V input, and the simulated board has the schematic's AMS1117-3.3." },
     { "what": "flash current", "why": "The real module's flash draws supply current of its own, and the simulated module draws only the chip's." },

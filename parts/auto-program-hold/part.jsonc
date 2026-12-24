@@ -1,24 +1,46 @@
-// What an idle auto-program circuit does to GPIO0 of an ESP32 board, as one part. On the board DTR
-// and RTS of the USB bridge idle high. DTR feeds the emitter of Q2, RTS feeds its base through 10k,
-// and its collector is on GPIO0. The base-collector junction then conducts, and Q2, run backwards,
-// passes most of the current from DTR. So the pin sees a junction in series with the base's
-// resistance divided by the reverse gain. Unlisted: a board wires it from 3V3 to GPIO0.
+// What an idle auto-program circuit does to one pin of an ESP32 board, GPIO0 or EN, as one part. On
+// the board DTR and RTS of the USB bridge idle high. For GPIO0, DTR feeds the emitter of Q2, RTS
+// feeds its base through 10k, and its collector is on the pin. Q1 does the same to EN with DTR and
+// RTS swapped. The base-collector junction then conducts, and the transistor, run backwards, passes
+// most of the current from its emitter's line. So the pin sees a junction in series with the base's
+// resistance divided by the reverse gain. Each board picks the transistor its schematic names.
+// Unlisted: a board wires one from 3V3 to each pin it holds.
 {
-  "format": 5, "part": "auto-program-hold", "version": "0.1.0", "title": "Auto-program circuit's hold on GPIO0 (internal)", "license": "MIT OR Apache-2.0",
-  "summary": "Unlisted stand-in for the transistor and resistor that hold an idle GPIO0 near 3 V on an ESP32 board with a CP2102N.",
-  "tags": ["esp32", "boot", "gpio0", "pull-up"],
-  "docs": { "Leshan Radio L8050QLT1G Rev.D Jun. 2023": "https://www.lrc.cn/Upload/PDF/Product/GPBJ/L8050QLT1G.pdf" },
+  "format": 5, "part": "auto-program-hold", "version": "0.1.0", "title": "Auto-program circuit's hold on GPIO0 or EN (internal)", "license": "MIT OR Apache-2.0",
+  "summary": "Unlisted stand-in for a transistor and resistor that hold an idle GPIO0 or EN near 3 V on an ESP32 board with a CP2102N.",
+  "tags": ["esp32", "boot", "gpio0", "en", "reset", "pull-up"],
+  "docs": {
+    "Leshan Radio L8050QLT1G Rev.D Jun. 2023": "https://www.lrc.cn/Upload/PDF/Product/GPBJ/L8050QLT1G.pdf",
+    "Comchip SS8050-G, QW-BTR56 Rev. A": "https://web.archive.org/web/20211021045737/https://www.comchiptech.com/admin/files/product/SS8050-G%20RevA181526.pdf"
+  },
   "real": { "generic": true, "maker": "Leshan Radio Company", "number": "L8050QLT1G", "datasheet": "Leshan Radio L8050QLT1G Rev.D Jun. 2023" },
   "pins": { "anode": [1], "cathode": [2] },
+  "params": {
+    "transistor": {
+      "default": "l8050",
+      "choices": {
+        "l8050": {
+          "sets": {
+            "/saturation_current": { "value": 9.755e-14, "unit": "A", "source": { "closed_form": { "note": "npn-l8050-sot23 run backwards: IS x (1 - VBC / VAF + 1 / BR) = 9.476e-14 x (1 - 0.65 / 100 + 1 / 27.75), with VBC near 0.65 V" } } },
+            "/series_resistance": { "value": 353.8, "unit": "ohm", "source": { "closed_form": { "note": "10 kohm to the base, 100 ohm of cp2102n-qfn28's RTS and 4.3 ohm of the base, over 1 + the reverse gain: 10104.3 / (1 + 27.75 x (1 - 0.7 / 100))" } } },
+          },
+        },
+        "ss8050-g": {
+          "sets": {
+            "/saturation_current": { "value": 1.3e-13, "unit": "A", "source": { "closed_form": { "note": "SS8050-G run backwards: IS x (1 - VBC / VAF + 1 / BR) = 1.244e-13 x (1 - 0.65 / 100 + 1 / 19.52), with VBC near 0.65 V. IS is from Comchip QW-BTR56 Rev. A, Fig. 5 at 25 C, VBE read as 0.586 V at 1 mA and 0.717 V at 100 mA, and VAF is taken as 100 V." } } },
+            "/series_resistance": { "value": 495.6, "unit": "ohm", "source": { "closed_form": { "note": "10 kohm to the base, 100 ohm of cp2102n-qfn28's output and 2.5 ohm of the base, over 1 + the reverse gain: 10102.5 / (1 + 19.52 x (1 - 0.7 / 100)). The gain is from Comchip QW-BTR56 Rev. A, Fig. 3 at 25 C, VCE(sat) read as 12.8 mV at 1 mA and IC/IB = 10." } } },
+          },
+        },
+      },
+    },
+  },
   "model": {
     "kind": "diode",
-    "saturation_current": { "value": 9.755e-14, "unit": "A", "source": { "closed_form": { "note": "npn-l8050-sot23 run backwards: IS x (1 - VBC / VAF + 1 / BR) = 9.476e-14 x (1 - 0.65 / 100 + 1 / 27.75), with VBC near 0.65 V" } } },
-    "emission_coefficient": { "value": 1.0, "unit": "1", "source": { "closed_form": { "note": "npn-l8050-sot23's reverse emission coefficient" } } },
-    "series_resistance": { "value": 353.8, "unit": "ohm", "source": { "closed_form": { "note": "10 kohm to the base, 100 ohm of cp2102n-qfn28's RTS and 4.3 ohm of the base, over 1 + the reverse gain: 10104.3 / (1 + 27.75 x (1 - 0.7 / 100))" } } },
+    "emission_coefficient": { "value": 1.0, "unit": "1", "source": { "closed_form": { "note": "the transistor's reverse emission coefficient" } } },
     "ratings": { "current": null, "power": null },
   },
   "not_simulated": [
-    { "what": "an upload", "why": "On a real board Q2 pulls GPIO0 low when an upload drives DTR low, and this part only holds the pin high." },
-    { "what": "capacitance", "why": "A real L8050 adds about 11 pF to GPIO0, and this part adds none." },
+    { "what": "an upload", "why": "On a real board the transistor pulls its pin low when an upload drives DTR or RTS low, and this part only holds the pin high." },
+    { "what": "capacitance", "why": "The real transistor adds about 11 pF (L8050) or 17 pF (SS8050-G) to its pin, and this part adds none." },
   ],
 }

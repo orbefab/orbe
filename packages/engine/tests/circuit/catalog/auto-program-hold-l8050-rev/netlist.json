@@ -45,13 +45,13 @@
         "anode": "va",
         "cathode": "gnd"
       },
-      "saturation_current": {
-        "value": 9.755e-14,
-        "unit": "A"
-      },
       "emission_coefficient": {
         "value": 1.0,
         "unit": "1"
+      },
+      "saturation_current": {
+        "value": 9.755e-14,
+        "unit": "A"
       },
       "series_resistance": {
         "value": 353.8,

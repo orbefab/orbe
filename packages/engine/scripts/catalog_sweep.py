@@ -269,13 +269,14 @@ def extract_single_model(label, kind, model, params):
     clean.pop("ratings", None)
     clean.pop("body_diode_forward_voltage", None)
 
-    if kind == "led" and "color" in params and "choices" in params["color"]:
+    choice = {"led": "color", "diode": "transistor"}.get(kind)
+    if choice in params and "choices" in params[choice]:
         out = []
-        for color, spec in sorted(params["color"]["choices"].items()):
+        for name, spec in sorted(params[choice]["choices"].items()):
             merged = dict(clean)
             for pointer, val in spec.get("sets", {}).items():
                 merged[pointer.lstrip("/")] = strip_sources(val)
-            out.append((f"{label}-{color}", kind, merged, label))
+            out.append((f"{label}-{name}", kind, merged, label))
         return out
 
     if kind == "potentiometer":

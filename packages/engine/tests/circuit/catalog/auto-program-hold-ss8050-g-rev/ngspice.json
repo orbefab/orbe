@@ -1,0 +1,18 @@
+{
+  "deck_sha256": "338ef845d277f5d9ab9ec85cd68ebad2dc7a3f33ccf289471d49eff71758ffee",
+  "format": 0,
+  "netlist_sha256": "2b0f262d88f095929e1c4f3b31471eaec7dd4c439354063c671ec4654166607d",
+  "ngspice": "ngspice-42",
+  "op": {
+    "#d1.i": -3.129999827379052e-12,
+    "#d1.v": -2.999999938700011,
+    "#net.gnd": 0.0,
+    "#net.va": -2.999999938700011,
+    "#net.vin": -3.0,
+    "#r1.i": -6.129998908477319e-12,
+    "#r1.v": -6.129998908477319e-08,
+    "#v1.i": 9.129998894494978e-12,
+    "#v1.v": -3.0
+  },
+  "options": "temp=25 tnom=25 reltol=1e-9 abstol=1e-15 vntol=1e-12 gmin=1e-12"
+}

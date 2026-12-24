@@ -166,17 +166,22 @@ fn devkitc(sketch: &str, test: &str) -> TempDir {
     ])
 }
 
-/// The board's auto-program circuit holds an idle GPIO0 high, so a sketch reads the Boot button
-/// with no pull-up of the chip's own, and it leaves EN to its own button.
+/// The board's auto-program circuit holds an idle GPIO0 near 3 V, so a sketch reads the Boot button
+/// with no pull-up of the chip's own, and it pulls EN up beside the board's 10 kohm. The levels are
+/// those of the schematic's Q1, Q2, R21 and R22 wired to the bridge's idle DTR and RTS, with the
+/// SS8050-G's values.
 #[test]
 fn the_devkitc_v4_boot_button_reads_high_again_after_a_press() {
     passes(&devkitc(
         "bootpin",
-        "open\nstep 300ms\nexpect @board.GPIO0 high\npress @board.sw_boot\nstep 100ms\n\
-         expect @board.GPIO0 low\nrelease @board.sw_boot\nstep 100ms\n\
-         expect @board.GPIO0 high\nexpect @board.EN high\npress @board.sw_en\nstep 10ms\n\
-         expect @board.EN low\nrelease @board.sw_en\nstep 200ms\nexpect @board.EN high\n\
-         expect @board.GPIO0 high\nexpect no diagnostics\nclose\n",
+        "open\nstep 300ms\nexpect @board.GPIO0 high\nexpect @board.GPIO0 > 2.95V\n\
+         expect @board.GPIO0 < 2.97V\npress @board.sw_boot\nstep 100ms\n\
+         expect @board.GPIO0 low\nexpect @board.sw_boot.i > 5.34mA\n\
+         expect @board.sw_boot.i < 5.44mA\nrelease @board.sw_boot\nstep 100ms\n\
+         expect @board.GPIO0 high\nexpect @board.EN high\npress @board.sw_en\nstep 100ms\n\
+         expect @board.EN low\nexpect @board.sw_en.i > 5.67mA\nexpect @board.sw_en.i < 5.77mA\n\
+         release @board.sw_en\nstep 200ms\nexpect @board.EN high\nexpect @board.GPIO0 > 2.95V\n\
+         expect @board.GPIO0 < 2.97V\nexpect no diagnostics\nclose\n",
     ));
 }
 

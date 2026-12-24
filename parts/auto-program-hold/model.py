@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Orbefab. SPDX-License-Identifier: MIT OR Apache-2.0
-"""The auto-program circuit's hold on GPIO0: a small block hidden in Q2's SOT-23 body.
+"""The auto-program circuit's hold on GPIO0 or EN: a small block hidden in a transistor's SOT-23 body.
 
 Lead 1 (anode) and lead 2 (cathode) are the chip helper's two pads, at -X and +X.
 """

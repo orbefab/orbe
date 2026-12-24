@@ -2,8 +2,8 @@
   "part": "auto-program-hold",
   "source": {
     "script": "model.py",
-    "sha256": "ab0bdd356a72be0ac374553b95c7fb741b42415b4c42dc3b875edcd62afdb459",
-    "bytes": 871
+    "sha256": "82f255c9b267609083be7023d2300e31b87050c127d3964c013d123cc0625546",
+    "bytes": 887
   },
   "files": {
     "auto-program-hold.glb": {

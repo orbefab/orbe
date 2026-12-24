@@ -1,7 +1,7 @@
 {
-  "deck_sha256": "6b9deed6aa1083e78aa5af909246b5542ea5a91152c9ebb54fddc3e22cdb47d2",
+  "deck_sha256": "b7313fbc90a562b8da1360e111e1180800834d0374e0c92e70e1b0df471023e9",
   "format": 0,
-  "netlist_sha256": "c32a488abc12932dc63fe8d75c737e7e95ef0b86b1581c4d7388c7b56c578bc9",
+  "netlist_sha256": "b2f46ae94531169269b1c5517690f105b985e7d1250158ffa072a601d9196022",
   "ngspice": "ngspice-42",
   "op": {
     "#d1.i": -3.097549855559093e-12,
