@@ -160,6 +160,15 @@ pub trait Bus {
         None
     }
 
+    /// Whether a load of the word at `addr`, a multiple of 4, at `now` has no side effect and
+    /// stalls no cycle, and goes on reading the same until a store or [`Bus::next_event`]. The
+    /// core then skips the passes of a loop that reads such words and changes nothing. RAM is
+    /// such memory, and so is flash with nothing in front of it that takes time. The default is
+    /// what [`Bus::ram_word`] gives.
+    fn steady_word(&self, _now: Cycle, addr: u32) -> bool {
+        self.ram_word(addr).is_some()
+    }
+
     /// Whether a fetch now returns [`Exit::Stop`] whatever its address. The core asks before an
     /// instruction it runs without fetching at the start of a step, and stops there as the fetch
     /// would. It does not ask between the ops of a straight run, so a bus sets this only in an

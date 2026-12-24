@@ -3723,6 +3723,16 @@ impl Bus for CoreBus<'_> {
         Some(self.soc.sram.read(offset, Width::Word))
     }
 
+    /// SRAM, the ROM, and flash while no program or erase runs in it, which only a store starts.
+    /// With PSRAM the caches in front of the flash window take time, so its words are left out.
+    fn steady_word(&self, now: Cycle, addr: u32) -> bool {
+        if flash::IROM.contains(&addr) || flash::DROM.contains(&addr) {
+            let now = self.soc.clock.tick(now).max(self.soc.latest);
+            return self.soc.psram.is_none() && !self.soc.spi1.is_busy(now);
+        }
+        Soc::sram_offset(addr, false).is_some() || self.soc.rom_word(addr).is_some()
+    }
+
     fn fetch_held(&self) -> bool {
         self.soc.fetch_held()
     }

@@ -256,6 +256,36 @@ fn a_flash_rewrite_under_a_run_op_runs_the_new_op() {
         ),
         "expected Busy fault on DROM load during erase, got {halt:?}"
     );
+
+    // So no loop that loads from flash may be skipped until the erase is over.
+    let bus = chip3.soc.bus();
+    assert!(!bus.steady_word(Cycle(500), DROM));
+    assert!(bus.steady_word(Cycle(1 << 40), DROM));
+}
+
+/// A loop may skip passes over loads from SRAM, the ROM and flash, and over no register, RTC
+/// memory or, with PSRAM and its caches, flash.
+#[test]
+fn the_words_a_skipped_pass_may_load_hold_still() {
+    const DROM: u32 = 0x3c00_0000;
+    let flash = || {
+        let mut flash = Flash::new(vec![0u8; 0x1_0000].into());
+        flash.write_mmu(0, 0);
+        flash
+    };
+    let mut chip = Program::new(&[]).raw(&LOOP).chip_on(&[]);
+    chip.soc.attach_flash(flash());
+    let bus = chip.soc.bus();
+    for steady in [DRAM, IRAM, IROM, DROM] {
+        assert!(bus.steady_word(Cycle(0), steady), "{steady:#x}");
+    }
+    for moves in [SYSTEM, MMU_TABLE, RTC_FAST] {
+        assert!(!bus.steady_word(Cycle(0), moves), "{moves:#x}");
+    }
+    let chip = Program::new(&[]).raw(&LOOP).chip_on(&[]);
+    let mut chip = super::psram::setup_chip(chip, true, &[]);
+    chip.soc.attach_flash(flash());
+    assert!(!chip.soc.bus().steady_word(Cycle(0), DROM));
 }
 
 /// The PRO CPU starts the APP CPU and spins on two `nop.n` until `a7` is set. The APP CPU waits,

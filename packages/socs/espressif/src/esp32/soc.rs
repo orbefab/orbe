@@ -1562,4 +1562,12 @@ impl Bus for CoreBus<'_> {
             _ => None,
         }
     }
+
+    /// SRAM, the ROM, and flash while no program or erase runs in it, which only a store starts.
+    fn steady_word(&self, now: Cycle, addr: u32) -> bool {
+        if flash::DATA.contains(&addr) || flash::CODE.contains(&addr) {
+            return !self.soc.flash.is_busy(self.soc.tick(now));
+        }
+        matches!(memory::place(addr), Some(Place::Sram(_))) || memory::ROM.contains(&addr)
+    }
 }
