@@ -3007,8 +3007,17 @@ mod tests {
             };
             let mut flash = flash::Flash::new(vec![0xff; 0x1000].into());
             let spi1 = &mut chip.soc.spi1;
-            spi1.transact(Tick(0), command, 0, Some((24, 0)), 0, &[], 4, Some(&mut flash))
-                .unwrap();
+            spi1.transact(
+                Tick(0),
+                command,
+                0,
+                Some((24, 0)),
+                0,
+                &[],
+                4,
+                Some(&mut flash),
+            )
+            .unwrap();
             assert_eq!(spi1.lines(), lines);
         };
         let gpio = 1 << 12 | 0x800;

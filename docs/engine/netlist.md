@@ -1794,7 +1794,7 @@ Each GPIO with a net drives, pulls and leaks as an `esp32s3`'s does, but for two
 
 The values are Table 5-3 of the ESP32 Series Datasheet v5.3, at 3.3 V and 25 C. They are an `esp32s3`'s, with `sdio_high_resistance` 33 ohm beside them, from `IOH` 20 mA at `VOH` 2.64 V.
 
-The table gives them at the most of the pad's four drive strengths, and so do `output` and `sdio_high_resistance`. Table IO_MUX's note 8 puts the strengths at about 5, 10, 20 and 40 mA, so each step down doubles a pad's resistances. A pad starts one step down, at 33 ohm high and 35.36 ohm low, and at 66 ohm high on GPIO16 and GPIO17. `gpio_set_drive_capability()` sets another.
+The table gives them at the most of the pad's four drive strengths, and so do `output` and `sdio_high_resistance`. Table IO_MUX's note 8 puts the strengths at about 5, 10, 20 and 40 mA, so each step down doubles a pad's resistances. That doubling is an estimate, since the sheet's table has no figure for a lower strength. A pad starts one step down, at 33 ohm high and 35.36 ohm low, and at 66 ohm high on GPIO16 and GPIO17. `gpio_set_drive_capability()` sets another.
 
 `ratings.pin_current` bounds what a GPIO sources. `ratings.sdio_current` bounds it on GPIO16 and GPIO17, and `ratings.sink_current` what any GPIO sinks. Without either, `pin_current` holds there too. The sheet characterizes 40 mA, 20 mA and 28 mA.
 

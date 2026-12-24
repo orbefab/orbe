@@ -1288,8 +1288,15 @@ impl Radio {
         other == 0 || other == self.layout.events_other
     }
 
-    fn word(&self, addr: u32) -> u32 {
+    pub(crate) fn word(&self, addr: u32) -> u32 {
         self.slot(addr).map_or(0, |slot| self.words[slot])
+    }
+
+    /// Keeps `value` at `addr`, a word the model gives no meaning.
+    pub(crate) fn keep(&mut self, addr: u32, value: u32) {
+        if let Some(slot) = self.slot(addr) {
+            self.words[slot] = value;
+        }
     }
 
     /// The transmit queue whose word at queue 0's `base` lies at `addr`, `stride` apart.
@@ -1557,11 +1564,7 @@ impl Radio {
                     | u64::from(self.word(TSF_LOAD_LOW));
                 for n in 0..TSF_TIMERS {
                     if value & 1 << (TSF_LOAD_SHIFT + n as u32) != 0 {
-                        if n == 0 && self.tsf0_frozen.is_some() {
-                            self.tsf0_frozen = Some(loaded);
-                        } else {
-                            self.tsf_offset[n] = loaded.wrapping_sub(tsf(now));
-                        }
+                        self.load_timer(now, n, loaded);
                     }
                     if value & 1 << (TBTT_LATCH_SHIFT + n as u32) != 0 {
                         self.tbtt_start[n] = self.word(TBTT);
@@ -1753,8 +1756,17 @@ impl Radio {
             .flatten()
     }
 
+    /// Has TSF timer `n` count on from `count` at `now`.
+    pub(crate) fn load_timer(&mut self, now: Tick, n: usize, count: u64) {
+        if n == 0 && self.tsf0_frozen.is_some() {
+            self.tsf0_frozen = Some(count);
+        } else {
+            self.tsf_offset[n] = count.wrapping_sub(tsf(now));
+        }
+    }
+
     /// TSF timer `n`'s count at `now`.
-    fn timer(&self, now: Tick, n: usize) -> u64 {
+    pub(crate) fn timer(&self, now: Tick, n: usize) -> u64 {
         if n == 0
             && let Some(frozen) = self.tsf0_frozen
         {

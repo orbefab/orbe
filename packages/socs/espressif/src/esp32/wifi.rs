@@ -15,11 +15,14 @@
 //! the driver does with them, which is a guess.
 //!
 //! What differs beside the addresses:
-//! - The events ([`Layout::event_rx`]). A frame received sets bits 2, 5 and 20, which
-//!   `esp-wifi-hal` reads as one, and the driver enables bit 5 of them alone. A frame that is sent
-//!   sets bit 7 as on the S3, and a missing ACK is outcome 5 of the queue's status word, as
-//!   `esp-wifi-hal` reads it. The driver also enables the events of a channel that is never free
-//!   (bit 19) and of a collision (bit 8), which the model never raises.
+//! - The events ([`Layout::event_rx`]). `wDev_ProcessFiq` takes any of bits 2, 5 and 24 for a frame
+//!   received, and `hal_init` enables bits 5 and 24. The model sets all three. `esp-wifi-hal` reads
+//!   bits 2, 5 and 20, and no one has read which of them a frame sets on a chip. A frame that is
+//!   sent sets bit 7 as on the S3, and a missing ACK is outcome 5 of the queue's status word, as
+//!   `esp-wifi-hal` reads it. The driver also enables a transmission that timed out (bit 19, which
+//!   `wDev_ProcessFiq` hands to `lmacProcessAllTxTimeout`) and a collision (bit 8, to
+//!   `lmacProcessCollisions`), which the model never raises.
+//! - The TSF timers' words ([`TSF`]).
 //! - `rx_ctrl` has 7 words, `wifi_pkt_rx_ctrl_t` of IDF v5.5.5,
 //!   `components/esp_wifi/include/local/esp_wifi_types_native.h`, and its RSSI is 96 above the dBm
 //!   ([`RSSI_AT_0_DBM`]).
@@ -29,7 +32,7 @@
 //! - The driver never sets bit 27 of a key entry's second word ([`Layout::key_id_flag`]).
 
 use crate::s3::Tick;
-use crate::s3::wifi::{Layout, Radio, RxCtrl};
+use crate::s3::wifi::{Layout, Radio, RxCtrl, Store};
 
 /// `DPORT_CORE_RST_EN_REG`, by its offset in DPORT, and its bit `DPORT_MAC_RST`. IDF v5.5.5,
 /// `components/soc/esp32/register/soc/dport_reg.h`.
@@ -63,8 +66,29 @@ const FE_RUN: u32 = 0x3ff4_607c;
 const FE_RUN_START: u32 = 1 << 1;
 const FE_RUN_DONE: u32 = 1 << 31;
 
+/// The control word of the three TSF timers, for a station, an access point and NAN in this order.
+/// `hal_get_tsf_time` and `hal_mac_tsf_get_time` set bit `n`, read timer `n`'s two words and clear
+/// the bit, so its rise copies the count into them. `hal_mac_tsf_set_time` and `hal_mac_tsf_reset`
+/// write the count to load and then set bit `6 + n`, which the model reads back as 0, a guess. The
+/// S3's word has other bits, and one pair of words for all its timers.
+const TSF_CONTROL: u32 = 0x3ff7_5010;
+const TSF_LOAD_SHIFT: usize = 6;
+/// Each timer's low word of the copied count and of the count to load. The high word follows each.
+///
+/// A timer counts microseconds from the chip's start until a load. A station's timer must follow
+/// its access point's on a chip, and no function of the driver loads it, so the MAC has to do that
+/// itself, a guess. A network of the model counts from the start of the run, so the two agree
+/// without it. `hal_enable_sta_tsf`, `hal_disable_sta_tsf` and their kind turn the timers on and
+/// off in `0x3ff7_5020`, `0x3ff7_505c` and `0x3ff7_5098`, which the model keeps and does not
+/// follow.
+const TSF: [(u32, u32); 3] = [
+    (0x3ff7_5014, 0x3ff7_5024),
+    (0x3ff7_5054, 0x3ff7_5060),
+    (0x3ff7_5090, 0x3ff7_509c),
+];
+
 /// The words with no meaning in the model, sorted.
-const OWN: [u32; 209] = [
+const OWN: [u32; 224] = [
     // `DPORT_WIFI_BB_CFG_REG`
     0x3ff0_0024,
     // FE2
@@ -283,7 +307,23 @@ const OWN: [u32; 209] = [
     0x3ff7_4220,
     0x3ff7_425c,
     0x3ff7_4268,
+    // the TSF timers
+    0x3ff7_5010,
+    0x3ff7_5014,
+    0x3ff7_5018,
     0x3ff7_5020,
+    0x3ff7_5024,
+    0x3ff7_5028,
+    0x3ff7_5054,
+    0x3ff7_5058,
+    0x3ff7_505c,
+    0x3ff7_5060,
+    0x3ff7_5064,
+    0x3ff7_5090,
+    0x3ff7_5094,
+    0x3ff7_5098,
+    0x3ff7_509c,
+    0x3ff7_50a0,
 ];
 
 /// The words whose meaning is one of the S3's, each with the S3's address. Both columns are sorted.
@@ -376,8 +416,8 @@ static ESP32: Layout = Layout {
     words: &WORDS,
     power_up: &[],
     sram: 0x3ff0_0000,
-    event_rx: 1 << 2 | 1 << 5 | 1 << 20,
-    events_other: 0x01e8_3940,
+    event_rx: 1 << 2 | 1 << 5 | 1 << 24,
+    events_other: 0x00e8_3940,
     ana_conf: [ANA_CONF_BITS, 0],
     key_id_flag: false,
     rx_ctrl,
@@ -411,6 +451,33 @@ pub(crate) fn read(radio: &mut Radio, now: Tick, addr: u32) -> Option<u32> {
         FE_RUN if word & FE_RUN_START != 0 => word | FE_RUN_DONE,
         _ => word,
     })
+}
+
+/// Keeps `value` at `addr` at `now`, and runs what it starts, as [`Radio::write`] says.
+pub(crate) fn write(
+    radio: &mut Radio,
+    now: Tick,
+    addr: u32,
+    value: u32,
+    byte: impl Fn(u32) -> Option<u8>,
+) -> Store {
+    if addr != TSF_CONTROL {
+        return radio.write(now, known(addr), value, byte);
+    }
+    let copied = value & !radio.word(TSF_CONTROL);
+    for (n, (count, load)) in TSF.into_iter().enumerate() {
+        if value & 1 << (TSF_LOAD_SHIFT + n) != 0 {
+            let loaded = u64::from(radio.word(load + 4)) << 32 | u64::from(radio.word(load));
+            radio.load_timer(now, n, loaded);
+        }
+        if copied & 1 << n != 0 {
+            let at = radio.timer(now, n);
+            radio.keep(count, at as u32);
+            radio.keep(count + 4, (at >> 32) as u32);
+        }
+    }
+    radio.keep(TSF_CONTROL, value & !(0b111 << TSF_LOAD_SHIFT));
+    Store::Kept
 }
 
 /// The header before each frame: 28 bytes. The two filter slots' match bits, the rate and the RSSI
@@ -453,8 +520,7 @@ mod tests {
     #[test]
     fn the_radio_is_off_until_its_power_and_its_domain_are_on() {
         let filter = 0x3ff7_3040;
-        let store =
-            |radio: &mut Radio, addr, value| radio.write(Tick(0), known(addr), value, |_| None);
+        let store = |radio: &mut Radio, addr, value| write(radio, Tick(0), addr, value, |_| None);
         let mut off = radio(Tick(0), |addr| if addr == DIG_PWC { 1 << 17 } else { 0 });
         store(&mut off, filter, 7);
         assert_eq!(read(&mut off, Tick(0), filter), Some(0));
@@ -465,6 +531,32 @@ mod tests {
         assert_eq!(read(&mut off, Tick(0), filter), Some(0));
         assert_eq!(read(&mut off, Tick(0), 0x3ff7_3044 + 0x1000), None);
         assert_eq!(off.power(Tick(0), 1 << 24), Some("ana_conf"));
+    }
+
+    #[test]
+    fn each_tsf_timer_is_copied_and_loaded_in_words_of_its_own() {
+        let mut radio = radio(Tick(0), |_| 0);
+        let us = |us: u64| Tick(us * crate::s3::TICK_HZ / 1_000_000);
+        let store = |radio: &mut Radio, at, addr, value| {
+            assert_eq!(write(radio, us(at), addr, value, |_| None), Store::Kept);
+        };
+        let count = |radio: &mut Radio, n: usize| {
+            let mut word = |addr| read(radio, us(0), addr).map(u64::from);
+            Some(word(TSF[n].0)? | word(TSF[n].0 + 4)? << 32)
+        };
+        store(&mut radio, 700, TSF_CONTROL, 1);
+        assert_eq!(count(&mut radio, 0), Some(700));
+        store(&mut radio, 800, TSF_CONTROL, 1);
+        assert_eq!(count(&mut radio, 0), Some(700), "the bit has to rise again");
+        store(&mut radio, 800, TSF_CONTROL, 0);
+        store(&mut radio, 900, TSF[1].1, 5);
+        store(&mut radio, 900, TSF[1].1 + 4, 2);
+        store(&mut radio, 900, TSF_CONTROL, 1 << 7);
+        assert_eq!(read(&mut radio, us(900), TSF_CONTROL), Some(0));
+        store(&mut radio, 910, TSF_CONTROL, 0b110);
+        assert_eq!(count(&mut radio, 0), Some(700));
+        assert_eq!(count(&mut radio, 1), Some((2 << 32) + 15));
+        assert_eq!(count(&mut radio, 2), Some(910));
     }
 
     #[test]

@@ -999,7 +999,7 @@ impl Soc {
     fn write_radio(&mut self, now: Tick, addr: u32, value: u32) -> Option<Result<(), Why>> {
         let radio = self.radio.as_deref_mut()?;
         let byte = sram_byte(&self.memory);
-        match radio.write(now, wifi::known(addr), value, byte) {
+        match wifi::write(radio, now, addr, value, byte) {
             Store::Unkept => return None,
             Store::Kept => {}
             // The frame's end is a halt of the run.
