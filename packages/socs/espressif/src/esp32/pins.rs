@@ -29,7 +29,9 @@
 //! GPIO6 to GPIO11 carry the flash. A store that takes one of them from it ends the run, since the
 //! chip then fetches no more code. A pad carries the flash on IO_MUX's function 1, or on the GPIO
 //! function with its SPI signal and no other setting of the matrix, as IDF's bootloader leaves
-//! all but the clock. A pad the flash's data comes in on needs its input on too.
+//! all but the clock. A pad the flash's data comes in on needs its input on too, and loses it
+//! where the matrix reads its signal from elsewhere. A store that takes the signal off the matrix
+//! goes on, since `esp_restart()` makes one from IRAM, once it needs the flash no more.
 //!
 //! GPIO9 and GPIO10 carry data only while SPI0 reads the flash on four lines. On fewer they are
 //! the flash's HOLD and WP pins. WP guards only the flash's status registers, so the run goes on
@@ -759,6 +761,8 @@ impl Pins {
         let Some(&(_, signal)) = FLASH.iter().find(|&&(at, _)| at == pad) else {
             return false;
         };
+        let from = self.in_sel[signal as usize];
+        let heard = from & SIG_IN_SEL == 0 || from == SIG_IN_SEL | pad as u32;
         let given = match self.function(pad) {
             FLASH_FUNCTION => true,
             _ => self.is_gpio(pad) && self.out_sel[pad] == signal,
@@ -770,7 +774,7 @@ impl Pins {
             FLASH_HD | FLASH_WP => lines == 4,
             _ => false,
         };
-        given && (!read || self.mux[pad] & FUN_IE != 0)
+        given && (!read || heard && self.mux[pad] & FUN_IE != 0)
     }
 
     /// What a store does that took `pad` from a flash read on `lines` data lines.
@@ -1178,7 +1182,17 @@ impl Pins {
                 1 << pad
             }
             0x130..0x530 => {
-                self.in_sel[(offset - 0x130) as usize / 4] = value & 0xff;
+                let signal = (offset - 0x130) / 4;
+                let pad = (FLASH.iter()).find(|&&(_, at)| at == signal);
+                let pad = pad.map(|&(pad, _)| pad);
+                let flash = pad.filter(|&pad| self.carries_flash(pad, lines));
+                self.in_sel[signal as usize] = value & 0xff;
+                if let Some(pad) = flash
+                    && !self.carries_flash(pad, lines)
+                    && let Err(taken) = Self::taken(pad, lines)
+                {
+                    return Some(Err(taken));
+                }
                 0
             }
             0x530..0x5d0 => {
@@ -1487,6 +1501,7 @@ mod tests {
             let at = mux(*pad as u8);
             booted.write_mux(at, 1 << MCU_SEL_SHIFT | FUN_IE, 4);
             write(&mut booted, 0x530 + 4 * *pad as u32, *signal);
+            write(&mut booted, 0x130 + 4 * signal, SIG_IN_SEL | *pad as u32);
             booted.write_mux(at, gpio, 4).unwrap().unwrap();
         }
         for lines in [1, 2, 4] {
@@ -1521,8 +1536,16 @@ mod tests {
                     2 => pad == 7 || pad == 8,
                     _ => pad != 11,
                 };
-                let input_off = pins.write_mux(at, kept & !FUN_IE, lines);
-                assert_eq!(input_off, if read { taken } else { Some(Ok(())) });
+                let lost = if read { taken } else { Some(Ok(())) };
+                let in_sel = 0x130 + 4 * signal;
+                let same = pins.write(in_sel, SIG_IN_SEL | pad as u32, lines);
+                assert_eq!(same, Some(Ok(())));
+                for value in [SIG_IN_SEL | 4, SIG_IN_SEL | IN_HIGH] {
+                    assert_eq!(pins.clone().write(in_sel, value, lines), lost);
+                }
+                let reset = pins.clone().write(in_sel, 0x30, lines);
+                assert_eq!(reset, Some(Ok(())), "as esp_restart does");
+                assert_eq!(pins.write_mux(at, kept & !FUN_IE, lines), lost);
             }
         }
         let told = Refused::FlashPin(6).to_string();

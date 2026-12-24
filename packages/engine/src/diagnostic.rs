@@ -2314,8 +2314,10 @@ pub enum Diagnostic {
     /// Espressif's datasheets give the flash. `pc` and `symbol` are as
     /// `chip.unsupported_instruction` writes them. The store takes the pin from the flash, with
     /// another IO_MUX function or, on an `esp32`, another signal of the GPIO matrix, as
-    /// `pinMode(6, OUTPUT)` does. A store that leaves the pin the flash's, such as one that only
-    /// turns on its GPIO output, does not end the run.
+    /// `pinMode(6, OUTPUT)` does. Turning off the input of a pin that the flash's data comes in on
+    /// takes it too, and so does, on an `esp32`, having the matrix read that signal from another
+    /// pin. A store that leaves the pin the flash's, such as one that only turns on its GPIO
+    /// output, does not end the run.
     ///
     /// Two of the pins, `GPIO9` and `GPIO10` on an `esp32` and `GPIO27` and `GPIO28` on an
     /// `esp32s3`, carry data only when the flash is read on four lines, as a build with Flash Mode

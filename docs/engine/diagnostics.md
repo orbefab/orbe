@@ -812,7 +812,7 @@ A chip's program took `pin`, which the flash it runs from needs, for another use
 
 Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
-`pin` is `GPIO6` to `GPIO11` on an `esp32` and `GPIO27` to `GPIO32` on an `esp32s3`, which Espressif's datasheets give the flash. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store takes the pin from the flash, with another IO_MUX function or, on an `esp32`, another signal of the GPIO matrix, as `pinMode(6, OUTPUT)` does. A store that leaves the pin the flash's, such as one that only turns on its GPIO output, does not end the run.
+`pin` is `GPIO6` to `GPIO11` on an `esp32` and `GPIO27` to `GPIO32` on an `esp32s3`, which Espressif's datasheets give the flash. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store takes the pin from the flash, with another IO_MUX function or, on an `esp32`, another signal of the GPIO matrix, as `pinMode(6, OUTPUT)` does. Turning off the input of a pin that the flash's data comes in on takes it too, and so does, on an `esp32`, having the matrix read that signal from another pin. A store that leaves the pin the flash's, such as one that only turns on its GPIO output, does not end the run.
 
 Two of the pins, `GPIO9` and `GPIO10` on an `esp32` and `GPIO27` and `GPIO28` on an `esp32s3`, carry data only when the flash is read on four lines, as a build with Flash Mode QIO reads it. On fewer the first of them ends the run with `chip.unsupported_setting`, `flash_quad_pin`, and the run goes on without the second, which then only guards the flash's settings.
 

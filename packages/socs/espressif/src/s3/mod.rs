@@ -3038,8 +3038,21 @@ mod tests {
             let halt = chip.run_until(c(1000));
             let expected = fault.map(|fault| Halt::Fault(c(2), fault));
             assert_eq!(halt, expected, "GPIO{pad} on {lines} lines");
-            let mut chip = store_after_two_loads(mux, 0x80a, 0).chip();
+            let mut chip = store_after_two_loads(mux, 0xa0a, 0).chip();
+            read(&mut chip, lines);
             assert_eq!(chip.run_until(c(1000)), None, "GPIO{pad} keeps function 0");
+            // With its input off, only a pad the data comes in on is lost.
+            let fault = match (pad, lines) {
+                (27, 0) => Some(limit("GPIO27")),
+                (28, 0) => Some(limit("GPIO28")),
+                (27 | 28, 4) | (31, _) | (32, 2..) => Some(Fault::FlashPin(pad as u8, pc)),
+                _ => None,
+            };
+            let mut chip = store_after_two_loads(mux, 0x80a, 0).chip();
+            read(&mut chip, lines);
+            let expected = fault.map(|fault| Halt::Fault(c(2), fault));
+            let halt = chip.run_until(c(1000));
+            assert_eq!(halt, expected, "GPIO{pad}'s input off on {lines} lines");
         }
         for pad in [21, 26, 27, 28, 29, 30, 31, 32, 33] {
             let (enable, bit) = if pad < 32 {

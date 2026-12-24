@@ -483,8 +483,8 @@ fn quiet(word: u32, write: bool, value: u32) -> bool {
 enum Effect {
     /// The write ends the run when it leaves any of these bits set.
     Refuse(u32, Ending),
-    /// The write ends the run when it gives this pad of the flash another IO_MUX function, unless
-    /// the flash runs on without the pad.
+    /// The write ends the run when it gives this pad of the flash another IO_MUX function, or turns
+    /// its input off, unless the flash runs on without that.
     FlashPad(u8),
     /// Each write that changes these bits is listed as an unmodeled register, and then kept.
     Report(u32),
@@ -3282,6 +3282,15 @@ impl Soc {
         }
     }
 
+    /// As [`Soc::without_flash_pad`], as `pad` turns its input off. GPIO31 is Q, which each read
+    /// needs, and GPIO32 is D, which carries data from two lines up.
+    fn without_flash_input(&self, pad: u8) -> Option<Ending> {
+        match (pad, self.spi1.lines()) {
+            (27 | 28, 0 | 4) | (31, _) | (32, 2..) => self.without_flash_pad(pad),
+            _ => None,
+        }
+    }
+
     /// A store to the peripheral register at `addr`.
     fn store_register(
         &mut self,
@@ -3326,8 +3335,13 @@ impl Soc {
                 return Err(Exit::Stop);
             }
             Some(Effect::FlashPad(pad))
-                if value & gpio::MCU_SEL != 0
-                    && let Some(ending) = self.without_flash_pad(pad) =>
+                if let Some(ending) = if value & gpio::MCU_SEL != 0 {
+                    self.without_flash_pad(pad)
+                } else if value & gpio::FUN_IE == 0 {
+                    self.without_flash_input(pad)
+                } else {
+                    None
+                } =>
             {
                 self.ending = Some(ending);
                 return Err(Exit::Stop);
