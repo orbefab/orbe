@@ -328,6 +328,7 @@ fn record_to_card(record: &Value) -> Value {
 
 /// Part ids `registry.jsonc` leaves out of search: the parts a jumper wire cannot land on.
 const HIDDEN: &[&str] = &[
+    "ams1117-3v3-sot223",
     "ams1117-sot223",
     "atmega16u2-qfn32",
     "atmega328p-tqfp32",
@@ -342,12 +343,15 @@ const HIDDEN: &[&str] = &[
     "cp2102n-qfn28",
     "crystal-3215",
     "cst816s-qfn20",
+    "diode-bat760-sod323",
     "diode-cd1206",
     "diode-do41-flush",
     "diode-m7-sma",
     "diode-sod123",
     "ec11-encoder",
     "ec11-switch",
+    "esp32-d0wd-v3-qfn48",
+    "esp32-wroom-32e",
     "esp32s3-qfn56",
     "esp32s3-wroom-1-n16r8",
     "esp32s3r8-qfn56",
@@ -382,6 +386,7 @@ const HIDDEN: &[&str] = &[
     "st7789-tft-backlight",
     "sk68xxmini-hs",
     "tactile-switch-ntc013",
+    "tactile-switch-pts820",
     "tactile-switch-smd",
     "tactile-switch-ts42",
     "tlv62569-sot23-5",
@@ -413,7 +418,7 @@ fn a_part_left_out_of_search_is_false_on_its_index_row_and_absent_from_its_recor
     let left_out = unlisted_in_manifest();
     let want: BTreeSet<String> = HIDDEN.iter().map(|id| (*id).to_string()).collect();
     assert_eq!(left_out, want);
-    for name in &left_out {
+    for name in left_out.difference(&orbe_scene::unlaunched(&repo())) {
         assert_eq!(row(name)["listed"], json!(false), "{name}");
         let version = row(name)["version"].as_str().unwrap();
         let record = record(&registry.output, &format!("{name}@{version}"));
@@ -429,7 +434,11 @@ fn a_part_left_out_of_search_is_false_on_its_index_row_and_absent_from_its_recor
 }
 
 fn a_part_record_maps_to_orbe_part_json_both_ways(registry: &Registry) {
+    let waiting = orbe_scene::unlaunched(&repo());
     for card in orbe_scene::catalog_cards(&repo().join("parts")) {
+        if waiting.contains(&card.name) {
+            continue;
+        }
         let mut cli = serde_json::to_value(&card).unwrap();
         // A card's model values and margin text come from its part file, which the record
         // holds whole.
@@ -769,10 +778,13 @@ fn the_item_schema_has_the_part_and_block_types(registry: &Registry) {
 
 fn every_item_is_a_part_or_a_block_of_the_repo(registry: &Registry) {
     // A file beside the folders, such as blocks/README.md, is not an item.
+    let waiting = orbe_scene::unlaunched(&repo());
     let folders = |kind: &str| {
         fs::read_dir(repo().join(kind))
             .unwrap()
-            .filter(|entry| entry.as_ref().unwrap().path().is_dir())
+            .map(Result::unwrap)
+            .filter(|entry| entry.path().is_dir())
+            .filter(|entry| !waiting.contains(entry.file_name().to_str().unwrap()))
             .count()
     };
     let parts = folders("parts");

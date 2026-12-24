@@ -9,6 +9,7 @@
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the
   // registry, including as the parts inside a board. A part file's `listed` field is ignored.
   "unlisted": [
+    "ams1117-3v3-sot223",
     "ams1117-sot223",
     "atmega16u2-qfn32",
     "atmega328p-tqfp32",
@@ -23,12 +24,15 @@
     "cp2102n-qfn28",
     "crystal-3215",
     "cst816s-qfn20",
+    "diode-bat760-sod323",
     "diode-cd1206",
     "diode-do41-flush",
     "diode-m7-sma",
     "diode-sod123",
     "ec11-encoder",
     "ec11-switch",
+    "esp32-d0wd-v3-qfn48",
+    "esp32-wroom-32e",
     "esp32s3-qfn56",
     "esp32s3-wroom-1-n16r8",
     "esp32s3r8-qfn56",
@@ -63,6 +67,7 @@
     "st7789-tft-backlight",
     "sk68xxmini-hs",
     "tactile-switch-ntc013",
+    "tactile-switch-pts820",
     "tactile-switch-smd",
     "tactile-switch-ts42",
     "tlv62569-sot23-5",
@@ -71,5 +76,17 @@
     "usb-mini-b",
     "ws2812e-1313",
     "ws2812b-5050",
+  ],
+  // Parts and Blocks that wait for a launch. Only a build with `--features preview` publishes
+  // them. A launch takes its ids out.
+  "unlaunched": [
+    "ams1117-3v3-sot223",
+    "diode-bat760-sod323",
+    "esp32-button-led",
+    "esp32-d0wd-v3-qfn48",
+    "esp32-devkitc-v4",
+    "esp32-wroom-32e",
+    "pin-header-1x19",
+    "tactile-switch-pts820",
   ],
 }

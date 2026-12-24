@@ -42,6 +42,7 @@ EXCLUSIONS = {
     # Firmware MCUs and digital/protocol behavioral devices: no SPICE analog equivalent.
     "atmega328p-dip28": "atmega328p runs firmware, which a SPICE deck cannot",
     "atmega328p-tqfp32": "atmega328p runs firmware, which a SPICE deck cannot",
+    "esp32-d0wd-v3-qfn48": "esp32 runs firmware, which a SPICE deck cannot",
     "esp32s3-qfn56": "esp32s3 runs firmware, which a SPICE deck cannot",
     "esp32s3r8-qfn56": "esp32s3 runs firmware, which a SPICE deck cannot",
     "bme280": "digital I2C/SPI sensor behavioral model, not an analog SPICE device",

@@ -39,12 +39,15 @@ fn non_empty_text(value: &Value) -> bool {
     value.as_str().is_some_and(|text| !text.trim().is_empty())
 }
 
-/// Each Block is a folder. A file beside them, such as `README.md`, is not one.
+/// The folder of each Block this build publishes. A file beside them, such as `README.md`, is not
+/// one.
 fn block_dirs() -> Vec<std::path::PathBuf> {
+    let waiting = orbe_scene::unlaunched(&common::repo());
     let mut dirs: Vec<_> = fs::read_dir(common::repo().join("blocks"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.is_dir())
+        .filter(|path| !waiting.contains(path.file_name().unwrap().to_str().unwrap()))
         .collect();
     dirs.sort();
     dirs
@@ -290,11 +293,16 @@ fn each_block_notice_names_the_runtime_sketches_sh_pins_and_where_the_site_serve
             .as_str()
             .unwrap()
             .to_string();
-        // An ESP32-S3 board's image links the Arduino-ESP32 core, not the AVR runtime.
-        if matches!(board.as_str(), "esp32s3-devkitc-1" | "jc3636k718") {
+        // An ESP32 board's image links the Arduino-ESP32 core, not the AVR runtime.
+        let fqbn = match board.as_str() {
+            "esp32-devkitc-v4" => Some("`esp32:esp32:esp32`"),
+            "esp32s3-devkitc-1" | "jc3636k718" => Some("esp32:esp32:esp32s3"),
+            _ => None,
+        };
+        if let Some(fqbn) = fqbn {
             assert!(
-                notice.contains("esp32:esp32 3.3.12") && notice.contains("esp32:esp32:esp32s3"),
-                "{} notice does not name the esp32:esp32 core and an esp32s3 fqbn",
+                notice.contains("esp32:esp32 3.3.12") && notice.contains(fqbn),
+                "{} notice does not name the esp32:esp32 core and {fqbn}",
                 dir.display()
             );
             continue;

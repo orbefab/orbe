@@ -1,0 +1,50 @@
+`build/button.ino.bin`, `build/button.ino.bootloader.bin` and `build/button.ino.partitions.bin`
+are built from `firmware/button/button.ino` with Arduino CLI 1.5.1 and esp32:esp32 3.3.12, fqbn
+`esp32:esp32:esp32`. That is the ESP32 Dev Module defaults: 240 MHz, 4MB flash, the default
+partition table, QIO 80MHz, and the sketch on core 1. The sketch is copied into an empty temporary
+directory and compiled from there, with `SOURCE_DATE_EPOCH=1767225600` and
+`-ffile-prefix-map=$work=/src -ffile-prefix-map=$HOME/.arduino15=/arduino15` on the C, C++ and
+assembler flags. `$work` is that directory. The repo's script
+`packages/socs/espressif/scripts/esp32-arduino.sh --out "$out" firmware/button` runs that build.
+Two such builds in different directories are the same bytes. The app is 271904 bytes,
+b64659e6de5b3e2cd860c00da51d52197a97888fb0c8f2dd66176b6926e688ed. The ELF is
+61baabb989ac2f9fb401c2b1ca973d1ba2a9588044b1b23b156f25a0eac2cb42. The bootloader is 24992 bytes,
+47bbbfca119fe87190f63a67af9d85adff6433bcf3812ec92a9b9c9416a53ad1. It is ESP-IDF's second stage
+bootloader as the core ships it. The partition table is 3072 bytes,
+148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.
+
+The sketch links the Arduino-ESP32 core. The core is free software under the GNU Lesser General
+Public License, version 2.1 or any later version, whose text is in LICENSE-runtime. Its package
+is the one Arduino publishes as esp32:esp32 3.3.12. The sketch is under MIT or Apache-2.0, and
+those terms permit modifying the image and reverse engineering it to debug such modifications.
+
+The image also links ESP-IDF's components, the ones that core builds with. They are under the
+Apache License 2.0, whose text is in LICENSE-apache, apart from the files whose headers name
+other terms. Among those, the FreeRTOS kernel is under the MIT License, reproduced with its
+notice in LICENSE-freertos, and the Xtensa core HAL under the notice reproduced in
+LICENSE-xtensa. The FreeRTOS Xtensa port and the Xtensa interrupt, context and vector files are
+under that same notice, with the line Copyright (c) 2015-2019 Cadence Design Systems, Inc. The
+TLSF heap allocator is under the BSD-3-Clause License, reproduced with its notice in
+LICENSE-tlsf, and the undefined behaviour sanitizer hooks under the BSD-2-Clause terms
+reproduced with their notice in LICENSE-ubsan. The image also holds routines of the toolchain's
+C library, newlib, under the notices of LICENSE-newlib, and of GCC's runtime libraries
+(`libgcc` and `libstdc++`), under GPL-3.0-or-later with the GCC Runtime Library Exception 3.1,
+whose text is in LICENSE-gcc-exception. That exception lets the compiled runtime ship inside
+the program under the program's own terms. The image also links sha256.c, platform.c and
+platform_util.c of Mbed TLS from libmbedcrypto.a, Copyright The Mbed TLS Contributors, which
+ESP-IDF carries under Apache-2.0 OR GPL-2.0-or-later, used here under the Apache License 2.0.
+
+These files and their licences:
+
+`block.jsonc`, `README.md`, `scene.jsonc`, `firmware/NOTICE`, `firmware/button/button.ino` and
+`tests/button.test` are under MIT OR Apache-2.0.
+
+`build/button.ino.bin`, `build/button.ino.partitions.bin` and `firmware/LICENSE-runtime` are
+under LGPL-2.1-or-later. `build/button.ino.bootloader.bin` is under Apache-2.0, apart from the
+parts whose terms are named above.
+
+`firmware/LICENSE-apache` is under Apache-2.0. `firmware/LICENSE-freertos` is under MIT.
+`firmware/LICENSE-tlsf` is under BSD-3-Clause. `firmware/LICENSE-newlib` holds newlib's notices.
+`firmware/LICENSE-ubsan` is under BSD-2-Clause. `firmware/LICENSE-xtensa` is under the notice
+in that file. `firmware/LICENSE-gcc-exception` holds the GCC Runtime Library Exception 3.1 (GPL-3.0-or-later
+WITH GCC-exception-3.1). In `block.jsonc`, `LicenseRef-newlib` names `firmware/LICENSE-newlib`.

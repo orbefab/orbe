@@ -29,16 +29,20 @@ pub fn record(output: &BTreeMap<String, Vec<u8>>, address: &str) -> Value {
 /// An ESP-IDF app and its partition table, from the scene crate's fixtures, as a part placed
 /// alone names them: the files a user builds for a chip's `app` and `partitions`.
 pub fn built() -> Vec<(PathBuf, Vec<u8>)> {
-    let firmware = repo().join("packages/scene/tests/fixtures/esp32s3-hello/firmware");
+    let hello = "packages/scene/tests/fixtures/esp32s3-hello/firmware";
     [
-        ("app.bin", "hello_world.bin"),
-        ("partitions.bin", "partition-table.bin"),
+        ("app.bin", format!("{hello}/hello_world.bin")),
+        ("partitions.bin", format!("{hello}/partition-table.bin")),
+        (
+            "bootloader.bin",
+            "blocks/esp32-button-led/build/button.ino.bootloader.bin".to_string(),
+        ),
     ]
     .into_iter()
     .map(|(name, file)| {
         (
             Path::new(orbe_registry::UNBUILT_DIR).join(name),
-            fs::read(firmware.join(file)).unwrap(),
+            fs::read(repo().join(file)).unwrap(),
         )
     })
     .collect()

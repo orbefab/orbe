@@ -1,11 +1,6 @@
 //! The engine kind `esp32`, the classic ESP32, in scenes with catalog parts. Each runs a stock
 //! Arduino sketch from the chip crate's fixtures through a session, as a user's scene would.
 
-#[cfg(feature = "preview")]
-use std::fs;
-#[cfg(feature = "preview")]
-use std::path::PathBuf;
-
 use tempfile::TempDir;
 
 use super::{SUPPLY, common, orbe, project};
@@ -13,34 +8,6 @@ use super::{SUPPLY, common, orbe, project};
 #[cfg(feature = "preview")]
 #[path = "esp32/runs.rs"]
 mod runs;
-
-const CHIP: &str = include_str!("esp32-chip/part.jsonc");
-/// Revision 3's ROM, as `packages/engine/scripts/blobs.sh` files it. No part carries it yet.
-#[cfg(feature = "preview")]
-const ROM: &str = "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31";
-
-/// The ROM from the folder `packages/engine/scripts/blobs.sh` fills. The refused build reads none.
-fn rom() -> Vec<u8> {
-    #[cfg(not(feature = "preview"))]
-    return Vec::new();
-    #[cfg(feature = "preview")]
-    {
-        let set = |name| std::env::var_os(name).filter(|folder| !folder.is_empty());
-        let folder = set("ORBE_BLOBS").map(PathBuf::from).unwrap_or_else(|| {
-            set("XDG_CACHE_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(set("HOME").expect("HOME")).join(".cache"))
-                .join("orbe/blobs")
-        });
-        let path = folder.join(ROM);
-        fs::read(&path).unwrap_or_else(|_| {
-            panic!(
-                "no {}; run packages/engine/scripts/blobs.sh",
-                path.display()
-            )
-        })
-    }
-}
 
 /// A scene of a chip `mcu` that runs `sketch` on a 3.3 V supply `v3`, with the 10 kohm and 100 nF
 /// Espressif's boards put on `CHIP_PU`, which they label EN. `parts` and `wires` are the rest of
@@ -52,7 +19,7 @@ fn board(sketch: &str, parts: &str, wires: &str, test: &str) -> TempDir {
   "parts": {{
     "v3": {{ "type": "./supply", "voltage": "3.3" }},
     "mcu": {{
-      "type": "./esp32-chip", "rom": "build/rom.elf", "bootloader": "build/bootloader.bin",
+      "type": "esp32-d0wd-v3-qfn48", "bootloader": "build/bootloader.bin",
       "partitions": "build/partitions.bin", "app": "build/app.bin",
     }},
     "ren": {{ "type": "resistor-axial", "resistance": "10k" }},
@@ -73,8 +40,6 @@ fn board(sketch: &str, parts: &str, wires: &str, test: &str) -> TempDir {
     project(&[
         ("scene.jsonc", scene.as_bytes()),
         ("supply/part.jsonc", SUPPLY.as_bytes()),
-        ("esp32-chip/part.jsonc", CHIP.as_bytes()),
-        ("build/rom.elf", &rom()),
         ("build/bootloader.bin", &fixture("bootloader.bin")),
         ("build/partitions.bin", &fixture("partitions.bin")),
         (
@@ -116,6 +81,23 @@ fn a_button_lights_an_led() {
     let check = orbe(dir.path(), &["check"]);
     assert_eq!(check.code, 0, "{}", check.stdout);
     passes(&dir);
+}
+
+/// The Block on the ESP32-DevKitC V4, as it sits in the repo.
+#[cfg(feature = "preview")]
+#[test]
+fn the_devkitc_v4_block_passes() {
+    let repo = common::repo();
+    let lint = orbe(&repo, &["lint", "blocks/esp32-button-led/scene.jsonc"]);
+    assert_eq!(lint.code, 0, "{}", lint.stdout);
+    assert!(lint.stdout.contains("no warnings"), "{}", lint.stdout);
+    let test = orbe(&repo, &["test", "blocks/esp32-button-led"]);
+    assert_eq!(test.code, 0, "{}", test.stdout);
+    assert!(
+        test.stdout.contains("1 passed, 0 failed"),
+        "{}",
+        test.stdout
+    );
 }
 
 #[cfg(not(feature = "preview"))]

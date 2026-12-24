@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add esp32-button-led` installs it into a project.
+{
+  "format": 1,
+  "block": "esp32-button-led",
+  "version": "0.1.0",
+  "title": "Button and LED on an ESP32-DevKitC",
+  "summary": "Each press of a button on GPIO27 turns an LED on GPIO26 on or off, on an ESP32-DevKitC V4.",
+  "board": "esp32-devkitc-v4",
+  "tags": ["button", "led", "esp32"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

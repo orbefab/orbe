@@ -1,0 +1,44 @@
+{
+  "part": "tactile-switch-pts820",
+  "source": {
+    "script": "model.py",
+    "sha256": "5f5873ed783e79b108446def70f389ff622a8af01a4547793f9a6bc40c0e6c4a",
+    "bytes": 2458
+  },
+  "files": {
+    "tactile-switch-pts820.glb": {
+      "sha256": "816119000a70a16c5b5561b42d94befbaccae6aa843ad2bc3318b2733e0a04f3",
+      "bytes": 18636
+    },
+    "tactile-switch-pts820.anchors.json": {
+      "sha256": "cbb65a005380bf3dcd0903c449a3a3a8947b1b926d947f7fc35f2262b994d615",
+      "bytes": 301
+    }
+  },
+  "box": {
+    "min": [-2.2, -1.45, 0],
+    "max": [2.2, 1.45, 2]
+  },
+  "kept_nodes": ["button"],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.15
+    },
+    "names": {
+      "nodes": ["button"]
+    },
+    "merge": {
+      "primitives_in": 4,
+      "primitives_out": 3
+    }
+  }
+}

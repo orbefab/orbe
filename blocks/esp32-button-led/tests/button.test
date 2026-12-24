@@ -1,0 +1,17 @@
+# Each press turns the LED on or off, and Serial says which.
+open
+step 300ms
+expect serial contains "ready"
+expect @led1 off
+press @btn1
+step --until @led1 lit --timeout 100ms
+expect @board.GPIO26 high
+release @btn1
+step 100ms
+expect @led1 lit
+expect serial contains "on"
+press @btn1
+step 100ms
+expect @led1 off
+expect serial contains "off"
+expect no diagnostics

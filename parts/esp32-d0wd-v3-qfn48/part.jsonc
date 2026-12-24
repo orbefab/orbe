@@ -1,0 +1,122 @@
+// ESP32-D0WD-V3, the dual-core ESP32 of chip revision 3, in QFN-48 (5 x 5 mm). Pin numbers are
+// Table 2-1 of the ESP32 Series Datasheet v5.3. The power pins VDDA, VDD3P3, VDD3P3_RTC and
+// VDD3P3_CPU join VCC. Pin 26, VDD_SDIO, is its own pin: the chip powers the flash from it.
+// SENSOR_VP, SENSOR_CAPP, SENSOR_CAPN and SENSOR_VN are GPIO36 to GPIO39. Pin 49 is the exposed
+// pad, GND. The electrical values are Table 5-3 at 3.3 V and 25 C.
+// The chip boots from the mask ROM, which orbe carries, so this folder holds no copy.
+// A scene sets `bootloader`, `partitions` and `app` to the files the user built.
+{
+  "format": 14,
+  "part": "esp32-d0wd-v3-qfn48",
+  "version": "0.1.0",
+  "title": "ESP32-D0WD-V3, QFN-48",
+  "summary": "Espressif ESP32-D0WD-V3, a dual-core Xtensa LX6 microcontroller with Wi-Fi and Bluetooth, in a 5 x 5 mm QFN-48.",
+  "tags": ["microcontroller", "esp32", "qfn"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "ESP32 Series Datasheet v5.3": "https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf",
+    "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1": "https://www.espressif.com/sites/default/files/documentation/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.pdf"
+  },
+  "real": { "maker": "Espressif", "number": "ESP32-D0WD-V3", "datasheet": "ESP32 Series Datasheet v5.3" },
+  "pins": {
+    "VCC": [1, 3, 4, 19, 37, 43, 46],
+    "LNA_IN": [2],
+    "GPIO36": [5], "GPIO37": [6], "GPIO38": [7], "GPIO39": [8],
+    "CHIP_PU": [9],
+    "GPIO34": [10], "GPIO35": [11], "GPIO32": [12], "GPIO33": [13],
+    "GPIO25": [14], "GPIO26": [15], "GPIO27": [16], "GPIO14": [17], "GPIO12": [18],
+    "GPIO13": [20], "GPIO15": [21], "GPIO2": [22], "GPIO0": [23], "GPIO4": [24], "GPIO16": [25],
+    "VDD_SDIO": [26],
+    "GPIO17": [27],
+    "GPIO9": [28], "GPIO10": [29], "GPIO11": [30], "GPIO6": [31], "GPIO7": [32], "GPIO8": [33],
+    "GPIO5": [34], "GPIO18": [35], "GPIO23": [36],
+    "GPIO19": [38], "GPIO22": [39], "GPIO3": [40], "GPIO1": [41], "GPIO21": [42],
+    "XTAL_N": [44], "XTAL_P": [45],
+    "CAP2": [47], "CAP1": [48],
+    "GND": [49]
+  },
+  "params": {
+    "bootloader": { "file": "bin", "as": "blob", "required": true, "sets": "/firmware/flash/0" },
+    "partitions": { "file": "bin", "as": "blob", "required": true, "sets": "/firmware/flash/1" },
+    "app": { "file": "bin", "as": "blob", "required": true, "sets": "/firmware/flash/2" }
+  },
+  "model": {
+    "kind": "esp32",
+    "pin_capacitance": { "value": 2e-12, "unit": "F", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, CIN, pin capacitance, 2 pF", "basis": "typical" } } },
+    "firmware": { "flash": [{ "offset": 4096 }, { "offset": 32768 }, { "offset": 65536 }] },
+    "output": {
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "the high stage as a resistance from VCC" } } },
+      "high_resistance": { "value": 16.5, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-3: IOH 40 mA typical at VOH >= 2.64 V in the VDD3P3_CPU and VDD3P3_RTC domains, VDD = 3.3 V and the drive strength at its most, so 0.66 V / 40 mA" } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "the low stage as a resistance into GND" } } },
+      "low_resistance": { "value": 17.68, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-3: IOL 28 mA typical at VOL = 0.495 V, so 0.495 V / 28 mA" } } }
+    },
+    "sdio_high_resistance": { "value": 33.0, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-3: IOH 20 mA typical at VOH >= 2.64 V in the VDD_SDIO domain, so 0.66 V / 20 mA" } } },
+    "pull_up_resistance": { "value": 45000.0, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, RPU", "basis": "typical" } } },
+    "pull_down_resistance": { "value": 45000.0, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, RPD", "basis": "typical" } } },
+    "leakage_resistance": { "value": 66000000.0, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-3: IIH and IIL at most 50 nA, so 3.3 V / 50 nA" } } },
+    "input_threshold": {
+      "low": { "value": 0.25, "unit": "1", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, VIL at most 0.25 x VDD", "basis": "max" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so this is the midpoint of its guaranteed low and high." } } } },
+      "high": { "value": 0.75, "unit": "1", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, VIH at least 0.75 x VDD", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so this is the midpoint of its guaranteed low and high." } } } }
+    },
+    "draw": {
+      "off": { "value": 1e-6, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, power off, CHIP_PU low, 1 uA", "basis": "typical" } } },
+      "light_sleep": { "value": 0.0008, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Light-sleep, 0.8 mA", "basis": "typical" } } },
+      "deep_sleep": { "value": 1e-5, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Deep-sleep, RTC timer + RTC memory, 10 uA", "basis": "typical" } } },
+      "wifi_rx": { "value": 0.112, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, RX 802.11b/g/n, 20 MHz, peak 112 mA", "basis": "typical" } } },
+      "wifi_tx": {
+        "dsss": { "value": 0.379, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, TX 802.11b, 20 MHz, 1 Mbps, 19.5 dBm, peak 379 mA at a 100% duty cycle", "basis": "typical" } } },
+        "ofdm": { "value": 0.276, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, TX 802.11g, 20 MHz, 54 Mbps, 15 dBm, peak 276 mA at a 100% duty cycle", "basis": "typical" } } },
+        "ht": { "value": 0.258, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, TX 802.11n, 20 MHz, MCS7, 13 dBm, peak 258 mA at a 100% duty cycle", "basis": "typical" } } }
+      },
+      "cpu": {
+        "mhz_40": {
+          "idle": { "value": 0.0165, "unit": "A", "source": { "estimate": { "note": "Table 4-2 has no 40 MHz row, so this goes on down the line from 27 mA at 160 MHz and 20 mA at 80 MHz." } } },
+          "one_core": { "value": 0.0205, "unit": "A", "source": { "estimate": { "note": "Table 4-2 has no 40 MHz row, so this goes on down the line from 34 mA at 160 MHz and 25 mA at 80 MHz." } } },
+          "two_cores": { "value": 0.0245, "unit": "A", "source": { "estimate": { "note": "Table 4-2 has no 40 MHz row, so this goes on down the line from 44 mA at 160 MHz and 31 mA at 80 MHz." } } }
+        },
+        "mhz_80": {
+          "idle": { "value": 0.02, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 80 MHz, dual-core chips, 20 mA to 31 mA, the low end, taken as both cores idle", "basis": "typical" } } },
+          "one_core": { "value": 0.025, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 80 MHz, single-core chips, 20 mA to 25 mA, the high end, taken as the one core running", "basis": "typical" } } },
+          "two_cores": { "value": 0.031, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 80 MHz, dual-core chips, 20 mA to 31 mA, the high end, taken as both cores running", "basis": "typical" } } }
+        },
+        "mhz_160": {
+          "idle": { "value": 0.027, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 160 MHz, dual-core chips, 27 mA to 44 mA, the low end, taken as both cores idle", "basis": "typical" } } },
+          "one_core": { "value": 0.034, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 160 MHz, single-core chips, 27 mA to 34 mA, the high end, taken as the one core running", "basis": "typical" } } },
+          "two_cores": { "value": 0.044, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 160 MHz, dual-core chips, 27 mA to 44 mA, the high end, taken as both cores running", "basis": "typical" } } }
+        },
+        "mhz_240": {
+          "idle": { "value": 0.03, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 240 MHz, dual-core chips, 30 mA to 68 mA, the low end, taken as both cores idle", "basis": "typical" } } },
+          "one_core": { "value": 0.0465, "unit": "A", "source": { "estimate": { "note": "Table 4-2 has no single-core row at 240 MHz. At 160 MHz and 80 MHz one core takes 41% and 45% of the dual-core range, so this is 43% of the way from 30 mA to 68 mA." } } },
+          "two_cores": { "value": 0.068, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 240 MHz, dual-core chips, 30 mA to 68 mA, the high end, taken as both cores running", "basis": "typical" } } }
+        }
+      }
+    },
+    "ratings": {
+      "pin_current": { "value": 0.04, "unit": "A", "characterized": true, "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, IOH 40 mA at VOH >= 2.64 V, the largest pin load the sheet characterizes", "basis": "typical" } } },
+      "sdio_current": { "value": 0.02, "unit": "A", "characterized": true, "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, IOH 20 mA at VOH >= 2.64 V in the VDD_SDIO domain, which powers GPIO16 and GPIO17", "basis": "typical" } } },
+      "sink_current": { "value": 0.028, "unit": "A", "characterized": true, "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, IOL 28 mA at VOL 0.495 V", "basis": "typical" } } },
+      "supply_current": { "value": 1.2, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-1, cumulative IO output current, 1200 mA; VCC and GND carry it here", "basis": "absolute_max" } } },
+      "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, VIH at most VDD + 0.3 V and VIL at least -0.3 V", "basis": "absolute_max" } } },
+      "supply_voltage": { "value": 3.6, "unit": "V", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-1, voltage on the power supply pins, -0.3 V to 3.6 V", "basis": "absolute_max" } } },
+      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-2, 3.0 V with a 3.3 V flash", "basis": "min" } }, "typical": { "value": 3.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so this is its guaranteed minimum." } } } }
+    }
+  },
+  "not_simulated": [
+    { "what": "touch, DAC, I2S and Bluetooth", "why": "The real chip has all four, and a sketch that uses one stops the run with chip.unsupported_setting, which names it." },
+    { "what": "download boot", "pins": ["GPIO0", "CHIP_PU"], "why": "GPIO0 low as CHIP_PU releases starts the real chip's ROM download boot, and the simulation stops with chip.strap." },
+    { "what": "1.8 V flash supply", "pins": ["GPIO12"], "why": "GPIO12 high as CHIP_PU releases sets the real chip's flash supply to 1.8 V, and the simulation stops with chip.strap." },
+    { "what": "GPIO6 to GPIO11", "pins": ["GPIO6", "GPIO7", "GPIO8", "GPIO9", "GPIO10", "GPIO11"], "why": "The real chip reaches its flash through these pins. The simulated chip holds its flash inside, so they do nothing." },
+    { "what": "VDD_SDIO", "pins": ["VDD_SDIO"], "why": "The real chip powers its flash and GPIO16 and GPIO17 from this pin, and the simulated chip powers them from VCC, so this pin does nothing." },
+    { "what": "LNA_IN", "pins": ["LNA_IN"], "why": "The real chip's radio works through this pin, and the simulated radio reaches the netlist's network without it, so this pin does nothing." },
+    { "what": "crystal and RTC capacitor pins", "pins": ["XTAL_N", "XTAL_P", "CAP1", "CAP2"], "why": "A crystal sets the real chip's clock and CAP1 and CAP2 hold its RTC filter, and the simulated chip runs from a fixed 40 MHz without them." },
+    { "what": "clamp diodes", "why": "A real GPIO's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },
+    { "what": "pull strength", "why": "A real pull-up or pull-down varies from chip to chip, and every simulated one is the sheet's typical 45 kohm." },
+    { "what": "running current", "why": "The sheet gives a range for each clock speed, and the simulated chip draws its low end with both cores idle and its high end with both busy." },
+    { "what": "transmit current", "why": "A real chip's transmit current follows its power and rate, and the simulated chip draws the sheet's full-power figure for the rate's kind." },
+    { "what": "deep-sleep current", "why": "A real chip's deep-sleep current follows what it keeps powered, and the simulated chip draws the sheet's 10 uA figure throughout." },
+    { "what": "supply_current rating", "why": "The sheet's 1.2 A bounds only the real chip's summed IO output current, and the simulated rating also counts the chip's own draw on VCC and GND." },
+    { "what": "ADC error", "why": "A real ESP32's ADC is off by tens of millivolts and bends near its ends, and every simulated chip reads by one calibration." },
+    { "what": "random numbers", "why": "A real chip's random numbers differ on every board and boot, and every simulated chip gives the same stream in each run." },
+    { "what": "weak Wi-Fi signal", "why": "A real station loses frames and fails to join as the signal fades, and the simulated one hears every frame at any rssi, down to -100 dBm." }
+  ]
+}

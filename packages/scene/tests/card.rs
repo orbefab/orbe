@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +17,11 @@ fn parts_dir() -> PathBuf {
 
 fn blocks_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../blocks")
+}
+
+/// The parts this build leaves out of the catalog, which name an engine kind it refuses.
+fn unlaunched() -> BTreeSet<String> {
+    orbe_scene::unlaunched(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
 }
 
 #[test]
@@ -875,11 +881,13 @@ fn margin_limits_without_typical(value: JsonValue, at: &str, missing: &mut Vec<S
 
 #[test]
 fn every_limit_a_margin_warning_reads_gives_its_typical_value() {
+    let waiting = unlaunched();
     let mut missing = Vec::new();
     let mut ids: Vec<String> = fs::read_dir(parts_dir())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|id| parts_dir().join(id).join("part.jsonc").is_file())
+        .filter(|id| !waiting.contains(id))
         .collect();
     ids.sort();
     for id in ids {
@@ -951,6 +959,18 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
     ("detent_knob", &["current", "voltage"]),
     ("diode", &["current", "power"]),
     ("ds18b20", &["supply_voltage", "pin_margin"]),
+    #[cfg(feature = "preview")]
+    (
+        "esp32",
+        &[
+            "pin_current",
+            "sdio_current",
+            "sink_current",
+            "supply_current",
+            "rail_margin",
+            "supply_voltage",
+        ],
+    ),
     (
         "esp32s3",
         &[
@@ -1039,15 +1059,19 @@ const LEFT_OUT: &[(&str, &str)] = &[
 
 #[test]
 fn every_part_gives_each_damage_limit_of_its_kind_or_says_it_has_none() {
+    let waiting = unlaunched();
     let mut missing = Vec::new();
     let mut left_out = Vec::new();
-    let mut kinds = std::collections::BTreeSet::new();
+    let mut kinds = BTreeSet::new();
     for entry in fs::read_dir(parts_dir()).unwrap() {
         let folder = entry.unwrap();
         let Ok(text) = fs::read_to_string(folder.path().join("part.jsonc")) else {
             continue;
         };
         let id = folder.file_name().into_string().unwrap();
+        if waiting.contains(&id) {
+            continue;
+        }
         let part: serde_json::Value =
             jsonc_parser::parse_to_serde_value(&text, &ParseOptions::default()).unwrap();
         // A part with no model of its own is made of parts, and each gives its own.

@@ -49,7 +49,7 @@ for card in blocks/*/block.jsonc; do
       names "$notice" "avr-gcc ${pinned[avr-gcc]}"
       names "$notice" "runtime, version ${pinned[arduino-avr]}"
       ;;
-    esp32s3-devkitc-1 | jc3636k718)
+    esp32-devkitc-v4 | esp32s3-devkitc-1 | jc3636k718)
       names "$notice" "Arduino CLI ${pinned[arduino-cli]}"
       names "$notice" "esp32:esp32 ${pinned[arduino-esp32]}"
       ;;

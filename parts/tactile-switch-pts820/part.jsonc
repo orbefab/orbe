@@ -1,0 +1,39 @@
+{
+  "format": 14,
+  "part": "tactile-switch-pts820",
+  "version": "0.1.0",
+  "title": "Tactile switch, PTS820, 3.9 x 2.9",
+  "summary": "C&K PTS820 SMT tact switch, 3.9 x 2.9 x 2.0 mm, with one pad at each end. Pressing joins the two.",
+  "tags": ["switch", "button", "tactile", "smt"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "C&K PTS 820 Series, pages B-27 and B-28": "https://docs.rs-online.com/9b72/0900766b815a8e86.pdf" },
+  "real": { "generic": true, "maker": "C&K", "number": "PTS820 J20M SMTR LFS", "datasheet": "C&K PTS 820 Series, pages B-27 and B-28" },
+  "pins": { "a": [1], "b": [2] },
+  "params": {
+    "bounce": { "unit": "s", "default": "10ms", "sets": "/bounce/window" },
+    "max_bounces": { "unit": "1", "default": 2, "sets": "/bounce/max_bounces" }
+  },
+  "model": {
+    "kind": "switch",
+    "on_resistance": { "value": 0.1, "unit": "ohm", "source": { "datasheet": { "doc": "C&K PTS 820 Series, pages B-27 and B-28", "at": "Electrical, Contact Resistance, 100 mOhm maximum", "basis": "max" } } },
+    "off_resistance": { "value": 100000000.0, "unit": "ohm", "source": { "datasheet": { "doc": "C&K PTS 820 Series, pages B-27 and B-28", "at": "Electrical, Insulation Resistance, 100 MOhm minimum", "basis": "min" } } },
+    "initial": "open",
+    "events": [],
+    "bounce": null,
+    "ratings": {
+      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady DC load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "C&K PTS 820 Series, pages B-27 and B-28", "at": "Electrical, Maximum Current DC, 50 mA", "basis": "max" } } },
+      "voltage": { "value": 12.0, "unit": "V", "source": { "datasheet": { "doc": "C&K PTS 820 Series, pages B-27 and B-28", "at": "Electrical, Maximum Voltage, 12 VDC", "basis": "max" } } }
+    }
+  },
+  "facts": {
+    "bounce_time": { "value": 10, "unit": "ms", "source": { "datasheet": { "doc": "C&K PTS 820 Series, pages B-27 and B-28", "at": "Electrical, Bounce Time, 10 ms maximum", "basis": "max" } } }
+  },
+  "controls": { "press": { "input": "contact", "joint": "plunger" } },
+  "joints": {
+    "plunger": {
+      "node": "button",
+      "slide": [0, 0, -1],
+      "range": { "value": 0.2, "unit": "mm", "source": { "datasheet": { "doc": "C&K PTS 820 Series, pages B-27 and B-28", "at": "Specifications, Travel, 0.2 mm +0.1/-0.05 mm", "basis": "nominal" } } }
+    }
+  }
+}

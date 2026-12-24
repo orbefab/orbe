@@ -1,0 +1,46 @@
+{
+  "part": "esp32-devkitc-v4",
+  "source": {
+    "script": "model.py",
+    "sha256": "ab79e3391dc25606b5ba41f90f2121677a35ab0d81ffe02fce1771baff1203ba",
+    "bytes": 2816
+  },
+  "files": {
+    "esp32-devkitc-v4.glb": {
+      "sha256": "dfcc7714b6f44bec225f943afe88f111542989b8a16bb9394f7ea86f68de8341",
+      "bytes": 167500
+    }
+  },
+  "box": {
+    "min": [-13.97, -24.13, 2.54],
+    "max": [13.97, 24.13, 4.16]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 41,
+      "primitives_out": 2
+    },
+    "composition": {
+      "children": 30,
+      "lowest_node": "pcb",
+      "z_mm": 2.54,
+      "draw_calls": 165
+    }
+  }
+}

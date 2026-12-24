@@ -1,0 +1,26 @@
+{
+  "format": 14, "part": "diode-bat760-sod323", "version": "0.1.0", "title": "Schottky diode, BAT760, SOD-323", "license": "MIT OR Apache-2.0",
+  "summary": "Schottky diode in SOD-323, the BAT760, for up to 1 A. It drops about 0.3 V at 100 mA. The band marks the cathode, lead 1.",
+  "tags": ["diode", "schottky", "smd"],
+  "docs": { "Diodes Incorporated BAT760, DS30498 Rev. 11 - 2, November 2026": "https://www.diodes.com/assets/Datasheets/ds30498.pdf" },
+  "real": { "maker": "Diodes Incorporated", "number": "BAT760-7", "datasheet": "Diodes Incorporated BAT760, DS30498 Rev. 11 - 2, November 2026" },
+  "pins": { "cathode": [1], "anode": [2] },
+  "model": {
+    "kind": "diode",
+    "saturation_current": { "value": 1.5297e-06, "unit": "A", "source": { "datasheet": { "doc": "Diodes Incorporated BAT760, DS30498 Rev. 11 - 2, November 2026", "at": "page 2, Electrical Characteristics, Forward Voltage Drop VF, typical, TA = 25 C; fit through (0.245 V, 10 mA), (0.320 V, 0.1 A), (0.495 V, 1 A) at kT/q for 298.15 K", "basis": "typical" } } },
+    "emission_coefficient": { "value": 1.07995, "unit": "1", "source": { "datasheet": { "doc": "Diodes Incorporated BAT760, DS30498 Rev. 11 - 2, November 2026", "at": "page 2, Electrical Characteristics, Forward Voltage Drop VF, typical, TA = 25 C; fit through (0.245 V, 10 mA), (0.320 V, 0.1 A), (0.495 V, 1 A) at kT/q for 298.15 K", "basis": "typical" } } },
+    "series_resistance": { "value": 0.123457, "unit": "ohm", "source": { "datasheet": { "doc": "Diodes Incorporated BAT760, DS30498 Rev. 11 - 2, November 2026", "at": "page 2, Electrical Characteristics, Forward Voltage Drop VF, typical, TA = 25 C; fit through (0.245 V, 10 mA), (0.320 V, 0.1 A), (0.495 V, 1 A) at kT/q for 298.15 K", "basis": "typical" } } },
+    "ratings": {
+      "current": { "value": 1, "unit": "A", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0249, "unit": "s", "source": { "closed_form": { "note": "One 8.3 ms half sine of the 5.5 A IFSM, from cold, reaches the 1 A IO on a mean with this time constant, by the filter's exact step." } } }, "peak": { "value": 5.5, "unit": "A", "source": { "datasheet": { "doc": "Diodes Incorporated BAT760, DS30498 Rev. 11 - 2, November 2026", "at": "page 2, Maximum Ratings, Non-Repetitive Peak Forward Surge Current IFSM, 8.3 ms single half sine-wave", "basis": "absolute_max" } } } } }, "source": { "datasheet": { "doc": "Diodes Incorporated BAT760, DS30498 Rev. 11 - 2, November 2026", "at": "page 2, Maximum Ratings, Average Rectified Output Current IO", "basis": "absolute_max" } } },
+      "power": null,
+    },
+  },
+  "not_simulated": [
+    { "what": "spread between parts", "why": "A real BAT760 can drop up to 55 mV more at 1 A, and the simulated diode follows the typical row." },
+    { "what": "reverse breakdown", "why": "A real BAT760 breaks down past 30 V reverse, and the simulated diode never does." },
+    { "what": "reverse leakage", "why": "A real BAT760 leaks 3 uA to 5 uA in reverse, more when hot, and the simulated diode levels off near 1.5 uA." },
+    { "what": "junction capacitance", "why": "A real BAT760 has about 25 pF of capacitance at 5 V reverse, and the simulated diode has none." },
+    { "what": "temperature", "why": "A warm BAT760 drops less, and the simulated diode keeps its 25 C curve." },
+    { "what": "power rating", "why": "A real BAT760 on small pads is rated for 250 mW, about 0.6 A held, and the simulation checks only its 1 A current rating." },
+  ],
+}
