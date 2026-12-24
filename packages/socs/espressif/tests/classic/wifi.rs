@@ -7,8 +7,10 @@ use super::{ROMS, Rom, chip, flash};
 use orbe_espressif::esp32::Bridge;
 use orbe_mcu::{Fault, Mcu, Setting};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
-use orbe_model::{Drive, Stop, Time};
-use orbe_net::{Config, Event, Mac, Network, Security};
+use orbe_model::{Drive, Readings, Stop, Time};
+use orbe_net::{
+    Config, Event, HttpHost, HttpMethod, HttpRoute, Mac, MqttConfig, Network, Security,
+};
 
 const MS: u64 = 1_000_000_000;
 
@@ -29,11 +31,19 @@ const SIGNAL: Signal = Signal {
 /// The levels of the supply, of each brown-out level and of `CHIP_PU`.
 const POWERED: [bool; 10] = [true; 10];
 
-/// A chip with no net on its pads and the network "orbe" on channel 6, run as the engine runs
-/// them: the network runs ahead on a copy, and it takes each frame that ends by then first.
+/// The network "orbe" on channel 6.
+fn config(security: Security<'_>) -> Config {
+    Config::new(b"orbe", AP, Channel::new(6).unwrap(), security).unwrap()
+}
+
+/// A chip and the network "orbe" on channel 6, run as the engine runs them: the network runs ahead on a copy, and it takes each frame that ends by then first.
 #[derive(Clone)]
 struct Air {
     chip: Bridge,
+    /// The levels of its wired pads, all low, and [`POWERED`].
+    levels: Vec<bool>,
+    /// What each of its ADC pads reads, in volts.
+    volts: Vec<f64>,
     network: Network,
     /// The network run to its next stop, which it takes once the chip has run there.
     ahead: Option<(Network, Option<Stop>)>,
@@ -46,16 +56,25 @@ struct Air {
 }
 
 impl Air {
+    /// `sketch` on a chip with no net on its pads.
     fn new(rom: &Rom, sketch: &str, security: Security<'_>) -> Air {
-        let mut chip = chip(rom, flash(sketch), &[]);
+        Air::wired(rom, sketch, config(security), &[])
+    }
+
+    /// `sketch` on a chip whose `analog` pads each sit at a voltage.
+    fn wired(rom: &Rom, sketch: &str, config: Config, analog: &[(u8, f64)]) -> Air {
+        let pads: Vec<u8> = analog.iter().map(|&(pad, _)| pad).collect();
+        let mut chip = chip(rom, flash(sketch), &pads);
         chip.use_radio();
-        let mut chip = Bridge::new(chip, Vec::new());
-        assert_eq!(chip.drive(), [Drive::Off; 0]);
-        chip.input(Time::ZERO, &POWERED);
-        let channel = Channel::new(6).unwrap();
+        let mut chip = Bridge::new(chip, pads);
+        assert!(chip.drive().iter().all(|&drive| drive == Drive::Off));
+        let levels = [&vec![false; analog.len()][..], &POWERED].concat();
+        chip.input(Time::ZERO, &levels);
         Air {
             chip,
-            network: Network::new(Config::new(b"orbe", AP, channel, security).unwrap()),
+            levels,
+            volts: analog.iter().map(|&(_, volts)| volts).collect(),
+            network: Network::new(config),
             ahead: None,
             text: String::new(),
             rows: Vec::new(),
@@ -77,10 +96,13 @@ impl Air {
             let stop = self.chip.run_until(limit);
             let at = stop.map_or(limit, |stop| stop.at);
             if let Some(stop) = stop {
+                if stop.sample {
+                    self.chip.sample(at, &self.volts, &Readings::NONE);
+                }
                 if stop.record {
                     self.chip_sent(at);
                 }
-                self.chip.input(at, &POWERED);
+                self.chip.input(at, &self.levels);
             }
             let text = &mut self.text;
             let take = |frame: orbe_mcu::Frame| text.push(char::from(frame.byte));
@@ -299,6 +321,69 @@ fn a_station_scans_joins_and_answers_on_an_open_and_a_wpa2_network() {
         }
     });
 }
+
+/// The network with an HTTP host, an HTTPS host and an MQTT broker.
+fn servers() -> Config {
+    let routes = |host: HttpHost| {
+        host.route(
+            HttpMethod::Get,
+            "/config",
+            HttpRoute::ok_json("{\"interval_s\":5}"),
+        )
+        .route(HttpMethod::Post, "/readings", HttpRoute::text(201, "ok"))
+    };
+    let mqtt = MqttConfig::new()
+        .with_host("mqtt.orbe.test")
+        .with_retained("cmd/relay", "off");
+    config(WPA2)
+        .with_http_host(routes(HttpHost::new("plain.orbe.test")))
+        .and_then(|config| config.with_http_host(routes(HttpHost::tls("api.orbe.test"))))
+        .and_then(|config| config.with_mqtt(mqtt))
+        .expect("each server has a port of its own")
+}
+
+/// A stock sketch gets and posts over HTTP, and over HTTPS with the network's own certificate
+/// authority and with no check. A certificate from another authority and one for another name each
+/// end the handshake with Mbed TLS's error. The broker gives it a retained message, and one
+/// published while it runs, which it answers.
+#[test]
+fn a_station_talks_to_http_https_and_mqtt_servers() {
+    on_both_roms(|rom| {
+        let mut air = Air::wired(rom, "servers", servers(), &[]);
+        air.run(ms(4_500));
+        assert_eq!(air.chip.fault(), None, "{}", air.text);
+        let lines = [
+            "ready",
+            "ip 192.168.1.100",
+            "get 200 {\"interval_s\":5}",
+            "post 201 ok",
+            "missing 404 Not Found",
+            "mqtt cmd/relay=off retain 1",
+            "tls post 201 ok",
+            "tls get 200 {\"interval_s\":5}",
+            "tls unchecked 200 {\"interval_s\":5}",
+            "tls wrong ca -1 ",
+            CA_ERROR,
+            "tls wrong name -1 ",
+            NAME_ERROR,
+            "done",
+        ];
+        assert_eq!(air.lines(), lines, "{}", rom.name);
+
+        air.network(|network, at| network.mqtt_publish(at, "cmd/relay", b"on", false).unwrap());
+        air.run(ms(5_000));
+        assert_eq!(air.chip.fault(), None, "{}", air.text);
+        let after = ["mqtt cmd/relay=on retain 0", "mqtt published"];
+        assert_eq!(air.lines()[lines.len()..], after, "{}", rom.name);
+        let answer = air.rows.iter().any(|(_, row)| {
+            matches!(row, Event::MqttPub { topic, payload, .. } if topic == "state/relay" && payload == b"on")
+        });
+        assert!(answer, "{:?}", air.rows);
+    });
+}
+
+const CA_ERROR: &str = "tls wrong ca error -9984 X509 - Certificate verification failed, e.g. CRL, CA or signature check failed";
+const NAME_ERROR: &str = "tls wrong name error -9984 X509 - Certificate verification failed, e.g. CRL, CA or signature check failed";
 
 /// A run to the join and past the first sleeps is one run in one call, a second time, in random
 /// steps, and on from a copy, also one put over a chip that ran ahead of it.

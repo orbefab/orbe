@@ -1,6 +1,6 @@
 The sketches in this directory are Arduino-ESP32 programs. They were compiled with Arduino CLI
 1.5.1 and esp32:esp32 3.3.12, fqbn esp32:esp32:esp32, which is the ESP32 Dev Module defaults:
-240 MHz, 4MB flash, DIO 80MHz, the default partition table, and the sketch on core 1.
+240 MHz, 4MB flash, QIO 80MHz, the default partition table, and the sketch on core 1.
 packages/socs/espressif/scripts/esp32-arduino.sh builds each one to the bytes kept here.
 
 The core is not kept here. Its package is LGPL-2.1-or-later. The HAL files it builds with are
@@ -145,6 +145,9 @@ pads            279536 f0f6e1e7b7012508a074b676a8a24bc85696b4d26262a16b79b20b71c
 button          271904 56a5787e9ec64b4b794e33fbfec681f4ba2e8d1697518954aa0fd5faf80f0351
 crashes         269840 9bba13150074ccd87d1f13ea1f65a133f53c3cd3ce282b689ee9197501847518
 ranger          272208 813d6f4b19f4ca9107e14f489a6182cc67102776148c46d06f1e4a8d7a0daeb2
+station         905536 f2d4c4c1c51509e47f81d1c4b2f3b0f6549aff2607d249bbf85e026bf3faf3db
+joins           881088 f3fbeee8cf0354423b7aaa4bcf6415579aafc0dee7263a8321caf073c71c249a
+servers        1061968 9fd9b53ecdb57d0a060eb2481c4abc09547fa98b9ab1f0b9f57b0984e5504ae0
 
 ESP32 mask ROMs, revisions 0 and 3
 ==================================
@@ -178,7 +181,7 @@ The ROMs also include third-party libraries. ESP-IDF v5.5.5 lists them for all i
 "ROM Source Code Copyrights" in docs/en/COPYRIGHT.rst, and does not say which portions each ROM
 has. packages/scene/rom/NOTICE has that text and the notices it names.
 
-The station and joins sketches also link ESP-IDF's Wi-Fi, PHY and coexistence libraries
+The station, joins and servers sketches also link ESP-IDF's Wi-Fi, PHY and coexistence libraries
 (esp_wifi/lib, esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which Espressif ships as object
 code under the Apache License 2.0, and more of Mbed TLS, under the terms above. They link lwIP,
 Copyright (c) 2001, 2002 Swedish Institute of Computer Science, under the BSD 3-clause license
@@ -187,3 +190,8 @@ contributors, under the BSD license whose notice is in LICENSE-wpa_supplicant, a
 Copyright (c) 2009-2017 Dave Gamble and cJSON contributors, under the MIT license whose notice is
 in LICENSE-cjson. The three files are in
 packages/engine/tests/firmware/esp32s3/arduino/stock/station.
+
+The servers sketch also links the whole TLS client of Mbed TLS and ESP-IDF's esp-mqtt, under the
+terms of ESP-IDF above, and the core's HTTPClient, Copyright (c) 2015 Markus Sattler, and
+NetworkClientSecure, Copyright (c) 2011 Adrian McEwen and (C) 2017 Evandro Luis Copercini, under
+LGPL-2.1-or-later. The two certificates in its source are public and for tests.

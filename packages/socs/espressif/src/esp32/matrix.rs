@@ -57,8 +57,9 @@ pub(crate) struct Levels {
     pub(crate) rtc: bool,
     pub(crate) rmt: bool,
     pub(crate) pcnt: bool,
-    /// The I2C and SPI controllers' lines, each at the bit of its source.
-    pub(crate) buses: u128,
+    /// The lines of the I2C and SPI controllers, the radio and the RSA block, each at the bit of
+    /// its source.
+    pub(crate) others: u128,
 }
 
 #[derive(Clone, Debug)]
@@ -95,7 +96,7 @@ impl Matrix {
         ] {
             sources |= u128::from(line) << source;
         }
-        sources | levels.buses
+        sources | levels.others
     }
 
     /// The CPU interrupts that are high on CPU `core`.

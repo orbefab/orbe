@@ -46,7 +46,7 @@ The classic ESP32's MAC is one design with the ESP32-S3's, and [`s3/wifi.rs`](..
 
 - **Tuning.** The PHY's calibration code runs, but the parts it reads are simpler than a chip's, and nothing it finds changes what the radio does. The peak detector and the front end are done at once. The power detector, the transmitter's DC comparator and the IQ estimate take the times measured on an ESP32-S3. The PLL of the RF never reports that it is locked, so the code goes on when its wait for that runs out. The radio is on the channel its PLL was last set to, and receives while `RTC_CNTL_ANA_CONF_REG` powers it.
 - **Strength.** `WiFi.RSSI()` reads the network's `rssi_dbm`.
-- **Crypto.** The CPU's AES block runs one block at a time, with a key of 128, 192 or 256 bits, and is done at once. The MAC seals and opens frames itself. The RSA block ends the run by name.
+- **Crypto.** The CPU's AES block runs one block at a time, with a key of 128, 192 or 256 bits, and is done at once. The RSA block does its three operations on numbers of up to 4096 bits, as chapter 15 of the Technical Reference Manual v5.9 says, and Mbed TLS uses it in each TLS handshake. It takes the times of an ESP32-S3's, since no source gives the classic's. The MAC seals and opens frames itself.
 - **ADC2.** On a chip a read of ADC2 fails while Wi-Fi runs. The model lets it go through.
 
 A register of the radio that a station does not touch ends the run by name, and so does any mode of it the model does not run.

@@ -28,6 +28,7 @@ use super::outputs::{self, NEVER, Outputs};
 use super::pins::{self, Pins, UART_SIGNALS};
 use super::records::Record;
 use super::rom::Rom;
+use super::rsa::{self, Rsa};
 use super::rtc::{self, ResetCause, Rtc};
 use super::sha::{self, Sha};
 use super::timers::{self, Group};
@@ -109,6 +110,7 @@ pub(crate) struct Soc {
     pub(crate) dport: Dport,
     pub(crate) flash: Flash,
     aes: Aes,
+    rsa: Rsa,
     sha: Sha,
     pub(crate) rtc: Rtc,
     kept: Kept,
@@ -183,6 +185,7 @@ impl Soc {
             dport: Dport::default(),
             flash,
             aes: Aes::default(),
+            rsa: Rsa::default(),
             sha: Sha::default(),
             rtc: Rtc::new(Tick(0)),
             kept: Kept::new(),
@@ -237,6 +240,7 @@ impl Soc {
         self.dport = Dport::default();
         self.flash.reset(now);
         self.aes = Aes::default();
+        self.rsa = Rsa::default();
         self.sha = Sha::default();
         self.analog = Analog::default();
         self.rng.reclock(now, RESET_CLOCK.apb());
@@ -662,7 +666,9 @@ impl Soc {
             rtc: self.rtc.line(),
             rmt,
             pcnt,
-            buses: self.buses.lines | u128::from(radio),
+            others: self.buses.lines
+                | u128::from(radio)
+                | u128::from(self.rsa.line(now)) << rsa::SOURCE,
         }
     }
 
@@ -677,6 +683,7 @@ impl Soc {
             .chain(self.rtc.next_event())
             .chain(parts)
             .chain(radio)
+            .chain(self.rsa.next_event())
             .min()?;
         Some(self.clock.cycle_after(first))
     }
@@ -845,6 +852,8 @@ impl Soc {
             sha::BASE => return Err(SHA_OFF),
             aes::BASE if self.dport.crypto_runs(dport::AES) => self.aes.read(offset),
             aes::BASE => return Err(AES_OFF),
+            rsa::BASE if self.dport.crypto_runs(dport::RSA) => self.rsa.read(now, offset),
+            rsa::BASE => return Err(RSA_OFF),
             flash::SPI1 => self.flash.read_spi1(offset),
             flash::SPI0 => self.flash.read_spi0(offset),
             rtc::BASE if offset < 0x400 => self.rtc.read(now, offset),
@@ -956,6 +965,10 @@ impl Soc {
             sha::BASE => return refused(SHA_OFF),
             aes::BASE if self.dport.crypto_runs(dport::AES) => told(self.aes.write(offset, value)),
             aes::BASE => return refused(AES_OFF),
+            rsa::BASE if self.dport.crypto_runs(dport::RSA) => {
+                told(self.rsa.write(now, self.clock.source.apb(), offset, value))
+            }
+            rsa::BASE => return refused(RSA_OFF),
             flash::SPI1 => self.write_spi1(now, offset, value),
             flash::SPI0 if offset == flash::EXT3 && value == flash::PSRAM_EXT3 => {
                 return refused(flash::PSRAM_START);
@@ -1136,6 +1149,8 @@ impl Soc {
         if self.dport.crypto_reset(dport::SHA) {
             self.sha = Sha::default();
         }
+        let runs = self.dport.crypto_runs(dport::RSA);
+        self.rsa.power(now, self.clock.source.apb(), runs);
         Some(steer.map_err(Why::Refused).map(|steer| {
             self.steer |= steer.hold || steer.reset;
             if steer.reset {
@@ -1211,6 +1226,7 @@ const TIMER_GROUPS: [u32; 2] = [13, 15];
 const OFF: &str = "a use with its clock off or in reset";
 const SHA_OFF: Refused = Refused::Setting("the SHA accelerator", OFF);
 const AES_OFF: Refused = Refused::Setting(aes::PART, OFF);
+const RSA_OFF: Refused = Refused::Setting(rsa::PART, OFF);
 
 /// Where the data bus address `at` lies in SRAM, which the MAC's DMA reaches.
 fn sram(at: u32) -> Option<Place> {
@@ -1240,6 +1256,7 @@ fn part(word: u32, addr: u32, width: Width) -> u32 {
 fn quiet(register: u32) -> bool {
     match register & !0xfff {
         aes::BASE | sha::BASE => true,
+        rsa::BASE => rsa::in_memory(register & 0xfff),
         block if timers::BASES.contains(&block) => timers::quiet(register & 0xfff),
         _ => false,
     }

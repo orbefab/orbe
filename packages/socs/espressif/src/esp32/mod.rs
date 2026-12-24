@@ -31,6 +31,7 @@ mod pins;
 mod records;
 mod rmt;
 mod rom;
+mod rsa;
 mod rtc;
 mod sha;
 mod soc;

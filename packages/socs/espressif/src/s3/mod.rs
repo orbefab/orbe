@@ -58,7 +58,7 @@ mod psram;
 mod rmt;
 pub(crate) mod rng;
 mod rom;
-mod rsa;
+pub(crate) mod rsa;
 mod sar;
 mod sha;
 mod sleep;

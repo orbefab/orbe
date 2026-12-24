@@ -101,12 +101,18 @@ impl AppCpu {
 
 const PERI_CLK_EN: u32 = 0x01c;
 const PERI_RST_EN: u32 = 0x020;
-/// `DPORT_PERI_EN_AES` and `DPORT_PERI_EN_SHA`.
+/// `DPORT_PERI_EN_AES`, `DPORT_PERI_EN_SHA` and `DPORT_PERI_EN_RSA`.
 pub(crate) const AES: u32 = 1 << 0;
 pub(crate) const SHA: u32 = 1 << 1;
-/// The resets that hold the AES and the SHA block beside each one's own: secure boot's and the
-/// digital signature's.
-const BOTH: u32 = 1 << 3 | 1 << 4;
+pub(crate) const RSA: u32 = 1 << 2;
+/// The resets of secure boot, which also holds the AES and the SHA block, and of the digital
+/// signature, which holds all three (`aes_ll_reset_register`, `sha_ll_reset_register` and
+/// `mpi_ll_reset_register` in `components/hal/esp32/include/hal/`).
+const SECURE_BOOT: u32 = 1 << 3;
+const SIGNATURE: u32 = 1 << 4;
+/// `DPORT_RSA_PD_CTRL_REG`, whose bit 0, `DPORT_RSA_PD`, takes the RSA block's power away. It is
+/// clear after a reset.
+const RSA_PD_CTRL: u32 = 0x490;
 
 /// `DPORT_PRO_CACHE_CTRL_REG` and `DPORT_APP_CACHE_CTRL_REG`, each with its `CTRL1` a word on.
 const CACHE_CTRL: [u32; 2] = [0x040, 0x058];
@@ -146,6 +152,7 @@ pub(crate) struct Dport {
     caches: [[u32; 2]; 2],
     crypto_clocks: u32,
     crypto_resets: u32,
+    rsa_off: u32,
     cpu_per_conf: u32,
     clocks: u32,
     resets: u32,
@@ -161,6 +168,7 @@ impl Default for Dport {
             caches: [[FLUSH_ENA, 0x8ff]; 2],
             crypto_clocks: 0,
             crypto_resets: 0,
+            rsa_off: 0,
             cpu_per_conf: 0,
             clocks: PERIP_CLK_EN_RESET,
             resets: 0,
@@ -182,13 +190,16 @@ impl Dport {
         ctrl & CACHE_ENABLE != 0 && ctrl1 & mask == 0
     }
 
-    /// Whether the crypto block of `bit`, [`AES`] or [`SHA`], has its clock and is out of reset.
+    /// Whether the crypto block of `bit`, [`AES`], [`SHA`] or [`RSA`], has its clock and its power
+    /// and is out of reset.
     pub(crate) fn crypto_runs(&self, bit: u32) -> bool {
-        self.crypto_clocks & bit != 0 && !self.crypto_reset(bit)
+        let powered = bit != RSA || self.rsa_off == 0;
+        powered && self.crypto_clocks & bit != 0 && !self.crypto_reset(bit)
     }
 
     pub(crate) fn crypto_reset(&self, bit: u32) -> bool {
-        self.crypto_resets & (bit | BOTH) != 0
+        let boot = if bit == RSA { 0 } else { SECURE_BOOT };
+        self.crypto_resets & (bit | boot | SIGNATURE) != 0
     }
 
     /// Whether the peripheral of `bit` in `DPORT_PERIP_CLK_EN_REG` has its clock and is out of
@@ -228,6 +239,7 @@ impl Dport {
         match offset {
             PERI_CLK_EN => Some(self.crypto_clocks),
             PERI_RST_EN => Some(self.crypto_resets),
+            RSA_PD_CTRL => Some(self.rsa_off),
             CPU_PER_CONF => Some(self.cpu_per_conf),
             PERIP_CLK_EN => Some(self.clocks),
             PERIP_RST_EN => Some(self.resets),
@@ -259,6 +271,7 @@ impl Dport {
         match offset {
             PERI_CLK_EN => self.crypto_clocks = value,
             PERI_RST_EN => self.crypto_resets = value,
+            RSA_PD_CTRL => self.rsa_off = value & 1,
             CPU_PER_CONF => self.cpu_per_conf = value,
             PERIP_CLK_EN => self.clocks = value,
             PERIP_RST_EN => self.resets = value,
