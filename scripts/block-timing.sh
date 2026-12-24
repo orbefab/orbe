@@ -134,8 +134,11 @@ while [[ $# -gt 0 ]]; do
 done
 named=${#blocks[@]}
 if ((named == 0)); then
+  waiting=$(scripts/unlaunched.sh)
   for dir in blocks/*/; do
-    blocks+=("$(basename "$dir")")
+    id=$(basename "$dir")
+    if grep -qxF "$id" <<<"$waiting"; then continue; fi
+    blocks+=("$id")
   done
 fi
 

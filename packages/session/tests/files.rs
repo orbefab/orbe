@@ -39,7 +39,10 @@ fn blocks_in(dir: &Path) -> Vec<String> {
 }
 
 fn blocks() -> Vec<String> {
-    blocks_in(&repo().join("blocks"))
+    let mut blocks = blocks_in(&repo().join("blocks"));
+    let waiting = orbe_scene::unlaunched(&repo());
+    blocks.retain(|id| !waiting.contains(id));
+    blocks
 }
 
 /// The Block's folder, by its paths from `base`.

@@ -776,12 +776,14 @@ impl<'p> Circuit<'p> {
             let Some(part) = self.part(inst) else {
                 continue;
             };
+            // A part whose engine model was refused has that finding, so its pins add none.
+            let refused = part.model.is_some() && part.bodies.is_empty();
             let mut found = Vec::new();
             for pin in &part.pins {
                 let listed = part
                     .not_simulated
                     .iter()
-                    .find(|(_, pins)| pins.contains(&pin.name))
+                    .find(|(_, pins)| !refused && pins.contains(&pin.name))
                     .map(|(why, _)| why.clone());
                 let reason = self.insts[inst].dropped.clone().or(listed);
                 found.push(PinInfo {

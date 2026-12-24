@@ -139,9 +139,10 @@ for netlist in "$base"/netlists/*.json; do
   run "base blocks/$name" "$base/orbe-run" "$out/netlists/base/$name.json" "$out/base/blocks/$name" --blobs "$base/blobs"
   count=$((count + 1))
 done
+waiting=$(scripts/unlaunched.sh)
 for scene in blocks/*/scene.jsonc; do
   name=$(basename "$(dirname "$scene")")
-  wanted "$name" || continue
+  if grep -qxF "$name" <<<"$waiting" || ! wanted "$name"; then continue; fi
   echo "compare-runs: branch blocks/$name" >&2
   "$resolve" --blobs "$out/blobs" "$scene" >"$out/netlists/branch/$name.full.json"
   cut_stop "$out/netlists/branch/$name.full.json" "$out/netlists/branch/$name.json"

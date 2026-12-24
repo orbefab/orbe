@@ -938,6 +938,7 @@ fn required_args(part: &orbe_scene::Card) -> String {
 #[test]
 fn every_catalog_part_file_reads_without_a_finding() {
     let project = project("nano-button");
+    let waiting = orbe_scene::unlaunched(&common::repo());
     let mut ids: Vec<String> = fs::read_dir(project.path().join("parts"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
@@ -949,11 +950,13 @@ fn every_catalog_part_file_reads_without_a_finding() {
                 .join("part.jsonc")
                 .is_file()
         })
+        .filter(|id| !waiting.contains(id))
         .collect();
     ids.sort();
     let catalog: Vec<String> = fs::read_dir(common::repo().join("parts"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|id| !waiting.contains(id))
         .collect();
     assert_eq!(
         ids.len(),

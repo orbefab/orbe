@@ -43,17 +43,6 @@ fn data(block: &str, args: &[&str]) -> Value {
     value["data"].clone()
 }
 
-fn blocks() -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(common::repo().join("blocks"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.join("scene.jsonc").is_file())
-        .map(|path| path.file_name().unwrap().to_str().unwrap().to_string())
-        .collect();
-    names.sort();
-    names
-}
-
 /// A circuit put together joint by joint.
 #[derive(Default)]
 struct Circuit {
@@ -238,7 +227,7 @@ fn rebuild(block: &str) -> Result<usize, String> {
 
 #[test]
 fn the_facts_of_every_block_rebuild_its_circuit() {
-    let blocks = blocks();
+    let blocks = common::block_ids();
     assert!(blocks.len() >= 42, "{blocks:?}");
     let wrong: Vec<String> = (common::in_parallel(&blocks, |block| match rebuild(block) {
         // The knob has its screen and its chip on one board, and no wire.

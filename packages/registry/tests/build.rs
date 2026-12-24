@@ -561,6 +561,33 @@ fn unlisted_hides_a_part_and_the_part_file_does_not() {
     assert!(message.contains("names `missing`"), "{message}");
 }
 
+/// Only a build with the preview gate open publishes an item `unlaunched` names, and an id that is
+/// neither a part nor a Block is an error that names it.
+#[test]
+fn unlaunched_leaves_an_item_out_until_the_gate_opens() {
+    let src = third_party();
+    let manifest = |unlaunched: &str| {
+        let text = format!(r#"{{ "format": 1, "name": "@acme", "unlaunched": ["{unlaunched}"] }}"#);
+        put(src.path(), "registry.jsonc", &text);
+        build(src.path())
+    };
+    let waiting = manifest("lamp-demo");
+    let output = waiting.unwrap().output;
+    assert_eq!(
+        output.keys().any(|path| path.starts_with("lamp-demo@")),
+        cfg!(feature = "preview")
+    );
+    assert!(output.contains_key("lamp@1.2.0.json"));
+
+    let Err(Error::Invalid(message)) = manifest("missing") else {
+        panic!("the build accepted an id that names nothing");
+    };
+    assert_eq!(
+        message,
+        "registry.jsonc names `missing` in unlaunched, and no part or Block has that id"
+    );
+}
+
 /// A required param with no example is refused at that param's key. The in-memory scene's
 /// missing-param line is not the finding a part author sees.
 #[test]

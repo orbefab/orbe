@@ -227,11 +227,13 @@ pub fn cases(kind: &str) -> Vec<PathBuf> {
 /// Every Block folder under `blocks/`, sorted by folder name. A file beside them, such as
 /// `README.md`, is not one.
 pub fn block_ids() -> Vec<String> {
+    let waiting = orbe_scene::unlaunched(&repo());
     let mut ids: Vec<String> = fs::read_dir(repo().join("blocks"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.is_dir())
         .map(|path| path.file_name().unwrap().to_str().unwrap().to_string())
+        .filter(|id| !waiting.contains(id))
         .collect();
     ids.sort();
     assert!(!ids.is_empty(), "blocks/ has no Block");

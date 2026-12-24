@@ -21,6 +21,7 @@ fn repo() -> PathBuf {
 
 /// Every part of the catalog, by id, with its file.
 fn catalog() -> Vec<(String, Value)> {
+    let waiting = orbe_scene::unlaunched(&repo());
     let mut parts: Vec<(String, Value)> = fs::read_dir(repo().join("parts"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -30,6 +31,7 @@ fn catalog() -> Vec<(String, Value)> {
             let id = dir.file_name().unwrap().to_str().unwrap().to_string();
             (id, orbe_scene::read_value(&text).unwrap())
         })
+        .filter(|(id, _)| !waiting.contains(id))
         .collect();
     parts.sort_by(|(a, _), (b, _)| a.cmp(b));
     assert!(!parts.is_empty());

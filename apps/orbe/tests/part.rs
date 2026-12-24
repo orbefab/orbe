@@ -1053,11 +1053,13 @@ const PRINTED: [&str; 3] = [
 #[test]
 fn every_part_card_breadboard_line_seats_as_printed() {
     let repo = common::repo();
+    let waiting = orbe_scene::unlaunched(&repo);
     let parts_dir = repo.join("parts");
     let mut ids: Vec<String> = fs::read_dir(&parts_dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|id| parts_dir.join(id).join("part.jsonc").is_file())
+        .filter(|id| !waiting.contains(id))
         .collect();
     ids.sort();
 

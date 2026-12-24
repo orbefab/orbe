@@ -2778,7 +2778,9 @@ mod tests {
     /// and the `accept` entries `accepts` holds for it, as `(code, pin)`.
     fn every_part(accepts: &BTreeMap<String, BTreeSet<(String, String)>>) -> Files {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let cards = orbe_scene::catalog_cards(&root.join("parts"));
+        let mut cards = orbe_scene::catalog_cards(&root.join("parts"));
+        let waiting = orbe_scene::unlaunched(&root);
+        cards.retain(|card| !waiting.contains(&card.name));
         let mut parts = String::new();
         for (i, card) in cards.iter().enumerate() {
             let name = format!("u{i}");

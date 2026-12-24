@@ -24,7 +24,7 @@ fail() {
 }
 
 mkdir -p "$repo/scripts" "$repo/blocks/a" "$repo/blocks/b"
-cp scripts/main-baseline.sh "$repo/scripts/"
+cp scripts/main-baseline.sh scripts/unlaunched.sh "$repo/scripts/"
 # The test takes its own lock, so it never waits behind a real check.
 sed "s|/tmp/orbe-check-|$work/check-|g" scripts/check-lock.sh >"$repo/scripts/check-lock.sh"
 touch "$repo/blocks/a/scene.jsonc" "$repo/blocks/b/scene.jsonc"

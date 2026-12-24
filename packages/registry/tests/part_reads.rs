@@ -10,7 +10,10 @@ use orbe_session::{Command, Live, Ref, read_line, read_refs, reads, resolve};
 
 #[test]
 fn every_listed_ref_resolves_through_get() {
-    let folders = orbe_scene::folders_in(&repo().join("parts"));
+    let mut folders = orbe_scene::folders_in(&repo().join("parts"));
+    for id in orbe_scene::unlaunched(&repo()) {
+        folders.remove(&id);
+    }
     let cards = orbe_scene::cards(&folders).expect("the catalog reads");
     assert!(cards.len() > 100, "the catalog has {} parts", cards.len());
     for card in &cards {

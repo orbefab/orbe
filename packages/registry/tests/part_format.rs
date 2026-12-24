@@ -106,12 +106,14 @@ fn probe_ground() -> Value {
     })
 }
 
-/// Part ids in `parts/`. A Block has no `model`.
+/// Part ids in `parts/` this build publishes. A Block has no `model`.
 fn part_ids(root: &Path) -> Vec<String> {
+    let waiting = orbe_scene::unlaunched(root);
     let mut ids: Vec<String> = fs::read_dir(root.join("parts"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|id| root.join("parts").join(id).join("part.jsonc").is_file())
+        .filter(|id| !waiting.contains(id))
         .collect();
     ids.sort();
     ids

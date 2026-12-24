@@ -226,6 +226,9 @@ struct Manifest {
     /// Part ids search and the parts list leave out. Absent offers every part.
     #[serde(default)]
     unlisted: Vec<String>,
+    /// Part and Block ids only a build with the preview gate open publishes.
+    #[serde(default)]
+    unlaunched: Vec<String>,
     /// What is wrong with a published version, by `<id>@<version>`.
     #[serde(default)]
     notices: Notices,
@@ -320,6 +323,31 @@ fn unlisted(
     Ok(hidden)
 }
 
+/// Takes the ids in `manifest.unlaunched` out of `parts`, `blocks` and `hidden`, unless the preview
+/// gate is open. An id that names no part and no Block is an error that names it.
+fn leave_out_unlaunched(
+    manifest: &Manifest,
+    parts: &mut BTreeMap<String, Folder>,
+    blocks: &mut BTreeMap<String, Folder>,
+    hidden: &mut BTreeSet<String>,
+) -> Result<(), Error> {
+    for id in &manifest.unlaunched {
+        if !parts.contains_key(id) && !blocks.contains_key(id) {
+            return Err(Error::Invalid(format!(
+                "{MANIFEST} names `{id}` in unlaunched, and no part or Block has that id"
+            )));
+        }
+    }
+    if !own_part::open() {
+        for id in &manifest.unlaunched {
+            parts.remove(id);
+            blocks.remove(id);
+            hidden.remove(id);
+        }
+    }
+    Ok(())
+}
+
 /// Reads `src`, which holds `registry.jsonc` and `parts/<id>/` and `blocks/<id>/` folders, into
 /// a registry. Only folders there are items. Every published file in an item's folder is one of
 /// its files. Build output is left out, and so are `model.py` and `asset.json`. The error is a
@@ -335,8 +363,10 @@ pub fn build(src: &Path) -> Result<Registry, Error> {
         Err(error) => return Err(io_error(src, error)),
     }
     let manifest = manifest(src)?;
-    let parts = folders(src, "parts")?;
-    let blocks = folders(src, "blocks")?;
+    let mut parts = folders(src, "parts")?;
+    let mut blocks = folders(src, "blocks")?;
+    let mut hidden = unlisted(&manifest, &parts)?;
+    leave_out_unlaunched(&manifest, &mut parts, &mut blocks, &mut hidden)?;
     for (id, files) in &blocks {
         match own_part_problem(id, files) {
             Ok(()) => {}
@@ -359,7 +389,6 @@ pub fn build(src: &Path) -> Result<Registry, Error> {
             "`{id}` is both a part and a Block, and one name names one item"
         )));
     }
-    let hidden = unlisted(&manifest, &parts)?;
     // The reader `orbe check` starts with. A file it refuses is not also compiled.
     let refused = reader_findings(&parts, &blocks);
     if !refused.is_empty() {
