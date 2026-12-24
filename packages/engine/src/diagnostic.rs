@@ -1658,7 +1658,15 @@ pub enum Diagnostic {
     /// pin the firmware never reads, it does not. A sketch that calls `digitalRead` under
     /// `INPUT_PULLUP` and then sets `INPUT` without reading again does not warn. One that reads
     /// first and sets `INPUT_PULLUP` after warns at the step where the pull-up comes on.
-    ChipFloatingInput { pin: Ref, net: Ref, at: Time },
+    ///
+    /// The message says to add a resistor or to turn the pin's pull-up on. On a pin with no
+    /// pull-up of its own, it asks for the resistor alone.
+    ChipFloatingInput {
+        pin: Ref,
+        net: Ref,
+        at: Time,
+        pull_up: bool,
+    },
     /// A chip's core reached `op` at `pc`, which the model does not run there. `reason` says
     /// what is missing. It ends the run.
     ///
@@ -4661,7 +4669,12 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
-            Diagnostic::ChipFloatingInput { pin, net, at } => {
+            Diagnostic::ChipFloatingInput {
+                pin,
+                net,
+                at,
+                pull_up,
+            } => {
                 let pin = namer(pin);
                 let net = namer(net);
                 // A board pin and its net often share a scene name.
@@ -4670,8 +4683,13 @@ impl Diagnostic {
                 } else {
                     format!(" on {net}")
                 };
+                let (off, or_pull_up) = if *pull_up {
+                    (" with its pull-up off", ", or turn the pin's pull-up on")
+                } else {
+                    ("", ", since this pin has no pull-up of its own")
+                };
                 format!(
-                    "{pin} floats{on} at {}, and the firmware has taken in its level since the pin last became an input with its pull-up off, alone or with the rest of its port: there is no DC path to a supply or to ground, and a capacitor does not hold the pin's level, so the level is whatever leakage and noise leave; add a pull-up or a pull-down resistor, or turn the pin's pull-up on",
+                    "{pin} floats{on} at {}, and the firmware has taken in its level since the pin last became an input{off}, alone or with the rest of its port: there is no DC path to a supply or to ground, and a capacitor does not hold the pin's level, so the level is whatever leakage and noise leave; add a pull-up or a pull-down resistor{or_pull_up}",
                     time(at.as_ps())
                 )
             }

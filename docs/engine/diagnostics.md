@@ -556,6 +556,8 @@ A load of `PINx` takes in all eight pins of the port, and the chip cannot tell w
 
 A static check cannot tell this: a sketch sets `INPUT` or `INPUT_PULLUP` as it runs, and a pin the sketch never reads may float harmlessly. A net that holds only the pin, with no other part, is not checked. A button from the pin to 5V with no pull-down warns at the first read while the button is open. With a pull-down, an external pull-up, `INPUT_PULLUP`, or a pin the firmware never reads, it does not. A sketch that calls `digitalRead` under `INPUT_PULLUP` and then sets `INPUT` without reading again does not warn. One that reads first and sets `INPUT_PULLUP` after warns at the step where the pull-up comes on.
 
+The message says to add a resistor or to turn the pin's pull-up on. On a pin with no pull-up of its own, it asks for the resistor alone.
+
 ## chip.unsupported_instruction
 
 Severity `error`. Group `orbe_limit`. `data` holds `op`, `pc`, `reason` and `symbol`.

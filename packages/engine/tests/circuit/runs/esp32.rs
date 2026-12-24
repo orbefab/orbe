@@ -286,6 +286,35 @@ fn each_pad_gives_its_net_what_the_datasheet_says() {
     assert!((read - 1000.0).abs() < 40.0, "{read} mV");
 }
 
+/// ESP32 Series Datasheet v5.3, Section 2.2: GPIO34 to GPIO39 have no pull-up, so the warning on a
+/// read one that nothing holds asks for a resistor and never for the pin's own pull-up.
+#[test]
+fn a_floating_input_only_pin_is_not_told_to_turn_on_a_pull_up() {
+    let mut session = Board::new("pads", &["GPIO32", "GPIO35"])
+        .with(source("v2", "GPIO32", volt(1.0)))
+        .with(json!({
+            "name": "c1", "kind": "capacitor", "pins": { "a": "GPIO35", "b": "gnd" },
+            "capacitance": { "value": 1e-11, "unit": "F" }, "initial": null,
+        }))
+        .open();
+    session.advance_to(ms(145));
+    assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+    let diagnostics = session.diagnostics();
+    let found: Vec<String> = (diagnostics.iter())
+        .filter(|found| found.code() == "chip.floating_input")
+        .map(message)
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].ends_with(
+            "add a pull-up or a pull-down resistor, since this pin has no pull-up of its own"
+        ),
+        "{}",
+        found[0]
+    );
+    assert!(!found[0].contains("with its pull-up off"), "{}", found[0]);
+}
+
 /// ESP32 Series Datasheet v5.3, Table IO_MUX's note 8: about 5, 10, 20 and 40 mA, 20 mA where
 /// the sketch sets none.
 #[test]

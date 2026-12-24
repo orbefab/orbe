@@ -340,6 +340,7 @@ fn other_samples() -> Vec<Diagnostic> {
             pin: Ref::Pin(name("u1"), name("PD2")),
             net: Ref::Net(name("d2")),
             at,
+            pull_up: true,
         },
         Diagnostic::ChipUnsupportedInstruction {
             part: u1(),
