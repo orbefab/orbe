@@ -4,5 +4,24 @@
     "kind": "past_escape",
     "says": "The nano-oled Block's scene, as its netlist was on main when the case was added, cut to 130 ms. The sketch is packages/engine/tests/firmware/sketch/i2c_modules. A switch in the module's 5 V opens at 100 ms and closes at 102 ms. A bus whose pull-ups share one rail once ran as records whatever fed that rail, and this run then gave no warning at all and other serial text."
   },
-  "warnings": []
+  "warnings": [
+    {
+      "code": "rating.supply_low",
+      "refs": [
+        "#oled__display.pin.VDD"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.RES"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.SCL"
+      ]
+    }
+  ]
 }

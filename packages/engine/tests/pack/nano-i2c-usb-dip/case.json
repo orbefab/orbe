@@ -4,5 +4,18 @@
     "kind": "written",
     "says": "The nano-oled and nano-mpu6050 Blocks' scenes, as their netlists were on main when the case was added, put on one Nano and cut to 130 ms. The sketch is packages/engine/tests/firmware/sketch/i2c_modules. usb__host sinks from 5 V to 2.8 V over 8 ms and rises again."
   },
-  "warnings": []
+  "warnings": [
+    {
+      "code": "rating.supply_low",
+      "refs": [
+        "#nano__mcu.pin.VCC"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.RES"
+      ]
+    }
+  ]
 }

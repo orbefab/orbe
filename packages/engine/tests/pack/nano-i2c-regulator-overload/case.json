@@ -4,5 +4,48 @@
     "kind": "written",
     "says": "The nano-oled and nano-mpu6050 Blocks' scenes, as their netlists were on main when the case was added, put on one Nano and cut to 130 ms. The sketch is packages/engine/tests/firmware/sketch/i2c_modules. A switch puts 8 ohm across the OLED module's 3.3 V from 100 to 112 ms."
   },
-  "warnings": []
+  "warnings": [
+    {
+      "code": "rating.current",
+      "refs": [
+        "#oled__u1.iout"
+      ]
+    },
+    {
+      "code": "rating.supply_low",
+      "refs": [
+        "#oled__display.pin.VDD"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.RES"
+      ]
+    },
+    {
+      "code": "regulator.current_limit",
+      "refs": [
+        "#oled__u1.pin.out"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.SCL"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.SDA"
+      ]
+    },
+    {
+      "code": "rating.power",
+      "refs": [
+        "#oled__u1.p"
+      ]
+    }
+  ]
 }
