@@ -1,12 +1,20 @@
-// The Worker orbefab-docs serves orbefab.com, apart from the paths apps/site/wrangler.jsonc routes
-// to orbe's own site. The domain is bound to this Worker in Cloudflare, so this file has no routes.
-// Nothing in this repo deploys it.
+// Two Workers serve orbefab.com. This one, orbefab-home, is the home page and every path the other
+// does not take. orbefab-embedded, from apps/site/wrangler.jsonc, takes /orbe and /embedded by its
+// routes. The domain is bound to a Worker in Cloudflare's dashboard, so this file has no routes.
+// .github/workflows/deploy-home.yml deploys this Worker.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "orbefab-docs",
+  "name": "orbefab-home",
   "main": "src/server.ts",
   "compatibility_date": "2025-09-02",
   "compatibility_flags": ["nodejs_compat"],
+  // The page also answers at orbefab-home.<account>.workers.dev, to check it apart from the domain.
+  "workers_dev": true,
+  "preview_urls": false,
+  // The deploy uploads the built Worker's files as they are, and this says which are modules. Vite
+  // finds them itself and warns that it ignores this.
+  "rules": [{ "type": "ESModule", "globs": ["**/*.js"] }],
+  "upload_source_maps": true,
   "observability": { "enabled": true },
   // `wrangler preview` needs this block. A preview has nothing of its own.
   "previews": {},

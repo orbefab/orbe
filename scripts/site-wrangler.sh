@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The site's deploy job installs wrangler and nothing else, from .github/wrangler with
-# `npm ci --ignore-scripts`. Its package-lock.json pins wrangler and every package under it by
-# version and integrity hash, so the job runs no package the lock does not name, and no install
+# The deploy jobs of site.yml and deploy-home.yml install wrangler and nothing else, from
+# .github/wrangler with `npm ci --ignore-scripts`. Its package-lock.json pins wrangler and every
+# package under it by version and integrity hash, so a deploy job runs no package the lock does not name, and no install
 # script. The workspace's pnpm install never runs there.
 #
 # `check` fails unless that lock's wrangler is the version and tarball pnpm-lock.yaml gives

@@ -1,5 +1,6 @@
 // Writes .scratch/home/public, the folder Vite serves at / and copies into the build: the brand's
-// files, apps/home/public, and the orbe skill with the index an agent finds it by.
+// files, apps/home/public, the orbe skill with the index an agent finds it by, and commit.txt.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -30,6 +31,11 @@ export function writePublic() {
   rmSync(PUBLIC, { recursive: true, force: true });
   cpSync(join(REPO, "packages/brand/public"), PUBLIC, { recursive: true });
   cpSync(join(REPO, "apps/home/public"), PUBLIC, { recursive: true });
+
+  // The commit this build is of, which scripts/home-deployed.sh reads from the live page. A build of
+  // changed files ends in -dirty.
+  const describe = ["describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"];
+  writeFileSync(join(PUBLIC, "commit.txt"), execFileSync("git", describe, { cwd: REPO }));
 
   const skill = readFileSync(join(REPO, "skills/orbe/SKILL.md"));
   const url = `${SKILLS}/orbe/SKILL.md`;
