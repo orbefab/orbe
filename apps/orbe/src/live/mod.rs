@@ -60,8 +60,9 @@ enum Ask {
 /// The longest line either side reads.
 const LINE: u64 = 2 << 20;
 
-/// `open` waits up to 2 s for a process it started to listen, polling every 10 ms.
-const POLLS: u32 = 200;
+/// `open` waits this long for a process it started to listen, polling every `POLL`. A process
+/// that starts and never listens would otherwise hang the command.
+const LISTEN: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(10);
 
 /// How many times `open` reaches a process, when the one it reached ended before it answered.
@@ -1041,7 +1042,8 @@ impl Client {
         })?;
         let mut stderr = child.stderr.take();
         let mut lost = false;
-        for _ in 0..POLLS {
+        let wait = listen_wait();
+        for _ in 0..wait.as_millis() / POLL.as_millis() {
             if let Ok(Some(status)) = child.try_wait() {
                 let err = read_stderr(&mut stderr);
                 if status.code() == Some(i32::from(orbe_session::EXIT_LOST)) {
@@ -1063,12 +1065,13 @@ impl Client {
         let _ = child.kill();
         let _ = child.wait();
         let err = read_stderr(&mut stderr);
-        let message = if lost {
-            "the session process lost the session and no listener appeared within 2 s"
+        let what = if lost {
+            "lost the session and no listener appeared"
         } else {
-            "the session process did not listen within 2 s"
+            "did not listen"
         };
-        Err(self.failed_start(message.into(), &err))
+        let message = format!("the session process {what} within {} s", wait.as_secs());
+        Err(self.failed_start(message, &err))
     }
 
     /// Anything but a file where the session log goes is refused before a process starts.
@@ -1646,6 +1649,16 @@ fn read_reply(
             Err(_) => return Err(ReadEnd::Closed),
         }
     }
+}
+
+/// `LISTEN`, or `ORBE_TEST_LISTEN_WAIT` in a debug build, for a test on a machine too busy to
+/// start a process in that time.
+fn listen_wait() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(wait) = daemon::test_duration("ORBE_TEST_LISTEN_WAIT") {
+        return wait;
+    }
+    LISTEN
 }
 
 fn reply_deadline(ask: &Ask) -> Duration {

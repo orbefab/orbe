@@ -1,0 +1,44 @@
+{
+  "part": "auto-program-hold",
+  "source": {
+    "script": "model.py",
+    "sha256": "ab0bdd356a72be0ac374553b95c7fb741b42415b4c42dc3b875edcd62afdb459",
+    "bytes": 871
+  },
+  "files": {
+    "auto-program-hold.glb": {
+      "sha256": "72cb2c84e690cb89fe0e0b571ad608f45332c95c83fc17074a917d571179828a",
+      "bytes": 3880
+    },
+    "auto-program-hold.anchors.json": {
+      "sha256": "46855de4abb022fef68dce21bd035f90bc5a7bea1e24823dd5268586dc7633e6",
+      "bytes": 295
+    }
+  },
+  "box": {
+    "min": [-0.8, -0.4, 0],
+    "max": [0.8, 0.4, 0.63]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 2
+    }
+  }
+}

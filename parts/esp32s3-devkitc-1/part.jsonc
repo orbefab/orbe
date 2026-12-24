@@ -30,12 +30,14 @@
 // they hold the rails up through a fast load step or a supply loss, and
 // VCC_5V can also be fed from the 5V header pin. Q1 and Q2 with R10 and
 // R12, the auto-program circuit from the bridge's DTR and RTS to CHIP_PU
-// and GPIO0, are drawn and left unwired. The chip model's GPIO0 weak
-// pull-up holds IO0 high, as the strap needs.
+// and GPIO0, are drawn and left unwired. DTR and RTS idle high, so R12
+// through Q2's base-collector junction holds an idle GPIO0 near 3 V, and
+// auto-program-hold stands in for that. With both transistors wired as the
+// sheet has them, the slowest-hit Block took 60% longer to run.
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "title": "ESP32-S3-DevKitC-1 v1.1",
   "summary": "ESP32-S3-DevKitC-1 v1.1, N16R8 module. RGB LED on GPIO38, not LED_BUILTIN's GPIO48. CP2102N on GPIO43/GPIO44. sw_boot grounds GPIO0. USB Serial/JTAG only with a cable in j4.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
@@ -52,7 +54,7 @@
     { "seller": "Zaitronics", "url": "https://zaitronics.com.au/products/esp32-s3-devkitc-1-n16r8", "checked": "2026-12-17" }
   ],
   "uses": {
-    "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.4", "esp32s3-wroom-1-n16r8": "0.2.9",
+    "auto-program-hold": "0.1.0", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.4", "esp32s3-wroom-1-n16r8": "0.2.10",
     "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.6", "pin-header-1x22": "0.2.1",
     "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.4", "sk68xxmini-hs": "0.2.7",
     "tactile-switch-ntc013": "0.2.3", "usb-micro-b": "0.3.1"
@@ -64,7 +66,8 @@
     "ldo": { "type": "sgm2212-sot223" },
     "bridge": { "type": "cp2102n-qfn28" },
     "q1": { "type": "npn-l8050-sot23", "not_simulated": "With the bridge's DTR and RTS it pulls EN low to reset the real board for an upload, and the simulation runs no upload." },
-    "q2": { "type": "npn-l8050-sot23", "not_simulated": "With the bridge's DTR and RTS it pulls IO0 low to start the real board's bootloader for an upload, and the simulation runs no upload." },
+    "q2": { "type": "npn-l8050-sot23", "not_simulated": "hold stands in for its pull on an idle GPIO0. It also pulls IO0 low to start the real board's bootloader for an upload, and the simulation runs no upload." },
+    "hold": { "type": "auto-program-hold" }, // Q2 and R12 on an idle GPIO0, drawn inside Q2's outline
     "led": { "type": "sk68xxmini-hs" },
     "sw_boot": { "type": "tactile-switch-ntc013" },
     "sw_reset": { "type": "tactile-switch-ntc013" },
@@ -80,7 +83,7 @@
     "d10": { "type": "lesd5d5-sod523" },
     "r_en": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "R5, 10K(1%), from ESP_3V3 to CHIP_PU", "basis": "nominal" } } } },
     "r_dtr": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "R10, 10K(1%), DTR to Q1 base", "basis": "nominal" } } }, "not_simulated": "It feeds Q1's base from the bridge's DTR for the real board's upload reset, and the simulation runs no upload." },
-    "r_rts": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "R12, 10K(1%), RTS to Q2 base", "basis": "nominal" } } }, "not_simulated": "It feeds Q2's base from the bridge's RTS for the real board's upload reset, and the simulation runs no upload." },
+    "r_rts": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "R12, 10K(1%), RTS to Q2 base", "basis": "nominal" } } }, "not_simulated": "It feeds Q2's base from the bridge's RTS, and hold stands in for the two on an idle GPIO0." },
     "c1": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C1, 10uF/25V(20%), VCC_3V3 to GND at U4 3V3", "basis": "nominal" } } } },
     "c2": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C2, 0.1uF/50V(10%), VCC_3V3 to GND at U4 3V3", "basis": "nominal" } } } },
     "c3": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "SCH_ESP32-S3-DevKitC-1_V1.1_20221130", "at": "C3, 10uF/25V(20%), VCC_5V to GND at J2", "basis": "nominal" } } } },
@@ -132,6 +135,8 @@
     ["j2.GND", "c6.b", { "kind": "trace" }],
     ["mod.EN", "sw_reset.a", { "kind": "trace" }],
     ["mod.IO0", "sw_boot.a", { "kind": "trace" }],
+    ["ldo.OUT", "hold.anode", { "kind": "trace" }],
+    ["hold.cathode", "mod.IO0", { "kind": "trace" }],
     ["bridge.TXD", "mod.RXD0", { "kind": "trace" }],
     ["mod.TXD0", "bridge.RXD", { "kind": "trace" }],
     ["j2.DM", "bridge.DM", { "kind": "trace" }],
@@ -250,6 +255,7 @@
     "ldo": { "at": [-0.2372, 4.9403, 4.14], "rotate": [0, 0, 180] },
     "q1": { "at": [5.08, -2.3495, 4.14] },
     "q2": { "at": [-0.127, -2.3495, 4.14] },
+    "hold": { "at": [-0.127, -2.3495, 4.24] },
     "led": { "at": [-5.207, -2.3495, 4.14], "rotate": [0, 0, 90] },
     "sw_boot": { "at": [-5.1746, -17.4739, 4.14] },
     "sw_reset": { "at": [5.2054, -17.4739, 4.14] },
@@ -299,7 +305,9 @@
     { "what": "the USB diodes D1 and D7", "why": "The real board feeds 5V from either USB port through a Schottky, and the simulated one joins both straight, so two cables stop the run with solver.singular." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32-S3 into its bootloader for an upload, and the simulated board runs no upload." },
     { "what": "download boot", "pins": ["GPIO0"], "why": "Holding BOOT while RST releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
-    { "what": "the auto-program circuit's hold on GPIO0", "pins": ["GPIO0"], "why": "On the real board the upload circuit holds an idle GPIO0 near 3 V, so pinMode INPUT reads it high there and it floats here; INPUT_PULLUP works on both." },
+    { "what": "Q2's pull on GPIO0", "pins": ["GPIO0"], "why": "One diode with 354 ohm stands in for Q2 and R12, within 0.2% at rest. The real Q2 adds about 30 mA for under 1 us when a contact grounds the pin." },
+    { "what": "Q1's pull on the reset pin", "pins": ["RST"], "why": "On the real board Q1 and R10 also pull RST up, so it rises faster and takes about 8 mA to hold low, and here only R5's 10k pulls it." },
+    { "what": "time to read flash", "why": "The real board waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
     { "what": "parts the sheet shows and this board does not place", "why": "The real board also carries a red power LED and a few bridge parts, and the simulated board leaves them out." },
     { "what": "flash and PSRAM current", "why": "The real module's flash and octal PSRAM draw supply current of their own, and the simulated module draws only the chip's." },
     { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." },
