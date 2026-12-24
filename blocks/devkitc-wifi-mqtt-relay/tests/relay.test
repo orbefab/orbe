@@ -1,5 +1,4 @@
-# The broker holds a retained "off" on cmd/relay, so the sketch gets it as soon as it
-# subscribes and reports the relay open on state/relay.
+# The board joins the Wi-Fi, subscribes and reports the relay open on state/relay.
 open
 step --until network.mqtt state/relay off --timeout 10s
 expect network contains "mqtt board connected as devkitc-relay"
@@ -19,9 +18,20 @@ step --until network.mqtt state/relay off --timeout 1s
 step 50ms
 expect @relay open
 expect @led1 off
-# The access point going down drops the broker link. ESP-IDF logs the read error on UART0, and
-# with nothing in J4 its copy for the S3's own USB goes nowhere, so the line reads once, whole.
+# The Wi-Fi drops and comes back. The relay stays on, and so does the last command at the broker.
+set network.mqtt.retain cmd/relay on
+step --until network.mqtt state/relay on --timeout 1s
 set network.aps.home.up false
 step --until serial contains "mqtt disconnected" --timeout 15s
+expect @relay closed
+# ESP-IDF logs the read error on UART0, and with nothing in J4 its copy for the S3's own USB goes
+# nowhere, so the line reads once, whole.
 expect serial contains "errno=Software caused connection abort"
+# A mark on state/relay, so the next "on" there is the board's own report once it is back.
+set network.mqtt.publish state/relay gone
+set network.aps.home.up true
+step --until network.mqtt state/relay on --timeout 30s
+step 100ms
+expect @relay closed
+expect @led1 lit
 expect no diagnostics

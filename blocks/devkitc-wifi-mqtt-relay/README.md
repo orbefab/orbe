@@ -1,9 +1,9 @@
 # MQTT relay on a DevKitC-1
 
-The sketch joins the Wi-Fi network `orbe-lab` and subscribes to `cmd/relay` on the broker `mqtt.orbe.test` with the core's `esp-mqtt` client, so it needs no library. `on` drives GPIO4 high, which closes the relay module's contact and lights an LED from 5 V, and the sketch reports each state on `state/relay`. `orbe set network.mqtt.publish cmd/relay on` sends a command.
+The sketch joins the Wi-Fi network `orbe-lab` and takes `on` and `off` from the topic `cmd/relay` on the broker `mqtt.orbe.test`, with the core's `esp-mqtt` client. `on` drives GPIO4 high, which closes the relay module's contact and lights an LED from 5 V, and the sketch reports each state on `state/relay`. Send commands retained, as `orbe set network.mqtt.retain cmd/relay on` does, so the broker repeats the last one and the relay stays where you put it after a Wi-Fi drop or a restart.
 
 ```sh
-# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+# Rebuild build/ after you put your own network and broker at the top of the sketch.
 arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build firmware/relay
 ```
 

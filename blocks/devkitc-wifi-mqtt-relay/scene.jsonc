@@ -45,7 +45,6 @@
     },
     "mqtt": {
       "host": "mqtt.orbe.test",
-      "retained": { "cmd/relay": "off" },
     },
   },
 }
