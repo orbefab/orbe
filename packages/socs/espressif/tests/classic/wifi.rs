@@ -385,6 +385,39 @@ fn a_station_talks_to_http_https_and_mqtt_servers() {
 const CA_ERROR: &str = "tls wrong ca error -9984 X509 - Certificate verification failed, e.g. CRL, CA or signature check failed";
 const NAME_ERROR: &str = "tls wrong name error -9984 X509 - Certificate verification failed, e.g. CRL, CA or signature check failed";
 
+/// From the start of Wi-Fi to its end the driver holds ADC2, so IDF's read of it times out and
+/// Arduino's gives 0 (ESP-IDF v5.5.5, esp_hw_support/adc_share_hw_ctrl.c). ADC1 reads on.
+#[test]
+fn adc2_cannot_be_read_while_wifi_runs_and_adc1_can() {
+    on_both_roms(|rom| {
+        let mut air = Air::wired(rom, "adc2wifi", config(WPA2), &[(34, 1.0), (4, 2.0)]);
+        air.run(ms(3_500));
+        assert_eq!(air.chip.fault(), None, "{}", air.text);
+        let lines = air.lines();
+        let reads = |when: &str| -> Vec<u32> {
+            let line = lines.iter().find(|line| line.starts_with(when));
+            let words = line.unwrap_or_else(|| panic!("no {when}: {lines:?}"));
+            words
+                .split(' ')
+                .filter_map(|word| word.parse().ok())
+                .collect()
+        };
+        let [one, one_mv, two, two_mv] = reads("off adc1")[..] else {
+            panic!("{lines:?}");
+        };
+        assert!(one > 0 && one_mv.abs_diff(1000) <= 2, "{one} {one_mv}");
+        assert!(two > one && two_mv.abs_diff(2000) <= 2, "{two} {two_mv}");
+        assert_eq!(reads("started adc1"), [one, one_mv, 0, 0]);
+        assert_eq!(reads("joined adc1"), [one, one_mv, 0, 0]);
+        assert_eq!(reads("over adc1"), [one, one_mv, two, two_mv]);
+        assert!(lines.contains(&"idf ESP_ERR_TIMEOUT -1"), "{lines:?}");
+        let fails = lines
+            .iter()
+            .filter(|line| line.ends_with("adc oneshot read fail"));
+        assert_eq!(fails.count(), 2, "{lines:?}");
+    });
+}
+
 /// A run to the join and past the first sleeps is one run in one call, a second time, in random
 /// steps, and on from a copy, also one put over a chip that ran ahead of it.
 #[test]
