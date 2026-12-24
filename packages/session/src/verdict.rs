@@ -55,10 +55,6 @@ pub struct Seen {
     /// Each supply or ground the wiring leaves in doubt, as its pin and what `orbe lint` says.
     #[serde(default)]
     pub doubts: Vec<(Vec<String>, String)>,
-    /// The hash of all the scene's files gave this run, as [`crate::Live::read_hash`] gives it.
-    /// Only the process that ran the scene has it.
-    #[serde(skip)]
-    pub read_hash: String,
 }
 
 /// What one of the scene's LEDs saw over a run.

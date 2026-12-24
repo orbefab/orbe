@@ -1013,7 +1013,6 @@ fn install_block(
     }
     lines.extend(notices.iter().map(Notice::line));
     lines.push(record(catalog, opened, Some(row), &placed, &hashes)?);
-    crate::verdict::shipped(root, &root.join("scene.jsonc"));
     let next = next_command(dir);
     lines.push(format!("installed the Block `{}`. {next}", block.head.name));
     let data = with_notices(
@@ -2782,11 +2781,9 @@ fn write_block_files(
 ) -> Result<Vec<BlockFile>, BlockWrite> {
     let mut out = Vec::new();
     let mut written = Vec::new();
-    let mut ordered: Vec<&(String, Bytes)> = files
-        .iter()
-        .filter(|file| file.0 == "scene.jsonc")
-        .collect();
-    ordered.extend(files.iter().filter(|file| file.0 != "scene.jsonc"));
+    let mut ordered: Vec<&(String, Bytes)> = files.iter().collect();
+    // A program comes after its sketch, as a build writes it, so its date says it was built.
+    ordered.sort_by_key(|(rel, _)| (rel != "scene.jsonc", rel.starts_with("build/")));
     for (rel, bytes) in ordered {
         let wrote = !kept.contains(rel);
         if wrote {

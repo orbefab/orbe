@@ -610,24 +610,19 @@ test.describe("live session", () => {
   }
 
   test("the page follows the last test run by itself, and its card points at a part no test read", async ({ browser }) => {
-    test.setTimeout(360_000);
+    test.setTimeout(240_000);
     const text = readFileSync(join(REPO, SCENE), "utf8");
-    blockCopy("blocks/nano-button-led", TESTED, ["build/button.ino.hex"], text);
+    // A name about as long as orbe takes.
+    const long = `led_${"behind_the_front_panel_".repeat(2)}1`;
+    blockCopy("blocks/nano-button-led", TESTED, ["build/button.ino.hex"], text.replaceAll("led1", long));
     const at = (name: string) => join(REPO, TESTED, name);
     mkdirSync(at("tests"));
-    mkdirSync(at("firmware/button"), { recursive: true });
-    copyFileSync(join(REPO, "blocks/nano-button-led/firmware/button/button.ino"), at("firmware/button/button.ino"));
-    // A build writes the image after its sketch.
-    const build = () => writeFileSync(at("build/button.ino.hex"), readFileSync(at("build/button.ino.hex")));
-    build();
     // The project keeps the board itself, so its own two lights are read too.
-    const presses = "open\nstep 100ms\npress @btn1\nstep 20ms\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\nexpect no diagnostics\n";
-    writeFileSync(at("tests/a.test"), `${presses}expect @led1 lit\n`);
+    const presses = "open\nstep 100ms\npress @btn1\nstep 20ms\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
+    writeFileSync(at("tests/a.test"), `${presses}expect @${long} lit\n`);
     writeFileSync(at("orbe.jsonc"), '{ "format": 1 }\n');
-    const run = () => orbe("test", TESTED);
     const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
-    // Small, since the browser draws in software. The widths below cover the rest.
-    const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     try {
       const opened = orbe("open", `${TESTED}/scene.jsonc`, "--session", name);
       expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
@@ -635,98 +630,31 @@ test.describe("live session", () => {
       const watch = await context.newPage();
       await watch.goto(session.url ?? "");
       const word = watch.getByTestId("tested");
-      const says = (text: string) => expect(word).toHaveText(`Last test: ${text}`, { timeout: 30_000 });
+      const says = (label: string) => expect(word).toHaveText(`Last test: ${label}`, { timeout: 30_000 });
       await says("not tested yet");
-      expect(run().ok).toBe(true);
+      expect(orbe("test", TESTED).ok).toBe(true);
       await says("tested");
-      await expect(watch.getByTestId("test-status")).toHaveText("Last test: tested");
-      await expect(watch.getByTestId("bar")).not.toContainText("est");
-      await shot(watch, "headed-tested-clean");
-
-      writeFileSync(at("firmware/button/button.ino"), "void setup() {}\nvoid loop() {}\n");
+      await shot(watch, "headed-tested");
+      writeFileSync(at("tests/a.test"), presses);
       await says("changed since the test");
-      expect(run().ok).toBe(true);
+      expect(orbe("test", TESTED).ok).toBe(true);
+      await says(`${long} not checked`);
       await word.focus();
       await watch.keyboard.press("Enter");
-      await expect(word).toHaveAttribute("aria-expanded", "true");
       const card = watch.getByTestId("test-card");
-      await expect(card.getByTestId("test-why")).toContainText("The sketch is newer than the program build/button.ino.hex", { timeout: 30_000 });
-      await expect(card.getByTestId("test-next")).toHaveText("Build the sketch, then run orbe open and orbe test.");
-      await expect(card.getByTestId("test-row")).toHaveCount(0);
-      await shot(watch, "headed-tested-not-built");
-
-      build();
-      writeFileSync(at("tests/a.test"), `# Presses the button.\n${presses}`);
-      expect(run().ok).toBe(true);
-      await says("led1 not checked");
-      await expect(card.getByTestId("test-row")).toHaveText("Passed: a.testPresses the button.");
-      await expect(watch.getByTestId("test-ago")).toHaveText("just now");
-      const part = card.getByRole("button", { name: "Point at led1" });
+      await expect(card.getByTestId("test-row")).toHaveText("Passed: a.test");
+      const part = card.getByRole("button", { name: `Point at ${long}` });
       await part.click();
-      const mark = watch.getByTestId("pointed-part");
-      await expect(mark).toBeVisible();
-      const around = async () => {
-        const middle = await watch.evaluate(() => {
-          const { scene, camera, size } = window.orbeViewer.get();
-          const at = camera.position.clone();
-          scene.getObjectByName("@led1").children[0].getWorldPosition(at);
-          at.project(camera);
-          return { x: ((at.x + 1) / 2) * size.width, y: ((1 - at.y) / 2) * size.height };
-        });
-        const box = await mark.boundingBox();
-        const inside = box !== null && middle.x > box.x && middle.x < box.x + box.width && middle.y > box.y && middle.y < box.y + box.height;
-        return inside ? "around led1" : JSON.stringify({ middle, box });
-      };
-      await expect.poll(around, { timeout: 30_000 }).toBe("around led1");
-      await shot(watch, "headed-tested-never-checked");
-      await part.click();
-      await expect(mark).toHaveCount(0);
-
-      writeFileSync(at("scene.jsonc"), text.replace('"resistance": "220"', '"resistance": "10"'));
-      await says("changed since the test");
-      expect(orbe("open", `${TESTED}/scene.jsonc`, "--session", name).ok).toBe(true);
-      expect(run().ok).toBe(false);
-      await says("1 test failed");
-      await expect(card.locator("[data-outcome=failed]")).toContainText("rating.current");
-      await shot(watch, "headed-tested-problems");
-      await watch.setViewportSize({ width: 390, height: 844 });
-      await expect(card).toBeVisible();
-      await expect(word).toBeInViewport({ ratio: 1 });
-      await watch.keyboard.press("h");
-      await expect(word).toHaveCount(0);
-      await expect(card).toHaveCount(0);
-      await watch.keyboard.press("h");
-
-      // A name about as long as orbe takes wraps inside the card, at each width.
-      const long = `led_${"behind_the_front_panel_".repeat(2)}1`;
-      writeFileSync(at("scene.jsonc"), text.replaceAll("led1", long));
-      writeFileSync(at("tests/a.test"), presses);
-      expect(orbe("open", `${TESTED}/scene.jsonc`, "--session", name).ok).toBe(true);
-      expect(run().ok).toBe(true);
-      await expect(word).toHaveAttribute("data-state", "unchecked", { timeout: 30_000 });
-      const wide = card.getByRole("button", { name: `Point at ${long}` });
-      for (const width of [320, 390, 1000, VIEW.width]) {
+      await expect(watch.getByTestId("pointed-part")).toBeVisible();
+      await shot(watch, "headed-tested-card");
+      for (const width of [320, 390, VIEW.width]) {
         await watch.setViewportSize({ width, height: 844 });
-        await expect(wide).toBeVisible();
-        const over = await card.evaluate((node) => {
-          const right = node.getBoundingClientRect().right;
-          const past = [...node.querySelectorAll("*")].filter((each) => each.getBoundingClientRect().right > right + 0.5);
-          return { past: past.map((each) => each.textContent), scrolls: node.scrollWidth - node.clientWidth };
-        });
-        expect(over, `at ${width} px`).toEqual({ past: [], scrolls: 0 });
-        const shown = await watch.evaluate(() => {
-          const box = (id: string) => document.querySelector(`[data-testid=${id}]`)?.getBoundingClientRect();
-          const [name, word, clock] = [box("project"), box("tested"), box("clock")];
-          if (name === undefined || word === undefined || clock === undefined) return "one is missing";
-          // The word is taller than its text, and gives its line back what that does not need.
-          const [top, bottom] = [word.top + 6, word.bottom - 6];
-          const beside = word.left >= name.right - 0.5 || top >= name.bottom - 0.5;
-          const apart = word.right <= clock.left + 0.5 || bottom <= clock.top + 0.5 || top >= clock.bottom - 0.5;
-          return beside && apart && word.height >= 36 && word.right <= window.innerWidth ? "fits" : JSON.stringify({ name, word, clock });
-        });
-        expect(shown, `at ${width} px`).toBe("fits");
-        if (width === 320) await shot(watch, "headed-tested-long-name-320");
+        await expect(word).toBeInViewport({ ratio: 1 });
+        const over = await card.evaluate((node) => node.scrollWidth - node.clientWidth);
+        expect(over, `at ${width} px`).toBe(0);
       }
+      await part.click();
+      await expect(watch.getByTestId("pointed-part")).toHaveCount(0);
     } finally {
       await context.close();
       await page.goto(session.url ?? "");

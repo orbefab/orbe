@@ -84,19 +84,6 @@ pub(crate) fn copy_hash(dir: &Path) -> io::Result<String> {
     ))
 }
 
-/// [`copy_hash`] without the files a system or an editor leaves beside a part's own. A registry
-/// publishes no hidden file, so the hash of an untouched copy is the same.
-pub(crate) fn part_hash(dir: &Path) -> io::Result<String> {
-    let left = |name: &str| name.starts_with('.') || name.ends_with('~');
-    let mut files = copy_files(dir)?;
-    files.retain(|path, _| !path.split('/').any(left));
-    Ok(orbe_scene::hash_files(
-        files
-            .iter()
-            .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
-    ))
-}
-
 /// Every file below `dir`, by its `/` path from `dir`. A link is the bytes `link:` and where
 /// it points, never followed.
 pub(crate) fn copy_files(dir: &Path) -> io::Result<BTreeMap<String, Vec<u8>>> {

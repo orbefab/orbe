@@ -50,7 +50,7 @@ import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
 import { gutter, Overlay, PHONE_PX, railWidth, ROOMY_PX, type Size } from "./overlay";
 import { Clock, type Hold, holdsOf, Notices, openWarnings, PANEL, PlayControls, Project } from "./play-bar";
-import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage } from "./protocol";
+import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, TestedMessage } from "./protocol";
 import {
   type Box,
   findPins,
@@ -71,7 +71,7 @@ import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
 import { useStageTheme } from "./stage-theme";
-import { Ago, TestBody, type Tested, TestedStatus, TestedWord } from "./tested";
+import { TestBody, TestedStatus, TestedWord } from "./tested";
 import type { Rect } from "./view-fit";
 
 class ShowError extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -362,8 +362,9 @@ interface DeskProps {
   unread: Readonly<Partial<Record<CardId, number>>>;
   /** What the circuit has given the cards so far. */
   seen: Seen;
-  tested: Tested | null;
-  /** The part or pin the Last test card points at. */
+  /** What the last test run says, or null when nothing does. */
+  tested: TestedMessage | null;
+  /** The part the Last test card points at. */
   pointed: Ref | null;
   setPointed: (ref: Ref | null) => void;
   /** The session's time, in ps, when a part was last pressed while paused, or null. */
@@ -424,7 +425,7 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
       case "network":
         return <NetworkBody source={source} />;
       case "test":
-        return <TestBody point={setPointed} pointed={pointed} scene={scene} tested={tested} />;
+        return tested === null ? null : <TestBody point={setPointed} pointed={pointed} scene={scene} tested={tested} />;
     }
   };
   const drop = (card: CardId) => (x: number, y: number) => {
@@ -440,7 +441,6 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
     const squeezedNow = folds.has(id);
     return (
       <Card
-        aside={id === "test" && tested !== null && tested !== "reading" && tested.at_s !== undefined ? <Ago at_s={tested.at_s} /> : null}
         badge={unread[id] ?? 0}
         className={phone ? "max-h-full" : ""}
         folded={desk.cards[id] === "folded" || squeezedNow}
@@ -616,7 +616,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const [kept, dispatch] = useReducer(deskReducer, surface, (from: Surface) => readDesk(stored.get(`orbe-viewer-desk-${from}`), from));
   useEffect(() => stored.set(deskKey, JSON.stringify(kept)), [kept, deskKey]);
   const settable = (scene?.world?.length ?? 0) + (scene?.params?.length ?? 0) > 0;
-  const [tested, setTested] = useState<Tested | null>(null);
+  const [tested, setTested] = useState<TestedMessage | null>(null);
   const desk = useMemo(() => {
     const set = settable ? kept : without(kept, "inputs");
     return tested === null ? without(set, "test") : set;
@@ -725,8 +725,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           setGave(NOTHING);
           setWarned(null);
           setPointed(null);
-          // The next one follows. A session that sends none, such as a Block's, has none here.
-          setTested((was) => (was === null ? null : "reading"));
+          // The next one follows, unless the session sends none, as a Block's does.
+          setTested(null);
           setWaiting(null);
           setScene(message);
         } else if (message.type === "frame") {

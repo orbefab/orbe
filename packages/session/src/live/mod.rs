@@ -160,8 +160,6 @@ struct Open {
     /// Each screen channel's last glass, by what it was drawn from, so a sample draws a glass
     /// only when that moves.
     glass: frame::Drawn,
-    /// What the scene's files held as `open` read them, as [`Live::read_hash`] gives it.
-    read_hash: String,
     /// The warnings the reader gave before the run that a test judges, such as
     /// `scene.shorted`, from [`read_warnings`].
     judged: Vec<Diagnostic>,
@@ -403,14 +401,7 @@ impl Live {
             leds: open.leds_seen(),
             unwired: open.driven_unwired(),
             doubts: open.doubts.clone(),
-            read_hash: open.read_hash.clone(),
         })
-    }
-
-    /// The hash of all the open scene's files gave it, as [`orbe_scene::Netlist::read_hash`]
-    /// takes it, so a caller can tell whether they still hold the same.
-    pub fn read_hash(&self) -> Option<&str> {
-        self.open.as_ref().map(|open| open.read_hash.as_str())
     }
 
     /// Whether time runs between commands, since a `play`.
@@ -503,7 +494,6 @@ impl Live {
         let dir = scene.parent().unwrap_or(Path::new(""));
         let mut netlist =
             orbe_scene::read(&self.files, scene).map_err(|found| refused(dir, &shown, found))?;
-        let read_hash = netlist.read_hash();
         if let Some((stop, variable)) = &self.stop {
             let stop = shorter_stop(&netlist.json, *stop, variable).map_err(fail)?;
             let at = |ps: u64| format!("\"stop_ps\": {ps}");
@@ -536,7 +526,6 @@ impl Live {
             }
             refused
         })?;
-        open.read_hash = read_hash;
         open.judged = judged;
         open.doubts = doubts
             .into_iter()
@@ -927,7 +916,6 @@ impl Open {
             exercised: exercise::Exercised::default(),
             network_names,
             glass: frame::Drawn::default(),
-            read_hash: String::new(),
             judged: Vec::new(),
             doubts: Vec::new(),
         };
