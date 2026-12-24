@@ -1,0 +1,8 @@
+{
+  "covers": "A Nano asks an OLED module and an MPU-6050 module in turn on one I2C bus, each with pull-ups to its own regulator, while the USB supply sinks from 5 V to 2.8 V at 100 ms and comes back. The regulators drop out and the modules leave their supply range and lose their setup in the middle of the traffic. The bus has to keep its edges.",
+  "source": {
+    "kind": "written",
+    "says": "The nano-oled and nano-mpu6050 Blocks' scenes, as their netlists were on main when the case was added, put on one Nano and cut to 130 ms. The sketch is packages/engine/tests/firmware/sketch/i2c_modules. usb__host sinks from 5 V to 2.8 V over 8 ms and rises again."
+  },
+  "warnings": []
+}

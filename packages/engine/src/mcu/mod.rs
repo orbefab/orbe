@@ -8,6 +8,7 @@
 //! kind, so no call on a chip goes through a `dyn`.
 
 pub(crate) mod atmega328p;
+pub(crate) mod bus_supply;
 pub(crate) mod esp32;
 pub(crate) mod esp32s3;
 pub(crate) mod espressif;

@@ -35,7 +35,7 @@ A few things no document says are assumptions. A pin that is up already, or an a
 A bus gives the parts on it [records](engine.md#records), one for each transfer, where they act on nothing else. Elsewhere it moves its pads, and both give the same run.
 
 - **SPI.** A display's clock, data and `CS` run as `Spi` records. A sketch that moves a pad of the bus or `DC` in the middle of a transfer, or reads one of its pads, gets what the wires held at that moment, since the record ends there and the rest is another one. A shift register or a MAX7219 takes the edges. A display takes records alone, so another part on its clock or data line ends the run with `chip.link_unsupported`.
-- **I2C.** A bus that [`i2c_records.rs`](../../packages/engine/src/mcu/i2c_records.rs) finds fit for it runs as `I2c` records. Its pads do not move, and `GPIO_IN` still reads the levels the wires would have. A bus whose pull-ups go to two rails, as with a module that has its own regulator, moves its pads.
+- **I2C.** A bus that [`i2c_records.rs`](../../packages/engine/src/mcu/i2c_records.rs) finds fit for it runs as `I2c` records. Its pads do not move, and `GPIO_IN` still reads the levels the wires would have. Its pull-ups may go to two rails, as with a module that has its own regulator. A bus with a supply that can fall in the run, as [avr.md](avr.md#i2c-records) says, moves its pads.
 - **RMT.** A transmission into an addressable LED is one `Pulses` record a pad, when nothing but the LED's `DIN` and resistors sits on the line. A transmission that repeats, or one a sketch changes on its way, goes on as edges.
 - **PWM.** LEDC and MCPWM move their pads.
 

@@ -8,14 +8,21 @@
 //!
 //! - Its lines hold nothing else. On its `SCL` net sit only the master's `SCL` pin, I2C
 //!   targets' `SCL` pins and pull-up resistors, and on its `SDA` net the same with `SDA`. Each
-//!   line has a pull-up, and every pull-up on it goes to one fixed rail other than ground.
-//! - Each low reads low. The line's released level counts its pull-up resistors, with the rail
-//!   at its set voltage, and each chip output's own pull-up on it to its supply, such as the
+//!   line has a pull-up, and every pull-up on it goes to a fixed rail other than ground.
+//!   Modules with a regulator of their own each pull it up to their own rail.
+//! - Its supplies stand for the whole run, as [`bus_supply`](super::bus_supply) says. They are
+//!   the rails of its pull-ups and the supplies of the chips on it. So no module on it is dead
+//!   or fades while the bus runs.
+//! - Each low reads low. The line's released level counts its pull-up resistors, with each
+//!   rail at its set voltage, and each chip output's own pull-up on it to its supply, such as the
 //!   ATmega328P's that `Wire.begin()` turns on. The low each chip output on the line makes
 //!   against that is at most `VOL`, 0.4 V, the low an I2C output
-//!   guarantees and every I2C input reads low (NXP UM10204, Rev. 7.0, Table 10). A target reads
-//!   the line's released level through its own `SCL` and `SDA` watches, and takes no record
-//!   while either reads low, as it would see no edge then.
+//!   guarantees and every I2C input reads low (NXP UM10204, Rev. 7.0, Table 10).
+//! - Each high reads high. With each rail at the least it stands at and no chip's own pull-up
+//!   on, the released level is above every `VIH` on the line. A line between the levels reads
+//!   as it did last, and warns, which only its edges show. A target still reads the line
+//!   through its own `SCL` and `SDA` watches, and takes no record while either reads low, as it
+//!   would see no edge then.
 //! - The released level keeps every pin on the line inside its window, out of its near band. A
 //!   pin's `rating.voltage` counts how long the line sits past its ceiling, and a records line
 //!   sits high through every transfer, so a line whose level is past or near a ceiling keeps
@@ -40,9 +47,11 @@
 use orbe_mcu::I2cHold;
 
 use super::Mcu;
+use super::bus_supply::Supplies;
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Output};
+use crate::mna::Node;
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
 
@@ -207,13 +216,21 @@ fn bus_qualifies(
     if targets.is_empty() {
         return None;
     }
+    let supplies = Supplies::new(netlist, actives);
+    for j in targets.iter().map(|&(j, ..)| j).chain([k]) {
+        for rail in supplies.of(&actives[j])? {
+            supplies.least(rail)?;
+        }
+    }
     for (lane, &net) in nets.iter().enumerate() {
         // The line holds the net alone, since every resistor on it ends on a fixed rail.
         if lines.line(net) != [net] {
             return None;
         }
-        let mut siemens = 0.0;
-        let mut rail: Option<NetId> = None;
+        // The pull-ups' conductance, and the current they pass into the line held at 0 V.
+        let (mut siemens, mut amps) = (0.0, 0.0);
+        // The current with each rail at the least it stands at.
+        let mut least_amps = 0.0;
         let mut chips: Vec<PartId> = vec![master];
         for (id, part) in netlist.parts() {
             for (pin, &on) in part.model.pins().iter().enumerate() {
@@ -232,18 +249,26 @@ fn bus_qualifies(
                 };
                 let other = resistor.pins[1 - pin];
                 let ohms = resistor.resistance.fixed()?.si.get();
-                if other == NetId::GROUND || !lines.fixed(other) || rail.is_some_and(|r| r != other)
-                {
+                if other == NetId::GROUND || !lines.fixed(other) {
                     return None;
                 }
-                rail = Some(other);
+                least_amps += supplies.least(other)? / ohms;
+                amps += rail_volts(netlist, other)? / ohms;
                 siemens += 1.0 / ohms;
             }
         }
-        // The line's released level, its Thevenin source, from the resistors to the rail and
+        if siemens == 0.0 {
+            return None;
+        }
+        let least = least_amps / siemens;
+        if !(targets.iter().map(|&(j, ..)| j).chain([k]))
+            .all(|j| reads_high(netlist, &actives[j], net, least))
+        {
+            return None;
+        }
+        // The line's released level, its Thevenin source, from the resistors to their rails and
         // each output's own pull-up to its chip's supply, such as the ATmega328P's that
         // `Wire.begin()` turns on.
-        let mut amps = rail_volts(netlist, rail?)? * siemens;
         let mut on: Vec<(&Output, f64)> = Vec::new();
         // Each output on the line, the master's one pad and the targets' own.
         let mut mine = 0;
@@ -299,6 +324,34 @@ fn bus_qualifies(
         }
     }
     Some(())
+}
+
+/// Whether each input of `chip` on `net` reads `volts` high, over the sheet's `VIH` where it
+/// names one, with the chip's supply at its set voltage.
+fn reads_high(netlist: &Netlist, chip: &Chip, net: NetId, volts: f64) -> bool {
+    let line = Node::from(net);
+    chip.watches.iter().all(|watch| {
+        let rise = (watch.guaranteed.as_ref()).map_or(&watch.rise, |sheet| &sheet.rise);
+        if !rise.terms.iter().any(|&(node, _)| node == line) {
+            return true;
+        }
+        let mut sum = -rise.offset;
+        for &(node, share) in &rise.terms {
+            let at = if node == line {
+                Some(volts)
+            } else {
+                let supply = netlist.nets().find(|&(net, _)| Node::from(net) == node);
+                supply.and_then(|(net, _)| match net {
+                    NetId::GROUND => Some(0.0),
+                    _ => rail_volts(netlist, net),
+                })
+            };
+            // A form that also reads a net with no set voltage is not a bus input's.
+            let Some(at) = at else { return true };
+            sum += share * at;
+        }
+        sum > 0.0
+    })
 }
 
 /// Volt, the set voltage of fixed rail `net` over ground, a steady voltage source's or a

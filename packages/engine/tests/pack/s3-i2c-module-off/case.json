@@ -1,0 +1,39 @@
+{
+  "covers": "An ESP32-S3-DevKitC-1 draws on an SH1106 OLED module over I2C at 400 kHz. The board and the module each pull the lines up to their own 3.3 V, and a switch cuts the module's supply in the middle of the drawing. The bus has to keep its edges.",
+  "source": {
+    "kind": "written",
+    "says": "The s3-sh1106-redraw case with 4.7 kohm pull-ups to the board's 3.3 V added, as a second module's would sit there, and a switch in the display module's 5 V that opens at 222 ms. The run is cut to 228 ms."
+  },
+  "warnings": [
+    {
+      "code": "rating.supply_low",
+      "refs": [
+        "#board__led.pin.VCC"
+      ]
+    },
+    {
+      "code": "rating.supply_low",
+      "refs": [
+        "#oled__display.pin.VDD"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.RES"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.SCL"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.SDA"
+      ]
+    }
+  ]
+}

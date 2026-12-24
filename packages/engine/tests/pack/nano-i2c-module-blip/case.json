@@ -1,0 +1,8 @@
+{
+  "covers": "A Nano writes to an SSD1306 OLED module, the only module on its I2C bus, with pull-ups to its own regulator. A switch cuts the module's 5 V at 100 ms for 2 ms. One pull-up rail is no sign that the rail stays up, so the bus has to keep its edges.",
+  "source": {
+    "kind": "past_escape",
+    "says": "The nano-oled Block's scene, as its netlist was on main when the case was added, cut to 130 ms. The sketch is packages/engine/tests/firmware/sketch/i2c_modules. A switch in the module's 5 V opens at 100 ms and closes at 102 ms. A bus whose pull-ups share one rail once ran as records whatever fed that rail, and this run then gave no warning at all and other serial text."
+  },
+  "warnings": []
+}

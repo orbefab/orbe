@@ -121,6 +121,121 @@ fn pull_ups_past_or_near_a_pins_ceiling_keep_the_bus_on_its_edges() {
     assert!(!on(5.0));
 }
 
+/// The ATmega328P on `vcc`, its 5 V, and the `cst816` as a module with its own 3.3 V regulator of
+/// a 100 mA limit, in at `feed`. The bus has pull-ups to both rails.
+fn module(feed: &str, parts: &[String]) -> Netlist {
+    let regulator = serde_json::json!({
+        "name": "reg", "kind": "linear_regulator",
+        "pins": { "in": feed, "out": "v33", "gnd": "gnd" },
+        "output_voltage": { "value": 3.3, "unit": "V" },
+        "line_regulation": { "value": 0.0, "unit": "1" },
+        "output_resistance": { "value": 0.1, "unit": "ohm" },
+        "dropout_voltage": { "value": 0.2, "unit": "V" },
+        "dropout_resistance": { "value": 1.0, "unit": "ohm" },
+        "current_limit": { "value": 0.1, "unit": "A" },
+        "quiescent_current": { "value": 1e-6, "unit": "A" },
+        "ground_current_ratio": { "value": 0.0, "unit": "1" },
+        "ratings": { "current": null, "power": null },
+    });
+    let mut all = vec![
+        CST816.replace("vcc", "v33"),
+        regulator.to_string(),
+        resistor("rscl", "vcc", "pc5", 4700.0),
+        resistor("rsda", "vcc", "pc4", 4700.0),
+        resistor("mscl", "v33", "pc5", 4700.0),
+        resistor("msda", "v33", "pc4", 4700.0),
+    ];
+    all.extend_from_slice(parts);
+    let mut nets = vec!["v33"];
+    nets.extend((feed != "vcc").then_some(feed));
+    nets.extend(
+        ["load", "gate"]
+            .into_iter()
+            .filter(|net| all.iter().any(|part| part.contains(&format!("\"{net}\"")))),
+    );
+    board(
+        3_000_000_000,
+        &nets,
+        &all,
+        atmega("vcc", TOGGLE, MHZ_16, FUSES),
+    )
+}
+
+fn switch(name: &str, a: &str, b: &str) -> String {
+    format!(
+        r#"{{ "name": "{name}", "kind": "switch", "pins": {{ "a": "{a}", "b": "{b}" }},
+              "on_resistance": {{ "value": 0.05, "unit": "ohm" }},
+              "off_resistance": {{ "value": 1e9, "unit": "ohm" }},
+              "initial": "closed", "events": [], "bounce": null }}"#
+    )
+}
+
+/// A module that pulls the bus up to its own rail runs as records, since its regulator is on the
+/// ATmega328P's 5 V for the whole run. Through a fuse it still is.
+#[test]
+fn pull_ups_to_two_rails_that_stand_arm_the_bus() {
+    assert!(armed(&module("vcc", &[])));
+    let fuse = resistor("fuse", "vcc", "feed", 0.15);
+    assert!(armed(&module("feed", &[fuse])));
+}
+
+/// A module whose supply can go while the ATmega328P runs would hold the lines between the
+/// levels, so its bus keeps its edges, whatever takes the supply away.
+#[test]
+fn a_supply_that_can_fall_keeps_the_bus_on_its_edges() {
+    let transistor = r#"{ "name": "q1", "kind": "nmos",
+        "pins": { "drain": "vcc", "gate": "gate", "source": "feed" },
+        "threshold_voltage": { "value": 1.3, "unit": "V" },
+        "transconductance_parameter": { "value": 0.3, "unit": "A/V^2" },
+        "channel_length_modulation": { "value": 0.0, "unit": "1/V" },
+        "gate_source_capacitance": { "value": 1e-10, "unit": "F" },
+        "gate_drain_capacitance": { "value": 1e-11, "unit": "F" },
+        "drain_source_capacitance": { "value": 1e-11, "unit": "F" },
+        "ratings": { "current": null, "power": null } }"#;
+    let steps = r#"{ "name": "v2", "kind": "voltage_source", "pins": { "p": "feed", "n": "gnd" },
+        "voltage": { "kind": "steps", "initial": { "value": 5, "unit": "V" },
+            "events": [{ "t_ps": 2000000000, "level": { "value": 0, "unit": "V" } }] } }"#;
+    for parts in [
+        vec![switch("s1", "vcc", "feed")],
+        vec![transistor.to_string(), source("vg", "gate", 12.0)],
+        vec![steps.to_string()],
+        // 100 ohm on the way drops more the more the module draws.
+        vec![resistor("r1", "vcc", "feed", 100.0)],
+    ] {
+        assert!(!armed(&module("feed", &parts)), "{parts:?}");
+    }
+    // The same source with one level for the whole run stands.
+    assert!(armed(&module("feed", &[source("v2", "feed", 5.0)])));
+}
+
+/// A regulator holds its rail while its loads together stay under its limit, 100 mA here, with
+/// each switch closed. The bus's own pull-ups and low sides draw about 50 mA at the most.
+#[test]
+fn a_regulator_its_loads_can_overrun_keeps_the_bus_on_its_edges() {
+    let load = |ohms: f64| {
+        [
+            switch("s1", "v33", "load"),
+            resistor("rl", "load", "gnd", ohms),
+        ]
+    };
+    assert!(armed(&module("vcc", &load(1000.0))));
+    assert!(!armed(&module("vcc", &load(33.0))));
+    // A switch straight to ground.
+    assert!(!armed(&module("vcc", &[switch("s1", "v33", "gnd")])));
+}
+
+/// The cst816 on 5 V reads high from 3.5 V, and pull-ups to 3.3 V leave the line under that,
+/// where it warns on its edges.
+#[test]
+fn a_released_line_under_an_inputs_vih_keeps_the_bus_on_its_edges() {
+    let on = |volts: f64| {
+        let rail = source("v2", "v33", volts);
+        armed(&bus_on("v33", "vcc", 2200.0, &[rail], TOGGLE))
+    };
+    assert!(on(4.0));
+    assert!(!on(3.3));
+}
+
 /// The coverage list names a bus the build armed, while a reading's note and a wait for a level
 /// follow whether the TWI drives the pins now: a sketch that leaves the TWI off uses `PC4` and
 /// `PC5` as plain pins, which move as ever, and `PC4` toggles as an output.

@@ -1,0 +1,2060 @@
+{
+  "analysis": {
+    "transient": {
+      "grid_ps": 1000000000,
+      "max_step_ps": 10000000000,
+      "stop_ps": 130000000000
+    }
+  },
+  "ground": "GND",
+  "nets": [
+    "GND",
+    "nano__3V3",
+    "nano__5V",
+    "nano__A0",
+    "nano__A1",
+    "nano__A2",
+    "nano__A3",
+    "nano__A4",
+    "nano__A5",
+    "nano__A6",
+    "nano__A7",
+    "nano__AREF",
+    "nano__D0",
+    "nano__D1",
+    "nano__D10",
+    "nano__D11",
+    "nano__D12",
+    "nano__D13",
+    "nano__D2",
+    "nano__D3",
+    "nano__D4",
+    "nano__D5",
+    "nano__D6",
+    "nano__D7",
+    "nano__D8",
+    "nano__D9",
+    "nano__RESET",
+    "nano__VIN",
+    "nano__diode__anode",
+    "nano__led_l__anode",
+    "nano__led_pwr__anode",
+    "nano__mcu__PB6",
+    "nano__mcu__PB7",
+    "nano__r_txd__a",
+    "nano__usb_serial__DTR",
+    "oled__c3__a",
+    "oled__display__BS1",
+    "oled__display__SA0",
+    "imu__AD0",
+    "imu__led__anode",
+    "imu__r_led__a"
+  ],
+  "open": [
+    "nano__A6",
+    "nano__A7",
+    "nano__AREF"
+  ],
+  "parts": [
+    {
+      "active_current": {
+        "unit": "A",
+        "value": 0.0114
+      },
+      "bootloader": "optiboot",
+      "clock_hz": {
+        "unit": "Hz",
+        "value": 16000000
+      },
+      "firmware": ":100000000C9458000C9480000C9480000C94800098\n:100010000C9480000C9480000C9480000C94800060\n:100020000C9480000C9480000C9480000C94800050\n:100030000C9480000C9480000C9480000C94800040\n:100040000C9467040C9480000C94D7040C94B104B5\n:100050000C9480000C9480000C9480000C94800020\n:100060000C9409050C948000000000002500280075\n:100070002B00040404040404040402020202020229\n:10008000030303030303010204081020408001025C\n:1000900004081020010204081020000000080002DB\n:1000A0000100000304070000000000000000280613\n:1000B00011241FBECFEFD8E0DEBFCDBF11E0A0E01E\n:1000C000B1E0ECEAF0E102C005900D92A832B10770\n:1000D000D9F722E0A8E2B1E001C01D92A439B2072D\n:1000E000E1F710E0C8E5D0E004C02197FE010E94CE\n:1000F0004E08C735D107C9F70E9461060C94540811\n:100100000C94000090E0FC01E656FF4F2491FC01A6\n:10011000EA57FF4F3491FC01EE58FF4FE491EE2374\n:10012000C9F0222339F0233001F1A8F4213019F16C\n:10013000223029F1F0E0EE0FFF1FE859FF4FA591A3\n:10014000B4918FB7F894EC91611126C030953E239D\n:100150003C938FBF08952730A9F02830C9F0243090\n:1001600049F7809180008F7D03C0809180008F7758\n:1001700080938000DFCF84B58F7784BDDBCF84B5DB\n:100180008F7DFBCF8091B0008F778093B000D2CF6E\n:100190008091B0008F7DF9CF3E2BDACF3FB7F89436\n:1001A0008091970190919801A0919901B0919A0145\n:1001B00026B5A89B05C02F3F19F00196A11DB11DC2\n:1001C0003FBFBA2FA92F982F8827BC01CD01620FFE\n:1001D000711D811D911D42E0660F771F881F991FB9\n:1001E0004A95D1F708958091910190919001891BD2\n:1001F000990B089508950895AF92BF92CF92DF9220\n:10020000EF92FF920F931F93CF93DF936C017B01CB\n:100210008B01040F151FEB015E01AE18BF08C0175C\n:10022000D10759F06991D601ED91FC910190F081CF\n:10023000E02DC6010995892B79F7C501DF91CF9192\n:100240001F910F91FF90EF90DF90CF90BF90AF90F4\n:100250000895FC01538D448D252F30E0842F90E0CC\n:10026000821B930B541710F0CF96089501970895B1\n:10027000FC01918D828D981761F0A28DAE0FBF2F7A\n:10028000B11D5D968C91928D9F5F9F73928F90E0D0\n:1002900008958FEF9FEF0895FC01918D828D98173F\n:1002A00031F0828DE80FF11D858D90E008958FEF7C\n:1002B0009FEF0895FC01918D228D892F90E0805C45\n:1002C0009F4F821B91098F73992708958BEE91E0C0\n:1002D0000E945A0121E0892B09F420E0822F089521\n:1002E00080E090E0892B29F00E94660181110C9436\n:1002F00000000895FC01A48DA80FB92FB11DA35AC9\n:10030000BF4F2C91848D90E001968F739927848F35\n:10031000A689B7892C93A089B1898C918370806458\n:100320008C93938D848D981306C00288F389E02DF9\n:1003300080818F7D80830895EF92FF920F931F93AA\n:10034000CF93DF93EC0181E0888F9B8D8C8D981388\n:100350001AC0E889F989808185FF15C09FB7F89494\n:10036000EE89FF896083E889F989808183708064E0\n:1003700080839FBF81E090E0DF91CF911F910F912B\n:10038000FF90EF900895F62E0B8D10E00F5F1F4F3A\n:100390000F731127E02E8C8D8E110CC00FB607FC49\n:1003A000FACFE889F989808185FFF5CFCE010E94D7\n:1003B0007A01F1CFEB8DEC0FFD2FF11DE35AFF4FCA\n:1003C000F0829FB7F8940B8FEA89FB898081806265\n:1003D000CFCFCF93DF93EC01888D8823B9F0AA8922\n:1003E000BB89E889F9898C9185FD03C0808186FDF0\n:1003F0000DC00FB607FCF7CF8C9185FFF2CF80813F\n:1004000085FFEDCFCE010E947A01E9CFDF91CF9138\n:10041000089520914801260F3327331F21323105DB\n:10042000ECF42091C101FC0190E080E0243069F0FF\n:1004300082E00895A09148012191AC01485D5E4F92\n:10044000A40FB52FB11D2C930196861798F38091B8\n:100450004801680F6093480180E0089581E00895A5\n:100460001092C10181E08093C00110929B0161E074\n:1004700082E10E94820061E083E10E948200E9EB58\n:10048000F0E080818E7F808380818D7F808388E40F\n:100490008093B80085E48093BC000895CF93DF93E8\n:1004A00091E090936F018823B9F0C091B800D0918A\n:1004B000BA008091BC008A7B8093BC0060E082E13E\n:1004C0000E94820060E083E10E9482000E9430026C\n:1004D000D093BA00C093B800DF91CF9108958F9266\n:1004E0009F92AF92BF92CF92DF92EF92FF920F93C3\n:1004F0001F93CF93DF93D091EA01D13208F0D7C098\n:10050000182FC091E9010E94CE006B017C018091FF\n:10051000C10181116BC082E08093C1011093C001C1\n:100520008FEF8093BF011092BE01D093BD01A9EC63\n:10053000B1E0EDE9F1E080E0D81391C010929C01A8\n:1005400080919C01CC0FC82BC0939C0180919B0192\n:10055000813009F088C010929B010E94CE006B018F\n:100560007C0180919C018093BB008091C30190919C\n:10057000C401A091C501B091C601892B8A2B8B2B98\n:10058000A1F00E94CE000091C3011091C4012091FE\n:10059000C5013091C6016C197D098E099F090617A6\n:1005A00017072807390708F442C08091BC0083FD73\n:1005B000D8CF85EC8093BC000E94CE006B017C01FB\n:1005C0008091C101823009F450C08091BF018F3FFA\n:1005D00009F46FC08091BF01803209F46CC0809132\n:1005E000BF01803309F469C084E026C08091C30153\n:1005F0009091C401A091C501B091C601892B8A2BAD\n:100600008B2B09F484CF0E94CE008090C301909080\n:10061000C401A090C501B090C6016C197D098E0976\n:100620009F0986169706A806B90608F070CF809134\n:10063000C2010E944E0285E01092C8011092EA01A8\n:100640001092C701DF91CF911F910F91FF90EF9012\n:10065000DF90CF90BF90AF909F908F9008959D9125\n:1006600091938F5F69CF85EEA5CF8091C301909163\n:10067000C401A091C501B091C601892B8A2B8B2B97\n:1006800009F49ECF0E94CE000091C3011091C401D5\n:100690002091C5013091C6016C197D098E099F0911\n:1006A000061717072807390708F08ACFC0CF81E05F\n:1006B000C3CF80E0C1CF82E0BFCF83E0BDCF08953C\n:1006C000E091900180919101E81730F4F0E0E05959\n:1006D000FE4F808190E008958FEF9FEF08959091F5\n:1006E0009001809191012FEF3FEF981748F4E92F87\n:1006F000F0E0E059FE4F208130E09F5F9093900141\n:10070000C9010895CF92DF92EF92FF920F931F934A\n:10071000CF93DF937C01CB018A012091C701222373\n:1007200089F0EB016B01C40ED51ECC15DD0569F017\n:100730006991D701ED91FC910190F081E02DC70105\n:100740000995F3CF642F0E940902C801DF91CF9170\n:100750001F910F91FF90EF90DF90CF900895CF936E\n:10076000DF931F92CDB7DEB769832091C7012223A3\n:10077000F9F02091EA01203258F021E030E0FC014C\n:100780003383228390E080E00F90DF91CF91089532\n:100790008091C801E82FF0E0E753FE4F99819083E4\n:1007A0008F5F8093C8018093EA0181E090E0ECCFF5\n:1007B00061E0CE0101960E940902F7CF90E080E04F\n:1007C00008958F929F92AF92BF920F931F93CF93F2\n:1007D000DF93CDB7DEB7A1970FB6F894DEBF0FBE9B\n:1007E000CDBF19A2423008F44AE08E010F5D1F4FC1\n:1007F000842E912CB12CA12CA50194010E942C08CF\n:10080000E62FB901CA01EA3044F5E05DD801EE9364\n:100810008D01232B242B252B79F790E080E0109776\n:1008200069F0FD0101900020E9F73197AF014A1B03\n:100830005B0BBD018BEE91E00E94FC00A1960FB610\n:10084000F894DEBF0FBECDBFDF91CF911F910F9106\n:10085000BF90AF909F908F900895E95CD7CF85EDC2\n:100860008093BC008091C3019091C401A091C50107\n:10087000B091C6010796A11DB11D23E0B695A795BD\n:10088000979587952A95D1F72091BC0024FD03C048\n:100890001092C10108954091C3015091C40160912B\n:1008A000C5017091C601452B462B472B69F3009774\n:1008B000A105B10541F02AE22A95F1F700C00197A0\n:1008C000A109B109E1CF8091C2010C944E021F929F\n:1008D0000F920FB60F9211242F933F938F939F93F4\n:1008E000AF93BF938091930190919401A091950152\n:1008F000B09196013091920123E0230F2D3758F5E6\n:100900000196A11DB11D20939201809393019093B4\n:100910009401A0939501B0939601809197019091D5\n:100920009801A0919901B0919A010196A11DB11D64\n:100930008093970190939801A0939901B0939A01A5\n:10094000BF91AF919F918F913F912F910F900FBECB\n:100950000F901F90189526E8230F0296A11DB11D38\n:10096000D2CF1F920F920FB60F9211242F933F9365\n:100970004F935F936F937F938F939F93AF93BF93A7\n:10098000EF93FF938BEE91E00E947A01FF91EF913C\n:10099000BF91AF919F918F917F916F915F914F9197\n:1009A0003F912F910F900FBE0F901F9018951F929F\n:1009B0000F920FB60F9211242F938F939F93EF9363\n:1009C000FF93E091FB01F091FC018081E091010235\n:1009D000F091020282FD1BC09081809104028F5F22\n:1009E0008F7320910502821741F0E0910402F0E03C\n:1009F000E551FE4F958F80930402FF91EF919F91F7\n:100A00008F912F910F900FBE0F901F90189580819E\n:100A1000F4CF1F920F920FB60F9211242F933F9392\n:100A20004F935F936F937F938F939F93AF93BF93F6\n:100A3000EF93FF938091B900887F803609F44AC014\n:100A4000F0F5883209F4A7C018F5803109F49BC08D\n:100A5000B8F4882309F4F9C0883009F494C0FF91F0\n:100A6000EF91BF91AF919F918F917F916F915F9126\n:100A70004F913F912F910F900FBE0F901F9018959F\n:100A8000883109F488C0803251F78093BF0114C0C7\n:100A9000803409F49DC040F48033B9F38833F9F60B\n:100AA0008093BF0185ECB0C0803509F485C08835DE\n:100AB00009F496C0883499F60E942F04D0CF883963\n:100AC00009F48CC038F5883729F050F4883611F0D5\n:100AD000803729F683E08093C10110926A0157C0E4\n:100AE000883809F47BC0803919F0803809F0B7CF15\n:100AF00080916A01803208F071C0E0916A0181E062\n:100B00008E0F80936A018091BB00F0E0E65BFE4FA0\n:100B100080833DC0803B39F0E0F4803A09F479C02D\n:100B2000883A09F09CCF84E08093C101109249017A\n:100B300010924801E0916D01F0916E01099580914C\n:100B4000480181110FC081E0809348011092280173\n:100B500009C0803C09F4A6CF883C09F4A3CF883BA8\n:100B600009F07DCFE091490181E08E0F809349012A\n:100B7000F0E0E85DFE4F80818093BB0090914901D9\n:100B80008091480129C080919C018093BB0085EC35\n:100B90008093BC0064CF9091BE018091BD019817F5\n:100BA00058F5E091BE0181E08E0F8093BE01F0E028\n:100BB000E356FE4F8081E9CFE091BE0181E08E0FC8\n:100BC0008093BE018091BB00F0E0E356FE4F80832E\n:100BD0009091BE018091BD019817C8F285E8D8CFE9\n:100BE000E091BE0181E08E0F8093BE018091BB0039\n:100BF000F0E0E356FE4F80838091C00181115CCF0D\n:100C000081E080939B0184EA8093BC001092C10133\n:100C100026CF85EC8093BC001092C10180916A01BF\n:100C2000803230F4E0916A01F0E0E65BFE4F108222\n:100C300060916A0170E0E0916B01F0916C018AE4CF\n:100C400091E0099510926A010ACF1092BF0134CF4A\n:100C5000EBEEF1E01382128288EE93E0A0E0B0E0C8\n:100C600084839583A683B78324E031E03183208396\n:100C700025EC30E03587248724EC30E03787268761\n:100C800020EC30E0318B208B21EC30E0338B228B59\n:100C900022EC30E0358B248B26EC30E0378B268B32\n:100CA000118E128E138E148EE8E8F2E013821282F7\n:100CB00084839583A683B78386E191E091838083C3\n:100CC0000895789484B5826084BD84B5816084BDC4\n:100CD00085B5826085BD85B5816085BD80916E00DA\n:100CE000816080936E00109281008091810082600B\n:100CF0008093810080918100816080938100809148\n:100D000080008160809380008091B1008460809336\n:100D1000B1008091B00081608093B00080917A0032\n:100D2000846080937A0080917A00826080937A0058\n:100D300080917A00816080937A0080917A00806847\n:100D400080937A001092C100E091FB01F091FC01C8\n:100D500082E08083E091F701F091F8011082E09148\n:100D6000F901F091FA0180E1808310920302E09191\n:100D7000FF01F091000286E08083E091FD01F09197\n:100D8000FE01808180618083E091FD01F091FE0190\n:100D9000808188608083E091FD01F091FE01808177\n:100DA00080688083E091FD01F091FE0180818F7D5C\n:100DB000808310929001109291010E9430028AEF7C\n:100DC00090E090936E0180936D018BEF90E0909393\n:100DD0006C0180936B0110926F0188EB9BE0A0E0A7\n:100DE000B0E08093C3019093C401A093C501B09378\n:100DF000C60181E08093C20111E00CE388E6B82EC1\n:100E000095EEA92E25EC922EC0E0D0E088248A949D\n:100E10001093C7010093E9011092C8011092EA01F2\n:100E200060E088E892E00E94AF0363EE88E892E019\n:100E30000E94AF0381E00E946F02682F70E090E093\n:100E400080E04AE00E94E1031093C701B092E901FB\n:100E50001092C8011092EA0165E788E892E00E94CA\n:100E6000AF0380E00E946F02682F70E090E080E0A6\n:100E70004AE00E94E1030E94CE006B017C01809158\n:100E8000C101811162C01093C1011093C001809211\n:100E9000BF011092BE011092BD0110939C01809180\n:100EA0009C01806D80939C0180919B01813009F0B1\n:100EB000AEC010929B010E94CE006B017C0180911C\n:100EC0009C018093BB008091C3019091C401A091CB\n:100ED000C501B091C601892B8A2B8B2BA1F00E94F2\n:100EE000CE004090C3015090C4016090C501709045\n:100EF000C6016C197D098E099F09461657066806BA\n:100F0000790608F443C08091BC0083FDD8CF90924D\n:100F1000BC000E94CE006B017C018091C101813038\n:100F200009F478C08091BE01FF24F394811102C0BE\n:100F3000F090BE01ADE9B1E0E0E7F1E080E08F15AF\n:100F400051F19D9191938F5FFACF8091C301909160\n:100F5000C401A091C501B091C601892B8A2B8B2BAE\n:100F600009F48DCF0E94CE004090C3015090C4017F\n:100F70006090C5017090C6016C197D098E099F09AA\n:100F8000461657066806790608F079CF8091C201A7\n:100F90000E944E02F12C10929001F092910160E2B9\n:100FA0008BEE91E00E949C018FEF9FEFFF2021F0DC\n:100FB00088E892E00E946F036C01990FEE08FF0829\n:100FC0004AE0C701B601F7FE0DC06DE28BEE91E07D\n:100FD0000E949C0166277727CB016C197D098E0939\n:100FE0009F094AE00E94E10342E050E064E271E0C0\n:100FF0008BEE91E00E94FC00209709F409CF0E943B\n:101000006601882309F404CF0E94000001CFA0925A\n:10101000BC007FCF8091C3019091C401A091C50114\n:10102000B091C601892B8A2B8B2B09F476CF0E94B5\n:10103000CE004090C3015090C4016090C5017090F3\n:10104000C6016C197D098E099F0946165706680668\n:10105000790608F062CF9ACFA1E21A2EAA1BBB1B19\n:10106000FD010DC0AA1FBB1FEE1FFF1FA217B30774\n:10107000E407F50720F0A21BB30BE40BF50B661F8A\n:10108000771F881F991F1A9469F76095709580954E\n:1010900090959B01AC01BD01CF010895EE0FFF1F9C\n:0C10A0000590F491E02D0994F894FFCF26\n:1010AC00000000009C01FC002901E9015A013801F3\n:1010BC004C0100000000AF038203DE035F03F3006A\n:0810CC006F0360030D0A000030\n:00000001FF\n",
+      "fuses": {
+        "extended": 253,
+        "high": 218,
+        "low": 255
+      },
+      "input_threshold": {
+        "high": {
+          "unit": "1",
+          "value": 0.52
+        },
+        "low": {
+          "unit": "1",
+          "value": 0.42
+        }
+      },
+      "kind": "atmega328p",
+      "leakage_resistance": {
+        "unit": "ohm",
+        "value": 5500000
+      },
+      "name": "nano__mcu",
+      "output": {
+        "high_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "high_resistance": {
+          "unit": "ohm",
+          "value": 25
+        },
+        "low_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "low_resistance": {
+          "unit": "ohm",
+          "value": 25
+        }
+      },
+      "pins": {
+        "ADC6": "nano__A6",
+        "ADC7": "nano__A7",
+        "AREF": "nano__AREF",
+        "AVCC": "nano__5V",
+        "GND_22": "GND",
+        "GND_8": "GND",
+        "PB0": "nano__D8",
+        "PB1": "nano__D9",
+        "PB2": "nano__D10",
+        "PB3": "nano__D11",
+        "PB4": "nano__D12",
+        "PB5": "nano__D13",
+        "PB6": "nano__mcu__PB6",
+        "PB7": "nano__mcu__PB7",
+        "PC0": "nano__A0",
+        "PC1": "nano__A1",
+        "PC2": "nano__A2",
+        "PC3": "nano__A3",
+        "PC4": "nano__A4",
+        "PC5": "nano__A5",
+        "PC6": "nano__RESET",
+        "PD0": "nano__D0",
+        "PD1": "nano__D1",
+        "PD2": "nano__D2",
+        "PD3": "nano__D3",
+        "PD4": "nano__D4",
+        "PD5": "nano__D5",
+        "PD6": "nano__D6",
+        "PD7": "nano__D7",
+        "VCC": "nano__5V"
+      },
+      "pull_up_resistance": {
+        "unit": "ohm",
+        "value": 35714
+      },
+      "ratings": {
+        "pin_current": {
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.04
+        },
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.5
+        },
+        "reset_voltage": {
+          "unit": "V",
+          "value": 13
+        },
+        "supply_current": {
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.2
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 1.8
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 6
+        }
+      },
+      "reset_current": {
+        "unit": "A",
+        "value": 0.002
+      },
+      "reset_pull_up_resistance": {
+        "unit": "ohm",
+        "value": 46296
+      },
+      "reset_threshold": {
+        "high": {
+          "unit": "1",
+          "value": 0.44
+        },
+        "low": {
+          "unit": "1",
+          "value": 0.42
+        }
+      },
+      "start": "power_on"
+    },
+    {
+      "kind": "voltage_source",
+      "name": "nano__usb_serial__host_tx",
+      "pins": {
+        "n": "nano__5V",
+        "p": "nano__r_txd__a"
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 300
+      },
+      "voltage": {
+        "events": [],
+        "kind": "serial",
+        "mark": {
+          "unit": "V",
+          "value": 0
+        },
+        "space": {
+          "unit": "V",
+          "value": -5
+        }
+      }
+    },
+    {
+      "kind": "voltage_source",
+      "name": "nano__usb_serial__host_dtr",
+      "pins": {
+        "n": "nano__5V",
+        "p": "nano__usb_serial__DTR"
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 300
+      },
+      "voltage": {
+        "events": [],
+        "initial": {
+          "unit": "V",
+          "value": 0
+        },
+        "kind": "steps"
+      }
+    },
+    {
+      "current_limit": {
+        "unit": "A",
+        "value": 0.0348
+      },
+      "dropout_resistance": {
+        "unit": "ohm",
+        "value": 1
+      },
+      "dropout_voltage": {
+        "unit": "V",
+        "value": 0.7
+      },
+      "ground_current_ratio": {
+        "unit": "1",
+        "value": 0
+      },
+      "kind": "linear_regulator",
+      "line_regulation": {
+        "unit": "1",
+        "value": 0
+      },
+      "name": "nano__usb_serial__rail",
+      "output_resistance": {
+        "unit": "ohm",
+        "value": 1
+      },
+      "output_voltage": {
+        "unit": "V",
+        "value": 3.3
+      },
+      "pins": {
+        "gnd": "GND",
+        "in": "nano__5V",
+        "out": "nano__3V3"
+      },
+      "quiescent_current": {
+        "unit": "A",
+        "value": 0
+      },
+      "ratings": {
+        "current": null,
+        "input_voltage": {
+          "unit": "V",
+          "value": 5.3
+        },
+        "power": null
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__usb_serial__supply",
+      "pins": {
+        "a": "nano__5V",
+        "b": "GND"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 694.44
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__usb_serial__core",
+      "pins": {
+        "a": "nano__3V3",
+        "b": "GND"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 687.5
+      }
+    },
+    {
+      "current_limit": {
+        "unit": "A",
+        "value": 1.1
+      },
+      "dropout_resistance": {
+        "unit": "ohm",
+        "value": 0.001
+      },
+      "dropout_voltage": {
+        "unit": "V",
+        "value": 1.0992
+      },
+      "ground_current_ratio": {
+        "unit": "1",
+        "value": 0
+      },
+      "kind": "linear_regulator",
+      "line_regulation": {
+        "unit": "1",
+        "value": 4.761904761904762e-05
+      },
+      "name": "nano__regulator",
+      "output_resistance": {
+        "unit": "ohm",
+        "value": 0.00625
+      },
+      "output_voltage": {
+        "unit": "V",
+        "value": 5
+      },
+      "pins": {
+        "gnd": "GND",
+        "in": "nano__VIN",
+        "out": "nano__5V"
+      },
+      "quiescent_current": {
+        "unit": "A",
+        "value": 0.005
+      },
+      "ratings": {
+        "current": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.03
+              }
+            }
+          },
+          "characterized": true,
+          "unit": "A",
+          "value": 1
+        },
+        "input_voltage": {
+          "unit": "V",
+          "value": 15
+        },
+        "power": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "W",
+          "value": 1.1111111111111112
+        }
+      }
+    },
+    {
+      "bounce": {
+        "max_bounces": {
+          "unit": "1",
+          "value": 2
+        },
+        "window": {
+          "unit": "ps",
+          "value": 2000000000
+        }
+      },
+      "events": [],
+      "initial": "open",
+      "kind": "switch",
+      "name": "nano__sw_reset",
+      "off_resistance": {
+        "unit": "ohm",
+        "value": 100000000
+      },
+      "on_resistance": {
+        "unit": "ohm",
+        "value": 0.1
+      },
+      "pins": {
+        "a": "nano__RESET",
+        "b": "GND"
+      },
+      "ratings": {
+        "current": null,
+        "voltage": null
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1.5e-11
+      },
+      "initial": {
+        "unit": "V",
+        "value": 0
+      },
+      "kind": "capacitor",
+      "name": "nano__resonator__load_in",
+      "pins": {
+        "a": "nano__mcu__PB6",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1.5e-11
+      },
+      "initial": {
+        "unit": "V",
+        "value": 0
+      },
+      "kind": "capacitor",
+      "name": "nano__resonator__load_out",
+      "pins": {
+        "a": "nano__mcu__PB7",
+        "b": "GND"
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__r_l",
+      "pins": {
+        "a": "nano__D13",
+        "b": "nano__led_l__anode"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 1000
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__r_pwr",
+      "pins": {
+        "a": "nano__5V",
+        "b": "nano__led_pwr__anode"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 1000
+      }
+    },
+    {
+      "emission_coefficient": {
+        "unit": "1",
+        "value": 4.427
+      },
+      "kind": "led",
+      "name": "nano__led_l",
+      "pins": {
+        "anode": "nano__led_l__anode",
+        "cathode": "GND"
+      },
+      "ratings": {
+        "current": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "peak": {
+                "unit": "A",
+                "value": 0.185
+              },
+              "tau": {
+                "unit": "s",
+                "value": 0.001
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.03
+        },
+        "power": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "W",
+          "value": 0.075
+        },
+        "reverse_voltage": {
+          "unit": "V",
+          "value": 5
+        }
+      },
+      "saturation_current": {
+        "unit": "A",
+        "value": 6.711e-10
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 2.115
+      }
+    },
+    {
+      "emission_coefficient": {
+        "unit": "1",
+        "value": 4.427
+      },
+      "kind": "led",
+      "name": "nano__led_pwr",
+      "pins": {
+        "anode": "nano__led_pwr__anode",
+        "cathode": "GND"
+      },
+      "ratings": {
+        "current": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "peak": {
+                "unit": "A",
+                "value": 0.185
+              },
+              "tau": {
+                "unit": "s",
+                "value": 0.001
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.03
+        },
+        "power": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "W",
+          "value": 0.075
+        },
+        "reverse_voltage": {
+          "unit": "V",
+          "value": 5
+        }
+      },
+      "saturation_current": {
+        "unit": "A",
+        "value": 6.711e-10
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 2.115
+      }
+    },
+    {
+      "emission_coefficient": {
+        "unit": "1",
+        "value": 0.97642
+      },
+      "kind": "diode",
+      "name": "nano__diode",
+      "pins": {
+        "anode": "nano__diode__anode",
+        "cathode": "nano__5V"
+      },
+      "ratings": {
+        "current": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "peak": {
+                "unit": "A",
+                "value": 5.5
+              },
+              "tau": {
+                "unit": "s",
+                "value": 0.055
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.5
+        },
+        "power": null
+      },
+      "saturation_current": {
+        "unit": "A",
+        "value": 2.1308e-06
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 0.091562
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "nano__c_usb_a",
+      "pins": {
+        "a": "nano__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__r_txd",
+      "pins": {
+        "a": "nano__r_txd__a",
+        "b": "nano__D0"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 1000
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__r_reset",
+      "pins": {
+        "a": "nano__RESET",
+        "b": "nano__5V"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 10000
+      }
+    },
+    {
+      "kind": "voltage_source",
+      "name": "usb__host",
+      "pins": {
+        "n": "GND",
+        "p": "nano__diode__anode"
+      },
+      "ratings": {
+        "current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.5
+        }
+      },
+      "voltage": {
+        "events": [
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.963333333333333
+            },
+            "t_ps": 100170433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.926666666666667
+            },
+            "t_ps": 100303766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.89
+            },
+            "t_ps": 100437100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.8533333333333335
+            },
+            "t_ps": 100570433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.816666666666666
+            },
+            "t_ps": 100703766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.78
+            },
+            "t_ps": 100837100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.743333333333333
+            },
+            "t_ps": 100970433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.706666666666667
+            },
+            "t_ps": 101103766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.67
+            },
+            "t_ps": 101237100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.633333333333334
+            },
+            "t_ps": 101370433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.596666666666667
+            },
+            "t_ps": 101503766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.56
+            },
+            "t_ps": 101637100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.523333333333333
+            },
+            "t_ps": 101770433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.486666666666666
+            },
+            "t_ps": 101903766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.45
+            },
+            "t_ps": 102037100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.413333333333333
+            },
+            "t_ps": 102170433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.376666666666667
+            },
+            "t_ps": 102303766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.34
+            },
+            "t_ps": 102437100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.303333333333333
+            },
+            "t_ps": 102570433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.266666666666667
+            },
+            "t_ps": 102703766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.23
+            },
+            "t_ps": 102837100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.193333333333333
+            },
+            "t_ps": 102970433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.156666666666666
+            },
+            "t_ps": 103103766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.12
+            },
+            "t_ps": 103237100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.083333333333333
+            },
+            "t_ps": 103370433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.046666666666667
+            },
+            "t_ps": 103503766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.01
+            },
+            "t_ps": 103637100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.973333333333333
+            },
+            "t_ps": 103770433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.9366666666666665
+            },
+            "t_ps": 103903766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.9
+            },
+            "t_ps": 104037100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.8633333333333333
+            },
+            "t_ps": 104170433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.8266666666666667
+            },
+            "t_ps": 104303766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.79
+            },
+            "t_ps": 104437100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.753333333333333
+            },
+            "t_ps": 104570433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.716666666666667
+            },
+            "t_ps": 104703766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.6799999999999997
+            },
+            "t_ps": 104837100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.6433333333333335
+            },
+            "t_ps": 104970433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.6066666666666665
+            },
+            "t_ps": 105103766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.57
+            },
+            "t_ps": 105237100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.533333333333333
+            },
+            "t_ps": 105370433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.4966666666666666
+            },
+            "t_ps": 105503766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.46
+            },
+            "t_ps": 105637100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.423333333333333
+            },
+            "t_ps": 105770433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.3866666666666667
+            },
+            "t_ps": 105903766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.3499999999999996
+            },
+            "t_ps": 106037100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.3133333333333335
+            },
+            "t_ps": 106170433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.2766666666666664
+            },
+            "t_ps": 106303766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.2399999999999998
+            },
+            "t_ps": 106437100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.203333333333333
+            },
+            "t_ps": 106570433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.1666666666666665
+            },
+            "t_ps": 106703766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.13
+            },
+            "t_ps": 106837100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.0933333333333333
+            },
+            "t_ps": 106970433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.0566666666666666
+            },
+            "t_ps": 107103766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.0199999999999996
+            },
+            "t_ps": 107237100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.983333333333333
+            },
+            "t_ps": 107370433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.9466666666666663
+            },
+            "t_ps": 107503766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.9099999999999997
+            },
+            "t_ps": 107637100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.873333333333333
+            },
+            "t_ps": 107770433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.8366666666666664
+            },
+            "t_ps": 107903766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.8
+            },
+            "t_ps": 108037100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.8366666666666664
+            },
+            "t_ps": 110170433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.873333333333333
+            },
+            "t_ps": 110303766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.9099999999999997
+            },
+            "t_ps": 110437100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.9466666666666663
+            },
+            "t_ps": 110570433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 2.983333333333333
+            },
+            "t_ps": 110703766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.02
+            },
+            "t_ps": 110837100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.0566666666666666
+            },
+            "t_ps": 110970433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.0933333333333333
+            },
+            "t_ps": 111103766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.13
+            },
+            "t_ps": 111237100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.1666666666666665
+            },
+            "t_ps": 111370433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.203333333333333
+            },
+            "t_ps": 111503766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.2399999999999998
+            },
+            "t_ps": 111637100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.2766666666666664
+            },
+            "t_ps": 111770433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.3133333333333335
+            },
+            "t_ps": 111903766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.3499999999999996
+            },
+            "t_ps": 112037100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.3866666666666667
+            },
+            "t_ps": 112170433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.4233333333333333
+            },
+            "t_ps": 112303766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.46
+            },
+            "t_ps": 112437100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.4966666666666666
+            },
+            "t_ps": 112570433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.533333333333333
+            },
+            "t_ps": 112703766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.57
+            },
+            "t_ps": 112837100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.6066666666666665
+            },
+            "t_ps": 112970433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.643333333333333
+            },
+            "t_ps": 113103766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.6799999999999997
+            },
+            "t_ps": 113237100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.716666666666667
+            },
+            "t_ps": 113370433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.753333333333333
+            },
+            "t_ps": 113503766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.79
+            },
+            "t_ps": 113637100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.8266666666666667
+            },
+            "t_ps": 113770433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.8633333333333333
+            },
+            "t_ps": 113903766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.9
+            },
+            "t_ps": 114037100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.9366666666666665
+            },
+            "t_ps": 114170433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 3.973333333333333
+            },
+            "t_ps": 114303766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.01
+            },
+            "t_ps": 114437100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.046666666666667
+            },
+            "t_ps": 114570433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.083333333333333
+            },
+            "t_ps": 114703766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.12
+            },
+            "t_ps": 114837100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.156666666666666
+            },
+            "t_ps": 114970433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.193333333333333
+            },
+            "t_ps": 115103766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.23
+            },
+            "t_ps": 115237100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.266666666666667
+            },
+            "t_ps": 115370433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.303333333333333
+            },
+            "t_ps": 115503766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.34
+            },
+            "t_ps": 115637100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.376666666666667
+            },
+            "t_ps": 115770433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.413333333333333
+            },
+            "t_ps": 115903766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.45
+            },
+            "t_ps": 116037100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.486666666666666
+            },
+            "t_ps": 116170433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.523333333333333
+            },
+            "t_ps": 116303766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.5600000000000005
+            },
+            "t_ps": 116437100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.596666666666667
+            },
+            "t_ps": 116570433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.633333333333333
+            },
+            "t_ps": 116703766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.67
+            },
+            "t_ps": 116837100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.706666666666667
+            },
+            "t_ps": 116970433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.743333333333333
+            },
+            "t_ps": 117103766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.78
+            },
+            "t_ps": 117237100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.816666666666666
+            },
+            "t_ps": 117370433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.8533333333333335
+            },
+            "t_ps": 117503766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.890000000000001
+            },
+            "t_ps": 117637100000
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.926666666666667
+            },
+            "t_ps": 117770433333
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 4.963333333333333
+            },
+            "t_ps": 117903766666
+          },
+          {
+            "level": {
+              "unit": "V",
+              "value": 5.0
+            },
+            "t_ps": 118037100000
+          }
+        ],
+        "initial": {
+          "unit": "V",
+          "value": 5
+        },
+        "kind": "steps"
+      }
+    },
+    {
+      "address": 60,
+      "draw": {
+        "all_lit_current": {
+          "unit": "A",
+          "value": 0.0231
+        },
+        "half_lit_current": {
+          "unit": "A",
+          "value": 0.0173
+        },
+        "holds_above": {
+          "unit": "V",
+          "value": 1.65
+        },
+        "logic_current": {
+          "unit": "A",
+          "value": 0.00018
+        },
+        "sleep_current": {
+          "unit": "A",
+          "value": 1e-06
+        }
+      },
+      "input_threshold": {
+        "high": {
+          "typical": {
+            "unit": "1",
+            "value": 0.5
+          },
+          "unit": "1",
+          "value": 0.8
+        },
+        "low": {
+          "typical": {
+            "unit": "1",
+            "value": 0.5
+          },
+          "unit": "1",
+          "value": 0.2
+        }
+      },
+      "kind": "ssd1306",
+      "low_drop": {
+        "unit": "V",
+        "value": 0
+      },
+      "low_resistance": {
+        "unit": "ohm",
+        "value": 133.33333333333334
+      },
+      "name": "oled__display",
+      "pins": {
+        "RES": "oled__c3__a",
+        "SCL": "nano__A5",
+        "SDA": "nano__A4",
+        "VDD": "oled__display__BS1",
+        "VSS": "GND"
+      },
+      "ratings": {
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.3
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 1.65
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 4
+        }
+      }
+    },
+    {
+      "current_limit": {
+        "unit": "A",
+        "value": 0.2
+      },
+      "dropout_resistance": {
+        "unit": "ohm",
+        "value": 2.5
+      },
+      "dropout_voltage": {
+        "unit": "V",
+        "value": 0.001
+      },
+      "ground_current_ratio": {
+        "unit": "1",
+        "value": 0
+      },
+      "kind": "linear_regulator",
+      "line_regulation": {
+        "unit": "1",
+        "value": 0.00165
+      },
+      "name": "oled__u1",
+      "output_resistance": {
+        "unit": "ohm",
+        "value": 0.6060606060606061
+      },
+      "output_voltage": {
+        "unit": "V",
+        "value": 3.3
+      },
+      "pins": {
+        "gnd": "GND",
+        "in": "nano__5V",
+        "out": "oled__display__BS1"
+      },
+      "quiescent_current": {
+        "unit": "A",
+        "value": 1e-06
+      },
+      "ratings": {
+        "current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.2
+        },
+        "input_voltage": {
+          "unit": "V",
+          "value": 7
+        },
+        "power": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "W",
+          "value": 0.25
+        }
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "oled__r1",
+      "pins": {
+        "a": "oled__display__BS1",
+        "b": "nano__A5"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 4700
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "oled__r2",
+      "pins": {
+        "a": "oled__display__BS1",
+        "b": "nano__A4"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 4700
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "oled__r3",
+      "pins": {
+        "a": "oled__display__BS1",
+        "b": "oled__c3__a"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 4700
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "oled__c3",
+      "pins": {
+        "a": "oled__c3__a",
+        "b": "GND"
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "oled__r6",
+      "pins": {
+        "a": "oled__display__SA0",
+        "b": "GND"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 4700
+      }
+    },
+    {
+      "accel_x": {
+        "unit": "g",
+        "value": 0
+      },
+      "accel_y": {
+        "unit": "g",
+        "value": 0
+      },
+      "accel_z": {
+        "unit": "g",
+        "value": 1
+      },
+      "gyro_x": {
+        "unit": "deg/s",
+        "value": 0
+      },
+      "gyro_y": {
+        "unit": "deg/s",
+        "value": 0
+      },
+      "gyro_z": {
+        "unit": "deg/s",
+        "value": 0
+      },
+      "input_threshold": {
+        "high": {
+          "typical": {
+            "unit": "1",
+            "value": 0.5
+          },
+          "unit": "1",
+          "value": 0.7
+        },
+        "low": {
+          "typical": {
+            "unit": "1",
+            "value": 0.5
+          },
+          "unit": "1",
+          "value": 0.3
+        }
+      },
+      "kind": "mpu6050",
+      "low_resistance": {
+        "unit": "ohm",
+        "value": 133
+      },
+      "name": "imu__u",
+      "pins": {
+        "AD0": "imu__AD0",
+        "GND": "GND",
+        "SCL": "nano__A5",
+        "SDA": "nano__A4",
+        "VDD": "imu__r_led__a",
+        "VLOGIC": "imu__r_led__a"
+      },
+      "ratings": {
+        "io_supply_min": {
+          "unit": "V",
+          "value": 1.71
+        },
+        "pin_margin": {
+          "unit": "V",
+          "value": 0.5
+        },
+        "supply_max": {
+          "unit": "V",
+          "value": 3.46
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 2.375
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 6
+        },
+        "temperature": {
+          "max": {
+            "unit": "degC",
+            "value": 105
+          },
+          "min": {
+            "unit": "degC",
+            "value": -40
+          }
+        }
+      }
+    },
+    {
+      "current_limit": {
+        "unit": "A",
+        "value": 0.35
+      },
+      "dropout_resistance": {
+        "unit": "ohm",
+        "value": 1.8322147651006713
+      },
+      "dropout_voltage": {
+        "unit": "V",
+        "value": 0.0051677852348993285
+      },
+      "ground_current_ratio": {
+        "unit": "1",
+        "value": 0.005233333333333334
+      },
+      "kind": "linear_regulator",
+      "line_regulation": {
+        "unit": "1",
+        "value": 0.000231
+      },
+      "name": "imu__reg",
+      "output_resistance": {
+        "unit": "ohm",
+        "value": 0.3322147651006711
+      },
+      "output_voltage": {
+        "unit": "V",
+        "value": 3.3
+      },
+      "pins": {
+        "gnd": "GND",
+        "in": "nano__5V",
+        "out": "imu__r_led__a"
+      },
+      "quiescent_current": {
+        "unit": "A",
+        "value": 6.5e-05
+      },
+      "ratings": {
+        "current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.15
+        },
+        "input_voltage": {
+          "unit": "V",
+          "value": 16
+        },
+        "power": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "W",
+          "value": 0.48685491723466406
+        }
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "imu__r_scl",
+      "pins": {
+        "a": "imu__r_led__a",
+        "b": "nano__A5"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 4700
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "imu__r_sda",
+      "pins": {
+        "a": "imu__r_led__a",
+        "b": "nano__A4"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 4700
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "imu__r_ad0",
+      "pins": {
+        "a": "imu__AD0",
+        "b": "GND"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 4700
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "imu__r_led",
+      "pins": {
+        "a": "imu__r_led__a",
+        "b": "imu__led__anode"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 1000
+      }
+    },
+    {
+      "emission_coefficient": {
+        "unit": "1",
+        "value": 4.427
+      },
+      "kind": "led",
+      "name": "imu__led",
+      "pins": {
+        "anode": "imu__led__anode",
+        "cathode": "GND"
+      },
+      "ratings": {
+        "current": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "peak": {
+                "unit": "A",
+                "value": 0.185
+              },
+              "tau": {
+                "unit": "s",
+                "value": 0.001
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.03
+        },
+        "power": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "W",
+          "value": 0.075
+        },
+        "reverse_voltage": {
+          "unit": "V",
+          "value": 5
+        }
+      },
+      "saturation_current": {
+        "unit": "A",
+        "value": 6.711e-10
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 2.115
+      }
+    }
+  ],
+  "pin_capacitance": {
+    "nano__mcu": 1e-11
+  },
+  "seed": 0,
+  "version": 1,
+  "wiring": {
+    "GND": 1.2786e-11,
+    "nano__5V": 1.0429e-11,
+    "nano__A4": 1.2715e-11,
+    "nano__A5": 1.1953e-11
+  },
+  "world": {
+    "temperature": {
+      "unit": "degC",
+      "value": 25.0
+    }
+  }
+}
