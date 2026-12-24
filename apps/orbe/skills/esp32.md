@@ -78,7 +78,8 @@ expect @led1 off
 - `ledcAttach`, `ledcWrite`, `ledcFade`, `analogWrite`, `tone` and `noTone` drive the pin's PWM edges. `analogWrite` is 1 kHz at 8 bits, and `ledcAttach(pin, 50, 14)` is a 50 Hz servo signal. Each edge costs a circuit solve, so a kHz PWM runs several times slower than real time.
 - `Adafruit_NeoPixel` and `rmtWrite` send each frame over RMT. Only resistors may sit between the pin and DIN. A part on that line that would not read the levels the pin sends through them warns `warning[chip.link_levels]` and ignores the data, and the run goes on. `orbe part <id>` gives each part's input levels.
 - `Preferences`, `EEPROM`, `nvs_flash_init` and `LittleFS` save and read back data.
-- Bluetooth, I2S, TWAI and `touchRead` stop the run at their first use with `error[chip.unsupported_setting]`, which names the part of the chip. So does anything else the model does not run.
+- Bluetooth, I2S, TWAI and `touchRead` stop the run at their first use with `error[chip.unsupported_setting]`, which names the part of the chip. On the ESP32 so does anything else the model does not run.
+- Reading flash takes no time in a run. A real chip waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer there.
 
 ## The ESP32
 
@@ -90,7 +91,7 @@ expect @led1 off
 - GPIO34 to GPIO39 only read, and have no pulls.
 - ADC1 is on GPIO32 to GPIO39. ADC2 is on GPIO0, 2, 4, 12 to 15 and 25 to 27, and its `analogRead` gives 0 while Wi-Fi is on.
 - Deep sleep and light sleep run. The timer, `ext0` and `ext1` wake both, and `gpio_wakeup_enable()` a light sleep. Time asleep passes at once. After a deep sleep the sketch starts again at `setup()`, `RTC_DATA_ATTR` variables keep their values, and a pin lets go unless the sketch holds it. The Block `esp32-wifi-bme280-sleep` does this.
-- The DAC behind `dacWrite`, PSRAM and the temperature and Hall sensors also stop the run.
+- The DAC behind `dacWrite`, PSRAM and the temperature and Hall sensors also stop the run, with Wi-Fi on or off.
 
 ## The ESP32-S3
 

@@ -103,6 +103,8 @@
   },
   "not_simulated": [
     { "what": "touch, DAC, I2S and Bluetooth", "why": "The real chip has all four, and a sketch that uses one stops the run with chip.unsupported_setting, which names it." },
+    { "what": "temperature and Hall sensors", "why": "The real chip has both, and a sketch that reads one stops the run with chip.unsupported_setting, which names it, with Wi-Fi on or off." },
+    { "what": "time to read flash", "why": "The real chip waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
     { "what": "download boot", "pins": ["GPIO0", "CHIP_PU"], "why": "GPIO0 low as CHIP_PU releases starts the real chip's ROM download boot, and the simulation stops with chip.strap." },
     { "what": "1.8 V flash supply", "pins": ["GPIO12"], "why": "GPIO12 high as CHIP_PU releases sets the real chip's flash supply to 1.8 V, and the simulation stops with chip.strap." },
     { "what": "GPIO6 to GPIO11", "pins": ["GPIO6", "GPIO7", "GPIO8", "GPIO9", "GPIO10", "GPIO11"], "why": "The real chip reaches its flash through these pins. The simulated chip holds its flash inside, so they do nothing." },

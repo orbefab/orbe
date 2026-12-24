@@ -225,6 +225,8 @@
     { "what": "upload mode", "pins": ["GPIO0"], "why": "GPIO0 low at reset, by the Boot button or a part, starts the real chip's upload mode, and the simulation stops with chip.strap." },
     { "what": "GPIO2 high during an upload", "pins": ["GPIO2"], "why": "A part that holds GPIO2 high can stop an upload to the real board, and the simulated board runs no upload." },
     { "what": "touch, DAC, I2S and Bluetooth", "why": "The real board has all four, and a sketch that uses one stops the run with chip.unsupported_setting, which names it." },
+    { "what": "temperature and Hall sensors", "why": "The real board has both, and a sketch that reads one stops the run with chip.unsupported_setting, which names it, with Wi-Fi on or off." },
+    { "what": "time to read flash", "why": "The real board waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32 into its bootloader for an upload, and the simulated board runs no upload." },
     { "what": "two supplies at once", "pins": ["5V", "3V3"], "why": "Feed the board from USB, from 5V or from 3V3, only one at a time. Two at once can damage the real board or a supply, and the simulation does not warn." },
     { "what": "a newer regulator", "pins": ["3V3"], "why": "Newer real boards can carry an SGM2212, which keeps 3.3 V down to a lower 5V input, and the simulated board has the schematic's AMS1117-3.3." },

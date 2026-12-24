@@ -6,6 +6,10 @@ It starts as the real one does. Its PRO CPU leaves reset in the mask ROM, the RO
 
 A register no model keeps, or a setting the model does not run, ends the run with `chip.unsupported_setting`, which names the part of the chip and what the sketch asked of it.
 
+The Wi-Fi library reads the chip's temperature sensor and its supply for the radio's own calibration, and the model answers those reads. A sketch's own read of either, such as `temperatureRead()`, ends the run, whether the radio is on or off.
+
+Reading flash costs no time. A real core waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on a board.
+
 ## Power and reset
 
 The chip runs while its supply and `CHIP_PU` are both high. It starts at 3.0 V, the least the ESP32 Series Datasheet v5.3 recommends with a 3.3 V flash (Table 5-2), and turns off at 2.3 V, the least it recommends for the chip alone. `CHIP_PU` lets it go at 0.75 of the supply and holds it in reset at 0.6 V (Table 5-3). Turned off, it lets go of every pad and forgets all but its flash. When both are high again it starts anew. The flash has no reset pin, so a program or an erase that `CHIP_PU` cut the chip off from goes on, and a chip let go before its end reads a busy flash, as a board does. Losing the supply ends it.
