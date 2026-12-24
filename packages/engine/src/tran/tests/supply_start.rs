@@ -45,6 +45,8 @@ fn start(kind: &str) -> Option<Start> {
         // Its brown-out level and its power-on reset.
         "atmega328p" => Start::Last(2),
         "esp32s3" => Start::Last(1),
+        // Its supply's level, and each of its brown-out detector's, all below it.
+        "esp32" => Start::Last(1 + orbe_espressif::esp32::BROWN_OUT_V.len()),
         "ahct125" => Start::Gate(&[ahct125::model::WATCH_SUPPLY]),
         "bmp280" | "bme280" => {
             Start::Watches(&[bmp280::model::WATCH_VDD_MIN, bmp280::model::WATCH_VDDIO_MIN])
@@ -94,12 +96,38 @@ fn strip(value: &mut Value) {
     }
 }
 
+/// The ROM and the flash of a classic ESP32, which starts from the bootloader, the partition table
+/// and a sketch that blinks.
+fn esp32_blink(blobs: &mut Blobs) -> [Value; 2] {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut blob = |file: &str| {
+        let path = root.join(file);
+        let bytes = std::fs::read(&path).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        json!({ "bytes": bytes.len(), "sha256": blobs.add(bytes.into()).to_string() })
+    };
+    let rom = blob("packages/scene/rom/esp32_rev300_rom.elf");
+    let flash = [
+        (0x1000, "bootloader.bin"),
+        (0x8000, "partitions.bin"),
+        (0x1_0000, "blink/blink.ino.bin"),
+    ]
+    .map(|(offset, file)| {
+        let mut region = blob(&format!(
+            "packages/socs/espressif/tests/fixtures/esp32/{file}"
+        ));
+        region["offset"] = json!(offset);
+        region
+    });
+    [rom, json!({ "flash": flash })]
+}
+
 /// The catalog's chips with a supply: each part's name, its engine part on nets of its own
 /// pins' names, and how it starts.
 fn catalog(blobs: &mut Blobs) -> Vec<(String, Value, Start)> {
     let parts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parts");
     let elf = jedec_id_program().elf();
     let firmware = json!({ "elf": { "bytes": elf.len(), "sha256": format!("{}", blobs.add(Arc::from(elf))) } });
+    let [esp32_rom, esp32_firmware] = esp32_blink(blobs);
     let mut found = Vec::new();
     for folder in std::fs::read_dir(parts).unwrap() {
         let folder = folder.unwrap();
@@ -121,8 +149,8 @@ fn catalog(blobs: &mut Blobs) -> Vec<(String, Value, Start)> {
             let Some(start) = start(&kind) else {
                 continue;
             };
-            // A microcontroller's `pins` name only the ones its package calls otherwise. The
-            // ESP32-S3 may leave any pin but its supply out, and its reset pin then holds nothing.
+            // A microcontroller's `pins` name only the ones its package calls otherwise. An
+            // ESP32 may leave any pin but its supply out, and its reset pin then holds nothing.
             let own = chip.get("pins").and_then(Value::as_object);
             let package = part["pins"].as_object().unwrap();
             let pins: serde_json::Map<String, Value> = own
@@ -132,7 +160,7 @@ fn catalog(blobs: &mut Blobs) -> Vec<(String, Value, Start)> {
                     let named = own.is_some_and(|own| own.values().any(|name| name == pin));
                     match kind.as_str() {
                         "atmega328p" => !named,
-                        "esp32s3" => matches!(pin.as_str(), "VCC" | "GND"),
+                        "esp32" | "esp32s3" => matches!(pin.as_str(), "VCC" | "GND"),
                         _ => false,
                     }
                 }))
@@ -166,6 +194,10 @@ fn catalog(blobs: &mut Blobs) -> Vec<(String, Value, Start)> {
             }
             match kind.as_str() {
                 "esp32s3" => chip["firmware"] = firmware.clone(),
+                "esp32" => {
+                    chip["rom"] = esp32_rom.clone();
+                    chip["firmware"] = esp32_firmware.clone();
+                }
                 // `rjmp .-2`.
                 "atmega328p" => {
                     chip["firmware"] = ":02000000FFCF30\n:00000001FF\n".into();
