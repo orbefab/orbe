@@ -24,7 +24,7 @@ It does not keep a file over 1 MB, the 3D models, or `orbe log` itself.
 
 The log is the folder `.orbe/log` in the project, which git ignores and only you can read. The first line of `orbe log` prints its path. To delete the log, delete that folder. That also turns it off, unless `ORBE_LOG` is set.
 
-With `ORBE_LOG=1`, a command that runs in no project is kept in `~/.config/orbe/log`, or in `~/Library/Application Support/orbe/log` on a Mac. The first command in a project there, or in a folder below, moves what ran in the last day into the project's log.
+With `ORBE_LOG=1`, a command that runs in no project is kept in `~/.config/orbe/log`, or in `~/Library/Application Support/orbe/log` on a Mac. The first command in a project there, or in a folder below, moves what ran in the last day into the project's log. The rest stays there until you delete it.
 
 A log holds at most 100 MB and 10,000 entries, which is weeks of work. Past that the oldest entries go, and `orbe log` says so. When orbe cannot write the log, it says so once on stderr, and the command runs as always.
 

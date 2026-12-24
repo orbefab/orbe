@@ -694,4 +694,48 @@ mod tests {
             r#"breadboard-400 "[hidden]""#
         );
     }
+
+    /// No text a project may hold stops the command that reads it.
+    #[test]
+    fn any_text_is_read_to_its_end() {
+        const PIECES: [&str; 24] = [
+            "\"",
+            "'",
+            "\\",
+            "/",
+            "*",
+            "//",
+            "/*",
+            "\n",
+            "(",
+            ")",
+            "[",
+            "]",
+            "{",
+            "}",
+            "R\"(",
+            ")\"",
+            "#",
+            "é",
+            "pass",
+            "=",
+            ":",
+            "\"aps\"",
+            "-D",
+            "tiger-lily",
+        ];
+        let mut state = 1_u32;
+        for _ in 0..20_000 {
+            let mut text = String::new();
+            for _ in 0..12 {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                text.push_str(PIECES[(state >> 16) as usize % PIECES.len()]);
+            }
+            for name in ["wifi.ino", "wifi.ini", "wifi.jsonc"] {
+                let mut secrets = Secrets::of(&[(name.to_string(), text.clone().into_bytes())]);
+                secrets.learn(&text);
+                secrets.hide(&text);
+            }
+        }
+    }
 }

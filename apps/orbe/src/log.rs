@@ -219,18 +219,21 @@ impl Folder {
     /// Keeps `bytes` once, and gives the name of the file that holds them. `kind` ends the name.
     fn keep(&self, bytes: &[u8], kind: &str) -> io::Result<String> {
         let name = format!("{}.{kind}", hash(bytes));
-        match create(&self.dir.join("files").join(&name), bytes) {
-            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
-            _ => Ok(name),
+        let path = self.dir.join("files").join(&name);
+        if !path.is_file() {
+            // Under its name only once whole, since the next command takes it as it is.
+            let part = path.with_extension(format!("{}.tmp", std::process::id()));
+            let _ = fs::remove_file(&part);
+            create(&part, bytes)?;
+            fs::rename(&part, &path)?;
         }
+        Ok(name)
     }
 
     fn file(&self, name: &str) -> Option<Vec<u8>> {
         // The name comes from an entry, and it is only ever a name.
-        let plain = Path::new(name).file_name()? == name;
-        fs::read(self.dir.join("files").join(name))
-            .ok()
-            .filter(|_| plain)
+        let name = Path::new(name).file_name()?;
+        fs::read(self.dir.join("files").join(name)).ok()
     }
 
     /// Each name in `files/` that `entry` rests on.
@@ -270,21 +273,21 @@ impl Folder {
     /// is left for. The newest entry stays, however large.
     fn trim(&self, most_bytes: u64, most_entries: usize) {
         let size = |path: &Path| fs::metadata(path).map_or(0, |meta| meta.len());
-        let numbers = self.numbers();
         let all = |dir: &str| -> Vec<(PathBuf, u64)> {
             let entries = fs::read_dir(self.dir.join(dir)).into_iter().flatten();
             (entries.flatten())
                 .map(|entry| (entry.path(), entry.metadata().map_or(0, |meta| meta.len())))
                 .collect()
         };
-        let files = all("files");
-        let sum = |all: &[(PathBuf, u64)]| all.iter().map(|(_, size)| size).sum::<u64>();
-        if sum(&files) + sum(&all("entries")) <= most_bytes && numbers.len() <= most_entries {
+        let sum = |dir: &str| all(dir).iter().map(|(_, size)| size).sum::<u64>();
+        if sum("files") + sum("entries") <= most_bytes && self.numbers().len() <= most_entries {
             return;
         }
-        let Some(lock) = self.lock().filter(|lock| lock.try_lock().is_ok()) else {
+        // Alone from here on, so no entry comes whose files are not looked at.
+        let Some(_alone) = self.lock().filter(|lock| lock.try_lock().is_ok()) else {
             return;
         };
+        let (numbers, files) = (self.numbers(), all("files"));
         let (bytes, entries) = (most_bytes as f64 * KEEP, most_entries as f64 * KEEP);
         let mut used: BTreeSet<String> = BTreeSet::new();
         let (mut total, mut first) = (0, 0);
@@ -312,7 +315,6 @@ impl Folder {
                 let _ = fs::remove_file(&path);
             }
         }
-        drop(lock);
     }
 
     /// Takes over each command that ran before the project was there, in its folder or in one
