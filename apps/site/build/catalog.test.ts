@@ -194,7 +194,7 @@ describe("blockSpeeds", () => {
     const text = readFileSync(resolve(PARTS, "../scripts/block-speed-floors"), "utf8");
     const blocks = readdirSync(resolve(PARTS, "../blocks"));
     const speeds = blockSpeeds(text, blocks);
-    expect(speeds["nano-max7219-scroll"]).toBeLessThan(1);
+    expect(speeds["nano-dc-motor-mosfet"]).toBeLessThan(1);
     expect(speeds["nano-led-fade"]).toBeUndefined();
   });
 });
