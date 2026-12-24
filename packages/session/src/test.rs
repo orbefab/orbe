@@ -454,6 +454,39 @@ fn own_scene(
     ))
 }
 
+/// What a test's lines name in its project, by the parser that runs them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Named {
+    /// Each scene it opens.
+    pub scenes: Vec<PathBuf>,
+    /// Each file a condition compares a screen with.
+    pub files: Vec<PathBuf>,
+    /// A line does not parse, so it may open a scene that is not listed.
+    pub unsure: bool,
+}
+
+/// What the test `text` of the project folder `root` names.
+pub fn named(files: &Files, text: &str, root: &Path) -> Named {
+    let mut named = Named::default();
+    for line in text.lines() {
+        match Command::parse(line, root).and_then(|c| own_scene(files, c, root)) {
+            Ok(Some(Command::Open(scene))) if !named.scenes.contains(&scene) => {
+                named.scenes.push(scene);
+            }
+            Ok(Some(
+                Command::Expect(crate::condition::Condition::Shows(_, file))
+                | Command::Step(Step::Until {
+                    condition: crate::condition::Condition::Shows(_, file),
+                    ..
+                }),
+            )) => named.files.push(root.join(file)),
+            Ok(_) => {}
+            Err(_) => named.unsure = true,
+        }
+    }
+    named
+}
+
 /// A test file and its project folder, as paths from the working folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Located {

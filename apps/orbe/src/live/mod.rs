@@ -10,6 +10,7 @@
 mod daemon;
 mod page;
 mod place;
+mod tested;
 mod viewer;
 
 use std::fs;

@@ -310,6 +310,28 @@ pub struct Netlist {
     pub sources: Vec<(String, String)>,
 }
 
+impl Netlist {
+    /// The hash of all a run of this scene takes from its files: the netlist, which names each
+    /// blob by its own hash, and the text of each file read, whose readings and accepts judge
+    /// the run. It names no path, so the same scene read from another folder has the same one,
+    /// and it leaves out `orbe.jsonc`, which no run reads.
+    pub fn read_hash(&self) -> String {
+        let texts = (self.sources.iter())
+            .filter(|(path, _)| path != crate::PROJECT_FILE)
+            .map(|(_, text)| text.as_str());
+        let files: Vec<(String, &str)> = std::iter::once(self.json.as_str())
+            .chain(texts)
+            .enumerate()
+            .map(|(k, text)| (k.to_string(), text))
+            .collect();
+        crate::hash_files(
+            files
+                .iter()
+                .map(|(name, text)| (name.as_str(), text.as_bytes())),
+        )
+    }
+}
+
 /// One leg in one hole of a board, such as a breadboard's.
 #[derive(Clone, Debug)]
 pub(crate) struct Seat {

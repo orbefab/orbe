@@ -55,7 +55,7 @@ pub(crate) const SENT: [&str; 7] = [
 /// A message's `type`: a type with the one value `$name`.
 macro_rules! tag {
     ($tag:ident, $name:literal) => {
-        #[derive(Serialize)]
+        #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
         #[cfg_attr(test, derive(schemars::JsonSchema), schemars(inline))]
         pub(crate) enum $tag {
             #[serde(rename = $name)]
@@ -67,6 +67,7 @@ macro_rules! tag {
 tag!(SceneTag, "scene");
 tag!(FrameTag, "frame");
 tag!(ReplyTag, "reply");
+tag!(TestedTag, "tested");
 tag!(ClosedTag, "closed");
 
 /// The scene a session opened, sent once per `open`, with the refs each frame array follows.
@@ -312,6 +313,111 @@ pub(crate) struct ReplyMessage<'a> {
     r#type: ReplyTag,
     id: Option<u64>,
     reply: Envelope<'a>,
+}
+
+/// What the last `orbe test` run says of the scene the page shows. Sent after each `scene`, and
+/// again when it changes: a test ends, or something the result rests on is no longer the same.
+/// Only the process `orbe open` starts sends one, so a Block a page runs itself has none.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestedMessage {
+    r#type: TestedTag,
+    pub state: TestedState,
+    /// The state in the build verdict's own words, such as `clean`, `2 problems` or
+    /// `led1 never checked`.
+    pub label: String,
+    /// What makes the result out of date, or why there is none, as a sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// When the run ended, in seconds since 1970. Absent when there is no run to tell of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_s: Option<u64>,
+    /// Each problem of the verdict.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<TestedFinding>,
+    /// Each line a test failed or timed out at, such as `tests/a.test:3: expect @led1 lit`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<String>,
+    /// Each part no `expect` read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub never_checked: Vec<TestedPart>,
+    /// Each of the scene's tests the run left out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_run: Vec<String>,
+    /// What orbe could not check in the run, one sentence each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_checked: Vec<String>,
+    /// Each warning to check on the bench.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bench: Vec<TestedFinding>,
+    /// Each input no test drove.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_driven: Vec<TestedPart>,
+}
+
+/// What a page shows of the last test run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TestedState {
+    /// The verdict reads clean, and the run ran every test of the scene.
+    Clean,
+    /// No problem, and nothing left unchecked, but something to know, such as an accepted
+    /// warning or one to check on the bench.
+    Noted,
+    /// A build problem, or a test that failed or timed out.
+    Problems,
+    /// No problem, and something was never checked: a part, a test that did not run, or
+    /// something orbe cannot run.
+    Unchecked,
+    /// The result no longer holds, or nothing tells whether it does.
+    OutOfDate,
+    /// No test has run.
+    Untested,
+    /// The scene is outside a project, where `orbe test` keeps no result.
+    NoProject,
+}
+
+/// A warning of the build verdict.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestedFinding {
+    /// The warning's code, such as `rating.current`.
+    pub code: String,
+    pub message: String,
+    /// The pins and parts it is about.
+    pub refs: Vec<TestedPart>,
+}
+
+/// A part, a pin or an input as the build verdict names it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestedPart {
+    /// Its ref, such as `@led1`.
+    #[cfg_attr(test, schemars(with = "Ref"))]
+    pub r#ref: String,
+    /// Its name, such as `led1`, or `ring (10 of its 16 outputs)`.
+    pub name: String,
+}
+
+impl TestedMessage {
+    /// A message of `state` with nothing listed.
+    pub fn new(state: TestedState, label: impl Into<String>) -> TestedMessage {
+        TestedMessage {
+            r#type: TestedTag::Tag,
+            state,
+            label: label.into(),
+            why: None,
+            at_s: None,
+            problems: Vec::new(),
+            failed: Vec::new(),
+            never_checked: Vec::new(),
+            not_run: Vec::new(),
+            not_checked: Vec::new(),
+            bench: Vec::new(),
+            not_driven: Vec::new(),
+        }
+    }
 }
 
 /// The session ended, with why, such as `` `orbe close` ended the session``. Nothing follows.

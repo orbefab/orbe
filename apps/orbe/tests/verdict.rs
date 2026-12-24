@@ -347,6 +347,102 @@ fn the_test_record_holds_from_another_folder_until_a_part_folder_changes() {
     );
 }
 
+/// The first line `orbe sheet` gives of the last test run.
+fn tested(dir: &TempDir, scene: &str) -> String {
+    let sheet = orbe(dir.path(), &["sheet", scene, "--json"]);
+    assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
+    sheet.json()["data"]["verdict"][0]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+const READS_ALL: &str =
+    "open\nstep 150ms\nexpect @led1 off\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
+
+fn kept_project() -> TempDir {
+    let dir = project(READS_ALL);
+    fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
+    fs::create_dir_all(dir.path().join("button")).unwrap();
+    fs::write(dir.path().join("button/button.ino"), "void setup() {}\n").unwrap();
+    dir
+}
+
+/// Two scenes of a project each keep their own record, and so does each project. A run that
+/// ends before a scene opens, or before its own end, takes the earlier result away.
+#[test]
+fn a_run_that_did_not_reach_a_scene_leaves_it_no_result() {
+    let dir = kept_project();
+    let at = |name: &str| dir.path().join(name);
+    let clean = "Build scene.jsonc: clean, 150ms simulated";
+    fs::copy(at("scene.jsonc"), at("other.jsonc")).unwrap();
+    let other = kept_project();
+    assert_eq!(orbe(dir.path(), &["test"]).code, 0);
+    assert_eq!(tested(&dir, "scene.jsonc"), clean);
+    assert!(tested(&dir, "other.jsonc").starts_with("No test record yet"));
+    assert!(tested(&other, "scene.jsonc").starts_with("No test record yet"));
+
+    // A run of the other scene alone leaves this one's record.
+    let opens_other = READS_ALL.replacen("open", "open other.jsonc", 1);
+    fs::write(at("tests/b.test"), &opens_other).unwrap();
+    assert_eq!(orbe(dir.path(), &["test", "tests/b.test"]).code, 0);
+    assert_eq!(tested(&dir, "scene.jsonc"), clean);
+    assert_eq!(
+        tested(&dir, "other.jsonc"),
+        clean.replace("scene.jsonc", "other.jsonc")
+    );
+
+    let text = fs::read_to_string(at("other.jsonc")).unwrap();
+    fs::write(at("other.jsonc"), "{").unwrap();
+    assert_eq!(orbe(dir.path(), &["test"]).code, 1);
+    fs::write(at("other.jsonc"), text).unwrap();
+    assert_eq!(tested(&dir, "scene.jsonc"), clean);
+    let before = tested(&dir, "other.jsonc");
+    assert!(before.contains("ended before it opened"), "{before}");
+
+    // The second test is a link out of the project, which ends the run there.
+    let out = other.path().join("tests/a.test");
+    std::os::unix::fs::symlink(out, at("tests/z.test")).unwrap();
+    assert_ne!(orbe(dir.path(), &["test"]).code, 0);
+    let stopped = tested(&dir, "scene.jsonc");
+    assert!(stopped.contains("has not finished"), "{stopped}");
+}
+
+/// Two runs at once leave one whole record, and an edit while a test runs leaves none that
+/// holds, though the files are the same before and after the run's own reads.
+#[test]
+fn an_edit_during_a_run_leaves_no_result() {
+    let dir = kept_project();
+    let run = || {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orbe"));
+        registry_env::apply(&mut command);
+        let command = command.arg("test").current_dir(dir.path());
+        command.stdout(std::process::Stdio::null()).spawn().unwrap()
+    };
+    let (mut first, mut second) = (run(), run());
+    assert!(first.wait().unwrap().success() && second.wait().unwrap().success());
+    assert!(tested(&dir, "scene.jsonc").contains(": clean"));
+
+    let record = dir.path().join(".orbe/verdict/scene.jsonc.json");
+    let whole = |text: &str| !text.contains("\"unfinished\"");
+    let mut running = run();
+    while whole(&fs::read_to_string(&record).unwrap()) {
+        assert!(
+            running.try_wait().unwrap().is_none(),
+            "the run never marked it"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    fs::write(dir.path().join("button/button.ino"), "void setup() { }\n").unwrap();
+    assert!(running.wait().unwrap().success());
+    assert!(whole(&fs::read_to_string(&record).unwrap()));
+    let after = tested(&dir, "scene.jsonc");
+    assert!(
+        after.starts_with("The last test record is stale"),
+        "{after}"
+    );
+}
+
 /// The verdict names the catalog with a hash of the part versions `orbe.jsonc` pins for the
 /// parts the scene read, and its record lists those versions, so the run can be repeated on
 /// the same catalog records.
