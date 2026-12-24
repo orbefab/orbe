@@ -1,12 +1,12 @@
 # orbe
 
-orbe is a free, open source simulator for Arduino and ESP32-S3 projects. Your AI agent runs it from the command line to test the firmware and the wiring before you build. You can watch the circuit run in 3D in your browser.
+orbe is a free, open source simulator for Arduino and ESP32 projects. Your AI agent runs it from the command line to test the firmware and the wiring before you build. You can watch the circuit run in 3D in your browser.
 
 It works with any agent that can run commands. The parts and the example circuits, called Blocks, are at [orbefab.com/orbe](https://orbefab.com/orbe/).
 
 ## What orbe checks
 
-orbe runs your firmware on a simulated board with the rest of the circuit. It compares voltages and currents with each part's datasheet, and finds wiring mistakes such as a missing ground. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices with Wi-Fi. [Parts](https://orbefab.com/orbe/parts/) lists them all.
+orbe runs your firmware on a simulated board with the rest of the circuit. It compares voltages and currents with each part's datasheet, and finds wiring mistakes such as a missing ground. It runs Arduino Nano and Uno boards, and ESP32 and ESP32-S3 boards with Wi-Fi. [Parts](https://orbefab.com/orbe/parts/) lists them all.
 
 `orbe search <words>` finds a part or a [Block](https://orbefab.com/orbe/blocks/).
 

@@ -7,11 +7,11 @@ import { INSTALL_STEPS } from "@orbe/brand/message";
 
 /** What orbe does, at length. */
 export const ABOUT =
-  "orbe runs your firmware on a simulated board with the rest of the circuit. It compares voltages and currents with each part's datasheet, and finds wiring mistakes such as a missing ground. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices with Wi-Fi.";
+  "orbe runs your firmware on a simulated board with the rest of the circuit. It compares voltages and currents with each part's datasheet, and finds wiring mistakes such as a missing ground. It runs Arduino Nano and Uno boards, and ESP32 and ESP32-S3 boards with Wi-Fi.";
 
 export const HERO = {
   title: "Try your next project before you buy the parts.",
-  lead: "orbe is a free simulator for Arduino and ESP32-S3 projects. Your AI agent designs the circuit, writes the code and tests both in orbe, so a missing resistor or an overloaded pin shows up before you build.",
+  lead: "orbe is a free simulator for Arduino and ESP32 projects. Your AI agent designs the circuit, writes the code and tests both in orbe, so a missing resistor or an overloaded pin shows up before you build.",
   start: "Start a project",
   more: "See more projects",
   picture:
@@ -21,9 +21,9 @@ export const HERO = {
 };
 
 export const SEARCH = {
-  title: "orbe: Arduino and ESP32-S3 simulator for AI agents | Orbefab",
+  title: "orbe: Arduino and ESP32 simulator for AI agents | Orbefab",
   description:
-    "orbe is a free, open source CLI that simulates Arduino and ESP32-S3 boards. Your AI agent runs the firmware and tests the circuit before you buy the parts.",
+    "orbe is a free, open source CLI that simulates Arduino and ESP32 boards. Your AI agent runs the firmware and tests the circuit before you buy the parts.",
   picture: "https://orbefab.com/home/share.jpg",
   pictureAlt: HERO.picture,
 };
@@ -123,7 +123,7 @@ export const START = {
 /* Boards and parts. The pictures are copies of the orbe site's, on a clear ground. */
 
 export const BOARDS = {
-  title: "Arduino Nano, Uno and ESP32-S3, plus more than 80 parts",
+  title: "Arduino Nano, Uno and ESP32, plus more than 80 parts",
   items: [
     {
       id: "nano-board",
@@ -139,7 +139,7 @@ export const BOARDS = {
     },
     {
       id: "esp32s3-devkitc-1",
-      name: "ESP32-S3 boards",
+      name: "ESP32 boards",
       about: "Wi-Fi and a faster chip",
       alt: "An ESP32-S3 development board",
     },
@@ -190,7 +190,7 @@ export const LLMS = `# Orbefab
 
 ## orbe
 
-orbe is a free, open source simulator for Arduino and ESP32-S3.
+orbe is a free, open source simulator for Arduino and ESP32.
 
 ${ABOUT} [Parts](https://orbefab.com/orbe/parts/) lists them all.
 
