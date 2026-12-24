@@ -131,7 +131,7 @@ An error prints `error[<code>]: <message>` and usually a `hint:`. Do what the hi
 | Load | When you need |
 | --- | --- |
 | `orbe skills get arduino` | Nano or Uno firmware, or its chip's warnings |
-| `orbe skills get esp32` | ESP32-S3 firmware for an `esp32s3-devkitc-1` or a `jc3636k718`, or the chip's warnings |
+| `orbe skills get esp32` | Firmware for `esp32-devkitc-v4`, `esp32s3-devkitc-1` or `jc3636k718`, or chip warnings |
 | `orbe skills get scenes` | A scene key, `world`, layout and seating, the copy in `parts/`, a rating, or what is not simulated |
 | `orbe skills get parts` | A part orbe does not have, or a part you change |
 | `orbe skills get testing` | A test file, when a step or a set lands, a session, the page, or a session error |

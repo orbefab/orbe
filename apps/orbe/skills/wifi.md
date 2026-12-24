@@ -1,6 +1,6 @@
 # orbe: wifi
 
-An `esp32s3-devkitc-1` or `jc3636k718` sketch joins Wi-Fi when the scene has `network`. Without it, the sketch's first Wi-Fi call stops the run with `error[chip.unsupported_setting]` and a hint to add one.
+A sketch on an ESP32 (`esp32-devkitc-v4`) or an ESP32-S3 (`esp32s3-devkitc-1`, `jc3636k718`) joins Wi-Fi when the scene has `network`. Without it, the sketch's first Wi-Fi call stops the run with `error[chip.unsupported_setting]` and a hint to add one.
 
 ## The scene
 
@@ -65,7 +65,7 @@ static const char ORBE_TEST_CA[] =
 
 - `orbe get network` prints the time, the access point and each board's address.
 - `orbe get network.aps.home.up`, `network.http`, `network.http.last.body` and `network.mqtt` read one key. `orbe get network.mqtt cmd/relay` prints a topic's last payload. `orbe get network.mqtt.retained cmd/relay` prints the retained one each new subscriber is given. Each prints `(none)` when the topic has none, and `null` in `--json`.
-- `orbe get @board.wifi` prints `connected home 192.168.1.100 -50 dBm` or `disconnected`. Connected means joined with keys and an address. It reads `disconnected` as soon as the access point goes down, since it is the network's view. A sketch's `WiFi.status()` follows what its radio hears. A board awake at that moment, such as one sending or receiving, hears the access point's broadcast deauthentication and reads disconnected within milliseconds. A board dozing between beacons misses it and notices only when beacons stop, about 8 s later, as on ESP-IDF.
+- `orbe get @board.wifi` prints `connected home 192.168.1.100 -50 dBm` or `disconnected`. Connected means joined with keys and an address, on a chip that is awake with its radio on. It reads `disconnected` as soon as the access point goes down, since it is the network's view. A sketch's `WiFi.status()` follows what its radio hears. A board awake at that moment, such as one sending or receiving, hears the access point's broadcast deauthentication and reads disconnected within milliseconds. A board dozing between beacons misses it and notices only when beacons stop, about 8 s later, as on ESP-IDF.
 - `orbe set network.aps.home.up false` takes the access point down and drops every board. `true` brings it back. `orbe set network.aps.home.rssi -80` weakens the signal. `ssid`, `password`, `channel` and `time` are fixed.
 - `orbe set network.mqtt.publish cmd/relay on` publishes as the broker, without the retain flag. `orbe set network.mqtt.retain cmd/relay on` sets the flag, so the payload also becomes the retained one. The topic has no `+` or `#`.
 - `step` prints network events with the pin edges, such as `network board joined home`. A recorded run writes them to `traces/network.jsonl`.
@@ -104,6 +104,13 @@ The scene's network is not the maker's, so keep two headers beside the sketch. `
 Test the image built without the flag. Build the one to flash with `--build-property "compiler.cpp.extra_flags=-DORBE_FLASH"` added to the `arduino-cli compile` line, into another `--output-dir`. The two differ only in those settings, and the bench list of `orbe sheet` says so.
 
 ## Blocks
+
+On an ESP32:
+
+- `orbe add esp32-wifi-mqtt-relay` switches a relay from `cmd/relay` and reports on `state/relay`.
+- `orbe add esp32-wifi-bme280-sleep` sleeps on batteries and POSTs a BME280 reading each time it wakes.
+
+On an ESP32-S3:
 
 - `orbe add devkitc-wifi-ntp-clock` sets its clock over SNTP and shows the time on an OLED.
 - `orbe add devkitc-wifi-bmp280-poster` POSTs BMP280 readings over HTTPS.
