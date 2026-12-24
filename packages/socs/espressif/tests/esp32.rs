@@ -143,8 +143,8 @@ fn each_reset_prints_its_cause() {
             "step 2: panic",
             "step 3: interrupt watchdog",
             "step 4: task watchdog",
-            // The RTC watchdog's reset takes the RTC memory's step with it.
-            "step 0: other watchdog",
+            // The RTC watchdog's reset takes the RTC's registers and not its memory.
+            "step 5: other watchdog",
         ];
         assert_eq!(steps, found);
         let restart = "0xc (SW_CPU_RESET)";

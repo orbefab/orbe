@@ -159,11 +159,6 @@ impl Memory {
         }
     }
 
-    /// Clears the RTC memories, as a loss of the RTC domain's power does.
-    pub(crate) fn clear_rtc(&mut self) {
-        self.clear_after_sleep(false, true, true);
-    }
-
     /// Clears each memory that lost its power. The chip's SRAM then holds nothing a program may
     /// count on, and the model has it all 0.
     pub(crate) fn clear_after_sleep(&mut self, sram: bool, fast: bool, slow: bool) {

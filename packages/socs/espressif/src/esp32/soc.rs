@@ -226,9 +226,10 @@ impl Soc {
         }
     }
 
-    /// Resets what `cause` resets, from cycle `at` on. SRAM and the RTC domain keep what they
-    /// hold through every reset but the RTC watchdog's last stage and power-on. A deep sleep's
-    /// takes SRAM's in [`Soc::fall_asleep`].
+    /// Resets what `cause` resets, from cycle `at` on. No reset clears SRAM or the RTC memories
+    /// ("Reset and Clock" in the reference manual), and a deep sleep takes SRAM's power in
+    /// [`Soc::fall_asleep`]. The RTC's registers go with the RTC watchdog's last stage and with
+    /// power-on.
     ///
     /// Every watchdog that has run out by then is part of this one reset, and none is due as the
     /// chip leaves it. Returns the reset's cause, which is `cause` unless the RTC watchdog resets
@@ -276,7 +277,6 @@ impl Soc {
             self.rtc = Rtc::new(now);
             self.rtc.supply(now, under);
             self.adc = Adc::new();
-            self.memory.clear_rtc();
         }
         for id in [CoreId::Pro, CoreId::App] {
             self.rtc.note_reset(id, cause);
