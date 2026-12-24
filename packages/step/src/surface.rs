@@ -204,6 +204,33 @@ impl Surface {
         }
     }
 
+    /// Where a circle in a plane through the axis comes to `ring` from the axis at height `z`.
+    /// It may cross the axis, so both sides are tried.
+    fn on_turned_circle(&self, c: &Curve, ring: f64, z: f64, near: Option<f64>) -> Option<f64> {
+        let Curve::Ellipse { f, a, b } = c else {
+            return None;
+        };
+        let level = f.z.dot(self.f.z).abs() < 1e-9;
+        if (a - b).abs() > 1e-9 * a || !level || (f.o - self.f.o).dot(f.z).abs() > 1e-7 {
+            return None;
+        }
+        let out = self.f.z.cross(f.z);
+        let side = |ring: f64| {
+            let p = self.f.o + out * ring + self.f.z * z - f.o;
+            let v = libm::atan2(p.dot(f.y), p.dot(f.x));
+            ((p.len() - a).abs(), v)
+        };
+        let far = |v: f64| near.map_or(0.0, |n| (v - n - ((v - n) / TAU).round() * TAU).abs());
+        let (p, q) = (side(ring), side(-ring));
+        // A point may be on both sides, and then the one nearby is meant.
+        let first = if p.0.max(q.0) < 1e-6 {
+            far(p.1) <= far(q.1)
+        } else {
+            p.0 <= q.0
+        };
+        Some(if first { p.1 } else { q.1 })
+    }
+
     /// The point at a place and its slopes along u and v.
     pub fn eval(&self, u: f64, v: f64) -> (V3, V3, V3) {
         let f = &self.f;
@@ -375,9 +402,12 @@ impl Surface {
             Shape::Revolution { c } => {
                 let ring = |q: V3| (libm::hypot(q.x, q.y), q.z);
                 let (pr, pz) = ring(l);
-                let v = search(c, near.map(|n| n[1]), &|q| {
-                    let (r, z) = ring(self.f.local(q));
-                    libm::hypot(r - pr, z - pz)
+                let near_v = near.map(|n| n[1]);
+                let v = self.on_turned_circle(c, pr, pz, near_v).unwrap_or_else(|| {
+                    search(c, near_v, &|q| {
+                        let (r, z) = ring(self.f.local(q));
+                        libm::hypot(r - pr, z - pz)
+                    })
                 });
                 let q = self.f.local(c.eval(v).0);
                 [turn() - libm::atan2(q.y, q.x), v]
@@ -677,6 +707,33 @@ mod tests {
                 let back = s.eval(a, b).0;
                 assert!(back.dist(p) < 1e-5, "{:?}: {}", s.shape, back.dist(p));
             }
+        }
+    }
+
+    #[test]
+    fn a_wide_arc_across_the_axis_is_placed_on_its_own_side() {
+        // The arc runs almost level through the axis, 3 mm of a circle 235 mm wide.
+        let arc = Frame::new(v3(-26.0, 0.0, 233.0), Some(v3(0.0, 1.0, 0.0)), None);
+        let c = Curve::Ellipse {
+            f: arc,
+            a: 235.0,
+            b: 235.0,
+        };
+        let s = Surface::new(Frame::WORLD, Shape::Revolution { c });
+        let foot = |ring: f64| {
+            let p = v3(
+                ring,
+                0.0,
+                233.0 - libm::sqrt(235.0 * 235.0 - (ring + 26.0) * (ring + 26.0)),
+            );
+            let d = p - arc.o;
+            libm::atan2(d.dot(arc.y), d.dot(arc.x))
+        };
+        for ring in [3.5, 2.0, 0.5, -0.5, -3.5] {
+            let at = [0.4, foot(ring)];
+            let back = s.place(s.eval(at[0], at[1]).0, None);
+            let off = [0, 1].map(|i| (back[i] - at[i]).rem_euclid(TAU));
+            assert!(off.iter().all(|d| d.min(TAU - d) < 1e-9), "{ring}: {off:?}");
         }
     }
 
