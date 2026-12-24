@@ -180,6 +180,13 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn tuned(&self) -> Option<Channel> {
         None
     }
+    /// Whether it can use a network its radio joined. An access point keeps a station that went to
+    /// sleep, lost its supply or started over without a word, and such a chip has no link of its
+    /// own. A radio that rests between beacons keeps its link. A chip with no radio keeps the
+    /// default.
+    fn linked(&self) -> bool {
+        false
+    }
     /// Hands over the frame it put on the air that ended at the stop `run_until` last returned
     /// with `record` set, if one did. A radio sends one frame at a time, so at most one ends at a
     /// stop. A chip with no radio keeps the default, which sends none.

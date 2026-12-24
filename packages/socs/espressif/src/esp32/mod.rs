@@ -226,6 +226,11 @@ impl Esp32 {
         self.soc.radio().and_then(Radio::tuned)
     }
 
+    /// Whether the station can use a network it joined, as [`Radio::linked`] says.
+    pub(crate) fn linked(&self) -> bool {
+        self.soc.radio().is_some_and(Radio::linked)
+    }
+
     /// The frame whose end the last [`Halt::Aired`] told of, once.
     pub(crate) fn take_aired(&mut self) -> Option<Frame> {
         self.soc.radio_mut().and_then(Radio::take_aired)

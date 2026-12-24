@@ -13,6 +13,7 @@ step 100ms
 expect @bat.cell.i < -7.0mA
 expect @bat.cell.i > -7.3mA
 expect @board.3V3 > 2.9V
+expect @board.wifi disconnected
 # It sleeps for the whole ten minutes, whatever the room does.
 set temperature 18
 step 599s

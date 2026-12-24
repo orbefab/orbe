@@ -1130,12 +1130,16 @@ impl Session {
 
     /// The address of the chip `part`'s radio on the network through the last accepted step:
     /// that of the station it last joined as, while it still holds the station and the station
-    /// has joined. `None` while it has no address there.
+    /// has joined. `None` while it has no address there, and while the chip has no link of its own
+    /// ([`orbe_mcu::Mcu::linked`]): asleep, without its supply, or started over and not joined yet.
     pub fn joined_ip(&self, part: &str) -> Option<std::net::Ipv4Addr> {
         let slot = (self.actives.radios().into_iter()).find(|&slot| {
             (self.circuit.actives[slot].part)
                 .is_some_and(|p| self.circuit.netlist.part(p).name.as_str() == part)
         })?;
+        if !self.actives.linked(slot) {
+            return None;
+        }
         let sta = self.holders.held(slot)?;
         self.joined.ip(orbe_net::Mac(sta))
     }

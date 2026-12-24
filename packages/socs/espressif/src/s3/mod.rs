@@ -728,6 +728,11 @@ impl Esp32s3 {
         self.soc.radio().and_then(wifi::Radio::tuned)
     }
 
+    /// Whether the station can use a network it joined, as [`wifi::Radio::linked`] says.
+    pub(crate) fn linked(&self) -> bool {
+        self.soc.radio().is_some_and(wifi::Radio::linked)
+    }
+
     /// The frame whose end the last `Change` halt with `record` reported, once.
     pub(crate) fn take_aired(&mut self) -> Option<wifi::Frame> {
         self.soc.radio_mut().and_then(wifi::Radio::take_aired)

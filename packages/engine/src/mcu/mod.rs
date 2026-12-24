@@ -671,6 +671,11 @@ impl Mcu {
         each!(self, host => host.mcu.tuned())
     }
 
+    /// Whether it can use a network its radio joined.
+    pub(crate) fn linked(&self) -> bool {
+        each!(self, host => host.mcu.linked())
+    }
+
     /// The frame it put on the air that ended at its stop, until the landing there.
     pub(crate) fn aired(&self) -> Option<&AirFrame> {
         each!(self, host => host.aired.as_ref())

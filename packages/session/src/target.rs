@@ -231,6 +231,9 @@ pub(crate) fn lcd_engine(map: &RefMap, path: &str) -> Result<String, Error> {
     }
 }
 
+/// The catalog's boards with Wi-Fi, as the hint of a part without it names them.
+const WIFI_BOARDS: [&str; 3] = ["esp32-devkitc-v4", "esp32s3-devkitc-1", "jc3636k718"];
+
 /// The one Wi-Fi chip (`esp32` or `esp32s3`) at `path` or among its descendants.
 pub(crate) fn radio_engine(map: &RefMap, path: &str) -> Result<String, Error> {
     let mut found = Vec::new();
@@ -241,7 +244,10 @@ pub(crate) fn radio_engine(map: &RefMap, path: &str) -> Result<String, Error> {
         [] => Err(Error::new(
             Code::NoReading,
             format!("`{path}` has no Wi-Fi chip"),
-            "read `wifi` on a board with an ESP32-S3, such as `@board.wifi`".to_string(),
+            format!(
+                "read `wifi` on a board that has it, such as `@board.wifi`: {}",
+                WIFI_BOARDS.join(", ")
+            ),
         )),
         many => Err(Error::new(
             Code::NoReading,
@@ -1254,6 +1260,25 @@ mod tests {
                 .collect(),
             ..MapPart::default()
         }
+    }
+
+    /// Each catalog board that arduino-cli's `esp32` core builds for has Wi-Fi.
+    #[test]
+    fn the_wifi_hint_names_each_board_of_the_catalog_that_has_it() {
+        let parts = concat!(env!("CARGO_MANIFEST_DIR"), "/../../parts");
+        let mut boards: Vec<String> = std::fs::read_dir(parts)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|dir| {
+                let text = std::fs::read_to_string(dir.join("part.jsonc")).unwrap_or_default();
+                let part = orbe_scene::read_value(&text).unwrap_or_default();
+                let fqbn = part["load"]["fqbn"].as_str();
+                fqbn.is_some_and(|fqbn| fqbn.starts_with("esp32:"))
+            })
+            .map(|dir| dir.file_name().unwrap().to_str().unwrap().to_string())
+            .collect();
+        boards.sort();
+        assert_eq!(boards, super::WIFI_BOARDS);
     }
 
     /// A part's own param is read by its name, also where a light would offer the word.

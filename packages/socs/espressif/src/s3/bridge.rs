@@ -1068,6 +1068,10 @@ impl Mcu for Bridge {
         self.chip.tuned().and_then(Channel::new)
     }
 
+    fn linked(&self) -> bool {
+        matches!(self.power, Power::Init | Power::On { .. }) && self.chip.linked()
+    }
+
     fn take_aired(&mut self, mut aired: impl FnMut(AirFrame)) {
         if let Some(frame) = self.chip.take_aired() {
             aired(AirFrame {

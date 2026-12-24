@@ -548,6 +548,10 @@ impl Mcu for Bridge {
             .and_then(Channel::new)
     }
 
+    fn linked(&self) -> bool {
+        self.power != Power::Off && self.chip.linked()
+    }
+
     fn take_aired(&mut self, mut aired: impl FnMut(AirFrame)) {
         if let Some(frame) = self.chip.take_aired() {
             aired(AirFrame {

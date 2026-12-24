@@ -2887,6 +2887,11 @@ impl Actives {
             .collect()
     }
 
+    /// Whether the chip in `slot` can use a network its radio joined, on the committed run.
+    pub(crate) fn linked(&self, slot: usize) -> bool {
+        matches!(&self.committed[slot], Core::Mcu(mcu) if mcu.linked())
+    }
+
     /// The slot of the station whose radio opened the MQTT client `client_id` on station
     /// address `sta`, on the committed network.
     pub(crate) fn mqtt_opener(&self, sta: [u8; 6], client_id: &str) -> Option<usize> {

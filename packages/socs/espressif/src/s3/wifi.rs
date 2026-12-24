@@ -1865,6 +1865,15 @@ impl Radio {
             .flatten()
     }
 
+    /// Whether the station can use a network it joined: the SoC is awake, and slot 0 takes the
+    /// frames of an access point. A scan sets slot 0's BSSID to the station's own MAC, and a reset
+    /// or the end of the power domain clears it. An RF that sleeps between beacons keeps it.
+    pub(crate) fn linked(&self) -> bool {
+        let address = |at, mask| self.mac(at, mask).map(|(mac, _)| mac);
+        let bssid = address(BSSID, BSSID_MASK);
+        !self.sleeping && bssid.is_some() && bssid != address(RA, RA_MASK)
+    }
+
     /// Whether a TX frame or TXOP burst is still on the air or awaiting its ACK.
     pub(crate) fn tx_busy(&self) -> bool {
         self.airing.is_some() || self.pending.is_some()
@@ -3142,6 +3151,7 @@ mod tests {
         for high in [0x165, 0x1_0165] {
             let mut ram = Ram::default();
             let mut radio = listening(&mut ram);
+            assert!(!radio.linked(), "a scan is no link");
             for (at, value) in [
                 (RA, 0x2),
                 (RA + 4, 0x100),
@@ -3154,6 +3164,14 @@ mod tests {
             ] {
                 assert!(write(&mut radio, at, value));
             }
+            assert!(radio.linked());
+            radio.set_sleeping(Tick(0), true);
+            assert!(!radio.linked(), "a light sleep");
+            radio.set_sleeping(Tick(0), false);
+            assert!(radio.linked());
+            let mut reset = radio.clone();
+            reset.reset_mac(Tick(0));
+            assert!(!reset.linked(), "a reset");
             let mut land = |mpdu: &[u8]| {
                 ram.descriptor(RX0, BUF0, SIZE, RX1);
                 assert!(write(&mut radio, RX_BASE, RX0));
