@@ -142,15 +142,19 @@ test.describe("knob", () => {
     expect({ sent: sets.slice(from), ...turned }).toEqual({ sent: [{ ref: "@pot1.position", value: 0.35 }], field: "0.35", knob: -45 });
   });
 
-  test("dragging the knob on the board turns it, Inputs shows the value, and it stops at its end", async () => {
-    const camera = await cameraOf(page);
-    const from = sets.length;
-    const top = await page.evaluate(() => {
+  /** Where the page draws the middle of the knob's mark. */
+  const knobTop = () =>
+    page.evaluate(() => {
       const { scene, camera, size } = window.orbeViewer.get();
       const mark = scene.getObjectByName("mark:@pot1");
       const at = mark.position.clone().setFromMatrixPosition(mark.matrixWorld).project(camera);
       return { x: ((at.x + 1) / 2) * size.width, y: ((1 - at.y) / 2) * size.height };
     });
+
+  test("dragging the knob on the board turns it, Inputs shows the value, and it stops at its end", async () => {
+    const camera = await cameraOf(page);
+    const from = sets.length;
+    const top = await knobTop();
     await page.mouse.move(top.x + 4, top.y);
     await page.mouse.move(top.x, top.y);
     await expect(page.getByTestId("hover-label")).toHaveText("Turn pot1@pot1");
@@ -166,6 +170,25 @@ test.describe("knob", () => {
     expect(moved(camera, await cameraOf(page))).toBeLessThan(1e-6);
     await expect(page.getByTestId("hover-label")).toHaveCount(0);
     await shot(page, "knob-dragged");
+  });
+
+  test("`orbe set` in the middle of a drag shows beside the hand, whose next move sets its own value again", async () => {
+    expect(orbe("set", "@pot1.position", "0.5").ok).toBe(true);
+    await shown(0.5);
+    const top = await knobTop();
+    const label = page.getByTestId("drag-value");
+    await page.mouse.move(top.x, top.y);
+    await page.mouse.down();
+    await page.mouse.move(top.x + 26, top.y, { steps: 4 });
+    await expect(label).toHaveText("pot10.60");
+    await shown(0.6);
+    expect(orbe("set", "@pot1.position", "0.9").ok).toBe(true);
+    await expect(label).toHaveText("pot10.90");
+    // Less than one step on, so the hand asks for the value it asked for before.
+    await page.mouse.move(top.x + 26.4, top.y);
+    await expect(label).toHaveText("pot10.60");
+    await shown(0.6);
+    await page.mouse.up();
   });
 
   test("a position out of range goes to the session and shows its exact reply, as orbe set does", async () => {

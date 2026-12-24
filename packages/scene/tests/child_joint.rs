@@ -166,10 +166,53 @@ fn a_joint_springs_back_only_to_the_middle_of_a_param_s_range() {
     let view = serde_json::to_value(&view).unwrap();
     let sprung = |part: &Value| part["joints"]["tilt"]["spring"] == json!(true);
     assert!(view["parts"].as_object().unwrap().values().any(sprung));
-    let want = "joint `tilt` springs back to the middle of a param's range, so it follows a param and is not continuous";
-    for rest in ["", r#", "by": "x.position", "continuous": true"#] {
-        let found = messages(&stick(14, &joint(rest)));
-        assert!(found.iter().any(|m| m == want), "{want}\n{found:#?}");
+}
+
+#[test]
+fn a_joint_no_hand_moves_does_not_spring_back() {
+    let joint = |way: &str, rest: &str| {
+        let (axis, unit) = if way == "turn" {
+            ("[0, 1, 0]", "deg")
+        } else {
+            ("[0, 0, 1]", "m")
+        };
+        format!(
+            r#"{{ "tilt": {{ "node": "sw/cap", "{way}": {axis}, "range": {{ "value": 0.001, "unit": "{unit}", "source": "user" }}{rest} }} }}"#
+        )
+    };
+    let read = |joints: &str, pot: &str| -> Vec<String> {
+        let files = Files::memory([
+            ("scene.jsonc", SCENE.as_bytes().to_vec()),
+            ("supply.jsonc", SUPPLY.as_bytes().to_vec()),
+            ("pot.jsonc", pot.as_bytes().to_vec()),
+            ("switch.jsonc", SWITCH.as_bytes().to_vec()),
+            ("stick.jsonc", stick(14, joints).into_bytes()),
+        ]);
+        match orbe_scene::view(&files, Path::new("scene.jsonc")) {
+            Ok(_) => Vec::new(),
+            Err(found) => found.into_iter().map(|d| d.message).collect(),
+        }
+    };
+    let want = "joint `tilt` springs back when a hand lets go, so it turns between two ends by a live param";
+    let fixed = POT.replace(r#", "live": true"#, "");
+    for (way, rest, pot) in [
+        ("turn", r#", "spring": true"#, POT),
+        (
+            "turn",
+            r#", "by": "x.position", "continuous": true, "spring": true"#,
+            POT,
+        ),
+        ("slide", r#", "by": "x.position", "spring": true"#, POT),
+        ("turn", r#", "by": "x.position", "spring": true"#, &fixed),
+    ] {
+        assert_eq!(read(&joint(way, rest), pot), [want], "{way}{rest}");
+    }
+    // A joint may say it has no spring, whatever moves it.
+    for rest in [
+        r#", "spring": false"#,
+        r#", "by": "x.position", "continuous": true, "spring": false"#,
+    ] {
+        assert_eq!(read(&joint("turn", rest), POT), [""; 0], "{rest}");
     }
 }
 

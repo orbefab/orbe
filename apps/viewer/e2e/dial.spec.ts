@@ -426,6 +426,20 @@ test.describe("dial", () => {
     await reframe();
   });
 
+  test("a finger on the glass that the window loses within its grace sends nothing", async () => {
+    const from = sent.length;
+    const at = await pixelAt(page, 180, 180);
+    await page.evaluate(() => window.addEventListener("pointerdown", () => setTimeout(() => window.dispatchEvent(new Event("blur")), 0), { once: true }));
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x, y: at.y, id: 1 }] });
+    // Longer than the grace.
+    await page.waitForTimeout(400);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+    await twoFrames(page);
+    expect(sent.slice(from).filter((m) => m.cmd === "press" || m.cmd === "release")).toEqual([]);
+  });
+
   test("a drag that starts just below the ring, off its mesh, turns it, and the camera stays still", async () => {
     const camera = await cameraOf(page);
     const from = sets().length;

@@ -560,6 +560,13 @@ export interface ViewerProps {
 
 const HINT_MS = 1600;
 
+/** What lets go of what `command` pressed or moved, or undefined when it holds nothing. */
+function undone(command: Command): Command | undefined {
+  if (command.cmd === "press") return { cmd: "release", ref: command.ref };
+  if (command.cmd === "set" && "rest" in command && command.rest !== undefined) return { cmd: "set", ref: command.ref, value: command.rest };
+  return undefined;
+}
+
 const KEYS = new Set(["t", "h", "f", "p", "escape"]);
 /** What a person types into, whose letters are its own. A slider takes none. */
 const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]";
@@ -635,8 +642,13 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     },
     [framing],
   );
+  /** The scene the session runs, from the moment its message comes, before the page draws it. */
+  const running = useRef<SceneMessage | null>(null);
+  /** Sends a command for `scene`, and nothing once a new scene has come: that follows an `open`,
+   * which restarts the session with nothing held. */
   const send = useCallback(
     (command: Command, reportRefusal = true): Promise<Reply | null> => {
+      if (scene !== running.current) return Promise.resolve(null);
       const fail = (why: string) => {
         const line = `${commandLine(command)}: ${why}`;
         console.error(line);
@@ -651,6 +663,12 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       }
       return source.send(command).then(
         (reply) => {
+          if (scene !== running.current) {
+            // It ran after the `open`, on a scene where no hand holds anything.
+            const undo = reply.ok ? undone(command) : undefined;
+            if (undo !== undefined) source.send(undo).catch(() => {});
+            return reply;
+          }
           if (!reply.ok && reportRefusal) fail(errorText(reply.error));
           return reply;
         },
@@ -660,25 +678,26 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
         },
       );
     },
-    [source],
+    [scene, source],
   );
 
   /** Sends what a hand does on the board. */
   const act = useCallback(
     (command: Command) => {
-      if (command.cmd === "set") {
+      if (command.cmd === "set" && scene === running.current) {
         setUsed(true);
         if (frame.current?.state === "paused") setWaiting(frame.current.t_ps);
       }
       return send(command);
     },
-    [send],
+    [scene, send],
   );
 
   useEffect(
     () =>
       source.subscribe((message) => {
         if (message.type === "scene") {
+          running.current = message;
           frame.current = null;
           ledPeak.current = [];
           screens.current = [];
@@ -876,7 +895,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough };
   const seen: Seen = { ...gave, settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
-  const holding = chosen !== null && holds.includes(chosen) ? chosen : holds[0];
+  const known = chosen !== null && holds.includes(chosen);
+  const holding = known ? chosen : holds[0];
   const hold = useMemo<Hold | null>(() => (holding === undefined ? null : { ref: holding, all: holds, choose: setChosen }), [holding, holds]);
   const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
   const errors = [...partErrors, ...sendErrors];
@@ -909,9 +929,10 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
             <Suspense fallback={null}>
               <SceneView
                 active={holds.length > 1 ? (holding ?? null) : null}
+                chosen={known}
                 claim={claim}
                 colours={stage}
-                first={holds[0] ?? null}
+                first={holding ?? null}
                 frame={frame}
                 hover={hover}
                 ledPeak={ledPeak}

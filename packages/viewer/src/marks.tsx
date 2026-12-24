@@ -6,7 +6,7 @@
 import { useFrame } from "@react-three/fiber";
 import { type RefObject, useEffect, useMemo, useRef } from "react";
 import { BackSide, Color, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3 } from "three";
-import { type Control, type Place, placeAround } from "./controls";
+import { type Control, cornerOf, type Place, placeAround } from "./controls";
 import type { HoverStore } from "./hover";
 import type { FrameMessage, Ref } from "./protocol";
 
@@ -174,6 +174,7 @@ export function Marks({
   accent,
   first,
   active,
+  chosen: named,
   used,
 }: {
   controls: readonly Control[];
@@ -187,6 +188,8 @@ export function Marks({
   first: Ref | null;
   /** The button the bar holds, when it could hold another. */
   active: Ref | null;
+  /** A person chose that button, by a press or in the bar. */
+  chosen: boolean;
   /** A person has touched the board, so the marks step back. */
   used: boolean;
 }) {
@@ -228,7 +231,7 @@ export function Marks({
       const lit = control !== null && (control.ref === hot || down);
       const calls = !used && asks !== undefined && (control?.press === asks || control?.ref === asks);
       const chosen = control?.press !== undefined && control.press === active;
-      mesh.visible = !shy || lit || (chosen && used);
+      mesh.visible = !shy || lit || (chosen && (used || named));
       if (!mesh.visible) continue;
       if (under !== undefined && control?.kind === "stick") mesh.matrix.multiplyMatrices(control.stick.node.matrixWorld, under);
       mesh.matrixWorldNeedsUpdate = true;
@@ -237,7 +240,7 @@ export function Marks({
       const wide = (half: number) => Math.max(half + Math.min(ROOM_MM[1], Math.max(ROOM_MM[0], half * ROOM)), LEAST_PX * px);
       const [x, y] = place.radius === undefined ? place.half.map(wide) : [wide(place.radius), wide(place.radius)];
       const half = [x as number, y as number] as const;
-      const corner = place.radius === undefined ? Math.min(...half) * 0.28 : half[0];
+      const corner = place.radius === undefined ? cornerOf(half, place.half) : half[0];
       // Room for the line, its dark edge and a wave.
       const reach = 16 * px;
       const position = mesh.geometry.getAttribute("position");

@@ -82,16 +82,28 @@ export const SET_MS = 30;
  *
  * - One `set` is in flight at a time, and `replied` ends it. The next goes at least {@link SET_MS}
  *   after it went.
- * - Only the newest value goes, and only when it differs from the last one sent, so a drag sends
- *   at most one `set` per change of value and never floods the session. */
+ * - Only the newest value goes, and only when it differs from the one the circuit has, so a drag
+ *   sends at most one `set` per change of value and never floods the session. */
 export class DialPacer {
   private wanted: number | null = null;
   private sent: number | null = null;
   private before: number | null = null;
   private busy = false;
   private sentAt = Number.NEGATIVE_INFINITY;
+  /** The page's frame when the last reply came, from before that `set`. */
+  private older: unknown = null;
 
-  constructor(readonly param: LiveParam) {}
+  /** `rest` is where the part springs back to when a hand lets go. A `set` away from it carries it,
+   * so the session springs the part back when this page goes away in the middle of a drag. */
+  constructor(
+    readonly param: LiveParam,
+    private readonly rest?: number,
+  ) {}
+
+  /** What the hand asks for, or null before the first drag. */
+  get value(): number | null {
+    return this.wanted;
+  }
 
   /** The value a `set` in flight, or one still to go, asks for, which the session's frames may not
    * show yet, else null. */
@@ -127,19 +139,26 @@ export class DialPacer {
     this.sent = this.wanted;
     this.sentAt = now;
     this.busy = true;
-    return { cmd: "set", ref: this.param.ref, value: this.sent as number };
+    const value = this.sent as number;
+    return { cmd: "set", ref: this.param.ref, value, ...(this.rest === undefined || value === this.rest ? {} : { rest: this.rest }) };
   }
 
-  /** Forgets a value still to go. The `set` in flight stays the last one. */
-  drop(): void {
-    this.wanted = this.sent;
+  /** `frame` shows the param at `value`. True when something else moved it there, such as `orbe
+   * set`: that is then the value the next one starts from, so the hand's next move goes even where
+   * the hand asked for the same value before. */
+  shows(value: number, frame: unknown): boolean {
+    if (this.sent === null || this.pending !== null || frame === this.older || value === this.sent) return false;
+    this.sent = value;
+    this.wanted = value;
+    return true;
   }
 
-  /** Ends the `set` in flight with its reply, null when it never arrived. A refused `set` leaves
-   * the value where it was before it. A value asked for since still goes, such as the middle a
-   * stick springs back to. */
-  replied(reply: Reply | null): void {
+  /** Ends the `set` in flight with its reply, null when it never arrived, on a page that still shows
+   * `frame`. A refused `set` leaves the value where it was before it. A value asked for since still
+   * goes, such as the middle a stick springs back to. */
+  replied(reply: Reply | null, frame: unknown = null): void {
     this.busy = false;
+    this.older = frame;
     if (reply === null || !reply.ok) {
       if (this.wanted === this.sent) this.wanted = this.before;
       this.sent = this.before;

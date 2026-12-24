@@ -89,15 +89,33 @@ describe("DialPacer", () => {
     expect(pacer.next(200)).toBeNull();
   });
 
-  test("a dropped value never goes, even once the set in flight is answered", () => {
+  test("a value something else set is the one the hand starts from, so the same value goes again", () => {
     const pacer = new DialPacer(POSITION);
+    const [older, newer, set] = [{}, {}, {}];
     pacer.start(0.5);
+    expect(pacer.shows(0.5, older)).toBe(false);
     pacer.want(0.6);
     pacer.next(0);
-    pacer.want(0.9);
-    pacer.drop();
-    pacer.replied(ok);
+    pacer.replied(ok, older);
+    // The page still has the frame from before the set, which says nothing new.
+    expect(pacer.shows(0.5, older)).toBe(false);
+    expect(pacer.shows(0.6, newer)).toBe(false);
+    pacer.want(0.6);
     expect(pacer.next(100)).toBeNull();
+    expect(pacer.shows(0.9, set)).toBe(true);
+    expect([pacer.value, pacer.next(100)]).toEqual([0.9, null]);
+    pacer.want(0.6);
+    expect(pacer.next(100)).toEqual({ cmd: "set", ref: "@pot1.position", value: 0.6 });
+  });
+
+  test("a stick away from its middle says where it springs back to, and one back there does not", () => {
+    const pacer = new DialPacer(POSITION, 0.5);
+    pacer.start(0.5);
+    pacer.want(0.9);
+    expect(pacer.next(0)).toEqual({ cmd: "set", ref: "@pot1.position", value: 0.9, rest: 0.5 });
+    pacer.replied(ok);
+    pacer.want(0.5);
+    expect(pacer.next(100)).toEqual({ cmd: "set", ref: "@pot1.position", value: 0.5 });
   });
 
   test("the middle a stick springs back to goes even when the set before it is lost", () => {

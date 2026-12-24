@@ -40,8 +40,9 @@ export type Control =
 /** From this many buttons in one part, one outline goes around them all. */
 const KEYS = 4;
 
-/** Whether `ref` is the reset button a board carries, which starts its sketch again. */
-export const isReset = (ref: Ref) => ref.includes(".") && /reset$/i.test(ref);
+/** Whether `ref` is a button a board carries to run it, its reset or its boot button, rather than
+ * one the circuit is used with. */
+export const isBoardButton = (ref: Ref) => ref.includes(".") && /(reset|boot)$/i.test(ref);
 
 /** Every point of the meshes that draw under `node`, in the world. */
 function points(node: Object3D): Vector3[] {
@@ -81,8 +82,8 @@ function placeOf(all: readonly Vector3[], axis: Vector3, frame: Object3D, centre
 const outward = (axis: Vector3, node: Object3D, from: Vector3): Vector3 =>
   drawnBox(node).getCenter(new Vector3()).sub(from).dot(axis) >= 0 ? axis : axis.clone().negate();
 
-/** Everything a hand can touch in `built`, the scene's own order first. A board's reset has no
- * mark, though a press on it still works. */
+/** Everything a hand can touch in `built`, the scene's own order first. A board's reset and
+ * boot buttons have no mark, though a press on them still works. */
 export function controlsOf(scene: SceneMessage, built: DrawnScene): readonly Control[] {
   built.root.updateMatrixWorld(true);
   const controls: Control[] = [];
@@ -124,7 +125,7 @@ export function controlsOf(scene: SceneMessage, built: DrawnScene): readonly Con
   const count = new Map<string, number>();
   built.root.traverse((object) => {
     const tag = tagOf(object);
-    if (tag?.instance?.pressable !== true || pushed.has(tag.ref) || isReset(tag.ref)) return;
+    if (tag?.instance?.pressable !== true || pushed.has(tag.ref) || isBoardButton(tag.ref)) return;
     buttons.push(object);
     const owner = ownerOf(tag.ref);
     if (owner !== undefined) count.set(owner, (count.get(owner) ?? 0) + 1);
@@ -171,6 +172,13 @@ export function placeAround(keys: readonly Place[]): Place | undefined {
   const [[left, right], [low, high], [, top]] = [span(first.across), span(up), span(first.axis)];
   const middle = new Vector3().addScaledVector(first.across, (left + right) / 2).addScaledVector(up, (low + high) / 2).addScaledVector(first.axis, top);
   return { middle, axis: first.axis, across: first.across, half: [(right - left) / 2, (high - low) / 2], radius: undefined };
+}
+
+/** The corner radius of a mark `half` wide and tall around a part `inside` wide and tall, half each:
+ * round, and no closer to the part's own corner than half the room at its sides. */
+export function cornerOf(half: readonly [number, number], inside: readonly [number, number]): number {
+  const room = Math.min(half[0] - inside[0], half[1] - inside[1]);
+  return Math.min(Math.min(...half) * 0.28, (room * (Math.SQRT2 - 0.5)) / (Math.SQRT2 - 1));
 }
 
 /** The control a pointer on `object` touches: the glass, a knob or a stick before the button they

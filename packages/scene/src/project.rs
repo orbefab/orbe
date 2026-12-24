@@ -869,6 +869,9 @@ impl<'a> Loader<'a> {
                     ),
                     "name a param the child declares".to_string(),
                 ),
+                Some(decl) if joint.spring && decl.live.is_none() => {
+                    crate::model::no_hand(&joint.joint)
+                }
                 Some(decl)
                     if matches!(
                         decl.kind,

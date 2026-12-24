@@ -3,7 +3,7 @@
 
 import { ChevronLeft, ChevronRight, Hand, Pause, Play } from "lucide-react";
 import { useEffect, useState } from "react";
-import { isReset } from "./controls";
+import { isBoardButton } from "./controls";
 import { Figures } from "./figures";
 import { HoldButton } from "./hold-button";
 import type { BuiltInstance, Command, FrameMessage, FrameState, Ref, SceneMessage } from "./protocol";
@@ -23,9 +23,9 @@ const ROW_MM = 6;
 
 /** Each button Hold to press can hold. The scene's own come first, as a person reads the board
  * from its far left, row by row, then the ones inside a part, such as a keypad's keys, in that
- * part's own order. A board's reset is not one of them. */
+ * part's own order. A board's reset and boot buttons are not among them. */
 export function holdsOf(scene: SceneMessage): readonly Ref[] {
-  const all = scene.built.instances.filter((each) => each.pressable && !isReset(`@${each.path}`));
+  const all = scene.built.instances.filter((each) => each.pressable && !isBoardButton(`@${each.path}`));
   const own = all.filter((each) => !each.path.includes("."));
   const x = (each: BuiltInstance) => each.matrix[12] ?? 0;
   const y = (each: BuiltInstance) => each.matrix[13] ?? 0;
@@ -147,7 +147,8 @@ export function PlayControls({
 const STEP = "grid h-9 w-7 shrink-0 place-items-center text-orbe-muted hover:text-orbe-fg";
 
 /** Hold to press. With more than one button it names the one it holds, between ‹ and ›. While a
- * hand holds it, it stays on the button it pressed, whatever else is pressed. */
+ * hand holds it, it stays on the button it pressed, whatever else is pressed, until a new scene
+ * comes with buttons of its own. */
 function HoldControl({ hold, phone, send }: { hold: Hold; phone: boolean; send: (command: Command) => void }) {
   const [held, setHeld] = useState<Ref | null>(null);
   const ref = held ?? hold.ref;
@@ -165,7 +166,7 @@ function HoldControl({ hold, phone, send }: { hold: Hold; phone: boolean; send: 
   const look = "flex min-h-9 min-w-0 items-center gap-1.5 rounded-full text-sm font-semibold active:bg-orbe-accent active:text-black";
   if (!many) {
     return (
-      <HoldButton className={`${look} bg-orbe-field px-3.5 hover:bg-orbe-lift`} target={target}>
+      <HoldButton className={`${look} bg-orbe-field px-3.5 hover:bg-orbe-lift`} scope={hold.all} target={target}>
         <Hand aria-hidden="true" className="size-4 shrink-0" />
         Hold to press
       </HoldButton>
@@ -184,7 +185,7 @@ function HoldControl({ hold, phone, send }: { hold: Hold; phone: boolean; send: 
       <button aria-label="Previous button" className={STEP} data-testid="hold-previous" onClick={() => step(-1)} title="Previous button" type="button">
         <ChevronLeft aria-hidden="true" className="size-4" />
       </button>
-      <HoldButton className={`${look} px-2 hover:bg-orbe-lift`} label={`Hold to press ${name}`} target={target}>
+      <HoldButton className={`${look} px-2 hover:bg-orbe-lift`} label={`Hold to press ${name}`} scope={hold.all} target={target}>
         <Hand aria-hidden="true" className="size-4 shrink-0" />
         <span className="shrink-0">{phone ? "Hold" : "Hold to press"}</span>
         <span className="truncate text-left" style={{ minWidth: `min(${longest}ch, 8rem)` }}>

@@ -307,6 +307,8 @@ pub(crate) struct ChildJoint {
     pub(crate) param: String,
     /// A continuous joint's param needs no bounds.
     pub(crate) continuous: bool,
+    /// A joint that springs back needs a live param, which a hand moves.
+    pub(crate) spring: bool,
     pub(crate) span: Span,
 }
 
@@ -2274,10 +2276,10 @@ fn check_live_target(part: &Part, decl: &ParamDecl) -> Option<(String, String)> 
 /// bounds. A `continuous` joint turns `range` degrees for each unit of its param or reading,
 /// with no ends, so its param needs no bounds, and only a joint that turns takes it. A joint
 /// that turns has its `range` in degrees. A `spring` joint goes back to the middle of its param's
-/// range when a hand lets go, so it follows a param and has ends. A composite part's joint may
-/// follow a child's param and move a child's node, and a continuous joint may follow a param the
-/// part hands to a child, which stands for that child's param. Returns those joints that follow a
-/// child's param, whose bounds the loader checks once it has read the child.
+/// range when a hand lets go, so it turns between two ends by a live param. A composite part's
+/// joint may follow a child's param and move a child's node, and a continuous joint may follow a
+/// param the part hands to a child, which stands for that child's param. Returns those joints that
+/// follow a child's param, which the loader checks once it has read the child.
 fn check_joints(joints: &Node, part: &Part, out: &mut Findings) -> Vec<ChildJoint> {
     let mut child_joints = Vec::new();
     for joint in joints.props().unwrap_or_default() {
@@ -2294,18 +2296,16 @@ fn check_joints(joints: &Node, part: &Part, out: &mut Findings) -> Vec<ChildJoin
         }
         let continuous = continuous.and_then(Node::bool) == Some(true);
         let by = joint.value.get("by");
-        if let Some(spring) = joint.value.get("spring")
-            && (by.is_none() || continuous)
+        let spring = (joint.value.get("spring")).filter(|spring| spring.bool() == Some(true));
+        // The loader checks a child's param, as "x.position", once it has read the child.
+        let live = by.and_then(Node::str).is_some_and(|name| {
+            name.contains('.') || part.param(name).is_some_and(|decl| decl.live.is_some())
+        });
+        if let Some(spring) = spring
+            && (continuous || !live || joint.value.get("turn").is_none())
         {
-            out.push(
-                Code::Param,
-                spring.span,
-                format!(
-                    "joint `{}` springs back to the middle of a param's range, so it follows a param and is not continuous",
-                    joint.key
-                ),
-                "give it a `by` with both bounds, or remove \"spring\"".into(),
-            );
+            let (message, hint) = no_hand(&joint.key);
+            out.push(Code::Param, spring.span, message, hint);
         }
         let node = joint.value.get("node");
         // A composite part's joint may follow a child's param, as "x.position", and turn or
@@ -2349,6 +2349,7 @@ fn check_joints(joints: &Node, part: &Part, out: &mut Findings) -> Vec<ChildJoin
                 child: child.to_string(),
                 param: param.to_string(),
                 continuous,
+                spring: spring.is_some(),
                 span: by.span,
             });
         }
@@ -2368,6 +2369,7 @@ fn check_joints(joints: &Node, part: &Part, out: &mut Findings) -> Vec<ChildJoin
                             child: child.name.clone(),
                             param: prop.key.clone(),
                             continuous,
+                            spring: false,
                             span: by.span,
                         });
                     }
@@ -2408,6 +2410,17 @@ fn check_joints(joints: &Node, part: &Part, out: &mut Findings) -> Vec<ChildJoin
         }
     }
     child_joints
+}
+
+/// Why the joint `name` cannot spring back, and what to do: no hand moves it.
+pub(crate) fn no_hand(name: &str) -> (String, String) {
+    (
+        format!(
+            "joint `{name}` springs back when a hand lets go, so it turns between two ends by a live param"
+        ),
+        "give it a \"turn\" axis and a `by` that names a live param with both bounds, or remove \"spring\""
+            .to_string(),
+    )
 }
 
 /// The engine kinds that show a shaft angle, which a reading `"of": "angle"` reads.

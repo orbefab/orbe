@@ -825,6 +825,22 @@ test.describe("viewer page", () => {
     }
   });
 
+  test("the arrows of Hold to press light the keypad key it names, before any press", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: VIEW });
+    try {
+      await startCards(context, []);
+      const page = await context.newPage();
+      await page.goto(`${host.base}/?block=nano-keypad`);
+      const lit = () => page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("marks")?.children.filter((mark: any) => mark.visible).map((mark: any) => mark.name));
+      await expect.poll(lit, { timeout: 60_000 }).toEqual(["mark:@pad"]);
+      await page.click('[data-testid="hold-next"]');
+      await expect(page.getByTestId("hold-to-press")).toContainText("pad.k2");
+      await expect.poll(lit).toEqual(["mark:@pad.k2", "mark:@pad"]);
+    } finally {
+      await context.close();
+    }
+  });
+
   test("the window losing focus releases btn1 once", async ({ browser, host }) => {
     const { context, page, rest } = await open(browser, host.base);
     try {

@@ -2,7 +2,7 @@
 
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Vector3 } from "three";
 import { expect, test } from "vitest";
-import { controlAt, controlsOf } from "./controls";
+import { controlAt, controlsOf, cornerOf } from "./controls";
 import { turnBy, tiltBy } from "./drag";
 import { type DrawnScene, drawScene } from "./draw";
 import type { BuiltInstance, BuiltTurn, LiveParam, SceneMessage } from "./protocol";
@@ -88,4 +88,18 @@ test("a joystick's cap follows the drag on both axes at once and stops at its ro
   const controls = controlsOf(message, built);
   expect(controls.map(({ ref, does, press }) => [ref, does, press])).toEqual([["@joy", "Tilt or press joy", "@joy.sw"]]);
   expect(controlAt(controls, stick.node)?.ref).toBe("@joy");
+});
+
+test("a board's reset and boot buttons wear no mark, and the scene's own button does", () => {
+  const { message, built } = drawn([instance("board"), instance("board.sw_boot", true), instance("board.sw_reset", true), instance("btn1", true)], [], []);
+  expect(controlsOf(message, built).map(({ ref }) => ref)).toEqual(["@btn1"]);
+});
+
+test("the corners of a mark stand clear of the corners of what it goes around", () => {
+  // A keypad 60 mm wide with 1.5 mm of room, and one 6 mm button.
+  for (const [half, inside] of [[31.5, 30], [3.4, 3]] as const) {
+    const corner = cornerOf([half, half], [inside, inside]);
+    const clear = corner - Math.SQRT2 * (corner - (half - inside));
+    expect(clear).toBeGreaterThanOrEqual((half - inside) / 2 - 1e-9);
+  }
 });

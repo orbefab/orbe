@@ -88,6 +88,10 @@ enum Command {
     SetParam {
         r#ref: Ref,
         value: ParamValue,
+        /// While a hand holds the part away from where it springs back to, such as a joystick's
+        /// stick: that value, which the session sets when this viewer leaves.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rest: Option<f64>,
     },
     /// Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
     /// --json` prints.
@@ -404,6 +408,7 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
             Command::SetParam {
                 r#ref: Ref::parse("@pot1.position").unwrap(),
                 value: ParamValue::Number(0.8),
+                rest: Some(0.5),
             },
             "set @pot1.position 0.8",
         ),
@@ -411,6 +416,7 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
             Command::SetParam {
                 r#ref: Ref::parse("@pir1.motion").unwrap(),
                 value: ParamValue::Bool(true),
+                rest: None,
             },
             "set @pir1.motion true",
         ),
@@ -418,6 +424,7 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
             Command::SetParam {
                 r#ref: Ref::parse("@us1.distance").unwrap(),
                 value: ParamValue::Text("50cm".into()),
+                rest: None,
             },
             "set @us1.distance 50cm",
         ),
