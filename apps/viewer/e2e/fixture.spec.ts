@@ -225,7 +225,8 @@ async function hoverUntil(page: Page, at: { x: number; y: number }, ref: string)
     for (const [dx, dy] of ring) {
       await page.mouse.move(at.x + dx, at.y + dy);
       await page.waitForTimeout(40);
-      if ((await label(page))?.split("\n")[0] === ref) return { x: at.x + dx, y: at.y + dy };
+      // A part a hand can touch says so first, then its ref.
+      if ((await label(page))?.split("\n").includes(ref) === true) return { x: at.x + dx, y: at.y + dy };
     }
   }
   return null;

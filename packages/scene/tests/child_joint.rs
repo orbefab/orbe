@@ -152,6 +152,28 @@ fn a_joint_follows_only_a_bounded_param_of_a_child_the_part_holds() {
 }
 
 #[test]
+fn a_joint_springs_back_only_to_the_middle_of_a_param_s_range() {
+    let joint = |rest: &str| {
+        format!(
+            r#"{{ "tilt": {{ "node": "sw/cap", "turn": [0, 1, 0], "range": {{ "value": 46, "unit": "deg", "source": "user" }}, "spring": true{rest} }} }}"#
+        )
+    };
+    let view = orbe_scene::view(
+        &files(&stick(14, &joint(r#", "by": "x.position""#))),
+        Path::new("scene.jsonc"),
+    )
+    .unwrap_or_else(|found| panic!("{found:#?}"));
+    let view = serde_json::to_value(&view).unwrap();
+    let sprung = |part: &Value| part["joints"]["tilt"]["spring"] == json!(true);
+    assert!(view["parts"].as_object().unwrap().values().any(sprung));
+    let want = "joint `tilt` springs back to the middle of a param's range, so it follows a param and is not continuous";
+    for rest in ["", r#", "by": "x.position", "continuous": true"#] {
+        let found = messages(&stick(14, &joint(rest)));
+        assert!(found.iter().any(|m| m == want), "{want}\n{found:#?}");
+    }
+}
+
+#[test]
 fn a_continuous_joint_follows_a_childs_param_with_no_bounds() {
     let joints = r#"{
       "spin": { "node": "sw/cap", "turn": [0, 0, 1], "range": { "value": 18, "unit": "deg", "source": "user" }, "by": "sw.bounce", "continuous": true }

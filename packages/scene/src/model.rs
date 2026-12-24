@@ -2273,10 +2273,11 @@ fn check_live_target(part: &Part, decl: &ParamDecl) -> Option<(String, String)> 
 /// A joint `by` a param follows that param across its range, so the param is a number with both
 /// bounds. A `continuous` joint turns `range` degrees for each unit of its param or reading,
 /// with no ends, so its param needs no bounds, and only a joint that turns takes it. A joint
-/// that turns has its `range` in degrees. A composite part's joint may follow a child's param
-/// and move a child's node, and a continuous joint may follow a param the part hands to a
-/// child, which stands for that child's param. Returns those joints that follow a child's
-/// param, whose bounds the loader checks once it has read the child.
+/// that turns has its `range` in degrees. A `spring` joint goes back to the middle of its param's
+/// range when a hand lets go, so it follows a param and has ends. A composite part's joint may
+/// follow a child's param and move a child's node, and a continuous joint may follow a param the
+/// part hands to a child, which stands for that child's param. Returns those joints that follow a
+/// child's param, whose bounds the loader checks once it has read the child.
 fn check_joints(joints: &Node, part: &Part, out: &mut Findings) -> Vec<ChildJoint> {
     let mut child_joints = Vec::new();
     for joint in joints.props().unwrap_or_default() {
@@ -2293,6 +2294,19 @@ fn check_joints(joints: &Node, part: &Part, out: &mut Findings) -> Vec<ChildJoin
         }
         let continuous = continuous.and_then(Node::bool) == Some(true);
         let by = joint.value.get("by");
+        if let Some(spring) = joint.value.get("spring")
+            && (by.is_none() || continuous)
+        {
+            out.push(
+                Code::Param,
+                spring.span,
+                format!(
+                    "joint `{}` springs back to the middle of a param's range, so it follows a param and is not continuous",
+                    joint.key
+                ),
+                "give it a `by` with both bounds, or remove \"spring\"".into(),
+            );
+        }
         let node = joint.value.get("node");
         // A composite part's joint may follow a child's param, as "x.position", and turn or
         // slide a child's node, as "sw/plunger", one level down.

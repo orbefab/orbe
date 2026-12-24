@@ -48,7 +48,7 @@ import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
 import { gutter, Overlay, PHONE_PX, railWidth, ROOMY_PX, type Size } from "./overlay";
-import { Clock, type Hold, holdOf, Notices, openWarnings, PANEL, PlayControls, Project } from "./play-bar";
+import { Clock, type Hold, holdsOf, Notices, openWarnings, PANEL, PlayControls, Project } from "./play-bar";
 import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage } from "./protocol";
 import {
   type Box,
@@ -121,14 +121,18 @@ const inside = (x: number, y: number, width: number, height: number, bounds: { w
   y: Math.max(4, Math.min(y, bounds.height - height - 4)),
 });
 
-/** A tip near the pointer that never leaves the viewer's box. */
-function Tip({ x, y, box, children, testid, interactive = false }: { x: number; y: number; box: HTMLElement | null; children: ReactNode; testid: string; interactive?: boolean }) {
+/** How far above a finger its tip stands, in CSS px. */
+const FINGER_PX = 44;
+
+/** A tip near the pointer, or `over` a finger, that never leaves the viewer's box. */
+function Tip({ x, y, box, children, testid, interactive = false, over = false }: { x: number; y: number; box: HTMLElement | null; children: ReactNode; testid: string; interactive?: boolean; over?: boolean }) {
   const node = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const tip = node.current;
     if (tip === null || box === null) return;
     const bounds = box.getBoundingClientRect();
-    const at = inside(x - bounds.left + 14, y - bounds.top + 14, tip.offsetWidth, tip.offsetHeight, bounds);
+    const [left, top] = over ? [-tip.offsetWidth / 2, -tip.offsetHeight - FINGER_PX] : [14, 14];
+    const at = inside(x - bounds.left + left, y - bounds.top + top, tip.offsetWidth, tip.offsetHeight, bounds);
     tip.style.transform = `translate(${at.x}px, ${at.y}px)`;
     tip.style.visibility = "visible";
   });
@@ -166,10 +170,20 @@ function HoverLabel({ hover, box, scene, source, probing, probes }: { hover: Hov
   const hovered = useSyncExternalStore(hover.subscribe, hover.get);
   if (hovered === null) return null;
   const pinned = probes.some((probe) => probe.ref === hovered.ref);
-  if (pinned && hovered.strip === undefined && hovered.why === undefined && hovered.error === undefined) return null;
+  if (pinned && hovered.strip === undefined && hovered.does === undefined && hovered.value === undefined && hovered.why === undefined && hovered.error === undefined) return null;
   return (
-    <Tip box={box} testid="hover-label" x={hovered.x} y={hovered.y}>
-      {pinned ? null : <div>{hovered.ref}</div>}
+    <Tip box={box} over={hovered.finger} testid="hover-label" x={hovered.x} y={hovered.y}>
+      {hovered.does === undefined ? null : <div>{hovered.does}</div>}
+      {hovered.value === undefined ? (
+        pinned ? null : <div className={hovered.does === undefined ? "" : "text-orbe-muted"}>{hovered.ref}</div>
+      ) : (
+        <div className="flex items-baseline gap-2" data-testid="drag-value">
+          <span className="text-orbe-muted">{hovered.ref.slice(1)}</span>
+          <span className="whitespace-pre font-semibold">
+            <Figures>{hovered.value}</Figures>
+          </span>
+        </div>
+      )}
       {hovered.strip === undefined ? null : <div className="text-orbe-muted">{hovered.strip}</div>}
       {hovered.why === undefined ? null : <div className="text-orbe-muted">not simulated: {hovered.why}</div>}
       {hovered.error === undefined ? null : <div className="text-orbe-bad">error: {hovered.error}</div>}
@@ -603,8 +617,11 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const [gave, setGave] = useState<Gave>(NOTHING);
   const [warned, setWarned] = useState<Ref | null>(null);
   const warnedMark = useRef<HTMLDivElement>(null);
-  const [pressed, setPressed] = useState(false);
-  const pressMark = useRef<HTMLDivElement>(null);
+  /** A person has pressed or moved something on the board or in the bar. It and the button below
+   * outlast a new scene, so an agent that changes the circuit leaves both as they are. */
+  const [used, setUsed] = useState(false);
+  /** The button Hold to press holds, once a press or a step chose one. */
+  const [chosen, setChosen] = useState<Ref | null>(null);
   const [waiting, setWaiting] = useState<number | null>(null);
 
   const sceneBuilt = useRef(onSceneBuilt);
@@ -627,7 +644,11 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       };
       // The press lands, and nothing moves until time runs.
       if (command.cmd === "press" && frame.current?.state === "paused") setWaiting(frame.current.t_ps);
-      if (command.cmd === "press") setPressed(true);
+      if (command.cmd === "press") {
+        setUsed(true);
+        // A touch on a glass presses no button.
+        if (!("x" in command)) setChosen(command.ref);
+      }
       return source.send(command).then(
         (reply) => {
           if (!reply.ok && reportRefusal) fail(errorText(reply.error));
@@ -642,6 +663,18 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     [source],
   );
 
+  /** Sends what a hand does on the board. */
+  const act = useCallback(
+    (command: Command) => {
+      if (command.cmd === "set") {
+        setUsed(true);
+        if (frame.current?.state === "paused") setWaiting(frame.current.t_ps);
+      }
+      return send(command);
+    },
+    [send],
+  );
+
   useEffect(
     () =>
       source.subscribe((message) => {
@@ -652,7 +685,6 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           setSendErrors([]);
           setUnread({});
           setGave(NOTHING);
-          setPressed(false);
           setWarned(null);
           setWaiting(null);
           setScene(message);
@@ -843,9 +875,9 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
 
   const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough };
   const seen: Seen = { ...gave, settable, probes: probes.length };
-  const hold = useMemo(() => (scene === null ? null : holdOf(scene)), [scene]);
-  // The part to press wears a ring until something is pressed.
-  const invites = live && !pressed && !desk.sceneOnly ? (hold?.ref ?? null) : null;
+  const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
+  const holding = chosen !== null && holds.includes(chosen) ? chosen : holds[0];
+  const hold = useMemo<Hold | null>(() => (holding === undefined ? null : { ref: holding, all: holds, choose: setChosen }), [holding, holds]);
   const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
   const errors = [...partErrors, ...sendErrors];
   const toast = (
@@ -873,15 +905,17 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
           <ProbeMarks built={built} marks={marks} probes={probes} />
           <PartMark built={built} mark={warnedMark} of={warned} />
-          <PartMark built={built} mark={pressMark} of={invites} />
           {scene === null ? null : (
             <Suspense fallback={null}>
               <SceneView
+                active={holds.length > 1 ? (holding ?? null) : null}
                 claim={claim}
                 colours={stage}
+                first={holds[0] ?? null}
                 frame={frame}
                 hover={hover}
                 ledPeak={ledPeak}
+                marked={live && !desk.sceneOnly}
                 onBuilt={onBuilt}
                 onPick={onPick}
                 outlines={!desk.sceneOnly}
@@ -890,7 +924,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
                 screens={screens}
                 seeThrough={seeThrough}
                 selected={desk.selected}
-                send={send}
+                send={act}
+                used={used}
               />
             </Suspense>
           )}
@@ -904,11 +939,6 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       {warned === null || desk.sceneOnly ? null : (
         <div className="pointer-events-none absolute left-0 top-0 z-[4] rounded-orbe-bar border-2 border-orbe-warn" data-ref={warned} data-testid="warned-part" ref={warnedMark} style={{ visibility: "hidden" }}>
           <span className="absolute -right-2 -top-2 grid size-5 place-items-center rounded-full bg-orbe-warn font-orbe text-[13px] font-bold leading-none text-black">!</span>
-        </div>
-      )}
-      {invites === null ? null : (
-        <div className="pointer-events-none absolute left-0 top-0 z-[4] grid place-items-center" data-ref={invites} data-testid="press-here" ref={pressMark} style={{ visibility: "hidden" }}>
-          <span className="block size-7 animate-orbe-ring rounded-full border-2 border-orbe-accent motion-reduce:animate-none" />
         </div>
       )}
       {closed === null && box !== null && scene !== null && live ? (

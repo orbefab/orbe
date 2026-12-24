@@ -4,7 +4,7 @@ import { type HoldGesture, holdGesture, type HoldTarget } from "./hold-gesture";
 /** Holds the circuit's button while a pointer, Space or Enter is down on this control, and
  * releases when that gesture ends, the control blurs, the window blurs, or the page is hidden.
  * The gesture acts on the `target` of its latest render. */
-export function HoldButton({ target, className, children = "Hold to press" }: { target: HoldTarget; className: string; children?: ReactNode }) {
+export function HoldButton({ target, className, label, children = "Hold to press" }: { target: HoldTarget; className: string; label?: string; children?: ReactNode }) {
   const latest = useRef(target);
   latest.current = target;
   const gesture = useRef<HoldGesture | null>(null);
@@ -67,6 +67,7 @@ export function HoldButton({ target, className, children = "Hold to press" }: { 
 
   return (
     <button
+      aria-label={label}
       className={`touch-none select-none ${className}`}
       data-testid="hold-to-press"
       ref={button}

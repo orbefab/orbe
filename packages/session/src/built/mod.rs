@@ -195,9 +195,16 @@ pub(crate) struct BuiltTurn {
     /// horn.
     pub(crate) value: f64,
     /// Radians the node turns for one step of its param, when a drag turns it a step at a time,
-    /// as a knob's ring. The param is the scene message's `params` at `channel`.
+    /// as a knob's ring. The param is the scene message's `params` at `sets`, else at `channel`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) dial: Option<f64>,
+    /// The index in `params` of the param a drag sets, on a turn that follows something else, as
+    /// an encoder's shaft follows its angle in `horn_deg`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sets: Option<usize>,
+    /// The node goes back to the middle of its param's range when a hand lets go.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) spring: bool,
 }
 
 /// A jumper, its route in the viewer's world.
@@ -290,6 +297,8 @@ struct Turn {
     horn: bool,
     value: f64,
     dial: Option<f64>,
+    sets: Option<usize>,
+    spring: bool,
 }
 
 /// A turn on a child's node, as `"sw/plunger"`, found once the child has drawn its body.
@@ -631,18 +640,31 @@ impl<'v> Builder<'v> {
             };
             let own = param_value(instance, &by.param).and_then(Value::as_f64);
             let radians = joint.range.to_radians();
-            let param = format!("{ref}.{}", by.param);
-            let param_channel = self.params.iter().position(|p| p.r#ref == param);
+            let live_param = |name: &str| {
+                let param = format!("{ref}.{name}");
+                (self.params.iter()).position(|p| p.r#ref == param || p.inner.contains(&param))
+            };
+            let param_channel = live_param(&by.param);
             let horn_channel = index_of(&self.channels.horns, &r#ref);
             let horn = param_channel.is_none() && horn_channel.is_some();
             let live = param_channel.map(|k| &self.params[k]);
             // A continuous joint on a param counted in whole steps turns with a drag, one step
             // at a time.
-            let dial = live.and_then(|live| {
+            let counted = |live: &LiveParam| {
                 let step = live.step.unwrap_or(1.0);
                 (joint.continuous && !live.is_bool && step.fract() == 0.0 && step >= 1.0)
-                    .then_some(radians * step)
+                    .then_some(step)
+            };
+            // An encoder's shaft follows its angle, and a drag sets the count that turns it.
+            let hand = joint.hand.as_ref().filter(|_| horn).and_then(|hand| {
+                let sets = live_param(&hand.param)?;
+                let step = counted(&self.params[sets])?;
+                Some((sets, radians * hand.degrees * step))
             });
+            let dial = match hand {
+                Some((_, step)) => Some(step),
+                None => live.and_then(counted).map(|step| radians * step),
+            };
             let (per, zero) = if joint.continuous {
                 (radians, 0.0)
             } else if by.max > by.min {
@@ -671,6 +693,8 @@ impl<'v> Builder<'v> {
                 horn,
                 value,
                 dial,
+                sets: hand.map(|(sets, _)| sets),
+                spring: joint.spring,
             };
             // A composite part may turn a child's node, which the child draws after this body.
             match joint.node.split_once('/') {
@@ -1051,6 +1075,8 @@ impl<'v> Builder<'v> {
                     horn: turn.horn,
                     value: turn.value,
                     dial: turn.dial,
+                    sets: turn.sets,
+                    spring: turn.spring,
                 })
             })
             .collect();

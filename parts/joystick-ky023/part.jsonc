@@ -7,7 +7,7 @@
 {
   "format": 8,
   "part": "joystick-ky023",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "Thumb joystick module, 2-axis with button (KY-023)",
   "summary": "KY-023 2-axis thumb joystick with two 10 kohm pots (VRX, VRY) and push button (SW to GND). Drive @<id>.x.position, @<id>.y.position, @<id>.sw.",
   "tags": ["joystick", "thumbstick", "thumb-joystick", "ky-023", "ky023", "analog", "potentiometer", "button", "switch", "2-axis", "input", "module"],
@@ -57,19 +57,22 @@
   },
   "pins": { "GND": [1], "VCC": [2], "VRX": [3], "VRY": [4], "SW": [5] },
   // The stick tilts about each pot's own axis, toward +X as x rises and toward -Y as y rises, as
-  // the pots' rotors turn. Joy-IT publishes no travel angle, so it is the RKJXV's.
+  // the pots' rotors turn, and springs back to the middle. Joy-IT publishes no travel angle, so it
+  // is the RKJXV's.
   "joints": {
     "tilt_x": {
       "node": "sw/plunger",
       "turn": [0, 1, 0],
       "range": { "value": 46, "unit": "deg", "source": { "datasheet": { "doc": "ALPS Alpine RKJXV Series catalog, Update 2510", "at": "Product List, RKJXV122400R, Operating angle: Each direction 23° max.", "basis": "max" } } },
       "by": "x.position",
+      "spring": true,
     },
     "tilt_y": {
       "node": "sw/plunger",
       "turn": [1, 0, 0],
       "range": { "value": 46, "unit": "deg", "source": { "datasheet": { "doc": "ALPS Alpine RKJXV Series catalog, Update 2510", "at": "Product List, RKJXV122400R, Operating angle: Each direction 23° max.", "basis": "max" } } },
       "by": "y.position",
+      "spring": true,
     },
   },
   "not_simulated": [
@@ -79,7 +82,7 @@
     },
     {
       "what": "spring return",
-      "why": "A real stick springs back to the center, and the simulated stick holds the position set until it is set again.",
+      "why": "A real stick always springs back to the center, and the simulated one does so only after a drag on the page. A `set` holds until the next.",
     },
     {
       "what": "deadband and wiper end resistance",

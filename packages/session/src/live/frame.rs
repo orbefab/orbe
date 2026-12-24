@@ -89,6 +89,10 @@ pub(super) fn screen_touch<'a>(screen: &str, touch: &'a [String]) -> Option<&'a 
     }
 }
 
+/// A live param's ref, its engine part, the param, and the refs of the parts inside that the same
+/// value goes to.
+type LiveTarget = (String, String, orbe_scene::MapParam, Vec<String>);
+
 /// The channels with what reads each: a logic signal, a probe column, a switch's engine name,
 /// an LED chain's engine name.
 #[derive(Default)]
@@ -100,8 +104,8 @@ pub(super) struct Bound {
     pixels: Vec<String>,
     horns: Vec<String>,
     screens: Vec<Screen>,
-    /// Each live param, as `@pot1.position`, with its engine part and the param.
-    params: Vec<(String, String, orbe_scene::MapParam)>,
+    /// Each live param, as `@pot1.position`.
+    params: Vec<LiveTarget>,
 }
 
 /// Each screen channel's last glass: its source and its pixels. A sample reads the session
@@ -193,6 +197,10 @@ pub(crate) struct LiveParam {
     /// The param, such as `@pot1.position`, as `orbe set` names it.
     #[cfg_attr(test, schemars(with = "crate::Ref"))]
     pub(crate) r#ref: String,
+    /// The refs of the parts inside that the same value goes to, such as `@enc.encoder.detents`
+    /// for `@enc.detents`.
+    #[serde(skip)]
+    pub(crate) inner: Vec<String>,
     /// The unit of the bounds, `step`, `start` and a frame's values, as the part file writes it,
     /// such as `1` or `m`. Empty for a bool param.
     pub(crate) unit: String,
@@ -396,10 +404,11 @@ impl Live {
             .channels
             .params
             .iter()
-            .map(|(r, engine, spec)| {
+            .map(|(r, engine, spec, inner)| {
                 let field = spec.field.as_deref().expect("a live param names its field");
                 LiveParam {
                     r#ref: r.clone(),
+                    inner: inner.clone(),
                     unit: spec.unit.clone(),
                     is_bool: spec.is_bool,
                     min: spec.min,
@@ -594,8 +603,7 @@ impl Open {
             .iter()
             .map(|screen| screen_touch(&screen[1..], &touch).map(|path| format!("@{path}")))
             .collect();
-        let mut live_by_target: BTreeMap<(String, String), (String, String, orbe_scene::MapParam)> =
-            BTreeMap::new();
+        let mut live_by_target: BTreeMap<(String, String), LiveTarget> = BTreeMap::new();
         for (path, part) in &self.refs.parts {
             let depth = path.matches('.').count();
             for (param, spec) in &part.params {
@@ -630,24 +638,29 @@ impl Open {
                     continue;
                 }
                 let key = (engine.clone(), field.to_string());
-                let replace = match live_by_target.get(&key) {
-                    None => true,
-                    Some((existing_ref, _, _)) => {
-                        let existing_depth = existing_ref
+                let r = format!("@{path}.{param}");
+                match live_by_target.get_mut(&key) {
+                    None => {
+                        live_by_target.insert(key, (r, engine, spec.clone(), Vec::new()));
+                    }
+                    Some((shown, shown_engine, shown_spec, inner)) => {
+                        let shown_depth = shown
                             .trim_start_matches('@')
                             .rsplit_once('.')
                             .map_or(0, |(p, _)| p.matches('.').count());
-                        depth < existing_depth
+                        if depth < shown_depth {
+                            inner.push(std::mem::replace(shown, r));
+                            *shown_engine = engine;
+                            *shown_spec = spec.clone();
+                        } else {
+                            inner.push(r);
+                        }
                     }
-                };
-                if replace {
-                    live_by_target.insert(key, (format!("@{path}.{param}"), engine, spec.clone()));
                 }
             }
         }
-        let mut params: Vec<(String, String, orbe_scene::MapParam)> =
-            live_by_target.into_values().collect();
-        params.sort_by(|(a_ref, _, a_spec), (b_ref, _, b_spec)| {
+        let mut params: Vec<LiveTarget> = live_by_target.into_values().collect();
+        params.sort_by(|(a_ref, _, a_spec, _), (b_ref, _, b_spec, _)| {
             let (a_path, a_name) = a_ref.rsplit_once('.').unwrap_or((a_ref, ""));
             let (b_path, b_name) = b_ref.rsplit_once('.').unwrap_or((b_ref, ""));
             a_path
@@ -784,7 +797,7 @@ impl Open {
             params: bound
                 .params
                 .iter()
-                .map(|(_, engine, spec)| {
+                .map(|(_, engine, spec, _)| {
                     let field = spec.field.as_deref().expect("a live param names its field");
                     let now = self.engine.now();
                     let from = self

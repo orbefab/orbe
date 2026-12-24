@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { clampParam, DialPacer, DragAngle, stepsOf } from "./dial";
+import { clampParam, DialPacer, DragAngle, SET_MS, shownParam, stepped, stepsOf } from "./dial";
 import type { LiveParam, Reply } from "./protocol";
 
 const deg = (d: number) => (d * Math.PI) / 180;
 const DETENTS: LiveParam = { ref: "@knob.detents", unit: "1", step: 1, start: 0 };
+const POSITION: LiveParam = { ref: "@pot1.position", unit: "1", min: 0, max: 1, start: 0.5 };
 const ok: Reply = { ok: true, session: "s", state: "paused", t_ms: 0 };
 const refused: Reply = { ok: false, error: { code: "value", message: "no", hint: "" }, session: "s", state: "paused", t_ms: 0 };
 
@@ -46,33 +47,77 @@ describe("DialPacer", () => {
   test("sends the newest count once the set in flight is answered, never one already sent", () => {
     const pacer = new DialPacer(DETENTS);
     pacer.start(3);
-    expect(pacer.next()).toBeNull();
+    expect(pacer.next(0)).toBeNull();
     pacer.want(4);
-    expect(pacer.next()).toEqual({ cmd: "set", ref: "@knob.detents", value: 4 });
+    expect(pacer.next(0)).toEqual({ cmd: "set", ref: "@knob.detents", value: 4 });
     expect(pacer.pending).toBe(4);
     pacer.want(5);
     pacer.want(7);
-    expect(pacer.next()).toBeNull();
+    expect(pacer.next(100)).toBeNull();
+    pacer.replied(ok);
+    expect(pacer.next(100)).toEqual({ cmd: "set", ref: "@knob.detents", value: 7 });
     pacer.replied(ok);
     expect(pacer.pending).toBeNull();
-    expect(pacer.next()).toEqual({ cmd: "set", ref: "@knob.detents", value: 7 });
-    pacer.replied(ok);
     pacer.want(7);
-    expect(pacer.next()).toBeNull();
+    expect(pacer.next(200)).toBeNull();
     pacer.want(3);
-    expect(pacer.next()).toEqual({ cmd: "set", ref: "@knob.detents", value: 3 });
+    expect(pacer.next(200)).toEqual({ cmd: "set", ref: "@knob.detents", value: 3 });
+  });
+
+  test("a set waits its time after the one before, however soon the session answers", () => {
+    const pacer = new DialPacer(DETENTS);
+    pacer.start(0);
+    pacer.want(1);
+    pacer.next(1000);
+    pacer.replied(ok);
+    pacer.want(2);
+    expect(pacer.next(1010)).toBeNull();
+    expect(pacer.waits(1010)).toBe(SET_MS - 10);
+    expect(pacer.next(1000 + SET_MS)).toEqual({ cmd: "set", ref: "@knob.detents", value: 2 });
   });
 
   test("a refused or lost set leaves the count where it was, and the next change tries again", () => {
     const pacer = new DialPacer(DETENTS);
     pacer.start(0);
     pacer.want(1);
-    pacer.next();
+    pacer.next(0);
     pacer.replied(refused);
-    expect(pacer.next()).toBeNull();
+    expect(pacer.next(100)).toBeNull();
     pacer.want(2);
-    expect(pacer.next()).toEqual({ cmd: "set", ref: "@knob.detents", value: 2 });
+    expect(pacer.next(100)).toEqual({ cmd: "set", ref: "@knob.detents", value: 2 });
     pacer.replied(null);
-    expect(pacer.next()).toBeNull();
+    expect(pacer.next(200)).toBeNull();
+  });
+
+  test("the middle a stick springs back to goes even when the set before it is lost", () => {
+    const pacer = new DialPacer(POSITION);
+    pacer.start(0.5);
+    pacer.want(0.9);
+    pacer.next(0);
+    pacer.want(0.5);
+    pacer.replied(null);
+    expect(pacer.next(100)).toBeNull();
+    pacer.start(0.5);
+    pacer.want(0.9);
+    pacer.next(200);
+    pacer.replied(ok);
+    pacer.want(0.8);
+    pacer.next(300);
+    pacer.want(0.5);
+    pacer.replied(null);
+    expect(pacer.next(400)).toEqual({ cmd: "set", ref: "@pot1.position", value: 0.5 });
+  });
+});
+
+describe("a potentiometer", () => {
+  test("stops at its ends and turns back as soon as the drag does", () => {
+    const drag = new DragAngle(0, deg(-150), deg(30));
+    expect(drag.by(deg(80))).toBeCloseTo(deg(30));
+    expect(drag.by(deg(-10))).toBeCloseTo(deg(20));
+  });
+
+  test("goes in hundredths of its range, as its slider does, and its label keeps its width", () => {
+    expect([0.333, 1.2, -3].map((value) => stepped(POSITION, value))).toEqual([0.33, 1, 0]);
+    expect([0.5, 1].map((value) => shownParam(POSITION, value))).toEqual(["0.50", "1.00"]);
   });
 });

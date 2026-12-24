@@ -220,7 +220,7 @@ test.describe("dial", () => {
     await context?.close();
   });
 
-  test("the page opens the dial at 0, and hovering the ring shows a grab cursor and names @knob.detents", async () => {
+  test("the page opens the dial at 0, and hovering the ring shows a grab cursor and says what a hand can do", async () => {
     expect(session.ok, JSON.stringify(session.error)).toBe(true);
     await page.goto(session.url ?? "");
     await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@knob")?.getObjectByName("ring") !== undefined, null, {
@@ -243,11 +243,11 @@ test.describe("dial", () => {
     const rim = await rimAt(page, front);
     await page.mouse.move(rim.x, rim.y);
     await expect.poll(() => cursor(page)).toBe("grab");
-    await expect(page.locator('[data-testid="hover-label"]')).toHaveText("@knob.detents");
+    await expect(page.locator('[data-testid="hover-label"]')).toHaveText("Turn knob@knob.detents");
     await shot(page, "dial-hover-ring");
     const middle = await pixelAt(page, 180, 180);
     await page.mouse.move(middle.x, middle.y);
-    await expect.poll(() => cursor(page)).toBe("");
+    await expect.poll(() => cursor(page)).toBe("pointer");
     expect({ detents: detents(), ring: await ringDegrees(page) }).toEqual({ detents: 0, ring: 0 });
   });
 

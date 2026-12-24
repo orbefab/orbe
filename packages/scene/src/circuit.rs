@@ -40,8 +40,8 @@ pub use layout::{Layout, LayoutJoint, LayoutKeepout, LayoutMount, LayoutPart};
 pub use map::{Amount, EnginePart, MapAccept, MapParam, MapPart, Reading, RefMap};
 pub use mount::Pose;
 pub use view::{
-    Controls, Full, Instance, Joint, JointBy, Model, MountedOn, PartData, PinWhy, Placement, Press,
-    Readings, View, Wire,
+    Controls, Full, Hand, Instance, Joint, JointBy, Model, MountedOn, PartData, PinWhy, Placement,
+    Press, Readings, View, Wire,
 };
 
 const ROOT: usize = 0;

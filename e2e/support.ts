@@ -575,6 +575,13 @@ export async function renderAgainstPage(page: Page, orbe: (...args: string[]) =>
     const { size } = window.orbeViewer.get();
     return { width: Math.round(size.width), height: Math.round(size.height) };
   });
+  // `orbe render` draws the circuit alone, without the marks on what a hand can touch.
+  const marks = (visible: boolean) =>
+    page.evaluate((visible) => {
+      const marks = window.orbeViewer.get().scene.getObjectByName("marks");
+      if (marks !== undefined) marks.visible = visible;
+    }, visible);
+  await marks(false);
   mkdirSync(join(out, ".."), { recursive: true });
   const rendered = orbe("render", "--size", `${size.width}x${size.height}`, "--labels", "none", "--out", out);
   expect(rendered.ok, JSON.stringify(rendered.error)).toBe(true);
@@ -643,5 +650,6 @@ export async function renderAgainstPage(page: Page, orbe: (...args: string[]) =>
       }),
     [png, CELL] as const,
   );
+  await marks(true);
   return { camera, ...compared };
 }
