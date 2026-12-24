@@ -213,3 +213,23 @@ fn the_setup_of_the_psram_is_named() {
     let told = store(1).unwrap_err();
     assert!(told.starts_with("the external RAM (PSRAM)"), "{told}");
 }
+
+/// A loop may skip passes over loads from SRAM, the ROM and flash, and over no register.
+#[test]
+fn the_words_a_skipped_pass_may_load_hold_still() {
+    let mut chip = chip(HANG);
+    let step = Step {
+        core: CoreId::Pro,
+        start: Cycle(0),
+        other_sleeps: false,
+        watched: None,
+    };
+    let bus = CoreBus::new(&mut chip.soc, step);
+    let (rom, data) = (memory::ROM.start, flash::DATA.start);
+    for steady in [0x3ffb_0000, 0x4008_0000, rom, data, flash::CODE.start] {
+        assert!(bus.steady_word(Cycle(0), steady), "{steady:#x}");
+    }
+    for moves in [flash::SPI0, 0x3ff4_4000, 0x5000_0000] {
+        assert!(!bus.steady_word(Cycle(0), moves), "{moves:#x}");
+    }
+}

@@ -27,6 +27,19 @@ pub(super) enum Stores {
     Compared,
 }
 
+/// The loop an op can close, by the module that skips its passes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Back {
+    /// None.
+    No,
+    /// A spin on `CCOUNT`, which ends with a branch that compares and goes back a few bytes.
+    Count,
+    /// A spin on RAM, which ends with a `beqz` or `bnez` a few bytes back.
+    Ram,
+    /// A pass that changes nothing, which ends with a `j` back.
+    Pass,
+}
+
 /// One decode and what the step asks of it.
 #[derive(Clone)]
 pub(super) struct Kept {
@@ -40,13 +53,11 @@ pub(super) struct Kept {
     /// waits, whether `ICOUNT` counts, or when a timer next matches. So a straight run ends
     /// after it.
     pub(super) rechecks: bool,
-    /// A branch a spin can end with: one that compares and goes back a few bytes.
-    pub(super) back: bool,
+    /// What a straight run may skip once this op has gone back.
+    pub(super) back: Back,
     /// The ops before this `back` branch were found to make no spin at the slot's code
     /// version.
     pub(super) spinless: bool,
-    /// A `beqz` or `bnez` a few bytes back, which a spin on RAM can end with.
-    pub(super) ram_back: bool,
     /// The bus times each fetch of these bytes, as [`Bus::fetch_timed`](crate::Bus::fetch_timed)
     /// says. No lookup by version finds the slot, so the core fetches the op every time it runs
     /// it and keeps the decode only while the fetched bytes match.
@@ -69,9 +80,16 @@ impl Kept {
             stores,
             divides: matches!(op, Op::QUOU | Op::QUOS | Op::REMU | Op::REMS),
             rechecks: rechecks(op),
-            back: super::spin::closes(&insn, pc),
+            back: if super::spin::closes(&insn, pc) {
+                Back::Count
+            } else if super::ram::closes(&insn, pc) {
+                Back::Ram
+            } else if super::pass::closes(&insn, pc) {
+                Back::Pass
+            } else {
+                Back::No
+            },
             spinless: false,
-            ram_back: super::ram::closes(&insn, pc),
             timed: false,
             insn,
         }
@@ -135,9 +153,8 @@ const EMPTY: Slot = Slot {
         stores: Stores::Never,
         divides: false,
         rechecks: true,
-        back: false,
+        back: Back::No,
         spinless: false,
-        ram_back: false,
         timed: false,
     },
 };
