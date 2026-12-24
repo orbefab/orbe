@@ -82,6 +82,7 @@
   "unlaunched": [
     "ams1117-3v3-sot223",
     "diode-bat760-sod323",
+    "esp32-bmp280-oled",
     "esp32-button-led",
     "esp32-d0wd-v3-qfn48",
     "esp32-devkitc-v4",

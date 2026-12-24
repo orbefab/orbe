@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add esp32-bmp280-oled` installs it into a project.
+{
+  "format": 1,
+  "block": "esp32-bmp280-oled",
+  "version": "0.1.0",
+  "title": "Thermometer with an OLED on an ESP32-DevKitC",
+  "summary": "An ESP32-DevKitC V4 reads the temperature from a GY-BMP280-3.3 and shows it on a 0.96 inch OLED. Both share the I2C pins, GPIO21 and GPIO22.",
+  "board": "esp32-devkitc-v4",
+  "tags": ["bmp280", "temperature", "thermometer", "oled", "ssd1306", "i2c", "esp32"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

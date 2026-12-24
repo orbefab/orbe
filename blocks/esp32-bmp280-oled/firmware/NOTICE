@@ -1,0 +1,83 @@
+`build/thermometer.ino.bin`, `build/thermometer.ino.bootloader.bin` and
+`build/thermometer.ino.partitions.bin` are built from `firmware/thermometer/thermometer.ino`
+with Arduino CLI 1.5.1 and esp32:esp32 3.3.12, fqbn `esp32:esp32:esp32`. That is the ESP32 Dev
+Module defaults: 240 MHz, 4MB flash, the default partition table, QIO 80MHz, and the sketch on
+core 1. The sketch is copied into an empty temporary directory and compiled from there, with
+`SOURCE_DATE_EPOCH=1767225600` and `-ffile-prefix-map=$work=/src
+-ffile-prefix-map=$HOME/.arduino15=/arduino15` on the C, C++ and assembler flags. `$work` is
+that directory. The libraries below are unpacked into the `libraries` folder of `$user`, the
+folder `arduino-cli config get directories.user` prints, and
+`-ffile-prefix-map=$user/libraries=/libraries` joins those flags. The repo's script
+`packages/socs/espressif/scripts/esp32-arduino.sh --out "$out" firmware/thermometer` runs that
+build. Two such builds in different directories are the same bytes. The app is 311680 bytes,
+e71bc1df49718c0b4261ca06744757faf1b0abc15c8f27bb61d31eedfd63d327. The ELF is
+e87f883374aa9af568caeb47d0e2e775eebd8475e97144c35ae36b74bcf57232. The bootloader is 24992 bytes,
+47bbbfca119fe87190f63a67af9d85adff6433bcf3812ec92a9b9c9416a53ad1. It is ESP-IDF's second stage
+bootloader as the core ships it. The partition table is 3072 bytes,
+148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.
+
+The sketch links the Arduino-ESP32 core, with its Wire and SPI libraries. The core is free
+software under the GNU Lesser General Public License, version 2.1 or any later version, whose
+text is in LICENSE-runtime. Its package is the one Arduino publishes as esp32:esp32 3.3.12. The
+sketch is under MIT or Apache-2.0, and those terms permit modifying the image and reverse
+engineering it to debug such modifications.
+
+The image also links Adafruit SSD1306 2.5.17, which is free software under the BSD 3-clause
+license (BSD-3-Clause). Its notice is in LICENSE-ssd1306. Its source is the archive at
+https://github.com/adafruit/Adafruit_SSD1306/archive/refs/tags/2.5.17.tar.gz with SHA-256
+5228d4d2e915f6a4aa15b681bcd27a9f848627f7542283dd3cb3b76445a32ef9.
+
+The image also links Adafruit GFX 1.13.0, which is free software under the BSD 2-clause license
+(BSD-2-Clause). Its notice is in LICENSE-gfx. Its source is the archive at
+https://github.com/adafruit/Adafruit-GFX-Library/archive/refs/tags/1.13.0.tar.gz with SHA-256
+8ab038fb445d99f320feb9d463c7afe4cd91475fd8ea9c4047be444aacbb3b29.
+
+The image also links Adafruit BMP280 3.0.0, which is free software under the MIT license. Its
+text is in LICENSE-bmp280. Its source is the archive at
+https://github.com/adafruit/Adafruit_BMP280_Library/archive/refs/tags/3.0.0.tar.gz with SHA-256
+54018faa0cb89ef25b54c79b1ab274e4010e9b2e41632446c72ac6ceed8f1241.
+
+The image also links Adafruit BusIO 1.17.4, which is free software under the MIT license. Its
+text is in LICENSE-busio. Its source is the archive at
+https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.4.tar.gz with SHA-256
+59efa3acd5466e381c1b0313d5f0e824832db1bb24e4e328667e12b7d235d56d.
+
+The image also links Adafruit Unified Sensor 1.1.15, which is free software under the Apache
+License 2.0. Its text is in LICENSE-sensor. Its source is the archive at
+https://github.com/adafruit/Adafruit_Sensor/archive/refs/tags/1.1.15.tar.gz with SHA-256
+1763c21c969a74d69e4d29082c7458a2d474d51e5ad0e2c4803dda8e1c372d9a.
+
+The image also links ESP-IDF's components, the ones that core builds with. They are under the
+Apache License 2.0, whose text is in LICENSE-apache, apart from the files whose headers name
+other terms. Among those, the FreeRTOS kernel is under the MIT License, reproduced with its
+notice in LICENSE-freertos, and the Xtensa core HAL under the notice reproduced in
+LICENSE-xtensa. The FreeRTOS Xtensa port and the Xtensa interrupt, context and vector files are
+under that same notice, with the line Copyright (c) 2015-2019 Cadence Design Systems, Inc. The
+TLSF heap allocator is under the BSD-3-Clause License, reproduced with its notice in
+LICENSE-tlsf, and the undefined behaviour sanitizer hooks under the BSD-2-Clause terms
+reproduced with their notice in LICENSE-ubsan. The image also holds routines of the toolchain's
+C library, newlib, under the notices of LICENSE-newlib, and of GCC's runtime libraries (`libgcc`
+and `libstdc++`), under GPL-3.0-or-later with the GCC Runtime Library Exception 3.1, whose text
+is in LICENSE-gcc-exception. That exception lets the compiled runtime ship inside the program
+under the program's own terms. The image also links sha256.c, platform.c and platform_util.c of
+Mbed TLS from libmbedcrypto.a, Copyright The Mbed TLS Contributors, which ESP-IDF carries under
+Apache-2.0 OR GPL-2.0-or-later, used here under the Apache License 2.0.
+
+These files and their licences:
+
+`block.jsonc`, `README.md`, `scene.jsonc`, `firmware/NOTICE`,
+`firmware/thermometer/thermometer.ino`, `tests/room.screen`, `tests/thermometer.test` and
+`tests/warmer.screen` are under MIT OR Apache-2.0.
+
+`build/thermometer.ino.bin`, `build/thermometer.ino.partitions.bin` and
+`firmware/LICENSE-runtime` are under LGPL-2.1-or-later. `build/thermometer.ino.bootloader.bin`
+is under Apache-2.0, apart from the parts whose terms are named above.
+
+`firmware/LICENSE-apache` and `firmware/LICENSE-sensor` are under Apache-2.0.
+`firmware/LICENSE-freertos`, `firmware/LICENSE-bmp280` and `firmware/LICENSE-busio` are under
+MIT. `firmware/LICENSE-tlsf` and `firmware/LICENSE-ssd1306` are under BSD-3-Clause.
+`firmware/LICENSE-ubsan` and `firmware/LICENSE-gfx` are under BSD-2-Clause.
+`firmware/LICENSE-newlib` holds newlib's notices. `firmware/LICENSE-xtensa` is under the notice
+in that file. `firmware/LICENSE-gcc-exception` holds the GCC Runtime Library Exception 3.1
+(GPL-3.0-or-later WITH GCC-exception-3.1). In `block.jsonc`, `LicenseRef-newlib` names
+`firmware/LICENSE-newlib`.

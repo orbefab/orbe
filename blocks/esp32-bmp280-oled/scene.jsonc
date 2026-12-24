@@ -1,0 +1,42 @@
+// A GY-BMP280-3.3 and a 0.96 inch SSD1306 OLED module share one I2C bus: GPIO21 (SDA) and GPIO22
+// (SCL), the pins Wire uses on this board. The app is firmware/thermometer/thermometer.ino.
+// On a breadboard the ESP32-DevKitC leaves one row of holes free, on one side. GPIO21 and GPIO22
+// are on one side and 3V3 on the other, so here the board lies on its back beside the breadboard,
+// pins up and antenna toward it, and four socket-to-pin jumpers go to its pins. Along the row with
+// two GNDs, from the antenna end, GND is the first pin, GPIO22 the third and GPIO21 the sixth.
+// 3V3 is the first pin of the other row. The boot and EN buttons face down, clear of the desk.
+// A USB cable in the board's socket powers it. Both modules run at 3.3 V.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32-devkitc-v4",
+      "bootloader": "build/thermometer.ino.bootloader.bin",
+      "partitions": "build/thermometer.ino.partitions.bin",
+      "app": "build/thermometer.ino.bin",
+    },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j1`
+    "oled": { "type": "oled-ssd1306-128x64" },
+    "mod": { "type": "gy-bmp280" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "at": [-88, -4, 10], "rotate": [180, 0, 90] },
+    "usb": { "mate": "board.j1" },
+    "oled": { "on": { "GND": "bb.a10" } }, // VCC in a11, SCL in a12, SDA in a13
+    "mod": { "on": { "VCC": "bb.j10" } }, // GND in j11, SCL in j12, SDA in j13, CSB in j14, SDO in j15
+  },
+  "nets": { "GND": "board.GND" },
+  "world": { "temperature": 21.5, "pressure": 101325 },
+  "wires": [
+    ["board.3V3", "bb.c11", { "color": "#d12b2b" }], // to oled.VCC
+    ["board.GPIO21", "bb.g13", { "color": "#3a7bd5" }], // to mod.SDA
+    ["board.GPIO22", "bb.h12", { "color": "#2e8b57" }], // to mod.SCL
+    ["board.GND", "bb.i11", { "color": "#161616" }], // to mod.GND
+    ["bb.e11", "bb.f10", { "color": "#d12b2b" }], // oled.VCC to mod.VCC
+    ["bb.e10", "bb.f11", { "color": "#161616" }], // oled.GND to mod.GND
+    ["bb.e12", "bb.f12", { "color": "#2e8b57" }], // SCL
+    ["bb.e13", "bb.f13", { "color": "#3a7bd5" }], // SDA
+  ],
+}

@@ -40,6 +40,7 @@ fi
 # Each library a sketch includes: its header, its name in the library manager and its version.
 libraries=(
   "Adafruit_BME280.h|Adafruit BME280 Library|2.3.0"
+  "Adafruit_BMP280.h|Adafruit BMP280 Library|3.0.0"
   "Adafruit_NeoPixel.h|Adafruit NeoPixel|1.15.5"
   "Adafruit_SSD1306.h|Adafruit SSD1306|2.5.17"
   "Adafruit_ST7789.h|Adafruit ST7735 and ST7789 Library|1.12.0"
