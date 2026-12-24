@@ -433,17 +433,22 @@ export type State =
 
 /** A warning of the build verdict. */
 export interface TestedFinding {
-  /** The warning's code, such as `rating.current`. */
+  /** The warning's code, such as `rating.current`. An accepted one adds where it is accepted,
+   * such as `rating.voltage on lcd.VCC up to 5.25V`. */
   readonly code: string;
   readonly message: string;
   /** The pins and parts it is about. */
   readonly refs: readonly TestedPart[];
+  /** The reason the scene gives for accepting it. */
+  readonly why?: string;
 }
 
 /** What the last `orbe test` run says of the scene the page shows. Sent after each `scene`, and
  * again when it changes: a test ends, or something the result rests on is no longer the same.
  * Only the process `orbe open` starts sends one, so a Block a page runs itself has none. */
 export interface TestedMessage {
+  /** Each warning the scene accepts, with what a test saw of it. */
+  readonly accepted?: readonly TestedFinding[];
   /** When the run ended, in seconds since 1970. Absent when there is no run to tell of. */
   readonly at_s?: number;
   /** Each warning to check on the bench. */
@@ -455,6 +460,8 @@ export interface TestedMessage {
   readonly label: string;
   /** Each part no `expect` read. */
   readonly never_checked?: readonly TestedPart[];
+  /** What brings a result that holds, as a sentence. */
+  readonly next?: string;
   /** What orbe could not check in the run, one sentence each. */
   readonly not_checked?: readonly string[];
   /** Each input no test drove. */

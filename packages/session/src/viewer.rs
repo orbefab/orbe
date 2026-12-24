@@ -329,6 +329,9 @@ pub struct TestedMessage {
     /// What makes the result out of date, or why there is none, as a sentence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// What brings a result that holds, as a sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
     /// When the run ended, in seconds since 1970. Absent when there is no run to tell of.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_s: Option<u64>,
@@ -350,6 +353,9 @@ pub struct TestedMessage {
     /// Each warning to check on the bench.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bench: Vec<TestedFinding>,
+    /// Each warning the scene accepts, with what a test saw of it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub accepted: Vec<TestedFinding>,
     /// Each input no test drove.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub not_driven: Vec<TestedPart>,
@@ -382,11 +388,15 @@ pub enum TestedState {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TestedFinding {
-    /// The warning's code, such as `rating.current`.
+    /// The warning's code, such as `rating.current`. An accepted one adds where it is accepted,
+    /// such as `rating.voltage on lcd.VCC up to 5.25V`.
     pub code: String,
     pub message: String,
     /// The pins and parts it is about.
     pub refs: Vec<TestedPart>,
+    /// The reason the scene gives for accepting it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// A part, a pin or an input as the build verdict names it.
@@ -408,6 +418,7 @@ impl TestedMessage {
             state,
             label: label.into(),
             why: None,
+            next: None,
             at_s: None,
             problems: Vec::new(),
             failed: Vec::new(),
@@ -415,6 +426,7 @@ impl TestedMessage {
             not_run: Vec::new(),
             not_checked: Vec::new(),
             bench: Vec::new(),
+            accepted: Vec::new(),
             not_driven: Vec::new(),
         }
     }

@@ -8,11 +8,15 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 
-use super::daemon::Event;
+use super::daemon::{Event, wall};
 use crate::tested;
 
 /// How often the thread looks for a changed file.
 const EVERY: Duration = Duration::from_millis(500);
+
+/// A look at a folder of thousands of sources takes long, so the wait after it is this many times
+/// as long, and an idle session leaves the processor alone.
+const REST: u32 = 50;
 
 /// The open scene the thread looks at.
 struct Target {
@@ -82,9 +86,10 @@ fn watch(asked: &Receiver<Option<Target>>, events: &Sender<Event>) {
     let mut watched: Option<tested::Watched> = None;
     let mut last: Option<tested::Signature> = None;
     let mut sent = String::new();
+    let mut every = EVERY;
     loop {
         let next = if target.is_some() {
-            match asked.recv_timeout(EVERY) {
+            match asked.recv_timeout(every) {
                 Ok(next) => Some(next),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -108,7 +113,9 @@ fn watch(asked: &Receiver<Option<Target>>, events: &Sender<Event>) {
         else {
             continue;
         };
+        let began = wall();
         let before = watched.as_ref().map(tested::Watched::signature);
+        every = EVERY.max(began.elapsed() * REST);
         if last.is_some() && before == last {
             continue;
         }

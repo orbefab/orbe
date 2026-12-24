@@ -602,6 +602,7 @@ impl Job {
 /// held leaves this process to serve. On the way out the socket, pid, log, version and lock
 /// go; a crash file stays.
 pub fn run(name: &Name) -> ExitCode {
+    crate::tested::note_running();
     let place = match Place::find() {
         Ok(place) => place,
         Err((message, hint)) => {

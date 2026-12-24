@@ -14,7 +14,8 @@ use orbe_session::verdict::{self as judge, Accept, Kind, Seen};
 use serde_json::{Value, json};
 
 use crate::project_file;
-use crate::tested::Started;
+use crate::sources::{self, Image, ImageFile, Memory};
+use crate::tested::{Ended, Started};
 
 /// The shape of a test record. A record of another shape reads as none. Format 2 added `bench`
 /// and `near`, which `orbe sheet` lists. Format 3 gives every fact of the lines as a field.
@@ -48,6 +49,8 @@ struct Judged {
     apart: BTreeMap<&'static str, String>,
     /// Each file and part folder it was read from, for a page to watch.
     files: Vec<PathBuf>,
+    /// The images the scene itself names. One a part names is not built from a sketch here.
+    images: Vec<Image>,
 }
 
 /// One part the scene read, with the parts inside its folder.
@@ -91,7 +94,7 @@ fn sourced(text: &str) -> (usize, usize, bool) {
 }
 
 /// `path` from `folder`, a scene's folder. The reader names a file outside it by its whole path.
-fn from_folder(folder: &Path, path: &str) -> String {
+pub(crate) fn from_folder(folder: &Path, path: &str) -> String {
     let whole = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if !Path::new(path).is_absolute() {
         return path.to_string();
@@ -249,9 +252,8 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
     // its own SHA-256.
     let folder = scene.parent().unwrap_or(Path::new(""));
     let mut read_from: Vec<PathBuf> = Vec::new();
-    let mut firmware: Vec<(String, Vec<u8>)> = orbe_scene::read_paths(&Files::disk(), scene)
-        .file_paths
-        .iter()
+    let file_paths = orbe_scene::read_paths(&Files::disk(), scene).file_paths;
+    let mut firmware: Vec<(String, Vec<u8>)> = (file_paths.iter())
         .map(|found| {
             let from = folder.join(&found.file);
             let path = from.parent().unwrap_or(folder).join(&found.path);
@@ -260,6 +262,16 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
             (format!("{}:{}", found.site, found.path), bytes)
         })
         .collect();
+    let images = sources::images(
+        (file_paths.iter().zip(&read_from).zip(&firmware))
+            .filter(|((found, _), _)| Path::new(&found.file).file_name() == scene.file_name())
+            .map(|((found, path), (_, bytes))| ImageFile {
+                site: &found.site,
+                shown: &found.path,
+                path,
+                bytes,
+            }),
+    );
     firmware.extend(
         netlist
             .blobs
@@ -285,7 +297,7 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
     for part in &parts_read {
         if let Some(id) = &part.in_parts {
             catalog_parts.insert(id.clone());
-            let hash = project_file::copy_hash(&folder.join(&part.dir)).unwrap_or_default();
+            let hash = project_file::part_hash(&folder.join(&part.dir)).unwrap_or_default();
             part_folders.push((id.clone(), hash));
         }
     }
@@ -316,6 +328,7 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
         read: netlist.read_hash(),
         apart: apart(&netlist.sources),
         files: read_from,
+        images,
     })
 }
 
@@ -372,7 +385,7 @@ fn project(scene: &Path, used: &BTreeSet<String>) -> Result<Option<Project>, pro
     let edited = (file.parts.iter())
         .filter(|(id, entry)| {
             used.contains(id.as_str())
-                && project_file::copy_hash(&root.join("parts").join(id))
+                && project_file::part_hash(&root.join("parts").join(id))
                     .is_ok_and(|hash| hash != entry.hash)
         })
         .map(|(id, entry)| (id.clone(), entry.version.clone()))
@@ -410,6 +423,23 @@ fn record_path(root: &Path, scene: &Path) -> PathBuf {
     root.join(".orbe")
         .join("verdict")
         .join(format!("{name}.json"))
+}
+
+/// Where a project keeps what it knows of the sources of `scene`, by the same name as the record.
+fn memory_path(root: &Path, scene: &Path) -> PathBuf {
+    let record = record_path(root, scene);
+    let name = record.file_name().unwrap_or_default();
+    root.join(".orbe").join("sketch").join(name)
+}
+
+/// What the project in `root` knows of the sources of `scene`.
+pub(crate) fn memory(root: &Path, scene: &Path) -> Memory {
+    Memory::from_json(&fs::read(memory_path(root, scene)).unwrap_or_default())
+}
+
+/// Keeps `memory` for the next command. One that cannot be written is read again then.
+pub(crate) fn remember(root: &Path, scene: &Path, memory: &Memory) {
+    let _ = write_whole(root, &memory_path(root, scene), &memory.to_json());
 }
 
 /// One warning as the verdict files it, with the test that saw it first.
@@ -544,17 +574,17 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
         .collect();
     // A test that failed or timed out before its end says nothing of the build past that line,
     // so the verdict never reads clean beside it.
-    let ended = |r: &&Report| {
+    let cut_short = |r: &&Report| {
         (r.refused.is_some() || r.failure().is_some())
             && !r.stopped()
             && r.seen.iter().any(|s| s.scene == scene)
     };
     let timed_out = reports
         .iter()
-        .filter(ended)
+        .filter(cut_short)
         .filter(|r| r.timed_out())
         .count();
-    let failed = reports.iter().filter(ended).count() - timed_out;
+    let failed = reports.iter().filter(cut_short).count() - timed_out;
     let mut driven = BTreeSet::new();
     let mut read = BTreeSet::new();
     let mut inputs: Vec<&str> = Vec::new();
@@ -802,6 +832,20 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     for part in &project_parts {
         lines.push(format!("  project      {}", part.text()));
     }
+    let ended = (!root.as_os_str().is_empty()).then(|| {
+        let ran: Vec<String> = tests.iter().map(|(name, _)| name.clone()).collect();
+        let images = judged.as_ref().map_or(&[][..], |judged| &judged.images);
+        let read = judged.as_ref().map(|judged| judged.read.as_str());
+        let reads: Vec<&str> = runs.iter().map(|seen| seen.read_hash.as_str()).collect();
+        started.ended(path, &ran, images, read, &reads)
+    });
+    let unbuilt = ended.as_ref().map_or(&[][..], |ended| &ended.unbuilt);
+    if !unbuilt.is_empty() {
+        lines.push(format!(
+            "  not built    the sketch changed after {} was built, so build it and test again",
+            crate::tested::images_text(unbuilt)
+        ));
+    }
     if let Some(judged) = &judged {
         lines.push(format!("  {}", judged.line(&pinned)));
     }
@@ -810,7 +854,7 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
             .map(Filed::json)
             .collect()
     };
-    let record = json!({
+    let mut record = json!({
         "format": FORMAT,
         "orbe": crate::VERSION,
         "scene": scene,
@@ -888,18 +932,17 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
         "near": near.iter().map(|read| read.json.clone()).collect::<Vec<_>>(),
         "not_checked": simplified,
     });
+    if !unbuilt.is_empty() {
+        record["unbuilt"] = json!(unbuilt);
+    }
     let verdict = Verdict { lines, record };
-    if !root.as_os_str().is_empty() {
-        let ran: Vec<String> = tests.iter().map(|(name, _)| name.clone()).collect();
-        let read = judged.as_ref().map(|judged| judged.read.as_str());
-        let reads: Vec<&str> = runs.iter().map(|seen| seen.read_hash.as_str()).collect();
-        let mut run = started.ended(path, &ran, read, &reads);
+    if let Some(Ended { mut run, .. }) = ended {
         run["serious"] = json!(serious);
         run["counts"] = json!(found);
         run["never_checked"] = json!(unread_names);
         run["not_checked"] = json!(not_checked);
         run["failed"] = (reports.iter())
-            .filter(ended)
+            .filter(cut_short)
             .map(|report| failed_at(&root, report))
             .collect::<Vec<_>>()
             .into();
@@ -909,6 +952,11 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
         let mut record = verdict.record.clone();
         if run["held"] != true {
             record["key"] = Value::Null;
+        }
+        for (kept, accept) in
+            (record["accepted"].as_array_mut().into_iter().flatten()).zip(&accepts)
+        {
+            kept["text"] = json!(accept.text());
         }
         record["run"] = run;
         keep(&root, path, &record);
@@ -944,21 +992,21 @@ pub(crate) fn unfinished(at_s: u64, failed: &[String]) -> Value {
 /// since it tells of an earlier run.
 pub(crate) fn keep(root: &Path, scene: &Path, record: &Value) {
     let path = record_path(root, scene);
-    if write_record(root, &path, record).is_err() {
+    let text = serde_json::to_string_pretty(record).unwrap_or_default();
+    if write_whole(root, &path, &text).is_err() {
         let _ = fs::remove_file(&path);
     }
 }
 
-/// Writes `record` to `path` whole, through a file beside it, so two runs at once and a reader
-/// never mix two records. A `.gitignore` keeps `.orbe/` out of the project's history.
-fn write_record(root: &Path, path: &Path, record: &Value) -> std::io::Result<()> {
+/// Writes `text` to `path` whole, through a file beside it, so two runs at once and a reader
+/// never mix two of them. A `.gitignore` keeps `.orbe/` out of the project's history.
+fn write_whole(root: &Path, path: &Path, text: &str) -> std::io::Result<()> {
     let folder = root.join(".orbe");
     fs::create_dir_all(path.parent().unwrap_or(&folder))?;
     let ignore = folder.join(".gitignore");
     if !ignore.exists() {
         fs::write(&ignore, "*\n")?;
     }
-    let text = serde_json::to_string_pretty(record).unwrap_or_default();
     let written = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&written, format!("{text}\n"))?;
     fs::rename(&written, path).inspect_err(|_| {
@@ -1021,11 +1069,23 @@ pub(crate) enum Stale {
     /// before it opened the scene, or nothing when the run did not reach its end.
     Unfinished(Option<u64>, Vec<String>),
     /// When the run ended, and what changed after it. Nothing is listed when it changed while
-    /// the tests ran.
-    Changed(Option<u64>, Vec<&'static str>),
+    /// the tests ran. Last comes each image older than its sketch now.
+    Changed(Option<u64>, Vec<&'static str>, Vec<String>),
+    /// When the run ended, and each image it ran that is older than its sketch.
+    Unbuilt(Option<u64>, Vec<String>),
 }
 
 impl Stale {
+    /// When the run ended or began.
+    pub(crate) fn at_s(&self) -> Option<u64> {
+        match self {
+            Stale::NoProject(_) | Stale::Never | Stale::Unread(_) => None,
+            Stale::Unfinished(at_s, _) | Stale::Changed(at_s, ..) | Stale::Unbuilt(at_s, _) => {
+                *at_s
+            }
+        }
+    }
+
     /// What `orbe sheet` says in place of the verdict.
     fn text(&self) -> String {
         match self {
@@ -1034,6 +1094,7 @@ impl Stale {
             Stale::Never => "No test record yet. Run `orbe test` for the build verdict.".into(),
             Stale::Unfinished(_, failed) if !failed.is_empty() => "The last `orbe test` run ended before it opened the scene. Run `orbe test` for the build verdict.".into(),
             Stale::Unfinished(..) => "The last `orbe test` run has not finished, or stopped before its end. Run `orbe test` for the build verdict.".into(),
+            Stale::Unbuilt(_, images) => format!("The last `orbe test` ran {}, and the sketch changed after that was built. Build the sketch, then run `orbe test` for the build verdict.", crate::tested::images_text(images)),
             Stale::Changed(..) => "The last test record is stale, since the scene, its parts, its firmware, its tests or orbe changed after it. Run `orbe test` for the build verdict.".into(),
         }
     }
@@ -1106,7 +1167,7 @@ pub(crate) fn kept(scene: &Path) -> Kept {
         return kept;
     }
     if !crate::tested::by_this_orbe(run) {
-        kept.result = Err(Stale::Changed(at_s, vec!["orbe"]));
+        kept.result = Err(Stale::Changed(at_s, vec!["orbe"], Vec::new()));
         return kept;
     }
     let tests: Vec<(String, PathBuf)> = record["tests"]
@@ -1136,20 +1197,28 @@ pub(crate) fn kept(scene: &Path) -> Kept {
     if changed.is_empty() && run["read"] != now.read.as_str() {
         changed.push(A_PART);
     }
-    let beside = crate::tested::changed_beside(scene, &root, run, &mut kept.watched);
+    let (beside, unbuilt) =
+        crate::tested::changed_beside(scene, &root, run, &now.images, &mut kept.watched);
     changed.extend(beside);
     if moved(project_file::NAME) {
         changed.push(project_file::NAME);
+    }
+    let ran_unbuilt = run["unbuilt"] != json!([]);
+    if ran_unbuilt && unbuilt.is_empty() && changed.is_empty() {
+        // The build gave the same image again, and no test ran since.
+        changed.push("the firmware");
     }
     // The key covers it all once more, and is absent when a file changed during the run.
     let holds = changed.is_empty()
         && run["held"] == true
         && record["key"].as_str() == Some(now.key().as_str());
     kept.read = Some(now.read);
-    kept.result = if holds {
-        Ok((record, tests.into_iter().map(|(name, _)| name).collect()))
+    kept.result = if !holds {
+        Err(Stale::Changed(at_s, changed, unbuilt))
+    } else if ran_unbuilt {
+        Err(Stale::Unbuilt(at_s, unbuilt))
     } else {
-        Err(Stale::Changed(at_s, changed))
+        Ok((record, tests.into_iter().map(|(name, _)| name).collect()))
     };
     kept
 }

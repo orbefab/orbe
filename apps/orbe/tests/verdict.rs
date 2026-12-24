@@ -443,6 +443,96 @@ fn an_edit_during_a_run_leaves_no_result() {
     );
 }
 
+/// A sketch edited and not built leaves no clean result, though its image still passes. The
+/// same bytes with a new date, and a build that gives the same image again, leave one.
+#[test]
+fn a_sketch_edited_and_not_built_leaves_no_result() {
+    let dir = kept_project();
+    let at = |name: &str| dir.path().join(name);
+    let ino = at("button/button.ino");
+    let hex = at("build/button.ino.hex");
+    let clean = "Build scene.jsonc: clean, 150ms simulated";
+    let run = || {
+        let run = orbe(dir.path(), &["test"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(run.stdout.contains(clean), "{}", run.stdout);
+        let says = |line: &&str| line.trim_start().starts_with("not built");
+        run.stdout.lines().find(says).map(str::to_string)
+    };
+    assert_eq!(run(), None);
+    assert_eq!(tested(&dir, "scene.jsonc"), clean);
+    let first = fs::read_to_string(&ino).unwrap();
+    fs::write(&ino, &first).unwrap();
+    assert_eq!(run(), None);
+
+    fs::write(&ino, "void setup() {} // edited\n").unwrap();
+    let line = "  not built    the sketch changed after `build/button.ino.hex` was built, so build it and test again";
+    for _ in 0..2 {
+        assert_eq!(run().as_deref(), Some(line));
+        let sheet = tested(&dir, "scene.jsonc");
+        assert!(
+            sheet.starts_with("The last `orbe test` ran `build/button.ino.hex`, and the sketch"),
+            "{sheet}"
+        );
+    }
+    let json = orbe(dir.path(), &["test", "--json"]).json();
+    let verdict = &json["data"]["verdicts"][0];
+    assert_eq!(verdict["unbuilt"][0], "build/button.ino.hex");
+    assert!(verdict["run"].is_null(), "{verdict}");
+
+    // The build gives the same image, and the next test tells that it holds.
+    let image = fs::read(&hex).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&hex, image).unwrap();
+    assert!(tested(&dir, "scene.jsonc").starts_with("The last test record is stale"));
+    assert_eq!(run(), None);
+    assert_eq!(tested(&dir, "scene.jsonc"), clean);
+}
+
+/// What an editor, a system or git leaves beside a sketch, a test or a part changes no result,
+/// and a source anywhere in the scene's folder does.
+#[test]
+fn only_what_a_build_reads_makes_a_result_stale() {
+    let dir = kept_project();
+    let at = |name: &str| dir.path().join(name);
+    assert_eq!(orbe(dir.path(), &["test"]).code, 0);
+    let before = tested(&dir, "scene.jsonc");
+    assert!(before.contains(": clean"), "{before}");
+    let write = |name: &str| {
+        fs::create_dir_all(at(name).parent().unwrap()).unwrap();
+        fs::write(at(name), "a\n").unwrap();
+    };
+    for name in [
+        "button/.button.ino.swp",
+        "button/button.ino~",
+        "button/.DS_Store",
+        "button/.vscode/settings.json",
+        "button/.git/index",
+        "parts/resistor-axial/.DS_Store",
+        "tests/.a.test.swp",
+        "notes.txt",
+    ] {
+        write(name);
+    }
+    std::os::unix::fs::symlink("someone@here.1", at("tests/.#a.test")).unwrap();
+    assert_eq!(tested(&dir, "scene.jsonc"), before);
+    let facts = orbe(dir.path(), &["facts", "scene.jsonc"]).stdout;
+    assert!(facts.contains(&before), "{facts}");
+    for name in [
+        "libraries/Debounce/Debounce.h",
+        "shared/pins.h",
+        "sketches/button/button.ino",
+        "src/main.cpp",
+        "platformio.ini",
+    ] {
+        write(name);
+        let after = tested(&dir, "scene.jsonc");
+        assert!(after.starts_with("The last test record is stale"), "{name}");
+        fs::remove_file(at(name)).unwrap();
+        assert_eq!(tested(&dir, "scene.jsonc"), before, "{name}");
+    }
+}
+
 /// The verdict names the catalog with a hash of the part versions `orbe.jsonc` pins for the
 /// parts the scene read, and its record lists those versions, so the run can be repeated on
 /// the same catalog records.

@@ -23,7 +23,7 @@ use tungstenite::protocol::Role;
 use tungstenite::{Message, WebSocket};
 
 use harness::{Run, Runtime, gone, wait_until};
-use live::{project, ps};
+use live::{edit_scene, project, ps};
 
 /// A page folder with only an `index.html`.
 fn page() -> TempDir {
@@ -904,6 +904,14 @@ fn a_page_shows_the_last_test_until_something_it_rests_on_changes() {
             format!("Changed since the last test: {named}."),
             "{file}"
         );
+        let next = match named {
+            "the scene" | "a part" | "the firmware" => {
+                "Run `orbe open` to load the change, then `orbe test`."
+            }
+            "the sketch" => "Build the sketch, then run `orbe open` and `orbe test`.",
+            _ => "Run `orbe test`.",
+        };
+        assert_eq!(stale["next"], next, "{file}");
         assert_eq!(stale["at_s"], clean["at_s"]);
         fs::write(at(file), before).unwrap();
         assert_eq!(tested(&mut viewer, file, state("clean")), clean, "{file}");
@@ -982,7 +990,129 @@ fn a_page_names_what_the_last_test_found_and_left_out() {
             .is_some_and(|why| why.contains("this page opened it"))
     });
     assert_eq!(other["state"], "out_of_date");
+    assert_eq!(other["next"], "Run `orbe open` to load them.");
     runtime.orbe(dir.path(), &["open"]).ok();
-    tested(&mut viewer, "the page has the tested scene", state("clean"));
+    let clean = tested(&mut viewer, "the page has the tested scene", state("clean"));
+    assert!(clean["next"].is_null() && clean["accepted"].is_null());
+
+    // Too little resistance, which the scene accepts on the LED and the pin that drives it.
+    edit_scene(&dir, r#""resistance": "220""#, r#""resistance": "10""#);
+    edit_scene(
+        &dir,
+        r#""type": "led-5mm""#,
+        r#""type": "led-5mm", "accept": [{ "warning": "rating.current", "pin": "i", "why": "It only blinks." }, { "warning": "rating.power", "pin": "p", "why": "It only blinks." }]"#,
+    );
+    edit_scene(
+        &dir,
+        r#""firmware": "build/button.ino.hex""#,
+        r#""firmware": "build/button.ino.hex", "accept": [{ "warning": "rating.current", "pin": "D13", "why": "It only blinks." }]"#,
+    );
+    let presses = "open\nstep 100ms\npress @btn1\nstep 50ms\nexpect @led1 lit\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
+    fs::write(at("tests/a.test"), presses).unwrap();
+    runtime.orbe(dir.path(), &["open"]).ok();
+    runtime.orbe(dir.path(), &["test"]).ok();
+    let noted = tested(&mut viewer, "the scene accepts three", state("noted"));
+    assert_eq!(noted["label"], "3 accepted in the scene");
+    let led = (noted["accepted"].as_array().unwrap().iter())
+        .find(|each| each["refs"][0]["ref"] == "@led1.i")
+        .unwrap_or_else(|| panic!("{noted}"));
+    assert_eq!(led["code"], "rating.current on led1.i");
+    assert_eq!(led["why"], "It only blinks.");
+    let saw = led["message"].as_str().unwrap();
+    assert!(saw.contains("over its 30 mA rating"), "{saw}");
+    runtime.orbe(dir.path(), &["close"]).ok();
+}
+
+/// A sketch edited and tested before it is built reads not built, and a build of the same image
+/// and a test end that.
+#[test]
+fn a_page_says_when_the_sketch_was_not_built() {
+    let runtime = Runtime::new();
+    let dir = project(
+        "open\nstep 150ms\nexpect @led1 off\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n",
+    );
+    let at = |name: &str| dir.path().join(name);
+    fs::create_dir_all(at("button")).unwrap();
+    fs::write(at("button/button.ino"), "void setup() {}\n").unwrap();
+    fs::write(at("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
+    let page = page();
+    runtime.orbe(dir.path(), &["open"]).ok();
+    let url = show(&runtime, dir.path(), page.path()).ok().stdout;
+    let mut viewer = Viewer::connect(&url);
+    tested(&mut viewer, "no test ran", state("untested"));
+    runtime.orbe(dir.path(), &["test"]).ok();
+    tested(&mut viewer, "the test ended", state("clean"));
+
+    fs::write(at("button/button.ino"), "void setup() {} // new\n").unwrap();
+    tested(&mut viewer, "the sketch changed", state("out_of_date"));
+    runtime.orbe(dir.path(), &["test"]).ok();
+    let not_built = tested(&mut viewer, "the old image ran", |message| {
+        message["label"] == "sketch not built"
+    });
+    assert_eq!(not_built["state"], "out_of_date");
+    assert_eq!(
+        not_built["why"],
+        "The sketch changed after `build/button.ino.hex` was built, and the last test ran that image."
+    );
+    assert_eq!(
+        not_built["next"],
+        "Build the sketch, then run `orbe open` and `orbe test`."
+    );
+
+    let image = fs::read(at("build/button.ino.hex")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(at("build/button.ino.hex"), image).unwrap();
+    let built = tested(&mut viewer, "it was built", |message| {
+        message["next"] == "Run `orbe test`."
+    });
+    assert_eq!(built["state"], "out_of_date");
+    runtime.orbe(dir.path(), &["test"]).ok();
+    tested(&mut viewer, "the built sketch passed", state("clean"));
+    runtime.orbe(dir.path(), &["close"]).ok();
+}
+
+/// A session goes on with the orbe that opened it. Once another takes its place on the disk, a
+/// result of the first no longer holds, as `orbe sheet` of the new one says too.
+#[test]
+fn a_page_says_when_orbe_was_replaced() {
+    let runtime = Runtime::new();
+    let dir = project(
+        "open\nstep 150ms\nexpect @led1 off\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n",
+    );
+    fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
+    let programs = tempfile::tempdir().unwrap();
+    let program = programs.path().join("orbe");
+    fs::copy(env!("CARGO_BIN_EXE_orbe"), &program).unwrap();
+    let page = page();
+    let run = |args: &[&str]| {
+        let like = runtime.command(dir.path(), args);
+        let mut command = std::process::Command::new(&program);
+        command.args(args).current_dir(dir.path());
+        for (name, value) in like.get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command.env("ORBE_VIEWER_DIR", page.path());
+        Run::new(command.output().unwrap())
+    };
+    run(&["open"]).ok();
+    let url = run(&["show", "--no-browser"]).ok().stdout;
+    let mut viewer = Viewer::connect(&url);
+    tested(&mut viewer, "no test ran", state("untested"));
+    run(&["test"]).ok();
+    tested(&mut viewer, "the test ended", state("clean"));
+
+    // An install writes the new program beside the old one and gives it the name.
+    let other = programs.path().join("new");
+    fs::write(&other, "another orbe").unwrap();
+    fs::rename(&other, &program).unwrap();
+    let stale = tested(&mut viewer, "orbe was replaced", state("out_of_date"));
+    assert_eq!(stale["why"], "orbe itself changed after this page opened.");
+    assert_eq!(
+        stale["next"],
+        "Run `orbe close` and `orbe open` to start the new one, then `orbe test`."
+    );
     runtime.orbe(dir.path(), &["close"]).ok();
 }

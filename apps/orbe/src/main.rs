@@ -47,6 +47,7 @@ mod registry_client;
 mod render;
 mod sheet;
 mod skills;
+mod sources;
 mod stall;
 mod tested;
 mod verdict;

@@ -6,9 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use orbe_scene::Files;
 use orbe_session::test::{self, Located, Report};
@@ -16,35 +17,70 @@ use orbe_session::viewer::{TestedFinding, TestedMessage, TestedPart, TestedState
 use serde_json::{Value, json};
 
 use crate::project_file;
+use crate::sources::{self, Image, Memory, Scan, Stamp};
 use crate::verdict::{self, Stale};
 
-/// The time now, in seconds since 1970.
+/// The time since 1970.
 #[expect(
     clippy::disallowed_methods,
-    reason = "a page says how long ago a test ran, and no result reads it"
+    reason = "a page says how long ago a test ran, and a source that stood still long enough is not read again, and no result reads it"
 )]
-fn now_s() -> u64 {
+pub(crate) fn now() -> Duration {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
+        .unwrap_or_default()
+}
+
+/// The time now, in seconds since 1970.
+fn now_s() -> u64 {
+    now().as_secs()
+}
+
+/// The size and the time of the program file at `path`.
+fn program(path: &Path) -> Option<(u64, u128)> {
+    let meta = fs::metadata(path).ok()?;
+    let built = meta.modified().ok();
+    let built = built.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+    Some((meta.len(), built.map_or(0, |at| at.as_nanos())))
+}
+
+/// The program that runs: where its file is, and the size and the time of it.
+struct Running {
+    path: Option<PathBuf>,
+    file: Option<(u64, u128)>,
+}
+
+/// The program as it was when this was first asked. A session asks as it starts, before anyone
+/// can replace the file.
+pub(crate) fn note_running() {
+    running();
+}
+
+fn running() -> &'static Running {
+    static RUNNING: OnceLock<Running> = OnceLock::new();
+    RUNNING.get_or_init(|| {
+        let path = std::env::current_exe().ok();
+        // On Linux the link leads to the program that runs, even after an update replaced it.
+        let file = if cfg!(target_os = "linux") {
+            program(Path::new("/proc/self/exe"))
+        } else {
+            path.as_deref().and_then(program)
+        };
+        Running { path, file }
+    })
+}
+
+/// Whether another orbe took the place of the one that runs, or its file is gone.
+fn replaced() -> bool {
+    let running = running();
+    running.file.is_none() || running.path.as_deref().and_then(program) != running.file
 }
 
 /// This orbe: its version and the size and time of its program file, since two builds of one
 /// version may judge apart. The same version installed again counts as another orbe, which
 /// costs one more test and never keeps a result that no longer holds.
 fn this_orbe() -> String {
-    // On Linux the link leads to the program that runs, even after an update replaced it.
-    let program = if cfg!(target_os = "linux") {
-        Ok(PathBuf::from("/proc/self/exe"))
-    } else {
-        std::env::current_exe()
-    };
-    let file = program.and_then(fs::metadata).ok().map(|meta| {
-        let built = meta.modified().ok();
-        let built = built.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
-        (meta.len(), built.map_or(0, |at| at.as_nanos()))
-    });
-    match file {
+    match running().file {
         Some((bytes, built)) => format!("{} {bytes} {built}", crate::VERSION),
         None => crate::VERSION.to_string(),
     }
@@ -58,88 +94,9 @@ fn folder_of(scene: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-/// Each folder beside a scene that holds a sketch's source: `firmware/`, and any `<name>/` with
-/// a `<name>.ino` in it. `None` when the folder does not list.
-fn sketch_folders(folder: &Path) -> Option<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    for entry in fs::read_dir(folder).ok()? {
-        let path = entry.ok()?.path();
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if name == "firmware" || path.join(format!("{name}.ino")).is_file() {
-            found.push(path);
-        }
-    }
-    found.sort();
-    Some(found)
-}
-
-/// The folder the compiler writes to. An image in it counts when the scene names it, as its
-/// firmware, and the rest is made from the source.
-const BUILT: &str = "build";
-
-/// Every file under `path`, each by its path below `name`, with a link read as what it leads
-/// to. `inside` holds the real folders above, so a link back to one ends there.
-fn walk(
-    path: &Path,
-    name: &str,
-    inside: &mut Vec<PathBuf>,
-    each: &mut dyn FnMut(String, &Path) -> io::Result<()>,
-) -> io::Result<()> {
-    let is_folder = match fs::metadata(path) {
-        Ok(meta) => meta.is_dir(),
-        // A link that leads nowhere holds nothing to read.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    if !is_folder {
-        return each(name.to_string(), path);
-    }
-    let real = path.canonicalize()?;
-    if inside.contains(&real) {
-        return Ok(());
-    }
-    inside.push(real);
-    let mut entries: Vec<PathBuf> = fs::read_dir(path)?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<io::Result<_>>()?;
-    entries.sort();
-    for entry in entries {
-        let last = entry.file_name().unwrap_or_default().to_string_lossy();
-        if last != BUILT || !entry.is_dir() {
-            walk(&entry, &format!("{name}/{last}"), inside, each)?;
-        }
-    }
-    inside.pop();
-    Ok(())
-}
-
-/// The hash of every file in the scene's [`sketch_folders`]. A built image is a file the scene
-/// reads, and this is the source it was built from, so an edit not built yet shows too. `None`
-/// when one does not read, so nothing tells whether it changed.
-fn sketch_hash(folder: &Path) -> Option<String> {
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    for path in sketch_folders(folder)? {
-        let name = path.file_name()?.to_string_lossy().into_owned();
-        walk(&path, &name, &mut Vec::new(), &mut |name, file| {
-            files.push((name, orbe_scene::read_file(file)?));
-            Ok(())
-        })
-        .ok()?;
-    }
-    Some(orbe_scene::hash_files(
-        files
-            .iter()
-            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
-    ))
-}
-
-/// What a result rests on beside what the scene's reader reads: the sketch's source, and each
-/// test of the scene with its hash, by its name in the record.
+/// Each test of a scene with its hash, by its name in the record.
 #[derive(Clone, Debug, PartialEq)]
 struct Beside {
-    sketch: Option<String>,
     tests: BTreeMap<String, String>,
     /// Each file a test compares a screen with.
     compared: Vec<PathBuf>,
@@ -153,14 +110,20 @@ impl Beside {
     fn now(scene: &Path, root: &Path, also: &[String]) -> Beside {
         let folder = folder_of(scene);
         let mut beside = Beside {
-            sketch: sketch_hash(folder),
             tests: BTreeMap::new(),
             compared: Vec::new(),
             all_read: true,
         };
-        let listed = Files::disk().list_inside(&folder.join("tests"), folder);
+        let files = Files::disk();
+        let listed = files.list_inside(&folder.join("tests"), folder);
         for path in listed.ok().flatten().unwrap_or_default() {
-            if path.extension().is_some_and(|ext| ext == "test") && !path.is_dir() {
+            // `orbe test` runs what is a file, and refuses a link that leads out by its name. An
+            // editor's lock is a link that leads nowhere.
+            let runs = || {
+                let kind = files.reach_inside(&path, folder);
+                matches!(kind, Ok(Some((orbe_scene::Kind::File, _)) | None))
+            };
+            if path.extension().is_some_and(|ext| ext == "test") && runs() {
                 beside.add(verdict::from_root(root, &path), &path, scene, false);
             }
         }
@@ -201,11 +164,39 @@ impl Beside {
     }
 }
 
-/// The scenes a run is about to open, each by its real path, with what lay beside it before the
-/// first test ran.
+/// The scenes a run is about to open, each by its real path.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Started {
-    scenes: BTreeMap<PathBuf, (PathBuf, Beside)>,
+    scenes: BTreeMap<PathBuf, Before>,
+}
+
+/// What lay beside a scene before the first test ran, and the project's folder.
+#[derive(Clone, Debug)]
+struct Before {
+    root: PathBuf,
+    beside: Beside,
+    sketch: Arc<Mutex<Option<JoinHandle<Sources>>>>,
+}
+
+/// The sources of a scene, `None` when one does not read, and what the project knows of them.
+type Sources = (Option<Scan>, Memory);
+
+/// Reads the sources of `scene` on a thread of its own, since a folder may hold thousands. A run
+/// reads only the image, so an edit while this looks is one made just before the run.
+fn read_beside(root: &Path, scene: &Path) -> JoinHandle<Sources> {
+    let (root, scene) = (root.to_path_buf(), scene.to_path_buf());
+    thread::spawn(move || {
+        let mut memory = verdict::memory(&root, &scene);
+        (Scan::of(folder_of(&scene), &mut memory), memory)
+    })
+}
+
+/// What a run leaves of a scene beside its verdict.
+pub(crate) struct Ended {
+    /// The part of the record that says what the run rested on.
+    pub(crate) run: Value,
+    /// Each image that is surely older than the sketch it is built from.
+    pub(crate) unbuilt: Vec<String>,
 }
 
 /// Marks the record of each scene `files` open as unfinished, and notes what the run rests on.
@@ -230,8 +221,12 @@ pub(crate) fn start(files: &[Located]) -> Started {
         }
         let scenes = (opened.into_iter())
             .map(|(real, (root, names))| {
-                let beside = Beside::now(&real, &root, &names);
-                (real, (root, beside))
+                let before = Before {
+                    beside: Beside::now(&real, &root, &names),
+                    sketch: Arc::new(Mutex::new(Some(read_beside(&root, &real)))),
+                    root,
+                };
+                (real, before)
             })
             .collect();
         let started = Started { scenes };
@@ -243,8 +238,8 @@ pub(crate) fn start(files: &[Located]) -> Started {
 impl Started {
     /// Writes each scene's record as one of a run that did not finish.
     pub(crate) fn unfinished(&self) {
-        for (scene, (root, _)) in &self.scenes {
-            verdict::keep(root, scene, &verdict::unfinished(now_s(), &[]));
+        for (scene, before) in &self.scenes {
+            verdict::keep(&before.root, scene, &verdict::unfinished(now_s(), &[]));
         }
     }
 
@@ -253,7 +248,7 @@ impl Started {
         let opened: BTreeSet<PathBuf> = (reports.iter().flat_map(|report| &report.seen))
             .filter_map(|seen| Path::new(&seen.scene).canonicalize().ok())
             .collect();
-        for (scene, (root, beside)) in &self.scenes {
+        for (scene, Before { root, beside, .. }) in &self.scenes {
             if opened.contains(scene) {
                 continue;
             }
@@ -269,37 +264,67 @@ impl Started {
     }
 
     /// What the record of `scene` keeps of the run beside its verdict. `ran` names the tests
-    /// that opened it, `read` is what its files hold now, and `reads` what each run of it got
-    /// from them, as [`orbe_scene::Netlist::read_hash`] gives both. `held` says nothing it rests
-    /// on changed while the tests ran.
+    /// that opened it, `images` is what its parts run, `read` is what its files hold now, and
+    /// `reads` what each run of it got from them, as [`orbe_scene::Netlist::read_hash`] gives
+    /// both. `held` says nothing it rests on changed while the tests ran.
     pub(crate) fn ended(
         &self,
         scene: &Path,
         ran: &[String],
+        images: &[Image],
         read: Option<&str>,
         reads: &[&str],
-    ) -> Value {
+    ) -> Ended {
         let real = scene.canonicalize().ok();
         let started = real.and_then(|real| Some((self.scenes.get(&real)?, real)));
-        let Some(((root, before), real)) = started else {
-            return json!({ "at_s": now_s(), "held": false });
+        let Some((
+            Before {
+                root,
+                beside,
+                sketch,
+            },
+            real,
+        )) = started
+        else {
+            let run = json!({ "at_s": now_s(), "held": false });
+            let unbuilt = Vec::new();
+            return Ended { run, unbuilt };
         };
-        let names: Vec<String> = before.tests.keys().cloned().collect();
+        let names: Vec<String> = beside.tests.keys().cloned().collect();
         let after = orbe_scene::as_command(|| Beside::now(&real, root, &names));
-        let held = before == &after
-            && after.sketch.is_some()
+        let before = (sketch.lock().unwrap_or_else(PoisonError::into_inner)).take();
+        let (before, mut memory) = (before.and_then(|thread| thread.join().ok()))
+            .unwrap_or_else(|| (None, verdict::memory(root, &real)));
+        let scan = Scan::of(folder_of(&real), &mut memory);
+        let hash = |scan: &Option<Scan>| Some(scan.as_ref()?.hash(images));
+        let sketch = hash(&scan);
+        let held = sketch.is_some()
+            && hash(&before) == sketch
+            && beside == &after
             && after.all_read
             && read.is_some_and(|read| reads.iter().all(|each| *each == read));
+        let mut unbuilt = Vec::new();
+        if let Some(scan) = scan.as_ref().filter(|_| held) {
+            unbuilt = memory.unbuilt(folder_of(&real), scan, images);
+            if unbuilt.is_empty() {
+                memory.ran(scan, images);
+            }
+        }
+        if memory.changed() {
+            verdict::remember(root, &real, &memory);
+        }
         let left: Vec<&String> = (names.iter()).filter(|name| !ran.contains(name)).collect();
-        json!({
+        let run = json!({
             "at_s": now_s(),
             "orbe": this_orbe(),
             "read": read,
-            "sketch": after.sketch,
+            "sketch": sketch,
+            "unbuilt": unbuilt,
             "tests": after.tests,
             "not_run": left,
             "held": held,
-        })
+        });
+        Ended { run, unbuilt }
     }
 }
 
@@ -310,27 +335,37 @@ pub(crate) fn by_this_orbe(run: &Value) -> bool {
 }
 
 /// What changed since `run`, the part of a record [`Started::ended`] wrote, beside what the
-/// scene's reader reads. `watched` gets each file it read that no folder of the scene holds.
+/// scene's reader reads, and each of `images` that is older than its sketch now. `watched` gets
+/// each file it read that no folder of the scene holds.
 pub(crate) fn changed_beside(
     scene: &Path,
     root: &Path,
     run: &Value,
+    images: &[Image],
     watched: &mut Vec<PathBuf>,
-) -> Vec<&'static str> {
+) -> (Vec<&'static str>, Vec<String>) {
     let names: Vec<String> = (run["tests"].as_object().into_iter())
         .flat_map(|tests| tests.keys().cloned())
         .collect();
+    let mut memory = verdict::memory(root, scene);
+    let scan = Scan::of(folder_of(scene), &mut memory);
     let now = Beside::now(scene, root, &names);
     watched.extend(names.iter().map(|name| root.join(name)));
+    let sketch = scan.as_ref().map(|scan| scan.hash(images));
+    let mut unbuilt = Vec::new();
+    if let Some(scan) = &scan {
+        unbuilt = memory.unbuilt(folder_of(scene), scan, images);
+        watched.extend(scan.outside.iter().cloned());
+    }
     watched.extend(now.compared);
     let mut changed = Vec::new();
-    if now.sketch.is_none() || run["sketch"] != json!(now.sketch) {
+    if sketch.is_none() || run["sketch"] != json!(sketch) {
         changed.push("the sketch");
     }
     if !now.all_read || run["tests"] != json!(now.tests) {
         changed.push("the tests");
     }
-    changed
+    (changed, unbuilt)
 }
 
 /// What a page is to show, and what to watch for the next change.
@@ -344,43 +379,36 @@ pub(crate) struct Look {
 
 /// The files and folders a result rests on.
 pub(crate) struct Watched {
-    /// The folder of the scene, whose sketches count, and any that comes.
+    /// The folder of the scene, whose sources count, and any that comes.
     folder: PathBuf,
     paths: BTreeSet<PathBuf>,
 }
 
-/// The size, the times and the place of each watched file, which move when one is written. They
-/// say only when to read the files again, and never what a result is.
-pub(crate) type Signature = Vec<(PathBuf, Option<[i64; 7]>)>;
+/// The stamp of each watched file. They say only when to read the files again, and never what a
+/// result is.
+pub(crate) type Signature = Vec<(PathBuf, Option<Stamp>)>;
 
 impl Watched {
     pub(crate) fn signature(&self) -> Signature {
-        let mut found = Signature::new();
-        let sketches = sketch_folders(&self.folder).unwrap_or_default();
-        for path in self.paths.iter().chain(&sketches) {
-            found.push((path.clone(), stamp(path)));
-            // A folder that stops reading part way still differs from one that reads.
-            let _ = walk(path, "", &mut Vec::new(), &mut |_, file| {
-                found.push((file.to_path_buf(), stamp(file)));
-                Ok(())
-            });
+        let mut found = sources::stamps(&self.folder);
+        for path in &self.paths {
+            stamp_below(path, &mut found);
         }
         found
     }
 }
 
-/// What the file system says of `path` now, `None` when it says nothing.
-fn stamp(path: &Path) -> Option<[i64; 7]> {
-    let meta = fs::metadata(path).ok()?;
-    Some([
-        meta.dev().cast_signed(),
-        meta.ino().cast_signed(),
-        meta.size().cast_signed(),
-        meta.mtime(),
-        meta.mtime_nsec(),
-        meta.ctime(),
-        meta.ctime_nsec(),
-    ])
+/// Adds the stamp of `path` and of all in it, when it is a folder. A folder that stops reading
+/// part way still differs from one that reads.
+fn stamp_below(path: &Path, found: &mut Signature) {
+    found.push((path.to_path_buf(), sources::stamp(path)));
+    for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            stamp_below(&entry.path(), found);
+        } else {
+            found.push((entry.path(), sources::stamp(&entry.path())));
+        }
+    }
 }
 
 /// The test result of `scene` as its files are now, for a session that opened it when they gave
@@ -390,21 +418,30 @@ pub(crate) fn look(scene: &Path, opened: &str) -> Look {
     let folder = folder_of(scene);
     let mut paths: BTreeSet<PathBuf> = kept.watched.into_iter().collect();
     paths.extend([scene.to_path_buf(), folder.join("tests")]);
+    paths.extend(running().path.clone());
+    let same = kept.read.as_deref().is_none_or(|read| read == opened);
     let mut sure = true;
     let message = match kept.result {
-        Ok((record, _)) if kept.read.as_deref() == Some(opened) => found(&record),
-        Ok((record, _)) => {
-            let mut message = TestedMessage::new(TestedState::OutOfDate, "out of date");
-            message.at_s = record["run"]["at_s"].as_u64();
-            message.why = Some(
-                "The scene's files changed since this page opened it. Run `orbe open` to load them."
-                    .to_string(),
-            );
-            message
+        Ok(_) | Err(Stale::Changed(..) | Stale::Unbuilt(..)) if replaced() => {
+            let at_s = match &kept.result {
+                Ok((record, _)) => record["run"]["at_s"].as_u64(),
+                Err(stale) => stale.at_s(),
+            };
+            out_of_date(
+                "orbe itself changed after this page opened.",
+                "Run `orbe close` and `orbe open` to start the new one, then `orbe test`.",
+                at_s,
+            )
         }
+        Ok((record, _)) if same => found(&record),
+        Ok((record, _)) => out_of_date(
+            "The scene's files changed since this page opened it.",
+            "Run `orbe open` to load them.",
+            record["run"]["at_s"].as_u64(),
+        ),
         Err(stale) => {
             sure = !matches!(stale, Stale::Unread(_));
-            without(&stale)
+            without(&stale, same)
         }
     };
     Look {
@@ -417,46 +454,83 @@ pub(crate) fn look(scene: &Path, opened: &str) -> Look {
     }
 }
 
-/// The message for a scene whose record tells nothing of it now.
-fn without(stale: &Stale) -> TestedMessage {
-    let (state, label, why, at_s) = match stale {
-        Stale::NoProject(_) => (TestedState::NoProject, "not kept", None, None),
-        Stale::Never => (TestedState::Untested, "not run yet", None, None),
-        Stale::Unread(message) => (
-            TestedState::OutOfDate,
-            "out of date",
-            Some(format!("Nothing tells whether it still holds: {message}.")),
+fn out_of_date(why: &str, next: &str, at_s: Option<u64>) -> TestedMessage {
+    let mut message = TestedMessage::new(TestedState::OutOfDate, "out of date");
+    message.why = Some(why.to_string());
+    message.next = Some(next.to_string());
+    message.at_s = at_s;
+    message
+}
+
+/// The message for a scene whose record tells nothing of it now. `same` says the page opened the
+/// scene as its files are now, when a record says what they are.
+fn without(stale: &Stale, same: bool) -> TestedMessage {
+    let test = if same {
+        "Run `orbe test`."
+    } else {
+        "Run `orbe open` to load the change, then `orbe test`."
+    };
+    // A build writes the image again, so the page then holds the old one.
+    let build = "Build the sketch, then run `orbe open` and `orbe test`.";
+    let mut message = match stale {
+        Stale::NoProject(_) => TestedMessage::new(TestedState::NoProject, "not kept"),
+        Stale::Never => {
+            let mut message = TestedMessage::new(TestedState::Untested, "not run yet");
+            message.next = Some("Ask your agent to run `orbe test`.".to_string());
+            message
+        }
+        Stale::Unread(why) => out_of_date(
+            &format!("Nothing tells whether it still holds: {why}."),
+            "Fix that, then run `orbe test`.",
             None,
         ),
-        Stale::Unfinished(at_s, failed) if failed.is_empty() => (
-            TestedState::OutOfDate,
-            "not finished",
-            Some("The last `orbe test` still runs, or stopped before its end.".to_string()),
-            *at_s,
+        Stale::Unfinished(_, failed) if failed.is_empty() => out_of_date(
+            "The last `orbe test` still runs, or stopped before its end.",
+            "When none runs, run `orbe test`.",
+            None,
         ),
-        Stale::Unfinished(at_s, _) => (
-            TestedState::OutOfDate,
-            "not tested",
-            Some("The last `orbe test` ended before it opened the scene.".to_string()),
-            *at_s,
+        Stale::Unfinished(..) => out_of_date(
+            "The last `orbe test` ended before it opened the scene.",
+            "Fix what it failed at, then run `orbe test`.",
+            None,
         ),
-        Stale::Changed(at_s, what) => (
-            TestedState::OutOfDate,
-            "out of date",
-            Some(match what.as_slice() {
+        Stale::Changed(_, what, unbuilt) => out_of_date(
+            &match what.as_slice() {
                 [] => "Something it rests on changed while the test ran.".to_string(),
                 what => format!("Changed since the last test: {}.", what.join(", ")),
-            }),
-            *at_s,
+            },
+            if unbuilt.is_empty() { test } else { build },
+            None,
+        ),
+        Stale::Unbuilt(_, images) => out_of_date(
+            &format!(
+                "The sketch changed after {} was built, and the last test ran that image.",
+                images_text(images)
+            ),
+            build,
+            None,
         ),
     };
-    let mut message = TestedMessage::new(state, label);
-    message.why = why;
-    message.at_s = at_s;
-    if let Stale::Unfinished(_, failed) = stale {
-        message.failed.clone_from(failed);
+    match stale {
+        Stale::Unfinished(_, failed) if failed.is_empty() => {
+            message.label = "not finished".to_string();
+        }
+        Stale::Unfinished(_, failed) => {
+            message.label = "not tested".to_string();
+            message.failed.clone_from(failed);
+        }
+        Stale::Unbuilt(..) => message.label = "sketch not built".to_string(),
+        _ => {}
     }
+    message.at_s = stale.at_s();
     message
+}
+
+/// `images` as a sentence names them.
+pub(crate) fn images_text(images: &[String]) -> String {
+    let named: Vec<String> = images.iter().map(|image| format!("`{image}`")).collect();
+    let named: Vec<&str> = named.iter().map(String::as_str).collect();
+    orbe_session::verdict::listed(&named, "and")
 }
 
 /// The message for a record that still holds, in the words of its verdict.
@@ -475,6 +549,7 @@ fn found(record: &Value) -> TestedMessage {
                 code: each["code"].as_str().unwrap_or_default().to_string(),
                 message: each["message"].as_str().unwrap_or_default().to_string(),
                 refs: parts(&each["refs"]),
+                why: None,
             })
             .collect()
     };
@@ -515,6 +590,20 @@ fn found(record: &Value) -> TestedMessage {
     message.not_run = not_run;
     message.not_checked = texts(&run["not_checked"]);
     message.bench = findings(&record["bench"]);
+    // What a part accepts by its design is no choice of the maker's, and it leaves a build clean.
+    message.accepted = (record["accepted"].as_array().into_iter().flatten())
+        .filter(|each| each["by"] == "scene")
+        .map(|each| TestedFinding {
+            code: each["text"].as_str().unwrap_or_default().to_string(),
+            message: match findings(&each["seen"]).as_slice() {
+                [] => "Raised by no test.".to_string(),
+                [first] => first.message.clone(),
+                [first, rest @ ..] => format!("{}, and {} more", first.message, rest.len()),
+            },
+            refs: parts(&each["refs"]),
+            why: each["why"].as_str().map(str::to_string),
+        })
+        .collect();
     message.not_driven = parts(&record["undriven"]);
     message
 }
@@ -555,10 +644,23 @@ mod tests {
         fs::write(outside.path().join("lib.h"), "a").unwrap();
         std::os::unix::fs::symlink(outside.path(), at("button/lib")).unwrap();
         std::os::unix::fs::symlink(at("button"), at("button/loop")).unwrap();
-        let now = || Beside::now(&at("scene.jsonc"), dir.path(), &[]);
+        // The lock an editor holds while a test is open in it.
+        std::os::unix::fs::symlink("someone@here.1", at("tests/.#a.test")).unwrap();
+        let hex = at("build/firmware.hex");
+        let images = sources::images(std::iter::once(sources::ImageFile {
+            site: "nano.firmware",
+            shown: "build/firmware.hex",
+            path: &hex,
+            bytes: b"",
+        }));
+        let now = || {
+            let beside = Beside::now(&at("scene.jsonc"), dir.path(), &[]);
+            assert!(beside.all_read);
+            let scan = Scan::of(dir.path(), &mut Memory::from_json(b"")).unwrap();
+            (scan.hash(&images), beside.tests)
+        };
         let before = now();
-        assert!(before.sketch.is_some() && before.all_read);
-        let tests: Vec<&String> = before.tests.keys().collect();
+        let tests: Vec<&String> = before.1.keys().collect();
         assert_eq!(tests, ["tests/a.test", "tests/c.test"]);
         for (name, counts) in [
             ("firmware/fade/fade.ino", true),
