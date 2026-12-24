@@ -422,6 +422,13 @@ impl Flash {
                 Ok((id.into_iter().cycle().take(miso).collect(), false))
             }
             0x5a if addr == Some((24, 0x10)) && miso == 1 => Ok((vec![JEDEC_MAKER], false)),
+            // Status register 1 holds no protection bit here, so a write of zero only ends the
+            // write enable. IDF's bootloader sends one when a reset came between `WREN` and the
+            // write: `bootloader_flash_unlock_default`, `bootloader_flash.c`.
+            0x01 if mosi == [0] && !self.chip.is_busy(now) => {
+                self.chip
+                    .transact(now, 0x04, user, None, 0, &[], 0, Some(&mut self.bytes))
+            }
             _ => {
                 let flash = Some(&mut self.bytes);
                 self.chip
@@ -543,6 +550,25 @@ mod tests {
         flash.write_spi1(at(40), CMD, WREN);
         assert_eq!(flash.write_spi1(at(40), CMD, SE), Some(Ok(true)));
         assert_eq!(flash.write_spi1(at(41), CMD, RES), refused);
+    }
+
+    #[test]
+    fn a_status_write_of_zero_only_ends_the_write_enable() {
+        let mut flash = flash();
+        let status = |flash: &mut Flash| user(flash, 0x05, None, 0, 1)[0];
+        let mut write = |value: u32| {
+            flash.write_spi1(Tick(0), CMD, WREN);
+            assert_eq!(status(&mut flash), 0x2, "WEL");
+            flash.write_spi1(Tick(0), W0, value);
+            flash.write_spi1(Tick(0), MOSI_DLEN, 7);
+            flash.write_spi1(Tick(0), USER, USR_COMMAND | USR_MOSI);
+            flash.write_spi1(Tick(0), USER2, 7 << 28 | 0x01);
+            let ran = flash.write_spi1(Tick(0), CMD, USR);
+            (ran, status(&mut flash))
+        };
+        assert_eq!(write(0), (Some(Ok(false)), 0));
+        let locks = Some(Err(FlashRefusal::StatusWrite(0x01)));
+        assert_eq!(write(0x1c), (locks, 0x2));
     }
 
     #[test]
