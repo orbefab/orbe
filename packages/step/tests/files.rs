@@ -46,6 +46,7 @@ const SHAPES: &[(&str, f64, f64)] = &[
     ("sphere_side_hole", 2082.025, 864.933),
     ("torus", 64.0 * PI * PI, 64.0 * PI * PI),
     ("torus_hole", 1380.180, 985.693),
+    ("torus_inner", 316.353, 229.952),
     ("torus_part", 201.062, 226.195),
     ("vase_revolve_part", 215.692, 248.594),
 ];

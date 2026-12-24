@@ -32,6 +32,8 @@ pub enum Shape {
     Sphere {
         r: f64,
     },
+    /// A negative `big` is the inner sheet of a ring that crosses itself, see
+    /// [`Surface::sheet`].
     Torus {
         big: f64,
         small: f64,
@@ -96,6 +98,25 @@ impl Surface {
             }
         };
         s.poles = s.find_poles();
+        s
+    }
+
+    /// One sheet of a ring whose tube is wider than its hole and so crosses itself, from the point
+    /// on the axis below to the one above. The inner sheet is the lemon in the middle.
+    pub fn sheet(f: Frame, big: f64, small: f64, outer: bool) -> Surface {
+        let big = if outer { big } else { -big };
+        let mut s = Surface::new(f, Shape::Torus { big, small });
+        // The ring is `big + small cos v` wide, and a sheet ends where that is nothing.
+        let end = libm::acos((-big / small).clamp(-1.0, 1.0));
+        s.period[1] = None;
+        s.range[1] = Some((-end, end));
+        s.poles = [-end, end]
+            .map(|at| Pole {
+                axis: 1,
+                at,
+                point: f.o + f.z * (small * libm::sin(at)),
+            })
+            .to_vec();
         s
     }
 
@@ -332,7 +353,8 @@ impl Surface {
                 let ring = libm::hypot(l.x, l.y);
                 let v = libm::atan2(l.z, ring - big);
                 // A torus that crosses itself has a second place on its inner sheet.
-                if small > big
+                if self.period[1].is_some()
+                    && small > big
                     && let Some(near) = near
                 {
                     let inner = libm::atan2(l.z, -ring - big);
@@ -640,6 +662,8 @@ mod tests {
             },
         ];
         let mut out: Vec<Surface> = shapes.into_iter().map(|s| Surface::new(f, s)).collect();
+        out.push(Surface::sheet(f, 1.0, 6.0, true));
+        out.push(Surface::sheet(f, 0.5, 6.0, false));
         out.iter_mut().for_each(Surface::prepare);
         out
     }

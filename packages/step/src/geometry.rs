@@ -310,6 +310,14 @@ impl Geometry<'_> {
                     r: radius(2).filter(|r| *r > 0.0)?,
                 },
             ),
+            "DEGENERATE_TOROIDAL_SURFACE" if radius(3)? > radius(2)? => {
+                let outer = f.flag(arg(f.args(id), 4));
+                Some(Oriented {
+                    surface: Surface::sheet(placed()?, radius(2)?, radius(3)?, outer),
+                    // The file's way round has the inner sheet face the axis.
+                    turned: !outer,
+                })
+            }
             "TOROIDAL_SURFACE" | "DEGENERATE_TOROIDAL_SURFACE" => plain(
                 placed()?,
                 Shape::Torus {
@@ -414,10 +422,12 @@ fn offset(base: Surface, by: f64) -> Surface {
         }
         Shape::Cylinder { r } if r + by > 0.0 => Shape::Cylinder { r: r + by },
         Shape::Sphere { r } if r + by > 0.0 => Shape::Sphere { r: r + by },
-        Shape::Torus { big, small } if small + by > 0.0 => Shape::Torus {
-            big,
-            small: small + by,
-        },
+        Shape::Torus { big, small } if base.period[1].is_some() && small + by > 0.0 => {
+            Shape::Torus {
+                big,
+                small: small + by,
+            }
+        }
         _ => {
             return Surface::new(
                 base.f,

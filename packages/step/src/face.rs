@@ -1227,6 +1227,22 @@ mod tests {
     }
 
     #[test]
+    fn the_sheets_of_a_ring_that_crosses_itself() {
+        // Each sheet up to the plane through its middle: 2 pi small (big a + small sin a).
+        for (outer, big) in [(true, 2.0), (false, -2.0f64)] {
+            let s = Surface::sheet(Frame::WORLD, 2.0, 6.0, outer);
+            let end = libm::acos(-big / 6.0);
+            let mut p = Vec::new();
+            let low = circle(&mut p, &|t| s.eval(t, 0.0).0, 60, false, 1);
+            let m = mesh(&s, &[low], false, &mut p, TOL, false).unwrap();
+            near(
+                size(&p, &m).0,
+                TAU * 6.0 * (big * end + 6.0 * libm::sin(end)),
+            );
+        }
+    }
+
+    #[test]
     fn half_a_torus_either_way_round() {
         let s = Surface::new(
             Frame::WORLD,
