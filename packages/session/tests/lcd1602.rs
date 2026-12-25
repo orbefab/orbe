@@ -345,6 +345,29 @@ fn a_contrast_knob_with_a_resistor_and_a_capacitor_on_v0_is_still_a_knob() {
     ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
 }
 
+/// So does a resistor between the wiper and `V0`.
+#[test]
+fn a_contrast_knob_behind_a_resistor_is_still_a_knob() {
+    let mut wires = BUS4.to_vec();
+    wires.extend([
+        ["trim.a", "nano.GND"],
+        ["trim.b", "nano.5V"],
+        ["trim.wiper", "r2.a"],
+        ["r2.b", "lcd.V0"],
+    ]);
+    let extra = json!({
+        "trim": { "type": "trimmer-3362p", "resistance": "10k", "position": 0.9 },
+        "r2": { "type": "resistor-axial", "resistance": "1k" },
+    });
+    let mut live = open_with(HELLO, &wires, false, &SUPPLY, extra);
+    ok(&mut live, "step 200ms");
+    ok(&mut live, "expect @lcd.text line 0 \"\"");
+    assert_eq!(rules(&mut live), ["chip.protocol contrast_knob"]);
+    ok(&mut live, "set @trim.position 0.01");
+    ok(&mut live, "step 100ms");
+    ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
+}
+
 /// A Nano on USB, and the display and its `knob` at the blank end on a supply of `volts`, with
 /// `wires` and `extra` parts beside them.
 fn on_supply(volts: Value, knob: &str, wires: &[[&str; 2]], extra: Value) -> Live {

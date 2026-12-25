@@ -185,43 +185,60 @@ const KNOB_END: f64 = 0.01;
 /// voltage floor. `None` when no potentiometer sets `V0`, so no turn can at any supply.
 ///
 /// The potentiometer joins `V0` to `VSS`, with its wiper on one and an end of its track on the
-/// other, and nothing else sets `V0`. Beside it the net may hold the `V0` of any display,
-/// capacitors, and resistors the knob outweighs at its end. Any other part there, such as the
-/// supply or the chip `V0` is shorted to, holds `V0` at every turn. The resistors count as if
-/// all went to `VDD`.
+/// other, and nothing else sets `V0`. It may do so through one resistor. Beside it the net may
+/// hold the `V0` of any display, capacitors, and resistors the knob outweighs at its end. Any
+/// other part there, such as the supply or the chip `V0` is shorted to, holds `V0` at every turn.
+/// The resistors count as if all went to `VDD`.
 fn knob_supply(netlist: &Netlist, lcd: &Hd44780) -> Option<f64> {
     let (v0, vss) = (lcd.pins[V0], lcd.pins[VSS]);
-    let mut track = None;
-    let mut pull = 0.0;
-    for (_, part) in netlist.parts() {
-        if !part.model.pins().contains(&v0) {
-            continue;
-        }
-        match &part.model {
-            Model::Potentiometer(pot) if track.is_none() => {
-                let [a, wiper, b] = pot.pins;
-                let joins = (wiper == v0 && [a, b].contains(&vss))
-                    || (wiper == vss && [a, b].contains(&v0));
-                if !joins {
-                    return None;
-                }
-                track = Some(pot.resistance.si.get());
+    // The track of a knob on `net`, and each resistor there with its other end, `skip` aside.
+    let beside = |net: NetId, skip: Option<PartId>| {
+        let mut track = None;
+        let mut resistors = Vec::new();
+        for (id, part) in netlist.parts() {
+            if skip == Some(id) || !part.model.pins().contains(&net) {
+                continue;
             }
-            Model::Resistor(resistor) => {
-                let Param::Fixed(ohms) = &resistor.resistance else {
-                    return None;
-                };
-                if !resistor.pins.contains(&vss) {
-                    pull += 1.0 / ohms.si.get();
+            match &part.model {
+                Model::Potentiometer(pot) if track.is_none() => {
+                    let [a, wiper, b] = pot.pins;
+                    let joins = (wiper == net && [a, b].contains(&vss))
+                        || (wiper == vss && [a, b].contains(&net));
+                    if !joins {
+                        return None;
+                    }
+                    track = Some(pot.resistance.si.get());
                 }
+                Model::Resistor(resistor) => {
+                    let Param::Fixed(ohms) = &resistor.resistance else {
+                        return None;
+                    };
+                    let other = resistor.pins.into_iter().find(|&pin| pin != net);
+                    if let Some(other) = other.filter(|&other| other != vss) {
+                        resistors.push((id, other, ohms.si.get()));
+                    }
+                }
+                Model::Capacitor(_) => {}
+                Model::Chip(crate::netlist::Chip::Hd44780(other))
+                    if (0..other.pins.len()).all(|pin| pin == V0 || other.pins[pin] != net) => {}
+                _ => return None,
             }
-            Model::Capacitor(_) => {}
-            Model::Chip(crate::netlist::Chip::Hd44780(other))
-                if (0..other.pins.len()).all(|pin| pin == V0 || other.pins[pin] != v0) => {}
-            _ => return None,
         }
+        Some((track, resistors))
+    };
+    let pull = |resistors: &[(PartId, NetId, f64)]| -> f64 {
+        resistors.iter().map(|(_, _, ohms)| 1.0 / ohms).sum()
+    };
+    let least = |to_vss: f64, pull: f64| lcd.lcd_voltage.si.get() * (1.0 + to_vss * pull);
+    let (track, near) = beside(v0, None)?;
+    if let Some(track) = track {
+        return Some(least(KNOB_END * track, pull(&near)));
     }
-    track.map(|track| lcd.lcd_voltage.si.get() * (1.0 + KNOB_END * track * pull))
+    near.iter().find_map(|&(id, net, ohms)| {
+        let (track, far) = beside(net, Some(id))?;
+        let pulls = pull(&near) - 1.0 / ohms + pull(&far);
+        Some(least(ohms + KNOB_END * track?, pulls))
+    })
 }
 
 fn device(draw: &LcdDraw, knob: bool) -> model::Hd44780 {
