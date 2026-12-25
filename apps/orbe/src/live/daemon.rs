@@ -332,6 +332,8 @@ impl Held {
                 if let Some((_, real)) = &self.scene {
                     self.live.reopen = Some(reopen(&self.name, real));
                     let _ = std::fs::write(&self.scene_file, format!("{}\n", real.display()));
+                    let project = format!("{}\n", project_folder(cwd).display());
+                    let _ = std::fs::write(self.scene_file.with_file_name("project"), project);
                 }
             }
             (Command::Close, Data::Closed { .. }) => self.scene = None,
@@ -783,6 +785,7 @@ pub fn run(name: &Name) -> ExitCode {
         let _ = std::fs::remove_file(&pid_path);
     }
     let _ = std::fs::remove_file(&held.scene_file);
+    let _ = std::fs::remove_file(place.project(name));
     if let Some((job, reply)) = unanswered {
         job.answer(&reply);
     }
@@ -1083,7 +1086,7 @@ fn reopen(name: &Name, scene: &Path) -> String {
             format!(" './{}'", file.replace('\'', r"'\''"))
         });
     }
-    if !name.made() {
+    if name.is_of(folder).is_some() {
         command.push_str(&format!(" --session {name}"));
     }
     command + " --headed"
@@ -1236,12 +1239,11 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         std::fs::write(project.path().join("scene.jsonc"), "{}").unwrap();
         for (name, file, command) in [
-            ("fan-1a2b3c4d", "scene.jsonc", "orbe open --headed"),
-            ("hand", "scene.jsonc", "orbe open --session hand --headed"),
+            ("fan-12345678", "scene.jsonc", "orbe open --headed"),
             (
-                "t-20261225",
+                "hand@1a2b3c4d",
                 "b.jsonc",
-                "orbe open b.jsonc --session t-20261225 --headed",
+                "orbe open b.jsonc --session hand --headed",
             ),
             (
                 "fan-b-1a2b3c4d",
@@ -1249,7 +1251,7 @@ mod tests {
                 "orbe open './my b.jsonc' --headed",
             ),
         ] {
-            let name = Name::parse(name).unwrap();
+            let name = Name::of_state(name).unwrap();
             assert_eq!(reopen(&name, &project.path().join(file)), command);
         }
     }

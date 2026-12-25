@@ -67,9 +67,9 @@ A catalog switch bounces after each `press` and `release`, for the `bounce` its 
 
 `orbe open` starts a background process, and later commands talk to it. It runs on after you finish. It ends on `orbe close`, 10 minutes after the last page and the last command, or after 1 hour with no command unless a page shows it playing.
 
-The session name comes from the project folder, the nearest one up with `orbe.jsonc`, else with `scene.jsonc`, so its `tests/` shares it. Outside a project it comes from the git repository's root, else the current folder. Another scene opened there gets a session of its own, and a command with no `--session` reaches the scene opened last. `--session <name>`, or `ORBE_SESSION=<name>`, picks another. `orbe close --all` closes this project's sessions and names those of other projects.
+The session name comes from the project folder, the nearest one up with `orbe.jsonc`, else with `scene.jsonc`, so its `tests/` shares it. Outside a project it comes from the git repository's root, else the current folder. Another scene opened there gets a session of its own, and a command with no `--session` reaches the scene opened last. `--session <name>`, or `ORBE_SESSION=<name>`, picks another by a name that counts in this project only. `orbe close --all` closes this project's sessions and names those of other projects.
 
-To test by hand while someone watches, run `orbe open --session fan-hand`, then put `--session fan-hand` on every command. One without it reaches the watched session. All projects share these names, so put the project's name in it. The two share no time or inputs. Each keeps the build it opened until its own `orbe open`, so try edits in the second and reload the watched one once. End with `orbe close --session fan-hand`.
+To test by hand while someone watches, run `orbe open --session hand`, then put `--session hand` on every command. One without it reaches the watched session. The two share no time or inputs. Each keeps the build it opened until its own `orbe open`, so try edits in the second and reload the watched one once. End with `orbe close --session hand`.
 
 A command sent while a `step` runs waits for it. Ctrl-C during a long `step` stops it, and the session stays paused where it got.
 

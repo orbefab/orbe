@@ -280,7 +280,7 @@ enum Command {
     /// in the default browser. Prints the page's URL.
     #[command(display_order = 21, after_help = SHOW_HELP)]
     Show {
-        /// The session, instead of ORBE_SESSION or the project's default name.
+        /// The project's session, instead of ORBE_SESSION or its default name.
         #[arg(long, value_name = "NAME")]
         session: Option<String>,
         /// Print the URL, and open no browser. For a script or a remote shell.
@@ -318,7 +318,7 @@ enum Command {
         /// A catalog card: a clear background, no floor, framed tight on the 3D view.
         #[arg(long, hide = true)]
         card: bool,
-        /// The session, instead of ORBE_SESSION or the project's default name.
+        /// The project's session, instead of ORBE_SESSION or its default name.
         #[arg(long, value_name = "NAME")]
         session: Option<String>,
         /// Print one JSON envelope instead of text.
@@ -437,7 +437,7 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
             Arg::new("session")
                 .long("session")
                 .value_name("NAME")
-                .help("The session, instead of ORBE_SESSION or the project's default name"),
+                .help("The project's session, instead of ORBE_SESSION or its default name"),
         )
         .arg(
             Arg::new("json")
