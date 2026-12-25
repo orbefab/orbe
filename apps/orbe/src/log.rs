@@ -369,14 +369,16 @@ fn unwritten(error: &io::Error) {
     }
 }
 
-/// The log that keeps the command `words`: the first that is on, of the project of each file or
-/// folder a word names and of the one it runs in.
-fn log_for(words: &[String], cwd: &Path) -> Option<Folder> {
+/// The working folder, and the log that keeps the command `words` there: the first that is on, of
+/// the project of each file or folder a word names and of the one it runs in.
+fn log_for(words: &[String]) -> Option<(PathBuf, Folder)> {
+    let cwd = std::env::current_dir().ok()?.canonicalize().ok()?;
     let named = words.iter().filter_map(|word| {
         let path = cwd.join(word).canonicalize().ok()?;
         project(if path.is_dir() { &path } else { path.parent()? })
     });
-    named.chain(Folder::of(cwd)).find(Folder::keeps)
+    let folder = named.chain(Folder::of(&cwd)).find(Folder::keeps)?;
+    Some((cwd, folder))
 }
 
 /// Writes the entry of the command `args`, as typed, before it runs. `orbe log` itself and a
@@ -388,10 +390,7 @@ pub(crate) fn begin(args: &[OsString]) {
     if command.is_some_and(|name| name == "log" || name == "daemon") {
         return;
     }
-    let Ok(cwd) = std::env::current_dir().and_then(|dir| dir.canonicalize()) else {
-        return;
-    };
-    let Some(folder) = log_for(&words, &cwd) else {
+    let Some((cwd, folder)) = log_for(&words) else {
         return;
     };
     let at_ms = now_ms();

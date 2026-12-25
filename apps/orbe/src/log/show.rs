@@ -15,8 +15,6 @@ use crate::{count, diff, io_exit, out, print_json, project_file, usage_exit};
 /// The most characters a line of the timeline gives a command, and what it answered.
 const MOST: usize = 120;
 
-const HOW: &str = "`orbe log <number>` prints an entry whole";
-
 /// The most changed files the timeline names between two commands, and changed lines of one.
 const FILES: usize = 6;
 const LINES: usize = 4;
@@ -350,7 +348,10 @@ fn timeline(folder: &Folder, rows: &[Row], all: bool, json: bool) -> ExitCode {
     let (size, dir) = (size(&bytes), folder.dir.display());
     let first = gone + 1;
     let mut head = format!("log {state}, entries {first} to {last}, {size}, in {dir}\n");
-    let _ = writeln!(head, "{HOW}. Times are UTC{offset}");
+    let _ = writeln!(
+        head,
+        "`orbe log <number>` prints one whole. Times are UTC{offset}"
+    );
     // Room for the line on the older ones too.
     let mut room = out::MOST.saturating_sub(head.chars().count() + 100);
     let mut shown = Vec::new();

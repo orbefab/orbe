@@ -58,13 +58,6 @@ impl Home {
         command.spawn().unwrap()
     }
 
-    /// The first-target project with its log on.
-    fn logged(&self) -> TempDir {
-        let dir = project(TEST);
-        self.orbe(dir.path(), &["log", "on"]).ok();
-        dir
-    }
-
     /// The timeline's entries.
     fn entries(&self, cwd: &Path) -> Vec<Value> {
         let log = self.orbe(cwd, &["log", "--json"]).ok().json();
@@ -76,6 +69,13 @@ impl Home {
         let number = self.entries(cwd).last().unwrap()["number"].to_string();
         self.orbe(cwd, &["log", &number, "--json"]).ok().json()["data"].clone()
     }
+}
+
+/// The first-target project with its log on.
+fn logged() -> (Home, TempDir) {
+    let (home, dir) = (Home::new(), project(TEST));
+    home.orbe(dir.path(), &["log", "on"]).ok();
+    (home, dir)
 }
 
 /// The text of one stream of an entry's answer.
@@ -136,8 +136,7 @@ fn the_log_is_off_until_a_person_turns_it_on() {
 /// turned it on for none of them. A project that moves is the same one.
 #[test]
 fn a_copy_of_a_project_has_its_log_off() {
-    let home = Home::new();
-    let dir = home.logged();
+    let (home, dir) = logged();
     let copy = tempfile::tempdir().unwrap();
     let copies = "mkdir tar && tar -C \"$0\" -c . | tar -C tar -xp && cp -a \"$0\" cp";
     let mut shell = Command::new("sh");
@@ -159,8 +158,7 @@ fn a_copy_of_a_project_has_its_log_off() {
 /// A command that was killed, or under way when a person turned the log off or deleted it.
 #[test]
 fn a_command_cut_off_from_its_log_shows_so_and_writes_no_more() {
-    let home = Home::new();
-    let dir = home.logged();
+    let (home, dir) = logged();
     let at = dir.path();
     let slow = "open\nstep --until @led1 lit --timeout 60s\n";
     fs::write(at.join("tests/a.test"), slow).unwrap();
@@ -190,8 +188,7 @@ fn a_command_cut_off_from_its_log_shows_so_and_writes_no_more() {
 
 #[test]
 fn each_answer_is_kept_whole_with_its_exit_code() {
-    let home = Home::new();
-    let dir = home.logged();
+    let (home, dir) = logged();
     let at = dir.path();
     for args in [
         &["check"][..],
@@ -238,8 +235,7 @@ fn each_answer_is_kept_whole_with_its_exit_code() {
 
 #[test]
 fn commands_that_run_at_once_each_keep_their_entry() {
-    let home = Home::new();
-    let dir = home.logged();
+    let (home, dir) = logged();
     let at = dir.path();
     let names: Vec<_> = (10..22).map(|n| format!("missing{n}.jsonc")).collect();
     let start = |name: &String| home.start(at, &["check", name]);
@@ -285,8 +281,7 @@ fn what_ran_in_the_folder_before_the_project_joins_its_log() {
 
 #[test]
 fn the_files_are_kept_once_and_each_changed_line_shows() {
-    let home = Home::new();
-    let dir = home.logged();
+    let (home, dir) = logged();
     let at = dir.path();
     fs::create_dir_all(at.join("firmware/button")).unwrap();
     let sketch = at.join("firmware/button/button.ino");
@@ -339,11 +334,9 @@ fn the_files_are_kept_once_and_each_changed_line_shows() {
 /// prints, what it sends and what a finding quotes. Its plain text is in no file of the log.
 #[test]
 fn no_password_is_in_any_file_of_the_log() {
-    let words = "quiet-otter-41 amber-kettle-77 north-violin-23 early-copper-58";
-    let secrets: Vec<&str> = words.split(' ').collect();
-    let [in_scene, in_sketch, in_header, typed] = secrets[..] else {
-        panic!()
-    };
+    let in_scene = "quiet-otter-41";
+    let in_sketch = "amber-kettle-77";
+    let (in_header, typed) = ("north-violin-23", "early-copper-58");
     let home = Home::new();
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
@@ -383,7 +376,7 @@ fn no_password_is_in_any_file_of_the_log() {
     assert!(kept.len() > 15, "{kept:?}");
     let text = |file| String::from_utf8_lossy(&fs::read(file).unwrap()).into_owned();
     let texts: String = kept.iter().map(text).collect();
-    for secret in secrets {
+    for secret in [in_scene, in_sketch, in_header, typed] {
         assert!(!texts.contains(secret), "{secret}");
     }
     // What is no password stays, such as a topic and what the sketch prints.
@@ -394,8 +387,7 @@ fn no_password_is_in_any_file_of_the_log() {
 
 #[test]
 fn a_log_that_cannot_be_written_changes_no_answer() {
-    let home = Home::new();
-    let dir = home.logged();
+    let (home, dir) = logged();
     let at = dir.path();
     let plain = project(TEST);
     let limited = |cwd: &Path, _: &[&str]| {
@@ -436,8 +428,7 @@ fn a_log_that_cannot_be_written_changes_no_answer() {
 /// A long day prints its end, whole and in order, and says how to see the rest.
 #[test]
 fn the_newest_entries_always_print() {
-    let home = Home::new();
-    let dir = home.logged();
+    let (home, dir) = logged();
     let at = dir.path();
     for n in 1..=500_u64 {
         let entry = json!({

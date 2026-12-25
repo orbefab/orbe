@@ -29,7 +29,7 @@ The log is the folder `.orbe/log` in the project, which git ignores and only you
 
 With `ORBE_LOG=1`, a command that runs in no project is kept in `~/.config/orbe/log`, or in `~/Library/Application Support/orbe/log` on a Mac. When you make a project in that same folder, its log takes these entries over. The rest stays there until you delete it.
 
-A log holds at most 100 MB and 10,000 entries, which is weeks of work. Past that the oldest entries go, and `orbe log` says so. When orbe cannot write the log, it says so once on stderr, and the command runs as always.
+A log holds at most 100 MB and 10,000 entries, which is weeks of work. Past that the oldest entries go, and the first line of `orbe log` says which are left. When orbe cannot write the log, it says so once on stderr, and the command runs as always.
 
 ## Passwords
 
