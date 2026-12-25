@@ -322,8 +322,10 @@ jobs:
       - name: Build the wasm package and the registry
         if: env.VIEWER == 'true'
         run: |
+          # Two target folders, so the builds run side by side.
+          cargo build -p orbe --locked >"$RUNNER_TEMP/orbe.log" 2>&1 &
           scripts/wasm.sh .scratch/wasm/pkg
-          cargo build -p orbe --locked
+          wait $! || { cat "$RUNNER_TEMP/orbe.log"; exit 1; }
           rm -rf .scratch/wasm/registry
           target/debug/orbe registry build . .scratch/wasm/registry >/dev/null
 
