@@ -312,6 +312,11 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
             nodes: BTreeMap::new(),
         };
         let mut versions = BTreeMap::new();
+        let rows: Vec<&orbe_registry::Row> = (writes.iter())
+            .filter_map(|(id, ..)| catalog.best.get(id).copied())
+            .collect();
+        client.prefetch(&client.row_blobs(&rows));
+        client.prefetch_level(&catalog, &rows);
         for (id, _, _, _) in &writes {
             let mut room = orbe_scene::MOST_INSIDE + 1;
             let version = fetch_part(

@@ -186,6 +186,14 @@ impl Server {
             .collect()
     }
 
+    /// How many connections have asked for something.
+    fn connections(&self) -> usize {
+        fs::read_to_string(self.count.with_extension("connections"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
     fn clear_paths(&self) {
         fs::write(&self.count, "").unwrap();
     }
@@ -313,6 +321,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def observe(self, path):
         global inflight, max_inflight, gate
+        first = not getattr(self, "asked", False)
+        self.asked = True
         width = 1
         raw = self.headers.get("X-Orbe-Parallel")
         if raw:
@@ -328,9 +338,12 @@ class Handler(BaseHTTPRequestHandler):
                 max_inflight = inflight
             with open(count_file, "a", encoding="utf-8") as handle:
                 handle.write(path + "\n")
+            if first:
+                with open(count_file + ".connections", "a", encoding="utf-8") as handle:
+                    handle.write("1\n")
             with open(count_file + ".max", "w", encoding="utf-8") as handle:
                 handle.write(str(max_inflight) + "\n")
-            if width > 1:
+            if width > 1 and first:
                 if gate is None or gate.entered >= gate.width:
                     gate = Gate(width)
                 burst = gate
@@ -390,10 +403,7 @@ class Handler(BaseHTTPRequestHandler):
 
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(cert, key)
-if mode == "observe":
-    server = ThreadingServer(("127.0.0.1", 0), Handler)
-else:
-    server = HTTPServer(("127.0.0.1", 0), Handler)
+server = ThreadingServer(("127.0.0.1", 0), Handler)
 server.socket = context.wrap_socket(server.socket, server_side=True)
 with open(port_file, "w", encoding="utf-8") as handle:
     handle.write(str(server.server_address[1]))
@@ -1028,6 +1038,13 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
     for path in &paths {
         assert!(once.insert(path.clone()), "fetched twice: {path}");
     }
+    // A connection is kept for the files after its first.
+    let connections = server.connections();
+    assert!(
+        connections < paths.len(),
+        "{connections} connections for {} requests",
+        paths.len()
+    );
     assert!(paths.iter().any(|path| path.ends_with("/index.json")));
     let files: Vec<&String> = paths
         .iter()

@@ -3,9 +3,10 @@
 //! is how a test points at a registry built from the same tree. `{name}` is replaced with
 //! `index` and with nothing else. Every other URL is resolved against the document that holds it.
 //! An `https` URL is fetched by running `curl`. A `file` URL is read from disk. Records and
-//! files that do not depend on each other are fetched together, at most 8 at a time. A file is
-//! fetched only after its path and `url` have been checked. A record and a file are cached by
-//! their SHA-256 and checked against the hash and size named for them.
+//! files that do not depend on each other are fetched together, by at most 8 `curl` runs that
+//! each take one URL after another over the connection they keep. A file is fetched only after
+//! its path and `url` have been checked. A record and a file are cached by their SHA-256 and
+//! checked against the hash and size named for them.
 //! The index is fetched on every command. Each URL is fetched at most once in one command.
 //!
 //! The copy written into the project is the copy orbe reads. The part reader runs on each
@@ -14,13 +15,14 @@
 //! `show` do not use this module. A request to the official registry carries the facts
 //! [`count`] adds.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
@@ -52,6 +54,8 @@ const REDIRECTS: usize = 3;
 const UPDATE: &str = orbe_scene::UPDATE;
 /// How many registry URLs are fetched at once. An `https` URL is fetched by running `curl`.
 const FETCH_LIMIT: usize = 8;
+/// The bytes a request weighs as much as, when URLs are shared out between `curl` runs.
+const A_REQUEST: u64 = 16 * 1024;
 
 pub struct Done {
     pub text: Text,
@@ -1132,7 +1136,7 @@ fn part_card(
             require_same(&url, &part.head.name, &part.head.version, row)?;
             let inner = inner_recorded(client, catalog, &part.head.registry_dependencies)?;
             let notices = catalog.notices(&row.name, &row.version, &inner);
-            let file = format!("{}.glb", row.name);
+            let file = model_file(&row.name);
             let glb = (part.head.files.iter())
                 .find(|one| one.path == file)
                 .cloned();
@@ -1345,6 +1349,11 @@ fn part_reads(client: &mut Client, catalog: &Catalog, id: &str) -> Result<PartFa
     facts_from(id, &folders, "registry")
 }
 
+/// The name of the 3D model of part `id` in its folder.
+fn model_file(id: &str) -> String {
+    format!("{id}.glb")
+}
+
 /// `id`'s folder and the folder of every part inside it, fetched from the registry, each
 /// without its 3D model.
 fn part_folders(
@@ -1366,6 +1375,7 @@ fn part_folders(
     let mut queue = vec![(id.to_string(), 0usize)];
     let mut seen = BTreeSet::new();
     let rows = &catalog.best;
+    client.prefetch_folders(catalog, id);
     while let Some((next, depth)) = queue.pop() {
         if !seen.insert(next.clone()) {
             continue;
@@ -1387,7 +1397,7 @@ fn part_folders(
             continue;
         };
         // A read draws nothing, so it does without the 3D model, a part's largest file.
-        let model = format!("{next}.glb");
+        let model = model_file(&next);
         let folder = client.folder(&url, &part.head, |path| path != model)?;
         if let Some(bytes) = folder.get("part.jsonc") {
             let text = String::from_utf8_lossy(bytes);
@@ -1981,6 +1991,23 @@ fn inner_recorded(
     }
     let mut queue: Vec<(String, Version)> =
         deps.iter().map(|d| (d.id.clone(), d.version)).collect();
+    // The records of each level go together, and the walk below finds them in hand.
+    let mut level: Vec<&Row> = (deps.iter())
+        .filter_map(|dep| catalog.at(&dep.id, dep.version).ok())
+        .collect();
+    client.prefetch(&client.row_blobs(&level));
+    let mut seen = BTreeSet::new();
+    while !level.is_empty() {
+        level = client.prefetch_below(
+            &level,
+            |_, _| false,
+            |dep| {
+                let new = seen.len() <= orbe_scene::MOST_INSIDE
+                    && seen.insert((dep.id.clone(), dep.version));
+                catalog.at(&dep.id, dep.version).ok().filter(|_| new)
+            },
+        );
+    }
     while let Some((id, version)) = queue.pop() {
         if inner.len() > orbe_scene::MOST_INSIDE || !inner.insert((id.clone(), version.to_string()))
         {
@@ -3238,6 +3265,7 @@ impl Client {
                 "",
             ));
         }
+        self.prefetch(&file_blobs(record_url, &head.files, &wanted));
         let mut files = BTreeMap::new();
         for file in head.files.iter().filter(|file| wanted(&file.path)) {
             let url = resolve(record_url, &file.url)?;
@@ -3307,10 +3335,9 @@ impl Client {
         Ok(Some(PlugPart { value, anchors }))
     }
 
-    /// Fetches `blobs` that this command does not already hold, at most [`FETCH_LIMIT`]
-    /// at a time. A cached blob is used when its bytes hash to `sha` and its length is
-    /// `size`. Records and files share that cache. A failure is kept, and the walk
-    /// reports the first one in its own order.
+    /// Fetches together the `blobs` this command does not already hold. A cached blob is used
+    /// when its bytes hash to `sha` and its length is `size`. Records and files share that
+    /// cache. A failure is kept, and the walk reports the first one in its own order.
     fn prefetch(&mut self, blobs: &[Blob]) {
         let mut pending = Vec::new();
         let mut shas = Vec::new();
@@ -3338,7 +3365,7 @@ impl Client {
             pending.push((blob.url.clone(), blob.size));
             shas.push(blob.sha.clone());
         }
-        let results = fetch_many(&pending);
+        let results = fetch_many(&pending, FETCH_SECONDS);
         for (index, result) in results.into_iter().enumerate() {
             let (url, size) = &pending[index];
             let sha = &shas[index];
@@ -3358,10 +3385,26 @@ impl Client {
         }
     }
 
-    /// The files of `rows`, and the records of the parts they depend on. A row whose
-    /// bytes are not already checked is skipped. The walk reports that row.
+    /// The files of `rows`, and the records of the parts they depend on.
     fn prefetch_level(&mut self, catalog: &Catalog, rows: &[&Row]) {
+        self.prefetch_below(
+            rows,
+            |_, _| true,
+            |dep| catalog.at(&dep.id, dep.version).ok(),
+        );
+    }
+
+    /// Fetches together the files of `rows` that `wanted` takes, and the record of each row
+    /// `child` names for a part they depend on, and returns those rows. A row whose bytes are
+    /// not already checked is skipped. The walk reports that row.
+    fn prefetch_below<'a>(
+        &mut self,
+        rows: &[&Row],
+        wanted: impl Fn(&Row, &str) -> bool,
+        mut child: impl FnMut(&orbe_registry::Dependency) -> Option<&'a Row>,
+    ) -> Vec<&'a Row> {
         let mut blobs = Vec::new();
+        let mut children = Vec::new();
         for row in rows {
             let Some((record_url, item)) = self.item_from_cache(row) else {
                 continue;
@@ -3369,21 +3412,49 @@ impl Client {
             // Steps 5 and 6 run before any file of this record is fetched. A bad
             // path or url is left for the walk, which reports it.
             if check_files(&record_url, &item.head().files).is_ok() {
-                blobs.extend(file_blobs(&record_url, &item.head().files, |_| true));
+                let keep = |path: &str| wanted(row, path);
+                blobs.extend(file_blobs(&record_url, &item.head().files, keep));
             }
             for dep in &item.head().registry_dependencies {
                 if dep.registry.is_some() {
                     continue;
                 }
-                let Ok(child) = catalog.at(&dep.id, dep.version) else {
+                let Some(child) = child(dep) else {
                     continue;
                 };
                 if let Some(blob) = self.blob_for_row(child) {
                     blobs.push(blob);
+                    children.push(child);
                 }
             }
         }
         self.prefetch(&blobs);
+        children
+    }
+
+    /// Fetches what [`part_folders`] reads of `id` a level of parts at a time, so its walk
+    /// finds each in hand. It goes no further down, or wider, than that walk does.
+    fn prefetch_folders(&mut self, catalog: &Catalog, id: &str) {
+        let best = |name: &str| {
+            let row = catalog.best.get(name).copied();
+            row.filter(|row| row.kind == Kind::Part)
+        };
+        let mut level: Vec<&Row> = best(id).into_iter().collect();
+        let mut seen = BTreeSet::from([id.to_string()]);
+        self.prefetch(&self.row_blobs(&level));
+        for _ in 0..=orbe_scene::DEEPEST {
+            if level.is_empty() {
+                break;
+            }
+            level = self.prefetch_below(
+                &level,
+                |row, path| path != model_file(&row.name),
+                |dep| {
+                    let new = seen.len() <= orbe_scene::MOST_INSIDE && seen.insert(dep.id.clone());
+                    best(&dep.id).filter(|_| new)
+                },
+            );
+        }
     }
 
     fn row_blobs(&self, rows: &[&Row]) -> Vec<Blob> {
@@ -3505,7 +3576,8 @@ impl Client {
         if let Some(fail) = self.failed.get(url) {
             return Err(fail.clone());
         }
-        match fetch_in(url, size, 1, self.seconds) {
+        let mut got = fetch_many(&[(url.to_string(), size)], self.seconds);
+        match got.pop().expect("a result for the request") {
             Ok(got) => {
                 self.store_page(url, &got);
                 Ok(got)
@@ -3561,61 +3633,115 @@ fn file_blobs(
     blobs
 }
 
-fn fetch_url(url: &str, size: u64) -> Result<Got, Fail> {
-    fetch_in(url, size, 1, FETCH_SECONDS)
-}
-
 /// How many seconds one fetch may take.
 const FETCH_SECONDS: u32 = 60;
 
 /// How many seconds the fetch of a file the command can do without may take.
 const EXTRA_SECONDS: u32 = 10;
 
-fn fetch_in(url: &str, size: u64, parallel: usize, seconds: u32) -> Result<Got, Fail> {
-    if url.starts_with("file:") {
-        fetch_file(url, size)
-    } else if url.starts_with("https://") {
-        fetch_https(url, size, parallel, seconds)
-    } else {
-        Err(registry(url, "is not an https URL", ""))
-    }
+/// One `https` URL to fetch.
+struct Ask<'a> {
+    /// Where its result goes.
+    index: usize,
+    /// The URL a failure names.
+    url: &'a str,
+    /// The URL curl is given.
+    request: String,
+    /// The most bytes it may be.
+    size: u64,
 }
 
-/// Fetches in waves of at most [`FETCH_LIMIT`]. In a debug build each https request names the
-/// width of its wave, so a test server can hold that wave until every request in it has arrived.
-fn fetch_many(requests: &[(String, u64)]) -> Vec<Result<Got, Fail>> {
-    if requests.len() <= 1 {
-        return requests
-            .iter()
-            .map(|(url, size)| fetch_url(url, *size))
-            .collect();
+/// Fetches `requests`, URLs each with the most bytes it may be, and gives their results in
+/// the same order.
+fn fetch_many(requests: &[(String, u64)], seconds: u32) -> Vec<Result<Got, Fail>> {
+    let mut results: Vec<Option<Result<Got, Fail>>> = requests.iter().map(|_| None).collect();
+    let mut asks = Vec::new();
+    for (index, (url, size)) in requests.iter().enumerate() {
+        if url.starts_with("https://") {
+            // A record URL contains `@`. Asking for `%40` skips the redirect a host inserts
+            // before it serves the same file.
+            let request = url.replace('@', "%40");
+            asks.push(Ask {
+                index,
+                url,
+                request,
+                size: *size,
+            });
+        } else if url.starts_with("file:") {
+            results[index] = Some(fetch_file(url, *size));
+        } else {
+            results[index] = Some(Err(registry(url, "is not an https URL", "")));
+        }
     }
-    let mut results = Vec::with_capacity(requests.len());
-    for chunk in requests.chunks(FETCH_LIMIT) {
-        let width = chunk.len();
-        let slots = Mutex::new(Vec::with_capacity(width));
-        slots
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .resize_with(width, || None);
-        thread::scope(|scope| {
-            for (index, (url, size)) in chunk.iter().enumerate() {
-                let slots = &slots;
-                scope.spawn(move || {
-                    let result = fetch_in(url, *size, width, FETCH_SECONDS);
-                    slots.lock().unwrap_or_else(|err| err.into_inner())[index] = Some(result);
-                });
+    for hop in 0..=REDIRECTS {
+        // curl sends every `--header` on to each host a redirect names. So a request that
+        // carries the count's headers follows no redirect itself, and orbe follows it one step
+        // at a time. A step that leaves the official registry carries none of them.
+        let mut groups: BTreeMap<Vec<String>, Vec<Ask>> = BTreeMap::new();
+        for ask in asks.drain(..) {
+            groups
+                .entry(count::headers(&ask.request))
+                .or_default()
+                .push(ask);
+        }
+        for (facts, group) in groups {
+            let follow = facts.is_empty().then_some(REDIRECTS - hop);
+            for (ask, reply) in side_by_side(group, &facts, follow, seconds) {
+                match reply {
+                    Ok(Reply::Got(got)) => results[ask.index] = Some(Ok(got)),
+                    Ok(Reply::Moved(request)) => asks.push(Ask { request, ..ask }),
+                    Err(fail) => results[ask.index] = Some(Err(fail)),
+                }
             }
-        });
-        results.extend(
-            slots
-                .into_inner()
-                .unwrap_or_else(|err| err.into_inner())
-                .into_iter()
-                .map(|slot| slot.expect("each fetch stores its result")),
-        );
+        }
+    }
+    for ask in asks {
+        results[ask.index] = Some(Err(too_many_redirects(ask.url)));
     }
     results
+        .into_iter()
+        .map(|result| result.expect("each request has a result"))
+        .collect()
+}
+
+/// Shares `asks` between at most [`FETCH_LIMIT`] curl runs, about as much to each, and runs
+/// them together.
+fn side_by_side<'a>(
+    mut asks: Vec<Ask<'a>>,
+    facts: &[String],
+    follow: Option<usize>,
+    seconds: u32,
+) -> Vec<(Ask<'a>, Result<Reply, Fail>)> {
+    let width = asks.len().min(FETCH_LIMIT);
+    let mut lanes: Vec<(u64, Vec<Ask>)> = (0..width).map(|_| (0, Vec::new())).collect();
+    asks.sort_by_key(|ask| Reverse(ask.size));
+    for ask in asks {
+        let lane = lanes.iter_mut().min_by_key(|(load, _)| *load);
+        let lane = lane.expect("a lane for each of the first asks");
+        lane.0 = lane.0.saturating_add(ask.size.saturating_add(A_REQUEST));
+        lane.1.push(ask);
+    }
+    thread::scope(|scope| {
+        let runs: Vec<_> = lanes
+            .into_iter()
+            .map(|(_, lane)| {
+                scope.spawn(move || {
+                    let mut replies = Vec::with_capacity(lane.len());
+                    let mut beside = width;
+                    // The URLs after one that failed go to a new run.
+                    while replies.len() < lane.len() {
+                        let left = &lane[replies.len()..];
+                        curl(left, facts, follow, seconds, beside, &mut replies);
+                        beside = 1;
+                    }
+                    lane.into_iter().zip(replies).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .flat_map(|run| run.join().expect("a fetch does not panic"))
+            .collect()
+    })
 }
 
 fn fetch_file(url: &str, size: u64) -> Result<Got, Fail> {
@@ -3673,68 +3799,61 @@ fn link_below_index(path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn fetch_https(url: &str, size: u64, parallel: usize, seconds: u32) -> Result<Got, Fail> {
-    // A record URL contains `@`. Asking for `%40` skips the redirect a host inserts
-    // before it serves the same file.
-    let mut request = url.replace('@', "%40");
-    for hop in 0..=REDIRECTS {
-        // curl sends every `--header` on to each host a redirect names. So a request that
-        // carries the count's headers follows no redirect itself, and orbe follows it one step
-        // at a time. A step that leaves the official registry carries none of them.
-        let facts = count::headers(&request);
-        let follow = facts.is_empty().then_some(REDIRECTS - hop);
-        match curl(url, &request, size, parallel, seconds, &facts, follow)? {
-            Reply::Got(got) => return Ok(got),
-            Reply::Moved(next) => request = next,
-        }
-    }
-    Err(too_many_redirects(url))
-}
-
 enum Reply {
     Got(Got),
     /// A redirect to this URL, which curl did not follow.
     Moved(String),
 }
 
-/// One curl run for `request`, with `url` named in a failure. With `follow`, curl follows up to
-/// that many redirects. Without it, a redirect comes back as [`Reply::Moved`].
+/// One curl run for `asks`, one after another, adding a reply for each to `replies`. With
+/// `follow`, curl follows up to that many redirects. Without it, a redirect comes back as
+/// [`Reply::Moved`].
+///
+/// The bodies come on stdout, each followed by what curl says of that transfer between two
+/// marks. So each is held to its size as it arrives, and none is written to disk. The run ends
+/// at the first one that fails, with no reply for those after it. A run that gives no reply at
+/// all gives each URL the same failure.
 fn curl(
-    url: &str,
-    request: &str,
-    size: u64,
-    parallel: usize,
-    seconds: u32,
+    asks: &[Ask],
     headers: &[String],
     follow: Option<usize>,
-) -> Result<Reply, Fail> {
+    seconds: u32,
+    beside: usize,
+    replies: &mut Vec<Result<Reply, Fail>>,
+) {
+    // Never sent, so no response can hold it.
+    let mark = format!("\u{1e}{:016x}", RandomState::new().build_hasher().finish());
+    let write_out = format!(
+        "{mark}%{{exitcode}}\n%{{response_code}}\n%{{url_effective}}\n%{{redirect_url}}\n%{{errormsg}}{mark}"
+    );
     let agent = format!("orbe/{}", env!("CARGO_PKG_VERSION"));
-    // A test server holds a wave until every request in it arrives. A release build sends no
-    // header a catalog host has no use for.
-    let header = format!("X-Orbe-Parallel: {parallel}");
-    let name_wave = cfg!(debug_assertions) && parallel > 1;
+    // A test server holds the first request of a connection until as many connections as this
+    // have one. A release build sends no header a catalog host has no use for.
+    let header = format!("X-Orbe-Parallel: {beside}");
+    let name_wave = cfg!(debug_assertions) && beside > 1;
     let seconds = seconds.to_string();
     let mut command = Command::new("curl");
     command.args([
         "-q",
         "--silent",
-        "--show-error",
         "--fail",
+        // Stops at the first URL that fails, and so at the first write once orbe is gone.
+        "--fail-early",
         // Asks for gzip or another encoding curl reads, and hands back the bytes decoded, so
-        // `size` bounds what orbe reads.
+        // a size bounds what orbe reads.
         "--compressed",
+        // A URL names one file, whatever brackets or braces it holds.
+        "--globoff",
         "--proto",
         "=https",
         "--connect-timeout",
         "10",
         "--max-time",
         &seconds,
-        "--output",
-        "-",
         "--user-agent",
         &agent,
         "--write-out",
-        "%{stderr}%{url_effective}\nmoved %{response_code} %{redirect_url}\n",
+        &write_out,
     ]);
     if let Some(most) = follow {
         let most = most.to_string();
@@ -3752,82 +3871,77 @@ fn curl(
     for fact in headers {
         command.args(["--header", fact.as_str()]);
     }
+    let unreached = |ask: &Ask| Err(registry(ask.url, "could not be reached", NETWORK));
     let mut child = match command
-        .arg(request)
+        .args(asks.iter().map(|ask| &ask.request))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
     {
         Ok(child) => child,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Err(registry(
-                url,
-                "could not be fetched, because curl is not on PATH",
-                "install curl; orbe reaches the catalog with it",
-            ));
+            replies.extend(asks.iter().map(|ask| {
+                Err(registry(
+                    ask.url,
+                    "could not be fetched, because curl is not on PATH",
+                    "install curl; orbe reaches the catalog with it",
+                ))
+            }));
+            return;
         }
-        Err(_) => return Err(registry(url, "could not be reached", NETWORK)),
+        Err(_) => {
+            replies.extend(asks.iter().map(unreached));
+            return;
+        }
     };
     let mut stdout = child.stdout.take().expect("curl stdout is piped");
-    let mut stderr = child.stderr.take().expect("curl stderr is piped");
-    let err_thread = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        buf
-    });
-    let read = read_limited(&mut stdout, size);
-    let (body, too_big) = match read {
-        Ok(got) => got,
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = err_thread.join();
-            return Err(registry(url, "could not be reached", NETWORK));
-        }
-    };
-    if too_big {
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = err_thread.join();
-        return Err(registry(
-            url,
-            &format!("is larger than {size} bytes"),
-            MISMATCH,
-        ));
+    let mut held = Vec::new();
+    let before = replies.len();
+    for ask in asks {
+        let body = match read_to(&mut stdout, &mut held, mark.as_bytes(), ask.size) {
+            Upto::Mark(body) => body,
+            Upto::Over => {
+                let large = format!("is larger than {} bytes", ask.size);
+                replies.push(Err(registry(ask.url, &large, MISMATCH)));
+                break;
+            }
+            Upto::End => break,
+        };
+        let Upto::Mark(said) = read_to(&mut stdout, &mut held, mark.as_bytes(), MAX_BYTES) else {
+            break;
+        };
+        replies.push(reply(ask, body, &said, follow));
     }
-    let status = match child.wait() {
-        Ok(status) => status,
-        Err(_) => {
-            let _ = err_thread.join();
-            return Err(registry(url, "could not be reached", NETWORK));
-        }
-    };
-    let err_bytes = err_thread.join().unwrap_or_default();
-    let err_text = String::from_utf8_lossy(&err_bytes);
-    if !status.success() {
-        return Err(curl_failed(url, &err_text));
+    let _ = child.kill();
+    let _ = child.wait();
+    // Curl stopped before it said how any of them went.
+    if replies.len() == before {
+        replies.extend(asks.iter().map(unreached));
     }
-    if follow.is_none()
-        && let Some(next) = moved_to(&err_text)
-    {
-        return Ok(Reply::Moved(next));
-    }
-    Ok(Reply::Got(Got {
-        url: effective_url(&err_text).unwrap_or_else(|| url.to_string()),
-        bytes: body,
-    }))
 }
 
-/// The URL a redirect curl did not follow names, from the `moved` line curl writes last.
-fn moved_to(stderr: &str) -> Option<String> {
-    let line = stderr
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix("moved "))?;
-    let (code, next) = line.trim().split_once(' ')?;
-    let code: u16 = code.parse().ok()?;
-    ((300..400).contains(&code) && !next.is_empty()).then(|| next.to_string())
+/// What `ask` came to, from its body and what curl wrote after it.
+fn reply(ask: &Ask, body: Vec<u8>, said: &[u8], follow: Option<usize>) -> Result<Reply, Fail> {
+    let said = String::from_utf8_lossy(said);
+    let mut lines = said.splitn(5, '\n');
+    let mut line = || lines.next().unwrap_or_default();
+    let (exit, code, effective, moved, error) = (line(), line(), line(), line(), line());
+    if exit != "0" {
+        return Err(curl_failed(ask.url, error));
+    }
+    if follow.is_none() && code.starts_with('3') && !moved.is_empty() {
+        return Ok(Reply::Moved(moved.to_string()));
+    }
+    let url = if effective.starts_with("https://") {
+        effective
+    } else {
+        ask.url
+    };
+    Ok(Reply::Got(Got {
+        url: url.to_string(),
+        bytes: body,
+    }))
 }
 
 fn too_many_redirects(url: &str) -> Fail {
@@ -3844,29 +3958,49 @@ struct Got {
     bytes: Vec<u8>,
 }
 
-fn read_limited(reader: &mut impl Read, size: u64) -> io::Result<(Vec<u8>, bool)> {
-    let mut body = Vec::new();
+/// What [`read_to`] comes to.
+#[derive(Debug, PartialEq)]
+enum Upto {
+    /// The bytes before the mark.
+    Mark(Vec<u8>),
+    /// More bytes than were allowed before a mark.
+    Over,
+    /// The end, or a read that failed, before a mark.
+    End,
+}
+
+/// The bytes of `reader` up to the next `mark`, at most `most` of them. `held` keeps what was
+/// read past the mark, for the next call.
+fn read_to(reader: &mut impl Read, held: &mut Vec<u8>, mark: &[u8], most: u64) -> Upto {
     let mut buf = [0u8; 8192];
-    let cap = size.saturating_add(1);
+    let mut from = 0;
     loop {
-        if body.len() as u64 >= cap {
-            return Ok((body, true));
+        let found = held[from..].windows(mark.len()).position(|at| at == mark);
+        if let Some(at) = found.map(|at| from + at) {
+            if at as u64 > most {
+                return Upto::Over;
+            }
+            let after = held.split_off(at + mark.len());
+            held.truncate(at);
+            return Upto::Mark(std::mem::replace(held, after));
         }
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            return Ok((body, false));
+        // A mark may have started in the bytes already searched.
+        from = held.len().saturating_sub(mark.len() - 1);
+        if held.len() as u64 >= most.saturating_add(mark.len() as u64) {
+            return Upto::Over;
         }
-        let room = cap - body.len() as u64;
-        let take = n.min(usize::try_from(room).unwrap_or(usize::MAX));
-        body.extend_from_slice(&buf[..take]);
-        if n > take {
-            return Ok((body, true));
+        match reader.read(&mut buf) {
+            Ok(0) => return Upto::End,
+            Ok(read) => held.extend_from_slice(&buf[..read]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return Upto::End,
         }
     }
 }
 
-fn curl_failed(url: &str, stderr: &str) -> Fail {
-    if let Some(code) = http_status(stderr) {
+/// `said` is curl's message for a transfer that failed.
+fn curl_failed(url: &str, said: &str) -> Fail {
+    if let Some(code) = http_status(said) {
         let hint = match code {
             403 | 407 => BLOCKED,
             404 => MISSING,
@@ -3874,27 +4008,18 @@ fn curl_failed(url: &str, stderr: &str) -> Fail {
         };
         return registry(url, &format!("returned HTTP {code}"), hint);
     }
-    if stderr.contains("redirects followed") {
+    if said.contains("redirects followed") {
         return too_many_redirects(url);
     }
     registry(url, "could not be reached", NETWORK)
 }
 
-fn http_status(stderr: &str) -> Option<u16> {
+fn http_status(said: &str) -> Option<u16> {
     let marker = "returned error: ";
-    let rest = stderr.get(stderr.rfind(marker)? + marker.len()..)?;
+    let rest = said.get(said.rfind(marker)? + marker.len()..)?;
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
     let code = digits.parse().ok()?;
     (100..600).contains(&code).then_some(code)
-}
-
-fn effective_url(stderr: &str) -> Option<String> {
-    stderr
-        .lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| line.starts_with("https://"))
-        .map(str::to_string)
 }
 
 fn index_url() -> String {
@@ -4094,7 +4219,37 @@ fn write_cache(sha: &str, bytes: &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BLOCKED, MISSING, curl_failed, resolve};
+    use super::{BLOCKED, MISSING, Upto, curl_failed, read_to, resolve};
+    use std::io::Read;
+
+    /// Hands out `bytes`, three at a time, so a mark arrives in pieces.
+    struct Pieces<'a>(&'a [u8]);
+
+    impl Read for Pieces<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let take = self.0.len().min(3).min(buf.len());
+            buf[..take].copy_from_slice(&self.0[..take]);
+            self.0 = &self.0[take..];
+            Ok(take)
+        }
+    }
+
+    #[test]
+    fn a_body_is_held_to_its_size_as_it_arrives() {
+        let mut out = Pieces(b"12345MARKsaidMARKrest");
+        let mut held = Vec::new();
+        let mut next = |most| read_to(&mut out, &mut held, b"MARK", most);
+        assert_eq!(next(5), Upto::Mark(b"12345".to_vec()));
+        assert_eq!(next(64), Upto::Mark(b"said".to_vec()));
+        assert_eq!(next(64), Upto::End);
+        let over = |bytes: &[u8]| read_to(&mut Pieces(bytes), &mut Vec::new(), b"MARK", 5);
+        assert_eq!(over(b"123456MARK"), Upto::Over);
+        // A body with no end is given up on a few bytes past its size.
+        let mut endless = Pieces(&[b'x'; 1000]);
+        let mut held = Vec::new();
+        assert_eq!(read_to(&mut endless, &mut held, b"MARK", 5), Upto::Over);
+        assert!(endless.0.len() > 980, "{} left unread", endless.0.len());
+    }
 
     /// The note of each estimate in `value`, by the path to the value it marks.
     fn estimates(value: &serde_json::Value, path: &str, out: &mut Vec<(String, String)>) {
