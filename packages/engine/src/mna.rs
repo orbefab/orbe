@@ -471,6 +471,7 @@ impl System {
             system: std::mem::replace(self, System::on(Arc::new(Pattern::empty(0)))),
             nodes: vec![false; n].into(),
             lus: Vec::new(),
+            used: 0,
             late: Vec::new(),
             scratch: Scratch::default(),
             memo: Memo::default(),
@@ -527,6 +528,8 @@ pub(crate) struct Solver {
     nodes: Arc<[bool]>,
     /// The latest factorizations, the newest first, each for its own late unknowns.
     lus: Vec<Lu>,
+    /// The one of `lus` the last solve used.
+    used: usize,
     /// The late unknowns of the system being solved.
     late: Vec<bool>,
     scratch: Scratch,
@@ -564,6 +567,7 @@ impl Solver {
                 .map(|row| layout.is_node_row(row))
                 .collect(),
             lus: Vec::new(),
+            used: 0,
             late: Vec::new(),
             scratch: Scratch::default(),
             memo: Memo::default(),
@@ -578,12 +582,22 @@ impl Solver {
             system: System::on(Arc::clone(&self.system.pattern)),
             nodes: Arc::clone(&self.nodes),
             lus: self.lus.clone(),
+            used: self.used,
             late: Vec::new(),
             scratch: Scratch::default(),
             memo: Memo::default(),
             work: 0,
             solves: Solves::default(),
         }
+    }
+
+    /// The voltage 1 A into the node at `row` raises it by, in the system last solved.
+    pub(crate) fn resistance(&mut self, row: usize) -> f64 {
+        let newest = &self.lus[self.used].variants[0];
+        let mut b = vec![0.0; self.nodes.len()];
+        b[row] = 1.0;
+        let x = (newest.factors).solve_in(&newest.shape, &b, &mut self.scratch, &mut self.work);
+        x.map_or(0.0, |x| x[row])
     }
 
     /// The system, cleared and loaded with `gmin` for the next stamp.
@@ -688,6 +702,7 @@ impl Solver {
                 0
             }
         };
+        self.used = k;
         let newest = &self.lus[k].variants[0];
         let x = Solution::from(newest.factors.solve_in(
             &newest.shape,
@@ -1077,6 +1092,7 @@ mod tests {
             system: System::on(Arc::new(Pattern::empty(n))),
             nodes: vec![false; n].into(),
             lus: Vec::new(),
+            used: 0,
             late: Vec::new(),
             scratch: Scratch::default(),
             memo: Memo::default(),

@@ -1936,6 +1936,21 @@ impl Session {
                         plan = Plan::rejected(h, error.ratio, error.order);
                         continue;
                     }
+                    // Two transistors that tip each other over do it as fast as their own charge
+                    // lets them. A longer step damps that motion and lands between their two
+                    // states, where a current into a base lowers its voltage. That step is taken
+                    // again, shorter.
+                    let next = &converged.iterate.solution;
+                    let tipping = h > 1
+                        && (self.stores)
+                            .moved_bases(&from.iterate.solution, next)
+                            .any(|base| self.solver.resistance(base) < 0.0);
+                    if tipping {
+                        self.stats.rejections += 1;
+                        self.stats.rejected_iterations += solved;
+                        plan = Plan::rejected(h, f64::INFINITY, error.order);
+                        continue;
+                    }
                     self.stats.landing_iterations += solved;
                     // A drive or a contact changes only where a step starts, so one set of
                     // undriven inputs holds for the whole step.

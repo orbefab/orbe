@@ -106,6 +106,8 @@ cases!(
     motor_pwm_490,
     nano_buzzer,
     nano_max7219_usb_sag,
+    npn_equal_blinkers,
+    npn_gate_delay_latch,
     pwm_miller_60v_inductive,
     relay_coil_other_loop,
     relay_coil_shared_supply,

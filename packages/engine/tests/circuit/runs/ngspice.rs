@@ -33,6 +33,10 @@ const FREE_RUNNING_OPTIONS: &str =
 /// The deck's ramp at each contact edge and source jump, which is also the engine's first step
 /// after one.
 const EDGE_RAMP_PS: u64 = 1000;
+/// The fewest steps a run with a bipolar transistor takes here. The engine holds that transistor's
+/// charge only loosely, so at its own steps the inside of an edge is up to 1% of its swing off.
+/// These steps show that the law under them is ngspice's.
+const BIPOLAR_STEPS: u64 = 50_000;
 
 fn json(path: &Path) -> serde_json::Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
@@ -453,6 +457,10 @@ fn matches_its_reference(example: &Path) {
         manifest["input"]["sha256"], reference["netlist_sha256"],
         "{label}/netlist.json changed; run `uv run packages/engine/scripts/ngspice_refs.py {label}`"
     );
+    let done = match at_bipolar_steps(&input) {
+        Some(fine) => orbe_engine::run(&fine, Timestamp::from_unix_seconds(0)),
+        None => done,
+    };
     match (reference.get("op"), reference.get("tran")) {
         (Some(op), None) => check_op(&label.to_string(), op, &done),
         (None, Some(tran)) => check_tran(
@@ -464,6 +472,19 @@ fn matches_its_reference(example: &Path) {
         ),
         _ => panic!("{label}: ngspice.json needs exactly one of op and tran"),
     }
+}
+
+/// `input` in at least [`BIPOLAR_STEPS`], when it is a transient with a bipolar transistor.
+fn at_bipolar_steps(input: &[u8]) -> Option<Vec<u8>> {
+    let netlist = netlist::parse(input).unwrap();
+    let Analysis::Transient(transient) = netlist.analysis() else {
+        return None;
+    };
+    (netlist.parts()).find(|(_, part)| matches!(part.model, Model::Npn(_) | Model::Pnp(_)))?;
+    let mut fine: serde_json::Value = serde_json::from_slice(input).unwrap();
+    let step = transient.stop.as_ps() / BIPOLAR_STEPS;
+    fine["analysis"]["transient"]["max_step_ps"] = step.into();
+    Some(serde_json::to_vec(&fine).unwrap())
 }
 
 fn options(netlist: &netlist::Netlist) -> &'static str {

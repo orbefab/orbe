@@ -16,7 +16,7 @@ use crate::netlist::{Model, Netlist};
 
 use crate::element;
 use crate::mna::{Layout, Node, Solution};
-use crate::newton::{ABSTOL, Integration, RELTOL, VNTOL};
+use crate::newton::{ABSTOL, Integration, RELTOL, VNTOL, voltage_settled};
 
 /// The share of its range a store's state may be off by on one step. On a decay BDF2's error
 /// has one sign on every step, so the errors of the few hundred steps of a swing add up. At this
@@ -24,7 +24,7 @@ use crate::newton::{ABSTOL, Integration, RELTOL, VNTOL};
 const SHARE: f64 = 1e-7;
 
 /// The charge a device's capacitance may be off by on one step, as SPICE's `chgtol`, up to
-/// [`DEVICE_SHARE`] of its range. A junction or a gate of a few picofarads that swings is then
+/// [`DEVICE_SHARE`] of its range. A gate of a few picofarads that swings is then
 /// held to its charge and not to Newton's 1 nV.
 const CHGTOL: f64 = 2e-16;
 
@@ -37,7 +37,7 @@ const CHGTOL: f64 = 2e-16;
 /// The share is of the store's own range, as the bound is of each reading's own span. A floor
 /// in volts on a store that has barely moved left a 1 fF gate and a 100 pF one that swing
 /// 1.5 mV outside the bound, and a floor that is a share of the level left a 1.5 mV swing at
-/// 5 V outside it. So an idle junction that ripples a few microvolts is held to about 1 nV.
+/// 5 V outside it. So an idle gate that ripples a few microvolts is held to about 1 nV.
 const DEVICE_SHARE: f64 = 3e-6;
 
 /// How long, in ps, a device capacitance whose slope a chip's or a core's edge moved is held to
@@ -58,11 +58,26 @@ const ANSWER_PS: u64 = 5_000_000;
 /// capacitance on its rail by a hair, and a circuit that times itself on that rail would then be
 /// held to its charge on nearly every step. The 100 pF ring on an NE555's 5 V rail behind
 /// 10 mohm moves at most 5.1e-4 of its range at an edge, and held to its charge after them it
-/// left ngspice 1.8 times as far in 5 ms. A 2N2222 base 1 kohm from a Nano's pin moves at
-/// least 6.4 times its range. At this share the ring stays 200 times under it, and a BSS138
-/// shifter keeps all but 2% of the steps the floor saves. At 1 it kept all but 8%, since its
+/// left ngspice 1.8 times as far in 5 ms. At this share the ring stays 200 times under it, and a
+/// BSS138 shifter keeps all but 2% of the steps the floor saves. At 1 it kept all but 8%, since its
 /// unused channels, which only ripple with the bus, move 0.1 to 1 of their small ranges.
 const ANSWER_SHARE: f64 = 0.1;
+
+/// What a bipolar transistor's junction capacitance may be off by on one step of up to
+/// [`JUNCTION_PS`]: this many volts, plus this share of its range. No reading shows the charge of
+/// a few picofarads, and held to microvolts it took most of the steps of a circuit that switches
+/// one, 170 an edge on a 2N2222.
+///
+/// It still bounds the step, because a circuit can live by that charge. A pulse as wide as three
+/// inverters' own delay sets a latch, and three inverters in a ring oscillate on it. With no
+/// bound the steps passed over both.
+const JUNCTION: f64 = 0.05;
+
+/// The longest step, in ps, that may be off by all of [`JUNCTION`]. A longer one may be off by as
+/// much less as it is longer, so an error is large only for as long as nobody reads it. Without
+/// this the slow tail of an LED that a transistor turned off read 2.7% high for tens of
+/// microseconds, over the reading bar.
+const JUNCTION_PS: u64 = 10_000;
 
 /// A capacitor or an inductor. A capacitor's state is the voltage across it, and its slope
 /// times its capacitance is its current. An inductor's state is its current, and its slope times
@@ -82,6 +97,9 @@ struct Store {
     charge: f64,
     /// The index of the part the store is in, in netlist order.
     part: usize,
+    /// On a bipolar transistor's junction, which is held to [`JUNCTION`], its index there: 0 on
+    /// `CJE`, from the inner base to the inner emitter, and 1 on `CJC`.
+    junction: Option<usize>,
     /// Newton's floor on the flow: `ABSTOL`, or for capacitors in parallel the floor of the one
     /// that carries the largest share of their current, over that share.
     abstol: f64,
@@ -164,8 +182,12 @@ impl Store {
         }
     }
 
-    /// `SHARE` of the range `lo` to `hi` plus the floor.
-    fn tolerance(&self, (lo, hi): (f64, f64), answers: bool) -> f64 {
+    /// `SHARE` of the range `lo` to `hi` plus the floor, or what [`JUNCTION`] allows a step of `h`
+    /// seconds.
+    fn tolerance(&self, (lo, hi): (f64, f64), answers: bool, h: f64) -> f64 {
+        if self.junction.is_some() {
+            return JUNCTION * (1.0 + (hi - lo)) * (seconds(JUNCTION_PS) / h).min(1.0);
+        }
         SHARE * (hi - lo) + self.floor(hi - lo, answers)
     }
 
@@ -200,6 +222,7 @@ impl Stores {
             if parallel.is_some_and(|parallel| !parallel.first) {
                 continue;
             }
+            let junction = matches!(part.model, Model::Npn(_) | Model::Pnp(_));
             for cap in element::Device::charges(&part.model) {
                 let (size, abstol) = match parallel {
                     None => (cap.farad, ABSTOL),
@@ -215,6 +238,7 @@ impl Stores {
                         _ => CHGTOL,
                     },
                     part: id.index(),
+                    junction: junction.then_some(cap.k),
                     abstol,
                 });
             }
@@ -228,11 +252,30 @@ impl Stores {
                     inductor: true,
                     charge: 0.0,
                     part: id.index(),
+                    junction: None,
                     abstol: ABSTOL,
                 });
             }
         }
         Stores { stores }
+    }
+
+    /// The row of each bipolar transistor's inner base whose junction to the emitter moved
+    /// between `from` and `to` by more than Newton settles it to.
+    pub(crate) fn moved_bases<'s>(
+        &'s self,
+        from: &'s Solution,
+        to: &'s Solution,
+    ) -> impl Iterator<Item = usize> + 's {
+        self.stores.iter().filter_map(|store| match store.ends {
+            [Node::Row(base), _]
+                if store.junction == Some(0)
+                    && !voltage_settled(store.volts(from), store.volts(to)) =>
+            {
+                Some(base)
+            }
+            _ => None,
+        })
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -285,7 +328,7 @@ impl Stores {
             .zip(ranges.spans.iter().zip(&ranges.until))
             .enumerate()
         {
-            let tolerance = store.tolerance(range, at.as_ps() < until);
+            let tolerance = store.tolerance(range, at.as_ps() < until, 0.0);
             let decays = tolerance / store.slope(held).abs();
             // A store allows at least `decays`, so one at or past the shortest yet is not it.
             if decays >= seconds {
@@ -542,7 +585,7 @@ fn error_with(
             }
         };
         let answers = at.as_ps() < until;
-        let tolerance = store.tolerance((lo.min(x), hi.max(x)), answers) + store.moved(moved);
+        let tolerance = store.tolerance((lo.min(x), hi.max(x)), answers, h) + store.moved(moved);
         let over = error.abs() / tolerance;
         if over > ratio {
             worst = Some(k);
@@ -582,6 +625,7 @@ mod tests {
                 inductor: false,
                 charge: CHGTOL,
                 part: 0,
+                junction: None,
                 abstol: ABSTOL,
             }],
         }
@@ -705,6 +749,7 @@ mod tests {
             inductor: false,
             charge,
             part: 0,
+            junction: None,
             abstol: ABSTOL,
         };
         let near = |got: f64, want: f64| (got - want).abs() <= 1e-9 * want;
@@ -738,6 +783,7 @@ mod tests {
             inductor: false,
             charge,
             part: 0,
+            junction: None,
             abstol: ABSTOL,
         };
         let stores = Stores {

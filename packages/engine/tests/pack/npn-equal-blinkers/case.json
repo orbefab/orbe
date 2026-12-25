@@ -1,0 +1,57 @@
+{
+  "covers": "Two equal blinkers of two 2N2222s each on one 5 V supply, so all four transistors tip over in the same steps. Each LED has too small a resistor. Which of them warn about their power, and when, rests on every side taking its turn. A check that asks the whole circuit whether it tips cancels between equal copies.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the check that catches transistors tipping over inside a long step."
+  },
+  "warnings": [
+    {
+      "code": "rating.current",
+      "refs": [
+        "#led12.i"
+      ]
+    },
+    {
+      "code": "rating.current",
+      "refs": [
+        "#led17.i"
+      ]
+    },
+    {
+      "code": "rating.current",
+      "refs": [
+        "#led2.i"
+      ]
+    },
+    {
+      "code": "rating.current",
+      "refs": [
+        "#led7.i"
+      ]
+    },
+    {
+      "code": "rating.power",
+      "refs": [
+        "#led17.p"
+      ]
+    },
+    {
+      "code": "rating.power",
+      "refs": [
+        "#led7.p"
+      ]
+    },
+    {
+      "code": "rating.power",
+      "refs": [
+        "#led12.p"
+      ]
+    },
+    {
+      "code": "rating.power",
+      "refs": [
+        "#led2.p"
+      ]
+    }
+  ]
+}
