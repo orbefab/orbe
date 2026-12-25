@@ -316,21 +316,6 @@ pub(crate) struct System {
 // The stamps and Newton's loop call these on each iteration. Each small one is `#[inline]`, so
 // they inline it wherever the crate's code units split.
 impl System {
-    /// The stamped coefficient of column `col` on row `row`. Tests read the regulator's input column.
-    #[cfg(test)]
-    pub(crate) fn term(&self, row: usize, col: usize) -> f64 {
-        let on = self
-            .pattern
-            .slot(row, col)
-            .map_or(0.0, |slot| self.values[slot]);
-        let off = self
-            .off
-            .iter()
-            .filter(|e| (e.0, e.1) == (row, col))
-            .map(|e| e.2);
-        on + off.sum::<f64>()
-    }
-
     /// No entry yet. `reset` loads `gmin` before each stamp.
     pub(crate) fn new(layout: &Layout) -> System {
         System::on(Arc::new(Pattern::empty(layout.size())))

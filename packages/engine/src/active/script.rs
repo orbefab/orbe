@@ -426,6 +426,3 @@ pub(crate) fn pulls(mut chip: Chip, up: Option<f64>, down: Option<f64>) -> Chip 
     script(&mut chip).pulled[0] = down.is_some();
     chip
 }
-
-#[cfg(test)]
-mod tests {}

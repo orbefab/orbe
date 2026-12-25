@@ -30,15 +30,6 @@ pub(crate) struct Mode {
     pub(crate) lsb_first: bool,
 }
 
-impl Mode {
-    /// Mode 0, most significant bit first.
-    pub(crate) const ZERO: Mode = Mode {
-        cpol: false,
-        cpha: false,
-        lsb_first: false,
-    };
-}
-
 /// A target on the pins. CS falling starts a transaction. Each sample edge takes a MOSI bit, and
 /// each other SCLK edge shifts out the next MISO bit, asking for the next byte when a whole one
 /// came in. With `cpha` false CS falling also asks for the first byte and puts out its first bit,
