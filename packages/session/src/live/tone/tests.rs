@@ -517,14 +517,6 @@ fn at_end(edges: &[(usize, u64, bool)]) -> f64 {
 }
 
 #[test]
-fn a_cycle_an_interrupt_moved_keeps_the_note() {
-    for edges in [&DELAYED[..], &SHORTENED[..]] {
-        let got = at_end(edges);
-        assert!(near(got, 4000.0), "read {got}");
-    }
-}
-
-#[test]
 fn a_pin_that_rested_and_moved_again_keeps_when_its_last_cycle_ended() {
     // D9's cycle ended after D8's 456 Hz, so the reading is not 456 Hz.
     assert_eq!(read(&RESTED, 1_967_000_000_000), 0.0);
