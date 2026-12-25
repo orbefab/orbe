@@ -368,6 +368,24 @@ fn a_resistor_on_the_ground_side_of_a_large_capacitor_holds_its_surge_down() {
     }
 }
 
+/// A capacitor from ground to a negative rail, which a source behind its own resistance holds
+/// below ground, surges as one on a positive rail does.
+#[test]
+fn a_large_capacitor_on_a_negative_rail_warns_of_its_surge() {
+    for (ohm, warns) in [(0.5, true), (1000.0, false)] {
+        let source = r#"{ "name": "v2", "kind": "voltage_source", "pins": { "p": "mid", "n": "neg" },
+            "voltage": { "value": 9.0, "unit": "V" } }"#;
+        let parts = [ohms("r1", "mid", "gnd", ohm), source.to_string()].join(",");
+        let json = with_no_initial(&netlist(", \"mid\", \"neg\"", &parts), 1000e-6);
+        let mut json: Value = serde_json::from_str(&json).unwrap();
+        let all = json["parts"].as_array_mut().unwrap();
+        let c1 = all.iter_mut().find(|part| part["name"] == "c1").unwrap();
+        c1["pins"] = serde_json::json!({ "a": "gnd", "b": "neg" });
+        let found = surges(simulate(&json.to_string()).diagnostics());
+        assert_eq!(found == ["#c1"], warns, "{ohm} ohm: {found:?}");
+    }
+}
+
 const RAIL_V: f64 = 5.0;
 /// The second rail, 10 uV over the first.
 const RAIL_HIGH_V: f64 = 5.00001;
