@@ -330,6 +330,23 @@ fn twi_slave_is_refused_and_a_master_is_quiet() {
     quiet.extend(sts(16, TWCR));
     quiet.push(spin());
     assert_eq!(refused(&quiet), None);
+    // Wire's reset after a timeout loads TWAR and stores it back, which stays quiet. A store of
+    // the reset value with no load of its own, as `Wire.begin(127)` makes, or of another
+    // address after a load, is refused.
+    let restore = [lds(17, TWAR), sts(17, TWAR)].concat();
+    let begin = |address: u16| [vec![ldi(16, address << 1)], sts(16, TWAR).to_vec()].concat();
+    let after_twcr = |rest: &[Vec<u16>]| {
+        let mut words = vec![ldi(16, 0x45)];
+        words.extend(sts(16, TWCR));
+        words.extend(rest.concat());
+        words.push(spin());
+        refused(&words)
+    };
+    let slave = Some(setting("TWI", "slave"));
+    assert_eq!(after_twcr(&[restore.clone(), restore.clone()]), None);
+    assert_eq!(after_twcr(&[begin(127)]), slave);
+    assert_eq!(after_twcr(&[restore, begin(127)]), slave);
+    assert_eq!(after_twcr(&[lds(17, TWAR).to_vec(), begin(8)]), slave);
     // Writing TWAR or TWAMR without TWEA | TWEN stays quiet.
     assert_eq!(refused(&store(TWAR, 0x84)), None);
     assert_eq!(refused(&store(TWAMR, 0x04)), None);

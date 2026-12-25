@@ -83,10 +83,13 @@ impl Bus {
     }
 
     /// A load of `addr` is one [`Self::gap_load`] checks, so it never runs inside a free run:
-    /// `ACSR` while the comparator is on and nothing is refused yet.
+    /// `ACSR` while the comparator is on, and `TWAR`, each while nothing is refused yet.
     #[inline(always)]
     pub(super) fn gap_watched_load(&self, addr: u16) -> bool {
-        addr == ACSR && self.gaps.on && self.gaps.refusal.is_none() && self.comparator_on()
+        matches!(addr, ACSR | TWAR)
+            && self.gaps.on
+            && self.gaps.refusal.is_none()
+            && (addr == TWAR || self.comparator_on())
     }
 
     pub(crate) fn refusal(&self) -> Option<Refusal> {
@@ -176,8 +179,14 @@ impl Bus {
     /// comparator off. So the load waits: a store that sets `ACD` within [`ACSR_RMW_CYCLES`]
     /// clears it, and a second load, a store that leaves `ACD` clear, or the bound passing
     /// refuses it, stamped at the load.
+    ///
+    /// A load of `TWAR` is kept for [`Self::check_twi_slave`].
     #[cold]
-    pub(super) fn gap_load(&mut self, core: &Core) {
+    pub(super) fn gap_load(&mut self, core: &Core, addr: u16) {
+        if addr == TWAR {
+            self.gaps.twar_read = Some(self.io_byte(TWAR));
+            return;
+        }
         if let Some((_, refusal)) = self.gaps.acsr_read {
             self.gaps.refuse(refusal);
             return;
@@ -368,7 +377,7 @@ impl Bus {
                 }
             }
             TWAR => {
-                self.gaps.twar_set = true;
+                self.gaps.twar_set |= self.gaps.twar_read.take() != Some(value);
                 self.check_twi_slave(cycle, pc);
             }
             TWAMR => {
@@ -387,7 +396,9 @@ impl Bus {
     /// address (masked by `TWAMR`), and the general call when `TWGCE` is set, as a slave. The
     /// model has no slave modes, so nothing answers. Wire's master sets both bits in `TWCR` and
     /// leaves `TWAR` at its reset value and `TWAMR` at 0, so a refusal asks for a firmware `TWAR`
-    /// store or a nonzero `TWAMR` mask too.
+    /// store or a nonzero `TWAMR` mask too. Wire's reset after a timeout, `twi_handleTimeout`,
+    /// loads `TWAR` and stores the same byte back, which claims no address. `Wire.begin(127)`
+    /// stores the reset value with no load before it, so it is a claim.
     fn check_twi_slave(&mut self, cycle: u64, pc: u16) {
         const TWEA: u8 = 1 << 6;
         const TWEN: u8 = 1 << 2;

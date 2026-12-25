@@ -171,7 +171,7 @@ impl orbe_avr::Bus for Bus {
         if let Some(index) = io_index(addr) {
             self.note_read(index);
             if self.gap_watched_load(addr) {
-                self.gap_load(core);
+                self.gap_load(core, addr);
             }
             return self.load_io(index);
         }
