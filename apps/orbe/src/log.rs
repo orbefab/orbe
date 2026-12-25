@@ -34,8 +34,7 @@ use crate::{count, project_file, sources, verdict};
 use secrets::Secrets;
 pub(crate) use show::log;
 
-/// Past this many bytes the oldest entries go. A long day with an agent takes some 10 MB, most
-/// of it pictures, so this holds weeks, and a project folder still copies in a moment.
+/// Past this many bytes the oldest entries go. A long day takes some 10 MB, most of it pictures.
 const MOST_BYTES: u64 = 100_000_000;
 
 /// Past this many entries the oldest go too, since each command lists them.
