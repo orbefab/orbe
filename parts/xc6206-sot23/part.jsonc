@@ -35,5 +35,6 @@
   },
   "not_simulated": [
     { "what": "foldback", "why": "A real XC6206 folds its current back to about 100 mA into a short, and the simulated limit stays flat at 200 mA." },
+    { "what": "damage from reverse current", "pins": ["VOUT"], "why": "The sheet allows VOUT at most 0.3 V over VIN and gives no safe reverse current, so orbe warns only of the heat of current fed back." },
   ],
 }

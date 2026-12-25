@@ -29,5 +29,8 @@
     },
     "pins": { "in": "IN", "out": "OUT", "gnd": "GND" },
   },
-  "not_simulated": [{ "what": "enable and noise bypass", "pins": ["ON_OFF", "BYPASS"], "why": "The real LP2985 uses this pin to switch off or to filter its noise, and the simulated regulator is always on and has neither pin." }],
+  "not_simulated": [
+    { "what": "enable and noise bypass", "pins": ["ON_OFF", "BYPASS"], "why": "The real LP2985 uses this pin to switch off or to filter its noise, and the simulated regulator is always on and has neither pin." },
+    { "what": "damage from reverse current", "pins": ["OUT"], "why": "Current fed back into OUT can damage a real LP2985. Its sheet gives no safe amount, so orbe warns only of the heat." },
+  ],
 }

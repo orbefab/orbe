@@ -383,6 +383,7 @@
   "load": { "fqbn": "arduino:avr:uno", "arduino_ide": "Arduino Uno" },
   "not_simulated": [
     { "what": "VIN", "pins": ["VIN"], "why": "The real Uno feeds VIN from its barrel jack, or from USB through the 5 V regulator's own diode, and the simulated VIN is unpowered." },
+    { "what": "damage from reverse current", "pins": ["3V3"], "why": "5 V fed into 3V3 runs back through the real LP2985 and can damage it, and orbe warns only of that regulator's heat." },
     { "what": "Q1", "why": "A 0.1286 ohm resistor stands in for Q1, the always-on USB switch, so Q1's own current, power and gate voltage are not read." },
     { "what": "Q1's ratings", "why": "Q1's 2 A and 0.5 W ratings never warn, though the USB host's 500 mA rating still warns first on an overload." },
     { "what": "Q1 beyond ratings", "pins": ["5V"], "why": "Beyond USB's rated 4.75 to 5.25 V and 500 mA, Q1's drop would change while its stand-in keeps 0.1286 ohm, so 5V can read high." },
