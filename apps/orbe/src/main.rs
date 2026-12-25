@@ -495,9 +495,6 @@ fn main() -> ExitCode {
             std::panic::resume_unwind(panic);
         }
     };
-    if !log::keeps() {
-        return code;
-    }
     // An `ExitCode` does not give its number.
     let number = (0..=u8::MAX).find(|number| ExitCode::from(*number) == code);
     ExitCode::from(log::end(number.unwrap_or(FAILED)))

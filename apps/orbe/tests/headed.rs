@@ -802,7 +802,7 @@ fn the_log_keeps_each_gesture_on_a_page_once() {
     wait_until("the page's press ends", || entries().len() == 9);
     let want = [
         "ok page: pressed @btn1, t=0s to 0.1s",
-        "ok page: moved @joy.x.position from 0.5 to 0.9 and back and moved @joy.y.position from 0.5 to 0.2, t=0.1s",
+        "ok page: moved @joy.x.position from 0.5 to 0.9 and back, moved @joy.y.position from 0.5 to 0.2, t=0.1s",
         "ok page: moved @joy.x.position from 0.5 to 0.7, t=0.1s",
         "ok page: set @joy.x.position to 0.1, t=0.1s",
         "refused page: set @joy.x.position to 7.0, ",

@@ -440,7 +440,7 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 /// Whether a log keeps the command this process runs.
-pub(crate) fn keeps() -> bool {
+fn keeps() -> bool {
     running().is_some()
 }
 

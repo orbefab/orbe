@@ -181,7 +181,7 @@ fn deed(entry: &Value) -> String {
                 (from, Value::Null) => format!("moved {name} from {from} to {}", moved["to"]),
                 (from, _) => format!("moved {name} from {from} to {} and back", moved["to"]),
             });
-            moved.collect::<Vec<_>>().join(" and ")
+            moved.collect::<Vec<_>>().join(", ")
         }
         other => format!("pressed {other}"),
     };
@@ -348,10 +348,8 @@ fn timeline(folder: &Folder, rows: &[Row], all: bool, json: bool) -> ExitCode {
     let (size, dir) = (size(&bytes), folder.dir.display());
     let first = gone + 1;
     let mut head = format!("log {state}, entries {first} to {last}, {size}, in {dir}\n");
-    let _ = writeln!(
-        head,
-        "`orbe log <number>` prints one whole. Times are UTC{offset}"
-    );
+    let how = "`orbe log <number>` prints one whole";
+    let _ = writeln!(head, "{how}. Times are UTC{offset}");
     // Room for the line on the older ones too.
     let mut room = out::MOST.saturating_sub(head.chars().count() + 100);
     let mut shown = Vec::new();
@@ -438,16 +436,18 @@ fn whole(folder: &Folder, row: &Row, json: bool) -> ExitCode {
     println!("$ {}", did(entry));
     answer(entry).lines().for_each(|line| println!("{line}"));
     if !files.is_empty() {
-        println!("kept in {}, as the command found them:", kept_in.display());
+        println!(
+            "kept in {}, beside the parts --json lists:",
+            kept_in.display()
+        );
     }
     let pictures = entry["pictures"].as_array().into_iter().flatten();
     let pictures = pictures.map(|picture| (picture["file"].as_str().unwrap_or_default(), picture));
     let files = files.iter().map(|(name, file)| (name.as_str(), file));
-    for (name, file) in files.chain(pictures) {
-        println!(
-            "  {name}  {}",
-            file["kept"].as_str().unwrap_or("only its size")
-        );
+    let own = files.filter(|(name, _)| !name.starts_with("parts/"));
+    for (name, file) in own.chain(pictures) {
+        let kept = file["kept"].as_str().unwrap_or("only its size");
+        println!("  {name}  {kept}");
     }
     ExitCode::SUCCESS
 }
