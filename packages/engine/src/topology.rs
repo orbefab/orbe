@@ -335,7 +335,7 @@ pub(crate) fn scene_part(name: &Name) -> &str {
 }
 
 /// The supply pins of a chip that runs firmware, with their nets. `None` for any other chip.
-pub(crate) fn firmware_supply(chip: &Chip) -> Option<Vec<(&'static str, NetId)>> {
+fn firmware_supply(chip: &Chip) -> Option<Vec<(&'static str, NetId)>> {
     match chip {
         Chip::Atmega328p(mcu) => Some(mcu.supply_pins()),
         Chip::Esp32(mcu) => Some(mcu.supply_pins()),

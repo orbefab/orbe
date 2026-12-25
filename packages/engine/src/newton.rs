@@ -548,12 +548,6 @@ pub(crate) fn newton(
     })
 }
 
-/// TRIAL: prints what still moves in a stalled call, under `ORBE_T_TRACE`.
-fn trace() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("ORBE_T_TRACE").is_some())
-}
-
 /// [`newton`], untimed.
 fn solve(
     circuit: &Circuit,
@@ -567,12 +561,7 @@ fn solve(
     let mut offender = None;
     // The junction voltages of the iterate before last, whose space the next ones reuse.
     let mut spare = Vec::new();
-    let trace = trace();
-    let mut kept: Vec<(Vec<f64>, Option<Offender>)> = Vec::new();
     for iteration in 1..=budget {
-        if trace && iteration + 8 > budget {
-            kept.push((iterate.solution.components().to_vec(), offender));
-        }
         let system = solver.reset(layout, conditions.gmin);
         stamp(circuit, system, conditions, &iterate);
         // A linear circuit's systems repeat whenever its sources, contacts, drives, step and
@@ -661,19 +650,6 @@ fn solve(
             }
             None => Offender::Row(worst_row),
         });
-    }
-    if trace {
-        eprintln!("STALL at {:?} gmin {:e} scale {}", conditions.at, conditions.gmin, conditions.source_scale);
-        for row in 0..layout.size() {
-            let values: Vec<f64> = kept.iter().map(|(x, _)| x[row]).collect();
-            let last = values[values.len() - 1];
-            if values.iter().any(|v| (v - last).abs() > 1e-9 + 1e-6 * last.abs()) {
-                let text: Vec<String> = values.iter().map(|v| format!("{v:.5e}")).collect();
-                eprintln!("  {:<34} {}", layout.describe(&circuit.netlist, row).to_string(), text.join(" "));
-            }
-        }
-        let who: Vec<String> = kept.iter().filter_map(|(_, o)| Some(o.as_ref()?.describe(circuit).to_string())).collect();
-        eprintln!("  offenders {}", who.join(" "));
     }
     Err(Failure::Stalled(Stall {
         iterations: budget,

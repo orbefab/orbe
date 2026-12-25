@@ -4,7 +4,7 @@
   "format": 5, "part": "usb-host-5v", "version": "0.1.0", "title": "USB host port 5 V (internal)", "license": "MIT OR Apache-2.0",
   "summary": "Unlisted 5 V VBUS source of the USB host port at the far end of a USB cable part.",
   "tags": ["usb", "host", "5v", "power"],
-  "docs": { "USB 2.0 specification": null },
+  "docs": { "USB 2.0 specification": null, "TI TPS20xxB (SLVS514)": "https://www.ti.com/lit/ds/symlink/tps2041b.pdf" },
   "real": { "generic": true, "maker": null, "number": null, "datasheet": "USB 2.0 specification" },
   "pins": { "VBUS": [1], "GND": [2] },
   "model": {

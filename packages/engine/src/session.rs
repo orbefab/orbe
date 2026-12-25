@@ -147,9 +147,6 @@ pub(crate) const BUDGET: Budget = Budget {
 
 /// The whole state a step starts from. Replaced, never mutated, on accept. A retry, a
 /// rejected step or a probe only reads it.
-/// Volt. An ATmega328P leaves its power-on reset at 1.4 V typical, DS40002061B Table 29-11.
-const POWER_ON_V: f64 = 1.4;
-
 #[derive(Clone)]
 pub(crate) struct Accepted {
     pub(crate) at: Time,
@@ -889,27 +886,9 @@ impl Session {
         found
     }
 
-    /// Whether a chip the wiring says no source feeds has its supply in the run.
+    /// Whether a chip the wiring says no source feeds has started its program, so it had a supply.
     fn supplied_after_all(&self, warning: &Diagnostic) -> bool {
-        let Diagnostic::NoSupply { part, .. } = warning else {
-            return false;
-        };
-        let row = match &self.state {
-            State::Running { accepted, .. } => &accepted.row,
-            State::Ended { row, .. } => row,
-        };
-        let netlist = &self.circuit.netlist;
-        netlist.parts().any(|(_, chip)| {
-            let crate::netlist::Model::Chip(model) = &chip.model else {
-                return false;
-            };
-            Ref::Part(chip.name.clone()) == *part
-                && crate::topology::firmware_supply(model).is_some_and(|supply| {
-                    supply
-                        .iter()
-                        .all(|&(_, net)| row[self.columns.net(net)].get() >= POWER_ON_V)
-                })
-        })
+        matches!(warning, Diagnostic::NoSupply { part, .. } if !self.never_started().contains(part))
     }
 
     /// Each held reading within the near band of a part's limit through the last accepted step,
