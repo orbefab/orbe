@@ -239,6 +239,10 @@ Each leg must be positive, and its reciprocal must be finite, the same check as 
 
 `series_resistance` is optional. When present, it is a value in `ohm` that follows the resistance rules (greater than 0, finite reciprocal). The source then sets `V(p) - V(n) = voltage + series_resistance * i`, where `i` is the branch current entering `p` and leaving `n` (so sourcing current out of `p` drops the terminal voltage by `series_resistance * |i|`). A value of 0 or below is `netlist.value` with rule `positive` on `series_resistance`, and a wrong unit is `netlist.unit` on that field.
 
+`current_limit` is optional, a value in `A` greater than 0. It is the most the source gives out of `p`, as a USB port's power switch does. Under a heavier load it holds that current and its voltage falls. With `L` the limit and `sp` as in [Linear regulator](#linear-regulator), `V(p) - V(n)` is `0.5 V * sp((-i - L) / (1e-3 * L))` under the voltage above, so a short across 5 V draws about 1% more than `L`. Current into `p` has no limit. A source without the field gives any current.
+
+`output_capacitor` is optional, the capacitor a supply holds across its own output. It is an object with `capacitance` in `F` and `series_resistance` in `ohm`, both greater than 0, with the law of a [capacitor](#capacitor) whose `initial` is `null`. It carries what a load draws past `current_limit` for as long as its charge lasts. Its current is its own, so `i`, `p` and `ratings.current` leave it out.
+
 `p` and `n` must be on two nets. A source with both on one net is `net.short`, an error, because no solve can hold one net apart from itself.
 
 `ratings` is optional. When present it holds `current`, the most the supply delivers, which bounds `|i|`. A netlist without the object leaves the source unrated, as one written before sources had ratings does. See [Ratings](#ratings).

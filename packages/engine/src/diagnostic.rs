@@ -2548,7 +2548,8 @@ pub enum Diagnostic {
     /// A rating is a peak rating, or a [sustained rating](#sustained-ratings), RMS or mean as its
     /// basis says, which can also be [over now](#over-now). When the rating sets `"characterized":
     /// true`, the warning names the load its sheet characterizes rather than a rating, and `data`
-    /// includes `"characterized": true`.
+    /// includes `"characterized": true`. For a voltage source with a `current_limit` the warning
+    /// says how to feed the circuit, and `data` includes `"limited": true`.
     ///
     /// `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample`
     /// and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the
@@ -2659,10 +2660,10 @@ pub enum Diagnostic {
     ///
     /// A voltage source with `ratings.current` names its current, `#<part>.i`, over that rating.
     /// The host source inside each of the catalog's USB cables carries 0.5 A, the most a high-power
-    /// USB 2.0 function draws (Table 7-7, `ICCHPF`). A 2.5 ohm load from a Nano's 5V to its GND
-    /// draws 1.8 A through the board's USB Schottky from a cable `usb` mated into the board's
-    /// socket, so `#usb__host.i` is over, and so is `#nano__diode.i`, the Schottky's own 0.5 A
-    /// average forward current.
+    /// USB 2.0 function draws (Table 7-7, `ICCHPF`), and holds its `current_limit` under a heavier
+    /// load. A 2.5 ohm load from a Nano's 5V to its GND draws that much through the board's USB
+    /// Schottky from a cable `usb` mated into the board's socket, so `#usb__host.i` is over, and so
+    /// is `#nano__diode.i`, the Schottky's own 0.5 A average forward current.
     ///
     /// An `atmega328p` with `ratings.pin_current` names each port pin whose RMS reading is over it,
     /// such as `#u1.pin.PB1`. A pin's current is the current out of the pin into the circuit,
@@ -3302,6 +3303,9 @@ pub struct Excursion {
     pub characterized: bool,
 }
 
+    /// True for the current of a `voltage_source` with a `current_limit`, a supply such as a USB
+    /// port that holds its current and not its voltage. The message then says what to do.
+    pub limited: bool,
 /// One pin outside its rated voltage window, merged over the whole run. Volts are over the
 /// chip's ground pin, or over `over`.
 #[derive(Clone, Debug, PartialEq)]
@@ -5637,6 +5641,11 @@ impl Diagnostic {
                 }
                 data
             }
+                if excursion.limited
+                    && let Some(map) = data.as_object_mut()
+                {
+                    map.insert("limited".into(), serde_json::json!(true));
+                }
             Diagnostic::RatingVoltage(excursion) => {
                 let mut data = serde_json::json!({
                     "high": excursion.high,
@@ -5793,6 +5802,9 @@ pub(crate) fn number_text(value: f64) -> String {
 
 fn over_rating(
     excursion: &Excursion,
+/// What a rating message of a [`limited`](Excursion::limited) supply ends with.
+pub const LIMITED_SUPPLY: &str = "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds";
+
     unit: &str,
     namer: &dyn Fn(&Ref) -> String,
     time: &dyn Fn(u64) -> String,
@@ -5808,6 +5820,7 @@ fn over_rating(
         characterized,
         ..
     } = excursion;
+        limited,
     let quantity = namer(quantity);
     let value = |v: f64| format!("{} {unit}", significant_text(v));
     let bound = if *characterized {
@@ -5815,7 +5828,8 @@ fn over_rating(
     } else {
         format!("over its {} rating", value(*limit))
     };
-    let rating = format!("{bound}{}", for_time(time, *over_ps));
+    let advice = if *limited { LIMITED_SUPPLY } else { "" };
+    let rating = format!("{bound}{}{advice}", for_time(time, *over_ps));
     match (basis, held_ps) {
         (_, Some(held)) => format!(
             "{quantity} is {} now, {bound}; it warns if held about {}",

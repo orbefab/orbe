@@ -109,6 +109,7 @@ fn samples() -> Vec<Diagnostic> {
             sample: 0.5,
             held_ps: None,
             characterized: false,
+            limited: false,
         })),
         Diagnostic::RatingPower(Box::new(Excursion {
             quantity: "#r1.p".parse().unwrap(),
@@ -124,6 +125,7 @@ fn samples() -> Vec<Diagnostic> {
             sample: 3.25,
             held_ps: None,
             characterized: false,
+            limited: false,
         })),
         Diagnostic::NetlistSchedule {
             part: part("sw1"),
@@ -993,6 +995,7 @@ fn a_rating_over_now_names_its_sample_and_how_long_it_would_hold() {
         sample: 0.9894505454260112,
         held_ps: std::num::NonZeroU64::new(578_337_123),
         characterized: false,
+        limited: false,
     }));
     assert!(now.over_now());
     assert_eq!(

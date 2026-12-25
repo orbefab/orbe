@@ -12,7 +12,7 @@
   "buy": [
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/62", "checked": "2026-12-17" }
   ],
-  "uses": { "usb-host-5v": "0.1.0" },
+  "uses": { "usb-host-5v": "0.1.1" },
   "pins": { "VBUS": [1], "DM": [2], "DP": [3], "GND": [4] },
   "parts": {
     "host": { "type": "usb-host-5v" }, // the host port at the cable's far end
@@ -29,8 +29,8 @@
   "mate": { "kind": "usb-b", "as": "plug", "at": [0, 0, 7.05], "rotate": [0, 90, 0] },
   "not_simulated": [
     { "what": "USB data", "pins": ["DM", "DP"], "why": "The real cable carries USB data, and the simulated one carries only the host's 5 V, so this pin does nothing." },
-    { "what": "cable resistance", "why": "A real cable's wires drop VBUS under load, and the simulated cable gives the board the host's 5 V at any current." },
+    { "what": "cable resistance", "why": "A real cable's wires drop VBUS under load, and the simulated cable gives the board the port's own voltage." },
     { "what": "enumeration", "why": "A real host allows 100 mA until it configures the device for up to 500 mA, and the simulated host rates 500 mA from the start." },
-    { "what": "over-current shutdown", "why": "A real host port cuts VBUS somewhere above 500 mA, and the simulated host keeps supplying it while its current rating warns." },
+    { "what": "over-current shutdown", "why": "Real ports differ past 500 mA. The simulated one holds its current limit while its 5 V sags, and others give more or switch VBUS off." },
   ],
 }

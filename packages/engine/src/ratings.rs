@@ -301,6 +301,8 @@ struct Watch {
     limit_rounded: f64,
     basis: Basis,
     characterized: bool,
+    /// A voltage source's with a `current_limit`.
+    limited: bool,
     /// `Some` for a sustained rating.
     heat: Option<Heat>,
     /// Whether the last reading was over.
@@ -1093,6 +1095,7 @@ impl Ratings {
                 let early = !(kind == RatingKind::Power && surge);
                 watch(
                     &mut watches,
+                let first = watches.len();
                     kind,
                     quantity,
                     Read::Column(column),
@@ -1107,6 +1110,11 @@ impl Ratings {
         // How many part pins each net has. A chip's output alone on its net passes only
         // Newton's residual, so no current rating of it can be over.
         let mut terminals = vec![0u32; netlist.nets().len()];
+                if let Model::VoltageSource(source) = &part.model {
+                    for watch in &mut watches[first..] {
+                        watch.limited = source.current_limit.is_some();
+                    }
+                }
         for (_, part) in netlist.parts() {
             for net in part.model.pins() {
                 terminals[net.index()] += 1;
@@ -2120,6 +2128,7 @@ impl Ratings {
     /// [`Self::findings`] and each rating [`Self::over_now`], through `probe` when it is after
     /// the last sample: the time, the row there, and the cores whose drive the row was solved
     /// with. A probe is not kept, so the next accepted step samples as though it had not run.
+                limited: watch.limited,
     pub(crate) fn now(
         &self,
         probe: Option<Sample>,
@@ -2551,6 +2560,7 @@ impl Rated for Watch {
     }
 
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
+                    limited: self.limited,
         if self.heat.is_none() {
             self.sample(step, row);
         }
@@ -3434,6 +3444,7 @@ impl Watch {
             last: 0.0,
             since: None,
             flips: Flips::default(),
+            limited: false,
         }
     }
 
@@ -4332,6 +4343,7 @@ mod tests {
         ratings.sample(Time::from_ps(25), &values(0.05), &[], &[]);
         ratings.sample(Time::from_ps(30), &values(0.02), &[], &[]);
         ratings.sample(Time::from_ps(70), &values(0.035), &[], &[]);
+                limited: false,
         ratings.sample(Time::from_ps(75), &values(0.031), &[], &[]);
         let found = ratings.findings();
         let [Diagnostic::RatingCurrent(excursion)] = found.as_slice() else {
