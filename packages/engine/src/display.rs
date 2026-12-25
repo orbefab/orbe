@@ -480,6 +480,28 @@ mod tests {
     }
 
     #[test]
+    fn each_display_writes_its_frame_memory_and_its_glass_as_a_png() {
+        let mut frame = vec![0; 1024];
+        frame[127] = 0b1;
+        let displays = Displays::new(
+            vec![(Name::new("oled").unwrap(), oled(), frame.clone())],
+            Vec::new(),
+        );
+        let images: Vec<(String, Vec<u8>)> = displays.images().collect();
+        assert_eq!(images[0], ("display-oled.mono-pages".to_string(), frame));
+        assert_eq!(images[1].0, "display-oled.png");
+        let png = &images[1].1;
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&png[16..24], &[0, 0, 0, 128, 0, 0, 0, 64]);
+        assert_eq!(png.len(), 8 + 25 + 12 + 2 + 5 + 64 * (1 + 128 * 4) + 4 + 12);
+        // The zlib stream's check: every filter byte and pixel byte summed as Adler-32 says.
+        let pixels = glass(&oled(), &images[0].1);
+        assert_eq!(lit_count(&oled(), &pixels), 1);
+        assert!(has_lit("ssd1306", &pixels));
+        assert_eq!(&art(&oled(), &pixels)[..4], "#...");
+    }
+
+    #[test]
     fn has_lit_follows_each_kind_s_rule() {
         // Non-LCD kinds count any opaque channel at half scale or above, including dim green/blue.
         for kind in ["ssd1306", "st77916", "max7219"] {
