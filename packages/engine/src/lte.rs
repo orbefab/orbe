@@ -79,6 +79,12 @@ const JUNCTION: f64 = 0.05;
 /// microseconds, over the reading bar.
 const JUNCTION_PS: u64 = 10_000;
 
+/// The share of a capacitor part's voltage at t = 0 that its range starts with. A rail's capacitor
+/// sits at 5 V and moves by microvolts, and a share of those alone took 200 steps for each edge of
+/// an LED an ESP32 dims. At the whole voltage the lowest point of a rail that a switch loads read
+/// 1.9% high in a warning, and at 0.3 of it or less it stays within 0.1%.
+const LEVEL_SHARE: f64 = 0.1;
+
 /// A capacitor or an inductor. A capacitor's state is the voltage across it, and its slope
 /// times its capacitance is its current. An inductor's state is its current, and its slope times
 /// its inductance is the voltage across it.
@@ -180,6 +186,16 @@ impl Store {
             }
             true => ABSTOL,
         }
+    }
+
+    /// The range of a store at `state` at t = 0. A capacitor part's reaches [`LEVEL_SHARE`] of the
+    /// way to 0 V.
+    fn first_range(&self, state: f64) -> (f64, f64) {
+        let far = match !self.inductor && self.charge == 0.0 {
+            true => state * (1.0 - LEVEL_SHARE),
+            false => state,
+        };
+        (state.min(far), state.max(far))
     }
 
     /// `SHARE` of the range `lo` to `hi` plus the floor, or what [`JUNCTION`] allows a step of `h`
@@ -430,7 +446,7 @@ impl Past {
 
 /// Each store's lowest and highest state since t = 0, in `Stores` order, and the time in ps
 /// before which a step that starts is held to its charge floor. The tolerance is a share of
-/// that range, so it does not depend on the level the store sits at.
+/// that range. A capacitor part's starts with [`LEVEL_SHARE`] of its voltage in it.
 #[derive(Clone, Debug)]
 pub(crate) struct Ranges {
     spans: Vec<(f64, f64)>,
@@ -443,7 +459,7 @@ impl Ranges {
             spans: stores
                 .stores
                 .iter()
-                .map(|store| (store.state(x), store.state(x)))
+                .map(|store| store.first_range(store.state(x)))
                 .collect(),
             until: vec![0; stores.stores.len()],
         }
