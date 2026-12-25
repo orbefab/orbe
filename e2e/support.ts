@@ -263,7 +263,7 @@ export async function stageTheme(page: Page, theme: "light" | "dark"): Promise<v
  * cards `open` open and every other card closed, so a test clicks on the scene it expects. The
  * site's stage keeps its layout under `site`, the CLI page under `cli`. */
 export async function startCards(context: BrowserContext, open: readonly string[], surface: "cli" | "site" = "cli"): Promise<void> {
-  const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network"].map((card) => [card, open.includes(card) ? "open" : "closed"]));
+  const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "test"].map((card) => [card, open.includes(card) ? "open" : "closed"]));
   await context.addInitScript(
     ([key, value]) => {
       try {

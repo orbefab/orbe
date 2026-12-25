@@ -1579,6 +1579,28 @@ fn a_notice_reaches_a_block_its_parts_and_the_parts_inside_them() {
     }
 }
 
+#[test]
+fn part_files_prints_a_blocks_files_and_writes_nothing() {
+    let registry = Registry::built();
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let stdout = registry.ok(dir, &["part", "nano-button-led", "--files"]);
+    let block = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-button-led");
+    for file in ["scene.jsonc", "firmware/button/button.ino", "README.md"] {
+        let whole = fs::read_to_string(block.join(file)).unwrap();
+        let shown = format!("=== {file} ===\n{}\n", whole.trim_end());
+        assert!(stdout.contains(&shown), "{file}: {stdout}");
+    }
+    assert!(stdout.contains("button.ino.hex"), "{stdout}");
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+    let (code, _, stderr) = registry.run(dir, &["part", "led-5mm", "--files"]);
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("`led-5mm` is a part, and `--files`"),
+        "{stderr}"
+    );
+}
+
 /// A notice on a part inside both the copy a project has and the version that replaces it still
 /// holds after the update, so it prints once.
 #[test]

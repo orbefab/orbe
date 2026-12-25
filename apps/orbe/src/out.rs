@@ -200,6 +200,20 @@ pub(crate) fn text(text: &Text) {
     std::print!("{}", shown.as_str());
 }
 
+/// Writes the whole of `whole` to `file`, escaped as [`text`] prints it, and prints the path.
+pub(crate) fn to_file(whole: &Text, file: &std::path::Path) -> std::process::ExitCode {
+    let whole = whole.map(orbe_registry::shown);
+    if let Err(error) = std::fs::write(file, whole.as_str()) {
+        return crate::io_exit(
+            &format!("cannot write `{}`: {error}", file.display()),
+            false,
+        );
+    }
+    let lines = crate::counted(whole.as_str().lines().count(), "line");
+    println!("wrote {}, {lines}", file.display());
+    std::process::ExitCode::SUCCESS
+}
+
 /// [`text`], and a newline after it.
 pub(crate) fn line(line: &Text) {
     text(line);

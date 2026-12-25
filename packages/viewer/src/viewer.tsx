@@ -32,6 +32,7 @@ import {
   type DeskAction,
   deskReducer,
   phoneCard,
+  pressed,
   type Rail,
   railCards,
   readDesk,
@@ -40,7 +41,7 @@ import {
   squeezed,
   type Surface,
   titleAction,
-  withoutInputs,
+  without,
 } from "./desk";
 import { Bar, CameraPadView, ChipRow, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
 import { Figures } from "./figures";
@@ -49,7 +50,7 @@ import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
 import { gutter, Overlay, PHONE_PX, railWidth, ROOMY_PX, type Size } from "./overlay";
 import { Clock, type Hold, holdsOf, Notices, openWarnings, PANEL, PlayControls, Project } from "./play-bar";
-import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage } from "./protocol";
+import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, TestedMessage } from "./protocol";
 import {
   type Box,
   findPins,
@@ -70,6 +71,7 @@ import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
 import { useStageTheme } from "./stage-theme";
+import { TestBody, TestedStatus, TestedWord } from "./tested";
 import type { Rect } from "./view-fit";
 
 class ShowError extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -360,6 +362,11 @@ interface DeskProps {
   unread: Readonly<Partial<Record<CardId, number>>>;
   /** What the circuit has given the cards so far. */
   seen: Seen;
+  /** What the last test run says, or null when nothing does. */
+  tested: TestedMessage | null;
+  /** The part the Last test card points at. */
+  pointed: Ref | null;
+  setPointed: (ref: Ref | null) => void;
   /** The session's time, in ps, when a part was last pressed while paused, or null. */
   waiting: number | null;
   /** The part Hold to press drives, or null for no such button. */
@@ -372,7 +379,7 @@ interface DeskProps {
 
 /** The bar, the cards and the probe markers of a running session. It reads `get` for the Part and
  * Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, waiting, hold, view, pad, toast, onFree }: DeskProps) {
+function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -417,6 +424,8 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
         return <WarningsBody source={source} />;
       case "network":
         return <NetworkBody source={source} />;
+      case "test":
+        return tested === null ? null : <TestBody point={setPointed} pointed={pointed} scene={scene} tested={tested} />;
     }
   };
   const drop = (card: CardId) => (x: number, y: number) => {
@@ -516,7 +525,11 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
           <>
             {own && !hide ? (
               <div className="flex max-w-full items-center gap-3">
-                <Project name={scene.project} />
+                {/* A name that leaves the word no room has its line to itself. */}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+                  <Project name={scene.project} />
+                  {tested === null ? null : <TestedWord onPress={() => dispatch({ type: "chip", card: "test", phone, folds })} open={pressed(desk, "test", phone, folds)} tested={tested} />}
+                </div>
                 {phone ? <Clock source={source} /> : null}
               </div>
             ) : null}
@@ -603,7 +616,11 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const [kept, dispatch] = useReducer(deskReducer, surface, (from: Surface) => readDesk(stored.get(`orbe-viewer-desk-${from}`), from));
   useEffect(() => stored.set(deskKey, JSON.stringify(kept)), [kept, deskKey]);
   const settable = (scene?.world?.length ?? 0) + (scene?.params?.length ?? 0) > 0;
-  const desk = useMemo(() => (settable ? kept : withoutInputs(kept)), [kept, settable]);
+  const [tested, setTested] = useState<TestedMessage | null>(null);
+  const desk = useMemo(() => {
+    const set = settable ? kept : without(kept, "inputs");
+    return tested === null ? without(set, "test") : set;
+  }, [kept, settable, tested]);
   const deskNow = useRef(desk);
   deskNow.current = desk;
   const probesKey = `orbe-viewer-probes-${surface}`;
@@ -624,6 +641,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const [gave, setGave] = useState<Gave>(NOTHING);
   const [warned, setWarned] = useState<Ref | null>(null);
   const warnedMark = useRef<HTMLDivElement>(null);
+  const [pointed, setPointed] = useState<Ref | null>(null);
+  const pointedMark = useRef<HTMLDivElement>(null);
   /** A person has pressed or moved something on the board or in the bar. It and the button below
    * outlast a new scene, so an agent that changes the circuit leaves both as they are. */
   const [used, setUsed] = useState(false);
@@ -705,6 +724,9 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           setUnread({});
           setGave(NOTHING);
           setWarned(null);
+          setPointed(null);
+          // The next one follows, unless the session sends none, as a Block's does.
+          setTested(null);
           setWaiting(null);
           setScene(message);
         } else if (message.type === "frame") {
@@ -747,7 +769,9 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
               return next;
             });
           }
-        } else {
+        } else if (message.type === "tested") {
+          setTested(message.state === "no_project" ? null : message);
+        } else if (message.type === "closed") {
           setClosed(message.reason);
         }
       }),
@@ -763,6 +787,11 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       return next;
     });
   }, [desk, phone]);
+  // The mark is the Last test card's, so it goes with the card.
+  const testShows = shows(desk, "test", phone) && desk.cards.test === "open";
+  useEffect(() => {
+    if (!testShows) setPointed(null);
+  }, [testShows]);
   // A part or probe the new scene does not have is dropped.
   useEffect(() => {
     if (scene === null) return;
@@ -925,6 +954,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
           <ProbeMarks built={built} marks={marks} probes={probes} />
           <PartMark built={built} mark={warnedMark} of={warned} />
+          <PartMark built={built} mark={pointedMark} of={pointed} />
           {scene === null ? null : (
             <Suspense fallback={null}>
               <SceneView
@@ -962,6 +992,10 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           <span className="absolute -right-2 -top-2 grid size-5 place-items-center rounded-full bg-orbe-warn font-orbe text-[13px] font-bold leading-none text-black">!</span>
         </div>
       )}
+      {pointed === null || desk.sceneOnly ? null : (
+        <div className="pointer-events-none absolute left-0 top-0 z-[4] rounded-orbe-bar border-2 border-orbe-fg" data-ref={pointed} data-testid="pointed-part" ref={pointedMark} style={{ visibility: "hidden" }} />
+      )}
+      {closed === null ? <TestedStatus tested={tested} /> : null}
       {closed === null && box !== null && scene !== null && live ? (
         <DeskLayer
           desk={desk}
@@ -979,7 +1013,10 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           size={size}
           hold={hold}
           seen={seen}
+          pointed={pointed}
+          setPointed={setPointed}
           stage={box}
+          tested={tested}
           surface={surface}
           toast={toast}
           touch={touch}

@@ -4,7 +4,8 @@ import type { Command, Reply, ReplyError, ToViewer } from "./protocol";
  * process, or orbe-wasm's Worker. */
 export interface SessionSource {
   /** Calls `listener` with every message from now on, and returns the unsubscribe. A source
-   * sends the current scene, then the latest frame, to each new listener. That frame carries
+   * sends the current scene, then the last test result if it has one, then the latest frame, to
+   * each new listener. That frame carries
    * the serial text already delivered, bounded to 4096 bytes, and the network lines already
    * delivered, bounded to 256. */
   subscribe(listener: (message: ToViewer) => void): () => void;

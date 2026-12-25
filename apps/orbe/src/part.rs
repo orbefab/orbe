@@ -316,7 +316,7 @@ pub fn block_text(card: &BlockCard) -> String {
     }
     lines.push(String::new());
     lines.push(format!(
-        "a Block. install it with `orbe add {}` in an empty folder",
+        "a Block. `orbe part {0} --files` prints its scene, sketch and tests. install it with `orbe add {0}` in an empty folder",
         card.name
     ));
     lines.push(String::new());

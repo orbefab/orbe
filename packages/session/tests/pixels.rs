@@ -111,6 +111,10 @@ fn each_led_in_the_chain_reads_its_own_latched_colour() {
 #[test]
 fn expect_checks_an_led_s_colour_by_its_part_or_its_reading() {
     let mut live = opened();
+    for line in ["expect @led1 off", "expect @led1.color off"] {
+        let reply = run(&mut live, line);
+        assert!(reply.ok(), "{line}: {}", reply.text());
+    }
     assert!(run(&mut live, "step 71ms").ok());
     for line in [
         "expect @led1 rgb(16,0,32)",
@@ -122,6 +126,8 @@ fn expect_checks_an_led_s_colour_by_its_part_or_its_reading() {
         let reply = run(&mut live, line);
         assert!(reply.ok(), "{line}: {}", reply.text());
     }
+    let lit = run(&mut live, "expect @led4 off").text();
+    assert!(lit.contains("led4.color rgb(19,3,35)"), "{lit}");
     let failed = run(&mut live, "expect @led4 rgb(255,0,0)");
     assert_eq!(failed.error.as_ref().unwrap().code, Code::ExpectFailed);
     let Data::Checked(check) = &failed.data else {

@@ -1,4 +1,4 @@
-import type { ClosedMessage, Command, FrameMessage, FromSession, Reply, SceneMessage, ScreenImage, ToViewer } from "./protocol";
+import type { ClosedMessage, Command, FrameMessage, FromSession, Reply, SceneMessage, ScreenImage, TestedMessage, ToViewer } from "./protocol";
 import { applyNetwork, EMPTY_NETWORK, type NetworkView, networkReplay } from "./network";
 import { applyPorts, EMPTY_VIEWS, serialReplay, type SerialViews } from "./serial";
 import type { SessionSource } from "./session";
@@ -58,7 +58,7 @@ function heldScreens(held: readonly (ScreenImage | null)[], frame: FrameMessage)
 }
 
 /** A session over a channel that carries its messages: `connect` opens the channel. A new
- * listener gets the current scene, then the latest frame. That frame carries the serial text
+ * listener gets the current scene, then the last test result, then the latest frame. That frame carries the serial text
  * already delivered, bounded to 4096 bytes a port, with `trimmed` when earlier bytes were dropped, the
  * network lines already delivered, bounded to 256, and each screen's last glass.
  * Once the session closes or the channel drops, every listener gets a `closed` message,
@@ -68,6 +68,7 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
   const listeners = new Set<(message: ToViewer) => void>();
   const waiting = new Map<number, { resolve: (reply: Reply) => void; reject: (error: Error) => void }>();
   let scene: SceneMessage | null = null;
+  let tested: TestedMessage | null = null;
   let frame: FrameMessage | null = null;
   let serialViews: SerialViews = EMPTY_VIEWS;
   let networkView: NetworkView = EMPTY_NETWORK;
@@ -92,6 +93,7 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
       switch (message.type) {
         case "scene":
           scene = message;
+          tested = null;
           frame = null;
           serialViews = EMPTY_VIEWS;
           networkView = EMPTY_NETWORK;
@@ -103,6 +105,10 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
           if (message.serial !== undefined) serialViews = applyPorts(serialViews, message.serial);
           if (message.network !== undefined) networkView = applyNetwork(networkView, message.network);
           if (message.screens !== undefined) screens = heldScreens(screens, message);
+          broadcast(message);
+          break;
+        case "tested":
+          tested = message;
           broadcast(message);
           break;
         case "reply":
@@ -125,6 +131,7 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
     subscribe(listener) {
       listeners.add(listener);
       if (scene !== null) listener(scene);
+      if (tested !== null) listener(tested);
       if (frame !== null) listener(replayFrame(frame, serialViews, networkView, screens));
       if (closed !== null) listener(closed);
       return () => {

@@ -170,6 +170,18 @@ fn a_block_installs_into_an_empty_folder_and_checks_there() {
     });
 }
 
+/// `orbe add` dates the program as a build does, so a new Block reads as built.
+#[test]
+fn a_new_block_tests_as_built() {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    assert_eq!(orbe(dir, &["add", "nano-button-led"]).code, 0);
+    assert_eq!(orbe(dir, &["test"]).code, 0);
+    let record = fs::read(dir.join(".orbe/verdict/scene.jsonc.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(record["run"]["built"], "built");
+}
+
 #[test]
 fn a_block_json_names_the_same_next_as_the_text() {
     let text = orbe(

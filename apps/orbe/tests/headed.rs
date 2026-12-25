@@ -15,6 +15,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -701,8 +702,9 @@ fn a_viewer_leaving_keeps_the_session_and_close_ends_the_rest() {
 fn a_viewer_that_dies_lets_go_of_what_only_it_held() {
     let runtime = Runtime::new();
     let (dir, _page, url) = opened(&runtime);
+    // Longer than a page's press holds its button.
     let lit = || {
-        runtime.orbe(dir.path(), &["step", "50ms"]).ok();
+        runtime.orbe(dir.path(), &["step", "100ms"]).ok();
         let got = runtime.orbe(dir.path(), &["get", "@led1", "--json"]).ok();
         got.json()["data"]["value"]["state"] == "lit"
     };
@@ -807,4 +809,229 @@ fn open_headed_opens_a_browser_only_when_no_viewer_is_connected() {
     assert_eq!(fs::read_to_string(&log).unwrap(), opened);
     viewer.leave();
     runtime.orbe(dir.path(), &["close"]).ok();
+}
+
+/// A project a page is open on. Its test reads all there is, the board's own two lights too.
+struct Watched {
+    runtime: Runtime,
+    dir: TempDir,
+    _page: TempDir,
+    viewer: Viewer,
+    /// The last word it got.
+    last: Value,
+}
+
+const READS_ALL: &str =
+    "open\nstep 150ms\nexpect @led1 off\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
+
+impl Watched {
+    fn new() -> Watched {
+        let (runtime, dir, page) = (Runtime::new(), project(READS_ALL), page());
+        // The part files are links to ones every test shares, and each link a test makes moves
+        // their change time, as an edit during a run does. `orbe add` writes files of its own.
+        let (parts, linked) = (dir.path().join("parts"), dir.path().join(".linked"));
+        fs::rename(&parts, &linked).unwrap();
+        live::common::copy_dir(&linked, &parts);
+        fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
+        runtime.orbe(dir.path(), &["open"]).ok();
+        let url = show(&runtime, dir.path(), page.path()).ok().stdout;
+        let viewer = Viewer::connect(&url);
+        let mut watched = Watched {
+            runtime,
+            dir,
+            _page: page,
+            viewer,
+            last: Value::Null,
+        };
+        watched.write("button/button.ino", "void setup() {}\n");
+        watched.build();
+        watched.says("not tested yet");
+        watched
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::create_dir_all(self.at(name).parent().unwrap()).unwrap();
+        fs::write(self.at(name), text).unwrap();
+    }
+
+    /// Writes the program again, as the quickest build that gives the same one does.
+    fn build(&self) {
+        let hex = self.at("build/button.ino.hex");
+        fs::write(&hex, fs::read(&hex).unwrap()).unwrap();
+        let file = fs::File::options().write(true).open(&hex).unwrap();
+        let own = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(own + Duration::from_millis(250)).unwrap();
+        // The clock of a disk moves in steps.
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    /// Runs `orbe test` and gives the message the page gets when it ends.
+    fn test(&mut self, args: &[&str], label: &str) -> Value {
+        self.runtime
+            .orbe(self.dir.path(), &[&["test"], args].concat());
+        // Longer than the wait between two looks.
+        self.comes_to(label, 15)
+    }
+
+    /// Starts `orbe test` and comes back once it runs.
+    fn start(&self) -> std::process::Child {
+        let mut command = self.runtime.command(self.dir.path(), &["test"]);
+        let mut run = command.stdout(Stdio::null()).spawn().unwrap();
+        while !self.at(".orbe/testing").exists() {
+            assert!(run.try_wait().unwrap().is_none(), "the run left no mark");
+        }
+        run
+    }
+
+    fn says(&mut self, label: &str) -> Value {
+        self.comes_to(label, 0)
+    }
+
+    /// The page's message once its word or its reason is `label` and it got no other for `quiet`
+    /// reads.
+    fn comes_to(&mut self, label: &str, quiet: usize) -> Value {
+        let mut since = 0;
+        // A read ends after 50 ms, with a message or without.
+        for _ in 0..200 {
+            if let Ok(Message::Text(text)) = self.viewer.socket.read() {
+                let message: Value = serde_json::from_str(&text).unwrap();
+                if message["type"] == "tested" {
+                    (self.last, since) = (message, 0);
+                }
+            } else {
+                since += 1;
+            }
+            if (self.last["label"] == label || self.last["why"] == label) && since >= quiet {
+                return self.last.clone();
+            }
+        }
+        panic!("the page never said {label}, last {}", self.last);
+    }
+}
+
+const CHANGED: &str = "changed since the test";
+
+/// Any one file the result rests on, changed, added, renamed or gone, ends it, and the same bytes
+/// back bring it back.
+#[test]
+fn a_page_says_tested_only_while_the_project_is_as_it_was() {
+    let mut page = Watched::new();
+    page.write("libraries/Debounce/Debounce.h", "int a;\n");
+    page.build();
+    let tested = page.test(&[], "tested");
+    assert_eq!(tested["state"], "tested");
+    let files = json!([{ "file": "tests/a.test", "outcome": "passed" }]);
+    assert_eq!(tested["tests"], files);
+    for file in [
+        "scene.jsonc",
+        "parts/resistor-axial/part.jsonc",
+        "build/button.ino.hex",
+        "button/button.ino",
+        "libraries/Debounce/Debounce.h",
+        "tests/a.test",
+    ] {
+        let before = fs::read_to_string(page.at(file)).unwrap();
+        page.write(file, &before.replacen('\n', "\n\n", 1));
+        assert_eq!(page.says(CHANGED)["state"], "unsure", "{file}");
+        page.write(file, &before);
+        assert_eq!(page.says("tested")["tests"], files, "{file}");
+    }
+    for file in ["tests/b.test", "button/more.h"] {
+        page.write(file, "open\n");
+        page.says(CHANGED);
+        fs::remove_file(page.at(file)).unwrap();
+        page.says("tested");
+    }
+    let (ino, other) = (page.at("button/button.ino"), page.at("button/b.ino"));
+    fs::rename(&ino, &other).unwrap();
+    page.says(CHANGED);
+    fs::rename(&other, &ino).unwrap();
+    page.says("tested");
+    fs::remove_file(page.at("orbe.jsonc")).unwrap();
+    page.says("");
+}
+
+/// A run that failed, left a test out, was stopped or saw an edit never reads as tested.
+#[test]
+fn a_page_says_tested_only_after_a_whole_run_that_passed() {
+    let mut page = Watched::new();
+    page.write(
+        "tests/b.test",
+        "# Lights it,\n# at once.\nopen\nexpect @led1 lit\n",
+    );
+    let failed = page.test(&[], "1 of 2 tests failed");
+    assert_eq!(failed["state"], "failed");
+    let first = &failed["tests"][0];
+    assert_eq!(first["about"], "Lights it, at once.");
+    let why = first["why"].as_str().unwrap();
+    assert!(
+        why.starts_with("Line 4: `expect @led1 lit`. At 0s: led1 off"),
+        "{why}"
+    );
+    // One that opens no scene fails beside the others, and alone it leaves no result.
+    page.write("tests/b.test", "press @btn1\n");
+    page.test(&[], "1 of 2 tests failed");
+    page.test(&["tests/b.test"], "test not finished");
+    page.test(&["tests/a.test"], "1 of 2 tests run");
+    fs::remove_file(page.at("tests/b.test")).unwrap();
+    page.test(&[], "tested");
+
+    let mut run = page.start();
+    run.kill().unwrap();
+    run.wait().unwrap();
+    page.says("test not finished");
+    let (mut first, mut second) = (page.start(), page.start());
+    assert!(first.wait().unwrap().success() && second.wait().unwrap().success());
+    page.says("tested");
+    for (file, text) in [
+        ("button/button.ino", "int a;\n"),
+        ("tests/a.test", READS_ALL),
+    ] {
+        let mut run = page.start();
+        page.write(file, text);
+        run.wait().unwrap();
+        page.says(CHANGED);
+    }
+}
+
+/// A sketch edited and not built never reads as tested, whatever its dates say.
+#[test]
+fn a_page_says_when_the_sketch_was_not_built() {
+    let mut page = Watched::new();
+    page.build();
+    page.write("button/pins.h", "int a;\n");
+    // No test ran yet, as after `git clone`, so only the dates tell.
+    let close = page.test(&[], "tested, with notes");
+    assert!(
+        close["next"]
+            .as_str()
+            .unwrap()
+            .starts_with("Build the sketch")
+    );
+    page.build();
+    page.test(&[], "tested");
+    // The program is the one of the last run, and its sketch is not.
+    fs::remove_file(page.at("button/pins.h")).unwrap();
+    let older = page.test(
+        &[],
+        "The sketch is newer than its program, so the last test ran an older sketch.",
+    );
+    assert_eq!(older["label"], CHANGED);
+    // Put back, it is the sketch the program is known to come from.
+    page.write("button/pins.h", "int a;\n");
+    page.test(&[], "tested");
+    page.write("button/pins.h", "int b;\n");
+    page.build();
+    page.test(&[], "tested");
+    let shared = page.dir.path().with_extension("h");
+    fs::write(&shared, "int a;\n").unwrap();
+    let include = format!("#include \"{}\"\n", shared.display());
+    page.write("button/button.ino", &include);
+    page.build();
+    page.test(&[], "tested, with notes");
+    fs::remove_file(shared).unwrap();
 }

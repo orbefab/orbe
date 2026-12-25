@@ -42,6 +42,8 @@ const WORST_CELL = 80;
 const RING = ".scratch/headed-ring";
 /** The first target with its LED on 5 V through too little resistance. */
 const BURNING = ".scratch/headed-burning";
+/** The first target as a project whose tests the page follows. */
+const TESTED = ".scratch/headed-tested";
 
 /** Damping on or off. Off, the camera stops where a drag leaves it. */
 function damping(page: Page, on: boolean): Promise<void> {
@@ -61,7 +63,7 @@ function blockCopy(block: string, dir: string, files: readonly string[], scene: 
 
 /** The id of the scene the page draws, which a new scene message replaces. */
 function drawn(page: Page): Promise<string> {
-  return page.evaluate(() => window.orbeViewer.get().scene.getObjectByName("@btn1")?.uuid ?? "");
+  return page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("@btn1")?.uuid ?? "");
 }
 
 /** The intensity pixelGlow gives an addressable LED whose brightest channel is `peak`. */
@@ -601,18 +603,73 @@ test.describe("live session", () => {
       } finally {
         await context.close();
         await page.goto(session.url ?? "");
-        await page.waitForSelector('[data-testid="state"]', { timeout: 30_000 });
+        // The models it draws come from the folder.
+        await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe("");
         rmSync(join(REPO, BURNING), { recursive: true, force: true });
       }
     });
   }
+
+  test("the page follows the last test run by itself, and its card points at a part no test read", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const text = readFileSync(join(REPO, SCENE), "utf8");
+    // A name about as long as orbe takes.
+    const long = `led_${"behind_the_front_panel_".repeat(2)}1`;
+    blockCopy("blocks/nano-button-led", TESTED, ["build/button.ino.hex"], text.replaceAll("led1", long));
+    const at = (name: string) => join(REPO, TESTED, name);
+    mkdirSync(at("tests"));
+    // The project keeps the board itself, so its own two lights are read too.
+    const presses = "open\nstep 100ms\npress @btn1\nstep 20ms\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
+    writeFileSync(at("tests/a.test"), `${presses}expect @${long} lit\n`);
+    writeFileSync(at("orbe.jsonc"), '{ "format": 1 }\n');
+    const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const opened = orbe("open", `${TESTED}/scene.jsonc`, "--session", name);
+      expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+      await page.goto("about:blank");
+      const watch = await context.newPage();
+      await watch.goto(session.url ?? "");
+      const word = watch.getByTestId("tested");
+      const says = (label: string) => expect(word).toHaveText(`Last test: ${label}`, { timeout: 30_000 });
+      await says("not tested yet");
+      expect(orbe("test", TESTED).ok).toBe(true);
+      await says("tested");
+      await shot(watch, "headed-tested");
+      writeFileSync(at("tests/a.test"), presses);
+      await says("changed since the test");
+      expect(orbe("test", TESTED).ok).toBe(true);
+      await says(`${long} not checked`);
+      await word.focus();
+      await watch.keyboard.press("Enter");
+      const card = watch.getByTestId("test-card");
+      await expect(card.getByTestId("test-row")).toHaveText("Passed: a.test");
+      const part = card.getByRole("button", { name: `Point at ${long}` });
+      await part.click();
+      await expect(watch.getByTestId("pointed-part")).toBeVisible();
+      await shot(watch, "headed-tested-card");
+      for (const width of [320, 390, VIEW.width]) {
+        await watch.setViewportSize({ width, height: 844 });
+        await expect(word).toBeInViewport({ ratio: 1 });
+        const over = await card.evaluate((node) => node.scrollWidth - node.clientWidth);
+        expect(over, `at ${width} px`).toBe(0);
+      }
+      await part.click();
+      await expect(watch.getByTestId("pointed-part")).toHaveCount(0);
+    } finally {
+      await context.close();
+      await page.goto(session.url ?? "");
+      await expect.poll(() => drawn(page), { timeout: 60_000 }).not.toBe("");
+      rmSync(join(REPO, TESTED), { recursive: true, force: true });
+    }
+  });
 
   test("the session refused no command the page sent", async () => {
     expect(await textOf(page, "errors")).toBeNull();
   });
 
   test("the page logged no error", () => {
-    expect(logs.some((line) => line.startsWith("pageerror"))).toBe(false);
+    expect(logs.filter((line) => line.startsWith("pageerror"))).toEqual([]);
   });
 
   test("a script put into a packed page asks for nothing, and a link still works", async ({ browser }) => {

@@ -431,8 +431,70 @@ export type State =
   /** The session reached its 2-hour stop. */
   | "stopped";
 
+/** Lines of the verdict of one kind. */
+export interface TestedList {
+  readonly lines: readonly string[];
+  readonly title: string;
+}
+
+/** What the last `orbe test` run says of the project the page shows. Sent after each `scene`,
+ * and again when it changes: a test begins or ends, or a file it rests on is no longer the same.
+ * Only the process `orbe open` starts sends one, so a Block a page runs itself has none. */
+export interface TestedMessage {
+  /** When the run ended, in seconds since 1970. */
+  readonly at_s?: number;
+  /** The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`. */
+  readonly label: string;
+  /** What else the verdict lists, such as its problems. */
+  readonly lists?: readonly TestedList[];
+  /** Each part no `expect` read, by its path, such as `led1` or `ring (10 of its 16 outputs)`. */
+  readonly never_checked?: readonly string[];
+  /** What brings a result that holds. */
+  readonly next?: string;
+  readonly state: TestedState;
+  /** Each test, the ones that did not pass first and the ones left out last. */
+  readonly tests?: readonly TestedTest[];
+  readonly type: "tested";
+  /** Why there is no result that holds, or why it is less than sure. */
+  readonly why?: string;
+}
+
+/** How a test ended. */
+export type TestedOutcome =
+  | "passed"
+  /** A line failed, or the test could not run. */
+  | "failed"
+  /** Every line passed, and the build has a problem nothing accepts or expects. */
+  | "problem"
+  /** It came to something orbe cannot run. */
+  | "stopped"
+  /** The last run left it out. */
+  | "not_run";
+
+/** How a page shows the word. */
+export type TestedState =
+  /** Every test ran and passed on the files as they are now, and there is nothing to know. */
+  | "tested"
+  /** A test failed, or the build has a problem. */
+  | "failed"
+  /** Neither, for the reason the label gives. */
+  | "unsure"
+  /** The scene is outside a project, where `orbe test` keeps no result. */
+  | "no_project";
+
+/** How one test ended in the last run. */
+export interface TestedTest {
+  /** The comment it starts with. */
+  readonly about?: string;
+  /** Its path from the project's folder, such as `tests/button.test`. */
+  readonly file: string;
+  readonly outcome: TestedOutcome;
+  /** Where and why it did not pass. */
+  readonly why?: string;
+}
+
 /** Everything a viewer gets from its session's source. */
-export type ToViewer = SceneMessage | FrameMessage | ClosedMessage;
+export type ToViewer = SceneMessage | FrameMessage | TestedMessage | ClosedMessage;
 
 /** A lead's tip and the unit direction the lead points, out of its part. */
 export interface WireEnd {

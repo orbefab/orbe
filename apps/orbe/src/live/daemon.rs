@@ -33,6 +33,7 @@ use serde_json::Value;
 
 use super::page::Page;
 use super::place::{Name, Place};
+use super::tested::Tested;
 use super::viewer::{self, Models, Out, Viewer};
 use super::{Ask, Request, read_line};
 use crate::render::{Render, RenderLabels, RenderPieces, RenderView};
@@ -77,11 +78,13 @@ pub(super) struct Job {
     client: UnixStream,
 }
 
-/// What the main thread waits for: a command, a viewer, or the end of the time a process with
-/// no scene open may wait for one.
+/// What the main thread waits for: a command, a viewer, a changed test result, or the end of
+/// the time a process with no scene open may wait for one.
 pub(super) enum Event {
     Job(Job),
     Viewer(Viewer),
+    /// A `tested` message, with the number of the look it is from.
+    Tested(u64, Arc<str>),
     Unopened,
 }
 
@@ -96,6 +99,8 @@ struct Held {
     /// The page's URL, once `show` started the listener.
     url: Option<String>,
     models: Models,
+    /// What the last `orbe test` run says of the open scene, while a viewer watches.
+    tested: Tested,
     events: Sender<Event>,
     /// While `play` runs: when the last tick began.
     ticked: Option<Instant>,
@@ -462,7 +467,18 @@ impl Held {
         if !self.watchers.viewers.is_empty() {
             let after = self.watchers.feed.after(&self.live, reply);
             self.watchers.send_all(after);
+            if let Data::Opened { .. } = reply.data {
+                self.look_at_tests();
+            }
         }
+    }
+
+    /// Asks for the open scene's test result while a viewer watches, and for nothing otherwise.
+    fn look_at_tests(&mut self) {
+        let watched = !self.watchers.viewers.is_empty();
+        let scene = self.scene.as_ref().filter(|_| watched);
+        self.tested
+            .look_at(scene.map(|(_, real)| real.clone()), &self.events);
     }
 
     fn frame(&mut self, pace: Option<Pace>) {
@@ -526,8 +542,15 @@ impl Held {
                 for message in scene {
                     let _ = out.send(Out::Text(message.to_string().into()));
                 }
+                if let Some(tested) = &self.tested.message {
+                    let _ = out.send(Out::Text(Arc::clone(tested)));
+                }
+                let first = self.watchers.viewers.is_empty();
                 self.watchers.viewers.insert(id, out);
                 self.watchers.send_all(frame);
+                if first {
+                    self.look_at_tests();
+                }
             }
             Viewer::Command(id, text) => {
                 let (reply, message) = self.hands.answer(&mut self.live, id, &text);
@@ -540,6 +563,9 @@ impl Held {
                 self.watchers.viewers.remove(&id);
                 for reply in self.hands.left(&mut self.live, id) {
                     self.after(&reply);
+                }
+                if self.watchers.viewers.is_empty() {
+                    self.look_at_tests();
                 }
             }
         }
@@ -711,6 +737,7 @@ pub fn run(name: &Name) -> ExitCode {
         hands: Hands::default(),
         url: None,
         models: Arc::new(Mutex::new(BTreeMap::new())),
+        tested: Tested::default(),
         events: events.clone(),
         ticked: None,
         played: None,
@@ -901,6 +928,12 @@ fn serve(
             Ok(Event::Viewer(viewer)) => {
                 last = wall();
                 held.viewer(viewer);
+            }
+            // A file that changed is no command, so the idle hour runs on.
+            Ok(Event::Tested(look, message)) => {
+                if held.tested.keeps(look, &message) {
+                    held.watchers.send(|| Out::Text(Arc::clone(&message)));
+                }
             }
             Ok(Event::Unopened) if timer.is_some() => return ("no scene was opened", None),
             Ok(Event::Unopened) => {}
@@ -1136,6 +1169,7 @@ mod tests {
             hands: Hands::default(),
             url: None,
             models: Arc::new(Mutex::new(BTreeMap::new())),
+            tested: Tested::default(),
             events,
             ticked: None,
             played: None,
