@@ -59,6 +59,12 @@ To install a small skill that tells your agents to run that command:
 npx skills add orbefab/orbe
 ```
 
+In Claude Code, you can install the orbe plugin instead:
+
+```sh
+claude plugin install orbe --marketplace orbefab/orbe
+```
+
 ## Docs and contributing
 
 - [What orbe does not simulate yet](docs/limits.md)
