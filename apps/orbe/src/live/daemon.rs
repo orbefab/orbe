@@ -33,7 +33,7 @@ use serde_json::Value;
 
 use super::gestures::Gestures;
 use super::page::Page;
-use super::place::{Name, Place};
+use super::place::{Name, Place, project_folder};
 use super::tested::Tested;
 use super::viewer::{self, Models, Out, Viewer};
 use super::{Ask, Request, read_line};
@@ -94,6 +94,7 @@ pub(super) enum Event {
 /// The session's `Live`, the open scene's real path with the folder `open` ran in, so a client
 /// in another folder sees the scene's path from there, and the viewers that watch it.
 struct Held {
+    name: Name,
     live: Live,
     scene: Option<(PathBuf, PathBuf)>,
     watchers: Watchers,
@@ -329,6 +330,7 @@ impl Held {
                     .ok()
                     .map(|real| (cwd.to_path_buf(), real));
                 if let Some((_, real)) = &self.scene {
+                    self.live.reopen = Some(reopen(&self.name, real));
                     let _ = std::fs::write(&self.scene_file, format!("{}\n", real.display()));
                 }
             }
@@ -747,6 +749,7 @@ pub fn run(name: &Name) -> ExitCode {
     let reading = Arc::new(AtomicUsize::new(0));
     let timer = unopened_timer(events.clone(), UNOPENED.min(idle), Arc::clone(&reading));
     let mut held = Held {
+        name: name.clone(),
         live: Live::new(name.as_str(), Files::disk()),
         scene: None,
         watchers: Watchers::default(),
@@ -961,7 +964,7 @@ fn serve(
             Ok(Event::Job(job)) => {
                 let reply = held.run(&job);
                 if let Data::Closed { .. } = reply.data {
-                    return ("`orbe close` ended the session", Some((job, reply)));
+                    return ("It was closed with `orbe close`.", Some((job, reply)));
                 }
                 // The socket goes before the client reads this refusal. A retry then finds
                 // nothing, as it would have on the first try. A scene that was already open
@@ -976,7 +979,7 @@ fn serve(
                         })
                     )
                 {
-                    return ("no scene was opened", Some((job, reply)));
+                    return ("No scene was opened.", Some((job, reply)));
                 }
                 job.answer(&reply);
                 held.after(&reply);
@@ -996,14 +999,14 @@ fn serve(
                     held.watchers.send(|| Out::Text(Arc::clone(&message)));
                 }
             }
-            Ok(Event::Unopened) if timer.is_some() => return ("no scene was opened", None),
+            Ok(Event::Unopened) if timer.is_some() => return ("No scene was opened.", None),
             Ok(Event::Unopened) => {}
             Err(RecvTimeoutError::Timeout) => {
                 if quiet.is_some_and(|at| at <= wall()) {
-                    return ("the session ended after an hour with no command", None);
+                    return ("Nobody used it for an hour.", None);
                 }
             }
-            Err(RecvTimeoutError::Disconnected) => return ("the session ended", None),
+            Err(RecvTimeoutError::Disconnected) => return ("It stopped unexpectedly.", None),
         }
     }
 }
@@ -1063,6 +1066,27 @@ fn test_stop(text: Option<&str>) -> Result<Option<(orbe_session::Duration, Strin
 /// The threads a picture draws on. The picture is the same on any number.
 pub(crate) fn render_threads() -> usize {
     thread::available_parallelism().map_or(1, |n| n.get().min(8))
+}
+
+/// The command that opens `scene`, a real path, again on a page, run in its project's folder.
+/// There a scene opens in the session orbe names for it, unless the person named one.
+fn reopen(name: &Name, scene: &Path) -> String {
+    let folder = scene.parent().map_or(scene, project_folder);
+    let file = scene.strip_prefix(folder).unwrap_or(scene);
+    let file = file.display().to_string();
+    let plain = |c: char| c.is_alphanumeric() || "/._-".contains(c);
+    let mut command = String::from("orbe open");
+    if file != "scene.jsonc" {
+        command.push_str(&if file.chars().all(plain) && !file.starts_with('-') {
+            format!(" {file}")
+        } else {
+            format!(" './{}'", file.replace('\'', r"'\''"))
+        });
+    }
+    if !name.made() {
+        command.push_str(&format!(" --session {name}"));
+    }
+    command + " --headed"
 }
 
 /// `to` from the folder `from`, both real paths, such as `../scene.jsonc`.
@@ -1208,6 +1232,29 @@ mod tests {
     use orbe_session::Step;
 
     #[test]
+    fn a_page_says_the_command_that_opens_its_scene_again() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("scene.jsonc"), "{}").unwrap();
+        for (name, file, command) in [
+            ("fan-1a2b3c4d", "scene.jsonc", "orbe open --headed"),
+            ("hand", "scene.jsonc", "orbe open --session hand --headed"),
+            (
+                "t-20261225",
+                "b.jsonc",
+                "orbe open b.jsonc --session t-20261225 --headed",
+            ),
+            (
+                "fan-b-1a2b3c4d",
+                "my b.jsonc",
+                "orbe open './my b.jsonc' --headed",
+            ),
+        ] {
+            let name = Name::parse(name).unwrap();
+            assert_eq!(reopen(&name, &project.path().join(file)), command);
+        }
+    }
+
+    #[test]
     fn client_deadline_exceeds_step_budget() {
         let step = Ask::Run(Ok(Command::Step(Step::For(
             orbe_session::Duration::from_ms(1),
@@ -1224,6 +1271,7 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let (events, _queue) = mpsc::channel();
         let mut held = Held {
+            name: Name::parse("t").unwrap(),
             live: Live::new("t", Files::disk()),
             scene: None,
             watchers: Watchers::default(),

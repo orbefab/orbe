@@ -681,7 +681,9 @@ fn a_viewer_leaving_keeps_the_session_and_close_ends_the_rest() {
     let (dir, _page, url) = opened(&runtime);
     let first = Viewer::connect(&url);
     let mut second = Viewer::connect(&url);
-    second.until("frame", &mut Vec::new());
+    let mut seen = Vec::new();
+    second.until("frame", &mut seen);
+    assert_eq!(seen[0]["reopen"], "orbe open --headed");
     drop(first);
     runtime.orbe(dir.path(), &["step", "10ms"]).ok();
     let pid = runtime.daemon();
@@ -693,7 +695,7 @@ fn a_viewer_leaving_keeps_the_session_and_close_ends_the_rest() {
     }
     assert_eq!(
         seen.last(),
-        Some(&json!({"type": "closed", "reason": "`orbe close` ended the session"}))
+        Some(&json!({"type": "closed", "reason": "It was closed with `orbe close`."}))
     );
     wait_until("the session process ends", || gone(pid));
 }

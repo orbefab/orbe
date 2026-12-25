@@ -51,7 +51,7 @@ export function workerSource(open: () => Worker, load: () => Promise<BlockFiles>
       arrived?.();
       if (event.data === LOADING) return;
       receive(
-        { message: (message) => inbox.message(message.type === "scene" ? served(message) : message), drop: inbox.drop },
+        { ...inbox, message: (message) => inbox.message(message.type === "scene" ? served(message) : message) },
         event.data,
         "the session's Worker"
       );

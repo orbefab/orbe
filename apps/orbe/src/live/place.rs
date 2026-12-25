@@ -56,6 +56,16 @@ impl Name {
         Name(format!("{stem}-{short}"))
     }
 
+    /// Whether orbe made the name, which then ends in its hash: 8 hex digits, a letter among
+    /// them, so a date a person ends a name with is none.
+    pub fn made(&self) -> bool {
+        let hex = |hash: &str| {
+            hash.len() == 8 && hash.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+        };
+        let end = self.0.rsplit_once('-').map(|(_, end)| end);
+        end.is_some_and(|end| hex(end) && !end.chars().all(|c| c.is_ascii_digit()))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

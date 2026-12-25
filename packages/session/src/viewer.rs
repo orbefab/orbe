@@ -88,6 +88,10 @@ pub(crate) struct SceneMessage<'a> {
     /// folder, such as a Block a page runs itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<&'a str>,
+    /// The command that opens this scene again from its project's folder, such as `orbe open
+    /// --headed`. Absent for a scene no `orbe` opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reopen: Option<&'a str>,
     channels: &'a Channels,
     /// Each world quantity the scene declares, in table order, which each frame's `world`
     /// follows. Absent when the scene declares none.
@@ -109,6 +113,7 @@ pub(crate) struct SceneMessage<'a> {
 pub(crate) fn scene_message(
     session: &str,
     project: Option<&str>,
+    reopen: Option<&str>,
     channels: &Channels,
     world: &[WorldQuantity],
     params: &[LiveParam],
@@ -118,6 +123,7 @@ pub(crate) fn scene_message(
         r#type: SceneTag::Tag,
         session,
         project,
+        reopen,
         channels,
         world,
         params,
@@ -420,7 +426,7 @@ pub struct TestedList {
     pub lines: Vec<String>,
 }
 
-/// The session ended, with why, such as `` `orbe close` ended the session``. Nothing follows.
+/// The session ended, with why, such as ``It was closed with `orbe close`.`` Nothing follows.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub(crate) struct ClosedMessage<'a> {
@@ -649,7 +655,7 @@ pub fn part_layout(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Layout, St
     let view = orbe_scene::view(&files, Path::new("scene.jsonc"))
         .map_err(|found| orbe_scene::Diagnostic::list(&found))?;
     Ok((
-        scene_message(id, None, &Channels::default(), &[], &[], &view),
+        scene_message(id, None, None, &Channels::default(), &[], &[], &view),
         models_of(&view),
     ))
 }
@@ -663,7 +669,7 @@ pub fn layout_scene(files: &Files, path: &Path) -> Result<Layout, String> {
     let view =
         orbe_scene::view(files, path).map_err(|found| orbe_scene::Diagnostic::list(&found))?;
     Ok((
-        scene_message("sheet", None, &Channels::default(), &[], &[], &view),
+        scene_message("sheet", None, None, &Channels::default(), &[], &[], &view),
         models_of(&view),
     ))
 }
