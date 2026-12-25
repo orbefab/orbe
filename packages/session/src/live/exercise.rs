@@ -337,6 +337,9 @@ impl Open {
             Bound::Light { index, .. } | Bound::Brightness { index, .. } => {
                 named(&self.light.lamps()[*index].column)
             }
+            Bound::Dark { lamps } => (lamps.iter())
+                .flat_map(|&index| named(&self.light.lamps()[index].column))
+                .collect(),
             Bound::MatrixBrightness { path, .. } => self.ordered_screen_engines(path),
             Bound::Hertz { index, .. } => named(self.tone.column(*index)),
             Bound::Contact { label, .. } => relay_engine(&self.refs, label).into_iter().collect(),

@@ -702,8 +702,9 @@ fn a_viewer_leaving_keeps_the_session_and_close_ends_the_rest() {
 fn a_viewer_that_dies_lets_go_of_what_only_it_held() {
     let runtime = Runtime::new();
     let (dir, _page, url) = opened(&runtime);
+    // Longer than a page's press holds its button.
     let lit = || {
-        runtime.orbe(dir.path(), &["step", "50ms"]).ok();
+        runtime.orbe(dir.path(), &["step", "100ms"]).ok();
         let got = runtime.orbe(dir.path(), &["get", "@led1", "--json"]).ok();
         got.json()["data"]["value"]["state"] == "lit"
     };

@@ -27,6 +27,10 @@ pub(super) enum Bound {
         index: usize,
         want: Light,
     },
+    /// `@rgb off` on a light with an LED per colour: each lamp in `lamps` is off.
+    Dark {
+        lamps: Vec<usize>,
+    },
     /// `@relay closed` or `@relay open`.
     Contact {
         label: String,
@@ -420,6 +424,15 @@ impl Open {
                             want: *want == Want::Lit,
                         }
                     }
+                    // An addressable light that is off shows black.
+                    (target, Want::Off) if self.is_colour(&target) => {
+                        return self.bind(&Condition::Color(r.clone(), Rgb([0; 3])), line);
+                    }
+                    (Target::Part(path), Want::Off) if !self.colours(&path).is_empty() => {
+                        Bound::Dark {
+                            lamps: self.colours(&path),
+                        }
+                    }
                     (Target::Part(path), want) if want.light().is_some() => {
                         let index = self.light.require(&self.refs, &path)?;
                         Bound::Light {
@@ -747,6 +760,19 @@ impl Open {
                         shown(glow.amperes),
                         t(glow.over_ps)
                     ),
+                )
+            }
+            Bound::Dark { lamps } => {
+                let probe = read_probe(&self.engine, &self.refs)?;
+                let glows = lamps.iter().map(|&index| self.light.glow(index, &probe));
+                let read: Vec<String> = (lamps.iter().zip(glows.clone()))
+                    .map(|(&index, glow)| {
+                        format!("{} {}", self.light.lamps()[index].path, glow.state.as_str())
+                    })
+                    .collect();
+                (
+                    glows.into_iter().all(|glow| glow.state == Light::Off),
+                    read.join(", "),
                 )
             }
             Bound::Brightness {
@@ -1243,6 +1269,30 @@ impl Open {
 }
 
 impl Open {
+    /// The lamps of a light with an LED per colour, such as `rgb.red`, `rgb.green` and
+    /// `rgb.blue`. Empty for any other part, a board with lights on it too.
+    fn colours(&self, path: &str) -> Vec<usize> {
+        let part = &self.refs.parts[path];
+        if part.engine.len() < 2 || !part.readings.contains_key("lit") {
+            return Vec::new();
+        }
+        let inside = format!("{path}.");
+        let lamps = self.light.lamps().iter().enumerate();
+        lamps
+            .filter(|(_, lamp)| lamp.path.starts_with(&inside))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Whether `target` is an addressable light or its colour reading.
+    fn is_colour(&self, target: &Target) -> bool {
+        match target {
+            Target::Color { .. } => true,
+            Target::Part(path) => rgb_reading(&self.refs.parts[path]).is_some(),
+            _ => false,
+        }
+    }
+
     /// The screen(s) a `shows` condition reads, as its label and its engine part(s).
     fn screen_target(&self, r: &crate::target::Ref) -> Result<(String, Vec<String>), Error> {
         match self.resolve(r)? {
