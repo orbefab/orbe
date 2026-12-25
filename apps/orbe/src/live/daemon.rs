@@ -673,6 +673,10 @@ pub fn run(name: &Name) -> ExitCode {
             return ExitCode::from(IO);
         }
     };
+    #[cfg(debug_assertions)]
+    if let Some(delay) = test_duration("ORBE_TEST_START_DELAY") {
+        thread::sleep(delay);
+    }
     let listener = match bind(&socket) {
         Ok(listener) => listener,
         Err(error) => {
@@ -865,6 +869,12 @@ fn lock_session(path: &Path) -> io::Result<OwnedFd> {
     }
 }
 
+/// Whether a process holds the session lock at `path`.
+pub(super) fn locked(path: &Path) -> bool {
+    path.exists()
+        && lock_session(path).is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
+}
+
 /// The session log, created or truncated, and never a symlink or anything but a file.
 fn open_log(path: &Path) -> Result<File, (String, String)> {
     use rustix::fs::{FileType, Mode, OFlags};
@@ -1044,7 +1054,8 @@ fn unopened_timer(events: Sender<Event>, wait: Duration, reading: Arc<AtomicUsiz
 
 /// `ORBE_TEST_IDLE_TIMEOUT`, which also caps `UNOPENED`, `ORBE_TEST_LEFT_TIMEOUT`, and `ORBE_TEST_READ_DELAY`, how long
 /// the process waits before it reads its first connection's request. `ORBE_TEST_LISTEN_WAIT` is
-/// how long `open` waits for the process to listen. A release build has none of these switches.
+/// how long `open` waits for the process to listen, and `ORBE_TEST_START_DELAY` how long the
+/// process waits before it does. A release build has none of these switches.
 #[cfg(debug_assertions)]
 pub(super) fn test_duration(name: &str) -> Option<Duration> {
     std::env::var(name)
