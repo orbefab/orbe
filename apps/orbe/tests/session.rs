@@ -1116,7 +1116,6 @@ fn an_open_whose_every_process_dies_names_the_crash_log() {
     let child = runtime
         .command(dir.path(), &["open", "--session", "s2"])
         .env("ORBE_TEST_READ_DELAY", OPEN_READ_DELAY)
-        .env("ORBE_TEST_LISTEN_WAIT", LISTEN_WAIT)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1159,6 +1158,43 @@ fn an_open_whose_process_never_listens_gives_up() {
     assert!(runtime.daemons().is_empty());
 }
 
+/// A busy disk can take seconds to start the process. `open` waits for one that lives, and fails
+/// at once when it has ended.
+#[test]
+fn an_open_waits_for_a_slow_start_and_not_for_a_dead_one() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    let run = runtime
+        .command(dir.path(), &["open", "--session", "slow"])
+        .env("ORBE_TEST_START_DELAY", "3s")
+        .output()
+        .unwrap();
+    let run = Run::new(run).ok();
+    assert!(run.stdout.starts_with("opened scene.jsonc"));
+
+    fs::create_dir_all(runtime.state("dead").join("pid")).unwrap();
+    let run = runtime.orbe(dir.path(), &["open", "--session", "dead"]);
+    assert_eq!(run.code, 3, "{}{}", run.stdout, run.stderr);
+    let said = "error[io_error]: the session process exited (exit status: 3) before it listened";
+    assert!(run.stderr.starts_with(said), "{}", run.stderr);
+}
+
+/// An `open` that finds the session's lock held waits for that process to listen. When it ends
+/// first, `open` starts one itself.
+#[test]
+fn an_open_starts_again_when_the_process_it_waits_for_ends() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    runtime.orbe(dir.path(), &["open", "--session", "h"]).ok();
+    kill_daemon(&runtime);
+    let lock = fs::File::open(runtime.state("h").join("lock")).unwrap();
+    lock.lock().unwrap();
+    let open = runtime.spawn(dir.path(), &["open", "--session", "h"]);
+    std::thread::sleep(Duration::from_secs(3));
+    drop(lock);
+    Run::new(open.wait_with_output().unwrap()).ok();
+}
+
 /// An earlier crash's output stays the file the note names when every retry of `open` also
 /// writes. The retries are not a previous session.
 #[test]
@@ -1173,7 +1209,6 @@ fn an_open_after_a_crash_names_that_crash_not_a_retry() {
     let child = runtime
         .command(dir.path(), &["open", "--session", "s2"])
         .env("ORBE_TEST_READ_DELAY", OPEN_READ_DELAY)
-        .env("ORBE_TEST_LISTEN_WAIT", LISTEN_WAIT)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1463,11 +1498,6 @@ fn a_client_refused_open_after_a_crash_uses_previous_crash() {
 /// reply after 30 s. A busy machine can leave this test unscheduled for longer than 3 s, and
 /// then that process answers `open` before the test can kill it.
 const OPEN_READ_DELAY: &str = "25s";
-
-/// How long `open` waits for each session process to listen in a test that kills five of them.
-/// The 2 s a user gets ends an `open` whose process never listens. A busy machine can take longer
-/// to start one, and `open` would then give up before the test could kill it.
-const LISTEN_WAIT: &str = "25s";
 
 /// Kills each session process that has accepted `open`, five times. `open` starts the next
 /// process as soon as the socket closes, while the killed process can still be listed. The

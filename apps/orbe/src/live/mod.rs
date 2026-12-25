@@ -63,9 +63,10 @@ enum Ask {
 /// The longest line either side reads.
 const LINE: u64 = 2 << 20;
 
-/// `open` waits this long for a process it started to listen, polling every `POLL`. A process
-/// that starts and never listens would otherwise hang the command.
-const LISTEN: Duration = Duration::from_secs(2);
+/// `open` waits this long for a process it started to listen, polling every `POLL`. A start
+/// takes some 20 ms, and seconds when a busy disk has to hand over the program first. A process
+/// that ends is seen at the next poll. One that never listens would otherwise hang the command.
+const LISTEN: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(10);
 
 /// How many times `open` reaches a process, when the one it reached ended before it answered.
@@ -1074,6 +1075,10 @@ impl Client {
             if let Ok(Found::Listening(stream)) = self.find() {
                 return Ok(stream);
             }
+            // The process that held the lock ended before it listened, so `open` starts again.
+            if lost && !daemon::locked(&self.place.lock(&self.name)) {
+                return Err(self.no_session());
+            }
             std::thread::sleep(POLL);
         }
         let _ = child.kill();
@@ -1686,8 +1691,8 @@ fn read_reply(
     }
 }
 
-/// `LISTEN`, or `ORBE_TEST_LISTEN_WAIT` in a debug build, for a test on a machine too busy to
-/// start a process in that time.
+/// `LISTEN`, or `ORBE_TEST_LISTEN_WAIT` in a debug build, for a test of a process that never
+/// listens.
 fn listen_wait() -> Duration {
     #[cfg(debug_assertions)]
     if let Some(wait) = daemon::test_duration("ORBE_TEST_LISTEN_WAIT") {
