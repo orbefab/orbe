@@ -531,12 +531,16 @@ fn shorted(s: &Scope, out: &mut Findings) {
     }
 }
 
-/// A body covers a hole when the hole's centre sits more than this far inside the body's XY
-/// footprint, as a lead bends past an edge and a round body fills only part of its box.
-const HOLE_TOL_MM: f64 = 0.5;
-/// A box this thin on a part that joins its own parts by traces is a circuit board. Its edge is
-/// straight and stiff, so it stops a jumper at any hole centre it reaches, as the
-/// ESP32-S3-DevKitC-1's antenna does over row g.
+/// How far a hole's centre may sit inside the XY footprint of a circuit board, and of any other
+/// body, before the body covers it. This is for a lead, which bends past an edge.
+const LEAD_TOL_MM: [f64; 2] = [0.5, 0.5];
+/// For a jumper, which a circuit board's edge stops at any hole centre it reaches, as the
+/// ESP32-S3-DevKitC-1's antenna does over row g. Any other body may be round, and then it fills
+/// only part of its box.
+const JUMPER_TOL_MM: [f64; 2] = [0.0, 0.5];
+/// For a hole a hint offers, which has to be clear of every body for sure.
+const OFFER_TOL_MM: [f64; 2] = [0.0, 0.0];
+/// A box this thin on a part that joins its own parts by traces is a circuit board.
 const CIRCUIT_BOARD_MM: f64 = 2.0;
 /// Height a jumper housing stands above the board (`HOUSING_MM - INSERT_MM` in
 /// `packages/session/src/built/wire.rs`). A body raised past this on long leads (an LED at
@@ -582,14 +586,14 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
             })
             .collect();
 
-        let covering = |at: [f64; 3], skip: Option<usize>, jumper: bool| -> Option<&str> {
+        let covering = |at: [f64; 3], skip: Option<usize>, tol: [f64; 2]| -> Option<&str> {
             for &(other_id, other_name, traces, ref boxes) in &others {
                 if Some(other_id) == skip {
                     continue;
                 }
                 if boxes.iter().any(|b| {
-                    let stiff = jumper && traces && b.max[2] - b.min[2] <= CIRCUIT_BOARD_MM;
-                    let tol = if stiff { 0.0 } else { HOLE_TOL_MM };
+                    let circuit_board = traces && b.max[2] - b.min[2] <= CIRCUIT_BOARD_MM;
+                    let tol = tol[usize::from(!circuit_board)];
                     b.min[2] < at[2] + HOLE_HEADROOM_MM
                         && b.max[2] > at[2] - 0.1
                         && (0..2).all(|k| at[k] > b.min[k] + tol && at[k] < b.max[k] - tol)
@@ -612,7 +616,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                         return None;
                     }
                     let hole = &holes[*by_key.get(&key)?];
-                    covering(hole.at, None, true)
+                    covering(hole.at, None, OFFER_TOL_MM)
                         .is_none()
                         .then(|| format!("{board_name}.{name}"))
                 })
@@ -645,7 +649,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                     None
                 };
                 let hole = &holes[hole_idx];
-                let Some(coverer) = covering(hole.at, skip, true) else {
+                let Some(coverer) = covering(hole.at, skip, JUMPER_TOL_MM) else {
                     continue;
                 };
                 let full = format!("{board_name}.{}", hole.name);
@@ -685,7 +689,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                     continue;
                 };
                 let hole = &holes[hole_idx];
-                let Some(coverer) = covering(hole.at, Some(id), false) else {
+                let Some(coverer) = covering(hole.at, Some(id), LEAD_TOL_MM) else {
                     continue;
                 };
                 if !reported.insert(coverer) {

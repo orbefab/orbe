@@ -2385,4 +2385,34 @@ fn a_wire_along_one_power_rail_is_quiet() {
         r#"["bb.a12", "bb.W11"], ["bb.a14", "bb.X13"], ["bb.a20", "bb.W19"], ["bb.j11", "bb.j22"], ["bb.c1", "bb.c25"], ["bb.a30", "bb.X37"], ["bb.W31", "bb.W33"], ["bb.X31", "bb.X33"]"#,
     );
     assert_eq!(warnings_in(&scene), Vec::<String>::new());
+
+    // A leg in the rail needs no wire to it, on either half.
+    let leg = scene.replace(r#"["bb.X31", "bb.X33"]"#, r#"["bb.X31", "r2.b"]"#);
+    let leg = leg.replace(
+        r#""a": "bb.b22" }, "rotate": [0, 0, -90]"#,
+        r#""b": "bb.X22" }, "rotate": [0, 0, -90]"#,
+    );
+    assert!(
+        warnings_in(&leg).iter().any(|said| said
+            .contains("the wire from `bb.X31` to `r2.b` joins what the breadboard already joins")),
+        "{:?}",
+        warnings_in(&leg)
+    );
+}
+
+/// The button's straight body reaches 0.46 mm over b25 and c25, so no hint sends a wire there.
+#[test]
+fn a_hint_offers_no_hole_under_the_rim_of_a_body() {
+    let scene = nano_scene(
+        "breadboard-400",
+        r#""btn": { "type": "tactile-switch-6mm" }"#,
+        r#""btn": { "on": { "a": "bb.d25" }, "rotate": [0, 0, 90] }"#,
+        r#"["bb.a12", "btn.a"]"#,
+    );
+    let said = warnings_in(&scene);
+    assert!(
+        said.iter()
+            .any(|said| said.ends_with("free holes in this strip: bb.e25")),
+        "{said:?}"
+    );
 }
