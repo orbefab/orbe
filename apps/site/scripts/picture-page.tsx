@@ -312,6 +312,7 @@ function App() {
               source.send({ cmd: "play" }).then(refused("play"), lost);
               return;
             }
+            if (message.type !== "frame") return;
             last = message;
             for (const [channel, image] of (message.screens ?? []).entries()) if (image !== null) screens[channel] = image;
             if (message.state === "faulted" || message.state === "stopped") return fail(`the session ${message.state}: ${message.fault ?? ""}`);

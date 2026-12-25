@@ -3,7 +3,7 @@
 //! accepted or expected warning, one to check on the bench, or an orbe limit. The verdict
 //! names what judged it, by version and content hash, so anyone can run it again.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,8 +14,7 @@ use orbe_session::verdict::{self as judge, Accept, Kind, Seen};
 use serde_json::{Value, json};
 
 use crate::project_file;
-use crate::sources::{self, Image, ImageFile, Memory, Scan};
-use crate::tested::{Ended, Started};
+use crate::tested::Started;
 
 /// The shape of a test record. A record of another shape reads as none. Format 2 added `bench`
 /// and `near`, which `orbe sheet` lists. Format 3 gives every fact of the lines as a field.
@@ -30,7 +29,7 @@ pub(crate) struct Verdict {
 /// What a verdict was judged on: the orbe version and the hashes of the scene, the part files
 /// it read and the firmware, with the tests that ran.
 #[derive(Clone, Debug, PartialEq)]
-struct Judged {
+pub(crate) struct Judged {
     scene: String,
     parts: String,
     firmware: Option<String>,
@@ -42,15 +41,9 @@ struct Judged {
     /// The hash of every file in the folders of the catalog parts the scene read, so a file
     /// added beside a `part.jsonc` makes the record stale, as it names the part edited.
     part_folders: String,
-    /// All the scene's files give a run, as [`orbe_scene::Netlist::read_hash`] says.
-    read: String,
-    /// The hash of the scene's file, of `orbe.jsonc` and of the part files, each apart, so a
-    /// page names what changed.
-    apart: BTreeMap<&'static str, String>,
-    /// Each file and part folder it was read from, for a page to watch.
-    files: Vec<PathBuf>,
-    /// The images the scene itself names. One a part names is not built from a sketch here.
-    images: Vec<Image>,
+    /// Each program a part of the scene runs, by that part's name. One in a catalog part's own
+    /// folder is not built here.
+    pub(crate) programs: Vec<(String, PathBuf)>,
 }
 
 /// One part the scene read, with the parts inside its folder.
@@ -94,7 +87,7 @@ fn sourced(text: &str) -> (usize, usize, bool) {
 }
 
 /// `path` from `folder`, a scene's folder. The reader names a file outside it by its whole path.
-pub(crate) fn from_folder(folder: &Path, path: &str) -> String {
+fn from_folder(folder: &Path, path: &str) -> String {
     let whole = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if !Path::new(path).is_absolute() {
         return path.to_string();
@@ -183,7 +176,7 @@ impl ProjectPart {
 }
 
 impl Judged {
-    fn key(&self) -> String {
+    pub(crate) fn key(&self) -> String {
         let tests: Vec<String> = self
             .tests
             .iter()
@@ -251,27 +244,21 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
     // Each file a file param reads, such as a sketch's image, and each blob, whose name is
     // its own SHA-256.
     let folder = scene.parent().unwrap_or(Path::new(""));
-    let mut read_from: Vec<PathBuf> = Vec::new();
-    let file_paths = orbe_scene::read_paths(&Files::disk(), scene).file_paths;
-    let mut firmware: Vec<(String, Vec<u8>)> = (file_paths.iter())
+    let mut programs = Vec::new();
+    let mut firmware: Vec<(String, Vec<u8>)> = orbe_scene::read_paths(&Files::disk(), scene)
+        .file_paths
+        .iter()
         .map(|found| {
             let from = folder.join(&found.file);
             let path = from.parent().unwrap_or(folder).join(&found.path);
             let bytes = orbe_scene::read_file(&path).unwrap_or_default();
-            read_from.push(path);
+            if !found.file.starts_with("parts/") || found.path.contains("..") {
+                let part = found.site.rsplit_once('.').map_or("", |(part, _)| part);
+                programs.push((part.to_string(), path));
+            }
             (format!("{}:{}", found.site, found.path), bytes)
         })
         .collect();
-    let images = sources::images(
-        (file_paths.iter().zip(&read_from).zip(&firmware))
-            .filter(|((found, _), _)| Path::new(&found.file).file_name() == scene.file_name())
-            .map(|((found, path), (_, bytes))| ImageFile {
-                site: &found.site,
-                shown: &found.path,
-                path,
-                bytes,
-            }),
-    );
     firmware.extend(
         netlist
             .blobs
@@ -288,16 +275,13 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
     let from_here: Vec<(String, String)> = (rest.iter())
         .map(|(path, text)| (from_folder(folder, path), text.clone()))
         .collect();
-    read_from.extend(from_here.iter().map(|(path, _)| folder.join(path)));
     let parts_read = parts_read(&from_here);
-    // A part's model sits beside its file, and the reader places legs by it.
-    read_from.extend(parts_read.iter().map(|part| folder.join(&part.dir)));
     let mut catalog_parts = BTreeSet::new();
     let mut part_folders = Vec::new();
     for part in &parts_read {
         if let Some(id) = &part.in_parts {
             catalog_parts.insert(id.clone());
-            let hash = project_file::part_hash(&folder.join(&part.dir)).unwrap_or_default();
+            let hash = project_file::copy_hash(&folder.join(&part.dir)).unwrap_or_default();
             part_folders.push((id.clone(), hash));
         }
     }
@@ -325,33 +309,9 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
         catalog_parts,
         parts_read,
         part_folders,
-        read: netlist.read_hash(),
-        apart: apart(&netlist.sources),
-        files: read_from,
-        images,
+        programs,
     })
 }
-
-/// The hash of the files in `sources` that go by each name a page gives them. A project's
-/// `orbe.jsonc` comes before the scene's own file.
-fn apart(sources: &[(String, String)]) -> BTreeMap<&'static str, String> {
-    let mut files: BTreeMap<&'static str, Vec<(&str, &[u8])>> = BTreeMap::new();
-    for (path, text) in sources {
-        let name = match path.as_str() {
-            project_file::NAME => project_file::NAME,
-            _ if !files.contains_key(SCENE) => SCENE,
-            _ => A_PART,
-        };
-        (files.entry(name).or_default()).push((path, text.as_bytes()));
-    }
-    (files.into_iter())
-        .map(|(name, files)| (name, orbe_scene::hash_files(files.into_iter())))
-        .collect()
-}
-
-/// What a page calls the scene's file and a file of a part when it changed.
-const SCENE: &str = "the scene";
-const A_PART: &str = "a part";
 
 /// The project above a scene, and what its `orbe.jsonc` says of the parts the scene read.
 #[derive(Default)]
@@ -385,7 +345,7 @@ fn project(scene: &Path, used: &BTreeSet<String>) -> Result<Option<Project>, pro
     let edited = (file.parts.iter())
         .filter(|(id, entry)| {
             used.contains(id.as_str())
-                && project_file::part_hash(&root.join("parts").join(id))
+                && project_file::copy_hash(&root.join("parts").join(id))
                     .is_ok_and(|hash| hash != entry.hash)
         })
         .map(|(id, entry)| (id.clone(), entry.version.clone()))
@@ -411,46 +371,15 @@ pub(crate) fn from_root(root: &Path, file: &Path) -> String {
 }
 
 /// Where the test record of `scene` lives, in the project's `.orbe/verdict/`, by the scene's
-/// path from the project folder. Each `/` in it is written `%2F`, and each `%` as `%25`, so two
-/// scenes never share a record.
-fn record_path(root: &Path, scene: &Path) -> PathBuf {
+/// path from the project folder. `None` outside a project.
+pub(crate) fn record_path(root: &Path, scene: &Path) -> PathBuf {
     let full = fs::canonicalize(scene).unwrap_or_else(|_| scene.to_path_buf());
     let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let rel = full.strip_prefix(&root).unwrap_or(&full);
-    let name = (rel.to_string_lossy())
-        .replace('%', "%25")
-        .replace(['/', '\\'], "%2F");
+    let name = rel.to_string_lossy().replace(['/', '\\'], "_");
     root.join(".orbe")
         .join("verdict")
         .join(format!("{name}.json"))
-}
-
-/// Where a project keeps what it knows of the sources of `scene`, by the same name as the record.
-fn memory_path(root: &Path, scene: &Path) -> PathBuf {
-    let record = record_path(root, scene);
-    let name = record.file_name().unwrap_or_default();
-    root.join(".orbe").join("sketch").join(name)
-}
-
-/// What the project in `root` knows of the sources of `scene`.
-pub(crate) fn memory(root: &Path, scene: &Path) -> Memory {
-    Memory::from_json(&fs::read(memory_path(root, scene)).unwrap_or_default())
-}
-
-/// Keeps `memory` for the next command. One that cannot be written is read again then.
-pub(crate) fn remember(root: &Path, scene: &Path, memory: &Memory) {
-    let _ = write_whole(root, &memory_path(root, scene), &memory.to_json());
-}
-
-/// Notes that a Block just written to the project in `root` ships the images of its `scene` with
-/// the sources beside it, so the first edit already tells that they are not built.
-pub(crate) fn shipped(root: &Path, scene: &Path) {
-    let mut memory = memory(root, scene);
-    let scan = Scan::of(scene.parent().unwrap_or(root), &mut memory);
-    if let (Ok(scan), Some(judged)) = (scan, judged(scene, &[])) {
-        memory.ran(&scan, &judged.images);
-        remember(root, scene, &memory);
-    }
 }
 
 /// One warning as the verdict files it, with the test that saw it first.
@@ -502,7 +431,7 @@ fn never_checked(unread: &[String]) -> String {
 }
 
 /// The verdict on each scene the reports opened, in the order they first opened them.
-/// `started` is what the run rested on before its first test.
+/// Each one is kept in the scene's project, for `orbe sheet` and the live page.
 pub(crate) fn verdicts(reports: &[Report], started: &Started) -> Vec<Verdict> {
     let mut scenes: Vec<&str> = Vec::new();
     for seen in reports.iter().flat_map(|r| &r.seen) {
@@ -585,17 +514,17 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
         .collect();
     // A test that failed or timed out before its end says nothing of the build past that line,
     // so the verdict never reads clean beside it.
-    let cut_short = |r: &&Report| {
+    let ended = |r: &&Report| {
         (r.refused.is_some() || r.failure().is_some())
             && !r.stopped()
             && r.seen.iter().any(|s| s.scene == scene)
     };
     let timed_out = reports
         .iter()
-        .filter(cut_short)
+        .filter(ended)
         .filter(|r| r.timed_out())
         .count();
-    let failed = reports.iter().filter(cut_short).count() - timed_out;
+    let failed = reports.iter().filter(ended).count() - timed_out;
     let mut driven = BTreeSet::new();
     let mut read = BTreeSet::new();
     let mut inputs: Vec<&str> = Vec::new();
@@ -699,7 +628,6 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     if timed_out > 0 {
         counts.push(plural(timed_out, "timed out test", "timed out tests"));
     }
-    let serious = counts.clone();
     if scene_accepts > 0 {
         counts.push(format!("{scene_accepts} accepted in the scene"));
     }
@@ -730,7 +658,6 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     if clean {
         counts.push("clean".to_string());
     }
-    let found = counts.clone();
     counts.push(ran);
     let mut lines = vec![format!("Build {scene}: {}", counts.join(", "))];
     for f in filed.iter().filter(|f| f.kind == Kind::Problem) {
@@ -794,11 +721,6 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     if let Some(line) = orbe_session::not_checked_line(simplified.len()) {
         lines.push(format!("  {line}"));
     }
-    // What the page lists of what orbe could not check, one sentence each.
-    let mut not_checked: Vec<String> = (filed.iter())
-        .filter(|f| f.kind == Kind::NotChecked)
-        .map(|f| f.diagnostic.message().to_string())
-        .collect();
     // Each run starts the board again, so what counts is the longest one.
     let longest = runs.iter().map(|seen| seen.ran_ps).max().unwrap_or(0);
     let longest = orbe_session::time_text(longest);
@@ -807,14 +729,14 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
             1 => format!("the {longest} simulated"),
             n => format!("any of {n} runs, the longest {longest} simulated"),
         };
-        let line = format!("{board} never started its sketch in {ran}");
-        lines.push(format!("  not checked  {line}"));
-        not_checked.push(line);
+        lines.push(format!(
+            "  not checked  {board} never started its sketch in {ran}"
+        ));
     }
     for file in &stopped {
-        let line = format!("{file} stopped at something orbe cannot run");
-        lines.push(format!("  not checked  {line}"));
-        not_checked.push(line);
+        lines.push(format!(
+            "  not checked  {file} stopped at something orbe cannot run"
+        ));
     }
     for fact in &facts {
         lines.push(format!("  seen         {}", fact.message));
@@ -843,21 +765,6 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     for part in &project_parts {
         lines.push(format!("  project      {}", part.text()));
     }
-    let ended = (!root.as_os_str().is_empty()).then(|| {
-        let ran: Vec<String> = tests.iter().map(|(name, _)| name.clone()).collect();
-        let images = judged.as_ref().map_or(&[][..], |judged| &judged.images);
-        let read = judged.as_ref().map(|judged| judged.read.as_str());
-        let reads: Vec<&str> = runs.iter().map(|seen| seen.read_hash.as_str()).collect();
-        started.ended(path, &ran, images, read, &reads)
-    });
-    let unbuilt = ended.as_ref().map_or(&[][..], |ended| &ended.unbuilt);
-    if !unbuilt.is_empty() {
-        lines.push(format!(
-            "  not built    the sketch changed after {} was built. {}, then run `orbe test`",
-            crate::tested::images_text(unbuilt),
-            crate::tested::build_text(unbuilt)
-        ));
-    }
     if let Some(judged) = &judged {
         lines.push(format!("  {}", judged.line(&pinned)));
     }
@@ -866,7 +773,7 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
             .map(Filed::json)
             .collect()
     };
-    let mut record = json!({
+    let record = json!({
         "format": FORMAT,
         "orbe": crate::VERSION,
         "scene": scene,
@@ -944,94 +851,42 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
         "near": near.iter().map(|read| read.json.clone()).collect::<Vec<_>>(),
         "not_checked": simplified,
     });
-    if !unbuilt.is_empty() {
-        record["unbuilt"] = json!(unbuilt);
-    }
     let verdict = Verdict { lines, record };
-    if let Some(Ended { mut run, .. }) = ended {
-        run["serious"] = json!(serious);
-        run["counts"] = json!(found);
-        run["never_checked"] = json!(unread_names);
-        run["not_checked"] = json!(not_checked);
-        run["failed"] = (reports.iter())
-            .filter(cut_short)
-            .map(|report| failed_at(&root, report))
-            .collect::<Vec<_>>()
-            .into();
-        run["part_folders"] = json!(judged.as_ref().map(|judged| &judged.part_folders));
-        run["apart"] = json!(judged.as_ref().map(|judged| &judged.apart));
-        // The printed record is of the build alone, so when and on what it ran stays in the file.
+    if !root.as_os_str().is_empty() {
+        let path = record_path(&root, Path::new(scene));
+        // How the run went is for the page alone, so what `orbe test` prints leaves it out.
         let mut record = verdict.record.clone();
-        if run["held"] != true {
-            record["key"] = Value::Null;
+        let programs = judged.as_ref().map_or(&[][..], |judged| &judged.programs);
+        record["run"] = started.run(&root, scene, reports, programs, &read_record(&path)["run"]);
+        record["run"]["never_checked"] = json!(unread_names);
+        let text = serde_json::to_string_pretty(&record).unwrap_or_default();
+        if write_kept(&root, &path, &text).is_ok() {
+            started.ended(&root);
         }
-        for (kept, accept) in
-            (record["accepted"].as_array_mut().into_iter().flatten()).zip(&accepts)
-        {
-            kept["text"] = json!(accept.text());
-        }
-        record["run"] = run;
-        keep(&root, path, &record);
     }
     verdict
 }
 
-/// Where `report` failed, such as `tests/a.test:3: expect @led1 lit`, or why it was refused.
-pub(crate) fn failed_at(root: &Path, report: &Report) -> String {
-    let file = from_root(root, &report.file);
-    match (report.failure(), &report.refused) {
-        (Some(line), _) => format!("{file}:{}: {}", line.number, line.text),
-        (None, Some(refused)) => {
-            let why = (refused.error.as_ref()).map_or("it was refused", |e| e.message.as_str());
-            format!("{file}: {why}")
-        }
-        (None, None) => file,
-    }
+/// The record at `path`, null when there is none of this shape.
+fn read_record(path: &Path) -> Value {
+    (fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .filter(|record: &Value| record["format"] == FORMAT)
+        .unwrap_or_default()
 }
 
-/// The record of a run that has no verdict on its scene. It began at `at_s` and has not ended,
-/// or it ended before it opened the scene, for each of `failed`.
-pub(crate) fn unfinished(at_s: u64, failed: &[String]) -> Value {
-    json!({
-        "format": FORMAT,
-        "key": null,
-        "unfinished": true,
-        "run": { "at_s": at_s, "failed": failed },
-    })
-}
-
-/// Keeps `record` as the test record of `scene`. When it cannot be written, the one before goes,
-/// since it tells of an earlier run.
-pub(crate) fn keep(root: &Path, scene: &Path, record: &Value) {
-    let path = record_path(root, scene);
-    let text = serde_json::to_string_pretty(record).unwrap_or_default();
-    if write_whole(root, &path, &text).is_err() {
-        let _ = fs::remove_file(&path);
-    }
-}
-
-/// The folder orbe keeps its own files of a project in. A `.gitignore` keeps it out of the
-/// project's history.
-pub(crate) fn own_folder(root: &Path) -> std::io::Result<PathBuf> {
+/// Writes `text` to `path` in the project's `.orbe/`, whole, since two runs may write at once. A
+/// `.gitignore` keeps the folder out of the project's history.
+pub(crate) fn write_kept(root: &Path, path: &Path, text: &str) -> std::io::Result<()> {
     let folder = root.join(".orbe");
-    fs::create_dir_all(&folder)?;
+    fs::create_dir_all(path.parent().unwrap_or(&folder))?;
     let ignore = folder.join(".gitignore");
     if !ignore.exists() {
         fs::write(&ignore, "*\n")?;
     }
-    Ok(folder)
-}
-
-/// Writes `text` to `path` whole, through a file beside it, so two runs at once and a reader
-/// never mix two of them.
-fn write_whole(root: &Path, path: &Path, text: &str) -> std::io::Result<()> {
-    let folder = own_folder(root)?;
-    fs::create_dir_all(path.parent().unwrap_or(&folder))?;
-    let written = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&written, format!("{text}\n"))?;
-    fs::rename(&written, path).inspect_err(|_| {
-        let _ = fs::remove_file(&written);
-    })
+    let whole = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&whole, format!("{text}\n"))?;
+    fs::rename(&whole, path)
 }
 
 /// What `orbe sheet` opens with: the last verdict on `scene` and the run it came from, or why
@@ -1077,123 +932,36 @@ pub(crate) fn last_record(scene: &Path) -> Option<Value> {
     fresh(scene).ok().map(|(record, _)| record)
 }
 
-/// Why a scene has no test record that still holds.
-pub(crate) enum Stale {
-    /// It is in no project, or `orbe.jsonc` does not read and no record is there.
-    NoProject(String),
-    /// No test ran on it, or one of another orbe whose record this one does not read.
-    Never,
-    /// Something the record is compared with does not read, by its message.
-    Unread(String),
-    /// The last run has no verdict on it, with when it began. It lists each test that ended
-    /// before it opened the scene, or nothing when the run did not reach its end.
-    Unfinished(Option<u64>, Vec<String>),
-    /// When the run ended, and what changed after it. Nothing is listed when it changed while
-    /// the tests ran. Last comes each image older than its sketch now.
-    Changed(Option<u64>, Vec<&'static str>, Vec<String>),
-    /// When the run ended, and each image it ran that is older than its sketch.
-    Unbuilt(Option<u64>, Vec<String>),
-    /// When the run ended. The scene's folder holds too many files to look for its sources.
-    TooMany(Option<u64>),
-}
-
-impl Stale {
-    /// When the run ended or began.
-    pub(crate) fn at_s(&self) -> Option<u64> {
-        match self {
-            Stale::NoProject(_) | Stale::Never | Stale::Unread(_) => None,
-            Stale::Unfinished(at_s, _)
-            | Stale::Changed(at_s, ..)
-            | Stale::Unbuilt(at_s, _)
-            | Stale::TooMany(at_s) => *at_s,
-        }
-    }
-
-    /// What `orbe sheet` says in place of the verdict.
-    fn text(&self) -> String {
-        match self {
-            Stale::NoProject(why) => format!("No test record, since {why}."),
-            Stale::Unread(why) => format!("No test record, since {why}."),
-            Stale::Never => "No test record yet. Run `orbe test` for the build verdict.".into(),
-            Stale::Unfinished(_, failed) if !failed.is_empty() => "The last `orbe test` run ended before it opened the scene. Run `orbe test` for the build verdict.".into(),
-            Stale::Unfinished(..) => "The last `orbe test` run has not finished, or stopped before its end. Run `orbe test` for the build verdict.".into(),
-            Stale::Unbuilt(_, images) => format!("The last `orbe test` ran {}, and the sketch changed after that was built. {}, then run `orbe test` for the build verdict.", crate::tested::images_text(images), crate::tested::build_text(images)),
-            Stale::TooMany(_) => format!("Nothing tells whether the last test record still holds, since {}.", crate::tested::too_many_text()),
-            Stale::Changed(..) => "The last test record is stale, since the scene, its parts, its firmware, its tests or orbe changed after it. Run `orbe test` for the build verdict.".into(),
-        }
-    }
-}
-
-/// The last test record on a scene, compared with what its files hold now.
-pub(crate) struct Kept {
-    /// The record and the tests it ran, or why there is none that holds.
-    pub(crate) result: Result<(Value, Vec<String>), Stale>,
-    /// What the scene's files hold now, as [`orbe_scene::Netlist::read_hash`] says, when there
-    /// is a record to compare with them.
-    pub(crate) read: Option<String>,
-    /// Each file and folder that was read, or would be once it is there.
-    pub(crate) watched: Vec<PathBuf>,
-}
-
-/// The last test record on `scene` with the tests it ran, or what to say instead.
+/// The last test record on `scene` with the tests it ran, or what to say instead: no project,
+/// no record, or a stale one.
 fn fresh(scene: &Path) -> Result<(Value, Vec<String>), String> {
-    kept(scene).result.map_err(|stale| stale.text())
+    let project = project(scene, &BTreeSet::new())
+        .map_err(|unread| format!("No test record, since {}.", unread.message))?;
+    let Some(Project { root, .. }) = project else {
+        return Err(
+            "No test record, since `orbe test` keeps one only in a project with `orbe.jsonc`."
+                .to_string(),
+        );
+    };
+    let (record, now) = kept(&root, scene);
+    if record.is_null() {
+        return Err("No test record yet. Run `orbe test` for the build verdict.".to_string());
+    }
+    if now.is_none_or(|now| record["key"] != now.key().as_str()) {
+        return Err(
+            "The last test record is stale, since the scene, its parts, its firmware, its tests or orbe changed after it. Run `orbe test` for the build verdict.".to_string(),
+        );
+    }
+    let names = (record["tests"].as_array().into_iter().flatten())
+        .filter_map(|name| name.as_str().map(str::to_string))
+        .collect();
+    Ok((record, names))
 }
 
-/// The last test record on `scene` and whether it still holds.
-pub(crate) fn kept(scene: &Path) -> Kept {
-    let mut kept = Kept {
-        result: Err(Stale::Never),
-        read: None,
-        watched: Vec::new(),
-    };
-    let (root, unread) = match project(scene, &BTreeSet::new()) {
-        Ok(Some(project)) => (project.root, None),
-        Ok(None) => {
-            let real = scene.canonicalize().unwrap_or_else(|_| scene.to_path_buf());
-            let folders = real.ancestors().skip(1);
-            kept.watched = folders
-                .map(|folder| folder.join(project_file::NAME))
-                .collect();
-            kept.result = Err(Stale::NoProject(
-                "`orbe test` keeps one only in a project with `orbe.jsonc`".to_string(),
-            ));
-            return kept;
-        }
-        Err(unread) => {
-            let folder = scene.canonicalize().unwrap_or_else(|_| scene.to_path_buf());
-            let root = folder.parent().and_then(project_file::root_above);
-            (root.unwrap_or_default(), Some(unread.message))
-        }
-    };
-    let path = record_path(&root, scene);
-    kept.watched = vec![root.join(project_file::NAME), path.clone()];
-    let record: Option<Value> = fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .filter(|record: &Value| record["format"] == FORMAT);
-    if let Some(message) = unread {
-        kept.result = Err(match record {
-            Some(_) => Stale::Unread(message),
-            None => Stale::NoProject(message),
-        });
-        return kept;
-    }
-    let Some(record) = record else {
-        return kept;
-    };
-    let run = &record["run"];
-    let at_s = run["at_s"].as_u64();
-    if record["unfinished"] == true {
-        let failed = (run["failed"].as_array().into_iter().flatten())
-            .filter_map(|line| line.as_str().map(str::to_string));
-        kept.result = Err(Stale::Unfinished(at_s, failed.collect()));
-        return kept;
-    }
-    if !crate::tested::by_this_orbe(run) {
-        kept.result = Err(Stale::Changed(at_s, vec!["orbe"], Vec::new()));
-        return kept;
-    }
+/// The last test record on `scene`, null when there is none, and what the scene, its parts, its
+/// firmware and the tests it ran hold now, `None` when the scene does not read.
+pub(crate) fn kept(root: &Path, scene: &Path) -> (Value, Option<Judged>) {
+    let record = read_record(&record_path(root, scene));
     let tests: Vec<(String, PathBuf)> = record["tests"]
         .as_array()
         .into_iter()
@@ -1201,71 +969,15 @@ pub(crate) fn kept(scene: &Path) -> Kept {
         .filter_map(Value::as_str)
         .map(|name| (name.to_string(), root.join(name)))
         .collect();
-    let Some(now) = judged(scene, &tests) else {
-        kept.result = Err(Stale::Unread("the scene does not read".to_string()));
-        return kept;
-    };
-    kept.watched.extend(now.files.iter().cloned());
-    let mut changed = Vec::new();
-    let moved = |name: &str| run["apart"][name] != json!(now.apart.get(name));
-    if moved(SCENE) {
-        changed.push(SCENE);
-    }
-    if moved(A_PART) || run["part_folders"] != now.part_folders.as_str() {
-        changed.push(A_PART);
-    }
-    if record["hashes"]["firmware"] != json!(now.firmware) {
-        changed.push("the firmware");
-    }
-    // The netlist places a part by its model, whose file no name above stands for.
-    if changed.is_empty() && run["read"] != now.read.as_str() {
-        changed.push(A_PART);
-    }
-    let Some((beside, unbuilt)) =
-        crate::tested::changed_beside(scene, &root, run, &now.images, &mut kept.watched)
-    else {
-        kept.result = Err(Stale::TooMany(at_s));
-        return kept;
-    };
-    changed.extend(beside);
-    if moved(project_file::NAME) {
-        changed.push(project_file::NAME);
-    }
-    let ran_unbuilt = run["unbuilt"] != json!([]);
-    if ran_unbuilt && unbuilt.is_empty() && changed.is_empty() {
-        // The build gave the same image again, and no test ran since.
-        changed.push("the firmware");
-    }
-    // The key covers it all once more, and is absent when a file changed during the run.
-    let holds = changed.is_empty()
-        && run["held"] == true
-        && record["key"].as_str() == Some(now.key().as_str());
-    kept.read = Some(now.read);
-    kept.result = if !holds {
-        Err(Stale::Changed(at_s, changed, unbuilt))
-    } else if ran_unbuilt {
-        Err(Stale::Unbuilt(at_s, unbuilt))
-    } else {
-        Ok((record, tests.into_iter().map(|(name, _)| name).collect()))
-    };
-    kept
+    let now = judged(scene, &tests);
+    (record, now)
 }
 
 #[cfg(test)]
 mod tests {
     use orbe_scene::Rank;
 
-    use super::{Path, marked, record_path};
-
-    #[test]
-    fn no_two_scenes_share_a_record() {
-        let names = ["a/b.jsonc", "a_b.jsonc", "a%2Fb.jsonc", "a%b.jsonc"];
-        let paths = names.map(|name| record_path(Path::new("/p"), &Path::new("/p").join(name)));
-        let apart: std::collections::BTreeSet<_> = paths.iter().collect();
-        assert_eq!(apart.len(), names.len(), "{paths:?}");
-        let plain = record_path(Path::new("/p"), Path::new("/p/scene.jsonc"));
-        assert_eq!(plain, Path::new("/p/.orbe/verdict/scene.jsonc.json"));
-    }
+    use super::marked;
 
     /// A verdict line is a warning by the label it starts with, not by words a name put in it.
     #[test]

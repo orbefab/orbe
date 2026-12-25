@@ -178,7 +178,7 @@ test("a chip on a card the stage folds to its title reads unpressed, and one pre
 });
 
 describe("the chips", () => {
-  const nothing: Seen = { printed: false, warned: false, diagnosed: false, settable: false, networked: false, probes: 0, tested: false };
+  const nothing: Seen = { printed: false, warned: false, diagnosed: false, settable: false, networked: false, probes: 0 };
   const shown = (surface: Surface, seen: Partial<Seen> = {}, open: CardId[] = []) =>
     chips(open.reduce((desk, card) => deskReducer(desk, { type: "raise", card }), defaultDesk(surface)), surface, { ...nothing, ...seen });
 
@@ -210,9 +210,8 @@ describe("the chips", () => {
     expect(shown("site", { networked: true })).toEqual(["network"]);
   });
 
-  test("shows Test first once the session says what the last run found", () => {
-    expect(shown("cli", { tested: true, printed: true })).toEqual(["test", "serial", "probes"]);
-    expect(shown("site", { printed: true })).not.toContain("test");
+  test("has no chip for the last test, whose word stands beside the project's name", () => {
+    expect(chips(run(defaultDesk("cli"), { type: "raise", card: "test" }), "cli", nothing)).toEqual(["probes"]);
   });
 
   test("shows Probes on the site once one is pinned", () => {

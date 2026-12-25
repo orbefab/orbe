@@ -28,13 +28,14 @@ export const CARDS: Readonly<Record<CardId, CardInfo>> = {
   serial: { title: "Serial", rail: "left", stream: true },
   warnings: { title: "Warnings", rail: "left", stream: false },
   network: { title: "Network", rail: "left", stream: true },
-  test: { title: "Test", rail: "left", stream: false },
+  test: { title: "Last test", rail: "left", stream: false },
 };
 
 export const CARD_IDS = Object.keys(CARDS) as readonly CardId[];
 
-/** The cards the bar has a chip for, in their order. A click on a part opens the Part card. */
-const CHIPS: readonly CardId[] = ["test", "serial", "warnings", "inputs", "probes", "network"];
+/** The cards the bar has a chip for, in their order. A click on a part opens the Part card, and
+ * the word beside the project's name opens Last test. */
+const CHIPS: readonly CardId[] = ["serial", "warnings", "inputs", "probes", "network"];
 
 /** What the circuit has given the cards since its scene opened. */
 export interface Seen {
@@ -49,8 +50,6 @@ export interface Seen {
   /** A board did something on the network. */
   readonly networked: boolean;
   readonly probes: number;
-  /** The session says what the last test run found, or that none ran. */
-  readonly tested: boolean;
 }
 
 /** The chips the bar shows, in their order: a card that holds something, and one that is up. A
@@ -59,7 +58,6 @@ export interface Seen {
 export function chips(desk: Desk, surface: Surface, seen: Seen): CardId[] {
   const own = surface === "cli";
   const holds: Readonly<Partial<Record<CardId, boolean>>> = {
-    test: seen.tested,
     serial: seen.printed,
     warnings: seen.warned || (own && seen.diagnosed),
     inputs: seen.settable,
@@ -92,7 +90,7 @@ export type DeskAction =
   /** Opens a card, or keeps it folded, and makes it the latest raised. */
   | { readonly type: "raise"; readonly card: CardId }
   | { readonly type: "close"; readonly card: CardId }
-  /** A chip: closes its card when it is pressed, as {@link pressed} says, else opens and raises
+  /** A chip, or the word beside the project's name: closes its card when it is pressed, as {@link pressed} says, else opens and raises
    * it. `folds` are the cards the stage folds to their titles for room. */
   | { readonly type: "chip"; readonly card: CardId; readonly phone: boolean; readonly folds?: ReadonlySet<CardId> }
   /** A card's title: folds an open card, and opens and raises a folded one. */

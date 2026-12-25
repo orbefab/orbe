@@ -11,6 +11,7 @@ use crate::special::{Access, CCOMPARE, EPC, EPS, Sr};
 
 mod decodes;
 mod options;
+mod pass;
 mod ram;
 mod simple;
 mod spin;
@@ -18,7 +19,7 @@ mod spin;
 pub use decodes::Decodes;
 pub use ram::RamSpin;
 
-use decodes::{Kept, Stores};
+use decodes::{Back, Kept, Stores};
 
 const PS_INTLEVEL: u32 = 0xf;
 const PS_EXCM: u32 = 1 << 4;
@@ -245,6 +246,8 @@ pub struct Core<C: Config> {
     decodes: Decodes,
     /// Where a spin on RAM may start, and the one found in this run.
     spins: ram::Spins,
+    /// When to look for a pass that changes nothing.
+    looks: pass::Looks,
     /// Whether a run stops with [`Stop::Wait`] after a step that enters or leaves `WAITI`.
     wait_stops: bool,
     chip: PhantomData<C>,
@@ -252,7 +255,8 @@ pub struct Core<C: Config> {
 
 /// Prints everything a later instruction, poll or timer reads, so two cores that print the same
 /// run the same from here. It leaves out what only speeds a run: the decoded instructions, the
-/// spins found, and when the lines can next change, which each run reads again.
+/// spins found, when it looks for a pass to skip, and when the lines can next change, which each
+/// run reads again.
 impl<C: Config> fmt::Debug for Core<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Core {
@@ -278,6 +282,7 @@ impl<C: Config> fmt::Debug for Core<C> {
             watching,
             decodes: _,
             spins: _,
+            looks: _,
             wait_stops,
             chip: _,
         } = self;
@@ -334,6 +339,7 @@ impl<C: Config> Core<C> {
             watching: false,
             decodes: Decodes::default(),
             spins: ram::Spins::default(),
+            looks: pass::Looks::default(),
             wait_stops: false,
             chip: PhantomData,
         };
@@ -661,7 +667,8 @@ impl<C: Config> Core<C> {
     /// rechecks, after a trap, once the lines can move, at a PC the table does not keep at the
     /// current version, or at the horizon. A taken branch changes nothing a step checks, so the
     /// run goes on at its target. After a branch back it may skip the passes of a spin on
-    /// `CCOUNT`, as `spin` says.
+    /// `CCOUNT`, as `spin` says, and after a jump back those that change nothing, as `pass`
+    /// says.
     fn straight<B: Bus>(&mut self, bus: &mut B, limit: Cycle) -> Result<(), Stop> {
         if bus.code_version().is_none() {
             return Ok(());
@@ -689,13 +696,26 @@ impl<C: Config> Core<C> {
             };
             match ran {
                 Ok(()) if !kept.rechecks => {
-                    // A branch back that went back may close a spin on `CCOUNT`.
-                    if kept.back && self.refetch {
-                        self.skip_spin(bus, &mut table, slot, horizon.min(self.lines_until));
-                    } else if kept.ram_back && self.refetch {
-                        self.note_back();
-                        if self.at_spin_head() && self.cycle < self.lines_until {
-                            self.find_ram_spin(&*bus, &table, self.lines_until);
+                    if kept.back == Back::No || !self.refetch {
+                        continue;
+                    }
+                    let bound = horizon.min(self.lines_until);
+                    match kept.back {
+                        Back::No => {}
+                        Back::Count => self.skip_spin(bus, &mut table, slot, bound),
+                        Back::Ram => {
+                            self.note_back();
+                            if self.at_spin_head() && self.cycle < self.lines_until {
+                                self.find_ram_spin(&*bus, &table, self.lines_until);
+                            }
+                        }
+                        Back::Pass => {
+                            if self.looks.due()
+                                && let Err(trap) = self.skip_passes(bus, &table, bound)
+                            {
+                                done = self.trap(trap);
+                                break;
+                            }
                         }
                     }
                 }
@@ -1120,7 +1140,7 @@ impl<C: Config> Core<C> {
         }
         self.refetch = false;
         let done = self.run(bus, kept).map(|op| (op, kept.rechecks));
-        if kept.ram_back && self.refetch && done.is_ok() {
+        if kept.back == Back::Ram && self.refetch && done.is_ok() {
             self.note_back();
         }
         self.decodes.put(table);

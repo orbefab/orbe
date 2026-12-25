@@ -34,7 +34,7 @@ use serde_json::Value;
 use super::gestures::Gestures;
 use super::page::Page;
 use super::place::{Name, Place};
-use super::tested::{Answer, Tested};
+use super::tested::Tested;
 use super::viewer::{self, Models, Out, Viewer};
 use super::{Ask, Request, read_line};
 use crate::render::{Render, RenderLabels, RenderPieces, RenderView};
@@ -84,7 +84,8 @@ pub(super) struct Job {
 pub(super) enum Event {
     Job(Job),
     Viewer(Viewer),
-    Tested(Answer),
+    /// A `tested` message, with the number of the look it is from.
+    Tested(u64, Arc<str>),
     Unopened,
 }
 
@@ -479,9 +480,9 @@ impl Held {
     /// Asks for the open scene's test result while a viewer watches, and for nothing otherwise.
     fn look_at_tests(&mut self) {
         let watched = !self.watchers.viewers.is_empty();
-        let scene = (self.scene.as_ref().filter(|_| watched))
-            .and_then(|(_, real)| Some((real.clone(), self.live.read_hash()?.to_string())));
-        self.tested.look_at(scene, &self.events);
+        let scene = self.scene.as_ref().filter(|_| watched);
+        self.tested
+            .look_at(scene.map(|(_, real)| real.clone()), &self.events);
     }
 
     fn frame(&mut self, pace: Option<Pace>) {
@@ -545,8 +546,8 @@ impl Held {
                 for message in scene {
                     let _ = out.send(Out::Text(message.to_string().into()));
                 }
-                if let Some(tested) = self.tested.message() {
-                    let _ = out.send(Out::Text(tested));
+                if let Some(tested) = &self.tested.message {
+                    let _ = out.send(Out::Text(Arc::clone(tested)));
                 }
                 let first = self.watchers.viewers.is_empty();
                 self.watchers.viewers.insert(id, out);
@@ -612,7 +613,6 @@ impl Job {
 /// held leaves this process to serve. On the way out the socket, pid, log, version and lock
 /// go; a crash file stays.
 pub fn run(name: &Name) -> ExitCode {
-    crate::tested::note_running();
     let place = match Place::find() {
         Ok(place) => place,
         Err((message, hint)) => {
@@ -945,8 +945,8 @@ fn serve(
                 held.viewer(viewer);
             }
             // A file that changed is no command, so the idle hour runs on.
-            Ok(Event::Tested(answer)) => {
-                if let Some(message) = held.tested.answered(answer) {
+            Ok(Event::Tested(look, message)) => {
+                if held.tested.keeps(look, &message) {
                     held.watchers.send(|| Out::Text(Arc::clone(&message)));
                 }
             }
@@ -980,10 +980,10 @@ fn unopened_timer(events: Sender<Event>, wait: Duration, reading: Arc<AtomicUsiz
 }
 
 /// `ORBE_TEST_IDLE_TIMEOUT`, which also caps `UNOPENED`, and `ORBE_TEST_READ_DELAY`, how long
-/// the process waits before it reads its first connection's request. A release build has
-/// neither switch.
+/// the process waits before it reads its first connection's request. `ORBE_TEST_LISTEN_WAIT` is
+/// how long `open` waits for the process to listen. A release build has none of these switches.
 #[cfg(debug_assertions)]
-fn test_duration(name: &str) -> Option<Duration> {
+pub(super) fn test_duration(name: &str) -> Option<Duration> {
     std::env::var(name)
         .ok()
         .and_then(|text| orbe_session::Duration::parse(&text).ok())

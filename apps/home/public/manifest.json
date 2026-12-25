@@ -1,7 +1,7 @@
 {
   "name": "Orbefab",
   "short_name": "Orbefab",
-  "description": "For people who make things move.",
+  "description": "orbe is a free simulator for Arduino and ESP32-S3 projects.",
   "icons": [
     {
       "src": "/favicon.ico",

@@ -1178,13 +1178,11 @@ fn step_starved() -> std::time::Duration {
 /// as [`stall`] says. A starved
 /// one is stuck once it works the processor time it would have had by then on an idle machine,
 /// and past `starved` more orbe cannot tell. Each prints a `TIMEOUT` line and ends the run with
-/// exit code 1, since the step never gives its thread back. The records of the scenes `started`
-/// names then say the run did not finish.
+/// exit code 1, since the step never gives its thread back.
 fn watch_test_steps(
     budget: std::time::Duration,
     starved: std::time::Duration,
     json: bool,
-    started: tested::Started,
 ) -> stall::Watch {
     let limit = budget + STEP_STUCK_GRACE;
     stall::Watch::start(
@@ -1251,7 +1249,6 @@ fn watch_test_steps(
                 );
             }
             out::flush();
-            started.unfinished();
             std::process::exit(i32::from(log::end(FAILED)));
         },
     )
@@ -1336,8 +1333,8 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
     };
     let (progress_after, progress_every) = step_progress();
     let seams = stall::Seams::from_env();
-    let started = tested::start(&files);
-    let watch = watch_test_steps(step_budget, step_starved(), json, started.clone());
+    let watch = watch_test_steps(step_budget, step_starved(), json);
+    let started = tested::Started::now(&files);
     let mut reports = Vec::new();
     for located in &files {
         let (file, root) = (&located.file, &located.root);
@@ -1431,7 +1428,6 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
     let failed = reports.iter().filter(|r| !r.passed()).count() - timed_out - stopped;
     let passed = reports.len() - failed - timed_out - stopped;
     let verdicts = verdict::verdicts(&reports, &started);
-    started.unopened(&reports);
     if json {
         print_json(&json!({
             "ok": failed + timed_out + stopped == 0,

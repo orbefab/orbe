@@ -1,739 +1,154 @@
-//! What a live page shows of the last `orbe test` run. A run marks the record of each scene it
-//! opens as unfinished before its first line and writes the verdict over the mark at its end, so
-//! a run that never got there leaves no result. The record keeps what the run rests on by
-//! content, and [`look`] compares that with what the files hold now. The verdict in
-//! [`crate::verdict`] stays the one judge.
+//! What an `orbe test` run leaves for the live page beside its verdict: how each test ended, and
+//! what the files of the project held. A mark in `.orbe/` stands from before the first test until
+//! a verdict is kept, so a run that never got there shows.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::SystemTime;
 
-use orbe_scene::Files;
-use orbe_session::test::{self, Located, Report};
-use orbe_session::viewer::{TestedFinding, TestedMessage, TestedPart, TestedState};
+use orbe_session::test::{Located, Report};
 use serde_json::{Value, json};
 
-use crate::project_file;
-use crate::sources::{self, Image, Memory, Scan, Stamp, Unknown};
-use crate::verdict::{self, Stale};
+use crate::sources::{BUILT, Folder, OLDER, Stamp};
+use crate::verdict;
 
-/// The time since 1970.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a page says how long ago a test ran, and a source that stood still long enough is not read again, and no result reads it"
-)]
-pub(crate) fn now() -> Duration {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
+/// The mark of a run in the project in `root`. It holds the run's process.
+pub(crate) fn mark(root: &Path) -> PathBuf {
+    root.join(".orbe").join("testing")
 }
 
-/// The time now, in seconds since 1970.
-fn now_s() -> u64 {
-    now().as_secs()
-}
-
-/// The size and the time of the program file at `path`.
-fn program(path: &Path) -> Option<(u64, u128)> {
-    let meta = fs::metadata(path).ok()?;
-    let built = meta.modified().ok();
-    let built = built.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
-    Some((meta.len(), built.map_or(0, |at| at.as_nanos())))
-}
-
-/// The program that runs: where its file is, and the size and the time of it.
-struct Running {
-    path: Option<PathBuf>,
-    file: Option<(u64, u128)>,
-}
-
-/// The program as it was when this was first asked. A session asks as it starts, before anyone
-/// can replace the file.
-pub(crate) fn note_running() {
-    running();
-}
-
-fn running() -> &'static Running {
-    static RUNNING: OnceLock<Running> = OnceLock::new();
-    RUNNING.get_or_init(|| {
-        let path = std::env::current_exe().ok();
-        // On Linux the link leads to the program that runs, even after an update replaced it.
-        let file = if cfg!(target_os = "linux") {
-            program(Path::new("/proc/self/exe"))
-        } else {
-            path.as_deref().and_then(program)
-        };
-        Running { path, file }
-    })
-}
-
-/// Whether another orbe took the place of the one that runs, or its file is gone.
-fn replaced() -> bool {
-    let running = running();
-    running.file.is_none() || running.path.as_deref().and_then(program) != running.file
-}
-
-/// This orbe: its version and the size and time of its program file, since two builds of one
-/// version may judge apart. The same version installed again counts as another orbe, which
-/// costs one more test and never keeps a result that no longer holds.
-fn this_orbe() -> String {
-    match running().file {
-        Some((bytes, built)) => format!("{} {bytes} {built}", crate::VERSION),
-        None => crate::VERSION.to_string(),
-    }
-}
-
-/// The folder that holds `scene`.
-fn folder_of(scene: &Path) -> &Path {
-    scene
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-}
-
-/// Each test of a scene with its hash, by its name in the record.
-#[derive(Clone, Debug, PartialEq)]
-struct Beside {
-    tests: BTreeMap<String, String>,
-    /// Each file a test compares a screen with.
-    compared: Vec<PathBuf>,
-    /// Every test read, so a change to one shows.
-    all_read: bool,
-}
-
-impl Beside {
-    /// As the files are now. The tests are those `orbe test` runs in the folder of `scene` that
-    /// open it, or that may, and each of `also`, by its path from the project's folder `root`.
-    fn now(scene: &Path, root: &Path, also: &[String]) -> Beside {
-        let folder = folder_of(scene);
-        let mut beside = Beside {
-            tests: BTreeMap::new(),
-            compared: Vec::new(),
-            all_read: true,
-        };
-        let files = Files::disk();
-        let listed = files.list_inside(&folder.join("tests"), folder);
-        for path in listed.ok().flatten().unwrap_or_default() {
-            // `orbe test` runs what is a file, and refuses a link that leads out by its name. An
-            // editor's lock is a link that leads nowhere.
-            let runs = || {
-                let kind = files.reach_inside(&path, folder);
-                matches!(kind, Ok(Some((orbe_scene::Kind::File, _)) | None))
-            };
-            if path.extension().is_some_and(|ext| ext == "test") && runs() {
-                beside.add(verdict::from_root(root, &path), &path, scene, false);
-            }
-        }
-        for name in also {
-            if !beside.tests.contains_key(name) {
-                beside.add(name.clone(), &root.join(name), scene, true);
-            }
-        }
-        beside
-    }
-
-    /// Adds the test `name` at `path` when it opens `scene`, when nothing tells that it does
-    /// not, or when it was `asked` for. Its hash is over its text and each file it compares a
-    /// screen with.
-    fn add(&mut self, name: String, path: &Path, scene: &Path, asked: bool) {
-        let files = Files::disk();
-        let folder = folder_of(scene);
-        let Ok(Some(text)) = files.read_to_string_inside(path, folder) else {
-            self.all_read = false;
-            return;
-        };
-        let named = test::named(&files, &text, folder);
-        let opens = (named.scenes.iter()).any(|opened| opened.file_name() == scene.file_name());
-        if !(opens || asked || named.unsure) {
-            return;
-        }
-        let mut hashed = vec![("test".to_string(), text.into_bytes())];
-        for file in named.files {
-            let bytes = files.read_inside(&file, folder).ok().flatten();
-            let shown = file.strip_prefix(folder).unwrap_or(&file);
-            hashed.push((shown.display().to_string(), bytes.unwrap_or_default()));
-            self.compared.push(file);
-        }
-        let hash = orbe_scene::hash_files(
-            (hashed.iter()).map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
-        );
-        self.tests.insert(name, hash);
-    }
-}
-
-/// The scenes a run is about to open, each by its real path.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Started {
-    scenes: BTreeMap<PathBuf, Before>,
-}
-
-/// What lay beside a scene before the first test ran, and the project's folder.
-#[derive(Clone, Debug)]
-struct Before {
-    root: PathBuf,
-    beside: Beside,
-    sketch: Arc<Mutex<Option<JoinHandle<Sources>>>>,
-}
-
-/// The sources of a scene, and what the project knows of them.
-type Sources = (Result<Scan, Unknown>, Memory);
-
-/// Reads the sources of `scene` on a thread of its own, since a folder may hold thousands. A run
-/// reads only the image, so an edit while this looks is one made just before the run.
-fn read_beside(root: &Path, scene: &Path) -> JoinHandle<Sources> {
-    let (root, scene) = (root.to_path_buf(), scene.to_path_buf());
-    thread::spawn(move || {
-        let mut memory = verdict::memory(&root, &scene);
-        (Scan::of(folder_of(&scene), &mut memory), memory)
-    })
-}
-
-/// What a run leaves of a scene beside its verdict.
-pub(crate) struct Ended {
-    /// The part of the record that says what the run rested on.
-    pub(crate) run: Value,
-    /// Each image that is surely older than the sketch it is built from.
-    pub(crate) unbuilt: Vec<String>,
-}
-
-/// Marks the record of each scene `files` open as unfinished, and notes what the run rests on.
-/// A scene outside a project keeps no record, so it gets no mark.
-pub(crate) fn start(files: &[Located]) -> Started {
-    orbe_scene::as_command(|| {
-        let mut opened: BTreeMap<PathBuf, (PathBuf, Vec<String>)> = BTreeMap::new();
-        for located in files {
-            let Ok(Some(text)) = located.read(&Files::disk()) else {
-                continue;
-            };
-            for scene in test::named(&Files::disk(), &text, &located.root).scenes {
-                let Ok(real) = scene.canonicalize() else {
-                    continue;
-                };
-                let Some(root) = project_file::root_above(folder_of(&real)) else {
-                    continue;
-                };
-                let name = verdict::from_root(&root, &located.root.join(&located.rel));
-                (opened.entry(real).or_insert((root, Vec::new())).1).push(name);
-            }
-        }
-        let scenes = (opened.into_iter())
-            .map(|(real, (root, names))| {
-                let before = Before {
-                    beside: Beside::now(&real, &root, &names),
-                    sketch: Arc::new(Mutex::new(Some(read_beside(&root, &real)))),
-                    root,
-                };
-                (real, before)
-            })
-            .collect();
-        let started = Started { scenes };
-        started.unfinished();
-        started
-    })
-}
+/// Each project a run tests, by its real path, with its files and the time before the first test.
+pub(crate) struct Started(Vec<(PathBuf, Folder, SystemTime)>);
 
 impl Started {
-    /// Writes each scene's record as one of a run that did not finish.
-    pub(crate) fn unfinished(&self) {
-        for (scene, before) in &self.scenes {
-            verdict::keep(&before.root, scene, &verdict::unfinished(now_s(), &[]));
-        }
-    }
-
-    /// Writes the record of each scene no test of the ended run opened, with why.
-    pub(crate) fn unopened(&self, reports: &[Report]) {
-        let opened: BTreeSet<PathBuf> = (reports.iter().flat_map(|report| &report.seen))
-            .filter_map(|seen| Path::new(&seen.scene).canonicalize().ok())
+    pub(crate) fn now(files: &[Located]) -> Started {
+        let mut roots: Vec<PathBuf> = (files.iter())
+            .filter_map(|located| Path::new(".").join(&located.root).canonicalize().ok())
+            .filter(|root| root.join(crate::project_file::NAME).is_file())
             .collect();
-        for (scene, Before { root, beside, .. }) in &self.scenes {
-            if opened.contains(scene) {
-                continue;
-            }
-            let failed: Vec<String> = (reports.iter())
-                .filter(|report| !report.passed())
-                .filter(|report| {
-                    (beside.tests).contains_key(&verdict::from_root(root, &report.file))
-                })
-                .map(|report| verdict::failed_at(root, report))
-                .collect();
-            verdict::keep(root, scene, &verdict::unfinished(now_s(), &failed));
-        }
-    }
-
-    /// What the record of `scene` keeps of the run beside its verdict. `ran` names the tests
-    /// that opened it, `images` is what its parts run, `read` is what its files hold now, and
-    /// `reads` what each run of it got from them, as [`orbe_scene::Netlist::read_hash`] gives
-    /// both. `held` says nothing it rests on changed while the tests ran.
-    pub(crate) fn ended(
-        &self,
-        scene: &Path,
-        ran: &[String],
-        images: &[Image],
-        read: Option<&str>,
-        reads: &[&str],
-    ) -> Ended {
-        let real = scene.canonicalize().ok();
-        let started = real.and_then(|real| Some((self.scenes.get(&real)?, real)));
-        let Some((
-            Before {
-                root,
-                beside,
-                sketch,
-            },
-            real,
-        )) = started
-        else {
-            let run = json!({ "at_s": now_s(), "held": false });
-            let unbuilt = Vec::new();
-            return Ended { run, unbuilt };
-        };
-        let names: Vec<String> = beside.tests.keys().cloned().collect();
-        let after = orbe_scene::as_command(|| Beside::now(&real, root, &names));
-        let before = (sketch.lock().unwrap_or_else(PoisonError::into_inner)).take();
-        let (before, mut memory) = (before.and_then(|thread| thread.join().ok()))
-            .unwrap_or_else(|| (Err(Unknown::Unread), verdict::memory(root, &real)));
-        let scan = Scan::of(folder_of(&real), &mut memory);
-        let hash = |scan: &Result<Scan, Unknown>| Some(scan.as_ref().ok()?.hash(images));
-        let sketch = hash(&scan);
-        let held = sketch.is_some()
-            && hash(&before) == sketch
-            && beside == &after
-            && after.all_read
-            && read.is_some_and(|read| reads.iter().all(|each| *each == read));
-        let mut unbuilt = Vec::new();
-        if let Some(scan) = scan.as_ref().ok().filter(|_| held) {
-            unbuilt = memory.unbuilt(folder_of(&real), scan, images);
-            if unbuilt.is_empty() {
-                memory.ran(scan, images);
-            }
-        }
-        if memory.changed() {
-            verdict::remember(root, &real, &memory);
-        }
-        let left: Vec<&String> = (names.iter()).filter(|name| !ran.contains(name)).collect();
-        let run = json!({
-            "at_s": now_s(),
-            "orbe": this_orbe(),
-            "read": read,
-            "sketch": sketch,
-            "unbuilt": unbuilt,
-            "tests": after.tests,
-            "not_run": left,
-            "held": held,
+        roots.dedup();
+        let started = roots.into_iter().filter_map(|root| {
+            let folder = Folder::of(&root);
+            let mark = mark(&root);
+            verdict::write_kept(&root, &mark, &std::process::id().to_string()).ok()?;
+            Some((root, folder, Stamp::of(&mark)?.moved))
         });
-        Ended { run, unbuilt }
+        Started(started.collect())
     }
-}
 
-/// Whether this orbe wrote `run`, the part of a record [`Started::ended`] gave. Another one may
-/// judge apart, and may count what a result rests on in another way.
-pub(crate) fn by_this_orbe(run: &Value) -> bool {
-    run["orbe"] == this_orbe().as_str()
-}
-
-/// What changed since `run`, the part of a record [`Started::ended`] wrote, beside what the
-/// scene's reader reads, and each of `images` that is older than its sketch now. `watched` gets
-/// each file it read that no folder of the scene holds. `None` when the scene's folder holds too
-/// many files to look for its sources.
-pub(crate) fn changed_beside(
-    scene: &Path,
-    root: &Path,
-    run: &Value,
-    images: &[Image],
-    watched: &mut Vec<PathBuf>,
-) -> Option<(Vec<&'static str>, Vec<String>)> {
-    let names: Vec<String> = (run["tests"].as_object().into_iter())
-        .flat_map(|tests| tests.keys().cloned())
-        .collect();
-    let mut memory = verdict::memory(root, scene);
-    let scan = match Scan::of(folder_of(scene), &mut memory) {
-        Err(Unknown::TooMany) => return None,
-        scan => scan.ok(),
-    };
-    let now = Beside::now(scene, root, &names);
-    watched.extend(names.iter().map(|name| root.join(name)));
-    let sketch = scan.as_ref().map(|scan| scan.hash(images));
-    let mut unbuilt = Vec::new();
-    if let Some(scan) = &scan {
-        unbuilt = memory.unbuilt(folder_of(scene), scan, images);
-        watched.extend(scan.outside.iter().cloned());
-    }
-    watched.extend(now.compared);
-    let mut changed = Vec::new();
-    if sketch.is_none() || run["sketch"] != json!(sketch) {
-        changed.push("the sketch");
-    }
-    if !now.all_read || run["tests"] != json!(now.tests) {
-        changed.push("the tests");
-    }
-    Some((changed, unbuilt))
-}
-
-/// What a page is to show, and what to watch for the next change.
-pub(crate) struct Look {
-    pub(crate) message: TestedMessage,
-    pub(crate) watched: Watched,
-    /// Every file it rests on is in `watched`. Not so when the scene does not read, since the
-    /// file that breaks it may be one no list names.
-    pub(crate) sure: bool,
-}
-
-/// The files and folders a result rests on.
-pub(crate) struct Watched {
-    /// The folder of the scene, whose sources count, and any that comes.
-    folder: PathBuf,
-    paths: BTreeSet<PathBuf>,
-}
-
-/// The stamp of each watched file. They say only when to read the files again, and never what a
-/// result is.
-pub(crate) type Signature = Vec<(PathBuf, Option<Stamp>)>;
-
-impl Watched {
-    pub(crate) fn signature(&self) -> Signature {
-        let mut found = sources::stamps(&self.folder);
-        for path in &self.paths {
-            stamp_below(path, &mut found);
-        }
-        found
-    }
-}
-
-/// Adds the stamp of `path` and of all in it, when it is a folder. A folder that stops reading
-/// part way still differs from one that reads.
-fn stamp_below(path: &Path, found: &mut Signature) {
-    found.push((path.to_path_buf(), sources::stamp(path)));
-    for entry in fs::read_dir(path).into_iter().flatten().flatten() {
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            stamp_below(&entry.path(), found);
-        } else {
-            found.push((entry.path(), sources::stamp(&entry.path())));
+    /// Takes the mark away, unless a later run made it its own.
+    pub(crate) fn ended(&self, root: &Path) {
+        let own = std::process::id().to_string();
+        if fs::read_to_string(mark(root)).is_ok_and(|id| id.trim() == own) {
+            let _ = fs::remove_file(mark(root));
         }
     }
-}
 
-/// The test result of `scene` as its files are now, for a session that opened it when they gave
-/// it `opened`, as [`orbe_session::Live::read_hash`] says.
-pub(crate) fn look(scene: &Path, opened: &str) -> Look {
-    let kept = verdict::kept(scene);
-    let folder = folder_of(scene);
-    let mut paths: BTreeSet<PathBuf> = kept.watched.into_iter().collect();
-    paths.extend([scene.to_path_buf(), folder.join("tests")]);
-    paths.extend(running().path.clone());
-    let same = kept.read.as_deref().is_none_or(|read| read == opened);
-    let mut sure = true;
-    let message = match kept.result {
-        Ok(_) | Err(Stale::Changed(..) | Stale::Unbuilt(..)) if replaced() => {
-            let at_s = match &kept.result {
-                Ok((record, _)) => record["run"]["at_s"].as_u64(),
-                Err(stale) => stale.at_s(),
-            };
-            out_of_date(
-                "orbe itself changed after this page opened.",
-                "Run `orbe close` and `orbe open` to start the new one, then `orbe test`.",
-                at_s,
-            )
-        }
-        Ok((record, _)) if same => found(&record),
-        Ok((record, _)) => out_of_date(
-            "The scene's files changed since this page opened it.",
-            "Run `orbe open` to load them.",
-            record["run"]["at_s"].as_u64(),
-        ),
-        Err(stale) => {
-            sure = !matches!(stale, Stale::Unread(_));
-            without(&stale, same)
-        }
-    };
-    Look {
-        message,
-        watched: Watched {
-            folder: folder.to_path_buf(),
-            paths,
-        },
-        sure,
-    }
-}
-
-fn out_of_date(why: &str, next: &str, at_s: Option<u64>) -> TestedMessage {
-    let mut message = TestedMessage::new(TestedState::OutOfDate, "out of date");
-    message.why = Some(why.to_string());
-    message.next = Some(next.to_string());
-    message.at_s = at_s;
-    message
-}
-
-/// The message for a scene whose record tells nothing of it now. `same` says the page opened the
-/// scene as its files are now, when a record says what they are.
-fn without(stale: &Stale, same: bool) -> TestedMessage {
-    let test = if same {
-        "Run `orbe test`."
-    } else {
-        "Run `orbe open` to load the change, then `orbe test`."
-    };
-    // A build writes the image again, so the page then holds the old one.
-    let build = |images| {
-        format!(
-            "{}, then run `orbe open` and `orbe test`.",
-            build_text(images)
-        )
-    };
-    let mut message = match stale {
-        Stale::NoProject(_) => TestedMessage::new(TestedState::NoProject, "not kept"),
-        Stale::Never => {
-            let mut message = TestedMessage::new(TestedState::Untested, "not run yet");
-            message.next = Some("Ask your agent to run `orbe test`.".to_string());
-            message
-        }
-        Stale::Unread(why) => out_of_date(
-            &format!("Nothing tells whether it still holds: {why}."),
-            "Fix that, then run `orbe test`.",
-            None,
-        ),
-        Stale::Unfinished(_, failed) if failed.is_empty() => out_of_date(
-            "The last `orbe test` still runs, or stopped before its end.",
-            "When none runs, run `orbe test`.",
-            None,
-        ),
-        Stale::Unfinished(..) => out_of_date(
-            "The last `orbe test` ended before it opened the scene.",
-            "Fix what it failed at, then run `orbe test`.",
-            None,
-        ),
-        Stale::Changed(_, what, unbuilt) => out_of_date(
-            &match what.as_slice() {
-                [] => "Something it rests on changed while the test ran.".to_string(),
-                what => format!("Changed since the last test: {}.", what.join(", ")),
-            },
-            &if unbuilt.is_empty() {
-                test.to_string()
-            } else {
-                build(unbuilt)
-            },
-            None,
-        ),
-        Stale::Unbuilt(_, images) => out_of_date(
-            &format!(
-                "The sketch changed after {} was built, and the last test ran that image.",
-                images_text(images)
-            ),
-            &build(images),
-            None,
-        ),
-        Stale::TooMany(_) => out_of_date(
-            &format!(
-                "Nothing tells whether the sketch changed: {}.",
-                too_many_text()
-            ),
-            "Take away the link to the large folder, or give the scene a folder of its own. Then run `orbe test`.",
-            None,
-        ),
-    };
-    match stale {
-        Stale::Unfinished(_, failed) if failed.is_empty() => {
-            message.label = "not finished".to_string();
-        }
-        Stale::Unfinished(_, failed) => {
-            message.label = "not tested".to_string();
-            message.failed.clone_from(failed);
-        }
-        Stale::Unbuilt(..) => message.label = "sketch not built".to_string(),
-        _ => {}
-    }
-    message.at_s = stale.at_s();
-    message
-}
-
-/// `images` as a sentence names them.
-pub(crate) fn images_text(images: &[String]) -> String {
-    let named: Vec<String> = images.iter().map(|image| format!("`{image}`")).collect();
-    let named: Vec<&str> = named.iter().map(String::as_str).collect();
-    orbe_session::verdict::listed(&named, "and")
-}
-
-/// How to have `images` written again. PlatformIO leaves one that comes out the same as it was,
-/// so nothing tells that it was built, unless it is gone before.
-pub(crate) fn build_text(images: &[String]) -> String {
-    let left = |image: &&String| Path::new(image).iter().any(|name| name == ".pio");
-    let left: Vec<String> = images.iter().filter(left).cloned().collect();
-    match left.as_slice() {
-        [] => "Build the sketch".to_string(),
-        left => format!("Delete {} and build the sketch again", images_text(left)),
-    }
-}
-
-/// Why orbe did not look for the sources of a scene.
-pub(crate) fn too_many_text() -> String {
-    let most = sources::MOST_ENTRIES / 1000;
-    format!("the scene's folder holds more than {most},000 files, with what its links lead to")
-}
-
-/// The message for a record that still holds, in the words of its verdict.
-fn found(record: &Value) -> TestedMessage {
-    let run = &record["run"];
-    let texts = |list: &Value| -> Vec<String> {
-        (list.as_array().into_iter().flatten())
-            .filter_map(|text| text.as_str().map(str::to_string))
-            .collect()
-    };
-    let parts =
-        |list: &Value| -> Vec<TestedPart> { texts(list).iter().map(|name| part(name)).collect() };
-    let findings = |list: &Value| -> Vec<TestedFinding> {
-        (list.as_array().into_iter().flatten())
-            .map(|each| TestedFinding {
-                code: each["code"].as_str().unwrap_or_default().to_string(),
-                message: each["message"].as_str().unwrap_or_default().to_string(),
-                refs: parts(&each["refs"]),
-                why: None,
+    /// The part of the record of `scene` that is for the page. `programs` are those the scene
+    /// runs, each with its part, and `last` is this part of the record before.
+    pub(crate) fn run(
+        &self,
+        root: &Path,
+        scene: &str,
+        reports: &[Report],
+        programs: &[(String, PathBuf)],
+        last: &Value,
+    ) -> Value {
+        let folder = Folder::of(root);
+        let held = folder.read();
+        let stamps: Vec<Option<Stamp>> =
+            (programs.iter()).map(|(_, path)| Stamp::of(path)).collect();
+        // Listed again after the read, so an edit between the two shows as well.
+        let same = (self.0.iter().find(|(at, ..)| at == root)).is_some_and(|(_, before, began)| {
+            let old = |stamp: &Option<Stamp>| stamp.as_ref().is_some_and(|s| s.moved < *began);
+            *before == Folder::of(root) && stamps.iter().all(old)
+        });
+        // One build writes all the files of a part, and may leave one that came out the same. Of
+        // two parts, the one built first counts.
+        let part = |name: &String| {
+            let own = programs
+                .iter()
+                .zip(&stamps)
+                .filter(|((of, _), _)| of == name);
+            own.filter_map(|(_, stamp)| Some(stamp.as_ref()?.written))
+                .max()
+        };
+        let written = programs.iter().map(|(name, _)| part(name)).min().flatten();
+        let program = format!("{stamps:?}");
+        // The sketch a run before this one found the same program built from.
+        let known = last["from"].as_str();
+        let known = known.filter(|_| last["program"] == program.as_str());
+        let built = match (written, known) {
+            (None, _) => BUILT,
+            (_, Some(from)) if from == held.sketch => BUILT,
+            (_, Some(_)) => OLDER,
+            (Some(written), None) => folder.built(written),
+        };
+        let from = known.or((same && built == BUILT).then_some(&held.sketch));
+        // A test that failed before it opened a scene counts for each.
+        let mut tests: Vec<Value> = (reports.iter())
+            .filter(|r| r.seen.is_empty() || r.seen.iter().any(|seen| seen.scene == scene))
+            .map(|report| {
+                let (outcome, why) = ended(report);
+                test(root, &verdict::from_root(root, &report.file), outcome, why)
             })
-            .collect()
-    };
-    let serious = texts(&run["serious"]);
-    let never_checked = parts(&run["never_checked"]);
-    let not_run = texts(&run["not_run"]);
-    let fully_checked = record["fully_checked"] == true;
-    let (state, label) = if !serious.is_empty() {
-        (TestedState::Problems, serious.join(", "))
-    } else if !never_checked.is_empty() {
-        let tops: BTreeSet<&str> = (never_checked.iter())
-            .map(|part| part.r#ref.split('.').next().unwrap_or(&part.r#ref))
             .collect();
-        let label = match (never_checked.as_slice(), tops.first()) {
-            ([one], _) if !one.name.contains(' ') => format!("{} never checked", one.name),
-            (_, Some(top)) if tops.len() == 1 => {
-                format!("{} never checked", top.trim_start_matches('@'))
-            }
-            _ => format!("{} parts never checked", tops.len()),
-        };
-        (TestedState::Unchecked, label)
-    } else if !fully_checked {
-        (TestedState::Unchecked, "not fully checked".to_string())
-    } else if !not_run.is_empty() {
-        let all = run["tests"].as_object().map_or(0, serde_json::Map::len);
-        let ran = all.saturating_sub(not_run.len());
-        (TestedState::Unchecked, format!("{ran} of {all} tests run"))
-    } else if record["clean"] == true {
-        (TestedState::Clean, "clean".to_string())
-    } else {
-        (TestedState::Noted, texts(&run["counts"]).join(", "))
-    };
-    let mut message = TestedMessage::new(state, label);
-    message.at_s = run["at_s"].as_u64();
-    message.problems = findings(&record["problems"]);
-    message.failed = texts(&run["failed"]);
-    message.never_checked = never_checked;
-    message.not_run = not_run;
-    message.not_checked = texts(&run["not_checked"]);
-    message.bench = findings(&record["bench"]);
-    // What a part accepts by its design is no choice of the maker's, and it leaves a build clean.
-    message.accepted = (record["accepted"].as_array().into_iter().flatten())
-        .filter(|each| each["by"] == "scene")
-        .map(|each| TestedFinding {
-            code: each["text"].as_str().unwrap_or_default().to_string(),
-            message: match findings(&each["seen"]).as_slice() {
-                [] => "Raised by no test.".to_string(),
-                [first] => first.message.clone(),
-                [first, rest @ ..] => format!("{}, and {} more", first.message, rest.len()),
-            },
-            refs: parts(&each["refs"]),
-            why: each["why"].as_str().map(str::to_string),
+        tests.sort_by_key(|test| test["outcome"] == "passed");
+        let ran: Vec<String> = (reports.iter())
+            .map(|report| verdict::from_root(root, &report.file))
+            .collect();
+        let left_out = folder.tests().filter(|name| !ran.contains(name));
+        tests.extend(left_out.map(|name| test(root, name, "not_run", None)));
+        json!({
+            "same": same,
+            "sketch": held.sketch,
+            "files": held.tests,
+            "unwatched": held.unwatched,
+            "program": program,
+            "built": built,
+            "from": from,
+            "tests": tests,
         })
+    }
+}
+
+/// The test `name` as the page lists it, with the comment it starts with.
+fn test(root: &Path, name: &str, outcome: &str, why: Option<String>) -> Value {
+    let text = fs::read_to_string(root.join(name)).unwrap_or_default();
+    let about: Vec<&str> = (text.lines())
+        .map_while(|line| Some(line.strip_prefix('#')?.trim()))
         .collect();
-    message.not_driven = parts(&record["undriven"]);
-    message
+    let about = Some(about.join(" ")).filter(|about| !about.is_empty());
+    json!({ "file": name, "about": about, "outcome": outcome, "why": why })
 }
 
-/// `name` as the verdict writes it, with its ref: `ring (10 of its 16 outputs)` is `@ring`.
-fn part(name: &str) -> TestedPart {
-    let path = name.split(' ').next().unwrap_or(name);
-    TestedPart {
-        r#ref: format!("@{path}"),
-        name: name.to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A build tool that leaves an image that comes out the same untouched never ends a sketch
-    /// that reads not built, so the one next step takes the image away first.
-    #[test]
-    fn the_next_step_for_an_image_of_platformio_deletes_it() {
-        let next = |images: &[&str]| {
-            let images = images.iter().map(ToString::to_string).collect();
-            without(&Stale::Unbuilt(None, images), true).next.unwrap()
+/// How a test ended, and where and why when it did not pass.
+fn ended(report: &Report) -> (&'static str, Option<String>) {
+    let error = |reply: &orbe_session::Reply| reply.error.as_ref().map(|e| e.message.clone());
+    let why = if let Some(line) = report.failure() {
+        let said = match line.reply.check() {
+            Some(check) => format!(
+                "At {}: {}",
+                orbe_session::time_text(line.reply.t_ps),
+                check.actual.as_str()
+            ),
+            None => error(&line.reply).unwrap_or_default(),
         };
-        assert_eq!(
-            next(&["build/a.ino.hex"]),
-            "Build the sketch, then run `orbe open` and `orbe test`."
-        );
-        assert_eq!(
-            next(&["build/a.ino.hex", ".pio/build/uno/firmware.hex"]),
-            "Delete `.pio/build/uno/firmware.hex` and build the sketch again, then run `orbe open` and `orbe test`."
-        );
-    }
-
-    /// Each file beside the scene that a result rests on, changed alone, changes what is kept,
-    /// and one it does not rest on changes nothing.
-    #[test]
-    fn what_lies_beside_a_scene_is_told_apart_file_by_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let at = |name: &str| dir.path().join(name);
-        let write = |name: &str, text: &str| {
-            fs::create_dir_all(at(name).parent().unwrap()).unwrap();
-            fs::write(at(name), text).unwrap();
-        };
-        write("scene.jsonc", "{}");
-        write("firmware/fade/fade.ino", "a");
-        write("button/button.ino", "a");
-        write("button/build/button.map", "a");
-        write("notes/plan.txt", "a");
-        write("tests/a.test", "open\nexpect @oled shows glass.png\n");
-        write("tests/b.test", "open other.jsonc\n");
-        write("tests/c.test", "no such command\n");
-        write("glass.png", "a");
-        fs::write(outside.path().join("lib.h"), "a").unwrap();
-        std::os::unix::fs::symlink(outside.path(), at("button/lib")).unwrap();
-        std::os::unix::fs::symlink(at("button"), at("button/loop")).unwrap();
-        // The lock an editor holds while a test is open in it.
-        std::os::unix::fs::symlink("someone@here.1", at("tests/.#a.test")).unwrap();
-        let hex = at("build/firmware.hex");
-        let images = sources::images(std::iter::once(sources::ImageFile {
-            site: "nano.firmware",
-            shown: "build/firmware.hex",
-            path: &hex,
-            bytes: b"",
-        }));
-        let now = || {
-            let beside = Beside::now(&at("scene.jsonc"), dir.path(), &[]);
-            assert!(beside.all_read);
-            let scan = Scan::of(dir.path(), &mut Memory::from_json(b"")).unwrap();
-            (scan.hash(&images), beside.tests)
-        };
-        let before = now();
-        let tests: Vec<&String> = before.1.keys().collect();
-        assert_eq!(tests, ["tests/a.test", "tests/c.test"]);
-        for (name, counts) in [
-            ("firmware/fade/fade.ino", true),
-            ("button/button.ino", true),
-            ("button/lib/lib.h", true),
-            ("tests/a.test", true),
-            ("tests/c.test", true),
-            ("glass.png", true),
-            ("tests/b.test", false),
-            ("button/build/button.map", false),
-            ("notes/plan.txt", false),
-        ] {
-            let text = fs::read_to_string(at(name)).unwrap();
-            fs::write(at(name), format!("{text}#")).unwrap();
-            assert_eq!(now() != before, counts, "{name}");
-            fs::write(at(name), text).unwrap();
-            assert_eq!(now(), before, "{name}");
-        }
-    }
+        Some(format!("Line {}: `{}`. {said}", line.number, line.text))
+    } else if let Some(refused) = &report.refused {
+        error(refused)
+    } else if report.passed() {
+        return ("passed", None);
+    } else {
+        let why = "Every line passed, and the build has a problem.";
+        return ("problem", Some(why.to_string()));
+    };
+    (
+        if report.stopped() {
+            "stopped"
+        } else {
+            "failed"
+        },
+        why,
+    )
 }

@@ -431,77 +431,67 @@ export type State =
   /** The session reached its 2-hour stop. */
   | "stopped";
 
-/** A warning of the build verdict. */
-export interface TestedFinding {
-  /** The warning's code, such as `rating.current`. An accepted one adds where it is accepted,
-   * such as `rating.voltage on lcd.VCC up to 5.25V`. */
-  readonly code: string;
-  readonly message: string;
-  /** The pins and parts it is about. */
-  readonly refs: readonly TestedPart[];
-  /** The reason the scene gives for accepting it. */
-  readonly why?: string;
+/** Lines of the verdict of one kind. */
+export interface TestedList {
+  readonly lines: readonly string[];
+  readonly title: string;
 }
 
-/** What the last `orbe test` run says of the scene the page shows. Sent after each `scene`, and
- * again when it changes: a test ends, or something the result rests on is no longer the same.
+/** What the last `orbe test` run says of the project the page shows. Sent after each `scene`,
+ * and again when it changes: a test begins or ends, or a file it rests on is no longer the same.
  * Only the process `orbe open` starts sends one, so a Block a page runs itself has none. */
 export interface TestedMessage {
-  /** Each warning the scene accepts, with what a test saw of it. */
-  readonly accepted?: readonly TestedFinding[];
-  /** When the run ended, in seconds since 1970. Absent when there is no run to tell of. */
+  /** When the run ended, in seconds since 1970. */
   readonly at_s?: number;
-  /** Each warning to check on the bench. */
-  readonly bench?: readonly TestedFinding[];
-  /** Each line a test failed or timed out at, such as `tests/a.test:3: expect @led1 lit`. */
-  readonly failed?: readonly string[];
-  /** The state in the build verdict's own words, such as `clean`, `2 problems` or `led1 never
-   * checked`. */
+  /** The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`. */
   readonly label: string;
-  /** Each part no `expect` read. */
-  readonly never_checked?: readonly TestedPart[];
-  /** What brings a result that holds, as a sentence. */
+  /** What else the verdict lists, such as its problems. */
+  readonly lists?: readonly TestedList[];
+  /** Each part no `expect` read, by its path, such as `led1` or `ring (10 of its 16 outputs)`. */
+  readonly never_checked?: readonly string[];
+  /** What brings a result that holds. */
   readonly next?: string;
-  /** What orbe could not check in the run, one sentence each. */
-  readonly not_checked?: readonly string[];
-  /** Each input no test drove. */
-  readonly not_driven?: readonly TestedPart[];
-  /** Each of the scene's tests the run left out. */
-  readonly not_run?: readonly string[];
-  /** Each problem of the verdict. */
-  readonly problems?: readonly TestedFinding[];
   readonly state: TestedState;
+  /** Each test, the ones that did not pass first and the ones left out last. */
+  readonly tests?: readonly TestedTest[];
   readonly type: "tested";
-  /** What makes the result out of date, or why there is none, as a sentence. */
+  /** Why there is no result that holds, or why it is less than sure. */
   readonly why?: string;
 }
 
-/** A part, a pin or an input as the build verdict names it. */
-export interface TestedPart {
-  /** Its name, such as `led1`, or `ring (10 of its 16 outputs)`. */
-  readonly name: string;
-  /** Its ref, such as `@led1`. */
-  readonly ref: Ref;
-}
+/** How a test ended. */
+export type TestedOutcome =
+  | "passed"
+  /** A line failed, or the test could not run. */
+  | "failed"
+  /** Every line passed, and the build has a problem nothing accepts or expects. */
+  | "problem"
+  /** It came to something orbe cannot run. */
+  | "stopped"
+  /** The last run left it out. */
+  | "not_run";
 
-/** What a page shows of the last test run. */
+/** How a page shows the word. */
 export type TestedState =
-  /** The verdict reads clean, and the run ran every test of the scene. */
-  | "clean"
-  /** No problem, and nothing left unchecked, but something to know, such as an accepted warning
-   * or one to check on the bench. */
-  | "noted"
-  /** A build problem, or a test that failed or timed out. */
-  | "problems"
-  /** No problem, and something was never checked: a part, a test that did not run, or something
-   * orbe cannot run. */
-  | "unchecked"
-  /** The result no longer holds, or nothing tells whether it does. */
-  | "out_of_date"
-  /** No test has run. */
-  | "untested"
+  /** Every test ran and passed on the files as they are now, and there is nothing to know. */
+  | "tested"
+  /** A test failed, or the build has a problem. */
+  | "failed"
+  /** Neither, for the reason the label gives. */
+  | "unsure"
   /** The scene is outside a project, where `orbe test` keeps no result. */
   | "no_project";
+
+/** How one test ended in the last run. */
+export interface TestedTest {
+  /** The comment it starts with. */
+  readonly about?: string;
+  /** Its path from the project's folder, such as `tests/button.test`. */
+  readonly file: string;
+  readonly outcome: TestedOutcome;
+  /** Where and why it did not pass. */
+  readonly why?: string;
+}
 
 /** Everything a viewer gets from its session's source. */
 export type ToViewer = SceneMessage | FrameMessage | TestedMessage | ClosedMessage;

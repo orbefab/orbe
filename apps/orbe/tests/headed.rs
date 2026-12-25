@@ -15,6 +15,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -23,7 +24,7 @@ use tungstenite::protocol::Role;
 use tungstenite::{Message, WebSocket};
 
 use harness::{Run, Runtime, gone, wait_until};
-use live::{edit_scene, project, ps};
+use live::{project, ps};
 
 /// A page folder with only an `index.html`.
 fn page() -> TempDir {
@@ -870,310 +871,227 @@ fn open_headed_opens_a_browser_only_when_no_viewer_is_connected() {
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
-/// The next `tested` message that `wanted` holds for, within 10 s.
-fn tested(viewer: &mut Viewer, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
-    let mut last = Value::Null;
-    // A read ends after 50 ms, with a message or without.
-    for _ in 0..200 {
-        let Ok(Message::Text(text)) = viewer.socket.read() else {
-            continue;
+/// A project a page is open on. Its test reads all there is, the board's own two lights too.
+struct Watched {
+    runtime: Runtime,
+    dir: TempDir,
+    _page: TempDir,
+    viewer: Viewer,
+    /// The last word it got.
+    last: Value,
+}
+
+const READS_ALL: &str =
+    "open\nstep 150ms\nexpect @led1 off\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
+
+impl Watched {
+    fn new() -> Watched {
+        let (runtime, dir, page) = (Runtime::new(), project(READS_ALL), page());
+        // The part files are links to ones every test shares, and each link a test makes moves
+        // their change time, as an edit during a run does. `orbe add` writes files of its own.
+        let (parts, linked) = (dir.path().join("parts"), dir.path().join(".linked"));
+        fs::rename(&parts, &linked).unwrap();
+        live::common::copy_dir(&linked, &parts);
+        fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
+        runtime.orbe(dir.path(), &["open"]).ok();
+        let url = show(&runtime, dir.path(), page.path()).ok().stdout;
+        let viewer = Viewer::connect(&url);
+        let mut watched = Watched {
+            runtime,
+            dir,
+            _page: page,
+            viewer,
+            last: Value::Null,
         };
-        let message: Value = serde_json::from_str(&text).unwrap();
-        if message["type"] == "tested" {
-            if wanted(&message) {
-                return message;
-            }
-            last = message;
+        watched.write("button/button.ino", "void setup() {}\n");
+        watched.build();
+        watched.says("not tested yet");
+        watched
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::create_dir_all(self.at(name).parent().unwrap()).unwrap();
+        fs::write(self.at(name), text).unwrap();
+    }
+
+    /// Writes the program again, as the quickest build that gives the same one does.
+    fn build(&self) {
+        let hex = self.at("build/button.ino.hex");
+        fs::write(&hex, fs::read(&hex).unwrap()).unwrap();
+        let file = fs::File::options().write(true).open(&hex).unwrap();
+        let own = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(own + Duration::from_millis(250)).unwrap();
+        // The clock of a disk moves in steps.
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    /// Runs `orbe test` and gives the message the page gets when it ends.
+    fn test(&mut self, args: &[&str], label: &str) -> Value {
+        self.runtime
+            .orbe(self.dir.path(), &[&["test"], args].concat());
+        // Longer than the wait between two looks.
+        self.comes_to(label, 15)
+    }
+
+    /// Starts `orbe test` and comes back once it runs.
+    fn start(&self) -> std::process::Child {
+        let mut command = self.runtime.command(self.dir.path(), &["test"]);
+        let mut run = command.stdout(Stdio::null()).spawn().unwrap();
+        while !self.at(".orbe/testing").exists() {
+            assert!(run.try_wait().unwrap().is_none(), "the run left no mark");
         }
+        run
     }
-    panic!("no result where {what}, last {last}");
-}
 
-fn state<'a>(state: &'a str) -> impl Fn(&Value) -> bool + 'a {
-    move |message| message["state"] == state
-}
+    fn says(&mut self, label: &str) -> Value {
+        self.comes_to(label, 0)
+    }
 
-/// The page hears of the last test run by itself. Each thing the result rests on, changed
-/// alone, makes it out of date and is named, and the same bytes back make it hold again.
-#[test]
-fn a_page_shows_the_last_test_until_something_it_rests_on_changes() {
-    let runtime = Runtime::new();
-    // The project keeps the board itself, so its lights are read too.
-    let dir = project(
-        "open\nstep 150ms\nexpect @led1 off\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n",
-    );
-    let at = |name: &str| dir.path().join(name);
-    fs::create_dir_all(at("button")).unwrap();
-    fs::write(at("button/button.ino"), "void setup() {}\n").unwrap();
-    let page = page();
-    runtime.orbe(dir.path(), &["open"]).ok();
-    let url = show(&runtime, dir.path(), page.path()).ok().stdout;
-    let mut viewer = Viewer::connect(&url);
-    tested(&mut viewer, "there is no project", state("no_project"));
-    fs::write(at("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
-    tested(&mut viewer, "no test ran", state("untested"));
-
-    runtime.orbe(dir.path(), &["test"]).ok();
-    let clean = tested(&mut viewer, "the test ended", state("clean"));
-    assert_eq!(clean["label"], "clean");
-    assert_eq!(
-        clean["not_driven"],
-        json!([{"ref": "@btn1", "name": "btn1"}])
-    );
-    assert!(clean["at_s"].as_u64().is_some(), "{clean}");
-
-    let mut late = Viewer::connect(&url);
-    assert_eq!(late.until("tested", &mut Vec::new()), clean);
-    drop(late);
-
-    let record = ".orbe/verdict/scene.jsonc.json";
-    for (file, from, to, named) in [
-        ("scene.jsonc", "{", "// a note\n{", "the scene"),
-        (
-            "parts/resistor-axial/part.jsonc",
-            "{",
-            "// a note\n{",
-            "a part",
-        ),
-        (
-            "build/button.ino.hex",
-            ":00000001FF",
-            ":0000000000\n:00000001FF",
-            "the firmware",
-        ),
-        ("button/button.ino", "{}", "{ }", "the sketch"),
-        ("tests/a.test", "150ms", "151ms", "the tests"),
-        (record, "\"orbe\": \"", "\"orbe\": \"0", "orbe"),
-        (
-            "orbe.jsonc",
-            "1 }",
-            "1, \"parts\": { \"nano-board\": { \"version\": \"0.0.1\", \"hash\": \"sha256:0000000000000000000000000000000000000000000000000000000000000000\" } } }",
-            "orbe.jsonc",
-        ),
-    ] {
-        let before = fs::read_to_string(at(file)).unwrap();
-        assert!(before.contains(from), "{file} has no {from}");
-        fs::write(
-            at(file),
-            before.replacen(from, to, if file == record { 9 } else { 1 }),
-        )
-        .unwrap();
-        let stale = tested(&mut viewer, file, state("out_of_date"));
-        assert_eq!(stale["label"], "out of date");
-        assert_eq!(
-            stale["why"],
-            format!("Changed since the last test: {named}."),
-            "{file}"
-        );
-        let next = match named {
-            "the scene" | "a part" | "the firmware" => {
-                "Run `orbe open` to load the change, then `orbe test`."
+    /// The page's message once its word or its reason is `label` and it got no other for `quiet`
+    /// reads.
+    fn comes_to(&mut self, label: &str, quiet: usize) -> Value {
+        let mut since = 0;
+        // A read ends after 50 ms, with a message or without.
+        for _ in 0..200 {
+            if let Ok(Message::Text(text)) = self.viewer.socket.read() {
+                let message: Value = serde_json::from_str(&text).unwrap();
+                if message["type"] == "tested" {
+                    (self.last, since) = (message, 0);
+                }
+            } else {
+                since += 1;
             }
-            "the sketch" => "Build the sketch, then run `orbe open` and `orbe test`.",
-            _ => "Run `orbe test`.",
-        };
-        assert_eq!(stale["next"], next, "{file}");
-        assert_eq!(stale["at_s"], clean["at_s"]);
-        fs::write(at(file), before).unwrap();
-        assert_eq!(tested(&mut viewer, file, state("clean")), clean, "{file}");
+            if (self.last["label"] == label || self.last["why"] == label) && since >= quiet {
+                return self.last.clone();
+            }
+        }
+        panic!("the page never said {label}, last {}", self.last);
     }
-
-    // A file that comes or goes counts as a change too.
-    for (file, named) in [
-        ("tests/b.test", "the tests"),
-        ("button/more.h", "the sketch"),
-        ("parts/resistor-axial/notes.txt", "a part"),
-    ] {
-        fs::write(at(file), "open\n").unwrap();
-        let stale = tested(&mut viewer, file, state("out_of_date"));
-        assert!(stale["why"].as_str().unwrap().contains(named), "{stale}");
-        fs::remove_file(at(file)).unwrap();
-        tested(&mut viewer, file, state("clean"));
-    }
-
-    // A scene that does not read, then reads again.
-    let scene = fs::read_to_string(at("scene.jsonc")).unwrap();
-    fs::write(at("scene.jsonc"), "{").unwrap();
-    tested(&mut viewer, "the scene is broken", state("out_of_date"));
-    fs::write(at("scene.jsonc"), scene).unwrap();
-    tested(&mut viewer, "the scene reads again", state("clean"));
-    runtime.orbe(dir.path(), &["close"]).ok();
 }
 
-/// The page names what a run found and what it left out, and a run of an edited scene is not
-/// about the one the page opened before the edit.
+const CHANGED: &str = "changed since the test";
+
+/// Any one file the result rests on, changed, added, renamed or gone, ends it, and the same bytes
+/// back bring it back.
 #[test]
-fn a_page_names_what_the_last_test_found_and_left_out() {
-    let runtime = Runtime::new();
-    let dir = project("open\nstep 150ms\nexpect no diagnostics\n");
-    let at = |name: &str| dir.path().join(name);
-    let pins = json!({ "format": 1, "parts": {} });
-    fs::write(at("orbe.jsonc"), pins.to_string()).unwrap();
-    let page = page();
-    runtime.orbe(dir.path(), &["open"]).ok();
-    let url = show(&runtime, dir.path(), page.path()).ok().stdout;
-    let mut viewer = Viewer::connect(&url);
-    tested(&mut viewer, "no test ran", state("untested"));
-
-    runtime.orbe(dir.path(), &["test"]).ok();
-    let unchecked = tested(&mut viewer, "led1 is unread", state("unchecked"));
-    assert_eq!(unchecked["label"], "2 parts never checked");
-    assert_eq!(
-        unchecked["never_checked"][0],
-        json!({"ref": "@led1", "name": "led1"})
-    );
-
-    let reads =
-        "open\nstep 150ms\nexpect @led1 off\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
-    fs::write(at("tests/a.test"), reads).unwrap();
-    fs::write(at("tests/b.test"), "open\nstep 1ms\n").unwrap();
-    runtime.orbe(dir.path(), &["test", "tests/a.test"]).ok();
-    let some = tested(&mut viewer, "one test ran", state("unchecked"));
-    assert_eq!(some["label"], "1 of 2 tests run");
-    assert_eq!(some["not_run"], json!(["tests/b.test"]));
-
-    fs::write(at("tests/b.test"), "open\nstep 10ms\nexpect @led1 lit\n").unwrap();
-    assert_eq!(runtime.orbe(dir.path(), &["test"]).code, 1);
-    let failed = tested(&mut viewer, "a test failed", state("problems"));
-    assert_eq!(failed["label"], "1 failed test");
-    assert_eq!(
-        failed["failed"],
-        json!(["tests/b.test:3: expect @led1 lit"])
-    );
-
-    fs::remove_file(at("tests/b.test")).unwrap();
-    let scene = fs::read_to_string(at("scene.jsonc")).unwrap();
-    fs::write(at("scene.jsonc"), format!("// a note\n{scene}")).unwrap();
-    runtime.orbe(dir.path(), &["test"]).ok();
-    let other = tested(&mut viewer, "the page has the old scene", |message| {
-        message["why"]
-            .as_str()
-            .is_some_and(|why| why.contains("this page opened it"))
-    });
-    assert_eq!(other["state"], "out_of_date");
-    assert_eq!(other["next"], "Run `orbe open` to load them.");
-    runtime.orbe(dir.path(), &["open"]).ok();
-    let clean = tested(&mut viewer, "the page has the tested scene", state("clean"));
-    assert!(clean["next"].is_null() && clean["accepted"].is_null());
-
-    // Too little resistance, which the scene accepts on the LED and the pin that drives it.
-    edit_scene(&dir, r#""resistance": "220""#, r#""resistance": "10""#);
-    edit_scene(
-        &dir,
-        r#""type": "led-5mm""#,
-        r#""type": "led-5mm", "accept": [{ "warning": "rating.current", "pin": "i", "why": "It only blinks." }, { "warning": "rating.power", "pin": "p", "why": "It only blinks." }]"#,
-    );
-    edit_scene(
-        &dir,
-        r#""firmware": "build/button.ino.hex""#,
-        r#""firmware": "build/button.ino.hex", "accept": [{ "warning": "rating.current", "pin": "D13", "why": "It only blinks." }]"#,
-    );
-    let presses = "open\nstep 100ms\npress @btn1\nstep 50ms\nexpect @led1 lit\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
-    fs::write(at("tests/a.test"), presses).unwrap();
-    runtime.orbe(dir.path(), &["open"]).ok();
-    runtime.orbe(dir.path(), &["test"]).ok();
-    let noted = tested(&mut viewer, "the scene accepts three", state("noted"));
-    assert_eq!(noted["label"], "3 accepted in the scene");
-    let led = (noted["accepted"].as_array().unwrap().iter())
-        .find(|each| each["refs"][0]["ref"] == "@led1.i")
-        .unwrap_or_else(|| panic!("{noted}"));
-    assert_eq!(led["code"], "rating.current on led1.i");
-    assert_eq!(led["why"], "It only blinks.");
-    let saw = led["message"].as_str().unwrap();
-    assert!(saw.contains("over its 30 mA rating"), "{saw}");
-    runtime.orbe(dir.path(), &["close"]).ok();
+fn a_page_says_tested_only_while_the_project_is_as_it_was() {
+    let mut page = Watched::new();
+    page.write("libraries/Debounce/Debounce.h", "int a;\n");
+    page.build();
+    let tested = page.test(&[], "tested");
+    assert_eq!(tested["state"], "tested");
+    let files = json!([{ "file": "tests/a.test", "outcome": "passed" }]);
+    assert_eq!(tested["tests"], files);
+    for file in [
+        "scene.jsonc",
+        "parts/resistor-axial/part.jsonc",
+        "build/button.ino.hex",
+        "button/button.ino",
+        "libraries/Debounce/Debounce.h",
+        "tests/a.test",
+    ] {
+        let before = fs::read_to_string(page.at(file)).unwrap();
+        page.write(file, &before.replacen('\n', "\n\n", 1));
+        assert_eq!(page.says(CHANGED)["state"], "unsure", "{file}");
+        page.write(file, &before);
+        assert_eq!(page.says("tested")["tests"], files, "{file}");
+    }
+    for file in ["tests/b.test", "button/more.h"] {
+        page.write(file, "open\n");
+        page.says(CHANGED);
+        fs::remove_file(page.at(file)).unwrap();
+        page.says("tested");
+    }
+    let (ino, other) = (page.at("button/button.ino"), page.at("button/b.ino"));
+    fs::rename(&ino, &other).unwrap();
+    page.says(CHANGED);
+    fs::rename(&other, &ino).unwrap();
+    page.says("tested");
+    fs::remove_file(page.at("orbe.jsonc")).unwrap();
+    page.says("");
 }
 
-/// A sketch edited and tested before it is built reads not built, and a build of the same image
-/// and a test end that.
+/// A run that failed, left a test out, was stopped or saw an edit never reads as tested.
+#[test]
+fn a_page_says_tested_only_after_a_whole_run_that_passed() {
+    let mut page = Watched::new();
+    page.write(
+        "tests/b.test",
+        "# Lights it,\n# at once.\nopen\nexpect @led1 lit\n",
+    );
+    let failed = page.test(&[], "1 of 2 tests failed");
+    assert_eq!(failed["state"], "failed");
+    let first = &failed["tests"][0];
+    assert_eq!(first["about"], "Lights it, at once.");
+    let why = first["why"].as_str().unwrap();
+    assert!(
+        why.starts_with("Line 4: `expect @led1 lit`. At 0s: led1 off"),
+        "{why}"
+    );
+    // One that opens no scene fails beside the others, and alone it leaves no result.
+    page.write("tests/b.test", "press @btn1\n");
+    page.test(&[], "1 of 2 tests failed");
+    page.test(&["tests/b.test"], "test not finished");
+    page.test(&["tests/a.test"], "1 of 2 tests run");
+    fs::remove_file(page.at("tests/b.test")).unwrap();
+    page.test(&[], "tested");
+
+    let mut run = page.start();
+    run.kill().unwrap();
+    run.wait().unwrap();
+    page.says("test not finished");
+    let (mut first, mut second) = (page.start(), page.start());
+    assert!(first.wait().unwrap().success() && second.wait().unwrap().success());
+    page.says("tested");
+    for (file, text) in [
+        ("button/button.ino", "int a;\n"),
+        ("tests/a.test", READS_ALL),
+    ] {
+        let mut run = page.start();
+        page.write(file, text);
+        run.wait().unwrap();
+        page.says(CHANGED);
+    }
+}
+
+/// A sketch edited and not built never reads as tested, whatever its dates say.
 #[test]
 fn a_page_says_when_the_sketch_was_not_built() {
-    let runtime = Runtime::new();
-    let dir = project(
-        "open\nstep 150ms\nexpect @led1 off\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n",
+    let mut page = Watched::new();
+    page.build();
+    page.write("button/pins.h", "int a;\n");
+    // No test ran yet, as after `git clone`, so only the dates tell.
+    let close = page.test(&[], "tested, with notes");
+    assert!(
+        close["next"]
+            .as_str()
+            .unwrap()
+            .starts_with("Build the sketch")
     );
-    let at = |name: &str| dir.path().join(name);
-    fs::create_dir_all(at("button")).unwrap();
-    fs::write(at("button/button.ino"), "void setup() {}\n").unwrap();
-    fs::write(at("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
-    let page = page();
-    runtime.orbe(dir.path(), &["open"]).ok();
-    let url = show(&runtime, dir.path(), page.path()).ok().stdout;
-    let mut viewer = Viewer::connect(&url);
-    tested(&mut viewer, "no test ran", state("untested"));
-    runtime.orbe(dir.path(), &["test"]).ok();
-    tested(&mut viewer, "the test ended", state("clean"));
-
-    fs::write(at("button/button.ino"), "void setup() {} // new\n").unwrap();
-    tested(&mut viewer, "the sketch changed", state("out_of_date"));
-    runtime.orbe(dir.path(), &["test"]).ok();
-    let not_built = tested(&mut viewer, "the old image ran", |message| {
-        message["label"] == "sketch not built"
-    });
-    assert_eq!(not_built["state"], "out_of_date");
-    assert_eq!(
-        not_built["why"],
-        "The sketch changed after `build/button.ino.hex` was built, and the last test ran that image."
+    page.build();
+    page.test(&[], "tested");
+    // The program is the one of the last run, and its sketch is not.
+    fs::remove_file(page.at("button/pins.h")).unwrap();
+    let older = page.test(
+        &[],
+        "The sketch is newer than its program, so the last test ran an older sketch.",
     );
-    assert_eq!(
-        not_built["next"],
-        "Build the sketch, then run `orbe open` and `orbe test`."
-    );
-
-    let image = fs::read(at("build/button.ino.hex")).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    fs::write(at("build/button.ino.hex"), image).unwrap();
-    let built = tested(&mut viewer, "it was built", |message| {
-        message["next"] == "Run `orbe test`."
-    });
-    assert_eq!(built["state"], "out_of_date");
-    runtime.orbe(dir.path(), &["test"]).ok();
-    tested(&mut viewer, "the built sketch passed", state("clean"));
-    runtime.orbe(dir.path(), &["close"]).ok();
-}
-
-/// A session goes on with the orbe that opened it. Once another takes its place on the disk, a
-/// result of the first no longer holds, as `orbe sheet` of the new one says too.
-#[test]
-fn a_page_says_when_orbe_was_replaced() {
-    let runtime = Runtime::new();
-    let dir = project(
-        "open\nstep 150ms\nexpect @led1 off\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n",
-    );
-    fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
-    let programs = tempfile::tempdir().unwrap();
-    let program = programs.path().join("orbe");
-    fs::copy(env!("CARGO_BIN_EXE_orbe"), &program).unwrap();
-    let page = page();
-    let run = |args: &[&str]| {
-        let like = runtime.command(dir.path(), args);
-        let mut command = std::process::Command::new(&program);
-        command.args(args).current_dir(dir.path());
-        for (name, value) in like.get_envs() {
-            match value {
-                Some(value) => command.env(name, value),
-                None => command.env_remove(name),
-            };
-        }
-        command.env("ORBE_VIEWER_DIR", page.path());
-        Run::new(command.output().unwrap())
-    };
-    run(&["open"]).ok();
-    let url = run(&["show", "--no-browser"]).ok().stdout;
-    let mut viewer = Viewer::connect(&url);
-    tested(&mut viewer, "no test ran", state("untested"));
-    run(&["test"]).ok();
-    tested(&mut viewer, "the test ended", state("clean"));
-
-    // An install writes the new program beside the old one and gives it the name.
-    let other = programs.path().join("new");
-    fs::write(&other, "another orbe").unwrap();
-    fs::rename(&other, &program).unwrap();
-    let stale = tested(&mut viewer, "orbe was replaced", state("out_of_date"));
-    assert_eq!(stale["why"], "orbe itself changed after this page opened.");
-    assert_eq!(
-        stale["next"],
-        "Run `orbe close` and `orbe open` to start the new one, then `orbe test`."
-    );
-    runtime.orbe(dir.path(), &["close"]).ok();
+    assert_eq!(older["label"], CHANGED);
+    // Put back, it is the sketch the program is known to come from.
+    page.write("button/pins.h", "int a;\n");
+    page.test(&[], "tested");
+    page.write("button/pins.h", "int b;\n");
+    page.build();
+    page.test(&[], "tested");
+    let shared = page.dir.path().with_extension("h");
+    fs::write(&shared, "int a;\n").unwrap();
+    let include = format!("#include \"{}\"\n", shared.display());
+    page.write("button/button.ino", &include);
+    page.build();
+    page.test(&[], "tested, with notes");
+    fs::remove_file(shared).unwrap();
 }

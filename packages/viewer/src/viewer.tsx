@@ -32,6 +32,7 @@ import {
   type DeskAction,
   deskReducer,
   phoneCard,
+  pressed,
   type Rail,
   railCards,
   readDesk,
@@ -49,7 +50,7 @@ import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
 import { gutter, Overlay, PHONE_PX, railWidth, ROOMY_PX, type Size } from "./overlay";
 import { Clock, type Hold, holdsOf, Notices, openWarnings, PANEL, PlayControls, Project } from "./play-bar";
-import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage } from "./protocol";
+import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, TestedMessage } from "./protocol";
 import {
   type Box,
   findPins,
@@ -70,7 +71,7 @@ import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
 import { useStageTheme } from "./stage-theme";
-import { TestBody, type Tested, TestedStatus } from "./tested";
+import { TestBody, TestedStatus, TestedWord } from "./tested";
 import type { Rect } from "./view-fit";
 
 class ShowError extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -113,7 +114,7 @@ const NO_FOLDS: ReadonlySet<CardId> = new Set();
 
 /** What of {@link Seen} comes from frames. Once true it stays true until a new scene, so a chip
  * never goes from under the pointer. */
-type Gave = Omit<Seen, "settable" | "probes" | "tested">;
+type Gave = Omit<Seen, "settable" | "probes">;
 const NOTHING: Gave = { printed: false, warned: false, diagnosed: false, networked: false };
 
 /** Clamps a box `width` by `height` placed at `x`, `y` inside `bounds` wide and tall. */
@@ -361,8 +362,9 @@ interface DeskProps {
   unread: Readonly<Partial<Record<CardId, number>>>;
   /** What the circuit has given the cards so far. */
   seen: Seen;
-  tested: Tested | null;
-  /** The part or pin the Test card points at. */
+  /** What the last test run says, or null when nothing does. */
+  tested: TestedMessage | null;
+  /** The part the Last test card points at. */
   pointed: Ref | null;
   setPointed: (ref: Ref | null) => void;
   /** The session's time, in ps, when a part was last pressed while paused, or null. */
@@ -423,7 +425,7 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
       case "network":
         return <NetworkBody source={source} />;
       case "test":
-        return <TestBody point={setPointed} pointed={pointed} scene={scene} tested={tested} />;
+        return tested === null ? null : <TestBody point={setPointed} pointed={pointed} scene={scene} tested={tested} />;
     }
   };
   const drop = (card: CardId) => (x: number, y: number) => {
@@ -507,7 +509,7 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
             {open.length === 0 ? null : (
               <>
                 {roomy ? <Rule /> : null}
-                <ChipRow cards={open} desk={desk} dispatch={dispatch} folds={folds} phone={phone} tested={tested} unread={unread} />
+                <ChipRow cards={open} desk={desk} dispatch={dispatch} folds={folds} phone={phone} unread={unread} />
               </>
             )}
             {roomy ? (
@@ -523,7 +525,11 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
           <>
             {own && !hide ? (
               <div className="flex max-w-full items-center gap-3">
-                <Project name={scene.project} />
+                {/* A name that leaves the word no room has its line to itself. */}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+                  <Project name={scene.project} />
+                  {tested === null ? null : <TestedWord onPress={() => dispatch({ type: "chip", card: "test", phone, folds })} open={pressed(desk, "test", phone, folds)} tested={tested} />}
+                </div>
                 {phone ? <Clock source={source} /> : null}
               </div>
             ) : null}
@@ -610,7 +616,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const [kept, dispatch] = useReducer(deskReducer, surface, (from: Surface) => readDesk(stored.get(`orbe-viewer-desk-${from}`), from));
   useEffect(() => stored.set(deskKey, JSON.stringify(kept)), [kept, deskKey]);
   const settable = (scene?.world?.length ?? 0) + (scene?.params?.length ?? 0) > 0;
-  const [tested, setTested] = useState<Tested | null>(null);
+  const [tested, setTested] = useState<TestedMessage | null>(null);
   const desk = useMemo(() => {
     const set = settable ? kept : without(kept, "inputs");
     return tested === null ? without(set, "test") : set;
@@ -719,8 +725,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           setGave(NOTHING);
           setWarned(null);
           setPointed(null);
-          // The next one follows. A session that sends none, such as a Block's, has none here.
-          setTested((was) => (was === null ? null : "reading"));
+          // The next one follows, unless the session sends none, as a Block's does.
+          setTested(null);
           setWaiting(null);
           setScene(message);
         } else if (message.type === "frame") {
@@ -781,7 +787,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       return next;
     });
   }, [desk, phone]);
-  // The mark is the Test card's, so it goes with the card.
+  // The mark is the Last test card's, so it goes with the card.
   const testShows = shows(desk, "test", phone) && desk.cards.test === "open";
   useEffect(() => {
     if (!testShows) setPointed(null);
@@ -916,7 +922,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   );
 
   const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough };
-  const seen: Seen = { ...gave, settable, probes: probes.length, tested: tested !== null };
+  const seen: Seen = { ...gave, settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
   const holding = known ? chosen : holds[0];
