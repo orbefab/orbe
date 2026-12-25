@@ -180,8 +180,14 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/run-hashes.XXXXXX")
 lines=$(mktemp)
 times=$(mktemp)
 block_samples=$(mktemp)
-trap 'kill $(jobs -p) 2>/dev/null || true
-  rm -rf "$scratch" "$lines" "$times" "$block_samples"' EXIT
+# A run that fails stops the others, each a shell and the program it started.
+clean_up() {
+  local shells
+  mapfile -t shells < <(jobs -p)
+  ((${#shells[@]} == 0)) || kill $(pgrep -P "$(IFS=,; echo "${shells[*]}")") "${shells[@]}" 2>/dev/null || true
+  rm -rf "$scratch" "$lines" "$times" "$block_samples"
+}
+trap clean_up EXIT
 
 # Timing includes this script's own build in the 1-minute load, so wait that out.
 # A machine that stays busy does not get a number.
