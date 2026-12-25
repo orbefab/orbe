@@ -45,11 +45,12 @@ mod log;
 mod out;
 mod pack;
 mod part;
-#[cfg(unix)]
+mod picture;
 mod png;
 mod project_file;
 mod registry_client;
 mod render;
+mod screens;
 mod sheet;
 mod side_by_side;
 mod skills;
@@ -283,6 +284,10 @@ enum Command {
         /// and 1 runs them one by one. The results are the same.
         #[arg(long, value_name = "N")]
         jobs: Option<NonZeroUsize>,
+        /// Save the new screen a test shows as this file, such as `tests/hello.screen`, after a
+        /// look at its picture. Takes several.
+        #[arg(long, value_name = "SCREEN", num_args = 1..)]
+        accept: Vec<String>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -656,8 +661,12 @@ fn run() -> ExitCode {
                 verbose,
                 step_timeout,
                 jobs,
+                accept,
                 json,
-            } => run_tests(&paths, verbose, step_timeout.as_deref(), jobs, json),
+            } => {
+                let limit = step_timeout.as_deref();
+                run_tests(&paths, verbose, limit, jobs, &accept, json)
+            }
             Command::Skills { command } => print_skill(command),
             Command::Registry {
                 command: RegistryCommand::Build { src, out, json },
@@ -1335,6 +1344,7 @@ fn run_tests(
     verbose: bool,
     step_timeout: Option<&str>,
     jobs: Option<NonZeroUsize>,
+    accept: &[String],
     json: bool,
 ) -> ExitCode {
     let step_budget = match resolve_step_budget(step_timeout) {
@@ -1381,7 +1391,12 @@ fn run_tests(
         unread = Some(format!("{}: {why}", located.file.display()));
         break;
     }
-    let started = tested::Started::now(&files);
+    let accept = match screens::named(accept, &tests) {
+        Ok(accept) => accept,
+        Err(fail) => return finish(registry_client::Outcome::Fail(fail), json),
+    };
+    let accepts = accept.clone();
+    let mut started = tested::Started::now(&files);
     let at_once = side_by_side::at_once(jobs, tests.len());
     let names = tests.iter().map(|(test, _)| test.file.clone()).collect();
     let (progress_after, progress_every) = step_progress();
@@ -1401,6 +1416,7 @@ fn run_tests(
             text,
             root,
             step_budget,
+            &accept,
             &mut |update| {
                 match update.phase {
                     StepPhase::Start => {
@@ -1452,7 +1468,8 @@ fn run_tests(
         (report, orbe_session::below_real_time(sim_ps, wall))
     };
     let mut runs = side_by_side::Runs::new(names, at_once, json, std::sync::Arc::new(run));
-    let mut reports = Vec::new();
+    let mut reports: Vec<Report> = Vec::new();
+    let (mut shown, mut drawn) = (Vec::new(), BTreeSet::new());
     while let Some(ran) = runs.next() {
         let (report, speed) = match ran {
             Ran::Ended(report, speed) => (*report, speed),
@@ -1462,8 +1479,12 @@ fn run_tests(
             }
             Ran::Panicked(panic) => std::panic::resume_unwind(panic),
         };
+        let screen = screens::shown(&files[reports.len()], &report, &mut drawn);
         if !json {
-            print_report(&report, verbose);
+            // With `--accept`, a test's result waits until all have run.
+            if accepts.is_empty() {
+                print_report(&report, screen.as_ref(), verbose);
+            }
             // Wall time is not a result, so it goes to stderr.
             if let Some(speed) = speed {
                 eprintln!(
@@ -1474,6 +1495,7 @@ fn run_tests(
             }
         }
         reports.push(report);
+        shown.push(screen);
     }
     if let Some(unread) = unread {
         return io_exit(&unread, json);
@@ -1481,33 +1503,52 @@ fn run_tests(
     if at_once > 1 && !json {
         eprintln!("Ran {at_once} test files at a time. Results are the same as one by one.");
     }
+    let (saved, accepted) = screens::save(&accepts, &files[0].root, &mut reports);
+    started.wrote(&saved);
+    if !json && !accepts.is_empty() {
+        for (report, screen) in reports.iter().zip(&shown) {
+            print_report(report, screen.as_ref(), verbose);
+        }
+    }
     let exit = reports.iter().map(Report::exit).max().unwrap_or(0);
     let timed_out = reports.iter().filter(|r| r.timed_out()).count();
     let stopped = reports.iter().filter(|r| r.stopped()).count();
-    let failed = reports.iter().filter(|r| !r.passed()).count() - timed_out - stopped;
-    let passed = reports.len() - failed - timed_out - stopped;
+    let new = (shown.iter().flatten()).filter(|s| s.word == "NEW").count();
+    let changed = shown.iter().flatten().count() - new;
+    let passed = reports.iter().filter(|r| r.passed()).count();
+    let failed = reports.len() - passed - timed_out - stopped - changed - new;
     let verdicts = verdict::verdicts(&reports, &started);
     if json {
+        let tests = reports.iter().zip(&shown);
         print_json(&json!({
-            "ok": failed + timed_out + stopped == 0,
+            "ok": passed == reports.len(),
             "data": {
                 "passed": passed,
                 "failed": failed,
+                "changed": changed,
+                "new": new,
+                "accepted": saved,
                 "stopped": stopped,
                 "timed_out": timed_out,
-                "tests": reports.iter().map(|r| report_json(r, verbose)).collect::<Vec<_>>(),
+                "tests": tests.map(|(r, s)| report_json(r, s.as_ref(), verbose)).collect::<Vec<_>>(),
                 "verdicts": verdicts.iter().map(|v| v.record.clone()).collect::<Vec<_>>(),
             },
         }));
     } else {
-        let mut summary = format!("{passed} passed, {failed} failed");
-        if stopped > 0 {
-            summary.push_str(&format!(", {stopped} stopped"));
+        let mut summary = format!("{passed} passed");
+        let plain = changed + new == 0 && accepts.is_empty();
+        for (count, word, always) in [
+            (failed, "failed", plain),
+            (changed, "changed", false),
+            (new, "new", false),
+            (stopped, "stopped", false),
+            (timed_out, "timed out", false),
+        ] {
+            if count > 0 || always {
+                summary.push_str(&format!(", {count} {word}"));
+            }
         }
-        if timed_out > 0 {
-            summary.push_str(&format!(", {timed_out} timed out"));
-        }
-        println!("{summary}");
+        println!("{summary}{accepted}");
         for verdict in &verdicts {
             for line in &verdict.lines {
                 println!("{line}");
@@ -1517,7 +1558,7 @@ fn run_tests(
     ExitCode::from(exit)
 }
 
-fn print_report(report: &Report, verbose: bool) {
+fn print_report(report: &Report, shown: Option<&screens::Shown>, verbose: bool) {
     let file = report.file.display();
     let scene = if report.scenes.is_empty() {
         String::new()
@@ -1562,12 +1603,14 @@ fn print_report(report: &Report, verbose: bool) {
     } else {
         "FAIL"
     };
-    println!(
-        "{status} {file}:{}{scene}: {}",
-        failure.number, failure.text
-    );
+    let (status, text) = match shown {
+        Some(shown) => (shown.word, &shown.text),
+        None => (status, &failure.text),
+    };
+    println!("{status} {file}:{}{scene}: {text}", failure.number);
     if !verbose {
-        for text in failure.reply.text().lines() {
+        let reply = shown.is_none().then(|| failure.reply.text());
+        for text in reply.iter().flat_map(|reply| reply.lines()) {
             println!("  {text}");
         }
         if !warnings.is_empty() {
@@ -1579,8 +1622,11 @@ fn print_report(report: &Report, verbose: bool) {
     }
 }
 
-fn report_json(report: &Report, verbose: bool) -> Value {
+fn report_json(report: &Report, shown: Option<&screens::Shown>, verbose: bool) -> Value {
     let mut entry = json!({ "file": report.file.display().to_string(), "ok": report.passed() });
+    if let Some(shown) = shown {
+        entry["screen"] = shown.json.clone();
+    }
     if report.timed_out() {
         entry["timed_out"] = json!(true);
     }

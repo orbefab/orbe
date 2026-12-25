@@ -20,6 +20,8 @@ use crate::target::{
     Ref, Target, lcd_engine, one_engine, rgb_reading, screen_reading, text_reading,
 };
 
+pub(super) mod shows;
+
 /// What a condition reads, resolved against the open scene.
 pub(super) enum Bound {
     Light {
@@ -102,6 +104,11 @@ pub(super) enum Bound {
         engines: Vec<String>,
         file: String,
         pixels: Vec<u16>,
+    },
+    /// `@oled.display.screen shows one of <file> <file>`, each file that is there.
+    ShowsOneOf {
+        engines: Vec<String>,
+        files: Vec<Bound>,
     },
     /// `@lcd.display.screen pixel 30 30 rgb(255,0,0)`.
     Pixel {
@@ -316,8 +323,21 @@ impl Open {
                 on: self.serial_ports(r.as_ref())?,
                 needle: text.as_str().to_string(),
             },
-            Condition::Shows(r, file) if file.ends_with(".rgb565") => {
+            Condition::Shows(r, files) if files.len() > 1 => {
+                let mut there: Vec<_> = files.iter().filter(|file| !self.missing(file)).collect();
+                if there.is_empty() {
+                    there.push(&files[0]);
+                }
+                let one = |file: &String| Condition::Shows(r.clone(), vec![file.clone()]);
+                let bound = there.into_iter().map(|file| self.bind(&one(file), line));
+                Bound::ShowsOneOf {
+                    engines: self.screen_target(r)?.1,
+                    files: bound.collect::<Result<_, _>>()?,
+                }
+            }
+            Condition::Shows(r, files) if files[0].ends_with(".rgb565") => {
                 let (label, engines) = self.screen_target(r)?;
+                let file = &files[0];
                 let pixels = self.colour_picture(file)?;
                 Bound::ShowsColour {
                     label,
@@ -347,8 +367,9 @@ impl Open {
                     want: *want,
                 }
             }
-            Condition::Shows(r, file) => {
+            Condition::Shows(r, files) => {
                 let (label, engines) = self.screen_target(r)?;
+                let file = &files[0];
                 let rows = self.picture(file)?;
                 Bound::Shows {
                     label,
@@ -967,6 +988,15 @@ impl Open {
                         )
                     }
                 }
+            }
+            Bound::ShowsOneOf { files, .. } => {
+                for file in files {
+                    let seen = self.observe(file)?;
+                    if seen.0 {
+                        return Ok(seen);
+                    }
+                }
+                (false, "none of the files fits".to_string())
             }
             Bound::Pixel {
                 label,

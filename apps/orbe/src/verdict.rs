@@ -889,8 +889,13 @@ pub(crate) fn own_folder(root: &Path, dir: &Path) -> std::io::Result<()> {
 /// Writes `text` to `path` in the project's `.orbe/`, whole, since two runs may write at once.
 pub(crate) fn write_kept(root: &Path, path: &Path, text: &str) -> std::io::Result<()> {
     own_folder(root, path.parent().unwrap_or(root))?;
+    write_whole(path, format!("{text}\n").as_bytes())
+}
+
+/// Writes `bytes` to `path` whole. A link there is replaced, not followed.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let whole = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&whole, format!("{text}\n"))?;
+    fs::write(&whole, bytes)?;
     fs::rename(&whole, path)
 }
 
