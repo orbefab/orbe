@@ -32,10 +32,11 @@ mod layout;
 fn project(name: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = repo();
-    copy_dir(
-        &root.join("packages/scene/tests/fixtures").join(name),
-        dir.path(),
-    );
+    let fixture = root.join("packages/scene/tests/fixtures").join(name);
+    copy_dir(&fixture, dir.path());
+    let _ = fs::remove_file(dir.path().join("app.bin.delta"));
+    let app = orbe_scratch::program(&fixture.join("app.bin"));
+    fs::write(dir.path().join("app.bin"), app).unwrap();
     layout::install_catalog(dir.path());
     dir
 }

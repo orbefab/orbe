@@ -539,11 +539,8 @@ fn stock_boards_on(network: &str, a: &str, b: &str, test: &str) -> (TempDir, std
     .replace("NETWORK", network);
     let (dir, root) = two_boards(&scene, test);
     for (name, fixture) in [("a.bin", a), ("b.bin", b)] {
-        fs::copy(
-            fixtures.join(fixture).join("app.bin"),
-            root.join("build").join(name),
-        )
-        .unwrap();
+        let app = orbe_scratch::program(&fixtures.join(fixture).join("app.bin"));
+        fs::write(root.join("build").join(name), app).unwrap();
     }
     (dir, root)
 }

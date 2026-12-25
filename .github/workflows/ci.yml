@@ -168,6 +168,12 @@ jobs:
             scripts/check.sh lint --no-rust
           fi
 
+      - name: Packed size
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth 1 origin "${{ github.event.pull_request.base.sha }}"
+          scripts/repo-size.sh "${{ github.event.pull_request.base.sha }}"
+
       # Release builds also target macOS arm64, where some libc types differ (`st_dev` is an
       # `i32`). Clippy for that target catches a build that breaks only there. It needs no Mac,
       # since it type-checks without linking.

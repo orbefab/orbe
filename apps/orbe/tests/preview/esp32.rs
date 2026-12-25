@@ -69,7 +69,7 @@ fn board(sketch: &str, parts: &str, wires: &str, test: &str) -> TempDir {
 }}"#
     );
     let fixtures = common::repo().join("packages/socs/espressif/tests/fixtures/esp32");
-    let fixture = |name: &str| std::fs::read(fixtures.join(name)).unwrap();
+    let fixture = |name: &str| orbe_scratch::program(&fixtures.join(name));
     project(&[
         ("scene.jsonc", scene.as_bytes()),
         ("supply/part.jsonc", SUPPLY.as_bytes()),
