@@ -84,6 +84,7 @@ The simulation reports, and never stops on a warning. `expect` lines judge behav
 - The verdict states a plain fact that breaks no limit when a maker needs it. An LED that never lit and only ever saw reverse voltage is one, and a pin the sketch drove with nothing wired to it is another. It gives no cause and does not stop clean.
 - The verdict shows an accepted warning with its rule, what the run saw and the maker's reason side by side.
 - `orbe test` ends with one build verdict. It lists problems, accepted warnings, what to check on the bench and what was not fully checked, and an exercise line names the inputs no test drove and the outputs no test read. `--json` and the test record give each of those as a field. The verdict names the orbe and catalog versions and the hashes of the scene, parts and firmware it judged, so anyone can rerun it. The verdict is saved as a test record keyed by content hashes. `orbe sheet` opens with the verdict from the last record and says which run it came from. `orbe check` and the close of a session print a one-line count.
+- The live page shows the result of the last test, and never as passed when that test did not finish or the project changed since.
 - No warning blocks a test without a way out. A new check in an orbe update may fail a test when the build really has that problem, and the release notes say so.
 
 ## Speed (Dec 16 2026)

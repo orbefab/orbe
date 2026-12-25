@@ -33,7 +33,7 @@ use orbe_scene::{
 use serde_json::{Value, json};
 
 use crate::count::{self, Cmd};
-use crate::{diff, part, project_file};
+use crate::{diff, part, project_file, sources};
 
 pub mod updates;
 
@@ -2851,16 +2851,19 @@ fn write_block_files(
 ) -> Result<Vec<BlockFile>, BlockWrite> {
     let mut out = Vec::new();
     let mut written = Vec::new();
-    let mut ordered: Vec<&(String, Bytes)> = files
-        .iter()
-        .filter(|file| file.0 == "scene.jsonc")
-        .collect();
-    ordered.extend(files.iter().filter(|file| file.0 != "scene.jsonc"));
+    let mut ordered: Vec<&(String, Bytes)> = files.iter().collect();
+    // A program comes after its sketch and is dated as a build's, or it would read as a copy.
+    ordered.sort_by_key(|(rel, _)| (rel != "scene.jsonc", rel.starts_with("build/")));
     for (rel, bytes) in ordered {
         let wrote = !kept.contains(rel);
         if wrote {
             if let Err(error) = write_new(&join_rel(root, rel), bytes) {
                 return Err(BlockWrite { error, written });
+            }
+            let own = sources::Stamp::of(&join_rel(root, rel));
+            if let Some(own) = own.filter(|_| rel.starts_with("build/")) {
+                let file = OpenOptions::new().write(true).open(join_rel(root, rel));
+                let _ = file.map(|file| file.set_modified(own.written + sources::BUILD));
             }
             written.push(rel.clone());
         }

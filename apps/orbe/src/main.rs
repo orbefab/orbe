@@ -47,7 +47,9 @@ mod registry_client;
 mod render;
 mod sheet;
 mod skills;
+mod sources;
 mod stall;
+mod tested;
 mod verdict;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1300,6 +1302,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
     let (progress_after, progress_every) = step_progress();
     let seams = stall::Seams::from_env();
     let watch = watch_test_steps(step_budget, step_starved(), json);
+    let started = tested::Started::now(&files);
     let mut reports = Vec::new();
     for located in &files {
         let (file, root) = (&located.file, &located.root);
@@ -1392,7 +1395,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
     let stopped = reports.iter().filter(|r| r.stopped()).count();
     let failed = reports.iter().filter(|r| !r.passed()).count() - timed_out - stopped;
     let passed = reports.len() - failed - timed_out - stopped;
-    let verdicts = verdict::verdicts(&reports);
+    let verdicts = verdict::verdicts(&reports, &started);
     if json {
         print_json(&json!({
             "ok": failed + timed_out + stopped == 0,

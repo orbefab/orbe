@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::live::WorldName;
 use crate::target::Ref;
-use crate::viewer::{ClosedMessage, FrameMessage, ReplyMessage, SENT, SceneMessage};
+use crate::viewer::{ClosedMessage, FrameMessage, ReplyMessage, SENT, SceneMessage, TestedMessage};
 
 /// Everything a viewer gets from its session's source.
 #[derive(JsonSchema)]
@@ -25,6 +25,7 @@ use crate::viewer::{ClosedMessage, FrameMessage, ReplyMessage, SENT, SceneMessag
 enum ToViewer<'a> {
     Scene(Box<SceneMessage<'a>>),
     Frame(Box<FrameMessage<'a>>),
+    Tested(Box<TestedMessage>),
     Closed(ClosedMessage<'a>),
 }
 

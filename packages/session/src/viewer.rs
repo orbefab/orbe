@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orbe_scene::View;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::Files;
@@ -67,6 +67,7 @@ macro_rules! tag {
 tag!(SceneTag, "scene");
 tag!(FrameTag, "frame");
 tag!(ReplyTag, "reply");
+tag!(TestedTag, "tested");
 tag!(ClosedTag, "closed");
 
 /// The scene a session opened, sent once per `open`, with the refs each frame array follows.
@@ -312,6 +313,107 @@ pub(crate) struct ReplyMessage<'a> {
     r#type: ReplyTag,
     id: Option<u64>,
     reply: Envelope<'a>,
+}
+
+/// What the last `orbe test` run says of the project the page shows. Sent after each `scene`, and
+/// again when it changes: a test begins or ends, or a file it rests on is no longer the same.
+/// Only the process `orbe open` starts sends one, so a Block a page runs itself has none.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestedMessage {
+    r#type: TestedTag,
+    pub state: TestedState,
+    /// The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`.
+    pub label: String,
+    /// Why there is no result that holds, or why it is less than sure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// What brings a result that holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// When the run ended, in seconds since 1970.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_s: Option<u64>,
+    /// Each test, the ones that did not pass first and the ones left out last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<TestedTest>,
+    /// Each part no `expect` read, by its path, such as `led1` or `ring (10 of its 16 outputs)`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub never_checked: Vec<String>,
+    /// What else the verdict lists, such as its problems.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lists: Vec<TestedList>,
+}
+
+impl TestedMessage {
+    /// A message of `state` with nothing listed.
+    pub fn new(state: TestedState, label: impl Into<String>) -> TestedMessage {
+        TestedMessage {
+            r#type: TestedTag::Tag,
+            state,
+            label: label.into(),
+            why: None,
+            next: None,
+            at_s: None,
+            tests: Vec::new(),
+            never_checked: Vec::new(),
+            lists: Vec::new(),
+        }
+    }
+}
+
+/// How a page shows the word.
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TestedState {
+    /// Every test ran and passed on the files as they are now, and there is nothing to know.
+    Tested,
+    /// A test failed, or the build has a problem.
+    Failed,
+    /// Neither, for the reason the label gives.
+    Unsure,
+    /// The scene is outside a project, where `orbe test` keeps no result.
+    NoProject,
+}
+
+/// How one test ended in the last run.
+#[derive(Deserialize, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestedTest {
+    /// Its path from the project's folder, such as `tests/button.test`.
+    pub file: String,
+    /// The comment it starts with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    pub outcome: TestedOutcome,
+    /// Where and why it did not pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// How a test ended.
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TestedOutcome {
+    Passed,
+    /// A line failed, or the test could not run.
+    Failed,
+    /// Every line passed, and the build has a problem nothing accepts or expects.
+    Problem,
+    /// It came to something orbe cannot run.
+    Stopped,
+    /// The last run left it out.
+    NotRun,
+}
+
+/// Lines of the verdict of one kind.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestedList {
+    pub title: &'static str,
+    pub lines: Vec<String>,
 }
 
 /// The session ended, with why, such as `` `orbe close` ended the session``. Nothing follows.
