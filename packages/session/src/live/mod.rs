@@ -341,6 +341,11 @@ impl Live {
         orbe_scene::as_command(read).unwrap_or_default()
     }
 
+    /// Each input of the open scene that `lines`, which a test stopped before, would drive.
+    pub(crate) fn aimed<'a>(&self, lines: impl Iterator<Item = &'a Command>) -> Vec<String> {
+        (self.open.as_ref()).map_or(Vec::new(), |open| open.aimed(lines))
+    }
+
     /// A reply with no command behind it, such as a test line that does not parse.
     pub fn refuse(&self, error: Error) -> Reply {
         self.reply(Data::None, Some(error))
@@ -399,6 +404,7 @@ impl Live {
                 .collect(),
             inputs,
             driven,
+            not_reached: Vec::new(),
             outputs,
             module_lights,
             read,
