@@ -1212,7 +1212,7 @@ pub enum Diagnostic {
     /// `orbe-run run` exits 0.
     NetFloating { net: Ref },
     /// A chip that runs firmware whose supply pins reach no voltage or current source, so it
-    /// stays off for the whole run. `pins` are its supply pins, as its kind names them.
+    /// stays off. `pins` are its supply pins, as its kind names them.
     ///
     /// Refs is the chip's part. `t_ps` is `null`.
     ///
@@ -1224,7 +1224,9 @@ pub enum Diagnostic {
     /// `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like
     /// `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always
     /// `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws
-    /// nothing and runs none of its firmware. `orbe check` and `orbe lint` print the same condition
+    /// nothing and runs none of its firmware. A supply can still come in a way the walk does not
+    /// cross, such as back through a regulator's diode, so the warning goes once the chip has
+    /// started its program. `orbe check` and `orbe lint` print the same condition
     /// with the scene's names and a hint that lists the inputs that would feed the chip.
     NoSupply { part: Ref, pins: Vec<&'static str> },
     /// A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
@@ -3301,11 +3303,11 @@ pub struct Excursion {
     /// True when the sheet states no absolute maximum and `limit` is the largest load the sheet
     /// characterizes (such as a primary alkaline battery's plotted test drains).
     pub characterized: bool,
-}
-
     /// True for the current of a `voltage_source` with a `current_limit`, a supply such as a USB
     /// port that holds its current and not its voltage. The message then says what to do.
     pub limited: bool,
+}
+
 /// One pin outside its rated voltage window, merged over the whole run. Volts are over the
 /// chip's ground pin, or over `over`.
 #[derive(Clone, Debug, PartialEq)]
@@ -5639,13 +5641,13 @@ impl Diagnostic {
                 {
                     map.insert("characterized".into(), serde_json::json!(true));
                 }
-                data
-            }
                 if excursion.limited
                     && let Some(map) = data.as_object_mut()
                 {
                     map.insert("limited".into(), serde_json::json!(true));
                 }
+                data
+            }
             Diagnostic::RatingVoltage(excursion) => {
                 let mut data = serde_json::json!({
                     "high": excursion.high,
@@ -5800,11 +5802,11 @@ pub(crate) fn number_text(value: f64) -> String {
     }
 }
 
-fn over_rating(
-    excursion: &Excursion,
 /// What a rating message of a [`limited`](Excursion::limited) supply ends with.
 pub const LIMITED_SUPPLY: &str = "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds";
 
+fn over_rating(
+    excursion: &Excursion,
     unit: &str,
     namer: &dyn Fn(&Ref) -> String,
     time: &dyn Fn(u64) -> String,
@@ -5818,9 +5820,9 @@ pub const LIMITED_SUPPLY: &str = "; the supply cannot give this circuit enough. 
         sample,
         held_ps,
         characterized,
+        limited,
         ..
     } = excursion;
-        limited,
     let quantity = namer(quantity);
     let value = |v: f64| format!("{} {unit}", significant_text(v));
     let bound = if *characterized {

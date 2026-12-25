@@ -293,13 +293,13 @@ A resistor from `vin` to `lonely`, with a voltage source from `vin` to `gnd`, pu
 
 Severity `warning`. Group `build_problem`. `data` holds `pins`.
 
-A chip that runs firmware whose supply pins reach no voltage or current source, so it stays off for the whole run. `pins` are its supply pins, as its kind names them.
+A chip that runs firmware whose supply pins reach no voltage or current source, so it stays off. `pins` are its supply pins, as its kind names them.
 
 Refs is the chip's part. `t_ps` is `null`.
 
 `data` holds `pins`, the chip's supply pins as its kind names them: `["VCC", "AVCC"]` on an ATmega328P and `["VCC"]` on an ESP32-S3.
 
-A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage source or current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws nothing and runs none of its firmware. `orbe check` and `orbe lint` print the same condition with the scene's names and a hint that lists the inputs that would feed the chip.
+A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage source or current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws nothing and runs none of its firmware. A supply can still come in a way the walk does not cross, such as back through a regulator's diode, so the warning goes once the chip has started its program. `orbe check` and `orbe lint` print the same condition with the scene's names and a hint that lists the inputs that would feed the chip.
 
 ## net.short
 

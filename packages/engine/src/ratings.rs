@@ -1098,23 +1098,27 @@ impl Ratings {
                 let first = watches.len();
                 watch(
                     &mut watches,
-                let first = watches.len();
                     kind,
                     quantity,
-                    Read::Column(column),
+                    match part.model {
+                        Model::LinearRegulator(_) if kind == RatingKind::Current => {
+                            Read::Given(column)
+                        }
+                        _ => Read::Column(column),
+                    },
                     rating,
                     default,
                     early,
                 );
-            }
-        }
-        let mut windows = Vec::new();
-        let mut chips = Vec::new();
                 if let Model::VoltageSource(source) = &part.model {
                     for watch in &mut watches[first..] {
                         watch.limited = source.current_limit.is_some();
                     }
                 }
+            }
+        }
+        let mut windows = Vec::new();
+        let mut chips = Vec::new();
         // How many part pins each net has. A chip's output alone on its net passes only
         // Newton's residual, so no current rating of it can be over.
         let mut terminals = vec![0u32; netlist.nets().len()];
@@ -2034,13 +2038,17 @@ impl Ratings {
                 return false;
             }
             match &window.role {
-                // Of two that each silence the other, the first one warns.
+                // Of two reversed together the lower one warns, since each part between them and the
+                // supply takes them closer to ground. Of two at one voltage the first one warns.
                 Role::Reversed { feeds: back, .. } => {
-                    let mutual = (chip == part || back.contains(&reversed.column))
-                        && (cause.first, reversed.until) == (own.first, window.until);
-                    (chip == part || feeds.contains(&window.column))
-                        && window.gnd == reversed.gnd
-                        && (r < k || !mutual)
+                    let down = chip == part || feeds.contains(&window.column);
+                    let up = chip == part || back.contains(&reversed.column);
+                    let together = (cause.first, reversed.until) == (own.first, window.until);
+                    window.gnd == reversed.gnd
+                        && match together && (up || down) {
+                            true => (cause.peak, r) < (own.peak, k),
+                            false => down,
+                        }
                 }
                 // A capacitor across the supply has none of its own.
                 Role::Rated | Role::InputRange { .. } => {
@@ -2120,6 +2128,7 @@ impl Ratings {
                 sample: watch.last,
                 held_ps: NonZeroU64::new(held.max(1)),
                 characterized: watch.characterized,
+                limited: watch.limited,
             };
             Some(match watch.kind {
                 RatingKind::Current => Diagnostic::RatingCurrent(Box::new(excursion)),
@@ -2131,7 +2140,6 @@ impl Ratings {
     /// [`Self::findings`] and each rating [`Self::over_now`], through `probe` when it is after
     /// the last sample: the time, the row there, and the cores whose drive the row was solved
     /// with. A probe is not kept, so the next accepted step samples as though it had not run.
-                limited: watch.limited,
     pub(crate) fn now(
         &self,
         probe: Option<Sample>,
@@ -2456,6 +2464,7 @@ impl Watch {
         step.cross(&mut self.flips, row, want, |at, row| {
             let magnitude = match read {
                 Read::Column(column) => row[column].get().abs(),
+                Read::Given(column) => (-row[column].get()).max(0.0),
                 Read::Gauge { gauge, k } => {
                     gauges.map_or(0.0, |gauges| gauges.current(gauge, k, at, row))
                 }
@@ -2551,6 +2560,7 @@ impl Rated for Watch {
                     sample,
                     held_ps: None,
                     characterized: self.characterized,
+                    limited: self.limited,
                 });
             }
             Some(excursion) if reading > excursion.peak => {
@@ -2563,7 +2573,6 @@ impl Rated for Watch {
     }
 
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
-                    limited: self.limited,
         if self.heat.is_none() {
             self.sample(step, row);
         }
@@ -3435,6 +3444,7 @@ impl Watch {
             limit_rounded: significant(limit),
             basis,
             characterized,
+            limited: false,
             heat: match basis {
                 Basis::Peak => None,
                 Basis::Sustained { tau_ps, average } => Some(Heat {
@@ -3447,7 +3457,6 @@ impl Watch {
             last: 0.0,
             since: None,
             flips: Flips::default(),
-            limited: false,
         }
     }
 
@@ -3463,6 +3472,7 @@ impl Watch {
 fn magnitude(watch: &Watch, step: &Step, row: &[Finite]) -> f64 {
     match watch.read {
         Read::Column(column) => row[column].get(),
+        Read::Given(column) => row[column].get().min(0.0),
         Read::Gauge { gauge, k } => step.chips[gauge].currents[k],
         Read::Contact { relay, k } => step.contacts[relay].currents[k],
     }
@@ -4333,6 +4343,7 @@ mod tests {
                 sample: 0.05,
                 held_ps: None,
                 characterized: false,
+                limited: false,
             }))]
         );
     }
@@ -4346,7 +4357,6 @@ mod tests {
         ratings.sample(Time::from_ps(25), &values(0.05), &[], &[]);
         ratings.sample(Time::from_ps(30), &values(0.02), &[], &[]);
         ratings.sample(Time::from_ps(70), &values(0.035), &[], &[]);
-                limited: false,
         ratings.sample(Time::from_ps(75), &values(0.031), &[], &[]);
         let found = ratings.findings();
         let [Diagnostic::RatingCurrent(excursion)] = found.as_slice() else {

@@ -503,14 +503,6 @@ fn a_reversed_module_is_one_problem_on_the_pin_the_maker_wired() {
         (on("lcd1602-i2c", i2c), "u.VCC"),
         (on("neopixel-ring-16", pixels), "u.5V"),
         (on("neopixel-stick-8", pixels), "u.5V"),
-        (
-            nano(
-                true,
-                r#", "bat": { "type": "barrel-jack-dc21", "voltage": 9 }"#,
-                r#"["bat.center", "nano.GND"], ["bat.sleeve", "nano.VIN"]"#,
-            ),
-            "nano.VIN",
-        ),
     ] {
         let found = problems(&dir);
         assert_eq!(found.len(), 1, "{pin}: {found:?}");
@@ -518,6 +510,50 @@ fn a_reversed_module_is_one_problem_on_the_pin_the_maker_wired() {
             found[0].starts_with(&format!("rating.supply_reversed: {pin} supply is reversed")),
             "{pin}: {found:?}"
         );
+    }
+}
+
+/// With the board on USB too, the battery's own pin leads the verdict.
+#[test]
+fn a_battery_wired_backwards_is_named_first() {
+    let dir = nano(
+        true,
+        r#", "bat": { "type": "battery-9v" }"#,
+        r#"["bat.neg", "nano.VIN"], ["bat.pos", "nano.GND"]"#,
+    );
+    let found = problems(&dir);
+    let want = "rating.supply_reversed: nano.VIN ";
+    assert!(found[0].starts_with(want), "{found:#?}");
+}
+
+/// A USB port holds 1 A and lets its 5 V sag, and the verdict says what to do.
+#[test]
+fn an_overloaded_usb_port_says_how_to_feed_the_load() {
+    let dir = nano(
+        true,
+        r#", "r": { "type": "resistor-axial", "resistance": "2.2" }"#,
+        r#"["nano.5V", "r.a"], ["r.b", "nano.GND"]"#,
+    );
+    let found = problems(&dir);
+    let port = (found.iter())
+        .find(|line| line.starts_with("rating.current: usb.host.i peaks at 1 A, over its 500 mA"))
+        .unwrap_or_else(|| panic!("{found:#?}"));
+    let advice = "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds";
+    assert!(port.ends_with(advice), "{port}");
+}
+
+/// An op-amp's unused half with its inputs open is said, and the circuit still runs.
+#[test]
+fn an_open_op_amp_half_is_a_problem_and_not_a_stop() {
+    let dir = nano(
+        true,
+        r#", "u": { "type": "lm358-dip8" }"#,
+        r#"["nano.5V", "u.VCC"], ["u.GND", "nano.GND"], ["nano.D3", "u.IN1_P"], ["u.OUT1", "u.IN1_N"]"#,
+    );
+    let found = problems(&dir);
+    assert!(!found.is_empty());
+    for line in found {
+        assert!(line.contains("u.IN2_"), "{line}");
     }
 }
 
@@ -538,6 +574,29 @@ fn a_sound_build_is_quiet_however_it_is_powered() {
                 r#"["jack.center", "nano.VIN"], ["jack.sleeve", "nano.GND"]"#,
             ),
         ),
+        (
+            "a Nano on the tap of two packs whose far end feeds a coil",
+            nano(
+                false,
+                r#", "a": { "type": "battery-aa-4x" }, "b": { "type": "battery-aa-4x" }, "coil": { "type": "inductor-0805", "inductance": "10u", "series_resistance": "120" }"#,
+                r#"["a.neg", "nano.GND"], ["a.pos", "b.neg"], ["a.pos", "nano.VIN"], ["b.pos", "coil.1"], ["coil.2", "nano.GND"]"#,
+            ),
+        ),
+        ("an Uno fed 5 V through its 3V3 pin", {
+            let dir = nano(
+                false,
+                r#", "jack": { "type": "barrel-jack-dc21", "voltage": 5 }"#,
+                r#"["jack.center", "nano.3V3"], ["jack.sleeve", "nano.GND"]"#,
+            );
+            let path = dir.path().join("scene.jsonc");
+            let scene = fs::read_to_string(&path).unwrap();
+            fs::write(&path, scene.replace("nano", "uno")).unwrap();
+            let test = dir.path().join("tests/a.test");
+            // Its chip starts 65 ms after its supply comes up.
+            let longer = CLEAN.replace("nano", "uno").replace("20ms", "100ms");
+            fs::write(test, longer).unwrap();
+            dir
+        }),
         (
             "a Nano on USB with a button between two pins",
             nano(
