@@ -164,12 +164,7 @@ fn env_facts(var: &dyn Fn(&str) -> Option<OsString>, url: &str) -> Option<Env> {
 fn off(var: &dyn Fn(&str) -> Option<OsString>) -> bool {
     ["DO_NOT_TRACK", "ORBE_NO_COUNT"]
         .iter()
-        .any(|key| is_set(var, key))
-}
-
-/// The switch `key` is set to anything but empty or `0`.
-pub(crate) fn is_set(var: &dyn Fn(&str) -> Option<OsString>, key: &str) -> bool {
-    var(key).is_some_and(|value| !value.is_empty() && value != "0")
+        .any(|key| var(key).is_some_and(|value| !value.is_empty() && value != "0"))
 }
 
 fn os_name(os: &str) -> &'static str {
@@ -371,19 +366,14 @@ fn write_state(path: &Path, state: State) -> io::Result<()> {
     written
 }
 
-/// The file `count` in orbe's config folder.
-fn state_path(var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    Some(config_folder(var)?.join("count"))
-}
-
-/// `$XDG_CONFIG_HOME/orbe` when that is an absolute path. Otherwise
-/// `~/Library/Application Support/orbe` on macOS and `~/.config/orbe` elsewhere.
-pub(crate) fn config_folder(var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+/// `$XDG_CONFIG_HOME/orbe/count` when that is an absolute path. Otherwise
+/// `~/Library/Application Support/orbe/count` on macOS and `~/.config/orbe/count` elsewhere.
+pub(crate) fn state_path(var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let nonempty = |key: &str| var(key).filter(|value| !value.is_empty());
     if let Some(dir) = nonempty("XDG_CONFIG_HOME") {
         let path = PathBuf::from(dir);
         if path.is_absolute() {
-            return Some(path.join("orbe"));
+            return Some(path.join("orbe").join("count"));
         }
     }
     let home = PathBuf::from(nonempty("HOME")?);
@@ -392,7 +382,7 @@ pub(crate) fn config_folder(var: &dyn Fn(&str) -> Option<OsString>) -> Option<Pa
     } else {
         home.join(".config")
     };
-    Some(config.join("orbe"))
+    Some(config.join("orbe").join("count"))
 }
 
 /// Today in UTC, as days from 1970-01-01.

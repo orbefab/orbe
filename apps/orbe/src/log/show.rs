@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::fs;
-use std::io;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -11,10 +10,12 @@ use orbe_scene::shell_word;
 use serde_json::{Value, json};
 
 use super::{Folder, at_ms, is_running};
-use crate::{count, counted, diff, io_exit, out, print_json, project_file, usage_exit};
+use crate::{count, diff, io_exit, out, print_json, project_file, usage_exit};
 
 /// The most characters a line of the timeline gives a command, and what it answered.
 const MOST: usize = 120;
+
+const HOW: &str = "`orbe log <number>` prints an entry whole";
 
 /// The most changed files the timeline names between two commands, and changed lines of one.
 const FILES: usize = 6;
@@ -52,10 +53,8 @@ fn switch(folder: &Folder, on: bool, json: bool) -> ExitCode {
     let done = match on {
         true if folder.is_on() => Ok(()),
         true => folder.turn_on(),
-        false => fs::remove_file(&path).or_else(|error| match error.kind() {
-            io::ErrorKind::NotFound => Ok(()),
-            _ => Err(error),
-        }),
+        false if fs::symlink_metadata(&path).is_err() => Ok(()),
+        false => fs::remove_file(&path),
     };
     if let Err(error) = done {
         return io_exit(&format!("cannot write {}: {error}", path.display()), json);
@@ -93,12 +92,8 @@ fn clock(entry: &Value, offset: &str) -> (String, String) {
 }
 
 fn took(entry: &Value) -> String {
-    match entry["ms"].as_u64() {
-        None => String::new(),
-        Some(ms @ 0..1_000) => format!("{ms}ms"),
-        Some(ms @ 1_000..60_000) => format!("{:.1}s", ms as f64 / 1e3),
-        Some(ms) => format!("{}m{:02}s", ms / 60_000, ms / 1_000 % 60),
-    }
+    let ms = entry["ms"].as_u64();
+    ms.map_or(String::new(), |ms| format!("{:.2}s", ms as f64 / 1e3))
 }
 
 fn short(text: &str, most: usize) -> String {
@@ -137,49 +132,40 @@ fn answer(entry: &Value) -> String {
 }
 
 /// The few words of a command's answer that matter: its first error, what the tests and the
-/// build verdict say, or else its one line. Of a longer text that only informs, how long it is.
+/// build verdict say, or else its first line.
 fn few_words(entry: &Value) -> String {
     let answer = answer(entry);
     if let Ok(json) = serde_json::from_str::<Value>(&answer) {
         let data = &json["data"];
         let verdicts = data["verdicts"].as_array().into_iter().flatten();
-        let lines = verdicts.map(|verdict| &verdict["lines"][0]);
-        let said = [&json["error"]["message"], &data["summary"]];
-        let said = said.into_iter().chain(lines).filter_map(Value::as_str);
+        let said = [&json["error"]["message"], &data["summary"]].into_iter();
+        let said = said.chain(verdicts.map(|verdict| &verdict["lines"][0]));
+        let said = said.filter_map(Value::as_str);
         return said.collect::<Vec<_>>().join("; ");
     }
     let lines: Vec<&str> = (answer.lines().map(str::trim))
-        .filter(|line| !line.is_empty())
+        .filter(|line| line.contains(char::is_alphanumeric))
         .collect();
     let words = entry["words"].as_array().into_iter().flatten();
     let mut words = words.filter_map(Value::as_str);
     let command = words.find(|word| !word.starts_with('-')).unwrap_or("");
-    let is_error = |line: &&&str| {
-        ["error", "FAIL", "TIMEOUT"]
-            .iter()
-            .any(|head| line.starts_with(head))
-            || line.contains("error[")
-    };
-    let is_verdict = |line: &&&str| {
-        line.contains(" passed, ") || line.starts_with("Build ") || line.starts_with("not built ")
-    };
+    let has = |line: &str, words: [&str; 3]| words.iter().any(|word| line.contains(word));
     let mut said: Vec<&str> = Vec::new();
     if entry["exit"] != 0 {
-        said.extend(lines.iter().find(is_error).or(lines.first()));
+        let error = (lines.iter()).find(|line| has(line, ["error", "FAIL", "TIMEOUT"]));
+        said.extend(error.or(lines.first()));
     }
     if command == "test" {
-        said.extend(lines.iter().filter(is_verdict));
+        let verdicts = [" passed, ", "Build ", "not built "];
+        said.extend(lines.iter().filter(|line| has(line, verdicts)));
     }
     if !said.is_empty() {
         return said.join("; ");
     }
-    let informs = "check lint open show step close draw render".split(' ');
     let line = match lines.as_slice() {
-        [] => "",
         [.., last] if ["add", "update"].contains(&command) => last,
-        [line] => line,
-        [first, ..] if informs.clone().any(|name| name == command) => first,
-        _ => return counted(lines.len(), "line"),
+        [first, ..] => first,
+        [] => "",
     };
     // The rest of a page's address is the key to its session.
     line.split("/#").next().unwrap_or_default().to_string()
@@ -245,13 +231,13 @@ fn changes(folder: &Folder, was: &Files, is: &Files) -> Vec<Change> {
             (None, Some(now)) => format!("new {name}, {}", size(&now["bytes"])),
             (Some(before), Some(now)) => {
                 if let (Some(old), Some(new)) = (text(before), text(now)) {
-                    lines = diff::file(name, &old, &new, "").split_off(2);
+                    // Past its two lines of names. A file too long to compare has one.
+                    let diff = diff::file(name, &old, &new, "");
+                    lines = diff.into_iter().skip(2).collect();
                 }
-                let built = !now["hash"].is_null();
-                let did = if built { "rebuilt" } else { "changed" };
                 match brief(&lines) {
-                    brief if brief.is_empty() => format!("{did} {name}, {}", size(&now["bytes"])),
-                    brief => format!("{did} {name}: {brief}"),
+                    brief if brief.is_empty() => format!("changed {name}, {}", size(&now["bytes"])),
+                    brief => format!("changed {name}: {brief}"),
                 }
             }
         };
@@ -265,21 +251,19 @@ fn changes(folder: &Folder, was: &Files, is: &Files) -> Vec<Change> {
 fn brief(lines: &[String]) -> String {
     let (mut said, mut gone) = (Vec::new(), VecDeque::new());
     for line in lines.iter().map(String::as_str).chain([" "]) {
-        let (sign, text) = line.split_at_checked(1).unwrap_or((" ", ""));
-        match (sign, text.trim()) {
-            ("-" | "+", "") => {}
-            ("-", old) => gone.push_back(old),
-            ("+", new) => said.push(match gone.pop_front() {
+        match (line.get(..1), line.get(1..).unwrap_or("").trim()) {
+            (Some("-" | "+"), "") => {}
+            (Some("-"), old) => gone.push_back(old),
+            (Some("+"), new) => said.push(match gone.pop_front() {
                 Some(old) => pair(old, new),
                 None => format!("+ {}", short(new, 60)),
             }),
             _ => said.extend(gone.drain(..).map(|old| format!("- {}", short(old, 60)))),
         }
     }
-    if let Some(more @ 1..) = said.len().checked_sub(LINES) {
-        said.truncate(LINES);
-        said.push(format!("{more} more"));
-    }
+    let more = said.len().saturating_sub(LINES);
+    said.truncate(LINES);
+    said.extend((more > 0).then(|| format!("{more} more")));
     said.join("; ")
 }
 
@@ -287,12 +271,9 @@ fn brief(lines: &[String]) -> String {
 fn pair(old: &str, new: &str) -> String {
     let same = old.chars().zip(new.chars()).take_while(|(a, b)| a == b);
     let from = same.count().saturating_sub(20);
-    let part = |text: &str| {
-        let rest: String = text.chars().skip(from).collect();
-        let dots = if from > 0 { "..." } else { "" };
-        format!("{dots}{}", short(&rest, 60))
-    };
-    format!("{} -> {}", part(old), part(new))
+    let dots = if from > 0 { "..." } else { "" };
+    let part = |text: &str| short(&text.chars().skip(from).collect::<String>(), 60);
+    format!("{dots}{} -> {dots}{}", part(old), part(new))
 }
 
 /// One entry, and what changed since the command before it.
@@ -369,8 +350,7 @@ fn timeline(folder: &Folder, rows: &[Row], all: bool, json: bool) -> ExitCode {
     let (size, dir) = (size(&bytes), folder.dir.display());
     let first = gone + 1;
     let mut head = format!("log {state}, entries {first} to {last}, {size}, in {dir}\n");
-    let whole = "`orbe log <number>` prints an entry whole";
-    let _ = writeln!(head, "{whole}. Times are UTC{offset}");
+    let _ = writeln!(head, "{HOW}. Times are UTC{offset}");
     // Room for the line on the older ones too.
     let mut room = out::MOST.saturating_sub(head.chars().count() + 100);
     let mut shown = Vec::new();
@@ -408,8 +388,12 @@ fn line(row: &Row, offset: &str) -> (String, String) {
     for change in row.changed.iter().take(FILES) {
         let _ = writeln!(text, "       {}", change.brief);
     }
-    if let Some(more @ 1..) = row.changed.len().checked_sub(FILES) {
-        let _ = writeln!(text, "       {more} more files changed");
+    if row.changed.len() > FILES {
+        let _ = writeln!(
+            text,
+            "       {} more files changed",
+            row.changed.len() - FILES
+        );
     }
     let (number, long, ended) = (row.number, took(entry), ended(entry));
     let did = short(&did(entry), MOST);
@@ -451,11 +435,7 @@ fn whole(folder: &Folder, row: &Row, json: bool) -> ExitCode {
         println!("in {}", cwd.display());
     }
     println!("$ {}", did(entry));
-    let answer = answer(entry);
-    print!("{answer}");
-    if !answer.is_empty() && !answer.ends_with('\n') {
-        println!();
-    }
+    answer(entry).lines().for_each(|line| println!("{line}"));
     if !files.is_empty() {
         println!("kept in {}, as the command found them:", kept_in.display());
     }
@@ -463,11 +443,10 @@ fn whole(folder: &Folder, row: &Row, json: bool) -> ExitCode {
     let pictures = pictures.map(|picture| (picture["file"].as_str().unwrap_or_default(), picture));
     let files = files.iter().map(|(name, file)| (name.as_str(), file));
     for (name, file) in files.chain(pictures) {
-        match (file["kept"].as_str(), file["hash"].as_str()) {
-            (Some(kept), _) => println!("  {name}  {kept}"),
-            (_, Some(hash)) => println!("  {name}  only its hash, {hash}"),
-            _ => println!("  {name}  only its size, {}", size(&file["bytes"])),
-        }
+        println!(
+            "  {name}  {}",
+            file["kept"].as_str().unwrap_or("only its size")
+        );
     }
     ExitCode::SUCCESS
 }

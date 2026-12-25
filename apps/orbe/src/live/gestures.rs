@@ -29,10 +29,6 @@ impl Gestures {
         if !["press", "release", "set", LET_GO, "play", "pause"].contains(&cmd) {
             return;
         }
-        if !log::keeps_page(scene) {
-            self.0.clear();
-            return;
-        }
         let what = asked["ref"].as_str().or(asked["quantity"].as_str());
         let what = what.unwrap_or_default();
         let press = ["press", "release"].contains(&cmd);
@@ -48,7 +44,6 @@ impl Gestures {
             let entry = json!({
                 "kind": "page",
                 "at_ms": log::now_ms(),
-                "page": page,
                 "did": cmd,
                 "ref": what,
                 "t_ms": [t_ms, t_ms],
@@ -100,14 +95,12 @@ impl Gestures {
 /// A finger that slides away and comes back says so, though it ends where it began.
 #[test]
 fn a_touch_is_one_entry_from_its_first_point_to_its_last() {
-    let dir = tempfile::tempdir().unwrap();
-    log::turn_on(dir.path());
     let live = orbe_session::Live::new("t", orbe_scene::Files::disk());
+    let reply = live.report(orbe_session::Data::None);
     let mut gestures = Gestures::default();
     for x in [10, 90, 10] {
         let press = json!({ "cmd": "press", "ref": "@tp", "x": x, "y": 20 }).to_string();
-        let reply = live.report(orbe_session::Data::None);
-        gestures.saw(1, &dir.path().join("scene.jsonc"), &press, &reply);
+        gestures.saw(1, Path::new("scene.jsonc"), &press, &reply);
     }
     let (_, entry) = &gestures.0[&(1, "@tp".to_string())];
     assert_eq!(entry["points"], json!([[10, 20], [10, 20]]));

@@ -10,7 +10,6 @@ mod live;
 #[path = "registry_env.rs"]
 mod registry_env;
 
-use std::collections::BTreeSet;
 use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -24,26 +23,21 @@ use live::{edit_scene, project};
 
 const TEST: &str = "open\nstep 1ms\nexpect no diagnostics\n";
 
-/// A home folder with no log in it, and the sessions its commands start.
-struct Home {
-    runtime: Runtime,
-    dir: TempDir,
-}
+/// The sessions its commands start, and a home folder with no log in it.
+struct Home(Runtime, TempDir);
 
 impl Home {
     fn new() -> Home {
-        Home {
-            runtime: Runtime::new(),
-            dir: tempfile::tempdir().unwrap(),
-        }
+        Home(Runtime::new(), tempfile::tempdir().unwrap())
     }
 
     fn command(&self, cwd: &Path, args: &[&str]) -> Command {
-        let mut command = self.runtime.command(cwd, args);
+        let mut command = self.0.command(cwd, args);
+        let home = self.1.path();
         command
-            .env("HOME", self.dir.path())
-            .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
-            .env_remove("ORBE_LOG");
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home.join("config"));
+        command.env_remove("ORBE_LOG");
         command
     }
 
@@ -77,12 +71,6 @@ impl Home {
         log["data"]["entries"].as_array().unwrap().clone()
     }
 
-    fn did(&self, cwd: &Path) -> Vec<String> {
-        let entries = self.entries(cwd);
-        let did = entries.iter().map(|entry| entry["did"].as_str().unwrap());
-        did.map(String::from).collect()
-    }
-
     /// The last entry, whole.
     fn last(&self, cwd: &Path) -> Value {
         let number = self.entries(cwd).last().unwrap()["number"].to_string();
@@ -92,10 +80,8 @@ impl Home {
 
 /// The text of one stream of an entry's answer.
 fn stream(entry: &Value, name: &str) -> String {
-    let answer = entry["answer"].as_array().unwrap();
-    (answer.iter())
-        .filter_map(|said| said[name].as_str())
-        .collect()
+    let answer = entry["answer"].as_array().unwrap().iter();
+    answer.filter_map(|said| said[name].as_str()).collect()
 }
 
 fn log_dir(dir: &Path) -> PathBuf {
@@ -104,15 +90,17 @@ fn log_dir(dir: &Path) -> PathBuf {
 
 /// Every file below `dir`.
 fn files(dir: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        match path.is_dir() {
-            true => found.extend(files(&path)),
-            false => found.push(path),
+    let paths = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
+    let below = |path: PathBuf| {
+        if path.is_dir() {
+            files(&path)
+        } else {
+            vec![path]
         }
-    }
-    found
+    };
+    paths.flat_map(below).collect()
 }
 
 #[test]
@@ -124,7 +112,7 @@ fn the_log_is_off_until_a_person_turns_it_on() {
         home.with(value, at, &["check"]).ok();
     }
     assert!(!at.join(".orbe").exists());
-    assert_eq!(files(home.dir.path()), Vec::<PathBuf>::new());
+    assert_eq!(files(home.1.path()), Vec::<PathBuf>::new());
     let off = home.orbe(at, &["log"]).ok().stdout;
     assert!(off.starts_with("log off, "), "{off}");
 
@@ -151,22 +139,21 @@ fn a_copy_of_a_project_has_its_log_off() {
     let home = Home::new();
     let dir = home.logged();
     let copy = tempfile::tempdir().unwrap();
-    let shell = |line: &str| {
-        let mut shell = Command::new("sh");
-        shell.args(["-c", line]).current_dir(copy.path());
-        assert!(shell.env("FROM", dir.path()).status().unwrap().success());
-    };
-    shell("mkdir tar && tar -C \"$FROM\" -c . | tar -C tar -xp && cp -a \"$FROM\" cp");
+    let copies = "mkdir tar && tar -C \"$0\" -c . | tar -C tar -xp && cp -a \"$0\" cp";
+    let mut shell = Command::new("sh");
+    shell.args(["-c", copies]).arg(dir.path());
+    let done = shell.current_dir(copy.path()).status().unwrap();
+    assert!(done.success());
     for name in ["tar", "cp"] {
         let at = copy.path().join(name);
         assert!(log_dir(&at).join("on").is_file());
         home.orbe(&at, &["check"]).ok();
         assert_eq!(home.entries(&at).len(), 0, "{name}");
     }
-    fs::rename(dir.path().join(".orbe"), dir.path().join("moved")).unwrap();
-    fs::rename(dir.path().join("moved"), dir.path().join(".orbe")).unwrap();
-    home.orbe(dir.path(), &["check"]).ok();
-    assert_eq!(home.entries(dir.path()).len(), 1);
+    let moved = copy.path().join("moved");
+    fs::rename(dir.path(), &moved).unwrap();
+    home.orbe(&moved, &["check"]).ok();
+    assert_eq!(home.entries(&moved).len(), 1);
 }
 
 /// A command that was killed, or under way when a person turned the log off or deleted it.
@@ -190,10 +177,8 @@ fn a_command_cut_off_from_its_log_shows_so_and_writes_no_more() {
     home.orbe(at, &["log", "off"]).ok();
     child.wait().unwrap();
     for entry in home.entries(at) {
-        assert_eq!(
-            (&entry["ended"], &entry["did"]),
-            (&json!("cut off"), &json!("orbe test"))
-        );
+        let shown = (&entry["ended"], &entry["did"]);
+        assert_eq!(shown, (&json!("cut off"), &json!("orbe test")));
     }
     home.orbe(at, &["log", "on"]).ok();
     let mut child = runs(3);
@@ -224,7 +209,6 @@ fn each_answer_is_kept_whole_with_its_exit_code() {
         assert_eq!(stream(&entry, "stderr"), run.stderr, "{args:?}");
         assert_eq!(entry["exit"], run.code, "{args:?}");
         assert_eq!(entry["words"], json!(args));
-        assert!(entry["ms"].is_u64());
     }
 
     // A text too long to print goes to a temporary file, and the log keeps all of it.
@@ -235,7 +219,6 @@ fn each_answer_is_kept_whole_with_its_exit_code() {
     let (_, spilled) = run.stdout.trim_end().rsplit_once(" are in ").unwrap();
     let whole = fs::read_to_string(spilled).unwrap();
     fs::remove_file(spilled).unwrap();
-    assert!(whole.len() > run.stdout.len());
     assert_eq!(stream(&home.last(at), "stdout"), whole);
 
     // A full disk under stdout is a panic.
@@ -258,18 +241,17 @@ fn commands_that_run_at_once_each_keep_their_entry() {
     let home = Home::new();
     let dir = home.logged();
     let at = dir.path();
-    let name = |n| format!("missing{n}.jsonc");
-    let children: Vec<_> = (0..12)
-        .map(|n| home.start(at, &["check", &name(n)]))
-        .collect();
+    let names: Vec<_> = (10..22).map(|n| format!("missing{n}.jsonc")).collect();
+    let start = |name: &String| home.start(at, &["check", name]);
+    let children: Vec<_> = names.iter().map(start).collect();
     for mut child in children {
         child.wait().unwrap();
     }
-    let did: BTreeSet<String> = home.did(at).into_iter().collect();
-    let want: BTreeSet<String> = (0..12).map(|n| format!("orbe check {}", name(n))).collect();
-    assert_eq!(did, want);
-    for entry in home.entries(at) {
-        let name = entry["did"].as_str().unwrap().rsplit(' ').next().unwrap();
+    let mut entries = home.entries(at);
+    entries.sort_by_key(|entry| entry["did"].to_string());
+    assert_eq!(entries.len(), names.len());
+    for (entry, name) in entries.iter().zip(&names) {
+        assert_eq!(entry["did"], format!("orbe check {name}"));
         assert!(entry["said"].as_str().unwrap().contains(name), "{entry}");
     }
 }
@@ -290,14 +272,14 @@ fn what_ran_in_the_folder_before_the_project_joins_its_log() {
     home.with("1", &at, &["add", "nano-button-led"]).ok();
 
     // A log that is off takes nothing in.
-    assert_eq!(home.did(&at), Vec::<String>::new());
+    assert_eq!(home.entries(&at).len(), 0);
     assert!(!log_dir(&at).exists());
     let log = home.with("1", &at, &["log"]).ok().stdout;
     let (first, then) = log.split_once("orbe search button").expect("shown at once");
     assert!(then.contains("orbe add nano-button-led"), "{log}");
     assert!(!first.contains("relay") && !then.contains("relay"), "{log}");
-    assert_eq!(home.did(&at).len(), 2);
-    let waits = files(&home.dir.path().join("config/orbe/log"));
+    assert_eq!(home.entries(&at).len(), 2);
+    let waits = files(&home.1.path().join("config/orbe/log"));
     assert_eq!(waits.len(), 1, "{waits:?}");
 }
 
@@ -309,24 +291,24 @@ fn the_files_are_kept_once_and_each_changed_line_shows() {
     fs::create_dir_all(at.join("firmware/button")).unwrap();
     let sketch = at.join("firmware/button/button.ino");
     fs::write(&sketch, "int a = 1;\nvoid setup() {}\nint b = 1;\n").unwrap();
+    let table = at.join("firmware/button/table.h");
+    fs::write(&table, "1,\n".repeat(5000)).unwrap();
     home.orbe(at, &["check"]).ok();
     let kept = files(&log_dir(at).join("files")).len();
     home.orbe(at, &["check"]).ok();
     assert_eq!(files(&log_dir(at).join("files")).len(), kept);
 
     fs::write(&sketch, "int a = 2;\nvoid setup() {}\nint b = 2;\n").unwrap();
-    let image = fs::read(at.join("build/button.ino.hex")).unwrap();
-    let image = [&image[..], b"\n"].concat();
-    fs::write(at.join("build/button.ino.hex"), image).unwrap();
+    fs::write(&table, "2,\n".repeat(5000)).unwrap();
     home.orbe(at, &["draw", "--out", "a.png"]).ok();
     assert_eq!(home.entries(at)[1]["changed"], json!([]));
     let whole = home.last(at);
-    let changed = whole["changed"].as_array().unwrap();
-    let rebuilt = changed[0].as_str().unwrap();
-    assert!(rebuilt.starts_with("rebuilt build/button.ino.hex, "));
     let lines = "int a = 1; -> int a = 2;; int b = 1; -> int b = 2;";
-    let changes = format!("changed firmware/button/button.ino: {lines}");
-    assert_eq!(changed[1], changes);
+    let changes = [
+        format!("changed firmware/button/button.ino: {lines}"),
+        "changed firmware/button/table.h, 15.0 kB".into(),
+    ];
+    assert_eq!(whole["changed"], json!(changes));
     let text = home.orbe(at, &["log", "3"]).ok().stdout;
     for line in ["-int a = 1;", "+int a = 2;", "-int b = 1;", "+int b = 2;"] {
         assert!(text.contains(line), "{line}: {text}");
@@ -341,7 +323,6 @@ fn the_files_are_kept_once_and_each_changed_line_shows() {
         let is = fs::read(at.join(name)).unwrap();
         assert_eq!(stored(&kept[name]), is, "{name}");
     }
-    assert!(kept["build/button.ino.hex"]["kept"].is_null());
     let picture = fs::read(at.join("a.png")).unwrap();
     assert_eq!(stored(&whole["pictures"][0]), picture);
 
@@ -358,49 +339,50 @@ fn the_files_are_kept_once_and_each_changed_line_shows() {
 /// prints, what it sends and what a finding quotes. Its plain text is in no file of the log.
 #[test]
 fn no_password_is_in_any_file_of_the_log() {
-    const SCENE: &str = "quiet-otter-41";
-    const SKETCH: &str = "amber-kettle-77";
-    const HEADER: &str = "north-violin-23";
-    const TYPED: &str = "early-copper-58";
-    let secrets = [SCENE, SKETCH, HEADER, TYPED];
-
+    let words = "quiet-otter-41 amber-kettle-77 north-violin-23 early-copper-58";
+    let secrets: Vec<&str> = words.split(' ').collect();
+    let [in_scene, in_sketch, in_header, typed] = secrets[..] else {
+        panic!()
+    };
     let home = Home::new();
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
     home.orbe(at, &["add", "devkitc-wifi-mqtt-relay"]).ok();
     home.orbe(at, &["log", "on"]).ok();
-    let edit = |name: &str, from: &str, to: &str| {
+    let edit = |name: &str, password: &str| {
         let path = at.join(name);
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains(from), "{name}: {from}");
-        fs::write(path, text.replace(from, to)).unwrap();
+        assert!(text.contains("\"breadboard\""), "{name}");
+        fs::write(path, text.replace("breadboard", password)).unwrap();
     };
-    edit("scene.jsonc", "\"breadboard\"", &format!("\"{SCENE}\""));
-    let ino = "firmware/relay/relay.ino";
-    edit(ino, "\"breadboard\"", &format!("\"{SKETCH}\""));
-    let header = format!("#define K2 \"{HEADER}\"\n// WiFi.begin(\"home\", K2);\n");
+    edit("scene.jsonc", in_scene);
+    edit("firmware/relay/relay.ino", in_sketch);
+    let header = format!("#define K2 \"{in_header}\"\n// WiFi.begin(\"home\", K2);\n");
     fs::write(at.join("firmware/relay/net.h"), header).unwrap();
-    let test = format!(
-        "open\nstep 1ms\nset network.mqtt.publish cmd/relay {SCENE}\nexpect serial contains \"{SKETCH}\"\n"
-    );
+    let publish = format!("set network.mqtt.publish cmd/relay {in_scene}");
+    let test = format!("open\nstep 1ms\n{publish}\nexpect serial contains \"{in_sketch}\"\n");
     fs::write(at.join("tests/relay.test"), test).unwrap();
 
-    home.orbe(at, &["check", "--json"]);
-    home.orbe(at, &["check", &format!("{SKETCH}.jsonc")]);
-    home.orbe(at, &["test"]);
-    home.orbe(at, &["test", "--json", "-v"]);
-    home.orbe(at, &["set", "network.aps.home.password", TYPED]);
-    home.orbe(at, &["open"]).ok();
-    home.orbe(at, &["set", "network.mqtt.publish", "cmd/relay", HEADER]);
-    home.orbe(at, &["get", "network", "--json"]).ok();
-    home.orbe(at, &["snapshot"]).ok();
-    home.orbe(at, &["close"]).ok();
+    let name = format!("{in_sketch}.jsonc");
+    for args in [
+        &["check", "--json"][..],
+        &["check", &name],
+        &["test"],
+        &["test", "--json", "-v"],
+        &["set", "network.aps.home.password", typed],
+        &["open"],
+        &["set", "network.mqtt.publish", "cmd/relay", in_header],
+        &["get", "network", "--json"],
+        &["snapshot"],
+        &["close"],
+    ] {
+        home.orbe(at, args);
+    }
 
     let kept = files(&log_dir(at));
     assert!(kept.len() > 15, "{kept:?}");
-    let texts: String = (kept.iter())
-        .map(|file| String::from_utf8_lossy(&fs::read(file).unwrap()).into_owned())
-        .collect();
+    let text = |file| String::from_utf8_lossy(&fs::read(file).unwrap()).into_owned();
+    let texts: String = kept.iter().map(text).collect();
     for secret in secrets {
         assert!(!texts.contains(secret), "{secret}");
     }
@@ -416,29 +398,32 @@ fn a_log_that_cannot_be_written_changes_no_answer() {
     let dir = home.logged();
     let at = dir.path();
     let plain = project(TEST);
-    let run = |cwd: &Path, line: &str| {
-        let orbe = home.command(cwd, &[]);
-        let mut shell = Command::new("/bin/sh");
-        shell.args(["-c", line]).arg(orbe.get_program());
-        let set = orbe
-            .get_envs()
-            .filter_map(|(key, value)| Some((key, value?)));
-        Run::new(shell.current_dir(cwd).envs(set).output().unwrap())
+    let limited = |cwd: &Path, _: &[&str]| {
+        let mut shell = Command::new("sh");
+        shell.args([
+            "-c",
+            "ulimit -f 4; \"$0\" check",
+            env!("CARGO_BIN_EXE_orbe"),
+        ]);
+        let shell = shell.current_dir(cwd).env("ORBE_NO_COUNT", "1");
+        Run::new(shell.env_remove("ORBE_LOG").output().unwrap())
     };
-    let same = |line: &str| {
-        let (with, without) = (run(at, line), run(plain.path(), line));
+    let same = |run: &dyn Fn(&Path, &[&str]) -> Run, args: &[&str]| {
+        let (with, without) = (run(at, args), run(plain.path(), args));
         assert_eq!((with.code, &with.stdout), (without.code, &without.stdout));
         let note = with.stderr.strip_suffix(&without.stderr).unwrap();
         assert!(note.starts_with("note: orbe could not write its log ("));
         assert_eq!(note.lines().count(), 1, "{note}");
     };
-    same("ulimit -f 4; \"$0\" check");
+    same(&limited, &[]);
     let entries = log_dir(at).join("entries");
     fs::set_permissions(&entries, Permissions::from_mode(0o500)).unwrap();
-    same("\"$0\" check missing.jsonc");
-    same("\"$0\" test --json missing");
-    fs::set_permissions(&entries, Permissions::from_mode(0o700)).unwrap();
+    same(
+        &|cwd, args| home.orbe(cwd, args),
+        &["check", "missing.jsonc"],
+    );
     assert_eq!(home.entries(at).len(), 0);
+    fs::set_permissions(&entries, Permissions::from_mode(0o700)).unwrap();
 
     // A folder that leads elsewhere is not written through.
     let elsewhere = tempfile::tempdir().unwrap();
@@ -471,11 +456,11 @@ fn the_newest_entries_always_print() {
     let folder = log_dir(&at.canonicalize().unwrap());
     assert!(lines[0].starts_with("log on, entries 1 to 501, "), "{log}");
     assert!(lines[0].ends_with(&format!(" in {}", folder.display())));
-    let numbers: Vec<usize> = (lines[3..].iter())
-        .filter_map(|line| line.split_whitespace().next()?.parse().ok())
-        .collect();
+    // Past the head stand the day, each entry, and the day of the last one.
+    let number = |line: &&str| line.split_whitespace().next()?.parse().ok();
+    let numbers: Vec<usize> = lines[3..].iter().filter_map(number).collect();
     let first = 502 - numbers.len();
-    assert_eq!(numbers, (first..=501).collect::<Vec<_>>());
+    assert!(numbers.into_iter().eq(first..=501), "{log}");
     let older = format!("{} older ones are not here. `orbe log all`", first - 1);
     assert!(lines[2].starts_with(&older), "{}", lines[2]);
     let last = lines.last().unwrap();

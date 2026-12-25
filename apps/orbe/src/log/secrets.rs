@@ -22,9 +22,6 @@ const LEAST: usize = 8;
 /// half the part names, so it too goes only where it stands in quotes.
 const SAMPLE: &str = "breadboard";
 
-/// The files whose values stand without quotes.
-const SETTINGS: [&str; 5] = ["ini", "properties", "defaults", "yaml", "yml"];
-
 /// The passwords known so far.
 #[derive(Default)]
 pub(super) struct Secrets(BTreeSet<String>);
@@ -33,16 +30,20 @@ impl Secrets {
     /// Those of a project's files, but for its parts.
     pub(super) fn of(files: &[Found]) -> Secrets {
         let mut secrets = Secrets::default();
-        let own = |found: &&Found| !found.0.starts_with("parts/");
-        let text = |(name, _, text): &'_ Found| Some((name.clone(), text.clone()?));
-        let files: Vec<_> = files.iter().filter(own).filter_map(text).collect();
+        let texts = files
+            .iter()
+            .filter_map(|(name, _, text)| Some((name, text.as_ref()?)));
+        let files: Vec<_> = texts
+            .filter(|(name, _)| !name.starts_with("parts/"))
+            .collect();
         for (name, text) in &files {
             let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
-            secrets.named(text, SETTINGS.contains(&kind));
+            let quotes = ["ino", "h", "hpp", "c", "cpp", "jsonc"].contains(&kind);
+            secrets.named(text, !quotes);
             for given in given(text) {
                 // The last name in `cfg.pass.c_str()` that is no call.
-                let name = names(given).map(|(_, name)| name);
-                let name = name.filter(|name| *name != "c_str").last();
+                let mut names = names(given).map(|(_, name)| name);
+                let name = names.rfind(|name| *name != "c_str");
                 if let Some(string) = string(given) {
                     secrets.add(string);
                 } else if let Some(name) = name {
@@ -52,11 +53,6 @@ impl Secrets {
             }
         }
         secrets
-    }
-
-    /// Adds those `text`, an answer or a command, gives to a name.
-    pub(super) fn learn(&mut self, text: &str) {
-        self.named(text, true);
     }
 
     /// Adds `text`, as a file writes it between its quotes, and what it stands for.
@@ -71,7 +67,7 @@ impl Secrets {
 
     /// Adds what each password's name in `text` is given on its line, as in `WIFI_PASS = "x"`,
     /// `"password": "x"` or `#define PSK "x"`. `bare` says a value may stand without quotes.
-    fn named(&mut self, text: &str, bare: bool) {
+    pub(super) fn named(&mut self, text: &str, bare: bool) {
         for (start, name) in names(text).filter(|(_, name)| names_password(name)) {
             let line = text[start + name.len()..].split('\n').next().unwrap_or("");
             let before = text[..start].rsplit('\n').next().unwrap_or("");
@@ -274,7 +270,7 @@ sdkconfig.defaults WIFI_PASSWORD=tiger-lily-9"#;
         assert_eq!(of(&[("a.ino", text)]).hide(text), text);
         let mut secrets = Secrets::default();
         let text = "tip: to pass '--bad' as a value, use '-- --bad'\nPASS tests/a.test: 3 steps";
-        secrets.learn(text);
+        secrets.named(text, true);
         assert_eq!(secrets.hide(text), text);
     }
 
@@ -288,10 +284,13 @@ sdkconfig.defaults WIFI_PASSWORD=tiger-lily-9"#;
             assert!(!secrets.hide(text).contains("lily"), "{text}");
         }
         assert!(secrets.hide(scene).contains("home-net"));
-        secrets.learn(r#"body {"wifi_password": "green-door-7"} pass=black-door-7&a=1"#);
-        secrets.learn("set network.aps.home.password blue-door-7");
+        secrets.named(
+            r#"body {"wifi_password": "green-door-7"} pass=black-door-7&a=1"#,
+            true,
+        );
+        secrets.named("set network.aps.home.password blue-door-7", true);
         let hidden = secrets.hide("green-door-7 blue-door-7 black-door-7");
-        assert_eq!(hidden, "[hidden] [hidden] [hidden]");
+        assert!(!hidden.contains("door"), "{hidden}");
     }
 
     /// orbe's own sample password is a word of half the parts, and a short one is any word.

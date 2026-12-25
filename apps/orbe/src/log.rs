@@ -1,24 +1,17 @@
-//! The log of what orbe did in a project, kept only when a person asked for it. `orbe log on`
-//! keeps it for one project, and `ORBE_LOG=1` for every one. Nothing here is ever sent.
+//! The log of what orbe did in a project, kept only when a person asked for it. `docs/log.md`
+//! says what it keeps and where.
 //!
 //! Each command passes through here once: [`begin`] writes its entry before it runs, [`said`]
 //! takes every text on its way out of [`crate::out`], and [`end`] writes the answer. A killed
 //! command so leaves an entry with no end. A session's process adds one entry for each thing a
 //! person does on its page.
 //!
-//! The log is the folder `.orbe/log/` of the project:
+//! In the log's folder, `on` is the switch. `entries/000001.json` is one entry, whose number the
+//! file system gives to one process only, so commands that run at once never mix or lose one.
+//! `files/` holds each content once, named by its hash, and each list of them that an entry
+//! names in `files`.
 //!
-//! - `on` is the project's switch. It holds what the file is on this disk, so a copy of it is off.
-//! - `entries/000001.json` is one entry. Each is a file of its own, whose number the file system
-//!   gives to one process only, so commands that run at once never mix or lose one.
-//! - `files/` holds each content once, named by its hash: the scenes, the part files, the tests
-//!   and the sketch as they were, and each list of them that an entry names in `files`.
-//!
-//! A command that runs outside a project keeps its entry in orbe's config folder, until a project
-//! is made in the folder it ran in.
-//!
-//! [`secrets`] says what is hidden before anything is written. No fault of the log changes what
-//! a command prints or its exit code.
+//! No fault of the log changes what a command prints or its exit code.
 
 mod secrets;
 mod show;
@@ -53,11 +46,6 @@ const LOOK_EVERY: u64 = 16;
 
 /// A larger file is kept by its name and size.
 const MOST_FILE: u64 = 1_000_000;
-
-/// Whether `ORBE_LOG` keeps a log on this whole computer.
-fn everywhere() -> bool {
-    count::is_set(&|key| std::env::var_os(key), "ORBE_LOG")
-}
 
 /// A folder that holds a log.
 struct Folder {
@@ -106,11 +94,11 @@ impl Folder {
 
     /// The log in orbe's config folder that keeps what runs in `home` until it has a project.
     fn waiting(home: &Path) -> Option<Folder> {
-        let config = count::config_folder(&|key| std::env::var_os(key))?;
+        let state = count::state_path(&|key| std::env::var_os(key))?;
         let name = home.file_name().unwrap_or_default().to_string_lossy();
         let hash = hash(home.as_os_str().as_encoded_bytes());
         Some(Folder {
-            dir: config.join("log").join(format!("{name}-{hash}")),
+            dir: state.with_file_name("log").join(format!("{name}-{hash}")),
             home: home.to_path_buf(),
             own: false,
         })
@@ -122,9 +110,10 @@ impl Folder {
         self.own && fs::read_to_string(&switch).is_ok_and(|is| Some(is) == identity(&switch))
     }
 
-    /// Whether a command here is kept.
+    /// Whether a command here is kept. `ORBE_LOG` keeps one on this whole computer.
     fn keeps(&self) -> bool {
-        everywhere() || self.is_on()
+        let everywhere = std::env::var_os("ORBE_LOG").unwrap_or_default();
+        !["", "0"].contains(&everywhere.to_string_lossy().as_ref()) || self.is_on()
     }
 
     fn turn_on(&self) -> io::Result<()> {
@@ -138,8 +127,7 @@ impl Folder {
     /// Makes the folders. Only their owner may open them.
     fn make(&self) -> io::Result<()> {
         // The write past such a limit would end the command.
-        let limit = getrlimit(Resource::Fsize);
-        if limit.current.is_some() {
+        if getrlimit(Resource::Fsize).current.is_some() {
             return Err(io::Error::other("a limit on the size of files is set"));
         }
         let dirs = ["", "entries", "files"].map(|dir| self.dir.join(dir));
@@ -162,12 +150,12 @@ impl Folder {
     /// The number of each entry, in order.
     fn numbers(&self) -> Vec<u64> {
         let entries = fs::read_dir(self.dir.join("entries"));
-        let mut numbers: Vec<u64> = (entries.into_iter().flatten().flatten())
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                name.to_str()?.strip_suffix(".json")?.parse().ok()
-            })
-            .collect();
+        let number = |entry: fs::DirEntry| {
+            let name = entry.file_name();
+            name.to_str()?.strip_suffix(".json")?.parse().ok()
+        };
+        let entries = entries.into_iter().flatten().flatten();
+        let mut numbers: Vec<u64> = entries.filter_map(number).collect();
         numbers.sort_unstable();
         numbers
     }
@@ -218,8 +206,7 @@ impl Folder {
 
     fn file(&self, name: &str) -> Option<Vec<u8>> {
         // The name comes from an entry, and it is only ever a name.
-        let name = Path::new(name).file_name()?;
-        fs::read(self.dir.join("files").join(name)).ok()
+        fs::read(self.dir.join("files").join(Path::new(name).file_name()?)).ok()
     }
 
     /// What the list `name` says of each file, by its path from the project's folder.
@@ -232,8 +219,9 @@ impl Folder {
     /// Each file in the folder `dir` of the log, with what the file system says of it.
     fn stored(&self, dir: &str) -> Vec<(PathBuf, fs::Metadata)> {
         let files = fs::read_dir(self.dir.join(dir)).into_iter().flatten();
-        (files.flatten())
-            .filter_map(|file| Some((file.path(), file.metadata().ok()?)))
+        let files = files.flatten().map(|file| (file.path(), file.metadata()));
+        files
+            .filter_map(|(path, meta)| Some((path, meta.ok()?)))
             .collect()
     }
 
@@ -278,16 +266,13 @@ impl Folder {
         let waiting = Folder::waiting(&self.home).filter(|from| self.own && from.dir.is_dir());
         let Some(from) = waiting else { return };
         for number in from.numbers() {
-            let Some(entry) = from.read(number).filter(|entry| !is_running(entry)) else {
-                continue;
-            };
-            // Of the commands that run at once, one gets to move it.
-            let (path, taken) = (from.path(number), from.path(number).with_extension("taken"));
-            if fs::rename(&path, &taken).is_ok() {
-                let _ = match self.add(&entry) {
-                    Ok(_) => fs::remove_file(&taken),
-                    Err(_) => fs::rename(&taken, &path),
-                };
+            let entry = from.read(number).filter(|entry| !is_running(entry));
+            // Of the commands that run at once, one gets to remove it, and has it.
+            if let Some(entry) = entry
+                && fs::remove_file(from.path(number)).is_ok()
+                && let Err(error) = self.add(&entry)
+            {
+                unwritten(&error);
             }
         }
         if from.numbers().is_empty() {
@@ -312,9 +297,8 @@ fn is_running(entry: &Value) -> bool {
 /// The first 16 hex digits of the SHA-256 of `bytes`.
 fn hash(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
-    (digest[..8].iter())
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    let hex = digest[..8].iter().map(|byte| format!("{byte:02x}"));
+    hex.collect()
 }
 
 /// Writes a file that is not there yet, for its owner alone. One written in part goes.
@@ -344,8 +328,7 @@ fn look(folder: &Folder) -> Vec<Found> {
         .collect()
 }
 
-/// Keeps `files` with their passwords hidden, and each image a scene names by its size and
-/// hash. Gives the name of the list.
+/// Keeps `files` with their passwords hidden, and gives the name of their list.
 fn keep_files(folder: &Folder, files: &[Found], secrets: &Secrets) -> io::Result<String> {
     let mut list = Map::new();
     for (name, bytes, text) in files {
@@ -354,20 +337,6 @@ fn keep_files(folder: &Folder, files: &[Found], secrets: &Secrets) -> io::Result
             kept["kept"] = json!(folder.keep(secrets.hide(text).as_bytes(), name)?);
         }
         list.insert(secrets.hide(name), kept);
-        if !name.ends_with(".jsonc") || name.starts_with("parts/") {
-            continue;
-        }
-        let above = Path::new(name).parent().unwrap_or(Path::new(""));
-        let words = text.iter().flat_map(|text| text.split('"'));
-        for image in words.filter(|word| word.contains('.')) {
-            let shown = above.join(image).display().to_string();
-            if files.iter().all(|(name, ..)| *name != shown)
-                && let Ok(bytes) = fs::read(folder.home.join(&shown))
-            {
-                let image = json!({ "bytes": bytes.len(), "hash": hash(&bytes) });
-                list.insert(secrets.hide(&shown), image);
-            }
-        }
     }
     folder.keep(Value::Object(list).to_string().as_bytes(), "list.json")
 }
@@ -429,7 +398,7 @@ pub(crate) fn begin(args: &[OsString]) {
     let files = look(&folder);
     let mut secrets = Secrets::of(&files);
     let typed = words.iter().map(|word| orbe_scene::shell_word(word));
-    secrets.learn(&typed.collect::<Vec<_>>().join(" "));
+    secrets.named(&typed.collect::<Vec<_>>().join(" "), true);
     let mut entry = json!({
         "kind": "command",
         "at_ms": at_ms,
@@ -490,12 +459,10 @@ pub(crate) fn said(to_stderr: bool, text: &str) {
 /// `install_panic_hook` says. With one the command goes on, so the log has its whole answer.
 pub(crate) fn write(to_stderr: bool, text: &str) {
     if !keeps() {
-        if to_stderr {
-            std::eprint!("{text}");
-        } else {
-            std::print!("{text}");
-        }
-        return;
+        return match to_stderr {
+            true => std::eprint!("{text}"),
+            false => std::print!("{text}"),
+        };
     }
     let gone = &GONE[usize::from(to_stderr)];
     if gone.load(Ordering::Relaxed) {
@@ -535,7 +502,7 @@ pub(crate) fn end(code: u8) -> u8 {
         return code;
     };
     let (folder, secrets, mut entry) = (running.folder, &mut running.secrets, running.entry);
-    (running.answer.iter()).for_each(|(_, text)| secrets.learn(text));
+    (running.answer.iter()).for_each(|(_, text)| secrets.named(text, true));
     let answer = running.answer.iter().map(|(to_stderr, text)| {
         json!({ if *to_stderr { "stderr" } else { "stdout" }: secrets.hide(text) })
     });
@@ -555,11 +522,6 @@ pub(crate) fn end(code: u8) -> u8 {
     code
 }
 
-/// Whether a log keeps what a person does on the page of `scene`, a real path.
-pub(crate) fn keeps_page(scene: &Path) -> bool {
-    (scene.parent().and_then(Folder::of)).is_some_and(|folder| folder.keeps())
-}
-
 /// Writes what a person did on the page of `scene`, once it ended.
 pub(crate) fn page(scene: &Path, entry: &Value) {
     let folder = scene.parent().and_then(Folder::of).filter(Folder::keeps);
@@ -567,12 +529,6 @@ pub(crate) fn page(scene: &Path, entry: &Value) {
     if let Some(Err(error)) = written {
         unwritten(&error);
     }
-}
-
-/// Turns on the log of the project in `root`.
-#[cfg(test)]
-pub(crate) fn turn_on(root: &Path) {
-    Folder::of_project(root).turn_on().unwrap();
 }
 
 /// Past the limit the oldest entries go with the files only they name, and the newest stays
@@ -602,8 +558,8 @@ fn past_its_limit_the_log_drops_the_oldest() {
     assert_eq!(left.last(), Some(&20));
     assert_eq!(folder.stored("files").len(), 2 * left.len() + 2);
     assert!(folder.file(&young).is_some());
-    for entry in left.iter().map(|number| folder.read(*number).unwrap()) {
-        let names = folder.rests_on(&entry);
+    for number in left {
+        let names = folder.rests_on(&folder.read(number).unwrap());
         assert!(names.len() == 3 && names.iter().all(|name| folder.file(name).is_some()));
     }
     folder.trim(10, 1_000);

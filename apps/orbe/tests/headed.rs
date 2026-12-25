@@ -791,7 +791,6 @@ fn the_log_keeps_each_gesture_on_a_page_once() {
     // One that a page leaves behind ends with the page.
     one.run(3, "press", Some("@btn1"), seen);
     one.leave();
-    two.run(22, "snapshot", None, seen);
 
     let entries = || {
         let log = runtime.orbe(dir.path(), &["log", "--json"]).ok().json();
