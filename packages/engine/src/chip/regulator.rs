@@ -640,6 +640,40 @@ mod tests {
         }
     }
 
+    /// That board with the module's ground missing and 10 uF behind an open switch. On `v5` the
+    /// operating point needs its second try, and on `v3` only the solve that finds what leakage
+    /// charged.
+    #[test]
+    fn a_second_try_at_the_start_leaves_a_capacitor_behind_an_open_switch_empty() {
+        for tap in ["v3", "v5"] {
+            let switch = r#"{ "name": "s1", "kind": "switch", "pins": { "a": "TAP", "b": "aux" },
+              "on_resistance": { "value": 0.05, "unit": "ohm" },
+              "off_resistance": { "value": 1e9, "unit": "ohm" }, "initial": "open",
+              "events": [], "bounce": null }"#;
+            let json = netlist(
+                r#""gnd", "usb", "vin", "v5", "v3", "gm", "aux""#,
+                &[
+                    &source("v1", "usb", 5.0),
+                    &diode("usb", "v5"),
+                    &regulator("vin", "v5", "gnd", 0.0).replace("3.3", "5.0"),
+                    &regulator("v5", "v3", "gm", 0.0).replace("u1", "u2"),
+                    &resistor("r1", "v5", "gnd", 400.0),
+                    &resistor("r2", "v3", "gm", 100.0),
+                    &switch.replace("TAP", tap),
+                    &capacitor("c1", "aux", "gnd"),
+                ],
+            );
+            let circuit = circuit(&json);
+            let start = crate::power_on::start(
+                &circuit,
+                &mut crate::mna::Solver::new(&circuit.layout),
+                &crate::active::Actives::power_on(&circuit),
+            );
+            let aux = voltage(&circuit, &start.unwrap().iterate.solution, "aux");
+            assert!(aux.abs() < 1e-3, "{tap}: {aux}");
+        }
+    }
+
     #[test]
     fn a_second_try_that_fails_leaves_the_first_ones_fault() {
         let circuit = regulating();

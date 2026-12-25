@@ -350,15 +350,11 @@ pub(crate) struct Conditions<'h> {
 
 impl Conditions<'_> {
     /// These conditions with the regulators limited, for a ladder that is exhausted. `None` when
-    /// it was that second try, when nothing in `circuit` would limit, and for the two solves at
-    /// power-on whose failure ends nothing.
+    /// it was that second try, and when nothing in `circuit` would limit.
     pub(crate) fn second_try(self, circuit: &Circuit) -> Option<Self> {
         let regulator =
             |&id: &PartId| matches!(circuit.netlist.part(id).model, Model::LinearRegulator(_));
-        (!self.limited
-            && !matches!(self.history, History::Leaky | History::Empty(_))
-            && circuit.nonlinear_parts.iter().any(regulator))
-        .then_some(Conditions {
+        (!self.limited && circuit.nonlinear_parts.iter().any(regulator)).then_some(Conditions {
             limited: true,
             ..self
         })

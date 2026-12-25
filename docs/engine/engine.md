@@ -158,7 +158,7 @@ Each solve is Newton's method. A diode or LED holds one junction voltage between
 
 ### The second try
 
-Only leakage holds a regulator's `in` pin with nothing on it, and there the regulator's law can throw Newton's guess so far off that it never settles. So when the operating point or a restart fails all its [fallbacks](diagnostics.md#solverconvergence), the whole ladder runs once more from the same start, with each regulator's guess limited. When that fails too, the run ends with the first one's fault. The two solves that look at t = 0 for capacitors only leakage charges get no second try, since their failure ends nothing.
+Only leakage holds a regulator's `in` pin with nothing on it, and there the regulator's law can throw Newton's guess so far off that it never settles. So when a solve at t = 0 or a restart fails all its [fallbacks](diagnostics.md#solverconvergence), the whole ladder runs once more from the same start, with each regulator's guess limited. When that fails too, the run ends with the first one's fault. The solves at t = 0 that look for capacitors only leakage charges get one too, so a run that starts on its second try still starts those empty. When such a solve fails twice, the run keeps the start it has.
 
 In a second try a forward pass current that would step past 40 pA in reverse is cut there, and the input stays where it was. The ground current is steepest at an input of half the dropout voltage, and below 0 V at three quarters of it. An input that would step past one of these points lands on it. An iteration in which either was cut has not converged.
 
