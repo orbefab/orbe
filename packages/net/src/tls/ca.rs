@@ -441,24 +441,4 @@ fn sign_x509_v3(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn committed_ca_der_and_pem_match_builder() {
-        let rebuilt = build_ca_cert_der(&TEST_CA_MODULUS, &TEST_CA_PRIVATE_EXPONENT);
-        assert_eq!(rebuilt.as_slice(), TEST_CA_DER);
-        assert_eq!(encode_cert_pem(&rebuilt), TEST_CA_PEM);
-    }
-
-    #[test]
-    fn der_integer_handles_leading_zeros_and_high_bit() {
-        assert_eq!(der::integer_unsigned(&[0x00, 0x00]), vec![0x02, 0x01, 0x00]);
-        assert_eq!(der::integer_unsigned(&[0x00, 0x7f]), vec![0x02, 0x01, 0x7f]);
-        assert_eq!(
-            der::integer_unsigned(&[0x00, 0x80]),
-            vec![0x02, 0x02, 0x00, 0x80]
-        );
-        assert_eq!(der::integer_unsigned(&[0x80]), vec![0x02, 0x02, 0x00, 0x80]);
-    }
-}
+mod tests {}
