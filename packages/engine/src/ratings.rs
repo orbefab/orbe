@@ -552,9 +552,6 @@ enum Role {
         /// The pin's net and those it feeds inside its scene part, as through a module's
         /// regulator.
         feeds: Arc<[usize]>,
-        /// The scene part of a supply wired backwards to the pin. Another supply may hold the pin
-        /// over its floor.
-        backward: Option<Ref>,
     },
 }
 
@@ -994,11 +991,6 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
         let fed = fed_inside(part, net).into_iter();
         fed.map(|net| columns.net(net)).collect()
     };
-    let backward = |net, gnd| {
-        let source = crate::topology::backward_source(netlist, net, gnd)?;
-        let part = scene_part(&netlist.part(source).name);
-        Some(Ref::Part(Name::new(part).expect("a scene part's name")))
-    };
     let rated = |op: &chip::OpAmp| op.max_supply.is_some() || op.min_supply.is_some();
     for (_, part) in netlist.parts() {
         let Some(power) = power_pins(&part.model) else {
@@ -1031,7 +1023,6 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
                 blocked,
                 rated: own,
                 feeds: feeds(scene_part(&part.name), net),
-                backward: backward(net, gnd),
             };
             let [net, gnd] = [net, gnd].map(|net| columns.net(net));
             windows.push(Window {
@@ -1060,7 +1051,6 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
                     blocked: false,
                     rated: false,
                     feeds: feeds(name.as_str(), *net),
-                    backward: backward(*net, ground),
                 },
                 ..Window::new(
                     Ref::Pin(name.clone(), pin.clone()),
@@ -2621,25 +2611,18 @@ impl Window {
 
     fn finding(&self) -> Option<Diagnostic> {
         let excursion = self.excursion.clone()?;
-        Some(match &self.role {
-            Role::Reversed {
-                blocked,
-                rated,
-                backward,
-                ..
-            } => {
-                let floor = excursion.low.expect("a reversed supply has a floor");
-                Diagnostic::RatingSupplyReversed(Box::new(ReversedExcursion {
+        Some(match self.role {
+            Role::Reversed { blocked, rated, .. } => {
+                Diagnostic::RatingSupplyReversed(ReversedExcursion {
                     pin: excursion.pin,
-                    source: backward.clone().filter(|_| excursion.peak >= floor),
-                    floor,
+                    floor: excursion.low.expect("a reversed supply has a floor"),
                     voltage: excursion.peak,
                     peak_at: excursion.peak_at,
                     first: excursion.first,
                     over_ps: excursion.over_ps,
-                    rated: *rated,
-                    blocked: *blocked,
-                }))
+                    rated,
+                    blocked,
+                })
             }
             _ => Diagnostic::RatingVoltage(Box::new(excursion)),
         })
@@ -3690,11 +3673,9 @@ impl Window {
             Role::InputRange { powered, .. } => row[self.vcc].get() - ground >= *powered,
             _ => true,
         };
-        let backward = matches!(&self.role, Role::Reversed { backward, .. } if backward.is_some());
         let below = real
             && !self.floor_elsewhere
-            && (backward
-                || low.is_some_and(|low| v < low && exceeds_rounded(-v, -significant(low))));
+            && low.is_some_and(|low| v < low && exceeds_rounded(-v, -significant(low)));
         let above =
             real && high.is_some_and(|high| v > high && exceeds_rounded(v, significant(high)));
         WindowReading {

@@ -314,57 +314,6 @@ pub(crate) fn loops_under(netlist: &Netlist, [from, to]: [NetId; 2], ohm: f64) -
     false
 }
 
-/// Ohm. A fuse or a shunt is under this, and a load is over it.
-const METAL_OHM: f64 = 1.0;
-
-/// The steady supply wired backwards to `pin`, its minus side to `pin` and its plus side to `gnd`,
-/// through nothing but coils, resistance up to [`METAL_OHM`] and a cell's own. A diode, a
-/// transistor or a switch on the way may keep it out.
-pub(crate) fn backward_source(netlist: &Netlist, pin: NetId, gnd: NetId) -> Option<PartId> {
-    let cells: BTreeSet<&str> = (netlist.parts())
-        .filter(|(_, part)| matches!(part.model, Model::VoltageSource(_)))
-        .map(|(_, part)| scene_part(&part.name))
-        .collect();
-    // A net, and the source the walk crossed to it, from minus to plus.
-    let mut stack = vec![(pin, None)];
-    let mut seen = BTreeSet::from([(pin, false)]);
-    while let Some((net, source)) = stack.pop() {
-        if net == gnd {
-            if source.is_some() {
-                return source;
-            }
-            continue;
-        }
-        for (id, part) in netlist.parts() {
-            let ([a, b], crossed) = match &part.model {
-                Model::VoltageSource(cell)
-                    if (cell.voltage.as_steps())
-                        .is_some_and(|v| v.events.is_empty() && v.initial.si.get() > 0.0) =>
-                {
-                    (cell.pins, Some(id))
-                }
-                Model::Inductor(coil) => (coil.pins, None),
-                Model::Resistor(resistor)
-                    if resistor.resistance.fixed().is_some_and(|r| {
-                        let cell = cells.contains(scene_part(&part.name));
-                        r.si.get() <= if cell { INPUT_OHM } else { METAL_OHM }
-                    }) =>
-                {
-                    (resistor.pins, None)
-                }
-                _ => continue,
-            };
-            let to = if net == b { a } else { b };
-            let joined = net == b || (net == a && crossed.is_none());
-            let source = source.or(crossed);
-            if joined && seen.insert((to, source.is_some())) {
-                stack.push((to, source));
-            }
-        }
-    }
-    None
-}
-
 /// Gives the nets that a net feeds inside a scene part, by the part's name, itself the first.
 pub(crate) fn fed_inside(netlist: &Netlist) -> impl Fn(&str, NetId) -> Vec<NetId> {
     let tops: BTreeSet<String> = (netlist.parts())
