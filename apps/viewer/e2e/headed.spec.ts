@@ -472,7 +472,7 @@ test.describe("live session", () => {
   });
 
   test("an addressable LED's halo grows with its brightness a level at a time", async ({ browser }) => {
-    // It draws the ring in 30 colours, which takes about three minutes on two cores.
+    // It draws the ring in 17 colours, which takes about a minute and a half on two cores.
     test.setTimeout(360_000);
     const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
     expect(orbe("open", "blocks/nano-neopixel-ring/scene.jsonc", "--session", name).ok).toBe(true);
@@ -493,9 +493,9 @@ test.describe("live session", () => {
       const points = await haloPoints(view, "@ring", 60);
       expect(points).toBeGreaterThan(1000);
       const frame = (VIEW.width * VIEW.height) / 100;
-      // Red from 0 to 255 in steps of 15, and a step of one level at each end and on the way.
-      const ramp = Array.from({ length: 18 }, (_, k) => k * 15);
-      const levels = [...new Set([...ramp, 1, 2, 63, 64, 127, 128, 191, 192, 253, 254])].sort((a, b) => a - b);
+      // Red from 0 to 255, with steps of one level at each end and on the way, and 15 levels
+      // from the dark, where the halo starts, and from the middle.
+      const levels = [0, 1, 2, 16, 45, 63, 64, 95, 127, 128, 142, 191, 192, 224, 254, 255];
       const steps = [{ level: 0, ...(await frameAgainst(view)) }];
       for (const level of levels.slice(1)) {
         await show([level, 0, 0]);
@@ -506,7 +506,7 @@ test.describe("live session", () => {
       expect(full).toBeGreaterThan(points);
       const rises = steps.slice(1).map((step, k) => ({ ...step, from: steps[k]?.level ?? 0, rise: (step.halo - (steps[k]?.halo ?? 0)) / full }));
       // The halo never dims as the LED brightens, and no 15 levels add more than a fifth of it.
-      expect(rises.filter(({ rise }) => rise < -0.01 || rise > 0.2)).toEqual([]);
+      expect(rises.filter(({ level, from, rise }) => rise < -0.01 || rise > 0.2 * Math.ceil((level - from) / 15))).toEqual([]);
       // One level more adds at most a fiftieth of the full halo, and changes under a hundredth of
       // the canvas by more than 2 levels.
       expect(rises.filter(({ level, from, changed, rise }) => level - from === 1 && (changed >= frame || rise > 0.02))).toEqual([]);

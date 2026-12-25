@@ -388,10 +388,10 @@ test.describe("dial", () => {
       const camera = await cameraOf(page);
       if (apart) await fingers("touchStart", [first]);
       await fingers("touchStart", [first, second]);
-      for (let k = 1; k <= 10; k += 1) {
+      for (let k = 1; k <= 4; k += 1) {
         await fingers("touchMove", [
-          { x: first.x - 8 * k, y: first.y - 3 * k },
-          { x: second.x + 8 * k, y: second.y + 3 * k },
+          { x: first.x - 20 * k, y: first.y - 7 * k },
+          { x: second.x + 20 * k, y: second.y + 7 * k },
         ]);
         await page.waitForTimeout(16);
       }

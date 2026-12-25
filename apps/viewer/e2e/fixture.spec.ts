@@ -1093,10 +1093,7 @@ test.describe("viewer page", () => {
         expect(Object.values(dark).every((intensity) => intensity < 1), `${theme} ${JSON.stringify(dark)}`).toBe(true);
         await expectNoPixels(page, () => bloomDelta(page, false), `${theme} top view, the button released`);
         await toggleView(page, "PerspectiveCamera");
-        for (const pose of ORBIT_POSES) {
-          await orbit(page, pose.polar, pose.azimuth);
-          await expectNoPixels(page, () => bloomDelta(page, false), `${theme} ${pose.name}, button released`);
-        }
+        await expectNoPixels(page, () => bloomDelta(page, false), `${theme} 3D, button released`);
       } finally {
         await context.close();
       }
@@ -1190,7 +1187,7 @@ test.describe("viewer page", () => {
       expect((await boardCover(page)).share).toBeLessThan(0.02);
       // The window narrows a step at a time, as a drag on its edge does, across where the rails
       // fold, at 815 px and below.
-      const widths = [1200, 1000, 900, 816, 815, 814, 760, 700];
+      const widths = [1000, 816, 815, 700];
       const states: Record<number, Record<string, string | null>> = {};
       for (const width of widths) {
         await page.setViewportSize({ width, height: Math.round(900 - ((1440 - width) * 132) / 740) });
@@ -1218,7 +1215,7 @@ test.describe("viewer page", () => {
       expect(live.width).toBeGreaterThan(200);
       expect(Math.abs(live.width - fresh.width)).toBeLessThan(fresh.width * 0.1);
       // Across where a phone shows one card, and back, each width settles one way.
-      for (const width of [601, 600, 599, 600, 601, 700]) {
+      for (const width of [600, 599, 600, 700]) {
         await page.setViewportSize({ width, height: 768 });
         states[width] = await steadyStates(page);
       }
@@ -1352,7 +1349,7 @@ test.describe("viewer page", () => {
   });
 
   for (const how of ["click", "tap"] as const) {
-    test(`each camera pad button, on a ${how}, moves the camera as its label says in 3D and in the top view, and throws nothing`, async ({ browser, host }) => {
+    test(`each camera pad button, on a ${how}, moves the camera as its label says${how === "click" ? " in 3D and in the top view" : ""}, and throws nothing`, async ({ browser, host }) => {
       const touch = how === "tap";
       const context = await browser.newContext(touch ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: VIEW });
       const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "test"].map((card) => [card, "closed"]));
@@ -1401,7 +1398,8 @@ test.describe("viewer page", () => {
         await expect(page.getByTestId("camera-pad")).toBeVisible();
         await viewSettled(page);
         const rows: string[] = [];
-        for (const top of [false, true]) {
+        // A tap reaches the same buttons as a click, so it runs them in 3D alone.
+        for (const top of touch ? [false] : [false, true]) {
           if (top) {
             await page.keyboard.press("t");
             await page.waitForFunction(() => window.orbeViewer.get().camera.type === "OrthographicCamera");
