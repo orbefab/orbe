@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Bumps the workspace version in Cargo.toml, docs/engine/run-folder.md and Cargo.lock, and fails
-# unless Cargo.lock changes only the workspace crates' version lines.
+# Bumps the workspace version in Cargo.toml, docs/engine/run-folder.md, Cargo.lock and the plugin's
+# two plugin.json files, and fails unless Cargo.lock changes only the workspace crates' version lines.
 # Usage: scripts/bump-version.sh X.Y.Z
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -10,7 +10,8 @@ if [[ $# -ne 1 || ! $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 2
 fi
 new=$1
-files=(Cargo.toml Cargo.lock docs/engine/run-folder.md)
+plugins=(plugin/plugin.json plugin/.claude-plugin/plugin.json)
+files=(Cargo.toml Cargo.lock docs/engine/run-folder.md "${plugins[@]}")
 if ! git diff --quiet HEAD -- "${files[@]}"; then
   echo "bump-version.sh: ${files[*]} have uncommitted changes" >&2
   exit 1
@@ -27,9 +28,14 @@ sed -i.bak "/^\[workspace\.package\]/,/^\[/s/^version = \"$old\"$/version = \"$n
 sed -i.bak -e "s/\"engine_version\": \"$old\"/\"engine_version\": \"$new\"/" \
   -e "s/The current values are 0 and \`$old\`\./The current values are 0 and \`$new\`./" \
   docs/engine/run-folder.md
-rm -f Cargo.toml.bak docs/engine/run-folder.md.bak
+sed -i.bak "s/^  \"version\": \"$old\",$/  \"version\": \"$new\",/" "${plugins[@]}"
+rm -f Cargo.toml.bak docs/engine/run-folder.md.bak "${plugins[@]/%/.bak}"
 if [[ $(git diff --numstat -- docs/engine/run-folder.md | cut -f1) != 2 ]]; then
   echo "bump-version.sh: docs/engine/run-folder.md does not name $old twice" >&2
+  exit 1
+fi
+if [[ $(git diff --numstat -- "${plugins[@]}" | cut -f1 | tr '\n' ' ') != "1 1 " ]]; then
+  echo "bump-version.sh: ${plugins[*]} do not each name $old once" >&2
   exit 1
 fi
 cargo update --workspace --offline
