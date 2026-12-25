@@ -237,14 +237,15 @@ fn a_limit_at_every_cycle_ends_as_stepped() {
     }
 }
 
-/// `TOV0` sets at every offset of a pass: `TCNT0` starts at each value, and the [`isr`] runs.
+/// `TOV0` sets at every offset of a pass: `TCNT0` starts at more values in a row than a pass has
+/// cycles, and at the last ones before it overflows, and the [`isr`] runs.
 /// Each overflow ends a run inside the loop, and the jumped passes must stop where stepping takes
 /// the entry.
 #[test]
 fn a_timer_overflow_at_every_offset_of_a_pass_ends_as_stepped() {
     for shape in shapes() {
         let isr = isr(&shape);
-        for preset in 0..=255u16 {
+        for preset in (0..=shape.pass as u16).chain(250..=255) {
             let mut head = vec![ldi(16, 1)];
             head.extend(sts(16, TIMSK0));
             head.extend([

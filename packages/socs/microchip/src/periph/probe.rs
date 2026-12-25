@@ -29,12 +29,6 @@ impl Probe {
         *slot = (at_cycle, vector);
     }
 
-    pub(crate) fn clear(&mut self, vector: u8) {
-        if vector < 64 {
-            self.pending &= !(1u64 << vector);
-        }
-    }
-
     pub(crate) fn acked(&self, vector: u8) -> bool {
         vector < 64 && self.acked & (1u64 << vector) != 0
     }
