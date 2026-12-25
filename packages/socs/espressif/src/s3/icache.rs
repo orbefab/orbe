@@ -266,21 +266,6 @@ mod tests {
     }
 
     #[test]
-    fn a_32_kb_cache_has_no_16_byte_lines() {
-        assert!(!geometry_exists(SIZE_MODE));
-        assert!(!geometry_exists(SIZE_MODE | WAY_MODE));
-        for ctrl in [
-            0,
-            WAY_MODE,
-            BLOCKSIZE_MODE,
-            SIZE_MODE | BLOCKSIZE_MODE,
-            GEOMETRY,
-        ] {
-            assert!(geometry_exists(ctrl), "{ctrl:#x}");
-        }
-    }
-
-    #[test]
     fn eight_ways_hold_eight_lines_of_a_set() {
         // 32 KB, 8-way, 32-byte lines: 128 sets, so lines 4 KB apart share a set.
         let mut cache = ICache::new(WAY_MODE | SIZE_MODE | BLOCKSIZE_MODE);

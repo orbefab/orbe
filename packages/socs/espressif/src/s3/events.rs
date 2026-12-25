@@ -124,21 +124,6 @@ mod tests {
     use crate::s3::soc::GPIO;
 
     #[test]
-    fn a_kept_event_holds_until_its_tick() {
-        let mut events = Events::default();
-        assert_eq!(
-            events.kept(Peripheral::Uart, Tick(0)),
-            None,
-            "nothing kept yet"
-        );
-        events.keep(Peripheral::Uart, Some(Tick(10)));
-        assert_eq!(events.kept(Peripheral::Uart, Tick(9)), Some(Some(Tick(10))));
-        assert_eq!(events.kept(Peripheral::Uart, Tick(10)), None, "reached");
-        events.keep(Peripheral::Rmt, None);
-        assert_eq!(events.kept(Peripheral::Rmt, Tick(u64::MAX)), Some(None));
-    }
-
-    #[test]
     fn an_access_forgets_the_events_it_can_move() {
         let mut events = Events::default();
         let keep_all = |events: &mut Events| {

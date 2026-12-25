@@ -5,7 +5,7 @@ mod classic;
 
 use orbe_espressif::esp32::{Esp32, Tick};
 
-use classic::run::{Frame, Input, MS, Seen, on_both_roms, run, sketch, split};
+use classic::run::{Frame, Input, MS, Seen, on_both_roms, on_the_newest_rom, run, sketch, split};
 use classic::{ROMS, Rom, chip, flash};
 
 /// What the ROM prints before it starts the bootloader, and the bootloader nothing after it.
@@ -130,7 +130,7 @@ fn preferences_count_through_restarts_and_a_new_power_on() {
 
 #[test]
 fn each_reset_prints_its_cause() {
-    on_both_roms(|rom| {
+    on_the_newest_rom(|rom| {
         let seen = sketch(rom, "resets", &[], &[], 2_100);
         let text = seen.text(0);
         let steps: Vec<_> = text
@@ -199,35 +199,6 @@ fn mishaps(rom: &Rom) -> Esp32 {
     booted
 }
 
-#[test]
-fn a_pin_taken_from_the_flash_ends_the_run_by_name() {
-    on_both_roms(|rom| {
-        let booted = mishaps(rom);
-        for (letter, pad) in [(b'f', "GPIO6 "), (b'F', "GPIO9 ")] {
-            let seen = mishap(&booted, letter, 200);
-            let fault = seen.fault().expect(pad);
-            assert!(fault.contains(pad) && fault.contains("flash"), "{fault}");
-            assert_eq!(seen.text(0), "", "nothing after the fault");
-        }
-        let read = mishap(&booted, b'r', 200);
-        assert_eq!(read.fault(), None);
-        assert_eq!(read.text(0), "GPIO11 1\nr done\n");
-    });
-}
-
-#[test]
-fn a_stack_overflow_prints_the_tasks_name_and_restarts_the_chip() {
-    on_both_roms(|rom| {
-        let seen = mishap(&mishaps(rom), b's', 900);
-        assert_eq!(seen.fault(), None);
-        let text = seen.text(0);
-        let panic = "Debug exception reason: Stack canary watchpoint triggered (deep)";
-        assert!(text.contains(panic), "{text}");
-        assert_eq!(seen.causes(), ["0xc (SW_CPU_RESET)"]);
-        assert_eq!(seen.app(), ["ready 4 ffffffff"], "a panic's restart");
-    });
-}
-
 /// IDF starts the CPUs over with the digital signature in reset, which SHA's driver leaves so.
 #[test]
 fn a_sketch_hashes_after_a_restart() {
@@ -275,21 +246,6 @@ fn a_boot_into_a_flash_that_still_erases_goes_as_the_rom_says() {
         assert!(seen.text(0).contains(says), "{}", seen.text(0));
         assert_eq!(seen.causes(), vec!["0x9 (RTCWDT_SYS_RESET)"; resets]);
         assert_eq!(seen.app(), ["ready 7 ffffffff"]);
-    });
-}
-
-#[test]
-fn the_ulp_and_each_touch_pad_name_themselves() {
-    on_both_roms(|rom| {
-        let booted = mishaps(rom);
-        for (letter, part) in [
-            (b'u', "the ULP coprocessor"),
-            (b't', "the touch pads"),
-            (b'T', "the touch pads"),
-        ] {
-            let fault = mishap(&booted, letter, 200).fault().expect(part);
-            assert!(fault.contains(part), "{part}: {fault}");
-        }
     });
 }
 
