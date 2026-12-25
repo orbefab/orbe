@@ -85,6 +85,35 @@ const JUNCTION_PS: u64 = 10_000;
 /// 1.9% high in a warning, and at 0.3 of it or less it stays within 0.1%.
 const LEVEL_SHARE: f64 = 0.1;
 
+/// The sizes, read once from the environment, so one build runs every size.
+pub(crate) struct Knobs {
+    pub(crate) level: f64,
+    /// Scales the tolerance every store has.
+    tight: f64,
+    volts: f64,
+    share: f64,
+    ps: f64,
+    pub(crate) tipping: bool,
+}
+
+pub(crate) fn knobs() -> &'static Knobs {
+    static KNOBS: std::sync::OnceLock<Knobs> = std::sync::OnceLock::new();
+    KNOBS.get_or_init(|| {
+        let read = |name: &str, or: f64| {
+            std::env::var(name).map_or(or, |value| value.parse().expect("a number"))
+        };
+        let volts = read("KJ", JUNCTION);
+        Knobs {
+            level: read("KC", LEVEL_SHARE),
+            tight: read("KX", 1.0),
+            volts,
+            share: read("KS", volts),
+            ps: read("KP", JUNCTION_PS as f64),
+            tipping: read("KT", 1.0) != 0.0,
+        }
+    })
+}
+
 /// A capacitor or an inductor. A capacitor's state is the voltage across it, and its slope
 /// times its capacitance is its current. An inductor's state is its current, and its slope times
 /// its inductance is the voltage across it.
@@ -192,7 +221,7 @@ impl Store {
     /// way to 0 V.
     fn first_range(&self, state: f64) -> (f64, f64) {
         let far = match !self.inductor && self.charge == 0.0 {
-            true => state * (1.0 - LEVEL_SHARE),
+            true => state * (1.0 - knobs().level),
             false => state,
         };
         (state.min(far), state.max(far))
@@ -201,10 +230,13 @@ impl Store {
     /// `SHARE` of the range `lo` to `hi` plus the floor, or what [`JUNCTION`] allows a step of `h`
     /// seconds.
     fn tolerance(&self, (lo, hi): (f64, f64), answers: bool, h: f64) -> f64 {
+        let held = knobs().tight * (SHARE * (hi - lo) + self.floor(hi - lo, answers));
         if self.junction.is_some() {
-            return JUNCTION * (1.0 + (hi - lo)) * (seconds(JUNCTION_PS) / h).min(1.0);
+            let knobs = knobs();
+            let loose = knobs.volts + knobs.share * (hi - lo);
+            return held.max(loose * (knobs.ps / 1e12 / h).min(1.0));
         }
-        SHARE * (hi - lo) + self.floor(hi - lo, answers)
+        held
     }
 
     /// Whether the slope at `held` left the one at `step` by more than Newton's tolerance on

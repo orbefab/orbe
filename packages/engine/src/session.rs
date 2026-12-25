@@ -1942,6 +1942,7 @@ impl Session {
                     // again, shorter.
                     let next = &converged.iterate.solution;
                     let tipping = h > 1
+                        && lte::knobs().tipping
                         && (self.stores)
                             .moved_bases(&from.iterate.solution, next)
                             .any(|base| self.solver.resistance(base) < 0.0);
