@@ -63,6 +63,12 @@ export function DocsPage() {
                 </li>
               ))}
             </ul>
+            <p className="mt-3 text-[15px] text-muted-foreground">
+              Your tests can run on every push too.{" "}
+              <a className={LINK} href="https://github.com/orbefab/orbe/blob/main/docs/ci.md">
+                Run them on GitHub
+              </a>
+            </p>
           </Part>
 
           {__ORBE_SITE_INSTALL__ ? <UpdateOrRemove /> : null}
