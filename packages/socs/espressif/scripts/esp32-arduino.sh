@@ -2,6 +2,7 @@
 # Builds the classic ESP32's Arduino test sketches with the plain fqbn esp32:esp32:esp32, and
 # puts each app beside its source in packages/socs/espressif/tests/fixtures/esp32. The sketches
 # share one bootloader, partition table and boot_app0, which go in that folder.
+# scripts/esp32_programs.py keeps each app there, most of them as a `.delta`, and says how.
 #
 #   packages/socs/espressif/scripts/esp32-arduino.sh                   build every sketch
 #   packages/socs/espressif/scripts/esp32-arduino.sh blink             build these sketches
@@ -75,6 +76,17 @@ user=$(arduino-cli config get directories.user)
 map="-ffile-prefix-map=$work=/src -ffile-prefix-map=$HOME/.arduino15=/arduino15"
 map+=" -ffile-prefix-map=$user/libraries=/libraries"
 
+# Keeps app $1 as the test program $2, or with --check compares the two.
+place_app() {
+  if [[ -n $check ]]; then
+    cmp "$1" <("$root/scripts/esp32_programs.py" cat "$2")
+  elif [[ -n $out ]]; then
+    cp "$1" "$2"
+  else
+    "$root/scripts/esp32_programs.py" put "$1" "$2"
+  fi
+}
+
 # Puts file $1 at $2, or with --check compares the two.
 place() {
   if [[ -n $check ]]; then
@@ -104,13 +116,13 @@ for source in "${sources[@]}"; do
   fi
   app=${out:-$source}
   shared=${out:-$fixtures}
-  place "$work/out/$name.ino.bin" "$app/$name.ino.bin"
+  place_app "$work/out/$name.ino.bin" "$app/$name.ino.bin"
   place "$work/out/$name.ino.bootloader.bin" "$shared/bootloader.bin"
   place "$work/out/$name.ino.partitions.bin" "$shared/partitions.bin"
   place "$work/build/boot_app0.bin" "$shared/boot_app0.bin"
   if [[ -n $out ]]; then
     cp "$work/out/$name.ino.elf" "$out/"
   fi
-  sha256sum "$app/$name.ino.bin"
+  (cd "$work/out" && sha256sum "$name.ino.bin")
   rm -rf "$work/build" "$work/out"
 done

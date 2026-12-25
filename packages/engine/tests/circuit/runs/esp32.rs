@@ -93,7 +93,7 @@ impl Board {
             blobs.add(bytes.into());
             named
         };
-        let fixture = |name: &str| fs::read(repo(FIXTURES).join(name)).unwrap();
+        let fixture = |name: &str| orbe_scratch::program(&repo(FIXTURES).join(name));
         let mut flash = Vec::new();
         for (offset, file) in [
             (0x1000, "bootloader.bin".to_string()),

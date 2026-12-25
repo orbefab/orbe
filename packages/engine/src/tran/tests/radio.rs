@@ -53,7 +53,7 @@ fn stock_wifi_json(fixture: &str, network: &str, stop_ms: u64) -> (serde_json::V
     let rom = std::fs::read(root.join("packages/scene/rom/esp32s3_rev0_rom.elf")).unwrap();
     let fixture = root.join("packages/scene/tests/fixtures").join(fixture);
     let partitions = std::fs::read(fixture.join("partitions.bin")).unwrap();
-    let app = std::fs::read(fixture.join("app.bin")).unwrap();
+    let app = orbe_scratch::program(&fixture.join("app.bin"));
 
     let mut blobs = Blobs::new();
     let rom_bytes = rom.len();
@@ -1797,7 +1797,7 @@ fn adc2wifi(network: &str, stop_ms: u64) -> Netlist {
     let rom = std::fs::read(root.join("packages/scene/rom/esp32s3_rev0_rom.elf")).unwrap();
     let fixture = root.join("packages/scene/tests/fixtures/esp32s3-stock-adc2wifi");
     let partitions = std::fs::read(fixture.join("partitions.bin")).unwrap();
-    let app = std::fs::read(fixture.join("app.bin")).unwrap();
+    let app = orbe_scratch::program(&fixture.join("app.bin"));
 
     let mut blobs = Blobs::new();
     let rom_bytes = rom.len();

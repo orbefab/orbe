@@ -36,6 +36,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import esp32_programs
+
 ROOT = Path(__file__).resolve().parent.parent
 
 QEMU_TAG = "esp-develop-9.2.2-20261109"
@@ -749,8 +751,6 @@ def resolve_app_images(app: AppSpec) -> tuple[Path, Path]:
     if app.kind == "fixture":
         part = base / "partitions.bin"
         bin_path = base / "app.bin"
-        if not part.is_file() or not bin_path.is_file():
-            raise FileNotFoundError(f"missing fixture binaries under {base}")
         return part, bin_path
     if app.kind == "circuit":
         nl = json.loads((base / "netlist.json").read_text())
@@ -761,7 +761,7 @@ def resolve_app_images(app: AppSpec) -> tuple[Path, Path]:
 
 
 def build_merged_flash(boot_path: Path, part_path: Path, app_path: Path, dest: Path) -> int:
-    app_bytes = app_path.read_bytes()
+    app_bytes = esp32_programs.read(app_path)
     part_bytes = part_path.read_bytes()
     if len(app_bytes) < 24 or app_bytes[0] != 0xE9:
         raise ValueError(f"{app_path} is not a valid ESP32-S3 app image")
@@ -922,7 +922,7 @@ def run_orbe(
 ) -> tuple[list[tuple[float, str]], dict]:
     """Run orbe-run on a minimal ESP32-S3 netlist and return timestamped lines and the JSON report."""
     part_bytes = part_path.read_bytes()
-    app_bytes = app_path.read_bytes()
+    app_bytes = esp32_programs.read(app_path)
     part_sha = hashlib.sha256(part_bytes).hexdigest()
     app_sha = hashlib.sha256(app_bytes).hexdigest()
 

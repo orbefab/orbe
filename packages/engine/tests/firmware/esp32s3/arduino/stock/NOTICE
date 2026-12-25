@@ -62,7 +62,8 @@ directory, and maps the sketchbook's libraries folder to /arduino. A sketch buil
 map is the same program with different path strings.
 
 The app and the partition table are kept in the scene fixture named below, as app.bin and
-partitions.bin. The partition table is the core's default 4MB table, the same bytes for every
+partitions.bin. scripts/esp32_programs.py keeps most apps as app.bin.delta, says what that is, and
+adds or gives back an app. The partition table is the core's default 4MB table, the same bytes for every
 sketch. The bootloader and the merged image are not kept. The shiftmatrix and oledframes apps and
 their partition tables are kept in a hard-case pack case instead, named below, in its blobs
 folder, each file named by its SHA-256. The chip starts where the bootloader

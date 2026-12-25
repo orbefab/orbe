@@ -1,7 +1,8 @@
 The sketches in this directory are Arduino-ESP32 programs. They were compiled with Arduino CLI
 1.5.1 and esp32:esp32 3.3.12, fqbn esp32:esp32:esp32, which is the ESP32 Dev Module defaults:
 240 MHz, 4MB flash, QIO 80MHz, the default partition table, and the sketch on core 1.
-packages/socs/espressif/scripts/esp32-arduino.sh builds each one to the bytes kept here.
+packages/socs/espressif/scripts/esp32-arduino.sh builds each one to the bytes kept here,
+most of them as a .delta file, which scripts/esp32_programs.py makes and describes.
 
 The core is not kept here. Its package is LGPL-2.1-or-later. The HAL files it builds with are
 Apache-2.0. The prebuilt libraries under esp32-libs are ESP-IDF's, under the terms named in
