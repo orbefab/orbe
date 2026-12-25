@@ -3,7 +3,6 @@
 use crate::common;
 #[cfg(target_os = "linux")]
 use crate::harness;
-#[cfg(target_os = "linux")]
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
