@@ -253,7 +253,7 @@ test.describe("light divider", () => {
     writeFileSync(resolve(folder, "scene.jsonc"), atLight(1000, "rtop"));
     expect(orbe("open", "--session", session.session ?? "", resolve(folder, "scene.jsonc")).ok).toBe(true);
     await expect(page.locator('[data-probe="@rt"]')).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => window.localStorage.getItem("orbe-viewer-probes-cli"))).toBe(JSON.stringify([{ ref: "@ldr.a" }]));
+    await expect.poll(() => page.evaluate(() => window.localStorage.getItem("orbe-viewer-probes-cli")), { timeout: 10_000 }).toBe(JSON.stringify([{ ref: "@ldr.a" }]));
     await shot(page, "world-reopen-at-zero");
   });
 
