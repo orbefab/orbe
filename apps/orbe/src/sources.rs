@@ -7,26 +7,44 @@ use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// What names C, C++, assembly and Arduino sources and headers, and a linker script.
-const SOURCES: [&str; 20] = [
-    "ino", "pde", "c", "cc", "cpp", "cxx", "c++", "h", "hh", "hpp", "hxx", "h++", "inc", "inl",
-    "ipp", "tpp", "s", "asm", "ld", "cmake",
+/// What names a source or a header, a linker script, or the settings of a build.
+const SOURCES: [&str; 24] = [
+    "ino",
+    "pde",
+    "c",
+    "cc",
+    "cpp",
+    "cxx",
+    "c++",
+    "h",
+    "hh",
+    "hpp",
+    "hxx",
+    "h++",
+    "inc",
+    "inl",
+    "ipp",
+    "tpp",
+    "s",
+    "asm",
+    "ld",
+    "cmake",
+    "ini",
+    "properties",
+    "defaults",
+    "projbuild",
 ];
 
-/// The files that steer a build.
-const STEERS: [&str; 12] = [
-    "platformio.ini",
+/// The other files that steer a build.
+const STEERS: [&str; 8] = [
     "sketch.yaml",
     "sketch.yml",
-    "library.properties",
     "library.json",
     "CMakeLists.txt",
     "Makefile",
     "makefile",
     "sdkconfig",
-    "sdkconfig.defaults",
     "idf_component.yml",
-    "Kconfig.projbuild",
 ];
 
 fn kind(name: &str) -> String {
@@ -34,25 +52,17 @@ fn kind(name: &str) -> String {
     kind.to_ascii_lowercase()
 }
 
-/// Whether the file `name`, a path from the project's folder, is one a sketch is built from.
-fn is_sketch(name: &str) -> bool {
-    let file = name.rsplit_once('/').map_or(name, |(_, file)| file);
-    let kind = kind(file);
-    !name.starts_with("parts/")
-        && (SOURCES.contains(&kind.as_str())
-            || STEERS.contains(&file)
-            || (file.starts_with("partitions") && kind == "csv"))
+/// Whether a file of this name is a source or steers a build, wherever it lies.
+fn is_source(file: &str) -> bool {
+    SOURCES.contains(&kind(file).as_str()) || STEERS.contains(&file)
 }
 
-/// Whether `name` is a test or a screen `orbe get --out` saved for one.
-fn is_test(name: &str) -> bool {
-    ["test", "screen", "rgb565"].contains(&kind(name).as_str())
-}
-
-/// Whether a run may rest on `name`, a scene, a project file and a part among them.
-fn counts(name: &str) -> bool {
-    let of_part = name.starts_with("parts/") || ["jsonc", "glb"].contains(&kind(name).as_str());
-    of_part || is_test(name) || is_sketch(name)
+/// What a run rests on a file for. A part, a scene and a project file are a `Part`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Use {
+    Sketch,
+    Test,
+    Part,
 }
 
 /// What the file system says of a file. Any write moves it.
@@ -90,19 +100,25 @@ impl Stamp {
 
 /// How the program a test ran stands to the sketch beside it, by dates.
 pub(crate) const BUILT: &str = "built";
-/// The sketch is newer by [`CLOSE`] at most, as after `git clone`, or was put in place later.
+/// Written too close together to tell, as after `git clone`, or the sketch was put in place later.
 pub(crate) const CLOSE_TO: &str = "close";
 pub(crate) const OLDER: &str = "older";
 
 /// A checkout or a copy writes a program and its sketch in any order, well within this.
 const CLOSE: Duration = Duration::from_secs(10);
 
-/// The files of a project that count, by their paths from its folder. Hidden ones, `build`,
+/// No build ends this soon after a sketch is saved. The shortest, of a small sketch for a Nano
+/// with all else cached, takes 0.7 s, and a copy writes the two files milliseconds apart.
+pub(crate) const BUILD: Duration = Duration::from_millis(250);
+
+/// The files of a project that count, by their paths from its folder. In a folder with a source
+/// each file does, and in those under it. The project's own folder and one with a scene hold notes
+/// and pictures too, so there the kind tells. Hidden files, an editor's copies, `build`,
 /// `node_modules` and a folder with an `orbe.jsonc` of its own are left out.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Folder {
     root: PathBuf,
-    files: BTreeMap<String, Stamp>,
+    files: BTreeMap<String, (Use, Stamp)>,
     /// Each folder no one looked in: a link, or one that does not read.
     closed: Vec<String>,
 }
@@ -119,44 +135,59 @@ pub(crate) struct Held {
 impl Folder {
     pub(crate) fn of(root: &Path) -> Folder {
         let (mut files, mut closed) = (BTreeMap::new(), Vec::new());
-        let mut left = vec![String::new()];
-        while let Some(prefix) = left.pop() {
+        let mut left = vec![(String::new(), false)];
+        while let Some((prefix, within)) = left.pop() {
             let Ok(entries) = fs::read_dir(root.join(&prefix)) else {
                 closed.push(prefix);
                 continue;
             };
-            let entries: Vec<_> = entries.flatten().collect();
-            let project = |entry: &fs::DirEntry| entry.file_name() == crate::project_file::NAME;
-            if !prefix.is_empty() && entries.iter().any(project) {
+            let entries: Vec<_> = (entries.flatten())
+                .map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry))
+                .collect();
+            let has = |is: &dyn Fn(&str) -> bool| entries.iter().any(|(name, _)| is(name));
+            if !prefix.is_empty() && has(&|name| name == crate::project_file::NAME) {
                 continue;
             }
-            for entry in entries {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') || name == "build" || name == "node_modules" {
+            let of_part = prefix.starts_with("parts/");
+            let own = prefix.is_empty() || has(&|name| kind(name) == "jsonc");
+            let whole = within || (!own && !of_part && has(&is_source));
+            let platformio = has(&|name| name == "platformio.ini");
+            let its_folders = ["src", "lib", "include", "data"];
+            for (file, entry) in entries {
+                let left_out = file.starts_with('.') || file.ends_with('~');
+                if left_out || file == "build" || file == "node_modules" {
                     continue;
                 }
-                let name = format!("{prefix}{name}");
+                let name = format!("{prefix}{file}");
+                let of = match kind(&file).as_str() {
+                    "test" | "screen" | "rgb565" => Some(Use::Test),
+                    _ if of_part => Some(Use::Part),
+                    "csv" | "py" if own => Some(Use::Sketch),
+                    _ if whole || is_source(&file) => Some(Use::Sketch),
+                    "jsonc" | "glb" => Some(Use::Part),
+                    _ => None,
+                };
                 let linked = entry.file_type().is_ok_and(|kind| kind.is_symlink());
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    left.push(format!("{name}/"));
-                } else if (linked || counts(&name))
+                    let within = whole || (platformio && its_folders.contains(&&*file));
+                    left.push((format!("{name}/"), within));
+                } else if (linked || of.is_some())
                     // A link that leads nowhere holds nothing.
                     && let Ok(meta) = fs::metadata(entry.path())
                 {
                     if meta.is_dir() {
                         closed.push(name);
                     } else if meta.is_file()
-                        && counts(&name)
-                        && let Some(stamp) = Stamp::from(&meta)
+                        && let (Some(of), Some(stamp)) = (of, Stamp::from(&meta))
                     {
-                        files.insert(name, stamp);
+                        files.insert(name, (of, stamp));
                     }
                 }
             }
         }
         closed.sort();
         Folder {
-            root: root.to_path_buf(),
+            root: root.canonicalize().unwrap_or_default(),
             files,
             closed,
         }
@@ -173,11 +204,11 @@ impl Folder {
     pub(crate) fn read(&self) -> Held {
         let (mut sketch, mut tests) = (String::new(), String::new());
         let mut unwatched = self.closed.first().cloned();
-        for name in self.files.keys() {
-            let test = is_test(name);
-            if !test && !is_sketch(name) {
+        for (name, (of, _)) in &self.files {
+            if *of == Use::Part {
                 continue;
             }
+            let test = *of == Use::Test;
             // Each file has the whole budget, or the ones before would tell which it reads.
             let read = (self.root.join(name).canonicalize())
                 .and_then(|path| orbe_scene::as_command(|| orbe_scene::read_file(&path)));
@@ -190,15 +221,23 @@ impl Folder {
             lines.push_str(&hash);
             // A test names a file from the project's folder, and a source from its own.
             let dir = name.rsplit_once('/').filter(|_| !test);
-            let dir = dir.map_or("", |(dir, _)| dir);
+            let dir = self.root.join(dir.map_or("", |(dir, _)| dir));
             let left_out = |used: &&str| {
-                let read = |name: String| {
-                    (is_test(&name) || is_sketch(&name)) && self.files.contains_key(&name)
-                };
-                !inside(dir, used).is_some_and(read) && self.root.join(dir).join(used).is_file()
+                let real = dir.join(used).canonicalize().unwrap_or_default();
+                let name = real.strip_prefix(&self.root).ok().and_then(Path::to_str);
+                let of = name.and_then(|name| self.files.get(name));
+                real.is_file() && of.is_none_or(|(of, _)| *of == Use::Part)
             };
             let text = String::from_utf8_lossy(&bytes);
-            if let Some(used) = text.lines().filter_map(used).find(left_out) {
+            // Any word that is a file, so no macro or comment hides one.
+            let named: Vec<&str> = match kind(name).as_str() {
+                _ if test => (text.lines())
+                    .filter_map(|line| line.split_once(" shows ")?.1.split_whitespace().next())
+                    .collect(),
+                "ini" => (text.split(|c: char| c.is_whitespace() || "=:,".contains(c))).collect(),
+                _ => text.split(['"', '<', '>', '\n']).collect(),
+            };
+            if let Some(used) = named.into_iter().find(left_out) {
                 unwatched = Some(used.to_string());
             }
         }
@@ -212,46 +251,20 @@ impl Folder {
 
     /// Whether a program written at `program` was built from the sketch as it is.
     pub(crate) fn built(&self, program: SystemTime) -> &'static str {
-        let newer_by = |time: fn(&Stamp) -> SystemTime| {
-            let sketch = self.files.iter().filter(|(name, _)| is_sketch(name));
-            let newest = sketch.map(|(_, stamp)| time(stamp)).max();
-            newest.and_then(|newest| newest.duration_since(program).ok())
+        let newest = |time: fn(&Stamp) -> SystemTime| {
+            let sketch = self.files.values().filter(|(of, _)| *of == Use::Sketch);
+            sketch.map(|(_, stamp)| time(stamp)).max()
         };
-        let written = newer_by(|stamp| stamp.written).unwrap_or_default();
-        let moved = newer_by(|stamp| stamp.moved).unwrap_or_default();
-        match written.max(moved) {
-            _ if written > CLOSE => OLDER,
-            Duration::ZERO => BUILT,
-            _ => CLOSE_TO,
+        let written = newest(|stamp| stamp.written).unwrap_or(SystemTime::UNIX_EPOCH);
+        let last = written.max(newest(|stamp| stamp.moved).unwrap_or(written));
+        if program >= last + BUILD {
+            BUILT
+        } else if written > program + CLOSE {
+            OLDER
+        } else {
+            CLOSE_TO
         }
     }
-}
-
-/// The file a line of a source includes, or a line of a test compares a screen with.
-fn used(line: &str) -> Option<&str> {
-    if let Some((_, file)) = line.split_once(" shows ") {
-        return file.split_whitespace().next();
-    }
-    let said = line.trim_start().strip_prefix(['#', '.'])?.trim_start();
-    let named = (["include", "incbin", "embed"].iter()).find_map(|word| said.strip_prefix(word))?;
-    let named = named.trim_start().strip_prefix(['"', '<'])?;
-    named.split(['"', '>']).next()
-}
-
-/// `used`, a path from the folder `dir` of a project, as one from the project's own folder.
-/// `None` when it leads out.
-fn inside(dir: &str, used: &str) -> Option<String> {
-    let mut at: Vec<&str> = dir.split('/').filter(|step| !step.is_empty()).collect();
-    for step in used.split('/') {
-        match step {
-            "" | "." => {}
-            ".." => {
-                at.pop()?;
-            }
-            step => at.push(step),
-        }
-    }
-    (!used.starts_with('/')).then(|| at.join("/"))
 }
 
 #[cfg(test)]
@@ -274,34 +287,44 @@ mod tests {
         (held.sketch, held.tests)
     }
 
-    /// Each source and test counts wherever it lies, and nothing an editor, a build, orbe or
-    /// another project writes does.
+    /// Each source and test counts wherever it lies, with all that lies beside a source in a
+    /// folder, and nothing an editor, a build, orbe or another project writes does.
     #[test]
-    fn a_file_counts_by_its_kind_and_not_by_its_folder() {
+    fn a_file_counts_by_its_kind_or_by_the_source_beside_it() {
         let counted = [
             "button.ino",
-            "firmware/button/data.S",
+            "data/index.html",
+            "firmware/button/button.ino",
+            "firmware/button/img/logo.bin",
+            "gen.py",
+            "lib/Eigen/src/Eigen",
             "libraries/Debounce/src/Debounce.hpp",
+            "my_parts.csv",
             "platformio.ini",
             "tests/a.test",
             "tests/glass.screen",
         ];
         let dir = project(&counted);
         let root = dir.path();
+        write(root, "second/scene.jsonc", "a");
+        write(root, "second/second.ino", "a");
         let before = hashes(root);
         for name in [
             ".git/hooks/a.c",
             ".vscode/a.h",
             "build/button.ino.cpp",
-            "firmware/.button.ino.swp",
-            "firmware/button.ino~",
-            "firmware/4913",
+            "firmware/NOTICE",
+            "firmware/button/.button.ino.swp",
+            "firmware/button/button.ino~",
+            "guide/wires.png",
+            "guide/wires.csv",
             "node_modules/a/a.c",
             "notes.txt",
             "other/orbe.jsonc",
             "other/other.ino",
             "parts/led-5mm/a.h",
             "scene.png",
+            "second/render.png",
         ] {
             write(root, name, "a");
         }
@@ -321,6 +344,8 @@ mod tests {
     fn a_file_no_hash_covers_is_told() {
         let dir = project(&["project/firmware/pins.h", "project/build/v.h"]);
         let root = dir.path().join("project");
+        write(&root, "a.bin", "a");
+        write(&root, "tools/a.py", "a");
         write(dir.path(), "shared.h", "a");
         write(&root, "parts/led-5mm/a.h", "a");
         let unwatched = |name: &str, text: &str| {
@@ -347,9 +372,12 @@ mod tests {
                 "../../parts/led-5mm/a.h",
             ),
             ("#include \"../../build/v.h\"", "../../build/v.h"),
+            ("INCBIN(Logo, \"../../a.bin\");", "../../a.bin"),
         ] {
             assert_eq!(unwatched(ino, text).as_deref(), Some(file));
         }
+        let told = unwatched("platformio.ini", "extra_scripts = pre:tools/a.py");
+        assert_eq!(told.as_deref(), Some("tools/a.py"));
         let shows = "expect @oled shows build/v.h";
         assert_eq!(
             unwatched("tests/a.test", shows).as_deref(),
@@ -372,7 +400,8 @@ mod tests {
         let second = Duration::from_secs(1);
         let built = |program| Folder::of(dir.path()).built(program);
         assert_eq!(built(written + second), BUILT);
-        assert_eq!(built(written), BUILT);
+        // As a copy leaves them.
+        assert_eq!(built(written + second / 100), CLOSE_TO);
         assert_eq!(built(written - second), CLOSE_TO);
         assert_eq!(built(written - 11 * second), OLDER);
         let file = fs::File::options().write(true).open(&ino).unwrap();

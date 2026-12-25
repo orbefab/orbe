@@ -170,7 +170,7 @@ fn a_block_installs_into_an_empty_folder_and_checks_there() {
     });
 }
 
-/// `orbe add` writes the program after its sketch, so a new Block reads as built by its dates.
+/// `orbe add` dates the program as a build does, so a new Block reads as built.
 #[test]
 fn a_new_block_tests_as_built() {
     let project = tempfile::tempdir().unwrap();

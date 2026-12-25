@@ -857,12 +857,14 @@ impl Watched {
         fs::write(self.at(name), text).unwrap();
     }
 
-    /// Writes the program again, as a build that gives the same one does.
+    /// Writes the program again, as the quickest build that gives the same one does.
     fn build(&self) {
-        // The clock of a disk moves in steps.
-        std::thread::sleep(Duration::from_millis(20));
         let hex = self.at("build/button.ino.hex");
         fs::write(&hex, fs::read(&hex).unwrap()).unwrap();
+        let file = fs::File::options().write(true).open(&hex).unwrap();
+        let own = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(own + Duration::from_millis(250)).unwrap();
+        // The clock of a disk moves in steps.
         std::thread::sleep(Duration::from_millis(20));
     }
 
