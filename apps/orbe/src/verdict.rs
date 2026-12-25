@@ -875,15 +875,20 @@ fn read_record(path: &Path) -> Value {
         .unwrap_or_default()
 }
 
-/// Writes `text` to `path` in the project's `.orbe/`, whole, since two runs may write at once. A
-/// `.gitignore` keeps the folder out of the project's history.
-pub(crate) fn write_kept(root: &Path, path: &Path, text: &str) -> std::io::Result<()> {
-    let folder = root.join(".orbe");
-    fs::create_dir_all(path.parent().unwrap_or(&folder))?;
-    let ignore = folder.join(".gitignore");
+/// Makes the folder `dir` in the project's `.orbe/`. A `.gitignore` keeps `.orbe/` out of the
+/// project's history.
+pub(crate) fn own_folder(root: &Path, dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let ignore = root.join(".orbe/.gitignore");
     if !ignore.exists() {
         fs::write(&ignore, "*\n")?;
     }
+    Ok(())
+}
+
+/// Writes `text` to `path` in the project's `.orbe/`, whole, since two runs may write at once.
+pub(crate) fn write_kept(root: &Path, path: &Path, text: &str) -> std::io::Result<()> {
+    own_folder(root, path.parent().unwrap_or(root))?;
     let whole = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&whole, format!("{text}\n"))?;
     fs::rename(&whole, path)

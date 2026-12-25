@@ -557,11 +557,9 @@ impl Held {
                 }
             }
             Viewer::Command(id, text) => {
-                let scene = self.scene.as_ref().map(|(_, real)| real.as_path());
-                let act = self.gestures.act(&mut self.live, scene, id, &text);
                 let (reply, message) = self.hands.answer(&mut self.live, id, &text);
-                if let Some(act) = act {
-                    self.gestures.ran(act, &reply);
+                if let Some((_, scene)) = &self.scene {
+                    self.gestures.saw(id, scene, &text, &reply);
                 }
                 if let Some(viewer) = self.watchers.viewers.get(&id) {
                     let _ = viewer.send(Out::Text(message.to_string().into()));
@@ -760,7 +758,7 @@ pub fn run(name: &Name) -> ExitCode {
     thread::spawn(move || accept(listener, &events, &reading, &closing));
     let (why, unanswered) = serve(&mut held, &queue, idle, timer);
     // Before `close` answers, so the next command reads them.
-    held.gestures.close();
+    held.gestures.left(None);
     if bound.is_some() && inode(&socket) == bound {
         let _ = std::fs::remove_file(&socket);
     }
@@ -906,9 +904,7 @@ fn serve(
         // command. A deadline taken from the last tick would already have passed when a busy
         // machine delivers this thread late, and the session would end in the middle of `play`.
         let quiet = (!held.live.playing()).then(|| last + idle);
-        held.gestures.rest();
-        let due = [quiet, held.next_tick(), held.gestures.due()];
-        let event = match due.into_iter().flatten().min() {
+        let event = match [quiet, held.next_tick()].into_iter().flatten().min() {
             Some(at) => queue.recv_timeout(at.saturating_duration_since(wall())),
             None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };

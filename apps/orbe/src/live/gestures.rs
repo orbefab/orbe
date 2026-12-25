@@ -1,262 +1,115 @@
 //! What a person does on the page, for the project's log. A press is one entry from the finger's
-//! landing to its lifting, and a drag of a slider or a joystick is one from its first value to
-//! its last, however many the page sends between.
+//! landing to its lifting. A drag of a knob or a stick is one from its first value until the page
+//! says `let_go`, however many it sends between.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
 
-use orbe_session::{Command, Data, Live, Reading, Reply};
+use orbe_session::Reply;
+use orbe_session::viewer::LET_GO;
 use serde_json::{Value, json};
 
-use super::daemon::wall;
 use crate::log;
 
-/// A drag ends once the page has sent no value for this long, since it does not say when a hand
-/// lets go.
-const REST: Duration = Duration::from_secs(1);
-
-/// One command of a page, before it runs.
-pub(super) struct Act {
-    /// The page, what the hand does, and the part it does it to.
-    key: (u64, &'static str, String),
-    command: Command,
-    scene: PathBuf,
-    /// A param's or a world quantity's path, with its value before and after.
-    moved: Option<(String, Value, Value)>,
-}
-
-struct Open {
-    /// Its number for the writer.
-    at: u64,
-    scene: PathBuf,
-    entry: Value,
-    /// The last command, for a drag.
-    last: Option<Instant>,
-}
-
-/// One entry to write: its number here, the scene, what it says, and whether it is done.
-type Note = (u64, PathBuf, Value, bool);
-
-/// The gestures that go on, and the thread that writes each when it starts and when it ends.
+/// The presses and drags that go on: the scene and the entry of each, by its page and what the
+/// hand is on. A page has one drag at a time, which is under an empty name.
 #[derive(Default)]
-pub(super) struct Gestures {
-    open: BTreeMap<(u64, &'static str, String), Open>,
-    writer: Option<(Sender<Note>, JoinHandle<()>)>,
-    began: u64,
-}
+pub(super) struct Gestures(BTreeMap<(u64, String), (PathBuf, Value)>);
 
-fn now_ms() -> u64 {
-    u64::try_from(crate::tested::now().as_millis()).unwrap_or(u64::MAX)
-}
-
-/// What a param or a world quantity is now.
-fn value(live: &mut Live, command: &Command) -> Value {
-    let Data::Got(got) = live.run(command).data else {
-        return Value::Null;
-    };
-    match got.value {
-        Reading::Param {
-            value,
-            is_bool: true,
-            ..
-        } => json!(value != 0.0),
-        Reading::Param { value, .. } | Reading::Quantity { value, .. } => json!(value),
-        _ => Value::Null,
-    }
+fn end((scene, mut entry): (PathBuf, Value)) {
+    entry["ms"] = json!(log::now_ms().saturating_sub(entry["at_ms"].as_u64().unwrap_or(0)));
+    log::page(&scene, &entry);
 }
 
 impl Gestures {
-    /// What `text`, a command of `page`, is about to do. `None` when no log of `scene` is kept,
-    /// or when it only asks for something.
-    pub(super) fn act(
-        &self,
-        live: &mut Live,
-        scene: Option<&Path>,
-        page: u64,
-        text: &str,
-    ) -> Option<Act> {
-        let scene = scene.filter(|scene| log::keeps_page(scene))?;
-        let command = orbe_session::viewer::command(text).1.ok()?;
-        let (did, part, read) = match &command {
-            Command::Press(target) => ("press", target.path(), None),
-            Command::Touch(touch) => ("press", touch.target.path(), None),
-            Command::Release(target) => ("press", target.path(), None),
-            Command::SetParam(set) => {
-                // A joystick moves two params at once, each of a part of its own inside it.
-                let path = set.target.path();
-                let part = path.split('.').next().unwrap_or_default();
-                let to = serde_json::from_str(&set.text).unwrap_or_else(|_| json!(set.text));
-                let read = (path.clone(), Command::Get(set.target.clone()), to);
-                ("set", part.to_string(), Some(read))
-            }
-            Command::Set(set) => {
-                let path = format!("world.{}", set.quantity.name());
-                let read = (
-                    path.clone(),
-                    Command::GetWorld(set.quantity),
-                    json!(set.value),
-                );
-                ("set", path, Some(read))
-            }
-            Command::Play => ("play", String::new(), None),
-            Command::Pause => ("pause", String::new(), None),
-            _ => return None,
-        };
-        let key = (page, did, part);
-        let moved = read.map(|(path, read, to)| {
-            let known = self.open.get(&key).map(|open| &open.entry["moved"][&path]);
-            let from = match known {
-                Some(moved) if !moved.is_null() => moved["from"].clone(),
-                _ => value(live, &read),
-            };
-            (path, from, to)
-        });
-        Some(Act {
-            key,
-            command,
-            scene: scene.to_path_buf(),
-            moved,
-        })
-    }
-
-    /// Takes `act` in, now that it ran and got `reply`.
-    pub(super) fn ran(&mut self, act: Act, reply: &Reply) {
-        let Act {
-            key,
-            command,
-            scene,
-            moved,
-        } = act;
+    /// Takes in `text`, a command of `page` on `scene`, now that it ran and got `reply`.
+    pub(super) fn saw(&mut self, page: u64, scene: &Path, text: &str, reply: &Reply) {
+        let asked: Value = serde_json::from_str(text).unwrap_or_default();
+        let cmd = asked["cmd"].as_str().unwrap_or_default();
+        if !["press", "release", "set", LET_GO, "play", "pause"].contains(&cmd) {
+            return;
+        }
+        if !log::keeps_page(scene) {
+            self.0.clear();
+            return;
+        }
+        let what = asked["ref"].as_str().or(asked["quantity"].as_str());
+        let what = what.unwrap_or_default();
+        let press = ["press", "release"].contains(&cmd);
+        let drags = !asked["drag"].is_null() || cmd == LET_GO;
+        let key = (page, if press { what } else { "" }.to_string());
+        let known = (press || drags).then(|| self.0.remove(&key)).flatten();
+        let ends = ["release", LET_GO].contains(&cmd);
+        if ends && known.is_none() {
+            return;
+        }
         let t_ms = reply.t_ps / 1_000_000_000;
-        let mut open = self.open.remove(&key).unwrap_or_else(|| {
-            self.began += 1;
-            let mut entry = json!({
+        let (scene, mut entry) = known.unwrap_or_else(|| {
+            let entry = json!({
                 "kind": "page",
-                "at_ms": now_ms(),
-                "pid": std::process::id(),
-                "page": key.0,
-                "did": key.1,
+                "at_ms": log::now_ms(),
+                "page": page,
+                "did": cmd,
+                "ref": what,
                 "t_ms": [t_ms, t_ms],
             });
-            if !key.2.is_empty() {
-                entry["ref"] = json!(format!("@{}", key.2));
-            }
-            Open {
-                at: self.began,
-                scene,
-                entry,
-                last: None,
-            }
+            (scene.to_path_buf(), entry)
         });
-        let new = open.entry["ms"].is_null() && open.last.is_none();
-        open.entry["t_ms"][1] = json!(t_ms);
-        if let Some(error) = &reply.error {
-            open.entry["error"] = json!(error.message);
+        entry["t_ms"][1] = json!(t_ms);
+        if ends {
+            return end((scene, entry));
         }
-        if let (Command::Touch(touch), None) = (&command, &reply.error) {
-            let point = json!([touch.x, touch.y]);
-            if open.entry["points"].is_null() {
-                open.entry["points"] = json!([point, point]);
+        entry["error"] = json!(reply.error.as_ref().map(|error| &error.message));
+        if !asked["x"].is_null() {
+            let point = json!([asked["x"], asked["y"]]);
+            if entry["points"].is_null() {
+                entry["points"] = json!([point, point]);
             }
-            open.entry["points"][1] = point;
+            entry["slid"] = json!(entry["slid"] == true || entry["points"][0] != point);
+            entry["points"][1] = point;
         }
-        if let (Some((path, from, to)), None) = (moved, &reply.error) {
-            let was = &mut open.entry["moved"][&path];
-            let bound = |key: &str, pick: fn(f64, f64) -> f64| {
-                let of = |value: &Value| value.as_f64();
-                let first = of(&was[key]).or(of(&from));
-                (first.zip(of(&to))).map(|(a, b)| json!(pick(a, b)))
-            };
-            let (least, most) = (bound("least", f64::min), bound("most", f64::max));
-            *was = json!({ "from": from, "to": to });
-            if let (Some(least), Some(most)) = (least, most) {
-                was["least"] = least;
-                was["most"] = most;
+        if cmd == "set" {
+            let was = &mut entry["moved"][what];
+            // A stick's values carry where it rests, and the one it springs back to does not.
+            if !was["rest"].is_null() && asked["rest"].is_null() {
+                was["back"] = asked["value"].clone();
+            } else {
+                *was =
+                    json!({ "from": asked["drag"], "to": asked["value"], "rest": asked["rest"] });
             }
         }
-        let holds = match command {
-            Command::Press(_) | Command::Touch(_) => reply.error.is_none(),
-            Command::SetParam(_) | Command::Set(_) => {
-                open.last = Some(wall());
-                true
-            }
-            _ => false,
-        };
-        if !holds {
-            self.end(open, now_ms());
+        if drags || (press && reply.error.is_none()) {
+            self.0.insert(key, (scene, entry));
         } else {
-            if new {
-                self.write((open.at, open.scene.clone(), open.entry.clone(), false));
-            }
-            self.open.insert(key, open);
+            end((scene, entry));
         }
-    }
-
-    /// When the next drag ends, if no value comes.
-    pub(super) fn due(&self) -> Option<Instant> {
-        let ends = self.open.values().filter_map(|open| open.last);
-        ends.min().map(|last| last + REST)
-    }
-
-    /// Ends each drag that rests.
-    pub(super) fn rest(&mut self) {
-        let now = wall();
-        let rests = |open: &Open| open.last.is_some_and(|last| last + REST <= now);
-        self.end_each(|_, open| rests(open));
     }
 
     /// Ends what the page `page` still held, or every page when it is `None`.
     pub(super) fn left(&mut self, page: Option<u64>) {
-        self.end_each(|of, _| page.is_none_or(|page| page == of));
-    }
-
-    fn end_each(&mut self, ends: impl Fn(u64, &Open) -> bool) {
-        let keys: Vec<_> = (self.open.iter())
-            .filter(|(key, open)| ends(key.0, open))
-            .map(|(key, _)| key.clone())
-            .collect();
-        for open in keys
-            .iter()
-            .filter_map(|key| self.open.remove(key))
-            .collect::<Vec<_>>()
-        {
-            // A drag ended with its last value.
-            let rested = open.last.map_or(0, |last| {
-                u64::try_from(wall().duration_since(last).as_millis()).unwrap_or(0)
-            });
-            self.end(open, now_ms().saturating_sub(rested));
+        for (key, gesture) in std::mem::take(&mut self.0) {
+            if page.is_none_or(|page| page == key.0) {
+                end(gesture);
+            } else {
+                self.0.insert(key, gesture);
+            }
         }
     }
+}
 
-    fn end(&mut self, mut open: Open, at_ms: u64) {
-        let began = open.entry["at_ms"].as_u64().unwrap_or(at_ms);
-        open.entry["ms"] = json!(at_ms.saturating_sub(began));
-        self.write((open.at, open.scene, open.entry, true));
+/// A finger that slides away and comes back says so, though it ends where it began.
+#[test]
+fn a_touch_is_one_entry_from_its_first_point_to_its_last() {
+    let dir = tempfile::tempdir().unwrap();
+    log::turn_on(dir.path());
+    let live = orbe_session::Live::new("t", orbe_scene::Files::disk());
+    let mut gestures = Gestures::default();
+    for x in [10, 90, 10] {
+        let press = json!({ "cmd": "press", "ref": "@tp", "x": x, "y": 20 }).to_string();
+        let reply = live.report(orbe_session::Data::None);
+        gestures.saw(1, &dir.path().join("scene.jsonc"), &press, &reply);
     }
-
-    fn write(&mut self, note: Note) {
-        let (writer, _) = self.writer.get_or_insert_with(|| {
-            let (writer, notes) = mpsc::channel::<Note>();
-            let thread = std::thread::spawn(move || {
-                let mut page = log::Page::default();
-                for (at, scene, entry, done) in notes {
-                    page.write(at, &scene, &entry, done);
-                }
-            });
-            (writer, thread)
-        });
-        let _ = writer.send(note);
-    }
-
-    /// Ends every gesture, and waits until each is written.
-    pub(super) fn close(&mut self) {
-        self.left(None);
-        if let Some((writer, thread)) = self.writer.take() {
-            drop(writer);
-            let _ = thread.join();
-        }
-    }
+    let (_, entry) = &gestures.0[&(1, "@tp".to_string())];
+    assert_eq!(entry["points"], json!([[10, 20], [10, 20]]));
+    assert_eq!(entry["slid"], true);
 }

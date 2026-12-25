@@ -337,14 +337,13 @@ enum Command {
         #[command(subcommand)]
         command: SkillsCommand,
     },
-    /// Prints what orbe did in this project, oldest first, while its log is on: each command
-    /// with its answer, what a person did on the page, and how the scene and the sketch changed.
-    /// The log stays on this computer.
+    /// Prints what orbe did in this project while its log was on, the newest entries that fit:
+    /// each command with its answer, what a person did on the page, and how the scene and the
+    /// sketch changed. The log stays on this computer.
     #[command(display_order = 25, after_help = LOG_HELP)]
     Log {
-        /// `on` or `off` for this project, or an entry's number to print it whole.
-        #[arg(value_parser = log_what)]
-        what: Option<LogWhat>,
+        /// `on` or `off` for this project, `all` for every entry, or a number for one, whole.
+        what: Option<String>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -355,22 +354,6 @@ enum Command {
         #[arg(long)]
         session: String,
     },
-}
-
-/// What `orbe log` takes.
-#[derive(Clone, Copy)]
-enum LogWhat {
-    Switch(bool),
-    Entry(u64),
-}
-
-fn log_what(text: &str) -> Result<LogWhat, String> {
-    match text {
-        "on" => Ok(LogWhat::Switch(true)),
-        "off" => Ok(LogWhat::Switch(false)),
-        _ => (text.parse().map(LogWhat::Entry))
-            .map_err(|_| "write `on`, `off` or an entry's number".into()),
-    }
 }
 
 #[derive(Subcommand)]
@@ -700,11 +683,7 @@ fn run() -> ExitCode {
                 },
                 json,
             ),
-            Command::Log { what, json } => match what {
-                Some(LogWhat::Switch(on)) => log::switch(on, json),
-                Some(LogWhat::Entry(number)) => log::log(Some(number), json),
-                None => log::log(None, json),
-            },
+            Command::Log { what, json } => log::log(what.as_deref(), json),
             Command::Daemon { session } => daemon(&session),
         },
         Err(err) => usage(err),

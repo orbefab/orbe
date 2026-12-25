@@ -181,7 +181,10 @@ export type Command =
   | { readonly cmd: "pause" }
   | { readonly cmd: "set"; readonly quantity: WorldName; readonly value: WorldValue }
   /** A part's live param, such as `@pot1.position`, as `orbe set @pot1.position 0.8`. */
-  | { readonly cmd: "set"; readonly ref: Ref; readonly rest?: number; readonly value: ParamValue }
+  | { readonly cmd: "set"; readonly drag?: number; readonly ref: Ref; readonly rest?: number; readonly value: ParamValue }
+  /** The hand let go of what it dragged, and the circuit has the drag's last value. It changes
+   * nothing. */
+  | { readonly cmd: "let_go" }
   /** Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
    * --json` prints. */
   | { readonly cmd: "get"; readonly ref: Ref }

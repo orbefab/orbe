@@ -52,6 +52,10 @@ pub(crate) const SENT: [&str; 7] = [
     "press", "release", "play", "pause", "set", "get", "snapshot",
 ];
 
+/// What a page sends when a hand lets go of what it dragged. No command of the CLI does it, and
+/// it changes nothing: it tells the log of a project where the drag ended.
+pub const LET_GO: &str = "let_go";
+
 /// A message's `type`: a type with the one value `$name`.
 macro_rules! tag {
     ($tag:ident, $name:literal) => {
@@ -488,6 +492,10 @@ pub fn answer(live: &mut Live, text: &str) -> (Reply, Value) {
     answer_to(live, text, |_, _| {})
 }
 
+fn lets_go(text: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|message| message["cmd"] == LET_GO)
+}
+
 /// [`answer`], with `ran` told of the command and its reply.
 fn answer_to(live: &mut Live, text: &str, ran: impl FnOnce(&Command, &Reply)) -> (Reply, Value) {
     let (id, command) = command(text);
@@ -497,6 +505,7 @@ fn answer_to(live: &mut Live, text: &str, ran: impl FnOnce(&Command, &Reply)) ->
             ran(&command, &reply);
             reply
         }
+        Err(_) if lets_go(text) => live.report(Data::None),
         Err(error) => live.refuse(error),
     };
     let message = ReplyMessage {

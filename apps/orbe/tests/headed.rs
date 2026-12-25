@@ -744,65 +744,86 @@ fn a_viewer_that_dies_lets_go_of_what_only_it_held() {
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
-/// One press and one drag are one entry each in the project's log, with where each started and
-/// ended, whichever page they came from.
+/// One press and one drag are one entry each in the project's log, from where it started to where
+/// the page let go, whichever page it came from and however long the hand rests. A value typed
+/// is one of its own.
 #[test]
 fn the_log_keeps_each_gesture_on_a_page_once() {
     let runtime = Runtime::new();
     let dir = project("open\n");
     let joystick = dir.path().join("parts/joystick-ky023");
     live::common::install_part("joystick-ky023", &joystick);
-    edit_scene(
-        &dir,
-        "\"parts\": {",
-        "\"parts\": { \"joy\": { \"type\": \"joystick-ky023\" },",
-    );
+    let joy = "\"parts\": { \"joy\": { \"type\": \"joystick-ky023\" },";
+    live::edit_scene(&dir, "\"parts\": {", joy);
     runtime.orbe(dir.path(), &["log", "on"]).ok();
     runtime.orbe(dir.path(), &["open"]).ok();
     let page = page();
     let url = show(&runtime, dir.path(), page.path()).ok().stdout;
     let (mut one, mut two) = (Viewer::connect(&url), Viewer::connect(&url));
     let seen = &mut Vec::new();
-    let log = || {
-        let log = runtime.orbe(dir.path(), &["log", "--json"]).ok().json();
-        let entries = log["data"]["entries"].as_array().unwrap().clone();
-        let page = entries.into_iter().filter(|entry| entry["kind"] == "page");
-        page.collect::<Vec<Value>>()
-    };
-
     one.run(1, "press", Some("@btn1"), seen);
     two.run(1, "snapshot", None, seen);
-    runtime.orbe(dir.path(), &["step", "20ms"]).ok();
+    runtime.orbe(dir.path(), &["step", "100ms"]).ok();
     one.run(2, "release", Some("@btn1"), seen);
-    for (id, axis, value) in [(2, "x", 0.4), (3, "y", 0.2), (4, "x", 0.9), (5, "x", 0.7)] {
+    let mut id = 1;
+    let mut sends = |mut message: Value| {
+        id += 1;
+        message["id"] = json!(id);
+        two.send(message);
+        two.until("reply", seen)["reply"]["ok"] == true
+    };
+    let drag = |axis: &str, value: f64| {
         let param = format!("@joy.{axis}.position");
-        two.send(json!({"id": id, "cmd": "set", "ref": param, "value": value}));
-        assert_eq!(two.until("reply", seen)["reply"]["ok"], true);
+        json!({"cmd": "set", "ref": param, "value": value, "rest": 0.5, "drag": 0.5})
+    };
+    let back = json!({"cmd": "set", "ref": "@joy.x.position", "value": 0.5, "drag": 0.5});
+    let let_go = json!({"cmd": "let_go"});
+    assert!(sends(drag("x", 0.4)) && sends(drag("y", 0.2)));
+    std::thread::sleep(Duration::from_millis(1100));
+    assert!(sends(drag("x", 0.9)) && sends(back.clone()) && sends(let_go.clone()));
+    assert!(sends(drag("x", 0.7)) && sends(let_go));
+    for (value, ok) in [(0.1, true), (7.0, false), (0.3, true)] {
+        let set = json!({"cmd": "set", "ref": "@joy.x.position", "value": value});
+        assert_eq!(sends(set), ok);
     }
-    wait_until("the drag is written", || {
-        log().get(1).is_some_and(|entry| entry["ms"].is_u64())
-    });
-    two.run(6, "play", None, seen);
-    two.run(7, "pause", None, seen);
+    two.run(20, "play", None, seen);
+    two.run(21, "pause", None, seen);
     // One that a page leaves behind ends with the page.
     one.run(3, "press", Some("@btn1"), seen);
     one.leave();
-    runtime.orbe(dir.path(), &["close"]).ok();
+    two.run(22, "snapshot", None, seen);
 
-    let did: Vec<String> = log()
-        .iter()
-        .map(|entry| entry["did"].as_str().unwrap().into())
-        .collect();
-    assert_eq!(did.len(), 5, "{did:?}");
-    assert_eq!(did[0], "pressed @btn1, t=0s to 0.02s");
-    assert_eq!(
-        did[1],
-        "moved @joy.x.position from 0.5 by way of 0.4 and 0.9 to 0.7, moved @joy.y.position from 0.5 to 0.2, t=0.02s"
-    );
-    assert!(did[2].starts_with("pressed play, "), "{did:?}");
-    assert!(did[3].starts_with("pressed pause, "), "{did:?}");
-    assert!(did[4].starts_with("pressed @btn1, "), "{did:?}");
-    assert!(log().iter().all(|entry| entry["ended"] == "ok"));
+    let entries = || {
+        let log = runtime.orbe(dir.path(), &["log", "--json"]).ok().json();
+        let entries = log["data"]["entries"].as_array().unwrap().clone();
+        let page = entries.iter().filter(|entry| entry["kind"] == "page");
+        page.map(|entry| format!("{} {}", entry["ended"], entry["did"]).replace('"', ""))
+            .collect::<Vec<_>>()
+    };
+    wait_until("the page's press ends", || entries().len() == 9);
+    let want = [
+        "ok page: pressed @btn1, t=0s to 0.1s",
+        "ok page: moved @joy.x.position from 0.5 to 0.9 and back and moved @joy.y.position from 0.5 to 0.2, t=0.1s",
+        "ok page: moved @joy.x.position from 0.5 to 0.7, t=0.1s",
+        "ok page: set @joy.x.position to 0.1, t=0.1s",
+        "refused page: set @joy.x.position to 7.0, ",
+        "ok page: set @joy.x.position to 0.3, ",
+        "ok page: pressed play, ",
+        "ok page: pressed pause, ",
+        "ok page: pressed @btn1, ",
+    ];
+    for (did, start) in entries().iter().zip(want) {
+        assert!(did.starts_with(start), "{did}");
+    }
+
+    // Deleted while a hand is on the page, the log stays so.
+    two.run(23, "press", Some("@btn1"), seen);
+    let log = dir.path().join(".orbe/log");
+    std::fs::remove_dir_all(&log).unwrap();
+    two.run(24, "release", Some("@btn1"), seen);
+    two.run(25, "press", Some("@btn1"), seen);
+    runtime.orbe(dir.path(), &["close"]).ok();
+    assert!(!log.exists());
 }
 
 /// An `xdg-open` that records the URL it was given.

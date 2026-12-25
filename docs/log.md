@@ -4,27 +4,30 @@ orbe can keep a log of what it did in a project, so that you can read later how 
 
 ```sh
 orbe log on       # keep a log of this project
-orbe log          # print it, oldest first
-orbe log 12       # print entry 12 whole
+orbe log          # print the newest entries that fit, in the order they ran
+orbe log all      # every entry
+orbe log 12       # entry 12, whole
 orbe log off      # stop; what is there stays
 ```
 
-`ORBE_LOG=1` in the environment keeps a log in every project. While it is set, `orbe log off` cannot stop the log, and says so. `--json` prints the same as JSON.
+`ORBE_LOG=1` in the environment keeps a log in every project. While it is set, `orbe log off` cannot stop the log, and says so. `--json` prints every entry as JSON.
+
+The switch belongs to this folder on this computer. A copy, a clone or an unpacked archive of the project starts with its log off, and a folder you rename keeps it on.
 
 ## What it keeps
 
-- Each command as typed, with when it ran, how long it took, its exit code and its whole answer. The answer is whole even when it was sent to `/dev/null`, cut by `head` or too long to print. A command that was killed shows as `cut off`, without its answer.
-- What a person does on the 3D page: a press, a slider or a joystick moved, play and pause. A press from down to up is one entry, and so is a drag. Turning the camera is none.
-- The scene, the part files, the tests and the sketch, as each command found them. A content is kept once. `orbe log` shows what changed between two commands. A sketch outside the project's folder is kept only when a file in the folder includes it.
-- Each picture orbe wrote. Of a built image it keeps the name, the size and a hash.
+- Each command as typed, with when it ran, how long it took, its exit code and its whole answer. The answer is whole even when it was sent to `/dev/null`, cut by `head` or too long to print. A command that was killed shows as `cut off`, without its answer, and so does one that still ran when the log was turned off.
+- What a person does on the 3D page: a press, a drag, a switch, a value typed, play and pause. A press from down to up is one entry, and so is a drag, from where it began to where the hand let go. It is written once the hand lets go. Turning the camera is none.
+- The scene, the part files, the tests and the sketch, as each command found them. A content is kept once. `orbe log` shows the changed lines between two commands in few words, and `orbe log <number>` shows all of them.
+- Each picture orbe wrote. Of a built image it keeps the name, the size and a hash, and says `rebuilt` when a new one came.
 
-It does not keep a file over 1 MB, the 3D models, or `orbe log` itself.
+It does not keep a file over 1 MB, one that is no text, the 3D models, a sketch outside the project's folder, or `orbe log` itself.
 
 ## Where it is
 
-The log is the folder `.orbe/log` in the project, which git ignores and only you can read. The first line of `orbe log` prints its path. To delete the log, delete that folder. That also turns it off, unless `ORBE_LOG` is set.
+The log is the folder `.orbe/log` in the project, which git ignores and only you can read. The first line of `orbe log` prints its path. To delete the log, delete that folder. That also turns it off, for a command or a page that is still open too, unless `ORBE_LOG` is set.
 
-With `ORBE_LOG=1`, a command that runs in no project is kept in `~/.config/orbe/log`, or in `~/Library/Application Support/orbe/log` on a Mac. The first command in a project there, or in a folder below, moves what ran in the last day into the project's log. The rest stays there until you delete it.
+With `ORBE_LOG=1`, a command that runs in no project is kept in `~/.config/orbe/log`, or in `~/Library/Application Support/orbe/log` on a Mac. When you make a project in that same folder, its log takes these entries over. The rest stays there until you delete it.
 
 A log holds at most 100 MB and 10,000 entries, which is weeks of work. Past that the oldest entries go, and `orbe log` says so. When orbe cannot write the log, it says so once on stderr, and the command runs as always.
 
@@ -32,16 +35,16 @@ A log holds at most 100 MB and 10,000 entries, which is weeks of work. Past that
 
 orbe writes `[hidden]` in place of each Wi-Fi password it finds:
 
-- each password in the scene's `network`
-- a value given to a name such as `password`, `WIFI_PASS` or `psk`, in a file, an argument or an answer
-- in a project with a Wi-Fi board, each text of 8 to 64 characters in the sketch, whatever its name, unless the sketch prints, draws or publishes it right there
+- a value given to a name such as `password`, `WIFI_PASS`, `psk` or `secret`, in the scene, the sketch, a command or an answer
+- the password in `WiFi.begin`, `softAP`, `addAP`, `autoConnect` and `.password`, and the text of the constant or `#define` it names
 
-So some harmless texts are hidden too, such as an MQTT topic. Some passwords still get through:
+It reads no more of the sketch than that. So it misses a password that
 
-- one that no file of the project holds, such as one an old image still prints
-- one the sketch builds from short pieces or from numbers
-- one written straight into a `Serial.print`
-- one on a screen in a picture
-- the sample `breadboard` of orbe's own Blocks, outside quotes
+- goes through a function or a table of your own, under a name that does not say what it is
+- is put together from pieces
+- no file of the project gives to Wi-Fi, such as one an old image still prints
+- shows on a screen in a picture
 
-It looks for Wi-Fi passwords only. A longer key or a token may stay. Read a log before you give it to someone.
+One under 8 letters, and `breadboard`, the sample of orbe's own Blocks, are hidden only where they stand in quotes. A key or a token under another name stays.
+
+The sketch itself lies in the project in plain text, with its password. The log hides it for the day you share the log. Read a log before you give it to someone.
