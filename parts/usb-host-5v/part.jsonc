@@ -10,6 +10,7 @@
   "model": {
     "kind": "voltage_source",
     "voltage": { "value": 5.0, "unit": "V", "source": { "datasheet": { "doc": "USB 2.0 specification", "at": "VBUS nominal 5.0 V, the center of the high-power range 4.75 V to 5.25 V", "basis": "nominal" } } },
+    "current_limit": { "value": 1, "unit": "A", "source": { "datasheet": { "doc": "TI TPS20xxB (SLVS514)", "at": "short-circuit output current, 0.75 A to 1.25 A, 1 A typical at 25 C, held as a constant current", "basis": "typical" } } },
     // The current is the host's, out of VBUS. A board is a high-power function, which may draw
     // 500 mA once configured. A port's over-current protection removes power somewhere above that.
     "ratings": { "current": { "value": 0.5, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "USB 2.0 specification", "at": "Table 7-7, page 178: ICCHPF, High-power Function (in), 500 mA max. Section 7.2.1 calls a unit load an absolute maximum, not an average over time.", "basis": "max" } } } },
