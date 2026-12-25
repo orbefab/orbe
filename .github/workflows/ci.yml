@@ -37,7 +37,7 @@
 # second worker only slows both. The viewer fixture is five shards of one run, cut so each
 # takes about as long. The Block suite is a job of its own. The live sessions run in three:
 # the headed suite, the world, knob and touch suites, and the dial suite, whose tests run in
-# order. The site's full suite is two shards on `wrangler dev --local`. The build carries the
+# order. The site's full suite is three shards on `wrangler dev --local`. The build carries the
 # wrangler deploy pointer, and every job that downloads the site puts it back before `wrangler`
 # or `vite preview` starts; neither server starts without it. The vite preview job runs
 # `install.spec.ts` on the install-line site and the `@vite-smoke` subset of `site.spec.ts` on
@@ -476,7 +476,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ["1/3", "2/3", "3/3"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -623,7 +623,7 @@ jobs:
         uses: ./.github/actions/setup
         with:
           rust: true
-          cache-save: ${{ env.CACHE_SAVE }}
+          cache-save: ${{ env.CACHE_SAVE == 'true' && matrix.shard == 1 }}
 
       - name: Build release orbe
         run: cargo build -p orbe --release --locked
