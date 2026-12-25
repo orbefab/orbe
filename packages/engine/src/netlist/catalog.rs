@@ -11,7 +11,7 @@ use super::{Chip, LevelField, NetId, Rating, RatingKind, Schedule, Serial, Seria
 use crate::element::{Device, Observed, OwnedCapacitor, OwnedInductor, Update};
 use crate::mna::{Probe, Stamp, Unknowns};
 use crate::name::Quantity;
-use crate::newton::Side;
+use crate::newton::{Conditions, Side};
 use crate::world::Quantity as WorldQuantity;
 
 /// What an analog kind answers. One impl per kind, in the kind's own file.
@@ -41,13 +41,12 @@ pub(crate) trait Kind {
     fn initial(&self, out: &mut [f64]);
     /// After a solve, limits its junctions from `prior` into `next` and checks their currents.
     fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update;
-    /// [`update`](Self::update) with the solve's time and side, for a kind whose nonlinear law
-    /// reads a time-varying parameter.
+    /// [`update`](Self::update) with the solve's conditions, for a kind whose nonlinear law
+    /// reads a time-varying parameter or that limits its guess only in a limited solve.
     fn update_at(
         &self,
         probe: &Probe<'_>,
-        _at: Time,
-        _side: Side,
+        _conditions: &Conditions<'_>,
         prior: &[f64],
         next: &mut [f64],
     ) -> Update {
@@ -374,13 +373,12 @@ macro_rules! define_kinds {
             pub(crate) fn update(
                 &self,
                 probe: &Probe<'_>,
-                at: Time,
-                side: Side,
+                conditions: &Conditions<'_>,
                 prior: &[f64],
                 next: &mut [f64],
             ) -> Update {
                 match self {
-                    $(Model::$variant(part) => <$ty as Kind>::update_at(part, probe, at, side, prior, next),)*
+                    $(Model::$variant(part) => <$ty as Kind>::update_at(part, probe, conditions, prior, next),)*
                     Model::Chip(_) => Update::default(),
                 }
             }

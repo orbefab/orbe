@@ -344,9 +344,22 @@ pub(crate) struct Conditions<'h> {
     pub(crate) chips: &'h [chip::State],
     /// Each active chip's core in force, by active slot.
     pub(crate) cores: &'h [active::Core],
+    /// Whether each regulator limits its guess. Only [`Self::second_try`] sets it.
+    pub(crate) limited: bool,
 }
 
 impl Conditions<'_> {
+    /// These conditions with the regulators limited, for a ladder that is exhausted. `None` when
+    /// it was that second try, and when nothing in `circuit` would limit.
+    pub(crate) fn second_try(self, circuit: &Circuit) -> Option<Self> {
+        let regulator =
+            |&id: &PartId| matches!(circuit.netlist.part(id).model, Model::LinearRegulator(_));
+        (!self.limited && circuit.nonlinear_parts.iter().any(regulator)).then_some(Conditions {
+            limited: true,
+            ..self
+        })
+    }
+
     pub(crate) fn side(&self) -> Side {
         match self.history {
             History::Restart { .. } => Side::After,
@@ -398,6 +411,7 @@ impl Conditions<'static> {
         history: History::Start,
         chips: &[],
         cores: &[],
+        limited: false,
     };
 }
 
@@ -587,8 +601,7 @@ fn solve(
             };
             let update = part.model.update(
                 &probe,
-                conditions.at,
-                conditions.side(),
+                conditions,
                 &iterate.junctions[slots.clone()],
                 &mut junctions[slots],
             );
@@ -609,7 +622,9 @@ fn solve(
                 junctions,
             },
         );
+        // `stamp_settled` compares solutions, and a limit moves the points they were stamped at.
         let settled = worst_junction.is_none()
+            && !conditions.limited
             && row_ratio > 1.0
             && iteration < budget
             && (circuit.linear
@@ -753,8 +768,7 @@ pub(crate) fn debug_check_settled(
         };
         let update = part.model.update(
             &probe,
-            conditions.at,
-            conditions.side(),
+            conditions,
             &settled.junctions[slots.clone()],
             &mut next_junctions[slots],
         );

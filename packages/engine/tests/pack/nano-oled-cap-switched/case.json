@@ -1,0 +1,39 @@
+{
+  "covers": "A Nano on USB reading an MPU-6050 and drawing on an SSD1306 module, with a switch that puts an empty 100 uF on the module's 3.3 V at 102.19 ms. The module's regulator goes into its current limit, the rail falls to 12 mV and climbs back in under 2 ms, and the Nano's VIN has no wire. The case holds the dip's warnings, and that the solve at the switch's edge settles with an open regulator input.",
+  "source": {
+    "kind": "past_escape",
+    "says": "Written as a maker's build, two I2C modules and a capacitor added to one of them. On main the run ended at the switch's edge with solver.convergence on #net.nano__VIN and reported none of the warnings."
+  },
+  "warnings": [
+    {
+      "code": "rating.current",
+      "refs": [
+        "#oled__u1.iout"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.RES"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.SDA"
+      ]
+    },
+    {
+      "code": "regulator.current_limit",
+      "refs": [
+        "#oled__u1.pin.out"
+      ]
+    },
+    {
+      "code": "rating.voltage",
+      "refs": [
+        "#oled__display.pin.SCL"
+      ]
+    }
+  ]
+}

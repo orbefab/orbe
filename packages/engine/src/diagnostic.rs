@@ -2500,6 +2500,8 @@ pub enum Diagnostic {
     /// means all three failed. `iterations` counts Newton iterations over all of them. `gmin` is
     /// the smallest added conductance that converged, in S, or `null`. `source_scale` is the
     /// largest scale that converged, or 0.
+    /// On a circuit with a linear regulator, all three ran and failed
+    /// [a second time](engine.md#the-second-try), which `data` leaves out.
     ///
     /// The restart solve runs the same ladder, with every capacitor held at its voltage, every
     /// inductor held at its current, and the new contacts, source levels and chip states in force.

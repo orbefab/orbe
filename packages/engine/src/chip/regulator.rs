@@ -19,7 +19,7 @@ use crate::mna::{Node, Probe, Stamp, Unknowns};
 use crate::name::Quantity;
 use crate::netlist::json::ParseCtx;
 use crate::netlist::{Conduction, Kind};
-use crate::newton::{RELTOL, Side, VNTOL};
+use crate::newton::{Conditions, RELTOL, Side, VNTOL};
 
 use super::{sigmoid, softplus};
 
@@ -38,6 +38,8 @@ const LIMIT_HEADROOM: f64 = 100.0;
 /// Reverse current stays under a nanoamp at a tenth of a volt of back-feed.
 const BLOCK_OHM: f64 = 1e9;
 const BLOCK_A: f64 = 1e-12;
+/// The reverse current past which the block's slope is [`BLOCK_OHM`] to the last bit.
+const BLOCK_EDGE_A: f64 = 40.0 * BLOCK_A;
 /// Volt. Pin `in` warns `rating.voltage` below this far under `gnd`. The same margin a chip
 /// pin uses below its ground. LP2985 SLVS522 states -0.3 V. The AMS1117 sheet this repo cites
 /// states 15 V and no negative floor, and the SGM2212 sheet states 22 V and no negative floor.
@@ -142,6 +144,33 @@ pub(crate) fn evaluate(reg: &LinearRegulator, i: f64, vi: f64) -> Law {
     }
 }
 
+/// The pass current and the input voltage a [`limited`](Conditions::limited) solve linearises at
+/// next, from the solved ones and the ones before, and whether either was cut.
+///
+/// Only leakage holds an input with nothing on it, and two tangents of the law throw such a pin so
+/// far off that the next one throws it back.
+///
+/// One leads from just forward of the reverse block to amperes backwards. That current is cut to
+/// the block's near edge, and the input it carried along stays. The other leads from where the
+/// ground current is flat, near 0 V. It is steepest at half the dropout voltage, and below 0 V at
+/// three quarters of it. A step past a steepest point lands on it, and from there Newton closes in
+/// on either side.
+fn limit(reg: &LinearRegulator, solved: [f64; 2], prior: &[f64]) -> ([f64; 2], bool) {
+    let [i, vi] = solved;
+    if prior[0] > 0.0 && i < -BLOCK_EDGE_A {
+        return ([-BLOCK_EDGE_A, prior[1]], true);
+    }
+    let vdo = reg.dropout_voltage.si.get();
+    let mut steepest = [0.5 * vdo, -0.75 * vdo];
+    if vi > prior[1] {
+        steepest.reverse();
+    }
+    match (steepest.iter()).find(|&&at| (prior[1] - at) * (vi - at) < 0.0) {
+        Some(&at) => ([i, at], true),
+        None => (solved, false),
+    }
+}
+
 /// `(vo_min, limit_drop)` at pass current `i` and input voltage `vi`: the output voltage the
 /// regulating and dropout lines alone ask for, and the drop subtracted by the current-limit clamp.
 pub(crate) fn limit_drop(reg: &LinearRegulator, i: f64, vi: f64) -> (f64, f64) {
@@ -174,7 +203,7 @@ mod tests {
     use crate::newton::{Circuit, Conditions, Iterate};
     use crate::op::OP_BUDGET;
 
-    use super::{FLOOR_OHM, evaluate};
+    use super::{FLOOR_OHM, evaluate, limit};
 
     fn fields(ratio: f64) -> String {
         format!(
@@ -569,6 +598,118 @@ mod tests {
         );
         let op = results.observations().op().unwrap();
         op.values[&reference.parse::<Ref>().unwrap()].get()
+    }
+
+    /// A board on USB: a diode feeds its 5 V rail, and the regulator that would feed the rail from
+    /// `vin` has nothing on that pin. A module's regulator runs off the rail, and at 1 us a switch
+    /// puts an empty 10 uF on its output.
+    #[test]
+    fn an_open_input_settles_when_a_capacitor_is_switched_onto_a_module() {
+        let board = regulator("vin", "v5", "gnd", 0.0).replace("3.3", "5.0");
+        let module = regulator("v5", "v3", "gnd", 0.0)
+            .replace("u1", "u2")
+            .replace("1.0857142857142859", "0.005");
+        for load in [100.0, 1000.0, 10_000.0] {
+            let json = netlist(
+                r#""gnd", "usb", "vin", "v5", "v3", "aux""#,
+                &[
+                    &source("v1", "usb", 5.0),
+                    &diode("usb", "v5"),
+                    &board,
+                    &module,
+                    &resistor("rl", "v3", "gnd", load),
+                    r#"{ "name": "s1", "kind": "switch", "pins": { "a": "v3", "b": "aux" },
+                      "on_resistance": { "value": 0.05, "unit": "ohm" },
+                      "off_resistance": { "value": 1e9, "unit": "ohm" }, "initial": "open",
+                      "events": [{ "t_ps": 1000000, "state": "closed" }], "bounce": null }"#,
+                    &capacitor("c1", "aux", "gnd"),
+                ],
+            );
+            let json = json.replace(
+                r#""op": {}"#,
+                r#""transient": { "stop_ps": 2000000, "grid_ps": 1000000, "max_step_ps": 100000 }"#,
+            );
+            let results = crate::simulate(&netlist::parse(json.as_bytes()).unwrap());
+            // 1 us after the edge the module's 1.2 A limit has put 1.2 uC on 10 uF.
+            let trace = results.trace().unwrap();
+            let mut names = trace.columns().iter().map(|column| column.to_string());
+            let v3 = trace.column(names.position(|name| name == "#net.v3").unwrap());
+            let want = 1.2 * (0.05 + 0.1);
+            assert_eq!(v3.len(), 3, "{load} ohm: {:?}", results.diagnostics());
+            assert!((v3[2] / want - 1.0).abs() < 0.02, "{load} ohm: {v3:?}");
+        }
+    }
+
+    /// That board with the module's ground missing and 10 uF behind an open switch. On `v5` the
+    /// operating point needs its second try, and on `v3` only the solve that finds what leakage
+    /// charged.
+    #[test]
+    fn a_second_try_at_the_start_leaves_a_capacitor_behind_an_open_switch_empty() {
+        for tap in ["v3", "v5"] {
+            let switch = r#"{ "name": "s1", "kind": "switch", "pins": { "a": "TAP", "b": "aux" },
+              "on_resistance": { "value": 0.05, "unit": "ohm" },
+              "off_resistance": { "value": 1e9, "unit": "ohm" }, "initial": "open",
+              "events": [], "bounce": null }"#;
+            let json = netlist(
+                r#""gnd", "usb", "vin", "v5", "v3", "gm", "aux""#,
+                &[
+                    &source("v1", "usb", 5.0),
+                    &diode("usb", "v5"),
+                    &regulator("vin", "v5", "gnd", 0.0).replace("3.3", "5.0"),
+                    &regulator("v5", "v3", "gm", 0.0).replace("u1", "u2"),
+                    &resistor("r1", "v5", "gnd", 400.0),
+                    &resistor("r2", "v3", "gm", 100.0),
+                    &switch.replace("TAP", tap),
+                    &capacitor("c1", "aux", "gnd"),
+                ],
+            );
+            let circuit = circuit(&json);
+            let start = crate::power_on::start(
+                &circuit,
+                &mut crate::mna::Solver::new(&circuit.layout),
+                &crate::active::Actives::power_on(&circuit),
+            );
+            let aux = voltage(&circuit, &start.unwrap().iterate.solution, "aux");
+            assert!(aux.abs() < 1e-3, "{tap}: {aux}");
+        }
+    }
+
+    #[test]
+    fn a_second_try_that_fails_leaves_the_first_ones_fault() {
+        let circuit = regulating();
+        let rungs = std::cell::Cell::new(0);
+        let fault = crate::op::climb(
+            &circuit,
+            &mut crate::mna::Solver::new(&circuit.layout),
+            Conditions::NOMINAL,
+            Iterate::initial(&circuit),
+            |_| 1 + rungs.replace(rungs.get() + 1) / 3,
+        );
+        let text = serde_json::to_string(&fault.unwrap_err()).unwrap();
+        assert!(text.contains("after 3 iterations"), "{text}");
+        assert_eq!(rungs.get(), 6);
+    }
+
+    #[test]
+    fn a_limited_step_stops_at_the_first_steepest_point_on_its_way() {
+        let reg = device(0.0);
+        let vdo = reg.dropout_voltage.si.get();
+        let input =
+            |from: f64, to: f64| limit(&reg, [0.0, to * vdo], &[0.0, from * vdo]).0[1] / vdo;
+        for (from, to, want) in [
+            (0.0, 5.0, 0.5),
+            (5.0, -5.0, 0.5),
+            (-1e-5, -3e3, -0.75),
+            (-5.0, 5.0, -0.75),
+            (0.5, -0.1, -0.1),
+            (-0.75, -5.0, -5.0),
+        ] {
+            assert!(near(input(from, to), want, 1e-12), "{from} to {to}");
+        }
+        assert_eq!(
+            limit(&reg, [-13.0, 9.0], &[0.1, 2.0]),
+            ([-super::BLOCK_EDGE_A, 2.0], true)
+        );
     }
 
     #[test]
@@ -1201,6 +1342,7 @@ impl Kind for LinearRegulator {
     fn unknowns(&self) -> Unknowns {
         Unknowns {
             branches: 1,
+            junctions: 2,
             ..Unknowns::default()
         }
     }
@@ -1210,14 +1352,17 @@ impl Kind for LinearRegulator {
     fn inductors(&self) -> Vec<OwnedInductor> {
         Vec::new()
     }
-    /// The row is linearised at the last solution. The zero start sits on the reverse-block
-    /// slope, and a stamp that does not re-read it repeats that row. A linear circuit accepts it.
+    /// The row is linearised at the last solution, or in a limited solve where [`limit`] put it.
+    /// The zero start sits on the reverse-block slope, and a stamp that does not re-read it
+    /// repeats that row. A linear circuit accepts it.
     #[inline]
     fn stamp(&self, stamp: &mut Stamp<'_>) {
         let [pin_in, pin_out, pin_gnd] = self.pins;
         let prior = stamp.prior();
-        let i = prior.branch(0);
-        let vi = prior.v(pin_in) - prior.v(pin_gnd);
+        let (i, vi) = match stamp.conditions.limited {
+            true => (stamp.junction(0), stamp.junction(1)),
+            false => (prior.branch(0), prior.v(pin_in) - prior.v(pin_gnd)),
+        };
         let law = evaluate(self, i, vi);
         let row = Node::Row(stamp.layout.branch_row(stamp.part, 0));
         stamp.branch_current(pin_in, pin_out, 0);
@@ -1255,6 +1400,25 @@ impl Kind for LinearRegulator {
         Update {
             limited: false,
             mismatch: if finite { voltage } else { f64::INFINITY },
+        }
+    }
+    fn update_at(
+        &self,
+        probe: &Probe<'_>,
+        conditions: &Conditions<'_>,
+        prior: &[f64],
+        next: &mut [f64],
+    ) -> Update {
+        let [pin_in, _, pin_gnd] = self.pins;
+        let solved = [probe.branch(0), probe.v(pin_in) - probe.v(pin_gnd)];
+        let (point, limited) = match conditions.limited {
+            true => limit(self, solved, prior),
+            false => (solved, false),
+        };
+        next.copy_from_slice(&point);
+        Update {
+            limited,
+            ..self.update(probe, prior, next)
         }
     }
     fn stamp_settled(
