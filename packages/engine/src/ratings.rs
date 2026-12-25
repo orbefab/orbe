@@ -377,6 +377,8 @@ struct Recent {
 enum Read {
     /// A column of the row.
     Column(usize),
+    /// A regulator's `iout` column, for the current it gives. What flows back into it is no load.
+    Given(usize),
     /// Entry `k` of a gauge's currents.
     Gauge { gauge: usize, k: usize },
     /// Entry `k` of a relay's contact currents.
@@ -1093,6 +1095,7 @@ impl Ratings {
                 };
                 // A diode or zener power rating is never over now; an LED's stays over now.
                 let early = !(kind == RatingKind::Power && surge);
+                let first = watches.len();
                 watch(
                     &mut watches,
                 let first = watches.len();
@@ -1107,14 +1110,14 @@ impl Ratings {
         }
         let mut windows = Vec::new();
         let mut chips = Vec::new();
-        // How many part pins each net has. A chip's output alone on its net passes only
-        // Newton's residual, so no current rating of it can be over.
-        let mut terminals = vec![0u32; netlist.nets().len()];
                 if let Model::VoltageSource(source) = &part.model {
                     for watch in &mut watches[first..] {
                         watch.limited = source.current_limit.is_some();
                     }
                 }
+        // How many part pins each net has. A chip's output alone on its net passes only
+        // Newton's residual, so no current rating of it can be over.
+        let mut terminals = vec![0u32; netlist.nets().len()];
         for (_, part) in netlist.parts() {
             for net in part.model.pins() {
                 terminals[net.index()] += 1;

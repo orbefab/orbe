@@ -33,7 +33,7 @@
   "uses": {
     "mpu6050": "0.1.1",
     "pin-header-1x8": "0.1.1",
-    "lp2985-sot23-5": "0.2.4",
+    "lp2985-sot23-5": "0.2.5",
     "resistor-0603": "0.2.0",
     "capacitor-0603": "0.2.0",
     "capacitor-tantalum-3216": "0.2.5",

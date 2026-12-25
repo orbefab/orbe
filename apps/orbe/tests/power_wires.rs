@@ -191,6 +191,17 @@ fn a_missing_supply_or_ground_wire_is_a_problem() {
     assert!(found.iter().any(|line| line == want), "{found:?}");
 }
 
+/// A module on its two signal wires alone gets its missing wires named, also as the sketch calls it.
+#[test]
+fn a_module_on_its_signal_wires_alone_misses_its_power() {
+    let vcc = r##"["bb.b12", "bb.b27", { "color": "#d12b2b" }],"##;
+    let gnd = r##"["bb.b14", "bb.b26", { "color": "#161616" }],"##;
+    let dir = block("nano-mpu6050", &[(vcc, ""), (gnd, "")]);
+    fs::write(dir.path().join("tests/a.test"), CLEAN.replace("20ms", "1s")).unwrap();
+    let want = ["GND", "VCC"].map(|pin| format!("scene.unconnected: `imu` has no wire on {pin}"));
+    assert_eq!(problems(&dir), want);
+}
+
 /// The parts of a rail that nothing joins to a source, not even a signal, are problems too.
 #[test]
 fn a_rail_with_no_source_at_all_is_a_problem() {

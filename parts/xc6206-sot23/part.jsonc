@@ -2,7 +2,7 @@
 // Values are from Torex ETR0305_004b: the p5 Electrical Characteristics Chart row for 3.3 V,
 // the p4 table, and the p3 absolute maximum ratings.
 {
-  "format": 14, "part": "xc6206-sot23", "version": "0.1.3", "title": "XC6206 3.3 V regulator, SOT-23", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "xc6206-sot23", "version": "0.1.4", "title": "XC6206 3.3 V regulator, SOT-23", "license": "MIT OR Apache-2.0",
   "summary": "Torex XC6206P332MR, a fixed 3.3 V low-dropout regulator in SOT-23 for loads up to 200 mA from up to 6 V in.",
   "tags": ["regulator", "ldo", "sot-23", "power", "662k"],
   "docs": { "Torex XC6206 ETR0305_004b": "https://media.githubusercontent.com/media/eiten/EWS/main/doc/datasheets/XC6206P332MR-G.pdf" },
@@ -21,6 +21,11 @@
     "current_limit": { "value": 0.2, "unit": "A", "source": { "datasheet": { "doc": "Torex XC6206 ETR0305_004b", "at": "p5 3.3 V row, maximum output current 200 mA. The sheet gives no limit above it", "basis": "min" } } },
     "quiescent_current": { "value": 1e-06, "unit": "A", "source": { "datasheet": { "doc": "Torex XC6206 ETR0305_004b", "at": "p4, supply current typical 1.0 uA", "basis": "typical" } } },
     "ground_current_ratio": { "value": 0, "unit": "1", "source": { "estimate": { "note": "the sheet gives the supply current only with no load" } } },
+    "reverse_diode": {
+      "saturation_current": { "value": 1e-13, "unit": "A", "source": { "estimate": { "note": "The p3 block diagram draws a diode from VOUT to VIN across the pass transistor and calls it \"a parasitic diode\". The sheet gives no forward curve, so this is a silicon junction, 0.63 V at 5 mA with the emission coefficient." } } },
+      "emission_coefficient": { "value": 1, "unit": "1", "source": { "estimate": { "note": "An ideal silicon junction. The sheet gives no forward curve." } } },
+      "series_resistance": { "value": 2.5, "unit": "ohm", "source": { "estimate": { "note": "The sheet gives none. The diode is the pass transistor's own, so this is that transistor's dropout resistance." } } },
+    },
     "ratings": {
       "current": { "value": 0.2, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "Torex XC6206 ETR0305_004b", "at": "p5 3.3 V row, maximum output current 200 mA", "basis": "min" } } },
       "power": { "value": 0.25, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Torex XC6206 ETR0305_004b", "at": "p3 absolute maximum ratings, power dissipation 250 mW in SOT-23", "basis": "absolute_max" } } },
@@ -30,5 +35,6 @@
   },
   "not_simulated": [
     { "what": "foldback", "why": "A real XC6206 folds its current back to about 100 mA into a short, and the simulated limit stays flat at 200 mA." },
+    { "what": "damage from reverse current", "pins": ["VOUT"], "why": "The sheet allows VOUT at most 0.3 V over VIN and gives no safe reverse current, so orbe warns only of the heat of current fed back." },
   ],
 }

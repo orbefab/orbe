@@ -20,6 +20,8 @@ use crate::name::Quantity;
 use crate::netlist::json::ParseCtx;
 use crate::netlist::{Conduction, Kind};
 use crate::newton::{RELTOL, Side, VNTOL};
+use crate::semiconductor::Junction;
+use crate::semiconductor::junction::{WireInnerDiode, resolve_reverse_diode};
 
 use super::{sigmoid, softplus};
 
@@ -95,6 +97,19 @@ fn step(x: f64) -> (f64, f64) {
     }
 }
 
+/// How far the output's floor sits under the ground pin at input `vi`, and its slope. The pass
+/// element only takes current from `in`, so an input under ground takes the floor down with it.
+fn under_ground(vi: f64) -> (f64, f64) {
+    let x = -vi / KNEE_V;
+    if x <= 0.0 {
+        (0.0, 0.0)
+    } else if x < 1.0 {
+        (-KNEE_V * x * x * x * (1.0 - x / 2.0), step(x).0)
+    } else {
+        (vi + KNEE_V / 2.0, 1.0)
+    }
+}
+
 pub(crate) fn evaluate(reg: &LinearRegulator, i: f64, vi: f64) -> Law {
     let vout = reg.output_voltage.si.get();
     let k = reg.line_regulation.si.get();
@@ -110,7 +125,8 @@ pub(crate) fn evaluate(reg: &LinearRegulator, i: f64, vi: f64) -> Law {
     let vset = vout + k * (vi - vout);
     let a = vset - ro * i;
     let raw = vi - vdo - rdo * i;
-    let floor = -FLOOR_OHM * i;
+    let (under, dunder) = under_ground(vi);
+    let floor = under - FLOOR_OHM * i;
     let blend = sigmoid((raw - floor) / KNEE_V);
     let b = floor + KNEE_V * softplus((raw - floor) / KNEE_V);
     let share = sigmoid((a - b) / KNEE_V);
@@ -118,7 +134,7 @@ pub(crate) fn evaluate(reg: &LinearRegulator, i: f64, vi: f64) -> Law {
     let ds_da = 1.0 - share;
     let ds_db = share;
     let db_di = -FLOOR_OHM + blend * (FLOOR_OHM - rdo);
-    let db_dvi = blend;
+    let db_dvi = blend + (1.0 - blend) * dunder;
 
     let over = (i - ilim) / d;
     let back = -i / BLOCK_A;
@@ -157,7 +173,7 @@ pub(crate) fn limit_drop(reg: &LinearRegulator, i: f64, vi: f64) -> (f64, f64) {
     let vset = vout + k * (vi - vout);
     let a = vset - ro * i;
     let raw = vi - vdo - rdo * i;
-    let floor = -FLOOR_OHM * i;
+    let floor = under_ground(vi).0 - FLOOR_OHM * i;
     let b = floor + KNEE_V * softplus((raw - floor) / KNEE_V);
     let vo_min = a - KNEE_V * softplus((a - b) / KNEE_V);
     let drop = rlim * d * softplus((i - ilim) / d);
@@ -370,6 +386,7 @@ mod tests {
             (-1e-9, 8.0),
             (0.0, -1.0),
             (0.01, 0.0),
+            (0.01, -4e-4),
             (0.01, 0.5 * vdo),
             (0.01, vdo),
             (1.21, 5.0),
@@ -379,7 +396,7 @@ mod tests {
             (1e-12, 5.0),
             (-1e-12, 5.0),
         ];
-        assert_eq!(points.len(), 30);
+        assert_eq!(points.len(), 31);
         for (n, (i, vi)) in points.iter().copied().enumerate() {
             let law = evaluate(&reg, i, vi);
             let di = if i == 0.0 {
@@ -769,6 +786,64 @@ mod tests {
         assert!((p - (vin * iin + vout * iout)).abs() <= 1e-12, "{p}");
     }
 
+    fn with_reverse_diode(regulator: &str) -> String {
+        let diode = r#""reverse_diode": { "saturation_current": { "value": 1e-13, "unit": "A" },
+            "emission_coefficient": { "value": 1.0, "unit": "1" }, "series_resistance": { "value": 0.05, "unit": "ohm" } }, "ratings""#;
+        regulator.replace(r#""ratings""#, diode)
+    }
+
+    /// 5 V on `out`, and `in` on ground through `short` ohm.
+    fn fed_from_its_output(short: f64) -> String {
+        netlist(
+            r#""gnd", "vin", "vout""#,
+            &[
+                &source("v1", "vout", 5.0),
+                &resistor("rs", "vin", "gnd", short),
+                &with_reverse_diode(&regulator("vin", "vout", "gnd", 0.0)),
+            ],
+        )
+    }
+
+    /// A board on USB with its `VIN` and an LM358's inputs open. Without the diode only leakage
+    /// held `VIN`, and the solve ended on `solver.convergence`.
+    #[test]
+    fn an_open_input_sits_a_diode_drop_under_the_output() {
+        let lm358 = r#"{ "name": "u2", "kind": "op_amp",
+            "pins": { "in_p": "ip", "in_n": "in", "out": "o", "vcc": "rail", "gnd": "gnd" },
+            "gain_bandwidth": { "unit": "Hz", "value": 7e5 }, "input_bias_current": { "unit": "A", "value": 2e-8 },
+            "input_headroom": { "unit": "V", "value": 1.5 }, "inputs_in_range": "one",
+            "open_loop_gain": { "unit": "1", "value": 1e5 }, "output_resistance": { "unit": "ohm", "value": 30 },
+            "short_circuit_current": { "unit": "A", "value": 0.04 }, "slew_rate": { "unit": "V/s", "value": 3e5 },
+            "supply_current": { "unit": "A", "value": 3.5e-4 }, "swing_high": { "unit": "V", "value": 1.21 },
+            "swing_low": { "unit": "V", "value": 0.005 }, "ratings": { "supply_voltage": null, "input_voltage": null } }"#;
+        let json = netlist(
+            r#""gnd", "usb", "rail", "vin", "ip", "in", "o""#,
+            &[
+                &source("v1", "usb", 5.0),
+                &diode("usb", "rail"),
+                &resistor("rl", "rail", "gnd", 500.0),
+                lm358,
+                &with_reverse_diode(&regulator("vin", "rail", "gnd", 0.0)),
+            ],
+        );
+        let drop = op_value(&json, "#net.rail") - op_value(&json, "#net.vin");
+        assert!(drop > 0.6 && drop < 0.7, "{drop}");
+        assert!((op_value(&json, "#u1.iout") - 0.005).abs() < 1e-6);
+    }
+
+    /// The 0.8 A rating is on the current the output gives. What comes back in is judged by the
+    /// part's heat, which counts the diode's.
+    #[test]
+    fn current_back_through_the_regulator_is_judged_by_its_heat() {
+        let one_amp = fed_from_its_output(4.1);
+        let iout = op_value(&one_amp, "#u1.iout");
+        assert!(iout > 0.9 && iout < 1.1, "{iout}");
+        assert_eq!(diagnostics_of(&one_amp), "");
+        let shorted = diagnostics_of(&fed_from_its_output(1.0));
+        assert!(shorted.contains("rating.power"), "{shorted}");
+        assert!(!shorted.contains("rating.current"), "{shorted}");
+    }
+
     #[test]
     fn ground_current_loads_a_reversed_input_and_stays_put_while_the_input_is_up() {
         let reg = device(0.0);
@@ -1055,14 +1130,17 @@ mod tests {
 /// `V(in) - V(gnd) - dropout_voltage - dropout_resistance * i`. The pass voltage
 /// uses the smooth maximum of that line and `-Rf * i`, where `Rf` is a constant
 /// of the law, then the smooth minimum against the regulating line, a current
-/// limit and a reverse block. At no load the floor is the ground pin. A load
-/// that draws current with the input at the pin pulls the output below it.
+/// limit and a reverse block. At no load the floor is the ground pin, or the
+/// input where that is lower. A load that draws current with the input at the
+/// ground pin pulls the output below it.
 /// `i` is the current in the pass branch, from `in` to `out`. The ground current is
 /// `(quiescent_current + ground_current_ratio * i)` times a smooth step of
 /// `vi / dropout_voltage`, plus `quiescent_current * vi / dropout_voltage` times a
 /// smooth step of `-vi / dropout_voltage`. The second term is 0 while `vi` is at
 /// least 0, and it loads a reversed input. The constants of that law are in the
 /// engine, not fields. Pin `in` warns `rating.voltage` below -0.3 V over `gnd`.
+/// `reverse_diode` is a junction beside the pass branch, whose current adds to `iout`
+/// and leaves `iin`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinearRegulator {
     /// Nets of pins `in`, `out`, `gnd`.
@@ -1083,7 +1161,11 @@ pub struct LinearRegulator {
     pub quiescent_current: Value,
     /// Unit `1`. The extra ground current per ampere of pass current. Zero is a constant ground current.
     pub ground_current_ratio: Value,
-    /// Ampere, greater than 0. Bounds `|iout|`. `None` is an explicit `"current": null`.
+    /// The diode from `out` to `in` that the real part has, such as a pass transistor's own.
+    /// `None` for a part whose sheet shows none, and `in` then takes no current from `out`.
+    pub reverse_diode: Option<Junction>,
+    /// Ampere, greater than 0. Bounds the current out of `out`, not one back into it. `None` is
+    /// an explicit `"current": null`.
     pub max_current: Option<Rating>,
     /// Watt, greater than 0. `None` is an explicit `"power": null`.
     pub max_power: Option<Rating>,
@@ -1109,6 +1191,8 @@ pub(crate) struct WireLinearRegulator {
     current_limit: WireValue,
     quiescent_current: WireValue,
     ground_current_ratio: WireValue,
+    #[serde(default)]
+    reverse_diode: Option<WireInnerDiode>,
     ratings: WireRegulatorRatings,
 }
 
@@ -1168,6 +1252,12 @@ pub(crate) fn resolve_regulator(
         |number| (number < 0.0).then_some(ValueRule::NonNegative),
         out,
     );
+    let reverse_diode = match (wire.reverse_diode, &pins) {
+        (Some(diode), Some([pin_in, pin_out, _])) => {
+            resolve_reverse_diode(part_ref, [*pin_out, *pin_in], diode, out).map(Some)
+        }
+        _ => Some(None),
+    };
     let ratings = wire.ratings;
     let max_current = resolve_rating(part_ref, "ratings.current", "A", ratings.current, out);
     let max_power = resolve_rating(part_ref, "ratings.power", "W", ratings.power, out);
@@ -1188,6 +1278,7 @@ pub(crate) fn resolve_regulator(
         current_limit: current_limit?,
         quiescent_current: quiescent_current?,
         ground_current_ratio: ground_current_ratio?,
+        reverse_diode: reverse_diode?,
         max_current: max_current?,
         max_power: max_power?,
         max_input: max_input?,
@@ -1201,7 +1292,7 @@ impl Kind for LinearRegulator {
     fn unknowns(&self) -> Unknowns {
         Unknowns {
             branches: 1,
-            ..Unknowns::default()
+            ..(self.reverse_diode.as_ref()).map_or_else(Unknowns::default, Kind::unknowns)
         }
     }
     fn charges(&self) -> Vec<OwnedCapacitor> {
@@ -1236,14 +1327,17 @@ impl Kind for LinearRegulator {
         stamp.conductance(pin_in, pin_gnd, law.dig_dvi);
         stamp.add(pin_in, row, law.dig_di);
         stamp.add(pin_gnd, row, -law.dig_di);
+        (self.reverse_diode.iter()).for_each(|diode| diode.stamp(stamp));
     }
     fn reads_iterate(&self) -> bool {
         true
     }
-    fn initial(&self, _out: &mut [f64]) {}
+    fn initial(&self, out: &mut [f64]) {
+        (self.reverse_diode.iter()).for_each(|diode| diode.initial(out));
+    }
     /// The branch equation is a voltage. The tolerance is the voltage one, so the check does not
     /// divide a milliohm slope into the ampere floor.
-    fn update(&self, probe: &Probe<'_>, _prior: &[f64], _next: &mut [f64]) -> Update {
+    fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
         let [pin_in, pin_out, pin_gnd] = self.pins;
         let i = probe.branch(0);
         let vi = probe.v(pin_in) - probe.v(pin_gnd);
@@ -1252,18 +1346,26 @@ impl Kind for LinearRegulator {
         let finite = vo.is_finite() && law.vo.is_finite() && law.ig.is_finite();
         let scale = RELTOL * vo.abs().max(law.vo.abs()) + VNTOL;
         let voltage = (vo - law.vo).abs() / scale;
+        let mismatch = if finite { voltage } else { f64::INFINITY };
+        let diode = self.reverse_diode.as_ref();
+        let junction = diode.map_or(Update::default(), |diode| diode.update(probe, prior, next));
         Update {
-            limited: false,
-            mismatch: if finite { voltage } else { f64::INFINITY },
+            mismatch: mismatch.max(junction.mismatch),
+            ..junction
         }
     }
     fn stamp_settled(
         &self,
         before: &Probe<'_>,
         after: &Probe<'_>,
-        _prior: &[f64],
-        _next: &[f64],
+        prior: &[f64],
+        next: &[f64],
     ) -> bool {
+        if let Some(diode) = &self.reverse_diode
+            && !diode.stamp_settled(before, after, prior, next)
+        {
+            return false;
+        }
         let [pin_in, _, pin_gnd] = self.pins;
         let i_old = before.branch(0);
         let i_new = after.branch(0);
@@ -1311,8 +1413,12 @@ impl Kind for LinearRegulator {
         let vi = probe.v(pin_in) - probe.v(pin_gnd);
         let vo = probe.v(pin_out) - probe.v(pin_gnd);
         let ig = evaluate(self, i, vi).ig;
-        let iin = i + ig;
-        let iout = -i;
+        let (mut iin, mut iout) = (i + ig, -i);
+        if let Some(diode) = &self.reverse_diode {
+            let back = diode.current(probe);
+            iin -= back;
+            iout += back;
+        }
         Some(Observed::values([iin, iout, vi * iin + vo * iout], 3))
     }
     fn conduction(&self) -> Conduction {

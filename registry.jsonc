@@ -11,6 +11,10 @@
     "usb-micro-b@0.3.1": "In 0.3.1 the five pads ran the wrong way round, with VBUS where GND is. 0.3.2 has them as on the USB drawing. Nothing you wire to a board with this socket changes.",
     "usb-mini-b@0.3.1": "In 0.3.1 the five pads ran the wrong way round, with VBUS where GND is. 0.3.2 has them as on the USB drawing. Nothing you wire to a board with this socket changes.",
     "esp32s3-devkitc-1@0.3.5": "In 0.3.5 an idle GPIO0 floated, so after a press of BOOT it could stay low and warn of a floating input. The real board holds it near 2.95 V, and so does 0.3.6.",
+    "nano-board@0.3.4": "In 0.3.4 VIN read about 0 V with only USB plugged in. On the real board the regulator's diode feeds it from the 5V pin, so VIN reads about 4.1 V, and so does 0.3.5.",
+    "usb-cable-b@0.1.1": "In 0.1.1 the port held 5 V at any current. A real port has a limit, so in 0.1.2 its 5 V sags under a load past that limit.",
+    "usb-cable-micro-b@0.1.3": "In 0.1.3 the port held 5 V at any current. A real port has a limit, so in 0.1.4 its 5 V sags under a load past that limit.",
+    "usb-cable-mini-b@0.1.1": "In 0.1.1 the port held 5 V at any current. A real port has a limit, so in 0.1.2 its 5 V sags under a load past that limit.",
   },
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the
   // registry, including as the parts inside a board. A part file's `listed` field is ignored.

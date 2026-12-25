@@ -282,11 +282,12 @@ fn every_fixture_matches_its_ngspice_reference_within_a_tenth_of_a_percent() {
             "regulator-off-cap",
             "regulator-open",
             "regulator-rdo-1",
+            "regulator-reverse-diode",
             "regulator-sag",
             "regulator-short",
             "regulator-step-4v",
-            "zener-breakdown",
             "source-current-limit",
+            "zener-breakdown",
             "zener-forward",
             "zener-overload",
             "zener-reverse"
