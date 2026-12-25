@@ -3,8 +3,10 @@
 //! inside it.
 
 mod parts;
+mod program;
 
 pub use parts::{link_dir, link_part, link_parts, parts};
+pub use program::program;
 
 use std::ops::Deref;
 use std::path::Path;
