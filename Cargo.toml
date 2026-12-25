@@ -88,6 +88,12 @@ object = { version = "=0.40.0", default-features = false, features = ["read_core
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# Backtraces keep their files and lines, and a debugger shows no variables. Full debug info takes
+# more CPU time and twice the disk in every worktree. Set CARGO_PROFILE_DEV_DEBUG=full to step
+# through code. Tests take this too, since the test profile builds on this one.
+[profile.dev]
+debug = "line-tables-only"
+
 # The chip models run firmware instruction by instruction, so builds without optimisation still
 # optimise the solver, the cores, the chips and the crypto they run. Adding a part hashes the
 # built-in catalog on this path, so `sha2` is optimised too. `aes` and `sha1` hold the cipher rounds
