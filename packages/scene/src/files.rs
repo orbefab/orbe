@@ -959,6 +959,12 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_parent_past_the_start_stays() {
+        assert_eq!(normal(Path::new("a/../../b/./c")), Path::new("../b/c"));
+        assert_eq!(normal(Path::new("/a/../b")), Path::new("/b"));
+    }
+
     /// `missing/../a` is missing, and a trailing slash on a file is not a directory.
     /// Disk and memory report the same kind, except where `realpath` accepts that slash.
     /// A `..` through a real directory still reads.

@@ -1181,4 +1181,41 @@ mod tests {
         let mut idle = HttpConn::new(STA, HttpScheme::Http, Time::ZERO);
         assert!(idle.on_timeout().events.is_empty());
     }
+
+    #[test]
+    fn request_target_accepts_origin_and_absolute_form() {
+        assert_eq!(
+            parse_request_target("/config?v=2", HttpScheme::Http),
+            Some((None, "/config".to_string(), Some("v=2".to_string())))
+        );
+        assert_eq!(
+            parse_request_target("HTTP://Plain.Orbe.Test:80/config?v=2", HttpScheme::Http),
+            Some((
+                Some("plain.orbe.test".to_string()),
+                "/config".to_string(),
+                Some("v=2".to_string())
+            ))
+        );
+        assert_eq!(
+            parse_request_target("https://api.orbe.test:443", HttpScheme::Https),
+            Some((Some("api.orbe.test".to_string()), "/".to_string(), None))
+        );
+        assert_eq!(
+            parse_request_target("http://plain.orbe.test:/config", HttpScheme::Http),
+            Some((
+                Some("plain.orbe.test".to_string()),
+                "/config".to_string(),
+                None
+            ))
+        );
+        for bad in [
+            "relative/path",
+            "https://plain.orbe.test/config",
+            "http://user@plain.orbe.test/config",
+            "http:///config",
+            "http://plain.orbe.test/config#frag",
+        ] {
+            assert_eq!(parse_request_target(bad, HttpScheme::Http), None, "{bad:?}");
+        }
+    }
 }

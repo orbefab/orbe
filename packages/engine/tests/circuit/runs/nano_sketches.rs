@@ -15,7 +15,11 @@ use orbe_engine::name::Name;
 use orbe_engine::netlist::{self, Contact};
 use orbe_engine::{Input, SerialCursor, Session, Setting, Status};
 
+const CYCLE_PS: u64 = 62_500;
 const MS: u64 = 1_000_000_000;
+/// The reset time-out of the fragment's low fuse `0xFF`, a full-swing crystal with `SUT` 11:
+/// 16K CK of start-up, 14 CK and 65 ms (Table 9-4).
+const RESET_TIMEOUT_PS: u64 = (16_384 + 14) * CYCLE_PS + 65 * MS;
 
 /// The board fragment's parts with `sketch` on its chip. Each part's name and each net but
 /// `gnd` takes `prefix`, except the nets `shared` renames.
@@ -168,6 +172,38 @@ fn a_boot_count_in_eeprom_survives_a_reset_and_a_power_cut() {
     assert_eq!(
         text(&lines(&session, "mcu")),
         ["boot 1", "boot 2", "boot 3"]
+    );
+    assert_eq!(session.diagnostics(), []);
+}
+
+/// The sketch feeds the watchdog five times, 100 ms apart, then hangs. The watchdog resets the
+/// chip `WDTO_250MS` after the last feed, 32K cycles of its 128 kHz oscillator (Table 11-2), and
+/// the sketch starts again after the reset time-out and reads `WDRF` in `MCUSR`.
+#[test]
+fn the_watchdog_resets_a_hung_sketch() {
+    let mut session = open(board("watchdog_hang", "", &[]), 1500);
+    advance(&mut session, 1500);
+    let lines = lines(&session, "mcu");
+    let fed: Vec<String> = (1..=5).map(|pass| format!("fed {pass}")).collect();
+    let mut want = vec!["start power-on"];
+    want.extend(fed.iter().map(String::as_str));
+    want.push("hang");
+    want.push("start watchdog");
+    want.extend(fed.iter().map(String::as_str));
+    want.push("hang");
+    assert_eq!(text(&lines), want);
+    // `wdt_reset` comes a few dozen cycles before `Serial.print("fed 5")` starts its first
+    // byte. After the reset time-out, the C start-up clears RAM and the sketch runs `init()` and
+    // `Serial.begin` before its first byte, under 0.5 ms in all. A wrong timeout moves the
+    // restart by 128 ms or more.
+    let last_feed = lines[5].0;
+    let restart = lines[7].0;
+    let timeout = 32_768 * 1_000_000_000_000 / 128_000;
+    let gap = restart - last_feed;
+    let want = timeout + RESET_TIMEOUT_PS;
+    assert!(
+        (want..want + MS / 2).contains(&gap),
+        "{gap} ps from the last feed to the restart, want {want} ps and under 0.5 ms more"
     );
     assert_eq!(session.diagnostics(), []);
 }

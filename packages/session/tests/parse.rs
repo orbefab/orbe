@@ -308,6 +308,25 @@ fn a_timeout_where_the_condition_reads_text_is_that_text() {
     );
 }
 
+/// An LCD line's text is text, so a `--timeout` there is the line it looks for.
+#[test]
+fn a_timeout_where_an_lcd_line_reads_text_is_that_text() {
+    let until = |text: &str, timeout: Duration| {
+        Some(Command::Step(Step::Until {
+            condition: Condition::TextLine(Ref::parse("@lcd.text").unwrap(), 0, text.into()),
+            timeout,
+        }))
+    };
+    assert_eq!(
+        line("step --until @lcd.text line 0 --timeout=5s").unwrap(),
+        until("--timeout=5s", UNTIL_TIMEOUT)
+    );
+    assert_eq!(
+        line("step --until @lcd.text line 0 --timeout=5s --timeout 50ms").unwrap(),
+        until("--timeout=5s", Duration::from_ms(50))
+    );
+}
+
 #[test]
 fn a_quoted_comparison_is_the_same_operator() {
     let bare = line("expect @led1.i > 5mA").unwrap();

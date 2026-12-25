@@ -665,6 +665,33 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_file_starts_again_without_the_notice() {
+        for text in [
+            "",
+            "garbage",
+            "first-run 2026-12-17\n",
+            "first-run 2026-02-30\ncounted-week 2026-12-14\n",
+            "first-run 2026-12-17\ncounted-week 2026-12-14\nextra\n",
+            "counted-week 2026-12-14\nfirst-run 2026-12-17\n",
+        ] {
+            assert_eq!(parse_state(text), None, "{text:?}");
+        }
+        let plan = plan(Read::Broken, day("2026-12-17"));
+        assert_eq!(plan.bucket, Some(1));
+        assert!(!plan.notice);
+        assert!(plan.write.is_some());
+        let unreadable = super::plan(Read::Unreadable, day("2026-12-17"));
+        assert_eq!(
+            unreadable,
+            Plan {
+                write: None,
+                bucket: None,
+                notice: false,
+            }
+        );
+    }
+
+    #[test]
     fn the_file_on_disk_counts_once_a_week() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("orbe").join("count");

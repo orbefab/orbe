@@ -3467,6 +3467,27 @@ mod tests {
         );
     }
 
+    /// A store that starts a GDMA link the model does not feed ends the run before it lands.
+    #[test]
+    fn a_gdma_link_the_model_does_not_feed_ends_the_run() {
+        for (address, value, setting) in [
+            (
+                GDMA + 0x20,
+                DESCRIPTOR & 0xf_ffff | 1 << 22,
+                "link_peripheral",
+            ),
+            (GDMA + 0xa8, 7, "peri_sel_while_started"),
+        ] {
+            let mut chip = dma_chip(BUFFER);
+            assert_eq!(
+                chip.soc.bus().store(Cycle(10), address, Width::Word, value),
+                Err(Exit::Stop)
+            );
+            let refused = Refused::Register("GDMA", setting);
+            assert_eq!(chip.soc.ending, Some(Ending::Refused(refused)));
+        }
+    }
+
     /// A change is listed once, when its store lands: a change that another reported store
     /// cuts in on, as an interrupt can between the stop and the store run again, is listed
     /// after that one, and a change whose store never runs again is not listed.

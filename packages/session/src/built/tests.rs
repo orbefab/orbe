@@ -1796,6 +1796,13 @@ fn a_pin_ref_reaches_every_lead_of_a_label_on_two_pins_and_of_a_pin_on_two_legs(
 }
 
 #[test]
+fn a_pin_ref_to_an_unknown_pin_or_instance_reaches_nothing() {
+    let view = wired();
+    assert!(leads_of(&view, "nano.D99").is_empty());
+    assert!(leads_of(&view, "led9.anode").is_empty());
+}
+
+#[test]
 fn a_lead_is_named_by_the_board_label_on_it_else_by_its_own_pin() {
     let view = wired();
     assert_eq!(

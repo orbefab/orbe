@@ -250,6 +250,21 @@ fn a_boot_into_a_flash_that_still_erases_goes_as_the_rom_says() {
 }
 
 #[test]
+fn the_ulp_and_each_touch_pad_name_themselves() {
+    on_both_roms(|rom| {
+        let booted = mishaps(rom);
+        for (letter, part) in [
+            (b'u', "the ULP coprocessor"),
+            (b't', "the touch pads"),
+            (b'T', "the touch pads"),
+        ] {
+            let fault = mishap(&booted, letter, 200).fault().expect(part);
+            assert!(fault.contains(part), "{part}: {fault}");
+        }
+    });
+}
+
+#[test]
 fn a_run_is_the_same_each_time_and_however_it_is_split() {
     std::thread::scope(|scope| {
         scope.spawn(|| split("echo", &PADS, &words(Tick(200 * MS)), 230));

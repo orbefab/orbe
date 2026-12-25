@@ -195,4 +195,34 @@ mod tests {
             .collect();
         assert_eq!(strip_text(&rail, ""), "W1 to W5, W7 to W11");
     }
+
+    /// A half-size board: rows a to j, columns 1 to 30, and rails with a gap every sixth column.
+    fn board_400() -> Vec<String> {
+        let mut names = Vec::new();
+        for row in b'a'..=b'j' {
+            for col in 1..=30 {
+                names.push(format!("{}{col}", row as char));
+            }
+        }
+        for row in ["W", "X", "Y", "Z"] {
+            for col in 1..=30 {
+                if col % 6 != 0 {
+                    names.push(format!("{row}{col}"));
+                }
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn a_far_hole_is_not_a_near_name_and_a_neighbor_is() {
+        let names = board_400();
+        let at = |name| near_hole(name, names.iter().map(String::as_str));
+        assert_eq!(at("j99"), None, "j99 is not close to j9 or j30");
+        assert_eq!(at("j31"), Some("j30"));
+        assert_eq!(at("J9"), Some("j9"));
+        assert_eq!(at("W6"), Some("W5"));
+        assert_eq!(at("k1"), Some("j1"));
+        assert_eq!(at("k31"), None, "diagonal from j30");
+    }
 }

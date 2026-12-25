@@ -595,6 +595,29 @@ mod tests {
     }
 
     #[test]
+    fn a_moving_draw_that_collapses_the_rail_warns_and_holds() {
+        let mut dev = servo();
+        power(&mut dev, 5.0);
+        pulse(&mut dev, MS, 2_400);
+        assert!(dev.moving);
+        let mut cx = Cx::default();
+        dev.sample(&mut cx, at(MS), &[2.8]);
+        assert!(
+            cx.broken().is_none(),
+            "one low sample is not yet known to be the moving draw"
+        );
+        assert_eq!(dev.draw().amps, IDLE_A);
+        assert_eq!(degrees(&dev), 90.0);
+        let mut cx = Cx::default();
+        dev.sample(&mut cx, at(MS + 2), &[5.0]);
+        assert_eq!(cx.broken().map(|broken| broken.0), Some("supply_sag"));
+        assert_eq!(dev.draw().amps, IDLE_A);
+        assert_eq!(degrees(&dev), 90.0);
+        assert!(run(&mut dev, MS + 200 * MS).is_none());
+        assert_eq!(degrees(&dev), 90.0);
+    }
+
+    #[test]
     fn a_supply_that_stays_under_the_floor_is_not_a_sag() {
         let mut dev = servo();
         power(&mut dev, 5.0);
