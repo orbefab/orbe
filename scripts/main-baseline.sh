@@ -37,7 +37,7 @@
 # folder never goes away under a caller still using it. A caller that keeps a
 # folder longer than a day calls the script again to keep it. Callers check and
 # touch a folder under a shared lock on ORBE_BASELINE_DIR/.lock, and a build
-# removes old folders under an exclusive one. Most of a build's four minutes is
+# removes old folders under an exclusive one. Most of a build's time is
 # the runs, not the build.
 #
 # The build always uses the orbe-run it builds, whatever RUNNER the caller set.
