@@ -826,6 +826,11 @@ const READS_ALL: &str =
 impl Watched {
     fn new() -> Watched {
         let (runtime, dir, page) = (Runtime::new(), project(READS_ALL), page());
+        // The part files are links to ones every test shares, and each link a test makes moves
+        // their change time, as an edit during a run does. `orbe add` writes files of its own.
+        let (parts, linked) = (dir.path().join("parts"), dir.path().join(".linked"));
+        fs::rename(&parts, &linked).unwrap();
+        live::common::copy_dir(&linked, &parts);
         fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
         runtime.orbe(dir.path(), &["open"]).ok();
         let url = show(&runtime, dir.path(), page.path()).ok().stdout;
@@ -994,6 +999,7 @@ fn a_page_says_tested_only_after_a_whole_run_that_passed() {
 #[test]
 fn a_page_says_when_the_sketch_was_not_built() {
     let mut page = Watched::new();
+    page.build();
     page.write("button/pins.h", "int a;\n");
     // No test ran yet, as after `git clone`, so only the dates tell.
     let close = page.test(&[], "tested, with notes");
