@@ -203,6 +203,76 @@ pub fn show_part(id: &str, more: part::More) -> Outcome {
     }
 }
 
+/// `orbe part <block> --files`: what a person reads of a Block, with nothing written.
+pub fn block_files(id: &str) -> Outcome {
+    if let Some(fail) = one_id(id, "part") {
+        return Outcome::Fail(fail);
+    }
+    count::command(Cmd::Part);
+    let mut client = Client::new();
+    let index = match client.index() {
+        Ok(index) => index,
+        Err(fail) => return Outcome::Fail(fail),
+    };
+    match read_block(&mut client, &Catalog::new(&index), id) {
+        Ok(done) => Outcome::Done(done),
+        Err(fail) => Outcome::Fail(fail),
+    }
+}
+
+/// Whether [`block_files`] prints the file at `path`. Built firmware, a saved screen, a licence
+/// and the Block's own record are listed by name.
+fn is_read(path: &str) -> bool {
+    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    ["jsonc", "ino", "h", "cpp", "c", "test", "md"].contains(&extension) && path != "block.jsonc"
+}
+
+fn read_block(client: &mut Client, catalog: &Catalog, id: &str) -> Result<Done, Fail> {
+    let row = catalog.chosen(id, None)?;
+    if row.kind != Kind::Block {
+        return Err(fail(
+            "usage",
+            format!("`{id}` is a part, and `--files` prints the files of a Block"),
+            format!("orbe part {id}"),
+            USAGE,
+        ));
+    }
+    let (url, item) = client.record(row)?;
+    let Item::Block(block) = item else {
+        return Err(registry(
+            &url,
+            "is a part, and the index row says a Block",
+            "",
+        ));
+    };
+    require_same(&url, &block.head.name, &block.head.version, row)?;
+    let files = client.folder(&url, &block.head, is_read)?;
+    let mut text = format!("{} {}\n", row.name, row.version);
+    let mut shown = serde_json::Map::new();
+    for (path, bytes) in &files {
+        let whole = String::from_utf8_lossy(bytes);
+        text.push_str(&format!("\n=== {path} ===\n{}\n", whole.trim_end()));
+        shown.insert(path.clone(), json!(whole));
+    }
+    let others: Vec<&str> = (block.head.files.iter().map(|file| file.path.as_str()))
+        .filter(|path| !is_read(path))
+        .collect();
+    text.push_str(&format!(
+        "\nnot printed: {}\nnothing was written. `orbe add {id}` in an empty folder writes them all\n",
+        others.join(", ")
+    ));
+    let data = json!({
+        "block": row.name,
+        "version": row.version,
+        "files": shown,
+        "not_printed": others,
+    });
+    Ok(Done {
+        text: text.into(),
+        json: json!({ "ok": true, "data": data }),
+    })
+}
+
 pub fn search(words: &[String]) -> Outcome {
     count::command(Cmd::Search);
     let mut client = Client::new();

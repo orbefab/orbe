@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use orbe_engine::run_folder::render;
 use orbe_engine::timestamp::Timestamp;
 use orbe_session::viewer::{self, Feed};
-use orbe_session::{Code, Command, Data, Files, Live, TOUCH_REPORT, test};
+use orbe_session::{Code, Command, Data, Files, Live, PAGE_PRESS, TOUCH_REPORT, test};
 use serde_json::json;
 
 fn project() -> PathBuf {
@@ -211,8 +211,14 @@ fn a_page_learns_which_controller_the_glass_takes_and_presses_it_by_point() {
     assert_eq!(message["reply"]["data"]["down"], false);
     assert_eq!(
         message["reply"]["data"]["landed_ms"],
-        orbe_session::ms_value(1 + TOUCH_REPORT.as_ps())
+        orbe_session::ms_value(PAGE_PRESS.as_ps())
     );
+    // The next finger waits its turn, and then moves with no wait but the report's.
+    for (x, landed) in [(90, 160), (91, 170)] {
+        let press = json!({ "id": 7, "cmd": "press", "ref": "@tp", "x": x, "y": 90 });
+        let (_, message) = viewer::answer(&mut live, &press.to_string());
+        assert_eq!(message["reply"]["data"]["landed_ms"], f64::from(landed));
+    }
 }
 
 /// Copies the folder `from` into `to`, files and folders alike.

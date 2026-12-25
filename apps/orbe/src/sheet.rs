@@ -70,6 +70,7 @@ pub(crate) fn sheet(
     only: Option<Section>,
     json: bool,
     pictures: Option<&Path>,
+    out: Option<&Path>,
 ) -> ExitCode {
     if let Some(exit) = crate::no_scene(scene, json) {
         return exit;
@@ -163,12 +164,28 @@ pub(crate) fn sheet(
             let at = text.as_str()[start..]
                 .find("\n\n")
                 .map_or(text.as_str().len(), |n| start + n + 2);
-            let link = format!("![{}](<{}>)\n\n", picture.title, picture.file.display());
+            let file = linked(&picture.file, out);
+            let link = format!("![{}](<{}>)\n\n", picture.title, file.display());
             text.insert_str(at, &link);
         }
     }
+    if let Some(file) = out {
+        return crate::out::to_file(&text, file);
+    }
     crate::out::text(&text);
     ExitCode::SUCCESS
+}
+
+/// The path that links `picture` from the sheet. A sheet written to `out` links from its folder.
+fn linked(picture: &Path, out: Option<&Path>) -> PathBuf {
+    let folder = out.and_then(Path::parent);
+    let Some(folder) = folder.filter(|folder| !folder.as_os_str().is_empty()) else {
+        return picture.to_path_buf();
+    };
+    match (picture.canonicalize(), folder.canonicalize()) {
+        (Ok(real), Ok(folder)) => orbe_session::test::shown(&real, &folder),
+        _ => picture.to_path_buf(),
+    }
 }
 
 /// Draws the pictures of `sections` at rest into `folder`: the layout from the viewer's 3D
