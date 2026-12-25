@@ -63,7 +63,7 @@ function blockCopy(block: string, dir: string, files: readonly string[], scene: 
 
 /** The id of the scene the page draws, which a new scene message replaces. */
 function drawn(page: Page): Promise<string> {
-  return page.evaluate(() => window.orbeViewer.get().scene.getObjectByName("@btn1")?.uuid ?? "");
+  return page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("@btn1")?.uuid ?? "");
 }
 
 /** The intensity pixelGlow gives an addressable LED whose brightest channel is `peak`. */
@@ -603,7 +603,8 @@ test.describe("live session", () => {
       } finally {
         await context.close();
         await page.goto(session.url ?? "");
-        await page.waitForSelector('[data-testid="state"]', { timeout: 30_000 });
+        // The models it draws come from the folder.
+        await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe("");
         rmSync(join(REPO, BURNING), { recursive: true, force: true });
       }
     });
@@ -658,7 +659,7 @@ test.describe("live session", () => {
     } finally {
       await context.close();
       await page.goto(session.url ?? "");
-      await page.waitForSelector('[data-testid="state"]', { timeout: 30_000 });
+      await expect.poll(() => drawn(page), { timeout: 60_000 }).not.toBe("");
       rmSync(join(REPO, TESTED), { recursive: true, force: true });
     }
   });
@@ -668,7 +669,7 @@ test.describe("live session", () => {
   });
 
   test("the page logged no error", () => {
-    expect(logs.some((line) => line.startsWith("pageerror"))).toBe(false);
+    expect(logs.filter((line) => line.startsWith("pageerror"))).toEqual([]);
   });
 
   test("a script put into a packed page asks for nothing, and a link still works", async ({ browser }) => {

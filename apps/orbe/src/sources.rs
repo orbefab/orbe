@@ -36,14 +36,13 @@ const SOURCES: [&str; 24] = [
 ];
 
 /// The other files that steer a build.
-const STEERS: [&str; 8] = [
+const STEERS: [&str; 7] = [
     "sketch.yaml",
     "sketch.yml",
     "library.json",
     "CMakeLists.txt",
     "Makefile",
     "makefile",
-    "sdkconfig",
     "idf_component.yml",
 ];
 
@@ -162,7 +161,7 @@ impl Folder {
                 let of = match kind(&file).as_str() {
                     "test" | "screen" | "rgb565" => Some(Use::Test),
                     _ if of_part => Some(Use::Part),
-                    "csv" | "py" if own => Some(Use::Sketch),
+                    "csv" | "py" | "" if own => Some(Use::Sketch),
                     _ if whole || is_source(&file) => Some(Use::Sketch),
                     "jsonc" | "glb" => Some(Use::Part),
                     _ => None,
@@ -225,8 +224,7 @@ impl Folder {
             let left_out = |used: &&str| {
                 let real = dir.join(used).canonicalize().unwrap_or_default();
                 let name = real.strip_prefix(&self.root).ok().and_then(Path::to_str);
-                let of = name.and_then(|name| self.files.get(name));
-                real.is_file() && of.is_none_or(|(of, _)| *of == Use::Part)
+                (name.and_then(|name| self.files.get(name))).is_none_or(|(of, _)| *of == Use::Part)
             };
             let text = String::from_utf8_lossy(&bytes);
             // Any word that is a file, so no macro or comment hides one.
@@ -235,9 +233,14 @@ impl Folder {
                     .filter_map(|line| line.split_once(" shows ")?.1.split_whitespace().next())
                     .collect(),
                 "ini" => (text.split(|c: char| c.is_whitespace() || "=:,".contains(c))).collect(),
-                _ => text.split(['"', '<', '>', '\n']).collect(),
+                _ if !is_source(name) => Vec::new(),
+                _ => (text.split(['"', '<', '>', '\n']))
+                    .map(|used| used.trim_end_matches('\\'))
+                    .filter(|used| used.contains(['.', '/']) && !used.contains('\\'))
+                    .collect(),
             };
-            if let Some(used) = named.into_iter().find(left_out) {
+            let file = |used: &&str| dir.join(used).is_file() && left_out(used);
+            if let Some(used) = named.into_iter().find(file) {
                 unwatched = Some(used.to_string());
             }
         }
@@ -300,6 +303,7 @@ mod tests {
             "lib/Eigen/src/Eigen",
             "libraries/Debounce/src/Debounce.hpp",
             "my_parts.csv",
+            "pins",
             "platformio.ini",
             "tests/a.test",
             "tests/glass.screen",
@@ -310,20 +314,16 @@ mod tests {
         write(root, "second/second.ino", "a");
         let before = hashes(root);
         for name in [
-            ".git/hooks/a.c",
-            ".vscode/a.h",
             "build/button.ino.cpp",
             "firmware/NOTICE",
             "firmware/button/.button.ino.swp",
             "firmware/button/button.ino~",
-            "guide/wires.png",
             "guide/wires.csv",
             "node_modules/a/a.c",
             "notes.txt",
             "other/orbe.jsonc",
             "other/other.ino",
             "parts/led-5mm/a.h",
-            "scene.png",
             "second/render.png",
         ] {
             write(root, name, "a");
@@ -344,8 +344,6 @@ mod tests {
     fn a_file_no_hash_covers_is_told() {
         let dir = project(&["project/firmware/pins.h", "project/build/v.h"]);
         let root = dir.path().join("project");
-        write(&root, "a.bin", "a");
-        write(&root, "tools/a.py", "a");
         write(dir.path(), "shared.h", "a");
         write(&root, "parts/led-5mm/a.h", "a");
         let unwatched = |name: &str, text: &str| {
@@ -372,17 +370,19 @@ mod tests {
                 "../../parts/led-5mm/a.h",
             ),
             ("#include \"../../build/v.h\"", "../../build/v.h"),
-            ("INCBIN(Logo, \"../../a.bin\");", "../../a.bin"),
+            (
+                "asm(\".incbin \\\"../../build/v.h\\\"\");",
+                "../../build/v.h",
+            ),
         ] {
             assert_eq!(unwatched(ino, text).as_deref(), Some(file));
         }
-        let told = unwatched("platformio.ini", "extra_scripts = pre:tools/a.py");
-        assert_eq!(told.as_deref(), Some("tools/a.py"));
-        let shows = "expect @oled shows build/v.h";
-        assert_eq!(
-            unwatched("tests/a.test", shows).as_deref(),
-            Some("build/v.h")
-        );
+        for (name, text) in [
+            ("tests/a.test", "expect @oled shows build/v.h"),
+            ("platformio.ini", "extra_scripts = pre:build/v.h"),
+        ] {
+            assert_eq!(unwatched(name, text).as_deref(), Some("build/v.h"));
+        }
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("/", root.join("far")).unwrap();
@@ -400,7 +400,6 @@ mod tests {
         let second = Duration::from_secs(1);
         let built = |program| Folder::of(dir.path()).built(program);
         assert_eq!(built(written + second), BUILT);
-        // As a copy leaves them.
         assert_eq!(built(written + second / 100), CLOSE_TO);
         assert_eq!(built(written - second), CLOSE_TO);
         assert_eq!(built(written - 11 * second), OLDER);

@@ -2782,7 +2782,7 @@ fn write_block_files(
     let mut out = Vec::new();
     let mut written = Vec::new();
     let mut ordered: Vec<&(String, Bytes)> = files.iter().collect();
-    // A program comes after its sketch, as a build writes it.
+    // A program comes after its sketch and is dated as a build's, or it would read as a copy.
     ordered.sort_by_key(|(rel, _)| (rel != "scene.jsonc", rel.starts_with("build/")));
     for (rel, bytes) in ordered {
         let wrote = !kept.contains(rel);
@@ -2790,7 +2790,6 @@ fn write_block_files(
             if let Err(error) = write_new(&join_rel(root, rel), bytes) {
                 return Err(BlockWrite { error, written });
             }
-            // Its date is a build's too, or it would read as a copy, maybe of an older sketch's.
             let own = sources::Stamp::of(&join_rel(root, rel));
             if let Some(own) = own.filter(|_| rel.starts_with("build/")) {
                 let file = OpenOptions::new().write(true).open(join_rel(root, rel));
