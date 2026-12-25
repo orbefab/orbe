@@ -459,7 +459,11 @@ fn wiring_text(text: &mut Text, sheet: &Sheet) {
     let _ = writeln!(text, "| Part | Where |");
     let _ = writeln!(text, "| --- | --- |");
     for placed in &sheet.placed {
-        let _ = writeln!(text, "| `{}` | {} |", placed.r#ref, place_text(&placed.at));
+        let marks = (placed.marks.iter())
+            .map(|mark| format!("; {} is the {}", mark.pin, mark.mark))
+            .collect::<String>();
+        let place = place_text(&placed.at);
+        let _ = writeln!(text, "| `{}` | {place}{marks} |", placed.r#ref);
     }
     text.push_str("\n");
     let (wires, touching) = sheet.split_wires();
