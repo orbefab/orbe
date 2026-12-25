@@ -197,18 +197,21 @@ export function drawnBox(object: Object3D): Box3 {
 
 /** One box per drawn mesh, plus one per wire, in the viewer's world. A part's own box has empty
  * corners, and those would push a camera framed on it back. */
-export function drawnBoxes(drawn: DrawnScene): readonly Box[] {
+export function drawnBoxes(drawn: DrawnScene, only?: readonly string[]): readonly Box[] {
   const boxes: Box[] = [];
   const box = new Box3();
   drawn.root.updateMatrixWorld(true);
-  drawn.root.traverse((object) => {
+  const parts = only?.flatMap((ref) => drawn.root.getObjectByName(`@${ref}`) ?? []) ?? [];
+  const add = (object: Object3D) => {
     if (!(object instanceof Mesh) || !object.visible) return;
     object.geometry.boundingBox ?? object.geometry.computeBoundingBox();
     if (object.geometry.boundingBox === null) return;
     box.copy(object.geometry.boundingBox).applyMatrix4(object.matrixWorld);
     boxes.push({ min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] });
-  });
+  };
+  for (const from of parts.length > 0 ? parts : [drawn.root]) from.traverse(add);
   if (boxes.length === 0) return drawn.boxes;
+  if (parts.length > 0) return boxes;
   return [...boxes, ...drawn.boxes.slice(drawn.boxes.length - drawn.wires.length)];
 }
 

@@ -1,5 +1,8 @@
 import { cn } from "@orbe/brand/classes";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
+import type { SessionSource } from "@orbe/viewer";
+import { type Mistake, mistakesOf } from "../mistakes";
+import { BreakIt } from "./break-it";
 import type { BlockView } from "./live";
 import { hasWebgl, StagePicture } from "./stage";
 import { useHidden } from "./use-hidden";
@@ -77,6 +80,19 @@ function StartButton({ busy, onStart }: { busy: boolean; onStart: () => void }) 
 export function LiveCircuit({ name, picture, alt, registry, wasm, onPress = false }: LiveCircuitProps) {
   const [step, setStep] = useState<"start" | "no-webgl" | "loading" | "live" | "failed">("start");
   const [View, setView] = useState<typeof BlockView | null>(null);
+  const [source, setSource] = useState<SessionSource | null>(null);
+  const [chosen, setChosen] = useState<{ readonly mistake: Mistake | null; readonly wrong: boolean }>({ mistake: null, wrong: false });
+  const mistakes = mistakesOf(name);
+  const choose = (mistake: Mistake | null, wrong: boolean) => {
+    // The circuit on show is the old one until the new session opens.
+    if ((wrong ? mistake : null) !== (chosen.wrong ? chosen.mistake : null)) setSource(null);
+    setChosen({ mistake, wrong });
+  };
+  // An embed offers no mistake unless its address names one, such as ?break=led-resistor.
+  useEffect(() => {
+    const asked = onPress ? new URLSearchParams(window.location.search).get("break") : null;
+    setChosen({ mistake: mistakesOf(name).find(({ id }) => id === asked) ?? null, wrong: false });
+  }, [name, onPress]);
   const hidden = useHidden();
   const arrived = useRef(() => {});
   const start = () => setStep(hasWebgl() ? "loading" : "no-webgl");
@@ -135,7 +151,11 @@ export function LiveCircuit({ name, picture, alt, registry, wasm, onPress = fals
           <div className="absolute inset-0 isolate" inert={!live}>
             <Guard onFail={fail}>
               <View
+                focus={chosen.mistake?.focus}
                 id={name}
+                mistake={chosen.wrong ? chosen.mistake : null}
+                onSource={setSource}
+                quiet={chosen.mistake !== null}
                 onArrived={() => arrived.current()}
                 onClosed={fail}
                 onLive={() => setStep("live")}
@@ -161,6 +181,9 @@ export function LiveCircuit({ name, picture, alt, registry, wasm, onPress = fals
           </div>
         )}
       </div>
+      {live && (onPress ? chosen.mistake !== null : mistakes.length > 0) ? (
+        <BreakIt choose={choose} ends={!onPress} mistake={chosen.mistake} mistakes={mistakes} source={source} wrong={chosen.wrong} />
+      ) : null}
     </div>
   );
 }

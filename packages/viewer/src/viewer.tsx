@@ -375,11 +375,12 @@ interface DeskProps {
   pad: ReactNode;
   toast: ReactNode;
   onFree: (free: readonly Rect[] | null) => void;
+  quiet: boolean;
 }
 
 /** The bar, the cards and the probe markers of a running session. It reads `get` for the Part and
  * Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree }: DeskProps) {
+function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree, quiet }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -534,7 +535,7 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
               </div>
             ) : null}
             <Notices
-              onlyFault={hide}
+              onlyFault={hide || quiet}
               onWarning={() => {
                 if (desk.cards.warnings === "folded") dispatch({ type: "fold", card: "warnings" });
                 else dispatch({ type: "raise", card: "warnings" });
@@ -569,6 +570,10 @@ export interface ViewerProps {
    * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
    * with every card closed. The viewer's own page leaves this off. */
   readonly pageScroll?: boolean;
+  /** The parts the camera frames, by name, in place of the whole scene. */
+  readonly focus?: readonly string[];
+  /** The page says itself what goes wrong, so no warning lies over the scene. The Warnings card keeps them. */
+  readonly quiet?: boolean;
 }
 
 const HINT_MS = 1600;
@@ -587,7 +592,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, focus, quiet = false }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -656,11 +661,14 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     (next: DrawnScene) => {
       setPartErrors(next.errors);
       setBuilt(next);
-      framing.set(drawnBoxes(next));
       sceneBuilt.current?.();
     },
     [framing],
   );
+  const framed = focus?.join(" ");
+  useEffect(() => {
+    if (built !== null) framing.set(drawnBoxes(built, framed?.split(" ")));
+  }, [built, framed, framing]);
   /** The scene the session runs, from the moment its message comes, before the page draws it. */
   const running = useRef<SceneMessage | null>(null);
   /** Sends a command for `scene`, and nothing once a new scene has come: that follows an `open`,
@@ -922,7 +930,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   );
 
   const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough };
-  const seen: Seen = { ...gave, settable, probes: probes.length };
+  const seen: Seen = { ...gave, ...(quiet && phone ? { warned: false, diagnosed: false } : {}), settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
   const holding = known ? chosen : holds[0];
@@ -953,7 +961,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           <StageBackdrop color={stage.background} />
           <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
           <ProbeMarks built={built} marks={marks} probes={probes} />
-          <PartMark built={built} mark={warnedMark} of={warned} />
+          <PartMark built={built} mark={warnedMark} of={quiet ? null : warned} />
           <PartMark built={built} mark={pointedMark} of={pointed} />
           {scene === null ? null : (
             <Suspense fallback={null}>
@@ -1006,6 +1014,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           phone={phone}
           probes={probes}
           probing={probing}
+          quiet={quiet}
           scene={scene}
           send={send}
           setProbes={setProbes}

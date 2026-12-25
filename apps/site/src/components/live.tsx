@@ -1,11 +1,33 @@
 // The 3D views, in a chunk of their own that a page loads once it shows one, so a page without
 // one never loads three.js.
-import { fetchBytes, type Get, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
+import { type BlockFiles, fetchBytes, type Get, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
+import type { RootState } from "@react-three/fiber";
 import { useEffect, useRef, useState } from "react";
+import { type Mistake, withMistake } from "../mistakes";
 import { useUnseen } from "./use-hidden";
 
 /** The canvas's live state, for the site's own browser checks, as the viewer page does. */
 const expose: NonNullable<ViewerProps["onCreated"]> = (state) => Object.assign(window, { orbeViewer: { get: state.get } });
+
+/** How high a part is lifted out, in the drawing's mm, and for how long, in ms. */
+const LIFT = { mm: 22, ms: 420 };
+
+/** Lifts the part named `ref` out of the drawn scene, or puts it down into it. */
+function lift(ref: string, up: boolean): void {
+  const { orbeViewer } = window as { orbeViewer?: { get(): RootState } };
+  const part = orbeViewer?.get().scene.getObjectByName(`@${ref}`);
+  if (part === undefined || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const rest = part.position.z;
+  const begun = performance.now();
+  const move = () => {
+    const t = Math.min(1, (performance.now() - begun) / LIFT.ms);
+    const eased = 1 - (1 - t) ** 3;
+    part.position.z = rest + LIFT.mm * (up ? eased : 1 - eased);
+    part.visible = !up || t < 1;
+    if (t < 1) requestAnimationFrame(move);
+  };
+  move();
+}
 
 /** A Block from the registry, live in orbe-wasm's Worker, playing as soon as it opens. The
  * Worker and its object URLs are freed when the view unmounts or shows another Block. */
@@ -13,6 +35,10 @@ export function BlockView({
   id,
   registry,
   wasm,
+  mistake = null,
+  focus,
+  quiet = false,
+  onSource,
   onArrived,
   onLive,
   onClosed,
@@ -20,6 +46,14 @@ export function BlockView({
   id: string;
   registry: string;
   wasm: string;
+  /** Run the Block with this mistake in it. The circuit before it stays drawn until the new one opens. */
+  mistake?: Mistake | null;
+  /** The parts the camera frames. */
+  focus?: readonly string[] | undefined;
+  /** The page says what goes wrong itself. */
+  quiet?: boolean;
+  /** Called with each session once its circuit is in. */
+  onSource?: (source: SessionSource) => void;
   /** Called each time a file, a piece of the simulator or a message of its session arrives. */
   onArrived?: () => void;
   /** Called once the Block is drawn and its first frame is in. */
@@ -28,8 +62,8 @@ export function BlockView({
   onClosed?: () => void;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
-  const tell = useRef({ onArrived, onLive, onClosed });
-  tell.current = { onArrived, onLive, onClosed };
+  const tell = useRef({ onArrived, onLive, onClosed, onSource });
+  tell.current = { onArrived, onLive, onClosed, onSource };
   const [drawn, setDrawn] = useState(false);
   const [framed, setFramed] = useState(false);
   useEffect(() => {
@@ -40,6 +74,12 @@ export function BlockView({
   rests.current = unseen;
   // The page paused the Block, or did not start it, because nobody sees it.
   const waits = useRef(false);
+  const loaded = useRef<{ readonly id: string; readonly files: Promise<BlockFiles> } | null>(null);
+  // The session on show, which runs on until the next one opens.
+  const shown = useRef<SessionSource | null>(null);
+  useEffect(() => () => shown.current?.close(), []);
+  // The part the last mistake took out, which comes down again when the Block runs without it.
+  const gone = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (unseen || !waits.current || source === null) return;
     waits.current = false;
@@ -53,9 +93,13 @@ export function BlockView({
       arrived();
       return bytes;
     };
+    if (loaded.current?.id !== id) loaded.current = { id, files: loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id, get) };
+    const { files } = loaded.current;
+    const out = mistake?.edit.out;
+    if (out !== undefined) lift(out, true);
     const opened = workerSource(
       () => new Worker(new URL("worker.js", base), { type: "module" }),
-      () => loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id, get),
+      () => files.then((good) => (mistake === null ? good : withMistake(good, mistake))),
       arrived
     );
     let started = false;
@@ -63,6 +107,10 @@ export function BlockView({
       if (message.type === "scene") {
         if (!started) {
           started = true;
+          setSource(opened);
+          shown.current?.close();
+          shown.current = opened;
+          tell.current.onSource?.(opened);
           if (rests.current) waits.current = true;
           else opened.send({ cmd: "play" }).catch(() => {});
         }
@@ -79,13 +127,19 @@ export function BlockView({
         performance.mark(`orbe:first-frame:${id}`);
       }
     });
-    setSource(opened);
+    setSource((was) => was ?? opened);
     return () => {
       off();
-      opened.close();
+      if (shown.current !== opened) opened.close();
     };
-  }, [id, registry, wasm]);
-  return source === null ? null : <Viewer onCreated={expose} onSceneBuilt={() => setDrawn(true)} pageScroll source={source} />;
+  }, [id, registry, wasm, mistake]);
+  const built = () => {
+    setDrawn(true);
+    const back = gone.current;
+    gone.current = mistake?.edit.out;
+    if (back !== undefined && back !== gone.current) lift(back, false);
+  };
+  return source === null ? null : <Viewer onCreated={expose} {...(focus === undefined ? {} : { focus })} onSceneBuilt={built} pageScroll quiet={quiet} source={source} />;
 }
 
 /** A source that shows one scene and runs nothing. */
