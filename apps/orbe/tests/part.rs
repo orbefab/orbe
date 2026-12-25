@@ -477,7 +477,7 @@ fn search_finds_a_block_and_part_describes_it() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("a Block. install it with `orbe add nano-led-fade` in an empty folder\n"),
+        stdout.contains("a Block. `orbe part nano-led-fade --files` prints its scene, sketch and tests. install it with `orbe add nano-led-fade` in an empty folder\n"),
         "{stdout}"
     );
     assert!(!stdout.contains("\nhash  "), "{stdout}");

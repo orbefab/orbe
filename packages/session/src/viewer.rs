@@ -393,6 +393,7 @@ fn answer_to(live: &mut Live, text: &str, ran: impl FnOnce(&Command, &Reply)) ->
         Ok(command) => {
             let reply = match command {
                 Command::Pause => live.pause_from_viewer(),
+                Command::Release(ref r) => live.release_from_viewer(r),
                 _ => live.run(&command),
             };
             ran(&command, &reply);

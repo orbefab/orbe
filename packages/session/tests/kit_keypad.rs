@@ -302,7 +302,7 @@ fn keypad_viewer_channels_expose_all_16_keys_and_accept_clicks() {
         r#"{"id": 2, "cmd": "release", "ref": "@pad.k5"}"#,
     );
     assert!(r2.ok(), "{}", r2.text());
-    run(&mut live, "step 30ms");
+    run(&mut live, "step 90ms");
 
     // Non-diagonal keys k2 (R1-C2) and k4 (R2-C1) verify the header pinout (1..4 = R1..R4,
     // 5..8 = C1..C4) is not transposed when wired by header pin number per the sheet.

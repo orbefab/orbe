@@ -1,6 +1,6 @@
 # orbe
 
-orbe simulates a circuit and the firmware on its microcontroller. `orbe <command> --help` shows one command. `orbe blocks` and `orbe search <words>` browse Blocks and parts.
+orbe simulates a circuit and the firmware on its microcontroller. `orbe <command> --help` shows one command. `orbe blocks` and `orbe search <words>` browse Blocks and parts. `orbe part <block> --files` prints a Block.
 
 ## Rules
 
@@ -17,7 +17,7 @@ orbe simulates a circuit and the firmware on its microcontroller. `orbe <command
 
 ## Commands and the check loop
 
-`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that work. When the user names a Block, start from it, keep what fits and say what you changed. Otherwise start from one only when it is close and the user did not ask to build from parts, and say which. If nothing has to change, edit nothing. Show it, run `orbe test` and `orbe sheet`, then make the build page. Once you change it, rewrite its `README.md`. Its `firmware/NOTICE` describes the shipped build, not yours. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet` before the user buys parts. When it passes and a person will build it, load `orbe skills get instructions`, make the page, and give its path with the parts to buy.
+`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that work. When the user names a Block, start from it, keep what fits and say what you changed. Otherwise start from one only when it is close and the user did not ask to build from parts, and say which. If nothing has to change, edit nothing. Show it, run `orbe test` and `orbe sheet`, then make the build page. Once you change it, rewrite its `README.md`. Its `firmware/NOTICE` describes the shipped build, not yours. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet --out sheet.md` before the user buys parts. When it passes and a person will build it, load `orbe skills get instructions`, make the page, and give its path with the parts to buy.
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |
@@ -117,7 +117,7 @@ A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` a
 
 ## Troubleshooting
 
-An error prints `error[<code>]: <message>` and usually a `hint:`. Do what the hint says. Exit codes: 0 ok, 1 a failed check, `expect` or command, 2 a usage error, 3 a file or system error.
+An error prints `error[<code>]: <message>` and usually a `hint:`. Do what the hint says. Exit codes: 0 ok, 1 failed, 2 usage, 3 file or system.
 
 | You see | What to do |
 | --- | --- |

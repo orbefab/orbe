@@ -27,6 +27,8 @@ fn durations_are_whole_picoseconds() {
     assert_eq!(ps("3ns"), 3_000);
     assert_eq!(ps("7ps"), 7);
     assert_eq!(ps("2s"), 2_000_000_000_000);
+    assert_eq!(ps("2m"), 120_000_000_000_000);
+    assert_eq!(ps("1.5m"), 90_000_000_000_000);
     assert_eq!(ps("0.000000000001s"), 1);
     assert_eq!(ps("2.000ms"), 2_000_000_000);
 }
@@ -42,10 +44,22 @@ fn a_duration_refuses_what_is_not_whole_picoseconds() {
         ("1.ms", "not a duration"),
         ("1.2.3ms", "not a duration"),
         ("99999999999s", "longer than a session can run"),
+        ("999999m", "longer than a session can run"),
     ] {
         let error = Duration::parse(text).unwrap_err();
         assert!(error.contains(says), "{text}: {error}");
     }
+}
+
+#[test]
+fn get_out_on_a_test_line_says_where_it_works() {
+    for text in ["get @lcd --out lcd.png", "get serial --out=log.txt"] {
+        let error = line(text).unwrap_err();
+        assert!(error.contains("a test writes none"), "{text}: {error}");
+        assert!(error.contains("`orbe get @lcd --out lcd.png`"), "{error}");
+    }
+    // A topic is text, whatever it says.
+    assert!(line("get network.mqtt.retained --out").is_ok());
 }
 
 #[test]

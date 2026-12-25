@@ -111,6 +111,15 @@ fn rgb_led_cc_and_ca_forward_curves_and_wrong_polarity_match_bench() {
     });
     let mut live = open_scene(cc_as_cc, vec![]);
     run(&mut live, "step 30ms");
+    // `off` on the whole light asks it of each colour.
+    let off = Command::parse("expect @rgb off", Path::new("."))
+        .unwrap()
+        .unwrap();
+    let lit = live.run(&off).text();
+    assert!(
+        lit.contains("rgb.blue lit, rgb.green lit, rgb.red lit"),
+        "{lit}"
+    );
     for die in ["@rgb.red", "@rgb.green", "@rgb.blue"] {
         run(&mut live, &format!("expect {die} lit"));
     }
@@ -120,6 +129,19 @@ fn rgb_led_cc_and_ca_forward_curves_and_wrong_polarity_match_bench() {
     assert!((1.85..2.15).contains(&vr), "CC Red VF = {vr} V");
     assert!((3.05..3.45).contains(&vg), "CC Green VF = {vg} V");
     assert!((3.05..3.45).contains(&vb), "CC Blue VF = {vb} V");
+
+    // 1b. With no supply to its anodes, the same light is off.
+    let unfed = json!({
+        "format": 1,
+        "parts": {
+            "v1": { "type": "./source.jsonc", "voltage": "0" },
+            "rr": { "type": "resistor-axial", "resistance": "150" },
+            "rgb": { "type": "led-5mm-rgb-cc" },
+        },
+        "wires": [["v1.pos", "rr.a"], ["rr.b", "rgb.R"], ["rgb.COM", "v1.neg"]],
+        "ground": "v1.neg",
+    });
+    run(&mut open_scene(unfed, vec![]), "expect @rgb off");
 
     // 2. Common-anode wired as CA (COM -> 5 V, R/G/B through resistors -> GND): all three light.
     let ca_as_ca = json!({
@@ -572,7 +594,7 @@ fn joystick_ky023_axes_button_viewer_controls_and_unpowered_behavior() {
         r#"{"id": 4, "cmd": "release", "ref": "@joy.sw"}"#,
     );
     assert!(r4.ok(), "{}", r4.text());
-    run(&mut live, "step 10ms");
+    run(&mut live, "step 60ms");
     assert!((number(&mut live, "@joy.SW") - 5.0).abs() < 1e-3);
 
     // Unpowered joystick (VCC = 0 V): outputs 0 V regardless of axis position.

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use orbe_session::viewer::{self, CATCH_UP, Feed, OWED, TICK};
 use orbe_session::{
-    Code, Command, Data, Duration, Files, FrameState, Live, NetworkLines, Reading, Reply, Show,
-    State,
+    Code, Command, Data, Duration, Files, FrameState, Live, NetworkLines, PAGE_PRESS, Reading,
+    Reply, Show, State,
 };
 use serde_json::{Value, json};
 
@@ -556,6 +556,61 @@ fn a_viewer_pause_leaves_plays_changes_for_the_next_step() {
     let stepped = live.run(&command("step 10ms"));
     assert!(stepped.ok(), "{}", stepped.text());
     assert_play_then_step(&stepped);
+}
+
+/// Presses and releases `@btn1` from the page with `held` between, and gives where each landed.
+fn page_click(live: &mut Live, held: &str) -> [u64; 2] {
+    ["press", "release"].map(|cmd| {
+        if cmd == "release" && held != "0s" {
+            assert!(live.run(&command(&format!("step {held}"))).ok());
+        }
+        let text = json!({ "id": 1, "cmd": cmd, "ref": "@btn1" }).to_string();
+        let (reply, _) = viewer::answer(live, &text);
+        let Data::Landed { landed_ps, .. } = reply.data else {
+            panic!("{}", reply.text())
+        };
+        landed_ps
+    })
+}
+
+#[test]
+fn a_quick_click_on_the_page_holds_60_ms_and_a_longer_one_as_long_as_it_was() {
+    let mut live = opened();
+    assert!(live.run(&command("step 100ms")).ok());
+    for held in ["0s", "1ms", "10ms"] {
+        let [down, up] = page_click(&mut live, held);
+        assert_eq!(up - down, PAGE_PRESS.as_ps(), "{held}");
+        // The sketch sees it, and the light goes out after it.
+        assert!(live.run(&command("step 40ms")).ok());
+        assert!(live.run(&command("expect @led1 lit")).ok(), "{held}");
+        assert!(live.run(&command("step 100ms")).ok());
+        assert!(live.run(&command("expect @led1 off")).ok(), "{held}");
+    }
+    let [down, up] = page_click(&mut live, "80ms");
+    assert_eq!(up - down, Duration::from_ms(80).as_ps());
+    // A second click before the first lets go lands after it.
+    assert!(live.run(&command("step 100ms")).ok());
+    let [first, second] = [(); 2].map(|()| page_click(&mut live, "0s"));
+    assert!(second[0] > first[1], "{first:?} {second:?}");
+    assert_eq!(second[1] - second[0], PAGE_PRESS.as_ps());
+    // The CLI's own release lands when it is sent.
+    assert!(live.run(&command("step 200ms")).ok());
+    assert!(live.run(&command("press @btn1")).ok());
+    assert!(live.run(&command("step 5ms")).ok());
+    assert!(live.run(&command("release @btn1")).ok());
+    assert!(live.run(&command("step 40ms")).ok());
+    assert!(live.run(&command("expect @led1 off")).ok());
+}
+
+/// A click just before the session's stop still lets go.
+#[test]
+fn a_quick_click_at_the_stop_lets_go_at_once() {
+    let mut live = Live::new("t", Files::disk());
+    live.stop_at(Some((Duration::from_ms(80), "ORBE_TEST_STOP".into())));
+    assert!(live.run(&command("open")).ok());
+    assert!(live.run(&command("step 50ms")).ok());
+    let [down, up] = page_click(&mut live, "10ms");
+    assert!(up - down <= Duration::from_ms(10).as_ps(), "{down} {up}");
 }
 
 #[test]
