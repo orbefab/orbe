@@ -594,7 +594,7 @@ fn joystick_ky023_axes_button_viewer_controls_and_unpowered_behavior() {
         r#"{"id": 4, "cmd": "release", "ref": "@joy.sw"}"#,
     );
     assert!(r4.ok(), "{}", r4.text());
-    run(&mut live, "step 60ms");
+    run(&mut live, "step 80ms");
     assert!((number(&mut live, "@joy.SW") - 5.0).abs() < 1e-3);
 
     // Unpowered joystick (VCC = 0 V): outputs 0 V regardless of axis position.

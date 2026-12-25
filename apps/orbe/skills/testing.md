@@ -81,7 +81,7 @@ A flag such as `--json` counts wherever the command reads no text. A word where 
 
 Run `orbe open --headed` once, before testing, when someone will watch the page, such as a user who asks to see the circuit or works with you as you go, whether or not you changed the layout. Skip it when the user does not want the page or nobody watches, as in a script. Later edits reload in place with `orbe open`, which pauses the page at t = 0 and undoes the user's turns, so `orbe play` after it. One that fails leaves the old build playing.
 
-`orbe open --headed` opens the scene and a 3D page in the default browser. With a viewer connected, it only prints the address. `orbe show` opens the page on a session that runs. `--no-browser` prints the address and opens no browser. A click on a button is `press`, and letting go is `release`, at least 60 ms later. A drag on a potentiometer, an encoder or a joystick's stick is the `set` of its param, and a joystick springs back when let go. Hover a part to read its `@` name. While paused, neither changes a pin.
+`orbe open --headed` opens the scene and a 3D page in the default browser. With a viewer connected, it only prints the address. `orbe show` opens the page on a session that runs. `--no-browser` prints the address and opens no browser. A click on a button is `press`, and letting go is `release`, at least 80 ms later. A drag on a potentiometer, an encoder or a joystick's stick is the `set` of its param, and a joystick springs back when let go. Hover a part to read its `@` name. While paused, neither changes a pin.
 
 From another machine, run `ssh -L <port>:127.0.0.1:<port>` and open `http://127.0.0.1:<port>/` with the same `#t=` key.
 

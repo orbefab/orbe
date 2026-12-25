@@ -197,8 +197,9 @@ struct Finger {
 pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 
 /// The least time a press made on the page lasts, and the least time from a release to the page's
-/// next press there: 60 ms. A sketch that debounces or polls its button misses much shorter ones.
-pub const PAGE_PRESS: Duration = Duration::from_ms(60);
+/// next press there: 80 ms. A sketch that debounces for 50 ms and has a `delay(10)` in its loop
+/// can take 70 ms and its button's bounce to see a change.
+pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning

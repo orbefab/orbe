@@ -574,7 +574,7 @@ fn page_click(live: &mut Live, held: &str) -> [u64; 2] {
 }
 
 #[test]
-fn a_quick_click_on_the_page_holds_60_ms_and_a_longer_one_as_long_as_it_was() {
+fn a_quick_click_on_the_page_holds_80_ms_and_a_longer_one_as_long_as_it_was() {
     let mut live = opened();
     assert!(live.run(&command("step 100ms")).ok());
     for held in ["0s", "1ms", "10ms"] {
@@ -583,11 +583,11 @@ fn a_quick_click_on_the_page_holds_60_ms_and_a_longer_one_as_long_as_it_was() {
         // The sketch sees it, and the light goes out after it.
         assert!(live.run(&command("step 40ms")).ok());
         assert!(live.run(&command("expect @led1 lit")).ok(), "{held}");
-        assert!(live.run(&command("step 100ms")).ok());
+        assert!(live.run(&command("step 200ms")).ok());
         assert!(live.run(&command("expect @led1 off")).ok(), "{held}");
     }
-    let [down, up] = page_click(&mut live, "80ms");
-    assert_eq!(up - down, Duration::from_ms(80).as_ps());
+    let [down, up] = page_click(&mut live, "100ms");
+    assert_eq!(up - down, Duration::from_ms(100).as_ps());
     // The CLI's own release lands when it is sent.
     assert!(live.run(&command("step 200ms")).ok());
     assert!(live.run(&command("press @btn1")).ok());
@@ -624,6 +624,34 @@ fn quick_clicks_on_the_page_line_up_and_the_last_one_decides() {
     page(&mut live, "release");
     assert!(live.run(&command("step 100ms")).ok());
     assert_eq!(live.sample().unwrap().switches[0], 0);
+}
+
+/// A sketch that debounces for 50 ms with a `delay(10)` in its loop counts each quick click,
+/// wherever in its loop the first one lands.
+#[test]
+fn a_debounce_read_every_10_ms_counts_each_quick_click() {
+    for phase in ["1ms", "4ms", "7ms", "10ms"] {
+        let mut live = opened();
+        for _ in 0..3 {
+            page_click(&mut live, "0s");
+        }
+        assert!(live.run(&command(&format!("step {phase}"))).ok());
+        let (mut clicks, mut state, mut last, mut since) = (0, false, false, 0);
+        for pass in 0..60 {
+            let now = live.run(&command("expect @nano.D2 high")).ok();
+            if now != last {
+                since = pass;
+            }
+            // Five passes are 50 ms, and the sketch waits for more than that.
+            if pass - since > 5 && now != state {
+                state = now;
+                clicks += u32::from(now);
+            }
+            last = now;
+            assert!(live.run(&command("step 10ms")).ok());
+        }
+        assert_eq!(clicks, 3, "{phase}");
+    }
 }
 
 /// A page that goes while its click still waits its turn lets go after that click.
