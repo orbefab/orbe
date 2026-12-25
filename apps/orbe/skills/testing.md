@@ -65,7 +65,7 @@ A catalog switch bounces after each `press` and `release`, for the `bounce` its 
 
 ## Sessions
 
-`orbe open` starts a background process, and later commands talk to it. It ends on `orbe close`, or after 1 hour with no command while it is not playing. A page does not keep it alive.
+`orbe open` starts a background process, and later commands talk to it. It runs on after you finish. It ends on `orbe close`, 10 minutes after the last page closed and the last command ran, or after 1 hour with no command unless a page shows it playing.
 
 The session name comes from the project folder, the nearest one up with `orbe.jsonc`, else with `scene.jsonc`, so its `tests/` shares it. Outside a project it comes from the git repository's root, else the current folder. Another scene opened there gets a session of its own, and a command with no `--session` reaches the scene opened last. `--session <name>`, or `ORBE_SESSION=<name>`, picks another. `orbe close --all` closes this project's sessions and names those of other projects.
 

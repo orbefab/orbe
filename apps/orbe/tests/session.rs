@@ -1603,29 +1603,16 @@ fn an_idle_session_ends_after_its_timeout() {
     assert_eq!(run.json()["error"]["code"], "no_session");
 }
 
+/// Nobody sees a session play that no page shows, so its play is no use of it.
 #[test]
-fn a_playing_session_outlives_its_idle_timeout() {
+fn a_session_that_plays_with_no_page_ends_after_its_timeout() {
     let dir = project("open\n");
     let runtime = Runtime::new();
-    let run = runtime
-        .command(dir.path(), &["open", "--session", "idle"])
-        .env("ORBE_TEST_IDLE_TIMEOUT", "1s")
-        .output()
-        .unwrap();
+    let mut open = runtime.command(dir.path(), &["open"]);
+    let run = open.env("ORBE_TEST_IDLE_TIMEOUT", "1s").output().unwrap();
     assert_eq!(Run::new(run).code, 0);
-    runtime
-        .orbe(dir.path(), &["play", "--session", "idle"])
-        .ok();
-    std::thread::sleep(Duration::from_millis(3000));
-    let paused = runtime
-        .orbe(dir.path(), &["pause", "--session", "idle", "--json"])
-        .ok()
-        .json();
-    assert!(
-        paused["state"] == "paused" && ps(&paused["t_ms"]) > 0,
-        "play ran past the idle timeout: {paused}"
-    );
-    wait_until("the paused process ends", || runtime.daemons().is_empty());
+    runtime.orbe(dir.path(), &["play"]).ok();
+    wait_until("the process ends", || runtime.daemons().is_empty());
 }
 
 /// An app that runs each agent in a systemd scope ends everything in it with the agent.

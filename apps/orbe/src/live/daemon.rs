@@ -40,10 +40,12 @@ use super::{Ask, Request, read_line};
 use crate::render::{Render, RenderLabels, RenderPieces, RenderView};
 use crate::stall::{Look, Seams, Watch, Why};
 
-/// The process ends after this long with no command while it is not playing, page or not.
-/// The hour does not run during `play`. A tick can be late when the machine is busy,
-/// and that lateness is not an idle hour.
+/// The process ends after this long with no command, unless a page is open and it plays.
 const IDLE: Duration = Duration::from_secs(60 * 60);
+
+/// Once a page was open and the last one closed, the process ends this long after that or
+/// after the last command, whichever is later, playing or not.
+const LEFT: Duration = Duration::from_secs(10 * 60);
 
 /// A process with no scene open ends this long after it starts listening, however many
 /// commands reach it, so one that no `open` reached does not wait out the hour.
@@ -696,6 +698,10 @@ pub fn run(name: &Name) -> ExitCode {
     #[cfg(not(debug_assertions))]
     let idle = IDLE;
     #[cfg(debug_assertions)]
+    let left = test_duration("ORBE_TEST_LEFT_TIMEOUT").unwrap_or(LEFT);
+    #[cfg(not(debug_assertions))]
+    let left = LEFT;
+    #[cfg(debug_assertions)]
     let stall = test_duration("ORBE_TEST_STALL").unwrap_or(STALL);
     #[cfg(not(debug_assertions))]
     let stall = STALL;
@@ -758,7 +764,7 @@ pub fn run(name: &Name) -> ExitCode {
         scene_file: place.scene(name),
     };
     thread::spawn(move || accept(listener, &events, &reading, &closing));
-    let (why, unanswered) = serve(&mut held, &queue, idle, timer);
+    let (why, unanswered) = serve(&mut held, &queue, idle, left, timer);
     // Before `close` answers, so the next command reads them.
     held.gestures.left(None);
     if bound.is_some() && inode(&socket) == bound {
@@ -914,7 +920,8 @@ fn remove_state_if_empty(state: &Path) {
 }
 
 /// Runs jobs, viewers' commands and `play`'s ticks in order until a `close` closes the scene,
-/// or nothing comes for `idle` while it is not playing, even with a page connected. Before the first
+/// or nobody needs it: no command came for `idle`, or for `left` once the last page closed. A
+/// page that watches it play needs it. Before the first
 /// scene opens, every command but `open` gets `no_session` and changes nothing, and the process
 /// ends `UNOPENED` after it started. An `open` that fails while no scene is open ends it at
 /// once, and the socket is removed before the client reads the refusal, so a retry starts
@@ -925,26 +932,33 @@ fn serve(
     held: &mut Held,
     queue: &Receiver<Event>,
     idle: Duration,
+    left: Duration,
     timer: Sender<()>,
 ) -> (&'static str, Option<(Job, Reply)>) {
     let mut timer = Some(timer);
     let mut last = wall();
+    let mut had_page = false;
     loop {
+        let watched = !held.watchers.viewers.is_empty();
+        had_page |= watched;
         if held.next_tick().is_some_and(|at| at <= wall()) {
             held.tick();
-            last = wall();
+            // Nobody sees a session play that no page shows, so its ticks are no use of it.
+            if watched {
+                last = wall();
+            }
         }
-        // Armed while paused, including while a viewer is connected. A tab left open is not a
-        // command. A deadline taken from the last tick would already have passed when a busy
-        // machine delivers this thread late, and the session would end in the middle of `play`.
-        let quiet = (!held.live.playing()).then(|| last + idle);
+        // A tab left open on a paused session is not a command. One that shows it play has no
+        // deadline: one taken from the last tick would already have passed when a busy machine
+        // delivers this thread late, and the session would end in the middle of `play`.
+        let quiet = (!watched || !held.live.playing())
+            .then(|| last + if had_page && !watched { left } else { idle });
         let event = match [quiet, held.next_tick()].into_iter().flatten().min() {
             Some(at) => queue.recv_timeout(at.saturating_duration_since(wall())),
             None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match event {
             Ok(Event::Job(job)) => {
-                last = wall();
                 let reply = held.run(&job);
                 if let Data::Closed { .. } = reply.data {
                     return ("`orbe close` ended the session", Some((job, reply)));
@@ -969,10 +983,12 @@ fn serve(
                 if let Data::Opened { .. } = reply.data {
                     timer = None;
                 }
+                // After it ran, since a `step` can take longer than the wait.
+                last = wall();
             }
             Ok(Event::Viewer(viewer)) => {
-                last = wall();
                 held.viewer(viewer);
+                last = wall();
             }
             // A file that changed is no command, so the idle hour runs on.
             Ok(Event::Tested(look, message)) => {
@@ -1009,7 +1025,7 @@ fn unopened_timer(events: Sender<Event>, wait: Duration, reading: Arc<AtomicUsiz
     timer
 }
 
-/// `ORBE_TEST_IDLE_TIMEOUT`, which also caps `UNOPENED`, and `ORBE_TEST_READ_DELAY`, how long
+/// `ORBE_TEST_IDLE_TIMEOUT`, which also caps `UNOPENED`, `ORBE_TEST_LEFT_TIMEOUT`, and `ORBE_TEST_READ_DELAY`, how long
 /// the process waits before it reads its first connection's request. `ORBE_TEST_LISTEN_WAIT` is
 /// how long `open` waits for the process to listen. A release build has none of these switches.
 #[cfg(debug_assertions)]

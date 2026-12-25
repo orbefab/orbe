@@ -698,6 +698,33 @@ fn a_viewer_leaving_keeps_the_session_and_close_ends_the_rest() {
     wait_until("the session process ends", || gone(pid));
 }
 
+/// The wait after the last page starts again at each command, however long that one runs.
+#[test]
+fn a_session_plays_on_while_a_page_is_open_and_ends_a_while_after_the_last_one() {
+    let (runtime, dir, page) = (Runtime::new(), project("open\n"), page());
+    let mut open = runtime.command(dir.path(), &["open"]);
+    let open = open
+        .env("ORBE_TEST_IDLE_TIMEOUT", "1s")
+        .env("ORBE_TEST_LEFT_TIMEOUT", "1s")
+        .env("ORBE_TEST_SLICE_WALL", "15ms");
+    Run::new(open.output().unwrap()).ok();
+    let url = show(&runtime, dir.path(), page.path()).ok().stdout;
+    let past_the_wait = || std::thread::sleep(Duration::from_millis(1500));
+    let (killed, reloaded) = (Viewer::connect(&url), Viewer::connect(&url));
+    runtime.orbe(dir.path(), &["play"]).ok();
+    drop(killed);
+    past_the_wait();
+    reloaded.leave();
+    let last = Viewer::connect(&url);
+    past_the_wait();
+    drop(last);
+    let step = runtime.orbe(dir.path(), &["step", "150ms"]).ok();
+    // Over 1.5 s, past the wait.
+    assert!(step.stderr.starts_with("ran at 0.0"), "{}", step.stderr);
+    runtime.orbe(dir.path(), &["play"]).ok();
+    wait_until("the session ends", || runtime.daemons().is_empty());
+}
+
 #[test]
 fn a_viewer_that_dies_lets_go_of_what_only_it_held() {
     let runtime = Runtime::new();
