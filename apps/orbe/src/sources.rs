@@ -194,6 +194,14 @@ impl Folder {
         }
     }
 
+    /// Each file but the 3D models, by its path from the folder, with its bytes.
+    #[cfg(unix)]
+    pub(crate) fn sizes(&self) -> impl Iterator<Item = (&String, u64)> {
+        let models = |name: &str| kind(name) == "glb";
+        let files = self.files.iter().filter(move |(name, _)| !models(name));
+        files.map(|(name, (_, stamp))| (name, stamp.bytes))
+    }
+
     /// The tests `orbe test` runs in this project.
     pub(crate) fn tests(&self) -> impl Iterator<Item = &String> {
         self.files.keys().filter(|name| {

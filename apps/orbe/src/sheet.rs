@@ -245,6 +245,7 @@ fn draw(
         let file = folder.join(name);
         std::fs::write(&file, &picture.png)
             .map_err(|error| format!("cannot write `{}`: {error}", file.display()))?;
+        crate::log::picture(&file);
         drawn.push(Picture {
             section,
             title,

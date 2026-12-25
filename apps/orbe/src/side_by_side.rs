@@ -105,7 +105,7 @@ impl Runs {
             let end = move |stuck: Stuck| {
                 stuck.print(json);
                 crate::out::flush();
-                std::process::exit(i32::from(crate::FAILED));
+                std::process::exit(i32::from(crate::log::end(crate::FAILED)));
             };
             return Some(caught(&*self.run, at, Box::new(end)));
         }

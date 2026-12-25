@@ -4,7 +4,7 @@
 // value the drag has reached, not each step, so a fast drag neither drops nor repeats a step, and
 // the session turns a counted part toward that count at its own pace.
 
-import type { Command, LiveParam, Reply } from "./protocol";
+import type { Command, LiveParam, Ref, Reply } from "./protocol";
 import { clean, stepOf } from "./world";
 
 const TAU = 2 * Math.PI;
@@ -88,6 +88,9 @@ export class DialPacer {
   private wanted: number | null = null;
   private sent: number | null = null;
   private before: number | null = null;
+  private settles: (() => void)[] = [];
+  /** The value the last drag started from. */
+  from = 0;
   private busy = false;
   private sentAt = Number.NEGATIVE_INFINITY;
   /** The page's frame when the last reply came, from before that `set`. */
@@ -115,6 +118,7 @@ export class DialPacer {
    * from, which is the pending one when there is one. */
   start(shown: number): number {
     const { pending } = this;
+    this.from = pending ?? shown;
     if (pending !== null) return pending;
     this.sent = shown;
     this.before = shown;
@@ -133,7 +137,7 @@ export class DialPacer {
     return Math.max(0, this.sentAt + SET_MS - now);
   }
 
-  next(now: number): Command | null {
+  next(now: number): Extract<Command, { cmd: "set"; ref: Ref }> | null {
     if (this.waits(now) !== 0) return null;
     this.before = this.sent;
     this.sent = this.wanted;
@@ -163,6 +167,12 @@ export class DialPacer {
       if (this.wanted === this.sent) this.wanted = this.before;
       this.sent = this.before;
     }
+    if (this.pending === null) for (const settle of this.settles.splice(0)) settle();
+  }
+
+  /** Resolves once the session has the value a drag reached. */
+  settled(): Promise<void> {
+    return this.pending === null ? Promise.resolve() : new Promise((settle) => this.settles.push(settle));
   }
 }
 

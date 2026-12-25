@@ -368,7 +368,7 @@ fn write_state(path: &Path, state: State) -> io::Result<()> {
 
 /// `$XDG_CONFIG_HOME/orbe/count` when that is an absolute path. Otherwise
 /// `~/Library/Application Support/orbe/count` on macOS and `~/.config/orbe/count` elsewhere.
-fn state_path(var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+pub(crate) fn state_path(var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let nonempty = |key: &str| var(key).filter(|value| !value.is_empty());
     if let Some(dir) = nonempty("XDG_CONFIG_HOME") {
         let path = PathBuf::from(dir);
@@ -413,7 +413,7 @@ fn parse_day(text: &str) -> Option<i64> {
     (day_text(days) == text).then_some(days)
 }
 
-fn day_text(days: i64) -> String {
+pub(crate) fn day_text(days: i64) -> String {
     let (year, month, day) = civil_from_days(days);
     format!("{year:04}-{month:02}-{day:02}")
 }

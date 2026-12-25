@@ -544,7 +544,7 @@ export function SceneView({
       }
       const command = pacer.next(performance.now());
       if (command === null) return;
-      void send(command).then((reply) => {
+      void send({ ...command, drag: pacer.from }).then((reply) => {
         pacer.replied(reply, frame.current);
         pumpParam(pacer);
       });
@@ -659,6 +659,7 @@ export function SceneView({
       letGo: () => {
         lift();
         if (moved && control.kind === "stick" && control.stick.spring) want(control.stick.tilts.map(({ middle }) => middle));
+        if (moved) void Promise.all(pacers.map((pacer) => pacer.settled())).then(() => send({ cmd: "let_go" }));
       },
     });
     (event.target as Element).setPointerCapture(pointerId);

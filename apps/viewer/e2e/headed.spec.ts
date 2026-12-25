@@ -710,13 +710,19 @@ test.describe("live session", () => {
     await context.close();
   });
 
-  test("`orbe close` ends the page's session and the page says why", async () => {
+  test("`orbe close` ends the page's session, and the page says why and copies how to open it again", async () => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     const closed = orbe("close");
     await page.waitForSelector('[data-testid="closed"]', { timeout: 10_000 });
     expect({ ok: closed.ok, why: await textOf(page, "closed") }).toEqual({
       ok: true,
-      why: "the session ended: `orbe close` ended the session",
+      why:
+        "The simulation closedIt was closed with orbe close. Your project is saved." +
+        "To open it again, ask your agent, or run this in the project's folder:orbe open --headedCopy",
     });
     await shot(page, "headed-closed");
+    await page.click('[data-testid="closed"] button');
+    await page.waitForSelector('[data-testid="closed"] button:text-is("Copied")');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("orbe open --headed");
   });
 });

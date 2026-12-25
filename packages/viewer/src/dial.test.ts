@@ -118,6 +118,22 @@ describe("DialPacer", () => {
     expect(pacer.next(100)).toEqual({ cmd: "set", ref: "@pot1.position", value: 0.5 });
   });
 
+  test("a drag settles once the session has its last value", async () => {
+    const pacer = new DialPacer(POSITION);
+    pacer.start(0.5);
+    pacer.want(0.9);
+    pacer.next(0);
+    pacer.want(0.8);
+    let settled = false;
+    const settles = pacer.settled().then(() => (settled = true));
+    pacer.replied(ok);
+    await Promise.resolve();
+    expect([pacer.from, settled]).toEqual([0.5, false]);
+    pacer.next(100);
+    pacer.replied(ok);
+    await settles;
+  });
+
   test("the middle a stick springs back to goes even when the set before it is lost", () => {
     const pacer = new DialPacer(POSITION);
     pacer.start(0.5);

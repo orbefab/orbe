@@ -430,6 +430,7 @@ impl Live {
         Some(viewer::scene_message(
             &self.name,
             self.files.folder(Path::new(&open.scene)).as_deref(),
+            self.reopen.as_deref(),
             &open.channels.names,
             &world,
             &params,

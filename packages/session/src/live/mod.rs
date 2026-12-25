@@ -79,6 +79,8 @@ pub struct Live {
     files: Files,
     open: Option<Open>,
     stop: Option<(Duration, String)>,
+    /// The command that opens the scene again, which the page shows once the session closed.
+    pub reopen: Option<String>,
 }
 
 struct Open {
@@ -233,6 +235,7 @@ impl Live {
             files,
             open: None,
             stop: None,
+            reopen: None,
         }
     }
 

@@ -7,6 +7,9 @@ import type { SessionSource } from "./session";
 export interface Inbox {
   /** One message from the session. */
   message(message: FromSession): void;
+  /** The channel broke and is being opened again: the commands it left unanswered reject.
+   * False once the session closed, when there is nothing to open again. */
+  lost(): boolean;
   /** The channel ended without the session's own `closed`, with why. */
   drop(reason: string): void;
 }
@@ -79,11 +82,14 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
   const broadcast = (message: ToViewer) => {
     for (const listener of listeners) listener(message);
   };
+  const rejectWaiting = (reason: string) => {
+    for (const { reject } of waiting.values()) reject(new Error(reason));
+    waiting.clear();
+  };
   const end = (message: ClosedMessage) => {
     if (closed !== null) return;
     closed = message;
-    for (const { reject } of waiting.values()) reject(new Error(message.reason));
-    waiting.clear();
+    rejectWaiting(message.reason);
     broadcast(message);
   };
 
@@ -120,6 +126,10 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
           end(message);
           break;
       }
+    },
+    lost() {
+      if (closed === null) rejectWaiting("the connection to the session broke");
+      return closed === null;
     },
     drop(reason) {
       end({ type: "closed", reason });
