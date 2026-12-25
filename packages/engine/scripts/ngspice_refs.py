@@ -183,6 +183,10 @@ class RegulatorGround:
     ref: str
 
 
+class RegulatorBack(RegulatorGround):
+    """The ammeter of a linear regulator's reverse diode, from `out` to `in`."""
+
+
 def main(argv):
     check = "--check" in argv
     targets = [Path(a) for a in argv if a != "--check"]
@@ -510,6 +514,7 @@ def generate(example, version):
     gate = {}
     passed = {}
     grounded = {}
+    back = {}
     for variable, column in vectors.items():
         if transient and variable == "time":
             continue
@@ -526,14 +531,17 @@ def generate(example, version):
             gate[ref.ref] = column
         elif isinstance(ref, RegulatorPass):
             passed[ref.ref] = column
+        elif isinstance(ref, RegulatorBack):
+            back[ref.ref] = column
         elif isinstance(ref, RegulatorGround):
             grounded[ref.ref] = column
         else:
             values[ref] = column
     for stem, column in passed.items():
         ground = grounded[stem]
-        values[f"{stem}.iout"] = [-value for value in column]
-        values[f"{stem}.iin"] = [p + g for p, g in zip(column, ground, strict=True)]
+        diode = back.get(stem, [0.0] * len(column))
+        values[f"{stem}.iout"] = [d - p for p, d in zip(column, diode, strict=True)]
+        values[f"{stem}.iin"] = [p + g - d for p, g, d in zip(column, ground, diode, strict=True)]
     if transient:
         count = len(vectors["time"])
         values[f"#net.{netlist['ground']}"] = [0.0] * count
@@ -829,7 +837,7 @@ def translate_shape(title, netlist):
     coils = transient and has_inductor(netlist)
     zeners = any(p.get("kind") == "zener" for p in parts)
     regulators = any(p.get("kind") == "linear_regulator" for p in parts)
-    junctions = any(p.get("kind") in ("diode", "led", "zener") for p in parts)
+    junctions = any(p.get("kind") in ("diode", "led", "zener") or p.get("reverse_diode") for p in parts)
     cap_esrs = any(p.get("kind") == "capacitor" and p.get("series_resistance") is not None for p in parts)
     vs_rs = any(p.get("kind") == "voltage_source" and p.get("series_resistance") is not None for p in parts)
     if (transistors or has_inductor(netlist) or zeners or regulators) and any(
@@ -937,6 +945,10 @@ def translate_shape(title, netlist):
             mapping[f"i(bx_{name}_g)"] = None
             mapping[f"i(fx_{name})"] = None
             saves += [f"i(vx_{name})", f"i(vx_{name}_g)"]
+            if part.get("reverse_diode") is not None:
+                mapping[f"i(vx_{name}_r)"] = RegulatorBack(stem)
+                mapping[f"v(x_{name}_r)"] = None
+                saves.append(f"i(vx_{name}_r)")
         elif kind in ("diode", "led"):
             lines.append(f"d{name} {pins} dmod_{name}")
             params = (
@@ -1284,7 +1296,7 @@ def regulator_lines(name, part, node):
         f" - {rlim!r}*{knee!r}*sp(({current}-{ilim!r})/{knee!r})"
         f" + {1e9!r}*{1e-12!r}*sp(-{current}/{1e-12!r})"
     )
-    return [
+    lines = [
         f"bx_{name}_v x_{name} {gnd} v = {law}",
         f"vx_{name} x_{name} {out} dc 0",
         f"fx_{name} {inn} {gnd} vx_{name} 1",
@@ -1294,6 +1306,17 @@ def regulator_lines(name, part, node):
         ),
         f"vx_{name}_g {inn} x_{name}_g dc 0",
     ]
+    if (diode := part.get("reverse_diode")) is not None:
+        params = " ".join(
+            f"{key}={number(diode[field])}"
+            for key, field in (("is", "saturation_current"), ("n", "emission_coefficient"), ("rs", "series_resistance"))
+        )
+        lines += [
+            f"vx_{name}_r {out} x_{name}_r dc 0",
+            f"dx_{name}_r x_{name}_r {inn} dmodr_{name}",
+            f".model dmodr_{name} d ({params})",
+        ]
+    return lines
 
 
 def zener_breakdown(part):

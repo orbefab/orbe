@@ -39,7 +39,7 @@ A motor's speed stays within 0.07% of its value, and a decimal value inside a wa
 
 A net an ADC reads keeps its value to the microvolt. At every step the five ADC Blocks' nets moved by at most 9e-16 V, one rounding step at 5 V, and no printed value changed. Those nets are linear dividers and sources, which the solver solves exactly at any tolerance.
 
-No bar above that holds. The ATmega328P model converts `floor(Vin × 1024 / Vref)` in whole microvolts. `nano-joystick` at rest reads 2.380532 V of a 4.761064 V `AVCC`, exactly on the edge between codes 511 and 512, and its test expects `x=512`. A move of 1 µV down prints 511. `nano-thermistor` sits 0.005 LSB, 23 µV, from its next code.
+No bar above that holds. The ATmega328P model converts `floor(Vin × 1024 / Vref)` in whole microvolts. `nano-joystick` at rest reads 2.378144 V of a 4.756288 V `AVCC`, exactly on the edge between codes 511 and 512, and its test expects `x=511`. A move of 1 µV up prints 512. `nano-thermistor` sits 0.005 LSB, 23 µV, from its next code.
 
 ## The warning-time tolerance
 

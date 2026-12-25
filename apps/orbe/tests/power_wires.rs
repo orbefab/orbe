@@ -469,6 +469,7 @@ fn a_reversed_supply_hides_no_fault_it_did_not_cause() {
     for want in [
         "rating.supply_reversed: nano.VIN supply is reversed",
         "rating.voltage: nano.D2 reaches 12 V",
+        "rating.power: nano.regulator",
     ] {
         assert!(
             found.iter().any(|line| line.starts_with(want)),
@@ -492,14 +493,6 @@ fn a_reversed_module_is_one_problem_on_the_pin_the_maker_wired() {
         (on("lcd1602-i2c", i2c), "u.VCC"),
         (on("neopixel-ring-16", pixels), "u.5V"),
         (on("neopixel-stick-8", pixels), "u.5V"),
-        (
-            nano(
-                true,
-                r#", "bat": { "type": "barrel-jack-dc21", "voltage": 9 }"#,
-                r#"["bat.center", "nano.GND"], ["bat.sleeve", "nano.VIN"]"#,
-            ),
-            "nano.VIN",
-        ),
     ] {
         let found = problems(&dir);
         assert_eq!(found.len(), 1, "{pin}: {found:?}");

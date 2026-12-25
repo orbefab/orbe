@@ -74,6 +74,7 @@ pub struct Unsupplied {
 /// a resistor, a potentiometer, an inductor, a switch open or closed, a relay's contacts, a
 /// MOSFET either way, a BJT from emitter to collector (an NPN) or back (a PNP), a diode or
 /// an LED from cathode to anode, a Zener either way, a linear regulator from `out` to `in`,
+/// and from `in` to `out` through its reverse diode,
 /// and an op-amp from `gnd` to `out` and from `out` to `vcc`. A wire or contact is already one net. The walk never
 /// enters ground. It never crosses a chip's pins either: a chip fed only through a signal
 /// pin's protection diode is not supplied, since the engine leaves the diodes out and its
@@ -161,7 +162,8 @@ pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
 struct Ways {
     /// Each net's upstream neighbours.
     upstream: Vec<Vec<Way>>,
-    /// The same ways from their other end.
+    /// The same ways from their other end, but for the one back through a regulator. A supply
+    /// reversed on `in` pulls `out` down with it, never the other way round.
     downstream: Vec<Vec<Way>>,
     /// The `p` net of each source, with its scene part.
     sources: Vec<(usize, usize)>,
@@ -201,16 +203,16 @@ impl Ways {
                 part.model,
                 Model::Resistor(_) | Model::Inductor(_) | Model::Diode(_)
             );
+            let way = |to, ohm| Way {
+                to,
+                ohm,
+                passive,
+                top,
+            };
             let mut one = |from: usize, to: usize, ohm: f64| {
-                let way = |to| Way {
-                    to,
-                    ohm,
-                    passive,
-                    top,
-                };
                 let [from, to] = [from, to].map(|pin| nets[pin]);
-                upstream[from].push(way(to));
-                downstream[to].push(way(from));
+                upstream[from].push(way(to, ohm));
+                downstream[to].push(way(from, ohm));
             };
             let mut both = |a: usize, b: usize, ohm: f64| {
                 one(a, b, ohm);
@@ -248,7 +250,12 @@ impl Ways {
                 Model::Diode(_) => one(1, 0, 0.0),
                 Model::Led(_) => one(1, 0, f64::INFINITY),
                 // In, out, gnd.
-                Model::LinearRegulator(_) => one(1, 0, 0.0),
+                Model::LinearRegulator(regulator) => {
+                    one(1, 0, 0.0);
+                    if regulator.reverse_diode.is_some() {
+                        upstream[nets[0]].push(way(nets[1], 0.0));
+                    }
+                }
                 // In_p, in_n, out, vcc, gnd.
                 Model::OpAmp(_) => {
                     one(2, 3, 0.0);

@@ -1,7 +1,7 @@
 // The model's values and sources are the engine's LP2985-33, the legacy standard grade of
 // TI SLVS522S, from packages/engine/tests/circuits/atmega-board-button/netlist.json, part `reg_3v3`.
 {
-  "format": 14, "part": "lp2985-sot23-5", "version": "0.2.4", "title": "LP2985 3.3 V regulator, SOT-23-5", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "lp2985-sot23-5", "version": "0.2.5", "title": "LP2985 3.3 V regulator, SOT-23-5", "license": "MIT OR Apache-2.0",
   "summary": "TI LP2985-33, a fixed 3.3 V low-dropout regulator in SOT-23-5 for loads up to 150 mA.",
   "tags": ["regulator", "ldo", "sot-23", "power"],
   "docs": { "TI SLVS522S": "https://www.ti.com/lit/ds/symlink/lp2985.pdf" },
@@ -17,6 +17,11 @@
     "current_limit": { "value": 0.35, "unit": "A", "source": { "datasheet": { "doc": "TI SLVS522S", "at": "p7, legacy peak output current typical, VOUT at least VO(NOM) - 5%", "basis": "typical" } } },
     "quiescent_current": { "value": 6.5e-05, "unit": "A", "source": { "datasheet": { "doc": "TI SLVS522S", "at": "p6, legacy GND pin current typical at IOUT = 0", "basis": "typical" } } },
     "ground_current_ratio": { "value": 0.005233333333333334, "unit": "1", "source": { "closed_form": { "note": "p6 legacy GND pin current, 65 uA at 0 mA and 850 uA at 150 mA" } } },
+    "reverse_diode": {
+      "saturation_current": { "value": 1e-13, "unit": "A", "source": { "estimate": { "note": "Section 7.1.4: \"Reverse current flows through the intrinsic body diode of the pass transistor instead of the normal conducting channel.\" The sheet gives no forward curve, so this is a silicon junction, 0.63 V at 5 mA with the emission coefficient." } } },
+      "emission_coefficient": { "value": 1, "unit": "1", "source": { "estimate": { "note": "An ideal silicon junction. The sheet gives no forward curve." } } },
+      "series_resistance": { "value": 1.8, "unit": "ohm", "source": { "estimate": { "note": "The sheet gives none. The diode is the pass transistor's own, so this is about that transistor's dropout resistance." } } },
+    },
     "ratings": {
       "current": { "value": 0.15, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "TI SLVS522S", "at": "p4 section 5.3, output current maximum 150 mA", "basis": "max" } } },
       "power": { "value": 0.48685491723466406, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "closed_form": { "note": "(125 C - 25 C) / 205.4 C/W, p4 section 5.3 recommended junction and p5 section 5.4 legacy DBV RθJA, ambient 25 C" } } },

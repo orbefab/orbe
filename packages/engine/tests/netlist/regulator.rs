@@ -190,3 +190,18 @@ fn each_field_rejects_a_bad_value_and_the_wrong_unit() {
         }
     }
 }
+
+#[test]
+fn a_reverse_diode_follows_the_diode_rules_under_its_own_field() {
+    for (current, resistance, want) in [
+        ("1e-13", "0.0", "series_resistance positive"),
+        ("1.0", "0.05", "emission_coefficient finite_junction"),
+    ] {
+        let diode = format!(
+            r#""reverse_diode": {{ "saturation_current": {{ "value": {current}, "unit": "A" }},
+                "emission_coefficient": {{ "value": 1.0, "unit": "1" }}, "series_resistance": {{ "value": {resistance}, "unit": "ohm" }} }}, "ratings""#
+        );
+        let found = codes(&fitted().replace(r#""ratings""#, &diode)).join(" ");
+        assert_eq!(found.replace("netlist.value reverse_diode.", ""), want);
+    }
+}

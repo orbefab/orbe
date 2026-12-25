@@ -375,6 +375,8 @@ struct Recent {
 enum Read {
     /// A column of the row.
     Column(usize),
+    /// A regulator's `iout` column, for the current it gives. What flows back into it is no load.
+    Given(usize),
     /// Entry `k` of a gauge's currents.
     Gauge { gauge: usize, k: usize },
     /// Entry `k` of a relay's contact currents.
@@ -1095,7 +1097,12 @@ impl Ratings {
                     &mut watches,
                     kind,
                     quantity,
-                    Read::Column(column),
+                    match part.model {
+                        Model::LinearRegulator(_) if kind == RatingKind::Current => {
+                            Read::Given(column)
+                        }
+                        _ => Read::Column(column),
+                    },
                     rating,
                     default,
                     early,
@@ -2444,6 +2451,7 @@ impl Watch {
         step.cross(&mut self.flips, row, want, |at, row| {
             let magnitude = match read {
                 Read::Column(column) => row[column].get().abs(),
+                Read::Given(column) => (-row[column].get()).max(0.0),
                 Read::Gauge { gauge, k } => {
                     gauges.map_or(0.0, |gauges| gauges.current(gauge, k, at, row))
                 }
@@ -3449,6 +3457,7 @@ impl Watch {
 fn magnitude(watch: &Watch, step: &Step, row: &[Finite]) -> f64 {
     match watch.read {
         Read::Column(column) => row[column].get(),
+        Read::Given(column) => row[column].get().min(0.0),
         Read::Gauge { gauge, k } => step.chips[gauge].currents[k],
         Read::Contact { relay, k } => step.contacts[relay].currents[k],
     }
