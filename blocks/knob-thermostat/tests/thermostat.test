@@ -1,0 +1,48 @@
+# It joins the house's Wi-Fi and hears that the room is at 19.5. It is set to 19.0, so it rests:
+# the lights around the base are dim, and it tells the heating "off".
+open
+step --until network.mqtt home/room/heat off --timeout 5s
+step 300ms
+expect network contains "mqtt dial sub home/room/temperature"
+expect @dial.px1 rgb(16,22,34)
+expect @dial.lcd.screen shows tests/resting.screen
+# Four clicks of the ring ask for 21.0. It asks for heat over Wi-Fi, the lights turn orange, and
+# an orange arc runs from the room's dot to the dot you set.
+set @dial.detents 4
+step 900ms
+expect network.mqtt home/room/heat on
+expect @dial.px1 rgb(255,72,4)
+expect @dial.px2 rgb(255,72,4)
+expect @dial.px3 rgb(255,72,4)
+expect @dial.px4 rgb(255,72,4)
+expect @dial.px5 rgb(255,72,4)
+expect @dial.px6 rgb(255,72,4)
+expect @dial.px7 rgb(255,72,4)
+expect @dial.px8 rgb(255,72,4)
+expect @dial.px9 rgb(255,72,4)
+expect @dial.px10 rgb(255,72,4)
+expect @dial.px11 rgb(255,72,4)
+expect @dial.px12 rgb(255,72,4)
+expect @dial.lcd.screen pixel 190 29 rgb(255,105,16)
+expect @dial.lcd.screen shows tests/heating.screen
+# The room warms up to 21.0, and it stops asking.
+set network.mqtt.publish home/room/temperature 21.0
+step --until network.mqtt home/room/heat off --timeout 1s
+step 200ms
+expect @dial.px1 rgb(16,22,34)
+# Just under zero the room reads -0.5, with one minus sign, and it asks for heat again.
+set network.mqtt.publish home/room/temperature -0.5
+step --until network.mqtt home/room/heat on --timeout 1s
+step 200ms
+expect @dial.lcd.screen shows tests/below-zero.screen
+# The room's sensor drops out and says so. The thermostat never heats a room it knows nothing about.
+set network.mqtt.publish home/room/temperature unavailable
+step --until network.mqtt home/room/heat off --timeout 1s
+step 200ms
+expect @dial.px1 rgb(16,22,34)
+# The Wi-Fi goes down and comes back, and it joins again by itself.
+set network.aps.home.up false
+step 2s
+set network.aps.home.up true
+step --until @dial.wifi connected --timeout 15s
+expect no diagnostics

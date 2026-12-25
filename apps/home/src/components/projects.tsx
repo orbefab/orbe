@@ -2,8 +2,8 @@ import { cn, COLUMN, FOCUS } from "@orbe/brand/classes";
 import { Ring } from "@orbe/brand/mark";
 import { Picture } from "@orbe/brand/picture";
 import { useState } from "react";
-import { PROJECTS } from "../lib/orbe";
-import { Verdict } from "./controls";
+import { blockPage, PROJECTS } from "../lib/orbe";
+import { PillLink, Verdict } from "./controls";
 import { Title } from "./section";
 
 type Project = (typeof PROJECTS.items)[number];
@@ -17,7 +17,7 @@ export function Projects() {
       <Title>{PROJECTS.title}</Title>
       <div
         aria-live="polite"
-        className="relative mt-[22px] h-[640px] overflow-hidden rounded-3xl bg-screen text-screen-foreground shadow-window sm:max-lg:h-[680px] lg:mt-9 lg:h-[600px]"
+        className="relative mt-[22px] h-[720px] overflow-hidden rounded-3xl bg-screen text-screen-foreground shadow-window sm:max-lg:h-[720px] lg:mt-9 lg:h-[600px]"
         data-projects
       >
         {PROJECTS.items.map((project) => (
@@ -90,6 +90,9 @@ function ProjectView({ project, shown }: { project: Project; shown: boolean }) {
             </li>
           ))}
         </ul>
+        <PillLink className="mt-3 max-lg:py-[9px] lg:mt-[26px]" href={blockPage(project.block)} look="line">
+          {PROJECTS.play}
+        </PillLink>
       </div>
     </div>
   );

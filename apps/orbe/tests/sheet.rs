@@ -378,9 +378,8 @@ fn every_block_has_a_sheet() {
             sheet.jumpers
         );
         // A board that holds its own supply, such as a charger, names none.
-        if block != "knob-dial" {
-            assert!(!sheet.supplies.is_empty(), "{block} names no supply");
-        }
+        let inside = common::ON_THE_KNOB.contains(&block.as_str());
+        assert_eq!(sheet.supplies.is_empty(), inside, "{block}: its supplies");
         (block.clone(), sheet.placed.len(), sheet.supplies.len())
     });
     // What the command prints of two of them, one with two supplies and one with none.
@@ -396,12 +395,14 @@ fn every_block_has_a_sheet() {
         assert_eq!(count(&data["wiring"]["placed"]), *placed, "{block}: {data}");
         assert_eq!(count(&data["power"]["supplies"]), named, "{block}: {data}");
     }
-    let run = orbe(&["sheet", &scene("knob-dial"), "--only", "power"]);
-    assert!(
-        run.stdout.contains("each board's supply is inside it"),
-        "{}",
-        run.stdout
-    );
+    for block in common::ON_THE_KNOB {
+        let run = orbe(&["sheet", &scene(block), "--only", "power"]);
+        assert!(
+            run.stdout.contains("each board's supply is inside it"),
+            "{block}: {}",
+            run.stdout
+        );
+    }
 }
 
 /// A source feeds its `p` net. A cable's data pins and a battery's negative feed nothing,

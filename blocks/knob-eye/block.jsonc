@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add knob-eye` installs it into a project.
+{
+  "format": 1,
+  "block": "knob-eye",
+  "version": "0.1.0",
+  "title": "Robot's eye on a round knob display",
+  "summary": "Touch the glass and the eye looks at your finger. It blinks by itself, and turning the ring changes its color and the 12 lights around the base. A Guition JC3636K718 draws it on its round 360 x 360 screen.",
+  "board": "jc3636k718",
+  "tags": ["robot", "eye", "face", "animation", "touch", "knob", "round", "display", "ws2812", "esp32-s3", "psram"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

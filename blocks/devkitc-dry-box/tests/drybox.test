@@ -1,0 +1,36 @@
+# The air in the box is at 18 %. The screen says dry, in green, and the fan rests.
+open
+step --until serial contains "damp=18 fan=off" --timeout 3s
+step 100ms
+expect @lcd.display.screen shows tests/dry.screen
+expect @lcd.display.screen pixel 218 120 rgb(41,215,165)
+expect @fan.rpm < 1rpm
+# Someone puts in a damp spool, and the air goes to 52 %. The screen turns red and says too damp,
+# and the fan runs at full speed.
+set humidity 52
+step --until serial contains "damp=52 fan=on" --timeout 1s
+step 300ms
+expect @lcd.display.screen shows tests/damp.screen
+expect @lcd.display.screen pixel 218 120 rgb(255,69,57)
+expect @fan.rpm > 5000rpm
+# At 100 % the number is wider, and it still fits inside the arc, with its % sign beside it.
+set humidity 100
+step --until serial contains "damp=100 fan=on" --timeout 1s
+step 100ms
+expect @lcd.display.screen shows tests/full.screen
+# At 25 % the fan is still running, to finish the job.
+set humidity 25
+step --until serial contains "damp=25 fan=on" --timeout 1s
+step 300ms
+expect @fan.rpm > 5000rpm
+# At 19 % the box is dry again, and the fan stops.
+set humidity 19
+step --until serial contains "damp=19 fan=off" --timeout 1s
+step 1500ms
+expect @fan.rpm < 1rpm
+# It rests while the air is only a little damper, so it does not start and stop all the time.
+set humidity 30
+step --until serial contains "damp=30 fan=off" --timeout 1s
+step 300ms
+expect @fan.rpm < 1rpm
+expect no diagnostics

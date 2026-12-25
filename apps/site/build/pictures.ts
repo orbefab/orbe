@@ -50,6 +50,8 @@ export const MOMENT_OF: Readonly<Record<string, Partial<Moment>>> = {
   "nano-max7219-scroll": { atMs: 666 },
   // The clock's OLED stays dark until SNTP answers at 6.14 s, and its frame is lit by 6.22 s.
   "devkitc-wifi-ntp-clock": { atMs: 6300 },
+  // The thermostat hears the room's temperature over Wi-Fi at 2.2 s and has drawn it by 2.4 s.
+  "knob-thermostat": { atMs: 2500 },
   // The LED lights only while the button is down.
   "nano-button-led": { press: "@btn1" },
   "uno-button-led": { press: "@btn1" },

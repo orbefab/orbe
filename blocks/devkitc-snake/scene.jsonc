@@ -1,0 +1,40 @@
+// A pocket console for Snake: an ESP32-S3-DevKitC-1, a 1.3 inch color screen and a thumb stick,
+// all on 3.3 V. The board spans columns 1 to 22 with J1 in row h. The screen plugs into j23 to
+// j30 and hangs off that edge, and the stick lies beside it, so the player sits on that side.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "build/snake.ino.bin",
+      "partitions": "build/snake.ino.partitions.bin",
+    },
+    "usb": { "type": "usb-cable-micro-b" },
+    "lcd": { "type": "lcd-st7789-240x240" },
+    "stick": { "type": "joystick-ky023" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0], "rotate": [0, 0, 180] }, // so the player sits at the front
+    "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j2" },
+    "lcd": { "on": { "VCC": "bb.j23" } }, // GND in j24 and on to BL in j30
+    "stick": { "at": [10, -84, 0], "rotate": [0, 0, 270] },
+  },
+  "nets": { "GND": "board.GND" },
+  "wires": [
+    ["bb.i21", "bb.g23", { "color": "#d12b2b" }], // 3V3 to VCC
+    ["bb.j1", "bb.g24", { "color": "#161616" }], // GND to GND
+    ["bb.j6", "bb.g25", { "color": "#e67e22" }], // GPIO11 to DIN
+    ["bb.j5", "bb.g26", { "color": "#2980b9" }], // GPIO12 to CLK
+    ["bb.j7", "bb.h27", { "color": "#f1c40f" }], // GPIO10 to CS
+    ["bb.j19", "bb.h28", { "color": "#27ae60" }], // GPIO4 to DC
+    ["bb.j18", "bb.h29", { "color": "#8e44ad" }], // GPIO5 to RST
+    ["bb.j17", "bb.h30", { "color": "#7f8c8d" }], // GPIO6 to BL
+    ["bb.i1", "stick.GND", { "color": "#161616" }],
+    ["bb.i22", "stick.VCC", { "color": "#d12b2b" }],
+    ["bb.j16", "stick.VRX", { "color": "#2e8b57" }], // GPIO7
+    ["bb.j11", "stick.VRY", { "color": "#e07b24" }], // GPIO8
+    ["bb.j15", "stick.SW", { "color": "#2563eb" }], // GPIO15
+  ],
+}

@@ -1,0 +1,16 @@
+// A robot's eye on a Guition JC3636K718. The device holds everything the sketch drives: the round
+// touch screen, the ring that turns and the 12 lights around its base. Touch the glass at
+// @eye.tp, and turn the ring with @eye.detents.
+{
+  "format": 4,
+  "parts": {
+    "eye": {
+      "type": "jc3636k718",
+      "app": "build/eye.ino.bin",
+      "partitions": "build/eye.ino.partitions.bin",
+    },
+  },
+  "layout": {
+    "eye": { "at": [0, 0, 0], "rotate": [0, 0, 180] },
+  },
+}

@@ -1339,7 +1339,7 @@ test("every Block page shows its README, its summary and no install line", async
   await context.close();
 });
 
-test("the Blocks page starts with four Blocks, then shows every Block in its group once, with its boards and its wires", async ({ browser, host }) => {
+test("the Blocks page starts with the chosen Blocks, then shows every Block in its group once, with its boards and its wires", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/`);
@@ -1499,7 +1499,7 @@ test.describe("Blocks search", () => {
     await pick("Arduino");
     await page.getByRole("combobox", { name: "Kind of Block" }).selectOption("Wi-Fi");
     const answer = page.getByTestId("no-block");
-    await expect(answer).toContainText("An Arduino Nano or Uno has no Wi-Fi. There are 3 for ESP32-S3, which has it.");
+    await expect(answer).toContainText("An Arduino Nano or Uno has no Wi-Fi. There are 4 for ESP32-S3, which has it.");
     await expect(answer).not.toContainText("adapt");
     // A browser breaks a line at a hyphen, so the word is kept whole at every phone width.
     const before = page.viewportSize() ?? VIEW;

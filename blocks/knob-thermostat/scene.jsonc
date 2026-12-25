@@ -1,0 +1,21 @@
+// A thermostat on a Guition JC3636K718, an ESP32-S3 device with a round screen in a ring that
+// turns. The scene's network stands for the house: a Wi-Fi network and an MQTT broker, where a
+// sensor in the room says how warm it is on home/room/temperature, and the heating listens to
+// home/room/heat. Turn the ring with @dial.detents.
+{
+  "format": 4,
+  "parts": {
+    "dial": {
+      "type": "jc3636k718",
+      "app": "build/thermostat.ino.bin",
+      "partitions": "build/thermostat.ino.partitions.bin",
+    },
+  },
+  "layout": {
+    "dial": { "at": [0, 0, 0], "rotate": [0, 0, 180] },
+  },
+  "network": {
+    "aps": { "home": { "ssid": "orbe-lab", "password": "breadboard" } },
+    "mqtt": { "host": "mqtt.orbe.test", "retained": { "home/room/temperature": "19.5" } },
+  },
+}

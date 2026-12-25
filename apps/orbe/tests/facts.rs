@@ -242,7 +242,7 @@ fn the_facts_of_every_block_rebuild_its_circuit() {
     assert!(blocks.len() >= 42, "{blocks:?}");
     let wrong: Vec<String> = (common::in_parallel(&blocks, |block| match rebuild(block) {
         // The knob has its screen and its chip on one board, and no wire.
-        Ok(0) if block != "knob-dial" => Some(format!("{block}: no pin")),
+        Ok(0) if !common::ON_THE_KNOB.contains(&block.as_str()) => Some(format!("{block}: no pin")),
         Ok(_) => None,
         Err(error) => Some(error),
     })
