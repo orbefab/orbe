@@ -2,6 +2,7 @@
 //! every machine gives the same bits.
 
 use std::ops::{Add, Mul, Neg, Sub};
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct V3 {
@@ -285,6 +286,27 @@ pub(crate) fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
+/// [`linear_to_srgb`] of `c` as a byte, `c` below 0 as 0 and above 1 as 255. A picture asks
+/// this three times a pixel, so it looks `c` up among the least value of each byte.
+pub(crate) fn srgb_byte(c: f32) -> u8 {
+    static LEAST: LazyLock<[f32; 255]> = LazyLock::new(|| {
+        std::array::from_fn(|byte| {
+            // The floats from 0 to 1 sort as their bits do, so halve those.
+            let (mut lo, mut hi) = (0, 1.0f32.to_bits());
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if libm::roundf(linear_to_srgb(f32::from_bits(mid)) * 255.0) > byte as f32 {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            f32::from_bits(lo)
+        })
+    });
+    LEAST.partition_point(|&least| least <= c) as u8
+}
+
 pub(crate) fn luminance(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
@@ -358,5 +380,28 @@ pub(crate) fn union(boxes: &[Box3]) -> Box3 {
         }
     } else {
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture's pixels stay as they were only while each byte is the formula's.
+    #[test]
+    fn a_looked_up_byte_is_the_one_the_formula_gives() {
+        let formula = |c: f32| libm::roundf(linear_to_srgb(c.clamp(0.0, 1.0)) * 255.0) as u8;
+        // Across and beyond 0 to 1, and both sides of where each byte starts.
+        let steps = (0..=1.0f32.to_bits()).step_by(4093).map(f32::from_bits);
+        let edges = (0..=255u8).flat_map(|byte| {
+            let at = srgb_to_linear((f32::from(byte) - 0.5) / 255.0).to_bits();
+            (at.saturating_sub(64)..=at + 64).map(f32::from_bits)
+        });
+        for c in steps
+            .chain(edges)
+            .chain([-1.0, 2.0, f32::INFINITY, f32::NAN])
+        {
+            assert_eq!(srgb_byte(c), formula(c), "{c}");
+        }
     }
 }

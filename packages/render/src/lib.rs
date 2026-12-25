@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 pub use camera::View;
 use draw::Mesh;
-use math::{Box3, V3, linear_to_srgb, v3};
+use math::{Box3, V3, srgb_byte, v3};
 
 /// What the labels name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -359,9 +359,7 @@ fn labels(
     height: usize,
 ) -> Vec<Placed> {
     let shown = |name: &str| name.trim_start_matches('@').to_string();
-    let swatch = |c: [f32; 3]| {
-        Some(c.map(|v| libm::roundf(linear_to_srgb(v.clamp(0.0, 1.0)) * 255.0) as u8))
-    };
+    let swatch = |c: [f32; 3]| Some(c.map(srgb_byte));
     let mut out = Vec::new();
     match which {
         Labels::None => {}

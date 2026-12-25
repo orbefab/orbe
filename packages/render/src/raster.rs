@@ -5,7 +5,7 @@
 //! same scene gives the same bytes on every machine and thread count.
 
 use crate::draw::{Bloom, Drawn, Mesh};
-use crate::math::{M4, V3, hex_linear, linear_to_srgb, luminance, srgb_to_linear, union, v3};
+use crate::math::{M4, V3, hex_linear, luminance, srgb_byte, srgb_to_linear, union, v3};
 
 pub(crate) enum Proj {
     Persp {
@@ -30,6 +30,8 @@ pub(crate) struct Camera {
     pub(crate) proj: Proj,
     /// View to world.
     pub(crate) inv: M4,
+    /// The tangent of half a perspective camera's height angle, which every ray asks for.
+    tan_half: f64,
 }
 
 impl Camera {
@@ -40,6 +42,10 @@ impl Camera {
             target,
             inv: view.inverse_affine(),
             view,
+            tan_half: match proj {
+                Proj::Persp { fov_y, .. } => libm::tan(fov_y / 2.0),
+                Proj::Ortho { .. } => 0.0,
+            },
             proj,
         }
     }
@@ -48,12 +54,9 @@ impl Camera {
         let q = self.view.point(V3::of(p));
         match self.proj {
             Proj::Persp {
-                fov_y,
-                aspect,
-                near,
-                far,
+                aspect, near, far, ..
             } => {
-                let f = 1.0 / libm::tan(fov_y / 2.0);
+                let f = 1.0 / self.tan_half;
                 [
                     f / aspect * q.x,
                     f * q.y,
@@ -78,8 +81,8 @@ impl Camera {
     /// The world ray through the point at NDC (x, y).
     fn ray(&self, nx: f64, ny: f64) -> (V3, V3) {
         match self.proj {
-            Proj::Persp { fov_y, aspect, .. } => {
-                let t = libm::tan(fov_y / 2.0);
+            Proj::Persp { aspect, .. } => {
+                let t = self.tan_half;
                 (
                     self.eye,
                     self.inv.dir(v3(nx * t * aspect, ny * t, -1.0)).norm(),
@@ -1016,7 +1019,7 @@ fn srgb8(p: [f32; 4]) -> [u8; 4] {
         } else {
             0.0
         };
-        out[c] = libm::roundf(linear_to_srgb(straight) * 255.0) as u8;
+        out[c] = srgb_byte(straight);
     }
     out[3] = libm::roundf(a * 255.0) as u8;
     out

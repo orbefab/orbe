@@ -667,8 +667,7 @@ impl Ink {
 
 /// A wire's colour as a label's edge. A white one draws grey, since white on paper shows none.
 fn edge_colour(hex: &str) -> [u8; 3] {
-    let c = hex_linear(hex)
-        .map(|v| libm::roundf(crate::math::linear_to_srgb(v.clamp(0.0, 1.0)) * 255.0) as u8);
+    let c = hex_linear(hex).map(crate::math::srgb_byte);
     if c.iter().map(|&v| u32::from(v)).sum::<u32>() > 690 {
         [150, 152, 158]
     } else {
