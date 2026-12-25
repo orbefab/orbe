@@ -355,6 +355,10 @@ pub fn run_with(
         }
     }
     seen.extend(with_test_near(live.seen(&expected), &mut test_near));
+    if let Some(seen) = seen.last_mut() {
+        let after = lines.last().map_or(0, |line| line.number);
+        seen.not_reached = live.aimed(parsed[after..].iter().flatten().flatten());
+    }
     let refused = if lines.is_empty() {
         Some(live.refuse(Error::new(
             Code::Usage,
