@@ -37,6 +37,10 @@ mod draw;
 mod facts;
 #[cfg(unix)]
 mod live;
+#[cfg(unix)]
+mod log;
+#[cfg(not(unix))]
+#[path = "log/off_unix.rs"]
 mod log;
 mod out;
 mod pack;

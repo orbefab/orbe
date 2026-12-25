@@ -195,6 +195,7 @@ impl Folder {
     }
 
     /// Each file but the 3D models, by its path from the folder, with its bytes.
+    #[cfg(unix)]
     pub(crate) fn sizes(&self) -> impl Iterator<Item = (&String, u64)> {
         let models = |name: &str| kind(name) == "glb";
         let files = self.files.iter().filter(move |(name, _)| !models(name));

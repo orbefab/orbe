@@ -5,6 +5,7 @@
 //! can move the cursor, recolour the terminal or reorder a line.
 
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::Mutex;
 
@@ -174,10 +175,11 @@ fn spill(dir: &std::path::Path, command: &str, text: &str) -> std::io::Result<st
     let path = dir.join(&name);
     let partial = dir.join(format!(".{name}.part"));
     let _ = std::fs::remove_file(&partial);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(if command == "log" { 0o600 } else { 0o666 })
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    open.mode(if command == "log" { 0o600 } else { 0o666 });
+    let written = open
         .open(&partial)
         .and_then(|mut file| {
             file.write_all(text.as_bytes())?;
