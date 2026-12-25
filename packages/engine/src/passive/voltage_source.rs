@@ -15,7 +15,8 @@ use crate::netlist::json::{
 use crate::netlist::{
     Conduction, Kind, LevelField, NetId, Schedule, Serial, SerialField, Value, Waveform,
 };
-use crate::newton::Side;
+use crate::chip::{sigmoid, softplus};
+use crate::newton::{RELTOL, Side, VNTOL};
 
 /// Voltage source, with an optional series resistance. With none, `V(p) - V(n) = voltage`.
 /// With one, `V(p) - V(n) = voltage + series_resistance * i`, where `i` enters `p` and leaves `n`.
@@ -29,6 +30,9 @@ pub struct VoltageSource {
     /// Ohm, greater than 0. Output/series resistance in series with `voltage`. `None` is an ideal
     /// voltage source.
     pub series_resistance: Option<Value>,
+    /// Ampere, greater than 0. The current out of `p` that the source holds under any heavier
+    /// load, while its voltage falls, as a USB port's power switch does. `None` gives any current.
+    pub current_limit: Option<Value>,
     /// Ampere, greater than 0: the most the supply delivers, which bounds `i`. `None` when the
     /// part has no `ratings` object or its `current` is `null`.
     pub max_current: Option<Rating>,
@@ -36,7 +40,28 @@ pub struct VoltageSource {
 
 impl VoltageSource {
     pub const PINS: [&'static str; 2] = ["p", "n"];
+
+    /// How far the terminal voltage sits over `voltage` at `i` into `p`, and its slope in ohm.
+    fn drop(&self, i: f64) -> (f64, f64) {
+        let rs = self.series_resistance.as_ref().map_or(0.0, |r| r.si.get());
+        let Some(limit) = &self.current_limit else {
+            return (rs * i, rs);
+        };
+        let limit = limit.si.get();
+        let knee = LIMIT_FRACTION * limit;
+        let slope = LIMIT_HEADROOM / limit;
+        let over = (-i - limit) / knee;
+        (
+            rs * i - slope * knee * softplus(over),
+            rs + slope * sigmoid(over),
+        )
+    }
 }
+
+/// The current limit's knee as a share of the limit.
+const LIMIT_FRACTION: f64 = 1e-3;
+/// The current limit's slope past its knee times the limit, volt.
+const LIMIT_HEADROOM: f64 = 500.0;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +72,9 @@ pub(crate) struct WireVoltageSource {
     /// Absent on an ideal voltage source.
     #[serde(default)]
     series_resistance: Option<WireValue>,
+    /// Absent on a source that gives any current.
+    #[serde(default)]
+    current_limit: Option<WireValue>,
     /// Optional, so a source written before sources had ratings keeps its meaning.
     #[serde(default)]
     ratings: Option<WireVoltageSourceRatings>,
@@ -75,6 +103,7 @@ pub(crate) fn resolve_voltage_source(
         pins,
         voltage,
         series_resistance,
+        current_limit,
         ratings,
         ..
     } = wire;
@@ -101,16 +130,21 @@ pub(crate) fn resolve_voltage_source(
             resolve_value(part_ref, "series_resistance", "ohm", true, ohms, out).map(Some)
         }
     };
+    let current_limit = match current_limit {
+        None => Some(None),
+        Some(amps) => resolve_value(part_ref, "current_limit", "A", true, amps, out).map(Some),
+    };
     let max_current = match ratings {
         None => Some(None),
         Some(ratings) => resolve_rating(part_ref, "ratings.current", "A", ratings.current, out),
     };
-    match (pins, voltage, series_resistance, max_current) {
-        (Some(pins), Some(voltage), Some(series_resistance), Some(max_current)) => {
+    match (pins, voltage, series_resistance, current_limit, max_current) {
+        (Some(pins), Some(voltage), Some(series_resistance), Some(current_limit), Some(max_current)) => {
             Some(VoltageSource {
                 pins,
                 voltage,
                 series_resistance,
+                current_limit,
                 max_current,
             })
         }
@@ -137,6 +171,20 @@ impl Kind for VoltageSource {
     #[inline]
     fn stamp(&self, stamp: &mut Stamp<'_>) {
         let volts = stamp.conditions.level(&self.voltage);
+        if self.current_limit.is_some() {
+            let i = stamp.prior().branch(0);
+            let (drop, ohm) = self.drop(i);
+            stamp.branch_current(self.pins[0], self.pins[1], 0);
+            stamp.branch_row(
+                self.pins[0],
+                self.pins[1],
+                0,
+                -ohm,
+                1.0,
+                volts * stamp.conditions.source_scale + drop - ohm * i,
+            );
+            return;
+        }
         match &self.series_resistance {
             None => stamp.voltage_source(self.pins[0], self.pins[1], 0, volts),
             Some(r) => {
@@ -153,11 +201,24 @@ impl Kind for VoltageSource {
         }
     }
     fn reads_iterate(&self) -> bool {
-        false
+        self.current_limit.is_some()
     }
     fn initial(&self, _out: &mut [f64]) {}
-    fn update(&self, _probe: &Probe<'_>, _prior: &[f64], _next: &mut [f64]) -> Update {
+    fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
+        let _ = (probe, prior, next);
         Update::default()
+    }
+    fn stamp_settled(
+        &self,
+        before: &Probe<'_>,
+        after: &Probe<'_>,
+        _prior: &[f64],
+        _next: &[f64],
+    ) -> bool {
+        let (old, new) = (before.branch(0), after.branch(0));
+        let ((was, ohm), (now, _)) = (self.drop(old), self.drop(new));
+        let v = after.v(self.pins[0]) - after.v(self.pins[1]);
+        (now - (was + ohm * (new - old))).abs() <= RELTOL * v.abs() + VNTOL
     }
     fn dc_paths(&self) -> &'static [(usize, usize)] {
         &[(0, 1)]
