@@ -237,7 +237,8 @@ fn samples() -> Vec<Diagnostic> {
             first: Time::from_ps(8_500),
             over_ps: Some(2_000),
         }),
-        Diagnostic::RatingSupplyReversed(ReversedExcursion {
+        Diagnostic::RatingSupplyReversed(Box::new(ReversedExcursion {
+            source: None,
             pin: Ref::Pin(name("u1"), name("VCC")),
             floor: -0.3,
             voltage: -4.76,
@@ -246,7 +247,7 @@ fn samples() -> Vec<Diagnostic> {
             over_ps: Some(2_000),
             rated: true,
             blocked: false,
-        }),
+        })),
         Diagnostic::RegulatorCurrentLimit(CurrentLimitExcursion {
             pin: Ref::Pin(name("u1"), name("out")),
             limit: 0.03,

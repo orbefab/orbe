@@ -503,6 +503,28 @@ fn a_reversed_module_is_one_problem_on_the_pin_the_maker_wired() {
     }
 }
 
+/// USB feeds VIN back through the regulator and holds it over ground, and the overloads that
+/// follow come after the battery the maker turned around.
+#[test]
+fn a_backwards_battery_on_vin_is_named_first_on_usb() {
+    let parts = r#", "bat": { "type": "battery-9v" }, "d": { "type": "diode-1n4007" }, "sw": { "type": "tactile-switch-6mm" }, "jack": { "type": "barrel-jack-dc21", "voltage": 9 }"#;
+    let found = |wires: &str| problems(&nano(true, parts, wires));
+    let named = |line: &&String| line.contains("supply_reversed");
+    let backwards = found(r#"["bat.neg", "nano.VIN"], ["bat.pos", "nano.GND"]"#);
+    let want = "rating.supply_reversed: nano.VIN supply is reversed: bat is wired backwards";
+    assert!(backwards[0].starts_with(want), "{backwards:#?}");
+    assert_eq!(backwards.iter().filter(named).count(), 1, "{backwards:#?}");
+    // The right way round, kept out by a diode, kept out by an open switch, and beside another.
+    for wires in [
+        r#"["bat.pos", "nano.VIN"], ["bat.neg", "nano.GND"]"#,
+        r#"["bat.neg", "d.anode"], ["d.cathode", "nano.VIN"], ["bat.pos", "nano.GND"]"#,
+        r#"["bat.neg", "sw.a"], ["sw.b", "nano.VIN"], ["bat.pos", "nano.GND"]"#,
+        r#"["bat.pos", "nano.VIN"], ["bat.neg", "nano.GND"], ["jack.center", "nano.VIN"], ["jack.sleeve", "nano.GND"]"#,
+    ] {
+        assert_eq!(found(wires).iter().find(named), None, "{wires}");
+    }
+}
+
 /// A sound build has no problem, however its power comes in.
 #[test]
 fn a_sound_build_is_quiet_however_it_is_powered() {

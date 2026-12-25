@@ -2944,6 +2944,11 @@ pub enum Diagnostic {
     /// [`rating.voltage`](#ratingvoltage) checks a pin. A supply between the floor and 0.1 V is
     /// off, and does not warn. A part whose supply and ground share a net has no supply here.
     ///
+    /// A steady source wired backwards, its `n` to the pin and its `p` to the pin's ground, warns at
+    /// any voltage, since another supply may hold the pin up, as USB does through a board's
+    /// regulator. It counts through wires, coils, a battery's own resistance and resistors up to
+    /// 1 ohm. Behind a switch, a diode or a transistor the pin's voltage alone tells.
+    ///
     /// A chip whose two supply wires are swapped has every signal under its ground pin, so this one
     /// warning stands for the rest. It covers the other supply pins of the same chip and of the chips
     /// behind the same input of its scene part, so a module's regulator input stands for the chip
@@ -2958,7 +2963,7 @@ pub enum Diagnostic {
     /// is the floor, `rated` whether the part rates it, and `voltage` the lowest voltage the pin reached, at `peak_ps`. `blocked` is true for a
     /// module with a diode in series with its supply pin, an `hc_sr501`. No current passes there,
     /// so the message says the part does not work.
-    RatingSupplyReversed(ReversedExcursion),
+    RatingSupplyReversed(Box<ReversedExcursion>),
     /// A linear regulator was held at its current limit and its output sagged.
     ///
     /// Refs is the regulator's output pin, `#<part>.pin.out`. `t_ps` is the first time the
@@ -3368,6 +3373,8 @@ pub struct SupplyExcursion {
 pub struct ReversedExcursion {
     /// `#<part>.pin.<pin>`.
     pub pin: Ref,
+    /// The supply wired backwards, when something else held the pin over its floor.
+    pub source: Option<Ref>,
     /// The lowest voltage the pin may take, in V, below 0.
     pub floor: f64,
     /// The part rates `floor`. Otherwise it is orbe's own, for a part that rates none.
@@ -6073,6 +6080,7 @@ fn supply_reversed(
 ) -> String {
     let ReversedExcursion {
         pin,
+        source,
         floor,
         voltage,
         over_ps,
@@ -6081,6 +6089,14 @@ fn supply_reversed(
         ..
     } = excursion;
     let pin = namer(pin);
+    if let Some(source) = source {
+        return format!(
+            "{pin} supply is reversed: {} is wired backwards, its - on this pin and its + on ground, while another supply holds the pin at {} V{}",
+            namer(source),
+            significant_text(*voltage),
+            for_time(time, *over_ps)
+        );
+    }
     let floor = significant_text(*floor);
     let floor = if *rated {
         format!("its {floor} V floor")
