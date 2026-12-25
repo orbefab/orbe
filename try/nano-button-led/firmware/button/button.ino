@@ -9,10 +9,12 @@ void setup() {
 }
 
 void loop() {
+  bool lit = false;
   buttonState = digitalRead(buttonPin);
   if (buttonState == HIGH) {
     digitalWrite(ledPin, HIGH);
-  } else {
+    lit = true;
+  } else if (!lit) {
     digitalWrite(ledPin, LOW);
   }
 }

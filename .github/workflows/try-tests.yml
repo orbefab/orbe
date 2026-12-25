@@ -32,8 +32,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: arduino/setup-arduino-cli@v2
+      - uses: actions/cache@v6
+        with:
+          path: ~/.arduino15/internal
+          key: try-esp32-${{ hashFiles('try/esp32-button-led/firmware/button/sketch.yaml') }}
       - run: arduino-cli compile --output-dir try/esp32-button-led/build try/esp32-button-led/firmware/button
-      - run: rm -rf ~/.arduino15/staging ~/.arduino15/tmp && du -sh ~/.arduino15 && tar -C ~ --zstd -cf - .arduino15 | wc -c
       - uses: orbefab/orbe@try/tests-on-github
         with:
           project: try/esp32-button-led
@@ -60,27 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: pipx run platformio run -d try/esp32-button-led-pio
-      - run: rm -rf ~/.platformio/.cache && du -sh ~/.platformio && tar -C ~ --zstd -cf - .platformio | wc -c
       - uses: orbefab/orbe@try/tests-on-github
         with:
           project: try/esp32-button-led-pio
           version: 1.0.0
-
-  pictures:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-      - name: Ways to show a picture in a summary
-        run: |
-          sh scripts/install.sh --version 1.0.0 --dir "$RUNNER_TEMP"
-          "$RUNNER_TEMP/orbe" draw try/nano-button-led/scene.jsonc --view angle --width 360 --out small.png || true
-          {
-            echo "Inside the page:"
-            echo
-            echo "<img alt=\"inside the page\" src=\"data:image/png;base64,$(base64 -w0 small.png)\">"
-            echo
-            echo "From the repo:"
-            echo
-            echo "![from the repo](https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/try/circuit.png)"
-          } >>"$GITHUB_STEP_SUMMARY"

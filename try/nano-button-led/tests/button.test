@@ -1,4 +1,4 @@
-# Pressing the button lights the LED, and releasing it turns the LED off.
+# Pressing the button lights the LED, and it stays lit after the release.
 open
 step 100ms
 expect @led1 off
@@ -7,5 +7,5 @@ step --until @led1 lit --timeout 50ms
 expect @nano.D13 high
 release @btn1
 step 50ms
-expect @led1 off
+expect @led1 lit
 expect no diagnostics
