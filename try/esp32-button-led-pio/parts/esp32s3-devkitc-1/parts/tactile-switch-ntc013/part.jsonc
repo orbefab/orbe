@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "part": "tactile-switch-ntc013",
+  "version": "0.2.3",
+  "title": "Tactile switch, NTC013, 4.2 x 3.2",
+  "summary": "N&H Technology NTC013 SMT tact switch, 4.2 x 3.2 x 2.5 mm, with a 160 gf press.",
+  "tags": ["switch", "button", "tactile", "smt"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "N&H Technology NTC013 series, drawing 20170417": "https://www.nh-technology.de/T-Mec/PDF/Series_TC/NTC013.pdf" },
+  "real": {
+    "maker": "N&H Technology",
+    "number": "NTC013-AT1J-A160T",
+    "datasheet": "N&H Technology NTC013 series, drawing 20170417"
+  },
+  "pins": { "a": [1, 2], "b": [3, 4] },
+  "params": {
+    "bounce": { "unit": "s", "default": "2ms", "sets": "/bounce/window" },
+    "max_bounces": { "unit": "1", "default": 2, "sets": "/bounce/max_bounces" }
+  },
+  "model": {
+    "kind": "switch",
+    "on_resistance": {
+      "value": 0.5,
+      "unit": "ohm",
+      "source": {
+        "datasheet": {
+          "doc": "N&H Technology NTC013 series, drawing 20170417",
+          "at": "Contact Resistance, 500 mOhm maximum",
+          "basis": "max"
+        }
+      }
+    },
+    "off_resistance": {
+      "value": 100000000.0,
+      "unit": "ohm",
+      "source": {
+        "datasheet": {
+          "doc": "N&H Technology NTC013 series, drawing 20170417",
+          "at": "Insulation Resistance, 100 MOhm minimum at DC 500 V",
+          "basis": "min"
+        }
+      }
+    },
+    "initial": "open",
+    "events": [],
+    "bounce": null,
+    "ratings": {
+      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady resistive load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "N&H Technology NTC013 series, drawing 20170417", "at": "Rating (max) DC16V 50mA", "basis": "max" } } },
+      "voltage": { "value": 16.0, "unit": "V", "source": { "datasheet": { "doc": "N&H Technology NTC013 series, drawing 20170417", "at": "Rating (max) DC16V 50mA", "basis": "max" } } }
+    }
+  },
+  "facts": {
+    "bounce_time": { "value": 2, "unit": "ms", "source": { "estimate": { "note": "The NTC013 sheet gives no bounce time. 2 ms is orbe's figure for a switch whose sheet gives none." } } }
+  },
+  "controls": { "press": { "input": "contact", "joint": "plunger" } },
+  "joints": {
+    "plunger": {
+      "node": "button",
+      "slide": [0, 0, -1],
+      "range": {
+        "value": 0.2,
+        "unit": "mm",
+        "source": {
+          "datasheet": {
+            "doc": "N&H Technology NTC013 series, drawing 20170417",
+            "at": "Stroke 0.2 ± 0.1 mm",
+            "basis": "nominal"
+          }
+        }
+      }
+    }
+  }
+}

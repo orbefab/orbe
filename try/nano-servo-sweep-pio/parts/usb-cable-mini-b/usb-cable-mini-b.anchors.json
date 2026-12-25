@@ -1,0 +1,11 @@
+{
+  "part": "usb-cable-mini-b",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "contact-1", "also": [], "at": [5.2, 1.6, 15.5], "axis": [1.0, 0.0, 0.0], "kind": "pad"},
+    {"lead": 2, "node": "contact-2", "also": [], "at": [5.2, 0.8, 15.5], "axis": [1.0, 0.0, 0.0], "kind": "pad"},
+    {"lead": 3, "node": "contact-3", "also": [], "at": [5.2, 0.0, 15.5], "axis": [1.0, 0.0, 0.0], "kind": "pad"},
+    {"lead": 4, "node": "contact-4", "also": [], "at": [5.2, -0.8, 15.5], "axis": [1.0, 0.0, 0.0], "kind": "pad"},
+    {"lead": 5, "node": "contact-5", "also": [], "at": [5.2, -1.6, 15.5], "axis": [1.0, 0.0, 0.0], "kind": "pad"}
+  ]
+}

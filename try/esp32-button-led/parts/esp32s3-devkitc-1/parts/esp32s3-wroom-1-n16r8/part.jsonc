@@ -1,0 +1,139 @@
+// ESP32-S3-WROOM-1-N16R8. Pin numbers and names are Table 3-1 of the
+// ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8. Leads 1, 40 and 41 are GND
+// (pin 41 is the EPAD). 3V3 joins the chip's VCC, the power inputs of
+// Table 2-11, and not VDD_SPI. EN joins CHIP_PU.
+// Figure 8-1 (page 39, rev V1.4) puts C6 (10 uF), C7 (1 uF), C8 (0.1 uF),
+// C3 (1 uF), C2 (10 nF), C10 (0.1 uF) and C15 (0.1 uF) on VDD33 to GND,
+// and C9 (0.1 uF) on VDD3P3 (pins 2 and 3) to GND past L1 (2.0 nH). Since
+// u1.VCC merges all power inputs of Table 2-11 and L1 is omitted, all
+// eight rail capacitors sit between 3V3 and GND. C13 (0.1 uF) and C14
+// (1 uF) sit on VDD_SPI, which the chip model does not simulate.
+// Table 1-1: this ordering is 16 MB quad SPI flash and 8 MB octal SPI PSRAM.
+// Note 4: the PSRAM is in the chip package. The features list names a 40 MHz
+// crystal. Figure 8-1 labels Y1 40 MHz, ±10 ppm, and does not name its package,
+// so no crystal part is placed. The kind models the flash and no PSRAM.
+// GPIO26 to GPIO32 stay unwired: Table 3-1 does not bring them out. GPIO33 and
+// GPIO34 are not castellations. IO35 to IO37 are pins 28 to 30, and note b says
+// they are connected to the octal PSRAM and are not available.
+{
+  "format": 7,
+  "part": "esp32s3-wroom-1-n16r8",
+  "version": "0.2.9",
+  "title": "ESP32-S3-WROOM-1-N16R8",
+  "summary": "Espressif ESP32-S3-WROOM-1-N16R8 module, 18 x 25.5 mm: an ESP32-S3 with 16 MB of flash, 8 MB of octal PSRAM and a PCB antenna.",
+  "tags": ["microcontroller", "esp32-s3", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8": "https://www.espressif.com/sites/default/files/documentation/esp32-s3-wroom-1_wroom-1u_datasheet_en.pdf",
+    "ESP32-S3 Series Datasheet v2.2": "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf"
+  },
+  "real": { "maker": "Espressif", "number": "ESP32-S3-WROOM-1-N16R8", "datasheet": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8" },
+  "uses": { "capacitor-0603": "0.2.0", "esp32s3-qfn56": "0.2.8" },
+  "params": {
+    "app": {},
+    "partitions": {}
+  },
+  "parts": {
+    "u1": { "type": "esp32s3-qfn56", "app": { "param": "app" }, "partitions": { "param": "partitions" } },
+    "c2": { "type": "capacitor-0603", "capacitance": { "value": 1e-8, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C2, 10nF, VDDA (VDD33) to GND", "basis": "nominal" } } } },
+    "c3": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C3, 1uF, VDDA (VDD33) to GND", "basis": "nominal" } } } },
+    "c6": { "type": "capacitor-0603", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C6, 10uF, VDD33 to GND", "basis": "nominal" } } } },
+    "c7": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C7, 1uF, VDD33 to GND", "basis": "nominal" } } } },
+    "c8": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C8, 0.1uF, VDD33 to GND", "basis": "nominal" } } } },
+    "c9": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C9, 0.1uF, VDD3P3 to GND", "basis": "nominal" } } } },
+    "c10": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C10, 0.1uF, VDD3P3_CPU (VDD33) to GND", "basis": "nominal" } } } },
+    "c15": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8", "at": "Figure 8-1, C15, 0.1uF, VDD3P3_RTC (VDD33) to GND", "basis": "nominal" } } } }
+  },
+  "wires": [
+    ["GND", "u1.GND", { "kind": "trace" }],
+    ["3V3", "u1.VCC", { "kind": "trace" }],
+    ["3V3", "c2.a", { "kind": "trace" }],
+    ["GND", "c2.b", { "kind": "trace" }],
+    ["3V3", "c3.a", { "kind": "trace" }],
+    ["GND", "c3.b", { "kind": "trace" }],
+    ["3V3", "c6.a", { "kind": "trace" }],
+    ["GND", "c6.b", { "kind": "trace" }],
+    ["3V3", "c7.a", { "kind": "trace" }],
+    ["GND", "c7.b", { "kind": "trace" }],
+    ["3V3", "c8.a", { "kind": "trace" }],
+    ["GND", "c8.b", { "kind": "trace" }],
+    ["3V3", "c9.a", { "kind": "trace" }],
+    ["GND", "c9.b", { "kind": "trace" }],
+    ["3V3", "c10.a", { "kind": "trace" }],
+    ["GND", "c10.b", { "kind": "trace" }],
+    ["3V3", "c15.a", { "kind": "trace" }],
+    ["GND", "c15.b", { "kind": "trace" }],
+    ["EN", "u1.CHIP_PU", { "kind": "trace" }],
+    ["IO0", "u1.GPIO0", { "kind": "trace" }],
+    ["IO1", "u1.GPIO1", { "kind": "trace" }],
+    ["IO2", "u1.GPIO2", { "kind": "trace" }],
+    ["IO3", "u1.GPIO3", { "kind": "trace" }],
+    ["IO4", "u1.GPIO4", { "kind": "trace" }],
+    ["IO5", "u1.GPIO5", { "kind": "trace" }],
+    ["IO6", "u1.GPIO6", { "kind": "trace" }],
+    ["IO7", "u1.GPIO7", { "kind": "trace" }],
+    ["IO8", "u1.GPIO8", { "kind": "trace" }],
+    ["IO9", "u1.GPIO9", { "kind": "trace" }],
+    ["IO10", "u1.GPIO10", { "kind": "trace" }],
+    ["IO11", "u1.GPIO11", { "kind": "trace" }],
+    ["IO12", "u1.GPIO12", { "kind": "trace" }],
+    ["IO13", "u1.GPIO13", { "kind": "trace" }],
+    ["IO14", "u1.GPIO14", { "kind": "trace" }],
+    ["IO15", "u1.GPIO15", { "kind": "trace" }],
+    ["IO16", "u1.GPIO16", { "kind": "trace" }],
+    ["IO17", "u1.GPIO17", { "kind": "trace" }],
+    ["IO18", "u1.GPIO18", { "kind": "trace" }],
+    ["IO19", "u1.GPIO19", { "kind": "trace" }],
+    ["IO20", "u1.GPIO20", { "kind": "trace" }],
+    ["IO21", "u1.GPIO21", { "kind": "trace" }],
+    ["IO35", "u1.GPIO35", { "kind": "trace" }],
+    ["IO36", "u1.GPIO36", { "kind": "trace" }],
+    ["IO37", "u1.GPIO37", { "kind": "trace" }],
+    ["IO38", "u1.GPIO38", { "kind": "trace" }],
+    ["IO39", "u1.GPIO39", { "kind": "trace" }],
+    ["IO40", "u1.GPIO40", { "kind": "trace" }],
+    ["IO41", "u1.GPIO41", { "kind": "trace" }],
+    ["IO42", "u1.GPIO42", { "kind": "trace" }],
+    ["IO45", "u1.GPIO45", { "kind": "trace" }],
+    ["IO46", "u1.GPIO46", { "kind": "trace" }],
+    ["IO47", "u1.GPIO47", { "kind": "trace" }],
+    ["IO48", "u1.GPIO48", { "kind": "trace" }],
+    ["RXD0", "u1.GPIO44", { "kind": "trace" }],
+    ["TXD0", "u1.GPIO43", { "kind": "trace" }]
+  ],
+  // The datasheet does not locate the chip or passives inside the shield.
+  // The QFN and the eight 3V3 rail capacitors sit on the module's 0.8 mm
+  // PCB (Figure 10-1), under the shield (x in [-7.9, 7.9], y in [-11.7, 5.9]).
+  "layout": {
+    "u1": { "at": [0, 0, 0.8] },
+    "c2": { "at": [-4.5, -6.0, 0.8] },
+    "c3": { "at": [-1.5, -6.0, 0.8] },
+    "c6": { "at": [1.5, -6.0, 0.8] },
+    "c7": { "at": [4.5, -6.0, 0.8] },
+    "c8": { "at": [-4.5, -8.0, 0.8] },
+    "c9": { "at": [-1.5, -8.0, 0.8] },
+    "c10": { "at": [1.5, -8.0, 0.8] },
+    "c15": { "at": [4.5, -8.0, 0.8] }
+  },
+  "pins": {
+    "GND": [1, 40, 41],
+    "3V3": [2],
+    "EN": [3],
+    "IO4": [4], "IO5": [5], "IO6": [6], "IO7": [7],
+    "IO15": [8], "IO16": [9], "IO17": [10], "IO18": [11], "IO8": [12],
+    "IO19": [13], "IO20": [14], "IO3": [15], "IO46": [16],
+    "IO9": [17], "IO10": [18], "IO11": [19], "IO12": [20], "IO13": [21], "IO14": [22],
+    "IO21": [23], "IO47": [24], "IO48": [25], "IO45": [26], "IO0": [27],
+    "IO35": [28], "IO36": [29], "IO37": [30],
+    "IO38": [31], "IO39": [32], "IO40": [33], "IO41": [34], "IO42": [35],
+    "RXD0": [36], "TXD0": [37], "IO2": [38], "IO1": [39]
+  },
+  "not_simulated": [
+    { "what": "IO35, IO36 and IO37", "pins": ["IO35", "IO36", "IO37"], "why": "On the real N16R8 these pins belong to the octal PSRAM, and the simulation leaves them unconnected." },
+    { "what": "PSRAM", "why": "The real N16R8 has 8 MB of octal PSRAM, and the simulated module has none, so an app built with PSRAM=opi stops at boot with chip.flash_command." },
+    { "what": "GPIOs the module does not bring out", "why": "The real module keeps some chip pins inside for its flash and PSRAM, and the simulation leaves those pins unconnected." },
+    { "what": "crystal, flash, PSRAM and RF passives", "why": "The real module carries a crystal, RF matching parts and supply filters, and the simulated module runs from a fixed 40 MHz clock without them." },
+    { "what": "flash and PSRAM current", "why": "The real module's flash and octal PSRAM draw supply current of their own, and the simulated module draws only the chip's." },
+    { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." }
+  ]
+}

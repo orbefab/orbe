@@ -1,0 +1,18 @@
+// The 5 V a USB host port puts on VBUS, inside each USB cable part. Unlisted: a cable wires it
+// to its plug's VBUS and GND, so a scene gets it by mating a cable into a board's socket.
+{
+  "format": 5, "part": "usb-host-5v", "version": "0.1.0", "title": "USB host port 5 V (internal)", "license": "MIT OR Apache-2.0",
+  "summary": "Unlisted 5 V VBUS source of the USB host port at the far end of a USB cable part.",
+  "tags": ["usb", "host", "5v", "power"],
+  "docs": { "USB 2.0 specification": null },
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": "USB 2.0 specification" },
+  "pins": { "VBUS": [1], "GND": [2] },
+  "model": {
+    "kind": "voltage_source",
+    "voltage": { "value": 5.0, "unit": "V", "source": { "datasheet": { "doc": "USB 2.0 specification", "at": "VBUS nominal 5.0 V, the center of the high-power range 4.75 V to 5.25 V", "basis": "nominal" } } },
+    // The current is the host's, out of VBUS. A board is a high-power function, which may draw
+    // 500 mA once configured. A port's over-current protection removes power somewhere above that.
+    "ratings": { "current": { "value": 0.5, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "USB 2.0 specification", "at": "Table 7-7, page 178: ICCHPF, High-power Function (in), 500 mA max. Section 7.2.1 calls a unit load an absolute maximum, not an average over time.", "basis": "max" } } } },
+    "pins": { "p": "VBUS", "n": "GND" },
+  },
+}

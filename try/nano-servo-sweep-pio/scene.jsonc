@@ -1,0 +1,28 @@
+// An SG90 on a Nano. D9 is the signal. The servo stands beside the breadboard, past the
+// Y and Z rails, and its connector faces the board. Three jumpers run from the connector:
+// SIGNAL to j4, the column of D9, VCC to the + rail at Y5 and GND to the - rail at Z7.
+// The rails on that side take 5V and GND from the Nano's side at column 20.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": ".pio/build/nano/firmware.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
+    "servo": { "type": "servo-sg90" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "servo": { "at": [-26.67, 86, 0], "rotate": [0, 0, 90] },
+  },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }],
+    ["bb.a14", "bb.X14", { "color": "#161616" }],
+    ["bb.W20", "bb.Y20", { "color": "#d12b2b" }],
+    ["bb.X20", "bb.Z20", { "color": "#161616" }],
+    ["bb.Z7", "servo.GND", { "color": "#161616" }],
+    ["bb.Y5", "servo.VCC", { "color": "#d12b2b" }],
+    ["bb.j4", "servo.SIGNAL", { "color": "#f28c1c" }],
+  ],
+}

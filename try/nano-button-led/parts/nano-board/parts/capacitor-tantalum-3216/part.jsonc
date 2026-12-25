@@ -1,0 +1,45 @@
+{
+  "format": 4, "part": "capacitor-tantalum-3216", "version": "0.2.4", "title": "Capacitor, 3216 tantalum", "license": "MIT OR Apache-2.0",
+  "summary": "Polarized 3216 (3.2 x 1.6 mm) tantalum chip capacitor, with a stripe marking the anode. Set its capacitance.",
+  "tags": ["capacitor", "tantalum", "polarized", "smd"],
+  "docs": { "KEMET T491, case A": null },
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": "KEMET T491, case A" },
+  "pins": { "pos": [1], "neg": [2] },
+  "params": {
+    "capacitance": { "unit": "F", "required": true, "example": 1e-5, "sets": "/capacitance" },
+    "initial": { "unit": "V", "default": null, "sets": "/initial" },
+  },
+  "model": {
+    "kind": "capacitor",
+    "pins": { "a": "pos", "b": "neg" },
+    "series_resistance": {
+      "value": 3.0,
+      "unit": "ohm",
+      "source": {
+        "datasheet": {
+          "doc": "KEMET T491, case A",
+          "at": "T491A106M016AT, the 10 µF 16 V case A the Nano's bulk capacitors match. ESR 3.0 ohm maximum at 100 kHz, 25 °C. This is that 100 kHz maximum, not the dissipation factor at 120 Hz. It does not change when the capacitance param does.",
+          "basis": "max"
+        }
+      }
+    },
+    "ratings": {
+      "reverse_voltage": {
+        "value": 2.4,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "KEMET T491, case A",
+            "at": "Reverse Voltage: a transient reverse voltage of 15% of rated voltage at 25 °C, 5% at 85 °C, or 1% at 125 °C is allowed for a short period, and never continuously. This model is the 16 V part at 25 °C, so 15% of 16 V, 2.4 V.",
+            "basis": "absolute_max"
+          }
+        }
+      }
+    }
+  },
+  "not_simulated": [
+    { "what": "power-on surge", "why": "Without `\"initial\": \"0V\"` it starts a run charged, so what it draws at power-on is not in the run." },
+    { "what": "held reverse voltage", "why": "A real tantalum tolerates reverse voltage only briefly, and the simulation does not warn on a small reverse voltage held for long." },
+    { "what": "ESR versus capacitance", "why": "A real tantalum's series resistance depends on its value, and the simulated one keeps the 10 uF figure at any capacitance." },
+  ],
+}

@@ -1,0 +1,65 @@
+// Tower Pro SG90, the 9 g micro servo in Arduino starter kits. The mechanical travel the
+// model follows is the measured 0.5 ms at 0° to 2.4 ms at 180°. The Luxorparts sheet says
+// 1 ms is 0°, 1.5 ms is 90° and 2 ms is 180°. Tower Pro's page gives the 4.8 V speed and the
+// 1 µs dead band. Luxorparts gives that speed and 0.10 s per 60° at 6 V. SunFounder's SF0180
+// specification gives the currents. Luxorparts runs it from 4.8 V to 6 V, the 6 V maximum here.
+// The control board is an AA51880, whose sheet lists 4.8 V to 7 V under its absolute maximum
+// ratings. 4tronix lists the lowest supply cited, 3.0 V, the minimum here.
+// The shape follows Tower Pro's SG90 drawing: a 22.2 x 11.8 mm case, ears 32.2 mm end to end
+// with their underside 16 mm up, and 31 mm to the top of the horn. The lead ends in a 3-pin
+// female connector, so the servo stands beside the breadboard and jumpers reach its pins.
+{
+  "format": 14,
+  "part": "servo-sg90",
+  "version": "0.4.6",
+  "title": "SG90 micro servo",
+  "summary": "9 g 180° micro servo (0.12 s/60° at 4.8 V, starts at 90°). 0.5–2.4 ms pulses span 0°–180°, clamping past stops; shaft holds its angle when pulses stop.",
+  "tags": ["servo", "sg90", "motor", "pwm", "hobby", "starter"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Tower Pro SG90 Analog": "https://towerpro.com.tw/product/sg90-analog/",
+    "Tower Pro SG90 datasheet, with the drawing": "https://tams.informatik.uni-hamburg.de/lehre/2023ss/vorlesung/es/doc/sg90.pdf",
+    "Components101, SG90 pinout and drawing": "https://components101.com/motors/servo-motor-basics-pinout-datasheet",
+    "Luxorparts SG90 datasheet, Kjell 87897": "https://www.kjell.com/globalassets/mediaassets/701916_87897_datasheet_en.pdf",
+    "SunFounder SF0180 electrical specification": "https://www.sunfounder.com/products/sf0180-servo-motor",
+    "SunFounder SG90, operating angle": "https://www.sunfounder.com/products/sg90-micro-digital-servo",
+    "Arduino forum, servo pulse widths": "https://forum.arduino.cc/t/servo-pulse-widths/286525",
+    "DroneBot Workshop, ESP32 servo": "https://dronebotworkshop.com/esp32-servo/",
+    "Last Minute Engineers, ESP32 servo": "https://lastminuteengineers.com/esp32-servo-motor-tutorial/",
+    "Agamem AA51880 servo controller": "http://www.projects.scorchingbay.nz/dokuwiki/_media/electronic/datasheet/agamem/aa51880.pdf",
+    "4tronix SG90, operating voltage": "https://shop.4tronix.co.uk/products/sg90-9g-micro-servo"
+  },
+  "real": { "maker": "Tower Pro", "number": "SG90", "datasheet": "Tower Pro SG90 Analog" },
+  "buy": [
+    { "seller": "The Pi Hut", "url": "https://thepihut.com/products/towerpro-servo-motor-sg90-analog", "checked": "2026-12-17" }
+  ],
+  "pins": { "GND": [1], "VCC": [2], "SIGNAL": [3] },
+  // Components101, SG90 pinout, Servo Motor Wire Configuration: 1 brown, 2 red, 3 orange.
+  "marks": [{ "what": "brown wire", "pin": "GND" }, { "what": "red wire", "pin": "VCC" }, { "what": "orange wire", "pin": "SIGNAL" }],
+  "model": {
+    "kind": "sg90",
+    "input_threshold": {
+      "low": { "value": 0.3, "unit": "1", "source": { "estimate": { "note": "The AA51880 sheet lists no VIN threshold. 0.3 of the supply is the low, under the high." } }, "typical": { "value": 0.4, "unit": "1", "source": { "estimate": { "note": "No sheet gives a switch point, so orbe takes the midpoint of the estimated low of 0.3 of the supply and high of 0.5 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The AA51880 sheet lists no VIN threshold. ESP32 boards drive the signal from a 3.3 V GPIO while the motor runs from 5 V, as in the Last Minute Engineers and DroneBot Workshop ESP32 servo pages. 0.5 of the supply is 3.0 V at the 6 V sheet maximum and 2.5 V at 5 V, so a 3.3 V high clears it." } }, "typical": { "value": 0.4, "unit": "1", "source": { "estimate": { "note": "No sheet gives a switch point, so orbe takes the midpoint of the estimated low of 0.3 of the supply and high of 0.5 of the supply, rising and falling alike." } } } }
+    },
+    "ratings": {
+      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "4tronix SG90, operating voltage", "at": "Operating voltage, from 3.0 V, the lowest minimum among the cited sheets", "basis": "min" } }, "typical": { "value": 3.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
+      "supply_max": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "Luxorparts SG90 datasheet, Kjell 87897", "at": "page 1, Operating voltage, 4.8-6 V. Tower Pro gives its torque and speed at 4.8 V and 6 V too.", "basis": "max" } } },
+      "supply_voltage": { "value": 7.0, "unit": "V", "source": { "datasheet": { "doc": "Agamem AA51880 servo controller", "at": "page 3, ABSOLUTE MAXIMUM RATINGS, Vcc supply voltage, 4.8~7 V", "basis": "absolute_max" } } }
+    },
+    "pins": { "VCC": "VCC", "GND": "GND", "SIGNAL": "SIGNAL" }
+  },
+  "readings": {
+    "angle": { "of": "angle" }
+  },
+  "joints": {
+    "horn": { "node": "horn", "turn": [0, 0, -1], "range": { "value": 180, "unit": "deg" }, "by": "angle" }
+  },
+  "not_simulated": [
+    { "what": "load and stall", "why": "A real SG90 slows and stalls under load, and nothing pushes on the simulated shaft, so it never stalls." },
+    { "what": "pulse width", "why": "Real SG90s differ in the pulse widths that reach each end, and the simulated one uses one fixed measured range." },
+    { "what": "speed off the two cited points", "why": "A real SG90's speed depends on its supply and load, and the simulated one follows the sheets' speeds at 4.8 V and 6 V and slows below that." },
+    { "what": "supply below 3.0 V", "why": "A real SG90 browns out, resets and jitters when its supply sags below about 3 V, and the simulated servo holds its shaft still." },
+    { "what": "pulses from an ESP32-S3 RMT", "why": "An ESP32-S3 RMT pulse train arrives whole, not as edges; a level past VIH or VIL on SIGNAL warns and the servo ignores the pulses." }
+  ]
+}

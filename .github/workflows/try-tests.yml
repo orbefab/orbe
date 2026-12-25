@@ -1,0 +1,86 @@
+# Runs the action over the projects in try/, on this branch only.
+name: try tests
+
+on:
+  push:
+    branches:
+      - try/tests-on-github
+
+permissions:
+  contents: read
+
+env:
+  DO_NOT_TRACK: "1"
+  ORBE_NO_COUNT: "1"
+
+jobs:
+  nano:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: arduino/setup-arduino-cli@v2
+      - run: arduino-cli compile --output-dir try/nano-button-led/build try/nano-button-led/firmware/button
+      - uses: orbefab/orbe@try/tests-on-github
+        with:
+          project: try/nano-button-led
+          version: 1.0.0
+
+  esp32:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: arduino/setup-arduino-cli@v2
+      - run: arduino-cli compile --output-dir try/esp32-button-led/build try/esp32-button-led/firmware/button
+      - run: rm -rf ~/.arduino15/staging ~/.arduino15/tmp && du -sh ~/.arduino15 && tar -C ~ --zstd -cf - .arduino15 | wc -c
+      - uses: orbefab/orbe@try/tests-on-github
+        with:
+          project: try/esp32-button-led
+          version: 1.0.0
+
+  nano-platformio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: try-pio-nano-${{ hashFiles('try/nano-servo-sweep-pio/platformio.ini') }}
+      - run: pipx run platformio run -d try/nano-servo-sweep-pio
+      - uses: orbefab/orbe@try/tests-on-github
+        with:
+          project: try/nano-servo-sweep-pio
+          version: 1.0.0
+
+  esp32-platformio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx run platformio run -d try/esp32-button-led-pio
+      - run: rm -rf ~/.platformio/.cache && du -sh ~/.platformio && tar -C ~ --zstd -cf - .platformio | wc -c
+      - uses: orbefab/orbe@try/tests-on-github
+        with:
+          project: try/esp32-button-led-pio
+          version: 1.0.0
+
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Ways to show a picture in a summary
+        run: |
+          sh scripts/install.sh --version 1.0.0 --dir "$RUNNER_TEMP"
+          "$RUNNER_TEMP/orbe" draw try/nano-button-led/scene.jsonc --view angle --width 360 --out small.png || true
+          {
+            echo "Inside the page:"
+            echo
+            echo "<img alt=\"inside the page\" src=\"data:image/png;base64,$(base64 -w0 small.png)\">"
+            echo
+            echo "From the repo:"
+            echo
+            echo "![from the repo](https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/try/circuit.png)"
+          } >>"$GITHUB_STEP_SUMMARY"

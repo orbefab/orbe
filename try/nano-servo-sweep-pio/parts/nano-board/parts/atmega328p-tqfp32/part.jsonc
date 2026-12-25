@@ -1,0 +1,87 @@
+// The model's values and sources are the engine's ATmega328P values, from
+// packages/engine/tests/circuits/atmega-board-button/netlist.json, part `mcu`. The ratings
+// cite DS40002061B §29.1 directly, and `active_current` and `reset_current` cite its pages.
+{
+  "format": 14, "part": "atmega328p-tqfp32", "version": "0.2.7", "title": "ATmega328P, TQFP-32", "license": "MIT OR Apache-2.0",
+  "summary": "ATmega328P-AU in a 7 x 7 mm TQFP-32: an 8-bit AVR microcontroller with 32 KB of flash. The dot marks the lead-1 corner.",
+  "tags": ["microcontroller", "avr", "tqfp"],
+  "docs": {
+    "DS40002061B": "https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega48A-PA-88A-PA-168A-PA-328-P-DS-DS40002061B.pdf",
+    "avr-1.8.6 boards.txt": null,
+  },
+  "real": { "maker": "Microchip", "number": "ATmega328P-AU", "datasheet": "DS40002061B" },
+  "pins": {
+    "PD3": [1], "PD4": [2], "GND": [3, 5, 21], "VCC": [4, 6], "PB6": [7], "PB7": [8], "PD5": [9], "PD6": [10],
+    "PD7": [11], "PB0": [12], "PB1": [13], "PB2": [14], "PB3": [15], "PB4": [16], "PB5": [17], "AVCC": [18],
+    "ADC6": [19], "AREF": [20], "ADC7": [22], "PC0": [23], "PC1": [24], "PC2": [25], "PC3": [26], "PC4": [27],
+    "PC5": [28], "PC6": [29], "PD0": [30], "PD1": [31], "PD2": [32],
+  },
+  "params": {
+    "firmware": { "file": "hex", "as": "text", "required": true, "example": "example.hex", "sets": "/firmware" },
+    // What the boot section holds, with the high fuse Arduino's boards.txt (avr 1.8.6) burns beside
+    // it: `uno` is `uno.bootloader.high_fuses=0xDE` and `nano` is
+    // `nano.menu.cpu.atmega328.bootloader.high_fuses=0xDA`, each with
+    // `optiboot/optiboot_atmega328.hex`. Both program BOOTRST, so the reset vector is the boot
+    // section (Table 27-13). `none` leaves BOOTRST unprogrammed, as a chip programmed over ICSP.
+    "bootloader": {
+      "default": "none",
+      "choices": {
+        "none": { "sets": { "/fuses/high": 223 } },
+        "uno": { "sets": { "/fuses/high": 222, "/bootloader": "optiboot" } },
+        "nano": { "sets": { "/fuses/high": 218, "/bootloader": "optiboot" } },
+      },
+    },
+  },
+  "model": {
+    "kind": "atmega328p",
+    // What each pin adds to a line's load in the edge check. It never enters the solver.
+    "pin_capacitance": { "value": 1e-11, "unit": "F", "source": { "datasheet": { "doc": "DS40002061B", "at": "Table 29-14, Two-wire Serial Bus Requirements, p. 317: Ci, capacitance for each I/O pin, 10 pF maximum. The sheet gives no typical value, so orbe uses this maximum", "basis": "max" } } },
+    "clock_hz": { "value": 16000000, "unit": "Hz", "source": { "datasheet": { "doc": "avr-1.8.6 boards.txt", "at": "f_cpu 16000000, the resonator CSTCE16M0V53-R0 frequency the runtime programs", "basis": "nominal" } } },
+    // Low 0xFF and extended 0xFD are what boards.txt burns on the Uno and the Nano: the low-power
+    // crystal with SUT 11, whose start from reset is 16K CK + 14 CK + 65 ms (Table 9-4), and
+    // brown-out at 2.7 V.
+    "fuses": { "low": 255, "high": 223, "extended": 253 },
+    // The supply rises at 0 ps, so the start from reset and the bootloader run before the sketch.
+    "start": "power_on",
+    "output": {
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "Figure 31-355", "basis": "typical" } } },
+      "high_resistance": { "value": 25.0, "unit": "ohm", "source": { "datasheet": { "doc": "DS40002061B", "at": "Figure 31-355", "basis": "typical" } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "Figure 31-353", "basis": "typical" } } },
+      "low_resistance": { "value": 25.0, "unit": "ohm", "source": { "datasheet": { "doc": "DS40002061B", "at": "Figure 31-353", "basis": "typical" } } },
+    },
+    "pull_up_resistance": { "value": 35714.0, "unit": "ohm", "source": { "datasheet": { "doc": "DS40002061B", "at": "Figure 31-348", "basis": "typical" } } },
+    "reset_pull_up_resistance": { "value": 46296.0, "unit": "ohm", "source": { "datasheet": { "doc": "DS40002061B", "at": "Figure 31-351", "basis": "typical" } } },
+    "leakage_resistance": { "value": 5500000.0, "unit": "ohm", "source": { "closed_form": { "note": "DS40002061B Table 30-1: IIL and IIH at most 1 uA at VCC = 5.5 V, so 5.5 V / 1 uA" } } },
+    "input_threshold": {
+      "low": { "value": 0.42, "unit": "1", "source": { "datasheet": { "doc": "DS40002061B", "at": "Figure 31-357", "basis": "typical" } } },
+      "high": { "value": 0.52, "unit": "1", "source": { "datasheet": { "doc": "DS40002061B", "at": "Figure 31-356", "basis": "typical" } } },
+    },
+    "reset_threshold": {
+      "low": { "value": 0.42, "unit": "1", "source": { "datasheet": { "doc": "DS40002061B", "at": "Figure 31-360", "basis": "typical" } } },
+      "high": { "value": 0.44, "unit": "1", "source": { "datasheet": { "doc": "DS40002061B", "at": "Figure 31-359", "basis": "typical" } } },
+    },
+    "pins": { "GND_8": "GND", "GND_22": "GND" },
+    "active_current": { "value": 0.0114, "unit": "A", "source": { "closed_form": { "note": "DS40002061B page 502, Figure 31-333, Active Supply Current vs. Frequency: 9.6 mA on the 5.0 V curve at 16 MHz, measured with every PRR bit set. The Arduino core leaves PRR at its reset value 0x00, so the seven modules it gates draw 18.3 % more, page 506, Table 31-16: 9.6 mA x 1.183" } } },
+    "reset_current": { "value": 0.002, "unit": "A", "source": { "datasheet": { "doc": "DS40002061B", "at": "page 525, Figure 31-377, Reset Supply Current vs. Frequency: about 2.0 mA on the 5.0 V curve at 16 MHz", "basis": "typical" } } },
+    "ratings": {
+      "pin_current": { "value": 0.04, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: DC Current per I/O Pin, 40.0 mA", "basis": "absolute_max" } } },
+      "supply_current": { "value": 0.2, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: DC Current VCC and GND Pins, 200.0 mA", "basis": "absolute_max" } } },
+      "rail_margin": { "value": 0.5, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Voltage on any Pin except RESET with respect to Ground, -0.5 V to VCC + 0.5 V", "basis": "absolute_max" } } },
+      "reset_voltage": { "value": 13.0, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Voltage on RESET with respect to Ground, -0.5 V to +13.0 V", "basis": "absolute_max" } } },
+      "supply_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Maximum Operating Voltage, 6.0 V", "basis": "absolute_max" } } },
+      "supply_min": { "value": 1.8, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.2 DC Characteristics, page 308: VCC operating voltage 1.8 V to 5.5 V", "basis": "min" } }, "typical": { "value": 1.8, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum. The clock raises that minimum. Figure 29-1 of DS40002061B, the safe operating area, gives 1.8 V up to 4 MHz, 2.7 V at 10 MHz and 4.5 V at 20 MHz, linear in between. So orbe checks 3.78 V at this card's 16 MHz clock_hz. It takes the guaranteed 1.8 V base as typical, the lowest supply the sheet names at any clock." } } } },
+    },
+  },
+  "not_simulated": [
+    { "what": "output saturation", "why": "A real pin driver saturates at high current, and the simulated pin stays a 25 ohm resistance, so a shorted pin reads about twice a real pin's current." },
+    { "what": "clamp diodes", "why": "A real pin's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },
+    { "what": "ADC settling", "why": "The ADC settles at once. A real one misreads a source past 10 kohm." },
+    { "what": "supply current", "why": "A real chip's supply current moves with the sketch, sleep modes and clock, and the simulated chip draws the sheet's typical while it runs or sits in reset." },
+    { "what": "clock and fuses", "why": "A real chip runs on the clock and fuses it is given, its 8 MHz RC among them, and the simulated chip always runs at 16 MHz, low fuse 0xFF and extended 0xFD." },
+    { "what": "brown-out level", "why": "A real chip's brown-out level follows its extended fuse, and the simulated chip always resets below a typical 2.7 V." },
+    { "what": "EEPROM contents", "why": "A real chip keeps its EEPROM through power cycles and uploads, and the simulated EEPROM starts erased, every byte 0xFF, in each run." },
+    { "what": "temperature sensor", "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none." },
+    { "what": "TWI edges", "pins": ["PC4", "PC5"], "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on PC4 or PC5 stops the run." },
+    { "what": "TWI pin reads", "pins": ["PC4", "PC5"], "why": "While the bus runs as records, a sketch or interrupt that reads PC4 or PC5 during a transfer sees the line idle high, where the real pins move with each bit." },
+  ],
+}

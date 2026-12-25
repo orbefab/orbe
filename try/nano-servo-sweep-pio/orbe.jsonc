@@ -1,0 +1,13 @@
+// The orbe project file. orbe finds the project's folder by it. `orbe add` and
+// `orbe update` write `orbe`, the oldest orbe that reads the project, and `parts`: each
+// part they added, its version, and the hash of its files as published.
+{
+  "format": 1,
+  "orbe": "1.0.0",
+  "parts": {
+    "breadboard-400": { "version": "0.2.3", "hash": "sha256:4d0c367f778f0303e80d7ebc5bb4cb57616a920daa09238ff40605ef5e508cab" },
+    "nano-board": { "version": "0.3.4", "hash": "sha256:0def34b5526613f52aeef22c7bee3ae6485e6b8705d899eaf19f2f23ce80225d" },
+    "servo-sg90": { "version": "0.4.6", "hash": "sha256:03c0a02048e3541232f8fd31ae762673bc56cd4c60842b0ea21521c8a74e52ff" },
+    "usb-cable-mini-b": { "version": "0.1.1", "hash": "sha256:bec9ceb6d7fcf23733cb5e5d127d61dc2db9dfe5589212411e9b1763b92a9c10" }
+  }
+}

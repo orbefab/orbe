@@ -1,0 +1,122 @@
+{
+  "format": 7,
+  "part": "cp2102n-qfn28",
+  "version": "0.2.4",
+  "listed": false,
+  "title": "CP2102N USB to serial, QFN-28",
+  "summary": "Silicon Labs CP2102N-A02-GQFN28, a USB-to-UART bridge in a 5 x 5 mm QFN-28.",
+  "tags": ["usb", "uart", "bridge", "qfn"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "Silicon Labs CP2102N Data Sheet Rev. 1.3": null },
+  "real": { "maker": "Silicon Labs", "number": "CP2102N-A02-GQFN28", "datasheet": "Silicon Labs CP2102N Data Sheet Rev. 1.3" },
+  "pins": {
+    "DCD": [1], "RI": [2], "GND": [3, 29], "DP": [4], "DM": [5], "VDD": [6], "VREGIN": [7], "VBUS": [8],
+    "RSTb": [9], "NC": [10], "SUSPENDb": [11], "SUSPEND": [12], "CHREN": [13], "CHR1": [14], "CHR0": [15],
+    "GPIO3": [16], "GPIO2": [17], "GPIO1": [18], "GPIO0": [19], "GPIO6": [20], "GPIO5": [21], "GPIO4": [22],
+    "CTS": [23], "RTS": [24], "RXD": [25], "TXD": [26], "DSR": [27], "DTR": [28]
+  },
+  "model": {
+    "host_tx": {
+      "kind": "voltage_source",
+      "voltage": {
+        "kind": "serial",
+        "mark": {
+          "value": 0.0,
+          "unit": "V",
+          "source": {
+            "closed_form": {
+              "note": "On CP2102N-A02, note 3 says VIO is VDD, so a mark is 0 V from VDD and falls with it when the board is switched off. Table 3.7 high-drive VOH is at least VIO minus 0.7 V at IOH = -7 mA when VIO is at least 3.0 V, modeled by series_resistance."
+            }
+          }
+        },
+        "space": {
+          "value": -3.3,
+          "unit": "V",
+          "source": {
+            "closed_form": {
+              "note": "A space is ground, 3.3 V under the VDD of a board such as the ESP32-S3-DevKitC-1 v1.1."
+            }
+          }
+        },
+        "events": []
+      },
+      "series_resistance": {
+        "value": 100.0,
+        "unit": "ohm",
+        "source": {
+          "datasheet": {
+            "doc": "Silicon Labs CP2102N Data Sheet Rev. 1.3",
+            "at": "Table 3.7 GPIO, High Drive VOH minimum VIO - 0.7 V at IOH = -7 mA when VIO >= 3.0 V; 0.7 V / 7 mA = 100 ohm (low-drive VOH is VIO - 0.7 V at -4.75 mA, 147 ohm; high-drive VOL max is 0.6 V at 13.5 mA, 44.4 ohm)",
+            "basis": "min"
+          }
+        }
+      },
+      "pins": { "p": "TXD", "n": "VDD" }
+    },
+    "host_dtr": {
+      "kind": "voltage_source",
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V",
+          "source": {
+            "closed_form": {
+              "note": "Table 5.1 calls DTR an active-low output. It idles high, at VDD as TXD does, so the auto-reset transistors stay off until a program drives it."
+            }
+          }
+        },
+        "events": []
+      },
+      "series_resistance": {
+        "value": 100.0,
+        "unit": "ohm",
+        "source": {
+          "datasheet": {
+            "doc": "Silicon Labs CP2102N Data Sheet Rev. 1.3",
+            "at": "Table 3.7 GPIO, High Drive VOH minimum VIO - 0.7 V at IOH = -7 mA when VIO >= 3.0 V; 0.7 V / 7 mA = 100 ohm (low-drive VOH is VIO - 0.7 V at -4.75 mA, 147 ohm; high-drive VOL max is 0.6 V at 13.5 mA, 44.4 ohm)",
+            "basis": "min"
+          }
+        }
+      },
+      "pins": { "p": "DTR", "n": "VDD" }
+    },
+    "host_rts": {
+      "kind": "voltage_source",
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.0,
+          "unit": "V",
+          "source": {
+            "closed_form": {
+              "note": "Table 5.1 calls RTS an active-low output. It idles high, at VDD as TXD does, so the auto-reset transistors stay off until a program drives it."
+            }
+          }
+        },
+        "events": []
+      },
+      "series_resistance": {
+        "value": 100.0,
+        "unit": "ohm",
+        "source": {
+          "datasheet": {
+            "doc": "Silicon Labs CP2102N Data Sheet Rev. 1.3",
+            "at": "Table 3.7 GPIO, High Drive VOH minimum VIO - 0.7 V at IOH = -7 mA when VIO >= 3.0 V; 0.7 V / 7 mA = 100 ohm (low-drive VOH is VIO - 0.7 V at -4.75 mA, 147 ohm; high-drive VOL max is 0.6 V at 13.5 mA, 44.4 ohm)",
+            "basis": "min"
+          }
+        }
+      },
+      "pins": { "p": "RTS", "n": "VDD" }
+    }
+  },
+  "not_simulated": [{
+    "what": "USB to serial",
+    "pins": [
+      "DCD", "RI", "DP", "DM", "VREGIN", "VBUS", "RSTb", "NC", "SUSPENDb", "SUSPEND",
+      "CHREN", "CHR1", "CHR0", "GPIO3", "GPIO2", "GPIO1", "GPIO0", "GPIO6", "GPIO5", "GPIO4",
+      "CTS", "RXD", "DSR"
+    ],
+    "why": "The real CP2102N bridges USB to serial, and the simulation keeps only its TX, DTR and RTS outputs, so this pin does nothing."
+  }]
+}

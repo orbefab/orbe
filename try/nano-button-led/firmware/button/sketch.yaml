@@ -1,0 +1,6 @@
+default_profile: nano
+profiles:
+  nano:
+    fqbn: arduino:avr:nano
+    platforms:
+      - platform: arduino:avr (1.8.6)

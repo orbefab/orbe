@@ -1,0 +1,15 @@
+// The orbe project file. orbe finds the project's folder by it. `orbe add` and
+// `orbe update` write `orbe`, the oldest orbe that reads the project, and `parts`: each
+// part they added, its version, and the hash of its files as published.
+{
+  "format": 1,
+  "orbe": "1.0.0",
+  "parts": {
+    "breadboard-400": { "version": "0.2.3", "hash": "sha256:4d0c367f778f0303e80d7ebc5bb4cb57616a920daa09238ff40605ef5e508cab" },
+    "led-5mm": { "version": "0.3.4", "hash": "sha256:949829c12e46d9a705cf0c06901157de51b8c52f2e6392e6c61a92d3a835dda6" },
+    "nano-board": { "version": "0.3.4", "hash": "sha256:0def34b5526613f52aeef22c7bee3ae6485e6b8705d899eaf19f2f23ce80225d" },
+    "resistor-axial": { "version": "0.2.3", "hash": "sha256:e2e07a5feb5bd276b7939a0e7b8ab2e094584feabd9c9e7e5b8b598fd10bc413" },
+    "tactile-switch-6mm": { "version": "0.2.3", "hash": "sha256:4ec89d064682057b88debdb3cc26fbcca3bc577cea14411608c12f56b02cac44" },
+    "usb-cable-mini-b": { "version": "0.1.1", "hash": "sha256:bec9ceb6d7fcf23733cb5e5d127d61dc2db9dfe5589212411e9b1763b92a9c10" }
+  }
+}
