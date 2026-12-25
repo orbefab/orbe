@@ -22,7 +22,7 @@
 # The speed check, `block speed`, builds release orbe and runs
 # `scripts/block-timing.sh --check`, which holds each Block to its floor in
 # scripts/block-speed-floors, scaled by a ruler it downloads from orbe's 0.13.0
-# release, and keeps its table as the block-speed artifact. A
+# release, and keeps its table as an artifact. Two jobs share the Blocks. A
 # new Block with no floor yet passes, and the summary names it. A Block with a
 # floor in the parent commit's floors file and none now fails, since the
 # checkout keeps that parent, which on a pull request is the base branch.
@@ -600,7 +600,7 @@ jobs:
         run: scripts/check-wasm.sh
 
   block-speed:
-    name: block speed
+    name: block speed ${{ matrix.shard }}/2
     needs: scope
     if: >-
       always() && !cancelled() &&
@@ -608,6 +608,10 @@ jobs:
       (github.event_name != 'pull_request' || needs.scope.outputs.speed == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -633,7 +637,7 @@ jobs:
             base=$RUNNER_TEMP/base-floors
           fi
           set +e
-          ORBE=target/release/orbe BASE_FLOORS=$base scripts/block-timing.sh --check --out block-speed.tsv
+          ORBE=target/release/orbe BASE_FLOORS=$base scripts/block-timing.sh --check --shard ${{ matrix.shard }}/2 --out block-speed.tsv
           code=$?
           set -e
           [[ -f block-speed.tsv ]] || exit "$code"
@@ -664,7 +668,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: block-speed
+          name: block-speed-${{ matrix.shard }}
           path: block-speed.tsv
           if-no-files-found: ignore
 

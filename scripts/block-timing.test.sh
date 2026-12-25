@@ -108,6 +108,15 @@ floors="# floors\nruler $version 100\na 50 50\nb 50 50\n"
 
 unset TIMED_NS
 [[ $(timing "$floors" '' '') == 0 ]] || fail "two fast Blocks failed: $(cat "$work/log")"
+# Two shards share the Blocks, each once.
+for shard in 1/2 2/2; do
+  : >"$work/tested"
+  ORBE=$work/orbe RULER_ORBE=$work/orbe RULER_TREE=$work/ruler FLOORS=$work/floors TIMED_NS=1 \
+    "$repo/scripts/block-timing.sh" --check --shard "$shard" --out "$work/shard" 2>"$work/log" ||
+    fail "shard $shard failed: $(cat "$work/log")"
+  [[ $shard == 1/2 && $(cat "$work/tested") == a ]] || [[ $shard == 2/2 && $(cat "$work/tested") == b ]] ||
+    fail "shard $shard timed $(paste -sd' ' "$work/tested")"
+done
 [[ $(row a) == "1 passed ok" && $(row b) == "1 passed ok" ]] || fail "a fast Block ran again: $(cat "$work/table")"
 grep -q '^# cpu ' "$work/table" || fail "the table does not name the CPU"
 grep -q "^# ruler $version [0-9.]*$" "$work/table" || fail "the table does not give the ruler's score"

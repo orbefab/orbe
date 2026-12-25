@@ -3,7 +3,7 @@
 # scores the machine with a ruler, so a speed from one CPU compares with a floor from another.
 #
 # Usage: scripts/block-timing.sh [--runs <n>] [--out <file>] [<block> ...]
-#        scripts/block-timing.sh --check [--out <file>] [<block> ...]
+#        scripts/block-timing.sh --check [--shard <n>/<m>] [--out <file>] [<block> ...]
 #        scripts/block-timing.sh --floors <table> ...
 #
 # A run of a Block times `orbe test blocks/<id>`, then its session. It opens the Block's scene,
@@ -46,7 +46,8 @@
 # ruler line is missing or names another ruler, the ruler cannot be downloaded, fetched or
 # played, or, with no Blocks named, a floor names no Block. FLOORS names another floors file.
 # BASE_FLOORS names the floors file of the commit a change starts from, such as main's. A Block
-# with a floor there and none in FLOORS lost it.
+# with a floor there and none in FLOORS lost it. --shard times every <m>th Block from the <n>th,
+# so <m> machines share the Blocks, and each measures its own ruler.
 #
 # --floors prints a floors file from tables of runs on two days or more, such as the block timing
 # workflow's. It takes the median of each Block's runs in each table and scales it to the lowest
@@ -95,6 +96,7 @@ usage() { sed -n '5,7p' "$0" | sed 's/^# //' >&2; }
 
 mode='time'
 runs=3
+shard_n=1 shard_m=1
 out=/dev/stdout
 blocks=()
 tables=()
@@ -107,6 +109,14 @@ while [[ $# -gt 0 ]]; do
     --check)
       mode=check
       shift
+      ;;
+    --shard)
+      if [[ ! ${2:-} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+        echo "block-timing: --shard needs <n>/<m>, such as 1/2" >&2
+        exit 2
+      fi
+      shard_n=${BASH_REMATCH[1]} shard_m=${BASH_REMATCH[2]}
+      shift 2
       ;;
     --floors)
       mode=floors
@@ -138,6 +148,11 @@ if ((named == 0)); then
     blocks+=("$(basename "$dir")")
   done
 fi
+picked=()
+for ((i = shard_n - 1; i < ${#blocks[@]}; i += shard_m)); do
+  picked+=("${blocks[i]}")
+done
+blocks=("${picked[@]}")
 
 positive() { [[ $1 =~ ^[0-9]*\.?[0-9]+$ ]] && awk -v f="$1" 'BEGIN { exit !(f > 0) }'; }
 
