@@ -424,7 +424,7 @@ pub(crate) fn jumpers(
 }
 
 /// A hole's row and column, as `W` and 12 for `W12`.
-fn row_column(hole: &str) -> Option<(&str, u32)> {
+pub(crate) fn row_column(hole: &str) -> Option<(&str, u32)> {
     let at = hole.find(|c: char| c.is_ascii_digit())?;
     let (row, column) = hole.split_at(at);
     Some((row, column.parse().ok()?))

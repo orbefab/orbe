@@ -24,6 +24,7 @@ use serde_json::Value;
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::Code;
+use crate::facts::row_column;
 use crate::model::{Part, PinDef, Plug, Ref, Wire};
 use crate::name::did_you_mean;
 use crate::source::FileId;
@@ -802,8 +803,14 @@ impl Circuit<'_> {
     }
 
     /// Whether one strip of a board already joins both ends of `wire`, each a hole or a leg in
-    /// one, so the wire does nothing.
+    /// one, so the wire does nothing. A power rail is no such strip, as some boards cut theirs in
+    /// the middle and a wire bridges the gap.
     pub(super) fn idle(&self, wire: &Wire) -> bool {
+        let rail = |strip: &[String]| {
+            let mut rows = (strip.iter()).map(|hole| row_column(hole).map(|(row, _)| row));
+            let first = rows.next().flatten();
+            first.is_some() && rows.all(|row| row == first)
+        };
         let strips = |end: &Ref| -> Vec<(usize, Vec<String>)> {
             let Some(key) = self.lookup(ROOT, end).ok().flatten() else {
                 return Vec::new();
@@ -812,6 +819,7 @@ impl Circuit<'_> {
             holes.push(key);
             (holes.into_iter())
                 .filter_map(|hole| Some((self.pins[hole].inst, self.strip_of(hole)?)))
+                .filter(|(_, strip)| !rail(strip))
                 .collect()
         };
         let [a, b] = wire.ends.each_ref().map(strips);

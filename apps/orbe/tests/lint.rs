@@ -2285,7 +2285,7 @@ fn a_wire_the_breadboard_already_joins_warns_once() {
     );
     assert_eq!(
         warnings_with(
-            r#"["bb.c1", "bb.c25"], ["bb.a25", "bb.e25"], ["bb.f20", "bb.j20"], ["bb.f21", "bb.j21"], ["bb.W1", "bb.W29"]"#
+            r#"["bb.c1", "bb.c25"], ["bb.a25", "bb.e25"], ["bb.f20", "bb.j20"], ["bb.f21", "bb.j21"], ["bb.f22", "bb.j22"]"#
         ),
         [
             "scene.idle_wire]: 4 wires join what the breadboard already joins, such as the wire from `bb.a25` to `bb.e25`, the wire from `bb.f20` to `bb.j20` and the wire from `bb.f21` to `bb.j21`\n  hint: leave them out"
@@ -2361,10 +2361,28 @@ fn a_plug_on_a_seated_pin_header_is_quiet() {
             "breadboard-400",
             r#""h": { "type": "pin-header-1x3" }, "servo": { "type": "servo-sg90" }"#,
             r#""h": { "on": { "1": "bb.g25" } }, "servo": { "at": [80, 60, 0] }"#,
-            &format!(r#"["bb.a14", "bb.X14"], ["bb.j25", "bb.Z25"], ["bb.j26", "bb.Y26"], ["bb.j4", "bb.j27"], ["bb.Z3", "bb.X3"], ["bb.Y3", "bb.a12"], ["h.1", "servo.GND"], ["h.2", "servo.VCC"], ["{signal}", "servo.SIGNAL"]"#),
+            &format!(
+                r#"["bb.a14", "bb.X14"], ["bb.j25", "bb.Z25"], ["bb.j26", "bb.Y26"], ["bb.j4", "bb.j27"], ["bb.Z3", "bb.X3"], ["bb.Y3", "bb.a12"], ["h.1", "servo.GND"], ["h.2", "servo.VCC"], ["{signal}", "servo.SIGNAL"]"#
+            ),
         ))
     };
     assert_eq!(with("h.3"), Vec::<String>::new());
     let own = with("nano.D9");
-    assert!(own.iter().any(|said| said.contains("which `nano.D9` already holds")), "{own:?}");
+    assert!(
+        own.iter()
+            .any(|said| said.contains("which `nano.D9` already holds")),
+        "{own:?}"
+    );
+}
+
+/// Some full-size boards cut their rails in the middle, and a wire in each bridges the gap.
+#[test]
+fn a_wire_along_one_power_rail_is_quiet() {
+    let scene = nano_scene(
+        "breadboard-830",
+        r#""btn1": { "type": "tactile-switch-6mm" }, "r2": { "type": "resistor-axial", "resistance": "10k" }, "r1": { "type": "resistor-axial", "resistance": "220" }, "led1": { "type": "led-5mm" }"#,
+        r#""btn1": { "on": { "a": "bb.f22" }, "rotate": [0, 0, 90] }, "r2": { "on": { "a": "bb.b22" }, "rotate": [0, 0, -90] }, "r1": { "on": { "a": "bb.d25" } }, "led1": { "on": { "anode": "bb.c29" } }"#,
+        r#"["bb.a12", "bb.W11"], ["bb.a14", "bb.X13"], ["bb.a20", "bb.W19"], ["bb.j11", "bb.j22"], ["bb.c1", "bb.c25"], ["bb.a30", "bb.X37"], ["bb.W31", "bb.W33"], ["bb.X31", "bb.X33"]"#,
+    );
+    assert_eq!(warnings_in(&scene), Vec::<String>::new());
 }
