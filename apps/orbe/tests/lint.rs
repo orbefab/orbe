@@ -2216,3 +2216,31 @@ fn a_modules_own_model_is_checked_when_it_is_there() {
     fs::copy(sound, module.join("mod.glb")).unwrap();
     assert_eq!(said(), Vec::<String>::new());
 }
+
+/// The ESP32-S3-DevKitC-1's antenna reaches 6.2 mm past its board and is 18 mm wide, so it ends
+/// over row g, 8.89 mm from the board's middle, as over row c (DXF_ESP32-S3-DevKitC-1_V1.1_20220429).
+#[test]
+fn a_wire_under_the_edge_of_a_board_warns_as_one_further_in_does() {
+    let dir = tempfile::tempdir().unwrap();
+    common::link_parts(dir.path());
+    let block = dir.path().join("blocks/devkitc-button-led");
+    common::copy_dir(&common::repo().join("blocks/devkitc-button-led"), &block);
+    let scene = fs::read_to_string(block.join("scene.jsonc")).unwrap();
+    let wires = r#""wires": [["bb.c23", "bb.c27"], ["bb.c24", "bb.c26"], ["bb.g23", "bb.g27"], ["bb.g24", "bb.g26"], ["bb.h23", "bb.h27"],"#;
+    fs::remove_file(block.join("scene.jsonc")).unwrap();
+    fs::write(
+        block.join("scene.jsonc"),
+        scene.replace(r#""wires": ["#, wires),
+    )
+    .unwrap();
+    let run = orbe(&block, &["lint", "scene.jsonc"]);
+    let covered: Vec<&str> = (run.stdout.split("wire end `").skip(1))
+        .map(|found| found.split('`').next().unwrap())
+        .collect();
+    assert_eq!(
+        covered,
+        ["bb.c23", "bb.c24", "bb.g23", "bb.g24"],
+        "{}",
+        run.stdout
+    );
+}

@@ -530,9 +530,12 @@ fn shorted(s: &Scope, out: &mut Findings) {
     }
 }
 
-/// A body covers a hole when the hole centre sits more than this far inside the body's XY
-/// footprint, so touching or grazing edges do not warn.
-const HOLE_TOL_MM: f64 = 0.5;
+/// A body covers a hole for a lead when the hole's centre sits more than this far inside the body's
+/// XY footprint, as a lead bends past an edge and a round body fills only part of its box.
+const LEAD_TOL_MM: f64 = 0.5;
+/// The same for a wire end. A jumper is straight, so a body whose edge ends over the hole's centre,
+/// as the ESP32-S3-DevKitC-1's antenna does over row g, stops it.
+const JUMPER_TOL_MM: f64 = 0.0;
 /// Height a jumper housing stands above the board (`HOUSING_MM - INSERT_MM` in
 /// `packages/session/src/built/wire.rs`). A body raised past this on long leads (an LED at
 /// 19.4 mm, an LDR at 23.9 mm) leaves room underneath and does not cover the hole.
@@ -575,7 +578,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
             })
             .collect();
 
-        let covering = |at: [f64; 3], skip: Option<usize>| -> Option<&str> {
+        let covering = |at: [f64; 3], skip: Option<usize>, tol: f64| -> Option<&str> {
             for &(other_id, other_name, ref boxes) in &others {
                 if Some(other_id) == skip {
                     continue;
@@ -583,10 +586,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                 if boxes.iter().any(|b| {
                     b.min[2] < at[2] + HOLE_HEADROOM_MM
                         && b.max[2] > at[2] - 0.1
-                        && at[0] > b.min[0] + HOLE_TOL_MM
-                        && at[0] < b.max[0] - HOLE_TOL_MM
-                        && at[1] > b.min[1] + HOLE_TOL_MM
-                        && at[1] < b.max[1] - HOLE_TOL_MM
+                        && (0..2).all(|k| at[k] > b.min[k] + tol && at[k] < b.max[k] - tol)
                 }) {
                     return Some(other_name);
                 }
@@ -606,7 +606,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                         return None;
                     }
                     let hole = &holes[*by_key.get(&key)?];
-                    covering(hole.at, None)
+                    covering(hole.at, None, JUMPER_TOL_MM)
                         .is_none()
                         .then(|| format!("{board_name}.{name}"))
                 })
@@ -638,7 +638,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                     None
                 };
                 let hole = &holes[hole_idx];
-                let Some(coverer) = covering(hole.at, skip) else {
+                let Some(coverer) = covering(hole.at, skip, JUMPER_TOL_MM) else {
                     continue;
                 };
                 let full = format!("{board_name}.{}", hole.name);
@@ -678,7 +678,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                     continue;
                 };
                 let hole = &holes[hole_idx];
-                let Some(coverer) = covering(hole.at, Some(id)) else {
+                let Some(coverer) = covering(hole.at, Some(id), LEAD_TOL_MM) else {
                     continue;
                 };
                 if !reported.insert(coverer) {
