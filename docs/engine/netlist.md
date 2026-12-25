@@ -556,7 +556,7 @@ ig   = (Iq + r * i) * h(vi / Vdo) + Iq * (vi / Vdo) * h(-vi / Vdo)
 
 `iin` is `i + ig`, the current entering `in`. `iout` is `-i`, the current entering `out`. The ground pin takes `-ig`. `p` is `vi * iin + vo * iout`.
 
-The stamp reads the last solution, because the row is the law linearised at that current and that `vi`. The first linearisation, from a zero start, is not the operating point, and the solve iterates on it. The part has no junction, so it takes no `pnjlim`. Its current and its input have limits of their own, which [Junctions](engine.md#junctions) gives. Convergence compares the solved `vo` with the law at the solved `i` and `vi`.
+The stamp reads the last solution, because the row is the law linearised at that current and that `vi`. The first linearisation, from a zero start, is not the operating point, and the solve iterates on it. The part has no junction, so it takes no `pnjlim`. Only [a second try](engine.md#the-second-try) of a solve that would end the run limits its current and its input. Convergence compares the solved `vo` with the law at the solved `i` and `vi`.
 
 `in` joins `gnd`, and `out` joins `gnd`. Both are DC paths. A capacitor on the input and a capacitor on the output, with nothing else, are not `net.floating`.
 

@@ -1910,6 +1910,7 @@ impl Session {
                 h,
                 &from.iterate,
                 euler,
+                euler && Plan::halve(h).is_none(),
                 self.budget.step,
             );
             let solved = self.solver.solves.total() - solves;
@@ -1962,7 +1963,7 @@ impl Session {
                             margin,
                             (from.at, &from.iterate.solution),
                             (at, converged),
-                            |h| {
+                            |h, last| {
                                 attempt(
                                     circuit,
                                     &mut self.solver,
@@ -1971,6 +1972,7 @@ impl Session {
                                     h,
                                     &from.iterate,
                                     false,
+                                    last,
                                     self.budget.probe,
                                 )
                             },
@@ -2608,6 +2610,7 @@ impl Span<'_> {
             h,
             start,
             false,
+            false,
             self.budget,
         );
         let row = converged
@@ -2819,7 +2822,8 @@ fn line(from: (Time, &[Finite]), to: (Time, &[Finite]), at: Time) -> Vec<Finite>
 }
 
 /// One step of `h` ps from `from`. `euler` uses backward Euler. Otherwise the step uses the
-/// formula `from`'s past gives. `from` is only read, so a retry calls this again.
+/// formula `from`'s past gives. `last` says that a stall would end the run, so a stalled solve
+/// gets its [`Conditions::second_try`]. `from` is only read, so a retry calls this again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attempt(
     circuit: &Circuit,
@@ -2829,6 +2833,7 @@ pub(crate) fn attempt(
     h: u64,
     start: &Iterate,
     euler: bool,
+    last: bool,
     budget: u32,
 ) -> Result<Converged, Failure> {
     let past = if euler { &Past::Start } else { &from.past };
@@ -2839,7 +2844,14 @@ pub(crate) fn attempt(
         cores,
         ..Conditions::NOMINAL
     };
-    newton(circuit, solver, &conditions, start.clone(), budget)
+    let solved = newton(circuit, solver, &conditions, start.clone(), budget);
+    if last
+        && matches!(solved, Err(Failure::Stalled(_)))
+        && let Some(limited) = conditions.second_try(circuit)
+    {
+        return newton(circuit, solver, &limited, start.clone(), budget).or(solved);
+    }
+    solved
 }
 
 /// The solve after a switch edge, a source jump or a chip drive change at `at`: every capacitor

@@ -248,6 +248,7 @@ pub(crate) fn settle(
 }
 
 /// The ladder driver. `budget` gives each rung's Newton budget, so a test can make a rung fail.
+/// An exhausted ladder gets its [`Conditions::second_try`], whose own fault is dropped.
 pub(crate) fn climb(
     circuit: &Circuit,
     solver: &mut Solver,
@@ -300,14 +301,18 @@ pub(crate) fn climb(
             Next::Done => return Ok(warm.expect("the last rung converged")),
             Next::Exhausted => {
                 let offender = offender.expect("an exhausted ladder had a stalled rung");
-                return Err(Diagnostic::SolverConvergence {
+                let fault = Diagnostic::SolverConvergence {
                     at: base.at,
                     unknown: offender.describe(circuit),
                     iterations,
                     gmin,
                     source_scale,
                     solve: Solve::Ladder,
-                });
+                };
+                return match base.second_try(circuit) {
+                    Some(base) => climb(circuit, solver, base, start, budget).map_err(|_| fault),
+                    None => Err(fault),
+                };
             }
         }
     }

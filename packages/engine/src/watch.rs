@@ -260,10 +260,11 @@ enum End {
 }
 
 /// The first picosecond in `(from, to]` at which some level differs from `before`, or `margin`
-/// is at or below 0, and the solve there. `to` is past. `solve(h)` re-solves one step of `h` ps
-/// from the accepted point at `from` with the same method, so every probe is a step of the same
-/// integrator. `margin` is how far a solution is from moving a value a core holds between
-/// landings, as [`orbe_model::Device::margin`] gives it.
+/// is at or below 0, and the solve there. `to` is past. `solve(h, last)` re-solves one step of
+/// `h` ps from the accepted point at `from` with the same method, so every probe is a step of the
+/// same integrator. `last` says that a stall there ends the search. `margin` is how far a
+/// solution is from moving a value a core holds between landings, as
+/// [`orbe_model::Device::margin`] gives it.
 ///
 /// Each probe is regula falsi on the flipped watches' deciding values and on `margin` once it
 /// is at or below 0, the earliest estimate, rounded to the picosecond and kept inside the
@@ -279,7 +280,7 @@ pub(crate) fn locate(
     margin: impl Fn(&Solution) -> f64,
     from: (Time, &Solution),
     to: (Time, Converged),
-    mut solve: impl FnMut(u64) -> Result<Converged, Failure>,
+    mut solve: impl FnMut(u64, bool) -> Result<Converged, Failure>,
 ) -> Result<(Time, Converged), (Time, Failure)> {
     let start = from.0.as_ps();
     let (mut lo, mut hi) = (start, to.0.as_ps());
@@ -304,7 +305,7 @@ pub(crate) fn locate(
             )
             .unwrap_or(mid),
         };
-        let converged = match solve(probe - start) {
+        let converged = match solve(probe - start, stalled || probe == mid) {
             Ok(converged) => converged,
             Err(Failure::Stalled(_)) if !stalled && probe != mid => {
                 stalled = true;
@@ -580,9 +581,11 @@ mod tests {
             margin,
             (Time::ZERO, &x(v(0))),
             (Time::from_ps(to), converged(v(to))),
-            |h| {
+            |h, last| {
                 probes.push(h);
                 if stalls.contains(&(probes.len() - 1)) {
+                    // Only the midpoint that follows a stall is out of retries.
+                    assert_eq!(last, probes.len() == 2);
                     return Err(Failure::Stalled(Stall {
                         iterations: 50,
                         offender: Offender::Row(0),

@@ -25,7 +25,7 @@ use crate::netlist::json::{
     ParseCtx, PinMap, WireValue, resolve_limit, resolve_pins, resolve_value,
 };
 use crate::netlist::{Conduction, Kind, NetId, Rating, Schedule, Value, broken_positive};
-use crate::newton::{RELTOL, Side, VNTOL};
+use crate::newton::{Conditions, RELTOL, Side, VNTOL};
 
 use super::{sigmoid, softplus};
 use crate::ratings::SUPPLY_UNPOWERED_V;
@@ -314,12 +314,12 @@ impl Kind for AnalogTempSensor {
     fn update_at(
         &self,
         probe: &Probe<'_>,
-        at: Time,
-        side: Side,
+        conditions: &Conditions<'_>,
         _prior: &[f64],
         _next: &mut [f64],
     ) -> Update {
         let [pin_vs, pin_vout, pin_gnd] = self.pins;
+        let (side, at) = (conditions.side(), conditions.at);
         let vt = self.output_voltage.read(side, at);
         let ro = self.output_resistance.read(side, at);
         let i = probe.branch(0);
