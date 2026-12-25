@@ -1500,7 +1500,7 @@ impl<'p> Circuit<'p> {
                     inst,
                     p,
                     n,
-                    names: [self.side_name(p), self.side_name(n)],
+                    names: [self.side_name(p, &[]), self.side_name(n, &[])],
                 });
             }
         }
@@ -1508,8 +1508,9 @@ impl<'p> Circuit<'p> {
     }
 
     /// A name for the net `key` is on before the scene's wires join anything: the smallest pin
-    /// of a scene part on it, such as `nano.5V`, else `key` itself.
-    fn side_name(&mut self, key: usize) -> String {
+    /// of a scene part on it, such as `nano.5V`, else `key` itself. A pin of a scene part in
+    /// `last` names it only when no other does.
+    fn side_name(&mut self, key: usize, last: &[&str]) -> String {
         let root = self.find(key);
         let mut top = Vec::new();
         for k in 0..self.pins.len() {
@@ -1518,17 +1519,56 @@ impl<'p> Circuit<'p> {
                 continue;
             }
             let name = format!("{}.{}", inst.dotted(), self.pins[k].name);
+            let named = (last.contains(&inst.path[0].as_str()), name);
             if self.find(k) == root {
-                top.push(name);
+                top.push(named);
             }
         }
-        top.into_iter().min().unwrap_or_else(|| {
-            format!(
-                "{}.{}",
-                self.insts[self.pins[key].inst].dotted(),
-                self.pins[key].name
-            )
-        })
+        top.into_iter().min().map_or_else(
+            || {
+                format!(
+                    "{}.{}",
+                    self.insts[self.pins[key].inst].dotted(),
+                    self.pins[key].name
+                )
+            },
+            |(_, name)| name,
+        )
+    }
+
+    /// Reports each voltage source with no series resistance that holds the two nets another one
+    /// does, such as a second USB cable's.
+    fn check_two_supplies(&mut self, parts: &[Written]) {
+        let mut first: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+        for part in parts {
+            let fields = &part.fields;
+            if fields["kind"] != "voltage_source" || !fields["series_resistance"].is_null() {
+                continue;
+            }
+            let (Some(p), Some(n)) = (fields["pins"]["p"].as_str(), fields["pins"]["n"].as_str())
+            else {
+                continue;
+            };
+            let Some(&other) = first.get(&(p, n)) else {
+                first.insert((p, n), part.inst);
+                continue;
+            };
+            let paths = [other, part.inst].map(|inst| &self.insts[inst].path);
+            // The scene's own parts, or the path of each inside the one part that holds both.
+            let one = paths[0][0] == paths[1][0];
+            let [a, b] = paths.map(|path| if one { path.join(".") } else { path[0].clone() });
+            let body = (self.part(part.inst).into_iter().flat_map(|of| &of.bodies))
+                .find(|body| body.name == part.body);
+            let pin = body.and_then(|body| body.pins.iter().find(|(engine, _)| *engine == "p"));
+            let Some((_, pin)) = pin else { continue };
+            let net = self.side_name(self.keys[&(part.inst, pin.clone())], &[&a, &b]);
+            self.out.push(
+                Code::TwoSupplies,
+                self.insts[part.inst].top_span,
+                format!("`{a}` and `{b}` both power `{net}`"),
+                "orbe runs with one of them, so remove the other".into(),
+            );
+        }
     }
 
     fn short(&mut self, supply: &HeldApart, wire: &crate::model::Wire) {
@@ -1962,6 +2002,7 @@ impl<'p> Circuit<'p> {
             head["world"] = world;
         }
         let made_up = self.made_up(scene, &parts);
+        self.check_two_supplies(&parts);
         if let Some(network) = &scene.network {
             head["network"] = network.netlist();
         }

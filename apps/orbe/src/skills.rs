@@ -327,6 +327,7 @@ mod tests {
             Scene::Wires,
             Scene::NotSimulated,
             Scene::Ground,
+            Scene::TwoSupplies,
             Scene::Cycle,
             Scene::NameTooLong,
             Scene::PartMissing,

@@ -11,8 +11,8 @@
 // different part, so the wire is straight and D1 is not placed. J4, the
 // module's USB socket, has the same diode (D7) onto VCC_5V, so its VBUS is
 // joined onto that rail the same way. Neither socket holds a supply: a USB
-// cable mated into either one powers the board, and cables in both meet as
-// two ideal sources on one rail, which the engine cannot solve.
+// cable mated into either one powers the board, and cables in both are
+// two ideal sources on one rail, which orbe check refuses.
 // J4's DP and DM reach the module's IO20 and IO19, the S3's own USB. A cable
 // mated into J4 is the host the S3's USB Serial/JTAG console sees. With J4
 // empty the console has no host, so ESP-IDF finds none and drops the copy of
@@ -302,7 +302,7 @@
   "load": { "fqbn": "esp32:esp32:esp32s3", "arduino_ide": "ESP32S3 Dev Module", "if_it_fails": "Hold BOOT, press and let go of RST, then let go of BOOT and upload again. Press RST after the upload." },
   "not_simulated": [
     { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "On the real octal-PSRAM module these pins belong to the PSRAM, so the simulation leaves them unconnected though the header brings them out." },
-    { "what": "the USB diodes D1 and D7", "why": "The real board feeds 5V from either USB port through a Schottky, and the simulated one joins both straight, so two cables stop the run with solver.singular." },
+    { "what": "the USB diodes D1 and D7", "why": "The real board feeds 5V from either USB port through a Schottky, and the simulated one joins both straight, so 5V reads about 0.25 V higher." },
     { "what": "the auto-program circuit", "why": "On the real board the bridge's DTR and RTS reset the ESP32-S3 into its bootloader for an upload, and the simulated board runs no upload." },
     { "what": "download boot", "pins": ["GPIO0"], "why": "Holding BOOT while RST releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
     { "what": "Q2's pull on GPIO0", "pins": ["GPIO0"], "why": "One diode with 354 ohm stands in for Q2 and R12, within 0.2% at rest. The real Q2 adds about 30 mA for under 1 us when a contact grounds the pin." },
