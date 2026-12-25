@@ -2480,8 +2480,6 @@ pub enum Diagnostic {
     /// solve after a switch edge, a source jump or a chip drive change.
     ///
     /// The code comes from one of four solves, told apart by `t_ps` and `step_ps`.
-    /// On a circuit with a linear regulator that solve's [second try](engine.md#the-second-try)
-    /// failed too, and `data` holds the first.
     ///
     /// - The operating point. `t_ps` is 0, and `data` has no `step_ps`.
     /// - The restart solve after a switch edge, a source jump or a chip drive change. `t_ps` is the
@@ -2502,6 +2500,8 @@ pub enum Diagnostic {
     /// means all three failed. `iterations` counts Newton iterations over all of them. `gmin` is
     /// the smallest added conductance that converged, in S, or `null`. `source_scale` is the
     /// largest scale that converged, or 0.
+    /// On a circuit with a linear regulator, all three ran and failed
+    /// [a second time](engine.md#the-second-try), which `data` leaves out.
     ///
     /// The restart solve runs the same ladder, with every capacitor held at its voltage, every
     /// inductor held at its current, and the new contacts, source levels and chip states in force.

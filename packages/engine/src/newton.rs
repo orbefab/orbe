@@ -349,9 +349,9 @@ pub(crate) struct Conditions<'h> {
 }
 
 impl Conditions<'_> {
-    /// These conditions with the regulators limited, for the solve that would end the run with
-    /// `solver.convergence`. `None` when it was that second try, when nothing in `circuit` would
-    /// limit, and for the two solves at power-on whose failure ends nothing.
+    /// These conditions with the regulators limited, for a ladder that is exhausted. `None` when
+    /// it was that second try, when nothing in `circuit` would limit, and for the two solves at
+    /// power-on whose failure ends nothing.
     pub(crate) fn second_try(self, circuit: &Circuit) -> Option<Self> {
         let regulator =
             |&id: &PartId| matches!(circuit.netlist.part(id).model, Model::LinearRegulator(_));
