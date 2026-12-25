@@ -1,7 +1,9 @@
 //! One tree of instances from the files, then pins joined into nets, and netlist v1.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, PathBuf};
+use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 
@@ -125,6 +127,8 @@ struct Inst {
     dropped: Option<String>,
     /// The name of the scene's instance this one sits in, for a finding about its flat name.
     top_span: Span,
+    /// A board's holes, once [`Circuit::holes`] has read them.
+    holes: OnceCell<Rc<[plug::Hole]>>,
 }
 
 impl Inst {
@@ -557,6 +561,7 @@ impl<'p> Circuit<'p> {
             own: false,
             dropped: None,
             top_span: Span::start_of(project.scene.file),
+            holes: OnceCell::new(),
         };
         Circuit {
             project,
@@ -616,6 +621,7 @@ impl<'p> Circuit<'p> {
                 own: matches!(instance.ty, Some((crate::model::TypeRef::Path(_), _))),
                 dropped,
                 top_span,
+                holes: OnceCell::new(),
             };
             let before = self.out.len();
             if let Some(part) = part {
@@ -1093,9 +1099,11 @@ impl<'p> Circuit<'p> {
             let Some(frame) = self.scene_frame(inst, &mount::Pose::default(), cache) else {
                 return Vec::new();
             };
-            return (self.holes(inst, part).into_iter())
-                .filter(|hole| hole.key == key)
-                .map(|hole| frame.point(hole.at))
+            let holes = self.holes(inst, part);
+            let found = holes.binary_search_by_key(&key, |hole| hole.key).ok();
+            return found
+                .into_iter()
+                .map(|i| frame.point(holes[i].at))
                 .collect();
         }
         let inside = self.joined_inside[key];

@@ -18,6 +18,7 @@
 //! whole, which a list of pairs leaves them to rebuild.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use serde_json::Value;
 
@@ -663,8 +664,19 @@ impl Circuit<'_> {
         }
     }
 
-    /// Each hole of a board: its pin, and its mouth in the board's frame.
-    pub(super) fn holes(&self, board: usize, part: &Part) -> Vec<Hole> {
+    /// Each hole of a board: its pin, and its mouth in the board's frame, in the order of
+    /// their keys. `part` is `board`'s. Read once per board, since a scene asks for every
+    /// plugged part and every wire end. `make_pins` has set the keys by the first call.
+    pub(super) fn holes(&self, board: usize, part: &Part) -> Rc<[Hole]> {
+        let holes = self.insts[board]
+            .holes
+            .get_or_init(|| self.read_holes(board, part));
+        Rc::clone(holes)
+    }
+
+    fn read_holes(&self, board: usize, part: &Part) -> Rc<[Hole]> {
+        #[cfg(test)]
+        BOARDS_READ.with_borrow_mut(|read| read.push(board));
         let at: BTreeMap<u64, [f64; 3]> = self
             .anchors_of(part)
             .iter()
@@ -925,7 +937,7 @@ impl Circuit<'_> {
                         world[2] - board_at.at[2],
                     ];
                     let local = unturn(&rotation(board_at.rotate), delta);
-                    for hole in holes {
+                    for hole in holes.iter() {
                         // A tip above the mouth, or further below it than the hole is deep,
                         // is not in the board.
                         if local[2] > hole.at[2] + 0.1 || local[2] < hole.at[2] - depth - 0.1 {
@@ -983,5 +995,29 @@ fn three(value: &Value) -> Option<[f64; 3]> {
     match items[..] {
         [ref x, ref y, ref z] => Some([x.as_f64()?, y.as_f64()?, z.as_f64()?]),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The boards whose holes this thread has read, for a test that counts them.
+    static BOARDS_READ: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BOARDS_READ;
+
+    #[test]
+    fn a_boards_holes_are_read_once_for_all_its_parts_and_wires() {
+        let scene = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../blocks/nano-shift-leds/scene.jsonc");
+        BOARDS_READ.take();
+        assert!(crate::read(&crate::Files::disk(), &scene).is_ok());
+        assert_eq!(
+            BOARDS_READ.take().len(),
+            1,
+            "one board, many parts and wires"
+        );
     }
 }
