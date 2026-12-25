@@ -46,7 +46,7 @@ jobs:
 
 Change `firmware/button` to your sketch's folder. The program has to land where `scene.jsonc` looks for it, here `build/button.ino.hex`. If the sketch uses a library, add a line such as `arduino-cli lib install Servo@1.2.2` before the `compile` line. For another board, change `--fqbn` to the one you build with, such as `arduino:avr:uno` for an Uno.
 
-**For an ESP32-S3**, these are the two lines that build.
+**For an ESP32-S3**, the two lines that build are these, again with your sketch's folder.
 
 ```yaml
           arduino-cli core install esp32:esp32@3.3.12 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
@@ -70,6 +70,8 @@ PASS tests/button.test (scene.jsonc)
 Build scene.jsonc: clean, 156ms simulated
   orbe 1.0.0, catalog @orbefab 00f32be5, scene 059ee88c, parts 69f7dd4e, firmware 30eab260
 ```
+
+Your project may print a few more lines, such as `near` and `accepted`. They are notes, and they never fail a run.
 
 A red cross means a step failed. Click it to see which one. Here someone changed the sketch, and the LED no longer goes off when the button is released. The first line names the test, its line and what it expected.
 
