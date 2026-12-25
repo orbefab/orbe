@@ -259,6 +259,10 @@ impl Watch {
             let mut looked = now();
             loop {
                 thread::sleep(LOOK);
+                // Every handle is gone, so nothing is armed again.
+                if Arc::strong_count(&seen) == 1 {
+                    return;
+                }
                 let now = now();
                 let away = now.saturating_duration_since(looked).saturating_sub(LOOK);
                 looked = now;
