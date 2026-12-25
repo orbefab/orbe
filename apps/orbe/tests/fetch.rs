@@ -1934,27 +1934,26 @@ fn run_within(
     )
 }
 
-/// The processor time `orbe part` gets in
-/// [`a_record_of_many_dependencies_is_read_in_time_or_refused_at_once`] to read the record of
-/// 1000 dependencies. A debug build uses about 8 seconds of it on an idle machine and about 18
-/// with every core busy, and about 40 when it checks the index once per dependency again.
+/// The processor time a command gets in
+/// [`a_record_of_many_dependencies_is_read_in_time_or_refused_at_once`]. It only ends a command
+/// that never would, so it is far over what the slowest takes, about 18 s with every core busy.
+/// The ratios below judge the time.
 #[cfg(target_os = "linux")]
-const READ_CPU_SECONDS: u64 = 30;
-
-/// The processor time a command gets there to refuse the record of 1001 dependencies. Reading
-/// and checking the index takes about 3 seconds of it on an idle machine and 7 to 10 with every
-/// core busy.
-#[cfg(target_os = "linux")]
-const REFUSE_CPU_SECONDS: u64 = 15;
+const CPU_SECONDS: u64 = 120;
 
 /// How many times the processor time of a refusal the read of 1000 dependencies may use there.
 /// Both read and check the same index of 10000 rows, so they slow down together on a slower or
 /// busier machine, and the read takes 2.0 to 2.7 times the refusal, idle and with every core
 /// busy. This is 1.5 times the most of that. A read that checks the index once per dependency
-/// again takes about 13 times the refusal, so it fails here on a machine of any speed, where
-/// [`READ_CPU_SECONDS`] stops it only on a machine as slow as the one that measured it.
+/// again takes about 13 times the refusal, so it fails here on a machine of any speed.
 #[cfg(target_os = "linux")]
 const READ_PER_REFUSAL: u32 = 4;
+
+/// How many times the processor time of the card of a part with no dependency a refusal may use
+/// there. Both read and check that index once and fetch one record, so they take about the same.
+/// One lookup in the index for each of the 1001 names, at the cost of a check, is hundreds.
+#[cfg(target_os = "linux")]
+const REFUSAL_PER_CARD: u32 = 3;
 
 /// The wall time [`run_on_cpu`] gives a command. One that runs this long without using up its
 /// processor time is blocked, as on a lock no thread releases, and is killed so the test ends.
@@ -1979,7 +1978,7 @@ struct CpuRun {
 
 /// Runs orbe against `reg` in `dir` with a cache of its own, as [`run_within`] does, but
 /// bounds the processor time it uses rather than the wall time. The limit counts every thread
-/// the command starts, and the kernel kills the command past `cpu_seconds`. Load stretches
+/// the command starts, and the kernel kills the command past [`CPU_SECONDS`]. Load stretches
 /// processor time far less than wall time, about twice on a machine whose every core is busy.
 /// Every 20 ms the command is looked at in `/proc`, to count how often it sleeps, and it is
 /// killed past [`WALL_SECONDS`] of wall time.
@@ -1988,7 +1987,7 @@ struct CpuRun {
     clippy::disallowed_methods,
     reason = "the wall limit stops a command that is blocked"
 )]
-fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path, cpu_seconds: u64) -> CpuRun {
+fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path) -> CpuRun {
     use rustix::process::{Pid, Resource, Rlimit, prlimit};
     use std::os::unix::process::ExitStatusExt;
     let command = format!("orbe {}", args.join(" "));
@@ -2004,8 +2003,8 @@ fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path, cpu_seconds: u64) -> CpuRun
         .unwrap();
     // The hard limit is the soft one, so the kernel kills the command outright at the limit.
     let limit = Rlimit {
-        current: Some(cpu_seconds),
-        maximum: Some(cpu_seconds),
+        current: Some(CPU_SECONDS),
+        maximum: Some(CPU_SECONDS),
     };
     let pid = Pid::from_child(&child);
     prlimit(Some(pid), Resource::Cpu, limit)
@@ -2037,7 +2036,7 @@ fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path, cpu_seconds: u64) -> CpuRun
         ));
     } else if output.status.signal() == Some(9) {
         stderr.push_str(&format!(
-            "\n`{command}` ran past {cpu_seconds} s of processor time"
+            "\n`{command}` ran past {CPU_SECONDS} s of processor time"
         ));
     }
     CpuRun {
@@ -3163,9 +3162,9 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
 /// A record that names thousands of dependencies made `orbe part` check the whole index once
 /// per dependency, so time grew with the square of the registry. The index is checked once a
 /// command, a row is found by its id, and a record that names more than 1000 dependencies is
-/// refused before any of them is looked at. Each command gets a budget of processor time
-/// rather than of wall time, so a runner busy with other tests does not fail it, and work that
-/// grows with the square still does.
+/// refused before any of them is looked at. Each command's processor time is held to a multiple
+/// of another's on the same machine, so a slow runner or one busy with other tests does not fail
+/// it, and work that grows with the square still does.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
@@ -3213,23 +3212,20 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
     let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
     publish_part(&reg, "wide", &part_text("wide"), &deps);
     let project = tempfile::tempdir().unwrap();
-    let read = run_on_cpu(project.path(), &["part", "wide"], &reg, READ_CPU_SECONDS);
+    let read = run_on_cpu(project.path(), &["part", "wide"], &reg);
     assert_eq!(read.code, Some(0), "{}{}", read.stdout, read.stderr);
+    let card = run_on_cpu(project.path(), &["part", "tiny"], &reg);
+    assert_eq!(card.code, Some(0), "{}{}", card.stdout, card.stderr);
 
     // Fetching any of these fails with another message, however fast or slow it is, so the
-    // message shows the count came before any fetch. The processor budget bounds the work
-    // done without a fetch, and a command asleep most of the time waits on something it
+    // message shows the count came before any fetch. The processor time bounds the work done
+    // without a fetch, and a command asleep most of the time waits on something it
     // should not.
     let deps: Vec<String> = (1000..2001).map(|i| format!("gone{i}")).collect();
     let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
     publish_part(&reg, "wider", &part_text("wider"), &deps);
     for command in ["part", "add"] {
-        let run = run_on_cpu(
-            project.path(),
-            &[command, "wider"],
-            &reg,
-            REFUSE_CPU_SECONDS,
-        );
+        let run = run_on_cpu(project.path(), &[command, "wider"], &reg);
         assert_eq!(run.code, Some(1), "{command}: {}{}", run.stdout, run.stderr);
         assert!(
             run.stderr
@@ -3244,6 +3240,12 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
             run.looks
         );
         assert!(is_empty(project.path()), "{command}");
+        assert!(
+            run.cpu <= card.cpu * REFUSAL_PER_CARD,
+            "`orbe {command} wider` used {:?} of processor time, more than {REFUSAL_PER_CARD} times the {:?} `orbe part tiny` used",
+            run.cpu,
+            card.cpu
+        );
         assert!(
             read.cpu <= run.cpu * READ_PER_REFUSAL,
             "`orbe part wide` used {:?} of processor time, more than {READ_PER_REFUSAL} times the {:?} `orbe {command} wider` used",
