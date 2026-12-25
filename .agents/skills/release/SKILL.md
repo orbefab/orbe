@@ -81,6 +81,8 @@ When it drew new pictures, open each one. No check judges how a picture looks, s
 scripts/bump-version.sh X.Y.Z
 ```
 
+In the same pull request, set `version` to X.Y.Z in `plugin/plugin.json` and `plugin/.claude-plugin/plugin.json`. A test fails while either differs from orbe's version.
+
 Once it merges, run the Release workflow as a dry run of main and wait for it to pass. Download its `catalog` artifact and count its records by the orbe each needs. The rows at X.Y.Z are what this release publishes, and the rest is what the last release served. At 1.0.0 every row is at 1.0.0.
 
 ```sh

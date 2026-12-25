@@ -1,0 +1,42 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "orbe",
+  "version": "1.0.0",
+  "description": "Build and test a hardware project in simulation, before you buy parts.",
+  "author": {
+    "name": "Orbefab",
+    "url": "https://orbefab.com"
+  },
+  "homepage": "https://orbefab.com/orbe/",
+  "repository": "https://github.com/orbefab/orbe",
+  "license": "MIT OR Apache-2.0",
+  "keywords": [
+    "hardware",
+    "simulator",
+    "arduino",
+    "esp32",
+    "firmware",
+    "electronics"
+  ],
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "orbe",
+        "shortDescription": "Test circuits before you build",
+        "longDescription": "Tell your agent what you want to make. With orbe it picks parts or starts from a ready Block, wires the circuit, writes the firmware, and runs both in simulation on Arduino and ESP32-S3 boards. orbe checks the wiring, the power and the parts' limits against each part's datasheet, and says what failed and why. You can watch the circuit live in 3D, and get a build sheet for the bench. orbe is open source and runs on your own computer, on Linux and Apple Macs.",
+        "developerName": "Orbefab",
+        "category": "Developer Tools",
+        "websiteURL": "https://orbefab.com/orbe/",
+        "privacyPolicyURL": "https://orbefab.com/orbe/#privacy",
+        "defaultPrompt": [
+          "Use orbe to build a circuit with a button and an LED on an Arduino board, and test it.",
+          "Find an orbe Block with a temperature sensor, run it, and show me the readings.",
+          "Run this project's orbe tests, and explain what fails and why."
+        ],
+        "composerIcon": "./assets/logo.png",
+        "logo": "./assets/logo.png"
+      }
+    }
+  }
+}

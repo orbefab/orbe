@@ -1,0 +1,12 @@
+{
+  "name": "orbefab",
+  "description": "The orbe hardware simulator plugin, from Orbefab.",
+  "owner": { "name": "Orbefab", "url": "https://orbefab.com" },
+  "plugins": [
+    {
+      "name": "orbe",
+      "source": "./plugin",
+      "description": "Build and test a hardware project in simulation, before you buy parts."
+    }
+  ]
+}
