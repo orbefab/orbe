@@ -36,13 +36,14 @@ const SOURCES: [&str; 24] = [
 ];
 
 /// The other files that steer a build.
-const STEERS: [&str; 7] = [
+const STEERS: [&str; 8] = [
     "sketch.yaml",
     "sketch.yml",
     "library.json",
     "CMakeLists.txt",
     "Makefile",
     "makefile",
+    "sdkconfig",
     "idf_component.yml",
 ];
 
@@ -161,7 +162,8 @@ impl Folder {
                 let of = match kind(&file).as_str() {
                     "test" | "screen" | "rgb565" => Some(Use::Test),
                     _ if of_part => Some(Use::Part),
-                    "csv" | "py" | "" if own => Some(Use::Sketch),
+                    "csv" | "py" | "" if platformio => Some(Use::Sketch),
+                    "csv" if own && file.starts_with("partitions") => Some(Use::Sketch),
                     _ if whole || is_source(&file) => Some(Use::Sketch),
                     "jsonc" | "glb" => Some(Use::Part),
                     _ => None,
@@ -305,6 +307,7 @@ mod tests {
             "my_parts.csv",
             "pins",
             "platformio.ini",
+            "second/partitions_8mb.csv",
             "tests/a.test",
             "tests/glass.screen",
         ];
@@ -324,6 +327,9 @@ mod tests {
             "other/orbe.jsonc",
             "other/other.ino",
             "parts/led-5mm/a.h",
+            "second/LICENSE",
+            "second/bom.csv",
+            "second/plot.py",
             "second/render.png",
         ] {
             write(root, name, "a");
