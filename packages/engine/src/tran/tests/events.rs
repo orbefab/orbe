@@ -327,8 +327,12 @@ fn a_row_after_a_restart_is_the_line_from_the_restart() {
     let share = (at.as_ps() - 10_000) as f64 / (to.as_ps() - 10_000) as f64;
     for (j, quantity) in trace.columns().iter().enumerate() {
         let (a, b) = (restart.column(j)[0], steps.column(j)[edge + 1]);
-        let want = a + (b - a) * share;
-        assert_eq!(trace.column(j)[row], want, "{quantity}");
+        let (got, want) = (trace.column(j)[row], a + (b - a) * share);
+        // The restart is solved in another circuit here, so its last digits round apart.
+        assert!(
+            (got - want).abs() <= 1e-12 * want.abs(),
+            "{quantity}: {got} for {want}"
+        );
     }
 }
 
