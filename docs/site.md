@@ -34,7 +34,7 @@ pnpm install --frozen-lockfile
 scripts/site.sh
 ```
 
-`scripts/site.sh` fetches the AVR runtime's source into the blob cache, builds `orbe`, writes this commit's parts and Blocks on the stored catalog with `scripts/registry.sh` into `.scratch/site/registry`, published at this commit's orbe version so the pages and that orbe read one catalog, or copies the folder `ORBE_SITE_CATALOG` names there, builds orbe-wasm with `scripts/wasm.sh .scratch/site/wasm`, then runs `vite build` in `apps/site`. It needs what [wasm.md](wasm.md#build) needs, Node 24 and pnpm, and installs nothing. [registry.md](registry.md#versions) says how a record, once served, stays fetchable.
+`scripts/site.sh` fetches the AVR runtime's source into the blob cache, builds `orbe`, writes this commit's parts and Blocks on the stored catalog with `scripts/registry.sh` into `.scratch/site/registry`, published at this commit's orbe version so the pages and that orbe read one catalog, or copies the folder `ORBE_SITE_CATALOG` names there, builds orbe-wasm with `scripts/wasm.sh .scratch/site/wasm`, or copies the package `ORBE_SITE_WASM` names there, then runs `vite build` in `apps/site`. It needs what [wasm.md](wasm.md#build) needs, Node 24 and pnpm, and installs nothing. [registry.md](registry.md#versions) says how a record, once served, stays fetchable.
 
 The site is a [TanStack Start](https://tanstack.com/start/latest) app: file routes in `src/routes`, `@cloudflare/vite-plugin`, Tailwind 4 and `@vitejs/plugin-react`.
 
