@@ -96,24 +96,6 @@ fn a_diode_turned_against_the_battery_feeds_nothing() {
     assert_eq!(codes, [Code::NoSupply]);
 }
 
-/// A 5 V supply on a regulator's output feeds the chip on its input, through the regulator's own
-/// diode. Behind a pull-up, as on the bus of a module that is off, it holds up a few millivolts.
-#[test]
-fn a_supply_comes_back_through_a_regulator_but_not_through_a_pull_up() {
-    for (ohm, supplied) in [("1", true), ("4.7k", false), ("47k", false)] {
-        let parts = format!(
-            r#"{CHIP}
-    "jack": {{ "type": "barrel-jack-dc21", "voltage": 5 }},
-    "r1": {{ "type": "resistor-axial", "resistance": "{ohm}" }},
-    "reg": {{ "type": "ams1117-sot223" }},"#
-        );
-        let wires = r#"    ["jack.center", "r1.a"], ["r1.b", "reg.OUT"], ["reg.IN", "u1.VCC"],
-    ["reg.GND", "u1.GND"], ["jack.sleeve", "u1.GND"],"#;
-        let dir = project(&parts, wires, "u1.GND");
-        assert_eq!(warnings(dir.path()).is_empty(), supplied, "{ohm}");
-    }
-}
-
 /// A switch counts open or closed, since a user can close it.
 #[test]
 fn a_switch_between_the_battery_and_the_chip_supplies_it() {

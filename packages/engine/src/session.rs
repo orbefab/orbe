@@ -147,6 +147,9 @@ pub(crate) const BUDGET: Budget = Budget {
 
 /// The whole state a step starts from. Replaced, never mutated, on accept. A retry, a
 /// rejected step or a probe only reads it.
+/// Volt. An ATmega328P leaves its power-on reset at 1.4 V typical, DS40002061B Table 29-11.
+const POWER_ON_V: f64 = 1.4;
+
 #[derive(Clone)]
 pub(crate) struct Accepted {
     pub(crate) at: Time,
@@ -872,6 +875,7 @@ impl Session {
     /// has those rows.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
         let mut found = self.warnings.clone();
+        found.retain(|warning| !self.supplied_after_all(warning));
         found.extend(self.ratings.now(None, None));
         found.extend(
             self.ratings
@@ -883,6 +887,29 @@ impl Session {
         found.extend(self.actives.warnings(&self.circuit, self.accepted()));
         crate::run_folder::sort_diagnostics(&mut found);
         found
+    }
+
+    /// Whether a chip the wiring says no source feeds has its supply in the run.
+    fn supplied_after_all(&self, warning: &Diagnostic) -> bool {
+        let Diagnostic::NoSupply { part, .. } = warning else {
+            return false;
+        };
+        let row = match &self.state {
+            State::Running { accepted, .. } => &accepted.row,
+            State::Ended { row, .. } => row,
+        };
+        let netlist = &self.circuit.netlist;
+        netlist.parts().any(|(_, chip)| {
+            let crate::netlist::Model::Chip(model) = &chip.model else {
+                return false;
+            };
+            Ref::Part(chip.name.clone()) == *part
+                && crate::topology::firmware_supply(model).is_some_and(|supply| {
+                    supply
+                        .iter()
+                        .all(|&(_, net)| row[self.columns.net(net)].get() >= POWER_ON_V)
+                })
+        })
     }
 
     /// Each held reading within the near band of a part's limit through the last accepted step,
@@ -1673,10 +1700,14 @@ impl Session {
     /// own.
     pub(crate) fn outcome(self, diagnostics: &mut Vec<Diagnostic>) -> Outcome {
         let near = self.near();
+        let warnings = (self.warnings.iter())
+            .filter(|warning| !self.supplied_after_all(warning))
+            .cloned()
+            .collect::<Vec<_>>();
         let (State::Ended { at, row, end }, Some(record)) = (self.state, self.record) else {
             unreachable!("a recorded run finishes once it has ended");
         };
-        diagnostics.extend(self.warnings);
+        diagnostics.extend(warnings);
         diagnostics.extend(self.ratings.now(None, None));
         diagnostics.extend(
             self.ratings

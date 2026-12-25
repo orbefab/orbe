@@ -74,8 +74,6 @@ pub struct Unsupplied {
 /// a resistor, a potentiometer, an inductor, a switch open or closed, a relay's contacts, a
 /// MOSFET either way, a BJT from emitter to collector (an NPN) or back (a PNP), a diode or
 /// an LED from cathode to anode, a Zener either way, a linear regulator from `out` to `in`,
-/// and from `in` to `out` through its reverse diode, after which it crosses no resistor over
-/// 10 ohm, since a pull-up on a dead module's own rail powers no board,
 /// and an op-amp from `gnd` to `out` and from `out` to `vcc`. A wire or contact is already one net. The walk never
 /// enters ground. It never crosses a chip's pins either: a chip fed only through a signal
 /// pin's protection diode is not supplied, since the engine leaves the diodes out and its
@@ -115,25 +113,24 @@ pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
     // The nets a walk from `starts` reaches, nearest first. With `input`, it crosses no
     // resistance too large for a supply's input and goes no further than a signal net.
     let walk = |starts: &[usize], input: bool| -> Vec<usize> {
-        // A net, and whether the walk goes on from it by low resistance alone, as it does from a
-        // regulator's reverse diode on.
-        let mut seen = BTreeSet::new();
+        let mut seen = vec![false; count];
         let mut order = Vec::new();
         let mut queue = VecDeque::new();
         for &net in starts {
-            if !ground(net) && seen.insert((net, input)) {
-                queue.push_back((net, input));
+            if !ground(net) && !seen[net] {
+                seen[net] = true;
+                queue.push_back(net);
             }
         }
-        while let Some((net, low)) = queue.pop_front() {
+        while let Some(net) = queue.pop_front() {
             order.push(net);
             if input && signal[net] {
                 continue;
             }
             for way in &ways.upstream[net] {
-                let next = (way.to, low || way.back);
-                if !(low && way.ohm > INPUT_OHM) && !ground(way.to) && seen.insert(next) {
-                    queue.push_back(next);
+                if !(input && way.ohm > INPUT_OHM) && !ground(way.to) && !seen[way.to] {
+                    seen[way.to] = true;
+                    queue.push_back(way.to);
                 }
             }
         }
@@ -164,8 +161,7 @@ pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
 struct Ways {
     /// Each net's upstream neighbours.
     upstream: Vec<Vec<Way>>,
-    /// The same ways from their other end, but for the one back through a regulator. A supply
-    /// reversed on `in` pulls `out` down with it, never the other way round.
+    /// The same ways from their other end.
     downstream: Vec<Vec<Way>>,
     /// The `p` net of each source, with its scene part.
     sources: Vec<(usize, usize)>,
@@ -180,8 +176,6 @@ struct Way {
     ohm: f64,
     /// It is a resistor, a coil or a diode, which a GPIO feeds or sinks a part through.
     passive: bool,
-    /// It goes back through a regulator's diode.
-    back: bool,
     /// The scene part it is in.
     top: usize,
 }
@@ -207,17 +201,16 @@ impl Ways {
                 part.model,
                 Model::Resistor(_) | Model::Inductor(_) | Model::Diode(_)
             );
-            let way = |to, ohm| Way {
-                to,
-                ohm,
-                passive,
-                back: false,
-                top,
-            };
             let mut one = |from: usize, to: usize, ohm: f64| {
+                let way = |to| Way {
+                    to,
+                    ohm,
+                    passive,
+                    top,
+                };
                 let [from, to] = [from, to].map(|pin| nets[pin]);
-                upstream[from].push(way(to, ohm));
-                downstream[to].push(way(from, ohm));
+                upstream[from].push(way(to));
+                downstream[to].push(way(from));
             };
             let mut both = |a: usize, b: usize, ohm: f64| {
                 one(a, b, ohm);
@@ -255,13 +248,7 @@ impl Ways {
                 Model::Diode(_) => one(1, 0, 0.0),
                 Model::Led(_) => one(1, 0, f64::INFINITY),
                 // In, out, gnd.
-                Model::LinearRegulator(regulator) => {
-                    one(1, 0, 0.0);
-                    if regulator.reverse_diode.is_some() {
-                        let back = way(nets[1], 0.0);
-                        upstream[nets[0]].push(Way { back: true, ..back });
-                    }
-                }
+                Model::LinearRegulator(_) => one(1, 0, 0.0),
                 // In_p, in_n, out, vcc, gnd.
                 Model::OpAmp(_) => {
                     one(2, 3, 0.0);
@@ -348,7 +335,7 @@ pub(crate) fn scene_part(name: &Name) -> &str {
 }
 
 /// The supply pins of a chip that runs firmware, with their nets. `None` for any other chip.
-fn firmware_supply(chip: &Chip) -> Option<Vec<(&'static str, NetId)>> {
+pub(crate) fn firmware_supply(chip: &Chip) -> Option<Vec<(&'static str, NetId)>> {
     match chip {
         Chip::Atmega328p(mcu) => Some(mcu.supply_pins()),
         Chip::Esp32(mcu) => Some(mcu.supply_pins()),

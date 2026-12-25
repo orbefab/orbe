@@ -36,6 +36,10 @@ const SPLIT_A: f64 = 1e-6;
 /// `input_headroom`.
 const INPUT_HEADROOM: f64 = 0.8;
 const INPUT_KNEE: f64 = 0.05;
+/// Between the two inputs, and from each to ground: TI SLOS068AB, INPUT IMPEDANCE, typical of the
+/// LM358B, 10 Mohm differential and 4 Gohm common-mode. They hold a pin that is left open.
+const DIFFERENTIAL_OHM: f64 = 1e7;
+const COMMON_MODE_OHM: f64 = 4e9;
 /// The supply at which the supply conductance draws `supply_current`, volt.
 const SUPPLY_NOMINAL: f64 = 5.0;
 
@@ -327,6 +331,9 @@ impl Kind for OpAmp {
             );
         }
 
+        stamp.conductance(inp, inn, 1.0 / DIFFERENTIAL_OHM);
+        stamp.conductance(inp, gnd, 1.0 / COMMON_MODE_OHM);
+        stamp.conductance(inn, gnd, 1.0 / COMMON_MODE_OHM);
         let is = self.slew_rate.si.get() * C_INT;
         let gm = 2.0 * std::f64::consts::PI * self.gain_bandwidth.si.get() * C_INT;
         let r = self.open_loop_gain.si.get() / gm;

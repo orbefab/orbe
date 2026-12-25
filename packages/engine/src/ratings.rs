@@ -2030,13 +2030,17 @@ impl Ratings {
                 return false;
             }
             match &window.role {
-                // Of two that each silence the other, the first one warns.
+                // Of two reversed together the lower one warns, since each part between them and the
+                // supply takes them closer to ground. Of two at one voltage the first one warns.
                 Role::Reversed { feeds: back, .. } => {
-                    let mutual = (chip == part || back.contains(&reversed.column))
-                        && (cause.first, reversed.until) == (own.first, window.until);
-                    (chip == part || feeds.contains(&window.column))
-                        && window.gnd == reversed.gnd
-                        && (r < k || !mutual)
+                    let down = chip == part || feeds.contains(&window.column);
+                    let up = chip == part || back.contains(&reversed.column);
+                    let together = (cause.first, reversed.until) == (own.first, window.until);
+                    window.gnd == reversed.gnd
+                        && match together && (up || down) {
+                            true => (cause.peak, r) < (own.peak, k),
+                            false => down,
+                        }
                 }
                 // A capacitor across the supply has none of its own.
                 Role::Rated | Role::InputRange { .. } => {

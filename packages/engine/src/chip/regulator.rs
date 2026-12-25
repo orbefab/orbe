@@ -112,7 +112,10 @@ pub(crate) fn evaluate(reg: &LinearRegulator, i: f64, vi: f64) -> Law {
     let vset = vout + k * (vi - vout);
     let a = vset - ro * i;
     let raw = vi - vdo - rdo * i;
-    let floor = -FLOOR_OHM * i;
+    // The output's floor is the ground pin, and the input where that is lower, since the pass
+    // element only takes current down from the input.
+    let (under, dunder) = (-KNEE_V * softplus(-vi / KNEE_V), sigmoid(-vi / KNEE_V));
+    let floor = under - FLOOR_OHM * i;
     let blend = sigmoid((raw - floor) / KNEE_V);
     let b = floor + KNEE_V * softplus((raw - floor) / KNEE_V);
     let share = sigmoid((a - b) / KNEE_V);
@@ -120,7 +123,7 @@ pub(crate) fn evaluate(reg: &LinearRegulator, i: f64, vi: f64) -> Law {
     let ds_da = 1.0 - share;
     let ds_db = share;
     let db_di = -FLOOR_OHM + blend * (FLOOR_OHM - rdo);
-    let db_dvi = blend;
+    let db_dvi = blend + (1.0 - blend) * dunder;
 
     let over = (i - ilim) / d;
     let back = -i / BLOCK_A;
@@ -159,7 +162,7 @@ pub(crate) fn limit_drop(reg: &LinearRegulator, i: f64, vi: f64) -> (f64, f64) {
     let vset = vout + k * (vi - vout);
     let a = vset - ro * i;
     let raw = vi - vdo - rdo * i;
-    let floor = -FLOOR_OHM * i;
+    let floor = -KNEE_V * softplus(-vi / KNEE_V) - FLOOR_OHM * i;
     let b = floor + KNEE_V * softplus((raw - floor) / KNEE_V);
     let vo_min = a - KNEE_V * softplus((a - b) / KNEE_V);
     let drop = rlim * d * softplus((i - ilim) / d);
