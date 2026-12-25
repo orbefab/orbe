@@ -7,6 +7,9 @@
   // A notice for a version already published goes in "notices", as "<id>@<version>": "one
   // sentence". `orbe outdated`, `orbe update` and `orbe part` print it.
   "notices": {
+    "barrel-jack-dc21@0.2.5": "In 0.2.5 the sleeve and switch legs were swapped. The sleeve is the leg in line with the center pin, and the side leg is its switch, as 0.2.6 has it. Check the ground wire of a build made from 0.2.5.",
+    "usb-micro-b@0.3.1": "In 0.3.1 the five pads ran the wrong way round, with VBUS where GND is. 0.3.2 has them as on the USB drawing. Nothing you wire to a board with this socket changes.",
+    "usb-mini-b@0.3.1": "In 0.3.1 the five pads ran the wrong way round, with VBUS where GND is. 0.3.2 has them as on the USB drawing. Nothing you wire to a board with this socket changes.",
     "esp32s3-devkitc-1@0.3.5": "In 0.3.5 an idle GPIO0 floated, so after a press of BOOT it could stay low and warn of a floating input. The real board holds it near 2.95 V, and so does 0.3.6.",
   },
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the

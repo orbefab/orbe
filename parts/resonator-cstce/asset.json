@@ -2,16 +2,16 @@
   "part": "resonator-cstce",
   "source": {
     "script": "model.py",
-    "sha256": "4c7a43634a159ec076ed8f69d578b3a6515e3540b83131fc1414d2eba8b8e94d",
-    "bytes": 1560
+    "sha256": "ba7c7d1d0649937bad7693c08e7778d23a1da0362b1464241b657e34fe96169d",
+    "bytes": 1549
   },
   "files": {
     "resonator-cstce.glb": {
-      "sha256": "48c7073edc101d54952ce8aa91073659f0ab2503d85c7cbbffeddd960df9f827",
+      "sha256": "00db1150f4f630193cd878dd65e37c17b2fc3f6cfc79556b35e79c503b30375c",
       "bytes": 4520
     },
     "resonator-cstce.anchors.json": {
-      "sha256": "5941360c852bc5ebbcbe07c95f42e2ecc94ef9b17a9431d353803706acc3f6e1",
+      "sha256": "1c08aec1c55fdb3e235fd39b66ea73855762107b2199e0a638fcb440ea50ec31",
       "bytes": 404
     }
   },

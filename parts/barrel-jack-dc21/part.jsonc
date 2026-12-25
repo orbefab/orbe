@@ -1,17 +1,22 @@
 {
   "format": 1,
   "part": "barrel-jack-dc21",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "DC barrel jack, 2.1 mm",
-  "summary": "2.1 mm DC barrel jack with a center pin, a sleeve and a sleeve switch. It supplies the voltage you set between the center pin and the sleeve.",
+  "summary": "2.1 mm DC barrel jack supplying the voltage you set, center positive. Rear leg: center pin. In line with it: sleeve. Side leg: sleeve switch.",
   "tags": ["connector", "power", "dc-jack", "power-supply", "psu", "through-hole", "supply", "adapter", "12v"],
   "license": "MIT OR Apache-2.0",
-  "docs": { "2.1 mm DC barrel jack": null },
-  "real": { "generic": true, "maker": null, "number": null, "datasheet": "2.1 mm DC barrel jack" },
+  "docs": {
+    "Same Sky PJ-102AH": "https://www.sameskydevices.com/product/resource/pj-102ah.pdf",
+    "XKB DC-005-5A-2.0": "https://datasheet.lcsc.com/datasheet/pdf/781816078c0f2c3415b95730e83b719f.pdf?productCode=C381116"
+  },
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": "Same Sky PJ-102AH" },
   "buy": [
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/373", "checked": "2026-12-17" }
   ],
-  "pins": { "sleeve": [1], "center": [2], "switch": [3] },
+  "pins": { "center": [1], "sleeve": [2], "switch": [3] },
+  // PJ-102AH, p. 2, as the summary has them. The legs carry no names.
+  "marks": [{ "what": "rear leg", "pin": "center" }, { "what": "leg in line with it", "pin": "sleeve" }, { "what": "side leg", "pin": "switch" }],
   "params": {
     "voltage": { "unit": "V", "required": true, "example": 9, "min_exclusive": 0, "sets": "/supply/voltage" }
   },

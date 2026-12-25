@@ -184,7 +184,7 @@ fn a_missing_supply_or_ground_wire_is_a_problem() {
     // rail to its ground. Each signal then sits under its ground pin.
     let lcd = block(
         "devkitc-lcd-st7789",
-        &[(r##"["bb.j1", "bb.g24", { "color": "#161616" }],"##, "")],
+        &[(r##"["bb.j1", "bb.h24", { "color": "#161616" }],"##, "")],
     );
     let found = problems(&lcd);
     let want = "scene.unconnected: `lcd` has no wire on GND";

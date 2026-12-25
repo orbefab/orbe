@@ -1680,6 +1680,38 @@ impl<'p> Circuit<'p> {
         }
     }
 
+    /// What to do about the grounds `a` and `b` on two nets. When no net leads from the one scene
+    /// part to the other, through any part, the real build works without a shared ground. Naming
+    /// one of the two would leave the other part with no way to ground, so no hint says that.
+    fn apart_hint(&mut self, a: &str, b: &str) -> String {
+        let [a, b] = [a, b].map(|text| text.split('.').next().unwrap_or(text));
+        let roots: Vec<usize> = (0..self.pins.len()).map(|key| self.find(key)).collect();
+        let mut on: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
+        for (pin, root) in self.pins.iter().zip(roots).filter(|(pin, _)| !pin.hole) {
+            on.entry(root)
+                .or_default()
+                .insert(&self.insts[pin.inst].path[0]);
+        }
+        let mut near = BTreeSet::from([a]);
+        loop {
+            let joined = on.values().filter(|tops| !tops.is_disjoint(&near));
+            let more: BTreeSet<&str> = joined.flatten().copied().collect();
+            if more.len() <= near.len() {
+                break;
+            }
+            near = more;
+        }
+        if near.contains(b) {
+            format!(
+                "{a} and {b} share no ground wire, and orbe needs one. Join a GND pin of each with a wire."
+            )
+        } else {
+            format!(
+                "{a} and {b} share no ground wire, and orbe needs one for now. Join a GND pin of each with a wire that is only for the simulation."
+            )
+        }
+    }
+
     /// Every `ground` in the tree must land on one net. The scene's own, when it has one, wins.
     /// That net is named `GND` when the scene's `nets` does not give `GND` to a net, unless the
     /// scene already named this net.
@@ -1712,7 +1744,7 @@ impl<'p> Circuit<'p> {
                     Code::Ground,
                     span,
                     "nothing in the scene names a ground",
-                    hint.clone(),
+                    hint,
                 );
             }
             return None;
@@ -1723,7 +1755,7 @@ impl<'p> Circuit<'p> {
                 Code::Ground,
                 span,
                 format!("the ground `{first_text}` is on no simulated net"),
-                hint.clone(),
+                hint,
             );
             return None;
         };
@@ -1731,12 +1763,9 @@ impl<'p> Circuit<'p> {
             .iter()
             .find(|(root, _)| named(*root) != Some(first))
         {
-            self.out.push(
-                Code::Ground,
-                span,
-                format!("the grounds `{first_text}` and `{other}` sit on different nets"),
-                hint,
-            );
+            let message = format!("the grounds `{first_text}` and `{other}` sit on different nets");
+            let hint = self.apart_hint(first_text, other);
+            self.out.push(Code::Ground, span, message, hint);
             return None;
         }
         let Some(root) = first_root else {

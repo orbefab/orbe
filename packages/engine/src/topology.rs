@@ -284,9 +284,10 @@ pub(crate) fn loops_under(netlist: &Netlist, [from, to]: [NetId; 2], ohm: f64) -
         if fed && net == to.index() {
             return true;
         }
-        // Current into ground comes back out of it only through a source.
+        // Current into ground comes back out of it only through a source, except what a part on a
+        // negative rail draws out of it, which starts there.
         let steps = (ways.upstream[net].iter())
-            .filter(|way| way.ohm < ohm && (fed || !ground[net]))
+            .filter(|way| way.ohm < ohm && (fed || !ground[net] || net == from.index()))
             .map(|way| (way.to, fed));
         let through = (sources.iter())
             .filter(|&&[p, _]| p == net)

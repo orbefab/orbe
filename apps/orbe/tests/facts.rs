@@ -766,6 +766,12 @@ fn a_part_on_loose_wires_says_what_marks_its_pins_or_that_orbe_does_not_know() {
         let text = printed(block, &["facts"]);
         assert!(text.contains(says), "{block}: no `{says}`:\n{text}");
     }
+    // The build sheet says the same of a part in no board.
+    let text = printed("nano-aa-pack", &["sheet", "--only", "wiring"]);
+    assert!(
+        text.contains("| `bat` | on its own; pos is the red wire; neg is the black wire |"),
+        "{text}"
+    );
     // Neither end of a plain resistor needs a mark.
     let text = orbe(folder(ACROSS).path(), &["facts"]).stdout;
     assert!(!text.contains("orbe does not say"), "{text}");

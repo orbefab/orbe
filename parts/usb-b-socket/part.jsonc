@@ -1,10 +1,10 @@
 {
-  "format": 10, "part": "usb-b-socket", "version": "0.3.2", "title": "USB type-B socket", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "usb-b-socket", "version": "0.3.3", "title": "USB type-B socket", "license": "MIT OR Apache-2.0",
   "summary": "Right-angle USB 2.0 type-B receptacle. Leads 1 to 4 are VBUS, D-, D+ and GND. Leads 5 and 6 are the shell.",
   "tags": ["usb", "connector", "socket", "through-hole"],
   "docs": {
-    "Amphenol 61729": null,
-    "USB 2.0 specification": null,
+    "Amphenol 61729": "https://datasheet.lcsc.com/datasheet/pdf/3565b0805461ab066fbffa7f550be49c.pdf?productCode=C598579",
+    "USB 2.0 specification": "https://www.usb.org/document-library/usb-20-specification",
   },
   "real": { "generic": true, "maker": "Amphenol", "number": "61729", "datasheet": "Amphenol 61729" },
   "buy": [

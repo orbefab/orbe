@@ -2216,3 +2216,203 @@ fn a_modules_own_model_is_checked_when_it_is_there() {
     fs::copy(sound, module.join("mod.glb")).unwrap();
     assert_eq!(said(), Vec::<String>::new());
 }
+
+/// The warnings of a Nano with `r1` from `bb.d25` to `bb.d29` on one breadboard and `wires`, each
+/// with its hint. A screw terminal beside the board takes wires of its own.
+fn warnings_with(wires: &str) -> Vec<String> {
+    let scene = format!(
+        r#"{{
+  "format": 4,
+  "parts": {{
+    "bb": {{ "type": "breadboard-400" }},
+    "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
+    "r1": {{ "type": "resistor-axial", "resistance": "220" }},
+    "term": {{ "type": "screw-terminal-3p-5mm" }},
+  }},
+  "layout": {{
+    "bb": {{ "at": [0, 0, 0] }},
+    "nano": {{ "on": {{ "D13": "bb.d1" }} }},
+    "usb": {{ "mate": "nano.usb" }},
+    "r1": {{ "on": {{ "a": "bb.d25" }} }},
+    "term": {{ "at": [80, 0, 0] }},
+  }},
+  "wires": [["bb.a14", "term.1"], ["bb.a29", "term.2"], ["bb.b29", "term.3"], {wires}],
+}}
+"#
+    );
+    warnings_in(&scene)
+}
+
+/// Each warning of `scene` with its hint.
+fn warnings_in(scene: &str) -> Vec<String> {
+    let dir = project(scene);
+    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    (run.stdout.split("scene.jsonc:").skip(1))
+        .filter_map(|found| Some(found.split_once("warning[")?.1))
+        .map(|found| found.lines().take(2).collect::<Vec<_>>().join("\n"))
+        .collect()
+}
+
+/// A wire that names a leg runs to another hole of its strip on the bench, as the leg fills its
+/// own. A contact, and an end on a screw terminal, need no hole.
+#[test]
+fn a_wire_to_a_leg_that_fills_its_hole_warns_with_the_free_holes() {
+    assert_eq!(
+        warnings_with(r#"["bb.c1", "r1.a"]"#),
+        [
+            "scene.covered_hole]: the wire from `bb.c1` to `r1.a` ends in bb.d25, which `r1.a` already holds\n  hint: a hole holds one lead. free holes in this strip: bb.a25, bb.b25, bb.c25, bb.e25"
+        ]
+    );
+    let none: [&str; 0] = [];
+    assert_eq!(warnings_with(r#"["bb.c1", "bb.c25"]"#), none);
+    assert_eq!(
+        warnings_with(r#"["bb.c1", "r1.a", { "kind": "contact" }]"#),
+        none
+    );
+}
+
+/// A wire between two ends one strip joins does nothing, and many are one warning. A second way
+/// round through the other wires is no such wire.
+#[test]
+fn a_wire_the_breadboard_already_joins_warns_once() {
+    assert_eq!(
+        warnings_with(r#"["bb.c1", "bb.c25"], ["bb.e25", "r1.a"], ["bb.b1", "bb.b25"]"#),
+        [
+            "scene.idle_wire]: the wire from `bb.e25` to `r1.a` joins what the breadboard already joins\n  hint: leave it out"
+        ]
+    );
+    assert_eq!(
+        warnings_with(
+            r#"["bb.c1", "bb.c25"], ["bb.a25", "bb.e25"], ["bb.f20", "bb.j20"], ["bb.f21", "bb.j21"], ["bb.f22", "bb.j22"]"#
+        ),
+        [
+            "scene.idle_wire]: 4 wires join what the breadboard already joins, such as the wire from `bb.a25` to `bb.e25`, the wire from `bb.f20` to `bb.j20` and the wire from `bb.f21` to `bb.j21`\n  hint: leave them out"
+        ]
+    );
+}
+
+/// The ESP32-S3-DevKitC-1's antenna reaches 6.2 mm past its board and is 18 mm wide, so it ends
+/// over row g, 8.89 mm from the board's middle, as over row c (DXF_ESP32-S3-DevKitC-1_V1.1_20220429).
+#[test]
+fn a_wire_under_the_edge_of_a_board_warns_as_one_further_in_does() {
+    let dir = tempfile::tempdir().unwrap();
+    common::link_parts(dir.path());
+    let block = dir.path().join("blocks/devkitc-button-led");
+    common::copy_dir(&common::repo().join("blocks/devkitc-button-led"), &block);
+    let scene = fs::read_to_string(block.join("scene.jsonc")).unwrap();
+    let wires = r#""wires": [["bb.c23", "bb.c27"], ["bb.c24", "bb.c26"], ["bb.g23", "bb.g27"], ["bb.g24", "bb.g26"], ["bb.h23", "bb.h27"],"#;
+    fs::remove_file(block.join("scene.jsonc")).unwrap();
+    fs::write(
+        block.join("scene.jsonc"),
+        scene.replace(r#""wires": ["#, wires),
+    )
+    .unwrap();
+    let run = orbe(&block, &["lint", "scene.jsonc"]);
+    let covered: Vec<&str> = (run.stdout.split("wire end `").skip(1))
+        .map(|found| found.split('`').next().unwrap())
+        .collect();
+    assert_eq!(
+        covered,
+        ["bb.c23", "bb.c24", "bb.g23", "bb.g24"],
+        "{}",
+        run.stdout
+    );
+}
+
+/// A Nano on a `board`, its USB cable, and `parts` seated by `layout`, joined by `wires`.
+fn nano_scene(board: &str, parts: &str, layout: &str, wires: &str) -> String {
+    format!(
+        r#"{{ "format": 4,
+  "parts": {{ "bb": {{ "type": "{board}" }}, "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }}, "usb": {{ "type": "usb-cable-mini-b" }}, {parts} }},
+  "layout": {{ "bb": {{ "at": [0, 0, 0] }}, "nano": {{ "on": {{ "D13": "bb.d1" }} }}, "usb": {{ "mate": "nano.usb" }}, {layout} }},
+  "wires": [{wires}] }}"#
+    )
+}
+
+/// An RGB LED's rim passes the hole beside its leg by 0.06 mm, and a potentiometer's round can
+/// leaves the holes at the corners of its box clear by 2.8 mm.
+#[test]
+fn a_wire_beside_a_round_part_is_quiet() {
+    let rgb = nano_scene(
+        "breadboard-400",
+        r#""rgb": { "type": "led-5mm-rgb-cc" }, "r1": { "type": "resistor-axial", "resistance": "220" }, "r2": { "type": "resistor-axial", "resistance": "220" }, "r3": { "type": "resistor-axial", "resistance": "220" }"#,
+        r#""rgb": { "on": { "R": "bb.c21" } }, "r1": { "on": { "a": "bb.g17" } }, "r2": { "on": { "a": "bb.h19" } }, "r3": { "on": { "a": "bb.i20" } }"#,
+        r#"["bb.a14", "bb.X14"], ["bb.b22", "bb.X22"], ["bb.e21", "bb.f21"], ["bb.d23", "bb.f23"], ["bb.e24", "bb.f24"], ["bb.j4", "bb.j17"], ["bb.j5", "bb.j19"], ["bb.j6", "bb.j20"]"#,
+    );
+    let pot = nano_scene(
+        "breadboard-400",
+        r#""pot": { "type": "potentiometer-wh148", "resistance": "10k" }"#,
+        r#""pot": { "on": { "a": "bb.c20" } }"#,
+        r#"["bb.a14", "bb.X14"], ["bb.a12", "bb.W11"], ["bb.a20", "bb.X20"], ["bb.a24", "bb.W25"], ["bb.a22", "bb.a4"], ["bb.g19", "bb.j3"], ["bb.g25", "bb.i3"]"#,
+    );
+    for scene in [rgb, pot] {
+        assert_eq!(warnings_in(&scene), Vec::<String>::new(), "{scene}");
+    }
+}
+
+/// A servo's plug goes on the top pins of a header seated in the board. A module's own header
+/// gives no such pins.
+#[test]
+fn a_plug_on_a_seated_pin_header_is_quiet() {
+    let with = |signal: &str| {
+        warnings_in(&nano_scene(
+            "breadboard-400",
+            r#""h": { "type": "pin-header-1x3" }, "servo": { "type": "servo-sg90" }"#,
+            r#""h": { "on": { "1": "bb.g25" } }, "servo": { "at": [80, 60, 0] }"#,
+            &format!(
+                r#"["bb.a14", "bb.X14"], ["bb.j25", "bb.Z25"], ["bb.j26", "bb.Y26"], ["bb.j4", "bb.j27"], ["bb.Z3", "bb.X3"], ["bb.Y3", "bb.a12"], ["h.1", "servo.GND"], ["h.2", "servo.VCC"], ["{signal}", "servo.SIGNAL"]"#
+            ),
+        ))
+    };
+    assert_eq!(with("h.3"), Vec::<String>::new());
+    let own = with("nano.D9");
+    assert!(
+        own.iter()
+            .any(|said| said.contains("which `nano.D9` already holds")),
+        "{own:?}"
+    );
+}
+
+/// Some full-size boards cut their rails in the middle, and a wire in each bridges the gap.
+#[test]
+fn a_wire_along_one_power_rail_is_quiet() {
+    let scene = nano_scene(
+        "breadboard-830",
+        r#""btn1": { "type": "tactile-switch-6mm" }, "r2": { "type": "resistor-axial", "resistance": "10k" }, "r1": { "type": "resistor-axial", "resistance": "220" }, "led1": { "type": "led-5mm" }"#,
+        r#""btn1": { "on": { "a": "bb.f22" }, "rotate": [0, 0, 90] }, "r2": { "on": { "a": "bb.b22" }, "rotate": [0, 0, -90] }, "r1": { "on": { "a": "bb.d25" } }, "led1": { "on": { "anode": "bb.c29" } }"#,
+        r#"["bb.a12", "bb.W11"], ["bb.a14", "bb.X13"], ["bb.a20", "bb.W19"], ["bb.j11", "bb.j22"], ["bb.c1", "bb.c25"], ["bb.a30", "bb.X37"], ["bb.W31", "bb.W33"], ["bb.X31", "bb.X33"]"#,
+    );
+    assert_eq!(warnings_in(&scene), Vec::<String>::new());
+
+    // A leg in the rail needs no wire to it, on either half.
+    let leg = scene.replace(r#"["bb.X31", "bb.X33"]"#, r#"["bb.X31", "r2.b"]"#);
+    let leg = leg.replace(
+        r#""a": "bb.b22" }, "rotate": [0, 0, -90]"#,
+        r#""b": "bb.X22" }, "rotate": [0, 0, -90]"#,
+    );
+    assert!(
+        warnings_in(&leg).iter().any(|said| said
+            .contains("the wire from `bb.X31` to `r2.b` joins what the breadboard already joins")),
+        "{:?}",
+        warnings_in(&leg)
+    );
+}
+
+/// The button's straight body reaches 0.46 mm over b25 and c25, so no hint sends a wire there.
+#[test]
+fn a_hint_offers_no_hole_under_the_rim_of_a_body() {
+    let scene = nano_scene(
+        "breadboard-400",
+        r#""btn": { "type": "tactile-switch-6mm" }"#,
+        r#""btn": { "on": { "a": "bb.d25" }, "rotate": [0, 0, 90] }"#,
+        r#"["bb.a12", "btn.a"]"#,
+    );
+    let said = warnings_in(&scene);
+    assert!(
+        said.iter()
+            .any(|said| said.ends_with("free holes in this strip: bb.e25")),
+        "{said:?}"
+    );
+}
