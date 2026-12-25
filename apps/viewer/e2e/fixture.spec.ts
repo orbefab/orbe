@@ -1355,7 +1355,7 @@ test.describe("viewer page", () => {
     test(`each camera pad button, on a ${how}, moves the camera as its label says in 3D and in the top view, and throws nothing`, async ({ browser, host }) => {
       const touch = how === "tap";
       const context = await browser.newContext(touch ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: VIEW });
-      const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network"].map((card) => [card, "closed"]));
+      const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "test"].map((card) => [card, "closed"]));
       await context.addInitScript((desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk), JSON.stringify({ cards, raised: [], pad: true }));
       const page = await context.newPage();
       const errors: string[] = [];

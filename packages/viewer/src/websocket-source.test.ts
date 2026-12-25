@@ -131,6 +131,25 @@ describe("websocketSource", () => {
     expect((fresh[1] as FrameMessage).screens).toBeUndefined();
   });
 
+  test("a late listener gets the last test result, and a new scene drops it", () => {
+    const socket = new FakeSocket();
+    const source = websocketSource(() => socket as unknown as WebSocket);
+    socket.open();
+    const tested = { type: "tested", state: "tested", label: "tested" };
+    socket.receive(scene);
+    socket.receive(frame(0));
+    socket.receive({ ...tested, state: "unsure", label: "not tested yet" });
+    socket.receive(tested);
+    const late = () => {
+      const got: ToViewer[] = [];
+      source.subscribe((message) => got.push(message));
+      return got;
+    };
+    expect(late()).toEqual([scene, tested, frame(0)]);
+    socket.receive(scene);
+    expect(late()).toEqual([scene]);
+  });
+
   test("a late listener sees the tail when earlier bytes were dropped", () => {
     const socket = new FakeSocket();
     const source = websocketSource(() => socket as unknown as WebSocket);

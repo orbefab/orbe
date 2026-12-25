@@ -14,7 +14,7 @@ use orbe_scene::{
 };
 use serde_json::json;
 
-pub(crate) fn facts(scene: &Path, json: bool) -> ExitCode {
+pub(crate) fn facts(scene: &Path, out: Option<&Path>, json: bool) -> ExitCode {
     if let Some(exit) = crate::no_scene(scene, json) {
         return exit;
     }
@@ -44,7 +44,11 @@ pub(crate) fn facts(scene: &Path, json: bool) -> ExitCode {
         }
         crate::print_json(&json!({ "ok": true, "data": data }));
     } else {
-        crate::out::text(&text(scene, &facts, &verdict, &sketches));
+        let text = text(scene, &facts, &verdict, &sketches);
+        match out {
+            Some(file) => return crate::out::to_file(&text, file),
+            None => crate::out::text(&text),
+        }
     }
     ExitCode::SUCCESS
 }

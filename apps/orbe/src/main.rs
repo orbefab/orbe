@@ -47,7 +47,9 @@ mod registry_client;
 mod render;
 mod sheet;
 mod skills;
+mod sources;
 mod stall;
+mod tested;
 mod verdict;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,6 +127,9 @@ enum Command {
     Facts {
         /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
         scene: Option<PathBuf>,
+        /// Write the whole text to this file, however long, and print its path.
+        #[arg(long, value_name = "FILE", conflicts_with = "json")]
+        out: Option<PathBuf>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -150,6 +155,9 @@ enum Command {
         /// Draw the layout and the wiring as PNG pictures into this folder, and link them.
         #[arg(long, value_name = "FOLDER")]
         pictures: Option<PathBuf>,
+        /// Write the whole sheet to this file, however long, and print its path.
+        #[arg(long, value_name = "FILE", conflicts_with = "json")]
+        out: Option<PathBuf>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -226,6 +234,9 @@ enum Command {
         /// Print each note of the parts inside a board whole, not only its title.
         #[arg(long)]
         notes: bool,
+        /// Print a Block's scene, sketch, tests and README, and add nothing to the project.
+        #[arg(long, conflicts_with_all = ["sources", "notes"])]
+        files: bool,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -393,7 +404,7 @@ fn cli() -> clap::Command {
     Cli::command().subcommands(live)
 }
 
-const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Conditions: @led1 lit, @led1 dim, @nano.D13 high, @led1.brightness '>' 2mA, serial contains \"text\", no diagnostics. Durations: 100ms, 1.5ms, 20us. `orbe skills get core` explains each.";
+const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Conditions: @led1 lit, @led1 dim, @nano.D13 high, @led1.brightness '>' 2mA, serial contains \"text\", no diagnostics. Durations: 100ms, 1.5ms, 20us, 2m. `orbe skills get core` explains each.";
 
 const RENDER_HELP: &str = "The picture shows the session at its present time, as a viewer that joins now sees it: lit LEDs glow and screens show their pixels. Labels move aside so none covers another. A relative --out is from the current folder. --json adds where the camera stood.";
 const SHOW_HELP: &str = "The URL holds a token that only this session's process accepts. Give the address to the user of this machine, and do not share it beyond this machine. Several viewers may watch one session. Closing the page leaves the session running, and `orbe close` ends the viewers too. A person can press buttons in the page, and `play` and `pause` there are the CLI's own. ORBE_VIEWER_DIR serves a built page's folder in place of the one built into orbe. An orbe built without the page says how to build it.";
@@ -533,15 +544,24 @@ fn run() -> ExitCode {
                 let (scene, net) = scene_and_net(words);
                 nets(&scene_or_default(scene), net.as_deref(), all, json)
             }
-            Command::Facts { scene, json } => facts::facts(&scene_or_default(scene), json),
+            Command::Facts { scene, out, json } => {
+                facts::facts(&scene_or_default(scene), out.as_deref(), json)
+            }
             Command::Draw(aim) => draw::draw(&scene_or_default(aim.scene.clone()), &aim),
             Command::Pack(pack) => pack::pack(&pack),
             Command::Sheet {
                 scene,
                 only,
                 pictures,
+                out,
                 json,
-            } => sheet::sheet(&scene_or_default(scene), only, json, pictures.as_deref()),
+            } => sheet::sheet(
+                &scene_or_default(scene),
+                only,
+                json,
+                pictures.as_deref(),
+                out.as_deref(),
+            ),
             Command::Add {
                 ids,
                 dir,
@@ -568,9 +588,17 @@ fn run() -> ExitCode {
             Command::Part {
                 command: None,
                 id: Some(id),
+                files: true,
+                json,
+                ..
+            } => finish(registry_client::block_files(&id), json),
+            Command::Part {
+                command: None,
+                id: Some(id),
                 sources,
                 notes,
                 json,
+                ..
             } => show_part(&id, part::More { sources, notes }, json),
             Command::Part { json, .. } => finish(
                 registry_client::Outcome::Fail(registry_client::Fail {
@@ -1274,6 +1302,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
     let (progress_after, progress_every) = step_progress();
     let seams = stall::Seams::from_env();
     let watch = watch_test_steps(step_budget, step_starved(), json);
+    let started = tested::Started::now(&files);
     let mut reports = Vec::new();
     for located in &files {
         let (file, root) = (&located.file, &located.root);
@@ -1366,7 +1395,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
     let stopped = reports.iter().filter(|r| r.stopped()).count();
     let failed = reports.iter().filter(|r| !r.passed()).count() - timed_out - stopped;
     let passed = reports.len() - failed - timed_out - stopped;
-    let verdicts = verdict::verdicts(&reports);
+    let verdicts = verdict::verdicts(&reports, &started);
     if json {
         print_json(&json!({
             "ok": failed + timed_out + stopped == 0,
