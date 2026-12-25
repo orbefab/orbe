@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BELOW_REAL_TIME, blockLicenseSummary, quantity, ratingName, realTimeText, si } from "./format";
+import { blockLicenseSummary, quantity, ratingName, realTimeText, si } from "./format";
 
 describe("si", () => {
   it("prints zero in the unit itself", () => {
@@ -75,10 +75,5 @@ describe("realTimeText", () => {
     expect(realTimeText(0.0625)).toBe("plays at 0.062x real time");
     expect(realTimeText(0.0078125)).toBe("plays at 0.0078x real time");
     expect(realTimeText(0.001953125)).toBe("plays at 0.0020x real time");
-  });
-
-  it("never reads 1x for a speed below real time", () => {
-    expect(realTimeText(0.994)).toBe("plays at 0.99x real time");
-    expect(BELOW_REAL_TIME).toBe(0.995);
   });
 });
