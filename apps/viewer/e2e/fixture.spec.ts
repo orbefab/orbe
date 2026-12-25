@@ -728,6 +728,27 @@ test.describe("viewer page", () => {
       await opened?.context.close();
     });
 
+    // First, in the view the page opens with. After the other tests' touches a jumper wire lies one
+    // pixel beside the stem's centre, and the second finger would land on it.
+    test("a second finger on btn1 while it is held sends no second press, and lifting it does not release the first finger's", async () => {
+      const { page, rest, cdp } = opened;
+      await play(page);
+      const stem = await pointOn(page, "@btn1", "stem");
+      const secondFingerOn = await hitAt(page, { x: stem.x + 1, y: stem.y });
+      const f1 = { ...stem, id: 1 };
+      const f2 = { x: stem.x + 1, y: stem.y, id: 2 };
+      await touch(cdp, "touchStart", [f1]);
+      await waitHeld(page, "@btn1", rest, true);
+      await touch(cdp, "touchStart", [f1, f2]);
+      await page.waitForTimeout(120);
+      await touch(cdp, "touchEnd", [f2]);
+      await remains(page, "@btn1", rest, true);
+      await touch(cdp, "touchEnd", [f1]);
+      await waitHeld(page, "@btn1", rest, false);
+      expect(secondFingerOn).toBe("@btn1");
+      expect(await errorsShown(page)).toBeNull();
+    });
+
     test("a finger moving while it holds btn1 keeps the press, and its lift releases it", async () => {
       const { page, rest, cdp } = opened;
       await play(page);
@@ -755,25 +776,6 @@ test.describe("viewer page", () => {
       await touch(cdp, "touchEnd", []);
       await remains(page, "@btn1", rest, false);
       expect(capture.before && capture.after).toBe(true);
-    });
-
-    test("a second finger on btn1 while it is held sends no second press, and lifting it does not release the first finger's", async () => {
-      const { page, rest, cdp } = opened;
-      await play(page);
-      const stem = await pointOn(page, "@btn1", "stem");
-      const secondFingerOn = await hitAt(page, { x: stem.x + 1, y: stem.y });
-      const f1 = { ...stem, id: 1 };
-      const f2 = { x: stem.x + 1, y: stem.y, id: 2 };
-      await touch(cdp, "touchStart", [f1]);
-      await waitHeld(page, "@btn1", rest, true);
-      await touch(cdp, "touchStart", [f1, f2]);
-      await page.waitForTimeout(120);
-      await touch(cdp, "touchEnd", [f2]);
-      await remains(page, "@btn1", rest, true);
-      await touch(cdp, "touchEnd", [f1]);
-      await waitHeld(page, "@btn1", rest, false);
-      expect(secondFingerOn).toBe("@btn1");
-      expect(await errorsShown(page)).toBeNull();
     });
 
     test("in the top view a one-finger drag pans", async () => {
