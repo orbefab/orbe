@@ -168,8 +168,13 @@ branch_block() {
 base_pack() { run_base "base pack/$1" "packages/engine/tests/pack/$1/netlist.json" "$out/base/pack/$1"; }
 branch_pack() { run "branch pack/$1" "$runner" "packages/engine/tests/pack/$1/netlist.json" "$out/branch/pack/$1"; }
 
-# A run that fails stops the others.
-trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+# A run that fails stops the others, each a shell and the program it started.
+stop_runs() {
+  local shells
+  mapfile -t shells < <(jobs -p)
+  ((${#shells[@]} == 0)) || kill $(pgrep -P "$(IFS=,; echo "${shells[*]}")") "${shells[@]}" 2>/dev/null || true
+}
+trap stop_runs EXIT
 
 # start <function> <name>: runs it beside at most three others.
 running=0
