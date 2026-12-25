@@ -75,13 +75,11 @@ git status --short apps/site/pictures
 
 When it drew new pictures, open each one. No check judges how a picture looks, so a wrong one ships with the tag unless you see it. After an engine or viewer change, draw them all again with `pnpm --filter @orbe/site pictures -- --all`, since the check does not see such a change. Fix what is wrong, commit `apps/site/pictures`, open the pull request and merge it once CI passes. When `git status` lists nothing, there is no pull request. From this merge until publishing, a push to main does not deploy, and the site keeps the last release. The Site workflow builds on the published catalog, and its pictures check fails there. Its build may fail before that, when main refuses a part of that catalog, as after a rule for parts got stricter. Either one ends when the release is published, so there is nothing to fix.
 
-6. Bump the workspace version with `scripts/bump-version.sh`, and merge that pull request before the tag. The script updates `Cargo.toml`, `docs/engine/run-folder.md` and `Cargo.lock`, and fails if `Cargo.lock` changes anything other than workspace crate `version` lines.
+6. Bump the workspace version with `scripts/bump-version.sh`, and merge that pull request before the tag. The script updates `Cargo.toml`, `docs/engine/run-folder.md`, `Cargo.lock` and the plugin's two `plugin.json` files, and fails if `Cargo.lock` changes anything other than workspace crate `version` lines.
 
 ```sh
 scripts/bump-version.sh X.Y.Z
 ```
-
-In the same pull request, set `version` to X.Y.Z in `plugin/plugin.json` and `plugin/.claude-plugin/plugin.json`. A test fails while either differs from orbe's version.
 
 Once it merges, run the Release workflow as a dry run of main and wait for it to pass. Download its `catalog` artifact and count its records by the orbe each needs. The rows at X.Y.Z are what this release publishes, and the rest is what the last release served. At 1.0.0 every row is at 1.0.0.
 
