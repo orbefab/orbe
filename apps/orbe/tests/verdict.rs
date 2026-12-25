@@ -535,6 +535,27 @@ fn a_part_no_expect_read_keeps_the_verdict_from_clean() {
     assert_eq!(verdict["undriven"], serde_json::json!(["btn1"]));
 }
 
+/// A test that stops early drives its later inputs on a line it never reached, so the verdict
+/// names only the inputs no line drives.
+#[test]
+fn an_input_a_later_line_drives_is_not_named_after_a_failed_line() {
+    let dir = project("open\nexpect @led1 lit\npress @btn1\n");
+    let exercise = || {
+        let run = orbe(dir.path(), &["test"]);
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        let mut lines = run.stdout.lines();
+        lines.find_map(|line| Some(line.strip_prefix("  exercise     ")?.to_string()))
+    };
+    assert_eq!(exercise(), None);
+    for text in [
+        "open\nexpect @led1 lit\nstep 1ms\n",
+        "open\nexpect @led1 lit\nclose\npress @btn1\n",
+    ] {
+        fs::write(dir.path().join("tests/a.test"), text).unwrap();
+        assert_eq!(exercise().as_deref(), Some("no test drove btn1."));
+    }
+}
+
 /// The Nano's bootloader runs first, so a test that ends inside it never ran the sketch and
 /// says nothing of it.
 #[test]
