@@ -1,15 +1,9 @@
 //! `orbe lint`: the check's errors when a scene does not check, else warnings that never fail.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 #[cfg(target_os = "linux")]
-#[allow(dead_code)]
-#[path = "session/harness.rs"]
-mod harness;
+use crate::harness;
 #[cfg(target_os = "linux")]
-#[path = "registry_env.rs"]
-mod registry_env;
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

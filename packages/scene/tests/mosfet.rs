@@ -6,7 +6,7 @@
 //! `gate_hold.hex` sets D9 high in setup and keeps it there, while D7 rises at 100 ms and D8
 //! toggles every 200 ms.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

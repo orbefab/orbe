@@ -8,7 +8,7 @@ use orbe_engine::coverage::{Covering, coverage};
 use orbe_engine::netlist::parse;
 use orbe_scene::Files;
 
-mod common;
+use crate::common;
 
 /// The `nano-oled` Block's resolved scene cut at 300 ms, with `edit` applied to each part.
 fn nano_oled(edit: impl Fn(&mut serde_json::Value)) -> orbe_engine::netlist::Netlist {

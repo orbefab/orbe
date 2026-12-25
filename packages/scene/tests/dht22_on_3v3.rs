@@ -3,7 +3,7 @@
 //! starts there, answers a read with the scene's temperature and humidity, and its supply does not
 //! warn.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

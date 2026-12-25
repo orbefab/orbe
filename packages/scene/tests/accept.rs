@@ -418,8 +418,7 @@ fn a_scene_accept_is_refused_when_it_names_nothing_it_can_accept() {
     );
 }
 
-#[path = "common/mod.rs"]
-mod common;
+use crate::common;
 
 /// A Nano with a USB cable and a 7 V barrel jack, with `extra` parts, the jack's center on
 /// `feed`, `accept` on the Nano and `wires` added.

@@ -2,9 +2,7 @@
 //! a mix of two, a dim segment as part of the digit, PWM and multiplexed drive as a steady digit,
 //! and an open common as blank.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 

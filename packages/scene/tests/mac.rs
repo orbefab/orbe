@@ -1,7 +1,7 @@
 //! Each ESP32-S3 a scene writes has a MAC of its own, which the scene derives from the chip's
 //! dotted path in the scene.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::fs;

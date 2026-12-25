@@ -2,7 +2,7 @@
 //! The chip's ROM is the part's default file. The reader's `rom` and `firmware` match
 //! `packages/engine/tests/circuits/esp32s3-hello/netlist.json`.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

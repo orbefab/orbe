@@ -2,9 +2,7 @@
 //! goes on to its end with the unpowered chip off while any powered chip and independent circuit
 //! keep running.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 

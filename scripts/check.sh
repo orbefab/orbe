@@ -195,7 +195,7 @@ rust() {
     # Again with the preview gate open: the crates whose reading it changes, and the end-to-end
     # run of each feature it opens.
     rust_tests -p orbe-scene -p orbe-registry -p orbe --features orbe/preview \
-      -E 'package(orbe-scene) | package(orbe-registry) | binary_id(orbe::preview)' "$@"
+      -E 'package(orbe-scene) | package(orbe-registry) | (package(orbe) & test(/^preview::/))' "$@"
   fi
 }
 

@@ -2,7 +2,7 @@
 //! A part file may name a screen kind only when the part reader lists it, or in a build with
 //! the preview gate open. `ili9341` and `gc9a01` stay in the engine for its own tests.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::fs;

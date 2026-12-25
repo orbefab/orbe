@@ -1,6 +1,6 @@
 //! A card for every catalog part.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};

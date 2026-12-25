@@ -1,9 +1,7 @@
 //! What `orbe test` says about time: when an edge, a byte, an LED change or a diagnostic
 //! happened, what a read right after an input shows, and serial as the firmware sent it.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 

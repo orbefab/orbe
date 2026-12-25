@@ -1,7 +1,6 @@
 //! `orbe add` against a registry built from this commit. Nothing here calls orbefab.com.
 
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::registry_env;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};

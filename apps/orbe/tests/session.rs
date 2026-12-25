@@ -3,11 +3,8 @@
 
 #![cfg(target_os = "linux")]
 
-#[path = "session/harness.rs"]
-mod harness;
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::harness;
+use crate::live;
 
 use std::ffi::OsStr;
 use std::fs;

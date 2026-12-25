@@ -1,8 +1,7 @@
 //! `orbe facts`, `orbe draw` and `orbe pack`: the facts of every Block rebuild its circuit, the
 //! words a builder needs are in them, and a picture shows what it was asked for.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

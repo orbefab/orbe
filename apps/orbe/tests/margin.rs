@@ -3,9 +3,7 @@
 //! supply just over its minimum runs clean and shows `near`. The build sheet lists both on the
 //! bench with their fix, and names a buffer the build places as the part that keeps it in spec.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 use std::path::Path;

@@ -12,7 +12,7 @@ use orbe_engine::Session;
 use orbe_engine::blob::Blobs;
 use orbe_scene::Files;
 
-mod common;
+use crate::common;
 
 const MS: u64 = 1_000_000_000;
 
