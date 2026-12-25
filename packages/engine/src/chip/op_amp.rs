@@ -231,6 +231,20 @@ pub(crate) fn resolve_op_amp(ctx: ParseCtx<'_>, wire: WireOpAmp) -> Option<OpAmp
     })
 }
 
+/// The next headroom of an input's transistor to linearise at. Past the knee its current falls by
+/// `e` each `INPUT_KNEE`, so a step there is cut, as a junction's is.
+fn limit_room(room: f64, last: f64) -> f64 {
+    let step = 4.0 * INPUT_KNEE;
+    let floor = last.min(0.0) - step;
+    if room < floor {
+        floor
+    } else if last < 0.0 && room > step {
+        step
+    } else {
+        room
+    }
+}
+
 /// The output law at integrator voltage `u`, supply `s` and output current `i`, all from
 /// `gnd`, with its slopes.
 struct Output {
@@ -280,7 +294,7 @@ impl Kind for OpAmp {
             internal_nodes: 1,
             bare_internal: true,
             branches: 2,
-            junctions: 0,
+            junctions: 2,
         }
     }
     fn charges(&self) -> Vec<OwnedCapacitor> {
@@ -318,17 +332,13 @@ impl Kind for OpAmp {
         stamp.conductance(vcc, gnd, self.supply_current.si.get() / SUPPLY_NOMINAL);
 
         let ib = self.input_bias_current.si.get();
-        for (input, v_in) in [(inp, vp), (inn, vn)] {
-            let z = (s - INPUT_HEADROOM - (v_in - vg)) / INPUT_KNEE;
-            let on = sigmoid(z);
+        for (k, input) in [inp, inn].into_iter().enumerate() {
+            // Linearised at the limited headroom of the input's own transistor.
+            let room = stamp.junction(k);
+            let on = sigmoid(room / INPUT_KNEE);
             let slope = ib * on * (1.0 - on) / INPUT_KNEE;
-            flow(
-                stamp,
-                vcc,
-                input,
-                ib * on,
-                &[(input, -slope, v_in), (vcc, slope, vs)],
-            );
+            stamp.conductance(vcc, input, slope);
+            stamp.current(vcc, input, ib * on - slope * (room + INPUT_HEADROOM));
         }
 
         stamp.conductance(inp, inn, 1.0 / DIFFERENTIAL_OHM);
@@ -386,11 +396,19 @@ impl Kind for OpAmp {
     fn reads_iterate(&self) -> bool {
         true
     }
-    fn initial(&self, _out: &mut [f64]) {}
+    fn initial(&self, out: &mut [f64]) {
+        out.fill(1.0);
+    }
     /// The output row is a voltage, so the check uses the voltage tolerance, as the
     /// regulator's does.
-    fn update(&self, probe: &Probe<'_>, _prior: &[f64], _next: &mut [f64]) -> Update {
+    fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
         let pin = |k: usize| probe.v(self.pins[k]);
+        let mut limited = false;
+        for (k, input) in [IN_P, IN_N].into_iter().enumerate() {
+            let room = pin(VCC) - pin(input) - INPUT_HEADROOM;
+            next[k] = limit_room(room, prior[k]);
+            limited |= next[k] != room;
+        }
         let u = probe.internal(0) - pin(GND);
         let s = pin(VCC) - pin(GND);
         let vo = pin(OUT) - pin(GND);
@@ -398,7 +416,7 @@ impl Kind for OpAmp {
         let finite = vo.is_finite() && law.vo.is_finite();
         let scale = RELTOL * vo.abs().max(law.vo.abs()) + VNTOL;
         Update {
-            limited: false,
+            limited,
             mismatch: if finite {
                 (vo - law.vo).abs() / scale
             } else {
@@ -410,9 +428,12 @@ impl Kind for OpAmp {
         &self,
         before: &Probe<'_>,
         after: &Probe<'_>,
-        _prior: &[f64],
-        _next: &[f64],
+        prior: &[f64],
+        next: &[f64],
     ) -> bool {
+        if !(prior.iter().zip(next)).all(|(&a, &b)| crate::newton::voltage_settled(a, b)) {
+            return false;
+        }
         let read = |probe: &Probe<'_>| {
             let vg = probe.v(self.pins[GND]);
             let vp = probe.v(self.pins[IN_P]);
