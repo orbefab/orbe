@@ -1308,7 +1308,7 @@ function expectedReadmeParagraphs(id: string): string[] {
     );
 }
 
-test("every Block page shows its README, its summary and no install line", async ({ browser, host }) => {
+test("every Block page shows its README, its summary, its scene files and its values, and no install line", async ({ browser, host }) => {
   test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -1335,6 +1335,27 @@ test("every Block page shows its README, its summary and no install line", async
         !INSTALL.test(body),
       `${path} ${body.match(INSTALL)?.[0] ?? ""}`,
     ).toBe(true);
+    await page.locator('[data-testid="view-code"]').click();
+    const shown = await page.locator('[data-testid="code-file"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-path")).sort());
+    expect(shown, id).toEqual(codePaths(id));
+    const placed = (await sceneReader()).parts(id);
+    const refs = placed.map((part) => part.ref);
+    const listed = await page.locator('[data-testid="scene-parts"] li[data-ref]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-ref")));
+    expect(listed, id).toEqual(refs);
+    for (const [ref, texts] of Object.entries(VALUES[id] ?? {})) {
+      const row = await page.locator(`[data-testid="scene-parts"] li[data-ref="${ref}"]`).innerText();
+      for (const text of texts) expect(row, `${id} ${ref}`).toContain(text);
+      expect(row, `${id} ${ref}`).not.toContain(placed.find((part) => part.ref === ref)?.part ?? "missing-type");
+    }
+    await expect(page.locator("details summary", { hasText: "brings" }), id).toHaveCount(0);
+    await expect(page.getByText("See them on the board's page"), id).toHaveCount(0);
+    expect(await bodyText(page), id).not.toContain("parts.lock");
+    await expect(page.locator('[data-testid="license-files"] summary'), id).toContainText(
+      blockLicenseSummary(servedRecord(id).license),
+    );
+    await expect(page.locator('[data-testid="license-files"] [data-testid="license-expression"]'), id).toHaveText(
+      servedRecord(id).license,
+    );
   }
   await context.close();
 });
@@ -1711,38 +1732,6 @@ test("a long hash and the code view stay inside a phone width", async ({ browser
   expect(await fits(), "nano-button-led files").toBe(true);
   await page.locator('[data-testid="view-code"]').click();
   expect(await fits(), "nano-button-led code").toBe(true);
-  await context.close();
-});
-
-test("each Block lists its scene files and its values", async ({ browser, host }) => {
-  test.setTimeout(180_000);
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  for (const id of blockIds()) {
-    await page.goto(`${host.base}/orbe/blocks/${id}/`);
-    await page.locator('[data-testid="view-code"]').click();
-    const shown = await page.locator('[data-testid="code-file"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-path")).sort());
-    expect(shown, id).toEqual(codePaths(id));
-    const placed = (await sceneReader()).parts(id);
-    const refs = placed.map((part) => part.ref);
-    const listed = await page.locator('[data-testid="scene-parts"] li[data-ref]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-ref")));
-    expect(listed, id).toEqual(refs);
-    await openFolds(page);
-    for (const [ref, texts] of Object.entries(VALUES[id] ?? {})) {
-      const row = await page.locator(`[data-testid="scene-parts"] li[data-ref="${ref}"]`).innerText();
-      for (const text of texts) expect(row, `${id} ${ref}`).toContain(text);
-      expect(row, `${id} ${ref}`).not.toContain(placed.find((part) => part.ref === ref)?.part ?? "missing-type");
-    }
-    await expect(page.locator("details summary", { hasText: "brings" }), id).toHaveCount(0);
-    await expect(page.getByText("See them on the board's page"), id).toHaveCount(0);
-    expect(await bodyText(page), id).not.toContain("parts.lock");
-    await expect(page.locator('[data-testid="license-files"] summary'), id).toContainText(
-      blockLicenseSummary(servedRecord(id).license),
-    );
-    await expect(page.locator('[data-testid="license-files"] [data-testid="license-expression"]'), id).toHaveText(
-      servedRecord(id).license,
-    );
-  }
   await context.close();
 });
 
