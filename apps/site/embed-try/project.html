@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desk sign</title>
+<link rel="stylesheet" href="page.css">
+<body class="project">
+<main>
+  <h1>Desk sign</h1>
+  <p class="lead">Four squares of LEDs and a small board. It scrolls one word across my desk, and it is the first thing people ask about when they sit down.</p>
+  <iframe src="https://orbefab.com/orbe/blocks/nano-max7219-scroll/embed/" title="Scrolling text on a 4-in-1 MAX7219 LED matrix, a live circuit" width="100%" height="560" loading="lazy" style="border:0;border-radius:12px"></iframe>
+  <p class="note">This is the sign's own program, running in your browser. Press play.</p>
+  <dl>
+    <div><dt>Board</dt><dd>Arduino Nano</dd></div>
+    <div><dt>Display</dt><dd>MAX7219, 32 × 8 LEDs</dd></div>
+    <div><dt>Wires to the display</dt><dd>5</dd></div>
+    <div><dt>Library</dt><dd>MD_Parola</dd></div>
+  </dl>
+  <h2>How it works</h2>
+  <p>Each square has a MAX7219 chip that keeps its 64 LEDs lit, so the Nano only speaks up when the picture changes. The four chips are in a row and pass the data along, which is why 256 LEDs need five wires: power, ground, data, clock and one that says “show it now”.</p>
+  <h2>Build your own</h2>
+  <p>Change the word in the <code>displayText</code> line, and keep it short: about five letters fit at a time. The parts, the wires and the program are on the circuit's page, one click away under the picture.</p>
+</main>

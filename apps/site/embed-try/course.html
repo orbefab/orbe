@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 4: reading a button</title>
+<link rel="stylesheet" href="page.css">
+<body class="course">
+<header><p>Electronics for makers · Lesson 4 of 12</p></header>
+<main>
+  <h1>Reading a button</h1>
+  <p>A digital pin gives your program one of two answers, <code>HIGH</code> or <code>LOW</code>. In this lesson the answer comes from a button. When you are done, you can say what the pin reads in each position of the button, and why the circuit needs a resistor.</p>
+  <p>In the circuit below, one side of the button goes to 5 V and the other to pin D2. A 10 kΩ resistor joins D2 to ground. The program lights the LED whenever D2 reads <code>HIGH</code>.</p>
+  <p><strong>Before you press play,</strong> decide what the LED will do while the button is up. Then try it.</p>
+  <iframe src="https://orbefab.com/orbe/blocks/nano-button-led/embed/" title="Button and LED on a Nano, a live circuit" width="100%" height="420" loading="lazy" style="border:0;border-radius:12px"></iframe>
+  <fieldset>
+    <legend>Question 1</legend>
+    You take the 10 kΩ resistor out and leave the button up. What does D2 read?
+    <label><input type="radio" name="q1"> Always <code>LOW</code></label>
+    <label><input type="radio" name="q1"> Always <code>HIGH</code></label>
+    <label><input type="radio" name="q1"> Nobody can say</label>
+    <details>
+      <summary>Show the answer</summary>
+      <p>Nobody can say. With the button up and no resistor, D2 is connected to nothing. It picks up whatever is near, such as your hand or a lamp's wiring, and may read either one. The resistor is called a <em>pull-down</em>, since it pulls the pin down to 0 V when nothing else drives it.</p>
+    </details>
+  </fieldset>
+  <h2>How much does the resistor waste?</h2>
+  <p>While you hold the button, 5 V stands across the 10 kΩ resistor, so 5 V ÷ 10,000 Ω = 0.5 mA runs through it. The LED takes more than twenty times as much. With 100 Ω in its place it would be 50 mA, for nothing.</p>
+</main>

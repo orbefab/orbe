@@ -2,7 +2,7 @@
 // one never loads three.js.
 import { fetchBytes, type Get, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
 import { useEffect, useRef, useState } from "react";
-import { useHidden } from "./use-hidden";
+import { useUnseen } from "./use-hidden";
 
 /** The canvas's live state, for the site's own browser checks, as the viewer page does. */
 const expose: NonNullable<ViewerProps["onCreated"]> = (state) => Object.assign(window, { orbeViewer: { get: state.get } });
@@ -35,7 +35,7 @@ export function BlockView({
   useEffect(() => {
     if (drawn && framed) tell.current.onLive?.();
   }, [drawn, framed]);
-  const unseen = useHidden();
+  const unseen = useUnseen();
   const rests = useRef(unseen);
   rests.current = unseen;
   // The page paused the Block, or did not start it, because nobody sees it.

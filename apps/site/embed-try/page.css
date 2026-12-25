@@ -1,0 +1,35 @@
+/* The looks of three different people's pages. None of it is orbe's. */
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body { margin: 0; line-height: 1.6; }
+main { max-width: 700px; margin: 0 auto; padding: 48px 20px 96px; }
+img, iframe { display: block; max-width: 100%; }
+iframe { margin: 28px 0 8px; }
+pre { overflow-x: auto; padding: 14px 16px; border-radius: 8px; font-size: 14px; line-height: 1.5; }
+.note { margin: 0 0 28px; font-size: 15px; opacity: 0.75; }
+
+.plain { font-family: system-ui, sans-serif; background: light-dark(#fff, #16171a); }
+
+.blog { font: 19px/1.65 Georgia, "Times New Roman", serif; background: light-dark(#fffdf8, #1a1815); color: light-dark(#2a2622, #e9e3d8); }
+.blog h1 { font-size: clamp(32px, 7vw, 46px); line-height: 1.12; margin: 0 0 8px; }
+.blog h2 { font-size: 26px; margin: 44px 0 8px; }
+.blog .by { opacity: 0.7; font-style: italic; margin: 0 0 32px; }
+.blog pre { background: light-dark(#f3eee2, #26231e); }
+.blog a { color: light-dark(#9a3b1b, #f0a080); }
+
+.course { font: 17px/1.6 "Segoe UI", system-ui, sans-serif; background: light-dark(#f5f8fc, #10151d); color: light-dark(#1b2735, #dbe4ef); }
+.course header { background: light-dark(#1d4f91, #173a68); color: #fff; padding: 14px 20px; }
+.course header p { max-width: 660px; margin: 0 auto; }
+.course h1 { font-size: 32px; line-height: 1.2; margin: 0 0 12px; }
+.course fieldset { margin: 24px 0; padding: 18px 20px; border: 1px solid light-dark(#c8d6e8, #2c3c52); border-radius: 10px; background: light-dark(#fff, #18202c); }
+.course legend { font-weight: 600; padding: 0 6px; }
+.course label { display: block; padding: 7px 0; }
+.course summary { cursor: pointer; margin-top: 12px; font-weight: 600; }
+
+.project { font: 17px/1.6 "Helvetica Neue", Arial, sans-serif; background: light-dark(#fff, #0c0c0d); color: light-dark(#111, #eee); }
+.project main { max-width: 860px; }
+.project h1 { font-size: clamp(38px, 9vw, 68px); line-height: 1; letter-spacing: -0.03em; margin: 0 0 14px; }
+.project .lead { font-size: 21px; max-width: 620px; margin: 0; }
+.project dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 18px; margin: 32px 0; padding: 0; }
+.project dt { font-size: 14px; opacity: 0.65; }
+.project dd { margin: 0; font-weight: 600; }

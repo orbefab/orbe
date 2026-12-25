@@ -10,6 +10,7 @@
 //   scripts/site.sh
 //   pnpm --filter @orbe/site pictures            # draws each missing or stale picture
 //   pnpm --filter @orbe/site pictures -- --all   # draws every picture again
+//   pnpm --filter @orbe/site pictures -- embeds/nano-button-led   # draws the pictures named
 //
 // It reads the registry and each part's view.json the build wrote under .scratch/site, draws each
 // part in headless Chromium (found as the browser checks find it), and drops the picture of a
@@ -25,6 +26,7 @@ import { readCatalog } from "../build/catalog.ts";
 import { PUBLIC } from "../build/inputs.ts";
 import {
   CARD_WIDTH,
+  EMBED_WIDTH,
   MANIFEST,
   manifestText,
   PICTURES,
@@ -74,7 +76,7 @@ function check(): void {
   fail(`draw them again with \`scripts/site.sh && ${RENDER_COMMAND}\`, then commit apps/site/pictures.`);
 }
 
-async function render(all: boolean): Promise<void> {
+async function render(all: boolean, named: readonly string[]): Promise<void> {
   const wanted = wantedPictures(catalog());
   const manifest = readManifest();
   const names = new Set(wanted.map((each) => each.name));
@@ -84,12 +86,12 @@ async function render(all: boolean): Promise<void> {
     rmSync(pictureFile(name), { force: true });
     console.log(`pictures: dropped ${name}, which the site no longer lists`);
   }
-  const todo = wanted.filter((each) => all || manifest[each.name] !== each.key || !existsSync(pictureFile(each.name)));
+  const todo = wanted.filter((each) => named.length > 0 ? named.includes(each.name) : all || manifest[each.name] !== each.key || !existsSync(pictureFile(each.name)));
   for (const each of todo) {
     if (each.kind === "part" && !existsSync(join(PUBLIC, "parts", each.id, "view.json"))) fail(`no view of ${each.id} in ${PUBLIC}. Run scripts/site.sh first.`);
     if (each.kind !== "part" && !existsSync(join(PUBLIC, "orbe-wasm", "worker.js"))) fail(`no orbe-wasm in ${PUBLIC}. Run scripts/site.sh first.`);
   }
-  for (const folder of ["blocks", "rows", "links"]) mkdirSync(join(PICTURES, folder), { recursive: true });
+  for (const folder of ["blocks", "rows", "embeds", "links"]) mkdirSync(join(PICTURES, folder), { recursive: true });
   if (todo.length > 0) {
     const { createServer } = await import("vite");
     const { default: react } = await import("@vitejs/plugin-react");
@@ -142,7 +144,7 @@ async function render(all: boolean): Promise<void> {
             const drawn = await tab
               .evaluate(
                 ([id, at, held, limit, width, title]) => (window as unknown as PicturePage).drawBlock(id, at, held, limit, width, title),
-                [each.id, atMs, press, BLOCK_LIMIT_MS, each.kind === "row" ? ROW_WIDTH : CARD_WIDTH, each.kind === "link" ? each.title : null] as const,
+                [each.id, atMs, press, BLOCK_LIMIT_MS, each.kind === "row" ? ROW_WIDTH : each.kind === "embed" ? EMBED_WIDTH : CARD_WIDTH, each.kind === "link" ? each.title : null] as const,
               )
               .catch((error: unknown) => fail(`Block ${each.id}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`));
             data = drawn.picture;
@@ -175,8 +177,8 @@ async function render(all: boolean): Promise<void> {
 
 const [command, ...rest] = process.argv.slice(2).filter((arg) => arg !== "--");
 if (command === "check" && rest.length === 0) check();
-else if (command === "render" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--all"))) await render(rest[0] === "--all");
+else if (command === "render" && (rest[0] === "--all" ? rest.length === 1 : rest.every((name) => !name.startsWith("-")))) await render(rest[0] === "--all", rest[0] === "--all" ? [] : rest);
 else {
-  console.error("usage: node apps/site/scripts/pictures.ts render [--all] | check");
+  console.error("usage: node apps/site/scripts/pictures.ts render [--all | <picture>...] | check");
   process.exit(2);
 }

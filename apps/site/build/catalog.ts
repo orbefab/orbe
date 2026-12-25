@@ -101,7 +101,7 @@ export function siteData(
   scenes: Readonly<Record<string, readonly ScenePart[]>>,
   sheets: Readonly<Record<string, Sheet>>,
   described: Readonly<Record<string, PartText>>,
-  pictures: SiteData["pictures"] = { parts: [], blocks: [], rows: [], links: [] },
+  pictures: SiteData["pictures"] = { parts: [], blocks: [], rows: [], embeds: [], links: [] },
   speeds: SiteData["speeds"] = {},
 ): SiteData {
   const decoder = new TextDecoder("utf-8", { fatal: true });

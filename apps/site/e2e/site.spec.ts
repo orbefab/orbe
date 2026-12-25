@@ -658,13 +658,14 @@ test("a Block's picture covers it while it loads, and a file that never comes en
 });
 
 test("a Block goes back to its picture when it does not load", async ({ browser, host }) => {
-  for (const missing of ["**/assets/live-*.js", "**/orbe-wasm/**"]) {
+  // The 3D view's own chunk, whose name ends in an eight-letter hash, and not live-circuit's.
+  for (const missing of [/\/assets\/live-[\w-]{8}\.js$/, "**/orbe-wasm/**"]) {
     const context = await browser.newContext();
     await context.route(missing, (route) => route.abort());
     const page = await context.newPage();
     await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
     const player = page.getByTestId("live-circuit");
-    await expect(player, missing).toHaveAttribute("data-player", "failed", { timeout: 30_000 });
+    await expect(player, String(missing)).toHaveAttribute("data-player", "failed", { timeout: 30_000 });
     await expect(player.getByRole("img")).toBeVisible();
     await expect(player).toContainText("The circuit did not load, so this is a picture.");
     await expect(page.locator("h1")).toBeVisible();
@@ -2252,13 +2253,13 @@ test("the circuit stays on orbe's dark ground in both themes, on a Block, a part
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   expect(await stageHex(page)).toBe("111216");
 
-  await page.goto(`${host.base}/orbe/blocks/nano-button-led/embed/`);
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/embed/?start=now`);
   await ready("@btn1");
   expect(await stageHex(page)).toBe("111216");
   await context.close();
 });
 
-test("the embed route is the player alone and does not overflow at 320px", async ({ browser, host }) => {
+test("the embed is a picture until a press, then the circuit, and does not overflow at 320px", async ({ browser, host }) => {
   const context = await browser.newContext({ viewport: { width: 320, height: 640 } });
   const page = await context.newPage();
   const response = await page.goto(`${host.base}/orbe/blocks/nano-button-led/embed/`);
@@ -2270,11 +2271,30 @@ test("the embed route is the player alone and does not overflow at 320px", async
   await expect(page.locator("header")).toHaveCount(0);
   await expect(page.locator("footer")).toHaveCount(0);
   await expect(page.getByTestId("block-embed")).toBeVisible();
+  await expect(page.getByTestId("embed-badge")).toHaveAttribute("href", "/orbe/blocks/nano-button-led/");
+  await expect(page.locator("canvas")).toHaveCount(0);
+  await page.getByRole("button", { name: "Play the circuit" }).click();
   await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@btn1") !== undefined, null, { timeout: 60_000 });
-  await expect(page.getByTestId("block-caption")).toBeVisible();
   await expect(page.getByTestId("hold-to-press")).toBeVisible();
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
   expect(wide).toBe(false);
+  await context.close();
+});
+
+test("the Embed box shows the frame and the line for the choices made", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
+  await page.getByTestId("embed-open").click();
+  const box = page.getByTestId("embed-box");
+  await box.getByRole("button", { name: "Large" }).click();
+  await box.getByRole("button", { name: "By itself" }).click();
+  await expect(box.getByTestId("embed-line")).toContainText('src="https://orbefab.com/orbe/blocks/nano-button-led/embed/?start=now"');
+  await expect(box.getByTestId("embed-line")).toContainText('height="560"');
+  await expect(box.locator("iframe")).toHaveAttribute("src", "/orbe/blocks/nano-button-led/embed/?start=now");
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  await expect(box.locator("iframe")).toHaveCount(0);
   await context.close();
 });
 

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { blockGroupName, type BlockGroupId, shortTitle, wiresText } from "../blocks";
 import type { BlockCircuit } from "../circuit";
 import { CircuitStage } from "../components/circuit-stage";
+import { EmbedBox } from "../components/embed-box";
 import { LiveCircuit } from "../components/live-circuit";
 import { type ShownNeed, WhatYouNeed } from "../components/what-you-need";
 import type { Linked } from "../data";
@@ -158,6 +159,7 @@ export function BlockPage({ block }: { block: BlockView }) {
         <p data-testid="about">
           {[...(onBoards ? [] : [block.board]), wiresText(block.wires), ...(circuit.tests > 0 ? ["tested in orbe"] : [])].join(" · ")}
         </p>
+        <EmbedBox id={record.name} title={shortTitle(record.title)} />
       </div>
 
       <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-4 lg:mt-6 lg:grid-cols-[minmax(0,1fr)_464px] lg:gap-5">

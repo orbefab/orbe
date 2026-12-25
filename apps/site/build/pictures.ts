@@ -21,12 +21,15 @@ export const RENDER_COMMAND = "pnpm --filter @orbe/site pictures";
  * pixels to one. Each is three quarters as high. */
 export const CARD_WIDTH = 480;
 export const ROW_WIDTH = 248;
+/** The width of the one an embed shows until a press starts the circuit. */
+export const EMBED_WIDTH = 960;
 
 /** A picture's name in the manifest: a part's id, or `blocks/` and a Block's id, or `rows/` and a
  * Block's id for the small one in a row, or `links/` and a Block's id for the one a link to its page
  * shows. */
 export const blockPicture = (id: string) => `blocks/${id}`;
 export const rowPicture = (id: string) => `rows/${id}`;
+export const embedPicture = (id: string) => `embeds/${id}`;
 export const linkPicture = (id: string) => `links/${id}`;
 /** A link's picture is a JPEG, which every app that shows links reads. */
 export const pictureFile = (name: string) => join(PICTURES, `${name}.${name.startsWith("links/") ? "jpg" : "webp"}`);
@@ -60,7 +63,7 @@ export const momentOf = (id: string): Moment => ({ ...MOMENT, ...MOMENT_OF[id] }
 /** One picture the site wants: its manifest name, the key it is drawn from, and what to draw. */
 export type Wanted =
   | { readonly kind: "part"; readonly name: string; readonly id: string; readonly key: string }
-  | { readonly kind: "block" | "row"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment }
+  | { readonly kind: "block" | "row" | "embed"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment }
   | { readonly kind: "link"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment; readonly title: string };
 
 /** Each listed part id, in id order. */
@@ -201,6 +204,7 @@ export function wantedPictures(catalog: Catalog): Wanted[] {
     ...parts,
     ...blocks.map(({ id, key, moment }): Wanted => ({ kind: "block", name: blockPicture(id), id, key, moment })),
     ...blocks.map(({ id, key, moment }): Wanted => ({ kind: "row", name: rowPicture(id), id, key, moment })),
+    ...blocks.map(({ id, key, moment }): Wanted => ({ kind: "embed", name: embedPicture(id), id, key, moment })),
     ...blocks.map(({ id, key, moment, title }): Wanted => ({ kind: "link", name: linkPicture(id), id, key: `${key} named ${title}`, moment, title })),
   ];
 }
@@ -225,7 +229,7 @@ export function pictureProblems(catalog: Catalog): string[] {
   for (const { kind, name, id, key } of wanted) {
     const had = manifest[name];
     const what = kind === "part" ? id : `Block ${id}`;
-    const picture = kind === "link" ? "link picture" : kind === "row" ? "small picture" : "picture";
+    const picture = kind === "link" ? "link picture" : kind === "row" ? "small picture" : kind === "embed" ? "embed picture" : "picture";
     if (had === undefined || !existsSync(pictureFile(name))) problems.push(`${what} has no ${picture}`);
     else if (had !== key)
       problems.push(

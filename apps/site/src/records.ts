@@ -222,7 +222,7 @@ export interface SiteData {
    * that has one at /orbe/blocks/<id>/picture.webp. `rows` are the Blocks with a small one for the
    * list, at /orbe/blocks/<id>/small.webp, and `links` those with one for a link to their page, at
    * /orbe/blocks/<id>/link.jpg. */
-  readonly pictures: Readonly<Record<"parts" | "blocks" | "rows" | "links", readonly string[]>>;
+  readonly pictures: Readonly<Record<"parts" | "blocks" | "rows" | "embeds" | "links", readonly string[]>>;
   /** Each Block that plays below real time on the slowest CI runner measured, with its card speed
    * from scripts/block-speed-floors, in simulated seconds per wall second. */
   readonly speeds: Readonly<Record<string, number>>;
