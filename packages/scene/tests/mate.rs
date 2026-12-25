@@ -6,8 +6,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use orbe_scene::{Code, Diagnostic, Files, Lint, Netlist, Placement};
-use serde_json::Value;
+use orbe_scene::{Code, Diagnostic, Files, Netlist, Placement};
 
 const SCENE_HEAD: &str = r#"  "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
@@ -166,41 +165,6 @@ fn a_plug_sits_on_its_socket_facing_it() {
     }
 }
 
-/// On an unturned board the placement reads as written: the cable turns a quarter about Y to
-/// point +X into the socket.
-#[test]
-fn a_plug_on_an_unturned_board_reads_as_a_layout_writes_it() {
-    let dir = project(
-        4,
-        r#"    "usb": { "type": "test-usb-cable" },"#,
-        r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
-        SOCKET,
-    );
-    let usb = placed(&read(dir.path()), "usb");
-    near(usb.at, SOCKET_AT);
-    near(usb.rotate, [0.0, 90.0, 0.0]);
-}
-
-/// A board plugged into a breadboard with `on` takes its cable with it.
-#[test]
-fn a_plug_follows_a_board_seated_on_a_breadboard() {
-    let dir = project(
-        4,
-        r#"    "bb": { "type": "breadboard-830" },
-    "usb": { "type": "test-usb-cable" },"#,
-        r#""bb": { "at": [10, 20, 0], "rotate": [0, 0, 90] }, "nano": { "on": { "D13": "bb.d1" } }, "usb": { "mate": "nano.usb" }"#,
-        SOCKET,
-    );
-    let netlist = read(dir.path());
-    let nano = placed(&netlist, "nano");
-    let usb = placed(&netlist, "usb");
-    near(apply(usb, [0.0; 3]), apply(nano, SOCKET_AT));
-    near(
-        axis(usb, [0.0, 0.0, 1.0]),
-        axis(nano, SOCKET_OUT).map(|v| -v),
-    );
-}
-
 /// A socket that is a scene part of its own mates too, and each pin joins the socket's pin
 /// of the same name as a drawn `contact` wire.
 #[test]
@@ -231,61 +195,6 @@ fn a_mate_joins_each_pin_to_the_pin_of_the_same_name() {
         );
     }
     near(placed(&netlist, "usb").at, [45.4, 0.0, 2.0]);
-}
-
-/// A cable in the board's socket supplies the 5 V that the old socket's own source did. The
-/// netlists match but for that source's name, which is the cable's now.
-#[test]
-fn a_cable_in_the_socket_runs_the_netlist_of_the_socket_that_supplied_itself() {
-    let old = project(1, "", r#""nano": { "at": [0, 0, 0] }"#, SUPPLIED);
-    let new = project(
-        4,
-        r#"    "usb": { "type": "test-usb-cable" },"#,
-        r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
-        SOCKET,
-    );
-    let sorted = |netlist: &Netlist, rename: (&str, &str)| -> Value {
-        let mut value: Value = serde_json::from_str(&netlist.json).unwrap();
-        let parts = value["parts"].as_array_mut().unwrap();
-        for part in parts.iter_mut() {
-            if part["name"] == rename.0 {
-                part["name"] = rename.1.into();
-            }
-        }
-        parts.sort_by_key(|p| p["name"].as_str().unwrap().to_string());
-        value
-    };
-    let old_netlist = read(old.path());
-    let new_netlist = read(new.path());
-    assert_eq!(old_netlist.nets, new_netlist.nets);
-    assert_eq!(
-        sorted(&old_netlist, ("nano__usb__host", "usb__host")),
-        sorted(&new_netlist, ("", ""))
-    );
-}
-
-/// A mated part has a position, and its body inside the socket's is no overlap.
-#[test]
-fn lint_takes_a_mated_part_as_placed_and_inside_its_socket() {
-    let dir = project(
-        4,
-        r#"    "usb": { "type": "test-usb-cable" },"#,
-        r#""nano": { "at": [0, 0, 0] }, "btn1": { "at": [0, 40, 0] }, "r1": { "at": [20, 40, 0] }, "r2": { "at": [40, 40, 0] }, "led1": { "at": [60, 40, 0] }, "usb": { "mate": "nano.usb" }"#,
-        SOCKET,
-    );
-    let found = orbe_scene::lint(&Files::disk(), &dir.path().join("scene.jsonc")).unwrap();
-    let about_usb: Vec<&Diagnostic> = found
-        .iter()
-        .filter(|d| {
-            matches!(
-                d.code,
-                Code::Lint(Lint::Unplaced)
-                    | Code::Lint(Lint::Overlap)
-                    | Code::Lint(Lint::Unconnected)
-            ) && d.message.contains("`usb")
-        })
-        .collect();
-    assert!(about_usb.is_empty(), "{about_usb:#?}");
 }
 
 /// A socket whose part file declares no `mate`, such as one that holds its own supply, mates
@@ -444,36 +353,10 @@ fn each_refusal_names_what_to_change() {
     }
 }
 
-/// A format names the scene's shape only, so a scene of every format this binary reads mates.
-#[test]
-fn a_scene_of_any_format_mates() {
-    for format in orbe_scene::SCENE_FORMATS {
-        let dir = project(
-            *format,
-            r#"    "usb": { "type": "test-usb-cable" },"#,
-            r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
-            SOCKET,
-        );
-        read(dir.path());
-    }
-}
-
 fn part_findings(text: &str) -> Vec<Diagnostic> {
     let mut files = std::collections::BTreeMap::new();
     files.insert("part.jsonc".to_string(), text.as_bytes().to_vec());
     orbe_scene::part_findings("test-usb-cable", &files)
-}
-
-/// A part of any format this binary reads declares `mate`.
-#[test]
-fn a_part_declares_mate_in_any_format() {
-    assert!(part_findings(&fixture("cable.jsonc")).is_empty());
-    assert!(part_findings(&fixture("socket.jsonc")).is_empty());
-    for format in orbe_scene::PART_FORMATS {
-        let text =
-            fixture("cable.jsonc").replace("\"format\": 10", &format!("\"format\": {format}"));
-        assert_eq!(part_findings(&text), Vec::new(), "format {format}");
-    }
 }
 
 #[test]

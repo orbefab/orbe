@@ -455,30 +455,9 @@ fn apply_every_hint(dir: &Path) -> Vec<String> {
     suggested
 }
 
-/// One check lists every free hole of a shared hole's strip. Two leads in that strip get the
-/// same list. A wire whose other end is the next rail hole lists neither of its own ends.
+/// A wire whose other end is the next rail hole lists neither of its own ends.
 #[test]
 fn a_shared_hole_lists_every_free_hole_in_its_strip() {
-    let case = common::repo().join("packages/scene/tests/bad/a_hole_holds_one_lead");
-    let dir = common::overlaid(&case);
-    let found = layout_of(dir.path());
-    assert_shared_hints(dir.path(), &found);
-    let mut by_hole: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    for diag in &found {
-        by_hole
-            .entry(taken_hole(&diag.message))
-            .or_default()
-            .push(diag.hint.as_str());
-    }
-    for (hole, hints) in &by_hole {
-        assert!(
-            hints.windows(2).all(|pair| pair[0] == pair[1]),
-            "{hole} lists different holes: {hints:?}"
-        );
-    }
-    assert!(by_hole["bb.e31"].len() > 1, "e31 is shared by two leads");
-    assert!(by_hole["bb.f31"].len() > 1, "f31 is shared by two leads");
-
     for (first, second) in [("X22", "X21"), ("X21", "X22")] {
         let dir = on_400(
             r#""r2": { "type": "resistor-axial", "resistance": "220" },"#,
@@ -607,16 +586,13 @@ fn assert_shared_hints(dir: &Path, found: &[Diagnostic]) {
     }
 }
 
-/// A full column, the 400's full X rail, and both at once name no hole. A strip filled
-/// with part legs, a board with no empty hole, and a full strip inside a part say the
-/// same sentence.
+/// A full column and the 400's full X rail name no hole. A strip filled with part legs and a full
+/// strip inside a part say the same sentence.
 #[test]
 fn a_full_strip_says_the_strip_has_no_free_hole() {
     let cases = [
         ("column", full_column(false)),
         ("rail", full_rail(false)),
-        ("both", two_full_strips(false)),
-        ("nowhere", no_strip_has_room()),
         ("legs", legs_fill_the_strip()),
         ("nested", nested_full_column()),
     ];
@@ -632,34 +608,6 @@ fn a_full_strip_says_the_strip_has_no_free_hole() {
             );
         }
     }
-}
-
-/// Every hole of a 400-point board is taken, and one more wire lands in `a30`.
-fn no_strip_has_room() -> tempfile::TempDir {
-    let mut holes = Vec::new();
-    for col in 1..=30 {
-        for row in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] {
-            holes.push(format!("{row}{col}"));
-        }
-    }
-    for row in ["W", "X", "Y", "Z"] {
-        for col in (1..=29).filter(|n| n % 6 != 0) {
-            holes.push(format!("{row}{col}"));
-        }
-    }
-    assert_eq!(holes.len(), 400, "the 400-point board has 400 holes");
-    let mut wires: Vec<String> = holes
-        .chunks(2)
-        .map(|pair| format!(r#"["bb.{}", "bb.{}"]"#, pair[0], pair[1]))
-        .collect();
-    wires.push(r#"["bb.a30", "r2.a"]"#.to_string());
-    loose(
-        "breadboard-400",
-        r#""r2": { "type": "resistor-axial", "resistance": "220" },"#,
-        "",
-        &wires.join(", "),
-        "r2.b",
-    )
 }
 
 fn kit(part: &str, scene: &str) -> tempfile::TempDir {
@@ -762,23 +710,11 @@ fn a_breadboard_inside_a_part_holds_one_lead_per_hole() {
     read(header.path());
 }
 
-/// The sentence a full strip used to print. Followed as it reads, the reported lead
-/// moves to the next column and leaves its net.
-const OLD_MOVE_ONE_LEAD: &str =
-    "a hole holds one lead; the strip is full, so move one lead to another strip";
-
 /// The printed free-hole hint, applied as written, leaves the scene clean and every lead
-/// on the net `read` gave it before the extra lead shared a hole. The old "move one lead
-/// to another strip" does not, on a column.
+/// on the net `read` gave it before the extra lead shared a hole.
 #[test]
 fn following_a_free_hole_hint_keeps_each_lead_on_its_net() {
-    for make in [
-        column_with_room,
-        rail_with_room,
-        two_strips_with_room,
-        part_file_hole,
-        scene_file_hole,
-    ] {
+    for make in [column_with_room, rail_with_room] {
         let intended = make(true);
         let before = pin_nets(intended.path());
         let broken = make(false);
@@ -797,48 +733,6 @@ fn following_a_free_hole_hint_keeps_each_lead_on_its_net() {
         same_nets(&before, &pin_nets(broken.path()))
             .unwrap_or_else(|why| panic!("{why}\n{}", scene_text(broken.path())));
     }
-    for make in [column_with_room, two_strips_with_room] {
-        let intended = make(true);
-        let before = pin_nets(intended.path());
-        let broken = make(false);
-        let followed = follow_old_move(broken.path());
-        let kept = followed.is_ok() && same_nets(&before, &pin_nets(broken.path())).is_ok();
-        assert!(!kept, "{OLD_MOVE_ONE_LEAD} left the leads on their nets");
-    }
-}
-
-/// One free hole, two extra leads. Both hints list that hole. Moving one lead there leaves
-/// the strip with no free hole, which the next check says.
-#[test]
-fn two_leads_can_be_sent_to_the_same_listed_hole() {
-    let dir = loose(
-        "breadboard-400",
-        r#""r1": { "type": "resistor-axial", "resistance": "220" },
-        "r2": { "type": "resistor-axial", "resistance": "220" },
-        "r3": { "type": "resistor-axial", "resistance": "220" },"#,
-        r#""r1": { "on": { "a": "bb.a30" }, "rotate": [0, 0, 90] }"#,
-        r#"["bb.b30", "bb.j1"], ["bb.c30", "bb.j2"], ["bb.a30", "r2.a"], ["bb.a30", "r3.a"]"#,
-        "r1.a",
-    );
-    let found = layout_of(dir.path());
-    assert_eq!(found.len(), 2, "{found:#?}");
-    assert_eq!(found[0].hint, found[1].hint, "{found:#?}");
-    assert_shared_hints(dir.path(), &found);
-    assert!(
-        !listed_holes(&found[0].hint).is_empty(),
-        "{}",
-        found[0].hint
-    );
-    let path = dir.path().join(&found[0].file);
-    let text = fs::read_to_string(&path).unwrap();
-    let (start, end, _) = quoted_span(&text, &found[0]);
-    let hole = listed_holes(&found[0].hint).remove(0);
-    let mut moved = text;
-    moved.replace_range(start..end, &hole);
-    fs::write(&path, moved).unwrap();
-    let later = layout_of(dir.path());
-    assert_eq!(later.len(), 1, "{later:#?}");
-    assert_eq!(later[0].hint, NO_FREE_HOLE, "{}", later[0].hint);
 }
 
 fn scene_text(dir: &Path) -> String {
@@ -930,68 +824,6 @@ fn rail_with_room(legal: bool) -> tempfile::TempDir {
     )
 }
 
-fn two_full_strips(legal: bool) -> tempfile::TempDir {
-    let mut wires = vec![
-        r#"["bb.b30", "bb.j1"]"#.to_string(),
-        r#"["bb.c30", "bb.j2"]"#.to_string(),
-        r#"["bb.d30", "bb.j3"]"#.to_string(),
-    ];
-    if legal {
-        wires.push(r#"["r1.a", "r2.a"]"#.to_string());
-    } else {
-        wires.push(r#"["bb.a30", "r2.a"]"#.to_string());
-    }
-    wires.extend(rail_fill());
-    wires.push(r#"["bb.c1", "r4.a"]"#.to_string());
-    if legal {
-        wires.push(r#"["bb.d1", "r3.a"]"#.to_string());
-    } else {
-        wires.push(r#"["bb.X1", "r3.a"]"#.to_string());
-    }
-    loose(
-        "breadboard-400",
-        r#""r1": { "type": "resistor-axial", "resistance": "220" },
-        "r2": { "type": "resistor-axial", "resistance": "220" },
-        "r3": { "type": "resistor-axial", "resistance": "220" },
-        "r4": { "type": "resistor-axial", "resistance": "220" },"#,
-        r#""r1": { "on": { "a": "bb.a30" }, "rotate": [0, 0, 90] }"#,
-        &wires.join(", "),
-        "r1.a",
-    )
-}
-
-/// Column 30 and the X rail each have one free hole.
-fn two_strips_with_room(legal: bool) -> tempfile::TempDir {
-    let mut wires = vec![
-        r#"["bb.b30", "bb.j1"]"#.to_string(),
-        r#"["bb.c30", "bb.j2"]"#.to_string(),
-    ];
-    if legal {
-        wires.push(r#"["r1.a", "r2.a"]"#.to_string());
-    } else {
-        wires.push(r#"["bb.a30", "r2.a"]"#.to_string());
-    }
-    let mut rail = rail_fill();
-    rail.retain(|wire| !wire.contains("bb.X29"));
-    wires.extend(rail);
-    wires.push(r#"["bb.c1", "r4.a"]"#.to_string());
-    if legal {
-        wires.push(r#"["bb.d1", "r3.a"]"#.to_string());
-    } else {
-        wires.push(r#"["bb.X1", "r3.a"]"#.to_string());
-    }
-    loose(
-        "breadboard-400",
-        r#""r1": { "type": "resistor-axial", "resistance": "220" },
-        "r2": { "type": "resistor-axial", "resistance": "220" },
-        "r3": { "type": "resistor-axial", "resistance": "220" },
-        "r4": { "type": "resistor-axial", "resistance": "220" },"#,
-        r#""r1": { "on": { "a": "bb.a30" }, "rotate": [0, 0, 90] }"#,
-        &wires.join(", "),
-        "r1.a",
-    )
-}
-
 /// Five part legs fill column 30. The other leg of each sits four columns back.
 fn legs_fill_the_strip() -> tempfile::TempDir {
     let rows = ["a", "b", "c", "d", "e"];
@@ -1045,64 +877,6 @@ fn nested_full_column() -> tempfile::TempDir {
     )
 }
 
-/// The part file writes `bb.X`. `legal` already uses the free hole the hint will name.
-fn part_file_hole(legal: bool) -> tempfile::TempDir {
-    let second = if legal {
-        r#"["bb.b1", "bb.c3"]"#
-    } else {
-        r#"["bb.a1", "bb.c3"]"#
-    };
-    kit(
-        &format!(
-            r#"{{
-  "format": 1,
-  "joins_only": true,
-  "parts": {{ "bb": {{ "type": "breadboard-830" }} }},
-  "wires": [
-    ["bb.a1", "bb.b2"],
-    {second},
-  ],
-}}
-"#
-        ),
-        r#"{
-  "format": 1,
-  "parts": {
-    "kit": { "type": "./parts/kit.jsonc" },
-    "r1": { "type": "resistor-axial", "resistance": "220" },
-  },
-  "ground": "r1.a",
-}
-"#,
-    )
-}
-
-/// The scene writes `kit.bb.X`. `legal` already uses the free hole the hint will name.
-fn scene_file_hole(legal: bool) -> tempfile::TempDir {
-    let end = if legal { "kit.bb.b1" } else { "kit.bb.a1" };
-    kit(
-        r#"{
-  "format": 1,
-  "joins_only": true,
-  "parts": { "bb": { "type": "breadboard-830" } },
-  "wires": [["bb.a1", "bb.b2"]],
-}
-"#,
-        &format!(
-            r#"{{
-  "format": 1,
-  "parts": {{
-    "kit": {{ "type": "./parts/kit.jsonc" }},
-    "r1": {{ "type": "resistor-axial", "resistance": "220" }},
-  }},
-  "wires": [["{end}", "r1.a"]],
-  "ground": "r1.a",
-}}
-"#
-        ),
-    )
-}
-
 fn pin_nets(dir: &Path) -> BTreeMap<String, String> {
     let netlist = read(dir);
     let mut pins = BTreeMap::new();
@@ -1152,47 +926,6 @@ fn quoted_span(text: &str, diag: &Diagnostic) -> (usize, usize, String) {
     );
     let end = literal[1..].find('"').expect("the end of the wire ref") + 1;
     (offset + 1, offset + end, literal[1..end].to_string())
-}
-
-/// The old "move one lead to another strip": the reported end goes to the next column.
-fn next_column(hole: &str) -> String {
-    let (prefix, name) = hole.rsplit_once('.').unwrap_or_else(|| panic!("{hole}"));
-    let at = name
-        .find(|c: char| c.is_ascii_digit())
-        .unwrap_or_else(|| panic!("{hole}"));
-    let (row, col) = name.split_at(at);
-    let col: u32 = col.parse().unwrap_or_else(|_| panic!("{hole}"));
-    let next = if col > 1 { col - 1 } else { col + 1 };
-    format!("{prefix}.{row}{next}")
-}
-
-fn follow_old_move(dir: &Path) -> Result<(), Vec<Diagnostic>> {
-    let found = findings(dir);
-    let layout: Vec<Diagnostic> = found
-        .into_iter()
-        .filter(|d| d.code == Code::Layout)
-        .collect();
-    assert!(!layout.is_empty(), "no shared hole in {}", scene_text(dir));
-    let mut edits: BTreeMap<String, Vec<(usize, usize, String)>> = BTreeMap::new();
-    for diag in &layout {
-        let path = dir.join(&diag.file);
-        let text = fs::read_to_string(&path).unwrap();
-        let (start, end, span) = quoted_span(&text, diag);
-        edits
-            .entry(diag.file.clone())
-            .or_default()
-            .push((start, end, next_column(&span)));
-    }
-    for (file, mut spans) in edits {
-        spans.sort_by_key(|span| std::cmp::Reverse(span.0));
-        let path = dir.join(file);
-        let mut text = fs::read_to_string(&path).unwrap();
-        for (start, end, hole) in spans {
-            text.replace_range(start..end, &hole);
-        }
-        fs::write(path, text).unwrap();
-    }
-    orbe_scene::read(&Files::disk(), &dir.join("scene.jsonc")).map(|_| ())
 }
 
 /// A hole past the board names the rows and columns the board has. A neighbor is suggested

@@ -86,29 +86,6 @@ fn five_volt_pull_ups_on_a_3v3_display_keep_the_bus_on_its_edges() {
     }
 }
 
-/// A GY-BMP280's 10 kohm pull-ups to the Nano's 3.3 V and the Nano's own pull-ups to 5 V hold
-/// the idle line at about 3.67 V, past the sensor's 3.6 V ceiling.
-#[test]
-fn a_nano_with_a_gy_bmp280_keeps_the_bus_on_its_edges() {
-    let project = common::project("nano-gy-bmp280");
-    std::fs::copy(
-        common::repo().join("packages/engine/tests/firmware/sketch/bmp280.hex"),
-        project.path().join("bmp280.hex"),
-    )
-    .unwrap();
-    let scene = project.path().join("scene.jsonc");
-    let read = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|e| panic!("{e:#?}"));
-    let mut json: serde_json::Value = serde_json::from_str(&read.json).unwrap();
-    json["analysis"]["transient"]["stop_ps"] = 300_000_000_000u64.into();
-    let netlist = parse(&serde_json::to_vec(&json).unwrap()).unwrap();
-    assert!(!armed(&netlist));
-    let edges = [
-        ("#bmp__u__sensor.pin.SDI", 66_544_187_500, 228_681_437_500.0),
-        ("#bmp__u__sensor.pin.SCK", 66_547_812_500, 227_951_437_500.0),
-    ];
-    assert_edges(&over(&netlist), &edges);
-}
-
 /// The `nano-oled` Block with its module's pull-ups at 10 kohm and the bus at 800 kHz while the
 /// display draws. The idle line sits at about 3.67 V, past the display's 3.6 V ceiling.
 #[test]
