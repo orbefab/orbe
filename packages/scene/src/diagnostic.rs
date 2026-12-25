@@ -65,6 +65,8 @@ pub enum Lint {
     /// A wire end or seated lead sits in a breadboard hole that another part's body covers, or a
     /// wire ends on a leg that fills its hole.
     CoveredHole,
+    /// A wire joins two ends the breadboard already joins.
+    IdleWire,
     /// Two placed parts overlap in space.
     Overlap,
     /// A printed part's mesh enters another part's keepout.
@@ -117,6 +119,7 @@ impl Code {
             Code::Lint(Lint::LedNoResistor) => "scene.led_no_resistor",
             Code::Lint(Lint::Shorted) => "scene.shorted",
             Code::Lint(Lint::CoveredHole) => "scene.covered_hole",
+            Code::Lint(Lint::IdleWire) => "scene.idle_wire",
             Code::Lint(Lint::Overlap) => "scene.overlap",
             Code::Lint(Lint::Keepout) => "scene.keepout",
             Code::Lint(Lint::Fit) => "scene.fit",

@@ -160,6 +160,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("scene.unplaced", Group::Lint),
     ("scene.unconnected", Group::BuildProblem),
     ("scene.covered_hole", Group::Lint),
+    ("scene.idle_wire", Group::Lint),
     ("scene.overlap", Group::Lint),
     ("scene.keepout", Group::Lint),
     ("scene.fit", Group::Lint),

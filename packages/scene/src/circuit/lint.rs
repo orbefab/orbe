@@ -23,10 +23,11 @@ use crate::name::and_list;
 use crate::source::{FileId, Span};
 use crate::syntax::{self, Node};
 
-const RULES: [fn(&Scope, &mut Findings); 7] = [
+const RULES: [fn(&Scope, &mut Findings); 8] = [
     |s, out| s.circuit.part_files(out),
     unplaced,
     covered_hole,
+    idle_wire,
     overlap,
     mesh_fit,
     moving_wire,
@@ -714,7 +715,7 @@ fn taken_hole(
     clear_in_strip: &dyn Fn(usize) -> Vec<String>,
     out: &mut Findings,
 ) {
-    if wire.kind != "jumper" {
+    if wire.kind != "jumper" || s.circuit.idle(wire) {
         return;
     }
     for end in &wire.ends {
@@ -741,6 +742,31 @@ fn taken_hole(
             super::shared_hole_hint(&clear(hole)),
         );
     }
+}
+
+/// The wires that do nothing, in one warning, as a scene that writes one often writes many.
+fn idle_wire(s: &Scope, out: &mut Findings) {
+    let wires = &s.circuit.project.scene.comp.wires;
+    let idle: Vec<&Wire> = wires.iter().filter(|wire| s.circuit.idle(wire)).collect();
+    let Some(first) = idle.first() else {
+        return;
+    };
+    let named: Vec<String> = (idle.iter().take(3))
+        .map(|wire| s.circuit.wire_lead(ROOT, &wire.ends))
+        .collect();
+    let (message, hint) = if idle.len() == 1 {
+        let message = format!("{} joins what the breadboard already joins", named[0]);
+        (message, "leave it out")
+    } else {
+        let these = if idle.len() > 3 { ", such as " } else { ": " };
+        let message = format!(
+            "{} wires join what the breadboard already joins{these}{}",
+            idle.len(),
+            and_list(&named.iter().map(String::as_str).collect::<Vec<_>>())
+        );
+        (message, "leave them out")
+    };
+    out.push(Code::Lint(Lint::IdleWire), first.span, message, hint.into());
 }
 
 /// Two placed top-level parts whose bodies intersect in 3D space (excluding a part and the board

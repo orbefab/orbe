@@ -105,7 +105,7 @@ breadboard.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, grou
 
 `orbe part <id>` prints each rating and whether it is a peak or a filtered mean or RMS, and `orbe part <id> --sources` adds what each rests on. A peak warns on any sample over it. A sustained rating warns when its RMS or mean filter passes it. A load switched on far over a sustained rating is listed at once as over now, with how long it may hold. Over now uses a 2 ms average, so a PWM load under the rating on average stays quiet. `--json` marks it `data.now`. A lasting warning ends with how long it lasted. `expect no diagnostics` fails on any of them.
 
-An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down. `orbe check` warns `scene.led_no_resistor` first, and a test fails on it.
+An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down.
 
 A USB cable's host supply is rated 500 mA peak, and a load past that warns on the cable's host source. `orbe get @usb.i` reads the current the cable gives, which is negative while it supplies. A wire from 5V to GND is `net.short`.
 
@@ -125,7 +125,8 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | `net.floating` | A net has no DC path to ground. Fix it when a part reads that net. |
 | `scene.unplaced` | A part has no `layout`, or `at` puts a leg in a hole it does not join. Seat it with `on`. |
 | `scene.shorted` | Two pins of one part share a strip. Turn the part a quarter turn. |
-| `scene.covered_hole` | A wire end or a lead sits in a hole another part's body covers, or a wire names a leg that fills its hole. Use a clear hole in that strip. |
+| `scene.covered_hole` | A body covers the hole of a wire end or lead, or a wire names a leg in its hole. Use a free hole in that strip. |
+| `scene.idle_wire` | A wire joins what a strip already joins. Leave it out. |
 | `scene.overlap` | Two placed parts overlap. Move one so their bodies clear. |
 | `scene.part_file` | A part's files do not agree. Fix what it names. |
 

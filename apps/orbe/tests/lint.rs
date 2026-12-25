@@ -2268,6 +2268,26 @@ fn a_wire_to_a_leg_that_fills_its_hole_warns_with_the_free_holes() {
     );
 }
 
+/// A wire between two ends one strip joins does nothing, and many are one warning. A second way
+/// round through the other wires is no such wire.
+#[test]
+fn a_wire_the_breadboard_already_joins_warns_once() {
+    assert_eq!(
+        warnings_with(r#"["bb.c1", "bb.c25"], ["bb.e25", "r1.a"], ["bb.b1", "bb.b25"]"#),
+        [
+            "scene.idle_wire]: the wire from `bb.e25` to `r1.a` joins what the breadboard already joins\n  hint: leave it out"
+        ]
+    );
+    assert_eq!(
+        warnings_with(
+            r#"["bb.c1", "bb.c25"], ["bb.a25", "bb.e25"], ["bb.f20", "bb.j20"], ["bb.f21", "bb.j21"], ["bb.W1", "bb.W29"]"#
+        ),
+        [
+            "scene.idle_wire]: 4 wires join what the breadboard already joins, such as the wire from `bb.a25` to `bb.e25`, the wire from `bb.f20` to `bb.j20` and the wire from `bb.f21` to `bb.j21`\n  hint: leave them out"
+        ]
+    );
+}
+
 /// The ESP32-S3-DevKitC-1's antenna reaches 6.2 mm past its board and is 18 mm wide, so it ends
 /// over row g, 8.89 mm from the board's middle, as over row c (DXF_ESP32-S3-DevKitC-1_V1.1_20220429).
 #[test]

@@ -24,7 +24,7 @@ use serde_json::Value;
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::Code;
-use crate::model::{Part, PinDef, Plug};
+use crate::model::{Part, PinDef, Plug, Ref, Wire};
 use crate::name::did_you_mean;
 use crate::source::FileId;
 use crate::syntax;
@@ -799,6 +799,23 @@ impl Circuit<'_> {
             }
         }
         holes
+    }
+
+    /// Whether one strip of a board already joins both ends of `wire`, each a hole or a leg in
+    /// one, so the wire does nothing.
+    pub(super) fn idle(&self, wire: &Wire) -> bool {
+        let strips = |end: &Ref| -> Vec<(usize, Vec<String>)> {
+            let Some(key) = self.lookup(ROOT, end).ok().flatten() else {
+                return Vec::new();
+            };
+            let mut holes = self.filled_by(key);
+            holes.push(key);
+            (holes.into_iter())
+                .filter_map(|hole| Some((self.pins[hole].inst, self.strip_of(hole)?)))
+                .collect()
+        };
+        let [a, b] = wire.ends.each_ref().map(strips);
+        wire.kind == "jumper" && a.iter().any(|strip| b.contains(strip))
     }
 
     /// Holes a plugged leg or a scene wire already names.
