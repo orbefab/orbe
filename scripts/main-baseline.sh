@@ -24,10 +24,10 @@
 # Otherwise the script takes a build slot of the shared check lock
 # (scripts/check-lock.sh), then ORBE_BASELINE_DIR/.build.lock, so one build at
 # a time uses the worktree and the target. It checks out the commit in the
-# detached worktree ORBE_BASELINE_DIR/src, runs that commit's
-# scripts/run-hashes.sh with its release build in ORBE_BASELINE_DIR/target,
-# runs each Block's `orbe test` as a light job, writes the results to a
-# temporary folder and renames it into place. A second call for the same commit
+# detached worktree ORBE_BASELINE_DIR/src, builds it for release in
+# ORBE_BASELINE_DIR/target, frees the slot, runs that commit's scripts/run-hashes.sh,
+# which also keeps each Block's test output and netlist, writes the results to
+# a temporary folder and renames it into place. A second call for the same commit
 # waits on the build lock, then prints the folder the first one wrote.
 #
 # The worktree and the release target stay between commits, so the next commit
@@ -37,7 +37,7 @@
 # folder never goes away under a caller still using it. A caller that keeps a
 # folder longer than a day calls the script again to keep it. Callers check and
 # touch a folder under a shared lock on ORBE_BASELINE_DIR/.lock, and a build
-# removes old folders under an exclusive one. Most of a build's five minutes is
+# removes old folders under an exclusive one. Most of a build's four minutes is
 # the runs, not the build.
 #
 # The build always uses the orbe-run it builds, whatever RUNNER the caller set.
@@ -135,9 +135,26 @@ fi
 git -C "$src" clean -qfdx
 
 export CARGO_TARGET_DIR=$base/target
-(cd "$src" && unset RUNNER && scripts/run-hashes.sh) >"$tmp/run-hashes"
-cp "$CARGO_TARGET_DIR/release/orbe" "$CARGO_TARGET_DIR/release/orbe-run" "$tmp/"
+# What run-hashes.sh builds, built first, so the minutes of runs after it hold no build slot. It
+# then finds nothing to build, and is told a slot is held, so it does not wait for another.
+(
+  cd "$src"
+  cargo build -q -p orbe-engine --features runner --release --locked --bin orbe-run
+  cargo build -q -p orbe --release --locked
+  cargo build -q -p orbe-scene --release --locked --example netlist
+)
 check_lock_release_slot
+# A commit from before run-hashes.sh had --keep plays its Blocks again below.
+kept=()
+if grep -q -- '--keep <dir>' "$src/scripts/run-hashes.sh"; then
+  kept=(--keep "$tmp")
+fi
+(
+  cd "$src"
+  unset RUNNER
+  ORBE_CHECK_LOCK_HELD=build scripts/run-hashes.sh "${kept[@]}"
+) >"$tmp/run-hashes"
+cp "$CARGO_TARGET_DIR/release/orbe" "$CARGO_TARGET_DIR/release/orbe-run" "$tmp/"
 
 # run-hashes.sh built the scene resolver beside orbe-run.
 resolve=$CARGO_TARGET_DIR/release/examples/netlist
@@ -145,6 +162,7 @@ mkdir -p "$tmp/netlists" "$tmp/blobs"
 # This reads the output, not the speed, so a step gets longer than the default 120 s on a busy
 # machine.
 for block in "$src"/blocks/*/scene.jsonc; do
+  ((${#kept[@]} == 0)) || break
   name=$(basename "$(dirname "$block")")
   (cd "$src" && "$tmp/orbe" test -v --step-timeout 600s "blocks/$name") >"$tmp/orbe-test/$name"
   (cd "$src" && "$resolve" --blobs "$tmp/blobs" "blocks/$name/scene.jsonc") >"$tmp/netlists/$name.json"

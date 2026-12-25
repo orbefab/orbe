@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Writes a manifest of every engine run this repo checks.
 #
-# Usage: scripts/run-hashes.sh [--time]
+# Usage: scripts/run-hashes.sh [--time | --keep <dir>]
 #
 # Runs each netlist in packages/engine/tests/circuits. Prints one line per
 # run-folder file, `sha256  path`. A manifest.json line is the hash of its JSON
@@ -37,6 +37,10 @@
 # Leave --time off when you diff two manifests. The timing waits until the
 # 1-minute load is at most 2, and exits 2 if it is still above 2 after 10 minutes.
 #
+# --keep writes what it made of each Block into <dir>: `orbe-test/<id>`, the stdout of
+# `orbe test -v`, `netlists/<id>.json`, the resolved netlist, and `blobs/`, the blobs those
+# netlists name. scripts/main-baseline.sh keeps them, so it plays no Block a second time.
+#
 # RUNNER is the binary that accepts `run <netlist> --out <dir> [--blobs <dir>]`.
 # When RUNNER is unset, the script builds release orbe-run.
 #
@@ -49,7 +53,7 @@ cd "$(dirname "$0")/.."
 export LC_ALL=C
 
 usage() {
-  echo "usage: scripts/run-hashes.sh [--time]" >&2
+  echo "usage: scripts/run-hashes.sh [--time | --keep <dir>]" >&2
   exit 2
 }
 
@@ -147,11 +151,13 @@ median_ms() {
 }
 
 time_flag=0
-case $# in
-  0) ;;
-  1)
-    [[ $1 == --time ]] || usage
-    time_flag=1
+keep=""
+case $#:${1:-} in
+  0:) ;;
+  1:--time) time_flag=1 ;;
+  2:--keep)
+    mkdir -p "$2/orbe-test" "$2/netlists" "$2/blobs"
+    keep=$(cd "$2" && pwd)
     ;;
   *) usage ;;
 esac
@@ -255,6 +261,12 @@ for scene in blocks/*/scene.jsonc; do
   digest=$(sha256sum "$scratch/netlist.json")
   digest=${digest%% *}
   printf '%s  %s\n' "$digest" "blocks/$name/netlist.json" >>"$lines"
+  if [[ -n $keep ]]; then
+    cp "$scratch/netlist.json" "$keep/netlists/$name.json"
+    if compgen -G "$scratch/blobs/*" >/dev/null; then
+      cp "$scratch"/blobs/* "$keep/blobs/"
+    fi
+  fi
   cut_stop "$scratch/netlist.json" "$scratch/short.json"
   if [[ $time_flag -eq 1 ]]; then
     samples=()
@@ -279,6 +291,9 @@ for scene in blocks/*/scene.jsonc; do
     echo "run-hashes: blocks/$name orbe test exited $code" >&2
     cat "$scratch/test.out" >&2
     exit "$code"
+  fi
+  if [[ -n $keep ]]; then
+    cp "$scratch/test.out" "$keep/orbe-test/$name"
   fi
   digest=$(sha256sum "$scratch/test.out")
   digest=${digest%% *}
