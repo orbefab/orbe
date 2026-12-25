@@ -9,25 +9,30 @@ pub(crate) fn encode(width: usize, height: usize, rgba: &[u8]) -> Vec<u8> {
     let channels = if opaque { 3 } else { 4 };
     let row = width * channels;
     let mut raw = Vec::with_capacity((row + 1) * height);
-    let mut prev = vec![0u8; row];
-    let mut line = vec![0u8; row];
+    // The row and the one above it, each after one pixel of zeros, which is what the filters
+    // take to stand left of the first.
+    let mut prev = vec![0u8; channels + row];
+    let mut line = vec![0u8; channels + row];
     let mut trial = vec![0u8; row];
     let mut best = vec![0u8; row];
     for y in 0..height {
-        for x in 0..width {
-            let p = &rgba[(y * width + x) * 4..][..4];
-            line[x * channels..][..channels].copy_from_slice(&p[..channels]);
+        let pixels = &rgba[y * width * 4..][..width * 4];
+        for (to, p) in line[channels..]
+            .chunks_exact_mut(channels)
+            .zip(pixels.as_chunks::<4>().0)
+        {
+            to.copy_from_slice(&p[..channels]);
         }
-        let mut chosen = (u64::MAX, 0u8);
+        let mut chosen = (u32::MAX, 0u8);
         for kind in 0..5u8 {
             filter(kind, &line, &prev, channels, &mut trial);
-            let cost: u64 = trial
+            let cost: u32 = trial
                 .iter()
-                .map(|&b| u64::from((b as i8).unsigned_abs()))
+                .map(|&b| u32::from((b as i8).unsigned_abs()))
                 .sum();
             if cost < chosen.0 {
                 chosen = (cost, kind);
-                best.copy_from_slice(&trial);
+                std::mem::swap(&mut best, &mut trial);
             }
         }
         raw.push(chosen.1);
@@ -49,30 +54,39 @@ pub(crate) fn encode(width: usize, height: usize, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `line` and `prev` as `encode` holds them, after `bpp` zeros, filtered as `kind` into `out`.
+/// Each kind is a loop of its own, which the compiler turns into one over many bytes at once.
 fn filter(kind: u8, line: &[u8], prev: &[u8], bpp: usize, out: &mut [u8]) {
-    for i in 0..line.len() {
-        let a = if i >= bpp { line[i - bpp] } else { 0 };
-        let b = prev[i];
-        let c = if i >= bpp { prev[i - bpp] } else { 0 };
-        let predict = match kind {
-            0 => 0,
-            1 => a,
-            2 => b,
-            3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
-            _ => paeth(a, b, c),
-        };
-        out[i] = line[i].wrapping_sub(predict);
+    fn each(
+        line: &[u8],
+        prev: &[u8],
+        bpp: usize,
+        out: &mut [u8],
+        predict: impl Fn(u8, u8, u8) -> u8,
+    ) {
+        let n = out.len();
+        let (x, a) = (&line[bpp..][..n], &line[..n]);
+        let (b, c) = (&prev[bpp..][..n], &prev[..n]);
+        for i in 0..n {
+            out[i] = x[i].wrapping_sub(predict(a[i], b[i], c[i]));
+        }
+    }
+    match kind {
+        0 => out.copy_from_slice(&line[bpp..]),
+        1 => each(line, prev, bpp, out, |a, _, _| a),
+        2 => each(line, prev, bpp, out, |_, b, _| b),
+        3 => each(line, prev, bpp, out, |a, b, _| {
+            ((u16::from(a) + u16::from(b)) / 2) as u8
+        }),
+        _ => each(line, prev, bpp, out, paeth),
     }
 }
 
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let p = i16::from(a) + i16::from(b) - i16::from(c);
-    let (pa, pb, pc) = (
-        (p - i16::from(a)).abs(),
-        (p - i16::from(b)).abs(),
-        (p - i16::from(c)).abs(),
-    );
-    if pa <= pb && pa <= pc {
+    let (wa, wb, wc) = (i16::from(a), i16::from(b), i16::from(c));
+    // How far each of the three lies from `a + b - c`.
+    let (pa, pb, pc) = ((wb - wc).abs(), (wa - wc).abs(), (wa + wb - 2 * wc).abs());
+    if (pa <= pb) & (pa <= pc) {
         a
     } else if pb <= pc {
         b
