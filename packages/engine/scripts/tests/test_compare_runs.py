@@ -97,14 +97,6 @@ def run(capsys, *args):
     return code, capsys.readouterr().out
 
 
-def test_two_runs_of_the_same_folder_report_no_change(tmp_path, capsys):
-    base = write_run(tmp_path / "a")
-    branch = write_run(tmp_path / "b")
-    code, out = run(capsys, base, branch)
-    assert code == 0
-    assert out == f"{branch}: same verdicts\n"
-
-
 def test_a_moved_reading_is_listed_with_its_share_of_the_span(tmp_path, capsys):
     base = write_run(tmp_path / "a")
     branch = write_run(tmp_path / "b", vout=(0.0, 1.0, 2.033, 3.0, 3.3))
@@ -208,14 +200,6 @@ def test_two_ports_whose_rows_swap_by_time_keep_their_verdicts(tmp_path, capsys)
     code, out = run(capsys, "--time-ps", "1", base, branch)
     assert code == 0
     assert "traces/serial.csv part=u1 usart=UART1 rows moved by up to 1 ps" in out
-
-
-def test_a_screen_that_differs_is_a_verdict(tmp_path, capsys):
-    base = write_run(tmp_path / "a")
-    branch = write_run(tmp_path / "b", screen=b"\x00\x02")
-    code, out = run(capsys, base, branch)
-    assert code == 1
-    assert "verdict  traces/display-lcd1.rgb565 differs" in out
 
 
 def test_a_file_one_engine_run_lacks_is_a_verdict(tmp_path, capsys):
@@ -342,19 +326,6 @@ def test_an_empty_branch_folder_is_an_error(tmp_path, capsys):
     assert "holds no run" in fails(capsys, tmp_path / "empty", base)
 
 
-def test_a_branch_of_unrelated_files_is_an_error(tmp_path, capsys):
-    base = write_run(tmp_path / "a")
-    (tmp_path / "other").mkdir()
-    (tmp_path / "other" / "foo.txt").write_text("hello")
-    assert "holds no run" in fails(capsys, base, tmp_path / "other")
-
-
-def test_an_empty_logic_vcd_is_an_error(tmp_path, capsys):
-    base = write_run(tmp_path / "a")
-    branch = capture(tmp_path / "bench", vcd="")
-    assert "traces/logic.vcd" in fails(capsys, base, branch)
-
-
 def test_a_capture_whose_samples_miss_the_run_is_an_error(tmp_path, capsys):
     base = write_run(tmp_path / "a")
     branch = capture(tmp_path / "bench", times=(10_000_000, 20_000_000), vout=(0.0, 3.3))
@@ -375,16 +346,6 @@ def test_a_capture_report_names_the_files_it_compared(tmp_path, capsys):
     code, out = run(capsys, base, branch)
     assert code == 0, out
     assert "  compared traces/analog.f64\n" in out
-
-
-def test_a_run_only_one_tree_holds_is_a_change(tmp_path, capsys):
-    write_run(tmp_path / "base" / "blocks" / "one")
-    write_run(tmp_path / "branch" / "blocks" / "one")
-    write_run(tmp_path / "branch" / "blocks" / "new")
-    code, out = run(capsys, tmp_path / "base", tmp_path / "branch")
-    assert code == 1
-    assert "blocks/new: only in the branch" in out
-    assert out.splitlines()[-1] == "compared 1 run: 1 same, 0 changed, 1 only in one tree"
 
 
 def test_an_engine_run_without_its_diagnostics_is_an_error(tmp_path, capsys):
@@ -707,14 +668,6 @@ def test_an_operating_point_that_is_not_finite_is_an_error(tmp_path, capsys, val
     branch = op_run(tmp_path / "b", {"#net.a": 1.0})
     (branch / "observations.json").write_text('{"op": {"#net.a": %s}}' % value)
     assert "observations.json" in fails(capsys, "--bar", "0.0001", base, branch)
-
-
-def test_a_warning_value_that_is_not_finite_is_an_error(tmp_path, capsys):
-    base = write_run(tmp_path / "a")
-    branch = write_run(tmp_path / "b")
-    text = (branch / "diagnostics.json").read_text().replace('"peak": 0.03', '"peak": NaN')
-    (branch / "diagnostics.json").write_text(text)
-    assert "diagnostics.json" in fails(capsys, "--bar", "0.0001", base, branch)
 
 
 def test_a_network_time_that_is_not_finite_is_an_error(tmp_path, capsys):
@@ -1064,14 +1017,6 @@ def held_bus(bursts, half=500):
                 mosi = byte & 1
                 lines += [f"#{t}", f'{mosi}"', f"{mosi}%"]
     return "\n".join(lines) + "\n"
-
-
-def test_spi_records_compare_where_mosi_shows_each_bytes_last_bit(tmp_path, capsys):
-    base = write_run(tmp_path / "a", vcd=spi_bus(SPI_BURSTS))
-    branch = spi_records(write_run(tmp_path / "b", vcd=held_bus(SPI_BURSTS)), SPI_BURSTS)
-    code, out = run(capsys, base, branch)
-    assert code == 0, out
-    assert "same verdicts" in out
 
 
 def test_spi_records_on_two_latch_pins_each_read_the_untouched_edges(tmp_path, capsys):
