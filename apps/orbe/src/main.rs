@@ -51,6 +51,7 @@ mod project_file;
 mod registry_client;
 mod render;
 mod sheet;
+mod side_by_side;
 mod skills;
 mod sources;
 mod stall;
@@ -59,6 +60,7 @@ mod verdict;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -67,6 +69,7 @@ use orbe_scene::{Diagnostic, Files, Rank, Text};
 use orbe_session::test::{self, Report, StepPhase};
 use render::{Render as RenderAsk, RenderLabels, RenderPieces, RenderView};
 use serde_json::{Value, json};
+use side_by_side::Ran;
 
 /// What `orbe --version` prints after `orbe`. A build with the preview gate open says so, and
 /// `scripts/release-build.sh` refuses to ship it.
@@ -276,6 +279,10 @@ enum Command {
         /// Wall-time limit for each `step` line, such as `300s`. 120s by default.
         #[arg(long, value_name = "DURATION")]
         step_timeout: Option<String>,
+        /// Files run at once: up to 4, on half the processor's threads. A smaller <N> runs fewer,
+        /// and 1 runs them one by one. The results are the same.
+        #[arg(long, value_name = "N")]
+        jobs: Option<NonZeroUsize>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -648,8 +655,9 @@ fn run() -> ExitCode {
                 paths,
                 verbose,
                 step_timeout,
+                jobs,
                 json,
-            } => run_tests(&paths, verbose, step_timeout.as_deref(), json),
+            } => run_tests(&paths, verbose, step_timeout.as_deref(), jobs, json),
             Command::Skills { command } => print_skill(command),
             Command::Registry {
                 command: RegistryCommand::Build { src, out, json },
@@ -803,21 +811,21 @@ pub(crate) fn flag_words<'a>(name: &str, args: &'a [String]) -> impl Iterator<It
 }
 
 /// The flags that take the next word as their value, so that word is never the command name.
-const VALUED: [&str; 7] = [
+const VALUED: [&str; 8] = [
     "--session",
     "-C",
     "--timeout",
     "--until",
     "--step-timeout",
+    "--jobs",
     "--out",
     "--only",
 ];
 
 /// A flag before the command name, as in `orbe --json open`, moves next to that name.
 /// Only a word that starts with `-` is skipped on the way to the command, plus the word
-/// after `--session`, `-C`, `--timeout`, `--until`, `--step-timeout`, `--out` or `--only`. Any
-/// other word stays where it was, and clap reports it. A repeat of a flag a clap command takes
-/// once is left out.
+/// after a flag in [`VALUED`]. Any other word stays where it was, and clap reports it. A repeat of
+/// a flag a clap command takes once is left out.
 /// The flags land before a `--` on a clap command, and right after a live command's name, before
 /// any word it reads as text. `--help` and `--version`, and their short forms, stay in front.
 /// `None` when the words already start with the command, hold no command after those flags,
@@ -1183,12 +1191,13 @@ fn step_starved() -> std::time::Duration {
 /// [`STEP_STUCK_GRACE`], with no slice in that grace, is stuck, unless the machine starved it,
 /// as [`stall`] says. A starved
 /// one is stuck once it works the processor time it would have had by then on an idle machine,
-/// and past `starved` more orbe cannot tell. Each prints a `TIMEOUT` line and ends the run with
-/// exit code 1, since the step never gives its thread back.
+/// and past `starved` more orbe cannot tell. Each calls `ended`, since the step never gives its
+/// thread back.
 fn watch_test_steps(
     budget: std::time::Duration,
     starved: std::time::Duration,
     json: bool,
+    ended: impl FnOnce(Stuck) + Send + 'static,
 ) -> stall::Watch {
     let limit = budget + STEP_STUCK_GRACE;
     stall::Watch::start(
@@ -1243,21 +1252,35 @@ fn watch_test_steps(
                     "the engine is stuck inside this step, which is an orbe bug; report it with the scene, its firmware and this test",
                 )
             };
-            if json {
-                print_json(&json!({
-                    "ok": false,
-                    "error": { "code": "step_timeout", "message": message, "hint": hint, "at": stalled.what },
-                }));
-            } else {
-                println!(
-                    "TIMEOUT {}\n  error[step_timeout]: {message}\n    hint: {hint}",
-                    stalled.what
-                );
-            }
-            out::flush();
-            std::process::exit(i32::from(log::end(FAILED)));
+            ended(Stuck {
+                at: stalled.what,
+                message,
+                hint,
+            });
         },
     )
+}
+
+/// A step the watch gave up on: its line, and what to say of it.
+struct Stuck {
+    at: String,
+    message: String,
+    hint: &'static str,
+}
+
+impl Stuck {
+    /// Prints the `TIMEOUT` line that ends the whole run.
+    fn print(&self, json: bool) {
+        let Stuck { at, message, hint } = self;
+        if json {
+            print_json(&json!({
+                "ok": false,
+                "error": { "code": "step_timeout", "message": message, "hint": hint, "at": at },
+            }));
+        } else {
+            println!("TIMEOUT {at}\n  error[step_timeout]: {message}\n    hint: {hint}");
+        }
+    }
 }
 
 /// When a long test step first prints its progress, and how often it prints it again. In a
@@ -1307,7 +1330,13 @@ fn resolve_step_budget(flag: Option<&str>) -> Result<std::time::Duration, (Strin
     ))
 }
 
-fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json: bool) -> ExitCode {
+fn run_tests(
+    paths: &[PathBuf],
+    verbose: bool,
+    step_timeout: Option<&str>,
+    jobs: Option<NonZeroUsize>,
+    json: bool,
+) -> ExitCode {
     let step_budget = match resolve_step_budget(step_timeout) {
         Ok(budget) => budget,
         Err((message, hint)) => {
@@ -1337,26 +1366,31 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             return ExitCode::from(code);
         }
     };
+    // Read before any runs, so none runs past one that cannot be read.
+    let mut tests = Vec::new();
+    let mut unread = None;
+    for located in &files {
+        let why = match located.read(&Files::disk()) {
+            Ok(Some(text)) => {
+                tests.push((located.clone(), text));
+                continue;
+            }
+            Ok(None) => "it is a link that leads out of the project's folder, and orbe runs only the project's own tests".to_string(),
+            Err(error) => error.to_string(),
+        };
+        unread = Some(format!("{}: {why}", located.file.display()));
+        break;
+    }
+    let started = tested::Started::now(&files);
+    let at_once = side_by_side::at_once(jobs, tests.len());
+    let names = tests.iter().map(|(test, _)| test.file.clone()).collect();
     let (progress_after, progress_every) = step_progress();
     let seams = stall::Seams::from_env();
-    let watch = watch_test_steps(step_budget, step_starved(), json);
-    let started = tested::Started::now(&files);
-    let mut reports = Vec::new();
-    for located in &files {
+    // Runs one test file, and gives its speed too when that is below real time.
+    let run = move |at: usize, stuck| {
+        let (located, text): &(test::Located, String) = &tests[at];
         let (file, root) = (&located.file, &located.root);
-        let text = match located.read(&Files::disk()) {
-            Ok(Some(text)) => text,
-            Ok(None) => {
-                return io_exit(
-                    &format!(
-                        "{}: it is a link that leads out of the project's folder, and orbe runs only the project's own tests",
-                        file.display()
-                    ),
-                    json,
-                );
-            }
-            Err(error) => return io_exit(&format!("{}: {error}", file.display()), json),
-        };
+        let watch = watch_test_steps(step_budget, step_starved(), json, stuck);
         let mut next_progress = progress_after;
         // Each step's simulated and wall time, summed, for the file's speed.
         let (mut step_from, mut step_wall) = (0, std::time::Duration::ZERO);
@@ -1364,7 +1398,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         let mut report = test::run_with(
             Files::disk(),
             file,
-            &text,
+            text,
             root,
             step_budget,
             &mut |update| {
@@ -1415,18 +1449,37 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         {
             error.hint = error.hint.replacen("`snapshot`", "`orbe snapshot`", 1);
         }
+        (report, orbe_session::below_real_time(sim_ps, wall))
+    };
+    let mut runs = side_by_side::Runs::new(names, at_once, json, std::sync::Arc::new(run));
+    let mut reports = Vec::new();
+    while let Some(ran) = runs.next() {
+        let (report, speed) = match ran {
+            Ran::Ended(report, speed) => (*report, speed),
+            Ran::Stuck(stuck) => {
+                stuck.print(json);
+                return ExitCode::from(FAILED);
+            }
+            Ran::Panicked(panic) => std::panic::resume_unwind(panic),
+        };
         if !json {
             print_report(&report, verbose);
             // Wall time is not a result, so it goes to stderr.
-            if let Some(speed) = orbe_session::below_real_time(sim_ps, wall) {
+            if let Some(speed) = speed {
                 eprintln!(
                     "{}: ran at {}",
-                    file.display(),
+                    report.file.display(),
                     orbe_session::real_time_text(speed)
                 );
             }
         }
         reports.push(report);
+    }
+    if let Some(unread) = unread {
+        return io_exit(&unread, json);
+    }
+    if at_once > 1 && !json {
+        eprintln!("Ran {at_once} test files at a time. Results are the same as one by one.");
     }
     let exit = reports.iter().map(Report::exit).max().unwrap_or(0);
     let timed_out = reports.iter().filter(|r| r.timed_out()).count();
