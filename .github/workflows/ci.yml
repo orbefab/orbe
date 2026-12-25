@@ -381,7 +381,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ["1/5", "2/5", "3/5", "4/5", "5/5", "block"]
+        suite: ["1/4", "2/4", "3/4", "4/4", "block"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -411,7 +411,7 @@ jobs:
       - name: Viewer fixture
         if: matrix.suite != 'block'
         env:
-          PWTEST_SHARD_WEIGHTS: "18:7:2:2:3"
+          PWTEST_SHARD_WEIGHTS: "10:10:4:3"
         run: scripts/check-viewer-e2e.sh --shard "${{ matrix.suite }}" --no-build
 
       - name: Block
