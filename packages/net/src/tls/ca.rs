@@ -357,10 +357,6 @@ impl LeafCerts {
         self.certs.get(&host.to_ascii_lowercase())
     }
 
-    pub fn len(&self) -> usize {
-        self.certs.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.certs.is_empty()
     }

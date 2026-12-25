@@ -6,9 +6,10 @@ use crate::{Drives, Duty, Levels, Pulses, Quantity, Readings, Spi, SpiPhase, Sto
 /// its bytes. A device small enough to stay `Copy` still copies by value.
 pub trait State: Clone + Send + 'static {
     /// Becomes `source`. The host copies a state only with this, and only onto a copy made
-    /// before or after it. The whole state by default. A state that holds [`Pages`](crate::Pages)
-    /// copies them with [`Pages::copy_from`](crate::Pages::copy_from), which skips the pages
-    /// that match, and the rest whole.
+    /// before or after it. The whole state by default. A state that holds
+    /// [`HeapPages`](crate::HeapPages) copies them with
+    /// [`HeapPages::copy_from`](crate::HeapPages::copy_from), which skips the pages that match,
+    /// and the rest whole.
     fn copy_from(&mut self, source: &Self) {
         *self = source.clone();
     }

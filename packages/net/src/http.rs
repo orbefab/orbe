@@ -188,10 +188,6 @@ impl HttpRoute {
         HttpRoute::json(200, body)
     }
 
-    pub const fn status(&self) -> u16 {
-        self.status
-    }
-
     pub fn body(&self) -> &HttpBody {
         &self.body
     }
