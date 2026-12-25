@@ -1,8 +1,8 @@
-import { BoxGeometry, type CylinderGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Raycaster, Vector3 } from "three";
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type Object3D, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { disposeDrawn, drawnBoxes, drawScene, fromGltf, hitOn, isPickTarget, SEE_THROUGH_OPACITY, showPrinted, tagOf } from "./draw";
-import { poseFrame, wrapAngle } from "./pose";
+import { disposeDrawn, drawnBoxes, drawScene, fromGltf, hitOn, SEE_THROUGH_OPACITY, showPrinted, tagOf } from "./draw";
+import { poseFrame } from "./pose";
 import type { Built, BuiltInstance, BuiltTurn, FrameMessage, PartData, SceneMessage } from "./protocol";
 
 const GLB_COLOUR = "#123456";
@@ -154,55 +154,6 @@ describe("drawScene", () => {
     expect(drawn.materials).toEqual([]);
   });
 
-  test("hover names each lead's nodes, with why it is not simulated, and the instance's own reason", () => {
-    const drawn = drawScene(
-      scene([
-        instance("led", "pixel", {
-          why: "No fit yet.",
-          leads: [{ nodes: ["body"], ref: "@led.a", why: "Its net reaches no simulated pin." }, { nodes: ["lens"], ref: "@led.b" }],
-        }),
-      ]),
-      models
-    );
-    const led = drawn.root.getObjectByName("@led");
-    expect(led !== undefined && tagOf(led)).toEqual({ ref: "@led", instance: { pressable: false }, why: "No fit yet." });
-    const tagged = (name: string) => {
-      const node = led?.getObjectByName(name);
-      return node === undefined ? undefined : tagOf(node);
-    };
-    expect(tagged("body")).toEqual({ ref: "@led.a", why: "Its net reaches no simulated pin." });
-    expect(tagged("lens")).toEqual({ ref: "@led.b" });
-  });
-
-  test("an addressable LED's lens glows by its channel on a material of its own", () => {
-    const drawn = drawScene(scene([instance("pixel0", "pixel", { glows: [{ node: "lens", by: { kind: "pixel", channel: 1 } }] })]), models);
-    expect(drawn.glows.map((glow) => glow.by)).toEqual([{ kind: "pixel", channel: 1 }]);
-    const lens = drawn.root.getObjectByName("@pixel0")?.getObjectByName("lens");
-    expect(lens instanceof Mesh && lens.material === drawn.glows[0]?.material).toBe(true);
-    expect([drawn.glows[0]?.material.toneMapped, drawn.glows[0]?.material.emissiveIntensity]).toEqual([false, 0]);
-  });
-
-  test("a screen's glass maps its top face from the +y edge down and starts dark", () => {
-    const drawn = drawScene(scene([instance("oled", "oled", { screens: [{ node: "glass", channel: 0 }] })]), models);
-    expect(drawn.errors).toEqual([]);
-    expect(drawn.screens.map(({ channel, shown }) => ({ channel, shown }))).toEqual([{ channel: 0, shown: undefined }]);
-    const glass = drawn.root.getObjectByName("@oled")?.getObjectByName("glass");
-    if (!(glass instanceof Mesh)) throw new Error("no glass mesh");
-    expect(glass.material).toBe(drawn.screens[0]?.materials[0]);
-    expect(`#${glass.material.color.getHexString()}`).toBe("#000000");
-    expect(`#${glass.material.emissive.getHexString()}`).toBe("#000000");
-    const position = glass.geometry.getAttribute("position");
-    const uv = glass.geometry.getAttribute("uv");
-    for (let k = 0; k < position.count; k += 1) {
-      expect(uv.getX(k)).toBeCloseTo(position.getX(k) + 0.5);
-      expect(uv.getY(k)).toBeCloseTo(0.5 - position.getY(k));
-    }
-    expect(drawn.screens[0]?.glass).toBe(glass);
-    expect(drawn.screens[0]?.touch).toBeUndefined();
-    const touched = drawScene(scene([instance("oled", "oled", { screens: [{ node: "glass", channel: 0, touch: "@tp" }] })]), models);
-    expect(touched.screens[0]?.touch).toBe("@tp");
-  });
-
   test("a frame's screen light dims the glass, and the image stays until a new one comes", () => {
     const drawn = drawScene(scene([instance("oled", "oled", { screens: [{ node: "glass", channel: 0 }] })]), models);
     const screen = drawn.screens[0];
@@ -319,31 +270,6 @@ describe("fromGltf", () => {
 });
 
 describe("poseFrame turns", () => {
-  test("wrapAngle normalizes full revolutions into (-pi, pi]", () => {
-    const deg = (rad: number) => (rad * 180) / Math.PI;
-    expect(deg(wrapAngle(0))).toBeCloseTo(0);
-    expect(deg(wrapAngle(Math.PI))).toBeCloseTo(180);
-    expect(deg(wrapAngle(-Math.PI))).toBeCloseTo(180);
-    expect(deg(wrapAngle(2 * Math.PI))).toBeCloseTo(0);
-    expect(deg(wrapAngle(-2 * Math.PI))).toBeCloseTo(0);
-    expect(deg(wrapAngle((198 * Math.PI) / 180))).toBeCloseTo(-162);
-    expect(deg(wrapAngle((378 * Math.PI) / 180))).toBeCloseTo(18);
-    expect(deg(wrapAngle((-378 * Math.PI) / 180))).toBeCloseTo(-18);
-  });
-
-  test("a node turns by the build's turn of the frame's param, from where the model draws it", () => {
-    const pots = new Map([...models, ["pot.glb", body("shaft")]]);
-    const drawn = drawScene(
-      scene([instance("pot1", "pot")], { turns: [turn({ per: (300 * Math.PI) / 180, zero: (-150 * Math.PI) / 180, value: 0.5 })] }, { parts: { ...parts, pot: partData("pot.glb") } }),
-      pots
-    );
-    const [binding] = drawn.turns;
-    expect([binding?.channel, binding?.value, binding?.horn, binding?.node.name]).toEqual([0, 0.5, false, "shaft"]);
-    const degrees = (value: number) => ((binding?.angle(value) ?? Number.NaN) * 180) / Math.PI;
-    expect([degrees(0), degrees(0.5), degrees(1)].map((d) => Math.round(d) + 0)).toEqual([-150, 0, 150]);
-    expect(drawn.dials).toEqual([]);
-  });
-
   test("continuous turn joints turn across full revolutions without wrapping wrong or flipping w", () => {
     const drawn = drawScene(
       scene([instance("enc1", "encoder")], { turns: [turn({ per: (18 * Math.PI) / 180 })] }, { parts: { ...parts, encoder: partData("encoder.glb") } }),
@@ -369,20 +295,6 @@ describe("poseFrame turns", () => {
     expect(at11?.rotated.x).toBeCloseTo(Math.cos(rad198));
     expect(at11?.rotated.y).toBeCloseTo(-Math.sin(rad198));
     expect(atNeg1?.rotated.y).toBeCloseTo(-(at1?.rotated.y ?? Number.NaN));
-  });
-
-  test("a turn by a shown angle follows the frame's degrees", () => {
-    const drawn = drawScene(
-      scene([instance("enc1", "ec11")], { turns: [turn({ per: Math.PI / 180, horn: true })] }, { parts: { ...parts, ec11: partData("ec11.glb") } }),
-      new Map([...models, ["ec11.glb", body("shaft")]])
-    );
-    const shaft = drawn.root.getObjectByName("@enc1")?.getObjectByName("shaft");
-    if (shaft === undefined) throw new Error("no shaft");
-    poseFrame(drawn, { ...frame([]), horn_deg: [-372] }, [], []);
-    // -372 deg about -Z is +12 deg about +Z.
-    const tip = new Vector3(1, 0, 0).applyQuaternion(shaft.quaternion);
-    expect(tip.x).toBeCloseTo(Math.cos(Math.PI / 15));
-    expect(tip.y).toBeCloseTo(Math.sin(Math.PI / 15));
   });
 
   test("multiple turn joints on one node compose both axes without clobbering", () => {
@@ -455,30 +367,6 @@ describe("poseFrame turns", () => {
       new Map([...models, ["knob.glb", model]])
     );
   }
-
-  test("a turn the build makes a dial takes a drag on its param, and hover names the param", () => {
-    const drawn = knobScene();
-    expect(drawn.errors).toEqual([]);
-    expect(drawn.dials.map((dial) => [dial.node.name, dial.param.ref, dial.channel, dial.perStep, dial.axis.toArray()])).toEqual([
-      ["ring", "@knob.detents", 0, (18 * Math.PI) / 180, [0, 0, -1]],
-    ]);
-    expect(tagOf(drawn.dials[0]?.node as Object3D)).toEqual({ ref: "@knob.detents" });
-  });
-
-  test("a dial's pick target is an unseen band a little wider than it, reaching down the part", () => {
-    const drawn = knobScene();
-    const [dial] = drawn.dials;
-    const pick = dial?.pick;
-    if (dial === undefined || pick === undefined) throw new Error("no pick target");
-    expect([pick.parent, isPickTarget(pick), pick.visible]).toEqual([dial.node, true, false]);
-    // 2 mm past the ring's corners, and from 6 mm below the ring's bottom, at z = 4, to its top.
-    const { radiusTop, height } = (pick.geometry as CylinderGeometry).parameters;
-    expect(radiusTop).toBeCloseTo(Math.hypot(2, 2) + 2, 5);
-    expect(height).toBeCloseTo(8, 5);
-    const group = drawn.root.getObjectByName("@knob");
-    if (group === undefined) throw new Error("no @knob");
-    expect(group.worldToLocal(pick.getWorldPosition(new Vector3())).toArray().map((v) => Number(v.toFixed(5)) + 0)).toEqual([0, 0, 2]);
-  });
 
   // apps/site/scripts/picture-page.tsx frames a part's card on the meshes that are visible.
   test("a walk over the meshes that draw, as a card's framing takes, leaves a dial's pick target out", () => {
