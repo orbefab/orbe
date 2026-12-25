@@ -2241,7 +2241,12 @@ fn warnings_with(wires: &str) -> Vec<String> {
 }}
 "#
     );
-    let dir = project(&scene);
+    warnings_in(&scene)
+}
+
+/// Each warning of `scene` with its hint.
+fn warnings_in(scene: &str) -> Vec<String> {
+    let dir = project(scene);
     let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     (run.stdout.split("scene.jsonc:").skip(1))
@@ -2314,4 +2319,35 @@ fn a_wire_under_the_edge_of_a_board_warns_as_one_further_in_does() {
         "{}",
         run.stdout
     );
+}
+
+/// A Nano on a `board`, its USB cable, and `parts` seated by `layout`, joined by `wires`.
+fn nano_scene(board: &str, parts: &str, layout: &str, wires: &str) -> String {
+    format!(
+        r#"{{ "format": 4,
+  "parts": {{ "bb": {{ "type": "{board}" }}, "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }}, "usb": {{ "type": "usb-cable-mini-b" }}, {parts} }},
+  "layout": {{ "bb": {{ "at": [0, 0, 0] }}, "nano": {{ "on": {{ "D13": "bb.d1" }} }}, "usb": {{ "mate": "nano.usb" }}, {layout} }},
+  "wires": [{wires}] }}"#
+    )
+}
+
+/// An RGB LED's rim passes the hole beside its leg by 0.06 mm, and a potentiometer's round can
+/// leaves the holes at the corners of its box clear by 2.8 mm.
+#[test]
+fn a_wire_beside_a_round_part_is_quiet() {
+    let rgb = nano_scene(
+        "breadboard-400",
+        r#""rgb": { "type": "led-5mm-rgb-cc" }, "r1": { "type": "resistor-axial", "resistance": "220" }, "r2": { "type": "resistor-axial", "resistance": "220" }, "r3": { "type": "resistor-axial", "resistance": "220" }"#,
+        r#""rgb": { "on": { "R": "bb.c21" } }, "r1": { "on": { "a": "bb.g17" } }, "r2": { "on": { "a": "bb.h19" } }, "r3": { "on": { "a": "bb.i20" } }"#,
+        r#"["bb.a14", "bb.X14"], ["bb.b22", "bb.X22"], ["bb.e21", "bb.f21"], ["bb.d23", "bb.f23"], ["bb.e24", "bb.f24"], ["bb.j4", "bb.j17"], ["bb.j5", "bb.j19"], ["bb.j6", "bb.j20"]"#,
+    );
+    let pot = nano_scene(
+        "breadboard-400",
+        r#""pot": { "type": "potentiometer-wh148", "resistance": "10k" }"#,
+        r#""pot": { "on": { "a": "bb.c20" } }"#,
+        r#"["bb.a14", "bb.X14"], ["bb.a12", "bb.W11"], ["bb.a20", "bb.X20"], ["bb.a24", "bb.W25"], ["bb.a22", "bb.a4"], ["bb.g19", "bb.j3"], ["bb.g25", "bb.i3"]"#,
+    );
+    for scene in [rgb, pot] {
+        assert_eq!(warnings_in(&scene), Vec::<String>::new(), "{scene}");
+    }
 }

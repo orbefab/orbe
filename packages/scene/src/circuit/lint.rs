@@ -531,12 +531,13 @@ fn shorted(s: &Scope, out: &mut Findings) {
     }
 }
 
-/// A body covers a hole for a lead when the hole's centre sits more than this far inside the body's
-/// XY footprint, as a lead bends past an edge and a round body fills only part of its box.
-const LEAD_TOL_MM: f64 = 0.5;
-/// The same for a wire end. A jumper is straight, so a body whose edge ends over the hole's centre,
-/// as the ESP32-S3-DevKitC-1's antenna does over row g, stops it.
-const JUMPER_TOL_MM: f64 = 0.0;
+/// A body covers a hole when the hole's centre sits more than this far inside the body's XY
+/// footprint, as a lead bends past an edge and a round body fills only part of its box.
+const HOLE_TOL_MM: f64 = 0.5;
+/// A box this thin on a part that joins its own parts by traces is a circuit board. Its edge is
+/// straight and stiff, so it stops a jumper at any hole centre it reaches, as the
+/// ESP32-S3-DevKitC-1's antenna does over row g.
+const CIRCUIT_BOARD_MM: f64 = 2.0;
 /// Height a jumper housing stands above the board (`HOUSING_MM - INSERT_MM` in
 /// `packages/session/src/built/wire.rs`). A body raised past this on long leads (an LED at
 /// 19.4 mm, an LDR at 23.9 mm) leaves room underneath and does not cover the hole.
@@ -569,23 +570,26 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
             .map(|(idx, hole)| (hole.key, idx))
             .collect();
         let inv_board = Mat4::inverse_placement(board.placement);
-        let others: Vec<(usize, &str, Vec<Aabb>)> = s
+        let others: Vec<(usize, &str, bool, Vec<Aabb>)> = s
             .placed
             .iter()
             .filter(|p| p.id != board.id)
             .map(|p| {
                 let rel = inv_board.mul(&Mat4::from_placement(p.placement));
                 let boxes = p.local_boxes.iter().map(|b| b.transform(&rel)).collect();
-                (p.id, p.instance.name.as_str(), boxes)
+                let traces = p.part.comp.wires.iter().any(|wire| wire.kind == "trace");
+                (p.id, p.instance.name.as_str(), traces, boxes)
             })
             .collect();
 
-        let covering = |at: [f64; 3], skip: Option<usize>, tol: f64| -> Option<&str> {
-            for &(other_id, other_name, ref boxes) in &others {
+        let covering = |at: [f64; 3], skip: Option<usize>, jumper: bool| -> Option<&str> {
+            for &(other_id, other_name, traces, ref boxes) in &others {
                 if Some(other_id) == skip {
                     continue;
                 }
                 if boxes.iter().any(|b| {
+                    let stiff = jumper && traces && b.max[2] - b.min[2] <= CIRCUIT_BOARD_MM;
+                    let tol = if stiff { 0.0 } else { HOLE_TOL_MM };
                     b.min[2] < at[2] + HOLE_HEADROOM_MM
                         && b.max[2] > at[2] - 0.1
                         && (0..2).all(|k| at[k] > b.min[k] + tol && at[k] < b.max[k] - tol)
@@ -608,7 +612,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                         return None;
                     }
                     let hole = &holes[*by_key.get(&key)?];
-                    covering(hole.at, None, JUMPER_TOL_MM)
+                    covering(hole.at, None, true)
                         .is_none()
                         .then(|| format!("{board_name}.{name}"))
                 })
@@ -641,7 +645,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                     None
                 };
                 let hole = &holes[hole_idx];
-                let Some(coverer) = covering(hole.at, skip, JUMPER_TOL_MM) else {
+                let Some(coverer) = covering(hole.at, skip, true) else {
                     continue;
                 };
                 let full = format!("{board_name}.{}", hole.name);
@@ -681,7 +685,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                     continue;
                 };
                 let hole = &holes[hole_idx];
-                let Some(coverer) = covering(hole.at, Some(id), LEAD_TOL_MM) else {
+                let Some(coverer) = covering(hole.at, Some(id), false) else {
                     continue;
                 };
                 if !reported.insert(coverer) {
