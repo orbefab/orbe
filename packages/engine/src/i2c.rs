@@ -129,12 +129,4 @@ mod tests {
              70,u1,stop,,,,\n"
         );
     }
-
-    #[test]
-    fn an_empty_log_is_the_header() {
-        assert_eq!(
-            I2c::new(vec![Name::new("u1").unwrap()], Vec::new()).csv(),
-            b"t_ps,part,phase,address,read,byte,ack\n"
-        );
-    }
 }

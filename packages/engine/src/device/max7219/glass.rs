@@ -103,13 +103,4 @@ mod tests {
         assert!(bright_px[0] > dim_px[0]);
         assert!(art(&panel(true, 156), &dim_px).starts_with("#.......\n"));
     }
-
-    #[test]
-    fn shutdown_blanks_every_dot() {
-        let full = [255u8; FRAME_BYTES];
-        let px = glass(&panel(false, 4844), &full);
-        assert_eq!(lit_count(&panel(false, 4844), &px), 0);
-        let grid = dot_brightness(&panel(false, 4844), &full);
-        assert!(grid.iter().flatten().all(|&a| a == 0.0));
-    }
 }

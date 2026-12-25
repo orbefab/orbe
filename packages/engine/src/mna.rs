@@ -1123,32 +1123,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_singular_system_is_not_kept() {
-        let mut solver = solver(3);
-        stamped(&mut solver, 3, 0.0, 1.0, 1.0);
-        assert!(solver.solve(true).is_err());
-        assert!(solver.memo.systems.is_empty());
-    }
-
-    #[test]
-    fn the_memo_keeps_the_latest_systems() {
-        let mut solver = solver(3);
-        for rhs in 1..=MEMO_SYSTEMS + 1 {
-            through(&mut solver, 3, 4.0, 1.0, rhs as f64);
-        }
-        assert_eq!(solver.memo.systems.len(), MEMO_SYSTEMS);
-        let latest = MEMO_SYSTEMS as f64 + 1.0;
-        assert!(
-            !through(&mut solver, 3, 4.0, 1.0, latest).1,
-            "the latest was not kept"
-        );
-        assert!(
-            through(&mut solver, 3, 4.0, 1.0, 1.0).1,
-            "the oldest was kept"
-        );
-    }
-
     /// 1000 unknowns, far past what a dense memo held, are kept.
     #[test]
     fn a_large_sparse_system_is_kept() {

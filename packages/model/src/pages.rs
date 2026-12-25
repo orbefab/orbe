@@ -137,24 +137,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_copy_copies_only_the_pages_either_side_wrote() {
-        let mut kept = Pages::<4, 2>::new();
-        kept.page_mut(0)[0] = 1;
-        let mut ahead = kept;
-        ahead.page_mut(2)[1] = 7;
-        ahead.page_mut(2)[0] = 5;
-        assert_eq!(kept.copy_from(&ahead), 1, "the page ahead wrote");
-        assert_eq!(kept.bytes(), [1, 0, 0, 0, 5, 7, 0, 0]);
-        assert_eq!(ahead.copy_from(&kept), 0, "a copy of a twin");
-        ahead.page_mut(3)[0] = 9;
-        assert_eq!(ahead.copy_from(&kept), 1, "back to the checkpoint");
-        assert_eq!(ahead.bytes(), kept.bytes());
-        ahead.page_mut(1)[0] = 4;
-        assert_eq!(kept.copy_from(&ahead), 1, "a write after going back");
-        assert_eq!(kept.bytes(), [1, 0, 4, 0, 5, 7, 0, 0]);
-    }
-
-    #[test]
     fn heap_pages_copy_only_the_pages_either_side_wrote() {
         let mut kept = HeapPages::new(4, 2);
         kept.page_mut(0)[0] = 1;

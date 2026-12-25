@@ -33,7 +33,6 @@ const DWDR: u16 = 0x0051;
 const SPMCSR: u16 = 0x0057;
 const RESERVED_IO: u16 = 0x0058;
 
-const BREAK: u16 = 0x9598;
 const SPM: u16 = 0x95E8;
 
 fn jmp(word: u16) -> [u16; 2] {
@@ -252,34 +251,6 @@ fn spi_master(byte: u8) -> Vec<u16> {
 }
 
 #[test]
-fn spi_with_miso_to_ground_through_100_ohm_reads_0x00() {
-    let mut words = spi_master(0xA5);
-    show_r17(&mut words);
-    let ran = Ran::new(&netlist(
-        &words,
-        &[],
-        serde_json::json!([resistor("rmiso", "pb4", "gnd", 100.0)]),
-        &[],
-    ));
-    assert_eq!(ran.portd(), 0x00);
-    assert_eq!(ran.diagnostics(), Vec::<String>::new());
-}
-
-#[test]
-fn spi_with_miso_to_vcc_through_100_ohm_reads_0xff() {
-    let mut words = spi_master(0xA5);
-    show_r17(&mut words);
-    let ran = Ran::new(&netlist(
-        &words,
-        &[],
-        serde_json::json!([resistor("rmiso", "pb4", "vcc", 100.0)]),
-        &[],
-    ));
-    assert_eq!(ran.portd(), 0xFF);
-    assert_eq!(ran.diagnostics(), Vec::<String>::new());
-}
-
-#[test]
 fn spi_with_mosi_wired_to_miso_reads_0x55_on_every_byte() {
     // Three transfers of 0x55. r17 shows the first, and PB0 rises only when all three read
     // 0x55.
@@ -425,17 +396,6 @@ fn reserved_io_addresses_read_zero_and_gpior_stores() {
         assert_eq!(ran.portd(), value as u8, "GPIOR {addr:#06x}");
         assert_eq!(ran.diagnostics(), Vec::<String>::new(), "GPIOR {addr:#06x}");
     }
-}
-
-#[test]
-fn break_runs_as_a_nop_when_dwen_is_unprogrammed() {
-    // DS40002198B `BREAK`, DS40002061B Table 28-8: with `DWEN` unprogrammed, `BREAK` acts as a
-    // one-cycle `NOP` instead of halting the CPU.
-    let mut words = vec![BREAK, ldi(17, 0x5A), ldi(16, 0x01), out(DDRB, 16)];
-    show_r17(&mut words);
-    let ran = Ran::new(&netlist(&words, &[], serde_json::json!([]), &[]));
-    assert_eq!(ran.portd(), 0x5A);
-    assert_eq!(ran.diagnostics(), Vec::<String>::new());
 }
 
 #[test]

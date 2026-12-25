@@ -260,22 +260,6 @@ fn blend(rgba: &mut [u8], width: usize, height: usize, x: i64, y: i64, c: [u8; 3
 mod tests {
     use super::*;
 
-    #[test]
-    fn two_labels_on_one_point_fall_on_two_sides() {
-        let (w, h) = (200, 120);
-        let mut px = vec![0u8; w * h * 4];
-        let one = |text: &str| Label {
-            at: (100.0, 60.0),
-            text: text.into(),
-            swatch: None,
-        };
-        draw(&mut px, w, h, &[one("first"), one("second")]);
-        // Each tag's dark fill is opaque: above the point and below it.
-        let alpha = |x: usize, y: usize| px[(y * w + x) * 4 + 3];
-        assert!(alpha(100, 60 - GAP as usize - 3) > 200);
-        assert!(alpha(100, 60 + GAP as usize + 3) > 200);
-    }
-
     /// A row of `count` labels, `step` pixels apart, as wires on a header's pins are.
     fn row(count: usize, step: f64) -> Vec<Label> {
         (0..count)

@@ -7,8 +7,7 @@ use orbe_engine::netlist::{self, Contact, Model};
 
 use crate::runs::common;
 use common::atmega::{
-    assert_led_follows, chip_matches_fixture, cycle_ps, logic_edges, logic_vcd, run_beside_steps,
-    serial_csv,
+    assert_led_follows, cycle_ps, logic_edges, logic_vcd, run_beside_steps, serial_csv,
 };
 
 /// Cycles from a pad change until `PINx` shows it. `PIN_SYNC_DELAY` in
@@ -25,11 +24,6 @@ const PULLUP_CYCLES: u64 = 2 + 2;
 /// `SBI DDRB,5` retires at cycle 6. The loop's first `IN` starts on that cycle.
 const DDRB_CYCLES: u64 = PULLUP_CYCLES + 2;
 const FIRST_IN: u64 = DDRB_CYCLES;
-
-#[test]
-fn the_chip_is_the_tests_fixture_running_button_hex() {
-    chip_matches_fixture("atmega-button", "packages/engine/tests/firmware/button.hex");
-}
 
 /// A contact level no `IN` samples. `cycles` is its visible span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

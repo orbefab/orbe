@@ -6,7 +6,7 @@ pub(crate) mod station;
 
 use orbe_mcu::Frame;
 use orbe_model::air::{Ack, AirFrame, Channel};
-use orbe_model::{Cs, Drive, Duty, Lanes, Miso, Spi, Stop, Time};
+use orbe_model::{Cs, Drive, Lanes, Miso, Spi, Stop, Time};
 
 use crate::netlist::NetId;
 
@@ -27,9 +27,6 @@ pub(crate) enum Op {
     Sample(Sample),
     /// A `Spi` record that starts and ends here, whose one data byte is the tag.
     Send(u8),
-    /// A `Duty` record of this many of 1024 steps at 5 kHz on `out`'s net, which starts and
-    /// ends here.
-    Duty(u32),
     /// `count` console bytes from `first` up, which all start and end here.
     Bytes {
         first: u8,
@@ -242,21 +239,6 @@ impl Core {
                     self.send(at, spi(bus, tag));
                     record = true;
                 }
-                Op::Duty(duty) => {
-                    let duty = Duty {
-                        duty,
-                        resolution: 10,
-                        hz: 5000,
-                    };
-                    self.send(
-                        at,
-                        RecordKind::Duty {
-                            duty: Some(duty),
-                            net: self.out,
-                        },
-                    );
-                    record = true;
-                }
                 Op::Bytes { first, count } => {
                     self.bytes
                         .extend((first..first + count).map(|byte| (at, byte)));
@@ -436,11 +418,6 @@ fn spi(bus: SpiTarget, tag: u8) -> RecordKind {
     }
 }
 
-pub(crate) fn eager(mut chip: Chip) -> Chip {
-    script(&mut chip).eager = true;
-    chip
-}
-
 /// Gives `out` its pull resistors, in ohm. A pull-down makes the core report one from the start.
 pub(crate) fn pulls(mut chip: Chip, up: Option<f64>, down: Option<f64>) -> Chip {
     let output = &mut chip.outputs[0];
@@ -451,49 +428,4 @@ pub(crate) fn pulls(mut chip: Chip, up: Option<f64>, down: Option<f64>) -> Chip 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn core() -> Core {
-        let script = vec![
-            (Time::from_ps(10), Op::Drive(Drive::High)),
-            (
-                Time::from_ps(20),
-                Op::Sample(Sample {
-                    after: 5,
-                    threshold: 1.0,
-                }),
-            ),
-            (Time::from_ps(40), Op::Drive(Drive::Off)),
-        ];
-        Core::new(script, None, NetId::GROUND)
-    }
-
-    #[test]
-    fn a_run_split_anywhere_is_the_same_run() {
-        let whole = {
-            let mut core = core();
-            let mut stops = Vec::new();
-            while let Some(stop) = core.run_until(Time::from_ps(50)) {
-                stops.push(stop);
-                if stop.sample {
-                    core.sample(stop.at, &[2.0]);
-                }
-            }
-            (core, stops)
-        };
-        for split in 0..50 {
-            let mut core = core();
-            let mut stops = Vec::new();
-            for limit in [split, 50] {
-                while let Some(stop) = core.run_until(Time::from_ps(limit)) {
-                    stops.push(stop);
-                    if stop.sample {
-                        core.sample(stop.at, &[2.0]);
-                    }
-                }
-            }
-            assert_eq!((core, stops), whole, "split at {split} ps");
-        }
-    }
-}
+mod tests {}

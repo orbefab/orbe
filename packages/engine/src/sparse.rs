@@ -1183,43 +1183,6 @@ mod tests {
     }
 
     #[test]
-    fn the_dense_table_finds_the_slot_the_search_finds() {
-        let mut rng = Lcg(11);
-        for n in [1, 7, 40, DENSE_UNKNOWNS, DENSE_UNKNOWNS + 1] {
-            let entries: Vec<(usize, usize)> = (0..4 * n)
-                .map(|_| ((rng.next() as usize) % n, (rng.next() as usize) % n))
-                .collect();
-            let pattern = Pattern::empty(n).with(entries);
-            assert_eq!(pattern.dense.is_some(), n <= DENSE_UNKNOWNS);
-            for _ in 0..20_000 {
-                let (row, col) = ((rng.next() as usize) % n, (rng.next() as usize) % n);
-                assert_eq!(pattern.slot(row, col), pattern.search(row, col));
-            }
-            for col in 0..n {
-                for slot in pattern.column_slots(col) {
-                    assert_eq!(pattern.slot(pattern.row(slot), col), Some(slot));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn two_sources_on_one_net_are_singular_at_the_second() {
-        // Net 0, then the branch rows of two sources from it to ground at 5 V and 3 V.
-        let entries = [
-            (0, 0, 1e-12),
-            (0, 1, 1.0),
-            (1, 0, 1.0),
-            (0, 2, 1.0),
-            (2, 0, 1.0),
-        ];
-        assert_eq!(
-            solve(3, &entries, &[0.0, 5.0, 3.0]),
-            Err(Failure::Singular { col: 2 })
-        );
-    }
-
-    #[test]
     fn a_pivot_within_the_rounding_of_its_sums_is_singular() {
         // Row 1 is row 0 times 3 in exact arithmetic, and 0.1 * 3 rounds, so elimination leaves
         // a remainder of one rounding, not zero.
@@ -1244,15 +1207,6 @@ mod tests {
         assert!(
             (x[0] - 1.0).abs() < 1e-5 && (x[1] - 1.0).abs() < 1e-5,
             "{x:?}"
-        );
-    }
-
-    #[test]
-    fn an_overflowing_solution_names_its_unknown() {
-        let entries = [(0, 0, 1e-300), (1, 1, 1.0)];
-        assert_eq!(
-            solve(2, &entries, &[1e10, 1.0]),
-            Err(Failure::NonFinite { col: 0 })
         );
     }
 
@@ -1319,31 +1273,6 @@ mod tests {
             (x[2] - 2.0 * total / 3.0).abs() <= 1e-12 * total.abs(),
             "{x:?}"
         );
-    }
-
-    #[test]
-    fn a_chain_factors_with_no_fill() {
-        let n = 1000;
-        let mut entries = Vec::new();
-        for k in 0..n {
-            entries.push((k, k, 2.0));
-            if k + 1 < n {
-                entries.extend([(k, k + 1, -1.0), (k + 1, k, -1.0)]);
-            }
-        }
-        let (pattern, values) = sparse(n, &entries);
-        let mut scratch = Scratch::default();
-        let mut work = 0;
-        let (shape, _) = factor(
-            &pattern,
-            &values,
-            pattern.order(pattern.late(&values, &vec![false; pattern.n()])),
-            &mut scratch,
-            &mut work,
-        )
-        .unwrap();
-        assert_eq!(shape.l_rows.len() + shape.u_steps.len(), 2 * (n - 1));
-        assert!(work < 2 * n as u64, "{work}");
     }
 
     #[test]

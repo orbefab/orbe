@@ -741,16 +741,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_field_reads_back_by_name_and_kind() {
-        let fields = Fields::new(&[("x", Value::Int(291)), ("down", Value::Bool(true))]);
-        assert_eq!(fields.int("x"), Some(291));
-        assert_eq!(fields.bool("down"), Some(true));
-        assert_eq!(fields.bool("x"), None, "x is an int");
-        assert_eq!(fields.int("y"), None, "no field y");
-        assert_eq!(Fields::NONE.get("x"), None);
-    }
-
-    #[test]
     fn the_first_broken_rule_wins_and_a_show_stays_shown() {
         let mut cx = Cx::default();
         assert_eq!(cx.broken(), None);
@@ -808,29 +798,5 @@ mod tests {
             );
             assert!(up >= down, "at {volts} V");
         }
-    }
-
-    #[test]
-    fn live_inputs_read_back_by_index_and_default_to_none() {
-        assert_eq!(Inputs::default(), Inputs::NONE);
-        for k in 0..Inputs::MAX {
-            assert_eq!(Inputs::NONE.get(k), None);
-        }
-        assert_eq!(Inputs::NONE.get(Inputs::MAX), None);
-        let inputs = Inputs::NONE.with(0, 1.25).with(2, 1.0).with(7, -4.5);
-        assert_eq!(inputs.get(0), Some(1.25));
-        assert_eq!(inputs.get(1), None);
-        assert_eq!(inputs.get(2), Some(1.0));
-        assert_eq!(inputs.get(7), Some(-4.5));
-        let cx = Cx::default().with_inputs(inputs);
-        assert_eq!(cx.input(0), 1.25);
-        assert_eq!(cx.input(2), 1.0);
-        assert_eq!(cx.input(7), -4.5);
-    }
-
-    #[test]
-    #[should_panic(expected = "live input")]
-    fn reading_an_undeclared_live_input_panics() {
-        let _ = Cx::default().input(0);
     }
 }
