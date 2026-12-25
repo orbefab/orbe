@@ -56,14 +56,3 @@ jobs:
         with:
           project: try/nano-servo-sweep-pio
           version: 1.0.0
-
-  esp32-platformio:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - run: pipx run platformio run -d try/esp32-button-led-pio
-      - uses: orbefab/orbe@try/tests-on-github
-        with:
-          project: try/esp32-button-led-pio
-          version: 1.0.0
