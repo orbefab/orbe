@@ -320,16 +320,25 @@ impl Open {
         {
             found.push(change);
         }
-        let findings = self.findings(&probe);
-        for d in &findings {
-            if listable(d) && known.insert(key(d)) {
+        seen.clear();
+        let mut new = Vec::new();
+        for d in self.unsorted_findings(&probe) {
+            let of = key(&d);
+            if listable(&d) && !known.contains(&of) {
+                new.push(d);
+            }
+            seen.insert(of);
+        }
+        // Only new ones are listed, so only they are sorted. This runs every simulated ms.
+        orbe_engine::run_folder::sort_diagnostics(&mut new);
+        for d in &new {
+            if known.insert(key(d)) {
                 found.push(Change::Diagnostic {
                     by_ps: d.at().map_or(now, Time::as_ps),
                     diagnostic: self.diagnostic(d),
                 });
             }
         }
-        *seen = findings.iter().map(key).collect();
         Ok(found)
     }
 

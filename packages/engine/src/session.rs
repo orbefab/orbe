@@ -871,6 +871,13 @@ impl Session {
     /// `trace.row_interpolated` is absent. It names a grid row, and only a recorded trace
     /// has those rows.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        let mut found = self.unsorted_diagnostics();
+        crate::run_folder::sort_diagnostics(&mut found);
+        found
+    }
+
+    /// [`Self::diagnostics`] before its sort, for a reader that sorts what it keeps of them.
+    pub fn unsorted_diagnostics(&self) -> Vec<Diagnostic> {
         let mut found = self.warnings.clone();
         found.extend(self.ratings.now(None, None));
         found.extend(
@@ -881,7 +888,6 @@ impl Session {
         found.extend(self.unheld.findings(&self.circuit.netlist));
         found.extend_from_slice(self.edge_check.findings());
         found.extend(self.actives.warnings(&self.circuit, self.accepted()));
-        crate::run_folder::sort_diagnostics(&mut found);
         found
     }
 

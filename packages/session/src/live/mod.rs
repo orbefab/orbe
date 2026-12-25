@@ -209,7 +209,7 @@ pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 /// crash of a chip is its own.
 type Key = (
     &'static str,
-    Vec<String>,
+    Vec<EngineRef>,
     bool,
     bool,
     bool,
@@ -219,7 +219,7 @@ type Key = (
 fn key(d: &EngineDiagnostic) -> Key {
     (
         d.code(),
-        d.refs().iter().map(ToString::to_string).collect(),
+        d.refs(),
         d.over_now(),
         d.peak(),
         d.input_range(),
@@ -1098,7 +1098,14 @@ impl Open {
     /// still lasts runs to now, not to the last accepted step. A rating over now is the probe's
     /// too.
     fn findings(&self, probe: &Probe) -> Vec<EngineDiagnostic> {
-        let mut found = self.engine.diagnostics();
+        let mut found = self.unsorted_findings(probe);
+        orbe_engine::run_folder::sort_diagnostics(&mut found);
+        found
+    }
+
+    /// [`Self::findings`] before its sort.
+    fn unsorted_findings(&self, probe: &Probe) -> Vec<EngineDiagnostic> {
+        let mut found = self.engine.unsorted_diagnostics();
         let mut over = self.engine.over_ratings(probe);
         over.extend(self.engine.undriven_gates(probe));
         let probed: BTreeSet<Key> = over.iter().map(key).collect();
@@ -1110,7 +1117,6 @@ impl Open {
         });
         found.extend(over);
         found.extend(self.engine.fault().cloned());
-        orbe_engine::run_folder::sort_diagnostics(&mut found);
         found
     }
 
