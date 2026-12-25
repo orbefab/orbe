@@ -132,26 +132,25 @@ pub(crate) fn look_at(eye: V3, target: V3, up: V3) -> M4 {
 /// The paper of a picture for a page.
 pub(crate) const PAPER: &str = "#f4f4f5";
 
-/// The viewer's dark stage: the page, the floor and its grid lines.
+/// What stands behind the scene: the page, and on the viewer's dark stage a floor with its grid.
 pub(crate) struct Stage {
     background: [f32; 3],
+    grid: Option<Grid>,
+}
+
+/// The floor's colour and its grid lines'. The scene casts its shadow on it.
+struct Grid {
     mat: [f32; 3],
     line: [f32; 3],
     major: [f32; 3],
-    /// The scene casts its shadow on the floor.
-    shadow: bool,
 }
 
 impl Stage {
     /// One flat paper white, for a picture on a page that is read or printed.
     pub(crate) fn paper() -> Stage {
-        let paper = hex_linear(PAPER);
         Stage {
-            background: paper,
-            mat: paper,
-            line: paper,
-            major: paper,
-            shadow: false,
+            background: hex_linear(PAPER),
+            grid: None,
         }
     }
 
@@ -159,10 +158,11 @@ impl Stage {
         let line = hex_linear("#262931");
         Stage {
             background: hex_linear("#111216"),
-            mat: hex_linear("#16181d"),
-            line,
-            major: line.map(|c| c + (1.0 - c) * 0.025),
-            shadow: true,
+            grid: Some(Grid {
+                mat: hex_linear("#16181d"),
+                line,
+                major: line.map(|c| c + (1.0 - c) * 0.025),
+            }),
         }
     }
 }
@@ -772,7 +772,9 @@ pub(crate) fn render(drawn: &Drawn, cam: &Camera, s: &Settings) -> Vec<u8> {
                 return Px::default();
             };
             let mut c = stage.background;
-            if let Some(p) = floor_hit(sx, sy) {
+            if let Some(grid) = &stage.grid
+                && let Some(p) = floor_hit(sx, sy)
+            {
                 let q = |p: V3| (p.x / 10.0, p.z / 10.0);
                 let (gx, gz) = q(p);
                 let near = |dx: f64, dy: f64| floor_hit(sx + dx, sy + dy).map_or((gx, gz), q);
@@ -793,15 +795,15 @@ pub(crate) fn render(drawn: &Drawn, cam: &Camera, s: &Settings) -> Vec<u8> {
                     libm::sqrt(u * u + v * v)
                 } as f32;
                 let fade = smoothstep(0.45, 1.0, d);
-                let shadow = if stage.shadow && fade < 1.0 {
+                let shadow = if fade < 1.0 {
                     1.0 - sm.lit(v3(p.x, floor.y + 0.3, p.z))
                 } else {
                     0.0
                 };
                 for i in 0..3 {
-                    let a = stage.mat[i] + (stage.line[i] - stage.mat[i]) * minor as f32;
-                    let grid = a + (stage.major[i] - a) * big as f32;
-                    let g = grid + (stage.background[i] - grid) * fade;
+                    let a = grid.mat[i] + (grid.line[i] - grid.mat[i]) * minor as f32;
+                    let lines = a + (grid.major[i] - a) * big as f32;
+                    let g = lines + (stage.background[i] - lines) * fade;
                     c[i] = g * (1.0 - 0.55 * shadow);
                 }
             }
