@@ -85,6 +85,10 @@ pub struct OpAmp {
     pub input_headroom: Value,
     /// Which inputs must sit in the input range for the output to be the comparison.
     pub inputs_in_range: InputsInRange,
+    /// Ohm, greater than 0. Joins the two inputs. `None` leaves them apart.
+    pub differential_resistance: Option<Value>,
+    /// Ohm, greater than 0. Joins each input to `gnd`. `None` leaves them apart.
+    pub common_mode_resistance: Option<Value>,
     /// Volt, greater than 0. `V(vcc) - V(gnd)` above this warns `rating.voltage`. `None` when
     /// the part rates none.
     pub max_supply: Option<Value>,
@@ -141,6 +145,11 @@ pub(crate) struct WireOpAmp {
     input_headroom: WireValue,
     #[serde(default)]
     inputs_in_range: InputsInRange,
+    /// Absent, as `common_mode_resistance` is, on a part whose sheet gives none.
+    #[serde(default)]
+    differential_resistance: Option<WireValue>,
+    #[serde(default)]
+    common_mode_resistance: Option<WireValue>,
     /// Absent on an op-amp written before it had voltage ratings.
     #[serde(default)]
     ratings: Option<WireOpAmpRatings>,
@@ -204,6 +213,9 @@ pub(crate) fn resolve_op_amp(ctx: ParseCtx<'_>, wire: WireOpAmp) -> Option<OpAmp
         None => Some(None),
         Some(value) => non_negative("ratings.input_below_gnd", "V", value).map(Some),
     };
+    let mut ohms = |field, value| resolve_limit(part_ref, field, "ohm", value, out);
+    let differential_resistance = ohms("differential_resistance", wire.differential_resistance);
+    let common_mode_resistance = ohms("common_mode_resistance", wire.common_mode_resistance);
     let max_supply = resolve_limit(part_ref, "ratings.supply_voltage", "V", supply_voltage, out);
     let min_supply = resolve_limit(part_ref, "ratings.supply_min", "V", supply_min, out);
     let max_input = resolve_limit(part_ref, "ratings.input_voltage", "V", input_voltage, out);
@@ -220,11 +232,27 @@ pub(crate) fn resolve_op_amp(ctx: ParseCtx<'_>, wire: WireOpAmp) -> Option<OpAmp
         supply_current: supply_current?,
         input_headroom: input_headroom?,
         inputs_in_range: wire.inputs_in_range,
+        differential_resistance: differential_resistance?,
+        common_mode_resistance: common_mode_resistance?,
         max_supply: max_supply?,
         min_supply: min_supply?,
         input_below_gnd: input_below_gnd?,
         max_input: max_input?,
     })
+}
+
+/// The headroom of an input's transistor to linearise at next, after `last`. Past the knee its
+/// current falls by `e` each `INPUT_KNEE`, so a step there is cut, as a junction's is.
+fn limit_room(room: f64, last: f64) -> f64 {
+    let step = 4.0 * INPUT_KNEE;
+    let floor = last.min(0.0) - step;
+    if room < floor {
+        floor
+    } else if last < 0.0 && room > step {
+        step
+    } else {
+        room
+    }
 }
 
 /// The output law at integrator voltage `u`, supply `s` and output current `i`, all from
@@ -276,7 +304,7 @@ impl Kind for OpAmp {
             internal_nodes: 1,
             bare_internal: true,
             branches: 2,
-            junctions: 0,
+            junctions: 2,
         }
     }
     fn charges(&self) -> Vec<OwnedCapacitor> {
@@ -314,19 +342,22 @@ impl Kind for OpAmp {
         stamp.conductance(vcc, gnd, self.supply_current.si.get() / SUPPLY_NOMINAL);
 
         let ib = self.input_bias_current.si.get();
-        for (input, v_in) in [(inp, vp), (inn, vn)] {
-            let z = (s - INPUT_HEADROOM - (v_in - vg)) / INPUT_KNEE;
-            let on = sigmoid(z);
+        for (k, input) in [inp, inn].into_iter().enumerate() {
+            // Linearised at the limited headroom of the input's transistor.
+            let room = stamp.junction(k);
+            let on = sigmoid(room / INPUT_KNEE);
             let slope = ib * on * (1.0 - on) / INPUT_KNEE;
-            flow(
-                stamp,
-                vcc,
-                input,
-                ib * on,
-                &[(input, -slope, v_in), (vcc, slope, vs)],
-            );
+            stamp.conductance(vcc, input, slope);
+            stamp.current(vcc, input, ib * on - slope * (room + INPUT_HEADROOM));
         }
 
+        if let Some(ohm) = &self.differential_resistance {
+            stamp.conductance(inp, inn, 1.0 / ohm.si.get());
+        }
+        if let Some(ohm) = &self.common_mode_resistance {
+            stamp.conductance(inp, gnd, 1.0 / ohm.si.get());
+            stamp.conductance(inn, gnd, 1.0 / ohm.si.get());
+        }
         let is = self.slew_rate.si.get() * C_INT;
         let gm = 2.0 * std::f64::consts::PI * self.gain_bandwidth.si.get() * C_INT;
         let r = self.open_loop_gain.si.get() / gm;
@@ -379,11 +410,19 @@ impl Kind for OpAmp {
     fn reads_iterate(&self) -> bool {
         true
     }
-    fn initial(&self, _out: &mut [f64]) {}
+    fn initial(&self, out: &mut [f64]) {
+        out.fill(1.0);
+    }
     /// The output row is a voltage, so the check uses the voltage tolerance, as the
     /// regulator's does.
-    fn update(&self, probe: &Probe<'_>, _prior: &[f64], _next: &mut [f64]) -> Update {
+    fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
         let pin = |k: usize| probe.v(self.pins[k]);
+        let mut limited = false;
+        for (k, input) in [IN_P, IN_N].into_iter().enumerate() {
+            let room = pin(VCC) - pin(input) - INPUT_HEADROOM;
+            next[k] = limit_room(room, prior[k]);
+            limited |= next[k] != room;
+        }
         let u = probe.internal(0) - pin(GND);
         let s = pin(VCC) - pin(GND);
         let vo = pin(OUT) - pin(GND);
@@ -391,7 +430,7 @@ impl Kind for OpAmp {
         let finite = vo.is_finite() && law.vo.is_finite();
         let scale = RELTOL * vo.abs().max(law.vo.abs()) + VNTOL;
         Update {
-            limited: false,
+            limited,
             mismatch: if finite {
                 (vo - law.vo).abs() / scale
             } else {
@@ -403,9 +442,12 @@ impl Kind for OpAmp {
         &self,
         before: &Probe<'_>,
         after: &Probe<'_>,
-        _prior: &[f64],
-        _next: &[f64],
+        prior: &[f64],
+        next: &[f64],
     ) -> bool {
+        if !(prior.iter().zip(next)).all(|(&a, &b)| crate::newton::voltage_settled(a, b)) {
+            return false;
+        }
         let read = |probe: &Probe<'_>| {
             let vg = probe.v(self.pins[GND]);
             let vp = probe.v(self.pins[IN_P]);
@@ -519,6 +561,45 @@ mod tests {
             .map(|t| t.as_ps())
             .zip(trace.column(index).iter().copied())
             .collect()
+    }
+
+    /// With no bias current, 1 V on one input and 0 V on the other, the first draws 1 V over the
+    /// resistance between them and over its own to ground.
+    #[test]
+    fn the_input_resistances_load_an_input() {
+        let value = |v: f64, unit: &str| format!(r#"{{ "value": {v:?}, "unit": "{unit}" }}"#);
+        let json = format!(
+            r#"{{ "version": 1, "seed": 0, "analysis": {{ "op": {{}} }}, "ground": "gnd",
+              "nets": ["gnd", "vcc", "inp", "out"],
+              "parts": [
+                {{ "name": "vs", "kind": "voltage_source", "pins": {{ "p": "vcc", "n": "gnd" }}, "voltage": {} }},
+                {{ "name": "vp", "kind": "voltage_source", "pins": {{ "p": "inp", "n": "gnd" }}, "voltage": {} }},
+                {{ "name": "u1", "kind": "op_amp", "input_headroom": {},
+                  "pins": {{ "in_p": "inp", "in_n": "gnd", "out": "out", "vcc": "vcc", "gnd": "gnd" }},
+                  "gain_bandwidth": {}, "slew_rate": {}, "open_loop_gain": {},
+                  "input_bias_current": {}, "swing_high": {}, "swing_low": {},
+                  "output_resistance": {}, "short_circuit_current": {}, "supply_current": {},
+                  "differential_resistance": {}, "common_mode_resistance": {} }} ] }}"#,
+            value(5.0, "V"),
+            value(1.0, "V"),
+            value(1.5, "V"),
+            value(GBW, "Hz"),
+            value(SLEW, "V/s"),
+            value(1e5, "1"),
+            value(0.0, "A"),
+            value(1.5, "V"),
+            value(0.005, "V"),
+            value(30.0, "ohm"),
+            value(0.04, "A"),
+            value(1.05e-4, "A"),
+            value(1e7, "ohm"),
+            value(4e7, "ohm"),
+        );
+        let netlist = crate::netlist::parse(json.as_bytes()).expect("the netlist parses");
+        let results = crate::simulate(&netlist);
+        let op = results.observations().op().expect("an operating point");
+        let i = op.values[&"#vp.i".parse::<Ref>().unwrap()].get();
+        assert!((i + 1.25e-7).abs() < 1e-10, "{i}");
     }
 
     /// A 10 mV step is far inside the slew limit, so the follower's output closes on it as one
