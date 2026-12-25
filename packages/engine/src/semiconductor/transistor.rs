@@ -805,7 +805,8 @@ mod tests {
     }
 
     /// `q1`'s base stepped from 0 to -1 V through `ohm` at 1 us. `tied` is the pin wired to the
-    /// base, and the third pin is on ground. Both junctions stay reverse biased.
+    /// base, and the third pin is on ground. Both junctions stay reverse biased. The steps are
+    /// short, because the engine's own hold that charge only loosely.
     fn stepped(tied: usize, ohm: f64) -> Netlist {
         let mut pins = ["gnd", "b", "gnd"];
         pins[tied] = "b";
@@ -825,7 +826,7 @@ mod tests {
             ),
         ];
         let analysis =
-            r#"{ "transient": { "stop_ps": 6000000, "max_step_ps": 100000, "grid_ps": 10000 } }"#;
+            r#"{ "transient": { "stop_ps": 6000000, "max_step_ps": 10000, "grid_ps": 10000 } }"#;
         assemble(analysis, &["b", "in"], &parts)
     }
 
@@ -852,6 +853,34 @@ mod tests {
                 worst = worst.max((v - want).abs());
             }
             assert!(worst <= 1e-3, "pin {tied} on the base: {worst} V off");
+        }
+    }
+
+    /// An edge on the collector of an off transistor kicks its base through `CJC`. The base, 0.12 us
+    /// behind 10 kohm, is back at 0 V within the 0.1 mV a reading may move by 2.5 us later, at the
+    /// engine's own steps too.
+    #[test]
+    fn an_off_base_keeps_nothing_of_an_edge_on_the_collector() {
+        let parts = [
+            q1_part("npn", ["c", "b", "gnd"], 1.0),
+            format!(
+                r#"{{ "name": "vin", "kind": "voltage_source", "pins": {{ "p": "in", "n": "gnd" }},
+                    "voltage": {{ "kind": "step", "initial": {}, "final": {}, "at_ps": 1000000 }} }}"#,
+                value(0.0, "V"),
+                value(5.0, "V")
+            ),
+            resistor("rb", "b", "gnd", 10e3),
+            resistor("rc", "in", "c", 1e3),
+        ];
+        let analysis = r#"{ "transient": { "stop_ps": 1000000000, "max_step_ps": 1000000000, "grid_ps": 100000 } }"#;
+        let results = crate::simulate(&assemble(analysis, &["b", "c", "in"], &parts));
+        let trace = results.trace().unwrap();
+        let b = "#net.b".parse::<Ref>().unwrap();
+        let column = trace.columns().iter().position(|r| *r == b).unwrap();
+        for (at, v) in trace.time().iter().zip(trace.column(column)) {
+            if at.as_ps() >= 3_500_000 {
+                assert!(v.abs() <= 1e-4, "{v} V on the base at {at:?}");
+            }
         }
     }
 

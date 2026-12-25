@@ -1,0 +1,21 @@
+{
+  "covers": "A latch of two 2N2222s that a rising input sets through a pulse as wide as the delay of three bare inverters, about 0.1 us. A PNP then drives an LED with too small a resistor, so the LED's warnings show that the latch flipped. Steps that pass over the transistors' own charge never set it.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the loose hold on a bipolar transistor's junction capacitance, as a circuit that lives by that charge."
+  },
+  "warnings": [
+    {
+      "code": "rating.current",
+      "refs": [
+        "#led33.i"
+      ]
+    },
+    {
+      "code": "rating.power",
+      "refs": [
+        "#led33.p"
+      ]
+    }
+  ]
+}

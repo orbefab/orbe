@@ -4,9 +4,9 @@
 
 | Number | Value |
 | --- | --- |
-| Reading bar | 1% of a held reading of 10 mV or 10 µA or more. A reading under that may move by 0.1 mV or 1 µA. A motor's speed may move by 0.07%, and a decimal value inside a warning by 0.4%. |
+| Reading bar | 1% of a held reading of 10 mV or 10 µA or more. A reading under that may move by 0.1 mV or 1 µA, and one at a bipolar transistor's base by 0.25 mV. A motor's speed may move by 0.07%, and a decimal value inside a warning by 0.4%. |
 | ADC bar | None. A net an ADC reads keeps its value to the microvolt. |
-| Warning-time tolerance | 9 ns |
+| Warning-time tolerance | 9 ns, and 4 µs for a value that creeps over its limit |
 | Near band | 10% of a part's limit. A 0 V limit or a logic threshold takes 10% of the part's supply, and a pin's window 10% of its rail margin. |
 
 ## The sweep
@@ -31,7 +31,7 @@ A held reading is read where it is steady, at a trace row where it moves by less
 
 ## The reading bar
 
-A held reading of 10 mV or 10 µA or more stays within 1% of its value. One under that stays within 0.1 mV or 1 µA of it. The worst at any step was 1.48% and 0.13 mV and 1.25 µA.
+A held reading of 10 mV or 10 µA or more stays within 1% of its value. One under that stays within 0.1 mV or 1 µA of it. The base of a bipolar transistor that is off, behind 100 kΩ, moves by up to 0.24 mV within 12 µs of an edge on its collector, so a reading under 10 mV there has 0.25 mV. The worst at any step was 1.48% and 0.13 mV and 1.25 µA.
 
 A motor's speed stays within 0.07% of its value, and a decimal value inside a warning, such as its peak, within 0.4%. Each is its own worst rounded down, 0.074% and 0.41%. The 1% bar would be too loose for them. The test of `nano-dc-motor-mosfet` brackets its motor's settled speed with 0.9% to spare.
 
@@ -44,6 +44,8 @@ No bar above that holds. The ATmega328P model converts `floor(Vin × 1024 / Vref
 ## The warning-time tolerance
 
 A warning's start may move by up to 9 ns. Its kind, part and pin may not change, and neither may how many times it is raised. The worst move at any step was 9.46 ns.
+
+A value that creeps over its limit, such as a floating input's drift or an average of power, crosses it at a slope so small that microvolts move the time. Its warning may start up to 4 µs away. The worst was 3.7 µs, on an ATmega328P's floating inputs beside a transistor.
 
 ## The near band
 
