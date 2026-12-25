@@ -3,7 +3,7 @@
 // above its part, so whatever stands in front of the part hides its mark too. A mark is a light
 // line over a wider dark one, so it reads on a white breadboard and on a black part.
 
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { type RefObject, useEffect, useMemo, useRef } from "react";
 import { BackSide, Color, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3 } from "three";
 import { type Control, cornerOf, type Place, placeAround } from "./controls";
@@ -24,6 +24,8 @@ const LIT = 1;
 /** How long the marks take to bloom once as the scene opens, and one pulse of the first button. */
 const HELLO_S = 1.4;
 const PULSE_S = 2;
+/** How long the first button pulses before it rests, until the pointer moves or a finger lands. */
+const CALL_S = 10;
 
 const vertexShader = `
 varying vec2 vAt;
@@ -213,10 +215,40 @@ export function Marks({
   const orange = useMemo(() => new Color(accent === "" ? "#ff6a13" : accent), [accent]);
   const motion = useMemo(lessMotion, []);
   const since = useRef<number | null>(null);
+  const invalidate = useThree((state) => state.invalidate);
+  /** When the first button's pulses began, and after when no further one begins, in seconds. */
+  const call = useRef({ from: 0, until: 0 });
+  /** How far the pulse at `now` has gone, from 0 to 1, or -1 while the button rests. */
+  const pulse = (now: number) => {
+    const { from, until } = call.current;
+    const gone = (now - from) / PULSE_S;
+    return from + Math.floor(gone) * PULSE_S < until ? gone % 1 : -1;
+  };
   const asks = first ?? controls[0]?.ref;
-  useFrame(({ camera, size, clock }) => {
-    since.current ??= clock.elapsedTime;
-    const age = clock.elapsedTime - since.current;
+  useEffect(() => {
+    if (used) return;
+    const wake = () => {
+      const now = performance.now() / 1000;
+      if (pulse(now) < 0) {
+        call.current.from = now;
+        invalidate();
+      }
+      call.current.until = now + CALL_S;
+    };
+    window.addEventListener("pointermove", wake);
+    window.addEventListener("pointerdown", wake);
+    return () => {
+      window.removeEventListener("pointermove", wake);
+      window.removeEventListener("pointerdown", wake);
+    };
+  }, [invalidate, used]);
+  useFrame(({ camera, size }) => {
+    const now = performance.now() / 1000;
+    if (since.current === null) {
+      since.current = now;
+      call.current = { from: now, until: now + CALL_S };
+    }
+    const age = now - since.current;
     const hot = hover.get()?.control;
     const switches = frame.current?.switches;
     const params = frame.current?.params;
@@ -233,7 +265,10 @@ export function Marks({
       const chosen = control?.press !== undefined && control.press === active;
       mesh.visible = !shy || lit || (chosen && (used || named));
       if (!mesh.visible) continue;
-      if (under !== undefined && control?.kind === "stick") mesh.matrix.multiplyMatrices(control.stick.node.matrixWorld, under);
+      if (under !== undefined && control?.kind === "stick") {
+        control.stick.node.updateWorldMatrix(true, false);
+        mesh.matrix.multiplyMatrices(control.stick.node.matrixWorld, under);
+      }
       mesh.matrixWorldNeedsUpdate = true;
       // How big one CSS px is here, in mm.
       const px = (flat ? 1 : -eye.copy(place.middle).applyMatrix4(camera.matrixWorldInverse).z) / scale;
@@ -260,7 +295,9 @@ export function Marks({
       // A cap as big as a stick's stays its own colour under the fill.
       set("uFill", !down ? 0 : control?.kind === "button" ? 0.6 : 0.3);
       set("uShow", lit || chosen || calls ? LIT : used ? USED : FRESH);
-      set("uHalo", motion?.matches === true ? -1 : age < HELLO_S ? age / HELLO_S : calls ? (age % PULSE_S) / PULSE_S : -1);
+      const halo = motion?.matches === true ? -1 : age < HELLO_S ? age / HELLO_S : calls ? pulse(now) : -1;
+      set("uHalo", halo);
+      if (halo >= 0) invalidate();
       const filled = uniforms.uFilled as { value: Vector2 };
       filled.value.set(0, 0);
       if (lit && open > 0 && control?.kind === "dial") {

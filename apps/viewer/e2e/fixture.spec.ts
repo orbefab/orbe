@@ -364,6 +364,8 @@ function effectDelta(page: Page, hide: boolean | "full", effect: "bloom" | "outl
           clearTimeout(timer);
           finish();
         };
+        // The page draws only on a change, and what this test changed is not the page's.
+        live.invalidate();
       });
     const glowing = (material: any, minimum: number) => {
       const intensity = material?.emissiveIntensity ?? 0;
@@ -1346,6 +1348,33 @@ test.describe("viewer page", () => {
       expect(live.share).toBeLessThan(0.02);
       expect(Math.abs(live.width - fresh.width)).toBeLessThan(fresh.width * 0.02);
       expect(gap(resized, loaded)).toBeLessThan(1e-3);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("a paused page nobody touches comes to rest and draws nothing, and draws again for a press and a hover", async ({ browser, host }) => {
+    const { context, page } = await open(browser, host.base);
+    const drawn = () => page.evaluate(() => window.orbeViewer.get().gl.info.render.frame as number);
+    const drawnIn = async (ms: number) => {
+      const before = await drawn();
+      await page.waitForTimeout(ms);
+      return (await drawn()) - before;
+    };
+    try {
+      // The first button pulses for 10 s. The first frame can take over a second, which is no rest.
+      await page.waitForTimeout(10_000);
+      await expect.poll(() => drawnIn(2000), { timeout: 60_000 }).toBe(0);
+      let before = await drawn();
+      await page.getByTestId("hold-to-press").focus();
+      await page.keyboard.down("Space");
+      await expect.poll(drawn).toBeGreaterThan(before);
+      await page.keyboard.up("Space");
+      await expect.poll(() => drawnIn(2000), { timeout: 30_000 }).toBe(0);
+      before = await drawn();
+      const at = await pointOn(page, "@btn1", "stem");
+      await page.mouse.move(at.x, at.y);
+      await expect.poll(drawn).toBeGreaterThan(before);
     } finally {
       await context.close();
     }

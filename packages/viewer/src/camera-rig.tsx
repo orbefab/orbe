@@ -155,6 +155,14 @@ function clearPad(move: PadMove): void {
 
 const padIdle = (move: PadMove) => move.theta === 0 && move.phi === 0 && move.shift.lengthSq() === 0;
 
+/** Spends at once what is left of a drag's easing: an update with damping off. */
+function endDrag(controls: OrbitControlsImpl): void {
+  const damping = controls.enableDamping;
+  controls.enableDamping = false;
+  controls.update();
+  controls.enableDamping = damping;
+}
+
 /** The box around `boxes` on a `width` by `height` canvas, as `camera` draws it with no view
  * offset, or null when it is behind the camera. */
 function boardRect(camera: Camera, boxes: readonly Box[], width: number, height: number): Rect | null {
@@ -175,6 +183,10 @@ function boardRect(camera: Camera, boxes: readonly Box[], width: number, height:
   }
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
+
+/** An easing ends once a frame moves the camera less than this share of its distance to its target.
+ * What is then left of it is a tenth of a pixel, and goes at once. */
+const RESTS = 1e-5;
 
 const sameFit = (a: Fit, b: Fit) => a.scale === b.scale && a.x === b.x && a.y === b.y;
 
@@ -228,6 +240,7 @@ export function CameraRig({
   const camera = useThree((state) => state.camera);
   const controls = useThree((state) => state.controls) as OrbitControlsImpl | null;
   const get = useThree((state) => state.get);
+  const invalidate = useThree((state) => state.invalidate);
   const [ox, oy, oz] = tiltedOffset();
   // What the camera last framed, and where that left it. A mode change brings its own camera and
   // controls.
@@ -248,23 +261,21 @@ export function CameraRig({
     const { size } = get();
     const view = frameView(mode, boxes, size);
     // A drag or a pad press just before leaves turn and pan to ease out over the next frames.
-    // The pad's is dropped, and an update with damping off spends the drag's at once, so the
-    // camera lands on the framing and stays there, and a later resize still finds it there.
+    // The pad's is dropped and the drag's is spent at once, so the camera lands on the framing and
+    // stays there, and a later resize still finds it there.
     clearPad(padMove.current);
-    const damping = controls.enableDamping;
-    controls.enableDamping = false;
-    controls.update();
+    endDrag(controls);
     const [px, py, pz] = cameraPosition(view);
     camera.position.set(px, py, pz);
     if (camera instanceof OrthoImpl && view.mode === "top") camera.zoom = view.zoom;
     camera.updateProjectionMatrix();
     if (view.mode === "tilted") controls.maxDistance = view.distance * 4;
     controls.target.set(...view.target);
-    controls.update();
-    controls.enableDamping = damping;
+    endDrag(controls);
     framed.current = { mode, camera, controls, bounds, pose: poseOf(camera, controls) };
     fit.current.again = true;
     fit.current.snap = true;
+    invalidate();
   };
   const latestFrame = useRef(frame);
   latestFrame.current = frame;
@@ -293,6 +304,7 @@ export function CameraRig({
       camera.updateMatrix();
       move.shift.addScaledVector(axis.setFromMatrixColumn(camera.matrix, 0), -x * seen);
       move.shift.addScaledVector(axis.setFromMatrixColumn(camera.matrix, 1), y * seen);
+      invalidate();
     };
     pad.attach({
       orbit(left, up) {
@@ -301,6 +313,7 @@ export function CameraRig({
         } else {
           move.theta -= left;
           move.phi -= up;
+          invalidate();
         }
       },
       pan,
@@ -310,7 +323,7 @@ export function CameraRig({
       reframe: () => latestFrame.current(true),
     });
     return () => pad.attach(null);
-  }, [camera, controls, pad]);
+  }, [camera, controls, invalidate, pad]);
 
   // Before the controls' own update, which then clamps the camera and eases any drag as well.
   useFrame(() => {
@@ -364,14 +377,28 @@ export function CameraRig({
       cam.setViewOffset(...viewOffset(next, width, height));
     }
     now.now = next;
+    if (!sameFit(next, now.to)) invalidate();
   });
 
+  const stood = useRef(new Vector3());
   useFrame(() => {
-    if (!(camera instanceof PerspImpl) || controls === null) return;
-    const near = Math.max(0.1, camera.position.distanceTo(controls.target) / 200);
-    if (Math.abs(camera.near - near) < 1e-4) return;
-    camera.near = near;
-    camera.updateProjectionMatrix();
+    if (controls !== null) {
+      // A drag or a pad's step eases out over the frames after it, and rests where it leads.
+      if (camera.position.distanceTo(stood.current) > camera.position.distanceTo(controls.target) * RESTS) {
+        invalidate();
+      } else if (controls.enabled) {
+        if (!padIdle(padMove.current)) stepPad(camera, controls, padMove.current, 1);
+        endDrag(controls);
+      }
+      stood.current.copy(camera.position);
+      const near = Math.max(0.1, camera.position.distanceTo(controls.target) / 200);
+      if (camera instanceof PerspImpl && Math.abs(camera.near - near) >= 1e-4) {
+        camera.near = near;
+        camera.updateProjectionMatrix();
+      }
+    }
+    // The marks and the labels placed after this lie where this frame draws the scene.
+    camera.updateMatrixWorld();
   });
 
   return (

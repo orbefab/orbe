@@ -156,7 +156,7 @@ function haloPoints(page: Page, ref: string, margin: number): Promise<number> {
   );
 }
 
-/** The page's next drawn frame against the one the previous call kept. `changed` counts the
+/** The page drawn once more against the one the previous call kept. `changed` counts the
  * canvas's pixels with a channel more than 2 levels of 255 from the previous frame's, and `most`
  * is the largest difference in any channel. `halo` sums how much brighter each of `haloPoints`'s
  * points is than in the first frame kept, over its three channels. */
@@ -198,6 +198,8 @@ function frameAgainst(page: Page): Promise<{ changed: number; most: number; halo
           2,
           { getState: get },
         );
+        // The page draws only on a change, and this one may be drawn by now.
+        state.invalidate();
         setTimeout(() => reject(new Error("the page drew no frame")), 10_000);
       }),
   );
