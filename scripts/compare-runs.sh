@@ -11,7 +11,12 @@
 # 2 s of its scene, as in scripts/run-hashes.sh. A pack case runs to its own stop.
 #
 # Each <name> picks a Block or a pack case, as `blocks/<id>`, `pack/<case>` or the bare id.
-# With no name it runs them all, which takes about ten minutes.
+# With no name it runs them all, four at a time, which takes about a minute.
+#
+# A run of the base side is the same each time, so the first comparison with a base keeps it in
+# that commit's folder of scripts/main-baseline.sh, under runs/, and a later one unpacks it. The
+# file is named by the hash of its netlist, which names each blob by its hash too. All of a
+# base's runs take about 30 MB there and go with its folder.
 #
 # The run folders go to <dir>/base and <dir>/branch, <dir> taken from the repo root and by
 # default .scratch/compare, and stay there to read. packages/engine/scripts/compare_runs.py
@@ -57,7 +62,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h | --help)
-      sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*) usage ;;
@@ -117,44 +122,92 @@ run() {
   shift 4
   rm -rf "$dest"
   mkdir -p "$(dirname "$dest")"
-  set +e
-  "$bin" run "$netlist" --out "$dest" --blobs "$rom" "$@" >"$out/report.json"
-  code=$?
-  set -e
+  code=0
+  "$bin" run "$netlist" --out "$dest" --blobs "$rom" "$@" >"$dest.report.json" || code=$?
   if ((code > 1)); then
     echo "compare-runs: $label exited $code" >&2
-    cat "$out/report.json" >&2
-    exit 3
+    cat "$dest.report.json" >&2
+    return 3
+  fi
+  rm -f "$dest.report.json"
+}
+
+# The same for the base side, from the runs kept for that commit, or kept there after it ran.
+run_base() {
+  local label=$1 netlist=$2 dest=$3 kept part
+  kept=$base/runs/$(sha256sum "$netlist" | cut -d' ' -f1).tar.gz
+  if [[ -f $kept ]]; then
+    mkdir -p "$dest"
+    tar -xzf "$kept" -C "$dest"
+    return
+  fi
+  run "$label" "$base/orbe-run" "$netlist" "$dest" "${@:4}" || return
+  # Two comparisons can keep one run at once. A rename leaves a whole file either way.
+  mkdir -p "$base/runs"
+  part=$(mktemp "$base/runs/.part.XXXXXX")
+  if tar -C "$dest" -c . | gzip -1 >"$part"; then
+    mv -f "$part" "$kept"
+  else
+    rm -f "$part"
   fi
 }
 
-rm -rf "$out/base" "$out/branch" "$out/netlists"
+base_block() {
+  local name=$1
+  cut_stop "$base/netlists/$name.json" "$out/netlists/base/$name.json" &&
+    run_base "base blocks/$name" "$out/netlists/base/$name.json" "$out/base/blocks/$name" --blobs "$base/blobs"
+}
+
+branch_block() {
+  local name=$1 blobs=$out/blobs/$1
+  "$resolve" --blobs "$blobs" "blocks/$name/scene.jsonc" >"$out/netlists/branch/$name.full.json" &&
+    cut_stop "$out/netlists/branch/$name.full.json" "$out/netlists/branch/$name.json" &&
+    run "branch blocks/$name" "$runner" "$out/netlists/branch/$name.json" "$out/branch/blocks/$name" --blobs "$blobs"
+}
+
+base_pack() { run_base "base pack/$1" "packages/engine/tests/pack/$1/netlist.json" "$out/base/pack/$1"; }
+branch_pack() { run "branch pack/$1" "$runner" "packages/engine/tests/pack/$1/netlist.json" "$out/branch/pack/$1"; }
+
+# A run that fails stops the others.
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+
+# start <function> <name>: runs it beside at most three others.
+running=0
+start() {
+  if ((running >= 4)); then
+    wait -n || exit 3
+    running=$((running - 1))
+  fi
+  echo "compare-runs: ${1/_/ } $2" >&2
+  "$@" &
+  running=$((running + 1))
+}
+
+rm -rf "$out/base" "$out/branch" "$out/netlists" "$out/blobs"
 mkdir -p "$out/netlists/base" "$out/netlists/branch" "$out/blobs"
 count=0
 for netlist in "$base"/netlists/*.json; do
   name=$(basename "$netlist" .json)
   wanted "$name" || continue
-  echo "compare-runs: base blocks/$name" >&2
-  cut_stop "$netlist" "$out/netlists/base/$name.json"
-  run "base blocks/$name" "$base/orbe-run" "$out/netlists/base/$name.json" "$out/base/blocks/$name" --blobs "$base/blobs"
+  start base_block "$name"
   count=$((count + 1))
 done
 for scene in blocks/*/scene.jsonc; do
   name=$(basename "$(dirname "$scene")")
   wanted "$name" || continue
-  echo "compare-runs: branch blocks/$name" >&2
-  "$resolve" --blobs "$out/blobs" "$scene" >"$out/netlists/branch/$name.full.json"
-  cut_stop "$out/netlists/branch/$name.full.json" "$out/netlists/branch/$name.json"
-  run "branch blocks/$name" "$runner" "$out/netlists/branch/$name.json" "$out/branch/blocks/$name" --blobs "$out/blobs"
+  start branch_block "$name"
   count=$((count + 1))
 done
 for netlist in packages/engine/tests/pack/*/netlist.json; do
   name=$(basename "$(dirname "$netlist")")
   wanted "$name" || continue
-  echo "compare-runs: pack/$name" >&2
-  run "base pack/$name" "$base/orbe-run" "$netlist" "$out/base/pack/$name"
-  run "branch pack/$name" "$runner" "$netlist" "$out/branch/pack/$name"
+  start base_pack "$name"
+  start branch_pack "$name"
   count=$((count + 1))
+done
+while ((running > 0)); do
+  wait -n || exit 3
+  running=$((running - 1))
 done
 if ((count == 0)); then
   echo "compare-runs: no Block or pack case is named ${names[*]}" >&2
