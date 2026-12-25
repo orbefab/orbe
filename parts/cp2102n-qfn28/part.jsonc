@@ -1,13 +1,13 @@
 {
   "format": 7,
   "part": "cp2102n-qfn28",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "listed": false,
   "title": "CP2102N USB to serial, QFN-28",
   "summary": "Silicon Labs CP2102N-A02-GQFN28, a USB-to-UART bridge in a 5 x 5 mm QFN-28.",
   "tags": ["usb", "uart", "bridge", "qfn"],
   "license": "MIT OR Apache-2.0",
-  "docs": { "Silicon Labs CP2102N Data Sheet Rev. 1.3": null },
+  "docs": { "Silicon Labs CP2102N Data Sheet Rev. 1.3": "https://www.pololu.com/file/0J1761/cp2102n-datasheet.pdf" },
   "real": { "maker": "Silicon Labs", "number": "CP2102N-A02-GQFN28", "datasheet": "Silicon Labs CP2102N Data Sheet Rev. 1.3" },
   "pins": {
     "DCD": [1], "RI": [2], "GND": [3, 29], "DP": [4], "DM": [5], "VDD": [6], "VREGIN": [7], "VBUS": [8],

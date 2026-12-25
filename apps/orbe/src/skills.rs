@@ -444,6 +444,7 @@ mod tests {
             | Lint::LedNoResistor
             | Lint::Shorted
             | Lint::CoveredHole
+            | Lint::IdleWire
             | Lint::Overlap
             | Lint::PartFile => Some(Code::Lint(lint).as_str()),
             // These read a part format no release reads yet, so the skill lists them when it does.
@@ -457,6 +458,7 @@ mod tests {
             Lint::LedNoResistor,
             Lint::Shorted,
             Lint::CoveredHole,
+            Lint::IdleWire,
             Lint::Overlap,
             Lint::PartFile,
         ]

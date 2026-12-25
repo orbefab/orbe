@@ -722,7 +722,7 @@ fn stock_arduino_hspi_reads_distinct_targets_on_spi2_and_spi3() {
     let rom = std::fs::read(root.join("packages/scene/rom/esp32s3_rev0_rom.elf")).unwrap();
     let fixture = root.join("packages/scene/tests/fixtures/esp32s3-stock-hspi");
     let partitions = std::fs::read(fixture.join("partitions.bin")).unwrap();
-    let app = std::fs::read(fixture.join("app.bin")).unwrap();
+    let app = orbe_scratch::program(&fixture.join("app.bin"));
 
     let mut blobs = Blobs::new();
     let rom_bytes = rom.len();

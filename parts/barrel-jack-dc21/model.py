@@ -2,10 +2,10 @@
 """2.1 mm DC barrel jack, through-hole: the Uno's power jack.
 
 Part frame: the jack's underside (the seating plane) on z = 0, centred on
-the origin in X and Y, the plug's opening on the -X face. Lead 2 is the
-centre pin, at the back. Leads 1 (at the -Y side) and 3 (in front of lead
-2) are the sleeve and its switch. Each leg is anchored at its tip, 3.0
-below the seat.
+the origin in X and Y, the plug's opening on the -X face. Leads are
+numbered as on the Same Sky PJ-102AH drawing, page 2: 1 at the back is the
+centre pin, 2 in front of it the sleeve, and 3 at the -Y side the sleeve's
+switch. Each leg is anchored at its tip, 3.0 below the seat.
 
 The body, 13.5 × 9.0 from the footprint's outline and 11.0 tall, and the
 6.3 opening with its 2.1 pin are the common 2.1 × 5.5 jack (`# verify`).
@@ -23,7 +23,7 @@ from cad.geom import box
 BODY = (13.5, 9.0, 11.0)  # long, wide, tall  # verify, tall
 OPENING = (6.3, 9.0, 6.5)  # diameter, deep, axis height  # verify
 PIN = 2.1
-LEGS = {1: (3.748, -4.495), 2: (6.745, 0.509), 3: (0.751, 0.509)}  # lead: x, y
+LEGS = {1: (6.745, 0.509), 2: (0.751, 0.509), 3: (3.748, -4.495)}  # lead: x, y
 LEG = (0.6, 2.4)  # thick, wide (blades across X)  # verify
 BELOW = 3.0
 

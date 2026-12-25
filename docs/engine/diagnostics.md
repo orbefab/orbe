@@ -1285,6 +1285,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `scene.unplaced` | `lint` |
 | `scene.unconnected` | `build_problem` |
 | `scene.covered_hole` | `lint` |
+| `scene.idle_wire` | `lint` |
 | `scene.overlap` | `lint` |
 | `scene.keepout` | `lint` |
 | `scene.fit` | `lint` |

@@ -1339,8 +1339,8 @@ fn expect_no_diagnostics_failure_prints_each_diagnostic_text() {
 }
 
 /// The worked example with every lint rule broken once: D13 straight to the LED, a part of its
-/// own with no model, a turn past 180 degrees, and the resistor left over plugged into one strip of
-/// a breadboard. Each code `orbe lint` prints is in the scenes skill's warnings table, the table
+/// own with no model, a turn past 180 degrees, the resistor left over plugged into one strip of a
+/// breadboard, and a wire inside another strip. Each code `orbe lint` prints is in the scenes skill's warnings table, the table
 /// names no other, and `orbe open` shows `net.floating` and the reader's warnings a test judges,
 /// never a layout lint.
 #[test]
@@ -1360,7 +1360,7 @@ fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_the_judged_ones
             "\"layout\": {",
             "\"layout\": {\n    \"btn1\": { \"at\": [0, 0, 0], \"rotate\": [0, 0, 270] },\n    \"bb\": { \"at\": [0, 0, 0] },\n    \"r1\": { \"on\": { \"a\": \"bb.a5\" }, \"rotate\": [0, 0, 90] },",
         )
-        .replace("\"wires\": [", "\"wires\": [\n    [\"bb.c5\", \"bb.j5\"],");
+        .replace("\"wires\": [", "\"wires\": [\n    [\"bb.c5\", \"bb.j5\"],\n    [\"bb.a20\", \"bb.e20\"],");
     assert_ne!(broken, scene);
     fs::write(dir.join("scene.jsonc"), &broken).unwrap();
     fs::write(

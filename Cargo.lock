@@ -1002,6 +1002,7 @@ dependencies = [
  "orbe-mcu",
  "orbe-model",
  "orbe-net",
+ "orbe-scratch",
  "orbe-xtensa",
  "sha2",
 ]
@@ -1094,6 +1095,8 @@ dependencies = [
 name = "orbe-scratch"
 version = "1.0.0"
 dependencies = [
+ "miniz_oxide",
+ "sha2",
  "tempfile",
 ]
 
