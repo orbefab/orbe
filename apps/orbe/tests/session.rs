@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
+use sha2::Digest;
 use tempfile::TempDir;
 
 use harness::{Run, Runtime, gone, kill, kill_daemon, wait_scheduled, wait_until};
@@ -1108,9 +1109,12 @@ fn a_silent_crash_does_not_name_an_older_crash_log() {
 fn an_open_whose_every_process_dies_names_the_crash_log() {
     let dir = project("open\n");
     let runtime = Runtime::new();
-    let log = runtime.state("s2-1a2b3c4d").join("log");
+    let log = runtime
+        .sessions()
+        .join(folder(dir.path(), "s2"))
+        .join("log");
     let child = runtime
-        .command(dir.path(), &["open", "--session", "s2-1a2b3c4d"])
+        .command(dir.path(), &["open", "--session", "s2"])
         .env("ORBE_TEST_READ_DELAY", OPEN_READ_DELAY)
         .env("ORBE_TEST_LISTEN_WAIT", LISTEN_WAIT)
         .stdout(Stdio::piped())
@@ -1127,7 +1131,7 @@ fn an_open_whose_every_process_dies_names_the_crash_log() {
     assert_eq!(fs::read_to_string(path).unwrap(), "panic: dies\n");
     assert!(
         run.stderr.contains(&format!(
-            "error[session_crashed]: the process of session `s2-1a2b3c4d` ended before it answered `open`, 5 times\n  hint: its last output is in {path}\n"
+            "error[session_crashed]: the process of session `s2` ended before it answered `open`, 5 times\n  hint: its last output is in {path}\n"
         )),
         "{}",
         run.stderr
@@ -1671,6 +1675,24 @@ fn a_session_outlives_the_systemd_scope_it_was_opened_in() {
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
+/// A user bus that takes the call and never answers holds `open` up for a moment only, and
+/// the helper that asked it does not stay.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_silent_user_bus_does_not_stop_open() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    let bus = runtime.dir.path().join("bus");
+    let _silent = std::os::unix::net::UnixListener::bind(&bus).unwrap();
+    let address = format!("unix:path={}", bus.display());
+    let mut open = runtime.command(dir.path(), &["open"]);
+    let run = open.env("DBUS_SESSION_BUS_ADDRESS", address).output();
+    assert_eq!(Run::new(run.unwrap()).ok().stderr, "");
+    let pid = runtime.daemon();
+    let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"));
+    assert_eq!(children.unwrap(), "");
+}
+
 #[test]
 fn a_session_folder_that_is_a_symlink_is_refused_wherever_it_points() {
     let dir = project("open\n");
@@ -1748,15 +1770,18 @@ fn open_does_not_write_through_a_symlinked_log() {
     runtime.orbe(dir.path(), &["close", "--all"]).ok();
     let secret = dir.path().join("secret.txt");
     fs::write(&secret, "keep me\n").unwrap();
-    let log = runtime.state("plant-1a2b3c4d").join("log");
+    let log = runtime
+        .sessions()
+        .join(folder(dir.path(), "plant"))
+        .join("log");
     fs::create_dir_all(log.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&secret, &log).unwrap();
-    let run = runtime.orbe(dir.path(), &["open", "--session", "plant-1a2b3c4d"]);
+    let run = runtime.orbe(dir.path(), &["open", "--session", "plant"]);
     assert_eq!(run.code, 3, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         run.stderr,
         format!(
-            "error[io_error]: {shown} is a symlink, not the log of session `plant-1a2b3c4d`\n  hint: remove it with `rm {shown}`\n",
+            "error[io_error]: {shown} is a symlink, not the log of session `plant`\n  hint: remove it with `rm {shown}`\n",
             shown = log.display()
         )
     );
@@ -2049,7 +2074,7 @@ fn a_socket_path_past_the_system_limit_is_refused_before_anything_starts() {
     let runtime = Runtime::new();
     let long = runtime.dir.path().join("d".repeat(100));
     fs::create_dir(&long).unwrap();
-    let socket = long.join("orbe").join("s-1a2b3c4d").join("sock");
+    let socket = long.join("orbe").join(folder(dir.path(), "s")).join("sock");
     let expected = format!(
         "error[io_error]: the socket path {} is {} bytes, and the system takes at most 107\n  hint: use a shorter `--session` name, or set XDG_RUNTIME_DIR to a shorter folder\n",
         socket.display(),
@@ -2058,7 +2083,7 @@ fn a_socket_path_past_the_system_limit_is_refused_before_anything_starts() {
     for line in [&["open"][..], &["get", "@led1"]] {
         let run = Run::new(
             runtime
-                .command(dir.path(), &[line, &["--session", "s-1a2b3c4d"]].concat())
+                .command(dir.path(), &[line, &["--session", "s"]].concat())
                 .env("XDG_RUNTIME_DIR", &long)
                 .output()
                 .unwrap(),
@@ -2153,6 +2178,31 @@ fn one_session_name_in_two_projects_is_two_sessions() {
     assert_eq!(runtime.daemons(), [old.id()]);
     hand(two.path(), "close").ok();
     old.wait().unwrap();
+}
+
+/// How a name looks says nothing: one that ends as orbe's own do counts in its project. One
+/// orbe did make reaches its session from anywhere, and in its project after a crash too.
+#[test]
+fn only_a_name_orbe_made_reaches_another_project() {
+    let (one, two) = (project("open\n"), project("open\n"));
+    fs::copy(one.path().join("scene.jsonc"), one.path().join("b.jsonc")).unwrap();
+    let runtime = Runtime::new();
+    for dir in [&one, &two] {
+        let named = ["open", "--session", "fix-b310c8a2"];
+        runtime.orbe(dir.path(), &named).ok();
+    }
+    assert_eq!(runtime.daemons().len(), 2);
+    for dir in [&one, &two] {
+        runtime.orbe(dir.path(), &["close", "--all"]).ok();
+    }
+    runtime.orbe(one.path(), &["open", "b.jsonc"]).ok();
+    let own = runtime.sockets()[0].replace("/sock", "");
+    runtime
+        .orbe(two.path(), &["get", "@led1", "--session", &own])
+        .ok();
+    kill_daemon(&runtime);
+    let close = runtime.orbe(one.path(), &["close", "--session", &own]).ok();
+    assert!(close.stdout.starts_with("removed the socket"));
 }
 
 /// `close --all` closes the sessions of the project it runs in, named or not, and leaves those
@@ -2660,6 +2710,14 @@ fn the_test_stop_only_lowers_the_stop_and_a_refused_one_names_its_value() {
     runtime.orbe(dir.path(), &["close", "--session", "sm"]).ok();
 }
 
+/// The folder of the session a person names `name` in the project at `dir`.
+fn folder(dir: &Path, name: &str) -> String {
+    let dir = dir.canonicalize().unwrap();
+    let hash = sha2::Sha256::digest(dir.as_os_str().as_encoded_bytes());
+    let hash: String = hash[..4].iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{name}@{hash}")
+}
+
 fn session_files(runtime: &Runtime) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(runtime.sessions())
         .unwrap()
@@ -2766,7 +2824,10 @@ fn anything_but_a_file_at_the_log_is_refused_before_anything_starts() {
     let dir = project("open\n");
     let runtime = Runtime::new();
     runtime.orbe(dir.path(), &["close", "--all"]).ok();
-    let log = runtime.state("nf-1a2b3c4d").join("log");
+    let log = runtime
+        .sessions()
+        .join(folder(dir.path(), "nf"))
+        .join("log");
     fs::create_dir_all(log.parent().unwrap()).unwrap();
     for (what, remove, make) in [
         ("a folder", "rm -r", "mkdir"),
@@ -2779,21 +2840,21 @@ fn anything_but_a_file_at_the_log_is_refused_before_anything_starts() {
                 .unwrap()
                 .success()
         );
-        let run = runtime.orbe(dir.path(), &["open", "--session", "nf-1a2b3c4d"]);
+        let run = runtime.orbe(dir.path(), &["open", "--session", "nf"]);
         assert_eq!(
             (run.code, run.stdout.as_str(), run.stderr),
             (
                 3,
                 "",
                 format!(
-                    "error[io_error]: {shown} is {what}, not the log of session `nf-1a2b3c4d`\n  hint: remove it with `{remove} {shown}`\n",
+                    "error[io_error]: {shown} is {what}, not the log of session `nf`\n  hint: remove it with `{remove} {shown}`\n",
                     shown = log.display()
                 )
             ),
             "{what}"
         );
         assert!(runtime.daemons().is_empty(), "{what}");
-        assert_eq!(session_files(&runtime), ["nf-1a2b3c4d"], "{what}");
+        assert_eq!(session_files(&runtime), ["nf"], "{what}");
         let _ = fs::remove_dir(&log);
         let _ = fs::remove_file(&log);
     }

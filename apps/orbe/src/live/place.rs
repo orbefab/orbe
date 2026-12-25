@@ -93,14 +93,6 @@ impl Name {
         Some(*self == self.within(folder))
     }
 
-    /// Whether the name ends in a hash as orbe's own do, which already says its project. A date
-    /// is no hash.
-    fn ends_in_hash(&self) -> bool {
-        let end = self.name.rsplit_once('-').map_or("", |(_, end)| end);
-        let hex = |c: char| matches!(c, '0'..='9' | 'a'..='f');
-        end.len() == 8 && end.chars().all(hex) && end.parse::<u32>().is_err()
-    }
-
     pub fn as_str(&self) -> &str {
         &self.name
     }
@@ -176,12 +168,18 @@ impl Place {
         Ok(Place { dir })
     }
 
-    /// The session `name`, as a person gave it in the project at `folder`, reaches: the one of
-    /// that name in that project. A name orbe made reaches its session from anywhere, and so
-    /// does the name of one an orbe before 1.1 started, while it runs.
-    pub fn given(&self, name: Name, folder: &Path) -> Name {
-        let own = name.within(folder);
-        if !self.runs(&own) && (name.ends_in_hash() || self.runs(&name)) {
+    /// The session `name`, as a person gave it in the folder `cwd`, reaches: the one of that
+    /// name in the project there. A session orbe named, or one an orbe before 1.1 started, has
+    /// a folder with no project's hash, and its name reaches it from anywhere while it runs.
+    /// When it does not run, the name is still orbe's own where orbe gives it to the project,
+    /// to `opening`, the scene `open` names, or to the scene a crashed session left.
+    pub fn given(&self, name: Name, cwd: &Path, opening: Option<&str>) -> Name {
+        let own = name.within(project_folder(cwd));
+        let left = || fs::read_to_string(self.scene(&name)).ok();
+        let scene = opening.map(String::from).or_else(left);
+        let scene = scene.as_deref().map(|scene| Path::new(scene.trim_end()));
+        let orbes = |scene: Option<&Path>| Name::default_for(cwd, scene) == name;
+        if !self.runs(&own) && (self.runs(&name) || orbes(None) || orbes(scene)) {
             return name;
         }
         own

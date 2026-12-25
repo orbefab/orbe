@@ -737,7 +737,7 @@ impl Client {
             })?;
             let place = Place::find()
                 .map_err(|(message, hint)| refusal(name.as_str(), Code::IoError, message, hint))?;
-            let name = place.given(name, place::project_folder(Path::new(&cwd)));
+            let name = place.given(name, Path::new(&cwd), opening.filter(|s| !s.is_empty()));
             return Client::named(name, flag.is_some(), place, cwd);
         }
         let project = Name::default_for(Path::new(&cwd), None);

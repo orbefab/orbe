@@ -809,14 +809,16 @@ pub fn run(name: &Name) -> ExitCode {
 /// Moves this process into a systemd scope of its own. An app can run each agent in a scope,
 /// and systemd ends everything in it when the agent stops. The page outlives the agent, so
 /// `orbe close` and the waits above are what end a session. Where no user systemd answers,
-/// as in a container, the process stays where it started. The move follows the answer by a few
-/// ms, and a process that ended before it would leave its scope behind, so this waits for it.
+/// as in a container, the process stays where it started. So it does where the bus takes the
+/// call and never answers: `open` waits at most [`MOVE`] for this. The move follows the answer
+/// by a few ms, and a process that ended before it would leave its scope behind, so this waits
+/// for the move itself.
 #[cfg(target_os = "linux")]
 fn leave_scope(pid: u32) {
-    use std::process::{Command, Stdio};
+    use std::process::{Child, Command, Stdio};
     const MANAGER: &str = "org.freedesktop.systemd1";
     let scope = format!("orbe-{pid}.scope");
-    let asked = Command::new("busctl")
+    let Ok(mut asked) = Command::new("busctl")
         .args(["--user", "--timeout=1", "call", MANAGER])
         .args(["/org/freedesktop/systemd1", &format!("{MANAGER}.Manager")])
         .args(["StartTransientUnit", "ssa(sv)a(sa(sv))"])
@@ -826,17 +828,26 @@ fn leave_scope(pid: u32) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .spawn()
+    else {
+        return;
+    };
     let moved = || std::fs::read_to_string("/proc/self/cgroup").is_ok_and(|at| at.contains(&scope));
-    if asked.is_ok_and(|status| status.success()) {
-        for _ in 0..100 {
-            if moved() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(1));
-        }
+    let refused = |asked: &mut Child| match asked.try_wait() {
+        Ok(status) => status.is_some_and(|status| !status.success()),
+        Err(_) => true,
+    };
+    let until = wall() + MOVE;
+    while !moved() && !refused(&mut asked) && wall() < until {
+        thread::sleep(Duration::from_millis(1));
     }
+    let _ = asked.kill();
+    let _ = asked.wait();
 }
+
+/// The longest a start waits for its move into a scope, which takes some 20 ms.
+#[cfg(target_os = "linux")]
+const MOVE: Duration = Duration::from_millis(250);
 
 /// Exclusive hold of the session, for as long as `lock` is open. A lock another process holds
 /// is [`io::ErrorKind::WouldBlock`].
