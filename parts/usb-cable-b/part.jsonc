@@ -15,7 +15,7 @@
   "uses": { "usb-host-5v": "0.1.0", "capacitor-electrolytic-radial": "0.2.5" },
   "pins": { "VBUS": [1], "DM": [2], "DP": [3], "GND": [4] },
   "parts": {
-    // The bulk capacitor a host has on each port: USB 2.0 section 7.2.4.1, 120 uF at least.
+    // The bulk capacitor behind a host port. USB 2.0 asks for 120 uF per hub, and TI for 22 uF or more per port.
     "bulk": { "type": "capacitor-electrolytic-radial", "capacitance": "120u" },
     "host": { "type": "usb-host-5v" }, // the host port at the cable's far end
   },
