@@ -3,6 +3,7 @@ use crate::netlist::json::WireRating;
 use orbe_model::Time;
 use serde::Deserialize;
 
+use crate::chip::{sigmoid, softplus};
 use crate::diagnostic::Diagnostic;
 use crate::element::{Observed, OwnedCapacitor, OwnedInductor, TWO_PIN, Update};
 use crate::mna::{Probe, Stamp, Unknowns};
@@ -15,7 +16,6 @@ use crate::netlist::json::{
 use crate::netlist::{
     Conduction, Kind, LevelField, NetId, Schedule, Serial, SerialField, Value, Waveform,
 };
-use crate::chip::{sigmoid, softplus};
 use crate::newton::{RELTOL, Side, VNTOL};
 
 /// Voltage source, with an optional series resistance. With none, `V(p) - V(n) = voltage`.
@@ -139,15 +139,19 @@ pub(crate) fn resolve_voltage_source(
         Some(ratings) => resolve_rating(part_ref, "ratings.current", "A", ratings.current, out),
     };
     match (pins, voltage, series_resistance, current_limit, max_current) {
-        (Some(pins), Some(voltage), Some(series_resistance), Some(current_limit), Some(max_current)) => {
-            Some(VoltageSource {
-                pins,
-                voltage,
-                series_resistance,
-                current_limit,
-                max_current,
-            })
-        }
+        (
+            Some(pins),
+            Some(voltage),
+            Some(series_resistance),
+            Some(current_limit),
+            Some(max_current),
+        ) => Some(VoltageSource {
+            pins,
+            voltage,
+            series_resistance,
+            current_limit,
+            max_current,
+        }),
         _ => None,
     }
 }
