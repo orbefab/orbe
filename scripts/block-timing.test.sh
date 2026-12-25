@@ -102,8 +102,9 @@ note() { awk -F'\t' -v id="$1" '$1 == id { print $10 }' "$work/table"; }
 cell() { awk -F'\t' -v id="$1" -v n="$2" '$1 == id { print $n }' "$work/table"; }
 
 # With no delay a Block plays at about the ruler's speed, so its scaled speed is near the floors'
-# ruler of 100, far above a floor of 50. A Block whose 100 ms sleep 10 ms longer plays about 4
-# times slower than the ruler, so its scaled speed is far below.
+# ruler of 100, far above a floor of 50. A Block whose 100 ms sleep 30 ms longer sleeps 11 times
+# as long as the ruler, so its scaled speed stays below the bar even when starting a step's
+# processes takes 300 ms.
 floors="# floors\nruler $version 100\na 50 50\nb 50 50\n"
 
 unset TIMED_NS
@@ -133,10 +134,10 @@ export TIMED_NS=200000000
 [[ $(row b) == "1 passed ok" ]] || fail "a stall in one time ran again: $(row b)"
 awk -v s="$(cell b 5)" 'BEGIN { exit !(s < 0.4) }' || fail "the stalled time decided: $(cell b 5) s"
 
-[[ $(timing "$floors" 'b 0.01 0\n' '') == 0 ]] || fail "a miss its rerun made up failed: $(cat "$work/log")"
+[[ $(timing "$floors" 'b 0.03 0\n' '') == 0 ]] || fail "a miss its rerun made up failed: $(cat "$work/log")"
 [[ $(row b) == "2 passed ok" ]] || fail "a miss did not run twice: $(row b)"
 
-[[ $(timing "$floors" 'b 0.01 0.01\n' '') == 1 ]] || fail "a Block slow in both runs passed"
+[[ $(timing "$floors" 'b 0.03 0.03\n' '') == 1 ]] || fail "a Block slow in both runs passed"
 [[ $(row b) == "2 passed slow" ]] || fail "a slow Block reads $(row b)"
 grep -q 'b slow' "$work/log" || fail "the log does not name the slow Block: $(cat "$work/log")"
 
@@ -225,12 +226,12 @@ rm -rf "$repo/.scratch"
 
 # A slower machine, each step sleeping 0.01 s more in place of 0.005 s, plays the ruler and the
 # Block slower alike, and passes. A slower engine plays the Block alone that much slower, about
-# 0.6 of the ruler's pace with the 3 ms every step sleeps, and fails the 0.75 bar.
+# 0.45 of the ruler's pace with the 3 ms every step sleeps, and fails the 0.75 bar.
 scaled="# floors\nruler $version 20\na 20 20\nb 20 20\n"
 ruler='nano-button-led 0.005\ndevkitc-button-led 0.005\n'
 [[ $(timing "$scaled" "${ruler//0.005/0.01}a 0.01\nb 0.01\n" '') == 0 ]] ||
   fail "a slower machine failed: $(cat "$work/log") $(cat "$work/table")"
-[[ $(timing "$scaled" "${ruler}a 0.005\nb 0.01 0.01\n" '') == 1 ]] || fail "a slower engine passed"
+[[ $(timing "$scaled" "${ruler}a 0.005\nb 0.015 0.015\n" '') == 1 ]] || fail "a slower engine passed"
 [[ $(row a) == "1 passed ok" && $(row b) == "2 passed slow" ]] ||
   fail "a Block at the ruler's pace and a slower one read $(row a), $(row b)"
 
