@@ -657,6 +657,8 @@ pub fn run(name: &Name) -> ExitCode {
     }
     drop(log);
     install_crash_hook(place.crashed(name, pid), log_path.clone());
+    #[cfg(target_os = "linux")]
+    leave_scope(pid);
 
     let socket = match place.socket(name) {
         Ok(socket) => socket,
@@ -790,6 +792,38 @@ pub fn run(name: &Name) -> ExitCode {
     drop(lock);
     remove_state_if_empty(&place.state(name));
     ExitCode::SUCCESS
+}
+
+/// Moves this process into a systemd scope of its own. An app can run each agent in a scope,
+/// and systemd ends everything in it when the agent stops. The page outlives the agent, so
+/// `orbe close` and the waits above are what end a session. Where no user systemd answers,
+/// as in a container, the process stays where it started. The move follows the answer by a few
+/// ms, and a process that ended before it would leave its scope behind, so this waits for it.
+#[cfg(target_os = "linux")]
+fn leave_scope(pid: u32) {
+    use std::process::{Command, Stdio};
+    const MANAGER: &str = "org.freedesktop.systemd1";
+    let scope = format!("orbe-{pid}.scope");
+    let asked = Command::new("busctl")
+        .args(["--user", "--timeout=1", "call", MANAGER])
+        .args(["/org/freedesktop/systemd1", &format!("{MANAGER}.Manager")])
+        .args(["StartTransientUnit", "ssa(sv)a(sa(sv))"])
+        .args([&scope, "fail", "2"])
+        .args(["PIDs", "au", "1", &pid.to_string()])
+        .args(["CollectMode", "s", "inactive-or-failed", "0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let moved = || std::fs::read_to_string("/proc/self/cgroup").is_ok_and(|at| at.contains(&scope));
+    if asked.is_ok_and(|status| status.success()) {
+        for _ in 0..100 {
+            if moved() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 /// Exclusive hold of the session, for as long as `lock` is open. A lock another process holds

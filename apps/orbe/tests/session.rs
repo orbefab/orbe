@@ -14,7 +14,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -1626,6 +1626,62 @@ fn a_playing_session_outlives_its_idle_timeout() {
         "play ran past the idle timeout: {paused}"
     );
     wait_until("the paused process ends", || runtime.daemons().is_empty());
+}
+
+/// An app that runs each agent in a systemd scope ends everything in it with the agent.
+#[test]
+fn a_session_outlives_the_systemd_scope_it_was_opened_in() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    let cgroup = |pid: &str| fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
+    // With no bus to a user systemd, a session starts as before, where its command ran.
+    let mut open = runtime.command(dir.path(), &["open"]);
+    let run = Run::new(
+        open.env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        (run.ok().stderr, cgroup("self")),
+        (String::new(), cgroup(&runtime.daemon().to_string()))
+    );
+    runtime.orbe(dir.path(), &["close"]).ok();
+
+    let unit = format!("orbe-test-agent-{}.scope", std::process::id());
+    let scope = |args: &[&str]| {
+        let mut command = Command::new("systemd-run");
+        command.args(["--user", "--scope", "-q", "--collect"]);
+        command.args(args).current_dir(dir.path());
+        command
+    };
+    let answers = scope(&["true"]).output();
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
+        || !answers.is_ok_and(|run| run.status.success())
+    {
+        eprintln!("skipped: no user systemd answers here");
+        return;
+    }
+    let inner = format!(
+        "XDG_RUNTIME_DIR='{}' '{}' open && exec sleep 60",
+        runtime.dir.path().display(),
+        env!("CARGO_BIN_EXE_orbe")
+    );
+    let mut agent = scope(&["--unit", &unit, "sh", "-c", &inner])
+        .spawn()
+        .unwrap();
+    wait_until("the scene is open", || {
+        runtime.orbe(dir.path(), &["snapshot"]).code == 0
+    });
+    let pid = runtime.daemon().to_string();
+    let own = cgroup(&pid);
+    assert!(own.ends_with(&format!("/orbe-{pid}.scope\n")), "{own}");
+    let stop = Command::new("systemctl")
+        .args(["--user", "stop", &unit])
+        .status();
+    assert!(stop.unwrap().success());
+    agent.wait().unwrap();
+    runtime.orbe(dir.path(), &["snapshot"]).ok();
+    runtime.orbe(dir.path(), &["close"]).ok();
 }
 
 #[test]
