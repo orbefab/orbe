@@ -52,6 +52,10 @@ pub(crate) const SENT: [&str; 7] = [
     "press", "release", "play", "pause", "set", "get", "snapshot",
 ];
 
+/// What a page sends when a hand lets go of what it dragged. No command of the CLI does it, and
+/// it changes nothing: it tells the log of a project where the drag ended.
+pub const LET_GO: &str = "let_go";
+
 /// A message's `type`: a type with the one value `$name`.
 macro_rules! tag {
     ($tag:ident, $name:literal) => {
@@ -84,6 +88,10 @@ pub(crate) struct SceneMessage<'a> {
     /// folder, such as a Block a page runs itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<&'a str>,
+    /// The command that opens this scene again from its project's folder, such as `orbe open
+    /// --headed`. Absent for a scene no `orbe` opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reopen: Option<&'a str>,
     channels: &'a Channels,
     /// Each world quantity the scene declares, in table order, which each frame's `world`
     /// follows. Absent when the scene declares none.
@@ -105,6 +113,7 @@ pub(crate) struct SceneMessage<'a> {
 pub(crate) fn scene_message(
     session: &str,
     project: Option<&str>,
+    reopen: Option<&str>,
     channels: &Channels,
     world: &[WorldQuantity],
     params: &[LiveParam],
@@ -114,6 +123,7 @@ pub(crate) fn scene_message(
         r#type: SceneTag::Tag,
         session,
         project,
+        reopen,
         channels,
         world,
         params,
@@ -416,7 +426,7 @@ pub struct TestedList {
     pub lines: Vec<String>,
 }
 
-/// The session ended, with why, such as `` `orbe close` ended the session``. Nothing follows.
+/// The session ended, with why, such as ``It was closed with `orbe close`.`` Nothing follows.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub(crate) struct ClosedMessage<'a> {
@@ -488,6 +498,10 @@ pub fn answer(live: &mut Live, text: &str) -> (Reply, Value) {
     answer_to(live, text, |_, _| {})
 }
 
+fn lets_go(text: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|message| message["cmd"] == LET_GO)
+}
+
 /// [`answer`], with `ran` told of the command and its reply.
 fn answer_to(live: &mut Live, text: &str, ran: impl FnOnce(&Command, &Reply)) -> (Reply, Value) {
     let (id, command) = command(text);
@@ -497,6 +511,7 @@ fn answer_to(live: &mut Live, text: &str, ran: impl FnOnce(&Command, &Reply)) ->
             ran(&command, &reply);
             reply
         }
+        Err(_) if lets_go(text) => live.report(Data::None),
         Err(error) => live.refuse(error),
     };
     let message = ReplyMessage {
@@ -640,7 +655,7 @@ pub fn part_layout(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Layout, St
     let view = orbe_scene::view(&files, Path::new("scene.jsonc"))
         .map_err(|found| orbe_scene::Diagnostic::list(&found))?;
     Ok((
-        scene_message(id, None, &Channels::default(), &[], &[], &view),
+        scene_message(id, None, None, &Channels::default(), &[], &[], &view),
         models_of(&view),
     ))
 }
@@ -654,7 +669,7 @@ pub fn layout_scene(files: &Files, path: &Path) -> Result<Layout, String> {
     let view =
         orbe_scene::view(files, path).map_err(|found| orbe_scene::Diagnostic::list(&found))?;
     Ok((
-        scene_message("sheet", None, &Channels::default(), &[], &[], &view),
+        scene_message("sheet", None, None, &Channels::default(), &[], &[], &view),
         models_of(&view),
     ))
 }

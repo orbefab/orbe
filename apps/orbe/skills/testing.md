@@ -1,6 +1,6 @@
 # orbe: testing
 
-Load this for a test file, the build verdict, accepting a warning, when a step or a set lands, a session, its page or a session error. `orbe skills get core` has the check loop and one test.
+Load this for a test file, the build verdict, accepting a warning, when a step or a set lands, a session or its page. `orbe skills get core` has the check loop and one test.
 
 ## Test files
 
@@ -44,7 +44,7 @@ A test that provokes a warning on purpose has `expect warning <code> @<pin>`, fo
 
 A choice the maker made is accepted on the scene's part, as `"accept": [{ "warning": "rating.voltage", "pin": "VCC", "why": "<the maker's reason>", "up_to": "5.25V" }]`. `pin` is what the warning prints after the part's name, such as `D13` or `red.i`. It never covers a pin the scene wires to it. A reading past `up_to` is a problem again. An accepted warning prints `accepted` and passes `expect no diagnostics`.
 
-`orbe test` ends with one verdict per scene. `clean` means an `expect` or a `step --until` read all that lights, shows, moves, sounds or switches, with no failed or timed-out test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. `led1 never checked` names an unread part. Offer the user to test the parts named so. An input no test drove and a board's own accept stay clean.
+`orbe test` ends with one verdict per scene. `clean` means an `expect` or a `step --until` read all that lights, shows, moves, sounds or switches, with no failed or timed-out test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. `led1 never checked` names an unread part. Offer the user to test those parts. An input no test drove and a board's own accept stay clean.
 
 `not fully checked` says orbe left something out, such as a wired part with no model, or a sketch the run was too short to start. Tell the user what those lines name. A `seen` line is a fact, such as an LED that only saw reverse voltage. A `project` line names a part from outside a catalog, with how many of its values are estimates. The last line gives the hashes it judged. `orbe sheet` opens with the last verdict. In `--json`, `data.verdicts` holds each fact as a field.
 
@@ -65,11 +65,11 @@ A catalog switch bounces after each `press` and `release`, for the `bounce` its 
 
 ## Sessions
 
-`orbe open` starts a background process, and later commands talk to it. It ends on `orbe close`, or after 1 hour with no command while it is not playing. A page does not keep it alive.
+`orbe open` starts a background process, and later commands talk to it. It runs on after you finish. It ends on `orbe close`, 10 minutes after the last page and the last command, or after 1 hour with no command unless a page shows it playing.
 
-The session name comes from the project folder, the nearest one up with `orbe.jsonc`, else with `scene.jsonc`, so its `tests/` shares it. Outside a project it comes from the git repository's root, else the current folder. Another scene opened there gets a session of its own, and a command with no `--session` reaches the scene opened last. `--session <name>`, or `ORBE_SESSION=<name>`, picks another. `orbe close --all` closes this project's sessions and names those of other projects.
+The session name comes from the project folder, the nearest one up with `orbe.jsonc`, else with `scene.jsonc`, so its `tests/` shares it. Outside a project it comes from the git repository's root, else the current folder. Another scene opened there gets a session of its own, and a command with no `--session` reaches the scene opened last. `--session <name>`, or `ORBE_SESSION=<name>`, picks another by a name that counts in this project only. `orbe close --all` closes this project's sessions and names those of other projects.
 
-To test by hand while someone watches, run `orbe open --session fan-hand`, then put `--session fan-hand` on every command. One without it reaches the watched session. All projects share these names, so put the project's name in it. The two share no time or inputs. Each keeps the build it opened until its own `orbe open`, so try edits in the second and reload the watched one once. End with `orbe close --session fan-hand`.
+To test by hand while someone watches, run `orbe open --session hand`, then put `--session hand` on every command. One without it reaches the watched session. The two share no time or inputs. Each keeps the build it opened until its own `orbe open`, so try edits in the second and reload the watched one once. End with `orbe close --session hand`.
 
 A command sent while a `step` runs waits for it. Ctrl-C during a long `step` stops it, and the session stays paused where it got.
 

@@ -4,27 +4,28 @@ orbe simulates a circuit and the firmware on its microcontroller. `orbe <command
 
 ## Rules
 
-- For a part, run `orbe part <id>`. It prints the pins, params, ratings and what it does not simulate.
+- For a part, run `orbe part <id>`. It prints pins, params, ratings and what it does not simulate.
 - If orbe cannot simulate or check what was asked, stop and say what is not simulated and why. A test that checks only text the firmware prints about itself does not prove the circuit works. Expect a pin, an LED or another output.
-- Show first. When a person is there, run `orbe open --headed` at the first clean `orbe check` with built firmware, then `orbe play`, only then test. In an app with its own browser pane, add `--no-browser`, open the address there, bring the pane forward, then play. Else add it only in a script or a remote shell. The address holds a local key, so give it only to this machine's user.
-- Leave the watched session playing. Never step, pause or close it. Test with `orbe test`, or by hand in a second session, with `--session <project>-hand` on every command. Close that one at the end.
-- After an edit, `orbe open` reloads the scene and firmware on a fresh chip, at t = 0 and the same address. Then `orbe play`. Never `orbe close` to refresh or restart.
+- Show first. When a person is there, run `orbe open --headed` at the first clean `orbe check` with built firmware, then `orbe play`, only then test. In an app with its own browser pane, add `--no-browser`, open the address there, bring the pane forward, then play. Else add it only in a script or remote shell. The address holds a local key, so give it only to this machine's user.
+- Leave the watched session playing. Never step, pause or close it. Test with `orbe test`, or by hand in a second session, with `--session hand` on every command. Close that one at the end.
+- After an edit, `orbe open` reloads the scene and firmware on a fresh chip, at t = 0 and the same address. Then `orbe play`. Never `orbe close` to restart.
 - Write the person one plain line when something is ready to look at and one before a long wait, not one a minute.
-- Quote only numbers orbe printed, never an invented one.
+- Quote only numbers orbe printed.
+- If a person asks for a log of the work, run `orbe log on`.
 - Never design a damage case, a part past its absolute maximum, unasked. When the scene holds one, say so first, with the fix.
-- Never change the circuit or the firmware to make orbe faster.
+- Never change the circuit or firmware to make orbe faster.
 - Add an `accept` only for a choice the maker made, with their reason. Never to pass a test.
 
 ## Commands and the check loop
 
-`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that work. When the user names a Block, start from it, keep what fits and say what you changed. Otherwise start from one only when it is close and the user did not ask to build from parts, and say which. If nothing has to change, edit nothing. Show it, run `orbe test` and `orbe sheet`, then make the build page. Once you change it, rewrite its `README.md`. Its `firmware/NOTICE` describes the shipped build, not yours. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet --out sheet.md` before the user buys parts. When it passes and a person will build it, load `orbe skills get instructions`, make the page, and give its path with the parts to buy.
+`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that work. When the user names a Block, start from it, keep what fits and say what you changed. Otherwise start from one only when it is close and the user did not ask to build from parts, and say which. If nothing has to change, edit nothing. Show it, run `orbe test` and `orbe sheet`, then make the build page. After a change, rewrite its `README.md`. Its `firmware/NOTICE` describes the shipped build, not yours. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet --out sheet.md` before the user buys parts. When it passes and a person will build it, load `orbe skills get instructions`, make the page, and give its path with the parts to buy.
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |
 | Scene or layout | `orbe check`, then `orbe lint`. `orbe nets` lists each net and its pins. | What the firmware does |
 | Firmware | Rebuild, then `orbe test`, or `orbe open`, `step`, `get` and `expect` in a session nobody watches | The layout, unless you can see the page, or a pin or peripheral listed as not simulated |
 
-Before hand-back, run `orbe play` and paste the address if a page is open, else run `orbe close`. Leave no background loop running.
+Before hand-back, run `orbe play` and paste the address if a page is open, else `orbe close`. Leave no background loop running.
 End short, with what you made, what to press or turn, what was tested and what was not. Offer the build page if you made none.
 
 ## Worked example
@@ -117,7 +118,7 @@ A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` a
 
 ## Troubleshooting
 
-An error prints `error[<code>]: <message>` and usually a `hint:`. Do what the hint says. Exit codes: 0 ok, 1 failed, 2 usage, 3 file or system.
+An error prints `error[<code>]: <message>` and usually a `hint:`. Follow it. Exit codes: 0 ok, 1 failed, 2 usage, 3 file or system.
 
 | You see | What to do |
 | --- | --- |

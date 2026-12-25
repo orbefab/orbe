@@ -163,7 +163,7 @@ export interface Channels {
   readonly touch?: readonly (Ref | null)[];
 }
 
-/** The session ended, with why, such as `` `orbe close` ended the session``. Nothing follows. */
+/** The session ended, with why, such as ``It was closed with `orbe close`.`` Nothing follows. */
 export interface ClosedMessage {
   readonly reason: string;
   readonly type: "closed";
@@ -181,7 +181,10 @@ export type Command =
   | { readonly cmd: "pause" }
   | { readonly cmd: "set"; readonly quantity: WorldName; readonly value: WorldValue }
   /** A part's live param, such as `@pot1.position`, as `orbe set @pot1.position 0.8`. */
-  | { readonly cmd: "set"; readonly ref: Ref; readonly rest?: number; readonly value: ParamValue }
+  | { readonly cmd: "set"; readonly drag?: number; readonly ref: Ref; readonly rest?: number; readonly value: ParamValue }
+  /** The hand let go of what it dragged, and the circuit has the drag's last value. It changes
+   * nothing. */
+  | { readonly cmd: "let_go" }
   /** Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
    * --json` prints. */
   | { readonly cmd: "get"; readonly ref: Ref }
@@ -382,6 +385,9 @@ export type SceneMessage = View & {
   /** The project's name, the folder that holds the scene file. Absent for a scene with no
    * folder, such as a Block a page runs itself. */
   readonly project?: string;
+  /** The command that opens this scene again from its project's folder, such as `orbe open
+   * --headed`. Absent for a scene no `orbe` opened. */
+  readonly reopen?: string;
   readonly session: string;
   readonly type: "scene";
   /** Each world quantity the scene declares, in table order, which each frame's `world` follows.

@@ -32,6 +32,7 @@ export function commandLine(command: Command): string {
       return `release ${command.ref}`;
     case "play":
     case "pause":
+    case "let_go":
       return command.cmd;
     case "set":
       return `set ${"ref" in command ? command.ref : command.quantity} ${command.value}`;

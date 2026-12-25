@@ -18,6 +18,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { X } from "lucide-react";
+import { ClosedCard } from "./closed";
 import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import type { CameraMode } from "./camera-frame";
@@ -1042,7 +1043,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       ) : null}
       {closed === null ? null : (
         <div className="absolute inset-0 z-40 grid place-items-center bg-orbe-ground/80 p-4 text-center font-orbe text-base text-orbe-fg" data-testid="closed">
-          {`the session ended: ${closed}`}
+          {scene?.reopen === undefined ? `the session ended: ${closed}` : <ClosedCard reason={closed} reopen={scene.reopen} />}
         </div>
       )}
       {preview === null ? null : (

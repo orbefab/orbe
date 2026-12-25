@@ -1,0 +1,15 @@
+{
+  "name": "orbe",
+  "displayName": "orbe",
+  "version": "1.0.0",
+  "description": "Build and test a hardware project in simulation, before you buy parts.",
+  "author": { "name": "Orbefab", "url": "https://orbefab.com" },
+  "homepage": "https://orbefab.com/orbe/",
+  "repository": "https://github.com/orbefab/orbe",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["hardware", "simulator", "arduino", "esp32", "firmware", "electronics"],
+  "icon": "./assets/logo.png",
+  "documentationUrl": "https://orbefab.com/orbe/",
+  "supportUrl": "https://github.com/orbefab/orbe/issues",
+  "privacyPolicyUrl": "https://orbefab.com/orbe/#privacy"
+}

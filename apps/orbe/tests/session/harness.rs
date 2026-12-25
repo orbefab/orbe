@@ -61,6 +61,7 @@ impl Runtime {
             .env("XDG_RUNTIME_DIR", self.dir.path())
             .env_remove("ORBE_SESSION")
             .env_remove("ORBE_TEST_IDLE_TIMEOUT")
+            .env_remove("ORBE_TEST_LEFT_TIMEOUT")
             .env_remove("ORBE_TEST_LISTEN_WAIT")
             .env_remove("ORBE_TEST_STEP_BUDGET")
             .env_remove("ORBE_TEST_STEP_PROGRESS")
@@ -130,6 +131,27 @@ impl Runtime {
         self.dir.path().join("orbe")
     }
 
+    /// The folder of the session `name`. A name a person gave has `@` and its project's hash
+    /// behind it there, once the session is there or beside another of its project.
+    pub fn state(&self, name: &str) -> PathBuf {
+        let folders = fs::read_dir(self.sessions())
+            .into_iter()
+            .flatten()
+            .flatten();
+        let names = folders.filter_map(|entry| entry.file_name().into_string().ok());
+        let names: Vec<String> = names.collect();
+        let at = format!("{name}@");
+        let own = names.iter().find(|n| n.starts_with(&at)).cloned();
+        let beside = || {
+            names
+                .iter()
+                .find_map(|n| Some(at.clone() + n.split_once('@')?.1))
+        };
+        self.sessions()
+            .join(own.or_else(beside).unwrap_or(name.to_string()))
+    }
+
+    /// Each session's name with `/sock`, without the project it counts in.
     pub fn sockets(&self) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(self.sessions())
             .map(|entries| {
@@ -137,6 +159,7 @@ impl Runtime {
                     .filter_map(|entry| {
                         let entry = entry.ok()?;
                         let name = entry.file_name().into_string().ok()?;
+                        let name = name.split('@').next()?;
                         entry
                             .path()
                             .join("sock")

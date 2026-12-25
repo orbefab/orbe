@@ -251,10 +251,13 @@ mod tests {
     }
 
     #[test]
-    fn every_orbe_command_in_the_skills_and_the_stub_parses() {
-        let stub = include_str!("../../../skills/orbe/SKILL.md");
+    fn every_orbe_command_in_the_skills_and_the_stubs_parses() {
+        let stubs = [
+            include_str!("../../../skills/orbe/SKILL.md"),
+            include_str!("../../../plugin/skills/orbe/SKILL.md"),
+        ];
         let mut seen = 0;
-        for text in SKILLS.iter().map(|skill| skill.text()).chain([stub]) {
+        for text in SKILLS.iter().map(|skill| skill.text()).chain(stubs) {
             for line in command_lines(text) {
                 check_line(&line);
                 seen += 1;
