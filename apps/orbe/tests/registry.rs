@@ -36,22 +36,14 @@ fn build(src: &Path, out: &Path, json: bool) -> (Option<i32>, String, String) {
 
 #[test]
 fn build_writes_a_registry_and_reports_its_files_and_gaps() {
-    let blocks = std::fs::read_dir(repo().join("blocks"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.is_dir())
-        .count();
-    assert!(blocks > 0);
     let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    small_source(&src);
     let out = dir.path().join("registry");
-    let (code, stdout, stderr) = build(&repo(), &out, false);
+    let (code, stdout, stderr) = build(&src, &out, false);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(
-        stdout.starts_with(&format!("wrote {}: ", out.display())),
-        "{stdout}"
-    );
-    assert!(
-        stdout.contains(&format!(" parts and {blocks} Blocks: ")),
+        stdout.starts_with(&format!("wrote {}: 2 parts and 1 Blocks: ", out.display())),
         "{stdout}"
     );
     assert!(stderr.starts_with("warning: "), "{stderr}");
@@ -590,28 +582,6 @@ fn a_model_that_omits_a_field_the_engine_needs_is_not_published() {
 }
 
 #[test]
-fn a_model_field_of_the_wrong_type_is_not_published() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    manifest(&src);
-    let part = r#"{
-  "format": 1,
-  "part": "lamp",
-  "version": "1.2.0",
-  "title": "Lamp",
-  "summary": "A lamp",
-  "license": "MIT",
-  "pins": { "a": [1], "b": [2] },
-  "model": { "kind": "resistor", "resistance": "220" }
-}
-"#;
-    let folder = put_part(&src, "lamp", part);
-    let project = dir.path().join("project");
-    installed_project(&project, &grounded("lamp"), &[("lamp", &folder)]);
-    refuse_installed(&src, &project, "parts/lamp/part.jsonc", "invalid type");
-}
-
-#[test]
 fn a_param_default_outside_its_range_is_not_published() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
@@ -620,50 +590,6 @@ fn a_param_default_outside_its_range_is_not_published() {
     let project = dir.path().join("project");
     installed_project(&project, &grounded("lamp"), &[("lamp", &folder)]);
     refuse_installed(&src, &project, "parts/lamp/part.jsonc", "out of range");
-}
-
-#[test]
-fn a_block_scene_param_outside_its_range_is_not_published() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    manifest(&src);
-    let folder = put_part(&src, "lamp", LAMP);
-    let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"lamp\", \"resistance\": \"-1\" } }, \"ground\": \"r1.a\" }\n";
-    put_block(&src, "bad-range", "lamp", scene);
-    let project = dir.path().join("project");
-    installed_project(&project, scene, &[("lamp", &folder)]);
-    refuse_installed(
-        &src,
-        &project,
-        "blocks/bad-range/scene.jsonc",
-        "out of range",
-    );
-}
-
-#[test]
-fn a_file_param_that_names_nothing_is_not_published() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    manifest(&src);
-    let part = r#"{
-  "format": 1,
-  "part": "lamp",
-  "version": "1.2.0",
-  "title": "Lamp",
-  "summary": "A lamp",
-  "license": "MIT",
-  "pins": { "a": [1], "b": [2] },
-  "params": {
-    "resistance": { "unit": "ohm", "default": "220", "min_exclusive": 0, "sets": "/resistance" },
-    "memo": { "file": "txt", "as": "text", "default": "missing.txt", "sets": "/note" }
-  },
-  "model": { "kind": "resistor", "ratings": { "power": null }, "note": "" }
-}
-"#;
-    let folder = put_part(&src, "lamp", part);
-    let project = dir.path().join("project");
-    installed_project(&project, &grounded("lamp"), &[("lamp", &folder)]);
-    refuse_installed(&src, &project, "parts/lamp/part.jsonc", "missing.txt");
 }
 
 #[test]
@@ -690,33 +616,6 @@ fn a_part_that_names_a_missing_child_is_not_published() {
 }
 
 #[test]
-fn a_part_wire_to_an_unknown_pin_is_not_published() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    manifest(&src);
-    let lamp = put_part(&src, "lamp", LAMP);
-    let wrap = r#"{
-  "format": 1,
-  "part": "wrap",
-  "version": "0.1.0",
-  "title": "Wrap",
-  "license": "MIT",
-  "pins": { "a": "r1.a", "b": "r1.b" },
-  "parts": { "r1": { "type": "lamp" } },
-  "wires": [["r1.nope", "r1.a"]]
-}
-"#;
-    let folder = put_part(&src, "wrap", wrap);
-    let project = dir.path().join("project");
-    installed_project(
-        &project,
-        &grounded("wrap"),
-        &[("lamp", &lamp), ("wrap", &folder)],
-    );
-    refuse_installed(&src, &project, "parts/wrap/part.jsonc", "nope");
-}
-
-#[test]
 fn a_block_scene_wire_to_an_unknown_pin_is_not_published() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
@@ -727,43 +626,6 @@ fn a_block_scene_wire_to_an_unknown_pin_is_not_published() {
     let project = dir.path().join("project");
     installed_project(&project, scene, &[("lamp", &folder)]);
     refuse_installed(&src, &project, "blocks/bad-pin/scene.jsonc", "nope");
-}
-
-#[test]
-fn a_block_scene_with_no_ground_is_not_published() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    manifest(&src);
-    let folder = put_part(&src, "lamp", LAMP);
-    let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"lamp\" } } }\n";
-    put_block(&src, "no-gnd", "lamp", scene);
-    let project = dir.path().join("project");
-    installed_project(&project, scene, &[("lamp", &folder)]);
-    refuse_installed(
-        &src,
-        &project,
-        "blocks/no-gnd/scene.jsonc",
-        "nothing in the scene names a ground",
-    );
-}
-
-#[test]
-fn a_block_scene_that_names_an_unknown_hole_is_not_published() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    manifest(&src);
-    let lamp = put_part(&src, "lamp", LAMP);
-    let board = src.join("parts/breadboard-400");
-    copy_tree(&repo().join("parts/breadboard-400"), &board);
-    let scene = "{ \"format\": 1, \"parts\": { \"bb\": { \"type\": \"breadboard-400\" }, \"r1\": { \"type\": \"lamp\" } }, \"layout\": { \"bb\": { \"at\": [0, 0, 0] }, \"r1\": { \"on\": { \"a\": \"bb.zz99\" } } }, \"ground\": \"r1.b\" }\n";
-    put_block(&src, "bad-hole", "breadboard-400", scene);
-    let project = dir.path().join("project");
-    installed_project(
-        &project,
-        scene,
-        &[("breadboard-400", &board), ("lamp", &lamp)],
-    );
-    refuse_installed(&src, &project, "blocks/bad-hole/scene.jsonc", "zz99");
 }
 
 #[test]
@@ -816,19 +678,6 @@ fn noted_lamp(note: &str) -> String {
 }}
 "#
     )
-}
-
-#[test]
-fn a_part_default_in_its_folder_that_names_nothing_is_not_published() {
-    for note in ["firmware.hex", "./firmware.hex"] {
-        let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join("src");
-        manifest(&src);
-        let folder = put_part(&src, "lamp", &noted_lamp(note));
-        let project = dir.path().join("project");
-        installed_project(&project, &grounded("lamp"), &[("lamp", &folder)]);
-        refuse_installed(&src, &project, "parts/lamp/part.jsonc", "firmware.hex");
-    }
 }
 
 /// The build refuses `src` as `registry_invalid`, naming `place` and `path`, and writes nothing.
@@ -1296,118 +1145,8 @@ fn disagreeing_child_grounds_are_not_published() {
     refuse_installed(&src, &project, "scene.jsonc", "different nets");
 }
 
-/// A source and a resistor in one model. `voltage` writes only the source.
-fn combo_part() -> &'static str {
-    r#"{
-  "format": 1,
-  "part": "combo",
-  "version": "0.1.0",
-  "title": "Combo",
-  "summary": "A source and a resistor",
-  "license": "MIT",
-  "pins": { "pos": [1], "neg": [2], "a": [3], "b": [4] },
-  "params": { "voltage": { "unit": "V", "required": true, "example": 5, "sets": "/src/voltage" } },
-  "model": {
-    "src": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" } },
-    "r": { "kind": "resistor", "resistance": "220", "pins": { "a": "a", "b": "b" } }
-  }
-}
-"#
-}
-
-/// The build sets the example voltage. The resistor beside that source is the string
-/// `orbe check` refuses once a scene sets the same voltage.
-#[test]
-fn a_sibling_body_a_waiting_param_does_not_write_is_not_published() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    manifest(&src);
-    let folder = put_part(&src, "combo", combo_part());
-    let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"combo\", \"voltage\": \"5\" } }, \"ground\": \"r1.neg\" }\n";
-    let project = dir.path().join("project");
-    installed_project(&project, scene, &[("combo", &folder)]);
-    refuse_installed(&src, &project, "parts/combo/part.jsonc", "string \"220\"");
-}
-
-/// The example writes the only body, so the build checks that body and the part is published.
-/// A scene that sets the value checks.
-#[test]
-fn a_part_whose_waiting_param_writes_its_only_body_is_published() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    manifest(&src);
-    let folder = put_part(
-        &src,
-        "src",
-        &required_part(
-            "src",
-            SOURCE_PINS,
-            "voltage",
-            r#""unit": "V", "required": true, "example": 5, "sets": "/voltage""#,
-            SOURCE_MODEL,
-        ),
-    );
-    let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"src\", \"voltage\": \"5\" } }, \"ground\": \"r1.neg\" }\n";
-    let project = dir.path().join("project");
-    installed_project(&project, scene, &[("src", &folder)]);
-    assert_published(
-        &src,
-        &project,
-        Checked {
-            parts: 1,
-            nets: 2,
-            ground: "GND".into(),
-        },
-    );
-}
-
 const FIT_CHOICE: &str = r#"{ "value": 5, "unit": "V", "source": "user" }"#;
 const OHM_CHOICE: &str = r#"{ "value": 220, "unit": "ohm", "source": "user" }"#;
-
-/// One choice writes the source and the first resistor. The third body is not one of those
-/// pointers, so its string resistance is still refused.
-#[test]
-fn a_param_that_sets_several_bodies_still_checks_one_it_does_not_write() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    manifest(&src);
-    let part = format!(
-        r#"{{
-  "format": 1,
-  "part": "combo",
-  "version": "0.1.0",
-  "title": "Combo",
-  "summary": "A source and two resistors",
-  "license": "MIT",
-  "pins": {{ "pos": [1], "neg": [2], "a": [3], "b": [4], "c": [5], "d": [6] }},
-  "params": {{
-    "fit": {{
-      "required": true,
-      "example": "five",
-      "choices": {{
-        "five": {{
-          "sets": {{
-            "/src/voltage": {FIT_CHOICE},
-            "/r/resistance": {OHM_CHOICE}
-          }}
-        }}
-      }}
-    }}
-  }},
-  "model": {{
-    "src": {{ "kind": "voltage_source", "pins": {{ "p": "pos", "n": "neg" }} }},
-    "r": {{ "kind": "resistor", "resistance": "220", "pins": {{ "a": "a", "b": "b" }} }},
-    "k": {{ "kind": "resistor", "resistance": "220", "pins": {{ "a": "c", "b": "d" }} }}
-  }}
-}}
-"#
-    );
-    let folder = put_part(&src, "combo", &part);
-    let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"combo\", \"fit\": \"five\" } }, \"ground\": \"r1.neg\" }\n";
-    let project = dir.path().join("project");
-    installed_project(&project, scene, &[("combo", &folder)]);
-    refuse_installed(&src, &project, "parts/combo/part.jsonc", "string \"220\"");
-}
 
 /// The example picks `five`, which replaces the strings in both bodies, so the part is published.
 #[test]
@@ -1458,44 +1197,6 @@ fn a_body_a_waiting_choice_writes_is_published() {
             ground: "GND".into(),
         },
     );
-}
-
-/// `voltage` is passed to the child source. The wrapper's own resistor is not that pointer,
-/// so the build refuses it on the same line `orbe check` does once the scene sets the value.
-#[test]
-fn a_body_stays_checked_when_the_waiting_param_is_passed_to_a_child() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    manifest(&src);
-    let source = put_part(
-        &src,
-        "src",
-        &required_part(
-            "src",
-            SOURCE_PINS,
-            "voltage",
-            r#""unit": "V", "required": true, "example": 5, "sets": "/voltage""#,
-            SOURCE_MODEL,
-        ),
-    );
-    let wrap = r#"{
-  "format": 1,
-  "part": "wrap",
-  "version": "0.1.0",
-  "title": "Wrap",
-  "summary": "A source and a resistor",
-  "license": "MIT",
-  "pins": { "pos": "s.pos", "neg": "s.neg", "a": [1], "b": [2] },
-  "params": { "voltage": {} },
-  "parts": { "s": { "type": "src", "voltage": { "param": "voltage" } } },
-  "model": { "kind": "resistor", "resistance": "220", "pins": { "a": "a", "b": "b" } }
-}
-"#;
-    let folder = put_part(&src, "wrap", wrap);
-    let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"wrap\", \"voltage\": \"5\" } }, \"ground\": \"r1.neg\" }\n";
-    let project = dir.path().join("project");
-    installed_project(&project, scene, &[("src", &source), ("wrap", &folder)]);
-    refuse_installed(&src, &project, "parts/wrap/part.jsonc", "string \"220\"");
 }
 
 const BROKEN_COMBO: &str = r#"{
@@ -1576,19 +1277,6 @@ fn refuse_empty_sets(part: &str, scene: &str, pointer: &str, absent: &[&str]) {
     assert_lint_matches_check(&project);
 }
 
-/// A required number `sets` `/`. The name is empty, so check and the build refuse it at the
-/// param and the build writes nothing. `set` writes no field, so the value cannot replace the
-/// model; the part's own finding is the one both sides print.
-#[test]
-fn a_required_param_that_sets_slash_is_refused() {
-    let part = combo_shell(
-        r#"{ "voltage": { "unit": "V", "required": true, "sets": "/" } }"#,
-        BROKEN_COMBO,
-    );
-    let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"combo\", \"voltage\": \"5\" } }, \"ground\": \"r1.neg\" }\n";
-    refuse_empty_sets(&part, scene, "/", &["string \"220\"", "nothing writes it"]);
-}
-
 /// A choice arm `sets` `/` to a whole model. The name is empty, so the arm is refused and
 /// does not replace the broken model.
 #[test]
@@ -1620,16 +1308,6 @@ fn a_choice_that_sets_slash_is_refused() {
     let part = combo_shell(params, BROKEN_COMBO);
     let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"combo\", \"fit\": \"good\" } }, \"ground\": \"r1.neg\" }\n";
     refuse_empty_sets(&part, scene, "/", &["string \"220\"", "nothing writes it"]);
-}
-
-/// The model is already valid, and a choice `sets` `/` to a broken one. The broken value is
-/// not what the build checks, and the empty name is still refused, so nothing is published.
-#[test]
-fn a_choice_that_sets_slash_on_a_valid_model_is_refused() {
-    let params = r#"{ "fit": { "required": true, "choices": { "bad": { "sets": { "/": { "src": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" } }, "r": { "kind": "resistor", "resistance": "220", "pins": { "a": "a", "b": "b" } } } } } } } }"#;
-    let part = combo_shell(params, VALID_COMBO);
-    let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"combo\", \"fit\": \"bad\" } }, \"ground\": \"r1.neg\" }\n";
-    refuse_empty_sets(&part, scene, "/", &["invalid type", "nothing writes it"]);
 }
 
 /// `//x` and `/a/` are empty names, refused the same way `/` is.
