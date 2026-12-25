@@ -1,10 +1,10 @@
 // The load values and sources are the engine's resonator loads, from
 // packages/engine/tests/circuits/atmega-board-button/netlist.json, parts `res_xtal1` and `res_xtal2`.
 {
-  "format": 14, "part": "resonator-cstce", "version": "0.2.2", "listed": false, "title": "Ceramic resonator, 16 MHz, 3 terminals", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "resonator-cstce", "version": "0.2.3", "listed": false, "title": "Ceramic resonator, 16 MHz, 3 terminals", "license": "MIT OR Apache-2.0",
   "summary": "Murata CSTCE 16 MHz ceramic resonator with built-in load capacitors. Three terminals: IN, GND in the middle, OUT.",
   "tags": ["resonator", "clock", "ceramic", "smd"],
-  "docs": { "Murata CSTCE16M0V53-R0": null },
+  "docs": { "Murata CSTCE16M0V53-R0": "https://static.chipdip.ru/lib/300/DOC041300166.pdf" },
   "real": { "maker": "Murata", "number": "CSTCE16M0V53-R0", "datasheet": "Murata CSTCE16M0V53-R0" },
   "pins": { "IN": [1], "GND": [2], "OUT": [3] },
   "model": {

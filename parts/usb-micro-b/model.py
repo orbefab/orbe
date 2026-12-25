@@ -6,7 +6,8 @@ right-angle receptacle. Dimensions marked verify are not from one drawing.
 
 Part frame: the shell standing on the board's top at z = 0, centred on the
 origin, its mouth toward -X. Five pads leave the back at +X on 0.65 along
-Y, lead 1 (VBUS) at -Y to lead 5 (GND) at +Y. Leads 6 to 9 are shell feet,
+Y, lead 1 (VBUS) at +Y to lead 5 (GND) at -Y, as in
+the Micro-USB 1.01 specification, Figure 4-12. Leads 6 to 9 are shell feet,
 6 and 7 beside the mouth and 8 and 9 beside the back, odd numbers at -Y.
 """
 
@@ -39,7 +40,7 @@ _TONGUE = plastic("#F2F1EC")
 
 
 def _pad_xy(lead):
-    return USB_L / 2.0 + USB_PAD[0] / 2.0, (lead - 3) * USB_PAD_PITCH
+    return USB_L / 2.0 + USB_PAD[0] / 2.0, (3 - lead) * USB_PAD_PITCH
 
 
 def _shell_xy(sx, sy):

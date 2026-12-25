@@ -3,7 +3,8 @@
 
 Part frame: the shell standing on the board's top at z = 0, centred on the
 origin, its mouth toward -X. Five pads leave the back at +X on 0.8 along
-Y, lead 1 (VBUS) at -Y to lead 5 (GND) at +Y.
+Y, lead 1 (VBUS) at +Y to lead 5 (GND) at -Y, as in
+the USB 2.0 ECN #1, Mini-B connector, Figure 6-11.
 """
 
 import sys
@@ -28,7 +29,7 @@ _TONGUE = plastic("#F2F1EC")
 
 
 def _pad_xy(lead):
-    return USB_L / 2.0 + USB_PAD[0] / 2.0, (lead - 3) * USB_PAD_PITCH
+    return USB_L / 2.0 + USB_PAD[0] / 2.0, (3 - lead) * USB_PAD_PITCH
 
 
 def usb_mini_b_shape():
