@@ -1,12 +1,14 @@
 # orbe: testing
 
-Load this to write a test file, to read the build verdict or accept a warning, to know when a step or a set lands, to keep a session or show its page, or for a session error. `orbe skills get core` has the check loop and one test.
+Load this for a test file, the build verdict, accepting a warning, when a step or a set lands, a session, its page or a session error. `orbe skills get core` has the check loop and one test.
 
 ## Test files
 
 A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` starts a comment. `"..."` holds spaces. Inside quotes only `\"` and `\\` escape, so a test cannot name a line ending. To tell lines apart, print text only one line has, such as `led=on`. `open` alone opens `scene.jsonc`.
 
 `orbe test` runs every `tests/*.test`, each in a fresh session, and stops a file at its first failed line. `orbe test -v` prints each command and its reply. It leaves a session from `orbe open` running and ignores `ORBE_SESSION`.
+
+Take an expected value from what the project should do. One copied from the simulation's own output only agrees with itself.
 
 `--json`, `--session`, `--help` or `-h` on a line is `usage`, except where the command reads text, as [Sessions](#sessions) says. A test refuses `play` and `pause`.
 
@@ -18,7 +20,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 - `@nano.D13 high`, `@nano.D13 low`.
 - `@relay closed`, `@relay open`, a relay contact.
 - `@disp.digit 8` on a 7-segment display, or `blank` when none of a to g glows. A dim segment counts, and the decimal point stays out. A new digit reads within 1 ms. Another pattern names the glowing segments.
-- `@led1 rgb(255,0,0)`, an addressable LED's latched colour. `#` starts a comment, so a colour is never hex. In a shell, `orbe expect @led1 'rgb(255,0,0)'`.
+- `@led1 rgb(255,0,0)` or `off`, an addressable LED's latched colour. `#` starts a comment, so a colour is never hex. In a shell, `orbe expect @led1 'rgb(255,0,0)'`.
 - `@oled.display.screen lit` or `off`, or `@oled.display.screen shows tests/hello.screen`, which compares each row with that file. `orbe get @oled --out tests/hello.screen` saves the rows, `#` lit and `.` dark. Read the screen before you save it. A saved screen passes whatever it shows, a failed reading too.
 - `@lcd.display.screen pixel 30 30 rgb(255,0,0)`, the colour of the glass pixel at column 30 and row 30, counted from 0 at the top left as the page shows it.
 - `@lcd.display.screen shows tests/hello.rgb565` compares each glass pixel with that file, two bytes a pixel in RGB565 with the high byte first, rows top to bottom, and no bytes for a pixel off a round glass. `orbe get @lcd --out tests/hello.rgb565` saves it.
@@ -50,12 +52,12 @@ A reading held within 10% of a limit of a part you place, or a board part you fe
 
 ## Time
 
-- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms` or `s`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way. A reply past 8,000 characters goes to a file, and the reply prints its path.
+- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms`, `s` or `min`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way.
 - An input lands at the session's time or later, and the reply gives that time. A live session can land it up to one engine step late. In `orbe test`, each `press`, `release` and `set` lands at the time its line runs, unless it follows a `step --until`.
 - A world `set` drops that quantity's later scheduled steps, even when its value is already in force. The reply then says `already` and how many steps it dropped.
 - `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. `@led lit` and `@led off` follow a 20 ms average, so a timing-sensitive test waits on the driving pin instead. Other conditions are read every 1 ms, so the reply says `by 106ms`.
 - A serial byte reaches the session when its stop bit ends.
-- A session stops at 2 hours. Reads still work, and inputs and steps fail with `ended` or `past_stop`.
+- A session stops at 2 hours. Reads still work, and inputs and steps fail with `ended` or `past_stop`. `orbe open` restarts.
 
 ## Bounce
 
@@ -67,6 +69,8 @@ A catalog switch bounces after each `press` and `release`, for the `bounce` its 
 
 The session name comes from the project folder, the nearest one up with `orbe.jsonc`, else with `scene.jsonc`, so its `tests/` shares it. Outside a project it comes from the git repository's root, else the current folder. Another scene opened there gets a session of its own, and a command with no `--session` reaches the scene opened last. `--session <name>`, or `ORBE_SESSION=<name>`, picks another. `orbe close --all` closes this project's sessions and names those of other projects.
 
+To test by hand while someone watches, run `orbe open --session fan-hand`, then put `--session fan-hand` on every command. One without it reaches the watched session. All projects share these names, so put the project's name in it. The two share no time or inputs. Each keeps the build it opened until its own `orbe open`, so try edits in the second and reload the watched one once. End with `orbe close --session fan-hand`.
+
 A command sent while a `step` runs waits for it. Ctrl-C during a long `step` stops it, and the session stays paused where it got.
 
 With `--json`, a command prints `{"ok": true, "data": {...}}` or `{"ok": false, "error": {"code", "message", "hint"}}`. A live command adds `session`, `t_ms`, the session's time in ms, and `state`, which is `paused`, `playing`, `stopped`, `faulted` or `closed`. A failed `check` or `open` lists each finding in `data.diagnostics`.
@@ -75,9 +79,9 @@ A flag such as `--json` counts wherever the command reads no text. A word where 
 
 ## The page
 
-Run `orbe open --headed` once when someone will watch the page, such as a user who asks to see the circuit or works with you as you go, whether or not you changed the layout. Skip it when the user does not want the page or nobody watches, as in a script. Later edits reload in place with `orbe open`.
+Run `orbe open --headed` once, before testing, when someone will watch the page, such as a user who asks to see the circuit or works with you as you go, whether or not you changed the layout. Skip it when the user does not want the page or nobody watches, as in a script. Later edits reload in place with `orbe open`, which pauses the page at t = 0 and undoes the user's turns, so `orbe play` after it. One that fails leaves the old build playing.
 
-`orbe open --headed` opens the scene and a 3D page in the default browser. With a viewer connected, it only prints the address. `orbe show` opens the page on a session that runs. `--no-browser` prints the address and opens no browser, for a script, a remote shell or an app with its own viewer. A click on a button is `press`, and letting go is `release`. A drag on a potentiometer, an encoder or a joystick's stick is the `set` of its param, and a joystick springs back when let go. Hover a part to read its `@` name. While paused, neither changes a pin.
+`orbe open --headed` opens the scene and a 3D page in the default browser. With a viewer connected, it only prints the address. `orbe show` opens the page on a session that runs. `--no-browser` prints the address and opens no browser. A click on a button is `press`, and letting go is `release`, at least 80 ms later. A drag on a potentiometer, an encoder or a joystick's stick is the `set` of its param, and a joystick springs back when let go. Hover a part to read its `@` name. While paused, neither changes a pin.
 
 From another machine, run `ssh -L <port>:127.0.0.1:<port>` and open `http://127.0.0.1:<port>/` with the same `#t=` key.
 
@@ -85,18 +89,15 @@ From another machine, run `ssh -L <port>:127.0.0.1:<port>` and open `http://127.
 
 The page's glow is the mean current since the last frame, so a PWM-dimmed LED glows at its average. With no `layout`, the page puts the parts in a row.
 
-`orbe set @pot1.position 0.8` turns a knob or another live param while the session runs, and the next `step` solves with it.
+`orbe set @pot1.position 0.8` turns a knob or another live param, and the next `step` solves with it.
 
 ## Errors
 
 | Code | What to do |
 | --- | --- |
-| `ended` | The session reached its 2-hour stop. Reads still work. Run `orbe open` to start again. |
-| `past_stop` | A `step` or an input would end past the stop. The hint names the time left. |
 | `step_timeout` | A `step` ran 30 s of wall time and stayed paused where it got. Run the `orbe step` in the hint. In `orbe test` the limit is 120 s, and that test prints `TIMEOUT`, counted apart from the failures. `--step-timeout` raises the limit. |
 | `cancelled` | Ctrl-C, or `orbe close`, stopped a `step`. Step again, or `orbe open` after a close. |
 | `faulted` | The engine stopped the session. Fix what the message names and run `orbe open`. |
 | `stopped` | The run reached something orbe does not run, such as an instruction or a setting. The build may be right. Say what orbe could not check. |
 | `session_crashed` | The session's process died, with exit code 4. Run `orbe open` again. The message names its `.crashed` log when it left one. |
-| `version_mismatch` | Another orbe version started this session. Run `orbe close`. |
 | `not_settable`, `wrong_setting` | `press` and `release` work only on a switch or a touch controller, and `set` only on a world quantity or a live param. The hint names the live ones. |
