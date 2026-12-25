@@ -2351,3 +2351,20 @@ fn a_wire_beside_a_round_part_is_quiet() {
         assert_eq!(warnings_in(&scene), Vec::<String>::new(), "{scene}");
     }
 }
+
+/// A servo's plug goes on the top pins of a header seated in the board. A module's own header
+/// gives no such pins.
+#[test]
+fn a_plug_on_a_seated_pin_header_is_quiet() {
+    let with = |signal: &str| {
+        warnings_in(&nano_scene(
+            "breadboard-400",
+            r#""h": { "type": "pin-header-1x3" }, "servo": { "type": "servo-sg90" }"#,
+            r#""h": { "on": { "1": "bb.g25" } }, "servo": { "at": [80, 60, 0] }"#,
+            &format!(r#"["bb.a14", "bb.X14"], ["bb.j25", "bb.Z25"], ["bb.j26", "bb.Y26"], ["bb.j4", "bb.j27"], ["bb.Z3", "bb.X3"], ["bb.Y3", "bb.a12"], ["h.1", "servo.GND"], ["h.2", "servo.VCC"], ["{signal}", "servo.SIGNAL"]"#),
+        ))
+    };
+    assert_eq!(with("h.3"), Vec::<String>::new());
+    let own = with("nano.D9");
+    assert!(own.iter().any(|said| said.contains("which `nano.D9` already holds")), "{own:?}");
+}

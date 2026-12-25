@@ -711,7 +711,8 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
 
 /// Each end of `wire` on a part's leg that fills a hole of `board`. A person can run it only to
 /// another hole of that strip. An end on a pin with a place outside a board, such as a screw
-/// terminal, is free.
+/// terminal, is free. So is one on a seated part that only joins wires, such as a pin header,
+/// whose pins take a plug on top. A connector with a `mate` takes its plug there instead.
 fn taken_hole(
     s: &Scope,
     board: usize,
@@ -726,6 +727,11 @@ fn taken_hole(
         let Some(key) = s.circuit.lookup(ROOT, end).ok().flatten() else {
             continue;
         };
+        let inst = s.circuit.pins[key].inst;
+        let header = |part: &Part| part.joins_only && part.mate.is_none();
+        if s.circuit.seated.contains_key(&inst) && s.circuit.part(inst).is_some_and(header) {
+            continue;
+        }
         let filled = s.circuit.filled_by(key);
         let clear = |hole: &usize| clear_in_strip(*hole);
         let Some(hole) = (filled.iter().find(|hole| !clear(hole).is_empty()))
