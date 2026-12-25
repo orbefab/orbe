@@ -2217,6 +2217,57 @@ fn a_modules_own_model_is_checked_when_it_is_there() {
     assert_eq!(said(), Vec::<String>::new());
 }
 
+/// The warnings of a Nano with `r1` from `bb.d25` to `bb.d29` on one breadboard and `wires`, each
+/// with its hint. A screw terminal beside the board takes wires of its own.
+fn warnings_with(wires: &str) -> Vec<String> {
+    let scene = format!(
+        r#"{{
+  "format": 4,
+  "parts": {{
+    "bb": {{ "type": "breadboard-400" }},
+    "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
+    "r1": {{ "type": "resistor-axial", "resistance": "220" }},
+    "term": {{ "type": "screw-terminal-3p-5mm" }},
+  }},
+  "layout": {{
+    "bb": {{ "at": [0, 0, 0] }},
+    "nano": {{ "on": {{ "D13": "bb.d1" }} }},
+    "usb": {{ "mate": "nano.usb" }},
+    "r1": {{ "on": {{ "a": "bb.d25" }} }},
+    "term": {{ "at": [80, 0, 0] }},
+  }},
+  "wires": [["bb.a14", "term.1"], ["bb.a29", "term.2"], ["bb.b29", "term.3"], {wires}],
+}}
+"#
+    );
+    let dir = project(&scene);
+    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    (run.stdout.split("scene.jsonc:").skip(1))
+        .filter_map(|found| Some(found.split_once("warning[")?.1))
+        .map(|found| found.lines().take(2).collect::<Vec<_>>().join("\n"))
+        .collect()
+}
+
+/// A wire that names a leg runs to another hole of its strip on the bench, as the leg fills its
+/// own. A contact, and an end on a screw terminal, need no hole.
+#[test]
+fn a_wire_to_a_leg_that_fills_its_hole_warns_with_the_free_holes() {
+    assert_eq!(
+        warnings_with(r#"["bb.c1", "r1.a"]"#),
+        [
+            "scene.covered_hole]: the wire from `bb.c1` to `r1.a` ends in bb.d25, which `r1.a` already holds\n  hint: a hole holds one lead. free holes in this strip: bb.a25, bb.b25, bb.c25, bb.e25"
+        ]
+    );
+    let none: [&str; 0] = [];
+    assert_eq!(warnings_with(r#"["bb.c1", "bb.c25"]"#), none);
+    assert_eq!(
+        warnings_with(r#"["bb.c1", "r1.a", { "kind": "contact" }]"#),
+        none
+    );
+}
+
 /// The ESP32-S3-DevKitC-1's antenna reaches 6.2 mm past its board and is 18 mm wide, so it ends
 /// over row g, 8.89 mm from the board's middle, as over row c (DXF_ESP32-S3-DevKitC-1_V1.1_20220429).
 #[test]

@@ -18,7 +18,7 @@ use super::plug::Join;
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::{Code, Findings, Lint};
-use crate::model::{Instance, MateAs, Part, TypeRef};
+use crate::model::{Instance, MateAs, Part, TypeRef, Wire};
 use crate::name::and_list;
 use crate::source::{FileId, Span};
 use crate::syntax::{self, Node};
@@ -544,8 +544,9 @@ const HOLE_HEADROOM_MM: f64 = 11.5;
 /// flush against each other (or on a board's silkscreen) do not warn.
 const OVERLAP_TOL_MM: f64 = 0.5;
 
-/// A breadboard hole used by a scene wire end or a seated part's lead that another part's body
-/// covers, so a jumper or lead could not enter it on a real bench.
+/// A breadboard hole a jumper or lead could not enter on a real bench: one used by a scene wire
+/// end or a seated part's lead that another part's body covers, or one a leg fills while a scene
+/// wire names that leg.
 fn covered_hole(s: &Scope, out: &mut Findings) {
     let boards: Vec<&Placed> = s.placed.iter().filter(|p| p.part.holes.is_some()).collect();
     if boards.is_empty() {
@@ -615,6 +616,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
 
         // Wire ends that land in a covered hole.
         for (wire_idx, wire) in scene_wires.iter().enumerate() {
+            taken_hole(s, board.id, wire, &clear_in_strip, out);
             let is_contact = wire_nodes
                 .and_then(|items| items.get(wire_idx))
                 .and_then(Node::items)
@@ -699,6 +701,45 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                 );
             }
         }
+    }
+}
+
+/// Each end of `wire` on a part's leg that fills a hole of `board`. A person can run it only to
+/// another hole of that strip. An end on a pin with a place outside a board, such as a screw
+/// terminal, is free.
+fn taken_hole(
+    s: &Scope,
+    board: usize,
+    wire: &Wire,
+    clear_in_strip: &dyn Fn(usize) -> Vec<String>,
+    out: &mut Findings,
+) {
+    if wire.kind != "jumper" {
+        return;
+    }
+    for end in &wire.ends {
+        let Some(key) = s.circuit.lookup(ROOT, end).ok().flatten() else {
+            continue;
+        };
+        let filled = s.circuit.filled_by(key);
+        let clear = |hole: &usize| clear_in_strip(*hole);
+        let Some(hole) = (filled.iter().find(|hole| !clear(hole).is_empty()))
+            .or(filled.first())
+            .filter(|hole| s.circuit.pins[**hole].inst == board)
+        else {
+            continue;
+        };
+        out.push(
+            Code::Lint(Lint::CoveredHole),
+            end.span,
+            format!(
+                "{} ends in {}, which `{}` already holds",
+                s.circuit.wire_lead(ROOT, &wire.ends),
+                s.circuit.hole_label(*hole),
+                end.text
+            ),
+            super::shared_hole_hint(&clear(hole)),
+        );
     }
 }
 

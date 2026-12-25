@@ -62,7 +62,8 @@ pub enum Lint {
     LedNoResistor,
     /// Two pins of one part in one breadboard strip.
     Shorted,
-    /// A wire end or seated lead sits in a breadboard hole that another part's body covers.
+    /// A wire end or seated lead sits in a breadboard hole that another part's body covers, or a
+    /// wire ends on a leg that fills its hole.
     CoveredHole,
     /// Two placed parts overlap in space.
     Overlap,

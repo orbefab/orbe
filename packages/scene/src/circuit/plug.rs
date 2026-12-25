@@ -775,6 +775,32 @@ impl Circuit<'_> {
         legs
     }
 
+    /// The holes the legs of pin `key` fill, when each leg it has sits in one. Empty for a hole,
+    /// and for a pin a wire can still reach.
+    pub(super) fn filled_by(&self, key: usize) -> Vec<usize> {
+        let mut holes = Vec::new();
+        let mut pins = vec![key];
+        while let Some(key) = pins.pop() {
+            let pin = &self.pins[key];
+            let def = self.part(pin.inst).and_then(|part| part.pin(&pin.name));
+            if let Some(PinDef::Label(refs)) = def.map(|pin| &pin.def) {
+                let inner = refs.iter().map(|r| self.lookup(pin.inst, r).ok().flatten());
+                pins.extend(inner.flatten());
+                continue;
+            }
+            let legs = self.seated.values().flat_map(|seated| &seated.contacts);
+            let before = holes.len();
+            holes.extend(
+                legs.filter(|leg| leg.pin_key == key)
+                    .map(|leg| leg.hole_key),
+            );
+            if holes.len() == before {
+                return Vec::new();
+            }
+        }
+        holes
+    }
+
     /// Holes a plugged leg or a scene wire already names.
     pub(super) fn held_holes(&self) -> BTreeSet<usize> {
         let mut held = BTreeSet::new();
