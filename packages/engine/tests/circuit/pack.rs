@@ -106,6 +106,7 @@ cases!(
     motor_pwm_490,
     nano_buzzer,
     nano_max7219_usb_sag,
+    nano_oled_cap_switched,
     pwm_miller_60v_inductive,
     relay_coil_other_loop,
     relay_coil_shared_supply,

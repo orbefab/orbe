@@ -38,6 +38,8 @@ const LIMIT_HEADROOM: f64 = 100.0;
 /// Reverse current stays under a nanoamp at a tenth of a volt of back-feed.
 const BLOCK_OHM: f64 = 1e9;
 const BLOCK_A: f64 = 1e-12;
+/// The reverse current past which the block's slope is [`BLOCK_OHM`] to the last bit.
+const BLOCK_EDGE_A: f64 = 40.0 * BLOCK_A;
 /// Volt. Pin `in` warns `rating.voltage` below this far under `gnd`. The same margin a chip
 /// pin uses below its ground. LP2985 SLVS522 states -0.3 V. The AMS1117 sheet this repo cites
 /// states 15 V and no negative floor, and the SGM2212 sheet states 22 V and no negative floor.
@@ -139,6 +141,32 @@ pub(crate) fn evaluate(reg: &LinearRegulator, i: f64, vi: f64) -> Law {
         ig,
         dig_di: ratio * h,
         dig_dvi: (iq + ratio * i) * hp / vdo + iq / vdo * hoff - iq * vi / (vdo * vdo) * hpoff,
+    }
+}
+
+/// The pass current and the input voltage Newton linearises at next, from the solved ones and
+/// the ones before, and whether either differs from what was solved.
+///
+/// Only leakage holds an input with nothing on it, and the law has two places where a tangent
+/// throws such a pin billions of volts, from where the next one throws it back.
+///
+/// The reverse block turns a slope under an ohm into [`BLOCK_OHM`] within [`BLOCK_A`] of 0. A
+/// tangent from just forward of it carries amperes backwards that the block does not pass. Such a
+/// current is cut to the block's near edge. The input that solve gave carried it too, so the
+/// input stays where it was.
+///
+/// The ground current rises over `(0, dropout_voltage)` and is flat at both ends. A step over the
+/// whole rise lands at its middle, where it is steepest and from where Newton closes in on either
+/// side.
+fn limit(reg: &LinearRegulator, solved: [f64; 2], prior: &[f64]) -> ([f64; 2], bool) {
+    let [i, vi] = solved;
+    let vdo = reg.dropout_voltage.si.get();
+    if prior[0] > 0.0 && i < -BLOCK_EDGE_A {
+        ([-BLOCK_EDGE_A, prior[1]], true)
+    } else if (prior[1] <= 0.0 && vi >= vdo) || (prior[1] >= vdo && vi <= 0.0) {
+        ([i, 0.5 * vdo], true)
+    } else {
+        (solved, false)
     }
 }
 
@@ -484,6 +512,7 @@ mod tests {
         x[out_row] = 3.3;
         x[branch] = 0.1;
         iterate.solution = Solution::from(x);
+        iterate.junctions[built.layout.junction_slots(id)].copy_from_slice(&[0.1, 5.0]);
         let mut system = System::new(&built.layout);
         system.reset(&built.layout, GMIN);
         let conditions = Conditions::NOMINAL;
@@ -522,6 +551,7 @@ mod tests {
         x[in_row] = 5.0;
         x[branch] = 0.5;
         iterate.solution = Solution::from(x);
+        iterate.junctions[built.layout.junction_slots(id)].copy_from_slice(&[0.5, 5.0]);
         let mut system = System::new(&built.layout);
         system.reset(&built.layout, GMIN);
         let conditions = Conditions::NOMINAL;
@@ -569,6 +599,99 @@ mod tests {
         );
         let op = results.observations().op().unwrap();
         op.values[&reference.parse::<Ref>().unwrap()].get()
+    }
+
+    /// A board on USB: a diode feeds its 5 V rail, and the regulator that would feed the rail from
+    /// `vin` has nothing on that pin. A module's regulator runs off the rail, and at 1 us a switch
+    /// of `on` ohm puts an empty 10 uF on its output. A regulator's numbers are its fields from
+    /// `output_voltage` to `ground_current_ratio`.
+    fn board_with_an_open_input(board: [f64; 8], module: [f64; 8], load: f64, on: f64) -> String {
+        let regulator = |name: &str, inn: &str, out: &str, numbers: [f64; 8]| {
+            let [vout, k, ro, vdo, rdo, limit, iq, ratio] = numbers;
+            format!(
+                r#"{{ "name": "{name}", "kind": "linear_regulator",
+                  "pins": {{ "in": "{inn}", "out": "{out}", "gnd": "gnd" }},
+                  "output_voltage": {{ "value": {vout}, "unit": "V" }},
+                  "line_regulation": {{ "value": {k}, "unit": "1" }},
+                  "output_resistance": {{ "value": {ro}, "unit": "ohm" }},
+                  "dropout_voltage": {{ "value": {vdo}, "unit": "V" }},
+                  "dropout_resistance": {{ "value": {rdo}, "unit": "ohm" }},
+                  "current_limit": {{ "value": {limit}, "unit": "A" }},
+                  "quiescent_current": {{ "value": {iq}, "unit": "A" }},
+                  "ground_current_ratio": {{ "value": {ratio}, "unit": "1" }},
+                  "ratings": {{ "current": null, "power": null }} }}"#
+            )
+        };
+        let switch = format!(
+            r#"{{ "name": "s1", "kind": "switch", "pins": {{ "a": "v3", "b": "aux" }},
+              "on_resistance": {{ "value": {on}, "unit": "ohm" }},
+              "off_resistance": {{ "value": 1e9, "unit": "ohm" }}, "initial": "open",
+              "events": [{{ "t_ps": 1000000, "state": "closed" }}], "bounce": null }}"#
+        );
+        let json = netlist(
+            r#""gnd", "usb", "vin", "v5", "v3", "aux""#,
+            &[
+                &source("v1", "usb", 5.0),
+                r#"{ "name": "d1", "kind": "diode", "pins": { "anode": "usb", "cathode": "v5" },
+                  "saturation_current": { "value": 2.1308e-6, "unit": "A" },
+                  "emission_coefficient": { "value": 0.97642, "unit": "1" },
+                  "series_resistance": { "value": 0.091562, "unit": "ohm" },
+                  "ratings": { "current": null, "power": null } }"#,
+                &regulator("u1", "vin", "v5", board),
+                &regulator("u2", "v5", "v3", module),
+                &resistor("rl", "v3", "gnd", load),
+                &switch,
+                &capacitor("c1", "aux", "gnd"),
+            ],
+        );
+        json.replace(
+            r#""op": {}"#,
+            r#""transient": { "stop_ps": 2000000, "grid_ps": 1000000, "max_step_ps": 100000 }"#,
+        )
+    }
+
+    #[test]
+    fn an_open_input_settles_when_a_capacitor_is_switched_onto_a_module() {
+        // The Nano's AMS1117 and a module's LP2985.
+        let nano = [5.0, 4.762e-5, 0.00625, 1.0992, 0.001, 1.1, 0.005, 0.0];
+        let module = [3.3, 2.31e-4, 0.3322, 0.00517, 1.832, 0.35, 6.5e-5, 0.005233];
+        // A dropout so low that a runaway current alone throws the input over the rise.
+        let low = [5.0, 0.0, 0.0013, 0.2, 0.6, 0.09, 1e-6, 0.0];
+        let weak = [3.3, 0.002, 0.006, 1.5, 0.004, 0.13, 0.0, 0.0];
+        for (board, module, load, on) in [
+            (nano, module, 100.0, 0.05),
+            (nano, module, 200.0, 0.05),
+            (nano, module, 1000.0, 0.05),
+            (nano, module, 10_000.0, 0.05),
+            (low, weak, 1000.0, 0.02),
+            (low, weak, 10_000.0, 0.02),
+        ] {
+            let circuit = circuit(&board_with_an_open_input(board, module, load, on));
+            let (solved, iterations) = solve(&circuit);
+            let vin = voltage(&circuit, &solved.solution, "vin");
+            assert!((0.0..2e-2).contains(&vin), "{load} ohm: vin {vin}");
+            assert!(iterations < 30, "{load} ohm: {iterations} iterations");
+
+            let results = crate::simulate(&circuit.netlist);
+            let codes: Vec<_> = results.diagnostics().iter().map(|d| d.code()).collect();
+            assert!(
+                !codes.contains(&"solver.convergence"),
+                "{load} ohm: {codes:?}"
+            );
+            // 1 us after the edge the module's limit has put 1 us of charge on 10 uF.
+            let trace = results.trace().unwrap();
+            let column = |name: &str| {
+                let at = trace.columns().iter().position(|c| c.to_string() == name);
+                trace.column(at.unwrap())[2]
+            };
+            let (v3, v5) = (column("#net.v3"), column("#net.v5"));
+            let want = module[5] * (on + 0.1);
+            assert!(
+                (v3 / want - 1.0).abs() < 0.02,
+                "{load} ohm: v3 {v3}, not {want}"
+            );
+            assert!((4.5..4.9).contains(&v5), "{load} ohm: v5 {v5}");
+        }
     }
 
     #[test]
@@ -1201,6 +1324,7 @@ impl Kind for LinearRegulator {
     fn unknowns(&self) -> Unknowns {
         Unknowns {
             branches: 1,
+            junctions: 2,
             ..Unknowns::default()
         }
     }
@@ -1210,14 +1334,13 @@ impl Kind for LinearRegulator {
     fn inductors(&self) -> Vec<OwnedInductor> {
         Vec::new()
     }
-    /// The row is linearised at the last solution. The zero start sits on the reverse-block
-    /// slope, and a stamp that does not re-read it repeats that row. A linear circuit accepts it.
+    /// The row is linearised at the last solution as [`limit`] left it. The zero start sits on the
+    /// reverse-block slope, and a stamp that does not re-read it repeats that row. A linear circuit
+    /// accepts it.
     #[inline]
     fn stamp(&self, stamp: &mut Stamp<'_>) {
         let [pin_in, pin_out, pin_gnd] = self.pins;
-        let prior = stamp.prior();
-        let i = prior.branch(0);
-        let vi = prior.v(pin_in) - prior.v(pin_gnd);
+        let (i, vi) = (stamp.junction(0), stamp.junction(1));
         let law = evaluate(self, i, vi);
         let row = Node::Row(stamp.layout.branch_row(stamp.part, 0));
         stamp.branch_current(pin_in, pin_out, 0);
@@ -1243,32 +1366,30 @@ impl Kind for LinearRegulator {
     fn initial(&self, _out: &mut [f64]) {}
     /// The branch equation is a voltage. The tolerance is the voltage one, so the check does not
     /// divide a milliohm slope into the ampere floor.
-    fn update(&self, probe: &Probe<'_>, _prior: &[f64], _next: &mut [f64]) -> Update {
+    fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
         let [pin_in, pin_out, pin_gnd] = self.pins;
         let i = probe.branch(0);
         let vi = probe.v(pin_in) - probe.v(pin_gnd);
+        let (point, limited) = limit(self, [i, vi], prior);
+        next.copy_from_slice(&point);
         let vo = probe.v(pin_out) - probe.v(pin_gnd);
         let law = evaluate(self, i, vi);
         let finite = vo.is_finite() && law.vo.is_finite() && law.ig.is_finite();
         let scale = RELTOL * vo.abs().max(law.vo.abs()) + VNTOL;
         let voltage = (vo - law.vo).abs() / scale;
         Update {
-            limited: false,
+            limited,
             mismatch: if finite { voltage } else { f64::INFINITY },
         }
     }
     fn stamp_settled(
         &self,
-        before: &Probe<'_>,
-        after: &Probe<'_>,
-        _prior: &[f64],
-        _next: &[f64],
+        _before: &Probe<'_>,
+        _after: &Probe<'_>,
+        prior: &[f64],
+        next: &[f64],
     ) -> bool {
-        let [pin_in, _, pin_gnd] = self.pins;
-        let i_old = before.branch(0);
-        let i_new = after.branch(0);
-        let vi_old = before.v(pin_in) - before.v(pin_gnd);
-        let vi_new = after.v(pin_in) - after.v(pin_gnd);
+        let ([i_old, vi_old], [i_new, vi_new]) = ([prior[0], prior[1]], [next[0], next[1]]);
         if crate::newton::current_settled(i_old, i_new)
             && crate::newton::voltage_settled(vi_old, vi_new)
         {
