@@ -1,4 +1,4 @@
-//! Durations as picoseconds: `500ms`, `1.5ms`, `20us` and `2m` parse with integer arithmetic.
+//! Durations as picoseconds: `500ms`, `1.5ms`, `20us` and `2min` parse with integer arithmetic.
 
 use std::fmt;
 
@@ -30,20 +30,25 @@ impl Duration {
         self.0
     }
 
-    /// Parses a number and a unit, such as `1.5ms`, or `2m` for two minutes. A fraction of a
-    /// picosecond is refused.
+    /// Parses a number and a unit, such as `1.5ms`, or `2min`. A fraction of a picosecond is
+    /// refused, and so is a bare `m`, which is milli in a scene.
     pub fn parse(text: &str) -> Result<Duration, String> {
         let split = text
             .find(|c: char| !(c.is_ascii_digit() || c == '.'))
             .ok_or_else(|| format!("`{text}` has no unit; write one such as `100ms`"))?;
         let (number, unit) = text.split_at(split);
+        if unit == "m" {
+            return Err(format!(
+                "`{text}` could be minutes or milliseconds; write `{number}min` or `{number}ms`"
+            ));
+        }
         // A minute is 60 s, so it takes the exponent of `s`. No time prints in minutes.
-        let (name, times) = if unit == "m" { ("s", 60) } else { (unit, 1) };
+        let (name, times) = if unit == "min" { ("s", 60) } else { (unit, 1) };
         let exponent = UNITS
             .iter()
             .find(|(unit, _)| *unit == name)
             .map(|(_, e)| *e)
-            .ok_or_else(|| format!("`{unit}` is not a time unit; use ps, ns, us, ms, s or m"))?;
+            .ok_or_else(|| format!("`{unit}` is not a time unit; use ps, ns, us, ms, s or min"))?;
         let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
         if whole.is_empty()
             || fraction.contains('.')

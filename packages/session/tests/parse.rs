@@ -27,8 +27,8 @@ fn durations_are_whole_picoseconds() {
     assert_eq!(ps("3ns"), 3_000);
     assert_eq!(ps("7ps"), 7);
     assert_eq!(ps("2s"), 2_000_000_000_000);
-    assert_eq!(ps("2m"), 120_000_000_000_000);
-    assert_eq!(ps("1.5m"), 90_000_000_000_000);
+    assert_eq!(ps("2min"), 120_000_000_000_000);
+    assert_eq!(ps("0.5min"), 30_000_000_000_000);
     assert_eq!(ps("0.000000000001s"), 1);
     assert_eq!(ps("2.000ms"), 2_000_000_000);
 }
@@ -39,12 +39,13 @@ fn a_duration_refuses_what_is_not_whole_picoseconds() {
         ("1.5ps", "fraction of a picosecond"),
         ("1.0001ns", "fraction of a picosecond"),
         ("100", "has no unit"),
-        ("10min", "not a time unit"),
+        ("10h", "not a time unit"),
         ("ms", "not a duration"),
         ("1.ms", "not a duration"),
         ("1.2.3ms", "not a duration"),
         ("99999999999s", "longer than a session can run"),
-        ("999999m", "longer than a session can run"),
+        ("2m", "write `2min` or `2ms`"),
+        ("999999min", "longer than a session can run"),
     ] {
         let error = Duration::parse(text).unwrap_err();
         assert!(error.contains(says), "{text}: {error}");

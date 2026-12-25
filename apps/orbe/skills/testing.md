@@ -52,7 +52,7 @@ A reading held within 10% of a limit of a part you place, or a board part you fe
 
 ## Time
 
-- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms`, `s` or `m`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way.
+- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms`, `s` or `min`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way.
 - An input lands at the session's time or later, and the reply gives that time. A live session can land it up to one engine step late. In `orbe test`, each `press`, `release` and `set` lands at the time its line runs, unless it follows a `step --until`.
 - A world `set` drops that quantity's later scheduled steps, even when its value is already in force. The reply then says `already` and how many steps it dropped.
 - `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. `@led lit` and `@led off` follow a 20 ms average, so a timing-sensitive test waits on the driving pin instead. Other conditions are read every 1 ms, so the reply says `by 106ms`.

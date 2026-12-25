@@ -2520,7 +2520,7 @@ fn the_test_stop_only_lowers_the_stop_and_a_refused_one_names_its_value() {
         (
             "soon",
             "soon",
-            "is not a duration: `soon` is not a time unit; use ps, ns, us, ms, s or m\n  hint: set ORBE_TEST_STOP to a duration such as 50ms, or unset it",
+            "is not a duration: `soon` is not a time unit; use ps, ns, us, ms, s or min\n  hint: set ORBE_TEST_STOP to a duration such as 50ms, or unset it",
         ),
     ] {
         let run = open(stop);

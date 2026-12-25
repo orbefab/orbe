@@ -391,11 +391,7 @@ fn answer_to(live: &mut Live, text: &str, ran: impl FnOnce(&Command, &Reply)) ->
     let (id, command) = command(text);
     let reply = match command {
         Ok(command) => {
-            let reply = match command {
-                Command::Pause => live.pause_from_viewer(),
-                Command::Release(ref r) => live.release_from_viewer(r),
-                _ => live.run(&command),
-            };
+            let reply = live.run_from_viewer(&command);
             ran(&command, &reply);
             reply
         }
@@ -483,7 +479,7 @@ impl Hands {
             }
             by != id
         });
-        commands.iter().map(|command| live.run(command)).collect()
+        (commands.iter().map(|command| live.run_from_viewer(command))).collect()
     }
 }
 

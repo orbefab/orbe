@@ -4,7 +4,7 @@
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use orbe_session::viewer::{self, CATCH_UP, Feed, OWED, TICK};
+use orbe_session::viewer::{self, CATCH_UP, Feed, Hands, OWED, TICK};
 use orbe_session::{
     Code, Command, Data, Duration, Files, FrameState, Live, NetworkLines, PAGE_PRESS, Reading,
     Reply, Show, State,
@@ -588,11 +588,6 @@ fn a_quick_click_on_the_page_holds_60_ms_and_a_longer_one_as_long_as_it_was() {
     }
     let [down, up] = page_click(&mut live, "80ms");
     assert_eq!(up - down, Duration::from_ms(80).as_ps());
-    // A second click before the first lets go lands after it.
-    assert!(live.run(&command("step 100ms")).ok());
-    let [first, second] = [(); 2].map(|()| page_click(&mut live, "0s"));
-    assert!(second[0] > first[1], "{first:?} {second:?}");
-    assert_eq!(second[1] - second[0], PAGE_PRESS.as_ps());
     // The CLI's own release lands when it is sent.
     assert!(live.run(&command("step 200ms")).ok());
     assert!(live.run(&command("press @btn1")).ok());
@@ -600,6 +595,56 @@ fn a_quick_click_on_the_page_holds_60_ms_and_a_longer_one_as_long_as_it_was() {
     assert!(live.run(&command("release @btn1")).ok());
     assert!(live.run(&command("step 40ms")).ok());
     assert!(live.run(&command("expect @led1 off")).ok());
+}
+
+/// Clicks that come faster than a sketch can see line up, and each opens the button as long as it
+/// holds it. A hold after them stays, and letting go of it ends released.
+#[test]
+fn quick_clicks_on_the_page_line_up_and_the_last_one_decides() {
+    let mut live = opened();
+    assert!(live.run(&command("step 100ms")).ok());
+    let start = live.sample().unwrap().t_ps;
+    let clicks = [(); 3].map(|()| {
+        let landed = page_click(&mut live, "10ms");
+        assert!(live.run(&command("step 10ms")).ok());
+        landed
+    });
+    assert!(clicks[0][0] <= start + 1, "the first lands at once");
+    let landed = clicks.as_flattened();
+    for pair in landed.windows(2) {
+        assert_eq!(pair[1] - pair[0], PAGE_PRESS.as_ps(), "{landed:?}");
+    }
+    let page = |live: &mut Live, cmd: &str| {
+        let text = json!({ "id": 1, "cmd": cmd, "ref": "@btn1" }).to_string();
+        assert!(viewer::answer(live, &text).0.ok(), "{cmd}");
+    };
+    page(&mut live, "press");
+    assert!(live.run(&command("step 1s")).ok());
+    assert_eq!(live.sample().unwrap().switches[0], 1);
+    page(&mut live, "release");
+    assert!(live.run(&command("step 100ms")).ok());
+    assert_eq!(live.sample().unwrap().switches[0], 0);
+}
+
+/// A page that goes while its click still waits its turn lets go after that click.
+#[test]
+fn a_page_that_leaves_with_a_click_waiting_still_clicks() {
+    let mut live = opened();
+    let mut hands = Hands::default();
+    let mut landed = Vec::new();
+    for cmd in ["press", "release", "press"] {
+        let text = json!({ "id": 1, "cmd": cmd, "ref": "@btn1" }).to_string();
+        landed.push(hands.answer(&mut live, 7, &text).0);
+    }
+    landed.extend(hands.left(&mut live, 7));
+    let landed: Vec<u64> = (landed.iter())
+        .map(|reply| match reply.data {
+            Data::Landed { landed_ps, .. } => landed_ps,
+            _ => panic!("{}", reply.text()),
+        })
+        .collect();
+    assert_eq!(landed.len(), 4);
+    assert_eq!(landed[3] - landed[2], PAGE_PRESS.as_ps());
 }
 
 /// A click just before the session's stop still lets go.

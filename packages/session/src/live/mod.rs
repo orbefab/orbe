@@ -196,8 +196,8 @@ struct Finger {
 /// previous one, and a press and a release sent together read as a tap of this length.
 pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 
-/// The least time a press made on the page lasts: 60 ms. A sketch that debounces or polls its
-/// button misses a click much shorter than that.
+/// The least time a press made on the page lasts, and the least time from a release to the page's
+/// next press there: 60 ms. A sketch that debounces or polls its button misses much shorter ones.
 pub const PAGE_PRESS: Duration = Duration::from_ms(60);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
@@ -432,14 +432,20 @@ impl Live {
         )
     }
 
-    /// A page's `release`. It lands no sooner than [`PAGE_PRESS`] after the press it ends, so a
-    /// sketch sees a quick click. A longer hold ends now.
-    pub(crate) fn release_from_viewer(&mut self, r: &Ref) -> Reply {
-        let Some(open) = self.open.as_mut() else {
-            return self.run(&Command::Release(r.clone()));
+    /// A page's command. Its press and its release land where [`Open::page_time`] says, so a
+    /// sketch sees every quick click.
+    pub(crate) fn run_from_viewer(&mut self, command: &Command) -> Reply {
+        let result = match (command, &mut self.open) {
+            (Command::Pause, _) => return self.pause_from_viewer(),
+            (Command::Press(r), Some(open)) => open.contact(r, true, open.page_time(r, true)),
+            (Command::Touch(touch), Some(open)) => {
+                let at = open.page_time(&touch.target, true);
+                open.touch(&touch.target, Some(touch), at)
+            }
+            (Command::Release(r), Some(open)) => open.release(r, open.page_time(r, false)),
+            _ => return self.run(command),
         };
-        let at = open.page_release(r);
-        match open.release(r, at) {
+        match result {
             Ok(data) => self.reply(data, None),
             Err(failed) => self.reply(failed.data, Some(failed.error)),
         }
@@ -1355,23 +1361,24 @@ impl Open {
         Ok((path, input))
     }
 
-    /// Where a page's release of `r` asks to land: now, or [`PAGE_PRESS`] after the press it
-    /// ends when that is later and before the session's stop.
-    fn page_release(&self, r: &Ref) -> Time {
+    /// Where a page's press or release of `r` asks to land: now, or [`PAGE_PRESS`] after the
+    /// release or the press before it when that is later and before the session's stop. So quick
+    /// clicks line up one after the other. A finger that moves on the glass moves now.
+    fn page_time(&self, r: &Ref, pressed: bool) -> Time {
         let now = self.engine.now();
-        let pressed = match self.touch_part(r) {
-            Some((_, engine)) => (self.fingers.get(&engine))
-                .filter(|finger| finger.down)
-                .and_then(|finger| finger.since)
-                .map(Time::as_ps),
-            None => (self.contact_input(r, false, now).ok())
-                .and_then(|(_, input)| self.contacts.get(input.part.as_str())?.1.last())
-                .filter(|(_, closed)| *closed)
-                .map(|(at, _)| *at),
+        let last = match self.touch_part(r) {
+            Some((_, engine)) => self.fingers.get(&engine).and_then(|finger| {
+                let at = if finger.down { finger.since } else { finger.at };
+                Some((at?.as_ps(), finger.down))
+            }),
+            None => (self.contact_input(r, pressed, now).ok())
+                .and_then(|(_, input)| self.contacts.get(input.part.as_str())?.1.last().copied()),
         };
-        let held = pressed.map_or(0, |at| at.saturating_add(PAGE_PRESS.as_ps()));
-        if held < self.stop_ps {
-            now.max(Time::from_ps(held))
+        let from = last
+            .filter(|(_, was)| *was != pressed)
+            .map_or(0, |(at, _)| at.saturating_add(PAGE_PRESS.as_ps()));
+        if from < self.stop_ps {
+            now.max(Time::from_ps(from))
         } else {
             now
         }
