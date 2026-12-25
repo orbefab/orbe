@@ -287,6 +287,53 @@ fn a_long_sheet_goes_to_a_file() {
         "{whole}"
     );
 
+    // `--out` writes the same text whole and prints the path. Its pictures link from its folder.
+    let sheet = tmp.path().join("sheet.md");
+    let run = orbe(&[
+        "sheet",
+        &scene("nano-9v-regulator"),
+        "--out",
+        sheet.to_str().unwrap(),
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout
+            .starts_with(&format!("wrote {}, ", sheet.display())),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(std::fs::read_to_string(&sheet).unwrap(), whole);
+    let pictures = tmp.path().join("pictures");
+    let run = orbe(&[
+        "sheet",
+        &scene("nano-led-fade"),
+        "--only",
+        "parts",
+        "--pictures",
+        pictures.to_str().unwrap(),
+        "--out",
+        sheet.to_str().unwrap(),
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let linked = std::fs::read_to_string(&sheet).unwrap();
+    assert!(
+        linked.contains("![Layout](<pictures/layout.png>)"),
+        "{linked}"
+    );
+    let missing = tmp.path().join("none/sheet.md");
+    let run = orbe(&[
+        "sheet",
+        &scene("nano-led-fade"),
+        "--out",
+        missing.to_str().unwrap(),
+    ]);
+    assert_eq!(run.code, 3);
+    assert!(
+        run.stderr.starts_with("error[io_error]: cannot write"),
+        "{}",
+        run.stderr
+    );
+
     // `--json` is never cut.
     let run = orbe_with(
         &common::repo(),

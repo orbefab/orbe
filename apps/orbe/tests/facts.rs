@@ -285,6 +285,18 @@ fn the_facts_say_what_a_hand_needs() {
 }
 
 #[test]
+fn out_writes_the_facts_whole_and_prints_the_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("facts.txt");
+    let block = "nano-9v-regulator";
+    let reply = printed(block, &["facts", "--out", file.to_str().unwrap()]);
+    let whole = fs::read_to_string(&file).unwrap();
+    let lines = whole.lines().count();
+    assert_eq!(reply, format!("wrote {}, {lines} lines\n", file.display()));
+    assert_eq!(whole, printed(block, &["facts"]));
+}
+
+#[test]
 fn the_facts_say_which_tab_is_live_and_when_a_link_shows_another_value() {
     let text = printed("nano-9v-regulator", &["facts"]);
     assert!(text.contains("reg's metal tab is live: "), "{text}");

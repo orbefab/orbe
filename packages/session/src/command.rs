@@ -211,6 +211,13 @@ impl Command {
                 names.join(", ")
             )
         })?;
+        let to_file = |(k, arg): (usize, &String)| {
+            let before: Vec<&str> = args[..k].iter().map(String::as_str).collect();
+            (arg == "--out" || arg.starts_with("--out=")) && !takes_text(name, &before)
+        };
+        if name == "get" && args.iter().enumerate().any(to_file) {
+            return Err("`get --out` writes a file, and a test writes none. use it in a session: `orbe open`, `orbe step 1s`, then `orbe get @lcd --out lcd.png`".into());
+        }
         spec.command(args, root).map(Some)
     }
 }
