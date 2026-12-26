@@ -287,7 +287,7 @@
         {
           "name": "supply_voltage",
           "unit": "V",
-          "value": 5.3
+          "value": 6.0
         },
         {
           "name": "supply_min",
@@ -318,7 +318,7 @@
         {
           "name": "rail.input_voltage",
           "unit": "V",
-          "value": 5.3
+          "value": 6.0
         }
       ]
     },
@@ -681,7 +681,7 @@
     "atmega328p-tqfp32": "0.2.7",
     "capacitor-0603": "0.2.0",
     "capacitor-tantalum-3216": "0.2.5",
-    "ch340g": "0.2.6",
+    "ch340g": "0.2.7",
     "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2",
     "led-0603": "0.2.4",

@@ -1244,16 +1244,28 @@ impl Open {
                     matches!(near.limit, Limit::Current | Limit::Power) && net.is_some_and(wired);
                 // A board's own reading that a supply the maker wired sets, such as an external
                 // feed into its 5V pin, is the maker's too.
+                // A battery feeds it through its own internal resistance.
                 let fed = net.is_some_and(|net| {
                     self.refs.parts.iter().any(|(path, other)| {
-                        Some(path.split('.').next().unwrap_or(path)) != top
+                        let feeder = path.split('.').next().unwrap_or(path);
+                        let behind = |from: &String| {
+                            self.refs.parts.iter().any(|(path, inner)| {
+                                path.split('.').next() == Some(feeder)
+                                    && inner.engine.iter().any(|r| {
+                                        r.kind == "resistor"
+                                            && r.pins.values().any(|on| on == from)
+                                            && r.pins.values().any(|on| on == net)
+                                    })
+                            })
+                        };
+                        Some(feeder) != top
                             && other.engine.iter().any(|e| {
                                 let out = match e.kind.as_str() {
                                     "voltage_source" => "p",
                                     "linear_regulator" => "out",
                                     _ => return false,
                                 };
-                                e.pins.get(out) == Some(net)
+                                (e.pins.get(out)).is_some_and(|from| from == net || behind(from))
                             })
                     })
                 });

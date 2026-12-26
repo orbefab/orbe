@@ -197,6 +197,7 @@ fn a_supply_over_the_sheet_s_maximum_warns_and_one_inside_it_does_not() {
         ("lp2985-sot23-5", "IN", "GND", "", 12.0, 17.0),
         ("lm358-dip8", "VCC", "GND", followers, 30.0, 36.0),
         ("lmv358-msop8", "VCC", "GND", followers, 5.0, 6.0),
+        ("ch340g", "VCC", "GND", "", 5.8, 6.5),
     ] {
         assert_eq!(
             over_voltage(id, vcc, gnd, extra, inside),

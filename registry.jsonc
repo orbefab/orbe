@@ -18,6 +18,7 @@
     "joystick-ky023@0.2.2": "In 0.2.2 the mounting holes were up to 1.7 mm off and the stick 3 mm off. 0.2.3 has them as on the drawing. Check a mount or a lid made from 0.2.2.",
     "uno-board@0.3.5": "In 0.3.5 the capacitor on the CH340's V3 pin was 0.01 uF. It is 0.1 uF on the datasheet, and so in 0.3.6. Nothing you wire to the board changes.",
     "nano-board@0.3.4": "In 0.3.4 an open D1 floated. On a real clone the TX LED and its 1k pull D1 up to 5V, and so in 0.3.6. A sketch that reads D1 with a weak pull-down now reads high.",
+    "ch340g@0.2.6": "In 0.2.6 the CH340G's supply limit was 5.3 V, the top of its operating range. The datasheet's absolute maximum is 6.0 V, and so in 0.2.7. A board fed 5.3 V to 6 V no longer warns.",
     "relay-srd-05vdc-sl-c@0.1.5": "In 0.1.5 the 3D view had the NO and NC legs of the bare relay swapped. 0.1.6 has them as on the drawing. Check a relay soldered from the 0.1.5 picture. A relay module does not change.",
   },
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the

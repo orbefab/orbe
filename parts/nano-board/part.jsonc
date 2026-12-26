@@ -28,7 +28,7 @@
   ],
   "uses": {
     "ams1117-sot223": "0.2.5", "atmega328p-tqfp32": "0.2.7", "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.5", "ch340g": "0.2.6", "crystal-3215": "0.2.1",
+    "capacitor-tantalum-3216": "0.2.5", "ch340g": "0.2.7", "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2", "led-0603": "0.2.4", "pin-header-1x15": "0.2.1", "pin-header-2x3": "0.2.1",
     "resistor-0603": "0.2.0", "resonator-cstce": "0.2.3", "tactile-switch-smd": "0.2.2", "tx-led-hold": "0.1.0", "usb-mini-b": "0.3.2",
   },

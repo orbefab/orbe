@@ -1,5 +1,5 @@
 {
-  "format": 14, "part": "ch340g", "version": "0.2.6", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "ch340g", "version": "0.2.7", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
   "summary": "WCH CH340G USB-to-serial bridge in SOIC-16. V3 holds about 3.3 V while VCC is up. The dot marks lead 1.",
   "tags": ["usb", "uart", "bridge", "soic"],
   "docs": {
@@ -52,7 +52,7 @@
         // 0.1 uF decoupling capacitor at 5 V. `current_limit` still clamps the pass current.
         "current": null,
         "power": null,
-        "input_voltage": { "value": 5.3, "unit": "V", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "Section 6.2, VCC maximum when V3 is not connected to VCC. The table's maximum of the 5 V operating range, not an absolute maximum the sheet does not state.", "basis": "max" } } },
+        "input_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "Page 8, section 6.1 Absolute Maximum Value, VCC -0.5 V to 6.0 V. Section 6.2 gives 5.3 V as the top of the 5 V operating range.", "basis": "absolute_max" } } },
       },
       "pins": { "in": "VCC", "out": "V3", "gnd": "GND" },
     },

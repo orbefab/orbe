@@ -521,15 +521,15 @@ fn a_buffer_on_some_pins_keeps_only_those_in_spec() {
     );
 }
 
-/// A Nano fed 5.2 V on its 5V pin, with no USB. The maker's wiring holds the board's USB-serial
-/// chip 1.9% under the 5.3 V top of its supply range, so the reading is the maker's to check.
+/// A Nano fed 5.8 V on its 5V pin, with no USB. The maker's wiring holds the board's USB-serial
+/// chip 3.3% under its 6 V maximum, so the reading is the maker's to check.
 #[test]
 fn a_board_rail_the_makers_wiring_drives_is_near() {
     let project = live::project("open\nstep 20ms\nexpect no diagnostics\n");
     let psu = source(
         project.path(),
         "psu",
-        json!({ "kind": "step", "initial": volts(5.2), "final": volts(5.2), "at_ps": 1 }),
+        json!({ "kind": "step", "initial": volts(5.8), "final": volts(5.8), "at_ps": 1 }),
     );
     let scene = json!({
         "format": 4,
@@ -553,16 +553,38 @@ fn a_board_rail_the_makers_wiring_drives_is_near() {
 
     let run = orbe(project.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    let near =
-        "near nano.5V held 5.2 V, within 1.89% of the limit, under its rated maximum of 5.3 V";
+    let near = "near nano.5V held 5.8 V, within 3.33% of the limit, under its rated maximum of 6 V";
     assert!(run.stdout.contains(near), "{}", run.stdout);
     let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
     assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
     assert!(
         sheet.stdout.contains(&format!(
-            "- {near}\n  - Fix: It runs in spec. Check on the bench that the supply at this board pin stays under 5.3 V. If it runs higher, feed the pin from a lower supply."
+            "- {near}\n  - Fix: It runs in spec. Check on the bench that the supply at this board pin stays under 6 V. If it runs higher, feed the pin from a lower supply."
         )),
         "{}",
         sheet.stdout
+    );
+
+    // Four AA cells drive the pin through their internal resistance.
+    let scene = json!({
+        "format": 4,
+        "parts": {
+            "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+            "bat": { "type": "battery-aa-4x" },
+        },
+        "nets": { "GND": "nano.GND" },
+        "wires": [["bat.pos", "nano.5V"], ["bat.neg", "nano.GND"]],
+    });
+    fs::write(
+        project.path().join("scene.jsonc"),
+        serde_json::to_string_pretty(&scene).unwrap(),
+    )
+    .unwrap();
+    let run = orbe(project.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("near nano.5V held 5.98 V") && run.stdout.contains("maximum of 6 V"),
+        "{}",
+        run.stdout
     );
 }
