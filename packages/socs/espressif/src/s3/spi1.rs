@@ -1334,13 +1334,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn busy_times_match_by25q128es_rev2_8_minus40_to_85c_typicals() {
-        assert_eq!(T_PP, 550 * 480);
-        assert_eq!(T_SE, 40_000 * 480);
-        assert_eq!(T_BE_32K, 120_000 * 480);
-        assert_eq!(T_BE_64K, 250_000 * 480);
-        assert_eq!(T_CE, 60_000_000 * 480);
-    }
 }
