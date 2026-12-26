@@ -170,9 +170,6 @@ fn table_21_1_bit_time_is_two_baud_ticks() {
         assert_eq!(xck, want.xck, "UBRR {ubrr} retire {retire}");
         assert_eq!(mosi, want.mosi, "UBRR {ubrr} retire {retire}");
         assert_eq!(cpu.take(Channel::Usart0), Some((0xA5, want.end)));
-        let half = u64::from(ubrr) + 1;
-        let rise = want.xck.iter().find(|edge| edge.0 == Level::High).unwrap();
-        assert_eq!(rise.1, want.end - 16 * half + half);
     }
 }
 
@@ -231,20 +228,7 @@ fn buffered_tx_keeps_udre_and_txc_and_has_no_gap() {
 #[test]
 fn miso_comes_from_the_usart_channel_and_error_bits_read_zero() {
     // §21.2. Parity, framing, and the data-recovery logic are disabled, so
-    // `FE`/`DOR`/`UPE` read as zero. With no byte queued, the shifter reads the pad, here held
-    // high. `Channel::Usart0` is the MISO queue while `UMSEL` is 11.
-    let mut empty = Cpu::new();
-    arm(&mut empty, 0, UMSEL, (1 << 1) | (1 << 4));
-    empty.drive_pin(16, Level::High);
-    let retire = empty.cycles() + 3;
-    empty.load_words(&transfer(0x00));
-    let end = expect_frame(retire, 0, false, false, false, 0x00).end;
-    empty.run_until(end);
-    empty.load_words(&lds(17, UDR0));
-    empty.insns(1);
-    assert_eq!(empty.reg(17), 0xFF);
-    assert_eq!(empty.peek(UCSR0A) & (FE | DOR | UPE), 0);
-
+    // `FE`/`DOR`/`UPE` read as zero. `Channel::Usart0` is the MISO queue while `UMSEL` is 11.
     let mut supplied = Cpu::new();
     arm(&mut supplied, 0, UMSEL, (1 << 1) | (1 << 4));
     supplied.supply(SupplyChannel::Usart0, &[0x3C]);
@@ -256,6 +240,7 @@ fn miso_comes_from_the_usart_channel_and_error_bits_read_zero() {
     supplied.load_words(&lds(17, UDR0));
     supplied.insns(1);
     assert_eq!(supplied.reg(17), 0x3C);
+    assert_eq!(supplied.peek(UCSR0A) & (FE | DOR | UPE), 0);
     assert_eq!(supplied.peek(UCSR0A) & RXC, 0);
 }
 

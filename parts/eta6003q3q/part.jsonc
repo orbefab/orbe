@@ -6,7 +6,7 @@
 {
   "format": 7,
   "part": "eta6003q3q",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "ETA6003 Li-ion charger with power path, QFN3x3-16",
   "summary": "ETA Solutions ETA6003, a 2 A switching Li-ion charger whose SYS output feeds the system. Modelled as SYS held at a full cell's 4.2 V; charging is not simulated.",
   "tags": ["charger", "li-ion", "battery", "power-path", "qfn", "power"],
@@ -38,7 +38,7 @@
   },
   "not_simulated": [
     { "what": "charging and the cell", "pins": ["BATT", "IN", "STAT", "ISET1", "ISET2", "USB_DET", "NTC"], "why": "The real charger charges a cell from IN and drives STAT, and the simulated one has no cell and no input, so these pins do nothing." },
-    { "what": "the SYS voltage", "why": "The real SYS sits between 3.6 V and 4.5 V as the cell charges and drains, and the simulated SYS holds a full cell's 4.2 V." },
+    { "what": "the SYS voltage", "why": "The real SYS is 3.6 V to 4.5 V on its input supply and follows the cell, also below 3.6 V, without one. The simulated one holds a full cell's 4.2 V." },
     { "what": "switching", "pins": ["SW", "PGND", "ENB", "ENPPB"], "why": "The real charger switches SW at 3 MHz and can be disabled, and the simulated one holds SYS whatever these pins do." },
   ],
 }

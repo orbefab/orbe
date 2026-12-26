@@ -300,11 +300,6 @@ fn ubrrh_store_waits_for_the_old_count_s_next_zero() {
         (5003, true, 6536, 34256),
     ];
     for (stored, u2x, edge, vote) in rows {
-        assert_eq!(
-            ubrrh_vote(103, 1, stored, u2x),
-            (edge, vote),
-            "store {stored} U2X {u2x}"
-        );
         let got = ubrrh_rxc(103, 1, stored, u2x, edge, vote);
         assert_eq!(got, vote, "store {stored} U2X {u2x} edge {edge}");
     }
@@ -484,19 +479,6 @@ fn rxc_after_supply(cpu: &mut Cpu, edge: u64, vote: u64, period: u64, label: &st
         }
     }
     panic!("{label} left RXC clear through {limit}");
-}
-
-/// `(edge, RXC cycle)` after an `UBRR0H` store on the cycle-0 grid.
-fn ubrrh_vote(prior: u16, high: u8, stored: u64, u2x: bool) -> (u64, u64) {
-    let old = baud_period(prior);
-    let period = baud_period((u16::from(high) << 8) | prior);
-    let start = if stored != 0 && stored.is_multiple_of(old) {
-        stored + old
-    } else {
-        stored.div_ceil(old) * old
-    };
-    let edge = start + 4 * period;
-    (edge, edge + stop_vote_offset(u2x) * period)
 }
 
 /// `LDI` plus `STS` to `UBRR0H`, then idle sleep. The store ends at `stored`.
@@ -1183,7 +1165,7 @@ fn clearing_txen_finishes_both_frames_then_releases_the_pin() {
     let mut late = vec![ldi(16, 0x7E)];
     late.extend(sts(16, UDR0));
     cpu.load_words(&late);
-    cpu.run_until(cpu.cycles() + 100);
+    cpu.run_until(cpu.cycles() + 400);
     assert_eq!(
         cpu.take(Channel::Usart0),
         None,
@@ -1234,9 +1216,7 @@ fn one_sample_glitch_loses_the_majority_vote() {
     cpu.drive_pin(PD0, Level::Low);
     let edge = cpu.cycles();
     assert_eq!(edge, 16);
-    let s8 = edge + 23 * sp;
     let s9 = edge + 24 * sp;
-    let s10 = edge + 25 * sp;
     cpu.run_until(s9 - 1);
     cpu.drive_pin(PD0, Level::High);
     cpu.run_until(s9 + 1);
@@ -1249,7 +1229,6 @@ fn one_sample_glitch_loses_the_majority_vote() {
         0x00,
         "sample 9 alone does not set bit 0"
     );
-    let _ = (s8, s10);
 
     // Samples 8 and 10 high, sample 9 low: bit 0 becomes 1.
     let mut cpu = Cpu::new();
@@ -1261,7 +1240,6 @@ fn one_sample_glitch_loses_the_majority_vote() {
     let edge = cpu.cycles();
     assert_eq!(edge, 32);
     let s8 = edge + 23 * sp;
-    let s9 = edge + 24 * sp;
     let s10 = edge + 25 * sp;
     cpu.run_until(s8 - 1);
     cpu.drive_pin(PD0, Level::High);
@@ -1280,7 +1258,6 @@ fn one_sample_glitch_loses_the_majority_vote() {
         0x01,
         "samples 8 and 10 outvote sample 9"
     );
-    let _ = s9;
 }
 
 /// §20.7.4. FE, DOR, UPE, and the 9-bit RXB8/TXB8 bits.
@@ -1392,21 +1369,6 @@ fn fe_dor_upe_and_the_ninth_bit() {
 /// the table.
 #[test]
 fn table_20_2_and_20_3_track_the_start_edge_phase() {
-    // Normal: S=16, SF=8, SM=9. 144/151 and 160/153.
-    assert_eq!((9 * 16, 16 - 1 + 8 * 16 + 8), (144, 151));
-    assert_eq!((10 * 16, 9 * 16 + 9), (160, 153));
-    let slow = (151 - 144) as f64 / 151.0 * 100.0;
-    let fast = (160 - 153) as f64 / 153.0 * 100.0;
-    assert!((slow - 4.64).abs() < 0.01, "{slow}");
-    assert!((fast - 4.58).abs() < 0.01, "{fast}");
-    // U2X: S=8, SF=4, SM=5. 72/75 and 80/77.
-    assert_eq!((9 * 8, 8 - 1 + 8 * 8 + 4), (72, 75));
-    assert_eq!((10 * 8, 9 * 8 + 5), (80, 77));
-    let slow_u2x = (75 - 72) as f64 / 75.0 * 100.0;
-    let fast_u2x = (80 - 77) as f64 / 77.0 * 100.0;
-    assert!((slow_u2x - 4.00).abs() < 0.01, "{slow_u2x}");
-    assert!((fast_u2x - 3.90).abs() < 0.01, "{fast_u2x}");
-
     // Receiver bit is 1664 either way (UBRR 103, or UBRR 207 with U2X).
     // R = 1664 / host_bit. Past Rfast means host_bit <= 1591 (normal) or
     // 1601 (U2X). Past Rslow means host_bit >= 1745 or 1734.

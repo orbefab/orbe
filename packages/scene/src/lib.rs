@@ -173,9 +173,15 @@ fn utf8_file(files: &Folder, rel: &str) -> Option<String> {
 
 /// Type-checks a scene and every part file it reaches. On success, the netlist the engine
 /// opens, with its warnings, such as `scene.no_supply`, in [`Netlist::warnings`]. Otherwise
-/// every error, sorted by file, line and column.
+/// every error, sorted by file, line and column. Only this reader refuses a scene for
+/// `scene.two_supplies`, as the others run nothing.
 pub fn read(files: &Files, scene: &Path) -> Result<Netlist, Vec<Diagnostic>> {
-    compile(files, scene, false, None).map(|(netlist, _)| netlist)
+    let (netlist, _) = compile(files, scene, false, None)?;
+    if netlist.two_supplies.is_empty() {
+        Ok(netlist)
+    } else {
+        Err(netlist.two_supplies)
+    }
 }
 
 /// What a viewer draws of a scene, read only as far as its instances, their params and its

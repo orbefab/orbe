@@ -7,12 +7,17 @@ use orbe_microchip::{Channel, Cpu, Halt, Level, PinDrive, Timeline};
 const PINB: u16 = 0x03;
 const DDRB: u16 = 0x04;
 const PORTB: u16 = 0x05;
+const DDRC: u16 = 0x07;
 const PIND: u16 = 0x09;
 const DDRD: u16 = 0x0A;
 const TCCR0A: u16 = 0x24;
 const TCCR0B: u16 = 0x25;
 const OCR0A: u16 = 0x27;
 const CLKPR: u16 = 0x0061;
+const TWCR: u16 = 0x00BC;
+const TWINT: u16 = 1 << 7;
+const TWSTA: u16 = 1 << 5;
+const TWEN: u16 = 1 << 2;
 const ADCSRA: u16 = 0x007A;
 const ADMUX: u16 = 0x007C;
 const ADCL: u16 = 0x0078;
@@ -26,12 +31,18 @@ const EICRA: u16 = 0x0069;
 
 const PCICR: u16 = 0x0068;
 const PCMSK0: u16 = 0x006B;
+const SPCR: u16 = 0x2C;
+const SPDR: u16 = 0x2E;
 const EECR: u16 = 0x1F;
 const EEDR: u16 = 0x20;
 const EEARL: u16 = 0x21;
 
 const PB0: u32 = 0;
+const PB2: u32 = 2;
+const PB4: u32 = 4;
 const PB5: u32 = 5;
+const SDA: u32 = 12;
+const SCL: u32 = 13;
 const PC6: u32 = 14;
 const PD0: u32 = 16;
 const PD2: u32 = 18;
@@ -939,4 +950,63 @@ fn short_of_a_pin_write() -> Timeline {
         "PB5's drive is still ahead of the cycle the host reached"
     );
     timeline
+}
+
+/// Runs `body`, whose store starts at cycle `store`, with the host there. `pad` goes low a cycle
+/// before, and at `store` a device lets it go where `let_go` says so. Returns the halt the store
+/// shows at, and `pin`'s drive from it.
+fn store_at_the_host(
+    body: &[u16],
+    store: u64,
+    (pad, let_go): (u32, bool),
+    pin: u32,
+) -> (u64, PinDrive) {
+    let mut words = body.to_vec();
+    words.push(spin());
+    let mut timeline = Timeline::new(cpu(&words));
+    while timeline.run_until(store - 1).is_some() {}
+    timeline.set_pad(pad, false);
+    while timeline.run_until(store).is_some() {}
+    if let_go {
+        timeline.set_pad(pad, true);
+    }
+    let halt = timeline.run_until(store + 10).expect("a drive changes");
+    (halt.at, timeline.drives()[pin as usize])
+}
+
+/// `pinMode(SCL, OUTPUT)`, then `Wire.begin()`. `TWEN` releases the low `SCL` as the store
+/// retires, two cycles after the one the host had reached.
+#[test]
+fn twen_takes_an_output_pin_as_its_store_retires() {
+    let mut body = vec![ldi(16, TWEN), sbi(DDRC, 5)];
+    body.extend(sts(16, TWCR));
+    let shown = store_at_the_host(&body, 3, (SCL, false), SCL);
+    assert_eq!(shown, (5, PinDrive::Off));
+}
+
+/// Wire's reset of a stuck bus clears `TWEN` after a START, on the cycle a device lets `SCL` go.
+/// `SDA`, low from the START, is released as the store retires.
+#[test]
+fn a_bus_reset_as_a_stuck_wire_lets_go_releases_sda_as_its_store_retires() {
+    let mut body = vec![ldi(16, TWINT | TWSTA | TWEN), ldi(17, 0)];
+    body.extend(sts(16, TWCR));
+    body.extend([0; 20]);
+    body.extend(sts(17, TWCR));
+    let shown = store_at_the_host(&body, 24, (SCL, true), SDA);
+    assert_eq!(shown, (26, PinDrive::Off));
+}
+
+/// §19.2. A selected slave with `CPHA` 0 puts the first bit of the byte it stores on `MISO`.
+#[test]
+fn a_selected_slave_changes_miso_as_its_store_retires() {
+    let body = [
+        ldi(16, 0x80),
+        ldi(17, 0x40),
+        sbi(DDRB, 4),
+        out(17, SPCR),
+        0,
+        out(16, SPDR),
+    ];
+    let shown = store_at_the_host(&body, 6, (PB2, false), PB4);
+    assert_eq!(shown, (7, PinDrive::High));
 }

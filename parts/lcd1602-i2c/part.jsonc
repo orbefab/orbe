@@ -6,7 +6,7 @@
 {
   "format": 14,
   "part": "lcd1602-i2c",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "title": "LCD display module, 16 x 2 blue, HD44780 + PCF8574 I2C",
   "summary": "Blue 16 x 2 character LCD module with a PCF8574 I2C backpack at address 0x27 and a 4-pin right-angle header. LiquidCrystal_I2C drives it.",
   "tags": ["lcd", "1602", "16x2", "hd44780", "hd44780-i2c", "liquidcrystal", "character-lcd", "pcf8574", "display", "screen", "i2c", "backpack"],
@@ -93,6 +93,7 @@
     "backlight": { "of": "backlight" },
   },
   "not_simulated": [
+    { "what": "the I2C address", "why": "Shops ship it at 0x27 or 0x3F. If the light is on and no text shows, change the address in the sketch to the other one.", "look": true },
     {
       "what": "contrast pot effect on glass",
       "why": "On the real module the contrast trimmer sets how dark the text looks, and the simulated glass always draws at a fixed readable contrast.",

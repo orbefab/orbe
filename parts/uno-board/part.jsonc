@@ -38,7 +38,7 @@
   // dimensions, is the representative for the circuit and the interface.
   "real": { "generic": true, "maker": "RobotDyn", "number": "UNO R3 CH340G", "datasheet": "RobotDyn UNO R3 CH340G schematic" },
   "buy": [
-    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/uno-r3-smd/", "checked": "2026-12-17" }
+    { "seller": "Otronic", "url": "https://www.otronic.nl/en/arduino-uno-r3-dip-compatible-removable-chip-incl-usb-cable", "checked": "2026-12-26" }
   ],
   "uses": {
     "ams1117-sot223": "0.2.5", "atmega328p-dip28": "0.2.7", "barrel-jack-dc21": "0.2.6", "capacitor-0603": "0.2.0",
@@ -103,17 +103,17 @@
     "r_x2": { "type": "resistor-0603", "resistance": "1M", "not_simulated": "It sits across the CH340G's crystal, and that crystal is not simulated." },
     "c_xi": {
       "type": "capacitor-0603",
-      "capacitance": { "value": 2.2e-11, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Application, C6 and C7 22pF", "basis": "nominal" } } },
+      "capacitance": { "value": 2.2e-11, "unit": "F", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "C20 and C21, 22p, on the CH340G's 12 MHz crystal", "basis": "nominal" } } },
       "not_simulated": "It loads the CH340G's crystal, and that crystal is not simulated.",
     },
     "c_xo": {
       "type": "capacitor-0603",
-      "capacitance": { "value": 2.2e-11, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Application, C6 and C7 22pF", "basis": "nominal" } } },
+      "capacitance": { "value": 2.2e-11, "unit": "F", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "C20 and C21, 22p, on the CH340G's 12 MHz crystal", "basis": "nominal" } } },
       "not_simulated": "It loads the CH340G's crystal, and that crystal is not simulated.",
     },
     "c_v3": {
       "type": "capacitor-0603",
-      "capacitance": { "value": 1e-08, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Pins, V3: 0.01uF decoupling at 5 V", "basis": "nominal" } } },
+      "capacitance": { "value": 1e-07, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Pins, V3: an external 0.1uF at a 5 V supply", "basis": "nominal" } } },
       "not_simulated": "It smooths the CH340G's V3 pin on the real board, and the simulation leaves this board's 5 V, 3.3 V and V3 rail capacitors out.",
     },
     "c_usb_serial": {
