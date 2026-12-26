@@ -1503,7 +1503,7 @@ fn run_tests(
     if at_once > 1 && !json {
         eprintln!("Ran {at_once} test files at a time. Results are the same as one by one.");
     }
-    let (saved, accepted) = screens::save(&accepts, &files[0].root, &mut reports);
+    let (saved, not_accepted) = screens::save(&accepts, &files[0].root, &mut reports, &mut drawn);
     started.wrote(&saved);
     if !json && !accepts.is_empty() {
         for (report, screen) in reports.iter().zip(&shown) {
@@ -1528,6 +1528,7 @@ fn run_tests(
                 "changed": changed,
                 "new": new,
                 "accepted": saved,
+                "not_accepted": not_accepted,
                 "stopped": stopped,
                 "timed_out": timed_out,
                 "tests": tests.map(|(r, s)| report_json(r, s.as_ref(), verbose)).collect::<Vec<_>>(),
@@ -1548,7 +1549,15 @@ fn run_tests(
                 summary.push_str(&format!(", {count} {word}"));
             }
         }
-        println!("{summary}{accepted}");
+        for why in &not_accepted {
+            summary.push_str(&format!(". {why}"));
+        }
+        if !saved.is_empty() {
+            let (n, s) = (saved.len(), if saved.len() == 1 { "" } else { "s" });
+            let saved = saved.join(", ");
+            summary.push_str(&format!(". {n} new screen{s} accepted: {saved}"));
+        }
+        println!("{summary}");
         for verdict in &verdicts {
             for line in &verdict.lines {
                 println!("{line}");

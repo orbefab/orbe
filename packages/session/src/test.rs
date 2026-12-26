@@ -138,9 +138,10 @@ fn look(
 }
 
 impl Report {
-    /// Fails a test that passed only on a new screen that was not saved in the end.
-    pub fn not_accepted(&mut self) {
-        let look = self.looks.iter().find(|look| look.accepted);
+    /// Fails a test that passed only on a new screen that is not one of `saved` in the end.
+    pub fn not_accepted(&mut self, saved: &[String]) {
+        let mut looks = self.looks.iter();
+        let look = looks.find(|look| look.accepted && !saved.contains(&look.screen.file));
         if let Some(look) = look.filter(|_| self.refused.is_none() && self.failure().is_none()) {
             let message = format!(
                 "{} was not accepted at line {}",

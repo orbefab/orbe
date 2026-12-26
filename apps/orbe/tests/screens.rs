@@ -12,6 +12,11 @@ use tempfile::TempDir;
 const DARK: &str = "open\nstep 10ms\nexpect @oled.display.screen shows";
 const HELLO: &str = "open\nstep 266ms\nexpect @oled.display.screen shows";
 
+/// The height of the words below a picture.
+const CAPTIONS: u32 = 21;
+/// What `--accept` says of a screen nobody was shown as it is now.
+const LOOK: &str = "has not been shown yet, or has changed since. Look at .orbe/changed/";
+
 /// The Block `block` with only `tests` in its `tests/`, beside its saved screen.
 fn project(block: &str, tests: &[(&str, &str)]) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -82,7 +87,7 @@ fn a_changed_screen_fails_until_it_is_accepted_by_name() {
     test(&dir, &[], 1, &[changed]);
     // Three screens of 128 dots at four pixels a dot, with a frame of eight.
     let picture = read(&dir, ".orbe/changed/hello.png");
-    assert_eq!(size(&picture), (3 * 520 + 8, 256 + 16));
+    assert_eq!(size(&picture), (3 * 520 + 8, 256 + 16 + CAPTIONS));
     assert_eq!(read(&dir, "tests/hello.screen"), old);
 
     let json = orbe(dir.path(), &["test", "--json"]).json();
@@ -101,6 +106,7 @@ fn a_changed_screen_fails_until_it_is_accepted_by_name() {
     let said = "1 passed. 1 new screen accepted: tests/hello.screen\n";
     test(&dir, &accept, 0, &[said, "no problems found, nano.led_l"]);
     assert_eq!(read(&dir, "tests/hello.screen"), right);
+    assert!(!dir.path().join(".orbe/changed/hello.png").exists());
     // The page reads the record of that run as one of the files as they are.
     let record = read(&dir, ".orbe/verdict/scene.jsonc.json");
     let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
@@ -117,7 +123,10 @@ fn a_new_screen_is_saved_by_the_same_command() {
         See it in .orbe/changed/new.png\n  \
         If the new screen is right, run orbe test --accept tests/new.screen\n0 passed, 1 new\n";
     test(&dir, &[], 1, &[new]);
-    assert_eq!(size(&read(&dir, ".orbe/changed/new.png")), (528, 272));
+    assert_eq!(
+        size(&read(&dir, ".orbe/changed/new.png")),
+        (528, 272 + CAPTIONS)
+    );
     test(
         &dir,
         &["--accept", "tests/new.screen"],
@@ -139,9 +148,33 @@ fn a_new_screen_is_saved_by_the_same_command() {
     write(format!(
         "open\nstep 266ms\n{shows}\nexpect @nano.led_l lit\n"
     ));
+    // Nobody was shown it yet.
+    test(&dir, &accept, 1, &[LOOK]);
+    assert!(!dir.path().join("tests/late.screen").exists());
     let said = "0 passed, 1 failed. 1 new screen accepted: tests/late.screen\n";
     test(&dir, &accept, 1, &["FAIL tests/a.test:4", said]);
     assert_eq!(read(&dir, "tests/late.screen"), hello);
+}
+
+/// The picture shows Hello. By the time of the yes the screen is dark, so it takes another look.
+#[test]
+fn only_the_screen_that_was_shown_is_accepted() {
+    let write = |dir: &TempDir, text: &str| {
+        let text = format!("{text} tests/new.screen\n");
+        fs::write(dir.path().join("tests/a.test"), text).unwrap();
+    };
+    let dir = project("nano-oled", &[]);
+    write(&dir, HELLO);
+    test(&dir, &[], 1, &["NEW tests/a.test:3 "]);
+    write(&dir, DARK);
+    let accept = ["--accept", "tests/new.screen"];
+    let json = orbe(dir.path(), &["test", "--json", accept[0], accept[1]]).json();
+    assert_eq!(json["ok"], false);
+    let why = json["data"]["not_accepted"][0].as_str().unwrap();
+    assert!(why.contains(LOOK), "{why}");
+    assert!(!dir.path().join("tests/new.screen").exists());
+    test(&dir, &accept, 0, &["1 new screen accepted"]);
+    assert!(!read(&dir, "tests/new.screen").contains(&b'#'));
 }
 
 /// Each screen goes to the file its yes names, one after the other, though both lines take both.
@@ -159,6 +192,8 @@ fn one_of_several_screens_passes_and_a_new_one_goes_to_the_file_named() {
         "NEW tests/a.test:5 (scene.jsonc): tests/a.screen is not saved yet",
         "1 new screen accepted: tests/b.screen",
     ];
+    // The picture so far is of the other file.
+    test(&dir, &accept_b, 1, &[LOOK]);
     test(&dir, &accept_b, 1, &then_a);
     test(&dir, &["--accept", "tests/a.screen"], 0, &["1 passed. "]);
     assert_eq!(read(&dir, "tests/a.screen"), hello);
@@ -178,9 +213,10 @@ fn one_of_several_screens_passes_and_a_new_one_goes_to_the_file_named() {
 #[test]
 fn tests_side_by_side_accept_one_screen_only_when_they_agree() {
     let dark = format!("{DARK} tests/new.screen\n");
-    let hello = format!("{HELLO} tests/new.screen\n");
+    // Another spelling of the same file.
+    let hello = format!("{HELLO} ./tests//new.screen\n");
     let dir = project("nano-oled", &[("a.test", &dark), ("b.test", &hello)]);
-    let accept = ["--accept", "tests/new.screen"];
+    let accept = ["--accept", "./tests/new.screen", "tests/new.screen"];
     let why = "0 passed, 2 failed. No new screen accepted: tests/new.screen is one screen at \
         tests/a.test:3 and another at tests/b.test:3, so give each its own file\n";
     test(&dir, &accept, 1, &[why]);
@@ -195,6 +231,7 @@ fn tests_side_by_side_accept_one_screen_only_when_they_agree() {
     assert!(!dir.path().join("tests/new.screen").exists());
 
     fs::remove_file(slow).unwrap();
+    test(&dir, &[], 1, &["0 passed, 2 new\n"]);
     let said = "2 passed. 1 new screen accepted: tests/new.screen\n";
     test(&dir, &accept, 0, &[said]);
     test(&dir, &[], 0, &["2 passed, 0 failed\n"]);
@@ -205,12 +242,9 @@ fn a_colour_screen_is_saved_and_compared_in_its_colours() {
     let text = "open\nstep 1500ms\nexpect @lcd.display.screen shows tests/hello.rgb565\n\
         expect warning rating.voltage @lcd.VCC\nexpect warning rating.current @lcd.backlight.i\n";
     let dir = project("nano-lcd-st7789", &[("a.test", text)]);
-    test(
-        &dir,
-        &["--accept", "tests/hello.rgb565"],
-        0,
-        &["1 passed. "],
-    );
+    test(&dir, &[], 1, &["NEW tests/a.test:3 "]);
+    let accept = ["--accept", "tests/hello.rgb565"];
+    test(&dir, &accept, 0, &["1 passed. "]);
     let mut saved = read(&dir, "tests/hello.rgb565");
     assert_eq!(saved.len(), 240 * 240 * 2);
     // The dot at 30, 30 is red. Two bytes a dot, high byte first.
@@ -220,5 +254,5 @@ fn a_colour_screen_is_saved_and_compared_in_its_colours() {
     fs::write(dir.path().join("tests/hello.rgb565"), saved).unwrap();
     test(&dir, &[], 1, &["1 of 57600 dots differs. "]);
     let picture = read(&dir, ".orbe/changed/hello.rgb565.png");
-    assert_eq!(size(&picture), (3 * 488 + 8, 480 + 16));
+    assert_eq!(size(&picture), (3 * 488 + 8, 480 + 16 + CAPTIONS));
 }

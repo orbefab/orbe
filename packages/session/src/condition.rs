@@ -349,6 +349,11 @@ pub(crate) fn names_serial(r: &str) -> bool {
     ends_in(r, word::SERIAL)
 }
 
+/// The path `file`, spelled one way. One that leaves the project stays, for its read to refuse.
+fn one_spelling(file: &str) -> String {
+    orbe_scene::project_path(file).unwrap_or_else(|| file.to_string())
+}
+
 impl Condition {
     /// The ref it reads, when it reads one.
     pub fn target(&self) -> Option<&Ref> {
@@ -486,10 +491,10 @@ impl Condition {
                 words.join(" ")
             )),
             [r, "shows", file] if r.starts_with('@') => {
-                Ok(Condition::Shows(Ref::parse(r)?, vec![file.to_string()]))
+                Ok(Condition::Shows(Ref::parse(r)?, vec![one_spelling(file)]))
             }
             [r, "shows", "one", "of", files @ ..] if r.starts_with('@') && !files.is_empty() => {
-                let files = files.iter().map(|file| file.to_string()).collect();
+                let files = files.iter().map(|file| one_spelling(file)).collect();
                 Ok(Condition::Shows(Ref::parse(r)?, files))
             }
             [r, "contains", text] if r.starts_with('@') => Ok(Condition::TextContains(

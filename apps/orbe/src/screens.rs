@@ -4,10 +4,12 @@ use std::collections::BTreeSet;
 use std::io::{Error, Result};
 use std::path::{Path, PathBuf};
 
-use orbe_scene::{Files, Kind, shell_word};
+use orbe_scene::{Files, Kind, project_path, shell_word};
+use orbe_session::Against;
 use orbe_session::test::{Located, Look, Report, screens};
 use serde_json::{Value, json};
 
+use crate::picture;
 use crate::registry_client::Fail;
 use crate::verdict::write_whole;
 
@@ -50,7 +52,7 @@ pub(crate) fn shown(
         None if new => "See it in".to_string(),
         None => "The file holds a screen of another size. See the new one in".to_string(),
     };
-    let picture = match crate::picture::draw(&located.root, change, drawn) {
+    let picture = match picture::draw(&located.root, change, drawn) {
         Ok(path) => path.display().to_string(),
         Err(error) => format!("no picture, since it cannot be written: {error}"),
     };
@@ -69,10 +71,12 @@ pub(crate) fn named(
     let lines = tests.iter().flat_map(|(_, text)| text.lines());
     let shown: BTreeSet<String> = lines.flat_map(screens).collect();
     let several = tests.iter().any(|(test, _)| test.root != tests[0].0.root);
+    let one_spelling = |name: &String| project_path(name).unwrap_or_else(|| name.clone());
+    let accept: Vec<String> = accept.iter().map(one_spelling).collect();
     let message = match accept.iter().find(|name| !shown.contains(*name)) {
         Some(name) => format!("no `expect` line of these tests shows {name}"),
         None if several && !accept.is_empty() => "`--accept` takes one project's tests".into(),
-        None => return Ok(accept.to_vec()),
+        None => return Ok(accept),
     };
     let some: Vec<String> = shown.into_iter().take(10).collect();
     Err(Fail {
@@ -84,52 +88,71 @@ pub(crate) fn named(
 }
 
 /// Saves the new screen of each of `names` in the project at `root`, and gives those it saved
-/// and what the line that counts the tests goes on with. When a test timed out, or two lines
-/// would give a file different screens, it saves none, and each test that needs one fails.
-pub(crate) fn save(names: &[String], root: &Path, reports: &mut [Report]) -> (Vec<String>, String) {
+/// and why any other one was not. One with no picture of this very change yet gets that instead.
+/// When a test timed out, or two lines would give a file different screens, it saves none. Each
+/// test that needs a screen it did not save fails.
+pub(crate) fn save(
+    names: &[String],
+    root: &Path,
+    reports: &mut [Report],
+    drawn: &mut BTreeSet<PathBuf>,
+) -> (Vec<String>, Vec<String>) {
     let late = (reports.iter()).find(|r| r.timed_out() && !names.is_empty());
     let mut refused = late.map(|report| format!("{} timed out", report.file.display()));
     let names = if refused.is_some() { &[] } else { names };
-    let (mut new, mut text) = (Vec::new(), String::new());
+    let (mut new, mut why): (Vec<&Against>, _) = (Vec::new(), Vec::new());
     for name in names {
         let all = reports.iter().map(|report| (report, &report.looks));
         let all = all.flat_map(|(report, looks)| looks.iter().map(move |look| (report, look)));
         let looks: Vec<_> = all.filter(|(_, look)| look.screen.file == *name).collect();
         let at = |(r, look): &(&Report, &Look)| format!("{}:{}", r.file.display(), look.line);
+        let other = |(_, look): &&(_, &Look)| look.screen.now != looks[0].1.screen.now;
         if looks.is_empty() {
-            text += &format!(". No line compared a screen with {name}");
-        } else if !looks.iter().any(|(_, look)| look.accepted) {
-            text += &format!(". No line found {name} changed");
-        } else if let Some(other) = looks
-            .iter()
-            .find(|(_, l)| l.screen.now != looks[0].1.screen.now)
-        {
+            why.push(format!("No line compared a screen with {name}"));
+        } else if let Some(other) = looks.iter().find(other) {
             refused.get_or_insert(format!(
                 "{name} is one screen at {} and another at {}, so give each its own file",
                 at(&looks[0]),
                 at(other)
             ));
-        } else if !new.iter().any(|(saved, _)| saved == name) {
-            new.push((name.clone(), looks[0].1.screen.bytes()));
+        } else if let Some((_, look)) = looks.iter().find(|(_, look)| look.accepted) {
+            if !new.iter().any(|change| change.file == *name) {
+                new.push(&look.screen);
+            }
+        } else {
+            why.push(format!("No line found {name} changed"));
         }
     }
-    let (mut saved, mut failed) = (Vec::new(), None);
-    for (name, bytes) in new.into_iter().filter(|_| refused.is_none()) {
-        match write(root, &name, &bytes) {
-            Ok(()) => saved.push(name),
-            Err(error) => failed = Some(format!("{name} cannot be written: {error}")),
+    let mut saved = Vec::new();
+    for change in new.into_iter().filter(|_| refused.is_none()) {
+        let name = &change.file;
+        let pictures = picture::drawn_before(root, change);
+        if pictures.is_empty() {
+            let look = match picture::draw(root, change, drawn) {
+                Ok(path) => format!(
+                    "Look at {}, and if it is right, run this again",
+                    path.display()
+                ),
+                Err(error) => format!("Its picture cannot be written: {error}"),
+            };
+            why.push(format!(
+                "{name} has not been shown yet, or has changed since. {look}"
+            ));
+            continue;
+        }
+        match write(root, name, &change.bytes()) {
+            Ok(()) => {
+                saved.push(name.clone());
+                pictures
+                    .iter()
+                    .for_each(|path| drop(std::fs::remove_file(path)));
+            }
+            Err(error) => why.push(format!("{name} cannot be written: {error}")),
         }
     }
-    let refused = refused.map(|why| format!("No new screen accepted: {why}"));
-    if let Some(why) = refused.or(failed) {
-        reports.iter_mut().for_each(Report::not_accepted);
-        text += &format!(". {why}");
-    }
-    if !saved.is_empty() {
-        let (n, s) = (saved.len(), if saved.len() == 1 { "" } else { "s" });
-        text += &format!(". {n} new screen{s} accepted: {}", saved.join(", "));
-    }
-    (saved, text)
+    why.extend(refused.map(|refused| format!("No new screen accepted: {refused}")));
+    reports.iter_mut().for_each(|r| r.not_accepted(&saved));
+    (saved, why)
 }
 
 /// Writes `file` in a folder of the project at `root`, never through a link out of it.
