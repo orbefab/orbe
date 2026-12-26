@@ -1,4 +1,4 @@
-22 engine parts
+23 engine parts
 ldr /kind "resistor"
 ldr /resistance/quantity "light"
 ldr /resistance/curve/kind "power"

@@ -89,12 +89,12 @@ $ orbe add breadboard-400 led-5mm nano-board resistor-axial tactile-switch-6mm u
 wrote parts/led-5mm 0.3.4
 ...
 $ orbe check scene.jsonc
-scene.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, ground GND
+scene.jsonc: ok, 7 scene parts, expanding to 24 engine parts, 36 nets, ground GND
 no build problem before a run; `orbe test` judges the run
 $ orbe lint scene.jsonc
 scene.jsonc: no warnings
 $ orbe open
-opened scene.jsonc at t=0: bb, nano, usb, btn1, r2, r1, led1 (7 scene parts, expanding to 23 engine parts, 36 nets)
+opened scene.jsonc at t=0: bb, nano, usb, btn1, r2, r1, led1 (7 scene parts, expanding to 24 engine parts, 36 nets)
 $ orbe step 100ms
 t=100ms (from 0s)
 ...

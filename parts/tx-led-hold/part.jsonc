@@ -1,0 +1,21 @@
+// The TX LED of a Nano clone and its 1k resistor in series, from 5V to D1, as one part. The LED's
+// cathode is on D1, so the pair holds an open D1 high. Unlisted: a board wires it from 5V to D1.
+// It has the red LED's curve. A white or blue TX LED drops about 1 V more.
+{
+  "format": 5, "part": "tx-led-hold", "version": "0.1.0", "title": "TX LED's hold on D1 (internal)", "license": "MIT OR Apache-2.0",
+  "summary": "Unlisted stand-in for the TX LED and 1k resistor that hold an open D1 high on a Nano clone.",
+  "tags": ["nano", "serial", "tx", "pull-up"],
+  "docs": {
+    "actrl.cz Nano CH340 R3 schematics, rev. 1": "https://cdn.hackaday.io/files/293271254726368/nano_ch340_schematics-rev1.pdf",
+    "Kingbright WP7113ID, Spec No DSAF0012, Rev V.14A": "https://www.kingbrightusa.com/images/catalog/SPEC/WP7113ID.pdf",
+  },
+  "real": { "generic": true, "maker": "Kingbright", "number": "WP7113ID", "datasheet": "Kingbright WP7113ID, Spec No DSAF0012, Rev V.14A" },
+  "pins": { "anode": [1], "cathode": [2] },
+  "model": {
+    "kind": "diode",
+    "saturation_current": { "value": 6.711e-10, "unit": "A", "source": { "datasheet": { "doc": "Kingbright WP7113ID, Spec No DSAF0012, Rev V.14A", "at": "Fig. Forward Current vs. Forward Voltage, Ta = 25 C; fit through (1.70 V, 2 mA), (1.90 V, 10 mA), (2.00 V, 20 mA) at kT/q for 298.15 K, as led-0603 has it for every color", "basis": "typical" } } },
+    "emission_coefficient": { "value": 4.427, "unit": "1", "source": { "datasheet": { "doc": "Kingbright WP7113ID, Spec No DSAF0012, Rev V.14A", "at": "Fig. Forward Current vs. Forward Voltage, Ta = 25 C; fit through (1.70 V, 2 mA), (1.90 V, 10 mA), (2.00 V, 20 mA) at kT/q for 298.15 K, as led-0603 has it for every color", "basis": "typical" } } },
+    "series_resistance": { "value": 1002.115, "unit": "ohm", "source": { "closed_form": { "note": "1 kohm, the resistor from 5V to the Tx LED in actrl.cz Nano CH340 R3 schematics, rev. 1, plus the LED fit's own 2.115 ohm" } } },
+    "ratings": { "current": null, "power": null },
+  },
+}

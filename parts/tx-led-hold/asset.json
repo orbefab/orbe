@@ -1,0 +1,44 @@
+{
+  "part": "tx-led-hold",
+  "source": {
+    "script": "model.py",
+    "sha256": "e43ae7f02f6cd07a8e82b30ce2120240528a529a4a04c8aaaabc64d38dd1e474",
+    "bytes": 831
+  },
+  "files": {
+    "tx-led-hold.glb": {
+      "sha256": "9da14e6d6337d874723ca3fa2c660c1b80fba98b2bdd5340b1e3315a33feb36b",
+      "bytes": 3908
+    },
+    "tx-led-hold.anchors.json": {
+      "sha256": "2090f2474868722a951ff884df87837462b3d10fa6c0d551aa6d4bf478b4d774",
+      "bytes": 289
+    }
+  },
+  "box": {
+    "min": [-0.6, -0.3, 0],
+    "max": [0.6, 0.3, 0.33]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 2
+    }
+  }
+}

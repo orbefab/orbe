@@ -353,7 +353,7 @@ fn the_verdict_names_the_catalog_versions_it_judged() {
         format!(
             r#"{{ "format": 1, "orbe": "0.1.0", "parts": {{
   "barrel-jack-dc21": {{ "version": "{jack}", "hash": "sha256:{zero}" }},
-  "nano-board": {{ "version": "0.3.5", "hash": "sha256:{zero}" }},
+  "nano-board": {{ "version": "0.3.6", "hash": "sha256:{zero}" }},
   "led-5mm": {{ "version": "0.3.4", "hash": "sha256:{zero}" }}
 }} }}
 "#,
@@ -381,7 +381,7 @@ fn the_verdict_names_the_catalog_versions_it_judged() {
     // The scene reads no `led-5mm`, so its pin is no part of what was judged.
     assert_eq!(
         catalog["parts"],
-        serde_json::json!({ "barrel-jack-dc21": "0.1.2", "nano-board": "0.3.5" }),
+        serde_json::json!({ "barrel-jack-dc21": "0.1.2", "nano-board": "0.3.6" }),
         "{record}"
     );
     let hash = catalog["hash"].as_str().unwrap();
@@ -614,7 +614,7 @@ fn a_backwards_led_is_stated_by_name() {
 }
 
 /// A sketch that drives a pin with nothing wired to it is stated. D13 has the board's own LED
-/// on it, D1 the resistor to its USB serial chip, which is not simulated, and a pull-up drives
+/// on it, D1 the TX LED's pull-up, and a pull-up drives
 /// nothing.
 #[test]
 fn a_driven_pin_with_nothing_wired_is_stated() {
@@ -632,6 +632,20 @@ fn a_driven_pin_with_nothing_wired_is_stated() {
         facts[0]["message"],
         "the sketch drove nano.D8, nano.D9 and nano.D5, with nothing wired to them"
     );
+}
+
+/// The Nano's TX LED and its 1k hold an open D1 high, over a 10k pull-down.
+#[test]
+fn a_weak_pull_down_leaves_d1_high_on_a_nano() {
+    let dir = nano_project(
+        "",
+        "nano.VIN",
+        r#""r10k": { "type": "resistor-axial", "resistance": "10k" }"#,
+        r#", ["nano.D1", "r10k.a"], ["r10k.b", "nano.GND"]"#,
+        "open\nstep 10ms\nexpect @nano.D1 high\n",
+    );
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
 }
 
 /// A wired part with no engine model keeps the build from being fully checked, whatever its

@@ -17,6 +17,7 @@
     "max7219-matrix-4in1@0.1.5": "In 0.1.5 the board was 138 mm long and its holes were elsewhere. The real one is 128 x 32 mm, as 0.1.6 has it. Check a mount made from 0.1.5, and the place of two boards side by side.",
     "joystick-ky023@0.2.2": "In 0.2.2 the mounting holes were up to 1.7 mm off and the stick 3 mm off. 0.2.3 has them as on the drawing. Check a mount or a lid made from 0.2.2.",
     "uno-board@0.3.5": "In 0.3.5 the capacitor on the CH340's V3 pin was 0.01 uF. It is 0.1 uF on the datasheet, and so in 0.3.6. Nothing you wire to the board changes.",
+    "nano-board@0.3.4": "In 0.3.4 an open D1 floated. On a real clone the TX LED and its 1k pull D1 up to 5V, and so in 0.3.6. A sketch that reads D1 with a weak pull-down now reads high.",
     "relay-srd-05vdc-sl-c@0.1.5": "In 0.1.5 the 3D view had the NO and NC legs of the bare relay swapped. 0.1.6 has them as on the drawing. Check a relay soldered from the 0.1.5 picture. A relay module does not change.",
   },
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the
@@ -80,6 +81,7 @@
     "tactile-switch-smd",
     "tactile-switch-ts42",
     "tlv62569-sot23-5",
+    "tx-led-hold",
     "usb-host-5v",
     "usb-micro-b",
     "usb-mini-b",

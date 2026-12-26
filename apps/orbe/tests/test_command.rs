@@ -561,7 +561,7 @@ fn an_overload_that_starts_mid_run_is_over_now_before_its_window_warns() {
         "{window}"
     );
     assert!(window["peak"].as_f64().unwrap() > 0.25, "{window}");
-    assert_eq!(t_ps, pressed + 2_977_656_356);
+    assert_eq!(t_ps, pressed + 2_977_656_439);
 }
 
 #[test]
@@ -637,7 +637,7 @@ fn each_command_replies_in_text() {
         block(0),
         [
             "2> open",
-            "  opened scene.jsonc at t=0: nano, usb, btn1, r2, r1, led1 (6 scene parts, expanding to 23 engine parts, 36 nets)",
+            "  opened scene.jsonc at t=0: nano, usb, btn1, r2, r1, led1 (6 scene parts, expanding to 24 engine parts, 36 nets)",
         ]
     );
     assert_eq!(block(1)[0], "3> step 100ms");
@@ -824,7 +824,7 @@ fn each_command_replies_with_one_json_envelope() {
             open["data"]["engine_parts"].as_u64(),
             open["data"]["nets"].as_u64()
         ),
-        (Some(23), Some(36))
+        (Some(24), Some(36))
     );
     assert_eq!(open["data"]["diagnostics"].as_array().unwrap().len(), 0);
 

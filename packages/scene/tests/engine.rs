@@ -15,8 +15,8 @@ use orbe_scene::Files;
 
 /// The values while pressed, with the Nano's 5V pin at 4.75 V behind its USB diode, to the
 /// digits recorded then.
-const D13_PRESSED_V: f64 = 4.40056561;
-const LED1_PRESSED_A: f64 = 0.0112918673;
+const D13_PRESSED_V: f64 = 4.40056543;
+const LED1_PRESSED_A: f64 = 0.0112918665;
 
 fn ms(ms: u64) -> Time {
     Time::from_ps(ms * 1_000_000_000)
