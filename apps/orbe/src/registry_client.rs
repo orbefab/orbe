@@ -7,7 +7,8 @@
 //! each take one URL after another over the connection they keep. A file is fetched only after
 //! its path and `url` have been checked. A record and a file are cached by their SHA-256 and
 //! checked against the hash and size named for them.
-//! The index is fetched on every command. Each URL is fetched at most once in one command.
+//! The index is fetched on every command. A URL is fetched once in one command, or once more
+//! when a run of several URLs gave up on it or gave wrong bytes for it.
 //!
 //! The copy written into the project is the copy orbe reads. The part reader runs on each
 //! fetched part before anything is written, and a part this binary cannot read is not written.
@@ -23,7 +24,7 @@ use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 
 use orbe_registry::budget::{self, Size};
@@ -56,6 +57,12 @@ const UPDATE: &str = orbe_scene::UPDATE;
 const FETCH_LIMIT: usize = 8;
 /// The bytes a request weighs as much as, when URLs are shared out between `curl` runs.
 const A_REQUEST: u64 = 16 * 1024;
+/// How many seconds a `curl` run of several URLs waits for a byte before it gives up, and the
+/// URL it waited for is asked for alone, with the whole of its time.
+const QUIET_SECONDS: u32 = 10;
+/// Set once a connection `curl` kept may have been at fault. From then on a run takes one URL,
+/// and so each URL has a connection of its own.
+static NO_SHARING: AtomicBool = AtomicBool::new(false);
 
 pub struct Done {
     pub text: Text,
@@ -3370,14 +3377,11 @@ impl Client {
             let (url, size) = &pending[index];
             let sha = &shas[index];
             match result {
-                Ok(got) => {
-                    let matches = got.bytes.len() as u64 == *size && sha256(&got.bytes) == *sha;
-                    if matches {
-                        self.keep_file(sha, got.bytes);
-                    } else {
-                        self.store_page(url, &got);
-                    }
+                Ok(got) if got.bytes.len() as u64 == *size && sha256(&got.bytes) == *sha => {
+                    self.keep_file(sha, got.bytes);
                 }
+                // Left for the walk, which asks for it alone.
+                Ok(_) => NO_SHARING.store(true, Ordering::Relaxed),
                 Err(fail) => {
                     self.failed.insert(url.clone(), fail);
                 }
@@ -3728,10 +3732,19 @@ fn side_by_side<'a>(
                 scope.spawn(move || {
                     let mut replies = Vec::with_capacity(lane.len());
                     let mut beside = width;
-                    // The URLs after one that failed go to a new run.
+                    let mut alone = NO_SHARING.load(Ordering::Relaxed);
+                    // Whether the last run left its next URL to be asked for again.
+                    let mut again = false;
                     while replies.len() < lane.len() {
-                        let left = &lane[replies.len()..];
-                        curl(left, facts, follow, seconds, beside, &mut replies);
+                        let at = replies.len();
+                        let to = if alone { at + 1 } else { lane.len() };
+                        let asked = again;
+                        again = curl(&lane[at..to], facts, follow, seconds, beside, &mut replies);
+                        // It came over a connection of its own, so the kept one was at fault.
+                        if asked && matches!(replies.get(at), Some(Ok(_))) {
+                            NO_SHARING.store(true, Ordering::Relaxed);
+                        }
+                        alone |= again;
                         beside = 1;
                     }
                     lane.into_iter().zip(replies).collect::<Vec<_>>()
@@ -3805,14 +3818,18 @@ enum Reply {
     Moved(String),
 }
 
-/// One curl run for `asks`, one after another, adding a reply for each to `replies`. With
-/// `follow`, curl follows up to that many redirects. Without it, a redirect comes back as
-/// [`Reply::Moved`].
+/// One curl run for `asks`, one after another over the connection it keeps, adding a reply for
+/// each to `replies`. With `follow`, curl follows up to that many redirects. Without it, a
+/// redirect comes back as [`Reply::Moved`].
 ///
 /// The bodies come on stdout, each followed by what curl says of that transfer between two
 /// marks. So each is held to its size as it arrives, and none is written to disk. The run ends
-/// at the first one that fails, with no reply for those after it. A run that gives no reply at
-/// all gives each URL the same failure.
+/// at the first URL that fails, and curl's exit and stderr say why, as for a run of one URL:
+/// `%{exitcode}` would say it for each transfer, and a curl before 7.75 has none.
+///
+/// A failure after the first URL may be the kept connection's and not the URL's, and a run of
+/// several URLs waits only [`QUIET_SECONDS`] for a byte. In either case the URL gets no reply
+/// here, and `true` says to ask for it again, alone.
 fn curl(
     asks: &[Ask],
     headers: &[String],
@@ -3820,12 +3837,11 @@ fn curl(
     seconds: u32,
     beside: usize,
     replies: &mut Vec<Result<Reply, Fail>>,
-) {
+) -> bool {
     // Never sent, so no response can hold it.
     let mark = format!("\u{1e}{:016x}", RandomState::new().build_hasher().finish());
-    let write_out = format!(
-        "{mark}%{{exitcode}}\n%{{response_code}}\n%{{url_effective}}\n%{{redirect_url}}\n%{{errormsg}}{mark}"
-    );
+    let write_out =
+        format!("{mark}%{{response_code}}\n%{{url_effective}}\n%{{redirect_url}}{mark}");
     let agent = format!("orbe/{}", env!("CARGO_PKG_VERSION"));
     // A test server holds the first request of a connection until as many connections as this
     // have one. A release build sends no header a catalog host has no use for.
@@ -3836,6 +3852,7 @@ fn curl(
     command.args([
         "-q",
         "--silent",
+        "--show-error",
         "--fail",
         // Stops at the first URL that fails, and so at the first write once orbe is gone.
         "--fail-early",
@@ -3865,18 +3882,23 @@ fn curl(
             &most,
         ]);
     }
+    let shared = asks.len() > 1;
+    if shared {
+        let quiet = QUIET_SECONDS.to_string();
+        command.args(["--speed-limit", "1", "--speed-time", &quiet]);
+    }
     if name_wave {
         command.args(["--header", header.as_str()]);
     }
     for fact in headers {
         command.args(["--header", fact.as_str()]);
     }
-    let unreached = |ask: &Ask| Err(registry(ask.url, "could not be reached", NETWORK));
+    let unreached = |ask: &Ask| registry(ask.url, "could not be reached", NETWORK);
     let mut child = match command
         .args(asks.iter().map(|ask| &ask.request))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
     {
         Ok(child) => child,
@@ -3888,60 +3910,83 @@ fn curl(
                     "install curl; orbe reaches the catalog with it",
                 ))
             }));
-            return;
+            return false;
         }
+        // Such as more URLs than one command line holds here.
+        Err(_) if shared => return true,
         Err(_) => {
-            replies.extend(asks.iter().map(unreached));
-            return;
+            replies.push(Err(unreached(&asks[0])));
+            return false;
         }
     };
     let mut stdout = child.stdout.take().expect("curl stdout is piped");
+    let mut stderr = child.stderr.take().expect("curl stderr is piped");
+    let err_thread = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
     let mut held = Vec::new();
-    let before = replies.len();
+    let mut answers = Vec::new();
+    let mut large = false;
     for ask in asks {
-        let body = match read_to(&mut stdout, &mut held, mark.as_bytes(), ask.size) {
-            Upto::Mark(body) => body,
+        match read_to(&mut stdout, &mut held, mark.as_bytes(), ask.size) {
+            Upto::Mark(body) => match read_to(&mut stdout, &mut held, mark.as_bytes(), MAX_BYTES) {
+                Upto::Mark(told) => answers.push((body, told)),
+                _ => break,
+            },
             Upto::Over => {
-                let large = format!("is larger than {} bytes", ask.size);
-                replies.push(Err(registry(ask.url, &large, MISMATCH)));
+                large = true;
+                let _ = child.kill();
                 break;
             }
             Upto::End => break,
-        };
-        let Upto::Mark(said) = read_to(&mut stdout, &mut held, mark.as_bytes(), MAX_BYTES) else {
-            break;
-        };
-        replies.push(reply(ask, body, &said, follow));
+        }
     }
-    let _ = child.kill();
-    let _ = child.wait();
-    // Curl stopped before it said how any of them went.
-    if replies.len() == before {
-        replies.extend(asks.iter().map(unreached));
+    drop(stdout);
+    let exit = child.wait().ok().and_then(|status| status.code());
+    let err_bytes = err_thread.join().unwrap_or_default();
+    // curl went on from every transfer but the last, so those came whole. A run that failed
+    // with nothing left unread failed at the last one curl spoke of.
+    let failed = !large && held.is_empty() && exit.is_some_and(|code| code != 0);
+    let whole = answers.len().saturating_sub(usize::from(failed));
+    for (ask, (body, told)) in asks.iter().zip(answers).take(whole) {
+        replies.push(Ok(reply(ask, body, &told, follow)));
     }
+    let Some(ask) = asks.get(whole) else {
+        return false;
+    };
+    // 28 is curl's exit for a transfer it stopped waiting for.
+    if whole > 0 || shared && exit == Some(28) {
+        return true;
+    }
+    replies.push(Err(if large {
+        let large = format!("is larger than {} bytes", ask.size);
+        registry(ask.url, &large, MISMATCH)
+    } else {
+        curl_failed(ask.url, &String::from_utf8_lossy(&err_bytes))
+    }));
+    false
 }
 
 /// What `ask` came to, from its body and what curl wrote after it.
-fn reply(ask: &Ask, body: Vec<u8>, said: &[u8], follow: Option<usize>) -> Result<Reply, Fail> {
-    let said = String::from_utf8_lossy(said);
-    let mut lines = said.splitn(5, '\n');
+fn reply(ask: &Ask, body: Vec<u8>, told: &[u8], follow: Option<usize>) -> Reply {
+    let told = String::from_utf8_lossy(told);
+    let mut lines = told.splitn(3, '\n');
     let mut line = || lines.next().unwrap_or_default();
-    let (exit, code, effective, moved, error) = (line(), line(), line(), line(), line());
-    if exit != "0" {
-        return Err(curl_failed(ask.url, error));
-    }
+    let (code, effective, moved) = (line(), line(), line());
     if follow.is_none() && code.starts_with('3') && !moved.is_empty() {
-        return Ok(Reply::Moved(moved.to_string()));
+        return Reply::Moved(moved.to_string());
     }
     let url = if effective.starts_with("https://") {
         effective
     } else {
         ask.url
     };
-    Ok(Reply::Got(Got {
+    Reply::Got(Got {
         url: url.to_string(),
         bytes: body,
-    }))
+    })
 }
 
 fn too_many_redirects(url: &str) -> Fail {
@@ -3998,9 +4043,8 @@ fn read_to(reader: &mut impl Read, held: &mut Vec<u8>, mark: &[u8], most: u64) -
     }
 }
 
-/// `said` is curl's message for a transfer that failed.
-fn curl_failed(url: &str, said: &str) -> Fail {
-    if let Some(code) = http_status(said) {
+fn curl_failed(url: &str, stderr: &str) -> Fail {
+    if let Some(code) = http_status(stderr) {
         let hint = match code {
             403 | 407 => BLOCKED,
             404 => MISSING,
@@ -4008,15 +4052,15 @@ fn curl_failed(url: &str, said: &str) -> Fail {
         };
         return registry(url, &format!("returned HTTP {code}"), hint);
     }
-    if said.contains("redirects followed") {
+    if stderr.contains("redirects followed") {
         return too_many_redirects(url);
     }
     registry(url, "could not be reached", NETWORK)
 }
 
-fn http_status(said: &str) -> Option<u16> {
+fn http_status(stderr: &str) -> Option<u16> {
     let marker = "returned error: ";
-    let rest = said.get(said.rfind(marker)? + marker.len()..)?;
+    let rest = stderr.get(stderr.rfind(marker)? + marker.len()..)?;
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
     let code = digits.parse().ok()?;
     (100..600).contains(&code).then_some(code)

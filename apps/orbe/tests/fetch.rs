@@ -135,6 +135,8 @@ impl Server {
             Mode::Status(code) => code.to_string(),
             Mode::RedirectAt => "redirect".to_string(),
             Mode::Observe => "observe".to_string(),
+            Mode::AfterFirst(answer) => format!("after-first:{answer}"),
+            Mode::QuietOnce(path) => format!("quiet-once:{path}"),
             Mode::Gzip => "gzip".to_string(),
         };
         let child = Command::new("python3")
@@ -237,6 +239,11 @@ enum Mode {
     RedirectAt,
     /// Serve the registry. Each path is logged, and overlapping requests are counted.
     Observe,
+    /// As `Observe`, for a connection's first request only. Each later one gets this status
+    /// code, or `stale`, a 200 with other bytes.
+    AfterFirst(&'static str),
+    /// As `Observe`, but the first request for the path that ends in this gets no answer.
+    QuietOnce(String),
     /// Serve the registry gzipped to a request that asks for gzip. Each path is logged with the
     /// request's `Accept-Encoding`.
     Gzip,
@@ -249,6 +256,7 @@ import socketserver
 import ssl
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import unquote
 
@@ -275,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
-        if mode == "observe":
+        if mode.split(":")[0] in ("observe", "after-first", "quiet-once"):
             self.observe(path)
             return
         if mode == "gzip":
@@ -343,6 +351,10 @@ class Handler(BaseHTTPRequestHandler):
                     handle.write("1\n")
             with open(count_file + ".max", "w", encoding="utf-8") as handle:
                 handle.write(str(max_inflight) + "\n")
+            kind, _, arg = mode.partition(":")
+            quiet = kind == "quiet-once" and path.endswith(arg) and path not in seen
+            if quiet:
+                seen.add(path)
             if width > 1 and first:
                 if gate is None or gate.entered >= gate.width:
                     gate = Gate(width)
@@ -353,7 +365,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if burst is not None:
                 burst.barrier.wait()
-            self.serve_file(path)
+            if quiet:
+                time.sleep(600)
+            elif kind == "after-first" and not first:
+                body = b"stale"
+                self.send_response(200 if arg == "stale" else int(arg))
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.serve_file(path)
         finally:
             with lock:
                 inflight -= 1
@@ -1150,6 +1171,117 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
     assert!(linked.iter().any(|path| path.contains(kept)), "{linked:?}");
     assert!(linked.iter().all(|path| !path.contains(sha)), "{linked:?}");
     assert_parts_match(fourth.path(), registry);
+}
+
+/// Trusts the test server and keeps the cache in `cache`, so every file is asked for.
+fn fresh_env(server: &Server, cache: &Path) -> Vec<(&'static str, String)> {
+    let cert = server.cert.display().to_string();
+    vec![
+        ("SSL_CERT_FILE", cert.clone()),
+        ("CURL_CA_BUNDLE", cert),
+        ("XDG_CACHE_HOME", cache.display().to_string()),
+    ]
+}
+
+fn add_from(server: &Server, id: &str, env: &[(&str, &str)]) -> tempfile::TempDir {
+    let cache = tempfile::tempdir().unwrap();
+    let mut all = fresh_env(server, cache.path());
+    all.extend(env.iter().map(|(key, value)| (*key, value.to_string())));
+    let all: Vec<(&str, &str)> = all
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_env(dir.path(), &["add", id], &server.template(), &all);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    dir
+}
+
+#[test]
+fn a_server_that_answers_only_a_connections_first_request_still_installs() {
+    let registry = registry_env::dir();
+    for answer in ["500", "stale"] {
+        let server = Server::bind(registry.to_path_buf(), Mode::AfterFirst(answer));
+        let dir = add_from(&server, "nano-board", &[]);
+        assert_parts_match(dir.path(), registry);
+    }
+}
+
+/// The largest file is the first one its `curl` run asks for, beside others.
+#[test]
+fn a_file_a_shared_run_stops_waiting_for_is_asked_for_alone() {
+    let registry = registry_env::dir();
+    let index: Value =
+        serde_json::from_slice(&fs::read(registry.join("index.json")).unwrap()).unwrap();
+    let row = index["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "nano-led-fade")
+        .unwrap();
+    let record: Value =
+        serde_json::from_slice(&fs::read(registry.join(row["url"].as_str().unwrap())).unwrap())
+            .unwrap();
+    let largest = record["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .max_by_key(|file| file["bytes"].as_u64())
+        .unwrap();
+    let largest = largest["url"].as_str().unwrap().to_string();
+
+    let server = Server::bind(registry.to_path_buf(), Mode::QuietOnce(largest.clone()));
+    add_from(&server, "nano-led-fade", &[]);
+    let asked = server
+        .paths()
+        .iter()
+        .filter(|path| path.ends_with(&largest))
+        .count();
+    assert_eq!(asked, 2, "{largest}");
+}
+
+/// macOS 11 ships curl 7.64, which writes nothing for a `--write-out` variable added since.
+#[test]
+fn an_old_curl_installs_too() {
+    let registry = registry_env::dir();
+    let server = Server::bind(registry.to_path_buf(), Mode::Observe);
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("curl"))
+        .find(|curl| curl.is_file())
+        .expect("curl on PATH");
+    let old = tempfile::tempdir().unwrap();
+    let script = old.path().join("curl");
+    fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+n=$#
+while [ $n -gt 0 ]; do
+    arg=$1
+    shift
+    case $arg in
+    *'%{{'*) arg=$(printf %s "$arg" | sed -E \
+        -e 's/%\{{(response_code|url_effective|redirect_url)\}}/@\1@/g' \
+        -e 's/%\{{[a-z_]*\}}//g' \
+        -e 's/@([a-z_]+)@/%{{\1}}/g') ;;
+    esac
+    set -- "$@" "$arg"
+    n=$((n - 1))
+done
+exec '{}' "$@"
+"#,
+            real.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut dirs = vec![old.path().to_path_buf()];
+    dirs.extend(std::env::split_paths(&path));
+    let path = std::env::join_paths(dirs).unwrap();
+
+    let dir = add_from(&server, "nano-board", &[("PATH", path.to_str().unwrap())]);
+    assert_parts_match(dir.path(), registry);
 }
 
 #[test]
