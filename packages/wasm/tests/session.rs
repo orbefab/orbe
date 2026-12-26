@@ -208,7 +208,7 @@ fn a_part_draws_on_its_own_with_its_children_and_no_channel() {
     let instances = scene["instances"].as_array().unwrap();
     assert_eq!(instances.len(), 1);
     assert_eq!(instances[0]["name"], "nano_board");
-    assert_eq!(instances[0]["children"].as_array().unwrap().len(), 28);
+    assert_eq!(instances[0]["children"].as_array().unwrap().len(), 29);
     assert_eq!(
         scene["parts"]["nano-board"]["model"],
         "/parts/nano-board/nano-board.glb"
