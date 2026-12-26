@@ -353,7 +353,7 @@ fn the_verdict_names_the_catalog_versions_it_judged() {
         format!(
             r#"{{ "format": 1, "orbe": "0.1.0", "parts": {{
   "barrel-jack-dc21": {{ "version": "{jack}", "hash": "sha256:{zero}" }},
-  "nano-board": {{ "version": "0.3.5", "hash": "sha256:{zero}" }},
+  "nano-board": {{ "version": "0.3.6", "hash": "sha256:{zero}" }},
   "led-5mm": {{ "version": "0.3.4", "hash": "sha256:{zero}" }}
 }} }}
 "#,
@@ -381,7 +381,7 @@ fn the_verdict_names_the_catalog_versions_it_judged() {
     // The scene reads no `led-5mm`, so its pin is no part of what was judged.
     assert_eq!(
         catalog["parts"],
-        serde_json::json!({ "barrel-jack-dc21": "0.1.2", "nano-board": "0.3.5" }),
+        serde_json::json!({ "barrel-jack-dc21": "0.1.2", "nano-board": "0.3.6" }),
         "{record}"
     );
     let hash = catalog["hash"].as_str().unwrap();

@@ -818,8 +818,8 @@ fn rounded(
         .map(|((old, moved), floor)| floor.map_or(moved.abs(), |floor| RELTOL * old.abs() + floor))
         .collect();
     let share = layout.size() as f64 * (f64::EPSILON / 2.0);
-    let left: Vec<f64> = (system.terms(old).into_iter())
-        .map(|(_, size)| size * share)
+    let left: Vec<f64> = (system.summed(layout, old).into_iter())
+        .map(|size| size * share)
         .collect();
     let pushed = system.terms(&moved);
     let allowed = system.terms(&tolerances);

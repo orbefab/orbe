@@ -299,6 +299,11 @@
           },
           "unit": "V",
           "value": 1.8
+        },
+        {
+          "name": "supply_max",
+          "unit": "V",
+          "value": 5.5
         }
       ]
     },
@@ -317,6 +322,11 @@
       "ratings": [
         {
           "name": "rail.input_voltage",
+          "unit": "V",
+          "value": 6.0
+        },
+        {
+          "name": "rail.input_max",
           "unit": "V",
           "value": 5.3
         }
@@ -479,8 +489,11 @@
       "why": "On the real board the CH340G's DTR resets the chip through a capacitor for an upload, and the simulated board runs no upload."
     },
     {
+      "pins": [
+        "D1"
+      ],
       "what": "the TX and RX LEDs",
-      "why": "The real CH340G blinks the TX and RX LEDs with USB serial traffic, and the simulated board leaves them out."
+      "why": "A real TX LED's 1k pulls D1 high, even over a 10k pull-down."
     }
   ],
   "notices": [],
@@ -674,10 +687,10 @@
   "title": "Nano (CH340 clone)",
   "uses": {
     "ams1117-sot223": "0.2.5",
-    "atmega328p-tqfp32": "0.2.7",
+    "atmega328p-tqfp32": "0.2.8",
     "capacitor-0603": "0.2.0",
     "capacitor-tantalum-3216": "0.2.5",
-    "ch340g": "0.2.6",
+    "ch340g": "0.2.7",
     "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2",
     "led-0603": "0.2.4",
@@ -688,5 +701,5 @@
     "tactile-switch-smd": "0.2.2",
     "usb-mini-b": "0.3.2"
   },
-  "version": "0.3.5"
+  "version": "0.3.6"
 }

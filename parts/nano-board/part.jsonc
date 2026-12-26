@@ -8,7 +8,7 @@
 {
   "format": 7,
   "part": "nano-board",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "title": "Nano (CH340 clone)",
   "summary": "Nano clone: ATmega328P at 16 MHz. Its CH340G holds D0 high through 1k and feeds 3V3, 30 mA max. D13 drives led_l, so its pull-up reads low. sw_reset grounds RESET.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "arduino", "nano"],
@@ -27,8 +27,8 @@
     { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/nano-3-0-with-usb-cable/", "checked": "2026-12-17" }
   ],
   "uses": {
-    "ams1117-sot223": "0.2.5", "atmega328p-tqfp32": "0.2.7", "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.5", "ch340g": "0.2.6", "crystal-3215": "0.2.1",
+    "ams1117-sot223": "0.2.5", "atmega328p-tqfp32": "0.2.8", "capacitor-0603": "0.2.0",
+    "capacitor-tantalum-3216": "0.2.5", "ch340g": "0.2.7", "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2", "led-0603": "0.2.4", "pin-header-1x15": "0.2.1", "pin-header-2x3": "0.2.1",
     "resistor-0603": "0.2.0", "resonator-cstce": "0.2.3", "tactile-switch-smd": "0.2.2", "usb-mini-b": "0.3.2",
   },
@@ -195,6 +195,6 @@
     { "what": "hardware I2C edges", "pins": ["A4", "A5"], "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run." },
     { "what": "hardware I2C pin reads", "pins": ["A4", "A5"], "why": "While the bus runs as records, a sketch or interrupt that reads A4 or A5 during a transfer sees the line idle high, where the real pins move with each bit." },
     { "what": "upload auto-reset", "why": "On the real board the CH340G's DTR resets the chip through a capacitor for an upload, and the simulated board runs no upload." },
-    { "what": "the TX and RX LEDs", "why": "The real CH340G blinks the TX and RX LEDs with USB serial traffic, and the simulated board leaves them out." },
+    { "what": "the TX and RX LEDs", "pins": ["D1"], "why": "A real TX LED's 1k pulls D1 high, even over a 10k pull-down." },
   ],
 }
