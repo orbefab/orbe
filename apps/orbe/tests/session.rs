@@ -679,7 +679,7 @@ fn a_starved_slice_is_said_in_the_log_and_never_ends_the_session() {
     );
     assert!(log.contains("of processor time; it goes on"), "{log}");
     assert!(!log.contains("` is stuck: "), "{log}");
-    let snapshot = runtime.orbe(dir.path(), &["snapshot", "--session", "starved"]);
+    let snapshot = runtime.orbe(dir.path(), &["get", "--session", "starved"]);
     assert_eq!(snapshot.code, 0, "{}{}", snapshot.stdout, snapshot.stderr);
 }
 
@@ -713,7 +713,7 @@ fn a_starved_slice_the_machine_frees_up_finishes_and_is_never_stuck() {
         "{log}"
     );
     assert!(!log.contains("` is stuck: "), "{log}");
-    let snapshot = runtime.orbe(dir.path(), &["snapshot", "--session", "freed"]);
+    let snapshot = runtime.orbe(dir.path(), &["get", "--session", "freed"]);
     assert_eq!(snapshot.code, 0, "{}{}", snapshot.stdout, snapshot.stderr);
 }
 
@@ -1380,10 +1380,10 @@ fn two_sessions_with_different_names_run_side_by_side() {
     by_env(&["step", "1ms"]).ok();
 
     let a = runtime
-        .orbe(dir.path(), &["snapshot", "--json", "--session=a"])
+        .orbe(dir.path(), &["get", "--json", "--session=a"])
         .ok()
         .json();
-    let b = by_env(&["snapshot", "--json"]).ok().json();
+    let b = by_env(&["get", "--json"]).ok().json();
     assert_eq!((&a["session"], &a["t_ms"]), (&"a".into(), &10.0.into()));
     assert_eq!((&b["session"], &b["t_ms"]), (&"b".into(), &21.0.into()));
     let pressed = |s: &Value| s["data"]["parts"][2]["value"]["i"].as_f64().unwrap().abs() > 1e-6;
@@ -1416,7 +1416,7 @@ fn ctrl_c_cancels_a_long_step_and_the_session_stays_where_it_stopped() {
     assert!(reached > 0 && reached < 600_000_000_000_000, "{envelope}");
 
     let snapshot = runtime
-        .orbe(dir.path(), &["snapshot", "--json", "--session", "sigint"])
+        .orbe(dir.path(), &["get", "--json", "--session", "sigint"])
         .ok()
         .json();
     assert_eq!(ps(&snapshot["t_ms"]), reached);
@@ -1507,7 +1507,7 @@ fn a_session_outlives_the_systemd_scope_it_was_opened_in() {
         .spawn()
         .unwrap();
     wait_until("the scene is open", || {
-        runtime.orbe(dir.path(), &["snapshot"]).code == 0
+        runtime.orbe(dir.path(), &["get"]).code == 0
     });
     let pid = runtime.daemon().to_string();
     let own = cgroup(&pid);
@@ -1517,7 +1517,7 @@ fn a_session_outlives_the_systemd_scope_it_was_opened_in() {
         .status();
     assert!(stop.unwrap().success());
     agent.wait().unwrap();
-    runtime.orbe(dir.path(), &["snapshot"]).ok();
+    runtime.orbe(dir.path(), &["get"]).ok();
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
@@ -1602,7 +1602,7 @@ fn a_session_socket_that_is_a_symlink_is_refused_and_the_session_it_names_is_unt
         );
     }
     let snapshot = runtime
-        .orbe(dir.path(), &["snapshot", "--json", "--session", "real"])
+        .orbe(dir.path(), &["get", "--json", "--session", "real"])
         .ok()
         .json();
     assert_eq!(ps(&snapshot["t_ms"]), 20_000_000_000u64);
@@ -1673,10 +1673,7 @@ fn commands_queued_behind_close_get_no_session_and_a_queued_open_starts_again() 
         open.stdout
     );
     let snapshot = runtime
-        .orbe(
-            dir.path(),
-            &[&["snapshot", "--json"][..], &session].concat(),
-        )
+        .orbe(dir.path(), &[&["get", "--json"][..], &session].concat())
         .ok()
         .json();
     assert_eq!(
@@ -1717,10 +1714,7 @@ fn a_queued_command_whose_client_was_killed_does_not_run() {
     let reached = ps(&run.json()["t_ms"]);
 
     let snapshot = runtime
-        .orbe(
-            dir.path(),
-            &[&["snapshot", "--json"][..], &session].concat(),
-        )
+        .orbe(dir.path(), &[&["get", "--json"][..], &session].concat())
         .ok()
         .json();
     assert_eq!(
@@ -1787,7 +1781,7 @@ fn snapshot_shows_the_scene_from_the_folder_it_runs_in() {
         (root.join("tests"), "../scene.jsonc"),
         (root.join("a/b"), "../../scene.jsonc"),
     ] {
-        let run = runtime.orbe(&cwd, &["snapshot", "--session", "v"]).ok();
+        let run = runtime.orbe(&cwd, &["get", "--session", "v"]).ok();
         let first = run.stdout.lines().next().unwrap().to_string();
         assert_eq!(
             first,
@@ -1796,7 +1790,7 @@ fn snapshot_shows_the_scene_from_the_folder_it_runs_in() {
             cwd.display()
         );
         let json = runtime
-            .orbe(&cwd, &["snapshot", "--json", "--session", "v"])
+            .orbe(&cwd, &["get", "--json", "--session", "v"])
             .ok()
             .json();
         assert_eq!(json["data"]["scene"], shown);
@@ -1806,7 +1800,7 @@ fn snapshot_shows_the_scene_from_the_folder_it_runs_in() {
 
 #[test]
 fn a_refusal_the_client_makes_shows_the_state_the_process_reports() {
-    let lines = "open\nstep 5ms\nget\n";
+    let lines = "open\nstep 5ms\npress\n";
     let dir = project(lines);
     let runtime = Runtime::new();
     let tested = live::replies_in(&dir);
@@ -1816,7 +1810,7 @@ fn a_refusal_the_client_makes_shows_the_state_the_process_reports() {
             .orbe(dir.path(), &[&args[..], &["--session", "n"]].concat())
             .ok();
     }
-    let run = runtime.orbe(dir.path(), &["get", "--session", "n", "--json"]);
+    let run = runtime.orbe(dir.path(), &["press", "--session", "n", "--json"]);
     assert_eq!(run.code, 2);
     let mut envelope = run.json();
     assert_eq!(envelope["state"], "paused", "{envelope}");
@@ -1825,13 +1819,13 @@ fn a_refusal_the_client_makes_shows_the_state_the_process_reports() {
     expected["session"] = Value::Null;
     assert_eq!(envelope, expected);
 
-    let run = runtime.orbe(dir.path(), &["get", "--session", "n"]);
+    let run = runtime.orbe(dir.path(), &["press", "--session", "n"]);
     assert_eq!(
         (run.code, run.stdout.as_str(), run.stderr.as_str()),
         (
             2,
             "",
-            "error[usage]: takes one ref, such as `@btn1`, or a world quantity, such as `light`; usage: get <ref> | get <quantity> | get serial | get <ref>.serial | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>\n"
+            "error[usage]: takes one ref, such as `@btn1`, or a touch controller and a point, such as `@tp 180 90`; usage: press <ref> [<x> <y>]\n"
         )
     );
 
@@ -1964,10 +1958,10 @@ fn one_session_name_in_two_projects_is_two_sessions() {
     ] {
         hand(&inside, words).ok();
     }
-    let shown = hand(&inside, "snapshot --json").ok().json();
+    let shown = hand(&inside, "get --json").ok().json();
     assert_eq!(shown["session"], "hand");
     let other = runtime
-        .command(two.path(), &["snapshot", "--json"])
+        .command(two.path(), &["get", "--json"])
         .env("ORBE_SESSION", "hand")
         .output();
     assert_eq!(Run::new(other.unwrap()).json()["t_ms"], 0.0);
@@ -2037,7 +2031,7 @@ fn close_all_closes_this_projects_sessions_and_names_the_others() {
             at = theirs.path().display()
         )
     );
-    let left = runtime.orbe(theirs.path(), &["snapshot", "--session", "theirs"]);
+    let left = runtime.orbe(theirs.path(), &["get", "--session", "theirs"]);
     assert_eq!(left.code, 0, "{}{}", left.stdout, left.stderr);
 
     let run = runtime
@@ -2116,11 +2110,7 @@ fn a_session_at_its_stop_answers_reads_and_refuses_inputs_with_ended() {
         .ok()
         .json();
     assert_eq!(stepped["state"], "stopped");
-    for read in [
-        &["get", "@led1"][..],
-        &["expect", "@led1", "off"],
-        &["snapshot"],
-    ] {
+    for read in [&["get", "@led1"][..], &["expect", "@led1", "off"], &["get"]] {
         let run = runtime.orbe(dir.path(), &[read, &session].concat()).ok();
         assert!(!run.stdout.is_empty(), "{read:?}");
     }
@@ -2640,7 +2630,7 @@ fn a_command_whose_process_crashed_while_another_shell_opened_again_says_so() {
         (
             4,
             "",
-            "error[session_crashed]: the process of session `cr` ended before it answered; a new session `cr` is running\n  hint: run `orbe snapshot --session cr` to see it\n"
+            "error[session_crashed]: the process of session `cr` ended before it answered; a new session `cr` is running\n  hint: run `orbe get --session cr` to see it\n"
         )
     );
     let run = runtime
@@ -2804,10 +2794,7 @@ fn a_step_over_the_wall_time_budget_stops_cleanly_and_continues() {
         .json();
     assert_eq!(ps(&get["t_ms"]), reached);
     let snap = runtime
-        .orbe(
-            dir.path(),
-            &[&["snapshot", "--json"][..], &session].concat(),
-        )
+        .orbe(dir.path(), &[&["get", "--json"][..], &session].concat())
         .ok()
         .json();
     assert_eq!(ps(&snap["t_ms"]), reached);
@@ -2959,26 +2946,20 @@ fn two_scenes_in_one_project_keep_separate_sessions() {
     assert_eq!(runtime.daemons().len(), 2);
 
     runtime.orbe(dir.path(), &["step", "10ms"]).ok();
-    let last = runtime
-        .orbe(dir.path(), &["snapshot", "--json"])
-        .ok()
-        .json();
+    let last = runtime.orbe(dir.path(), &["get", "--json"]).ok().json();
     assert_eq!(
         (&last["session"], &last["t_ms"]),
         (&own.into(), &10.0.into())
     );
     let first = runtime
-        .orbe(dir.path(), &["snapshot", "--json", "--session", project])
+        .orbe(dir.path(), &["get", "--json", "--session", project])
         .ok()
         .json();
     assert_eq!(first["t_ms"], 0.0);
 
     // Opening the project's scene again makes its session the one commands reach.
     runtime.orbe(dir.path(), &["open"]).ok();
-    let now = runtime
-        .orbe(dir.path(), &["snapshot", "--json"])
-        .ok()
-        .json();
+    let now = runtime.orbe(dir.path(), &["get", "--json"]).ok().json();
     assert_eq!(now["session"], project);
 
     runtime.orbe(dir.path(), &["close", "--session", own]).ok();
@@ -3010,7 +2991,7 @@ fn close_all_leaves_a_nested_projects_session_open() {
         "{}",
         run.stdout
     );
-    runtime.orbe(&child, &["snapshot"]).ok();
+    runtime.orbe(&child, &["get"]).ok();
     runtime.orbe(&child, &["close"]).ok();
     wait_until("both processes end", || runtime.daemons().is_empty());
 }
@@ -3026,10 +3007,7 @@ fn a_scene_that_opens_beside_others_names_them() {
     let runtime = Runtime::new();
     let first = runtime.orbe(dir.path(), &["open", "a.jsonc"]).ok();
     assert_eq!(first.stdout.lines().count(), 1, "{}", first.stdout);
-    let a = runtime
-        .orbe(dir.path(), &["snapshot", "--json"])
-        .ok()
-        .json()["session"]
+    let a = runtime.orbe(dir.path(), &["get", "--json"]).ok().json()["session"]
         .as_str()
         .unwrap()
         .to_string();

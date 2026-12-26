@@ -82,7 +82,6 @@ pub(crate) enum Cmd {
     Add = 1,
     Search = 2,
     Part = 3,
-    Blocks = 4,
 }
 
 impl Cmd {
@@ -91,7 +90,6 @@ impl Cmd {
             1 => "add",
             2 => "search",
             3 => "part",
-            4 => "blocks",
             _ => "other",
         }
     }
@@ -530,9 +528,9 @@ mod tests {
 
     #[test]
     fn cmd_comes_from_a_closed_list() {
-        let names: Vec<&str> = (0..=5).map(Cmd::name).collect();
-        assert_eq!(names, ["other", "add", "search", "part", "blocks", "other"]);
-        for cmd in [Cmd::Add, Cmd::Search, Cmd::Part, Cmd::Blocks] {
+        let names: Vec<&str> = (0..=4).map(Cmd::name).collect();
+        assert_eq!(names, ["other", "add", "search", "part", "other"]);
+        for cmd in [Cmd::Add, Cmd::Search, Cmd::Part] {
             assert_ne!(Cmd::name(cmd as u8), "other");
         }
     }

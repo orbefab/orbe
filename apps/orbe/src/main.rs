@@ -1,10 +1,10 @@
-//! `orbe`, the CLI. `orbe check` type-checks a scene, and `orbe lint` checks it, then warns of
-//! what is likely wrong or unclear. `orbe nets` prints each net and the pins on it. `orbe facts`
+//! `orbe`, the CLI. `orbe check` type-checks a scene, then warns of what is likely wrong or
+//! unclear, and its `--nets` prints each net and the pins on it. `orbe facts`
 //! prints what a person needs to build the circuit, `orbe draw` one picture aimed at what it
 //! names, and `orbe pack` puts a page and its pictures in one file. `orbe sheet`
 //! prints a build sheet from the scene. `orbe add`
 //! downloads a part or a Block from the registry and writes it into the project. `orbe part`
-//! prints one part or one Block, `orbe search` finds either, and `orbe blocks` lists the Blocks.
+//! prints one part or one Block, and `orbe search` finds either.
 //! `orbe registry build` turns a folder of parts and
 //! Blocks into a registry.
 //! `orbe test` runs each test file's live commands in a fresh in-process session. The live
@@ -94,36 +94,20 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Type-checks a scene and every part file it uses, and prints each finding.
+    /// Checks a scene and every part file it uses. Prints each error, then on a scene that reads
+    /// each warning of what is likely wrong or unclear. Only an error fails it.
     #[command(display_order = 1)]
     Check {
         /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
         scene: Option<PathBuf>,
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Runs `check`, then on a scene that checks prints each warning of what is likely wrong
-    /// or unclear. Warnings never fail it.
-    #[command(display_order = 2)]
-    Lint {
-        /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
-        scene: Option<PathBuf>,
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Prints each net with its scene pins, and a breadboard strip as a range. A net with no DC
-    /// path to ground is floating, except a board net lint leaves quiet, and a pin on no net is
-    /// not connected. `orbe nets <net>` prints one net, named or by a pin on it, and takes more
-    /// than one.
-    #[command(display_order = 3)]
-    Nets {
-        /// The scene file, such as scene.jsonc, and nets or pins on them, such as `nano.D13`.
-        /// scene.jsonc when no scene is named.
-        words: Vec<String>,
-        /// Add the pins inside boards and modules, and the nets only they share.
-        #[arg(long)]
+        /// Print each net with its scene pins instead, or only the nets named here, each by its
+        /// name or a pin on it, such as `nano.D13`. A breadboard strip prints as a range. A net
+        /// with no DC path to ground is floating, except one a part leaves open, and a pin on
+        /// no net is not connected.
+        #[arg(long, value_name = "NET", num_args = 0..)]
+        nets: Option<Vec<String>>,
+        /// With --nets, add the pins inside boards and modules, and the nets only they share.
+        #[arg(long, requires = "nets")]
         all: bool,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
@@ -191,20 +175,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Lists each part in orbe.jsonc with a newer version in the registry, each copy edited
-    /// since it was published, and each folder that is gone. Writes nothing.
-    #[command(display_order = 8)]
-    Outdated {
-        /// The project folder. The nearest folder with orbe.jsonc by default.
-        #[arg(short = 'C', value_name = "DIR", allow_hyphen_values = true)]
-        dir: Option<PathBuf>,
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
     /// Replaces each named part, or each part in orbe.jsonc with a newer version, with its
     /// newest version. A board and the parts inside it update as one unit. A copy edited since
-    /// it was published stops the command, which prints what differs.
+    /// it was published stops the command, which prints what differs. `--diff` writes nothing.
     #[command(display_order = 9)]
     Update {
         /// Part ids. Every part orbe.jsonc lists when none is named. A folder that is gone is
@@ -216,7 +189,8 @@ enum Command {
         /// Replace a copy edited since it was published, and lose those edits.
         #[arg(long)]
         force: bool,
-        /// Print what each replacement changes, and write nothing.
+        /// With no part named, list each part with a newer version, each copy edited since it was
+        /// published and each folder that is gone. With one, print what its replacement changes.
         #[arg(long)]
         diff: bool,
         /// Print one JSON envelope instead of text.
@@ -261,13 +235,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Lists the Blocks in the registry.
-    #[command(display_order = 7)]
-    Blocks {
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
     /// Runs each test file, a transcript of live commands, in a fresh session, and stops a file
     /// at its first failed line.
     #[command(display_order = 22)]
@@ -288,20 +255,6 @@ enum Command {
         /// look at its picture. Takes several.
         #[arg(long, value_name = "SCREEN", num_args = 1..)]
         accept: Vec<String>,
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Opens a viewer on a running session: a page the session's process serves on 127.0.0.1,
-    /// in the default browser. Prints the page's URL.
-    #[command(display_order = 21, after_help = SHOW_HELP)]
-    Show {
-        /// The project's session, instead of ORBE_SESSION or its default name.
-        #[arg(long, value_name = "NAME")]
-        session: Option<String>,
-        /// Print the URL, and open no browser. For a script or a remote shell.
-        #[arg(long)]
-        no_browser: bool,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -427,6 +380,7 @@ enum SkillsCommand {
 fn cli() -> clap::Command {
     let live = orbe_session::COMMANDS
         .iter()
+        .filter(|spec| instead_of(spec.name).is_none())
         .zip(10..)
         .map(|(spec, order)| live_help(spec).display_order(order));
     Cli::command().subcommands(live)
@@ -436,7 +390,7 @@ const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Cond
 
 const RENDER_HELP: &str = "The picture shows the session at its present time, as a viewer that joins now sees it: lit LEDs glow and screens show their pixels. Labels move aside so none covers another. A relative --out is from the current folder. --json adds where the camera stood.";
 const LOG_HELP: &str = "The log is off until `orbe log on`. ORBE_LOG=1 in the environment keeps one in every project. It lies in the project's .orbe/log folder, which git ignores, and deleting that folder deletes it. Wi-Fi passwords are hidden in it, but read it before you share it.";
-const SHOW_HELP: &str = "The URL holds a token that only this session's process accepts. Give the address to the user of this machine, and do not share it beyond this machine. Several viewers may watch one session. Closing the page leaves the session running, and `orbe close` ends the viewers too. A person can press buttons in the page, and `play` and `pause` there are the CLI's own. ORBE_VIEWER_DIR serves a built page's folder in place of the one built into orbe. An orbe built without the page says how to build it.";
+const PAGE_HELP: &str = "It ends with the address of a page on 127.0.0.1 that shows the session. The URL holds a token that only this session's process accepts. Give the address to the user of this machine, and do not share it beyond this machine. Several viewers may watch one session. Closing the page leaves the session running, and `orbe close` ends the viewers too. A person can press buttons in the page, and `play` and `pause` there are the CLI's own. ORBE_VIEWER_DIR serves a built page's folder in place of the one built into orbe. An orbe built without the page prints no address, and `--headed` says how to build it.";
 
 const SWITCH_HELP: &str = "The input lands at the session's time t, and reads show it after t. A switch bounces for its `bounce` after an input, and the next input lands after that. The reply gives the time.";
 
@@ -471,18 +425,18 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
     }
     if spec.name == "open" {
         command = command
-            .after_help("Give the address to the user of this machine, and do not share it beyond this machine.")
+            .after_help(PAGE_HELP)
             .arg(
                 Arg::new("headed")
                     .long("headed")
                     .action(ArgAction::SetTrue)
-                    .help("Then run `orbe show`, which opens a viewer on the session. When `show` fails, the session stays open"),
+                    .help("Then open the page in the default browser, unless one shows it already. When the page cannot be served, the command fails and the session stays open"),
             )
             .arg(
                 Arg::new("no-browser")
                     .long("no-browser")
                     .action(ArgAction::SetTrue)
-                    .help("With --headed, print the viewer's URL and open no browser. For a script or a remote shell"),
+                    .help("With --headed, open no browser. For a script or a remote shell"),
             );
     }
     if spec.name == "close" {
@@ -552,6 +506,12 @@ fn run() -> ExitCode {
         args.truncate(1);
         args.extend(words);
     }
+    if let Some((name, instead)) = gone(&args[1..]) {
+        return usage_exit(
+            &format!("`orbe {name}` is gone, run {instead}"),
+            asks_json(&args),
+        );
+    }
     hold_output(&args);
     if args.get(1).is_some_and(|a| a == "help") {
         let words = args.len();
@@ -585,10 +545,19 @@ fn run() -> ExitCode {
         .and_then(|matches| Cli::from_arg_matches(&matches));
     match parsed {
         Ok(cli) => match cli.command {
-            Command::Check { scene, json } => check(&scene_or_default(scene), json),
-            Command::Lint { scene, json } => lint(&scene_or_default(scene), json),
-            Command::Nets { words, all, json } => {
-                let (scene, only) = scene_and_nets(words);
+            Command::Check {
+                scene,
+                nets: None,
+                json,
+                ..
+            } => check(&scene_or_default(scene), json),
+            Command::Check {
+                scene,
+                nets: Some(words),
+                all,
+                json,
+            } => {
+                let (scene, only) = scene_and_nets(scene, words);
                 nets(&scene_or_default(scene), &only, all, json)
             }
             Command::Facts { scene, out, json } => {
@@ -615,9 +584,6 @@ fn run() -> ExitCode {
                 diff,
                 json,
             } => finish(registry_client::add(dir.as_deref(), &ids, diff), json),
-            Command::Outdated { dir, json } => {
-                finish(registry_client::updates::outdated(dir.as_deref()), json)
-            }
             Command::Update {
                 ids,
                 dir,
@@ -657,7 +623,6 @@ fn run() -> ExitCode {
                 json,
             ),
             Command::Search { words, json } => search_parts(&words, json),
-            Command::Blocks { json } => list_blocks(json),
             Command::Test {
                 paths,
                 verbose,
@@ -673,11 +638,6 @@ fn run() -> ExitCode {
             Command::Registry {
                 command: RegistryCommand::Build { src, out, json },
             } => build_registry(&src, &out, json),
-            Command::Show {
-                session,
-                no_browser,
-                json,
-            } => show(session.as_deref(), json, !no_browser),
             Command::Render {
                 view,
                 focus,
@@ -901,6 +861,42 @@ fn flag_before_command(args: &[OsString]) -> Option<Vec<OsString>> {
     Some(line.into_iter().map(OsString::from).collect())
 }
 
+/// Each command orbe had and what does its job now.
+const GONE: [(&str, &str); 6] = [
+    ("lint", "`orbe check`"),
+    (
+        "nets",
+        "`orbe check --nets`, or `orbe check --nets <net>` for one net",
+    ),
+    ("blocks", "`orbe search`"),
+    ("outdated", "`orbe update --diff`"),
+    ("snapshot", "`orbe get`"),
+    ("show", "`orbe get`, which ends with the page's address"),
+];
+
+/// What does the job of the command `name`, when it is gone. A test file still reads `snapshot`.
+fn instead_of(name: &str) -> Option<&'static str> {
+    GONE.iter().find(|row| row.0 == name).map(|row| row.1)
+}
+
+/// The command in `args` when it is gone, and what does its job.
+fn gone(args: &[OsString]) -> Option<(&str, &'static str)> {
+    let mut words = args.iter().filter_map(|arg| arg.to_str());
+    while let Some(word) = words.next() {
+        if VALUED.contains(&word) {
+            words.next();
+        } else if !word.starts_with('-') && word != "help" {
+            return instead_of(word).map(|instead| (word, instead));
+        }
+    }
+    None
+}
+
+fn asks_json(args: &[OsString]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--json" || arg.as_encoded_bytes().starts_with(b"--json="))
+}
+
 /// Whether `flag`, such as `--json`, `--session=x` or `-Cdir`, is `arg`.
 fn names(arg: &Arg, flag: &str) -> bool {
     match flag.strip_prefix("--") {
@@ -916,8 +912,8 @@ fn names(arg: &Arg, flag: &str) -> bool {
 /// message that quotes an argument holding a control, format or separator character prints
 /// through [`out`], without clap's colours, so the argument cannot drive the terminal.
 fn usage(err: clap::Error) -> ExitCode {
-    let json = std::env::args_os()
-        .any(|arg| arg == "--json" || arg.as_encoded_bytes().starts_with(b"--json="));
+    let args: Vec<OsString> = std::env::args_os().collect();
+    let json = asks_json(&args);
     let text = err.to_string();
     if json && err.exit_code() == i32::from(USAGE) {
         print_json(&json!({
@@ -947,11 +943,6 @@ fn live_command(spec: &orbe_session::Spec, args: &[String]) -> ExitCode {
 #[cfg(unix)]
 fn daemon(session: &str) -> ExitCode {
     live::daemon(session)
-}
-
-#[cfg(unix)]
-fn show(session: Option<&str>, json: bool, browser: bool) -> ExitCode {
-    live::show(session, json, browser)
 }
 
 #[cfg(unix)]
@@ -1038,12 +1029,6 @@ fn install_panic_hook() {
         log::said(true, &format!("{shown}\n"));
         default(info);
     }));
-}
-
-#[cfg(not(unix))]
-fn show(_session: Option<&str>, _json: bool, _browser: bool) -> ExitCode {
-    eprintln!("error[usage]: `orbe show` needs Unix for now");
-    ExitCode::from(USAGE)
 }
 
 /// Whether `path` ends in a separator or in `/.`, which the names of a path drop.
@@ -1467,7 +1452,7 @@ fn run_tests(
             .and_then(|line| line.reply.error.as_mut())
             .filter(|error| error.code == orbe_session::Code::Stopped)
         {
-            error.hint = error.hint.replacen("`snapshot`", "`orbe snapshot`", 1);
+            error.hint = error.hint.replacen("`get`", "`orbe get`", 1);
         }
         (report, orbe_session::below_real_time(sim_ps, wall))
     };
@@ -1754,74 +1739,93 @@ fn scene_or_default(scene: Option<PathBuf>) -> PathBuf {
     scene.unwrap_or_else(|| PathBuf::from("scene.jsonc"))
 }
 
+/// Prints each error of the scene, then each warning, those an `accept` entry covers last. Only an
+/// error fails it. With the firmware not built yet, it names the rules that wait for it.
 fn check(scene: &Path, json: bool) -> ExitCode {
     if let Some(exit) = no_scene(scene, json) {
         return exit;
     }
-    let netlist = match orbe_scene::read(&Files::disk(), scene) {
-        Ok(netlist) => netlist,
+    let found = match orbe_scene::check(&Files::disk(), scene) {
+        Ok(found) => found,
         Err(errors) => return invalid(scene, errors, json),
     };
-    // A warning, such as `scene.no_supply`, never fails the check. One an `accept` entry
-    // covers prints marked `accepted`.
-    let accepted: Vec<bool> = netlist
-        .warnings
-        .iter()
-        .map(|w| netlist.accept_of(w).is_some())
-        .collect();
-    let warnings = placed(scene, netlist.warnings.clone());
-    let count = check_count(&netlist);
+    let netlist = &found.netlist;
+    let (accepted, open): (Vec<_>, Vec<_>) =
+        (found.warnings.iter().cloned()).partition(|warning| netlist.accept_of(warning).is_some());
+    let count = check_count(netlist, &open);
+    let (open, accepted) = (placed(scene, open), placed(scene, accepted));
+    let errors = built_hints(scene, found.errors);
+    let warnings = open.len() + accepted.len();
     if json {
-        let diagnostics: Vec<Value> = warnings
-            .iter()
-            .zip(&accepted)
-            .map(|(w, &accepted)| {
-                let mut d = diagnostic_json(w);
-                if accepted {
-                    d["accepted"] = json!(true);
-                }
-                d
-            })
+        let accepted = accepted.iter().map(|warning| {
+            let mut warning = diagnostic_json(warning);
+            warning["accepted"] = json!(true);
+            warning
+        });
+        let diagnostics: Vec<Value> = (errors.iter().chain(&open))
+            .map(diagnostic_json)
+            .chain(accepted)
             .collect();
-        print_json(&json!({
-            "ok": true,
-            "data": {
-                "scene": scene.display().to_string(),
-                "parts": netlist.parts,
-                "nets": netlist.nets.len(),
-                "ground": netlist.ground,
-                "diagnostics": diagnostics,
-                "problems": count.problems,
-                "orbe_limits": count.limits,
-                "accepted": count.accepted,
-                "summary": count.text(),
-            },
-        }));
-    } else {
-        let open: Vec<&Diagnostic> = warnings
-            .iter()
-            .zip(&accepted)
-            .filter(|(_, accepted)| !**accepted)
-            .map(|(w, _)| w)
-            .collect();
-        for warning in once(open) {
-            out::line(&warning);
+        let mut envelope = json!({
+            "ok": errors.is_empty(),
+            "data": { "scene": scene.display().to_string(), "diagnostics": diagnostics },
+        });
+        let data = &mut envelope["data"];
+        if errors.is_empty() {
+            data["parts"] = json!(netlist.parts);
+            data["nets"] = json!(netlist.nets.len());
+            data["ground"] = json!(netlist.ground);
+            data["problems"] = json!(count.problems);
+            data["orbe_limits"] = json!(count.limits);
+            data["accepted"] = json!(count.accepted);
+            data["summary"] = json!(count.text());
+        } else {
+            data["skipped"] = json!(found.skipped);
+            envelope["error"] = unbuilt_error(scene, &errors);
         }
-        for (w, _) in warnings.iter().zip(&accepted).filter(|(_, a)| **a) {
+        print_json(&envelope);
+    } else {
+        for finding in once(errors.iter().chain(&open)) {
+            out::line(&finding);
+        }
+        for w in &accepted {
             let said = format!("accepted warning[{}]: {}", w.code, w.message);
             let line = format!("{}:{}:{}: {said}", w.file, w.line, w.column);
             out::line(&Text::finding(Rank::Accepted, said, line));
         }
-        println!(
-            "{}: ok, {}, {} nets, ground {}",
-            scene.display(),
-            orbe_scene::part_counts(netlist.refs.top.len(), netlist.parts),
-            netlist.nets.len(),
-            netlist.ground
-        );
-        println!("{}", count.text());
+        if let Some((last, rest)) = found.skipped.split_last() {
+            println!(
+                "`{}` and `{last}` read the chips, so they wait for the firmware",
+                rest.join("`, `"),
+            );
+        }
+        if errors.is_empty() {
+            let warnings = match warnings {
+                0 => String::new(),
+                n => format!("{}, ", counted(n, "warning")),
+            };
+            println!(
+                "{}: ok, {warnings}{}, {} nets, ground {}",
+                scene.display(),
+                orbe_scene::part_counts(netlist.refs.top.len(), netlist.parts),
+                netlist.nets.len(),
+                netlist.ground
+            );
+            println!("{}", count.text());
+        } else {
+            println!(
+                "{} and {} in {}",
+                counted(errors.len(), "error"),
+                counted(warnings, "warning"),
+                scene.display()
+            );
+        }
     }
-    ExitCode::SUCCESS
+    if errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(FAILED)
+    }
 }
 
 /// `orbe check`'s one-line count: the build problems and orbe limits a scene shows before it
@@ -1848,13 +1852,15 @@ impl CheckCount {
     }
 }
 
-fn check_count(netlist: &orbe_scene::Netlist) -> CheckCount {
+/// Counts `open`, the warnings of the scene nothing accepts. A `scene.unconnected` the wiring does
+/// not settle, one of the netlist's `doubts` or an open pin, is no build problem.
+fn check_count(netlist: &orbe_scene::Netlist, open: &[Diagnostic]) -> CheckCount {
     use orbe_session::Group;
+    let floating = orbe_scene::Code::Lint(orbe_scene::Lint::Floating);
     let open = |group: Group| {
-        netlist
-            .warnings
-            .iter()
-            .filter(|w| Group::of(w.code.as_str()) == Some(group) && netlist.accept_of(w).is_none())
+        (open.iter())
+            .filter(|w| w.code == floating || netlist.warnings.contains(w))
+            .filter(|w| Group::of(w.code.as_str()) == Some(group))
             .count()
     };
     CheckCount {
@@ -1869,10 +1875,13 @@ fn check_count(netlist: &orbe_scene::Netlist) -> CheckCount {
     }
 }
 
-/// `orbe nets`' words: a word that ends in `.jsonc` or names a file is the scene, and the
-/// others are nets.
-fn scene_and_nets(words: Vec<String>) -> (Option<PathBuf>, Vec<String>) {
-    let (mut scene, mut nets) = (None, Vec::new());
+/// `check --nets`' scene and nets. A scene may follow `--nets`, and is then its word that ends in
+/// `.jsonc` or names a file.
+fn scene_and_nets(
+    mut scene: Option<PathBuf>,
+    words: Vec<String>,
+) -> (Option<PathBuf>, Vec<String>) {
+    let mut nets = Vec::new();
     for word in words {
         if scene.is_none() && (word.ends_with(".jsonc") || Path::new(&word).is_file()) {
             scene = Some(PathBuf::from(word));
@@ -1969,7 +1978,7 @@ fn nets(scene: &Path, words: &[String], all: bool, json: bool) -> ExitCode {
                 "no net or pin on a net named `{word}` in {}",
                 scene.display()
             );
-            let hint = "`orbe nets` lists each net with its pins";
+            let hint = "`orbe check --nets` lists each net with its pins";
             if json {
                 print_json(&json!({
                     "ok": false,
@@ -2113,79 +2122,6 @@ fn hole_pins(netlist: &orbe_scene::Netlist) -> BTreeSet<String> {
     holes
 }
 
-fn lint(scene: &Path, json: bool) -> ExitCode {
-    if let Some(exit) = no_scene(scene, json) {
-        return exit;
-    }
-    let warnings = match orbe_scene::lint_unbuilt(&Files::disk(), scene) {
-        Ok(Ok(warnings)) => placed(scene, warnings),
-        Ok(Err(unbuilt)) => return lint_unbuilt(scene, unbuilt, json),
-        Err(errors) => return invalid(scene, errors, json),
-    };
-    if json {
-        print_json(&json!({
-            "ok": true,
-            "data": {
-                "scene": scene.display().to_string(),
-                "diagnostics": warnings.iter().map(diagnostic_json).collect::<Vec<_>>(),
-            },
-        }));
-    } else if warnings.is_empty() {
-        println!("{}: no warnings", scene.display());
-    } else {
-        for warning in once(&warnings) {
-            out::line(&warning);
-        }
-        println!(
-            "{} in {}",
-            counted(warnings.len(), "warning"),
-            scene.display()
-        );
-    }
-    ExitCode::SUCCESS
-}
-
-/// `orbe lint` on a scene whose only errors are firmware not built yet: the errors, then every
-/// warning the wiring gives, and the rules that wait for the firmware. It exits as `check` does.
-fn lint_unbuilt(scene: &Path, unbuilt: orbe_scene::Unbuilt, json: bool) -> ExitCode {
-    let errors = built_hints(scene, unbuilt.errors);
-    let warnings = placed(scene, unbuilt.warnings);
-    let waiting = unbuilt
-        .skipped
-        .iter()
-        .map(|code| format!("`{code}`"))
-        .collect::<Vec<_>>();
-    if json {
-        print_json(&json!({
-            "ok": false,
-            "error": unbuilt_error(scene, &errors),
-            "data": {
-                "scene": scene.display().to_string(),
-                "diagnostics": errors.iter().chain(&warnings).map(diagnostic_json).collect::<Vec<_>>(),
-                "skipped": unbuilt.skipped,
-            },
-        }));
-    } else {
-        for found in once(errors.iter().chain(&warnings)) {
-            out::line(&found);
-        }
-        let (last, rest) = waiting
-            .split_last()
-            .expect("a lint without firmware skips rules");
-        println!(
-            "{} and {last} read the chips, so they wait for the firmware",
-            rest.join(", "),
-        );
-        println!(
-            "{} and {} in {}",
-            counted(errors.len(), "error"),
-            counted(warnings.len(), "warning"),
-            scene.display()
-        );
-    }
-    ExitCode::from(FAILED)
-}
-
 /// The `io_error` for a scene that is not there, looked for inside its folder, the project's.
 /// A scene that is a link out of the folder is left to the reader, which refuses it the same
 /// way whatever the link leads to.
@@ -2302,11 +2238,7 @@ fn search_parts(words: &[String], json: bool) -> ExitCode {
     finish(registry_client::search(words), json)
 }
 
-fn list_blocks(json: bool) -> ExitCode {
-    finish(registry_client::blocks(), json)
-}
-
-/// Prints what `orbe add`, `part`, `search` or `blocks` did, through [`out`] as all output is.
+/// Prints what `orbe add`, `part`, `search` or `update` did, through [`out`] as all output is.
 fn finish(outcome: registry_client::Outcome, json: bool) -> ExitCode {
     match outcome {
         registry_client::Outcome::Done(done) => {

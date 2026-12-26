@@ -148,8 +148,8 @@ pub const COMMANDS: &[Spec] = &[
     },
     Spec {
         name: "get",
-        usage: "get <ref> | get <quantity> | get serial | get <ref>.serial | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>",
-        about: "Reads one part, pin or quantity now, the text each serial port sent, one board's own as `@left.serial`, or the network, such as `get network.http.last.body`. `network.mqtt <topic>` is the topic's last payload, and `network.mqtt.retained <topic>` is the one each new subscriber is given. A screen prints a summary. `--out <file>` writes it as PNG, `.screen` or `.rgb565` by the file's name, or writes the serial text, and `--art` prints a screen as text.",
+        usage: "get | get <ref> | get <quantity> | get serial | get <ref>.serial | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>",
+        about: "Shows each part's state, serial and diagnostics now. Or reads one part, pin or quantity, the text each serial port sent, one board's own as `@left.serial`, or the network, such as `get network.http.last.body`. `network.mqtt <topic>` is the topic's last payload, and `network.mqtt.retained <topic>` is the one each new subscriber is given. A screen prints a summary. `--out <file>` writes it as PNG, `.screen` or `.rgb565` by the file's name, or writes the serial text, and `--art` prints a screen as text.",
         parse: |args, _| parse_get(args),
     },
     Spec {
@@ -173,7 +173,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec {
         name: "snapshot",
         usage: "snapshot",
-        about: "Shows each part's state, serial and diagnostics now.",
+        about: "What `get` with nothing after it shows.",
         parse: |args, _| none(args, Command::Snapshot),
     },
     Spec {
@@ -238,6 +238,7 @@ fn world_name(text: &str) -> Option<&str> {
 
 fn parse_get(args: &[String]) -> Result<Command, String> {
     match args {
+        [] => Ok(Command::Snapshot),
         [path, topic] if path == "network.mqtt" || path == "network.mqtt.retained" => {
             Ok(Command::GetNetwork {
                 path: path.clone(),
