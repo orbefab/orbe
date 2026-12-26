@@ -62,10 +62,13 @@ function Program({ program }: { program: NonNullable<GuideStep["program"]> }) {
   );
 }
 
+const TITLE = "m-0 text-balance font-bold leading-[1.1] tracking-[-0.015em] text-[1.75rem] @3xl:text-[2.25rem]";
+const TITLE_SMALL = "m-0 text-balance font-bold text-xl leading-tight tracking-[-0.015em]";
+
 function Words({ step, small }: { step: GuideStep; small: boolean }) {
   return (
     <>
-      <h2 className={`m-0 text-balance font-bold leading-[1.1] tracking-[-0.015em] ${small ? "text-xl" : "text-[1.75rem] @3xl:text-[2.25rem]"}`}>{step.title}</h2>
+      <h2 className={small ? TITLE_SMALL : TITLE}>{step.title}</h2>
       {step.wires.length === 0 ? null : <Wires small={small} wires={step.wires} />}
       {step.text === undefined ? null : <p className="m-0 text-pretty">{step.text}</p>}
       {step.program === undefined ? null : <Program program={step.program} />}
@@ -115,7 +118,7 @@ const QUIET = `${KEY} bg-orbe-field text-orbe-fg hover:bg-orbe-lift`;
 const LOUD = `${KEY} bg-orbe-accent text-black hover:brightness-110`;
 const ICON = "size-[1.125rem] shrink-0";
 
-function Keys({ now, save, small }: { now: GuideNow; save: (() => void) | undefined; small: boolean }) {
+function Keys({ now, save, small, last = "Try it here" }: { last?: string; now: GuideNow; save: (() => void) | undefined; small: boolean }) {
   const { guide, step, playing, played, plays, go, toggle } = now;
   if (step === 0) {
     return (
@@ -137,8 +140,9 @@ function Keys({ now, save, small }: { now: GuideNow; save: (() => void) | undefi
   const name = playing ? "Pause" : played ? "Again" : "Play";
   return (
     <>
-      <button aria-label="Back" className={`${QUIET} px-0`} data-testid="guide-back" onClick={() => go(step - 1)} type="button">
+      <button aria-label="Back" className={now.atEnd ? QUIET : `${QUIET} px-0`} data-testid="guide-back" onClick={() => go(step - 1)} type="button">
         <ArrowLeft aria-hidden="true" className={ICON} />
+        {now.atEnd ? "Back to the steps" : null}
       </button>
       {plays ? (
         <button aria-label={name} className={small ? `${QUIET} px-0` : `${QUIET} flex-1`} data-testid="guide-play" onClick={toggle} type="button">
@@ -146,10 +150,10 @@ function Keys({ now, save, small }: { now: GuideNow; save: (() => void) | undefi
           {small ? null : name}
         </button>
       ) : null}
-      <button className={`${played || !plays ? LOUD : QUIET} flex-[1.4]`} data-testid="guide-next" key="next" onClick={() => go(step + 1)} type="button">
-        {step === guide.steps.length ? "Try it here" : "Next"}
+      {now.atEnd ? null : <button className={`${played || !plays ? LOUD : QUIET} flex-[1.4]`} data-testid="guide-next" key="next" onClick={() => go(step + 1)} type="button">
+        {step === guide.steps.length ? last : "Next"}
         <ArrowRight aria-hidden="true" className={ICON} />
-      </button>
+      </button>}
     </>
   );
 }
@@ -187,7 +191,7 @@ function Bar({ now }: { now: GuideNow }) {
   );
 }
 
-const where = ({ guide, step }: GuideNow) => (step === 0 ? "" : `Step ${step} of ${guide.steps.length}`);
+const where = ({ guide, step, atEnd }: GuideNow) => (step === 0 || atEnd ? "" : `Step ${step} of ${guide.steps.length}`);
 
 /** Reads the step out as it changes. */
 const Said = ({ now }: { now: GuideNow }) => (
@@ -207,8 +211,8 @@ export function GuideButton({ now }: { now: GuideNow }) {
   );
 }
 
-/** The two ways to a page of its own. */
-export function GuidePage({ href }: { href: string }) {
+/** The way to a page of its own. */
+export function GuidePage({ href, saves }: { href: string; saves: boolean }) {
   return (
     <div className="pointer-events-auto flex items-center gap-1.5 font-orbe font-semibold text-sm">
       <a className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-orbe-accent px-3.5 text-black no-underline hover:brightness-110" data-testid="guide-page" href={href} rel="noreferrer" target="_blank">
@@ -216,10 +220,10 @@ export function GuidePage({ href }: { href: string }) {
         Build it
         <ExternalLink aria-hidden="true" className="size-3.5" />
       </a>
-      <a className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-orbe-panel px-3.5 text-orbe-fg no-underline shadow-orbe hover:bg-orbe-field" download="build-guide.html" href={href}>
+      {saves ? <a className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-orbe-panel px-3.5 text-orbe-fg no-underline shadow-orbe hover:bg-orbe-field" download="build-guide.html" href={href}>
         <Smartphone aria-hidden="true" className="size-4" />
         Save
-      </a>
+      </a> : null}
     </div>
   );
 }
@@ -248,10 +252,10 @@ export function GuideCard({ now, save }: { now: GuideNow; save: (() => void) | u
   );
 }
 
-function EndWords({ guide: { end } }: { guide: Guide }) {
+function EndWords({ guide: { end }, large = false }: { guide: Guide; large?: boolean }) {
   return (
     <>
-      <h2 className="m-0 font-bold text-xl leading-tight">{end.title}</h2>
+      <h2 className={large ? TITLE : TITLE_SMALL}>{end.title}</h2>
       {end.text === undefined ? null : <p className="m-0 text-pretty">{end.text}</p>}
       {end.look === undefined ? null : <Look>{end.look}</Look>}
     </>
@@ -286,7 +290,7 @@ export function GuideDone({ now, paused, start }: { now: GuideNow; paused: boole
 const beside = ({ width, height }: { width: number; height: number }) => width >= 760 || (width >= 520 && width > height * 1.25);
 
 /** The guide over the whole view: the bar on top, the words below the picture or beside it. */
-export function GuideWhole({ now, size, save, onRoom }: { now: GuideNow; size: { readonly width: number; readonly height: number }; save: (() => void) | undefined; onRoom: (room: readonly Rect[]) => void }) {
+export function GuideWhole({ now, size, save, onRoom, alone, hint }: { hint: string | null; /** No viewer to leave for. */ alone: boolean; now: GuideNow; size: { readonly width: number; readonly height: number }; save: (() => void) | undefined; onRoom: (room: readonly Rect[]) => void }) {
   const picture = useRef<HTMLDivElement>(null);
   const words = useRef<HTMLDivElement>(null);
   const [keys, setKeys] = useState<HTMLElement | null>(null);
@@ -316,7 +320,9 @@ export function GuideWhole({ now, size, save, onRoom }: { now: GuideNow; size: {
     words.current?.scrollTo(0, 0);
   }, [now.step]);
   // The keys keep the focus as they change, so Enter goes on from step to step.
-  useEffect(() => keys?.querySelector<HTMLElement>("[data-testid=guide-next]")?.focus({ preventScroll: true }), [keys]);
+  useEffect(() => {
+    if (!alone) keys?.querySelector<HTMLElement>("[data-testid=guide-next]")?.focus({ preventScroll: true });
+  }, [alone, keys]);
 
   const top = (
     <header className={`relative z-10 shrink-0 ${side ? "px-5 pt-2" : "px-3.5 pt-1"} ${side && small ? "pt-0" : ""}`}>
@@ -325,26 +331,28 @@ export function GuideWhole({ now, size, save, onRoom }: { now: GuideNow; size: {
         <p className="m-0 font-semibold text-orbe-muted text-sm" data-testid="guide-where">
           {where(now)}
         </p>
-        <button className="pointer-events-auto -mr-1 inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 font-semibold text-orbe-muted text-sm hover:bg-orbe-field hover:text-orbe-fg" data-testid="guide-leave" onClick={now.leave} type="button">
+        {alone ? null : <button className="pointer-events-auto -mr-1 inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 font-semibold text-orbe-muted text-sm hover:bg-orbe-field hover:text-orbe-fg" data-testid="guide-leave" onClick={now.leave} type="button">
           <X aria-hidden="true" className="size-4" />
           Leave
-        </button>
+        </button>}
       </div>
     </header>
   );
   const text = (
     <div className={`flex flex-col ${small ? "gap-2 text-[0.9375rem]" : "gap-3 text-[1.0625rem] leading-[1.42]"}`}>
       <Said now={now} />
-      {step === undefined ? <Cover guide={now.guide} small={small} /> : <Words small={small} step={step} />}
+      {now.atEnd ? <EndWords guide={now.guide} large={!small} /> : step === undefined ? <Cover guide={now.guide} small={small} /> : <Words small={small} step={step} />}
     </div>
   );
   const row = (
     <div className={`flex shrink-0 gap-2 ${small ? "py-2 text-sm" : "py-3 text-base"}`} ref={setKeys}>
-      <Keys now={now} save={save} small={small} />
+      <Keys last={alone ? "See it whole" : "Try it here"} now={now} save={save} small={small} />
     </div>
   );
   // Only a turned view has something to turn back.
-  const back = now.turned ? (
+  const back = hint !== null ? (
+    <p className="absolute inset-x-0 bottom-3 mx-auto my-0 w-max max-w-full rounded-full bg-orbe-fg px-4 py-2 font-semibold text-orbe-ground text-sm">{hint}</p>
+  ) : now.turned ? (
     <button className={`${QUIET} pointer-events-auto absolute right-3 bottom-2 min-h-9 text-sm`} data-testid="guide-straight" onClick={now.straight} type="button">
       Turn it back
     </button>
@@ -372,7 +380,7 @@ export function GuideWhole({ now, size, save, onRoom }: { now: GuideNow; size: {
             {back}
           </div>
           <div className="pointer-events-auto flex shrink-0 flex-col bg-orbe-ground pb-[env(safe-area-inset-bottom)] shadow-[0_-0.75rem_0.75rem_-0.25rem_var(--stage)]" style={{ maxHeight: step === undefined ? "62%" : "54%", minHeight: "30%" }}>
-            <div className="min-h-0 flex-1 overflow-auto px-4 pt-1 pb-1" ref={words}>
+            <div className="min-h-0 flex-1 overflow-auto overscroll-contain px-4 pt-1 pb-1" ref={words}>
               {text}
             </div>
             <div className="px-3.5">{row}</div>

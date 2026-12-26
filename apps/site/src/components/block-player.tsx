@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from "react";
+import { at } from "../paths";
 import { Stage } from "./stage";
 
 const BlockView = lazy(() => import("./live").then((live) => ({ default: live.BlockView })));
@@ -22,7 +23,7 @@ export function BlockPlayer({ name, summary: rawSummary, registry, wasm }: Block
         <Stage fill label="Loading the Block" onWebgl={setWebgl}>
           {() => (
             <Suspense fallback={null}>
-              <BlockView id={name} key={name} registry={registry} wasm={wasm} />
+              <BlockView id={name} key={name} page={at.block(name)} registry={registry} wasm={wasm} />
             </Suspense>
           )}
         </Stage>

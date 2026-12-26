@@ -1,6 +1,6 @@
 // The 3D views, in a chunk of their own that a page loads once it shows one, so a page without
 // one never loads three.js.
-import { fetchBytes, type Get, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
+import { fetchBytes, type Get, type Guide, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
 import { useEffect, useRef, useState } from "react";
 import { useHidden } from "./use-hidden";
 
@@ -16,6 +16,7 @@ export function BlockView({
   onArrived,
   onLive,
   onClosed,
+  page,
 }: {
   id: string;
   registry: string;
@@ -26,10 +27,13 @@ export function BlockView({
   onLive?: () => void;
   /** Called when its session ends, as when its files do not load. */
   onClosed?: () => void;
+  /** The Block's own page, for a frame on another page, whose guide opens there when the frame is small. */
+  page?: string;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
   const tell = useRef({ onArrived, onLive, onClosed });
   tell.current = { onArrived, onLive, onClosed };
+  const [guide, setGuide] = useState<Guide>();
   const [drawn, setDrawn] = useState(false);
   const [framed, setFramed] = useState(false);
   useEffect(() => {
@@ -55,7 +59,11 @@ export function BlockView({
     };
     const opened = workerSource(
       () => new Worker(new URL("worker.js", base), { type: "module" }),
-      () => loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id, get),
+      () => loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id, get).then((block) => {
+        const steps = block.files.get("guide.json");
+        setGuide(steps === undefined ? undefined : (JSON.parse(new TextDecoder().decode(steps)) as Guide));
+        return block;
+      }),
       arrived
     );
     let started = false;
@@ -85,7 +93,17 @@ export function BlockView({
       opened.close();
     };
   }, [id, registry, wasm]);
-  return source === null ? null : <Viewer onCreated={expose} onSceneBuilt={() => setDrawn(true)} pageScroll source={source} />;
+  return source === null ? null : (
+    <Viewer
+      guide={guide}
+      guideOpen={new URLSearchParams(window.location.search).has("guide")}
+      guideSmall={page === undefined ? "fill" : { page: `${page}?guide` }}
+      onCreated={expose}
+      onSceneBuilt={() => setDrawn(true)}
+      pageScroll
+      source={source}
+    />
+  );
 }
 
 /** A source that shows one scene and runs nothing. */

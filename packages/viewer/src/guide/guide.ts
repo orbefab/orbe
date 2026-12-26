@@ -176,5 +176,3 @@ export function keepStep(guide: Guide, step: number): void {
     // A page that keeps nothing starts at the first step.
   }
 }
-
-
