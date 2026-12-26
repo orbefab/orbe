@@ -92,10 +92,12 @@ fn strs(value: &Value) -> Vec<&str> {
 
 #[test]
 fn the_sheet_lists_parts_with_links_the_wiring_and_the_supply() {
-    let run = orbe(&["sheet", &scene("devkitc-bme280")]);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sheet.md");
+    let out = file.to_str().unwrap();
+    let run = orbe(&["sheet", &scene("devkitc-bme280"), "--out", out]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    let text = &run.stdout;
-    assert!(text.len() < 8000, "{} characters:\n{text}", text.len());
+    let text = &std::fs::read_to_string(&file).unwrap();
     assert!(
         text.starts_with("# Build sheet: devkitc-bme280\n"),
         "{text}"
@@ -127,20 +129,16 @@ fn the_sheet_lists_parts_with_links_the_wiring_and_the_supply() {
     }
     assert!(!text.contains("no link yet"), "{text}");
 
-    // Each wire in the scene, with the pins seated at each end.
-    for row in [
-        "| `bb.j22` | `bb.j30` | #d12b2b | board__3V3 | `board.3V3` to `env.VCC` |",
-        "| `bb.j1` | `bb.j29` | #161616 | GND | `board.GND` to `env.GND` |",
-        "| `bb.j8` | `bb.j28` |  | board__GPIO9 | `board.GPIO9` to `env.SCL` |",
-        "| `bb.j11` | `bb.j27` |  | board__GPIO8 | `board.GPIO8` to `env.SDA` |",
+    // Each wire in the scene, with the pin at each end.
+    for line in [
+        "j22 (board.3V3) to j30 (env.VCC)",
+        "j1 (board.GND) to j29 (env.GND)",
+        "j8 (board.GPIO9) to j28 (env.SCL)",
+        "j11 (board.GPIO8) to j27 (env.SDA)",
+        "usb: plugs into board.j2",
     ] {
-        assert!(text.contains(row), "no {row}:\n{text}");
+        assert!(text.contains(line), "no {line}:\n{text}");
     }
-    assert!(text.contains("| `board` | GPIO8 in `bb.h11`"), "{text}");
-    assert!(
-        text.contains("| `usb` | plugged into `board.j2` |"),
-        "{text}"
-    );
 
     // The USB cable is the one supply, and it feeds the board's 5V pin.
     assert!(
@@ -166,14 +164,18 @@ fn only_prints_one_section() {
         .map(String::as_str)
         .collect();
     keys.sort();
-    assert_eq!(keys, ["scene", "wiring"]);
+    assert_eq!(keys, ["build", "scene", "wiring"]);
 
     let run = orbe(&["sheet", &scene("devkitc-bme280"), "--only", "cables"]);
     assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
     assert!(run.stderr.contains("write parts, wiring, power or bench"));
     let run = orbe(&["sheet", &scene("devkitc-bme280"), "--only", "steps"]);
     assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
-    assert!(run.stderr.contains("`orbe facts`"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("`orbe sheet --only wiring`"),
+        "{}",
+        run.stderr
+    );
 }
 
 #[test]

@@ -1,4 +1,4 @@
-// The registry this repo's parts/ and blocks/ build into, with `orbe registry build . <out>`.
+// The registry this repo's parts/ and blocks/ build into, with `orbe-registry`'s tool `registry`.
 // docs/registry.md says what it holds.
 {
   "format": 1,

@@ -1,15 +1,12 @@
 //! `orbe`, the CLI. `orbe check` type-checks a scene, then warns of what is likely wrong or
-//! unclear, and its `--nets` prints each net and the pins on it. `orbe facts`
-//! prints what a person needs to build the circuit, `orbe draw` one picture aimed at what it
-//! names, and `orbe pack` puts a page and its pictures in one file. `orbe sheet`
-//! prints a build sheet from the scene. `orbe add`
-//! downloads a part or a Block from the registry and writes it into the project. `orbe part`
-//! prints one part or one Block, and `orbe search` finds either.
-//! `orbe registry build` turns a folder of parts and
-//! Blocks into a registry.
-//! `orbe test` runs each test file's live commands in a fresh in-process session. The live
-//! commands, such as `orbe open` and `orbe step`, drive a session that a background process
-//! holds between commands. `orbe skills` prints the skills that tell an agent how to use it.
+//! unclear, and its `--nets` prints each net and the pins on it. `orbe sheet` prints a build sheet
+//! from the scene, with what a person needs to build it, `orbe draw` one picture aimed at what it
+//! names, and `orbe pack` puts a page and its pictures in one file. `orbe add` downloads a part or
+//! a Block from the registry and writes it into the project. `orbe part` prints one part or one
+//! Block, and `orbe search` finds either. `orbe test` runs each test file's live commands in a
+//! fresh in-process session. The live commands, such as `orbe open` and `orbe step`, drive a
+//! session that a background process holds between commands. `orbe skills` prints the skills that
+//! tell an agent how to use it.
 
 // Every line orbe prints leaves through `out`. These take the place of the standard macros in
 // the whole crate, so no command prints text a scene, a part, a test or a registry wrote with
@@ -96,7 +93,6 @@ struct Cli {
 enum Command {
     /// Checks a scene and every part file it uses. Prints each error, then on a scene that reads
     /// each warning of what is likely wrong or unclear. Only an error fails it.
-    #[command(display_order = 1)]
     Check {
         /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
         scene: Option<PathBuf>,
@@ -113,32 +109,17 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Prints what a hand needs to build the scene: the hole of each leg and how to tell the
-    /// legs apart, each wire with both ends and its colour, the rails, the power, and how to
-    /// load the program. `orbe skills get instructions` says how to write a page from it.
-    #[command(display_order = 4)]
-    Facts {
-        /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
-        scene: Option<PathBuf>,
-        /// Write the whole text to this file, however long, and print its path.
-        #[arg(long, value_name = "FILE", conflicts_with = "json")]
-        out: Option<PathBuf>,
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
     /// Draws one picture of the scene at rest, aimed at the parts, wires and holes you name, for
     /// a page someone builds from. It prints the joints it drew, what it left out, and each wire
-    /// something else hides. The names are those `orbe facts` prints.
-    #[command(display_order = 4)]
+    /// something else hides. The names are those `orbe sheet` prints.
     Draw(draw::Aim),
     /// Puts an HTML page's style and pictures inside it, so one file opens with no network,
     /// prints, and can be sent. `--start <folder>` writes a first page and its style to edit.
-    #[command(display_order = 4)]
     Pack(pack::Pack),
-    /// Prints a Markdown build sheet from the scene: the parts list with buy links, the wiring,
-    /// the power and the bench checklist. `orbe facts` is what to write build instructions from.
-    #[command(display_order = 4)]
+    /// Prints a Markdown build sheet from the scene: the parts list with buy links, what a hand
+    /// needs to wire it, the power and the bench checklist. The wiring gives the hole of each leg
+    /// and how to tell the legs apart, each wire with both ends and its colour, the rails and how
+    /// to load the program. `orbe skills get instructions` says how to write a page from it.
     Sheet {
         /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
         scene: Option<PathBuf>,
@@ -159,7 +140,6 @@ enum Command {
     /// records each part in orbe.jsonc with its version and hash. The project owns the copy.
     /// A part's dependencies are written inside its folder. A part already there at the
     /// version asked for is reported, and nothing is written for it.
-    #[command(display_order = 4)]
     Add {
         /// Part ids, each with `@<version>` to pin one, such as `led-5mm@0.3.4`, or one Block
         /// id. The newest version is installed when none is pinned.
@@ -178,7 +158,6 @@ enum Command {
     /// Replaces each named part, or each part in orbe.jsonc with a newer version, with its
     /// newest version. A board and the parts inside it update as one unit. A copy edited since
     /// it was published stops the command, which prints what differs. `--diff` writes nothing.
-    #[command(display_order = 9)]
     Update {
         /// Part ids. Every part orbe.jsonc lists when none is named. A folder that is gone is
         /// written again only when named.
@@ -200,11 +179,7 @@ enum Command {
     /// Prints one part, or one Block. The project's own copy in parts/<id>/, or a part of the
     /// project's own named as `./<folder>`, is read first, and the card says when that copy
     /// was edited since it was published. Otherwise the registry's newest.
-    #[command(
-        display_order = 5,
-        args_conflicts_with_subcommands = true,
-        arg_required_else_help = true
-    )]
+    #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
     Part {
         #[command(subcommand)]
         command: Option<PartCommand>,
@@ -227,7 +202,6 @@ enum Command {
     /// Finds parts and Blocks in the registry whose id, title, summary or tags hold every word.
     /// A part also matches its maker and number. A part the registry's `unlisted` names is left out.
     /// With no words, lists every offered part, grouped by its first category, then the Blocks.
-    #[command(display_order = 6)]
     Search {
         /// Words to match. Every word must appear. With no words, lists every offered part and the Blocks.
         words: Vec<String>,
@@ -237,7 +211,6 @@ enum Command {
     },
     /// Runs each test file, a transcript of live commands, in a fresh session, and stops a file
     /// at its first failed line.
-    #[command(display_order = 22)]
     Test {
         /// Test files, or project folders whose tests/*.test run. The current folder by default.
         paths: Vec<PathBuf>,
@@ -261,7 +234,7 @@ enum Command {
     },
     /// Draws a PNG picture of a running session's layout, as the viewer shows it now: each
     /// part, its lit LEDs and screens, and the wires. Prints the file it wrote.
-    #[command(display_order = 21, after_help = RENDER_HELP)]
+    #[command(after_help = RENDER_HELP)]
     Render {
         /// Which way the camera looks: the viewer's 3D view, straight down, or level from the
         /// front.
@@ -294,14 +267,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Builds registries of parts and Blocks.
-    #[command(display_order = 24)]
-    Registry {
-        #[command(subcommand)]
-        command: RegistryCommand,
-    },
     /// Prints the skills that tell an agent how to use orbe.
-    #[command(display_order = 23)]
     Skills {
         #[command(subcommand)]
         command: SkillsCommand,
@@ -309,7 +275,7 @@ enum Command {
     /// Prints what orbe did in this project while its log was on, the newest entries that fit:
     /// each command with its answer, what a person did on the page, and how the scene and the
     /// sketch changed. The log stays on this computer.
-    #[command(display_order = 25, after_help = LOG_HELP)]
+    #[command(after_help = LOG_HELP)]
     Log {
         /// `on` or `off` for this project, `all` for every entry, or a number for one, whole.
         what: Option<String>,
@@ -342,23 +308,6 @@ enum PartCommand {
 }
 
 #[derive(Subcommand)]
-enum RegistryCommand {
-    /// Writes the registry `<SRC>/registry.jsonc` names, of the parts in `<SRC>/parts/` and the
-    /// Blocks in `<SRC>/blocks/`, into the empty folder `<OUT>`: an index, one record per item
-    /// version, and each file once by its SHA-256. Prints the file count, and warns of what
-    /// parts and Blocks lack and of hidden or large files they publish.
-    Build {
-        /// The folder that holds `registry.jsonc`, `parts/` and `blocks/`, such as this repo's root.
-        src: PathBuf,
-        /// The folder to write. It must be missing or empty.
-        out: PathBuf,
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Subcommand)]
 enum SkillsCommand {
     /// Lists the skills with what each covers.
     List {
@@ -375,15 +324,36 @@ enum SkillsCommand {
     },
 }
 
+/// The commands as `orbe --help` groups them.
+const GROUPS: [(&str, &[&str]); 5] = [
+    ("Find parts", &["search", "part", "add", "update"]),
+    (
+        "Run it",
+        &[
+            "open", "close", "play", "pause", "step", "press", "release", "set", "get",
+        ],
+    ),
+    ("Check it", &["check", "test", "expect"]),
+    ("Build it", &["sheet", "render", "draw", "pack"]),
+    ("For the agent", &["skills", "log"]),
+];
+
 /// The live commands parse their own words, from the table in `orbe-session`. Clap only
 /// describes them, so `orbe --help` and `orbe <command> --help` list them.
 fn cli() -> clap::Command {
     let live = orbe_session::COMMANDS
         .iter()
-        .filter(|spec| instead_of(spec.name).is_none())
-        .zip(10..)
-        .map(|(spec, order)| live_help(spec).display_order(order));
-    Cli::command().subcommands(live)
+        .filter(|spec| instead_of(spec.name).is_none());
+    let command = Cli::command().subcommands(live.map(live_help));
+    let mut help = "{about}\n\n{usage-heading} {usage}\n".to_owned();
+    for (group, names) in GROUPS {
+        help += &format!("\n{group}:\n");
+        for name in names {
+            let about = command.find_subcommand(name).and_then(|c| c.get_about());
+            help += &format!("  {name:<7}  {}\n", about.unwrap_or_default());
+        }
+    }
+    command.help_template(help + "\nOptions:\n{options}{after-help}")
 }
 
 const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Conditions: @led1 lit, @led1 dim, @nano.D13 high, @led1.brightness '>' 2mA, serial contains \"text\", no diagnostics. Durations: 100ms, 1.5ms, 20us, 2m. `orbe skills get core` explains each.";
@@ -560,9 +530,6 @@ fn run() -> ExitCode {
                 let (scene, only) = scene_and_nets(scene, words);
                 nets(&scene_or_default(scene), &only, all, json)
             }
-            Command::Facts { scene, out, json } => {
-                facts::facts(&scene_or_default(scene), out.as_deref(), json)
-            }
             Command::Draw(aim) => draw::draw(&scene_or_default(aim.scene.clone()), &aim),
             Command::Pack(pack) => pack::pack(&pack),
             Command::Sheet {
@@ -635,9 +602,6 @@ fn run() -> ExitCode {
                 run_tests(&paths, verbose, limit, jobs, &accept, json)
             }
             Command::Skills { command } => print_skill(command),
-            Command::Registry {
-                command: RegistryCommand::Build { src, out, json },
-            } => build_registry(&src, &out, json),
             Command::Render {
                 view,
                 focus,
@@ -862,7 +826,7 @@ fn flag_before_command(args: &[OsString]) -> Option<Vec<OsString>> {
 }
 
 /// Each command orbe had and what does its job now.
-const GONE: [(&str, &str); 6] = [
+const GONE: [(&str, &str); 8] = [
     ("lint", "`orbe check`"),
     (
         "nets",
@@ -872,6 +836,14 @@ const GONE: [(&str, &str); 6] = [
     ("outdated", "`orbe update --diff`"),
     ("snapshot", "`orbe get`"),
     ("show", "`orbe get`, which ends with the page's address"),
+    (
+        "facts",
+        "`orbe sheet --only wiring`, or `orbe sheet` for the whole sheet",
+    ),
+    (
+        "registry",
+        "`cargo run -p orbe-registry --bin registry <src> <out>` in orbe's repo",
+    ),
 ];
 
 /// What does the job of the command `name`, when it is gone. A test file still reads `snapshot`.
@@ -2184,34 +2156,6 @@ fn diagnostic_json(d: &Diagnostic) -> Value {
     json!({ "code": d.code.as_str(), "file": d.file, "line": d.line, "column": d.column, "message": d.message, "hint": d.hint })
 }
 
-/// A part or Block the reader `orbe check` uses would refuse, printed the same way.
-fn scene_refused(errors: &[Diagnostic], json: bool) -> ExitCode {
-    if json {
-        let found: Vec<Value> = errors.iter().map(diagnostic_json).collect();
-        let file = errors
-            .first()
-            .map(|error| error.file.as_str())
-            .unwrap_or("");
-        let where_ = if !file.is_empty() && errors.iter().all(|error| error.file == file) {
-            format!(" in {file}")
-        } else {
-            String::new()
-        };
-        let message = format!("{}{where_}", counted(errors.len(), "error"));
-        let code = scene_code(errors);
-        print_json(&json!({
-            "ok": false,
-            "error": { "code": code.as_str(), "message": message },
-            "data": { "diagnostics": found }
-        }));
-    } else {
-        for error in once(errors) {
-            out::line(&error);
-        }
-    }
-    ExitCode::from(FAILED)
-}
-
 fn invalid(scene: &Path, errors: Vec<Diagnostic>, json: bool) -> ExitCode {
     let errors = built_hints(scene, errors);
     let count = format!("{} in {}", counted(errors.len(), "error"), scene.display());
@@ -2272,53 +2216,6 @@ fn finish(outcome: registry_client::Outcome, json: bool) -> ExitCode {
             ExitCode::from(fail.exit)
         }
     }
-}
-
-fn build_registry(src: &Path, out: &Path, json: bool) -> ExitCode {
-    let built = orbe_registry::out_exists(out)
-        .and_then(|_| orbe_registry::build(src))
-        .and_then(|registry| {
-            registry.write(out)?;
-            Ok(registry)
-        });
-    let registry = match built {
-        Ok(registry) => registry,
-        Err(error) => {
-            let (code, exit) = match &error {
-                orbe_registry::Error::Check(errors) => return scene_refused(errors, json),
-                orbe_registry::Error::Invalid(_) => ("registry_invalid", FAILED),
-                orbe_registry::Error::NotEmpty(_) => ("registry_out_not_empty", FAILED),
-                orbe_registry::Error::Io(_) => ("io_error", IO),
-            };
-            let message = error.to_string();
-            let hint = error.hint();
-            if json {
-                print_json(&json!({
-                    "ok": false,
-                    "error": { "code": code, "message": message, "hint": hint }
-                }));
-            } else if hint.is_empty() {
-                eprintln!("error[{code}]: {message}");
-            } else {
-                eprintln!("error[{code}]: {message}\n  hint: {hint}");
-            }
-            return ExitCode::from(exit);
-        }
-    };
-    let report = &registry.report;
-    let warnings = report.warnings();
-    if json {
-        print_json(&json!({
-            "ok": true,
-            "data": { "out": out, "report": report, "warnings": warnings }
-        }));
-    } else {
-        println!("wrote {}: {report}", out.display());
-        for warning in &warnings {
-            eprintln!("warning: {warning}");
-        }
-    }
-    ExitCode::SUCCESS
 }
 
 pub(crate) fn io_exit(message: &str, json: bool) -> ExitCode {

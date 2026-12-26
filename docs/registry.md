@@ -5,7 +5,7 @@ A registry serves parts and Blocks as static files: an index, one record per ite
 ## Build a registry
 
 ```sh
-orbe registry build <src> <out>
+cargo run -p orbe-registry --bin registry <src> <out>
 ```
 
 `<src>` holds `registry.jsonc`, `parts/<id>/` and `blocks/<id>/`. `registry.jsonc` names the registry:
@@ -35,7 +35,7 @@ The build fails, and writes nothing, when:
 - a `block.jsonc` holds a key other than `format`, `block`, `version`, `title`, `summary`, `board`, `tags` and `license`, lacks `version`, `title`, `board` or `license`, or names another folder in `block`;
 - a Block's `scene.jsonc` does not parse or the scene reader refuses it, with that same finding, or the scene names a part the registry lacks, or does not use the Block's `board`;
 - a file param names a path outside the folder of the item that writes it: an absolute path, or a `..` that leaves `parts/<id>/` for a part's default or a part file's value, or leaves the Block's folder for a Block's scene. An install copies only that folder, so the installed copy would not have the file. This is `registry_invalid`, and it names the file, the place and the path. `orbe check` refuses an absolute path, a `..` that leaves the scene's folder and a link that leads out of it, and says to copy the file in. It still reads a part's default from elsewhere in the project, which an install does not copy, so such a path can pass there and still be refused here;
-- a param's `example` sits beside a `default`, is out of range, is not a JSON number on a number param, or names a file outside the part's folder. `example` is a value a scene could set, on a param with no `default`. On a param with a `buy` link it is the value that link shows, so `orbe facts` and `orbe sheet` can say when a scene needs another. A number example is a JSON number. The finding is the part-file reader's, with the same code, place and message;
+- a param's `example` sits beside a `default`, is out of range, is not a JSON number on a number param, or names a file outside the part's folder. `example` is a value a scene could set, on a param with no `default`. On a param with a `buy` link it is the value that link shows, so `orbe sheet` can say when a scene needs another. A number example is a JSON number. The finding is the part-file reader's, with the same code, place and message;
 - a required param has no `example`. The finding names that param's key in `parts/<id>/part.jsonc` and says to add one;
 - installing the part or the Block and running `orbe check` would refuse it, as [What the build checks](#what-the-build-checks) says. The finding has the same code, place and message;
 - a part and a Block share a name.
@@ -76,7 +76,7 @@ The schemas carry these rules as patterns.
 
 `orbe` fetches `@orbefab` from the template `https://orbefab.com/orbe/r/{name}.json`. It reads no other registry, and refuses `@acme/<id>`. `orbe add`, `orbe search`, `orbe part` and `orbe update` are the commands that fetch. `orbe check`, `orbe open` and `orbe test` do not.
 
-A template is an `https://` URL with exactly one `{name}`. `{name}` starts its last path segment and is followed only by a fixed suffix, such as `.json`. A template has no query and no fragment. A client replaces `{name}` with `index`, literally, to get the index's URL. It never builds another URL from the template. It takes each record's URL from its index row and each file's URL from its record, and resolves both against the URL of the document that holds them. A registry that `orbe registry build` wrote and that is served at `B/` has the template `B/{name}.json`.
+A template is an `https://` URL with exactly one `{name}`. `{name}` starts its last path segment and is followed only by a fixed suffix, such as `.json`. A template has no query and no fragment. A client replaces `{name}` with `index`, literally, to get the index's URL. It never builds another URL from the template. It takes each record's URL from its index row and each file's URL from its record, and resolves both against the URL of the document that holds them. A registry that the tool above wrote and that is served at `B/` has the template `B/{name}.json`.
 
 ## Index
 

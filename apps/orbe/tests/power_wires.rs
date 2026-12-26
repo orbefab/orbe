@@ -948,7 +948,6 @@ fn two_usb_cables_on_one_5v_are_refused_by_name() {
             assert!(test.stdout.contains(said), "{}", test.stdout);
             for args in [
                 &["check", "--nets"][..],
-                &["facts"],
                 &["sheet"],
                 &["draw", "--out", "a.png"],
             ] {

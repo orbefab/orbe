@@ -13,7 +13,7 @@ The two are packages in the repo's pnpm workspace, pinned by `pnpm-lock.yaml`.
 pnpm install --frozen-lockfile
 scripts/wasm.sh .scratch/wasm/pkg
 scripts/queue.sh cargo build -p orbe
-target/debug/orbe registry build . .scratch/wasm/registry
+cargo run -p orbe-registry --bin registry . .scratch/wasm/registry
 pnpm --filter @orbe/viewer-page dev
 ```
 
@@ -67,13 +67,13 @@ One thread owns the session. CLI commands, the pages' commands and `play`'s tick
 
 ## Run a Block in the page
 
-With `?block=<id>`, the page loads the Block `id` from a registry that `orbe registry build` wrote, and runs it in orbe-wasm's Worker, the scene reader and the session `orbe` runs, compiled to WebAssembly. With no `block` query it loads `nano-button-led` the same way. [wasm.md](wasm.md) describes the package. The page needs no `orbe` process and no server beyond static files.
+With `?block=<id>`, the page loads the Block `id` from a registry that `orbe-registry`'s tool wrote, and runs it in orbe-wasm's Worker, the scene reader and the session `orbe` runs, compiled to WebAssembly. With no `block` query it loads `nano-button-led` the same way. [wasm.md](wasm.md) describes the package. The page needs no `orbe` process and no server beyond static files.
 
 ```bash
 pnpm install --frozen-lockfile
 scripts/wasm.sh .scratch/wasm/pkg
 scripts/queue.sh cargo build -p orbe
-target/debug/orbe registry build . .scratch/wasm/registry
+cargo run -p orbe-registry --bin registry . .scratch/wasm/registry
 pnpm --filter @orbe/viewer-page dev
 ```
 

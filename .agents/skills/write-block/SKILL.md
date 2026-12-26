@@ -58,11 +58,11 @@ From the repo root, with `<id>` the Block:
 
 ```sh
 scripts/queue.sh cargo nextest run -p orbe-scene blocks::   # layout, card, image paths, NOTICE, licences
-scripts/queue.sh cargo build -p orbe --locked
+scripts/queue.sh cargo build -p orbe -p orbe-registry --locked
 orbe=$PWD/target/debug/orbe repo=$PWD
 $orbe test -v blocks/<id>                                        # `1 passed, 0 failed`, then the build verdict
 $orbe check blocks/<id>/scene.jsonc                              # prints no warning
-rm -rf .scratch/registry && $orbe registry build . .scratch/registry
+rm -rf .scratch/registry && target/debug/registry . .scratch/registry
 cd "$(mktemp -d)"                                                # outside the repo, or add finds the repo
 ORBE_REGISTRY="file://$repo/.scratch/registry/{name}.json" $orbe add <id>
 $orbe check scene.jsonc && $orbe test

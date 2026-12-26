@@ -159,6 +159,14 @@ fn a_command_that_is_gone_names_the_one_to_run() {
         ("outdated", "`orbe update --diff`"),
         ("snapshot", "`orbe get`"),
         ("show", "`orbe get`, which ends with the page's address"),
+        (
+            "facts",
+            "`orbe sheet --only wiring`, or `orbe sheet` for the whole sheet",
+        ),
+        (
+            "registry",
+            "`cargo run -p orbe-registry --bin registry <src> <out>` in orbe's repo",
+        ),
     ] {
         let said = format!("`orbe {name}` is gone, run {instead}");
         for args in [

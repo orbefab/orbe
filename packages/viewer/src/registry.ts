@@ -1,4 +1,4 @@
-// Loads a Block from a registry `orbe registry build` wrote, as docs/registry.md's client does:
+// Loads a Block from a registry `orbe-registry`'s tool wrote, as docs/registry.md's client does:
 // the index, the Block's record, the record of each part it runs, and every file by its hash,
 // each checked before it is used. Nothing here is written anywhere, so step 8 is the caller's.
 

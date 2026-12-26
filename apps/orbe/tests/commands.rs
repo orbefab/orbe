@@ -22,20 +22,25 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
     let runtime = Runtime::new();
     let here = Path::new(".");
     let help = runtime.orbe(here, &["--help"]).ok().stdout;
+    // Each command stands once, under one of the five headings.
     let listed: Vec<&str> = help
         .lines()
-        .skip_while(|l| *l != "Commands:")
-        .skip(1)
-        .take_while(|l| !l.is_empty())
+        .skip_while(|l| !l.starts_with("Find parts:"))
+        .take_while(|l| !l.starts_with("Options:"))
+        .filter_map(|l| l.strip_prefix("  "))
         .map(|l| l.split_whitespace().next().unwrap())
         .collect();
     let mut want = vec![
-        "check", "add", "draw", "facts", "pack", "sheet", "part", "search", "update",
+        "add", "check", "draw", "log", "pack", "part", "render", "search", "sheet", "skills",
+        "test", "update",
     ];
     let live = orbe_session::COMMANDS.iter().map(|s| s.name);
     want.extend(live.filter(|name| *name != "snapshot"));
-    want.extend(["render", "test", "skills", "registry", "log", "help"]);
-    assert_eq!(listed, want);
+    want.sort();
+    let mut sorted = listed.clone();
+    sorted.sort();
+    assert_eq!(sorted, want);
+    assert!(help.contains("\n\nRun it:\n  open "), "{help}");
     for name in &want {
         for flag in ["--help", "-h"] {
             let run = runtime.orbe(here, &[name, flag]).ok();
