@@ -615,6 +615,10 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
     outcome(result)
 }
 
+/// How many seconds the index may take for the card of the project's own copy, which reads
+/// without it. At a 600 ms round trip and 128 kbit/s it took 3.8 s, so 3 would be too short.
+const NOTICE_SECONDS: u32 = 5;
+
 /// The card of the project's own copy: `./<folder>` or `../<folder>`, a part of the
 /// project's own, or `parts/<id>/` in the project when it is there. `Ok(None)` sends `orbe
 /// part` to the registry.
@@ -745,7 +749,9 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
     let mut notices = Vec::new();
     if let Some(version) = version {
         count::command(Cmd::Part);
-        match Client::new().index() {
+        let mut client = Client::new();
+        client.seconds = NOTICE_SECONDS;
+        match client.index() {
             Ok(index) => {
                 notices = Catalog::new(&index).notices_on_copy(id, &version, &folder);
                 head.extend(notices.iter().map(Notice::line));

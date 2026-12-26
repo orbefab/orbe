@@ -6,6 +6,7 @@
 mod registry_env;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -1477,6 +1478,39 @@ fn a_notice_on_a_version_prints_in_add_outdated_update_and_part() {
         json_notices(&registry, dir.path(), &["update"]),
         [format!("led-5mm {old} -"), format!("led-5mm {new} -")]
     );
+}
+
+/// The card of a copy asks the registry only for notices, so it gives up early. A command that
+/// cannot do without the registry keeps the whole minute.
+#[test]
+fn only_the_card_of_a_copy_gives_up_on_the_registry_early() {
+    let registry = Registry::built();
+    let dir = tempfile::tempdir().unwrap();
+    registry.ok(dir.path(), &["add", "led-5mm"]);
+    // A `curl` that writes down what it was asked, and reaches nothing.
+    let bin = tempfile::tempdir().unwrap();
+    let (curl, asked) = (bin.path().join("curl"), bin.path().join("asked"));
+    let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 28\n", asked.display());
+    fs::write(&curl, script).unwrap();
+    fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+    let inherited = std::env::var("PATH").unwrap();
+    let path = format!("{}:{inherited}", bin.path().display());
+    for (args, seconds) in [(["part", "led-5mm"], 5), (["search", "led"], 60)] {
+        let _ = fs::remove_file(&asked);
+        Command::new(env!("CARGO_BIN_EXE_orbe"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("ORBE_REGISTRY", "https://registry.invalid/{name}.json")
+            .env("XDG_CACHE_HOME", registry.cache.path())
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let said = fs::read_to_string(&asked).unwrap();
+        assert!(
+            said.contains(&format!("--max-time {seconds} ")),
+            "{args:?}: {said}"
+        );
+    }
 }
 
 /// The notice comes after a diff of more than a command prints, and still prints.
