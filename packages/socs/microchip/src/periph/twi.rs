@@ -250,11 +250,12 @@ pub(crate) struct Twi {
     rec: Option<Box<Records>>,
 }
 
-/// A TWI whose bus runs as records. It runs its bit table as before but moves no pad. Each bus
-/// event a target acts on ends a record, and a record that reads waits for the targets' answer,
-/// which the host hands over at the record's end. Its SDA, as this master reads it, is its own
-/// drive and the targets' answer, each target change landing [`I2cHold::target_hold_ps`] after
-/// the SCL fall that starts it, as a pin-level target drives it.
+/// A TWI whose bus runs as records. It runs its bit table as before but moves no pad, except
+/// while the bus stands still, as [`Twi::stalled`] says. Each bus event a target acts on ends a
+/// record, and a record that reads waits for the targets' answer, which the host hands over at
+/// the record's end. Its SDA, as this master reads it, is its own drive and the targets' answer,
+/// each target change landing [`I2cHold::target_hold_ps`] after the SCL fall that starts it, as a
+/// pin-level target drives it.
 #[derive(Debug, Clone)]
 pub(crate) struct Records {
     hold: I2cHold,
@@ -1156,21 +1157,29 @@ impl Twi {
     /// On a bus of records, a line this master waits on reads at once what it and the targets
     /// put on it, since no pad moves.
     fn sense_records(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
-        let (Some(next), Some(sense)) = (self.step, self.sense) else {
-            return;
-        };
-        let byte = match next {
-            Step::Sample(byte) => Some(byte),
-            _ => None,
-        };
-        if self.level(sense.line, byte) == sense.high {
-            self.sense = None;
-            if sense.delay == 0 {
-                self.act(next, at, mux, ctx);
-            } else {
-                self.due = at + sense.delay;
+        if let (Some(next), Some(sense)) = (self.step, self.sense) {
+            let byte = match next {
+                Step::Sample(byte) => Some(byte),
+                _ => None,
+            };
+            if self.level(sense.line, byte) == sense.high {
+                self.sense = None;
+                if sense.delay == 0 {
+                    self.act(next, at, mux, ctx);
+                } else {
+                    self.due = at + sense.delay;
+                }
             }
         }
+        self.apply_pads(mux, ctx, Some(at), at);
+    }
+
+    /// Whether this master has let SCL go and still reads it low, on a bus of records. The bus
+    /// then stands still, held by nothing a record tells of, such as pull-ups with no supply. So
+    /// the pad pulls SDA low for as long as the bit under way does, as on the edges.
+    fn stalled(&self) -> bool {
+        let waits = matches!(self.sense, Some(sense) if sense.line == Line::Scl && sense.high);
+        waits && !self.scl_low && !self.scl_high
     }
 
     fn end_byte(&mut self, byte: Byte, at: u64, ctx: &Ctx<'_>) {
@@ -1304,7 +1313,11 @@ impl Twi {
         let (sda, scl) = ((1u8 << self.sda.bit), (1u8 << self.scl.bit));
         let (mask, low) = if self.enabled() {
             let low = if self.rec.is_some() {
-                0
+                if self.sda_low && self.stalled() {
+                    sda
+                } else {
+                    0
+                }
             } else {
                 (if self.sda_low { sda } else { 0 }) | (if self.scl_low { scl } else { 0 })
             };

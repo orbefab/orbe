@@ -419,7 +419,7 @@ impl Pads<'_> {
         Watch {
             rise: against(threshold.rise()),
             fall: against(threshold.fall()),
-            gate: Some(powered),
+            gate: Some(vec![powered]),
             guaranteed: Guaranteed::of(threshold, net, |low, high| (against(high), against(low))),
         }
     }
