@@ -110,6 +110,11 @@ pub(crate) struct Settled {
 /// settle round) re-runs `supply_powered` if its watch levels change in a later round, and
 /// triggers another round if its drives or draw change.
 ///
+/// A gated chip still turning on and off after [`SETTLE_ROUNDS`] failed to start: its supply
+/// carries it with no load and not with the chip on. From here on it loads its supply while off,
+/// and the rounds start over. Then the supply settles below the minimum, and the chip starts
+/// when something feeds it better, as a pressed button does.
+///
 /// A `guess` starts the first solve instead of `start`, Newton alone with
 /// [`GUESS_BUDGET`](crate::session::predict::GUESS_BUDGET). When that does not converge the
 /// first solve is the climb from `start`, as without a guess.
@@ -144,7 +149,15 @@ pub(crate) fn settle(
             active::GateSwitch::Released => None,
         })
         .collect();
-    for _ in 0..SETTLE_ROUNDS {
+    let (mut rounds, mut switched_before) = (0, 0);
+    loop {
+        if rounds == SETTLE_ROUNDS {
+            if !circuit.load_failed_starts(&mut chips, &switched[switched_before..]) {
+                break;
+            }
+            (rounds, switched_before) = (0, switched.len());
+        }
+        rounds += 1;
         let conditions = Conditions {
             chips: &chips,
             cores: settled_cores.as_deref().unwrap_or(cores),
