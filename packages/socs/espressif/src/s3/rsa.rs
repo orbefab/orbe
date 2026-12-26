@@ -222,6 +222,11 @@ impl Rsa {
         self.int_raw && self.int_ena
     }
 
+    /// The first tick at which the memories are clean or the calculation that runs ends.
+    pub(crate) fn moves(&self) -> Option<Tick> {
+        self.clean_at.into_iter().chain(self.next_event()).min()
+    }
+
     /// Advances memory initialization and any running calculation through `now`.
     pub(crate) fn settle(&mut self, now: Tick) {
         if let Some(at) = self.clean_at

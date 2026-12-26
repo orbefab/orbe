@@ -229,6 +229,17 @@ impl Pcnt {
         gpio.input(signal).unwrap_or(false)
     }
 
+    /// The first tick at which a glitch filter lets an input through.
+    pub(crate) fn commits(&self) -> Option<Tick> {
+        if !self.clocked {
+            return None;
+        }
+        let inputs = self.units.iter().flat_map(|unit| &unit.inputs);
+        inputs
+            .filter_map(|input| input.pending.map(|(_, at)| at))
+            .min()
+    }
+
     /// Commits every pending glitch-filter transition due at or before `through`, in time order.
     pub(crate) fn settle(&mut self, through: Tick) {
         if !self.clocked {

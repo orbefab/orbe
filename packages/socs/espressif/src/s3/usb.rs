@@ -365,6 +365,15 @@ impl UsbSerialJtag {
         self.level
     }
 
+    /// The first tick at which a poll latches a rise, whether it moves the level or not.
+    pub(crate) fn latches(&self) -> Option<Tick> {
+        [self.rises, self.token_rises, self.tx_done]
+            .into_iter()
+            .flatten()
+            .min()
+            .filter(|_| self.ena != 0)
+    }
+
     /// The earliest enabled USB event still ahead of `now`: a host OUT packet while
     /// `SERIAL_OUT_RECV_PKT` is enabled, the host finishing a committed EP1 IN packet while
     /// `SERIAL_IN_EMPTY` or `IN_TOKEN_REC_IN_EP1` is enabled, or the next 1 ms IN token while

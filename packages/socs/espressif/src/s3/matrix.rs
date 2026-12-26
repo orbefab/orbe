@@ -21,11 +21,11 @@ const SOURCES: u32 = 99;
 /// `ETS_GPIO_INTR_SOURCE`.
 const GPIO: u32 = 16;
 /// `ETS_SPI2_INTR_SOURCE` and `ETS_SPI3_INTR_SOURCE`.
-const SPI: [u32; 2] = [21, 22];
+pub(crate) const SPI: [u32; 2] = [21, 22];
 /// `ETS_I2C_EXT0_INTR_SOURCE` and `ETS_I2C_EXT1_INTR_SOURCE`.
 const I2C_EXT: [u32; 2] = [42, 43];
 /// `ETS_RMT_INTR_SOURCE`.
-const RMT: u32 = 40;
+pub(crate) const RMT: u32 = 40;
 /// `ETS_TG0_WDT_LEVEL_INTR_SOURCE` and `ETS_TG1_WDT_LEVEL_INTR_SOURCE`.
 const TG_WDT: [u32; 2] = [52, 55];
 /// `ETS_TG0_T0_LEVEL_INTR_SOURCE`, `ETS_TG0_T1_LEVEL_INTR_SOURCE`,
@@ -105,25 +105,12 @@ impl Matrix {
         self.from_cpu = (self.from_cpu & !bit) | if value & 1 != 0 { bit } else { 0 };
     }
 
-    /// The source levels, bit `n` for source `n`, with `systimer` the SYSTIMER alarm lines,
-    /// `spi` SPI2's and SPI3's lines, `watchdogs` each timer group's watchdog line, `gpio` the
-    /// GPIO line, `i2c` I2C0's and I2C1's and `rmt` RMT's. `timer_levels` adds the general timers.
-    pub(crate) fn sources(
-        &self,
-        systimer: u32,
-        spi: [bool; 2],
-        watchdogs: [bool; 2],
-        gpio: bool,
-        i2c: [bool; 2],
-        rmt: bool,
-    ) -> u128 {
-        u128::from(systimer) << SYSTIMER_TARGET0
-            | u128::from(gpio) << GPIO
-            | u128::from(spi[0]) << SPI[0]
-            | u128::from(spi[1]) << SPI[1]
+    /// The levels of the sources no settle moves, bit `n` for source `n`, with `watchdogs` each
+    /// timer group's watchdog line, `gpio` the GPIO line and `i2c` I2C0's and I2C1's.
+    pub(crate) fn sources(&self, watchdogs: [bool; 2], gpio: bool, i2c: [bool; 2]) -> u128 {
+        u128::from(gpio) << GPIO
             | u128::from(i2c[0]) << I2C_EXT[0]
             | u128::from(i2c[1]) << I2C_EXT[1]
-            | u128::from(rmt) << RMT
             | u128::from(watchdogs[0]) << TG_WDT[0]
             | u128::from(watchdogs[1]) << TG_WDT[1]
             | u128::from(self.from_cpu) << FROM_CPU_INTR0
@@ -163,26 +150,17 @@ mod tests {
         matrix.write_from_cpu(FROM_CPU.start() + 4, 1);
         assert_eq!(matrix.read(CORE1 + 4 * from_cpu_1, 0), Some(16));
         assert_eq!(
-            matrix.lines(
-                App,
-                matrix.sources(0, [false; 2], [false; 2], false, [false; 2], false)
-            ),
+            matrix.lines(App, matrix.sources([false; 2], false, [false; 2])),
             1 << 16
         );
         matrix.write(CORE1 + 4 * from_cpu_1, 2);
         assert_eq!(matrix.read(4 * from_cpu_1, 0), Some(0), "the PRO CPU's map");
         assert_eq!(
-            matrix.lines(
-                App,
-                matrix.sources(0, [false; 2], [false; 2], false, [false; 2], false)
-            ),
+            matrix.lines(App, matrix.sources([false; 2], false, [false; 2])),
             1 << 2
         );
         assert_eq!(
-            matrix.lines(
-                Pro,
-                matrix.sources(0, [false; 2], [false; 2], false, [false; 2], false)
-            ),
+            matrix.lines(Pro, matrix.sources([false; 2], false, [false; 2])),
             1 << 0
         );
         assert!(!matrix.routes_to(Pro, NMI));
@@ -190,7 +168,7 @@ mod tests {
         assert!(matrix.routes_to(App, NMI) && !matrix.routes_to(Pro, NMI));
         let status = matrix.read(
             CORE1 + STATUS.start() + 8,
-            matrix.sources(0, [false; 2], [false; 2], false, [false; 2], false),
+            matrix.sources([false; 2], false, [false; 2]),
         );
         assert_eq!(
             status,

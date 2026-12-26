@@ -2554,6 +2554,9 @@ mod tests {
             assert!(Soc::access_moves_lines(base + 0x1c), "{base:#x}");
         }
         assert!(!Soc::load_moves_lines(USB_SERIAL_JTAG + 0x04));
+        assert!(!Soc::load_moves_lines(rng::WDEV_RND_REG));
+        assert!(!Soc::load_moves_lines(RTC_CNTL + sar::SENS + 0x0c));
+        assert!(Soc::load_moves_lines(RTC_CNTL + sar::SENS - 4));
         assert!(Soc::load_moves_lines(USB_SERIAL_JTAG));
         assert!(Soc::access_moves_lines(USB_SERIAL_JTAG + 0x04));
         assert!(Soc::load_moves_lines(USB_SERIAL_JTAG + 0x08));
