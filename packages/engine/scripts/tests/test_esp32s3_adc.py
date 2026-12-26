@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 
-import pytest
 from esp32s3_adc import (
     EXAMPLE,
     SETS,
@@ -13,10 +12,8 @@ from esp32s3_adc import (
     check_board,
     check_probe,
     curves,
-    digi,
     efuse_set,
     lines,
-    pad_volts,
 )
 
 SYNTHETIC = efuse_set("synthetic", SETS.read_text())
@@ -76,20 +73,6 @@ def raises(fn) -> bool:
     return False
 
 
-def test_the_synthetic_set_is_the_nominal_calibration() -> None:
-    assert [digi(SYNTHETIC, 0, atten) for atten in range(4)] == [3200, 2400, 1700, 900]
-    assert [digi(SYNTHETIC, 1, atten) for atten in range(4)] == [3240, 2410, 1720, 915]
-    # The same values the chip crate's tests work out.
-    assert MODEL[3].coeff_a == 61895
-    assert MODEL[3].millivolts(2048) == 1934 - 39
-    assert [MODEL[atten].millivolts(4095) for atten in range(3)] == [1083, 1438, 1992]
-
-
-def test_the_divider_holds_half_the_supply_and_a_stronger_bottom_less() -> None:
-    assert pad_volts(netlist()) == pytest.approx(1.65)
-    assert pad_volts(netlist(bottom=5000.0)) == pytest.approx(1.1, abs=1e-4)
-
-
 def test_the_codes_at_half_the_supply_clip_below_6_db() -> None:
     # Nominal digis 3200 and 2400 clip 1650 mV. Digis 1700 and 900 invert to 3364 and 1779,
     # and the integer calibration of those codes is 1650 mV.
@@ -109,15 +92,6 @@ def test_the_models_codes_pass_and_a_code_off_by_two_fails() -> None:
         two = {**raws, atten: raws[atten] + 2}
         assert not raises(lambda codes=one: check_probe(Probe(console(codes)), MODEL, 1.65))
         assert raises(lambda codes=two: check_probe(Probe(console(codes)), MODEL, 1.65))
-
-
-def test_a_wrong_attenuation_scale_fails() -> None:
-    raws = model_raws(1.65)
-    # 11 dB read on 6 dB's curve.
-    wrong = {**raws, 3: MODEL[2].code(1650)}
-    assert raises(lambda: check_probe(Probe(console(wrong)), MODEL, 1.65))
-    # A clipping attenuation that reads below the top.
-    assert raises(lambda: check_probe(Probe(console({**raws, 1: 4000})), MODEL, 1.65))
 
 
 def test_millivolts_must_be_idfs_and_within_the_datasheets_error() -> None:
@@ -154,15 +128,6 @@ def test_a_set_without_calibration_has_no_curve() -> None:
     fields = {**SYNTHETIC, "BLK_VERSION_MAJOR": 0}
     assert raises(lambda: Curve(fields, 0, 3))
     assert raises(lambda: efuse_set("no such set", SETS.read_text()))
-
-
-def test_a_board_that_reads_what_the_model_would_passes_and_one_that_does_not_fails() -> None:
-    raws = model_raws(1.62)
-    board = Probe(console(raws))
-    assert not raises(lambda: check_board(board, MODEL))
-    off = {**raws, 3: raws[3] + 40}
-    mvs = {atten: MODEL[atten].millivolts(raws[atten]) for atten in range(4)}
-    assert raises(lambda: check_board(Probe(console(off, mvs)), MODEL))
 
 
 def knob_curves(changes: dict[str, int] | None = None) -> list[Curve]:

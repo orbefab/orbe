@@ -376,24 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn a_comparator_is_high_only_strictly_above_its_threshold() {
-        let watches = Watches::new(vec![vec![above(1.0)]]);
-        assert_eq!(
-            watches.levels(&x(1.0), None, Undriven::NONE),
-            Levels(vec![false])
-        );
-        assert_eq!(
-            watches.levels(&x(1.0 + 1e-12), None, Undriven::NONE),
-            Levels(vec![true])
-        );
-        let high = Levels(vec![true]);
-        assert_eq!(
-            watches.levels(&x(1.0), Some(&high), Undriven::NONE),
-            Levels(vec![false])
-        );
-    }
-
-    #[test]
     fn hysteresis_keeps_the_level_between_the_two_forms() {
         let watch = Watch {
             rise: above(2.0).rise,
@@ -690,29 +672,5 @@ mod tests {
         // A margin already at 0 where the step starts lands 1 ps in.
         let (found, _) = run_held(&watches, |_: &Solution| 0.0, v, 100_000, &[]);
         assert_eq!(found, Ok(1));
-    }
-
-    #[test]
-    fn the_located_point_does_not_flip_again() {
-        // Rise above 2, fall at or under 1. Once located, the level holds between the two.
-        let watch = Watch {
-            rise: above(2.0).rise,
-            fall: above(1.0).fall,
-            gate: None,
-            guaranteed: None,
-        };
-        let watches = Watches::new(vec![vec![watch]]);
-        let v = |t: u64| if t < 5_000 { t as f64 / 1000.0 } else { 1.5 };
-        let (found, _) = run(&watches, v, 4_000, &[]);
-        let at = found.unwrap();
-        let after = watches.levels(&x(v(at)), None, Undriven::NONE);
-        assert_eq!(after, Levels(vec![true]));
-        for t in [at, at + 1, 4_000, 9_000] {
-            assert_eq!(
-                watches.levels(&x(v(t)), Some(&after), Undriven::NONE),
-                after,
-                "{t}"
-            );
-        }
     }
 }

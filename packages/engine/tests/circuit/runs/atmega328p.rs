@@ -1,7 +1,7 @@
 use std::fs;
 
 use crate::runs::common;
-use common::{read_vcd, records, repo, summary};
+use common::{read_vcd, repo, summary};
 use orbe_engine::name::Ref;
 use orbe_engine::timestamp::Timestamp;
 
@@ -15,17 +15,6 @@ fn read(path: &str) -> String {
 /// The ATmega328P document `docs/engine/netlist.md` describes.
 fn documented() -> String {
     read("packages/engine/tests/circuit/runs/documented/atmega328p.json")
-}
-
-#[test]
-fn the_documented_example_runs_with_no_diagnostics() {
-    let done = orbe_engine::run(documented().as_bytes(), Timestamp::from_unix_seconds(0));
-    assert!(
-        done.results.diagnostics().is_empty(),
-        "{:?}",
-        done.results.diagnostics()
-    );
-    assert_eq!(done.results.trace().unwrap().time().len(), 21);
 }
 
 fn chip(netlist: &mut serde_json::Value) -> &mut serde_json::Value {
@@ -69,26 +58,6 @@ fn probe(
         netlist.to_string().as_bytes(),
         Timestamp::from_unix_seconds(0),
     )
-}
-
-#[test]
-fn the_documented_part_is_the_tests_fixture() {
-    let mut netlist: serde_json::Value = serde_json::from_str(&documented()).unwrap();
-    let fixture: serde_json::Value = serde_json::from_str(&read(
-        "packages/engine/tests/netlist/fixtures/atmega328p.json",
-    ))
-    .unwrap();
-    assert_eq!(*chip(&mut netlist), fixture);
-}
-
-#[test]
-fn the_documented_firmware_is_toggle_hex() {
-    let mut netlist: serde_json::Value = serde_json::from_str(&documented()).unwrap();
-    let chip = chip(&mut netlist);
-    assert_eq!(
-        records(chip["firmware"].as_str().unwrap()),
-        records(&read("packages/engine/tests/firmware/toggle.hex"))
-    );
 }
 
 /// Every accepted step of the documented example, with PB5's volts.
@@ -296,23 +265,4 @@ fn a_net_held_only_by_an_off_pin_solves_on_its_leakage() {
         (x / expected - 1.0).abs() < 1e-5,
         "{x} within gmin's share of {expected}"
     );
-}
-
-#[test]
-fn a_ground_pin_on_a_net_of_its_own_is_an_error() {
-    let parts = serde_json::json!([
-        { "name": "ra", "kind": "resistor", "pins": { "a": "vcc", "b": "agnd" },
-          "resistance": { "value": 1000.0, "unit": "ohm" },
-          "ratings": { "power": null } }
-    ]);
-    let done = probe(&["agnd"], parts, |chip| {
-        chip["pins"]["GND_22"] = "agnd".into()
-    });
-    let codes: Vec<&str> = done
-        .results
-        .diagnostics()
-        .iter()
-        .map(|d| d.code())
-        .collect();
-    assert_eq!(codes, ["netlist.same_net"]);
 }

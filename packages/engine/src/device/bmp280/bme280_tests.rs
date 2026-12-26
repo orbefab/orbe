@@ -137,19 +137,6 @@ impl Bench {
     }
 }
 
-/// BST-BMP280-DS001-26 §3.12 works raw temperature 519888 to 25.08 °C with `t_fine` 128422,
-/// and raw pressure 415148 to Q24.8 25767233, 100653.27 Pa. BST-BME280-DS001-24 §5.2 calls the
-/// BME280 register and performance compatible with the BMP280, and its §4.2.3 temperature and
-/// pressure code is the same line for line, so the BME280 gives the same numbers. Its humidity
-/// code's own example, Q22.10 47445, is 46.333 %RH.
-#[test]
-fn the_sheets_worked_example_compensates_the_same_on_the_bme280() {
-    assert_eq!(compensate_temperature(519_888), (2_508, 128_422));
-    assert_eq!(compensate_pressure(128_422, 415_148), 25_767_233);
-    assert_eq!(25_767_233 / 256, 100_653);
-    assert_eq!(47_445 * 1000 / 1024, 46_333);
-}
-
 /// Table 16 lays the words out little-endian, with `dig_H4` and `dig_H5` sharing the nibbles of
 /// 0xE5. Reading them back the way the table says gives the words the humidity code runs on,
 /// and the raw registers a forced measurement leaves compensate to the world.

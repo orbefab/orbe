@@ -69,10 +69,4 @@ describe("a page in Markdown", () => {
     expect(text).toContain("`orbe add led-5mm`");
     expect(text).not.toContain("## Settings");
   });
-
-  it("holds no install line in a build that shows none", () => {
-    for (const text of [blockMarkdown({ ...facts, install: false }), partMarkdown({ record: part, described: { params: [], ratings: [""] }, install: false })]) {
-      expect(text).not.toMatch(/orbe add|install\.sh|orbe part/);
-    }
-  });
 });

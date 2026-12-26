@@ -216,6 +216,11 @@ pub fn on_both_roms(test: impl Fn(&Rom) + Sync) {
     });
 }
 
+/// Runs `test` on the ROM of chip revision 3, for a sketch whose code under test is all in flash.
+pub fn on_the_newest_rom(test: impl Fn(&Rom)) {
+    test(super::ROMS.last().expect("a ROM"));
+}
+
 /// The sketch `name` from power-on through `ms`, with nets on `nets`. It uses nothing the model
 /// refuses.
 pub fn sketch(rom: &Rom, name: &str, nets: &[u8], inputs: &[Input], ms: u64) -> Seen {

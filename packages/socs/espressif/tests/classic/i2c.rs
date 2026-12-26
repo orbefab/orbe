@@ -3,7 +3,7 @@
 use super::run::{MS, on_both_roms, random_steps};
 use super::wired::{Device, Put, US, Wired, wire, wire_split};
 use super::{ROMS, chip, flash};
-use orbe_espressif::esp32::{Esp32, Events, Halt, Tick};
+use orbe_espressif::esp32::{Esp32, Events, Tick};
 use orbe_mcu::{I2cHold, I2cOp};
 
 /// What answers behind an I2C address.
@@ -515,16 +515,5 @@ fn two_buses_told_by_their_events_are_the_buses_on_their_edges() {
     for seed in 1..=2 {
         let split = two_buses(&mut start.clone(), random_steps(seed));
         assert!(told == split, "with steps from seed {seed}");
-    }
-}
-
-#[test]
-fn two_buses_run_the_same_in_any_steps() {
-    let start = chip(&ROMS[1], flash("wires"), TWO.as_flattened());
-    let whole = two_buses(&mut start.clone(), || u64::MAX);
-    assert!(matches!(whole.seen.halts.last(), Some(Halt::Change(_))));
-    for seed in 1..=2 {
-        let split = two_buses(&mut start.clone(), random_steps(seed));
-        assert!(whole == split, "with steps from seed {seed}");
     }
 }

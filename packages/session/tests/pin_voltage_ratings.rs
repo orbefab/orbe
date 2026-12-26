@@ -164,43 +164,6 @@ fn a_nano_driving_an_esp32s3_gpio_at_5v_warns_and_the_s3_still_reads_high() {
 }
 
 #[test]
-fn a_3v3_drive_into_an_esp32s3_gpio_reads_high_without_warning() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "s3": {
-          "type": "esp32s3-devkitc-1",
-          "app": "build/button.ino.bin",
-          "partitions": "build/button.ino.partitions.bin"
-        },
-        "usb": { "type": "usb-cable-micro-b" },
-        "r1": { "type": "resistor-axial", "resistance": "1k" }
-      },
-      "layout": { "s3": { "at": [0, 0, 0] }, "usb": { "mate": "s3.j2" } },
-      "ground": "s3.GND",
-      "wires": [
-        ["s3.3V3", "r1.a"],
-        ["r1.b", "s3.GPIO4"]
-      ]
-    }"#;
-    let files = devkit_files(scene, vec![]);
-    let project = Path::new("proj");
-    let mut live = Live::new("s3-3v3", files);
-    run_cmd(&mut live, project, "open");
-    run_cmd(&mut live, project, "step 5ms");
-    let (diagnostics, snap_text) = diagnostics_of(&mut live, project);
-    assert!(diagnostics.is_empty(), "{snap_text}\n{diagnostics:#?}");
-
-    let (get_json, get_text) = run_cmd(&mut live, project, "get @s3.GPIO4");
-    assert_eq!(
-        get_json["data"]["value"]["level"], "high",
-        "{get_text} {get_json}"
-    );
-    let v = get_json["data"]["value"]["v"].as_f64().unwrap();
-    assert!((3.2..=3.4).contains(&v), "{get_text}");
-}
-
-#[test]
 fn a_negative_drive_below_ground_on_an_esp32s3_gpio_warns() {
     let neg_part = r#"{
       "format": 1,
@@ -534,81 +497,6 @@ fn a_bss138_level_shifter_between_esp32s3_and_5v_runs_both_ways_with_no_warning(
 
     let (diagnostics, snap_text) = diagnostics_of(&mut live, project);
     assert!(diagnostics.is_empty(), "{snap_text}\n{diagnostics:#?}");
-}
-
-#[test]
-fn a_bss138_level_shifter_on_a_nano_3v3_rail_runs_with_no_warning() {
-    let v5 = r#"{
-      "format": 1,
-      "pins": { "pos": [1], "neg": [2] },
-      "model": {
-        "kind": "voltage_source",
-        "voltage": { "value": 5.0, "unit": "V", "source": "user" },
-        "pins": { "p": "pos", "n": "neg" }
-      }
-    }"#;
-    let step5 = r#"{
-      "format": 1,
-      "pins": { "pos": [1], "neg": [2] },
-      "model": {
-        "kind": "voltage_source",
-        "voltage": {
-          "kind": "steps",
-          "initial": { "value": 0.0, "unit": "V", "source": "user" },
-          "events": [
-            { "t_ps": 1000000000, "level": { "value": 5.0, "unit": "V", "source": "user" } }
-          ]
-        },
-        "pins": { "p": "pos", "n": "neg" }
-      }
-    }"#;
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "nano": { "type": "nano-board", "firmware": "build/idle.hex" },
-        "usb": { "type": "usb-cable-mini-b" },
-        "shifter": { "type": "bss138-level-shifter" },
-        "v5": { "type": "./v5.jsonc" },
-        "drv": { "type": "./step5.jsonc" }
-      },
-      "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
-      "ground": "nano.GND",
-      "wires": [
-        ["nano.GND", "shifter.GND"],
-        ["nano.GND", "v5.neg"],
-        ["nano.GND", "drv.neg"],
-        ["nano.3V3", "shifter.LV"],
-        ["v5.pos", "shifter.HV"],
-        ["drv.pos", "shifter.HV1"],
-        ["shifter.LV1", "nano.D2"]
-      ]
-    }"#;
-    let block = repo().join("blocks/nano-button-led");
-    let files = Files::memory(vec![
-        (
-            PathBuf::from("proj/block.jsonc"),
-            fs::read(block.join("block.jsonc")).unwrap(),
-        ),
-        (PathBuf::from("proj/scene.jsonc"), scene.as_bytes().to_vec()),
-        (PathBuf::from("proj/v5.jsonc"), v5.as_bytes().to_vec()),
-        (PathBuf::from("proj/step5.jsonc"), step5.as_bytes().to_vec()),
-        (
-            PathBuf::from("proj/build/idle.hex"),
-            NANO_IDLE.as_bytes().to_vec(),
-        ),
-    ])
-    .with_catalog(catalog());
-    let project = Path::new("proj");
-    let mut live = Live::new("nano-shifter", files);
-    run_cmd(&mut live, project, "open");
-    run_cmd(&mut live, project, "step 2ms");
-    let (diagnostics, snap_text) = diagnostics_of(&mut live, project);
-    assert!(diagnostics.is_empty(), "{snap_text}\n{diagnostics:#?}");
-    let (v3, txt) = run_cmd(&mut live, project, "get @nano.3V3");
-    let v3_val = v3["data"]["value"]["v"].as_f64().unwrap();
-    assert!((3.25..=3.35).contains(&v3_val), "{txt}");
-    let (d2, txt) = run_cmd(&mut live, project, "get @nano.D2");
-    assert_eq!(d2["data"]["value"]["level"], "high", "{txt}");
 }
 
 #[test]

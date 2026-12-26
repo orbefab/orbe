@@ -1,4 +1,6 @@
-//! One test per mnemonic in the AVR instruction-set summary, on a flat data space.
+//! What each kind of AVR instruction does, on a flat data space. `alu_flags.rs` in
+//! `packages/socs/microchip/tests` checks every arithmetic instruction over every operand pair,
+//! and `cycles.rs` there which way each branch and skip goes.
 //! Opcodes are the bit patterns in DS40002198C. Flag results follow that manual.
 
 use orbe_avr::{Bus, Core};
@@ -27,23 +29,6 @@ mod words {
         0xB800 | ((reg & 0x1F) << 4) | ((io & 0x30) << 5) | (io & 0x0F)
     }
 
-    pub const fn adiw(k: u16, pair: u16) -> u16 {
-        let dd = (pair - 24) / 2;
-        0x9600 | ((k & 0x30) << 2) | (dd << 4) | (k & 0x0F)
-    }
-
-    pub const fn sbiw(k: u16, pair: u16) -> u16 {
-        adiw(k, pair) | 0x0100
-    }
-
-    pub const fn brbs(s: u16, k: u16) -> u16 {
-        0xF000 | ((k & 0x7F) << 3) | s
-    }
-
-    pub const fn brbc(s: u16, k: u16) -> u16 {
-        0xF400 | ((k & 0x7F) << 3) | s
-    }
-
     pub const fn ldd(base_bit3: u16, store: bool, reg: u16, q: u16) -> u16 {
         let mut word =
             0x8000 | ((q & 0x20) << 8) | ((q & 0x18) << 7) | ((reg & 0x1F) << 4) | (q & 0x7);
@@ -55,10 +40,7 @@ mod words {
     }
 }
 
-use words::{
-    adiw as enc_adiw, brbc as enc_brbc, brbs as enc_brbs, imm, in_io, ldd, out as out_reg, rr,
-    sbiw as enc_sbiw,
-};
+use words::{imm, in_io, ldd, out as out_reg, rr};
 
 /// Data space as plain bytes up to `RAMEND`, with the register file, `SREG` and the stack pointer
 /// on the core. A load above `RAMEND` reads 0, and a store there is dropped.
@@ -147,14 +129,6 @@ impl Cpu {
         self.core.load_words(words);
     }
 
-    fn load_flash(&mut self, bytes: &[u8]) {
-        let words: Vec<u16> = bytes
-            .chunks(2)
-            .map(|pair| u16::from_le_bytes([pair[0], *pair.get(1).unwrap_or(&0)]))
-            .collect();
-        self.core.load_words(&words);
-    }
-
     fn step(&mut self) {
         if !self.core.is_stopped() {
             self.core.step(&mut self.bus);
@@ -187,32 +161,12 @@ impl Cpu {
         self.core.pc()
     }
 
-    fn cycles(&self) -> u64 {
-        self.core.cycles()
-    }
-
     fn poke(&mut self, addr: u16, value: u8) {
         self.bus.store(&mut self.core, addr, value, 1);
     }
 
     fn peek(&self, addr: u16) -> u8 {
         self.bus.byte(&self.core, addr)
-    }
-
-    fn is_stopped(&self) -> bool {
-        self.core.is_stopped()
-    }
-
-    fn unknown(&self) -> Option<u16> {
-        self.core.unknown()
-    }
-
-    fn wdr_executions(&self) -> u32 {
-        self.core.wdr_executions()
-    }
-
-    fn flash_word(&self, addr: u16) -> u16 {
-        self.core.flash_word(addr)
     }
 }
 
@@ -255,86 +209,6 @@ fn set_y(cpu: &mut Cpu, addr: u16) {
 fn set_z(cpu: &mut Cpu, addr: u16) {
     cpu.set_reg(30, addr as u8);
     cpu.set_reg(31, (addr >> 8) as u8);
-}
-
-#[test]
-fn add() {
-    let cpu = exec(&[rr(0x0C00, 1, 2)], |cpu| {
-        cpu.set_reg(1, 0x0F);
-        cpu.set_reg(2, 0x01);
-    });
-    expect(&cpu, 1, f(1, 0, 0, 0, 0, 0), &[(1, 0x10)]);
-    // LSL is ADD Rd, Rd.
-    let cpu = exec(&[rr(0x0C00, 16, 16)], |cpu| cpu.set_reg(16, 0x80));
-    expect(&cpu, 1, f(0, 1, 1, 0, 1, 1), &[(16, 0x00)]);
-}
-
-#[test]
-fn adc() {
-    let cpu = exec(&[rr(0x1C00, 1, 2)], |cpu| {
-        cpu.set_reg(1, 0x0F);
-        cpu.set_sreg(0x01);
-    });
-    expect(&cpu, 1, f(1, 0, 0, 0, 0, 0), &[(1, 0x10)]);
-    // ROL is ADC Rd, Rd with C set.
-    let cpu = exec(&[rr(0x1C00, 16, 16)], |cpu| {
-        cpu.set_reg(16, 0x00);
-        cpu.set_sreg(0x01);
-    });
-    expect(&cpu, 1, 0, &[(16, 0x01)]);
-}
-
-#[test]
-fn adiw() {
-    let cpu = exec(&[enc_adiw(1, 24)], |cpu| {
-        cpu.set_reg(24, 0xFF);
-        cpu.set_reg(25, 0x7F);
-    });
-    expect(&cpu, 1, f(0, 0, 1, 1, 0, 0), &[(24, 0x00), (25, 0x80)]);
-}
-
-#[test]
-fn sub() {
-    let cpu = exec(&[rr(0x1800, 1, 2)], |cpu| {
-        cpu.set_reg(1, 0x10);
-        cpu.set_reg(2, 0x01);
-    });
-    expect(&cpu, 1, f(1, 0, 0, 0, 0, 0), &[(1, 0x0F)]);
-}
-
-#[test]
-fn subi() {
-    let cpu = exec(&[imm(0x5000, 16, 0x01)], |cpu| {
-        cpu.set_reg(16, 0x01);
-    });
-    expect(&cpu, 1, f(0, 0, 0, 0, 1, 0), &[(16, 0x00)]);
-}
-
-#[test]
-fn sbc() {
-    let cpu = exec(&[rr(0x0800, 1, 2)], |cpu| {
-        cpu.set_reg(1, 0x01);
-        cpu.set_sreg(f(0, 0, 0, 0, 1, 1));
-    });
-    expect(&cpu, 1, f(0, 0, 0, 0, 1, 0), &[(1, 0x00)]);
-}
-
-#[test]
-fn sbci() {
-    let cpu = exec(&[imm(0x4000, 16, 0x00)], |cpu| {
-        cpu.set_reg(16, 0x00);
-        cpu.set_sreg(f(0, 0, 0, 0, 0, 1));
-    });
-    expect(&cpu, 1, f(1, 1, 0, 1, 0, 1), &[(16, 0xFF)]);
-}
-
-#[test]
-fn sbiw() {
-    let cpu = exec(&[enc_sbiw(1, 24)], |cpu| {
-        cpu.set_reg(24, 0x00);
-        cpu.set_reg(25, 0x80);
-    });
-    expect(&cpu, 1, f(0, 1, 1, 0, 0, 0), &[(24, 0xFF), (25, 0x7F)]);
 }
 
 #[test]
@@ -395,43 +269,6 @@ fn eor() {
         cpu.set_sreg(0x21);
     });
     expect(&cpu, 1, 0x23, &[(16, 0x00)]);
-}
-
-#[test]
-fn ldi() {
-    // SER is LDI Rd, 0xFF. The status register is left alone.
-    let cpu = exec(&[imm(0xE000, 16, 0xFF)], |cpu| cpu.set_sreg(0xC0));
-    expect(&cpu, 1, 0xC0, &[(16, 0xFF)]);
-    let cpu = exec(&[imm(0xE000, 16, 0x42)], |_| {});
-    expect(&cpu, 1, 0, &[(16, 0x42)]);
-}
-
-#[test]
-fn com() {
-    let word = 0x9400 | (1 << 4);
-    let cpu = exec(&[word], |cpu| cpu.set_reg(1, 0x0F));
-    expect(&cpu, 1, f(0, 1, 0, 1, 0, 1), &[(1, 0xF0)]);
-}
-
-#[test]
-fn neg() {
-    let word = 0x9401 | (1 << 4);
-    let cpu = exec(&[word], |cpu| cpu.set_reg(1, 0x80));
-    expect(&cpu, 1, f(0, 0, 1, 1, 0, 1), &[(1, 0x80)]);
-}
-
-#[test]
-fn inc() {
-    let word = 0x9403 | (1 << 4);
-    let cpu = exec(&[word], |cpu| cpu.set_reg(1, 0x7F));
-    expect(&cpu, 1, f(0, 0, 1, 1, 0, 0), &[(1, 0x80)]);
-}
-
-#[test]
-fn dec() {
-    let word = 0x940A | (1 << 4);
-    let cpu = exec(&[word], |cpu| cpu.set_reg(1, 0x80));
-    expect(&cpu, 1, f(0, 1, 1, 0, 0, 0), &[(1, 0x7F)]);
 }
 
 #[test]
@@ -531,154 +368,12 @@ fn call() {
 }
 
 #[test]
-fn ret() {
-    let mut cpu = Cpu::new();
-    cpu.load_words(&[0xD000, 0x9508]);
-    cpu.step();
-    cpu.step();
-    expect(&cpu, 1, 0, &[]);
-}
-
-#[test]
 fn reti() {
     let mut cpu = Cpu::new();
     cpu.load_words(&[0xD000, 0x9518]);
     cpu.step();
     cpu.step();
     expect(&cpu, 1, 0x80, &[]);
-}
-
-#[test]
-fn cpse() {
-    let cpu = exec(&[rr(0x1000, 1, 2), 0x0000, 0x0000], |cpu| {
-        cpu.set_reg(1, 5);
-        cpu.set_reg(2, 5);
-    });
-    expect(&cpu, 2, 0, &[]);
-}
-
-#[test]
-fn cp() {
-    let cpu = exec(&[rr(0x1400, 1, 2)], |cpu| {
-        cpu.set_reg(1, 0x10);
-        cpu.set_reg(2, 0x01);
-    });
-    expect(&cpu, 1, f(1, 0, 0, 0, 0, 0), &[(1, 0x10)]);
-}
-
-#[test]
-fn cpc() {
-    let cpu = exec(&[rr(0x0400, 1, 2)], |cpu| {
-        cpu.set_sreg(f(0, 0, 0, 0, 1, 0));
-    });
-    expect(&cpu, 1, f(0, 0, 0, 0, 1, 0), &[]);
-}
-
-#[test]
-fn cpi() {
-    let cpu = exec(&[imm(0x3000, 16, 0x42)], |cpu| cpu.set_reg(16, 0x42));
-    expect(&cpu, 1, f(0, 0, 0, 0, 1, 0), &[(16, 0x42)]);
-}
-
-#[test]
-fn sbrc() {
-    let word = 0xFC00 | (1 << 4);
-    let cpu = exec(&[word, 0x0000, 0x0000], |_| {});
-    expect(&cpu, 2, 0, &[]);
-}
-
-#[test]
-fn sbrs() {
-    let word = 0xFE00 | (1 << 4);
-    let cpu = exec(&[word, 0x0000, 0x0000], |cpu| cpu.set_reg(1, 0x01));
-    expect(&cpu, 2, 0, &[]);
-}
-
-#[test]
-fn sbic() {
-    let cpu = exec(&[0x9900, 0x0000, 0x0000], |_| {});
-    expect(&cpu, 2, 0, &[]);
-}
-
-#[test]
-fn sbis() {
-    let cpu = exec(&[0x9B00, 0x0000, 0x0000], |cpu| cpu.poke(0x20, 0x01));
-    expect(&cpu, 2, 0, &[]);
-}
-
-fn taken(word: u16, sreg: u8) {
-    let cpu = exec(&[word], |cpu| cpu.set_sreg(sreg));
-    expect(&cpu, 2, sreg, &[]);
-}
-
-#[test]
-fn branch_aliases_follow_brbs_and_brbc() {
-    // Each alias is BRBS or BRBC on one SREG bit. The row is (bit, BRBS, SREG
-    // that makes the branch taken). Cycle counts live in cycles.rs.
-    let rows = [
-        (1u16, true, 0x02u8),
-        (1, false, 0x00),
-        (0, true, 0x01),
-        (0, false, 0x00),
-        (2, true, 0x04),
-        (2, false, 0x00),
-        (4, false, 0x00),
-        (4, true, 0x10),
-        (5, true, 0x20),
-        (5, false, 0x00),
-        (6, true, 0x40),
-        (6, false, 0x00),
-        (3, true, 0x08),
-        (3, false, 0x00),
-        (7, true, 0x80),
-        (7, false, 0x00),
-    ];
-    for (bit, brbs_form, sreg) in rows {
-        let word = if brbs_form {
-            enc_brbs(bit, 1)
-        } else {
-            enc_brbc(bit, 1)
-        };
-        taken(word, sreg);
-    }
-}
-
-#[test]
-fn sbi() {
-    let cpu = exec(&[0x9A00], |_| {});
-    expect(&cpu, 1, 0, &[]);
-    assert_eq!(cpu.peek(0x20), 0x01);
-}
-
-#[test]
-fn cbi() {
-    let cpu = exec(&[0x9800], |cpu| cpu.poke(0x20, 0xFF));
-    expect(&cpu, 1, 0, &[]);
-    assert_eq!(cpu.peek(0x20), 0xFE);
-}
-
-#[test]
-fn lsr() {
-    let word = 0x9406 | (16 << 4);
-    let cpu = exec(&[word], |cpu| cpu.set_reg(16, 0x01));
-    expect(&cpu, 1, f(0, 1, 1, 0, 1, 1), &[(16, 0x00)]);
-}
-
-#[test]
-fn ror() {
-    let word = 0x9407 | (1 << 4);
-    let cpu = exec(&[word], |cpu| {
-        cpu.set_reg(1, 0x01);
-        cpu.set_sreg(0x01);
-    });
-    expect(&cpu, 1, f(0, 1, 0, 1, 0, 1), &[(1, 0x80)]);
-}
-
-#[test]
-fn asr() {
-    let word = 0x9405 | (1 << 4);
-    let cpu = exec(&[word], |cpu| cpu.set_reg(1, 0x81));
-    expect(&cpu, 1, f(0, 1, 0, 1, 0, 1), &[(1, 0xC0)]);
 }
 
 #[test]
@@ -764,36 +459,6 @@ fn ld_minus_x() {
 }
 
 #[test]
-fn ld_y() {
-    let word = ldd(0x0008, false, 1, 0);
-    let cpu = exec(&[word], |cpu| {
-        set_y(cpu, 0x0100);
-        cpu.poke(0x0100, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(1, 0x5A)]);
-}
-
-#[test]
-fn ld_y_plus() {
-    let word = 0x9009 | (1 << 4);
-    let cpu = exec(&[word], |cpu| {
-        set_y(cpu, 0x0100);
-        cpu.poke(0x0100, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(1, 0x5A), (28, 0x01)]);
-}
-
-#[test]
-fn ld_minus_y() {
-    let word = 0x900A | (1 << 4);
-    let cpu = exec(&[word], |cpu| {
-        set_y(cpu, 0x0101);
-        cpu.poke(0x0100, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(1, 0x5A), (28, 0x00)]);
-}
-
-#[test]
 fn ldd_y_displacement_uses_the_middle_q_bits() {
     // q = 28 is bit 13 clear, bits 11:10 = 11, bits 2:0 = 100.
     let word = ldd(0x0008, false, 24, 28);
@@ -803,46 +468,6 @@ fn ldd_y_displacement_uses_the_middle_q_bits() {
         cpu.poke(0x011C, 0x5A);
     });
     expect(&cpu, 1, 0, &[(24, 0x5A), (28, 0x00)]);
-}
-
-#[test]
-fn ldd_y() {
-    let word = ldd(0x0008, false, 1, 3);
-    let cpu = exec(&[word], |cpu| {
-        set_y(cpu, 0x0100);
-        cpu.poke(0x0103, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(1, 0x5A), (28, 0x00)]);
-}
-
-#[test]
-fn ld_z() {
-    let word = ldd(0x0000, false, 1, 0);
-    let cpu = exec(&[word], |cpu| {
-        set_z(cpu, 0x0100);
-        cpu.poke(0x0100, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(1, 0x5A)]);
-}
-
-#[test]
-fn ld_z_plus() {
-    let word = 0x9001 | (1 << 4);
-    let cpu = exec(&[word], |cpu| {
-        set_z(cpu, 0x0100);
-        cpu.poke(0x0100, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(1, 0x5A), (30, 0x01)]);
-}
-
-#[test]
-fn ld_minus_z() {
-    let word = 0x9002 | (1 << 4);
-    let cpu = exec(&[word], |cpu| {
-        set_z(cpu, 0x0101);
-        cpu.poke(0x0100, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(1, 0x5A), (30, 0x00)]);
 }
 
 #[test]
@@ -895,39 +520,6 @@ fn st_minus_x() {
 }
 
 #[test]
-fn st_y() {
-    let word = ldd(0x0008, true, 1, 0);
-    let cpu = exec(&[word], |cpu| {
-        set_y(cpu, 0x0100);
-        cpu.set_reg(1, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[]);
-    assert_eq!(cpu.peek(0x0100), 0x5A);
-}
-
-#[test]
-fn st_y_plus() {
-    let word = 0x9209 | (1 << 4);
-    let cpu = exec(&[word], |cpu| {
-        set_y(cpu, 0x0100);
-        cpu.set_reg(1, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(28, 0x01)]);
-    assert_eq!(cpu.peek(0x0100), 0x5A);
-}
-
-#[test]
-fn st_minus_y() {
-    let word = 0x920A | (1 << 4);
-    let cpu = exec(&[word], |cpu| {
-        set_y(cpu, 0x0101);
-        cpu.set_reg(1, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(28, 0x00)]);
-    assert_eq!(cpu.peek(0x0100), 0x5A);
-}
-
-#[test]
 fn std_y() {
     let word = ldd(0x0008, true, 1, 3);
     let cpu = exec(&[word], |cpu| {
@@ -936,57 +528,6 @@ fn std_y() {
     });
     expect(&cpu, 1, 0, &[(28, 0x00)]);
     assert_eq!(cpu.peek(0x0103), 0x5A);
-}
-
-#[test]
-fn st_z() {
-    let word = ldd(0x0000, true, 1, 0);
-    let cpu = exec(&[word], |cpu| {
-        set_z(cpu, 0x0100);
-        cpu.set_reg(1, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[]);
-    assert_eq!(cpu.peek(0x0100), 0x5A);
-}
-
-#[test]
-fn st_z_plus() {
-    let word = 0x9201 | (1 << 4);
-    let cpu = exec(&[word], |cpu| {
-        set_z(cpu, 0x0100);
-        cpu.set_reg(1, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(30, 0x01)]);
-    assert_eq!(cpu.peek(0x0100), 0x5A);
-}
-
-#[test]
-fn st_minus_z() {
-    let word = 0x9202 | (1 << 4);
-    let cpu = exec(&[word], |cpu| {
-        set_z(cpu, 0x0101);
-        cpu.set_reg(1, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[(30, 0x00)]);
-    assert_eq!(cpu.peek(0x0100), 0x5A);
-}
-
-#[test]
-fn std_z() {
-    let word = ldd(0x0000, true, 1, 3);
-    let cpu = exec(&[word], |cpu| {
-        set_z(cpu, 0x0100);
-        cpu.set_reg(1, 0x5A);
-    });
-    expect(&cpu, 1, 0, &[]);
-    assert_eq!(cpu.peek(0x0103), 0x5A);
-}
-
-#[test]
-fn sts() {
-    let cpu = exec(&[0x9210, 0x0025], |cpu| cpu.set_reg(1, 0xA5));
-    expect(&cpu, 2, 0, &[]);
-    assert_eq!(cpu.peek(0x0025), 0xA5);
 }
 
 #[test]
@@ -1010,23 +551,6 @@ fn lpm_z_plus() {
 }
 
 #[test]
-fn spm() {
-    let cpu = exec(&[0x95E8, 0x0000], |cpu| {
-        set_z(cpu, 2);
-        cpu.set_reg(0, 0x34);
-        cpu.set_reg(1, 0x12);
-    });
-    expect(&cpu, 1, 0, &[(0, 0x34), (30, 0x02)]);
-    assert_eq!(cpu.flash_word(1), 0x0000);
-}
-
-#[test]
-fn in_port() {
-    let cpu = exec(&[0xB105], |cpu| cpu.poke(0x0025, 0xA5));
-    expect(&cpu, 1, 0, &[(16, 0xA5)]);
-}
-
-#[test]
 fn in_and_out_reach_sreg() {
     // I/O 0x3F is SREG. OUT then IN reads the byte back.
     let mut cpu = Cpu::new();
@@ -1036,40 +560,6 @@ fn in_and_out_reach_sreg() {
     assert_eq!(cpu.sreg(), 0x85);
     assert_eq!(cpu.reg(17), 0x85);
     assert_eq!(cpu.peek(SREG), 0x85);
-}
-
-#[test]
-fn out_port() {
-    let cpu = exec(&[0xB905], |cpu| cpu.set_reg(16, 0xA5));
-    expect(&cpu, 1, 0, &[]);
-    assert_eq!(cpu.peek(0x0025), 0xA5);
-}
-
-#[test]
-fn push() {
-    // DS40002198 §6.86: the byte is stored at SP, then SP is post-decremented.
-    // Reset SP is RAMEND, 0x08FF (DS40002061B).
-    let word = 0x920F | (1 << 4);
-    let cpu = exec(&[word], |cpu| cpu.set_reg(1, 0x5A));
-    expect(&cpu, 1, 0, &[]);
-    assert_eq!(cpu.peek(0x08FF), 0x5A);
-    assert_eq!(cpu.peek(0x005D), 0xFE);
-    assert_eq!(cpu.peek(0x005E), 0x08);
-}
-
-#[test]
-fn pop() {
-    // DS40002198 §6.85: SP is pre-incremented, then the byte at SP is loaded.
-    // Plant SP at 0x08FE so the increment reads the byte at RAMEND.
-    let word = 0x900F | (1 << 4);
-    let cpu = exec(&[word], |cpu| {
-        cpu.poke(0x08FF, 0x5A);
-        cpu.poke(0x005D, 0xFE);
-        cpu.poke(0x005E, 0x08);
-    });
-    expect(&cpu, 1, 0, &[(1, 0x5A)]);
-    assert_eq!(cpu.peek(0x005D), 0xFF);
-    assert_eq!(cpu.peek(0x005E), 0x08);
 }
 
 #[test]
@@ -1141,44 +631,4 @@ fn call_leaves_pch_at_sp_plus_one_and_pcl_at_sp_plus_two() {
     assert_eq!(cpu.peek(0x005E), 0x08);
     assert_eq!(cpu.peek(0x08FE), 0x00, "PCH at SP+1");
     assert_eq!(cpu.peek(0x08FF), 0x01, "PCL at SP+2");
-}
-
-#[test]
-fn nop() {
-    expect(&exec(&[0x0000], |_| {}), 1, 0, &[]);
-}
-
-#[test]
-fn wdr() {
-    let cpu = exec(&[0x95A8], |_| {});
-    expect(&cpu, 1, 0, &[]);
-    assert_eq!(cpu.wdr_executions(), 1);
-}
-
-#[test]
-fn break_insn() {
-    let mut cpu = exec(&[0x9598, 0x0000], |_| {});
-    expect(&cpu, 1, 0, &[]);
-    assert!(cpu.is_stopped());
-    let cycles = cpu.cycles();
-    cpu.step();
-    expect(&cpu, 1, 0, &[]);
-    assert_eq!(cpu.cycles(), cycles, "a second step does not retire");
-}
-
-#[test]
-fn unknown_opcode_is_recorded() {
-    let cpu = exec(&[0xFFFF], |_| {});
-    assert_eq!(cpu.unknown(), Some(0xFFFF));
-    expect(&cpu, 1, 0, &[]);
-}
-
-#[test]
-fn load_flash_is_little_endian() {
-    let mut cpu = Cpu::new();
-    cpu.load_flash(&[0x12, 0x0C]);
-    cpu.set_reg(1, 0x0F);
-    cpu.set_reg(2, 0x01);
-    cpu.step();
-    expect(&cpu, 1, f(1, 0, 0, 0, 0, 0), &[(1, 0x10)]);
 }

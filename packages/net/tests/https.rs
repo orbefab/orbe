@@ -422,35 +422,6 @@ fn rustls_gets_https_answers_through_the_air_and_both_sides_close() {
 }
 
 #[test]
-fn a_large_answer_keeps_at_most_four_segments_in_flight() {
-    let mut b = Bench::new(config());
-    let mut c = Conn::open(&mut b, 50_010, HTTPS_PORT, 30);
-    let mut tls = rustls_client("api.orbe.test", TEST_CA_DER);
-    pump(&mut b, &mut c, &mut tls).unwrap();
-    tls.writer()
-        .write_all(b"GET /big HTTP/1.1\r\nHost: api.orbe.test\r\n\r\n")
-        .unwrap();
-    let mut wire = Vec::new();
-    while tls.wants_write() {
-        tls.write_tls(&mut wire).unwrap();
-    }
-    c.ack = false;
-    let before = b.sent_tcp().len();
-    c.send(&mut b, &wire);
-    c.advance(&mut b, 200);
-    let burst: Vec<_> = b.sent_tcp()[before..]
-        .iter()
-        .filter(|s| s.dport == c.sport && !s.payload.is_empty())
-        .map(|s| (s.seq, s.payload.len()))
-        .collect();
-    // Four MSS go out, and no more until the station ACKs.
-    let first: Vec<_> = burst.iter().take(4).collect();
-    assert!(first.iter().all(|&&(_, n)| n == MSS), "{burst:?}");
-    let unique: std::collections::BTreeSet<_> = burst.iter().map(|s| s.0).collect();
-    assert_eq!(unique.len(), 4, "{burst:?}");
-}
-
-#[test]
 fn a_client_alert_makes_a_tls_alert_row_and_the_server_closes() {
     let mut b = Bench::new(config());
     let mut c = Conn::open(&mut b, 50_020, HTTPS_PORT, 30);

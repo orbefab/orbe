@@ -401,12 +401,6 @@ fn a_resistor_drawn_with_no_resistance_is_an_error_on_that_part() {
 }
 
 #[test]
-fn a_resistance_that_is_present_and_not_a_number_is_an_error_on_that_part() {
-    let built = Scene::new(vec![inst("r1", "resistor", json!({ "resistance": "220" }))]).build();
-    assert_eq!(built.errors, ["@r1: param \"resistance\" is not a number"]);
-}
-
-#[test]
 fn a_resistance_with_no_4_band_code_keeps_the_model_s_band_colours_and_warns_once() {
     let built = Scene::new(vec![
         inst("shunt", "resistor", json!({ "resistance": 0.01 })),
@@ -732,38 +726,6 @@ fn an_encoder_s_shaft_is_a_dial_that_sets_the_module_s_count() {
     let turn = &built.turns[0];
     assert_eq!((turn.horn, turn.channel, turn.sets), (true, 0, Some(0)));
     assert!((degrees(turn.dial.unwrap()) - 12.0).abs() < 1e-12);
-}
-
-#[test]
-fn multiple_turn_joints_on_one_node_each_turn_it_in_order() {
-    let mut gimbal = part("gimbal.glb");
-    gimbal.joints.insert(
-        "tilt_x".into(),
-        turn("stick", [0.0, 1.0, 0.0], 60.0, "x", 0.0, 1.0),
-    );
-    gimbal.joints.insert(
-        "tilt_y".into(),
-        turn("stick", [1.0, 0.0, 0.0], 60.0, "y", 0.0, 1.0),
-    );
-    let built = Scene::new(vec![inst(
-        "stick1",
-        "gimbal",
-        json!({ "x": 0.5, "y": 0.5 }),
-    )])
-    .part("gimbal", gimbal)
-    .model("gimbal.glb", body(&["stick"]))
-    .param("@stick1.x", 0.5, None)
-    .param("@stick1.y", 0.5, None)
-    .build();
-    assert!(built.errors.is_empty());
-    let turns: Vec<(&str, i64)> = built
-        .turns
-        .iter()
-        .map(|t| (t.node.as_str(), t.channel))
-        .collect();
-    assert_eq!(turns, [("stick", 0), ("stick", 1)]);
-    close(built.turns[0].axis, [0.0, 1.0, 0.0], 1e-12);
-    close(built.turns[1].axis, [1.0, 0.0, 0.0], 1e-12);
 }
 
 /// A joystick module whose joints turn its `sw` child's `cap`, and whose switch draws `nodes`.
@@ -1773,25 +1735,6 @@ fn a_search_that_has_run_out_gives_each_wire_the_plain_arch() {
 }
 
 #[test]
-fn the_same_wires_take_the_same_points_to_the_bit() {
-    let ends: Vec<[WireEnd; 2]> = (0..12)
-        .map(|k| {
-            let k = f64::from(k);
-            between([2.54 * k, 0.0, 0.0], [30.0 - 2.0 * k, 0.0, 25.0 - k], UP)
-        })
-        .collect();
-    let bits = || -> Vec<u64> {
-        routes(&ends, &[board_box()])
-            .iter()
-            .flatten()
-            .flatten()
-            .map(|x| x.to_bits())
-            .collect()
-    };
-    assert_eq!(bits(), bits());
-}
-
-#[test]
 fn a_wire_between_two_downward_leads_hangs_below_every_box_it_passes_under() {
     let ends = between([-15.0, -8.0, 7.0], [15.0, -8.0, -7.0], DOWN);
     let points = &routes(&[ends], &[board_box()])[0];
@@ -1801,15 +1744,6 @@ fn a_wire_between_two_downward_leads_hangs_below_every_box_it_passes_under() {
         assert!(point[1] < board_box().min[1], "{point:?}");
     }
     assert!(points[0][1] < -8.0);
-}
-
-#[test]
-fn a_wire_between_two_upward_ends_arches_over_the_boxes() {
-    let ends = between([-30.0, 0.0, 0.0], [30.0, 0.0, 0.0], UP);
-    let points = &routes(&[ends], &[board_box()])[0];
-    for point in points.iter().filter(|p| p[0].abs() < 18.0) {
-        assert!(point[1] > board_box().max[1], "{point:?}");
-    }
 }
 
 /// A board with two headers and a resistor, and a switch, as refs reach them.

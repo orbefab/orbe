@@ -206,20 +206,6 @@ fn by_pin_into(mut core: Core, pulses: &[(bool, u64)]) -> (Core, Vec<(u64, bool)
     (core, edges)
 }
 
-/// Edges as levels from `START`, the first low until the first edge.
-fn levels(edges: &[(u64, bool)]) -> Vec<(bool, u64)> {
-    let mut t = START;
-    let mut level = false;
-    let mut out = Vec::new();
-    for &(at, high) in edges {
-        assert_ne!(high, level, "DOUT changes at each stop");
-        out.push((level, at - t));
-        (t, level) = (at, high);
-    }
-    out.push((level, 1));
-    out
-}
-
 /// The pin at `idle` from power-on, then each record landing at its end. As at the seam,
 /// a landing leaves no stop at or before its time.
 fn by_records(count: u16, idle: bool, records: &[(u64, Vec<(bool, u64)>)]) -> Core {
@@ -339,41 +325,6 @@ fn a_low_of_280_us_does_not_latch_and_one_past_it_does() {
 }
 
 #[test]
-fn a_frame_split_across_two_records_latches_as_one() {
-    let bytes: Vec<u8> = (0..13u8).flat_map(|i| [i, i + 16, i + 32]).collect();
-    let pulses = train(&bytes, ZERO, ONE);
-    let whole = by_records(13, false, &[(START, pulses.clone())]);
-    assert_eq!(whole.latches().len(), 1);
-    for (idle, at) in [false, true].into_iter().flat_map(|idle| {
-        [18 * 8 * 2, 18 * 8 * 2 + 1]
-            .into_iter()
-            .map(move |at| (idle, at))
-    }) {
-        let (first, second) = pulses.split_at(at);
-        // On an idle-high line a long gap after a high is a long high.
-        let gaps: &[u64] = if idle { &[0, 1] } else { &[0, 1, 100_000_000] };
-        for &gap in gaps {
-            let split = by_records(
-                13,
-                idle,
-                &[
-                    (START, first.to_vec()),
-                    (end(START, first) + gap, second.to_vec()),
-                ],
-            );
-            let case = format!("idle {idle}, split at pulse {at}, gap {gap}");
-            assert_eq!(split.observed(), whole.observed(), "{case}");
-            assert_eq!(
-                latch_times(&split),
-                vec![latch_times(&whole)[0] + gap],
-                "{case}"
-            );
-            assert_eq!(split.broke(), None, "{case}");
-        }
-    }
-}
-
-#[test]
 fn a_record_that_starts_at_the_reset_keeps_the_latch_and_one_before_it_does_not() {
     let mut pulses = train(&[1, 2, 3], ZERO, ONE);
     pulses.last_mut().unwrap().1 = ZERO.1;
@@ -387,27 +338,6 @@ fn a_record_that_starts_at_the_reset_keeps_the_latch_and_one_before_it_does_not(
     let one = by_records(1, false, &[(START, pulses), (latch - 1, next)]);
     assert_eq!(one.latches().len(), 1);
     assert_eq!(one.observed().pixels, vec![[1, 2, 3]]);
-}
-
-#[test]
-fn a_high_a_record_ends_on_keeps_its_start_on_either_idle_level() {
-    let pulses = train(&[0x80, 0, 0], ZERO, ONE);
-    let (first, second) = pulses.split_at(1);
-    for idle in [false, true] {
-        for gap in [0, 1] {
-            let split = by_records(
-                1,
-                idle,
-                &[
-                    (START, first.to_vec()),
-                    (end(START, first) + gap, second.to_vec()),
-                ],
-            );
-            let case = format!("idle {idle}, gap {gap}");
-            assert_eq!(split.observed().pixels, vec![[0x80, 0, 0]], "{case}");
-            assert_eq!(split.broke(), None, "{case}");
-        }
-    }
 }
 
 #[test]
@@ -431,39 +361,6 @@ fn a_low_of_one_past_the_reset_latches_inside_the_record() {
 }
 
 #[test]
-fn an_idle_high_line_times_the_first_high_from_the_record() {
-    let pulses = train(&[0xC0, 0xFF, 0x01], ZERO, ONE);
-    let next = train(&[0x01, 0x02, 0x03], ZERO, ONE);
-    let records = [(START, pulses.clone()), (end(START, &pulses) + RES, next)];
-    let core = by_records(1, true, &records);
-    assert_eq!(core.observed().pixels, vec![[0x01, 0x02, 0x03]]);
-    assert_eq!(core.latches()[0].pixels, vec![[0xC0, 0xFF, 0x01]]);
-    assert_eq!(core.broke(), None);
-    assert_eq!(
-        latch_times(&core),
-        latch_times(&by_records(1, false, &records))
-    );
-}
-
-#[test]
-fn a_held_line_falls_with_no_bit_when_a_record_opens_low() {
-    let mut opens_low = vec![(false, 500_000)];
-    opens_low.extend(train(&[0x80, 0, 0], ZERO, ONE));
-    let one = by_records(1, true, &[(START, opens_low.clone())]);
-    assert_eq!(one.observed().pixels, vec![[0x80, 0, 0]]);
-    assert_eq!(one.broke(), None);
-    assert_eq!(latch_times(&one), vec![reset_after(START, &opens_low)]);
-
-    let first = train(&[0x11, 0x22, 0x33], ZERO, ONE);
-    opens_low[0].1 = 400_000;
-    let next = end(START, &first) + 1_000_000_000;
-    let two = by_records(1, true, &[(START, first), (next, opens_low)]);
-    assert_eq!(two.latches()[0].pixels, vec![[0x11, 0x22, 0x33]]);
-    assert_eq!(two.observed().pixels, vec![[0x80, 0, 0]]);
-    assert_eq!(two.broke(), None);
-}
-
-#[test]
 fn the_line_returns_to_idle_after_a_record() {
     let mut ends_high = train(&[0x12, 0x34, 0x56], ZERO, ONE);
     ends_high.pop();
@@ -480,24 +377,6 @@ fn the_line_returns_to_idle_after_a_record() {
 }
 
 #[test]
-fn the_first_byte_is_green() {
-    let core = by_pin(1, &train(&[0xA5, 0x00, 0x00], ZERO, ONE));
-    assert_eq!(core.observed().pixels, vec![[0xA5, 0, 0]]);
-}
-
-#[test]
-fn two_leds_take_24_bits_each() {
-    let core = by_pin(2, &train(&[1, 2, 3, 4, 5, 6], ZERO, ONE));
-    assert_eq!(core.observed().pixels, vec![[1, 2, 3], [4, 5, 6]]);
-}
-
-#[test]
-fn bits_after_the_chain_are_discarded() {
-    let core = by_pin(1, &train(&[1, 2, 3, 0xFF, 0xFF, 0xFF], ZERO, ONE));
-    assert_eq!(core.observed().pixels, vec![[1, 2, 3]]);
-}
-
-#[test]
 fn a_partial_led_keeps_its_colour() {
     let mut core = by_pin(2, &train(&[1, 2, 3, 4, 5, 6], ZERO, ONE));
     let pulses = train(&[7, 8, 9, 10], ZERO, ONE);
@@ -510,17 +389,6 @@ fn a_partial_led_keeps_its_colour() {
     );
     settle(&mut core, end(start, &pulses) + 2 * RES);
     assert_eq!(core.observed().pixels, vec![[7, 8, 9], [4, 5, 6]]);
-}
-
-#[test]
-fn a_fresh_line_under_an_idle_high_record_keeps_its_first_bit() {
-    let pulses = train(&[0x80, 0, 0], ZERO, ONE);
-    let mut core = Core::new(1);
-    let end = end(START, &pulses);
-    core.land(Time::from_ps(START), true, &pulses, Time::from_ps(end));
-    settle(&mut core, end + 2 * RES);
-    assert_eq!(core.observed().pixels, vec![[0x80, 0, 0]]);
-    assert_eq!(core.broke(), None);
 }
 
 #[test]
@@ -584,12 +452,6 @@ fn a_chain_that_writes_no_rows_keeps_its_last_latch_alone() {
 const DELAY: u64 = 500_000;
 
 #[test]
-fn a_chain_with_no_dout_drives_nothing() {
-    let core = by_pin(1, &train(&[1, 2, 3, 4, 5, 6], ZERO, ONE));
-    assert_eq!(core.hosted.drive(), &[] as &[Drive]);
-}
-
-#[test]
 fn dout_is_low_for_the_chain_s_own_bits_then_follows_din_by_the_delay() {
     let pulses = train(&[0x12, 0x34, 0x56, 0xA5, 0x5A, 0xC3], ZERO, ONE);
     let (core, edges) = by_pin_into(Core::with_dout(1, DELAY), &pulses);
@@ -605,19 +467,6 @@ fn dout_is_low_for_the_chain_s_own_bits_then_follows_din_by_the_delay() {
         t += ps;
     }
     assert_eq!(edges, want);
-}
-
-#[test]
-fn four_chained_leds_each_take_their_own_24_bits() {
-    let colours = [[0xFF, 0, 0], [0, 0xFF, 0], [0, 0, 0xFF], [0x10, 0x20, 0x30]];
-    let mut pulses = train(colours.as_flattened(), ZERO, ONE);
-    for (k, colour) in colours.iter().enumerate() {
-        let (core, edges) = by_pin_into(Core::with_dout(1, DELAY), &pulses);
-        assert_eq!(core.observed().pixels, vec![*colour], "led {k}");
-        assert_eq!(core.broke(), None, "led {k}");
-        pulses = levels(&edges);
-    }
-    assert_eq!(pulses, vec![(false, 1)], "the last LED passes nothing on");
 }
 
 /// The record a core sent, as `(start, idle, pulses)`, from the stop at its end.

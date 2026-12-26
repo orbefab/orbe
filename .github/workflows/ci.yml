@@ -2,9 +2,10 @@
 # scripts/check.sh says what each command runs.
 # Lint (`check.sh lint`) and the Rust tests (`check.sh rust`) run in parallel on every pull
 # request, push to main and nightly, on arm runners. Main and nightly also run both on x64,
-# which a pull request does not. The Rust tests' workspace run is three nextest
-# `--partition hash:N/3` shards (`--pass 1`), and the run with the preview gate open
-# (`--pass 2`) is a fourth job, whole. Lint also runs clippy with the preview gate open, as the
+# which a pull request does not. The Rust tests' workspace run is cut by crate (`--crates`), so
+# a job builds only the crates it tests: the engine with its cores, chips and network, the
+# `orbe` CLI in two nextest `--partition hash:N/2` shards, and every other crate. The run with
+# the preview gate open (`--pass 2`) is a job of its own. Lint also runs clippy with the preview gate open, as the
 # header of scripts/check.sh says. The other jobs run on x64.
 # wiki.wireshark.org refuses GitHub's runners, so orbe-net's WPA2-PSK replay test
 # skips here and the release runs it.
@@ -21,22 +22,23 @@
 # The speed check, `block speed`, builds release orbe and runs
 # `scripts/block-timing.sh --check`, which holds each Block to its floor in
 # scripts/block-speed-floors, scaled by a ruler it downloads from orbe's 0.13.0
-# release, and keeps its table as the block-speed artifact. A
+# release, and keeps its table as an artifact. Two jobs share the Blocks. A
 # new Block with no floor yet passes, and the summary names it. A Block with a
 # floor in the parent commit's floors file and none now fails, since the
 # checkout keeps that parent, which on a pull request is the base branch.
-# Two jobs build what the browser checks drive, and they alone of those checks install Rust.
-# The orbe build runs `scripts/check-viewer.sh` (the viewer type check, unit tests and page
-# build), then builds orbe with that page in it. The web build builds the wasm package and the
-# registry the page plays, and the site, which also runs `scripts/site-port.test.sh` and the
-# asset-step tests. On main and nightly it also builds and keeps the install-line site, after
-# scripts/site-install.sh checks it. Each browser job downloads what it drives and builds
-# nothing, and the live sessions wait for the orbe build alone.
+# Three jobs build what the browser checks drive, and none compiles what another does. The orbe
+# build runs `scripts/check-viewer.sh` (the viewer type check, unit tests and page build), builds
+# orbe with that page in it, and writes the registry the page plays and the one the site shows.
+# The wasm build builds the wasm package beside it. The site build renders the site from those
+# two and compiles no Rust. It also runs `scripts/site-port.test.sh` and the asset-step tests. On
+# main and nightly it also builds and keeps the install-line site, after scripts/site-install.sh
+# checks it. Each browser job downloads what it drives, builds nothing, and waits only for the
+# builds it drives, so the live sessions wait for the orbe build alone.
 # Each Playwright run drives one test at a time, since each test renders on the CPU and a
 # second worker only slows both. The viewer fixture is five shards of one run, cut so each
 # takes about as long. The Block suite is a job of its own. The live sessions run in three:
 # the headed suite, the world, knob and touch suites, and the dial suite, whose tests run in
-# order. The site's full suite is two shards on `wrangler dev --local`. The build carries the
+# order. The site's full suite is three shards on `wrangler dev --local`. The build carries the
 # wrangler deploy pointer, and every job that downloads the site puts it back before `wrangler`
 # or `vite preview` starts; neither server starts without it. The vite preview job runs
 # `install.spec.ts` on the install-line site and the `@vite-smoke` subset of `site.spec.ts` on
@@ -49,7 +51,7 @@
 # whenever any job up its chain was skipped. ci-ok requires every job but the time budget. A
 # job this run did not ask for is skipped, and any other result fails ci-ok. The time budget
 # job writes the run's wall time and machine minutes to its summary and warns when one is over
-# the budget scripts/ci-budget.mjs holds. It never fails the run. The site build fails when the
+# the budget scripts/ci-budget.mjs holds. It never fails the run. The orbe build fails when the
 # tree changes a part or Block at a version a tag published. The cargo cache keeps
 # dependencies only, and only a run on main saves it. Caching the workspace crates still
 # rebuilt them after checkout, so those artifacts are left out. scripts/check-speed.sh
@@ -192,9 +194,11 @@ jobs:
           rustup target add wasm32-wasip1
           cargo clippy -p orbe --bins --locked --target wasm32-wasip1 -- -D warnings
 
-  # The workspace run is three nextest shards. The run with the preview gate open builds other
-  # features, so it runs whole in a job of its own, and no shard builds them. That job reads the
-  # shards' cargo cache and saves none, so the cache keeps what the shards build.
+  # Building the tests takes longer than running them, so the workspace run is cut by crate, and
+  # each job builds only what it tests. `rest` is every crate the others leave out, so a new
+  # crate runs there. The run with the preview gate open builds other features. Each part asks
+  # its dependencies for other features too, so each keeps a cargo cache of its own, which the
+  # two orbe shards share.
   rust-tests:
     name: rust-tests ${{ matrix.part }} (${{ matrix.runner == 'ubuntu-24.04' && 'x64' || 'arm' }})
     needs: scope
@@ -208,7 +212,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04-arm"]' || '["ubuntu-24.04-arm", "ubuntu-24.04"]') }}
-        part: ["1/3", "2/3", "3/3", "preview"]
+        part: ["orbe 1/2", "orbe 2/2", "engine", "rest", "preview"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -219,22 +223,21 @@ jobs:
           rust: true
           nextest: true
           uv: true
-          cargo-cache-key: rust
-          cache-save: ${{ env.CACHE_SAVE == 'true' && matrix.part != 'preview' }}
+          cargo-cache-key: rust-${{ startsWith(matrix.part, 'orbe') && 'orbe' || matrix.part }}
+          cache-save: ${{ env.CACHE_SAVE == 'true' && matrix.part != 'orbe 2/2' }}
 
       - name: Rust tests
         env:
           PART: ${{ matrix.part }}
         run: |
-          if [[ $PART == preview ]]; then
-            scripts/check.sh rust --pass 2
-          else
-            scripts/check.sh rust --pass 1 --partition "hash:$PART"
-          fi
+          case $PART in
+            preview) scripts/check.sh rust --pass 2 ;;
+            orbe*) scripts/check.sh rust --crates orbe --partition "hash:${PART#orbe }" ;;
+            *) scripts/check.sh rust --crates "$PART" ;;
+          esac
 
-  # What the browser jobs drive is built once, in two jobs. This one builds the viewer page and
-  # orbe with that page in it, which is all the live session jobs need, and the web build the
-  # rest. Each browser job downloads what it needs.
+  # What the browser jobs drive is built once. This job builds the viewer page and orbe with that
+  # page in it, which is all the live session jobs need, and writes the registries.
   orbe-build:
     name: orbe build
     needs: scope
@@ -244,11 +247,14 @@ jobs:
       (github.event_name != 'pull_request' || needs.scope.outputs.viewer == 'true' || needs.scope.outputs.site == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      VIEWER: ${{ github.event_name != 'pull_request' || needs.scope.outputs.viewer == 'true' }}
+      SITE: ${{ github.event_name != 'pull_request' || needs.scope.outputs.site == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The web build saves the cargo cache, which holds what this job builds.
+      # The package half of `engine-wasm` saves this cache, since it builds orbe and orbe-wasm both.
       - name: Setup
         uses: ./.github/actions/setup
         with:
@@ -263,6 +269,20 @@ jobs:
 
       - name: Build orbe
         run: cargo build -p orbe --locked
+
+      - name: Write the registries
+        run: |
+          pids=()
+          if [[ $VIEWER == true ]]; then
+            target/debug/orbe registry build . .scratch/wasm/registry >/dev/null &
+            pids+=($!)
+          fi
+          if [[ $SITE == true ]]; then
+            version=$(target/debug/orbe --version)
+            scripts/registry.sh --version "${version#orbe }" target/debug/orbe .scratch/site-registry &
+            pids+=($!)
+          fi
+          for pid in "${pids[@]}"; do wait "$pid"; done
 
       - name: Upload orbe
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -280,22 +300,72 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # The wasm package, the registry and the site. It builds an orbe of its own to write the
-  # registries, since waiting for the job above would start the site's suites later.
-  web-build:
-    name: web build
+      - name: Upload the registry the page plays
+        if: env.VIEWER == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: registry
+          path: .scratch/wasm/registry
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
+      - name: Upload the registry the site shows
+        if: env.SITE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: site-registry
+          path: .scratch/site-registry
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
+  wasm-build:
+    name: wasm build
     needs: scope
     if: >-
       always() && !cancelled() &&
       (needs.scope.result == 'success' || needs.scope.result == 'skipped') &&
       (github.event_name != 'pull_request' || needs.scope.outputs.viewer == 'true' || needs.scope.outputs.site == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          rust: true
+          cargo-cache-key: web
+          wasm-bindgen: true
+          cache-save: "false"
+
+      - name: Build the wasm package
+        run: scripts/wasm.sh .scratch/wasm/pkg
+
+      - name: Upload the wasm package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wasm
+          path: .scratch/wasm/pkg
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
+  site-build:
+    name: site build
+    needs: [scope, orbe-build, wasm-build]
+    if: >-
+      always() && !cancelled() && needs.orbe-build.result == 'success' && needs.wasm-build.result == 'success' &&
+      (github.event_name != 'pull_request' || needs.scope.outputs.site == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
-      VIEWER: ${{ github.event_name != 'pull_request' || needs.scope.outputs.viewer == 'true' }}
-      SITE: ${{ github.event_name != 'pull_request' || needs.scope.outputs.site == 'true' }}
       # The vite preview job runs on main and nightly, on the install-line build kept here.
       INSTALL_SITE: ${{ github.event_name == 'schedule' || github.ref == 'refs/heads/main' }}
+      ORBE_SITE_CATALOG: ${{ github.workspace }}/.scratch/site-registry
+      ORBE_SITE_WASM: ${{ github.workspace }}/.scratch/wasm/pkg
     steps:
       # The sitemap dates each page by the release tags that hold it.
       - name: Checkout
@@ -307,25 +377,24 @@ jobs:
         uses: ./.github/actions/setup
         with:
           node: true
-          rust: true
-          cargo-cache-key: web
-          wasm-bindgen: true
           cache-save: ${{ env.CACHE_SAVE }}
 
+      - name: Download the registry
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: site-registry
+          path: .scratch/site-registry
+
+      - name: Download the wasm package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: wasm
+          path: .scratch/wasm/pkg
+
       - name: Site port retry test
-        if: env.SITE == 'true'
         run: scripts/site-port.test.sh
 
-      - name: Build the wasm package and the registry
-        if: env.VIEWER == 'true'
-        run: |
-          scripts/wasm.sh .scratch/wasm/pkg
-          cargo build -p orbe --locked
-          rm -rf .scratch/wasm/registry
-          target/debug/orbe registry build . .scratch/wasm/registry >/dev/null
-
       - name: Build the site
-        if: env.SITE == 'true'
         run: |
           if [[ $INSTALL_SITE == true ]]; then
             scripts/check-site.sh --no-playwright --keep-install .scratch/site-install
@@ -333,20 +402,7 @@ jobs:
             scripts/check-site.sh --servers wrangler --no-playwright
           fi
 
-      - name: Upload the wasm package and the registry
-        if: env.VIEWER == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: web
-          path: |
-            .scratch/wasm/pkg
-            .scratch/wasm/registry
-          retention-days: 1
-          if-no-files-found: error
-          include-hidden-files: true
-
       - name: Upload the site
-        if: env.SITE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: site
@@ -356,7 +412,7 @@ jobs:
           include-hidden-files: true
 
       - name: Upload the install-line site
-        if: env.SITE == 'true' && env.INSTALL_SITE == 'true'
+        if: env.INSTALL_SITE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: site-install
@@ -367,16 +423,16 @@ jobs:
 
   viewer:
     name: ${{ matrix.suite == 'block' && 'block' || format('viewer {0}', matrix.suite) }}
-    needs: [scope, orbe-build, web-build]
+    needs: [scope, orbe-build, wasm-build]
     if: >-
-      always() && !cancelled() && needs.orbe-build.result == 'success' && needs.web-build.result == 'success' &&
+      always() && !cancelled() && needs.orbe-build.result == 'success' && needs.wasm-build.result == 'success' &&
       (github.event_name != 'pull_request' || needs.scope.outputs.viewer == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        suite: ["1/5", "2/5", "3/5", "4/5", "5/5", "block"]
+        suite: ["1/4", "2/4", "3/4", "4/4", "block"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -394,11 +450,17 @@ jobs:
           name: page
           path: apps/viewer/dist
 
-      - name: Download the wasm package and the registry
+      - name: Download the wasm package
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: web
-          path: .scratch/wasm
+          name: wasm
+          path: .scratch/wasm/pkg
+
+      - name: Download the registry
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: registry
+          path: .scratch/wasm/registry
 
       # Playwright cuts the fixture's tests into shards in file order, by count. A few take a
       # minute or more and most take seconds, so each shard gets the share of the count here.
@@ -406,7 +468,7 @@ jobs:
       - name: Viewer fixture
         if: matrix.suite != 'block'
         env:
-          PWTEST_SHARD_WEIGHTS: "18:7:2:2:3"
+          PWTEST_SHARD_WEIGHTS: "10:10:4:3"
         run: scripts/check-viewer-e2e.sh --shard "${{ matrix.suite }}" --no-build
 
       - name: Block
@@ -464,16 +526,16 @@ jobs:
 
   site:
     name: site ${{ matrix.shard }}
-    needs: [scope, orbe-build, web-build]
+    needs: [scope, orbe-build, site-build]
     if: >-
-      always() && !cancelled() && needs.orbe-build.result == 'success' && needs.web-build.result == 'success' &&
+      always() && !cancelled() && needs.orbe-build.result == 'success' && needs.site-build.result == 'success' &&
       (github.event_name != 'pull_request' || needs.scope.outputs.site == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ["1/3", "2/3", "3/3"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -560,7 +622,7 @@ jobs:
         run: scripts/check.sh engine-circuits
 
   # `check.sh engine-wasm` as its two halves, which build different crates. The package half
-  # builds what the web build does and reads its cargo cache.
+  # builds what the orbe build and the wasm build do, so it saves the cargo cache they read.
   engine-wasm:
     name: engine-wasm ${{ matrix.half }}
     needs: scope
@@ -586,7 +648,7 @@ jobs:
           rust-targets: ${{ matrix.half == 'wasi' && 'wasm32-wasip1' || '' }}
           wasm-bindgen: ${{ matrix.half == 'package' }}
           cargo-cache-key: ${{ matrix.half == 'wasi' && 'engine-wasm' || 'web' }}
-          cache-save: ${{ env.CACHE_SAVE == 'true' && matrix.half == 'wasi' }}
+          cache-save: ${{ env.CACHE_SAVE }}
 
       - name: WASI
         if: matrix.half == 'wasi'
@@ -597,7 +659,7 @@ jobs:
         run: scripts/check-wasm.sh
 
   block-speed:
-    name: block speed
+    name: block speed ${{ matrix.shard }}/2
     needs: scope
     if: >-
       always() && !cancelled() &&
@@ -605,6 +667,10 @@ jobs:
       (github.event_name != 'pull_request' || needs.scope.outputs.speed == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -616,7 +682,7 @@ jobs:
         uses: ./.github/actions/setup
         with:
           rust: true
-          cache-save: ${{ env.CACHE_SAVE }}
+          cache-save: ${{ env.CACHE_SAVE == 'true' && matrix.shard == 1 }}
 
       - name: Build release orbe
         run: cargo build -p orbe --release --locked
@@ -630,7 +696,7 @@ jobs:
             base=$RUNNER_TEMP/base-floors
           fi
           set +e
-          ORBE=target/release/orbe BASE_FLOORS=$base scripts/block-timing.sh --check --out block-speed.tsv
+          ORBE=target/release/orbe BASE_FLOORS=$base scripts/block-timing.sh --check --shard ${{ matrix.shard }}/2 --out block-speed.tsv
           code=$?
           set -e
           [[ -f block-speed.tsv ]] || exit "$code"
@@ -661,15 +727,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: block-speed
+          name: block-speed-${{ matrix.shard }}
           path: block-speed.tsv
           if-no-files-found: ignore
 
   site-vite:
     name: site vite
-    needs: [orbe-build, web-build]
+    needs: [orbe-build, site-build]
     if: >-
-      always() && !cancelled() && needs.orbe-build.result == 'success' && needs.web-build.result == 'success' &&
+      always() && !cancelled() && needs.orbe-build.result == 'success' && needs.site-build.result == 'success' &&
       (github.event_name == 'schedule' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -711,9 +777,9 @@ jobs:
 
   engines:
     name: engines
-    needs: [orbe-build, web-build]
+    needs: [orbe-build, wasm-build, site-build]
     if: >-
-      always() && !cancelled() && needs.orbe-build.result == 'success' && needs.web-build.result == 'success' &&
+      always() && !cancelled() && needs.orbe-build.result == 'success' && needs.site-build.result == 'success' &&
       (github.event_name == 'schedule' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -734,11 +800,17 @@ jobs:
           name: page
           path: apps/viewer/dist
 
-      - name: Download the wasm package and the registry
+      - name: Download the wasm package
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: web
-          path: .scratch/wasm
+          name: wasm
+          path: .scratch/wasm/pkg
+
+      - name: Download the registry
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: registry
+          path: .scratch/wasm/registry
 
       - name: Download the site
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -751,7 +823,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    needs: [scope, lint, rust-tests, orbe-build, web-build, viewer, viewer-live, site, home, site-vite, engines, engine-circuits, engine-wasm, block-speed]
+    needs: [scope, lint, rust-tests, orbe-build, wasm-build, site-build, viewer, viewer-live, site, home, site-vite, engines, engine-circuits, engine-wasm, block-speed]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -762,7 +834,8 @@ jobs:
           LINT: ${{ needs.lint.result }}
           RUST: ${{ needs.rust-tests.result }}
           ORBE_BUILD: ${{ needs.orbe-build.result }}
-          WEB_BUILD: ${{ needs.web-build.result }}
+          WASM_BUILD: ${{ needs.wasm-build.result }}
+          SITE_BUILD: ${{ needs.site-build.result }}
           VIEWER: ${{ needs.viewer.result }}
           VIEWER_LIVE: ${{ needs.viewer-live.result }}
           SITE: ${{ needs.site.result }}
@@ -774,7 +847,7 @@ jobs:
           BLOCK_SPEED: ${{ needs.block-speed.result }}
         run: |
           failed=
-          for name in SCOPE LINT RUST ORBE_BUILD WEB_BUILD VIEWER VIEWER_LIVE SITE HOME_PAGE SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM BLOCK_SPEED; do
+          for name in SCOPE LINT RUST ORBE_BUILD WASM_BUILD SITE_BUILD VIEWER VIEWER_LIVE SITE HOME_PAGE SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM BLOCK_SPEED; do
             result=${!name}
             case $result in
               success|skipped) ;;
@@ -790,7 +863,7 @@ jobs:
   # is not in ci-ok and cannot fail the run.
   ci-budget:
     name: time budget
-    needs: [scope, lint, rust-tests, orbe-build, web-build, viewer, viewer-live, site, home, site-vite, engines, engine-circuits, engine-wasm, block-speed]
+    needs: [scope, lint, rust-tests, orbe-build, wasm-build, site-build, viewer, viewer-live, site, home, site-vite, engines, engine-circuits, engine-wasm, block-speed]
     if: always() && !cancelled()
     continue-on-error: true
     runs-on: ubuntu-24.04

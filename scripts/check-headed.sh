@@ -14,7 +14,7 @@
 # only those of headed, world, knob, touch and dial, in that order. An unknown argument is an
 # error. It runs the orbe cargo just built. cargo metadata names that target directory, so
 # CARGO_TARGET_DIR is the binary under test. `--no-build` builds nothing and runs ORBE, an orbe
-# built with the viewer page in it, as CI's Block browser jobs do with the one its web build
+# built with the viewer page in it, as CI's Block browser jobs do with the one its orbe build
 # made. It builds in a build slot and drives the browser as a light job, one suite at
 # a time. scripts/check.sh web runs this.
 set -euo pipefail

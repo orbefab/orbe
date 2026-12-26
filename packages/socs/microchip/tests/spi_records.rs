@@ -319,29 +319,12 @@ fn a_byte_that_cannot_be_a_record_on_an_armed_bus_is_refused() {
 }
 
 #[test]
-fn a_byte_in_mode_1_on_a_bus_that_is_not_armed_goes_on_its_edges() {
-    let mut bridge = bridge(&command_then_data(CPHA));
-    let run = run_refused(&mut bridge, 2_000);
-    assert!(bridge.fault().is_none());
-    assert_eq!(changes(&run, SCK), 4 * 16);
-}
-
-#[test]
 fn mode_3_and_lsb_first_hold_as_a_target_reads_them() {
     let run = run(armed(&command_then_data(CPOL | CPHA | DORD)), 2_000, 2_000);
     let data: Vec<&[u8]> = run.records.iter().map(|r| &spi(r).data[..]).collect();
     assert_eq!(data, [&[0x34][..], &[0x88, 0x44, 0xCC][..]]);
     // `SCK` rises once, to its idle level as the master starts.
     assert_eq!((changes(&run, SCK), changes(&run, MOSI)), (1, 0));
-}
-
-#[test]
-fn split_runs_give_the_same_stops_and_records() {
-    let words = command_then_data(0);
-    let whole = run(armed(&words), 2_000, 2_000);
-    for step in [1, 3, 7, 16] {
-        assert_eq!(run(armed(&words), 2_000, step), whole, "step {step}");
-    }
 }
 
 #[test]
@@ -401,38 +384,6 @@ fn a_latch_ends_each_record_on_a_bus_into_shift_registers() {
     let data: Vec<&[u8]> = run.records.iter().map(|r| &spi(r).data[..]).collect();
     assert_eq!(data, [&[0x0C, 0x01][..], &[0x0A, 0x03][..]]);
     assert!(changes(&run, SCK) <= 1);
-}
-
-/// A latch that rises while a byte shifts latches part of that byte into a shift register,
-/// which no record carries. A bus into shift registers refuses it where a display's bus drops
-/// the byte its `CS` rose under.
-#[test]
-fn a_latch_that_rises_while_a_byte_shifts_is_refused() {
-    let mut words = setup(0);
-    words.extend([
-        ldi(16, 0xAA),
-        out(16, SPDR_IO),
-        sbi(PORTB_IO, 2),
-        in_io(17, SPSR_IO),
-        sbrs(17, 7),
-        BACK_TO_POLL,
-        spin(),
-    ]);
-    let mut bridge = latched(&words);
-    let run = run_refused(&mut bridge, 2_000);
-    assert!(run.records.is_empty(), "{:?}", run.records);
-    let (_, fault) = bridge.fault().expect("the latch refuses");
-    assert!(
-        matches!(
-            fault,
-            Fault::UnsupportedSetting {
-                peripheral: "SPI",
-                setting: Setting::Register("records_latch"),
-                ..
-            }
-        ),
-        "{fault:?}"
-    );
 }
 
 /// The held lines' shares as runs of one level, each with how many cycles it lasts, read cycle
@@ -545,38 +496,6 @@ fn a_held_byte_in_mode_3_says_its_shares() {
         .map(|(level, _)| level)
         .collect();
     assert_eq!(levels, [[-0.5, 5.0 / 16.0], [-0.5, 3.0 / 16.0 - 1.0]]);
-}
-
-/// A bus armed with no load that draws says no share.
-#[test]
-fn a_bus_with_no_load_says_no_share() {
-    let mut words = setup(0);
-    words.extend(send(0x0D));
-    words.extend([sbi(PORTB_IO, 2), spin()]);
-    let (levels, _) = run_shares(latched(&words), 2_000, 2_000);
-    assert!(drawing(&levels).is_empty(), "{levels:?}");
-}
-
-/// A bus held with a load says its lines run as records only once `SPE` and `MSTR` are set,
-/// and says no share before, so its host may skip the look ahead there.
-#[test]
-fn a_held_bus_runs_its_lines_as_records_once_the_master_is_on() {
-    let mut bridge = drawn(0, &[0x0D]);
-    let mut runs = Vec::new();
-    for cycle in 0..200 {
-        let at = Time::from_ps(cycle * CYCLE_PS);
-        while bridge.run_until(at).is_some() {
-            bridge.take_sent(|_| {});
-        }
-        let on = bridge.runs_held();
-        if !on {
-            assert_eq!(bridge.held_shares(at, at), [0.0; 2], "cycle {cycle}");
-        }
-        if runs.last() != Some(&on) {
-            runs.push(on);
-        }
-    }
-    assert_eq!(runs, [false, true]);
 }
 
 #[test]

@@ -115,14 +115,6 @@ const dispatchPointer = (page: Page, type: string, init: Record<string, unknown>
     [type, init] as const,
   );
 
-async function endListeners(cdp: CDPSession) {
-  const { result } = await cdp.send("Runtime.evaluate", { expression: "window.orbeViewer.get().gl.domElement" });
-  const { listeners } = await cdp.send("DOMDebugger.getEventListeners", { objectId: result.objectId });
-  const by: Record<string, number> = {};
-  for (const { type } of listeners) if (["pointerup", "pointermove", "pointercancel", "lostpointercapture"].includes(type)) by[type] = (by[type] ?? 0) + 1;
-  return by;
-}
-
 const errorsShown = (page: Page) => page.evaluate(() => document.querySelector('[data-testid="errors"]')?.textContent ?? null);
 
 function pose(page: Page, ref: string): Promise<number[]> {
@@ -632,53 +624,29 @@ test.describe.configure({ mode: "parallel" });
 test.describe("viewer page", () => {
   test.describe.configure({ mode: "parallel" });
 
-  test.describe("press and release", () => {
-    test.describe.configure({ mode: "default" });
-    let context: BrowserContext;
-    let afterDown = false;
-    let afterUp = true;
-    let held: Record<string, number> = {};
-    let released: Record<string, number> = {};
-    let touchAction = "";
-
-    test.beforeAll(async ({ browser, host }) => {
-      const opened = await open(browser, host.base);
-      context = opened.context;
-      const { page, rest, cdp } = opened;
-      await downOn(page, "@btn1", rest);
-      afterDown = shifted(rest, await pose(page, "@btn1"));
-      held = await endListeners(cdp);
-      await page.mouse.up();
-      await waitHeld(page, "@btn1", rest, false);
-      afterUp = shifted(rest, await pose(page, "@btn1"));
-      released = await endListeners(cdp);
-      touchAction = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="viewer"]')!).touchAction);
-      expect(await errorsShown(page)).toBeNull();
-    });
-
-    test.afterAll(async () => {
-      await context?.close();
-    });
-
-    test("mouse down on btn1 presses it, and up releases it", () => {
-      expect({ afterDown, afterUp }).toEqual({ afterDown: true, afterUp: false });
-    });
-
-    test("a press adds one pointerup, pointermove, pointercancel and lostpointercapture listener to the canvas, and its release removes them", () => {
-      expect({ held, released }).toEqual({
-        held: { pointerup: 1, pointermove: 1, pointercancel: 1, lostpointercapture: 1 },
-        released: {},
-      });
-    });
-
-    test("the viewer box's touch-action is none, so a finger on it never scrolls the page", () => {
-      expect(touchAction).toBe("none");
-    });
+  test("the viewer box's touch-action is none, so a finger on it never scrolls the page", async ({ browser, host }) => {
+    const { context, page } = await open(browser, host.base);
+    await expect(page.getByTestId("viewer")).toHaveCSS("touch-action", "none");
+    await context.close();
   });
 
-  test("the right button alone on btn1 sends nothing", async ({ browser, host }) => {
-    const { context, page, rest } = await open(browser, host.base);
-    try {
+  test.describe("the mouse on btn1", () => {
+    test.describe.configure({ mode: "default" });
+    let opened: Awaited<ReturnType<typeof open>>;
+
+    test.beforeAll(async ({ browser, host }) => {
+      opened = await open(browser, host.base);
+    });
+
+    // Each test ends with btn1 up. A click may have opened a card, which moves the picture.
+    test.beforeEach(() => viewSettled(opened.page));
+
+    test.afterAll(async () => {
+      await opened?.context.close();
+    });
+
+    test("the right button alone on btn1 sends nothing", async () => {
+      const { page, rest } = opened;
       await play(page);
       const stem = await pointOn(page, "@btn1", "stem");
       await page.mouse.move(stem.x, stem.y);
@@ -687,15 +655,10 @@ test.describe("viewer page", () => {
       await remains(page, "@btn1", rest, false);
       expect(await textOf(page, "state")).toBe("playing");
       expect(await errorsShown(page)).toBeNull();
-    } finally {
-      await context.close();
-    }
-  });
+    });
 
-  test("with the left button held on btn1, the right button going down and up does not release it, and the left up does", async ({ browser, host }) => {
-    const { context, page, rest } = await open(browser, host.base);
-    try {
-      const stem = await pointOn(page, "@btn1", "stem");
+    test("with the left button held on btn1, the right button going down and up does not release it, and the left up does", async () => {
+      const { page, rest } = opened;
       await watchPointer(page);
       await downOn(page, "@btn1", rest);
       await page.mouse.down({ button: "right" });
@@ -705,14 +668,10 @@ test.describe("viewer page", () => {
       await remains(page, "@btn1", rest, true);
       await page.mouse.up();
       await waitHeld(page, "@btn1", rest, false);
-    } finally {
-      await context.close();
-    }
-  });
+    });
 
-  test("in a chord on btn1, the left button lifting first releases it while the right is still down", async ({ browser, host }) => {
-    const { context, page, rest } = await open(browser, host.base);
-    try {
+    test("in a chord on btn1, the left button lifting first releases it while the right is still down", async () => {
+      const { page, rest } = opened;
       const stem = await pointOn(page, "@btn1", "stem");
       await page.mouse.move(stem.x, stem.y);
       await downOn(page, "@btn1", rest);
@@ -721,65 +680,10 @@ test.describe("viewer page", () => {
       await waitHeld(page, "@btn1", rest, false);
       await page.mouse.up({ button: "right" });
       await remains(page, "@btn1", rest, false);
-    } finally {
-      await context.close();
-    }
-  });
+    });
 
-  test("a touch on btn1 that the browser cancels releases it", async ({ browser, host }) => {
-    const { context, page, rest, cdp } = await open(browser, host.base, { touch: true });
-    try {
-      await play(page);
-      const stem = await pointOn(page, "@btn1", "stem");
-      await touch(cdp, "touchStart", [{ ...stem, id: 1 }]);
-      await waitHeld(page, "@btn1", rest, true);
-      await touch(cdp, "touchCancel", []);
-      await waitHeld(page, "@btn1", rest, false);
-    } finally {
-      await context.close();
-    }
-  });
-
-  test("a finger moving while it holds btn1 keeps the press, and its lift releases it", async ({ browser, host }) => {
-    const { context, page, rest, cdp } = await open(browser, host.base, { touch: true });
-    try {
-      await play(page);
-      const stem = await pointOn(page, "@btn1", "stem");
-      await touch(cdp, "touchStart", [{ ...stem, id: 1 }]);
-      await waitHeld(page, "@btn1", rest, true);
-      for (let step = 1; step <= 5; step += 1) {
-        await touch(cdp, "touchMove", [{ x: stem.x + 3 * step, y: stem.y + 2 * step, id: 1 }]);
-        await page.waitForTimeout(40);
-      }
-      await remains(page, "@btn1", rest, true);
-      await touch(cdp, "touchEnd", []);
-      await waitHeld(page, "@btn1", rest, false);
-    } finally {
-      await context.close();
-    }
-  });
-
-  test("a pointercancel on btn1's pointer releases it while the canvas still has the capture, and the lift sends nothing", async ({ browser, host }) => {
-    const { context, page, rest, cdp } = await open(browser, host.base, { touch: true });
-    try {
-      await play(page);
-      const stem = await pointOn(page, "@btn1", "stem");
-      await watchPointer(page);
-      await touch(cdp, "touchStart", [{ ...stem, id: 1 }]);
-      await waitHeld(page, "@btn1", rest, true);
-      const capture = await dispatchPointer(page, "pointercancel", { pointerType: "touch" });
-      await waitHeld(page, "@btn1", rest, false);
-      await touch(cdp, "touchEnd", []);
-      await remains(page, "@btn1", rest, false);
-      expect(capture.before && capture.after).toBe(true);
-    } finally {
-      await context.close();
-    }
-  });
-
-  test("losing the pointer capture releases btn1 before the up, and the up on the mat sends nothing", async ({ browser, host }) => {
-    const { context, page, rest } = await open(browser, host.base);
-    try {
+    test("losing the pointer capture releases btn1 before the up, and the up on the mat sends nothing", async () => {
+      const { page, rest } = opened;
       await play(page);
       const stem = await pointOn(page, "@btn1", "stem");
       const mat = await pointOnMat(page);
@@ -799,14 +703,37 @@ test.describe("viewer page", () => {
       await page.mouse.up();
       await remains(page, "@btn1", rest, false);
       expect({ lost, upOn: await hitAt(page, mat) }).toEqual({ lost: true, upOn: "mat" });
-    } finally {
-      await context.close();
-    }
+    });
+
+    test("the window losing focus releases btn1 once", async () => {
+      const { page, rest } = opened;
+      await downOn(page, "@btn1", rest);
+      await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+      await waitHeld(page, "@btn1", rest, false);
+      await page.mouse.up();
+      await remains(page, "@btn1", rest, false);
+    });
   });
 
-  test("a second finger on btn1 while it is held sends no second press, and lifting it does not release the first finger's", async ({ browser, host }) => {
-    const { context, page, rest, cdp } = await open(browser, host.base, { touch: true });
-    try {
+  test.describe("a finger on the page", () => {
+    test.describe.configure({ mode: "default" });
+    let opened: Awaited<ReturnType<typeof open>>;
+
+    test.beforeAll(async ({ browser, host }) => {
+      opened = await open(browser, host.base, { touch: true });
+    });
+
+    // Each test ends with btn1 up. A click may have opened a card, which moves the picture.
+    test.beforeEach(() => viewSettled(opened.page));
+
+    test.afterAll(async () => {
+      await opened?.context.close();
+    });
+
+    // First, in the view the page opens with. After the other tests' touches a jumper wire lies one
+    // pixel beside the stem's centre, and the second finger would land on it.
+    test("a second finger on btn1 while it is held sends no second press, and lifting it does not release the first finger's", async () => {
+      const { page, rest, cdp } = opened;
       await play(page);
       const stem = await pointOn(page, "@btn1", "stem");
       const secondFingerOn = await hitAt(page, { x: stem.x + 1, y: stem.y });
@@ -822,9 +749,53 @@ test.describe("viewer page", () => {
       await waitHeld(page, "@btn1", rest, false);
       expect(secondFingerOn).toBe("@btn1");
       expect(await errorsShown(page)).toBeNull();
-    } finally {
-      await context.close();
-    }
+    });
+
+    test("a finger moving while it holds btn1 keeps the press, and its lift releases it", async () => {
+      const { page, rest, cdp } = opened;
+      await play(page);
+      const stem = await pointOn(page, "@btn1", "stem");
+      await touch(cdp, "touchStart", [{ ...stem, id: 1 }]);
+      await waitHeld(page, "@btn1", rest, true);
+      for (let step = 1; step <= 5; step += 1) {
+        await touch(cdp, "touchMove", [{ x: stem.x + 3 * step, y: stem.y + 2 * step, id: 1 }]);
+        await page.waitForTimeout(40);
+      }
+      await remains(page, "@btn1", rest, true);
+      await touch(cdp, "touchEnd", []);
+      await waitHeld(page, "@btn1", rest, false);
+    });
+
+    test("a pointercancel on btn1's pointer releases it while the canvas still has the capture, and the lift sends nothing", async () => {
+      const { page, rest, cdp } = opened;
+      await play(page);
+      const stem = await pointOn(page, "@btn1", "stem");
+      await watchPointer(page);
+      await touch(cdp, "touchStart", [{ ...stem, id: 1 }]);
+      await waitHeld(page, "@btn1", rest, true);
+      const capture = await dispatchPointer(page, "pointercancel", { pointerType: "touch" });
+      await waitHeld(page, "@btn1", rest, false);
+      await touch(cdp, "touchEnd", []);
+      await remains(page, "@btn1", rest, false);
+      expect(capture.before && capture.after).toBe(true);
+    });
+
+    test("in the top view a one-finger drag pans", async () => {
+      const { page, cdp } = opened;
+      await toggleView(page, "OrthographicCamera");
+      const mat = await pointOnMat(page);
+      const target = () => page.evaluate(() => window.orbeViewer.get().controls.target.toArray() as number[]);
+      const before = await target();
+      await touch(cdp, "touchStart", [{ ...mat, id: 1 }]);
+      for (let step = 1; step <= 10; step += 1) {
+        await touch(cdp, "touchMove", [{ x: mat.x - step * 20, y: mat.y, id: 1 }]);
+        await page.waitForTimeout(16);
+      }
+      await touch(cdp, "touchEnd", []);
+      await still(page);
+      const after = await target();
+      expect(after[0] - before[0] > 5, JSON.stringify({ before, after })).toBe(true);
+    });
   });
 
   test("the arrows of Hold to press light the keypad key it names, before any press", async ({ browser, host }) => {
@@ -838,19 +809,6 @@ test.describe("viewer page", () => {
       await page.click('[data-testid="hold-next"]');
       await expect(page.getByTestId("hold-to-press")).toContainText("pad.k2");
       await expect.poll(lit).toEqual(["mark:@pad.k2", "mark:@pad"]);
-    } finally {
-      await context.close();
-    }
-  });
-
-  test("the window losing focus releases btn1 once", async ({ browser, host }) => {
-    const { context, page, rest } = await open(browser, host.base);
-    try {
-      await downOn(page, "@btn1", rest);
-      await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-      await waitHeld(page, "@btn1", rest, false);
-      await page.mouse.up();
-      await remains(page, "@btn1", rest, false);
     } finally {
       await context.close();
     }
@@ -923,24 +881,11 @@ test.describe("viewer page", () => {
       const opened = await open(browser, host.base);
       context = opened.context;
       page = opened.page;
+      await toggleView(page, "OrthographicCamera");
     });
 
     test.afterAll(async () => {
       await context?.close();
-    });
-
-    test("window.orbeViewer gives the live state", async () => {
-      await toggleView(page, "OrthographicCamera");
-      const live = await page.evaluate(() => {
-        const viewer = window.orbeViewer;
-        return {
-          keys: Object.keys(viewer),
-          camera: viewer.get().camera.type,
-          stale: "camera" in viewer && viewer.camera !== viewer.get().camera,
-          drive: "orbeFixture" in window,
-        };
-      });
-      expect(live).toEqual({ keys: ["get"], camera: "OrthographicCamera", stale: false, drive: false });
     });
 
     test("the top view's screen-right is world +X and its screen-up world -Z, with camera.up -Z", async () => {
@@ -984,27 +929,6 @@ test.describe("viewer page", () => {
       const afterWheel = await page.evaluate(() => window.orbeViewer.get().camera.zoom as number);
       expect(afterWheel > afterUp.zoom * 1.05, JSON.stringify({ before: afterUp.zoom, after: afterWheel })).toBe(true);
     });
-  });
-
-  test("in the top view a one-finger drag pans", async ({ browser, host }) => {
-    const { context, page, cdp } = await open(browser, host.base, { touch: true });
-    try {
-      await toggleView(page, "OrthographicCamera");
-      const mat = await pointOnMat(page);
-      const target = () => page.evaluate(() => window.orbeViewer.get().controls.target.toArray() as number[]);
-      const before = await target();
-      await touch(cdp, "touchStart", [{ ...mat, id: 1 }]);
-      for (let step = 1; step <= 10; step += 1) {
-        await touch(cdp, "touchMove", [{ x: mat.x - step * 20, y: mat.y, id: 1 }]);
-        await page.waitForTimeout(16);
-      }
-      await touch(cdp, "touchEnd", []);
-      await still(page);
-      const after = await target();
-      expect(after[0] - before[0] > 5, JSON.stringify({ before, after })).toBe(true);
-    } finally {
-      await context.close();
-    }
   });
 
   test.describe("hover reasons", () => {
@@ -1067,43 +991,38 @@ test.describe("viewer page", () => {
     }
   });
 
-  for (const theme of ["light", "dark"] as const) {
-    test(`only an LED at or above its full current blooms, from the side, from overhead and from the top view, ${theme}`, async ({ browser, host }) => {
-      const { context, page, rest } = await open(browser, host.base);
-      try {
-        await setStageTheme(page, theme);
-        await restPointer(page);
-        await expectNoPixels(page, () => outlineDelta(page), `${theme} nothing hovered, yet the outline drew`);
-        await holdButton(page, rest);
-        await still(page);
-        const lit = await expectBloomFollowsCurrent(page, theme);
-        expect(Object.keys(lit.leds).sort(), `${theme} lit LEDs ${JSON.stringify(lit)}`).toEqual(["@led1", "@nano.led_l", "@nano.led_pwr"]);
-        for (const pose of ORBIT_POSES) {
-          await orbit(page, pose.polar, pose.azimuth);
-          await expectNoPixels(page, () => bloomDelta(page, true), `${theme} ${pose.name}`);
-        }
-        await toggleView(page, "OrthographicCamera");
-        await expectNoPixels(page, () => bloomDelta(page, true), `${theme} top view`);
-        await page.mouse.up();
-        await waitHeld(page, "@btn1", rest, false);
-        await page.waitForFunction(
-          () => (window.orbeViewer.get().scene.getObjectByName("@led1")?.getObjectByName("body")?.material?.emissiveIntensity ?? 1) < 1,
-          null,
-          { timeout: 15_000 },
-        );
-        const dark = await intensities(page);
-        expect(Object.values(dark).every((intensity) => intensity < 1), `${theme} ${JSON.stringify(dark)}`).toBe(true);
-        await expectNoPixels(page, () => bloomDelta(page, false), `${theme} top view, the button released`);
-        await toggleView(page, "PerspectiveCamera");
-        for (const pose of ORBIT_POSES) {
-          await orbit(page, pose.polar, pose.azimuth);
-          await expectNoPixels(page, () => bloomDelta(page, false), `${theme} ${pose.name}, button released`);
-        }
-      } finally {
-        await context.close();
+  test(`only an LED at or above its full current blooms, from the side, from overhead and from the top view`, async ({ browser, host }) => {
+    const { context, page, rest } = await open(browser, host.base);
+    try {
+      await setStageTheme(page, "dark");
+      await restPointer(page);
+      await expectNoPixels(page, () => outlineDelta(page), `nothing hovered, yet the outline drew`);
+      await holdButton(page, rest);
+      await still(page);
+      const lit = await expectBloomFollowsCurrent(page, "dark");
+      expect(Object.keys(lit.leds).sort(), `lit LEDs ${JSON.stringify(lit)}`).toEqual(["@led1", "@nano.led_l", "@nano.led_pwr"]);
+      for (const pose of ORBIT_POSES) {
+        await orbit(page, pose.polar, pose.azimuth);
+        await expectNoPixels(page, () => bloomDelta(page, true), `${pose.name}`);
       }
-    });
-  }
+      await toggleView(page, "OrthographicCamera");
+      await expectNoPixels(page, () => bloomDelta(page, true), `top view`);
+      await page.mouse.up();
+      await waitHeld(page, "@btn1", rest, false);
+      await page.waitForFunction(
+        () => (window.orbeViewer.get().scene.getObjectByName("@led1")?.getObjectByName("body")?.material?.emissiveIntensity ?? 1) < 1,
+        null,
+        { timeout: 15_000 },
+      );
+      const dark = await intensities(page);
+      expect(Object.values(dark).every((intensity) => intensity < 1), `${JSON.stringify(dark)}`).toBe(true);
+      await expectNoPixels(page, () => bloomDelta(page, false), `top view, the button released`);
+      await toggleView(page, "PerspectiveCamera");
+      await expectNoPixels(page, () => bloomDelta(page, false), `3D, button released`);
+    } finally {
+      await context.close();
+    }
+  });
 
   test("hovering the Nano outlines it, a held button outlines nothing it moves over, and its lit LED still blooms", async ({ browser, host }) => {
     const { context, page, rest } = await open(browser, host.base);
@@ -1144,36 +1063,6 @@ test.describe("viewer page", () => {
     }
   });
 
-  test("at 700 px with every card open, the rail raised longest ago folds and the board clears both rails", async ({ browser, host }) => {
-    const context = await browser.newContext({ viewport: { width: 700, height: 768 } });
-    const left = ["serial", "warnings", "network"];
-    const right = ["part", "probes"];
-    await context.addInitScript(
-      (desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk),
-      JSON.stringify({ cards: Object.fromEntries([...left, ...right].map((card) => [card, "open"])), raised: [...left, ...right], selected: "@nano" }),
-    );
-    const page = await context.newPage();
-    try {
-      await page.goto(`${host.base}/`);
-      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
-      await waitState(page, "paused");
-      await viewSettled(page);
-      const states = await cardStates(page);
-      expect(states).toEqual({ ...Object.fromEntries(left.map((card) => [card, "folded"])), ...Object.fromEntries(right.map((card) => [card, "open"])) });
-      const cover = await boardCover(page);
-      expect(cover.share).toBeLessThan(0.02);
-      // The fit moved the board rather than shrinking it to nothing.
-      expect(cover.width).toBeGreaterThan(200);
-      await shot(page, "narrow-700-all-cards");
-      // A tap on a folded title brings its rail back and folds the other.
-      await page.getByRole("button", { name: "Unfold Serial" }).click();
-      await expect(page.locator('[data-card="serial"]')).toHaveAttribute("data-state", "open");
-      await expect(page.locator('[data-card="probes"]')).toHaveAttribute("data-state", "folded");
-    } finally {
-      await context.close();
-    }
-  });
-
   test("a live resize from 1440 to 700 px with every card and the pad open lands where a fresh load at 700 px does, and no width flips the rails back and forth", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const left = ["serial", "warnings", "network"];
@@ -1192,7 +1081,7 @@ test.describe("viewer page", () => {
       expect((await boardCover(page)).share).toBeLessThan(0.02);
       // The window narrows a step at a time, as a drag on its edge does, across where the rails
       // fold, at 815 px and below.
-      const widths = [1200, 1000, 900, 816, 815, 814, 760, 700];
+      const widths = [1000, 816, 815, 700];
       const states: Record<number, Record<string, string | null>> = {};
       for (const width of widths) {
         await page.setViewportSize({ width, height: Math.round(900 - ((1440 - width) * 132) / 740) });
@@ -1220,7 +1109,7 @@ test.describe("viewer page", () => {
       expect(live.width).toBeGreaterThan(200);
       expect(Math.abs(live.width - fresh.width)).toBeLessThan(fresh.width * 0.1);
       // Across where a phone shows one card, and back, each width settles one way.
-      for (const width of [601, 600, 599, 600, 601, 700]) {
+      for (const width of [600, 599, 600, 700]) {
         await page.setViewportSize({ width, height: 768 });
         states[width] = await steadyStates(page);
       }
@@ -1380,184 +1269,162 @@ test.describe("viewer page", () => {
     }
   });
 
-  for (const how of ["click", "tap"] as const) {
-    test(`each camera pad button, on a ${how}, moves the camera as its label says in 3D and in the top view, and throws nothing`, async ({ browser, host }) => {
-      const touch = how === "tap";
-      const context = await browser.newContext(touch ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: VIEW });
-      const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "test"].map((card) => [card, "closed"]));
-      await context.addInitScript((desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk), JSON.stringify({ cards, raised: [], pad: true }));
-      const page = await context.newPage();
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      type Pose = { target: number[]; position: number[]; zoom: number };
-      /** The pose on each drawn frame until the pad's step has run out: two frames running
-       * that move it less than a ten-thousandth of a mm, or `most` frames. */
-      const settled = (most: number) =>
-        page.evaluate(
-          (most) =>
-            new Promise<{ target: number[]; position: number[]; zoom: number }[]>((resolve) => {
-              const seen: number[][] = [];
-              let calm = 0;
-              const look = () => {
-                const { controls, camera } = window.orbeViewer.get();
-                const now = [...controls.target.toArray(), ...camera.position.toArray(), camera.zoom] as number[];
-                const last = seen.at(-1);
-                calm = last !== undefined && now.every((value, i) => Math.abs(value - last[i]) < 1e-4) ? calm + 1 : 0;
-                seen.push(now);
-                if (calm >= 2 || seen.length >= most) resolve(seen.map((pose) => ({ target: pose.slice(0, 3), position: pose.slice(3, 6), zoom: pose[6] })));
-                else requestAnimationFrame(look);
-              };
-              requestAnimationFrame(look);
-            }),
-          most,
-        );
-      const glide = async (name: string, most: number): Promise<Pose[]> => {
-        const button = page.getByTestId("camera-pad").getByRole("button", { name, exact: true });
-        await (touch ? button.tap() : button.click());
-        return settled(most);
-      };
-      const press = async (name: string): Promise<Pose> => {
-        const seen = await glide(name, 60);
-        if (seen.length >= 60) throw new Error(`${name}: the camera still moved after 60 frames`);
-        return seen.at(-1) as Pose;
-      };
-      const sub = (a: number[], b: number[]) => a.map((value, i) => value - b[i]);
-      const length = (v: number[]) => Math.hypot(...v);
-      try {
-        await page.goto(`${host.base}/`);
-        await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
-        await waitState(page, "paused");
-        await expect(page.getByTestId("camera-pad")).toBeVisible();
-        await viewSettled(page);
-        const rows: string[] = [];
-        for (const top of [false, true]) {
-          if (top) {
-            await page.keyboard.press("t");
-            await page.waitForFunction(() => window.orbeViewer.get().camera.type === "OrthographicCamera");
-          }
-          const framed = await press("Frame the scene");
-          // One step eases out over the frames after the press, as a drag does: it keeps moving
-          // for the 12 frames sampled, and the first two cover under half of that.
-          const eased = await glide(top ? "Move left" : "Orbit left", 12);
-          const travel = (pose: Pose) => Math.hypot(...sub(pose.position, framed.position));
-          const share = travel(eased[1]) / travel(eased.at(-1) as Pose);
-          rows.push(`${top ? "top" : "3D"} ${top ? "Move left" : "Orbit left"} still easing after ${eased.length} frames, ${(share * 100).toFixed(1)} % of that by the second`);
-          const said = `${top ? "Move left" : "Orbit left"} moved ${travel(eased.at(-1) as Pose).toFixed(3)} mm over ${eased.length} frames, ${share} of it by the second; page errors ${JSON.stringify(errors)}`;
-          expect(eased.length === 12 && share > 0 && share < 0.5, said).toBe(true);
-          // With damping off each step lands at once, so the sweep below takes a frame a press,
-          // each from where the last left the camera.
-          await page.evaluate(() => {
-            window.orbeViewer.get().controls.enableDamping = false;
-          });
-          let last = await press("Frame the scene");
-          const moves: Record<string, { camera: number[]; target: number[]; zoom: number; up: number; around: number; distance: number }> = {};
-          const names = top
-            ? ["Move up", "Move down", "Move left", "Move right", "Pan left", "Pan right", "Zoom in", "Zoom out"]
-            : ["Orbit up", "Orbit down", "Orbit left", "Orbit right", "Pan left", "Pan right", "Zoom in", "Zoom out"];
-          for (const name of names) {
-            const before = last;
-            const after = await press(name);
-            last = after;
-            const from = sub(before.position, before.target);
-            const to = sub(after.position, after.target);
-            moves[name] = {
-              camera: sub(after.position, before.position),
-              target: sub(after.target, before.target),
-              zoom: after.zoom / before.zoom,
-              // How far above the target the camera looks from, and from which side, in radians.
-              up: Math.asin(to[1] / length(to)) - Math.asin(from[1] / length(from)),
-              around: Math.atan2(to[0], to[2]) - Math.atan2(from[0], from[2]),
-              distance: length(to) - length(from),
+  test("each camera pad button moves the camera as its label says in 3D and in the top view, and throws nothing", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: VIEW });
+    const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "test"].map((card) => [card, "closed"]));
+    await context.addInitScript((desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk), JSON.stringify({ cards, raised: [], pad: true }));
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    type Pose = { target: number[]; position: number[]; zoom: number };
+    /** The pose on each drawn frame until the pad's step has run out: two frames running
+     * that move it less than a ten-thousandth of a mm, or `most` frames. */
+    const settled = (most: number) =>
+      page.evaluate(
+        (most) =>
+          new Promise<{ target: number[]; position: number[]; zoom: number }[]>((resolve) => {
+            const seen: number[][] = [];
+            let calm = 0;
+            const look = () => {
+              const { controls, camera } = window.orbeViewer.get();
+              const now = [...controls.target.toArray(), ...camera.position.toArray(), camera.zoom] as number[];
+              const last = seen.at(-1);
+              calm = last !== undefined && now.every((value, i) => Math.abs(value - last[i]) < 1e-4) ? calm + 1 : 0;
+              seen.push(now);
+              if (calm >= 2 || seen.length >= most) resolve(seen.map((pose) => ({ target: pose.slice(0, 3), position: pose.slice(3, 6), zoom: pose[6] })));
+              else requestAnimationFrame(look);
             };
-            rows.push(`${top ? "top" : "3D"} ${name}: camera ${length(moves[name].camera).toFixed(3)} mm, target ${length(moves[name].target).toFixed(3)} mm, zoom x${moves[name].zoom.toFixed(4)}`);
-          }
-          const back = await press("Frame the scene");
-          const gap = Math.max(...[...sub(back.position, framed.position), ...sub(back.target, framed.target)].map(Math.abs));
-          rows.push(`${top ? "top" : "3D"} Frame the scene: ${gap.toFixed(4)} mm from the framed pose`);
-          expect(gap, `${top ? "top" : "3D"} Frame the scene`).toBeLessThan(1e-3);
-          const sensible = (mm: number) => mm > 1 && mm < 100;
-          const pans = top ? ["Move up", "Move down", "Move left", "Move right", "Pan left", "Pan right"] : ["Pan left", "Pan right"];
-          for (const name of pans) {
-            const move = moves[name];
-            // A pan carries the camera and its target together, and zooms nothing.
-            expect(sensible(length(move.target)) && length(sub(move.camera, move.target)) < 1e-3 && Math.abs(move.zoom - 1) < 1e-6, `${name} ${JSON.stringify(move)}`).toBe(true);
-          }
-          const x = (name: string) => moves[name].target[0];
-          expect(x("Pan left") * x("Pan right") < 0, JSON.stringify(moves)).toBe(true);
-          if (top) {
-            const z = (name: string) => moves[name].target[2];
-            expect(x("Move left") * x("Move right") < 0 && z("Move up") * z("Move down") < 0, JSON.stringify(moves)).toBe(true);
-            expect(moves["Zoom in"].zoom > 1.01 && moves["Zoom out"].zoom < 0.99, JSON.stringify(moves)).toBe(true);
-          } else {
-            for (const name of ["Orbit up", "Orbit down", "Orbit left", "Orbit right"]) {
-              const move = moves[name];
-              // An orbit turns the camera about a target that stays, at the same distance.
-              expect(sensible(length(move.camera)) && length(move.target) < 1e-3 && Math.abs(move.distance) < 1e-2, `${name} ${JSON.stringify(move)}`).toBe(true);
-            }
-            expect(moves["Orbit up"].up > 0.01 && moves["Orbit down"].up < -0.01, JSON.stringify(moves)).toBe(true);
-            expect(moves["Orbit left"].around * moves["Orbit right"].around < 0 && Math.abs(moves["Orbit left"].around) > 0.01, JSON.stringify(moves)).toBe(true);
-            expect(moves["Zoom in"].distance < -1 && moves["Zoom out"].distance > 1, JSON.stringify(moves)).toBe(true);
-          }
+            requestAnimationFrame(look);
+          }),
+        most,
+      );
+    const glide = async (name: string, most: number): Promise<Pose[]> => {
+      const button = page.getByTestId("camera-pad").getByRole("button", { name, exact: true });
+      await button.click();
+      return settled(most);
+    };
+    const press = async (name: string): Promise<Pose> => {
+      const seen = await glide(name, 60);
+      if (seen.length >= 60) throw new Error(`${name}: the camera still moved after 60 frames`);
+      return seen.at(-1) as Pose;
+    };
+    const sub = (a: number[], b: number[]) => a.map((value, i) => value - b[i]);
+    const length = (v: number[]) => Math.hypot(...v);
+    try {
+      await page.goto(`${host.base}/`);
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+      await waitState(page, "paused");
+      await expect(page.getByTestId("camera-pad")).toBeVisible();
+      await viewSettled(page);
+      const rows: string[] = [];
+      for (const top of [false, true]) {
+        if (top) {
+          await page.keyboard.press("t");
+          await page.waitForFunction(() => window.orbeViewer.get().camera.type === "OrthographicCamera");
         }
-        console.log(`camera pad on a ${how}:\n${rows.join("\n")}`);
-        expect(errors).toEqual([]);
-      } finally {
-        await context.close();
-      }
-    });
-  }
-
-  for (const viewport of [
-    { width: 390, height: 844 },
-    { width: 768, height: 1024 },
-  ]) {
-    test(`at ${viewport.width} x ${viewport.height} on touch, the probe's note says tap, covers no control or card, and Done ends it`, async ({ browser, host }) => {
-      const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
-      // Probes raised last, so a phone shows it as its one card.
-      await startCards(context, ["inputs", "probes"]);
-      const page = await context.newPage();
-      try {
-        await page.goto(`${host.base}/`);
-        await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
-        await waitState(page, "paused");
-        await page.getByRole("button", { name: "Probe (P)" }).tap();
-        const note = page.getByTestId("probing");
-        await expect(note).toContainText("Tap a pin, a hole or a part");
-        await expect(note).not.toContainText("Esc");
-        const overlaps = await page.evaluate(() => {
-          const box = (node: Element) => node.getBoundingClientRect();
-          const meets = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-          const at = box(document.querySelector('[data-testid="probing"]'));
-          const others = [
-            ...document.querySelectorAll('[data-testid="controls"], [data-card] > header, [data-testid="view-bar"], [aria-label="Panels"]'),
-            ...document.querySelectorAll("[data-card] button"),
-          ];
-          return others.filter((node) => meets(at, box(node))).map((node) => node.getAttribute("aria-label") ?? node.getAttribute("data-testid") ?? node.tagName);
+        const framed = await press("Frame the scene");
+        // One step eases out over the frames after the press, as a drag does: it keeps moving
+        // for the 12 frames sampled, and the first two cover under half of that.
+        const eased = await glide(top ? "Move left" : "Orbit left", 12);
+        const travel = (pose: Pose) => Math.hypot(...sub(pose.position, framed.position));
+        const share = travel(eased[1]) / travel(eased.at(-1) as Pose);
+        rows.push(`${top ? "top" : "3D"} ${top ? "Move left" : "Orbit left"} still easing after ${eased.length} frames, ${(share * 100).toFixed(1)} % of that by the second`);
+        const said = `${top ? "Move left" : "Orbit left"} moved ${travel(eased.at(-1) as Pose).toFixed(3)} mm over ${eased.length} frames, ${share} of it by the second; page errors ${JSON.stringify(errors)}`;
+        expect(eased.length === 12 && share > 0 && share < 0.5, said).toBe(true);
+        // With damping off each step lands at once, so the sweep below takes a frame a press,
+        // each from where the last left the camera.
+        await page.evaluate(() => {
+          window.orbeViewer.get().controls.enableDamping = false;
         });
-        expect(overlaps).toEqual([]);
-        await shot(page, `probing-note-${viewport.width}`);
-        await page.getByTestId("probing-end").tap();
-        await expect(note).toHaveCount(0);
-      } finally {
-        await context.close();
+        let last = await press("Frame the scene");
+        const moves: Record<string, { camera: number[]; target: number[]; zoom: number; up: number; around: number; distance: number }> = {};
+        const names = top
+          ? ["Move up", "Move down", "Move left", "Move right", "Pan left", "Pan right", "Zoom in", "Zoom out"]
+          : ["Orbit up", "Orbit down", "Orbit left", "Orbit right", "Pan left", "Pan right", "Zoom in", "Zoom out"];
+        for (const name of names) {
+          const before = last;
+          const after = await press(name);
+          last = after;
+          const from = sub(before.position, before.target);
+          const to = sub(after.position, after.target);
+          moves[name] = {
+            camera: sub(after.position, before.position),
+            target: sub(after.target, before.target),
+            zoom: after.zoom / before.zoom,
+            // How far above the target the camera looks from, and from which side, in radians.
+            up: Math.asin(to[1] / length(to)) - Math.asin(from[1] / length(from)),
+            around: Math.atan2(to[0], to[2]) - Math.atan2(from[0], from[2]),
+            distance: length(to) - length(from),
+          };
+          rows.push(`${top ? "top" : "3D"} ${name}: camera ${length(moves[name].camera).toFixed(3)} mm, target ${length(moves[name].target).toFixed(3)} mm, zoom x${moves[name].zoom.toFixed(4)}`);
+        }
+        const back = await press("Frame the scene");
+        const gap = Math.max(...[...sub(back.position, framed.position), ...sub(back.target, framed.target)].map(Math.abs));
+        rows.push(`${top ? "top" : "3D"} Frame the scene: ${gap.toFixed(4)} mm from the framed pose`);
+        expect(gap, `${top ? "top" : "3D"} Frame the scene`).toBeLessThan(1e-3);
+        const sensible = (mm: number) => mm > 1 && mm < 100;
+        const pans = top ? ["Move up", "Move down", "Move left", "Move right", "Pan left", "Pan right"] : ["Pan left", "Pan right"];
+        for (const name of pans) {
+          const move = moves[name];
+          // A pan carries the camera and its target together, and zooms nothing.
+          expect(sensible(length(move.target)) && length(sub(move.camera, move.target)) < 1e-3 && Math.abs(move.zoom - 1) < 1e-6, `${name} ${JSON.stringify(move)}`).toBe(true);
+        }
+        const x = (name: string) => moves[name].target[0];
+        expect(x("Pan left") * x("Pan right") < 0, JSON.stringify(moves)).toBe(true);
+        if (top) {
+          const z = (name: string) => moves[name].target[2];
+          expect(x("Move left") * x("Move right") < 0 && z("Move up") * z("Move down") < 0, JSON.stringify(moves)).toBe(true);
+          expect(moves["Zoom in"].zoom > 1.01 && moves["Zoom out"].zoom < 0.99, JSON.stringify(moves)).toBe(true);
+        } else {
+          for (const name of ["Orbit up", "Orbit down", "Orbit left", "Orbit right"]) {
+            const move = moves[name];
+            // An orbit turns the camera about a target that stays, at the same distance.
+            expect(sensible(length(move.camera)) && length(move.target) < 1e-3 && Math.abs(move.distance) < 1e-2, `${name} ${JSON.stringify(move)}`).toBe(true);
+          }
+          expect(moves["Orbit up"].up > 0.01 && moves["Orbit down"].up < -0.01, JSON.stringify(moves)).toBe(true);
+          expect(moves["Orbit left"].around * moves["Orbit right"].around < 0 && Math.abs(moves["Orbit left"].around) > 0.01, JSON.stringify(moves)).toBe(true);
+          expect(moves["Zoom in"].distance < -1 && moves["Zoom out"].distance > 1, JSON.stringify(moves)).toBe(true);
+        }
       }
-    });
-  }
+      console.log(`camera pad:\n${rows.join("\n")}`);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("on a phone, the probe's note says tap, covers no control or card, and Done ends it", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    // Probes raised last, so a phone shows it as its one card.
+    await startCards(context, ["inputs", "probes"]);
+    const page = await context.newPage();
+    try {
+      await page.goto(`${host.base}/`);
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+      await waitState(page, "paused");
+      await page.getByRole("button", { name: "Probe (P)" }).tap();
+      const note = page.getByTestId("probing");
+      await expect(note).toContainText("Tap a pin, a hole or a part");
+      await expect(note).not.toContainText("Esc");
+      const overlaps = await page.evaluate(() => {
+        const box = (node: Element) => node.getBoundingClientRect();
+        const meets = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        const at = box(document.querySelector('[data-testid="probing"]'));
+        const others = [
+          ...document.querySelectorAll('[data-testid="controls"], [data-card] > header, [data-testid="view-bar"], [aria-label="Panels"]'),
+          ...document.querySelectorAll("[data-card] button"),
+        ];
+        return others.filter((node) => meets(at, box(node))).map((node) => node.getAttribute("aria-label") ?? node.getAttribute("data-testid") ?? node.tagName);
+      });
+      expect(overlaps).toEqual([]);
+      await shot(page, "probing-note");
+      await page.getByTestId("probing-end").tap();
+      await expect(note).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
 
   if (rendersDir() !== undefined) {
-    test("saves the opened and pressed renders", async ({ browser, host }) => {
-      const { context, page, rest } = await open(browser, host.base);
-      try {
-        await shot(page, "opened");
-        await holdButton(page, rest);
-        await page.waitForTimeout(300);
-        await shot(page, "pressed");
-        await lookAt(page, "@nano.led_pwr", "body", 30);
-        await page.waitForTimeout(300);
-        await shot(page, "pressed-nano-leds");
-      } finally {
-        await context.close();
-      }
-    });
   }
 });

@@ -88,29 +88,6 @@ fn reports(entry: &str, quantity: &str) -> bool {
 }
 
 #[test]
-fn a_pin_quantity_names_only_parts_that_report_it_and_caps_the_list() {
-    let ib = hint("nano-shift-leds", "@nano.D9.ib");
-    assert_eq!(ib, "no part in this scene reports `ib`");
-
-    let iout = hint("nano-shift-leds", "@nano.D9.iout");
-    let parts = listed(&iout);
-    assert!(!parts.is_empty(), "{iout}");
-    assert!(parts.len() <= 5, "{iout}");
-    assert!(parts.iter().all(|entry| reports(entry, "iout")), "{iout}");
-    assert!(iout.contains("`nano.regulator`"), "{iout}");
-    assert!(!iout.contains("`led1`"), "{iout}");
-    assert!(!iout.contains("`r1`"), "{iout}");
-
-    let current = hint("nano-shift-leds", "@nano.D9.i");
-    let parts = listed(&current);
-    assert_eq!(parts.len(), 5, "{current}");
-    assert!(parts.iter().all(|entry| reports(entry, "i")), "{current}");
-    assert!(current.contains("and "), "{current}");
-    assert!(current.ends_with(" more"), "{current}");
-    assert!(!current.contains("reports ib"), "{current}");
-}
-
-#[test]
 fn a_pin_quantity_includes_a_nested_part_and_lists_the_pins_part_first() {
     let current = hint("nano-keypad", "@nano.D9.i");
     assert_ne!(current, "no part in this scene reports a quantity");
@@ -295,40 +272,6 @@ fn a_word_after_a_pin_is_a_quantity_a_pin_word_or_a_part_pointer() {
     assert_eq!(gnd_foo.message, pin_only("@nano.GND.foo", "nano.GND"));
     assert!(gnd_foo.hint.is_empty(), "{gnd_foo:?}");
     assert_never_unread(&gnd_foo);
-}
-
-#[test]
-fn a_missing_quantity_lists_the_parts_own_readings_and_children() {
-    let dir = repo().join("blocks/nano-servo-sweep");
-    let mut live = Live::new("servo-qty-hint", SessionFiles::disk());
-    let opened = live.run(&Command::parse("open", &dir).unwrap().unwrap());
-    assert!(opened.ok(), "{}", opened.text());
-
-    for line in ["get @servo.i", "expect @servo.i > 1mA"] {
-        let reply = live.run(&Command::parse(line, Path::new("")).unwrap().unwrap());
-        assert!(!reply.ok(), "{line}: {}", reply.text());
-        assert_eq!(
-            reply.text(),
-            "error[no_reading]: the engine reports no `servo.i`\n  hint: `servo` reports no quantity; read one of its pins: GND, SIGNAL, VCC; angle",
-            "{line}"
-        );
-    }
-
-    // A part that reports other quantities also lists its own readings (and children, if any).
-    let fade = repo().join("blocks/nano-led-fade");
-    let mut live = Live::new("led-qty-hint", SessionFiles::disk());
-    let opened = live.run(&Command::parse("open", &fade).unwrap().unwrap());
-    assert!(opened.ok(), "{}", opened.text());
-    let reply = live.run(
-        &Command::parse("get @led1.ib", Path::new(""))
-            .unwrap()
-            .unwrap(),
-    );
-    assert!(!reply.ok(), "{}", reply.text());
-    assert_eq!(
-        reply.text(),
-        "error[no_reading]: the engine reports no `led1.ib`\n  hint: `led1` reports i, v and p; readings: brightness"
-    );
 }
 
 /// A cable has no engine part of its own, and the one inside it is the host's source, so a

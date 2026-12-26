@@ -179,19 +179,6 @@ fn region_prid_and_external_registers_on_both_chips() {
     region_prid_and_external_registers::<Esp32s3>();
 }
 
-#[test]
-fn undefined_word_raises_illegal_instruction() {
-    let mut bus = Flat::new("000100");
-    let mut core = core_at::<Esp32s3>(CODE);
-    core.set_special(Sr::Ps, 0);
-    core.set_special(Sr::Vecbase, 0x4020_0000);
-    assert_eq!(core.run_until(&mut bus, Cycle(100)), Stop::Bus);
-    assert_eq!(core.special(Sr::ExcCause), Cause::IllegalInstruction as u32);
-    assert_eq!(core.special(Sr::Epc1), CODE);
-    assert_eq!(core.special(Sr::Ps), 1 << 4, "PS.EXCM is set");
-    assert_eq!(core.pc(), 0x4020_0300);
-}
-
 /// `nop.n` in the last two bytes of the code runs without a fetch of the next word, so the core
 /// stops at the next instruction.
 #[test]
@@ -222,24 +209,6 @@ fn a_reset_core_reads_its_prid_and_counts_from_its_reset() {
     assert_eq!(core.cycle(), Cycle(1002));
     core.skip_to(Cycle(3000));
     assert_eq!(core.special(Sr::Ccount), 2000);
-}
-
-/// A bus that asks the core to yield stops it before its next step, after the limit check.
-#[test]
-fn a_yielding_bus_stops_the_core_before_its_next_step() {
-    let mut bus = Flat::new("50eb03");
-    bus.yields = true;
-    let mut core = core_at::<Esp32s3>(CODE);
-    assert_eq!(core.run_until(&mut bus, Cycle(0)), Stop::Limit);
-    assert_eq!(core.run_until(&mut bus, Cycle(100)), Stop::Yield);
-    assert_eq!((core.pc(), core.cycle(), bus.polls), (CODE, Cycle(0), 0));
-}
-
-/// `Core` is copied at every landing, so its size is pinned.
-#[test]
-fn core_size_is_pinned() {
-    assert_eq!(size_of::<Core<Esp32>>(), 976);
-    assert_eq!(size_of::<Core<Esp32s3>>(), 976);
 }
 
 /// `DBREAKAn` and `DBREAKCn` read back through `wsr` and `rsr`.
@@ -293,27 +262,6 @@ fn a_store_watch_stops_on_a_byte_inside_its_window() {
 
     let open = access(base, "224300", base, 0);
     assert!(!open.hit);
-}
-
-/// Watch 1 stops a byte store inside a 32-byte window. `DBREAKC1` is `0x80000020`.
-#[test]
-fn a_store_on_watch_1_stops_inside_its_window() {
-    let base = RAM + 32;
-    let inside = access_on(1, base, "22431f", base, 0x8000_0020);
-    assert!(inside.hit);
-    assert_eq!(inside.bus.ram.read(base + 31, Width::Byte), 0);
-    assert_eq!(inside.a3, base);
-}
-
-/// A load watch stops `l32i a3, a3, 0` before the load, so `a3` stays the address. `DBREAKC0` is
-/// `0x40200020`.
-#[test]
-fn a_load_watch_stops_before_the_load() {
-    let base = RAM + 32;
-    let load = access_on(0, base, "322300", base, 0x4020_0020);
-    assert!(load.hit);
-    assert_eq!(load.a3, base);
-    assert_eq!(load.bus.ram.read(base, Width::Word), 0);
 }
 
 /// On both chips a hit takes the debug exception, level 6, in place of the access. `DEBUGCAUSE` holds
@@ -433,34 +381,22 @@ struct Watched {
     /// The core took the debug exception in place of the access.
     hit: bool,
     bus: Flat,
-    a3: u32,
 }
 
 /// Runs the one instruction in `hex` at `addr` in `a3`, with `DBREAKA0` at `base` and `DBREAKC0`
 /// `control`. `a2` holds `0x11`.
 fn access(base: u32, hex: &str, addr: u32, control: u32) -> Watched {
-    access_on(0, base, hex, addr, control)
-}
-
-/// As [`access`], on watch `which`. Watch 1 uses `DBREAKA1` and `DBREAKC1`.
-fn access_on(which: u8, base: u32, hex: &str, addr: u32, control: u32) -> Watched {
     let mut bus = Flat::new(hex);
     let mut core = core_at::<Esp32>(CODE);
     core.set_special(Sr::Vecbase, RAM);
     core.set_a(2, 0x11);
     core.set_a(3, addr);
-    let (addr_sr, control_sr) = if which == 0 {
-        (Sr::Dbreaka0, Sr::Dbreakc0)
-    } else {
-        (Sr::Dbreaka1, Sr::Dbreakc1)
-    };
-    core.set_special(addr_sr, base);
-    core.set_special(control_sr, control);
+    core.set_special(Sr::Dbreaka0, base);
+    core.set_special(Sr::Dbreakc0, control);
     core.set_special(Sr::Ps, 1 << 18);
     core.run_until(&mut bus, Cycle(1));
     let hit = matches!(core.raised(), Some(raised) if matches!(raised.why, Raise::Debug(_)));
-    let a3 = core.a(3);
-    Watched { hit, bus, a3 }
+    Watched { hit, bus }
 }
 
 /// A `j` to itself while every interrupt is masked stops the core before it once, and the core

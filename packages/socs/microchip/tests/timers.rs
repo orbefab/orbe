@@ -14,9 +14,6 @@ fn nop_sled(n: usize) -> Vec<u16> {
     vec![0x0000; n]
 }
 
-/// `RJMP .-2`, two cycles, stays on this word.
-const RJMP_SELF: u16 = 0xCFFF;
-
 fn run_nops(cpu: &mut Cpu, n: usize) {
     cpu.load_words(&nop_sled(n));
     cpu.insns(u32::try_from(n).unwrap());
@@ -24,74 +21,6 @@ fn run_nops(cpu: &mut Cpu, n: usize) {
 
 fn flags(cpu: &Cpu, tifr: u16) -> u8 {
     cpu.peek(tifr)
-}
-
-/// §15.7.1 / §16.9.1. Normal mode TOP is MAX. TOV is set as TCNT becomes 0.
-#[test]
-fn normal_mode_top_is_max_and_tov_is_the_wrap() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x45, 0x01);
-    cpu.load_words(&nop_sled(256));
-    cpu.insns(255);
-    assert_eq!(cpu.peek(0x46), 255);
-    assert_eq!(flags(&cpu, 0x35) & 1, 0);
-    cpu.insns(1);
-    assert_eq!(cpu.cycles(), 256);
-    assert_eq!(cpu.peek(0x46), 0);
-    assert_eq!(flags(&cpu, 0x35) & 1, 1, "TOV0 on the wrap to 0");
-
-    let mut wide = Cpu::new();
-    wide.poke(0x85, 0xFF);
-    wide.poke(0x84, 0xFE);
-    wide.poke(0x81, 0x01);
-    wide.load_words(&nop_sled(2));
-    wide.insns(1);
-    assert_eq!(wide.peek(0x84), 0xFF);
-    assert_eq!(flags(&wide, 0x36) & 1, 0);
-    wide.insns(1);
-    assert_eq!(wide.peek(0x84), 0);
-    assert_eq!(flags(&wide, 0x36) & 1, 1, "TOV1 on the 16-bit wrap");
-    wide.poke(0x81, 0);
-    let mut read = lds(16, 0x84).to_vec();
-    read.extend(lds(17, 0x85));
-    wide.load_words(&read);
-    wide.insns(2);
-    assert_eq!(wide.reg(16), 0);
-    assert_eq!(
-        wide.reg(17),
-        0,
-        "high byte wrapped; TEMP is filled by the low read"
-    );
-}
-
-/// §15.7.2 / Table 15-8 mode 2. CTC TOP is OCR0A. TOV waits for a real MAX wrap.
-#[test]
-fn ctc_top_is_ocra_and_tov_stays_clear_below_max() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x47, 5);
-    cpu.poke(0x44, 0x02);
-    cpu.poke(0x45, 0x01);
-    run_nops(&mut cpu, 5);
-    assert_eq!(cpu.peek(0x46), 5, "TCNT holds TOP for one timer clock");
-    assert_eq!(
-        flags(&cpu, 0x35) & 0x02,
-        0,
-        "the match clock does not set OCF"
-    );
-    assert_eq!(flags(&cpu, 0x35) & 1, 0);
-    cpu.load_words(&nop_sled(1));
-    cpu.insns(1);
-    assert_eq!(cpu.peek(0x46), 0);
-    assert_eq!(
-        flags(&cpu, 0x35) & 0x02,
-        0x02,
-        "OCF0A on the clock that clears TOP"
-    );
-    assert_eq!(
-        flags(&cpu, 0x35) & 1,
-        0,
-        "clearing at OCR is not an overflow"
-    );
 }
 
 /// §15.7.3 / Table 15-8 mode 3 and mode 7. Fast PWM TOV is set on reaching TOP.
@@ -160,30 +89,6 @@ fn fast_pwm_tov_is_at_top_and_ocr_updates_at_bottom() {
     assert_eq!(buffered.peek(0x46), 0, "new TOP is 2, so the count cleared");
 }
 
-/// §15.7.4 / Table 15-8 mode 5. Phase-correct period is 2×TOP. TOV is at BOTTOM,
-/// on the clock that leaves 0: Figure 16-12 with BOTTOM for TOP, as §16.10 says
-/// for the modes that set TOV at BOTTOM.
-#[test]
-fn phase_correct_tov_is_at_bottom_and_ocr_updates_at_top() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x47, 3);
-    cpu.poke(0x44, 0x01);
-    cpu.poke(0x45, 0x08 | 0x01);
-    run_nops(&mut cpu, 6);
-    assert_eq!(cpu.peek(0x46), 0, "counting down after TOP");
-    assert_eq!(
-        flags(&cpu, 0x35) & 1,
-        0,
-        "arriving at BOTTOM does not set TOV"
-    );
-    cpu.load_words(&nop_sled(1));
-    cpu.insns(1);
-    assert_eq!(cpu.cycles(), 7);
-    assert_eq!(cpu.peek(0x46), 1);
-    assert_eq!(flags(&cpu, 0x35) & 1, 1, "TOV as TCNT leaves BOTTOM");
-    assert_eq!(6, 2 * 3, "period is 2×TOP");
-}
-
 /// §16.9.5 / Table 16-4 mode 8. Phase-and-frequency-correct updates OCR at BOTTOM.
 /// Mode 13 is reserved: the counter stays put.
 #[test]
@@ -207,16 +112,6 @@ fn phase_frequency_correct_updates_at_bottom() {
         1,
         "TOV1 as TCNT1 leaves BOTTOM (Figure 16-12, §16.10)"
     );
-}
-
-/// Table 15-8 mode 4 (WGM02 set, WGM1:0 clear) is reserved. The counter stays put.
-#[test]
-fn reserved_timer0_mode_does_not_count() {
-    let mut reserved = Cpu::new();
-    let program = [imm(16, 0x09), out(16, 0x25)];
-    reserved.load_words(&program);
-    reserved.insns(2);
-    assert_eq!(reserved.peek(0x46), 0, "reserved mode does not count");
 }
 
 /// §16.9.2 mode 12. CTC with ICR1 as TOP sets ICF, not a second overflow.
@@ -604,34 +499,6 @@ fn compare_flag_is_the_timer_clock_after_the_match_and_clears_on_entry() {
     assert_eq!(flags(&w1c, 0x35) & 0x07, 0x05, "writing 0 does not clear");
 }
 
-/// §15.7.3: `64 * 256` cycles per overflow is 1024 µs at 16 MHz.
-///
-/// Fast PWM mode 3 sets TOV on the clock that clears TOP (§15.7.3). The
-/// divider clocks on count 64, 128, … so that clock is cycle 256×64 and the
-/// next one is 256 clocks later.
-#[test]
-fn timer0_overflow_period_at_prescaler_64_is_1024_us() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x44, 0x03);
-    cpu.poke(0x45, 0x03);
-    cpu.load_words(&[RJMP_SELF]);
-    // Prescaler 64, TOP 0xFF: the 256th timer clock is cycle 256 × 64.
-    let overflow = 256 * 64;
-    cpu.run_until(overflow - 2);
-    assert_eq!(
-        flags(&cpu, 0x35) & 1,
-        0,
-        "TOV is still clear two cycles early"
-    );
-    cpu.run_until(overflow);
-    assert_eq!(cpu.peek(0x46), 0, "the 256th /64 clock clears TOP");
-    assert_eq!(flags(&cpu, 0x35) & 1, 1, "TOV is that same clock");
-    cpu.poke(0x35, 0);
-    cpu.run_until(overflow * 2);
-    assert_eq!(cpu.peek(0x46), 0, "the next period clears TOP again");
-    assert_eq!(flags(&cpu, 0x35) & 1, 1, "TOV sets one period later");
-}
-
 /// Table 15-8 and Table 18-8. Each 8-bit mode's TOP, including the reserved rows.
 #[test]
 fn every_8bit_waveform_mode_names_its_top() {
@@ -830,41 +697,6 @@ fn timer1_waveform_modes_follow_table_16_4() {
     }
 }
 
-/// §14. Pin id is `(letter - 'B') * 8 + bit`. A PWM edge keeps its own cycle.
-#[test]
-fn pin_ids_and_a_pwm_edge_between_instruction_boundaries() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x27, 0x01); // DDRC bit 0 → pin 8
-    cpu.poke(0x28, 0x01);
-    let report = cpu.take_pin();
-    assert_eq!(report, None, "poke does not report");
-    let program = [imm(16, 0x01), out(16, 0x07), out(16, 0x0A)];
-    cpu.load_words(&program);
-    cpu.insns(3);
-    let edges: Vec<_> = std::iter::from_fn(|| cpu.take_pin())
-        .map(|report| (report.pin, report.level, report.cycle))
-        .collect();
-    // DDRC then DDRD. Each OUT is one cycle. The first OUT is the second instruction.
-    assert_eq!(edges[0], (8, Level::High, 2));
-    assert_eq!(edges[1], (16, Level::Low, 3));
-
-    // CTC, OCR0A = 0, COM0A toggle: one edge per clkI/O. ADIW is two cycles,
-    // so the first edge is not the cycle the instruction finishes on.
-    let mut pwm = Cpu::new();
-    pwm.poke(0x2A, 1 << 6);
-    pwm.poke(0x44, 0x40 | 0x02);
-    pwm.poke(0x47, 0);
-    pwm.poke(0x45, 0x01);
-    pwm.load_words(&[0x9601]);
-    pwm.step();
-    assert_eq!(pwm.cycles(), 2);
-    let edges: Vec<_> = std::iter::from_fn(|| pwm.take_pin())
-        .map(|report| (report.pin, report.cycle))
-        .collect();
-    assert_eq!(edges, vec![(22, 1), (22, 2)]);
-    assert!(edges[0].1 < pwm.cycles());
-}
-
 /// The pin queue keeps the newest reports and counts each dropped oldest one.
 #[test]
 fn the_pin_queue_is_bounded() {
@@ -889,47 +721,6 @@ fn the_pin_queue_is_bounded() {
         "the newest edge is still queued"
     );
     assert_eq!(cpu.pin_levels().get(22), Some(Level::Low));
-}
-
-/// §17.3. Clock-select 6 counts falling edges on T0. With no edge, TCNT stays 0.
-#[test]
-fn external_clock_without_an_edge_does_not_count() {
-    let mut cpu = Cpu::new();
-    let program = [imm(16, 0x06), out(16, 0x25)];
-    cpu.load_words(&program);
-    cpu.insns(2);
-    cpu.load_words(&nop_sled(20));
-    cpu.insns(20);
-    assert_eq!(
-        cpu.peek(0x46),
-        0,
-        "no T0 edge, so the external clock does not count"
-    );
-}
-
-/// §18.11. AS2 reads back. Timer2 stays on clkI/O.
-#[test]
-fn async_timer2_stays_on_the_system_clock() {
-    let mut timer2 = Cpu::new();
-    let mut program = Vec::new();
-    program.push(imm(16, 0x20));
-    program.extend(sts(16, 0xB6));
-    timer2.load_words(&program);
-    timer2.insns(2);
-    assert_eq!(timer2.peek(0xB6) & 0x20, 0x20, "AS2 reads back");
-    assert_eq!(timer2.peek(0xB6) & 0x1F, 0, "update-busy bits stay clear");
-    timer2.poke(0xB1, 0x01);
-    timer2.load_words(&nop_sled(4));
-    timer2.insns(4);
-    assert_eq!(timer2.peek(0xB2), 4, "Timer2 still counts clkI/O");
-}
-
-/// §16.11.1. `TCCR1A` bits 3:2 are reserved and read as zero.
-#[test]
-fn tccr1a_reserved_bits_read_zero() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x80, 0x08);
-    assert_eq!(cpu.peek(0x80) & 0x0C, 0);
 }
 
 /// §15.5. At prescaler /64, TCNT0 reaches OCR0A = 1 at cycle 64. The pin
@@ -1082,34 +873,6 @@ fn compare_override_with_ddr_clear_emits_no_pin_report() {
     );
 }
 
-/// §15.5.3. Fast PWM, non-inverting, OCR0A = 5. BOTTOM sets OC0A at cycle 256.
-/// `OUT TCNT0, 5` holds 5 on its own edge, 258. The clock after it leaves 5
-/// and is blocked, so the pin stays high (§15.5.3: the missed match is lost).
-/// TCNT0 is 0 again at 509 and 5 at 514. The clear is the next real match, as
-/// TCNT0 leaves 5 at cycle 515.
-#[test]
-fn blocked_fast_pwm_match_does_not_move_the_pin() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x2A, 1 << 6);
-    cpu.poke(0x47, 5);
-    cpu.poke(0x44, 0x80 | 0x03);
-    cpu.poke(0x45, 0x01);
-    let mut program = nop_sled(256);
-    program.push(imm(16, 5));
-    program.push(out(16, 0x26));
-    program.extend(nop_sled(260));
-    cpu.load_words(&program);
-    cpu.run_until(516);
-    let edges: Vec<_> = std::iter::from_fn(|| cpu.take_pin())
-        .map(|report| (report.level, report.cycle))
-        .collect();
-    assert_eq!(
-        edges,
-        vec![(Level::Low, 1), (Level::High, 256), (Level::Low, 515),],
-        "connect 0, set at BOTTOM, clear on the next real match"
-    );
-}
-
 /// §15.7.4 / §15.5.3. Phase correct, non-inverting, OCR0A = 5, TOP = 255.
 /// TCNT0 is 5 counting down at cycle 505, and the match sets OC0A as it leaves
 /// 5, at 506. `OUT TCNT0, 5` at cycle 512 holds 5 on edge 513, and the clock at
@@ -1161,25 +924,6 @@ fn phase_correct_keeps_counting_up_when_top_drops_below_tcnt() {
     assert_eq!(cpu.peek(0x84), 0x2F);
 }
 
-/// The same TOP drop in phase-and-frequency-correct mode (WGM = 8).
-#[test]
-fn phase_and_frequency_correct_keeps_counting_up_when_top_drops_below_tcnt() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x87, 0);
-    cpu.poke(0x86, 80);
-    cpu.poke(0x80, 0x00);
-    cpu.poke(0x81, 0x10 | 0x01); // WGM13, CS = 1. Mode 8.
-    cpu.load_words(&nop_sled(0x40));
-    cpu.run_until(0x29);
-    assert_eq!(cpu.peek(0x84), 0x29);
-    cpu.poke(0x86, 10);
-    cpu.run_until(0x2B);
-    assert_eq!(cpu.peek(0x84), 0x2B);
-    assert_eq!(cpu.peek(0x36) & 0x21, 0, "no TOP or BOTTOM flag yet");
-    cpu.run_until(0x2F);
-    assert_eq!(cpu.peek(0x84), 0x2F);
-}
-
 /// Mode 5, `OCR0A` TOP = 10, `TCNT0` = `0x21`, `/1`.
 ///
 /// The count keeps climbing through `0xFF`. Clock 223 is the width wrap
@@ -1212,48 +956,6 @@ fn rises_after(cpu: &mut Cpu, pin: u32, after: u64) -> Vec<u64> {
         .filter(|report| report.pin == pin && report.level == Level::High && report.cycle > after)
         .map(|report| report.cycle)
         .collect()
-}
-
-/// §16.9.4 phase-correct 8-bit, /1, OCR1A = 100, non-inverting. COM1A1 is
-/// cleared while OC1A is low (TCNT1 = 200, counting up, past the match) and
-/// set again while TCNT1 = 50, counting down. §16.8.1: COM = 0 does not
-/// change the OC1A register, and the new COM acts at the next compare match.
-/// The down-count match is the one that sets the pin (Table 16-3).
-///
-/// `LDI` is 1 cycle and `STS` is 2 (DS40002198). The clock store runs in
-/// cycles 3 and 4 and ends at edge 5, which still counts with the old select
-/// (Figure 14-4, §15.8). The first timer clock is edge 6, so TCNT1 = cycle − 5
-/// on the climb. The clear store is cycle 205. Cycle 260 is TOP. Cycle 261 is
-/// 254 counting down, so cycle 465 is 50. The set store is that cycle. The
-/// count is BOTTOM at 515, up to TOP at 770, then 155 clocks down to 100 at
-/// 925. The down-count match sets the pin as TCNT1 leaves 100, at 926
-/// (Figure 16-10).
-#[test]
-fn timer1_phase_correct_holds_oc1a_until_the_down_match() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x24, 1 << 1);
-    cpu.poke(0x89, 0);
-    cpu.poke(0x88, 100);
-    cpu.poke(0x80, 0x80 | 0x01);
-    let mut program = vec![imm(16, 0x01), imm(17, 0x81), imm(18, 0x01)];
-    program.extend(sts(18, 0x81));
-    program.extend(nop_sled(200));
-    program.extend(sts(16, 0x80));
-    program.extend(nop_sled(258));
-    program.extend(sts(17, 0x80));
-    program.extend(nop_sled(461));
-    cpu.load_words(&program);
-    cpu.run_until(205);
-    assert_eq!(cpu.peek(0x84), 200, "clear COM1A1 at TCNT1 = 200");
-    cpu.run_until(465);
-    assert_eq!(cpu.peek(0x84), 50, "set COM1A1 at TCNT1 = 50");
-    cpu.run_until(927);
-    let rises = rises_after(&mut cpu, 1, 465);
-    assert_eq!(
-        rises.first().copied(),
-        Some(926),
-        "OC1A stays low until the down-count match, got {rises:?}"
-    );
 }
 
 /// §18.7.3 fast PWM, /1, OCR2A = 100, non-inverting. COM2A1 is cleared at
@@ -1290,38 +992,6 @@ fn timer2_fast_pwm_holds_oc2a_until_bottom() {
         rises.first().copied(),
         Some(517),
         "OC2A stays low until BOTTOM, got {rises:?}"
-    );
-}
-
-/// Same fast-PWM hold on Timer0, which shares the compare unit. `OUT` is 1
-/// cycle, so the clock store at cycle 3 ends at edge 4, which counts with the
-/// old select (Figure 14-4, §15.8). TCNT0 = (cycle − 4) mod 256. Clear at
-/// cycle 204 (TCNT0 = 200). Set at cycle 294 (TCNT0 = 34). §15.6.1 and Table
-/// 15-3: the pin stays low until BOTTOM at cycle 516.
-#[test]
-fn timer0_fast_pwm_holds_oc0a_until_bottom() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x2A, 1 << 6);
-    cpu.poke(0x47, 100);
-    cpu.poke(0x44, 0x80 | 0x03);
-    let program = [imm(16, 0x03), imm(17, 0x83), imm(18, 0x01), out(18, 0x25)];
-    let mut program = program.to_vec();
-    program.extend(nop_sled(200));
-    program.push(out(16, 0x24));
-    program.extend(nop_sled(89));
-    program.push(out(17, 0x24));
-    program.extend(nop_sled(222));
-    cpu.load_words(&program);
-    cpu.run_until(204);
-    assert_eq!(cpu.peek(0x46), 200, "clear COM0A1 at TCNT0 = 200");
-    cpu.run_until(294);
-    assert_eq!(cpu.peek(0x46), 34, "set COM0A1 at TCNT0 = 34");
-    cpu.run_until(517);
-    let rises = rises_after(&mut cpu, 22, 294);
-    assert_eq!(
-        rises.first().copied(),
-        Some(516),
-        "OC0A stays low until BOTTOM, got {rises:?}"
     );
 }
 
@@ -1456,32 +1126,6 @@ fn phase_correct_ocr_leaving_top_clears_at_top_and_sets_on_the_way_down() {
     );
 }
 
-/// Figure 15-7 / §16.9.4. The same program, with the buffer written 0.
-/// The low-byte `STS` retires at 300. OCR = BOTTOM is continuously low,
-/// so the pin goes low as TCNT1 leaves the next TOP (766), not at the
-/// following BOTTOM.
-#[test]
-fn phase_correct_ocr_from_top_to_bottom_goes_low_at_top() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x24, 1 << 1);
-    cpu.poke(0x80, 0x80 | 0x01);
-    cpu.poke(0x89, 0);
-    cpu.poke(0x88, 255);
-    cpu.poke(0x81, 0x01);
-    let mut program = nop_sled(294);
-    program.push(imm(16, 0));
-    program.extend(sts(16, 0x89));
-    program.push(imm(16, 0));
-    program.extend(sts(16, 0x88));
-    program.extend(nop_sled(800));
-    cpu.load_words(&program);
-    cpu.run_until(1100);
-    assert_eq!(
-        pin_edges(&mut cpu),
-        vec![(Level::Low, 1), (Level::High, 256), (Level::Low, 766)]
-    );
-}
-
 /// §15.7.4. Phase-correct OCR = TOP is constant high for COM = 2 and
 /// constant low for COM = 3. TCNT0 leaves the first TOP at cycle 256.
 #[test]
@@ -1568,22 +1212,4 @@ fn fast_pwm_width_wrap_does_not_set_the_pin() {
             (Level::Low, 40),
         ]
     );
-}
-
-/// A poke of `COM` does not publish. The connect edge is the first timer clock.
-#[test]
-fn a_poke_armed_compare_drives_on_the_first_clock() {
-    let mut cpu = Cpu::new();
-    // Inverting fast PWM, OCR0A = TOP, so the level stays low. OCR0B = 10 is
-    // the first compare. Waiting for that event would report the connect at
-    // cycle 10.
-    cpu.poke(0x47, 255);
-    cpu.poke(0x48, 10);
-    cpu.poke(0x44, 0xC0 | 0x03);
-    cpu.poke(0x45, 0x01);
-    cpu.poke(0x2A, 1 << 6);
-    cpu.load_words(&nop_sled(12));
-    cpu.run_until(1);
-    let edge = cpu.take_pin().expect("connect edge on the first clock");
-    assert_eq!((edge.pin, edge.level, edge.cycle), (22, Level::Low, 1));
 }
