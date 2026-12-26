@@ -188,23 +188,12 @@ fn no_command_prints_a_control_or_format_character_a_project_wrote() {
         "open\nexpect @\u{1b}[31mled\u{202e} off\n",
     );
     write(&root.join("tests/b.test"), "bogus\u{1b}[31m\u{202e}\n");
-    // A registry source whose part folder is named with the same characters.
-    let src = root.join("src");
-    write(
-        &src.join("registry.jsonc"),
-        "{ \"format\": 1, \"name\": \"@x\" }\n",
-    );
-    write(
-        &src.join("parts/a\u{1b}[31mb\u{202e}/part.jsonc"),
-        &part("ab", &[]),
-    );
-    let runs: [&[&str]; 8] = [
+    let runs: [&[&str]; 7] = [
         &["check"],
         &["check", "--nets"],
         &["test", "tests/a.test"],
         &["test", "--verbose", "tests/a.test"],
         &["test", "tests/b.test"],
-        &["registry", "build", "src", "out"],
         &["open", "scene.jsonc"],
         &["check", "--json"],
     ];
@@ -253,7 +242,7 @@ fn mkfifo(path: &Path) {
 
 /// Each file in the project's `led-5mm` part, the `nano-board`'s firmware file, or a registry
 /// source, made a pipe or a link to `/dev/zero`. A read of a pipe waited for a writer for good,
-/// so `orbe check`, `add` and `registry build` hung, and a read of `/dev/zero` never
+/// so `orbe check`, `add` and a registry build hung, and a read of `/dev/zero` never
 /// ended and filled the memory. Every command now reads only files, never through a link to
 /// one outside the project, and opens none in a way that waits.
 #[test]
@@ -314,17 +303,15 @@ fn no_command_waits_on_a_pipe_or_reads_a_device_a_project_holds() {
         let at = tree.path().join("src").join(rel);
         let _ = fs::remove_file(&at);
         mkfifo(&at);
-        let (code, stdout, stderr) = run_within(
-            tree.path(),
-            &["registry", "build", "src", "out"],
-            Duration::from_secs(30),
-        );
-        assert!(
-            code.is_some_and(|code| code != 0),
-            "{rel}: {stdout}{stderr}"
-        );
-        assert!(stderr.contains("is not a file"), "{rel}: {stderr}");
+        let refused = refused_build(&tree.path().join("src"));
+        assert!(refused.contains("is not a file"), "{rel}: {refused}");
     }
+}
+
+/// What a registry build of `src` says when it refuses it.
+fn refused_build(src: &Path) -> String {
+    let built = orbe_registry::build(src);
+    built.err().expect("the build refuses it").to_string()
 }
 
 /// Copies the folder `from` to `to`, links as links.
@@ -343,9 +330,9 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// A registry source whose `parts/` or `registry.jsonc` is a link is refused, as a link inside
-/// a part's folder is, so `orbe registry build` reads nothing outside the source.
+/// a part's folder is, so the build reads nothing outside the source.
 #[test]
-fn registry_build_reads_nothing_through_a_linked_parts_folder_or_manifest() {
+fn a_registry_build_reads_nothing_through_a_linked_parts_folder_or_manifest() {
     for linked in ["parts", "registry.jsonc"] {
         let outer = tempfile::tempdir().unwrap();
         let away = outer.path().join("away");
@@ -367,14 +354,8 @@ fn registry_build_reads_nothing_through_a_linked_parts_folder_or_manifest() {
             fs::remove_file(&at).unwrap();
         }
         symlink(away.join(linked), &at).unwrap();
-        let (code, stdout, stderr) = run_within(
-            outer.path(),
-            &["registry", "build", "src", "out"],
-            Duration::from_secs(60),
-        );
-        assert_eq!(code, Some(1), "{linked}: {stdout}{stderr}");
-        assert!(stderr.contains("is a link"), "{linked}: {stderr}");
-        assert!(!outer.path().join("out").exists(), "{linked}");
+        let refused = refused_build(&src);
+        assert!(refused.contains("is a link"), "{linked}: {refused}");
     }
 }
 
@@ -511,7 +492,7 @@ fn sparse(path: &Path, bytes: u64) {
     fs::File::create(path).unwrap().set_len(bytes).unwrap();
 }
 
-/// Each file was read up to 256 MiB, but `orbe check` and `orbe registry build` held every file
+/// Each file was read up to 256 MiB, but `orbe check` and a registry build held every file
 /// they read, so a few large files that take no room on the disk filled the memory, and the
 /// run aborted when an allocation failed. One command now reads at most 256 MiB in all, and
 /// says so.
@@ -552,11 +533,10 @@ fn one_command_reads_at_most_its_budget_across_every_file() {
     for i in 0..6 {
         sparse(&src.join(format!("parts/p0/b{i}.bin")), big);
     }
-    let (code, stdout, stderr) = capped(root, &["registry", "build", "src", "out"]);
-    assert_eq!(code, Some(3), "{stdout}{stderr}");
+    let refused = refused_build(&src);
     assert!(
-        stderr.contains("past 256 MiB, the most orbe reads in one command"),
-        "{stdout}{stderr}"
+        refused.contains("past 256 MiB, the most orbe reads in one command"),
+        "{refused}"
     );
 }
 

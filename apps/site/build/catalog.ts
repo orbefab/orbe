@@ -1,4 +1,4 @@
-// Reads the registry `orbe registry build` wrote into what the pages render from, and draws each
+// Reads the registry `orbe-registry`'s tool wrote into what the pages render from, and draws each
 // part's scene with orbe-wasm's `partScene`. Runs in Node, at build time only.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +33,7 @@ export interface Catalog {
   readonly record: (name: string, version: string) => ItemRecord | undefined;
 }
 
-/** The catalog in a registry folder `orbe registry build` wrote. */
+/** The catalog in a registry folder `orbe-registry`'s tool wrote. */
 export function readCatalog(dir: string): Catalog {
   const read = (path: string) => JSON.parse(readFileSync(join(dir, path), "utf8")) as unknown;
   const index = read("index.json") as { format: number; name: string; items: readonly IndexRow[] };

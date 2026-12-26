@@ -1,6 +1,6 @@
 //! What a hand needs to build a scene, each fact by the name the scene gives it: which hole
 //! each leg goes in and how to tell the legs apart, each wire with both ends and its colour,
-//! the rails, the power, and what loads the program. `orbe facts` prints them. It orders no
+//! the rails, the power, and what loads the program. `orbe sheet` prints them. It orders no
 //! step. Every fact comes from the scene, the part files and the parts' anchors.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +22,7 @@ const JUMPERS: [&str; 6] = [
 ];
 
 /// The colour a scene's jumper number `index`, from 0, is drawn in when the scene sets none.
-/// The viewer, the pictures and `orbe facts` all take it from here.
+/// The viewer, the pictures and `orbe sheet` all take it from here.
 pub fn jumper_colour(index: usize) -> &'static str {
     JUMPERS[index % JUMPERS.len()]
 }
