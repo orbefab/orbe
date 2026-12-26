@@ -27,9 +27,10 @@
 //! the rail and the module on it. So the build gives the master a form, [`Feed`], that is above 0
 //! while the rail its regulator's input can give, as solved now, puts the line over the master's
 //! own threshold. An ATmega328P and an ESP32 read the line high only then, and an ATmega328P that
-//! waits for `SCL` holds `SDA` as it does on its edges. A transfer an ESP32-S3 starts while the
-//! form is at or below 0 moves its pads up to its STOP, as a bus on its edges does, so its lows
-//! load the rail and it reads the line that is left. A target reads its supply as solved, as ever,
+//! waits for `SCL` holds `SDA` as it does on its edges. While the form is at or
+//! below 0 an ESP32-S3 moves its pads, as a bus on its edges does, so its lows load the rail and it
+//! reads the line that is left. A transfer that began with a supply does so from its next `SCL`
+//! fall on, and one that began without stays on the pads up to its STOP. A target reads its supply as solved, as ever,
 //! and an ESP32-S3 reads each target's too, since a target that loses it forgets the byte it was
 //! in and lets go of `SDA`.
 //!

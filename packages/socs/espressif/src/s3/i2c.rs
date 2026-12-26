@@ -299,7 +299,8 @@ pub(crate) struct I2c {
     heard: Option<Heard>,
     /// The pads of SCL and SDA the bus last ran on.
     pads: [Option<u8>; 2],
-    /// The transfer moves a pair of pads the host armed, since the bus had no supply at its START.
+    /// The transfer moves a pair of pads the host armed, since the bus has no supply, or does from
+    /// its next SCL fall on while it still runs as records.
     unfed: bool,
 }
 
@@ -640,6 +641,23 @@ impl I2c {
         }
     }
 
+    /// Whether the pull-ups of its bus of records have a supply from now on. A transfer that loses
+    /// it goes on on the pads.
+    pub(crate) fn feed(&mut self, fed: bool) {
+        if self.records && self.run.is_some() {
+            self.unfed = !fed;
+        }
+    }
+
+    /// Takes a transfer whose bus lost its supply from records to the pads, both released, as SCL is
+    /// about to fall. No target there has heard its START, so none answers the rest of it.
+    fn leave_records(&mut self, gpio: &Gpio) {
+        self.set_records(false, gpio);
+        self.sda_out = true;
+        self.pending_start = false;
+        self.edges.clear();
+    }
+
     /// The end of the first record not reported yet.
     pub(crate) fn unreported_end(&self) -> Option<Tick> {
         self.outbox.get(self.reported).map(|out| out.end)
@@ -974,7 +992,7 @@ impl I2c {
                     }
                 }
                 if pulse || op.is_some() {
-                    self.unfed = pair.is_some() && records.is_none();
+                    self.unfed = pair.is_some_and(|armed| records.is_none() || !armed.fed);
                 }
                 if pulse {
                     self.start_pulses(now, records, gpio);
@@ -1511,6 +1529,9 @@ impl I2c {
                         return Ok(());
                     }
                     run.left -= 1;
+                }
+                if self.records && self.unfed {
+                    self.leave_records(gpio);
                 }
                 self.drive(at, self.scl, false, gpio);
                 match run.slot {

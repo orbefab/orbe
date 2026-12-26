@@ -2636,3 +2636,43 @@ fn a_target_that_lost_its_supply_lets_go_of_sda_on_a_bus_of_records() {
     assert_eq!(cut(0x76)[..2], [Start, Write(0xec)]);
     assert_ne!(cut(0x68)[..1], [Start]);
 }
+
+/// A transfer whose bus loses its supply goes on on the pads from the next SCL fall. Nobody there
+/// heard its START, so the byte gets no ACK.
+#[test]
+fn a_transfer_that_loses_its_supply_goes_on_on_the_pads() {
+    let hold = orbe_mcu::I2cHold {
+        min_low_ps: 300_001,
+        target_hold_ps: 300_000,
+    };
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    chip.hold_i2c(vec![(SCL_PAD, SDA_PAD)], hold);
+    arm(&mut chip);
+    poke(&mut chip, DATA, 0x00);
+    poke(&mut chip, COMD0, rstart());
+    poke(&mut chip, COMD0 + 4, write_cmd(1));
+    poke(&mut chip, COMD0 + 8, stop_cmd());
+    while !chip.soc.i2c[0].runs() {
+        let next = Tick(chip.now().0 + 1);
+        assert_eq!(chip.run_until(next), None);
+    }
+    // Two clocks into the byte.
+    let lost = Tick(chip.now().0 + cycles(1 + SETUP + 2 * CLOCK + 5));
+    assert_eq!(chip.run_until(lost), None);
+    chip.feed_i2c(false);
+    let low = |chip: &Esp32s3, pad| matches!(chip.drive(pad), PadDrive::Low);
+    let (mut falls, mut was_low) = (0, false);
+    while let Some(halt) = chip.run_until(c(60_000)) {
+        if let Halt::Moved(at) = halt {
+            assert!(at > lost);
+            falls += u32::from(low(&chip, SCL_PAD) && !was_low);
+            was_low = low(&chip, SCL_PAD);
+            chip.input(at, [(SCL_PAD, !was_low), (SDA_PAD, !low(&chip, SDA_PAD))]);
+        }
+    }
+    // The falls after the third to the ninth bit, the ACK's among them.
+    assert_eq!(falls, 7);
+    assert!(!low(&chip, SDA_PAD) && !low(&chip, SCL_PAD));
+    assert_eq!(word(&mut chip, INT_RAW) & NACK, NACK);
+    assert!(chip.take_i2c().is_empty());
+}

@@ -1552,11 +1552,14 @@ impl Esp32s3 {
         self.soc.i2c_armed = Some(Box::new(i2c::Armed { pads, hold, fed }));
     }
 
-    /// Says whether the pull-ups of the armed I2C buses have a supply from now on. What a port
-    /// starts while they have none moves its pads.
+    /// Says whether the pull-ups of the armed I2C buses have a supply from now on. While they have
+    /// none a port moves its pads, also for the rest of a transfer that began with one.
     pub fn feed_i2c(&mut self, fed: bool) {
         if let Some(armed) = &mut self.soc.i2c_armed {
             armed.fed = fed;
+        }
+        for port in &mut self.soc.i2c {
+            port.feed(fed);
         }
     }
 
