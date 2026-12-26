@@ -306,25 +306,22 @@ pub struct Sample {
 /// A screen's glass: `width` by `height` pixels of red, green, blue and alpha, a byte each, rows
 /// top to bottom and each row left to right, and how much of its full light it gives.
 ///
-/// Two glasses are equal when they are drawn from the same [`Source`] and give the same light.
-/// The pixels follow from the source, so a comparison never reads them.
+/// Two glasses are equal when they share their pixels and give the same light. [`Open::glass`]
+/// shares them for as long as none changes, so a comparison never reads them.
 #[derive(Clone, Debug)]
 pub struct Glass {
     pub kind: &'static str,
     pub width: u16,
     pub height: u16,
-    pub(crate) source: Source,
-    /// Shared with the samples before it while its source stays the same.
+    /// Shared with the samples before it while no pixel changes.
     pub rgba: Arc<[u8]>,
     /// From 0, dark, to 1, full, as [`orbe_engine::display::light`] gives it.
     pub light: f64,
 }
 
 impl Glass {
-    /// Whether `other` shows the same pixels: it is drawn from the same source.
     pub(crate) fn same_pixels(&self, other: &Glass) -> bool {
-        (self.kind, self.width, self.height, &self.source)
-            == (other.kind, other.width, other.height, &other.source)
+        Arc::ptr_eq(&self.rgba, &other.rgba)
     }
 }
 
@@ -336,16 +333,16 @@ impl PartialEq for Glass {
 
 /// What a glass is drawn from: the panel's state and its frame memory.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Source {
-    pub(crate) panel: Panel,
-    pub(crate) frame: FrameMemory,
+pub(super) struct Source {
+    panel: Panel,
+    frame: FrameMemory,
 }
 
 /// A frame memory, by the generation its panel model counts, or by its bytes for a kind that
 /// counts none. Each such kind's frame memory is a few hundred bytes, and an `st77916`'s, which
 /// is 259,200, has a generation.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum FrameMemory {
+enum FrameMemory {
     Generation(u64),
     Bytes(Vec<u8>),
 }
@@ -685,7 +682,9 @@ impl Open {
 
     /// What screen `k` of the channels shows now. The pixels are drawn only when the panel's
     /// state or its frame memory moved since the last glass of that screen, and are shared with
-    /// it otherwise, so a tick with no new frame copies and compares no pixels.
+    /// it otherwise, so a tick with no new frame copies and compares no pixels. They are shared
+    /// too when drawn again and none changed, as for a sketch that writes the same text in every
+    /// loop.
     fn glass(&self, k: usize, screen: &Screen) -> Glass {
         let display = self
             .engine
@@ -709,20 +708,23 @@ impl Open {
         }
         let rgba = match &drawn[k] {
             Some((before, rgba)) if *before == source => Arc::clone(rgba),
-            _ => {
-                let rgba: Arc<[u8]> = display.pixels().into();
-                drawn[k] = Some((source.clone(), Arc::clone(&rgba)));
-                rgba
+            last => {
+                let pixels = display.pixels();
+                match last {
+                    Some((_, rgba)) if **rgba == *pixels => Arc::clone(rgba),
+                    _ => pixels.into(),
+                }
             }
         };
-        Glass {
+        let glass = Glass {
             kind: source.panel.kind,
             width: source.panel.width,
             height: source.panel.height,
-            source,
-            rgba,
+            rgba: Arc::clone(&rgba),
             light,
-        }
+        };
+        drawn[k] = Some((source, rgba));
+        glass
     }
 
     /// A switch's contact at `now`: the state after every edge strictly before it.

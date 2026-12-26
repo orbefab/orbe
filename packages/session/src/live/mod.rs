@@ -63,8 +63,6 @@ pub(crate) use frame::WorldName;
 #[cfg(debug_assertions)]
 pub use frame::scenes_built;
 pub use frame::{Channels, FrameState, Glass, OpenWarning, Pace, Sample};
-#[cfg(test)]
-pub(crate) use frame::{FrameMemory, Source};
 pub(crate) use frame::{LiveParam, WorldQuantity};
 pub use network::NetworkLines;
 pub use step::{EDGES, EVENTS, Progress};
