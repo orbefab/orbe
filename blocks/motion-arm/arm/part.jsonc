@@ -1,0 +1,20 @@
+{
+  "format": 13,
+  "part": "arm",
+  "version": "0.1.0",
+  "title": "100 mm arm",
+  "license": "MIT OR Apache-2.0",
+  "weight": {
+    "material": "pla",
+    "fill": 0.5
+  },
+  "mounts": {
+    "tip": {
+      "at": [
+        100,
+        0,
+        4
+      ]
+    }
+  }
+}

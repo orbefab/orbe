@@ -1,0 +1,20 @@
+open
+step 500ms
+get @chassis.x
+get @chassis.z
+press @btn
+step 50ms
+release @btn
+get @motor.i
+get @nano.5V
+step 1000ms
+get @motor.i
+get @motor.rpm
+get @chassis.x
+get @rear.turn
+step 1500ms
+get @motor.i
+get @motor.rpm
+get @chassis.x
+get @chassis.z
+expect no diagnostics

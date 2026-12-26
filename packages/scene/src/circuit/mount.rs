@@ -57,6 +57,14 @@ enum Seat {
 }
 
 impl Mounted {
+    pub(super) fn target(&self) -> usize {
+        self.target
+    }
+
+    pub(super) fn offset(&self) -> &Frame {
+        &self.offset
+    }
+
     /// The joint this part sits on, when it hangs from a joint rather than a fixed mount.
     pub(super) fn on_joint(&self) -> Option<&str> {
         match &self.seat {
@@ -79,8 +87,9 @@ const AT_ORIGIN: Placement = Placement {
 };
 
 impl Circuit<'_> {
-    /// Places every part the scene mounts, with each joint at rest.
-    pub(super) fn mount(&mut self) {
+    /// Finds what each part the scene mounts hangs from, and places those that need no plugged
+    /// part's place, such as a breadboard on a cart.
+    pub(super) fn link_mounts(&mut self) {
         let project = self.project;
         let mut cache = Cache::default();
         for mount in &project.scene.mounts {
@@ -88,6 +97,19 @@ impl Circuit<'_> {
                 self.mounted.insert(inst, mounted);
             }
         }
+        let insts: Vec<usize> = self.mounted.keys().copied().collect();
+        for inst in insts {
+            if let Some(frame) = self.scene_frame(inst, &Pose::default(), &mut cache)
+                && let Some(mounted) = self.mounted.get_mut(&inst)
+            {
+                mounted.placement = frame.placement();
+            }
+        }
+    }
+
+    /// Places every part the scene mounts, with each joint at rest.
+    pub(super) fn mount(&mut self) {
+        let mut cache = Cache::default();
         // A part whose chain runs through a mount that failed has no frame, and that mount's
         // own finding says why.
         let rest = Pose::default();

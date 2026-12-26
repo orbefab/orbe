@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "block": "motion-cart",
+  "version": "0.1.0",
+  "title": "Trial, a cart that moves",
+  "summary": "A trial build whose pieces move.",
+  "board": "nano-board",
+  "tags": ["trial"],
+  "license": "MIT OR Apache-2.0"
+}

@@ -1263,6 +1263,7 @@ dependencies = [
  "libm",
  "orbe-engine",
  "orbe-model",
+ "orbe-motion",
  "orbe-scene",
  "orbe-scratch",
  "robust",

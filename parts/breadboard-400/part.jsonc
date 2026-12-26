@@ -7,6 +7,7 @@
   "summary": "Half-size solderless breadboard: 30 columns of two 5-hole strips across a center channel, and four 25-hole power rails.",
   "tags": ["breadboard", "prototyping", "solderless"],
   "license": "MIT OR Apache-2.0",
+  "weight": { "g": 40, "source": "estimate, a 400-hole board with its tape" },
   "docs": { "BusBoard BB400 datasheet, Rev 7": "https://www.busboard.com/documents/datasheets/BPS-DAT-(BB400)-Datasheet.pdf" },
   "real": { "generic": true, "maker": null, "number": null, "datasheet": "BusBoard BB400 datasheet, Rev 7" },
   "buy": [

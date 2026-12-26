@@ -53,7 +53,10 @@ enum Bound {
     Push,
     Within(f64),
     /// Friction: up to `mu` times the impulse of row `of`.
-    Share { mu: f64, of: usize },
+    Share {
+        mu: f64,
+        of: usize,
+    },
 }
 
 impl Own {
@@ -90,7 +93,10 @@ impl Own {
             let (at, facing) = match body.parent {
                 Some(p) => {
                     let (at, facing) = self.pose[p];
-                    (add(at, turn(&facing, body.at)), compose(&facing, &body.turn))
+                    (
+                        add(at, turn(&facing, body.at)),
+                        compose(&facing, &body.turn),
+                    )
                 }
                 None => (body.at, body.turn),
             };
@@ -108,12 +114,28 @@ impl Own {
             let (at, facing) = &self.pose[i];
             let (z, none) = (z_axis(facing), [0.0; 3]);
             match body.joint {
-                Joint::Turn { .. } => out.push(Motion { spin: z, line: none, about: *at }),
-                Joint::Slide { .. } => out.push(Motion { spin: none, line: z, about: *at }),
+                Joint::Turn { .. } => out.push(Motion {
+                    spin: z,
+                    line: none,
+                    about: *at,
+                }),
+                Joint::Slide { .. } => out.push(Motion {
+                    spin: none,
+                    line: z,
+                    about: *at,
+                }),
                 Joint::Loose => {
                     let unit = crate::math::IDENTITY;
-                    out.extend(unit.map(|line| Motion { spin: none, line, about: *at }));
-                    out.extend(unit.map(|spin| Motion { spin, line: none, about: *at }));
+                    out.extend(unit.map(|line| Motion {
+                        spin: none,
+                        line,
+                        about: *at,
+                    }));
+                    out.extend(unit.map(|spin| Motion {
+                        spin,
+                        line: none,
+                        about: *at,
+                    }));
                 }
             }
         }
@@ -141,7 +163,11 @@ impl Own {
             let k = self.first[i];
             let still = [[0.0; 3]; 3];
             let [spin, spin_up, up] = if matches!(body.joint, Joint::Loose) {
-                [[self.v[k + 3], self.v[k + 4], self.v[k + 5]], [0.0; 3], [0.0; 3]]
+                [
+                    [self.v[k + 3], self.v[k + 4], self.v[k + 5]],
+                    [0.0; 3],
+                    [0.0; 3],
+                ]
             } else {
                 let [w, dw, a] = body.parent.map_or(still, |p| carried[p]);
                 let r = body.parent.map_or([0.0; 3], |p| sub(*at, self.pose[p].0));
@@ -186,14 +212,22 @@ impl Own {
             if friction > 0.0 && body.joint.freedoms() == 1 {
                 let mut j = vec![0.0; n];
                 j[k] = 1.0;
-                rows.push(Row { j, target: 0.0, bound: Bound::Within(friction * dt) });
+                rows.push(Row {
+                    j,
+                    target: 0.0,
+                    bound: Bound::Within(friction * dt),
+                });
             }
             if let Some([low, high]) = body.joint.range() {
                 for (sign, gap) in [(1.0, self.q[k] - low), (-1.0, high - self.q[k])] {
                     if gap + sign * self.v[k] * dt < 0.05 {
                         let mut j = vec![0.0; n];
                         j[k] = sign;
-                        rows.push(Row { j, target: toward(gap), bound: Bound::Push });
+                        rows.push(Row {
+                            j,
+                            target: toward(gap),
+                            bound: Bound::Push,
+                        });
                     }
                 }
             }
@@ -215,14 +249,25 @@ impl Own {
                     }
                     let of = rows.len();
                     let j = self.row(motions, i, p, plane.normal);
-                    rows.push(Row { j, target: toward(gap), bound: Bound::Push });
+                    rows.push(Row {
+                        j,
+                        target: toward(gap),
+                        bound: Bound::Push,
+                    });
                     let across = [0.0, 1.0, 0.0];
                     let across = sub(across, scale(plane.normal, dot(across, plane.normal)));
                     let across = scale(across, 1.0 / norm(across));
                     for along in [across, cross(across, plane.normal)] {
                         let j = self.row(motions, i, p, along);
-                        let bound = Bound::Share { mu: plane.friction, of };
-                        rows.push(Row { j, target: 0.0, bound });
+                        let bound = Bound::Share {
+                            mu: plane.friction,
+                            of,
+                        };
+                        rows.push(Row {
+                            j,
+                            target: 0.0,
+                            bound,
+                        });
                     }
                 }
             }
@@ -242,7 +287,11 @@ impl Own {
                     }
                 }
                 let target = -RECOVER * dot(sub(a, b), along) / dt;
-                rows.push(Row { j, target, bound: Bound::Free });
+                rows.push(Row {
+                    j,
+                    target,
+                    bound: Bound::Free,
+                });
             }
         }
         rows
@@ -281,7 +330,10 @@ fn impulses(rows: &[Row], answers: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
     let between: Vec<Vec<f64>> = (rows.iter())
         .map(|row| answers.iter().map(|answer| along(&row.j, answer)).collect())
         .collect();
-    let wanted: Vec<f64> = rows.iter().map(|row| row.target - along(&row.j, v)).collect();
+    let wanted: Vec<f64> = rows
+        .iter()
+        .map(|row| row.target - along(&row.j, v))
+        .collect();
     let mut hits = vec![0.0; rows.len()];
     for _ in 0..MOST_SWEEPS {
         let (mut moved, mut most) = (0.0_f64, 0.0_f64);

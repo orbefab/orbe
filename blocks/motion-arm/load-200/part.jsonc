@@ -1,0 +1,11 @@
+{
+  "format": 13,
+  "part": "load-200",
+  "version": "0.1.0",
+  "title": "200 g steel load",
+  "license": "MIT OR Apache-2.0",
+  "weight": {
+    "material": "steel"
+  },
+  "mounts": {}
+}

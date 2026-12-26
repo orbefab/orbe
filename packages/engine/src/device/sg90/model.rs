@@ -298,7 +298,11 @@ impl Device for Sg90 {
         let amps = match self.supply_mv {
             None => 0.0,
             Some(mv) if let Some(amps) = self.loaded => {
-                if mv >= FLOOR_MV { amps } else { IDLE_A }
+                if mv >= FLOOR_MV {
+                    amps
+                } else {
+                    IDLE_A
+                }
             }
             Some(_) if self.moving => RUN_A,
             Some(_) => IDLE_A,

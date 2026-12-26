@@ -72,10 +72,18 @@ pub fn quaternion(m: &M3) -> [f64; 4] {
     let (i, w) = [m[0][0], m[1][1], m[2][2], trace]
         .into_iter()
         .enumerate()
-        .fold((0, f64::MIN), |best, (i, v)| if v > best.1 { (i, v) } else { best });
+        .fold(
+            (0, f64::MIN),
+            |best, (i, v)| if v > best.1 { (i, v) } else { best },
+        );
     let mut q = [0.0; 4];
     if i == 3 {
-        q = [m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1], 1.0 + w];
+        q = [
+            m[2][1] - m[1][2],
+            m[0][2] - m[2][0],
+            m[1][0] - m[0][1],
+            1.0 + w,
+        ];
     } else {
         let (j, k) = ((i + 1) % 3, (i + 2) % 3);
         q[i] = 1.0 + m[i][i] - m[j][j] - m[k][k];

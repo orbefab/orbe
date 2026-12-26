@@ -21,6 +21,7 @@ use crate::units::{self, Unit};
 
 const SCENE_KEYS: &[&str] = &[
     "format", "$schema", "parts", "wires", "layout", "ground", "nets", "sim", "world", "network",
+    "motion",
 ];
 /// Part `format` values this binary reads. A format names the shape of a part file, and every
 /// value here names the same one. Before a format named shape only, a format rose with each new
@@ -455,6 +456,8 @@ pub(crate) struct Scene {
     pub(crate) world: Vec<Ambient>,
     /// The room's Wi-Fi, when the scene has one.
     pub(crate) network: Option<crate::network::Network>,
+    /// What moves, when the scene says so.
+    pub(crate) motion: Option<crate::motion::Motion>,
 }
 
 /// A world quantity the scene sets: its value at t = 0, then each step's time and value.
@@ -634,11 +637,13 @@ pub(crate) fn decode_scene(
         max_step_ps: DEFAULT_MAX_STEP_PS,
         world: Vec::new(),
         network: None,
+        motion: None,
     };
     for prop in props {
         let value = &prop.value;
         match prop.key.as_str() {
             "format" | "$schema" | "layout" => {}
+            "motion" if preview::OPEN => {}
             "network" => scene.network = crate::network::decode(value, out),
             "parts" => scene.comp.parts = decode_instances(value, out),
             "wires" => scene.comp.wires = decode_wires(sources, value, out),
@@ -656,6 +661,9 @@ pub(crate) fn decode_scene(
     }
     if let Some(layout) = root.get("layout") {
         (scene.plugs, scene.mates, scene.mounts) = decode_layout(layout, &scene.comp, true, out);
+    }
+    if preview::OPEN {
+        scene.motion = crate::motion::decode(root, out);
     }
     Some(scene)
 }
@@ -704,6 +712,10 @@ pub(crate) fn decode_part(
         {
             shape::check(value, value_shape, Some(&prop.key), out);
             mechanics::decode(prop, &mut part.mech, out);
+            continue;
+        }
+        // The catalog's parts say theirs, so every build passes over them.
+        if matches!(prop.key.as_str(), "weight" | "wheel") && !preview::OPEN {
             continue;
         }
         let Some((_, value_shape)) = shape::PART.iter().find(|(k, _)| *k == prop.key) else {
@@ -1242,7 +1254,9 @@ fn decode_layout(
         return (plugs, mates, mounts);
     };
     let keys: &[&str] = match (scene, preview::OPEN) {
-        (true, true) => &["at", "rotate", "on", "mate", "mount"],
+        (true, true) => &[
+            "at", "rotate", "on", "mate", "mount", "turns", "slides", "loose", "gear",
+        ],
         (true, false) => &["at", "rotate", "on", "mate"],
         (false, _) => &["at", "rotate"],
     };
@@ -1352,6 +1366,8 @@ fn decode_layout(
                     let mount = mechanics::decode_mount(&prop.key, &prop.value, field, out);
                     mounts.extend(mount);
                 }
+                (key, true)
+                    if preview::OPEN && crate::motion::PLACE.iter().any(|(k, _)| *k == key) => {}
                 ("mount", false) if preview::OPEN => out.push(
                     Code::Layout,
                     field.key_span,

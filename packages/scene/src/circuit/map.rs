@@ -30,6 +30,24 @@ pub struct RefMap {
     pub network: Option<crate::network::NetworkMap>,
 }
 
+impl RefMap {
+    /// Gives the parts of a moving body the readings that say where they are.
+    pub(super) fn moves(&mut self, body: &orbe_motion::Body) {
+        let turns = matches!(body.joint, orbe_motion::Joint::Turn { .. });
+        for piece in &body.parts {
+            let Some(part) = self.parts.get_mut(&piece.name) else {
+                continue;
+            };
+            let turn = (turns && piece.name == body.name).then_some("turn");
+            for what in ["x", "y", "z"].into_iter().chain(turn) {
+                let of = what.to_string();
+                let reading = Reading { of, above: None };
+                part.readings.entry(what.into()).or_insert(reading);
+            }
+        }
+    }
+}
+
 /// A warning a part accepts about its own design, or the scene accepts on one of its parts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapAccept {

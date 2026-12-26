@@ -1,0 +1,26 @@
+{
+  "format": 13,
+  "part": "axle",
+  "version": "0.1.0",
+  "title": "4 mm steel axle",
+  "license": "MIT OR Apache-2.0",
+  "weight": {
+    "material": "steel"
+  },
+  "mounts": {
+    "left": {
+      "at": [
+        0,
+        0,
+        42
+      ]
+    },
+    "right": {
+      "at": [
+        0,
+        0,
+        -50
+      ]
+    }
+  }
+}

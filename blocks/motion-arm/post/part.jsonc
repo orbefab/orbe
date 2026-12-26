@@ -1,0 +1,25 @@
+{
+  "format": 13,
+  "part": "post",
+  "version": "0.1.0",
+  "title": "Servo post",
+  "license": "MIT OR Apache-2.0",
+  "weight": {
+    "material": "pla",
+    "fill": 0.5
+  },
+  "mounts": {
+    "servo": {
+      "at": [
+        0,
+        0,
+        130
+      ],
+      "rotate": [
+        90,
+        0,
+        0
+      ]
+    }
+  }
+}

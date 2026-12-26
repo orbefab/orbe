@@ -1,0 +1,60 @@
+// A cart on two axles carries its own circuit. A press runs the motor, which is geared 20 to 1 to
+// the rear axle, and the cart rolls along the floor and up a ramp.
+{
+  "format": 4,
+  "parts": {
+    "chassis": { "type": "./chassis" },
+    "rear": { "type": "./axle" },
+    "front": { "type": "./axle" },
+    "rl": { "type": "./wheel" },
+    "rr": { "type": "./wheel" },
+    "fl": { "type": "./wheel" },
+    "fr": { "type": "./wheel" },
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/cart.ino.hex" },
+    "bat": { "type": "battery-aa-4x" },
+    "motor": { "type": "dc-motor-rf300fa" },
+    "q1": { "type": "nmos-irlz44n-to220" },
+    "d1": { "type": "diode-1n4007" },
+    "r_gate": { "type": "resistor-axial", "resistance": "220" },
+    "r_pull": { "type": "resistor-axial", "resistance": "10k" },
+    "btn": { "type": "tactile-switch-6mm" },
+  },
+  "layout": {
+    "chassis": { "at": [0, 0, 33], "loose": true },
+    "rear": { "mount": "chassis.rear", "turns": { "friction": 0.5 }, "gear": { "motor": "motor", "ratio": 20 } },
+    "front": { "mount": "chassis.front", "turns": { "friction": 0.5 } },
+    "rl": { "mount": "rear.left" },
+    "rr": { "mount": "rear.right" },
+    "fl": { "mount": "front.left" },
+    "fr": { "mount": "front.right" },
+    "bb": { "mount": "chassis.board" },
+    "bat": { "mount": "chassis.pack" },
+    "motor": { "mount": "chassis.motor" },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "q1": { "on": { "gate": "bb.f22" } }, // drain in f23, source in f24
+    "d1": { "on": { "anode": "bb.g23" } }, // cathode in g27
+    "r_gate": { "on": { "a": "bb.i18" } }, // b in i22, the gate's strip
+    "r_pull": { "on": { "a": "bb.j22" } }, // b in j26
+    "btn": { "on": { "a": "bb.f30" }, "rotate": [0, 0, 90] }, // a in column 30, b in 28
+  },
+  "motion": {
+    "ground": [{ "floor": 0, "grip": 0.8 }, { "ramp": 10, "x": 600, "grip": 0.8 }],
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["bb.j4", "bb.j18", { "color": "#f28c1c" }], // D9 to r_gate.a
+    ["bb.j12", "bb.Z13", { "color": "#161616" }], // Nano GND to the - rail
+    ["bb.h24", "bb.Z23", { "color": "#161616" }], // q1.source to GND
+    ["bb.i26", "bb.Z26", { "color": "#161616" }], // r_pull.b to GND
+    ["bb.j27", "bb.Y27", { "color": "#d12b2b" }], // d1.cathode to the 6 V rail
+    ["bat.pos", "bb.Y29", { "color": "#d12b2b" }], // 6 V pack + to the Y rail
+    ["bat.neg", "bb.Z29", { "color": "#161616" }], // 6 V pack - to the Z rail
+    ["motor.+", "bb.Y20", { "color": "#d12b2b" }],
+    ["motor.-", "bb.h23", { "color": "#2e6fd1" }], // motor - to q1.drain
+    ["bb.Y17", "bb.W17", { "color": "#d12b2b" }], // 6 V across to the W rail
+    ["bb.a15", "bb.W15", { "color": "#d12b2b" }], // VIN from the pack
+    ["bb.a28", "bb.a14", { "color": "#161616" }], // btn.b to GND
+    ["bb.g11", "bb.j30"], // D2 to btn.a
+  ],
+}

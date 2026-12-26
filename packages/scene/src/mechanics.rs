@@ -63,6 +63,8 @@ pub(crate) const PART: &[(&str, Shape)] = &[
     ("mounts", Shape::Map(&MOUNT)),
     ("keepouts", Shape::Map(&KEEPOUT)),
     ("fit", Shape::Word(&["mesh"])),
+    ("weight", crate::motion::WEIGHT),
+    ("wheel", crate::motion::WHEEL),
 ];
 
 /// What a part file says of its mechanics.
@@ -75,6 +77,8 @@ pub(crate) struct Mechanics {
     /// The id in the `part` of a file a scene names by path, such as `case` for `./case`, which
     /// names its model `case/case.glb`.
     pub(crate) model: Option<String>,
+    pub(crate) weight: Option<crate::motion::Weight>,
+    pub(crate) wheel: Option<crate::motion::Wheel>,
 }
 
 /// A frame in the part's frame where a screw or another part attaches. Its +Z points out of
@@ -100,6 +104,8 @@ pub(crate) fn decode(prop: &Prop, mech: &mut Mechanics, out: &mut Findings) {
     match prop.key.as_str() {
         "mounts" => mech.mounts = entries.iter().filter_map(|e| mount(e, out)).collect(),
         "keepouts" => mech.keepouts = entries.iter().filter_map(|e| keepout(e, out)).collect(),
+        "weight" => mech.weight = crate::motion::weight(&prop.value, out),
+        "wheel" => mech.wheel = crate::motion::wheel(&prop.value),
         "fit" if prop.value.str() == Some("mesh") => mech.fit = Some(prop.value.span),
         _ => {}
     }

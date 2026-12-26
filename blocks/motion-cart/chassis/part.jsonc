@@ -1,0 +1,73 @@
+{
+  "format": 13,
+  "part": "chassis",
+  "version": "0.1.0",
+  "title": "Cart plate",
+  "license": "MIT OR Apache-2.0",
+  "weight": {
+    "material": "pla",
+    "fill": 0.5
+  },
+  "mounts": {
+    "rear": {
+      "at": [
+        -55,
+        0,
+        -8
+      ],
+      "rotate": [
+        -90,
+        0,
+        0
+      ]
+    },
+    "front": {
+      "at": [
+        55,
+        0,
+        -8
+      ],
+      "rotate": [
+        -90,
+        0,
+        0
+      ]
+    },
+    "board": {
+      "at": [
+        32,
+        0,
+        4
+      ],
+      "rotate": [
+        0,
+        0,
+        90
+      ]
+    },
+    "motor": {
+      "at": [
+        -38,
+        0,
+        -26
+      ],
+      "rotate": [
+        0,
+        0,
+        90
+      ]
+    },
+    "pack": {
+      "at": [
+        -32,
+        0,
+        4
+      ],
+      "rotate": [
+        0,
+        0,
+        90
+      ]
+    }
+  }
+}

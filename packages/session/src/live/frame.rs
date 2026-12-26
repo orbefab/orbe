@@ -51,6 +51,10 @@ pub struct Channels {
     /// Each servo, by its reading `"of": "angle"`. A frame's `horn_deg` follows this.
     #[cfg_attr(test, schemars(with = "Vec<crate::Ref>"))]
     pub horns: Vec<String>,
+    /// Trial: each part that moves. A frame's `pieces` follows this.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, schemars(with = "Vec<crate::Ref>"))]
+    pub pieces: Vec<String>,
     /// Each screen part, by its reading `"of": "screen"`. Absent when the scene has none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, schemars(with = "Vec<crate::Ref>"))]
@@ -289,6 +293,8 @@ pub struct Sample {
     pub pixels: Vec<[u8; 3]>,
     /// Each servo's shaft angle in degrees, per `channels.horns`.
     pub horns: Vec<f64>,
+    /// Trial: each moving part's place in mm, then its turn as `[x, y, z, w]`.
+    pub pieces: Vec<[f64; 7]>,
     /// What each screen's glass shows.
     pub screens: Vec<Glass>,
     /// Each declared world quantity's value from `t_ps` on, or from where its last `set` lands
@@ -591,6 +597,10 @@ impl Open {
                 bound.screens.push(Screen { engine, backlight });
             }
         }
+        bound.names.pieces = (self.engine.moving().iter())
+            .flat_map(|rig| rig.pieces())
+            .map(|(name, ..)| format!("@{name}"))
+            .collect();
         let touch: Vec<String> = self
             .refs
             .parts
@@ -775,6 +785,15 @@ impl Open {
                 .horns
                 .iter()
                 .map(|engine| self.angle_of(engine))
+                .collect(),
+            pieces: (self.engine.moving().iter())
+                .flat_map(|rig| rig.pieces())
+                .map(|(_, [x, y, z], [i, j, k, w])| {
+                    let near = |v: f64, by: f64| libm::round(v * by) / by;
+                    let mm = |v: f64| near(v * 1e3, 1e3);
+                    let part = |v: f64| near(v, 1e6);
+                    [mm(x), mm(y), mm(z), part(i), part(j), part(k), part(w)]
+                })
                 .collect(),
             screens: bound
                 .screens

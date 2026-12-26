@@ -1,0 +1,20 @@
+{
+  "format": 13,
+  "part": "wheel",
+  "version": "0.1.0",
+  "title": "50 mm wheel",
+  "license": "MIT OR Apache-2.0",
+  "weight": {
+    "material": "pla",
+    "fill": 0.5
+  },
+  "mounts": {},
+  "wheel": {
+    "radius": 25,
+    "at": [
+      0,
+      0,
+      4
+    ]
+  }
+}

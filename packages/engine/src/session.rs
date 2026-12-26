@@ -717,7 +717,8 @@ impl Session {
             .transpose()
             .map_err(fail)?;
         let breakpoints = Breakpoints::new(&circuit.netlist, transient.stop);
-        let moving = crate::motion::Moving::new(&circuit, &columns).expect("a scene checks its pieces");
+        let moving =
+            crate::motion::Moving::new(&circuit, &columns).expect("a scene checks its pieces");
         let ranges = Ranges::start(&stores, &start.iterate.solution);
         let accepted = Accepted {
             at: Time::ZERO,
@@ -1620,9 +1621,9 @@ impl Session {
         self.actives.horn_degrees(part, self.now())
     }
 
-    /// Trial: each moving piece as it stood at the last tick.
-    pub fn pieces(&self) -> Vec<orbe_motion::Reading> {
-        (self.moving.as_ref()).map_or_else(Vec::new, |moving| moving.rig.readings())
+    /// Trial: what moves, as it stood at the last tick. `None` when nothing does.
+    pub fn moving(&self) -> Option<&orbe_motion::Rig> {
+        self.moving.as_ref().map(|moving| &moving.rig)
     }
 
     /// The LED chain `part` as it stands after the last accepted step, which is its colours at
@@ -1881,8 +1882,8 @@ impl Session {
                 .range(Time::from_ps(from.at.as_ps() + 1)..)
                 .next()
                 .map_or(breakpoint, |(&at, _)| at.min(breakpoint));
-            let declared = (self.moving.as_ref())
-                .map_or(declared, |moving| moving.next().min(declared));
+            let declared =
+                (self.moving.as_ref()).map_or(declared, |moving| moving.next().min(declared));
             let clipped = plan.clip(from.at, declared);
             let limit = Time::from_ps(from.at.as_ps() + clipped);
             let near = std::mem::take(&mut first)

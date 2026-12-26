@@ -35,6 +35,7 @@ strsim.workspace = true
 toml.workspace = true
 orbe-engine.workspace = true
 orbe-model.workspace = true
+orbe-motion.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true

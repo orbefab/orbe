@@ -77,6 +77,14 @@ pub(super) enum Bound {
         op: Op,
         value: f64,
     },
+    /// `@lid.turn > 60deg` or `@cart.x > 200mm`, where a moving piece is.
+    Moves {
+        path: String,
+        what: String,
+        op: Op,
+        value: f64,
+        unit: Unit,
+    },
     /// `@pixel rgb(255,0,0)`, every LED of the part's chain.
     Color {
         label: String,
@@ -179,6 +187,14 @@ pub(super) enum Bound {
         want: String,
         contains: bool,
     },
+}
+
+/// The unit of a moving piece's reading.
+pub(super) fn moves_in(what: &str) -> Unit {
+    match what {
+        "turn" => Unit::Degree,
+        _ => Unit::Metre,
+    }
 }
 
 impl Open {
@@ -651,6 +667,28 @@ impl Open {
                             value: amount.value,
                         });
                     }
+                    Target::Moves { path, what } => {
+                        let unit = moves_in(&what);
+                        if amount.unit != unit {
+                            return Err(Error::new(
+                                Code::NoReading,
+                                format!(
+                                    "{r} is in {}, not {}",
+                                    unit.as_str(),
+                                    amount.unit.as_str()
+                                ),
+                                "write a turn in deg and a place in mm, such as `120mm`"
+                                    .to_string(),
+                            ));
+                        }
+                        return Ok(Bound::Moves {
+                            path,
+                            what,
+                            op: *op,
+                            value: amount.value,
+                            unit,
+                        });
+                    }
                     Target::Param { .. } => {
                         return Err(Error::new(
                             Code::NoReading,
@@ -861,6 +899,20 @@ impl Open {
                 (
                     op.holds(seen, *value),
                     format!("{label} = {} deg", number_beside(seen, *value)),
+                )
+            }
+            Bound::Moves {
+                path,
+                what,
+                op,
+                value,
+                unit,
+            } => {
+                let seen = self.moves(path, what);
+                let shown = number_beside(seen, *value);
+                (
+                    op.holds(seen, *value),
+                    format!("{path}.{what} = {shown} {}", unit.as_str()),
                 )
             }
             Bound::Color {

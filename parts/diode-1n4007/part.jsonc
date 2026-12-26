@@ -7,6 +7,7 @@
   "summary": "1 A, 1000 V rectifier in DO-41, with its leads bent to 10.16 mm (0.4 inch) for a breadboard. The band marks the cathode.",
   "tags": ["diode", "rectifier", "flyback", "reverse protection", "through-hole"],
   "license": "MIT OR Apache-2.0",
+  "weight": { "g": 0.35, "source": "estimate, a DO-41 package" },
   "docs": { "Vishay 1N4001, Document Number 88503, Revision 29-Apr-2020": "https://www.vishay.com/docs/88503/1n4001.pdf" },
   "real": { "maker": "Vishay", "number": "1N4007", "datasheet": "Vishay 1N4001, Document Number 88503, Revision 29-Apr-2020" },
   "buy": [

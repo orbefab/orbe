@@ -1,7 +1,7 @@
 //! A model between the circuit and the solver: what each drive's electrical side did over a tick
 //! becomes torque on its joint, and the joint's motion becomes what the drive asks next.
 
-use crate::math::quaternion;
+use crate::math::{V3, compose, quaternion, turn};
 use crate::{Drive, DriveKind, Engine, Joint, Model, Push, Solver, own};
 
 /// Tower Pro's SG90 page gives 1.8 kgf*cm of stall torque at 4.8 V.
@@ -33,7 +33,10 @@ const STALLED_S: f64 = 1.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum In {
     /// The angle the pulses ask for, or none while they are idle, and the supply.
-    Servo { command_deg: Option<f64>, volts: f64 },
+    Servo {
+        command_deg: Option<f64>,
+        volts: f64,
+    },
     /// The winding's mean current.
     Motor { amps: f64 },
 }
@@ -41,9 +44,15 @@ pub enum In {
 /// What a drive asks of the circuit until the next tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Out {
-    Servo { deg: f64, amps: f64, stalled: bool },
+    Servo {
+        deg: f64,
+        amps: f64,
+        stalled: bool,
+    },
     /// The motor's own shaft speed.
-    Motor { rad_s: f64 },
+    Motor {
+        rad_s: f64,
+    },
 }
 
 /// One body for a page or a test.
@@ -120,7 +129,11 @@ impl Rig {
                         };
                         // The bridge drives for a share of the time and brakes for the rest.
                         let share = on.abs();
-                        let brakes = if share > 0.0 { NM_PER_A * V_PER_RAD_S / OHM } else { 0.0 };
+                        let brakes = if share > 0.0 {
+                            NM_PER_A * V_PER_RAD_S / OHM
+                        } else {
+                            0.0
+                        };
                         let winding = (on * volts - V_PER_RAD_S * v) / OHM;
                         amps[k] += (winding * on).max(0.0) / f64::from(self.model.steps);
                         let slow = share > 0.999 && v.abs() < STALLED_RAD_S;
@@ -132,14 +145,20 @@ impl Rig {
                             inertia: SERVO_INERTIA,
                         }
                     }
-                    (DriveKind::Motor { ratio, constant, inertia, friction }, In::Motor { amps }) => {
-                        Push {
-                            torque: ratio * constant * amps,
-                            damping: 0.0,
-                            friction: ratio.abs() * friction,
-                            inertia: ratio * ratio * inertia,
-                        }
-                    }
+                    (
+                        DriveKind::Motor {
+                            ratio,
+                            constant,
+                            inertia,
+                            friction,
+                        },
+                        In::Motor { amps },
+                    ) => Push {
+                        torque: ratio * constant * amps,
+                        damping: 0.0,
+                        friction: ratio.abs() * friction,
+                        inertia: ratio * ratio * inertia,
+                    },
                     _ => unreachable!("each drive takes its own kind of input"),
                 };
                 self.torque[drive.body] = push[drive.body].torque - push[drive.body].damping * v;
@@ -166,6 +185,34 @@ impl Rig {
                 }
             })
             .collect()
+    }
+
+    /// Each scene part's name, place in metres and turn in the scene.
+    pub fn pieces(&self) -> impl Iterator<Item = (&str, V3, [f64; 4])> {
+        self.model.bodies.iter().enumerate().flat_map(|(i, body)| {
+            let (at, own) = self.solver.pose(i);
+            body.parts.iter().map(move |piece| {
+                let moved = turn(&own, piece.at);
+                let place = [0, 1, 2].map(|k| at[k] + moved[k]);
+                (
+                    piece.name.as_str(),
+                    place,
+                    quaternion(&compose(&own, &piece.turn)),
+                )
+            })
+        })
+    }
+
+    /// `x`, `y` or `z` of a part in metres, or the `turn` in degrees of one that turns.
+    pub fn value(&self, part: &str, what: &str) -> Option<f64> {
+        if what == "turn" {
+            let i = self.model.bodies.iter().position(|b| b.name == part)?;
+            return Some(self.solver.joint(i)[0].to_degrees());
+        }
+        let axis = ["x", "y", "z"].iter().position(|name| *name == what)?;
+        self.pieces()
+            .find(|(name, ..)| *name == part)
+            .map(|(_, at, _)| at[axis])
     }
 
     pub fn readings(&self) -> Vec<Reading> {

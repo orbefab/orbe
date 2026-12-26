@@ -23,7 +23,11 @@ enum Shaft {
     /// The active chip's slot.
     Servo(usize),
     /// Its current's column, and that column's integral at the last tick.
-    Motor { part: PartId, column: usize, integral: f64 },
+    Motor {
+        part: PartId,
+        column: usize,
+        integral: f64,
+    },
 }
 
 impl Moving {
@@ -35,24 +39,36 @@ impl Moving {
         let rig = Rig::new(model.clone())?;
         let shafts = (rig.drives().iter())
             .map(|drive| {
-                let named = |(_, part): &(PartId, &crate::netlist::Part)| part.name.as_str() == drive.part;
+                let named =
+                    |(_, part): &(PartId, &crate::netlist::Part)| part.name.as_str() == drive.part;
                 let (id, part) = (circuit.netlist.parts().find(named))
                     .ok_or_else(|| format!("no part `{}` drives anything", drive.part))?;
                 match (drive.kind, &part.model) {
                     (DriveKind::Servo { .. }, Model::Chip(crate::netlist::Chip::Sg90(_))) => {
-                        let slot = circuit.actives.iter().position(|chip| chip.part == Some(id));
+                        let slot = circuit
+                            .actives
+                            .iter()
+                            .position(|chip| chip.part == Some(id));
                         Ok(Shaft::Servo(slot.expect("a servo is an active chip")))
                     }
                     (DriveKind::Motor { .. }, Model::DcMotor(_)) => {
                         let column = columns.index(&Ref::Quantity(part.name.clone(), Quantity::I));
                         let column = column.expect("a motor's current has a column");
-                        Ok(Shaft::Motor { part: id, column, integral: 0.0 })
+                        Ok(Shaft::Motor {
+                            part: id,
+                            column,
+                            integral: 0.0,
+                        })
                     }
                     _ => Err(format!("`{}` is no drive of that kind", drive.part)),
                 }
             })
             .collect::<Result<_, String>>()?;
-        Ok(Some(Moving { rig, shafts, last: Time::ZERO }))
+        Ok(Some(Moving {
+            rig,
+            shafts,
+            last: Time::ZERO,
+        }))
     }
 
     pub(crate) fn next(&self) -> Time {
@@ -77,10 +93,14 @@ impl Moving {
                     command_deg: actives.shaft_command(*slot),
                     volts: circuit.actives[*slot].samples[0].at(x),
                 },
-                Shaft::Motor { column, integral, .. } => {
+                Shaft::Motor {
+                    column, integral, ..
+                } => {
                     let through = integrals[*column];
                     let before = std::mem::replace(integral, through);
-                    In::Motor { amps: (through - before) / span }
+                    In::Motor {
+                        amps: (through - before) / span,
+                    }
                 }
             })
             .collect();

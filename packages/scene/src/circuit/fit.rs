@@ -77,6 +77,12 @@ pub(super) struct Tri {
     p: [[f64; 3]; 3],
 }
 
+impl Tri {
+    pub(super) fn corners(&self) -> [[f64; 3]; 3] {
+        self.p
+    }
+}
+
 /// An oriented box: `axis` is three unit directions, `half` their extents from `centre`.
 #[derive(Clone, Copy)]
 pub(super) struct Obb {

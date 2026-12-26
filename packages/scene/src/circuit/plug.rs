@@ -439,7 +439,9 @@ impl Circuit<'_> {
             );
             return None;
         }
-        let Some(board_at) = placement(written) else {
+        // A board on a mount sits where its mount does, so what plugs in goes along with it.
+        let carried = self.mounted.get(&board).map(|mounted| mounted.placement);
+        let Some(board_at) = carried.or_else(|| placement(written)) else {
             self.out.push(
                 Code::Layout,
                 plug.hole.span,

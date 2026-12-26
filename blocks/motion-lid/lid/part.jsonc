@@ -1,0 +1,20 @@
+{
+  "format": 13,
+  "part": "lid",
+  "version": "0.1.0",
+  "title": "Lid",
+  "license": "MIT OR Apache-2.0",
+  "weight": {
+    "material": "pla",
+    "fill": 0.5
+  },
+  "mounts": {
+    "lug": {
+      "at": [
+        35,
+        -4,
+        18
+      ]
+    }
+  }
+}

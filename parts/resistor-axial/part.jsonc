@@ -6,6 +6,7 @@
   "summary": "Carbon-film resistor with leads bent to 10.16 mm (0.4 inch) for a breadboard. Set its resistance.",
   "tags": ["resistor", "passive", "through-hole", "pull-up", "pull-down", "current limit"],
   "license": "MIT OR Apache-2.0",
+  "weight": { "g": 0.2, "source": "estimate, a quarter-watt resistor" },
   "docs": { "Yageo CFR-25": null }, // no URL checked yet, so this part fails the real-object check
   "real": { "generic": true, "maker": "Yageo", "number": "CFR-25", "datasheet": "Yageo CFR-25" },
   "buy": [

@@ -160,6 +160,8 @@ pub enum Unit {
     Degree,
     /// A shaft speed in revolutions per minute, as `3000rpm`.
     Rpm,
+    /// Where a piece is, as `120mm`.
+    Metre,
 }
 
 impl Unit {
@@ -171,6 +173,7 @@ impl Unit {
             Unit::Hertz => "Hz",
             Unit::Degree => "deg",
             Unit::Rpm => "rpm",
+            Unit::Metre => "m",
         }
     }
 
@@ -182,6 +185,7 @@ impl Unit {
             Unit::Hertz,
             Unit::Degree,
             Unit::Rpm,
+            Unit::Metre,
         ]
         .into_iter()
         .find(|u| u.as_str() == text)

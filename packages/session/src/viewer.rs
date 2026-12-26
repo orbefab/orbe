@@ -156,6 +156,9 @@ pub(crate) struct FrameMessage<'a> {
     /// The shaft angle in degrees, per `channels.horns`. Absent when the scene has no servo.
     #[serde(skip_serializing_if = "Option::is_none")]
     horn_deg: Option<&'a [f64]>,
+    /// Trial: each moving part's place in mm and turn, per `channels.pieces`.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pieces: &'a [[f64; 7]],
     /// Per `channels.screens`, the glass of each screen that shows something new since the
     /// previous frame, else null. Absent when no screen changed. The first frame a page gets
     /// carries every screen.
@@ -855,6 +858,7 @@ impl Feed {
             led_a,
             switches: &sample.switches,
             pixel_rgb: &sample.pixels,
+            pieces: &sample.pieces,
             horn_deg: (!sample.horns.is_empty()).then_some(sample.horns.as_slice()),
             screens: screens(self.last.as_ref(), &sample),
             screen_light: (!light.is_empty()).then_some(light.as_slice()),
@@ -1098,6 +1102,7 @@ mod tests {
             switches: vec![],
             pixels: vec![],
             horns: vec![],
+            pieces: vec![],
             screens: vec![],
             world: vec![],
             params: vec![],

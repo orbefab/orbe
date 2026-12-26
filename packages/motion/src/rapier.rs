@@ -71,7 +71,10 @@ impl Rapier {
                     Contact::Point(p) => ColliderBuilder::ball(5e-4).translation(vec(*p)),
                     // Rapier's cylinder stands along Y.
                     Contact::Rim { at, radius } => ColliderBuilder::cylinder(1e-3, *radius)
-                        .position(pose(*at, &[[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])),
+                        .position(pose(
+                            *at,
+                            &[[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
+                        )),
                 };
                 let shape = (shape.density(0.0).friction(1e3))
                     .friction_combine_rule(CoefficientCombineRule::Min)
@@ -80,7 +83,9 @@ impl Rapier {
             }
             let free = match body.joint {
                 Joint::Turn { .. } => Some((JointAxesMask::LOCKED_REVOLUTE_AXES, JointAxis::AngX)),
-                Joint::Slide { .. } => Some((JointAxesMask::LOCKED_PRISMATIC_AXES, JointAxis::LinX)),
+                Joint::Slide { .. } => {
+                    Some((JointAxesMask::LOCKED_PRISMATIC_AXES, JointAxis::LinX))
+                }
                 Joint::Loose => None,
             };
             joints.push(free.and_then(|(locked, axis)| {
@@ -106,7 +111,12 @@ impl Rapier {
                 .local_anchor2(vec(pin.at_b));
             world.insert_impulse_joint(of(pin.a), of(pin.b), joint);
         }
-        Rapier { model: model.clone(), world, bodies, joints }
+        Rapier {
+            model: model.clone(),
+            world,
+            bodies,
+            joints,
+        }
     }
 }
 
@@ -122,17 +132,25 @@ impl Solver for Rapier {
             self.world.bodies[body].reset_torques(true);
         }
         for (i, body) in self.model.bodies.iter().enumerate() {
-            let Some(joint) = self.joints[i] else { continue };
+            let Some(joint) = self.joints[i] else {
+                continue;
+            };
             let friction = body.joint.friction() + push[i].friction;
             let along = z_axis(&self.pose(i).1);
             let (multibody, link) = (self.world.multibody_joints.get_mut(joint)).expect("a joint");
             let turns = matches!(body.joint, Joint::Turn { .. });
-            let axis = if turns { JointAxis::AngX } else { JointAxis::LinX };
+            let axis = if turns {
+                JointAxis::AngX
+            } else {
+                JointAxis::LinX
+            };
             let freedom = {
                 let link = multibody.link_mut(link).expect("a link");
                 if friction > 0.0 {
                     link.joint.data.set_motor_velocity(axis, 0.0, 1e3);
-                    link.joint.data.set_motor_model(axis, MotorModel::ForceBased);
+                    link.joint
+                        .data
+                        .set_motor_model(axis, MotorModel::ForceBased);
                     link.joint.data.set_motor_max_force(axis, friction);
                 }
                 link.assembly_id()
@@ -158,7 +176,10 @@ impl Solver for Rapier {
         let (multibody, link) = self.world.multibody_joints.get(joint).expect("a joint");
         let link = multibody.link(link).expect("a link");
         let first = usize::from(matches!(self.model.bodies[body].joint, Joint::Turn { .. })) * 3;
-        [link.joint.coords()[first], multibody.joint_velocity(link)[0]]
+        [
+            link.joint.coords()[first],
+            multibody.joint_velocity(link)[0],
+        ]
     }
 
     fn pose(&self, body: usize) -> (V3, M3) {

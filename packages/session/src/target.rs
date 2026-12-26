@@ -115,6 +115,8 @@ pub enum Target {
         reading: String,
         engine: String,
     },
+    /// Trial: a moving piece's `x`, `y` or `z` in metres, or its `turn` in degrees.
+    Moves { path: String, what: String },
     /// What a screen part shows, by its reading `"of": "screen"`.
     Screen {
         path: String,
@@ -371,6 +373,22 @@ const ROWS: &[Row] = &[
     Row {
         place: Place::Last,
         kind: Kind::Of("screen"),
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Of("x"),
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Of("y"),
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Of("z"),
+    },
+    Row {
+        place: Place::Last,
+        kind: Kind::Of("turn"),
     },
     Row {
         place: Place::Last,
@@ -788,6 +806,10 @@ fn resolve_kind(
                 engine,
             })
         }
+        Kind::Of("x" | "y" | "z" | "turn") => Ok(Target::Moves {
+            path,
+            what: seg.to_string(),
+        }),
         Kind::Of("screen") => {
             let engine = one_engine(&path, part, Code::NoReading)?;
             Ok(Target::Screen {

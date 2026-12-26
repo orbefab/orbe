@@ -1890,6 +1890,13 @@ impl Open {
                     value: self.angle_of(&engine),
                 },
             ),
+            Target::Moves { path, what } => (
+                format!("{path}.{what}"),
+                Reading::Quantity {
+                    unit: bound::moves_in(&what),
+                    value: self.moves(&path, &what),
+                },
+            ),
             Target::Screen {
                 path,
                 reading,
@@ -2104,6 +2111,12 @@ impl Open {
     }
 
     /// The shaft angle of engine part `engine`, in degrees.
+    fn moves(&self, path: &str, what: &str) -> f64 {
+        (self.engine.moving())
+            .and_then(|rig| rig.value(path, what))
+            .expect("the scene gives this reading to pieces that move")
+    }
+
     fn angle_of(&self, engine: &str) -> f64 {
         self.engine
             .angle(&engine_name(engine))

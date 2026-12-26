@@ -1,0 +1,37 @@
+{
+  "format": 13,
+  "part": "box",
+  "version": "0.1.0",
+  "title": "Box",
+  "license": "MIT OR Apache-2.0",
+  "weight": {
+    "material": "pla",
+    "fill": 0.5
+  },
+  "mounts": {
+    "hinge": {
+      "at": [
+        0,
+        42,
+        60
+      ],
+      "rotate": [
+        90,
+        0,
+        0
+      ]
+    },
+    "servo": {
+      "at": [
+        30,
+        58,
+        25
+      ],
+      "rotate": [
+        90,
+        0,
+        0
+      ]
+    }
+  }
+}

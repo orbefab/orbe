@@ -62,15 +62,33 @@ pub struct Body {
     /// About the centre of mass, in the body's axes.
     pub inertia: M3,
     pub contacts: Vec<Contact>,
+    /// The scene's parts it carries.
+    #[serde(default)]
+    pub parts: Vec<Piece>,
+}
+
+/// A scene part's frame in its body's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Piece {
+    pub name: String,
+    pub at: V3,
+    pub turn: M3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Joint {
     /// Turns about Z. `friction` is N*m at any speed.
-    Turn { range: Option<[f64; 2]>, friction: f64 },
+    Turn {
+        range: Option<[f64; 2]>,
+        friction: f64,
+    },
     /// Slides along Z. `friction` is N at any speed.
-    Slide { range: Option<[f64; 2]>, friction: f64 },
+    Slide {
+        range: Option<[f64; 2]>,
+        friction: f64,
+    },
     /// Moves freely, from `at` and `turn` in the world.
     Loose,
 }
@@ -102,7 +120,10 @@ impl Joint {
 pub enum Contact {
     Point(V3),
     /// A wheel's rim around the body's Z axis, in the middle of its tread.
-    Rim { at: V3, radius: f64 },
+    Rim {
+        at: V3,
+        radius: f64,
+    },
 }
 
 /// Two points, one on each body or on the world, held together: how a loop closes.
@@ -141,7 +162,12 @@ pub enum DriveKind {
     Servo { zero_deg: f64 },
     /// A motor that turns `ratio` times for each turn of the joint. The constants are the
     /// motor's own, at its shaft.
-    Motor { ratio: f64, constant: f64, inertia: f64, friction: f64 },
+    Motor {
+        ratio: f64,
+        constant: f64,
+        inertia: f64,
+        friction: f64,
+    },
 }
 
 /// What pushes one joint over a step.

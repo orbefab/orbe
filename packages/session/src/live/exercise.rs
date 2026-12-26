@@ -396,6 +396,7 @@ impl Open {
                     .collect(),
                 _ => Vec::new(),
             },
+            Bound::Moves { .. } => Vec::new(),
             Bound::Angle { engine, .. }
             | Bound::Color { engine, .. }
             | Bound::TextContains { engine, .. }

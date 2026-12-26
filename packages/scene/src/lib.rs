@@ -23,6 +23,7 @@ mod holes;
 mod listed;
 mod mechanics;
 mod model;
+mod motion;
 mod name;
 mod nesting;
 mod network;

@@ -6,6 +6,7 @@
   "summary": "55 V, 47 A logic-level N-channel power MOSFET in TO-220. A 5 V pin turns it fully on, at 0.025 ohm at most, for motors and lamps.",
   "tags": ["transistor", "mosfet", "nmos", "switch", "power", "motor", "logic-level", "through-hole"],
   "license": "MIT OR Apache-2.0",
+  "weight": { "g": 2, "source": "estimate, a TO-220 package" },
   "docs": { "Infineon IRLZ44NPbF, PD - 94831, 11/11/03": "https://www.infineon.com/dgdl/irlz44npbf.pdf?fileId=5546d462533600a40153567217c32725" },
   "real": { "maker": "Infineon", "number": "IRLZ44NPbF", "datasheet": "Infineon IRLZ44NPbF, PD - 94831, 11/11/03" },
   "buy": [

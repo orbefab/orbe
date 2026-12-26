@@ -1,0 +1,20 @@
+{
+  "format": 13,
+  "part": "rod",
+  "version": "0.1.0",
+  "title": "Rod",
+  "license": "MIT OR Apache-2.0",
+  "weight": {
+    "material": "pla",
+    "fill": 0.5
+  },
+  "mounts": {
+    "far": {
+      "at": [
+        50.56,
+        0,
+        0
+      ]
+    }
+  }
+}

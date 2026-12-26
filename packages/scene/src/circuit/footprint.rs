@@ -23,6 +23,17 @@ pub(super) struct Aabb {
 }
 
 impl Aabb {
+    /// The eight corners, or points a `share` of the way to them from the middle.
+    pub(super) fn corners(&self, share: f64) -> [[f64; 3]; 8] {
+        std::array::from_fn(|n| {
+            [0, 1, 2].map(|k| {
+                let half = 0.5 * (self.max[k] - self.min[k]);
+                let side = if n >> k & 1 == 0 { -share } else { share };
+                self.min[k] + half + side * half
+            })
+        })
+    }
+
     /// Enclosing box after applying `m` to every corner of `self`.
     pub(super) fn transform(&self, m: &Mat4) -> Aabb {
         let mut min = [f64::INFINITY; 3];

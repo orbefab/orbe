@@ -6,6 +6,7 @@
   "summary": "Momentary 6 x 6 mm tact switch with four legs. Legs 1-2 are joined, legs 3-4 are joined, and pressing joins the two pairs.",
   "tags": ["button", "switch", "input", "momentary", "through-hole", "pushbutton", "tact", "tactile"],
   "license": "MIT OR Apache-2.0",
+  "weight": { "g": 0.3, "source": "estimate, a 6 mm switch" },
   "docs": { "Omron B3F": "https://omronfs.omron.com/en_US/ecb/products/pdf/en-b3f.pdf" },
   "real": { "maker": "Omron", "number": "B3F-1000", "datasheet": "Omron B3F" },
   "buy": [

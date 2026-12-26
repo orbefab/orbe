@@ -16,6 +16,7 @@
   "summary": "9 g 180° micro servo (0.12 s/60° at 4.8 V, starts at 90°). 0.5–2.4 ms pulses span 0°–180°, clamping past stops; shaft holds its angle when pulses stop.",
   "tags": ["servo", "sg90", "motor", "pwm", "hobby", "starter"],
   "license": "MIT OR Apache-2.0",
+  "weight": { "g": 9, "source": "Tower Pro SG90 page, weight 9 g" },
   "docs": {
     "Tower Pro SG90 Analog": "https://towerpro.com.tw/product/sg90-analog/",
     "Tower Pro SG90 datasheet, with the drawing": "https://tams.informatik.uni-hamburg.de/lehre/2023ss/vorlesung/es/doc/sg90.pdf",

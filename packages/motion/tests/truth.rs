@@ -8,7 +8,10 @@ use orbe_motion::{
     Body, Contact, Drive, DriveKind, Engine, GRAVITY, In, Joint, Model, Out, Pin, Plane, Rig,
 };
 
-const FLAT: Joint = Joint::Turn { range: None, friction: 0.0 };
+const FLAT: Joint = Joint::Turn {
+    range: None,
+    friction: 0.0,
+};
 
 fn body(name: &str, parent: Option<usize>, at: V3, mass: f64, com: V3) -> Body {
     let small = |v: f64| [[v, 0.0, 0.0], [0.0, v, 0.0], [0.0, 0.0, v]];
@@ -22,6 +25,7 @@ fn body(name: &str, parent: Option<usize>, at: V3, mass: f64, com: V3) -> Body {
         com,
         inertia: small(mass * 1e-6),
         contacts: Vec::new(),
+        parts: Vec::new(),
     }
 }
 
@@ -54,16 +58,26 @@ fn engines() -> Vec<Engine> {
 fn hold(what: &str, engine: Engine, got: f64, want: f64, limit: f64) {
     let error = 100.0 * (got - want) / want;
     println!("{engine:?} {what}: {got:.6} for {want:.6}, {error:+.3} %");
-    assert!(engine != Engine::Own || error.abs() <= limit, "{what} is off by {error} %");
+    assert!(
+        engine != Engine::Own || error.abs() <= limit,
+        "{what} is off by {error} %"
+    );
 }
 
 fn servo(command: f64, volts: f64) -> In {
-    In::Servo { command_deg: Some(command), volts }
+    In::Servo {
+        command_deg: Some(command),
+        volts,
+    }
 }
 
 fn with_servo(mut model: Model) -> Rig {
     let kind = DriveKind::Servo { zero_deg: 90.0 };
-    model.drives.push(Drive { part: "servo".into(), body: 0, kind });
+    model.drives.push(Drive {
+        part: "servo".into(),
+        body: 0,
+        kind,
+    });
     Rig::new(model).expect("a rig")
 }
 
@@ -92,7 +106,13 @@ fn a_pendulum_swings_at_its_exact_period() {
             last = v;
         }
         let swings = returns.len() as f64;
-        hold("pendulum period", engine, returns[returns.len() - 1] / swings, period, 0.2);
+        hold(
+            "pendulum period",
+            engine,
+            returns[returns.len() - 1] / swings,
+            period,
+            0.2,
+        );
     }
 }
 
@@ -110,7 +130,9 @@ fn a_servo_turns_stalls_and_draws_as_its_sheet_says() {
             for _ in 0..ticks {
                 out = rig.tick(&[input]);
             }
-            let Out::Servo { deg, amps, stalled } = out[0] else { panic!("a servo") };
+            let Out::Servo { deg, amps, stalled } = out[0] else {
+                panic!("a servo")
+            };
             (deg, amps, stalled)
         };
         run(&mut rig, 4_000, servo(10.0, 4.8));
@@ -125,7 +147,10 @@ fn a_servo_turns_stalls_and_draws_as_its_sheet_says() {
             let mut rig = with_servo(model(engine, vec![arm]));
             let (deg, amps, stalled) = run(&mut rig, 8_000, servo(120.0, 4.8));
             println!("{engine:?} {grams} g: {deg:.1} deg, {amps:.3} A, stalled {stalled}");
-            assert!(engine != Engine::Own || climbs == (deg > 90.0), "{grams} g at {deg}");
+            assert!(
+                engine != Engine::Own || climbs == (deg > 90.0),
+                "{grams} g at {deg}"
+            );
         }
     }
 }
@@ -149,10 +174,22 @@ fn a_four_bar_loop_stays_shut_and_follows_its_geometry() {
         let at = |x: f64, z: f64| about([0.0, 0.0, 1.0], libm::atan2(z, x));
         let mut a = body("crank", None, [0.0; 3], 0.002, [crank / 2.0, 0.0, 0.0]);
         a.turn = orbe_motion::math::compose(&upright(), &at(0.0, 1.0));
-        let mut b = body("rod", Some(0), [crank, 0.0, 0.0], 0.003, [rod / 2.0, 0.0, 0.0]);
+        let mut b = body(
+            "rod",
+            Some(0),
+            [crank, 0.0, 0.0],
+            0.003,
+            [rod / 2.0, 0.0, 0.0],
+        );
         let lean = libm::atan2(start[1] - crank, start[0]) - PI / 2.0;
         b.turn = about([0.0, 0.0, 1.0], lean);
-        let mut c = body("rocker", None, [base, 0.0, 0.0], 0.02, [rocker / 2.0, 0.0, 0.0]);
+        let mut c = body(
+            "rocker",
+            None,
+            [base, 0.0, 0.0],
+            0.02,
+            [rocker / 2.0, 0.0, 0.0],
+        );
         c.turn = orbe_motion::math::compose(&upright(), &at(start[0] - base, start[1]));
         let mut loops = model(engine, vec![a, b, c]);
         loops.pins.push(Pin {
@@ -172,14 +209,21 @@ fn a_four_bar_loop_stays_shut_and_follows_its_geometry() {
                 let [x, y, z, w] = now[i].turn;
                 // The frame's X axis.
                 let axis = [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * z - w * y)];
-                [now[i].at[0] + length * axis[0], now[i].at[2] + length * axis[1]]
+                [
+                    now[i].at[0] + length * axis[0],
+                    now[i].at[2] + length * axis[1],
+                ]
             };
             let (p, q) = (end(1, rod), end(2, rocker));
             worst = worst.max(libm::hypot(p[0] - q[0], p[1] - q[1]));
             let want = far(PI / 2.0 + now[0].joint[0]);
             off = off.max(libm::hypot(q[0] - want[0], q[1] - want[1]));
         }
-        println!("{engine:?} loop gap {:.2} um, end off by {:.2} um", worst * 1e6, off * 1e6);
+        println!(
+            "{engine:?} loop gap {:.2} um, end off by {:.2} um",
+            worst * 1e6,
+            off * 1e6
+        );
         assert!(engine != Engine::Own || (worst < 2e-5 && off < 3e-5));
     }
 }
@@ -200,14 +244,30 @@ fn cart(engine: Engine, slope_deg: f64, mu: f64, amps: f64) -> f64 {
         axle.turn = about([1.0, 0.0, 0.0], -PI / 2.0);
         axle.inertia = [[4e-6, 0.0, 0.0], [0.0, 4e-6, 0.0], [0.0, 0.0, 4e-6]];
         axle.contacts = [-0.03, 0.03]
-            .map(|y| Contact::Rim { at: [0.0, 0.0, y], radius: 0.02 })
+            .map(|y| Contact::Rim {
+                at: [0.0, 0.0, y],
+                radius: 0.02,
+            })
             .to_vec();
         bodies.push(axle);
     }
     let mut all = model(engine, bodies);
-    all.ground.push(Plane { normal, offset: 0.0, friction: mu });
-    let motor = DriveKind::Motor { ratio: 1.0, constant: 1.0, inertia: 0.0, friction: 0.0 };
-    all.drives.push(Drive { part: "motor".into(), body: 1, kind: motor });
+    all.ground.push(Plane {
+        normal,
+        offset: 0.0,
+        friction: mu,
+    });
+    let motor = DriveKind::Motor {
+        ratio: 1.0,
+        constant: 1.0,
+        inertia: 0.0,
+        friction: 0.0,
+    };
+    all.drives.push(Drive {
+        part: "motor".into(),
+        body: 1,
+        kind: motor,
+    });
     let mut rig = Rig::new(all).expect("a rig");
     let along = |rig: &Rig| {
         let at = rig.readings()[0].at;
@@ -228,17 +288,35 @@ fn a_cart_rolls_climbs_and_slips_as_the_formulas_say() {
     for engine in engines() {
         // 240 g, and each axle's 4e-6 kg*m^2 counts as 10 g more at a 20 mm rim.
         let rolling = 0.24 + 2.0 * 4e-6 / (0.02 * 0.02);
-        hold("cart on the flat, m/s2", engine, cart(engine, 0.0, 0.8, 0.004), 0.2 / rolling, 0.5);
+        hold(
+            "cart on the flat, m/s2",
+            engine,
+            cart(engine, 0.0, 0.8, 0.004),
+            0.2 / rolling,
+            0.5,
+        );
         let pull = 0.24 * GRAVITY * libm::sin(10.0_f64.to_radians());
         let climb = (0.5 - pull) / rolling;
-        hold("cart up 10 degrees, m/s2", engine, cart(engine, 10.0, 0.8, 0.01), climb, 0.5);
+        hold(
+            "cart up 10 degrees, m/s2",
+            engine,
+            cart(engine, 10.0, 0.8, 0.01),
+            climb,
+            0.5,
+        );
         // Too much torque for the grip: the back wheels spin and push with mu times their load.
         // The motor's 50 mN*m also presses the back axle down, by itself over the wheelbase.
         // The free front axle rolls along and counts as 10 g.
         let mu = 0.3;
         let back = 0.24 * GRAVITY / 2.0 + 0.05 / 0.1;
         let a = mu * back / (0.24 + 0.01);
-        hold("cart slipping, m/s2", engine, cart(engine, 0.0, mu, 0.05), a, 1.0);
+        hold(
+            "cart slipping, m/s2",
+            engine,
+            cart(engine, 0.0, mu, 0.05),
+            a,
+            1.0,
+        );
     }
 }
 
@@ -250,7 +328,11 @@ fn a_run_ends_on_the_same_bits_on_every_target() {
         let mut load = body("load", Some(0), [0.1, 0.0, 0.0], 0.03, [0.03, 0.0, 0.0]);
         load.contacts.push(Contact::Point([0.03, 0.0, 0.0]));
         let mut model = model(engine, vec![arm, load]);
-        model.ground.push(Plane { normal: [0.0, 0.0, 1.0], offset: -0.05, friction: 0.5 });
+        model.ground.push(Plane {
+            normal: [0.0, 0.0, 1.0],
+            offset: -0.05,
+            friction: 0.5,
+        });
         let mut rig = with_servo(model);
         let mut mixed = 0_u64;
         for tick in 0..4_000 {

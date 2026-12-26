@@ -29,6 +29,7 @@ mod lint;
 pub(crate) use lint::NEED_FIRMWARE;
 mod map;
 mod mate;
+mod motion;
 mod mount;
 mod part_files;
 mod plug;
@@ -380,6 +381,7 @@ pub(crate) fn compile(
     }
     circuit.make_pins();
     circuit.join_inside();
+    circuit.link_mounts();
     circuit.plug();
     circuit.mount();
     circuit.mate();
@@ -493,6 +495,7 @@ fn read_far<'p>(project: &'p Project<'p>, out: &'p mut Findings) -> Circuit<'p> 
     circuit.instantiate(ROOT, Owner::Scene);
     circuit.make_pins();
     circuit.join_inside();
+    circuit.link_mounts();
     circuit.plug();
     circuit.mount();
     circuit.mate();
@@ -1965,6 +1968,11 @@ impl<'p> Circuit<'p> {
         if let Some(network) = &scene.network {
             head["network"] = network.netlist();
         }
+        let motion = scene.motion.as_ref();
+        let moving = motion.and_then(|motion| self.motion(motion, &parts));
+        if let Some(model) = &moving {
+            head["motion"] = json!(model);
+        }
         let head = Head(head);
         let alone = head.alone();
         let clean = self.out.is_empty();
@@ -2074,6 +2082,9 @@ impl<'p> Circuit<'p> {
             .collect();
         let mut refs = self.map(nets);
         refs.accepts = accepts;
+        for body in moving.iter().flat_map(|model| &model.bodies) {
+            refs.moves(body);
+        }
         refs.network = scene.network.as_ref().map(crate::network::Network::map);
         Some(Netlist {
             json: text,
