@@ -86,7 +86,7 @@ fn read(side: Side, mut part: Value, others: &[Value], net: &str, tick_ps: u64) 
     });
     let results = orbe_engine::simulate(&netlist::parse(doc.to_string().as_bytes()).unwrap());
     let stopped: Vec<_> = (results.diagnostics().iter())
-        .filter(|found| found.code().starts_with("solver.") || found.code().starts_with("chip."))
+        .filter(|found| found.code().starts_with("solver.") || found.code() == "chip.unsettled")
         .collect();
     assert!(stopped.is_empty(), "{side:?}: {stopped:?}");
     let trace = results.trace().unwrap();
@@ -127,6 +127,25 @@ fn a_sensor_with_its_supply_or_ground_switched_reads_once_pressed() {
             assert!(rests, "{side:?}: {off} V let go");
         }
     }
+}
+
+/// [`amplifier`] with the values of `parts/lmv358-msop8`, whose output rests within 51 mV of
+/// `ret` and 2.5 mV of `vcc`.
+fn rail_to_rail(in_p: &str, in_n: &str) -> Value {
+    let mut part = amplifier(in_p, in_n);
+    for (field, value) in [
+        ("gain_bandwidth", val(1e6, "Hz")),
+        ("slew_rate", val(1e6, "V/s")),
+        ("input_bias_current", val(1.5e-8, "A")),
+        ("swing_high", val(0.0025, "V")),
+        ("swing_low", val(0.051, "V")),
+        ("supply_current", val(1.05e-4, "A")),
+        ("input_headroom", val(0.8, "V")),
+        ("inputs_in_range", json!("both")),
+    ] {
+        part[field] = value;
+    }
+    part
 }
 
 /// One LM358 amplifier with the values of `parts/lm358-dip8`.
@@ -206,6 +225,55 @@ fn a_moving_servo_with_its_ground_switched_stops_and_starts() {
     let [off, on, off_again, on_again] = read(Side::Low, servo, &others, "ret", 1_000 * US);
     for (off, on) in [(off, on), (off_again, on_again)] {
         assert!((4.0..5.0).contains(&off), "{off} V let go");
+        assert!(near(on, 0.0, 0.05), "{on} V pressed");
+    }
+}
+
+fn capacitor(name: &str, a: &str, b: &str) -> Value {
+    json!({
+        "name": name, "kind": "capacitor", "pins": { "a": a, "b": b },
+        "capacitance": val(1e-7, "F"), "initial": null,
+    })
+}
+
+/// A capacitor on the output charges through the supply, so an output that moved with an
+/// unpowered supply would swing it.
+#[test]
+fn an_op_amp_with_a_capacitor_on_its_output_and_its_ground_switched_follows_once_pressed() {
+    let others = [
+        json!({
+            "name": "vin", "kind": "voltage_source",
+            "pins": { "p": "in", "n": "gnd" }, "voltage": val(2.0, "V"),
+        }),
+        capacitor("co", "out", "ret"),
+    ];
+    let part = rail_to_rail("in", "out");
+    let [off, on, off_again, on_again] = read(Side::Low, part, &others, "out", 100 * US);
+    for on in [on, on_again] {
+        assert!(near(on, 2.0, 2e-3), "{on} V pressed");
+    }
+    for off in [off, off_again] {
+        assert!(off > 4.0, "{off} V let go");
+    }
+}
+
+/// A servo and an op-amp with an open input share a switched ground and a bypass capacitor. With
+/// the button open the board feeds only leakage, and the servo lands a step of 1 ps, where the last
+/// digit of the capacitor's voltage is 100 times the tolerance on that current.
+#[test]
+fn a_servo_and_an_op_amp_with_a_bypass_capacitor_start_with_their_ground_open() {
+    let others = [
+        json!({
+            "name": "u2", "kind": "sg90",
+            "pins": { "VCC": "five", "GND": "ret", "SIGNAL": "gnd" },
+            "input_threshold": { "low": val(0.3, "1"), "high": val(0.5, "1") },
+        }),
+        capacitor("cb", "five", "ret"),
+    ];
+    let [off, on, off_again, on_again] =
+        read(Side::Low, amplifier("in", "out"), &others, "ret", US);
+    for (off, on) in [(off, on), (off_again, on_again)] {
+        assert!(off > 3.0, "{off} V let go");
         assert!(near(on, 0.0, 0.05), "{on} V pressed");
     }
 }

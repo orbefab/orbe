@@ -9,7 +9,7 @@ use crate::logic::Level;
 use crate::name::{Name, Ref};
 
 use crate::active::{self, SupplyGate};
-use crate::chip;
+use crate::chip::{self, OpAmp};
 use crate::element;
 use crate::mna::{GMIN, Layout, Probe, Solution, Solver, Stamp, System};
 use crate::watch::{Levels, Watch, Watches};
@@ -590,7 +590,8 @@ impl Offender {
 /// after one solve with that iteration's count.
 ///
 /// An answer that leaves an op-amp too little supply for its output swings is solved on from there
-/// with the output between its rails, as [`OpAmp`](chip::OpAmp) says.
+/// with the output between its rails, as [`OpAmp`] says. A damped solve starts there, because some
+/// circuits settle only from the one start and some only from the other.
 pub(crate) fn newton(
     circuit: &Circuit,
     solver: &mut Solver,
@@ -599,10 +600,14 @@ pub(crate) fn newton(
     budget: u32,
 ) -> Result<Converged, Failure> {
     crate::profile::timed(crate::profile::Part::Solve, || {
+        let mut start = start;
+        if conditions.damped {
+            drop_swings(circuit, &mut start, |_, _| false);
+        }
         let mut converged = solve(circuit, solver, conditions, start, budget)?;
         // A fallback rung lowers the supplies itself, so only an answer at nominal is judged.
         let nominal = conditions.gmin == GMIN && conditions.source_scale == 1.0;
-        if !nominal || !drop_swings(circuit, &mut converged.iterate) {
+        if !nominal || !drop_swings(circuit, &mut converged.iterate, OpAmp::has_room) {
             return Ok(converged);
         }
         let again = |solver: &mut Solver, damped| {
@@ -619,20 +624,25 @@ pub(crate) fn newton(
     })
 }
 
-/// Takes each op-amp of `iterate` off its output swings when its supply has no room for them, and
+/// Takes each op-amp of `iterate` off its output swings when its supply has no `room` for them, and
 /// puts it back on them when it has. Whether that took one off.
-fn drop_swings(circuit: &Circuit, iterate: &mut Iterate) -> bool {
+fn drop_swings(
+    circuit: &Circuit,
+    iterate: &mut Iterate,
+    room: impl Fn(&OpAmp, &Probe<'_>) -> bool,
+) -> bool {
     let layout = &circuit.layout;
     let mut dropped = false;
     for &id in &circuit.nonlinear_parts {
         let Model::OpAmp(op) = &circuit.netlist.part(id).model else {
             continue;
         };
-        let room = op.has_room(&Probe {
+        let probe = Probe {
             layout,
             part: id,
             x: &iterate.solution,
-        });
+        };
+        let room = room(op, &probe);
         let slot = &mut iterate.junctions[layout.junction_slots(id).start];
         dropped |= *slot > 0.5 && !room;
         *slot = f64::from(room);
@@ -746,6 +756,21 @@ fn solve(
                 return Ok(Converged {
                     iterate,
                     iterations: iteration + 1,
+                    moved: vec![0.0; layout.size()],
+                });
+            }
+            None if iteration == budget
+                && over_only_by_rounding(
+                    circuit,
+                    solver,
+                    conditions,
+                    &before,
+                    &iterate.solution,
+                ) =>
+            {
+                return Ok(Converged {
+                    iterate,
+                    iterations: iteration,
                     moved: vec![0.0; layout.size()],
                 });
             }
@@ -900,6 +925,22 @@ pub(crate) fn debug_check_settled(
     }
 }
 
+/// Whether [rounding](rounded) alone moved each unknown that `solution` holds past its tolerance
+/// from `before`. At a step of 1 ps the last digit of 5 V on 100 nF is 0.1 nA, and a supply that
+/// feeds only leakage through it never repeats its current to 1 pA.
+fn over_only_by_rounding(
+    circuit: &Circuit,
+    solver: &Solver,
+    conditions: &Conditions,
+    before: &Iterate,
+    solution: &Solution,
+) -> bool {
+    let over = row_ratios(&circuit.layout, before.solution.components(), solution);
+    let rounded = rounded(circuit, solver, conditions, before, solution);
+    over.filter(|&(_, ratio)| ratio > 1.0)
+        .all(|(row, _)| rounded[row])
+}
+
 /// Whether rounding alone can move each unknown from `settled` to `solution`, the next solve.
 ///
 /// A double holds each current that meets at a net to 1 part in 2^53 of its size, and a solve
@@ -911,7 +952,6 @@ pub(crate) fn debug_check_settled(
 ///
 /// Such a board moves as one. So the move may push no more through what meets at a net than a
 /// tolerance at each of its ends does, and a net that is wrong inside its board pushes more.
-#[cfg(debug_assertions)]
 fn rounded(
     circuit: &Circuit,
     solver: &Solver,
@@ -942,9 +982,9 @@ fn rounded(
     system.set_rhs(left.clone());
     #[cfg(test)]
     let saved_solves = crate::mna::SOLVES.with(std::cell::Cell::get);
-    let reach = check
-        .solve(false)
-        .expect("debug check: settled linear step must solve cleanly");
+    let Ok(reach) = check.solve(false) else {
+        return vec![false; layout.size()];
+    };
     #[cfg(test)]
     crate::mna::SOLVES.with(|solves| solves.set(saved_solves));
     (0..layout.size())

@@ -30,8 +30,8 @@ const SWING_KNEE: f64 = 1e-3;
 const LIMIT_FRACTION: f64 = 1e-3;
 /// The current limit's slope past its knee times the limit, volt.
 const LIMIT_HEADROOM: f64 = 500.0;
-/// Volt. With this much room between the two stops, their knee adds less than a rounding.
-const ROOM: f64 = 40.0 * SWING_KNEE;
+/// The supply past the two swings together at which the output swings by the sheet, volt.
+const ROOM: f64 = 0.4;
 /// The output current over which the supply share moves from `gnd` to `vcc`, ampere.
 const SPLIT_A: f64 = 1e-6;
 /// The bias current turns off above `vcc` less this, volt. A constant of the law, not
@@ -125,10 +125,10 @@ impl OpAmp {
         )
     }
 
-    /// Whether the supply in `x` has room for both output swings.
+    /// Whether the supply in `x` is enough for [`stops`] to be the [`swings`].
     pub(crate) fn has_room(&self, x: &Probe<'_>) -> bool {
         let s = x.v(self.pins[VCC]) - x.v(self.pins[GND]);
-        s - self.swing_high.si.get() - self.swing_low.si.get() > ROOM
+        s - self.swing_high.si.get() - self.swing_low.si.get() >= ROOM
     }
 }
 
@@ -244,8 +244,8 @@ struct Output {
     di: f64,
 }
 
-/// The lowest and highest output voltage at a supply `s` with room for both swings, each with its
-/// slope in `s`.
+/// The lowest and highest output voltage at a supply `s` with [`ROOM`] past both swings, each with
+/// its slope in `s`.
 fn swings(op: &OpAmp, s: f64) -> [(f64, f64); 2] {
     [
         (op.swing_low.si.get(), 0.0),
@@ -255,21 +255,23 @@ fn swings(op: &OpAmp, s: f64) -> [(f64, f64); 2] {
 
 /// The lowest and highest output voltage at supply `s`, each with its slope in `s`.
 ///
-/// A supply under the two swings together leaves no room between them. Then both stops sit at one
-/// point between the rails, where the swings share the supply, so an unpowered output rests at
-/// `gnd` and not `swing_high` below it.
+/// A supply under the two swings together leaves no room between them. Then both stops sit at
+/// `gnd`, so an unpowered output rests there. Over the next [`ROOM`] the low stop rises to
+/// `swing_low`.
+///
+/// A real one is held between its rails by a diode to each (TI SLVAEX7A, abstract), and where in
+/// between is not given, so `gnd` is this law's choice. It must not move with the supply. Behind an
+/// open switch only leakage holds that supply, and a load on an output that moved would swing it.
 fn stops(op: &OpAmp, s: f64) -> [(f64, f64); 2] {
     let low = op.swing_low.si.get();
-    let high = op.swing_high.si.get();
-    let k = SWING_KNEE;
-    let x = (s - high - low) / k;
-    if x * k > ROOM {
+    let room = s - op.swing_high.si.get() - low;
+    if room >= ROOM {
         return swings(op, s);
     }
-    let share = if low > 0.0 { low / (low + high) } else { 0.0 };
-    let lo = low - share * k * softplus(-x);
-    let dlo = share * sigmoid(-x);
-    [(lo, dlo), (lo + k * softplus(x), dlo + sigmoid(x))]
+    let dlo = if room > 0.0 { low / ROOM } else { 0.0 };
+    let lo = dlo * room;
+    let x = room / SWING_KNEE;
+    [(lo, dlo), (lo + SWING_KNEE * softplus(x), dlo + sigmoid(x))]
 }
 
 /// `swings` holds the output between the [`swings`](self::swings) at any supply, and not the
@@ -568,8 +570,9 @@ mod tests {
             .collect()
     }
 
-    /// At every supply the stops keep between the rails and in order, and their slopes match a
-    /// difference. From a supply just over the two swings up they are the swings, to the bit.
+    /// At every supply off a corner the stops keep between the rails and in order, and their slopes
+    /// match a difference. From a supply 0.4 V over the two swings up they are the swings, to the
+    /// bit.
     #[test]
     fn the_output_stops_keep_between_the_rails() {
         let json = r#"{
@@ -594,13 +597,13 @@ mod tests {
             panic!("not an op-amp");
         };
         for mv in 0..=5_000 {
-            let s = f64::from(mv) * 1e-3;
+            let s = (f64::from(mv) + 0.5) * 1e-3;
             let [(lo, dlo), (hi, dhi)] = super::stops(op, s);
             assert!(
-                -1e-15 <= lo && lo <= hi && hi <= s + 1e-15,
+                0.0 <= lo && lo <= hi && hi <= s + 1e-15,
                 "{lo} to {hi} V at {s} V"
             );
-            if s > 1.256 {
+            if s >= 1.615 {
                 assert_eq!([(lo, dlo), (hi, dhi)], [(0.005, 0.0), (s - 1.21, 1.0)]);
             }
             let step = 1e-6;
