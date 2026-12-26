@@ -102,25 +102,25 @@ fn an_uno_simulates_about_as_fast_as_a_nano() {
 /// A button that puts 5V on a debounce capacitor pulls 5V down for 0.1 us, which is too short for
 /// a brown-out. So the sketch runs on and lights D13 at once.
 #[test]
-fn a_button_onto_a_debounce_capacitor_does_not_restart_an_uno() {
-    let dir = project("open\nstep 100ms\npress @b1\nstep 30ms\nexpect @uno.D13 high\n");
+fn a_button_onto_a_debounce_capacitor_does_not_restart_a_nano() {
+    let dir = project("open\nstep 100ms\npress @b1\nstep 30ms\nexpect @nano.D13 high\n");
     fs::write(
         dir.path().join("scene.jsonc"),
         r#"{ "format": 4,
   "parts": {
-    "uno": { "type": "uno-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-b" },
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" },
     "b1": { "type": "tactile-switch-6mm" }, "r1": { "type": "resistor-axial", "resistance": "10k" },
     "c1": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }
   },
-  "layout": { "uno": { "at": [0, 0, 0] }, "usb": { "mate": "uno.usb" } },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
   "wires": [
-    ["uno.5V", "b1.a"], ["b1.b", "uno.D2"], ["uno.D2", "r1.a"], ["r1.b", "uno.GND"],
-    ["uno.D2", "c1.a"], ["c1.b", "uno.GND"]
+    ["nano.5V", "b1.a"], ["b1.b", "nano.D2"], ["nano.D2", "r1.a"], ["r1.b", "nano.GND"],
+    ["nano.D2", "c1.a"], ["c1.b", "nano.GND"]
   ] }"#,
     )
     .unwrap();
     let run = orbe(dir.path(), &["test", "-v"]);
-    let passed = run.stdout.contains("  passed @uno.D13 high");
+    let passed = run.stdout.contains("  passed @nano.D13 high");
     assert!(passed, "{}{}", run.stdout, run.stderr);
 }
 
