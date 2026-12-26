@@ -2160,8 +2160,8 @@ impl Soc {
                 self.sha.settle(now);
                 self.rsa.settle(now);
                 self.usb.poll(now);
-                let i2c0 = self.i2c[0].runs();
-                let i2c1 = self.i2c[1].runs();
+                let i2c0 = self.i2c[0].runs() && !self.i2c[0].pulses();
+                let i2c1 = self.i2c[1].runs() && !self.i2c[1].pulses();
                 let rmt_sends = self.rmt.sending(now);
                 let sending0 = self.spi[0].busy(now);
                 let sending1 = self.spi[1].busy(now);
@@ -2275,18 +2275,8 @@ impl Soc {
                         "reset_while_running",
                     ),
                     (
-                        i2c0 && held.contains(&Block::I2c0),
-                        "I2C0",
-                        "reset_while_sending",
-                    ),
-                    (
                         i2c0 && !gates.clocked(Block::I2c0),
                         "I2C0",
-                        "reset_while_sending",
-                    ),
-                    (
-                        i2c1 && held.contains(&Block::I2c1),
-                        "I2C1",
                         "reset_while_sending",
                     ),
                     (
@@ -2327,6 +2317,11 @@ impl Soc {
                     return true;
                 }
                 self.gates = gates;
+                for (port, block) in [Block::I2c0, Block::I2c1].into_iter().enumerate() {
+                    if !self.gates.clocked(block) {
+                        self.i2c[port].freeze_pulses();
+                    }
+                }
                 for block in held {
                     self.reset(now, block);
                 }
@@ -2711,8 +2706,8 @@ impl Soc {
             Block::Sha => self.sha = Sha::new(),
             Block::Aes => self.aes = Aes::new(),
             Block::Rsa => self.rsa = Rsa::new(),
-            Block::I2c0 => self.reset_i2c(0),
-            Block::I2c1 => self.reset_i2c(1),
+            Block::I2c0 => self.reset_i2c(now, 0),
+            Block::I2c1 => self.reset_i2c(now, 1),
             Block::Rmt => {
                 self.rmt = Rmt::new();
                 self.idle_rmt();
@@ -2737,9 +2732,11 @@ impl Soc {
         }
     }
 
-    fn reset_i2c(&mut self, port: usize) {
-        self.i2c[port] = I2c::new(port);
+    fn reset_i2c(&mut self, now: Tick, port: usize) {
+        self.i2c[port].reset(now, port);
         self.idle_i2c(port);
+        // A record the release sent ends here, so the core stops.
+        self.started |= self.i2c[port].unreported_end().is_some();
     }
 
     fn reset_uart(&mut self, index: usize) {
