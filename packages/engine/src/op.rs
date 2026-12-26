@@ -13,7 +13,7 @@ use crate::active::{self, Actives};
 use crate::chip;
 use crate::ladder::{self, Next, Rung};
 use crate::mna::Solver;
-use crate::newton::{Circuit, Conditions, Failure, Iterate, Side, newton};
+use crate::newton::{Circuit, Conditions, Failure, History, Iterate, Side, newton};
 use crate::observe::{self, Columns};
 use crate::ratings::{Ratings, Timing};
 use crate::watch::Levels;
@@ -308,10 +308,13 @@ pub(crate) fn climb(
                 false
             }
         };
+        // The start keeps what it has when one of these fails, so an answer from damped Newton
+        // would change a start that another rung solved.
+        let optional = matches!(base.history, History::Leaky | History::Empty(_));
         match ladder::next(rung, converged) {
-            Next::Try(next) => rung = next,
+            Next::Try(next) if !(optional && next == Rung::Damped) => rung = next,
             Next::Done => return Ok(warm.expect("the last rung converged")),
-            Next::Exhausted => {
+            Next::Try(_) | Next::Exhausted => {
                 let offender = offender.expect("an exhausted ladder had a stalled rung");
                 return Err(Diagnostic::SolverConvergence {
                     at: base.at,
@@ -337,7 +340,7 @@ mod tests {
 
     use super::*;
     use crate::mna::{SOLVES, Solution};
-    use crate::newton::{Converged, History, Integration};
+    use crate::newton::{Converged, Integration};
 
     fn example(name: &str) -> Vec<u8> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
