@@ -1148,7 +1148,7 @@ impl Usart {
     }
 
     fn sync_tx_pin(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
-        let busy = self.tx.is_some() || self.tx_buf.is_some();
+        let busy = self.tx.is_some() || self.tx_buf.is_some() || self.mspim_sh.is_some();
         let want = (self.async_mode() || self.mspim()) && (self.ucsrb & TXEN != 0 || busy);
         if want {
             if !self.tx_on_pin {
@@ -1384,6 +1384,8 @@ impl Usart {
         self.udre = true;
         self.txc = true;
         self.next_tx = u64::MAX;
+        // §21.8.3. A cleared `TXEN` takes effect here.
+        self.sync_tx_pin(at, mux, ctx);
     }
 
     fn present_mspim(&mut self, index: u8, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {

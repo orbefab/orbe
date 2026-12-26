@@ -399,3 +399,16 @@ fn a_baud_store_inside_a_byte_moves_its_clock_and_does_not_stop_it() {
         assert_eq!(cpu.take(Channel::Usart0), Some((0xA5, want[15].1)));
     }
 }
+
+/// §21.8.3. `TXEN` written to zero takes effect once the byte under way has gone out. `TXD` then
+/// goes back to its port, low here, and `XCK` stays at its idle level (Table 14-10, `UMSEL`).
+#[test]
+fn txen_cleared_inside_a_byte_releases_txd_after_it() {
+    let (mut cpu, retire, _) = store_mid_byte(20, UCSR0B, 0);
+    cpu.run_until(20_000);
+    let mut want = expect_frame(retire, 20, false, false, false, 0xA5);
+    want.mosi.push((Level::Low, want.end));
+    let (xck, mosi) = pin_edges(&mut cpu);
+    assert_eq!((xck, mosi), (want.xck, want.mosi));
+    assert_eq!(cpu.take(Channel::Usart0), Some((0xA5, want.end)));
+}
