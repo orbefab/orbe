@@ -10,6 +10,7 @@ members = [
   "packages/engine",
   "packages/engine/device-check",
   "packages/model",
+  "packages/motion",
   "packages/mcu",
   "packages/net",
   "packages/crypto",
@@ -33,6 +34,7 @@ orbe-session = { path = "packages/session" }
 orbe-render = { path = "packages/render" }
 orbe-engine = { path = "packages/engine" }
 orbe-model = { path = "packages/model" }
+orbe-motion = { path = "packages/motion" }
 orbe-mcu = { path = "packages/mcu" }
 orbe-crypto = { path = "packages/crypto" }
 orbe-net = { path = "packages/net" }
@@ -99,6 +101,9 @@ debug = "line-tables-only"
 # built-in catalog on this path, so `sha2` is optimised too. `aes` and `sha1` hold the cipher rounds
 # and the compress function the crypto runs.
 [profile.dev.package.orbe-engine]
+opt-level = 3
+
+[profile.dev.package.orbe-motion]
 opt-level = 3
 
 [profile.dev.package.orbe-microchip]
