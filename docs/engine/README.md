@@ -95,7 +95,7 @@ The base defaults to the merge base of `origin/main` and `HEAD`, and `--base <re
 
 ```sh
 git fetch origin main
-scripts/compare-runs.sh                                  # every Block and pack case, about ten minutes
+scripts/compare-runs.sh                                  # every Block and pack case, about a minute
 scripts/compare-runs.sh nano-button-led pack/hb-20k-fast # only these
 scripts/compare-runs.sh --warnings                       # also list each run's warnings
 ```
