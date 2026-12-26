@@ -295,28 +295,63 @@ fn an_uno_runs_its_bus_as_records_and_an_unfed_module_stays_off() {
 
 /// A GY-BMP280 on an Uno's `3V3` with a second pair of pull-ups there, wired right. The chip's
 /// own pull-ups to 5 V push into that rail, which only the sleeping sensor loads, and the lows
-/// of each transfer pull it back, so the sensor stays under its 4.25 V. It is the run's answer
-/// on its edges too, however the run is split. A bus left idle for long lets the rail rise on
-/// both.
+/// of each transfer pull it back, so the sensor stays under its 4.25 V. So do those of a sketch
+/// that asks for a missing module at 0x11 every 3 ms, whose address byte is mostly lows, just
+/// under 4.25 V: the rail passes it if the pull-ups push through a low line. A transfer with no
+/// STOP pulls only until the sketch turns the TWI off, and the rail then rises past the rating. Each is the run's answer on its edges too, however the run is split.
 #[test]
 fn an_unos_transfers_hold_a_lightly_loaded_3v3_down() {
+    for (sketch, rises) in [
+        ("bmp280", false),
+        ("i2c_missing", false),
+        ("i2c_cut_off", true),
+    ] {
+        let found = uno_warns(
+            r#""m": { "type": "gy-bmp280" },
+                "r1": { "type": "resistor-axial", "resistance": "4.7k" },
+                "r2": { "type": "resistor-axial", "resistance": "4.7k" }"#,
+            r#"["b.3V3", "m.VCC"], ["r1.a", "b.3V3"], ["r1.b", "b.A5"], ["r2.a", "b.3V3"],
+                ["r2.b", "b.A4"]"#,
+            sketch,
+        );
+        let over = |d: &String| d.contains("rating.voltage");
+        assert_eq!(found.iter().any(over), rises, "{found:?}");
+    }
+}
+
+/// A GY-521 with no supply on an Uno, and a scan whose first address starts with a 0. The rail in
+/// the module follows the lines down, and `SDA` is low whenever `SCL` is, so `SCL` alone passes
+/// that rail by more than its rating, as on the edges.
+#[test]
+fn an_unfed_modules_low_line_never_passes_its_rail_on_an_uno() {
+    let found = uno_warns(r#""m": { "type": "gy-521" }"#, "", "i2c_scan");
+    let over = |pin: &str| {
+        let on = |d: &&String| d.contains("rating.voltage") && d.contains(pin);
+        found.iter().filter(on).count()
+    };
+    assert_eq!((over("pin.SCL"), over("pin.SDA")), (1, 0), "{found:?}");
+}
+
+/// What a run of `sketch` on an Uno warns, the same in one call and in steps of 1 ms, with module
+/// `m` among `parts` on its `GND`, `A4` and `A5`, and `wires` besides.
+fn uno_warns(parts: &str, wires: &str, sketch: &str) -> Vec<String> {
+    let sketch = format!("packages/engine/tests/firmware/sketch/{sketch}.hex");
     let block = common::repo().join("blocks/nano-oled");
-    let sketch = common::repo().join("packages/engine/tests/firmware/sketch/bmp280.hex");
-    let scene = r#"{ "format": 4, "parts": {
-        "b": { "type": "uno-board", "firmware": "build/bmp280.hex" },
-        "usb": { "type": "usb-cable-b" }, "m": { "type": "gy-bmp280" },
-        "r1": { "type": "resistor-axial", "resistance": "4.7k" },
-        "r2": { "type": "resistor-axial", "resistance": "4.7k" } },
-        "layout": { "b": { "at": [0, 0, 0] }, "usb": { "mate": "b.usb" } },
-        "nets": { "GND": "b.GND" },
-        "wires": [["b.GND", "m.GND"], ["b.3V3", "m.VCC"], ["b.A5", "m.SCL"], ["b.A4", "m.SDA"],
-            ["r1.a", "b.3V3"], ["r1.b", "b.A5"], ["r2.a", "b.3V3"], ["r2.b", "b.A4"]] }"#;
+    let comma = if wires.is_empty() { "" } else { "," };
+    let scene = format!(
+        r#"{{ "format": 4, "parts": {{
+        "b": {{ "type": "uno-board", "firmware": "build/bmp280.hex" }},
+        "usb": {{ "type": "usb-cable-b" }}, {parts} }},
+        "layout": {{ "b": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "b.usb" }} }},
+        "nets": {{ "GND": "b.GND" }},
+        "wires": [["b.GND", "m.GND"], ["b.A5", "m.SCL"], ["b.A4", "m.SDA"]{comma} {wires}] }}"#
+    );
     let path = block.join("scene.jsonc");
     let files = Files::over_disk([
-        (&path, scene.as_bytes().to_vec().into()),
+        (&path, scene.into_bytes().into()),
         (
             &block.join("build/bmp280.hex"),
-            std::fs::read(sketch).unwrap().into(),
+            std::fs::read(common::repo().join(sketch)).unwrap().into(),
         ),
     ]);
     let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
@@ -327,15 +362,11 @@ fn an_unos_transfers_hold_a_lightly_loaded_3v3_down() {
         for ms in (step_ms..=250).step_by(step_ms as usize) {
             session.advance_to(Time::from_ps(ms * 1_000_000_000));
         }
-        assert!(session.sent_i2c_records());
         (session.diagnostics().iter())
             .map(|d| serde_json::to_string(d).unwrap())
             .collect::<Vec<_>>()
     };
     let found = run(250);
-    assert!(
-        found.iter().all(|d| !d.contains("rating.voltage")),
-        "{found:?}"
-    );
     assert_eq!(run(1), found);
+    found
 }

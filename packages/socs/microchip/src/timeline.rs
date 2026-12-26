@@ -113,7 +113,7 @@ pub struct Timeline {
     ended: Option<SpiBurst>,
     /// The bus has a target whose `CS` is tied, so a held byte no `CS` pin selected reaches it.
     tied: bool,
-    /// The I2C records the last halt ended, until the host takes them.
+    /// The I2C records the last halt ended.
     i2c_ended: Vec<crate::periph::twi::I2cOut>,
     /// The id of the SPI module's `MOSI` on a bus of shift registers, whose change alone ends
     /// no burst, since no target reads it without a clock.
@@ -417,16 +417,17 @@ impl Timeline {
             .is_some_and(|bangs| bangs.draws() && bangs.running(taken).next().is_some())
     }
 
-    /// Whether the I2C records the last halt ended leave their transfer open, before its STOP.
-    /// `None` when it ended none.
-    pub(crate) fn i2c_open(&self) -> Option<bool> {
-        let last = self.i2c_ended.last()?;
-        Some(last.ops.last() != Some(&orbe_mcu::I2cOp::Stop))
+    /// The levels of the TWI's SCL and SDA on a bus of records, and their changes since before
+    /// the last halt.
+    pub(crate) fn i2c_lines(&self) -> ([bool; 2], Vec<crate::TwiEdge>) {
+        let (levels, edges) = self.cpu.twi().line_edges();
+        let ended = self.i2c_ended.iter().flat_map(|out| &out.edges);
+        (levels, ended.chain(edges).copied().collect())
     }
 
-    /// The I2C records the last halt ended, once.
-    pub fn take_i2c_records(&mut self) -> Vec<crate::periph::twi::I2cOut> {
-        std::mem::take(&mut self.i2c_ended)
+    /// The I2C records the last halt ended.
+    pub fn i2c_records(&self) -> &[crate::periph::twi::I2cOut] {
+        &self.i2c_ended
     }
 
     /// The targets' answer to the I2C record that reads. See [`Cpu::hold_i2c`].

@@ -161,7 +161,7 @@ pub(crate) fn draw_from(chip: &mut Chip, vcc: NetId, gnd: NetId, rows: &[f64]) {
         conductances: rows.iter().map(|amps| amps / DRAW_AT).collect(),
         ramp: DRAW_RAMP_PS,
         held: Arc::from([]),
-        lows: Vec::new(),
+        lows: [None; 2],
     });
     if let Core::Mcu(mcu) = &mut chip.core {
         mcu.ramp_load(DRAW_RAMP_PS);

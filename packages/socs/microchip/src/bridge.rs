@@ -140,9 +140,6 @@ pub struct Bridge {
     refused: Option<Time>,
     /// Whether [`Bridge::hold_spi`] armed its SPI master, and [`Bridge::hold_i2c`] its TWI.
     held: [bool; 2],
-    /// Whether an I2C transfer that runs as records is open at the last stop, once
-    /// [`Bridge::tell_i2c_open`] asked for it.
-    i2c_open: Option<bool>,
     /// What the sketch drove in the whole run.
     drove: Drove,
     /// What it drove since the last reset, up to the last stop.
@@ -195,7 +192,6 @@ clone_fields!(Bridge {
     phases,
     refused,
     held,
-    i2c_open,
     drove,
     since_reset,
     sketch_from
@@ -225,7 +221,6 @@ impl Bridge {
             phases: 0,
             refused: None,
             held: [false; 2],
-            i2c_open: None,
             drove: Drove::default(),
             since_reset: Drove::default(),
             sketch_from: None,
@@ -340,12 +335,10 @@ impl Bridge {
         self.held[1] = true;
     }
 
-    /// Has [`Mcu::load`] say 2 while a transfer of the TWI [`Bridge::hold_i2c`] armed is open,
-    /// from its START to its STOP. One cut off with no STOP stays open until the next transfer's
-    /// STOP or a reset.
-    pub fn tell_i2c_open(&mut self) {
+    /// Has the TWI [`Bridge::hold_i2c`] armed stop where the lows [`Mcu::i2c_lows`] gives start,
+    /// at each START, and where they end with no STOP, as `TWEN` clears.
+    pub fn mark_i2c_starts(&mut self) {
         self.timeline.mark_i2c_starts();
-        self.i2c_open = Some(false);
     }
 
     /// The outputs of the TWI's `SCL` and `SDA`.
@@ -499,9 +492,6 @@ impl Mcu for Bridge {
     fn run_until(&mut self, limit: Time) -> Option<Stop> {
         let halt = self.timeline.run_until(self.cycle(limit))?;
         self.refresh();
-        if let Some(open) = &mut self.i2c_open {
-            *open = !self.timeline.held() && self.timeline.i2c_open().unwrap_or(*open);
-        }
         if halt.refused {
             self.refused = Some(self.time(halt.at));
         }
@@ -518,12 +508,31 @@ impl Mcu for Bridge {
     }
 
     /// 1 while `VCC` is under `VPOT` or the brown-out window or `RESET` is low, from the cycle
-    /// the timeline stops at for it, and 0 while it runs, or 2 as [`Bridge::tell_i2c_open`] says.
+    /// the timeline stops at for it, and 0 while it runs.
     fn load(&self) -> u8 {
-        match self.i2c_open {
-            Some(true) => 2,
-            _ => u8::from(self.timeline.held()),
-        }
+        u8::from(self.timeline.held())
+    }
+
+    fn i2c_open(&self) -> bool {
+        self.timeline.cpu().twi().open()
+    }
+
+    /// Walks each line's changes back from its level now, so a change outside the stretch counts
+    /// for nothing.
+    fn i2c_lows(&self, from: Time, to: Time) -> [f64; 2] {
+        let (levels, edges) = self.timeline.i2c_lines();
+        [true, false].map(|scl| {
+            let changes = (edges.iter().rev().filter(|edge| edge.scl == scl))
+                .map(|edge| (self.time(edge.cycle).as_ps() + edge.after_ps, !edge.high));
+            let (from, to) = (from.as_ps(), to.as_ps());
+            let (mut high, mut until, mut low) = (levels[usize::from(!scl)], to, 0);
+            for (at, before) in changes.chain([(from, true)]) {
+                let at = at.clamp(from, until);
+                low += if high { 0 } else { until - at };
+                (high, until) = (before, at);
+            }
+            low as f64 / (to - from) as f64
+        })
     }
 
     fn started(&self) -> bool {
@@ -654,8 +663,8 @@ impl Mcu for Bridge {
             sent(self.record(burst));
         }
         let [scl, sda] = Self::twi_outputs();
-        let sends = |out: &crate::I2cOut| !out.ops.is_empty();
-        for out in (self.timeline.take_i2c_records().into_iter()).filter(sends) {
+        let ended = self.timeline.i2c_records().iter();
+        for out in ended.filter(|out| !out.ops.is_empty()) {
             let at = self.time(out.end);
             sent(Sent {
                 start: at,
@@ -664,7 +673,7 @@ impl Mcu for Bridge {
                 pin: NAMES[scl],
                 kind: SentKind::I2c {
                     i2c: orbe_mcu::I2cSent {
-                        ops: out.ops,
+                        ops: out.ops.clone(),
                         edges: (out.edges.iter())
                             .map(|edge| orbe_mcu::I2cEdge {
                                 at: Time::from_ps(self.time(edge.cycle).as_ps() + edge.after_ps),

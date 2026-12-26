@@ -194,7 +194,7 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         conductances: [running.unwrap_or(0.0), held].into(),
         ramp: 0,
         held: std::sync::Arc::from([]),
-        lows: Vec::new(),
+        lows: [None; 2],
     });
     chip
 }

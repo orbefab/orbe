@@ -903,7 +903,7 @@ impl Bus {
         self.note_schedule();
     }
 
-    fn twi(&self) -> Option<&crate::periph::twi::Twi> {
+    pub(crate) fn twi(&self) -> Option<&crate::periph::twi::Twi> {
         let slot = self.index.twi?;
         match self.devices.get(usize::from(slot)) {
             Some(Device::Twi(twi)) => Some(twi),

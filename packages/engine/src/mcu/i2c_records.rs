@@ -34,10 +34,11 @@
 //!
 //! A regulator gives current and takes none back, so its rail is fixed only while something draws
 //! what the lines push into it. An ATmega328P's own pull-ups to 5 V push into a 3.3 V module's
-//! rail, and on the edges each low pulls far more back out. So while a transfer is open, the
-//! chip's supply draws that pull from the rail, at [`LOW_SHARE`] of each line's pull-ups, and
-//! between transfers the rail rises as it does on the edges. Only a chip whose own supply is fed
-//! through a board's fuse and switch, as an Uno's, draws it.
+//! rail, and on the edges each low stops that push and pulls far more back out. So the chip's
+//! supply stamps both at the rail, by the share of the time up to the chip's next stop that its
+//! bit table and the targets' answer hold each line low. Between transfers the rail rises as it
+//! does on the edges. Only a chip whose own supply is fed through a board's fuse and switch, as
+//! an Uno's, does this.
 //!
 //! A bus that runs as records still gets the edge check's verdict. Each record carries the
 //! level changes a pin-level bus would have made on SCL and SDA, at their times, and the run
@@ -79,10 +80,6 @@ const NEAR: f64 = 0.1;
 /// Volt, the most a low may sit above ground, `VOL` of an I2C output sinking 3 mA (NXP
 /// UM10204, Rev. 7.0, Table 10).
 const VOL: f64 = 0.4;
-
-/// The share of an open transfer that a line is low: SCL's, which is low at least half of each
-/// clock and through each wait between bytes. SDA's follows its data, and is taken as the same.
-const LOW_SHARE: f64 = 0.5;
 
 /// Sets each I2C target's [`I2cTake`], from the watches its engine reads as `SCL` and `SDA`.
 pub(crate) fn take_i2c(netlist: &Netlist, actives: &mut [Chip]) {
@@ -143,12 +140,12 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         let s3 = matches!(chip.core, Core::Mcu(Mcu::Esp32s3(_)));
         let mut armed = Vec::new();
         let mut feeds = Vec::new();
-        let mut lows = Vec::new();
+        let mut lows = [None; 2];
         for (scl, sda) in buses {
             let Some(lanes) = bus_qualifies(netlist, &lines, actives, k, [scl, sda]) else {
                 continue;
             };
-            lows.extend(lanes.iter().filter_map(|lane| lane.low));
+            lows = [lanes[0].low, lanes[1].low];
             let mut fed = lanes.into_iter().filter_map(|lane| lane.feed);
             if !s3 {
                 feeds.extend(fed);
@@ -168,13 +165,10 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         match &mut chip.core {
             Core::Mcu(Mcu::Atmega328p(host)) => {
                 host.mcu.hold_i2c(HOLD);
-                if !lows.is_empty() {
-                    host.mcu.tell_i2c_open();
+                if lows != [None; 2] {
+                    host.mcu.mark_i2c_starts();
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
                     let supply = (chip.supply).get_or_insert_with(|| Supply::idle(vcc, gnd));
-                    // It draws as it runs while a transfer is open.
-                    let [running, held] = [supply.conductances[0], supply.conductances[1]];
-                    supply.conductances = [running, held, running].into();
                     supply.lows = lows;
                 }
             }
@@ -226,8 +220,9 @@ fn nets_of(chip: &Chip, outputs: Vec<(usize, usize)>) -> Vec<[NetId; 2]> {
 #[derive(Default)]
 struct Lane {
     feed: Option<Feed>,
-    /// The rail its lows pull down and by how many siemens on average, on a chip that draws it.
-    low: Option<(NetId, f64)>,
+    /// Its output, the rail its lows pull down and by how many siemens, on a chip that draws it,
+    /// as [`Supply::lows`] takes it.
+    low: Option<(usize, NetId, f64)>,
 }
 
 /// What feeds the pull-ups of a line whose rail is a linear regulator's output.
@@ -412,12 +407,9 @@ fn bus_qualifies(
             share: to_rail / siemens,
             vcc,
         });
-        let regulated = (netlist.parts()).any(|(_, part)| match &part.model {
-            Model::LinearRegulator(reg) => Some(reg.pins[1]) == rail,
-            _ => false,
-        });
-        if regulated && set_volts(netlist, vcc).is_none() {
-            lanes[lane].low = Some((rail?, LOW_SHARE * to_rail));
+        if set_volts(netlist, vcc).is_none() {
+            let low = chip.outputs[outputs[lane]].low.resistance;
+            lanes[lane].low = Some((outputs[lane], rail?, 1.0 / (1.0 / to_rail + low)));
         }
         let volts = amps / siemens;
         let pull = 1.0 / siemens;
