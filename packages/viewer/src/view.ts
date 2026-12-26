@@ -81,6 +81,9 @@ export interface PartView {
   readonly tint?: readonly { readonly node: string; readonly by: string }[];
   /** The node's top face shows the glass of the part's reading `by`, `"of": "screen"`. */
   readonly screen?: readonly { readonly node: string; readonly by: string }[];
+  /** The node is a milky body that shows the light of the LEDs behind it. `spread` is how far, in
+   * mm, light runs along it: there an LED's light has fallen to 61 percent. */
+  readonly diffuse?: readonly { readonly node: string; readonly spread: number }[];
   readonly recolour?: readonly {
     readonly nodes: readonly string[];
     readonly by: string;
