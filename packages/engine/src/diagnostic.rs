@@ -1661,9 +1661,9 @@ pub enum Diagnostic {
     /// at which bits a mask or a bit test keeps, and only those pins are read. A pin the sketch
     /// throws away floats harmlessly, as the idle columns of a keypad do. Where the look ahead does
     /// not settle it, every pin of the port counts: the byte is stored, passed on or compared
-    /// whole. Its message then holds for a pin taken in with the rest of its port. A button on `D4`
-    /// of an Uno whose sketch reads only `D2` is quiet, and one that a sketch takes in with
-    /// `byte b = PIND;` warns.
+    /// whole, or its mask comes from another I/O register, as in `PIND & PCMSK2`. Its message then
+    /// holds for a pin taken in with the rest of its port. A button on `D4` of an Uno whose sketch
+    /// reads only `D2` is quiet, and one that a sketch takes in with `byte b = PIND;` warns.
     ///
     /// A static check cannot tell this: a sketch sets `INPUT` or `INPUT_PULLUP` as it runs, and a
     /// pin the sketch never reads may float harmlessly. A net that holds only the pin, with no
