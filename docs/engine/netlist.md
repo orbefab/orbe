@@ -694,7 +694,7 @@ Each value must be greater than 0, and its reciprocal must be finite. Those are 
 
 The model leaves out these effects.
 
-- Beta does not fall at low current, and without `forward_knee_current` it does not fall at high current either. 2N3903/D Rev. 8 Figure 15 shows hFE at 100 mA at about 0.45 of its peak, so a 100 mA switch on a part with no knee needs about twice the base current the model says. A design that saturates with the datasheet's minimum hFE still saturates here. `parts/npn-2n2222-to92` sets `IKF` to 0.57 A, which keeps P2N2222A/D Figure 3's typical fall from 150 mA to 500 mA.
+- Beta does not fall at low current, and without `forward_knee_current` it does not fall at high current either. 2N3903/D Rev. 8 Figure 15 shows hFE at 100 mA at about 0.45 of its peak, so a 100 mA switch on a part with no knee needs about twice the base current the model says. A design that saturates with the datasheet's minimum hFE still saturates here. `parts/npn-2n2222-to92` sets `IKF` to 0.57 A, which keeps the typical fall from 150 mA to 500 mA of P2N2222A/D Figure 3's 10 V curve. The figure's 1 V curve falls faster, to about 50 at 500 mA, and one `IKF` cannot hold both, so a real switch above about 300 mA needs more base current than the model says.
 - There is no reverse Early voltage. Only reverse-active operation sees it.
 - The capacitances do not depend on voltage, and there is no transit time. So a saturated switch has no storage time and turns off early, by up to 200 ns for the 2N3904 row of 2N3903/D and 225 ns for 2N3906/D. At MCU and relay timescales that does not show.
 - The device is at 25 C, as the diode is.
