@@ -21,6 +21,7 @@
     "usb-cable-b@0.1.1": "In 0.1.1 the port held 5 V at any current. A real port has a limit, so in 0.1.3 its 5 V sags under a load past 1 A.",
     "usb-cable-micro-b@0.1.3": "In 0.1.3 the port held 5 V at any current. A real port has a limit, so in 0.1.5 its 5 V sags under a load past 1 A.",
     "usb-cable-mini-b@0.1.1": "In 0.1.1 the port held 5 V at any current. A real port has a limit, so in 0.1.3 its 5 V sags under a load past 1 A.",
+    "lm7805-to220@0.2.4": "In 0.2.4 IN read about 0 V when only OUT was fed. The real chip's diode feeds IN from OUT, so IN reads about 0.6 V under OUT, and so does 0.2.5.",
   },
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the
   // registry, including as the parts inside a board. A part file's `listed` field is ignored.
