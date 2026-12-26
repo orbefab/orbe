@@ -37,3 +37,19 @@
   background: #f3f2ee;
   color: #17181c;
 }
+@media (max-width: 640px) {
+  .trial {
+    top: 4px;
+    right: 4px;
+    gap: 3px;
+    font-size: 12px;
+  }
+  .trial > div {
+    gap: 1px;
+    padding: 2px;
+  }
+  .trial button {
+    min-height: 32px;
+    padding: 0 8px;
+  }
+}
