@@ -5,7 +5,6 @@
   "version": "0.1.0",
   "title": "devboard",
   "summary": "devboard, a circuit board read from its KiCad file: 23 footprints.",
-  "license": "MIT OR Apache-2.0",
   "joins_only": true,
   "pins": {
     "J2_1": [1], "J2_2": [2], "J2_3": [3],

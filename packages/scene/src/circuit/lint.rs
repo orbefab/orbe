@@ -658,6 +658,10 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                 .and_then(|hint| hint.get("kind"))
                 .and_then(Node::str)
                 == Some("contact");
+            // Solder and the wires under a board are on its other side.
+            if matches!(wire.kind, "under" | "bridge") {
+                continue;
+            }
             for (end_idx, end) in wire.ends.iter().enumerate() {
                 let Some(key) = s.circuit.lookup(ROOT, end).ok().flatten() else {
                     continue;

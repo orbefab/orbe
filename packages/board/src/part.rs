@@ -47,7 +47,10 @@ pub fn files(board: &Board, id: &str) -> Files {
     line("  \"version\": \"0.1.0\",".into());
     line(format!("  \"title\": {},", json!(board.title)));
     line(format!("  \"summary\": {},", json!(board.from)));
-    line("  \"license\": \"MIT OR Apache-2.0\",".into());
+    // A board read from a file keeps its design's own licence, which the file does not say.
+    if board.prints.is_empty() {
+        line("  \"license\": \"MIT OR Apache-2.0\",".into());
+    }
     line("  \"joins_only\": true,".into());
     line("  \"pins\": {".into());
     let row = |name: &str| -> String {
