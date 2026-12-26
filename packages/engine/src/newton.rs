@@ -8,7 +8,7 @@ use crate::diagnostic::Diagnostic;
 use crate::logic::Level;
 use crate::name::{Name, Ref};
 
-use crate::active::{self, Powered};
+use crate::active::{self, SupplyGate};
 use crate::chip;
 use crate::element;
 use crate::mna::{GMIN, Layout, Probe, Solution, Solver, Stamp, System};
@@ -251,7 +251,11 @@ impl Circuit {
     pub(crate) fn power_on(&self) -> Vec<chip::State> {
         self.chips()
             .map(|(_, chip)| chip::power_on(chip))
-            .chain(self.gates.iter().map(|_| chip::State::Supply(Powered::Off)))
+            .chain(
+                self.gates
+                    .iter()
+                    .map(|_| chip::State::Supply(SupplyGate::OFF)),
+            )
             .collect()
     }
 
@@ -265,9 +269,44 @@ impl Circuit {
         )
     }
 
+    /// Active chip `k`'s supply gate under `chips`, or `None` for a chip that has none.
+    fn gate(&self, chips: &[chip::State], k: usize) -> Option<SupplyGate> {
+        self.gate_states[k].map(|slot| gate(&chips[slot]))
+    }
+
     /// Whether active chip `k`'s outputs are off under `chips`, because its gate is.
     pub(crate) fn released(&self, chips: &[chip::State], k: usize) -> bool {
-        self.gate_states[k].is_some_and(|slot| chips[slot] == chip::State::Supply(Powered::Off))
+        self.gate(chips, k).is_some_and(|gate| !gate.on)
+    }
+
+    /// Makes each gated chip that `switches` released twice at one time load its supply while
+    /// off, from here on. Whether any did not before: a chip that already does cannot settle so.
+    pub(crate) fn load_failed_starts(
+        &self,
+        chips: &mut [chip::State],
+        switches: &[(usize, active::GateSwitch)],
+    ) -> bool {
+        let mut any = false;
+        for &k in &self.gates {
+            let released = |&&(slot, switch): &&(usize, active::GateSwitch)| {
+                slot == k && switch == active::GateSwitch::Released
+            };
+            let Some(slot) = self.gate_states[k] else {
+                continue;
+            };
+            let gate = gate(&chips[slot]);
+            if self.actives[k].draw.is_some()
+                && !gate.loads
+                && switches.iter().filter(released).count() >= 2
+            {
+                chips[slot] = chip::State::Supply(SupplyGate {
+                    loads: true,
+                    ..gate
+                });
+                any = true;
+            }
+        }
+        any
     }
 
     /// By active slot, the index of its gate's state in a solve's chip states.
@@ -289,18 +328,14 @@ impl Circuit {
             .enumerate()
             .filter_map(|(g, &k)| {
                 let slot = passives + g;
-                match (before[slot], after[slot]) {
-                    (chip::State::Supply(Powered::On), chip::State::Supply(Powered::Off)) => {
-                        Some((k, active::GateSwitch::Released))
-                    }
-                    (chip::State::Supply(Powered::Off), chip::State::Supply(Powered::On)) => {
-                        Some((
-                            k,
-                            active::GateSwitch::Powered(orbe_model::Levels::from_slice(
-                                levels.of(self.active_watches(k)),
-                            )),
-                        ))
-                    }
+                match (gate(&before[slot]).on, gate(&after[slot]).on) {
+                    (true, false) => Some((k, active::GateSwitch::Released)),
+                    (false, true) => Some((
+                        k,
+                        active::GateSwitch::Powered(orbe_model::Levels::from_slice(
+                            levels.of(self.active_watches(k)),
+                        )),
+                    )),
                     _ => None,
                 }
             })
@@ -325,12 +360,22 @@ impl Circuit {
             })
             .chain((0..self.gates.len()).map(|g| {
                 let watched = self.watches.of(gates + g);
-                chip::State::Supply(match after.of(watched)[0] {
-                    true => Powered::On,
-                    false => Powered::Off,
+                chip::State::Supply(SupplyGate {
+                    on: after.of(watched)[0],
+                    ..gate(&chips[passives + g])
                 })
             }))
             .collect()
+    }
+}
+
+/// The supply gate a gated chip's state holds.
+fn gate(state: &chip::State) -> SupplyGate {
+    match *state {
+        chip::State::Supply(gate) => gate,
+        chip::State::Ne555(_) | chip::State::Relay(_) => {
+            unreachable!("a gated chip's state is its supply gate")
+        }
     }
 }
 
@@ -786,7 +831,7 @@ fn nonlinear_settled(
         if !active::draw_settled(
             &circuit.actives[k],
             &conditions.cores[k],
-            circuit.released(conditions.chips, k),
+            circuit.gate(conditions.chips, k),
             &before.solution,
             after,
         ) {
@@ -888,8 +933,8 @@ fn rounded(
         .map(|((old, moved), floor)| floor.map_or(moved.abs(), |floor| RELTOL * old.abs() + floor))
         .collect();
     let share = layout.size() as f64 * (f64::EPSILON / 2.0);
-    let left: Vec<f64> = (system.terms(old).into_iter())
-        .map(|(_, size)| size * share)
+    let left: Vec<f64> = (system.summed(layout, old).into_iter())
+        .map(|size| size * share)
         .collect();
     let pushed = system.terms(&moved);
     let allowed = system.terms(&tolerances);
@@ -917,7 +962,7 @@ fn stamp(circuit: &Circuit, system: &mut System, conditions: &Conditions, iterat
         active::stamp(
             chip,
             &conditions.cores[k],
-            circuit.released(conditions.chips, k),
+            circuit.gate(conditions.chips, k),
             system,
             &iterate.solution,
             conditions.source_scale,

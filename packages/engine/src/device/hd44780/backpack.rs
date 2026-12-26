@@ -4,7 +4,10 @@
 //! The PCF8574 is an 8-bit quasi-bidirectional I/O expander on I2C: each write sets the output
 //! latch `P0..P7`, and each read returns the pin levels (`latch & driven` on `D4..D7` while the
 //! HD44780 drives the bus). The common backpack wires `P0 = RS`, `P1 = RW`, `P2 = E`,
-//! `P3 = backlight`, and `P4..P7 = D4..D7`, and leaves `D0..D3` unwired. The
+//! `P3 = backlight`, and `P4..P7 = D4..D7`, and leaves `D0..D3` unwired. `P3` lights the
+//! backlight through the base of an NPN transistor whose emitter is at `GND`. The PCF8574 holds a
+//! high pin up with a weak current source only, so the base pulls `P3` down and it always reads
+//! low. The hd44780 library tells from that low that a high `P3` lights the backlight. The
 //! [`Controller`](super::controller::Controller) does the rest.
 
 use orbe_model::{
@@ -169,7 +172,7 @@ impl I2cTarget for Hd44780I2c {
         let prev_e = prev & PIN_E != 0;
         let e = byte & PIN_E != 0;
         if !prev_e && e && (byte & PIN_RW != 0) {
-            self.controller.read_rise(cx, at, byte & PIN_RS != 0);
+            self.controller.read_rise(at, byte & PIN_RS != 0);
         } else if prev_e && !e {
             let rs = prev & PIN_RS != 0;
             let rw = prev & PIN_RW != 0;
@@ -182,13 +185,13 @@ impl I2cTarget for Hd44780I2c {
         if !self.controller.powered() {
             return 0xff;
         }
+        // PCF8574 quasi-bidirectional pins: a pin latched low stays low, and a pin latched high
+        // reads what else pulls on it, the backlight transistor on P3 and the HD44780 on D4..D7.
+        let pins = self.port & !PIN_BL;
         if (self.port & PIN_RW != 0) && (self.port & PIN_E != 0) {
-            let bus = self.controller.read_bus(at);
-            // PCF8574 quasi-bidirectional pins: a pin latched low stays low; a pin latched high
-            // reads the external level driven by the HD44780 on D4..D7.
-            (self.port & 0x0f) | (self.port & 0xf0 & bus)
+            pins & (0x0f | self.controller.read_bus(at))
         } else {
-            self.port
+            pins
         }
     }
 

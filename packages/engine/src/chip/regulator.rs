@@ -857,6 +857,8 @@ pub struct LinearRegulator {
     /// Volt, greater than 0. `V(in) - V(gnd)` above this warns `rating.voltage`. `None` when
     /// the part rates none.
     pub max_input: Option<Value>,
+    /// Volt, greater than 0. The most operating `V(in) - V(gnd)`.
+    pub operating_input: Option<Value>,
 }
 
 impl LinearRegulator {
@@ -879,8 +881,8 @@ pub(crate) struct WireLinearRegulator {
     ratings: WireRegulatorRatings,
 }
 
-/// `current` and `power` are required, and `null` leaves either out. `input_voltage` is
-/// optional.
+/// `current` and `power` are required, and `null` leaves either out. `input_voltage` and
+/// `input_max` are optional.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireRegulatorRatings {
@@ -890,6 +892,8 @@ struct WireRegulatorRatings {
     power: Option<WireRating>,
     #[serde(default)]
     input_voltage: Option<WireValue>,
+    #[serde(default)]
+    input_max: Option<WireValue>,
 }
 
 pub(crate) fn resolve_regulator(
@@ -945,6 +949,7 @@ pub(crate) fn resolve_regulator(
         ratings.input_voltage,
         out,
     );
+    let operating_input = resolve_limit(part_ref, "ratings.input_max", "V", ratings.input_max, out);
     Some(LinearRegulator {
         pins: pins?,
         output_voltage: output_voltage?,
@@ -958,6 +963,7 @@ pub(crate) fn resolve_regulator(
         max_current: max_current?,
         max_power: max_power?,
         max_input: max_input?,
+        operating_input: operating_input?,
     })
 }
 

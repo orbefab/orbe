@@ -484,6 +484,17 @@ impl Core {
         }
     }
 
+    /// What its device draws from its supply under `gate`, `None` for a chip with no supply gate.
+    pub(crate) fn gated_draw(&self, gate: Option<SupplyGate>) -> Draw {
+        match gate {
+            Some(SupplyGate {
+                on: false,
+                loads: false,
+            }) => self.released_draw(),
+            _ => self.draw(),
+        }
+    }
+
     /// Resets the core's device, port and cached image as part of a supply-gate release.
     pub(crate) fn supply_released(&mut self) {
         match *self {
@@ -915,12 +926,24 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
 /// Whether a chip's supply powers its outputs. It is a discrete per-chip state updated only from
 /// accepted solutions, like a passive chip's state; Newton stamps it as held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Powered {
-    Off,
-    On,
+pub(crate) struct SupplyGate {
+    pub(crate) on: bool,
+    /// Whether the chip draws from its supply while off what it draws on powering up. False at
+    /// power-on. `op::settle` sets it for the rest of the run once the chip fails to start: a
+    /// supply that rises over the minimum with no load and falls under the release supply with
+    /// it, such as the leakage of an open switch, has no other state to settle in.
+    pub(crate) loads: bool,
 }
 
-/// One transition of an active chip's supply gate.
+impl SupplyGate {
+    /// A gate at power-on.
+    pub(crate) const OFF: SupplyGate = SupplyGate {
+        on: false,
+        loads: false,
+    };
+}
+
+/// One transition of an active chip's supply gate, off to on or back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GateSwitch {
     Released,
@@ -987,7 +1010,10 @@ impl SupplyCycles {
             .iter()
             .map(|slot| {
                 slot.is_some_and(|index| {
-                    matches!(before[index], crate::chip::State::Supply(Powered::On))
+                    matches!(
+                        before[index],
+                        crate::chip::State::Supply(SupplyGate { on: true, .. })
+                    )
                 })
             })
             .collect();
@@ -1033,7 +1059,10 @@ impl SupplyCycles {
                 let Some(index) = *slot else {
                     return true;
                 };
-                let powered = matches!(settled[index], crate::chip::State::Supply(Powered::On));
+                let powered = matches!(
+                    settled[index],
+                    crate::chip::State::Supply(SupplyGate { on: true, .. })
+                );
                 powered == on[k]
             }),
             "supply cycle shadow diverged from the settled gates"
@@ -1078,7 +1107,7 @@ fn rails(chip: &Chip) -> Option<(NetId, NetId)> {
     Some((vcc, gnd))
 }
 
-/// The watch whose level is [`Powered`] for a chip with outputs or a draw and a minimum supply,
+/// The watch whose level is [`SupplyGate::on`] for a chip with outputs or a draw and a minimum supply,
 /// from its rails' `V(VCC) - V(GND)`: high once that rises to the minimum, as [`Watch::supply`]
 /// reads it, low once it falls below the release supply. `None` for a chip that drives at any
 /// supply.
@@ -1091,18 +1120,18 @@ pub(crate) fn supply_watch(chip: &Chip) -> Option<Watch> {
 }
 
 /// The drops are sources, so they scale. A device's draw is linearised at `x`, the iterate:
-/// its current there, and its slope as a conductance. A `released` chip, whose supply gate is
-/// [`Powered::Off`], stamps [`Core::released_draw`] and no output stage: its [`Core::drive`]
-/// image stays, and the pins are released.
+/// its current there, and its slope as a conductance. A chip whose supply `gate` is off stamps
+/// no output stage: its [`Core::drive`] image stays, and the pins are released.
 pub(crate) fn stamp(
     chip: &Chip,
     core: &Core,
-    released: bool,
+    gate: Option<SupplyGate>,
     sys: &mut System,
     x: &Solution,
     source_scale: f64,
     at: Time,
 ) {
+    let released = gate.is_some_and(|gate| !gate.on);
     let drive = core.drive();
     debug_assert_eq!(drive.len(), chip.outputs.len());
     if let Some(supply) = &chip.supply {
@@ -1113,11 +1142,7 @@ pub(crate) fn stamp(
     }
     if let Some((vcc, gnd)) = chip.draw {
         let volts = x.voltage(vcc) - x.voltage(gnd);
-        let draw = if released {
-            core.released_draw()
-        } else {
-            core.draw()
-        };
+        let draw = core.gated_draw(gate);
         let (amps, slope) = draw.at(volts);
         sys.conductance(vcc, gnd, slope);
         sys.current(vcc, gnd, amps - slope * volts);
@@ -1180,10 +1205,11 @@ fn halved(ohms: f64, times: u8) -> f64 {
 pub(crate) fn draw_settled(
     chip: &Chip,
     core: &Core,
-    released: bool,
+    gate: Option<SupplyGate>,
     before: &Solution,
     after: &Solution,
 ) -> bool {
+    let released = gate.is_some_and(|gate| !gate.on);
     if let Some(supply) = &chip.supply
         && !released
         && !supply.held_settled(core.held_level(), before, after)
@@ -1193,11 +1219,7 @@ pub(crate) fn draw_settled(
     let Some((vcc, gnd)) = chip.draw else {
         return true;
     };
-    let draw = if released {
-        core.released_draw()
-    } else {
-        core.draw()
-    };
+    let draw = core.gated_draw(gate);
     if draw.amps == 0.0 {
         return true;
     }

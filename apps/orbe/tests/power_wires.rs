@@ -384,12 +384,83 @@ fn a_hint_never_joins_two_supplies() {
     }
 }
 
-/// The missing ground stops the engine at the start, and the test still names it, first.
+/// An HC-SR04 fed from the Nano's 5 V through `feed`, its parts and wires, on the ultrasonic
+/// Block's firmware, with `test` as its test.
+fn ultrasonic(feed: (&str, &str), test: &str) -> TempDir {
+    let (parts, wires) = feed;
+    let dir = nano(
+        true,
+        &format!(r#", "us": {{ "type": "hc-sr04" }}{parts}"#),
+        &format!(
+            r#"["nano.D9", "us.TRIG"], ["nano.D10", "us.ECHO"], ["nano.D10", "r.a"], ["r.b", "nano.GND"], ["us.GND", "nano.GND"], {wires}"#
+        ),
+    );
+    let hex = common::repo().join("blocks/nano-ultrasonic/build/ultrasonic.ino.hex");
+    fs::copy(hex, dir.path().join("build/button.ino.hex")).unwrap();
+    fs::write(dir.path().join("tests/a.test"), test).unwrap();
+    dir
+}
+
+const PULL_DOWN: &str = r#", "r": { "type": "resistor-axial", "resistance": "100k" }"#;
+
+/// An open button leaks enough to lift a module that draws nothing, and not enough to run it. The
+/// module is off until the press, measures while it is held, and is off again after it.
+#[test]
+fn a_module_behind_an_open_button_starts_on_the_press() {
+    let dir = ultrasonic(
+        (
+            &format!(r#"{PULL_DOWN}, "k": {{ "type": "tactile-switch-6mm" }}"#),
+            r#"["nano.5V", "k.a"], ["k.b", "us.VCC"]"#,
+        ),
+        "open\nstep 300ms\nexpect @us.VCC < 0.1V\nexpect serial contains \"Out of range\"\npress @k\nstep 600ms\nexpect @us.VCC > 4.5V\nexpect serial contains \"Distance: 99\"\nrelease @k\nstep 300ms\nexpect @us.VCC < 0.1V\nexpect no diagnostics\n",
+    );
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
+/// A module that starts on its own supply keeps no load on it while off. So the edge of a P
+/// transistor that switches it never pulls its supply under ground, and a diode in the feed drops
+/// nothing before the module starts.
+#[test]
+fn a_module_behind_a_transistor_or_a_diode_starts_as_it_did() {
+    let switched = "open\nstep 300ms\npress @k\nstep 600ms\nexpect serial contains \"Distance: 99\"\nrelease @k\nstep 300ms\n";
+    let high_side = |transistor: &str, [from, gate, to]: [&str; 3]| {
+        (
+            format!(
+                r#"{PULL_DOWN}, "q": {{ "type": "{transistor}" }}, "k": {{ "type": "tactile-switch-6mm" }}, "rg": {{ "type": "resistor-axial", "resistance": "1k" }}, "up": {{ "type": "resistor-axial", "resistance": "10k" }}"#
+            ),
+            format!(
+                r#"["nano.5V", "q.{from}"], ["q.{to}", "us.VCC"], ["nano.5V", "up.a"], ["up.b", "q.{gate}"], ["q.{gate}", "rg.a"], ["rg.b", "k.a"], ["k.b", "nano.GND"]"#
+            ),
+        )
+    };
+    for (transistor, pins) in [
+        ("pnp-2n3906-to92", ["emitter", "base", "collector"]),
+        ("pmos-fdn340p-sot23", ["S", "G", "D"]),
+    ] {
+        let (parts, wires) = high_side(transistor, pins);
+        let run = orbe(ultrasonic((&parts, &wires), switched).path(), &["test"]);
+        assert_eq!(run.code, 0, "{transistor}: {}{}", run.stdout, run.stderr);
+        assert!(!run.stdout.contains("supply_reversed"), "{}", run.stdout);
+    }
+    let diode = (
+        &*format!(r#"{PULL_DOWN}, "d": {{ "type": "diode-1n4007" }}"#),
+        r#"["nano.5V", "d.anode"], ["d.cathode", "us.VCC"]"#,
+    );
+    let measures = "open\nstep 300ms\nexpect serial contains \"Distance: 99\"\n";
+    let run = orbe(ultrasonic(diode, measures).path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
+/// A relay whose closed contact feeds its own coil stops the engine at the start, and the test
+/// still names the wire a sensor lacks, first.
 #[test]
 fn a_run_that_cannot_start_names_the_wire_left_out() {
-    let dir = block(
-        "nano-ultrasonic",
-        &[(r##"["bb.j27", "bb.Z27", { "color": "#161616" }],"##, "")],
+    let dir = bench(
+        r#""v1": { "type": "./supply", "voltage": 5 }, "k": { "type": "relay-srd-05vdc-sl-c" }, "us": { "type": "hc-sr04" }"#,
+        r#"["v1.pos", "k.COM"], ["k.NC", "k.coil_a"], ["k.coil_b", "v1.neg"], ["v1.pos", "us.VCC"]"#,
+        "v1.neg",
+        &[],
     );
     let run = orbe(dir.path(), &["test"]);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);

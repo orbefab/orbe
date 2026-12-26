@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "nano-dc-motor-mosfet",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "DC motor speed control on a Nano",
   "summary": "PWM on D9 of an Arduino Nano sets a DC motor's speed through an IRLZ44N MOSFET, with a flyback diode and a 6 V AA pack.",
   "board": "nano-board",
