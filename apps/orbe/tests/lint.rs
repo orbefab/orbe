@@ -244,6 +244,35 @@ fn unwired_relay_contacts_are_quiet_and_a_floating_load_still_warns() {
     );
 }
 
+/// A battery and the load a relay switches share no ground with the board, and work. A battery
+/// with one lead loose, and a servo on its own battery with its signal on the board, do not.
+#[test]
+fn a_circuit_on_its_own_battery_is_quiet_until_it_shares_a_signal() {
+    let nano = r#""nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "bat": { "type": "battery-aa-4x" }"#;
+    let relay = r#""k": { "type": "relay-module-1ch" }, "r": { "type": "resistor-axial", "resistance": "220" }"#;
+    let coil = r#"["nano.D2", "k.IN"], ["nano.5V", "k.VCC"], ["nano.GND", "k.GND"], ["bat.pos", "k.COM"], ["k.NO", "r.a"]"#;
+    let servo = r#""s": { "type": "servo-sg90" }"#;
+    let power = r#"["nano.D9", "s.SIGNAL"], ["bat.pos", "s.VCC"], ["bat.neg", "s.GND"]"#;
+    for (parts, wires, floats) in [
+        (relay, format!(r#"{coil}, ["r.b", "bat.neg"]"#), false),
+        (relay, coil.to_string(), true),
+        (servo, power.to_string(), true),
+        (servo, format!(r#"{power}, ["bat.neg", "nano.GND"]"#), false),
+    ] {
+        let dir = project(&format!(
+            r#"{{ "format": 1, "parts": {{ {nano}, {parts} }}, "nets": {{ "GND": "nano.GND" }}, "wires": [{wires}] }}"#
+        ));
+        let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(
+            run.stdout.contains("warning[net.floating]"),
+            floats,
+            "{wires}: {}",
+            run.stdout
+        );
+    }
+}
+
 /// The ground net is named `GND` when `nets` leaves that name free. A scene net that already
 /// has `GND` keeps the flattened name. AREF stays quiet either way.
 #[test]

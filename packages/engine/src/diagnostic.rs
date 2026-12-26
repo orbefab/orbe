@@ -1200,6 +1200,14 @@ pub enum Diagnostic {
     /// operating point holds it. gmin, 1e-12 S from every node to ground, is separate from that
     /// chain.
     ///
+    /// A complete circuit that shares nothing with the scene's ground is not floating, such as a
+    /// battery and the lamp a relay's contacts switch. The minus side of its source is its ground
+    /// in this check and in those of undriven pins. It holds a voltage source whose current has a
+    /// way back through other parts, and no part joins it to another circuit, not even through a
+    /// gate, a capacitor or a chip's input. A relay's coil and its contacts share nothing. A servo
+    /// on its own battery with its signal on a board shares that signal, so its nets still warn
+    /// until a wire joins the grounds.
+    ///
     /// `net.floating` is a static check on the netlist's topology. It never depends on a solve, so
     /// its `t_ps` is always `null`. Because a port pin's leakage joins its net to both rails, a net
     /// that only a chip's input and an open button hold is never `net.floating`. A run whose

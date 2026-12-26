@@ -9,7 +9,7 @@ use crate::near::{Approach, Limit, Near};
 use crate::netlist::{Chip, Contact, Model, NetId, Netlist, PartId, Threshold};
 use crate::newton::Side;
 use crate::observe::Columns;
-use crate::topology::{find, unite};
+use crate::topology::{find, own_grounds, unite};
 
 /// Margin inside `VIL`/`VIH` so exact boundary voltages count as valid low/high, not indeterminate.
 const BAND_MARGIN_V: f64 = 1e-6;
@@ -181,6 +181,10 @@ impl Drivers {
     /// `passives` holds the part of each passive chip, in slot order.
     pub(crate) fn new(netlist: &Netlist, actives: &[active::Chip], passives: &[PartId]) -> Drivers {
         let mut joined: Vec<usize> = (0..netlist.nets().len()).collect();
+        // A circuit apart from the scene's ground has its own, which holds its nets as well.
+        for net in own_grounds(netlist) {
+            unite(&mut joined, 0, net.index());
+        }
         let mut level = joined.clone();
         let mut contacts = Vec::new();
         let is_active = |id: PartId| actives.iter().any(|chip| chip.part == Some(id));
