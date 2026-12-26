@@ -137,6 +137,7 @@ impl Server {
             Mode::Observe => "observe".to_string(),
             Mode::AfterFirst(answer) => format!("after-first:{answer}"),
             Mode::QuietOnce(path) => format!("quiet-once:{path}"),
+            Mode::QuietAfter(answers) => format!("quiet-after:{answers}"),
             Mode::Gzip => "gzip".to_string(),
         };
         let child = Command::new("python3")
@@ -244,6 +245,8 @@ enum Mode {
     AfterFirst(&'static str),
     /// As `Observe`, but the first request for the path that ends in this gets no answer.
     QuietOnce(String),
+    /// As `Observe` for this many requests. Each later one gets no answer.
+    QuietAfter(usize),
     /// Serve the registry gzipped to a request that asks for gzip. Each path is logged with the
     /// request's `Accept-Encoding`.
     Gzip,
@@ -283,7 +286,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
-        if mode.split(":")[0] in ("observe", "after-first", "quiet-once"):
+        if mode.split(":")[0] in ("observe", "after-first", "quiet-once", "quiet-after"):
             self.observe(path)
             return
         if mode == "gzip":
@@ -355,6 +358,9 @@ class Handler(BaseHTTPRequestHandler):
             quiet = kind == "quiet-once" and path.endswith(arg) and path not in seen
             if quiet:
                 seen.add(path)
+            if kind == "quiet-after":
+                seen.add(len(seen))
+                quiet = len(seen) > int(arg)
             if width > 1 and first:
                 if gate is None or gate.entered >= gate.width:
                     gate = Gate(width)
@@ -1240,18 +1246,16 @@ fn a_file_a_shared_run_stops_waiting_for_is_asked_for_alone() {
     assert_eq!(asked, 2, "{largest}");
 }
 
-/// macOS 11 ships curl 7.64, which writes nothing for a `--write-out` variable added since.
-#[test]
-fn an_old_curl_installs_too() {
-    let registry = registry_env::dir();
-    let server = Server::bind(registry.to_path_buf(), Mode::Observe);
+/// A `PATH` whose `curl` is the real one, with each argument changed as the `case` arms in
+/// `arms` say, and the folder it stands in.
+fn changed_curl(arms: &str) -> (tempfile::TempDir, String) {
     let path = std::env::var_os("PATH").unwrap();
     let real = std::env::split_paths(&path)
         .map(|dir| dir.join("curl"))
         .find(|curl| curl.is_file())
         .expect("curl on PATH");
-    let old = tempfile::tempdir().unwrap();
-    let script = old.path().join("curl");
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("curl");
     fs::write(
         &script,
         format!(
@@ -1261,10 +1265,7 @@ while [ $n -gt 0 ]; do
     arg=$1
     shift
     case $arg in
-    *'%{{'*) arg=$(printf %s "$arg" | sed -E \
-        -e 's/%\{{(response_code|url_effective|redirect_url)\}}/@\1@/g' \
-        -e 's/%\{{[a-z_]*\}}//g' \
-        -e 's/@([a-z_]+)@/%{{\1}}/g') ;;
+    {arms}
     esac
     set -- "$@" "$arg"
     n=$((n - 1))
@@ -1276,12 +1277,48 @@ exec '{}' "$@"
     )
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut dirs = vec![old.path().to_path_buf()];
+    let mut dirs = vec![dir.path().to_path_buf()];
     dirs.extend(std::env::split_paths(&path));
     let path = std::env::join_paths(dirs).unwrap();
+    (dir, path.into_string().unwrap())
+}
 
-    let dir = add_from(&server, "nano-board", &[("PATH", path.to_str().unwrap())]);
+/// macOS 11 ships curl 7.64, which writes nothing for a `--write-out` variable added since.
+#[test]
+fn an_old_curl_installs_too() {
+    let registry = registry_env::dir();
+    let server = Server::bind(registry.to_path_buf(), Mode::Observe);
+    let (_old, path) = changed_curl(
+        r#"*'%{'*) arg=$(printf %s "$arg" | sed -E \
+        -e 's/%\{(response_code|url_effective|redirect_url)\}/@\1@/g' \
+        -e 's/%\{[a-z_]*\}//g' \
+        -e 's/@([a-z_]+)@/%{\1}/g') ;;"#,
+    );
+    let dir = add_from(&server, "nano-board", &[("PATH", &path)]);
     assert_parts_match(dir.path(), registry);
+}
+
+/// Each `curl` run waits 1 or 2 seconds here, not 10 or 60.
+#[test]
+fn a_server_that_stops_answering_is_not_waited_for_again_for_each_file() {
+    let answers = 20;
+    let server = Server::bind(registry_env::dir().to_path_buf(), Mode::QuietAfter(answers));
+    let (_quick, path) = changed_curl("10) arg=1 ;;\n    60) arg=2 ;;");
+    let cache = tempfile::tempdir().unwrap();
+    let mut env = fresh_env(&server, cache.path());
+    env.push(("PATH", path));
+    let env: Vec<(&str, &str)> = env
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let args = ["add", "nano-led-fade"];
+    let (code, stdout, stderr) = run_env(dir.path(), &args, &server.template(), &env);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(stderr.contains("could not be reached"), "{stderr}");
+    // Eight runs at once each wait for one file, and then for that file alone.
+    let asked = server.paths().len();
+    assert!(asked <= answers + 16, "{asked} requests");
 }
 
 #[test]

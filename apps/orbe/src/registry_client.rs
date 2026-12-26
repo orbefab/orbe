@@ -63,6 +63,9 @@ const QUIET_SECONDS: u32 = 10;
 /// Set once a connection `curl` kept may have been at fault. From then on a run takes one URL,
 /// and so each URL has a connection of its own.
 static NO_SHARING: AtomicBool = AtomicBool::new(false);
+/// Set once a URL asked for alone ran out of time and no byte of it came. The command, which
+/// then fails, asks for nothing more, so it does not wait as long again for each URL left.
+static NO_ANSWER: AtomicBool = AtomicBool::new(false);
 
 pub struct Done {
     pub text: Text,
@@ -3737,6 +3740,10 @@ fn side_by_side<'a>(
                     let mut again = false;
                     while replies.len() < lane.len() {
                         let at = replies.len();
+                        if NO_ANSWER.load(Ordering::Relaxed) {
+                            replies.push(Err(unreached(&lane[at])));
+                            continue;
+                        }
                         let to = if alone { at + 1 } else { lane.len() };
                         let asked = again;
                         again = curl(&lane[at..to], facts, follow, seconds, beside, &mut replies);
@@ -3818,6 +3825,10 @@ enum Reply {
     Moved(String),
 }
 
+fn unreached(ask: &Ask) -> Fail {
+    registry(ask.url, "could not be reached", NETWORK)
+}
+
 /// One curl run for `asks`, one after another over the connection it keeps, adding a reply for
 /// each to `replies`. With `follow`, curl follows up to that many redirects. Without it, a
 /// redirect comes back as [`Reply::Moved`].
@@ -3847,7 +3858,7 @@ fn curl(
     // have one. A release build sends no header a catalog host has no use for.
     let header = format!("X-Orbe-Parallel: {beside}");
     let name_wave = cfg!(debug_assertions) && beside > 1;
-    let seconds = seconds.to_string();
+    let most = seconds.to_string();
     let mut command = Command::new("curl");
     command.args([
         "-q",
@@ -3866,7 +3877,7 @@ fn curl(
         "--connect-timeout",
         "10",
         "--max-time",
-        &seconds,
+        &most,
         "--user-agent",
         &agent,
         "--write-out",
@@ -3893,7 +3904,6 @@ fn curl(
     for fact in headers {
         command.args(["--header", fact.as_str()]);
     }
-    let unreached = |ask: &Ask| registry(ask.url, "could not be reached", NETWORK);
     let mut child = match command
         .args(asks.iter().map(|ask| &ask.request))
         .stdin(Stdio::null())
@@ -3950,6 +3960,15 @@ fn curl(
     }
     let exit = child.wait().ok().and_then(|status| status.code());
     let err_bytes = err_thread.join().unwrap_or_default();
+    // 28 is curl's exit for a transfer it stopped waiting for.
+    let late = exit == Some(28);
+    if late
+        && !shared
+        && seconds == FETCH_SECONDS
+        && answers.iter().all(|(body, _)| body.is_empty())
+    {
+        NO_ANSWER.store(true, Ordering::Relaxed);
+    }
     // curl went on from every transfer but the last, so those came whole. A run that failed
     // with nothing left unread failed at the last one curl spoke of.
     let failed = !large && held.is_empty() && exit.is_some_and(|code| code != 0);
@@ -3960,8 +3979,7 @@ fn curl(
     let Some(ask) = asks.get(whole) else {
         return false;
     };
-    // 28 is curl's exit for a transfer it stopped waiting for.
-    if whole > 0 || shared && exit == Some(28) {
+    if whole > 0 || shared && late {
         return true;
     }
     replies.push(Err(if large {
