@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "devkitc-oled-sh1106",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "Hello on a 1.3 inch SH1106 OLED with a DevKitC-1",
   "summary": "An ESP32-S3-DevKitC-1 drives a 1.3 inch 128 x 64 SH1106 OLED module over I2C on GPIO8 (SDA) and GPIO9 (SCL) with Adafruit SH110X and Adafruit GFX. The sketch draws a frame, the word Hello and a filled circle.",
   "board": "esp32s3-devkitc-1",

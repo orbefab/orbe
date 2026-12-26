@@ -6,7 +6,7 @@
 // resistance divided by the reverse gain. Each board picks the transistor its schematic names.
 // Unlisted: a board wires one from 3V3 to each pin it holds.
 {
-  "format": 5, "part": "auto-program-hold", "version": "0.1.0", "title": "Auto-program circuit's hold on GPIO0 or EN (internal)", "license": "MIT OR Apache-2.0",
+  "format": 5, "part": "auto-program-hold", "version": "0.1.1", "title": "Auto-program circuit's hold on GPIO0 or EN (internal)", "license": "MIT OR Apache-2.0",
   "summary": "Unlisted stand-in for a transistor and resistor that hold an idle GPIO0 or EN near 3 V on an ESP32 board with a CP2102N.",
   "tags": ["esp32", "boot", "gpio0", "en", "reset", "pull-up"],
   "docs": {
