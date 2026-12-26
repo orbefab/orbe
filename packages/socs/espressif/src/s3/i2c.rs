@@ -1002,6 +1002,17 @@ impl I2c {
         {
             self.high(&mut run, at);
             self.run = Some(run);
+            self.hold_pad(at, true, gpio);
+        }
+    }
+
+    /// On a bus of records, has SDA's pad follow this master where the bus stands still: SCL is
+    /// let go and its pad still reads low, held by nothing a record tells of, such as pull-ups
+    /// with no supply. `level` is what this master puts on SDA there, and high once SCL reads
+    /// high or the wait ends.
+    fn hold_pad(&mut self, at: Tick, level: bool, gpio: &Gpio) {
+        if self.records && gpio.moves(self.sda, level) {
+            self.moved = Some((at, self.sda, level));
         }
     }
 
@@ -1181,6 +1192,7 @@ impl I2c {
                     run.phase = Phase::Rising;
                     run.next = None;
                     run.deadline = timing.timeout.map(|cycles| timing.after(at, cycles));
+                    self.hold_pad(at, self.sda_out, gpio);
                 }
             }
             Phase::Rising => {
@@ -1190,6 +1202,7 @@ impl I2c {
                 self.after_nack = false;
                 if !self.sda_out {
                     self.drive(at, self.sda, true, gpio);
+                    self.hold_pad(at, true, gpio);
                 }
                 return Ok(());
             }

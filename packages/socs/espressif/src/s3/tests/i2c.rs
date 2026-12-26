@@ -2176,3 +2176,41 @@ fn an_armed_pair_is_driven_only_while_both_signals_are_routed_to_it() {
         .unwrap();
     assert_eq!(chip.i2c_driven(), []);
 }
+
+/// On a bus of records whose SCL never comes up, such as one whose pull-ups have no supply, the
+/// master holds SDA's pad low through the bit it cannot clock, as on its edges. The pad lets go
+/// at the deadline, or where SCL comes up.
+#[test]
+fn a_records_bus_that_stands_still_holds_sda_on_its_pad() {
+    let hold = orbe_mcu::I2cHold {
+        min_low_ps: 300_001,
+        target_hold_ps: 300_000,
+    };
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    chip.hold_i2c(vec![(SCL_PAD, SDA_PAD)], hold);
+    arm(&mut chip);
+    // MSB is 0, so the first bit holds SDA low.
+    poke(&mut chip, DATA, 0x00);
+    poke(&mut chip, COMD0, rstart());
+    poke(&mut chip, COMD0 + 4, write_cmd(1));
+    poke(&mut chip, COMD0 + 8, stop_cmd());
+    chip.input(Tick(0), [(SCL_PAD, false), (SDA_PAD, true)]);
+    let Some(Halt::Moved(stalled)) = chip.run_until(c(4000)) else {
+        panic!("SDA's pad did not move");
+    };
+    assert!(matches!(chip.drive(SDA_PAD), PadDrive::Low));
+    assert!(!matches!(chip.drive(SCL_PAD), PadDrive::Low));
+    chip.input(stalled, [(SDA_PAD, false)]);
+
+    let mut up = chip.clone();
+    let rise = Tick(stalled.0 + cycles(10));
+    assert_eq!(up.run_until(rise), None);
+    up.input(rise, [(SCL_PAD, true)]);
+    assert!(matches!(up.run_until(c(4000)), Some(Halt::Moved(_))));
+    assert!(!matches!(up.drive(SDA_PAD), PadDrive::Low));
+
+    let deadline = Tick(stalled.0 + cycles(1 << 10));
+    assert_eq!(chip.run_until(c(4000)), Some(Halt::Moved(deadline)));
+    assert!(!matches!(chip.drive(SDA_PAD), PadDrive::Low));
+    assert_eq!(word(&mut chip, INT_RAW) & TIME_OUT, TIME_OUT);
+}

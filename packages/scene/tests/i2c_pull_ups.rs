@@ -4,13 +4,13 @@
 //! is checked against the run on edges at the commit before the bus could run as records, with
 //! the same cut.
 //!
-//! A module with its supply pin open keeps its edges too, since only its pull-ups hold it up.
-
-use std::fs;
+//! A module's bus runs as records whatever feeds the module, and one with no supply does not
+//! answer there either.
 
 use orbe_engine::Session;
 use orbe_engine::coverage::{Covering, coverage};
-use orbe_engine::name::Ref;
+use orbe_engine::display::lit_count;
+use orbe_engine::name::{Name, Ref};
 use orbe_engine::netlist::parse;
 use orbe_model::Time;
 use orbe_scene::Files;
@@ -19,11 +19,28 @@ use crate::common;
 
 /// The `nano-oled` Block's resolved scene cut at 300 ms, with `edit` applied to each part.
 fn nano_oled(edit: impl Fn(&mut serde_json::Value)) -> orbe_engine::netlist::Netlist {
+    nano_oled_with(&[], edit)
+}
+
+/// [`nano_oled`] with `parts` beside the scene's own, whose nets join the scene's.
+fn nano_oled_with(
+    parts: &[serde_json::Value],
+    edit: impl Fn(&mut serde_json::Value),
+) -> orbe_engine::netlist::Netlist {
     let scene = common::repo().join("blocks/nano-oled/scene.jsonc");
     let read = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|e| panic!("{e:#?}"));
     let mut json: serde_json::Value = serde_json::from_str(&read.json).unwrap();
     for part in json["parts"].as_array_mut().unwrap() {
         edit(part);
+    }
+    for part in parts {
+        for net in part["pins"].as_object().unwrap().values() {
+            let nets = json["nets"].as_array_mut().unwrap();
+            if !nets.contains(net) {
+                nets.push(net.clone());
+            }
+        }
+        json["parts"].as_array_mut().unwrap().push(part.clone());
     }
     json["analysis"]["transient"]["stop_ps"] = 300_000_000_000u64.into();
     parse(&serde_json::to_vec(&json).unwrap()).unwrap()
@@ -117,27 +134,93 @@ fn ten_kohm_pull_ups_on_a_nano_keep_the_bus_on_its_edges() {
     assert_edges(&over(&netlist), &edges);
 }
 
-/// The `nano-oled` Block without its wire to the module's `VCC`. The Nano's pull-ups reach the
-/// display through the module's own, and each low on the bus pulls it down again, so it stays
-/// off, under the 1.65 V it needs. With the lines held high through each transfer it climbed
-/// past 4 V.
-#[test]
-fn a_display_module_with_its_supply_open_stays_off() {
-    let project = common::project("nano-button");
-    let block = common::repo().join("blocks/nano-oled");
-    let wire = "[\"bb.b12\", \"bb.b21\"], // 5V to VCC";
-    let whole = fs::read_to_string(block.join("scene.jsonc")).unwrap();
-    assert!(whole.contains(wire));
-    let scene = project.path().join("scene.jsonc");
-    fs::write(&scene, whole.replace(wire, "")).unwrap();
-    let hex = "build/hello.ino.hex";
-    fs::copy(block.join(hex), project.path().join(hex)).unwrap();
-    let read = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|e| panic!("{e:#?}"));
-    assert!(!armed(&parse(read.json.as_bytes()).unwrap()));
+/// The `nano-oled` Block with `feed` between the Nano's 5 V and the module's `VCC`, on net `vcc`,
+/// and the bus on its edges where `edges` is set, by a 1 Gohm pull-down.
+fn fed_by(feed: &[serde_json::Value], edges: bool) -> Session {
+    let ohm = |value: f64| serde_json::json!({ "value": value, "unit": "ohm" });
+    let mut parts = vec![serde_json::json!({ "name": "leak", "kind": "resistor",
+        "pins": { "a": "vcc", "b": "GND" }, "resistance": ohm(1e6), "ratings": { "power": null } })];
+    if edges {
+        for line in ["nano__A4", "nano__A5"] {
+            parts.push(
+                serde_json::json!({ "name": format!("keep_{line}"), "kind": "resistor",
+                "pins": { "a": line, "b": "GND" }, "resistance": ohm(1e9),
+                "ratings": { "power": null } }),
+            );
+        }
+    }
+    parts.extend_from_slice(feed);
+    let netlist = nano_oled_with(&parts, |part| {
+        if part["name"] == "oled__u1" {
+            assert_eq!(part["pins"]["in"], "nano__5V");
+            part["pins"]["in"] = "vcc".into();
+        }
+    });
+    assert_eq!(armed(&netlist), !edges);
+    Session::open(netlist).unwrap_or_else(|e| panic!("{e:?}"))
+}
 
-    let mut session = Session::open_json(read.json.as_bytes(), &read.blobs).unwrap();
-    session.advance_to(Time::from_ps(300_000_000_000));
+/// The display's supply, and whether its glass shows anything.
+fn shows(session: &Session) -> (f64, bool) {
     let supply: Ref = "#net.oled__display__BS1".parse().unwrap();
     let volts = session.probe().unwrap().get(&supply).unwrap().get();
-    assert!(volts < 1.65, "the display's supply is at {volts} V");
+    let display = session
+        .display(&Name::new("oled__display").unwrap())
+        .unwrap();
+    (volts, lit_count(&display.panel(), &display.pixels()) > 0)
+}
+
+/// With `VCC` open, the pull-ups alone reach the display. On its edges the Nano's `SDA` low holds
+/// the module's rail down, and as records it does the same. Before, the lines stayed high there
+/// and the display climbed past 4 V and showed its picture.
+#[test]
+fn a_module_with_its_supply_open_stays_off_as_on_its_edges() {
+    for edges in [false, true] {
+        let mut session = fed_by(&[], edges);
+        session.advance_to(Time::from_ps(290_000_000_000));
+        let (volts, lit) = shows(&session);
+        assert!(volts < 1.65 && !lit, "{volts} V, lit {lit}, edges {edges}");
+    }
+}
+
+/// A switch that closes in the run, as a button in the module's supply does, brings the module up,
+/// and the sketch that waited on the bus goes on and draws.
+#[test]
+fn a_supply_switched_on_in_the_run_brings_the_module_up() {
+    let switch = serde_json::json!({ "name": "k", "kind": "switch",
+        "pins": { "a": "nano__5V", "b": "vcc" },
+        "on_resistance": { "value": 0.1, "unit": "ohm" },
+        "off_resistance": { "value": 1e9, "unit": "ohm" },
+        "initial": "open", "events": [{ "t_ps": 100_000_000_000u64, "state": "closed" }],
+        "bounce": null });
+    let mut session = fed_by(&[switch], false);
+    session.advance_to(Time::from_ps(99_000_000_000));
+    let (volts, lit) = shows(&session);
+    assert!(volts < 1.65 && !lit, "{volts} V before the switch closes");
+    session.advance_to(Time::from_ps(290_000_000_000));
+    let (volts, lit) = shows(&session);
+    assert!(volts > 3.0 && lit, "{volts} V, lit {lit}");
+    assert!(session.sent_i2c_records());
+}
+
+/// A P-channel MOSFET in the module's supply, its gate held low, is a right build and keeps the
+/// speed of records.
+#[test]
+fn a_module_fed_by_a_mosfet_runs_as_records() {
+    let farad = |value: f64| serde_json::json!({ "value": value, "unit": "F" });
+    // The values of `parts/pmos-fdn340p-sot23`.
+    let mosfet = serde_json::json!({ "name": "q", "kind": "pmos",
+        "pins": { "drain": "vcc", "gate": "GND", "source": "nano__5V" },
+        "transconductance_parameter": { "value": 4.579, "unit": "A/V^2" },
+        "threshold_voltage": { "value": 0.8, "unit": "V" },
+        "channel_length_modulation": { "value": 0.0, "unit": "1/V" },
+        "gate_source_capacitance": farad(7.23e-10),
+        "gate_drain_capacitance": farad(5.6e-11),
+        "drain_source_capacitance": farad(6.5e-11),
+        "ratings": { "current": null, "power": null } });
+    let mut session = fed_by(&[mosfet], false);
+    session.advance_to(Time::from_ps(290_000_000_000));
+    let (volts, lit) = shows(&session);
+    assert!(volts > 3.0 && lit, "{volts} V, lit {lit}");
+    assert!(session.sent_i2c_records());
 }
