@@ -3919,7 +3919,6 @@ fn curl(
             return false;
         }
     };
-    let mut stdout = child.stdout.take().expect("curl stdout is piped");
     let mut stderr = child.stderr.take().expect("curl stderr is piped");
     let err_thread = thread::spawn(move || {
         let mut buf = Vec::new();
@@ -3929,21 +3928,26 @@ fn curl(
     let mut held = Vec::new();
     let mut answers = Vec::new();
     let mut large = false;
-    for ask in asks {
-        match read_to(&mut stdout, &mut held, mark.as_bytes(), ask.size) {
-            Upto::Mark(body) => match read_to(&mut stdout, &mut held, mark.as_bytes(), MAX_BYTES) {
-                Upto::Mark(told) => answers.push((body, told)),
-                _ => break,
-            },
-            Upto::Over => {
-                large = true;
-                let _ = child.kill();
-                break;
+    // Closed before the wait, so a curl with more to write stops.
+    {
+        let mut stdout = child.stdout.take().expect("curl stdout is piped");
+        for ask in asks {
+            match read_to(&mut stdout, &mut held, mark.as_bytes(), ask.size) {
+                Upto::Mark(body) => {
+                    match read_to(&mut stdout, &mut held, mark.as_bytes(), MAX_BYTES) {
+                        Upto::Mark(told) => answers.push((body, told)),
+                        _ => break,
+                    }
+                }
+                Upto::Over => {
+                    large = true;
+                    let _ = child.kill();
+                    break;
+                }
+                Upto::End => break,
             }
-            Upto::End => break,
         }
     }
-    drop(stdout);
     let exit = child.wait().ok().and_then(|status| status.code());
     let err_bytes = err_thread.join().unwrap_or_default();
     // curl went on from every transfer but the last, so those came whole. A run that failed
