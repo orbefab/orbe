@@ -735,7 +735,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     }
     if ((trying || lifted) && room.tilts !== null) {
       const all = union(boxes);
-      boxes.push({ min: [all.min[0] - 8, all.min[1], all.min[2] - 14], max: [all.max[0] + 8, all.max[1] + 40, all.max[2] + 8] });
+      boxes.push({ min: [...all.min], max: [all.max[0], all.max[1] + 46, all.max[2]] });
     }
     framing.set(boxes, trying ? "try" : lifted ? "held" : "look");
   };
