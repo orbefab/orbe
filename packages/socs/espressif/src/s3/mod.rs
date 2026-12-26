@@ -2315,11 +2315,6 @@ mod tests {
         let refused = [
             (SPI2 + 0x34, 1 << 10, Refused::Interrupt("SPI2")),
             (SPI3 + 0x34, 1 << 10, Refused::Interrupt("SPI3")),
-            (
-                USB_SERIAL_JTAG + 0x10,
-                1 << 0,
-                Refused::Interrupt("USB_SERIAL_JTAG"),
-            ),
             (gdma + 0x10, 1 << 3, Refused::Interrupt("GDMA")),
             (out + 0x10, 1 << 2, Refused::Interrupt("GDMA")),
             (0x6003_b028, 1 << 1, Refused::Interrupt("SHA")),

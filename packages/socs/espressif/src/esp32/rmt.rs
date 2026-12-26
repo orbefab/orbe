@@ -675,6 +675,21 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_stopped_inside_a_round_finishes_that_round() {
+        let mut rmt = rmt();
+        channel(&mut rmt, 0, 1, 0);
+        // At 80 MHz: two clocks high and one low, then two high and the end.
+        store(&mut rmt, 0, 0x800, 0x0001_8002);
+        store(&mut rmt, 0, 0x804, 0x0000_8002);
+        let conf = APB_CLOCK | IDLE_OUT_EN;
+        store(&mut rmt, 0, CONF + 4, conf | TX_CONTI_MODE | TX_START);
+        store(&mut rmt, APB, CONF + 4, conf);
+        assert!(rmt.level(0));
+        rmt.settle(Tick(5 * APB));
+        assert!(!rmt.level(0) && !rmt.busy());
+    }
+
+    #[test]
     fn a_receiver_stores_what_fits_and_says_when_it_did_not() {
         let mut rmt = rmt();
         channel(&mut rmt, 2, 80, 100);

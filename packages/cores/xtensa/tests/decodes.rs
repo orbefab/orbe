@@ -14,17 +14,14 @@ const LIMIT: Cycle = Cycle(10_000);
 
 /// Code and data in one array from `CODE`, which the core fetches, loads and stores. `alias`
 /// maps a second window onto the same bytes, the way the data-bus window aliases the
-/// instruction-bus window. `banks` swaps which array the fetch reads, as a remap of the MMU
-/// would. A versioned memory moves its code version at every store, poke, remap and new fetch
-/// fault, and counts its fetches. A fetch of a word in `timed` is timed, as one behind an
+/// instruction-bus window. A versioned memory moves its code version at every store, poke and new
+/// fetch fault, and counts its fetches. A fetch of a word in `timed` is timed, as one behind an
 /// instruction cache is, and stalls `stall` cycles, one that then faults included.
 struct Memory {
-    banks: Vec<Vec<u8>>,
-    bank: usize,
+    code: Vec<u8>,
     alias: Option<u32>,
     fetch_fault: Option<u32>,
     version: Option<u64>,
-    held: bool,
     fetches: u64,
     timed: Range<u32>,
     stall: u64,
@@ -34,12 +31,10 @@ struct Memory {
 impl Memory {
     fn new(hex: &str) -> Memory {
         Memory {
-            banks: vec![bytes(hex)],
-            bank: 0,
+            code: bytes(hex),
             alias: None,
             fetch_fault: None,
             version: None,
-            held: false,
             fetches: 0,
             timed: 0..0,
             stall: 0,
@@ -72,13 +67,13 @@ impl Memory {
         };
         let at = addr.checked_sub(base)? as usize;
         let end = at + len as usize;
-        (end <= self.banks[self.bank].len()).then_some(at..end)
+        (end <= self.code.len()).then_some(at..end)
     }
 
     fn poke(&mut self, addr: u32, hex: &str) {
         let at = (addr - CODE) as usize;
         let new = bytes(hex);
-        self.banks[self.bank][at..at + new.len()].copy_from_slice(&new);
+        self.code[at..at + new.len()].copy_from_slice(&new);
         self.moved();
     }
 }
@@ -95,9 +90,6 @@ fn bytes(hex: &str) -> Vec<u8> {
 impl Bus for Memory {
     fn fetch(&mut self, _now: Cycle, addr: u32) -> Result<u32, Exit> {
         self.fetches += 1;
-        if self.held {
-            return Err(Exit::Stop);
-        }
         let range = self.offset(addr, 4).ok_or(Exit::Stop)?;
         if self.timed.contains(&addr) {
             self.stalled += self.stall;
@@ -105,7 +97,7 @@ impl Bus for Memory {
         if self.fetch_fault == Some(addr) {
             return Err(Exit::Fault(Cause::InstructionFetchError));
         }
-        let word = &self.banks[self.bank][range];
+        let word = &self.code[range];
         Ok(u32::from_le_bytes(word.try_into().unwrap()))
     }
 
@@ -114,7 +106,7 @@ impl Bus for Memory {
             .offset(addr, width.bytes())
             .ok_or(Exit::Fault(Cause::LoadProhibited))?;
         let mut word = [0u8; 4];
-        word[..range.len()].copy_from_slice(&self.banks[self.bank][range]);
+        word[..range.len()].copy_from_slice(&self.code[range]);
         Ok(u32::from_le_bytes(word))
     }
 
@@ -123,7 +115,7 @@ impl Bus for Memory {
             .offset(addr, width.bytes())
             .ok_or(Exit::Fault(Cause::StoreProhibited))?;
         let len = range.len();
-        self.banks[self.bank][range].copy_from_slice(&value.to_le_bytes()[..len]);
+        self.code[range].copy_from_slice(&value.to_le_bytes()[..len]);
         self.moved();
         Ok(())
     }
@@ -138,10 +130,6 @@ impl Bus for Memory {
 
     fn code_version(&self) -> Option<u64> {
         self.version
-    }
-
-    fn fetch_held(&self) -> bool {
-        self.held
     }
 
     fn fetch_timed(&self, addr: u32) -> bool {
@@ -263,7 +251,7 @@ fn a_kept_op_runs_without_a_fetch_while_the_version_holds() {
     assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
     assert_eq!(core.a(3), 1);
     let first = bus.fetches;
-    bus.banks[0][0] = 0x2b;
+    bus.code[0] = 0x2b;
     assert_eq!(again(&mut core, &mut bus), Stop::Bus);
     assert_eq!(core.a(3), 2, "the kept addi.n a3, a3, 1 ran");
     assert_eq!(
@@ -311,7 +299,7 @@ fn a_timed_fetch_runs_the_bytes_it_reads_now_and_stalls_before_the_op() {
         assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
         assert_eq!(core.a(3), 1);
         // New bytes with no version move.
-        bus.banks[0][..2].copy_from_slice(&bytes("2b33")[..2]);
+        bus.code[..2].copy_from_slice(&bytes("2b33")[..2]);
         let fetches = bus.fetches;
         assert_eq!(again(&mut core, &mut bus), Stop::Bus);
         if timed {
@@ -368,7 +356,7 @@ fn handler_reads<C: Config>(
         image[at..at + new.len()].copy_from_slice(&new);
     }
     let mut bus = Memory::new("");
-    bus.banks = vec![image];
+    bus.code = image;
     bus.fetch_fault = fault;
     bus.timed = CODE..CODE + 0x100;
     bus.stall = stall;

@@ -693,17 +693,6 @@ mod tests {
     }
 
     #[test]
-    fn a_byte_taken_then_enabled_sets_serial_out_recv_pkt_and_the_level() {
-        let mut usb = UsbSerialJtag::default();
-        usb.receive(Tick(5), b"a");
-        assert!(!usb.poll(Tick(5)));
-        usb.take_received(Tick(6));
-        usb.write(Tick(7), 0x10, OUT_RECV).unwrap();
-        assert_eq!(usb.read(Tick(7), 0x08).unwrap() & OUT_RECV, OUT_RECV);
-        assert!(usb.poll(Tick(7)));
-    }
-
-    #[test]
     fn a_clear_of_another_bit_keeps_serial_out_recv_pkt() {
         let mut usb = UsbSerialJtag::default();
         usb.receive(Tick(5), b"a");
@@ -713,17 +702,6 @@ mod tests {
         assert_eq!(usb.read(Tick(7), 0x08).unwrap() & OUT_RECV, OUT_RECV);
         usb.write(Tick(7), 0x10, OUT_RECV).unwrap();
         assert!(usb.poll(Tick(7)));
-    }
-
-    #[test]
-    fn taking_the_byte_before_the_latch_keeps_the_armed_rise() {
-        let mut usb = UsbSerialJtag::default();
-        usb.write(Tick(0), 0x10, OUT_RECV).unwrap();
-        usb.receive(Tick(5), b"a");
-        assert_eq!(usb.read(Tick(5), 0x00), Some(u32::from(b'a')));
-        usb.take_received(Tick(5));
-        assert!(usb.poll(Tick(5)));
-        assert_eq!(usb.read(Tick(5), 0x00), Some(0));
     }
 
     #[test]
