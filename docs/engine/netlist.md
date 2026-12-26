@@ -1294,7 +1294,7 @@ An `hd44780` has no `i`, `v`, or `p`. Its `ratings` object is optional, with `ra
 
 ### HD44780 I2C
 
-`kind` is `hd44780_i2c`, a 16 by 2 character LCD (Hitachi HD44780U, ADE-207-272) driven through a PCF8574 I2C backpack. It is an active chip with no clock of its own, and an I2C target at `address`, 0x20 to 0x27 (default 0x27). Pins are `VCC`, `GND`, `SCL` and `SDA`, each required. `SDA` is open drain into `GND`, `low_drop` over `GND` behind `low_resistance`. `SCL` is an input, held by neither.
+`kind` is `hd44780_i2c`, a 16 by 2 character LCD (Hitachi HD44780U, ADE-207-272) driven through a PCF8574 or PCF8574A I2C backpack. It is an active chip with no clock of its own, and an I2C target at `address`, 0x20 to 0x27 for a PCF8574 or 0x38 to 0x3F for a PCF8574A. Pins are `VCC`, `GND`, `SCL` and `SDA`, each required. `SDA` is open drain into `GND`, `low_drop` over `GND` behind `low_resistance`. `SCL` is an input, held by neither.
 
 The PCF8574 is an 8-bit quasi-bidirectional port: I2C writes set the port latch, and I2C reads return the port pins (`P0 = RS`, `P1 = RW`, `P2 = E`, `P3 = backlight`, `P4..P7 = D4..D7`). `P3` always reads low, since the base of the backlight's NPN transistor pulls the port's weak high down. The hd44780 library's automatic setup finds the backlight's polarity by that low. On each falling edge of `E`, the HD44780U executes the 4-bit write (when `RW = 0`) or completes the nibble read (when `RW = 1`):
 
@@ -1308,7 +1308,7 @@ The PCF8574 is an 8-bit quasi-bidirectional port: I2C writes set the port latch,
 
 | Field | Unit | Rule |
 | --- | --- | --- |
-| `address` | | 0x20 to 0x27, else rule `unsupported` |
+| `address` | | 0x20 to 0x27 or 0x38 to 0x3F, else rule `unsupported` |
 | `backlight_jumper` | | optional boolean, default `true` |
 | `low_resistance` | `ohm` | the resistor's |
 | `low_drop` | `V` | at least 0, else rule `non_negative` |

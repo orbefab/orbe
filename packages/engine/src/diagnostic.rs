@@ -923,11 +923,11 @@ pub enum Diagnostic {
     /// `BODLEVEL` is `unsupported` on `fuses.extended`. [netlist.md](netlist.md#atmega328p) says
     /// why. `value` is then the byte. Its `leakage_resistance` follows the resistance rules. An
     /// `ssd1306` or `sh1106` `address` other than 0x3C or 0x3D is `unsupported` on `address`, and
-    /// `value` is that address. An `hd44780_i2c` `address` outside 0x20 to 0x27 is `unsupported` on
-    /// `address`, and `value` is that address. A `cst816` coordinate above 4095 breaks `span` on
-    /// `touches[n].x` or `touches[n].y`. A `ws2812` `leds` from 0 to 65535 outside 1 to 1024 breaks
-    /// `leds`, and any other number is `netlist.syntax`. Its `dout.delay` above 1000000 ps breaks
-    /// `delay`, and the message prints it as an integer. A `ds18b20` `serial` above
+    /// `value` is that address. An `hd44780_i2c` `address` outside 0x20 to 0x27 and 0x38 to 0x3F is
+    /// `unsupported` on `address`, and `value` is that address. A `cst816` coordinate above 4095
+    /// breaks `span` on `touches[n].x` or `touches[n].y`. A `ws2812` `leds` from 0 to 65535 outside
+    /// 1 to 1024 breaks `leds`, and any other number is `netlist.syntax`. Its `dout.delay` above
+    /// 1000000 ps breaks `delay`, and the message prints it as an integer. A `ds18b20` `serial` above
     /// 281474976710655, 2^48 - 1, breaks `serial`. A `quadrature_encoder` `detents_per_turn` that
     /// does not divide 4 times `pulses_per_turn` breaks `detents`, since a detent must be a whole
     /// number of quarter steps. An `esp32s3` `console` with an event while `usb_host` is `false`
