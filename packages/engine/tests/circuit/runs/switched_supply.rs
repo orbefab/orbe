@@ -167,6 +167,36 @@ fn a_dual_op_amp_with_a_half_left_open_follows_once_its_supply_or_ground_is_pres
     }
 }
 
+/// The same op-amp beside 100 uF behind a second button that nobody presses. Only that button's
+/// insulation could charge it, so it starts empty and stays so.
+#[test]
+fn a_capacitor_behind_an_open_button_starts_empty_beside_an_op_amp_with_its_ground_open() {
+    let mut spare = amplifier("u2", "p", "n", "spare");
+    spare["pins"]["vcc"] = json!("five");
+    let others = [
+        json!({
+            "name": "vin", "kind": "voltage_source",
+            "pins": { "p": "in", "n": "gnd" }, "voltage": val(2.0, "V"),
+        }),
+        json!({
+            "name": "k2", "kind": "switch", "pins": { "a": "five", "b": "cap" },
+            "on_resistance": val(0.1, "ohm"), "off_resistance": val(1e8, "ohm"),
+            "initial": "open", "events": [], "bounce": null,
+        }),
+        json!({
+            "name": "c", "kind": "capacitor", "pins": { "a": "cap", "b": "gnd" },
+            "capacitance": val(1e-4, "F"), "initial": null,
+        }),
+        spare,
+    ];
+    let part = amplifier("u1", "in", "out", "out");
+    let held = read(Side::Low, part, &others, "cap", US);
+    assert!(
+        held.iter().all(|volts| near(*volts, 0.0, 1e-3)),
+        "{held:?} V"
+    );
+}
+
 /// A pulse of 600 us sends the horn 81 degrees off center, so it still turns when the ground opens
 /// 100 ms after it closed. The Nano's chip draws 11 mA beside it.
 #[test]
