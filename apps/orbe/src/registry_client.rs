@@ -1976,7 +1976,7 @@ fn inner_recorded(
     deps: &[orbe_registry::Dependency],
 ) -> Result<Inner, Fail> {
     let mut inner = Inner::new();
-    if catalog.index.items.iter().all(|row| row.notice.is_none()) {
+    if catalog.index.rows().all(|row| row.notice.is_none()) {
         return Ok(inner);
     }
     let mut queue: Vec<(String, Version)> =
@@ -2058,7 +2058,7 @@ impl<'a> Catalog<'a> {
     fn new(index: &'a Index) -> Catalog<'a> {
         let mut best: BTreeMap<String, &Row> = BTreeMap::new();
         let mut rows: BTreeMap<&str, BTreeMap<&str, &Row>> = BTreeMap::new();
-        for row in &index.items {
+        for row in index.rows() {
             rows.entry(&row.name).or_default().insert(&row.version, row);
             if !readable(row) {
                 continue;
@@ -2139,8 +2139,7 @@ impl<'a> Catalog<'a> {
 fn newer_note(index: &Index, id: &str, installed: &str) -> Option<String> {
     let installed = Version::parse(installed)?;
     let newer = index
-        .items
-        .iter()
+        .rows()
         .filter(|row| row.name == id)
         .any(|row| Version::parse(&row.version).is_some_and(|version| version > installed));
     newer.then(|| format!("`{id}` has a newer version. {UPDATE}"))
@@ -2149,7 +2148,7 @@ fn newer_note(index: &Index, id: &str, installed: &str) -> Option<String> {
 /// Every version of `id` needs a newer orbe. `None` when the index has no such id. `ending`
 /// follows the message, such as ". nothing was written" for `orbe add`.
 fn needs_newer(index: &Index, id: &str, ending: &str) -> Option<Fail> {
-    let mut versions: Vec<&Row> = index.items.iter().filter(|row| row.name == id).collect();
+    let mut versions: Vec<&Row> = index.rows().filter(|row| row.name == id).collect();
     if versions.is_empty() {
         return None;
     }
@@ -3571,7 +3570,26 @@ const FETCH_SECONDS: u32 = 60;
 /// How many seconds the fetch of a file the command can do without may take.
 const EXTRA_SECONDS: u32 = 10;
 
+/// In a debug build, adds `line` to the file `ORBE_TEST_WORK` names, for a test that counts what
+/// a command did instead of timing it: each URL as it is fetched, then the index rows read.
+#[cfg(debug_assertions)]
+fn note_work(line: &str) {
+    if let Some(path) = std::env::var_os("ORBE_TEST_WORK") {
+        let file = OpenOptions::new().append(true).create(true).open(path);
+        file.and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()))
+            .expect("ORBE_TEST_WORK names a file orbe can write");
+    }
+}
+
+/// Ends the file `ORBE_TEST_WORK` names with the index rows the command read.
+#[cfg(debug_assertions)]
+pub(crate) fn note_rows_read() {
+    note_work(&format!("rows {}", orbe_registry::rows_read()));
+}
+
 fn fetch_in(url: &str, size: u64, parallel: usize, seconds: u32) -> Result<Got, Fail> {
+    #[cfg(debug_assertions)]
+    note_work(&format!("fetch {url}"));
     if url.starts_with("file:") {
         fetch_file(url, size)
     } else if url.starts_with("https://") {

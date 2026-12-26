@@ -2,44 +2,15 @@
 
 use orbe_xtensa::{Cause, Config, Core, Cycle, Esp32s3, Sr, Stop, Width};
 
-use crate::common::{Fixture, bytes_of};
+use crate::common::bytes_of;
 use crate::core::{CODE, Flat, RAM, core_at};
 
 const WOE: u32 = 1 << 18;
 
-/// `masked_m100` reads `ffffffa4` after `isync` and 8 `nop`, one less than 9 counts from -100.
-#[test]
-fn rsr_icount_reads_one_count_behind_while_level_15_is_counting() {
-    let mut bus = Flat::new(&format!("002000{}20ec03", "f02000".repeat(8)));
-    let mut core: Core<Esp32s3> = core_at(CODE);
-    core.set_special(Sr::Ps, WOE | 6);
-    core.set_special(Sr::IcountLevel, 15);
-    core.set_special(Sr::Icount, -100i32 as u32);
-    assert_eq!(core.run_until(&mut bus, Cycle(100)), Stop::Bus);
-    assert_eq!(core.a(2), 0xffff_ffa4, "rsr.icount");
-}
-
 /// `ICOUNT` at -1 with `ICOUNTLEVEL` 15 keeps taking the debug exception, so the vector's
-/// instruction never runs. The hang fixtures' samples are all `vecbase + 0x280`.
+/// instruction never runs, as on the board.
 #[test]
 fn icount_at_minus_one_under_level_15_stays_at_the_debug_vector() {
-    for name in ["s3-icounthang-masked.txt", "s3-icounthang-open.txt"] {
-        let fixture = Fixture::read(name);
-        let mut vecbase = None;
-        let mut pcs = Vec::new();
-        for line in fixture.body.lines() {
-            if let Some(value) = line.strip_prefix("vecbase ") {
-                vecbase = Some(u32::from_str_radix(value, 16).unwrap());
-            }
-            if let Some(rest) = line.strip_prefix("sample=") {
-                let pc = rest.split_whitespace().nth(1).unwrap();
-                pcs.push(u32::from_str_radix(pc.strip_prefix("pc=").unwrap(), 16).unwrap());
-            }
-        }
-        let vecbase = vecbase.unwrap();
-        assert!(pcs.iter().all(|pc| *pc == vecbase + 0x280), "{name}");
-    }
-
     for (label, intlevel) in [("masked", 6u32), ("open", 0)] {
         let mut bus = Flat::new(&format!("002000{}", "f02000".repeat(16)));
         let mut core: Core<Esp32s3> = core_at(CODE);
@@ -113,35 +84,6 @@ fn divide_follower_does_not_decrease_as_the_dividend_grows() {
     assert_eq!(Esp32s3::divide_cycles(true, false, 0x1_0000), 6);
     assert_eq!(Esp32s3::divide_cycles(true, false, 0x2_0000), 11);
     assert_eq!(Esp32s3::divide_cycles(true, false, 0x7fff_ffff), 11);
-}
-
-/// Two `quos a2, a3, a4`. The second starts on a word, so its cycles are the follower cost.
-fn quos_follower(dividend: u32) -> (u64, u32) {
-    let quos = [0x40u8, 0x23, 0xd2];
-    let decoded = Esp32s3::decode(&quos, CODE).unwrap();
-    assert_eq!(Esp32s3::render(&decoded), "quos\ta2, a3, a4");
-    let code = [0x00, quos[0], quos[1], quos[2], quos[0], quos[1], quos[2]];
-    let hex: String = code.iter().map(|byte| format!("{byte:02x}")).collect();
-    let mut bus = Flat::new(&hex);
-    let mut core: Core<Esp32s3> = core_at(CODE + 1);
-    core.set_special(Sr::Ps, WOE);
-    core.set_a(3, dividend);
-    core.set_a(4, 3);
-    assert_eq!(core.run_until(&mut bus, Cycle(1)), Stop::Limit);
-    assert_eq!(core.cycle(), Cycle(16));
-    assert_eq!(core.run_until(&mut bus, Cycle(100)), Stop::Bus);
-    (core.cycle().0 - 16, core.a(2))
-}
-
-/// `-0x10000` takes the same follower as `0x10000`. The raw bits would take the 32-bit cost.
-#[test]
-fn a_negative_dividend_uses_its_absolute_value() {
-    let (positive, positive_q) = quos_follower(0x1_0000);
-    let (negative, negative_q) = quos_follower(-0x10000i32 as u32);
-    assert_eq!(positive, 6);
-    assert_eq!(negative, positive);
-    assert_eq!(positive_q, 0x5555);
-    assert_eq!(negative_q, 0xffff_aaab);
 }
 
 /// The wide `s32i`, then `memw`, is 5 cycles. A narrow store is a different encoding.

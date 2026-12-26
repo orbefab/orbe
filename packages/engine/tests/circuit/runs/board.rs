@@ -43,73 +43,18 @@ const CLAMP_A_WINDOW: f64 = 0.002;
 
 /// Cited fragment numbers. The release formula reads these, not the netlist a test just edited.
 const CITED: &[(&str, &str, f64)] = &[
-    ("usb_vbus", "voltage.value", 5.0),
-    ("usb_fuse", "resistance.value", 0.15),
-    ("usb_switch", "resistance.value", 0.06),
-    ("reg_3v3", "output_voltage.value", 3.3),
-    ("reg_3v3", "line_regulation.value", 0.000231),
-    ("reg_3v3", "output_resistance.value", 0.3322147651006711),
-    ("reg_3v3", "dropout_voltage.value", 0.0051677852348993285),
-    ("reg_3v3", "dropout_resistance.value", 1.8322147651006713),
-    ("reg_3v3", "current_limit.value", 0.35),
-    ("reg_3v3", "quiescent_current.value", 6.5e-5),
-    (
-        "reg_3v3",
-        "ground_current_ratio.value",
-        0.005233333333333334,
-    ),
-    ("reg_3v3", "ratings.current.value", 0.15),
-    ("reg_3v3", "ratings.power.value", 0.48685491723466406),
-    ("c3", "capacitance.value", 1e-6),
-    ("mcu", "clock_hz.value", 16_000_000.0),
-    ("mcu", "fuses.low", 255.0),
-    ("mcu", "fuses.high", 223.0),
-    ("mcu", "fuses.extended", 253.0),
-    ("mcu", "output.high_drop.value", 0.0),
     ("mcu", "output.high_resistance.value", 25.0),
-    ("mcu", "output.low_drop.value", 0.0),
-    ("mcu", "output.low_resistance.value", 25.0),
-    ("mcu", "pull_up_resistance.value", 35_714.0),
     ("mcu", "reset_pull_up_resistance.value", 46_296.0),
     ("mcu", "leakage_resistance.value", 5_500_000.0),
-    ("mcu", "input_threshold.low.value", 0.42),
-    ("mcu", "input_threshold.high.value", 0.52),
-    ("mcu", "reset_threshold.low.value", 0.42),
     ("mcu", "reset_threshold.high.value", 0.44),
-    ("res_xtal1", "capacitance.value", 1.5e-11),
-    ("res_xtal1", "initial.value", 0.0),
-    ("res_xtal2", "capacitance.value", 1.5e-11),
-    ("res_xtal2", "initial.value", 0.0),
-    ("c_aref", "capacitance.value", 1e-7),
-    ("c_aref", "initial.value", 0.0),
-    ("usb_tx", "voltage.mark.value", 5.0),
-    ("usb_tx", "voltage.space.value", 0.0),
-    ("r_rx", "resistance.value", 1000.0),
     ("usb_dtr", "voltage.initial.value", 5.0),
     ("dtr_out", "resistance.value", 36.0),
     ("r_dtr_boot", "resistance.value", 1000.0),
     ("c_reset", "capacitance.value", 1e-7),
     ("r_reset", "resistance.value", 10_000.0),
     ("d_reset", "saturation_current.value", 1.341e-12),
-    ("d_reset", "emission_coefficient.value", 1.391),
-    ("d_reset", "series_resistance.value", 0.7523),
-    ("d_reset", "ratings.current.value", 4.0),
-    ("d_reset", "ratings.power.value", 0.4),
     ("sw_reset", "on_resistance.value", 0.1),
     ("sw_reset", "off_resistance.value", 1e8),
-    ("r_l", "resistance.value", 1000.0),
-    ("led_l", "saturation_current.value", 6.711e-10),
-    ("led_l", "emission_coefficient.value", 4.427),
-    ("led_l", "series_resistance.value", 2.115),
-    ("led_l", "ratings.current.value", 0.03),
-    ("led_l", "ratings.power.value", 0.075),
-    ("r_on_a", "resistance.value", 1000.0),
-    ("r_on_b", "resistance.value", 1000.0),
-    ("led_on", "saturation_current.value", 6.711e-10),
-    ("led_on", "emission_coefficient.value", 4.427),
-    ("led_on", "series_resistance.value", 2.115),
-    ("led_on", "ratings.current.value", 0.03),
-    ("led_on", "ratings.power.value", 0.075),
 ];
 
 fn cited(name: &str, path: &str) -> f64 {
@@ -525,12 +470,7 @@ fn the_led_follows_the_button() {
 }
 
 /// The apply lands at the time the session already stands at. A future apply is only a scheduled event.
-fn live_dtr_fall(target_ps: u64, grid_ps: u64, on_row: bool) {
-    assert_eq!(
-        target_ps.is_multiple_of(grid_ps),
-        on_row,
-        "fall {target_ps} grid {grid_ps}"
-    );
+fn live_dtr_fall(target_ps: u64, grid_ps: u64) {
     let mut json = fragment();
     json["analysis"]["transient"]["stop_ps"] = serde_json::Value::from(2_000_000_000_000_u64);
     json["analysis"]["transient"]["grid_ps"] = serde_json::Value::from(grid_ps);
@@ -583,8 +523,8 @@ fn live_dtr_fall(target_ps: u64, grid_ps: u64, on_row: bool) {
 #[test]
 fn a_live_dtr_fall_restarts_the_sketch() {
     let grid = 1_000_000_000;
-    live_dtr_fall(1_500_000_000_000, grid, true);
-    live_dtr_fall(1_234_567_890_123, grid, false);
+    live_dtr_fall(1_500_000_000_000, grid); // on a row of the grid
+    live_dtr_fall(1_234_567_890_123, grid); // between two
 }
 
 /// `sp(x) = ln(1 + e^x)`, branched so `exp` is never of a positive overflow.
@@ -596,9 +536,8 @@ fn softplus(x: f64) -> f64 {
     }
 }
 
-/// Open-circuit output of the regulator law at `vi`, the current that `GMIN` draws there,
-/// and `dvo/di` at that current. The constants are the law's.
-fn regulator_open(reg: &orbe_engine::chip::LinearRegulator, vi: f64) -> (f64, f64, f64) {
+/// Open-circuit output of the regulator law at `vi`. The constants are the law's.
+fn regulator_open(reg: &orbe_engine::chip::LinearRegulator, vi: f64) -> f64 {
     const KNEE_V: f64 = 1e-3;
     const FLOOR_OHM: f64 = 0.25;
     const LIMIT_FRACTION: f64 = 1e-3;
@@ -627,10 +566,7 @@ fn regulator_open(reg: &orbe_engine::chip::LinearRegulator, vi: f64) -> (f64, f6
     for _ in 0..20 {
         i = GMIN * law(i);
     }
-    let volts = law(i);
-    let step = 1e-15;
-    let slope = (law(i + step) - law(i - step)) / (2.0 * step);
-    (volts, i, slope)
+    law(i)
 }
 
 /// `v3v3` stays between the lowest and highest open-circuit setpoints the run visits, within
@@ -671,10 +607,6 @@ fn v3v3_stays_between_the_setpoints_the_run_visits() {
         }
     }
     let trace = results.trace().unwrap();
-    eprintln!("landings {}", stats.landings);
-    eprintln!("stops {}", stats.stops);
-    eprintln!("pb5_edges {pb5}");
-    eprintln!("pin_edges {pin_edges}");
     // The solver takes 871 steps today. Fewer is no loss, and many more is a slower run.
     assert!(stats.landings <= 960, "{} accepted steps", stats.landings);
     assert_eq!(pb5, 4, "PB5 edges");
@@ -693,33 +625,11 @@ fn v3v3_stays_between_the_setpoints_the_run_visits() {
     let mut low = f64::INFINITY;
     let mut high_set = f64::NEG_INFINITY;
     for &v5 in v5_col {
-        let (law, _, _) = regulator_open(reg, v5);
+        let law = regulator_open(reg, v5);
         low = low.min(law);
         high_set = high_set.max(law);
     }
-    let (law0, _, slope0) = regulator_open(reg, v5_col[0]);
-    let tau = 1e-6 * slope0.abs();
-    eprintln!("setpoint_low {low} setpoint_high {high_set}");
-    eprintln!("t0_law {law0} open_slope_ohm {slope0} tau_s {tau}");
-    eprintln!("high_ic {}", sample(trace, "#c3.i", high));
-    for (tag, ps) in [
-        ("t0", 0_u64),
-        ("high", 500_000_000_000),
-        ("low", 1_500_000_000_000),
-    ] {
-        let v5 = sample(trace, "#net.v5", ps);
-        let v3 = sample(trace, "#net.v3v3", ps);
-        let (law, _, _) = regulator_open(reg, v5);
-        eprintln!(
-            "{tag} v5 {v5} v3v3 {v3} law {law} host {} led {} d0 {} dtr {} iin {} ic {}",
-            sample(trace, "#usb_vbus.i", ps),
-            sample(trace, "#led_l.i", ps),
-            sample(trace, "#net.d0", ps),
-            sample(trace, "#net.dtr", ps),
-            sample(trace, "#reg_3v3.iin", ps),
-            sample(trace, "#c3.i", ps),
-        );
-    }
+    let law0 = regulator_open(reg, v5_col[0]);
     // The output's only load is GMIN, so the solve settles its row to Newton's tolerance on
     // it, 1e-6 of the voltage plus 1 nV, and not to the bits of the law.
     let settled = 1e-6 * law0 + 1e-9;

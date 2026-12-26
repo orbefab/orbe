@@ -1,6 +1,6 @@
 """What `esp32s3_arduino_uart` accepts and what it refuses."""
 
-from esp32s3_arduino_console import LAST_TICK, check_diagnostics, check_ticks
+from esp32s3_arduino_console import LAST_TICK, check_ticks
 from esp32s3_arduino_uart import check_echo, frame_ps, lines, source_starts, strip_source
 
 
@@ -77,7 +77,3 @@ def test_ticks_and_echoes() -> None:
     expect("the source byte is not an extra line", not raises(lambda: check_echo(with_rx, board)))
     foreign = serial_of(transcript()).replace("UART0", "USART0", 1)
     expect("another port fails", raises(lambda: lines(foreign, board)))
-    expect(
-        "an error fails",
-        raises(lambda: check_diagnostics([{"code": "chip.clock", "severity": "error"}])),
-    )

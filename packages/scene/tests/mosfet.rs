@@ -269,3 +269,42 @@ fn catalog_mosfets_warn_when_reverse_biased_and_stay_quiet_in_normal_switching()
         "normal IRF9540N switch must stay quiet"
     );
 }
+
+/// A high-side switch whose gate falls through 47k and 100 nF charges 1000 uF within 10 ms. The
+/// pulse is over the P-channel part's continuous power, and inside the pulse curves of its sheet.
+#[test]
+fn a_soft_start_into_a_large_capacitor_is_inside_the_sheets_pulse_curves() {
+    for (id, volts, source, gate, drain) in [
+        ("pmos-fdn340p-sot23", "5", "S", "G", "D"),
+        ("pmos-irf9540n-to220", "12", "source", "gate", "drain"),
+    ] {
+        let scene = format!(
+            r#"{{
+              "format": 1,
+              "parts": {{
+                "psu": {{ "type": "barrel-jack-dc21", "voltage": "{volts}" }},
+                "m1": {{ "type": "{id}" }},
+                "rg": {{ "type": "resistor-axial", "resistance": "47k" }},
+                "cg": {{ "type": "capacitor-ceramic-disc", "capacitance": "100n", "initial": "0V" }},
+                "c1": {{ "type": "capacitor-electrolytic-radial", "capacitance": "1000u", "initial": "0V" }},
+                "rl": {{ "type": "resistor-axial", "resistance": "1k" }}
+              }},
+              "wires": [
+                ["psu.center", "m1.{source}"], ["psu.center", "cg.a"],
+                ["cg.b", "m1.{gate}"], ["m1.{gate}", "rg.a"], ["rg.b", "psu.sleeve"],
+                ["m1.{drain}", "c1.pos"], ["c1.pos", "rl.a"],
+                ["rl.b", "psu.sleeve"], ["c1.neg", "psu.sleeve"]
+              ],
+              "ground": "psu.sleeve"
+            }}"#
+        );
+        let project = common::project("nano-button");
+        let path = project.path().join("soft.jsonc");
+        fs::write(&path, scene).unwrap();
+        let netlist = orbe_scene::read(&Files::disk(), &path).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&netlist.json).unwrap();
+        json["analysis"]["transient"]["stop_ps"] = 50_000_000_000u64.into();
+        let parsed = orbe_engine::netlist::parse(json.to_string().as_bytes()).unwrap();
+        assert_eq!(orbe_engine::simulate(&parsed).diagnostics(), [], "{id}");
+    }
+}

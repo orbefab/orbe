@@ -7,7 +7,6 @@ from esp32s3_touch import (
     FILTER_CFG,
     POLLS,
     check_diagnostics,
-    check_manifest,
     console_reads,
     lines,
     point_bytes,
@@ -46,7 +45,7 @@ def read_of(reg: int, data: list[int]) -> list[dict]:
     return phases
 
 
-def test_console_bus_and_manifest() -> None:
+def test_console_and_bus() -> None:
 
     touched = [(291, 69), (16, 32)]
     timed = [
@@ -99,20 +98,6 @@ def test_console_bus_and_manifest() -> None:
             )
         ),
     )
-    part = {
-        "kind": "esp32s3",
-        "rom": {"sha256": "r", "bytes": 1},
-        "firmware": {"flash": [{"offset": 8, "sha256": "f", "bytes": 2}]},
-    }
-    listed = {
-        "blobs": [
-            {"role": "rom", "sha256": "r", "bytes": 1},
-            {"role": "flash", "sha256": "f", "bytes": 2, "offset": 8},
-        ]
-    }
-    expect("the manifest passes", not raises(lambda: check_manifest(listed, {"parts": [part]})))
-    unplaced = {"blobs": [listed["blobs"][0], {**listed["blobs"][1], "offset": None}]}
-    expect("a region without its offset fails", raises(lambda: check_manifest(unplaced, {"parts": [part]})))
     other = serial_of(timed).replace("USB_SERIAL_JTAG", "USART0", 1)
     expect("another port fails", raises(lambda: lines(other)))
     committed = points(json.loads((EXAMPLE / "netlist.json").read_text()))

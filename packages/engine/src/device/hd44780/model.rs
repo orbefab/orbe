@@ -433,7 +433,7 @@ impl Hd44780 {
             cx.supply_low(BUS_CYCLE, at);
         }
         if now[WATCH_RW] {
-            self.controller.read_rise(cx, at, now[WATCH_RS]);
+            self.controller.read_rise(at, now[WATCH_RS]);
             self.due = Some((later(at, timing.data_delay), true));
         }
     }

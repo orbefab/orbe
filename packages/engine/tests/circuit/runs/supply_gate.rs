@@ -715,11 +715,11 @@ fn hd44780_device_draw_with_cap_oscillates_at_band_thresholds() {
 }
 
 /// MAX7219 with a post-reset shutdown draw that pulls VCC below 1.8 V while releasing lets it
-/// rise above 1.995 V, where three digits first round to its 2.00 V minimum: reports
-/// `chip.unsettled` promptly without a capacitor, and oscillates cleanly between 1.80 V and
-/// 1.995 V with 1 uF on VCC.
+/// rise above 1.995 V, where three digits first round to its 2.00 V minimum: without a capacitor
+/// it loads VCC while off and stays off, and with 1 uF on VCC it oscillates cleanly between
+/// 1.80 V and 1.995 V.
 #[test]
-fn max7219_device_draw_unsettled_without_cap_and_oscillates_with_cap() {
+fn max7219_device_draw_settles_off_without_cap_and_oscillates_with_cap() {
     let make = |wave: serde_json::Value, cv: Option<(f64, Option<f64>)>, stop_ps: u64| {
         let mut parts = vec![
             source("vs", "vs", wave),
@@ -759,16 +759,15 @@ fn max7219_device_draw_unsettled_without_cap_and_oscillates_with_cap() {
     };
 
     let no_cap = make(val(2.1, "V"), None, 10 * MS);
-    let (res, stats) = orbe_engine::simulate_stats(
+    let res = orbe_engine::simulate_steps(
         &netlist::parse(&serde_json::to_vec(&no_cap).unwrap()).unwrap(),
     );
     let codes: Vec<_> = res.diagnostics().iter().map(|d| d.code()).collect();
-    assert_eq!(codes, ["chip.unsettled"], "max7219 draw without cap");
-    says_the_supply_is_weak(&res.diagnostics()[0], "vcc");
-    assert_eq!(
-        stats.landings, 0,
-        "max7219 inconsistent draw must fail at t = 0"
-    );
+    assert_eq!(codes, Vec::<&str>::new(), "max7219 draw without cap");
+    // 2.1 V less 50 ohm at 10 mA, faded as 3 x^2 - 2 x^3 below 2 V.
+    for volts in column(&res, "#net.vcc") {
+        assert!((volts - 1.643).abs() < 1e-3, "max7219 sits at {volts} V");
+    }
 
     let with_cap = make(val(2.1, "V"), Some((1e-6, Some(0.0))), 2 * MS);
     let results = orbe_engine::simulate_steps(

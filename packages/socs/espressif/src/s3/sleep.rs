@@ -531,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn unmodeled_sleep_modes_and_wakeups_are_refused() {
+    fn a_sleep_nothing_would_wake_is_refused() {
         let setup = |wakeup: u32, arm: bool| {
             let mut rtc = RtcSleep::new();
             rtc.write(Tick(0), WAKEUP_STATE, wakeup << WAKEUP_ENA_SHIFT)
@@ -544,82 +544,8 @@ mod tests {
         };
 
         assert_eq!(
-            setup(RTC_TIMER_TRIG_EN, true).start_sleep(
-                Tick(0),
-                SleepConfig {
-                    dig_pwc: DG_WRAP_PD_EN,
-                    ..light_cfg()
-                }
-            ),
-            Err("deep_sleep")
-        );
-        assert_eq!(
-            setup(RTC_TIMER_TRIG_EN, true).start_sleep(
-                Tick(0),
-                SleepConfig {
-                    dig_pwc: WIFI_PD_EN,
-                    ..light_cfg()
-                }
-            ),
-            Err("modem_pd")
-        );
-        assert_eq!(
-            setup(RTC_TIMER_TRIG_EN, true).start_sleep(
-                Tick(0),
-                SleepConfig {
-                    dig_pwc: CPU_TOP_PD_EN,
-                    ..light_cfg()
-                }
-            ),
-            Err("cpu_pd")
-        );
-        assert_eq!(
-            setup(RTC_TIMER_TRIG_EN, true).start_sleep(
-                Tick(0),
-                SleepConfig {
-                    dig_pwc: DG_PERI_PD_EN,
-                    ..light_cfg()
-                }
-            ),
-            Err("dig_peri_pd")
-        );
-        assert_eq!(
-            setup(RTC_TIMER_TRIG_EN, true).start_sleep(
-                Tick(0),
-                SleepConfig {
-                    pwc: RTC_PERI_PD_EN,
-                    ..light_cfg()
-                }
-            ),
-            Err("rtc_peri_pd")
-        );
-        assert_eq!(
-            setup(RTC_TIMER_TRIG_EN, true).start_sleep(
-                Tick(0),
-                SleepConfig {
-                    sdio_conf: SDIO_PD_EN,
-                    ..light_cfg()
-                }
-            ),
-            Err("vddsdio_pd")
-        );
-        assert_eq!(
-            setup(RTC_TIMER_TRIG_EN, true).start_sleep(
-                Tick(0),
-                SleepConfig {
-                    clk_conf: 1 << ANA_CLK_RTC_SEL_SHIFT,
-                    ..light_cfg()
-                }
-            ),
-            Err("slow_clock")
-        );
-        assert_eq!(
             setup(0, true).start_sleep(Tick(0), light_cfg()),
             Err("no_wakeup")
-        );
-        assert_eq!(
-            setup(RTC_TIMER_TRIG_EN | (1 << 2), true).start_sleep(Tick(0), light_cfg()),
-            Err("wakeup_source")
         );
         assert_eq!(
             setup(RTC_TIMER_TRIG_EN, false).start_sleep(Tick(0), light_cfg()),

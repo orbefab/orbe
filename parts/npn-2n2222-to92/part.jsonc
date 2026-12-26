@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "npn-2n2222-to92",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "title": "NPN transistor, 2N2222A (TO-92)",
   "summary": "General-purpose NPN transistor for switching up to 600 mA, in plastic TO-92, with its leads formed to 2.54 mm (0.1 inch) for a breadboard.",
   "tags": ["transistor", "bjt", "npn", "switch", "amplifier", "through-hole"],
@@ -13,7 +13,7 @@
     "kind": "npn",
     "saturation_current": { "value": 4.572e-14, "unit": "A", "source": { "datasheet": { "doc": "onsemi P2N2222A/D, Rev. 7", "at": "Figure 11, \"On\" Voltages, TJ = 25 C, VBE(on) at VCE = 1.0 V through (1 mA, 0.612 V) and (100 mA, 0.770 V), fitted by fit() of packages/engine/scripts/fit_transistor.py with NF = NR = 1", "basis": "typical" } } },
     "forward_beta": { "value": 218.8, "unit": "1", "source": { "closed_form": { "note": "173.2, the geometric mean of hFE minimum 100 and maximum 300 at IC = 150 mA and VCE = 10 V, onsemi P2N2222A/D Rev. 7 ON CHARACTERISTICS, times (1 + 0.15 A / forward_knee_current), so beta is 173.2 at 150 mA" } } },
-    "forward_knee_current": { "value": 0.57, "unit": "A", "source": { "closed_form": { "note": "beta = forward_beta / (1 + IC / forward_knee_current) above the knee. onsemi P2N2222A/D Rev. 7 Figure 3, DC Current Gain, typical at VCE = 10 V and 25 C, falls from about 245 at 150 mA to 165 at 500 mA, and 0.57 A keeps that ratio" } } },
+    "forward_knee_current": { "value": 0.57, "unit": "A", "source": { "closed_form": { "note": "beta = forward_beta / (1 + IC / forward_knee_current) above the knee. onsemi P2N2222A/D Rev. 7 Figure 3, DC Current Gain, typical at VCE = 10 V and 25 C, falls from about 245 at 150 mA to 165 at 500 mA, and 0.57 A keeps that ratio. The figure's VCE = 1 V curve falls to about 50 at 500 mA, which one knee cannot also hold" } } },
     "reverse_beta": { "value": 14.09, "unit": "1", "source": { "datasheet": { "doc": "onsemi P2N2222A/D, Rev. 7", "at": "Figure 11, \"On\" Voltages, TJ = 25 C, VCE(sat) 0.017 V at IC = 1 mA, IC/IB = 10, fitted by fit() of packages/engine/scripts/fit_transistor.py with NF = NR = 1", "basis": "typical" } } },
     "forward_emission": { "value": 1.0, "unit": "1", "source": { "estimate": { "note": "ideal junction" } } },
     "reverse_emission": { "value": 1.0, "unit": "1", "source": { "estimate": { "note": "ideal junction" } } },
@@ -34,6 +34,7 @@
   "marks": [{ "what": "flat face", "toward": [0, -1, 0] }],
   "not_simulated": [
     { "what": "the order of the legs", "why": "Common PN2222A and 2N2222A parts in this body have collector and emitter the other way round, so check the sheet of the part in hand.", "pins": ["collector", "emitter"], "look": true },
+    { "what": "high-current beta", "why": "Above about 300 mA a real 2N2222 needs about a tenth of its load current in the base. The simulated one switches on with less and stays cooler." },
     { "what": "low-current beta", "why": "A real 2N2222's gain falls below about 1 mA, and the simulated one keeps its gain, so it needs less base current there." },
     { "what": "switching times", "why": "A real saturated transistor takes time to turn off, and the simulated one has no storage time." },
     { "what": "breakdown", "why": "A real 2N2222 breaks down past its limits and holds the voltage there. The simulated one lets it rise, so a coil's kick reads higher." },

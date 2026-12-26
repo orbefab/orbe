@@ -590,7 +590,7 @@ fn a_board_prints_ratings_from_its_chips() {
         "{ratings}"
     );
     assert!(
-        ratings.contains("  ch340g\n    rail.input_voltage  5.3 V"),
+        ratings.contains("  ch340g\n    rail.input_voltage  6 V"),
         "{ratings}"
     );
     assert_eq!(ratings.matches("led-0603").count(), 1, "{ratings}");
