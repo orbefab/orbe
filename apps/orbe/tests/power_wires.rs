@@ -342,6 +342,18 @@ fn a_missing_wire_leads_the_problems_it_causes() {
     assert_eq!(found[0], "scene.unconnected: `ring` has no wire on GND");
 }
 
+/// An OLED with no supply holds an ESP32-S3's I2C bus low. The driver's bus clear runs, and the
+/// sketch goes on past its I2C errors to the end of the test.
+#[test]
+fn a_sketch_runs_on_when_its_i2c_module_has_no_supply() {
+    let supply = r##"["bb.j2", "bb.h29", { "color": "#d12b2b" }],"##;
+    let dir = block("devkitc-oled-sh1106", &[(supply, "")]);
+    let test = "open\nstep 300ms\nexpect @board.3V3 > 3V\n";
+    fs::write(dir.path().join("tests/a.test"), test).unwrap();
+    let found = problems(&dir);
+    assert_eq!(found[0], "scene.unconnected: `oled` has no wire on VCC");
+}
+
 /// A BMP280 with its core and its I/O supply on one 5 V rail is over its limit once.
 #[test]
 fn two_supply_pins_on_one_rail_say_an_overvoltage_once() {
