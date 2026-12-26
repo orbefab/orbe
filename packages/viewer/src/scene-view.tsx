@@ -12,7 +12,6 @@ import {
   MeshStandardMaterial,
   type Object3D,
   type PerspectiveCamera,
-  Plane,
   Raycaster,
   type TOUCH,
   Vector2,
@@ -22,12 +21,16 @@ import {
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { OrbitControlsImpl } from "./camera-rig";
-import { type DialBinding, type DrawnScene, disposeDrawn, drawScene, fromGltf, hitOn, showPrinted, type Tag, tagOf } from "./draw";
-import { DialPacer, DragAngle, stepsOf } from "./dial";
+import { type Control, controlAt, controlsOf } from "./controls";
+import { DialPacer, shownParam } from "./dial";
+import { CLICK_PX, tiltBy, turnBy } from "./drag";
+import { type DrawnScene, disposeDrawn, drawScene, fromGltf, hitOn, showPrinted, type Tag, tagOf } from "./draw";
 import { bloomsOf, litOnly } from "./glow";
+import { Hand } from "./hand";
 import { PixelBloomEffect, type Shining } from "./pixel-bloom";
 import type { Hovered, HoverStore } from "./hover";
-import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
+import { Marks } from "./marks";
+import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
 import { poseFrame } from "./pose";
 import { holeAt, instanceAt, refOf, stripText } from "./refs";
 import type { ScreenBinding } from "./screen";
@@ -207,8 +210,11 @@ export interface Pick {
   readonly touch: boolean;
 }
 
-/** How far a pointer may move between down and up and still click, in CSS px. */
-const CLICK_PX = 6;
+/** How long a pointer rests on a knob or a stick before it closes the switch under it, in ms. */
+const STILL_MS = 400;
+/** How long a quick tap holds a switch closed, in ms: long enough for a sketch that reads its
+ * button once in a while to see it. */
+const TAP_MS = 100;
 
 /** The nearest object at or above `object` whose tag passes `test`. */
 function nearest(object: Object3D, test: (tag: Tag) => boolean): { object: Object3D; tag: Tag } | undefined {
@@ -245,15 +251,6 @@ function modelUrls(scene: SceneMessage): string[] {
   return [...urls];
 }
 
-/** The press a pointer holds, how to stop listening for its end, and its grace: a finger's press
- * goes only once the grace is over. */
-interface Held {
-  readonly ref: Ref;
-  readonly pointerId: number;
-  readonly grace: Grace;
-  readonly stop: () => void;
-}
-
 const PRESS_ENDS = ["pointerup", "pointermove", "pointercancel", "lostpointercapture"] as const;
 
 // A pointer's buttons share it, so a press ends when the primary (a mouse's left button,
@@ -272,31 +269,10 @@ const lifts = (event: PointerEvent) => event.type === "pointerup" || event.type 
  * finger still pinches with it, but alone it moves nothing. */
 const STILL_FINGER = -1 as TOUCH;
 
-/** A finger a pointer holds on a screen's glass, its grace, and how to stop listening to the
- * pointer. */
-interface Touching {
-  readonly pointerId: number;
-  readonly screen: ScreenBinding;
-  readonly pacer: TouchPacer;
-  readonly grace: Grace;
-  readonly stop: () => void;
-}
-
-/** A drag a pointer holds on a dial, its grace, and how to stop listening to the pointer. */
-interface Turning {
-  readonly pointerId: number;
-  readonly grace: Grace;
-  readonly stop: () => void;
-}
-
-/** The cursor over a dial, and while a drag turns it. */
+/** The cursor over a part a hand presses, over one it drags, and while a drag moves it. */
+const POINT = "pointer";
 const GRAB = "grab";
 const GRABBING = "grabbing";
-
-const within = (object: Object3D, node: Object3D) => {
-  for (let at: Object3D | null = object; at !== null; at = at.parent) if (at === node) return true;
-  return false;
-};
 
 export function SceneView({
   scene,
@@ -313,6 +289,11 @@ export function SceneView({
   seeThrough,
   onPick,
   claim,
+  marked,
+  first,
+  active,
+  chosen,
+  used,
 }: {
   scene: SceneMessage;
   frame: RefObject<FrameMessage | null>;
@@ -327,15 +308,25 @@ export function SceneView({
   colours: StageTheme;
   /** The part outlined as selected. */
   selected: Ref | null;
-  /** A press picks a probe instead of pressing, turning or touching. */
+  /** A press picks a probe instead of pressing, dragging or touching. */
   probing: boolean;
   outlines: boolean;
   /** Printed parts, such as a case, draw see-through, else solid. */
   seeThrough: boolean;
   onPick: (pick: Pick) => void;
-  /** Set while a finger turns a dial, touches a glass or holds a press, so the page does not
+  /** Set while a finger drags a part, touches a glass or holds a press, so the page does not
    * scroll under it and no gesture hint shows. */
   claim: { current: boolean };
+  /** Each part a hand can touch wears its mark. */
+  marked: boolean;
+  /** The button that asks for a hand until there is one, or null for the first thing to touch. */
+  first: Ref | null;
+  /** The button the bar holds when it could hold another, whose mark stands out. */
+  active: Ref | null;
+  /** A person chose that button, by a press or in the bar. */
+  chosen: boolean;
+  /** A person has touched the board, so the marks step back. */
+  used: boolean;
 }) {
   const urls = useMemo(() => modelUrls(scene), [scene]);
   const gltfs = useLoader(GLTFLoader, urls);
@@ -400,67 +391,68 @@ export function SceneView({
   });
 
   const canvas = useThree((state) => state.gl.domElement);
-  const held = useRef<Held | null>(null);
-  const release = useCallback(() => {
-    const pressed = held.current;
-    if (pressed === null) return;
-    held.current = null;
-    pressed.stop();
-    // A finger taken away before its press went leaves nothing to release.
-    if (pressed.grace.waiting) {
-      pressed.grace.drop();
-      return;
-    }
-    send({ cmd: "release", ref: pressed.ref });
+  const hand = useMemo(() => new Hand(), []);
+  /** The switch a quick tap closed, and when it opens again. */
+  const tapped = useRef<{ readonly ref: Ref; readonly timer: ReturnType<typeof setTimeout> } | null>(null);
+  const endTap = useCallback(() => {
+    const tap = tapped.current;
+    if (tap === null) return;
+    tapped.current = null;
+    clearTimeout(tap.timer);
+    void send({ cmd: "release", ref: tap.ref });
   }, [send]);
-  useEffect(() => {
-    window.addEventListener("blur", release);
-    return () => {
-      window.removeEventListener("blur", release);
-      release();
-    };
-  }, [release]);
-  // A new scene follows an `open`, which restarts the session, so a press held across it
-  // is dropped without a release.
-  useEffect(
-    () => () => {
-      held.current?.stop();
-      held.current = null;
-      touching.current?.stop();
-      touching.current = null;
-      turning.current?.stop();
-      turning.current = null;
+  /** Opens `ref`, which a quick tap closed, once it was closed for {@link TAP_MS}. */
+  const openSoon = useCallback(
+    (ref: Ref) => {
+      tapped.current = { ref, timer: setTimeout(endTap, TAP_MS) };
     },
-    [scene]
+    [endTap]
   );
+  // Whatever takes the hand away lets go of what it held: the window or the page losing the person,
+  // a new scene, whose `send` is another, and the viewer going.
+  useEffect(() => {
+    const drop = () => {
+      hand.end(false);
+      endTap();
+    };
+    const hidden = () => {
+      if (document.visibilityState === "hidden") drop();
+    };
+    window.addEventListener("blur", drop);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("blur", drop);
+      document.removeEventListener("visibilitychange", hidden);
+      drop();
+    };
+  }, [endTap, hand]);
 
   // A finger on a screen's glass that a touch controller covers. The pointer's place on the
   // glass is a pixel of the panel. Each touch controller's commands go through its own pacer,
   // which a tick also pumps, so a move held back for the report period goes once time runs.
   const camera = useThree((state) => state.camera);
-  const controls = useThree((state) => state.controls) as OrbitControlsImpl | null;
+  const orbit = useThree((state) => state.controls) as OrbitControlsImpl | null;
   /** Keeps the camera still while a pointer acts on a part, and returns how to give it back. A
    * mouse turns the controls off. A finger stays one the controls track but moves nothing alone,
    * so a second finger that lands still pinches and orbits with it. */
   const stillCamera = (finger: boolean): (() => void) => {
-    if (controls === null) return () => {};
+    if (orbit === null) return () => {};
     if (!finger) {
-      const orbit = controls.enabled;
-      controls.enabled = false;
+      const enabled = orbit.enabled;
+      orbit.enabled = false;
       return () => {
-        controls.enabled = orbit;
+        orbit.enabled = enabled;
       };
     }
-    const touches = controls.touches;
+    const touches = orbit.touches;
     const still = { ...touches, ONE: STILL_FINGER };
-    controls.touches = still;
+    orbit.touches = still;
     return () => {
-      if (controls.touches === still) controls.touches = touches;
+      if (orbit.touches === still) orbit.touches = touches;
     };
   };
   const touchable = useMemo(() => built.screens.filter((screen) => screen.touch !== undefined && screen.glass !== undefined), [built]);
   const pacers = useMemo(() => new Map(touchable.map((screen) => [screen.touch as Ref, new TouchPacer(screen.touch as Ref)])), [touchable]);
-  const touching = useRef<Touching | null>(null);
   const pump = useCallback(
     (pacer: TouchPacer) => {
       const command = pacer.next(frame.current?.t_ps ?? 0);
@@ -489,25 +481,10 @@ export function SceneView({
     },
     [camera, canvas]
   );
-  const lift = useCallback(() => {
-    const held = touching.current;
-    if (held === null) return;
-    touching.current = null;
-    held.stop();
-    held.pacer.want(null);
-    pump(held.pacer);
-  }, [pump]);
-  useEffect(() => {
-    window.addEventListener("blur", lift);
-    return () => {
-      window.removeEventListener("blur", lift);
-      lift();
-    };
-  }, [lift]);
   const touch = (event: ThreeEvent<PointerEvent>, screen: ScreenBinding) => {
     const pacer = pacers.get(screen.touch as Ref);
     const at = glassAt(screen, event.nativeEvent.clientX, event.nativeEvent.clientY);
-    if (pacer === undefined || at === null || touching.current !== null || turning.current !== null || held.current !== null) return;
+    if (pacer === undefined || at === null || hand.gesture !== null) return;
     const { pointerId } = event;
     const finger = event.pointerType === "touch";
     const grace = new Grace(finger);
@@ -519,9 +496,7 @@ export function SceneView({
     const follow = (native: PointerEvent) => {
       if (native.pointerId !== pointerId) return;
       if (endsPress(native)) {
-        if (lifts(native)) grace.open();
-        else grace.drop();
-        lift();
+        hand.end(lifts(native));
         return;
       }
       // A finger dragged off the glass leaves the panel, and the controller reports it lifted.
@@ -530,124 +505,168 @@ export function SceneView({
     for (const kind of PRESS_ENDS) canvas.addEventListener(kind, follow);
     // The camera stays still while a finger is on the glass, so a drag is a drag on the panel.
     const giveBack = stillCamera(finger);
-    touching.current = {
-      pointerId,
-      screen,
-      pacer,
+    hand.take({
+      kind: "glass",
       grace,
       stop: () => {
         for (const kind of PRESS_ENDS) canvas.removeEventListener(kind, follow);
         giveBack();
       },
-    };
+      letGo: () => {
+        pacer.want(null);
+        pump(pacer);
+      },
+    });
     (event.target as Element).setPointerCapture(pointerId);
     put(at);
   };
 
-  // A drag around a dial, such as a knob display's ring, turns it. The angle the pointer travels
-  // about the ring's axis, on the plane square to that axis through the point the press landed
-  // on, is a count of steps from where the drag began, and goes to the session as the param's
-  // `set`, one in flight at a time. The session turns the part toward that count at its own pace.
-  const dials = useMemo(() => new Map(built.dials.map((dial) => [dial, new DialPacer(dial.param)])), [built]);
-  const turning = useRef<Turning | null>(null);
-  const pumpDial = useCallback(
+  // A drag on a knob turns it, and one on a stick tilts it. What it reaches goes to the session as
+  // the param's `set`, as Inputs sends it, one in flight at a time for each param.
+  const controls = useMemo(() => controlsOf(scene, built), [built, scene]);
+  const movers = useMemo(() => {
+    const dials = built.dials.map(({ channel, param }) => [channel, new DialPacer(param)] as const);
+    const tilts = built.sticks.flatMap(({ spring, tilts }) => tilts.map(({ channel, param, middle }) => [channel, new DialPacer(param, spring ? middle : undefined)] as const));
+    return new Map([...dials, ...tilts]);
+  }, [built]);
+  const clocks = useRef(new Map<DialPacer, ReturnType<typeof setTimeout>>());
+  const pumpParam = useCallback(
     (pacer: DialPacer) => {
-      const command = pacer.next();
+      const wait = pacer.waits(performance.now());
+      if (wait === null || clocks.current.has(pacer)) return;
+      if (wait > 0) {
+        const later = () => {
+          clocks.current.delete(pacer);
+          pumpParam(pacer);
+        };
+        clocks.current.set(pacer, setTimeout(later, wait));
+        return;
+      }
+      const command = pacer.next(performance.now());
       if (command === null) return;
-      void send(command).then((reply) => {
-        pacer.replied(reply);
-        pumpDial(pacer);
+      void send({ ...command, drag: pacer.from }).then((reply) => {
+        pacer.replied(reply, frame.current);
+        pumpParam(pacer);
       });
     },
-    [send]
+    [frame, send]
   );
-  /** How to read the pointer's angle about `dial`'s axis, right-handed, on the plane square to
-   * the axis through `at`, a world point the press landed on. The angle is null when the
-   * pointer's ray misses that plane. */
-  const dialAngle = useCallback(
-    (dial: DialBinding, at: Vector3): ((clientX: number, clientY: number) => number | null) | null => {
-      const parent = dial.node.parent;
-      if (parent === null) return null;
-      const axis = dial.axis.clone().transformDirection(parent.matrixWorld);
-      const plane = new Plane().setFromNormalAndCoplanarPoint(axis, at);
-      const centre = plane.projectPoint(dial.node.getWorldPosition(new Vector3()), new Vector3());
-      // Two directions square to the axis, with v a quarter turn from u about it.
-      const u = new Vector3(1, 0, 0).cross(axis);
-      if (u.lengthSq() < 1e-6) u.set(0, 1, 0).cross(axis);
-      u.normalize();
-      const v = new Vector3().crossVectors(axis, u);
-      const ray = new Raycaster();
-      const hit = new Vector3();
-      return (clientX, clientY) => {
-        const box = canvas.getBoundingClientRect();
-        ray.setFromCamera(new Vector2(((clientX - box.left) / box.width) * 2 - 1, -((clientY - box.top) / box.height) * 2 + 1), camera);
-        if (ray.ray.intersectPlane(plane, hit) === null) return null;
-        hit.sub(centre);
-        return Math.atan2(hit.dot(v), hit.dot(u));
-      };
-    },
-    [camera, canvas]
-  );
-  const letGo = useCallback(() => {
-    const held = turning.current;
-    if (held === null) return;
-    turning.current = null;
-    held.stop();
-  }, []);
-  useEffect(() => {
-    window.addEventListener("blur", letGo);
-    return () => {
-      window.removeEventListener("blur", letGo);
-      letGo();
-    };
-  }, [letGo]);
-  const turn = (event: ThreeEvent<PointerEvent>, dial: DialBinding, point: Vector3) => {
-    const pacer = dials.get(dial);
-    const angleAt = dialAngle(dial, point);
-    const from = angleAt?.(event.nativeEvent.clientX, event.nativeEvent.clientY) ?? null;
-    if (pacer === undefined || angleAt === null || from === null || turning.current !== null || touching.current !== null || held.current !== null) return;
-    const shown = frame.current?.params?.[dial.channel] ?? dial.param.start;
-    const start = pacer.pending ?? shown;
-    pacer.start(start);
-    const travelled = new DragAngle(from);
+  /** Says again what a drag has reached, once something else, such as `orbe set`, moved its param. */
+  const sayAgain = useRef<(() => void) | null>(null);
+  useFrame(() => {
+    const now = frame.current;
+    if (now === null) return;
+    let moved = false;
+    for (const [channel, pacer] of movers) {
+      const value = now.params?.[channel];
+      if (value !== undefined && pacer.shows(value, now)) moved = true;
+    }
+    if (moved) sayAgain.current?.();
+  });
+  /** A pointer lands on a knob or a stick. A drag moves it. A pointer that rests on it holds the
+   * switch under it, and a tap presses that switch or, where there is none, selects the part. */
+  const grab = (event: ThreeEvent<PointerEvent>, control: Control & { kind: "dial" | "stick" }, point: Vector3, picked: Pick | undefined) => {
+    if (hand.gesture !== null) return;
     const { pointerId } = event;
+    const { clientX: x, clientY: y } = event.nativeEvent;
     const finger = event.pointerType === "touch";
     const grace = new Grace(finger);
+    const moves: readonly { readonly param: LiveParam; readonly channel: number; readonly middle?: number }[] =
+      control.kind === "dial" ? [control.dial] : control.stick.tilts;
+    const pacers = moves.map(({ channel }) => movers.get(channel) as DialPacer);
+    const from = moves.map(({ param, channel }, k) => (pacers[k] as DialPacer).start(frame.current?.params?.[channel] ?? param.start));
+    const eye = { canvas, camera };
+    const motion = control.kind === "dial" ? turnBy(eye, control.dial, from[0] as number, point, x, y) : tiltBy(eye, control.stick, from, x, y);
+    const want = (values: readonly (number | undefined)[]) => {
+      for (const [k, pacer] of pacers.entries()) {
+        const value = values[k];
+        if (value === undefined) continue;
+        pacer.want(value);
+        pumpParam(pacer);
+      }
+    };
+    const say = (values: readonly number[], at: PointerEvent) => {
+      const each = moves.map(({ param }, k) => {
+        const value = shownParam(param, values[k] as number);
+        const axis = param.ref.slice(control.ref.length + 1).split(".");
+        return control.kind === "stick" && axis.length > 1 ? `${axis[0]} ${value}` : value;
+      });
+      hover.set({ ref: control.ref, why: undefined, error: undefined, control: control.ref, value: each.join("  "), finger, x: at.clientX, y: at.clientY });
+    };
+    /** The drag went past a click. */
+    let dragging = false;
+    /** A value has gone, so a stick has somewhere to spring back from. */
+    let moved = false;
+    /** The switch under it is closed. */
+    let pushed = false;
+    const { press: under } = control;
+    const lift = () => {
+      if (pushed && under !== undefined) void send({ cmd: "release", ref: under });
+      pushed = false;
+    };
+    const still = setTimeout(() => {
+      if (under === undefined) return;
+      grace.run(() => {
+        endTap();
+        pushed = true;
+        void send({ cmd: "press", ref: under });
+      });
+    }, STILL_MS);
     const follow = (native: PointerEvent) => {
       if (native.pointerId !== pointerId) return;
       if (endsPress(native)) {
-        if (lifts(native)) grace.open();
-        else grace.drop();
-        letGo();
+        const lifted = lifts(native);
+        const tapping = lifted && !dragging && !pushed;
+        hand.end(lifted);
+        if (!tapping) return;
+        if (under !== undefined) {
+          endTap();
+          void send({ cmd: "press", ref: under });
+          openSoon(under);
+        }
+        else if (picked !== undefined) pick.current(picked);
         return;
       }
-      const angle = angleAt(native.clientX, native.clientY);
-      if (angle === null) return;
-      const count = start + stepsOf(travelled.to(angle), dial.perStep) * (dial.param.step ?? 1);
+      if (!dragging && Math.hypot(native.clientX - x, native.clientY - y) <= CLICK_PX) return;
+      if (!dragging) {
+        dragging = true;
+        clearTimeout(still);
+        lift();
+      }
+      const values = motion(native.clientX, native.clientY);
       grace.run(() => {
-        pacer.want(count);
-        pumpDial(pacer);
+        moved = true;
+        want(values);
       });
+      say(values, native);
+      sayAgain.current = () => say(pacers.map((pacer, k) => pacer.value ?? (values[k] as number)), native);
     };
     for (const kind of PRESS_ENDS) canvas.addEventListener(kind, follow);
-    // The camera stays still while a drag turns the dial.
+    // The camera stays still while a hand is on the part.
     const giveBack = stillCamera(finger);
     canvas.style.cursor = GRABBING;
-    turning.current = {
-      pointerId,
+    hand.take({
+      kind: "drag",
       grace,
       stop: () => {
+        clearTimeout(still);
         for (const kind of PRESS_ENDS) canvas.removeEventListener(kind, follow);
         giveBack();
         canvas.style.cursor = "";
+        hover.set(null);
+        sayAgain.current = null;
       },
-    };
+      letGo: () => {
+        lift();
+        if (moved && control.kind === "stick" && control.stick.spring) want(control.stick.tilts.map(({ middle }) => middle));
+        if (moved) void Promise.all(pacers.map((pacer) => pacer.settled())).then(() => send({ cmd: "let_go" }));
+      },
+    });
     (event.target as Element).setPointerCapture(pointerId);
   };
-  const dialUnder = (object: Object3D) => built.dials.find((dial) => within(object, dial.node));
 
   // A click is a press and a lift of one pointer that barely moved between. A press on a
-  // button, a dial or a glass acts on it instead, and never picks. The click listens on the
+  // button or a glass acts on it instead, and never picks. The click listens on the
   // canvas only until its pointer lifts or moves away.
   const clicking = useRef<(() => void) | null>(null);
   const pick = useRef(onPick);
@@ -690,101 +709,105 @@ export function SceneView({
     const instance = nearest(hit.object, (tag) => tag.instance !== undefined);
     const found = nearest(hit.object, () => true);
     const finger = event.pointerType === "touch";
-    const pickable = () => {
-      if (instance === undefined || found === undefined) return;
+    const picked = (): Pick | undefined => {
+      if (instance === undefined || found === undefined) return undefined;
       const hole = found.tag.instance === undefined ? undefined : holeUnder(scene, found.tag.ref, found.object, hit.point, event);
-      startClick({
-        pointerId: event.pointerId,
+      return {
         x: event.nativeEvent.clientX,
         y: event.nativeEvent.clientY,
         ref: hole?.ref ?? found.tag.ref,
         part: instance.tag.ref,
         at: hit.point.toArray() as Vec3,
         touch: finger,
-      });
+      };
+    };
+    const pickable = () => {
+      const down = picked();
+      if (down !== undefined) startClick({ ...down, pointerId: event.pointerId });
     };
     if (probing) {
       pickable();
       return;
     }
     hover.set(null);
-    const glass = touchable.find((screen) => screen.glass !== undefined && within(hit.object, screen.glass));
-    if (glass !== undefined) {
-      touch(event, glass);
-      if (finger && touching.current !== null) claim.current = true;
+    const control = controlAt(controls, hit.object);
+    if (control?.kind === "glass") {
+      touch(event, control.screen);
+      if (finger && hand.gesture !== null) claim.current = true;
       return;
     }
-    const dial = dialUnder(hit.object);
-    if (dial !== undefined) {
-      turn(event, dial, hit.point);
-      if (finger && turning.current !== null) claim.current = true;
+    if (control?.kind === "dial" || control?.kind === "stick") {
+      grab(event, control, hit.point, picked());
+      if (finger && hand.gesture !== null) claim.current = true;
       return;
     }
     if (instance?.tag.instance?.pressable !== true) {
       pickable();
       return;
     }
-    if (held.current !== null || turning.current !== null) return;
+    if (hand.gesture !== null) return;
     if (finger) claim.current = true;
     const { ref } = instance.tag;
     const { pointerId } = event;
     const end = (native: PointerEvent) => {
-      const pressed = held.current;
-      if (native.pointerId !== pressed?.pointerId || !endsPress(native)) return;
-      if (lifts(native)) pressed.grace.open();
-      release();
+      if (native.pointerId === pointerId && endsPress(native)) hand.end(lifts(native));
     };
     for (const kind of PRESS_ENDS) canvas.addEventListener(kind, end);
     const grace = new Grace(finger);
-    held.current = {
-      ref,
-      pointerId,
+    let pressed = false;
+    hand.take({
+      kind: "press",
       grace,
       stop: () => {
         for (const kind of PRESS_ENDS) canvas.removeEventListener(kind, end);
       },
-    };
+      letGo: (tapped) => {
+        if (!pressed) return;
+        // A sketch that reads its button once in a while still sees a quick tap.
+        if (tapped) openSoon(ref);
+        else void send({ cmd: "release", ref });
+      },
+    });
     (event.target as Element).setPointerCapture(pointerId);
-    grace.run(() => void send({ cmd: "press", ref }));
+    grace.run(() => {
+      endTap();
+      pressed = true;
+      void send({ cmd: "press", ref });
+    });
   };
   const move = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
-    // Nothing lights up under a drag: an orbit, a turn, a press held or a finger on the glass.
-    if (event.nativeEvent.buttons !== 0 || turning.current !== null || held.current !== null || touching.current !== null) {
+    // A drag on a part says what it sets, and nothing else lights up under a pointer that is down.
+    if (hand.gesture?.kind === "drag") return;
+    if (event.nativeEvent.buttons !== 0 || hand.gesture !== null) {
       hover.set(null);
       return;
     }
     const hit = hitOf(event);
-    canvas.style.cursor = probing ? "crosshair" : dialUnder(hit.object) === undefined ? "" : GRAB;
     const found = nearest(hit.object, () => true);
+    const control = probing ? undefined : controlAt(controls, hit.object);
+    const presses = !probing && nearest(hit.object, (tag) => tag.instance !== undefined)?.tag.instance?.pressable === true;
+    canvas.style.cursor = probing ? "crosshair" : control?.kind === "dial" || control?.kind === "stick" ? GRAB : control !== undefined || presses ? POINT : "";
     if (found === undefined) {
       hover.set(null);
       return;
     }
     const at = { object: found.object, x: event.nativeEvent.clientX, y: event.nativeEvent.clientY };
     const hole = found.tag.instance === undefined ? undefined : holeUnder(scene, found.tag.ref, found.object, hit.point, event);
-    hover.set(hole ?? { ref: found.tag.ref, why: found.tag.why, error: found.tag.error, ...at });
+    if (hole !== undefined) hover.set(hole);
+    else if (control !== undefined) hover.set({ ref: control.ref, does: control.does, control: control.ref, why: found.tag.why, error: found.tag.error, ...at });
+    else hover.set({ ref: found.tag.ref, ...(presses && found.tag.instance !== undefined ? { does: `Press ${found.tag.ref.slice(1)}` } : {}), why: found.tag.why, error: found.tag.error, ...at });
   };
 
   // The fingers down on the canvas. A second one makes the pair a camera move: whatever the first
   // was about to do to a part within its grace never goes, and a pending tap never picks. A glass
-  // touch or a dial turn already under way ends, and a button already pressed stays held. This
+  // touch or a drag already under way ends, and a button already pressed stays held. This
   // runs in the capture phase, before the controls see the new finger, so they take both.
   const fingers = useRef(new Set<number>());
   const handOver = useRef(() => {});
   handOver.current = () => {
     clicking.current?.();
-    const glass = touching.current;
-    if (glass !== null) {
-      if (glass.grace.waiting) glass.grace.drop();
-      lift();
-    }
-    const dial = turning.current;
-    if (dial !== null) {
-      dial.grace.drop();
-      letGo();
-    }
-    if (held.current?.grace.waiting === true) release();
+    if (hand.gesture?.kind !== "press" || hand.gesture.grace.waiting) hand.end(false);
   };
   useEffect(() => {
     const down = (event: PointerEvent) => {
@@ -844,8 +867,9 @@ export function SceneView({
         onPointerDown={press}
         onPointerMove={move}
         onPointerOut={() => {
+          if (hand.gesture?.kind === "drag") return;
           hover.set(null);
-          if (turning.current === null) canvas.style.cursor = probing ? "crosshair" : "";
+          canvas.style.cursor = probing ? "crosshair" : "";
         }}
       />
       <group name="stage-wires">
@@ -854,6 +878,7 @@ export function SceneView({
         ))}
       </group>
       <StageFloor boxes={built.boxes} colours={colours} />
+      {marked && !probing ? <Marks accent={colours.accent} active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
       <Effects
         hover={hover}
         leds={blooms.leds}

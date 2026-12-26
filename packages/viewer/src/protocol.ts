@@ -108,7 +108,7 @@ export interface BuiltTurn {
    * it. */
   readonly channel: number;
   /** Radians the node turns for one step of its param, when a drag turns it a step at a time, as
-   * a knob's ring. The param is the scene message's `params` at `channel`. */
+   * a knob's ring. The param is the scene message's `params` at `sets`, else at `channel`. */
   readonly dial?: number;
   /** The value comes from a frame's `horn_deg`, in degrees, rather than its `params`. */
   readonly horn: boolean;
@@ -121,6 +121,11 @@ export interface BuiltTurn {
   /** The turn in radians from where the model draws the node is `per` times the value plus
    * `zero`. */
   readonly per: number;
+  /** The index in `params` of the param a drag sets, on a turn that follows something else, as
+   * an encoder's shaft follows its angle in `horn_deg`. */
+  readonly sets?: number;
+  /** The node goes back to the middle of its param's range when a hand lets go. */
+  readonly spring?: boolean;
   /** The value that poses the node when no frame says more, the instance's own, or 90 for a
    * horn. */
   readonly value: number;
@@ -158,7 +163,7 @@ export interface Channels {
   readonly touch?: readonly (Ref | null)[];
 }
 
-/** The session ended, with why, such as `` `orbe close` ended the session``. Nothing follows. */
+/** The session ended, with why, such as ``It was closed with `orbe close`.`` Nothing follows. */
 export interface ClosedMessage {
   readonly reason: string;
   readonly type: "closed";
@@ -176,7 +181,10 @@ export type Command =
   | { readonly cmd: "pause" }
   | { readonly cmd: "set"; readonly quantity: WorldName; readonly value: WorldValue }
   /** A part's live param, such as `@pot1.position`, as `orbe set @pot1.position 0.8`. */
-  | { readonly cmd: "set"; readonly ref: Ref; readonly value: ParamValue }
+  | { readonly cmd: "set"; readonly drag?: number; readonly ref: Ref; readonly rest?: number; readonly value: ParamValue }
+  /** The hand let go of what it dragged, and the circuit has the drag's last value. It changes
+   * nothing. */
+  | { readonly cmd: "let_go" }
   /** Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
    * --json` prints. */
   | { readonly cmd: "get"; readonly ref: Ref }
@@ -377,6 +385,9 @@ export type SceneMessage = View & {
   /** The project's name, the folder that holds the scene file. Absent for a scene with no
    * folder, such as a Block a page runs itself. */
   readonly project?: string;
+  /** The command that opens this scene again from its project's folder, such as `orbe open
+   * --headed`. Absent for a scene no `orbe` opened. */
+  readonly reopen?: string;
   readonly session: string;
   readonly type: "scene";
   /** Each world quantity the scene declares, in table order, which each frame's `world` follows.
@@ -426,8 +437,70 @@ export type State =
   /** The session reached its 2-hour stop. */
   | "stopped";
 
+/** Lines of the verdict of one kind. */
+export interface TestedList {
+  readonly lines: readonly string[];
+  readonly title: string;
+}
+
+/** What the last `orbe test` run says of the project the page shows. Sent after each `scene`,
+ * and again when it changes: a test begins or ends, or a file it rests on is no longer the same.
+ * Only the process `orbe open` starts sends one, so a Block a page runs itself has none. */
+export interface TestedMessage {
+  /** When the run ended, in seconds since 1970. */
+  readonly at_s?: number;
+  /** The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`. */
+  readonly label: string;
+  /** What else the verdict lists, such as its problems. */
+  readonly lists?: readonly TestedList[];
+  /** Each part no `expect` read, by its path, such as `led1` or `ring (10 of its 16 outputs)`. */
+  readonly never_checked?: readonly string[];
+  /** What brings a result that holds. */
+  readonly next?: string;
+  readonly state: TestedState;
+  /** Each test, the ones that did not pass first and the ones left out last. */
+  readonly tests?: readonly TestedTest[];
+  readonly type: "tested";
+  /** Why there is no result that holds, or why it is less than sure. */
+  readonly why?: string;
+}
+
+/** How a test ended. */
+export type TestedOutcome =
+  | "passed"
+  /** A line failed, or the test could not run. */
+  | "failed"
+  /** Every line passed, and the build has a problem nothing accepts or expects. */
+  | "problem"
+  /** It came to something orbe cannot run. */
+  | "stopped"
+  /** The last run left it out. */
+  | "not_run";
+
+/** How a page shows the word. */
+export type TestedState =
+  /** Every test ran and passed on the files as they are now, and there is nothing to know. */
+  | "tested"
+  /** A test failed, or the build has a problem. */
+  | "failed"
+  /** Neither, for the reason the label gives. */
+  | "unsure"
+  /** The scene is outside a project, where `orbe test` keeps no result. */
+  | "no_project";
+
+/** How one test ended in the last run. */
+export interface TestedTest {
+  /** The comment it starts with. */
+  readonly about?: string;
+  /** Its path from the project's folder, such as `tests/button.test`. */
+  readonly file: string;
+  readonly outcome: TestedOutcome;
+  /** Where and why it did not pass. */
+  readonly why?: string;
+}
+
 /** Everything a viewer gets from its session's source. */
-export type ToViewer = SceneMessage | FrameMessage | ClosedMessage;
+export type ToViewer = SceneMessage | FrameMessage | TestedMessage | ClosedMessage;
 
 /** A lead's tip and the unit direction the lead points, out of its part. */
 export interface WireEnd {

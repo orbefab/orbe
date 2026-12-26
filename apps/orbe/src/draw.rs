@@ -125,6 +125,7 @@ pub(crate) fn draw(scene: &Path, aim: &Aim) -> ExitCode {
         let message = format!("cannot write `{}`: {e}", aim.out.display());
         return crate::io_exit(&message, aim.json);
     }
+    crate::log::picture(&aim.out);
     let told = Told::new(&layout, &plan, &shown, notes);
     if aim.json {
         let data = told.json(scene, aim, &layout, &plan, &shown);

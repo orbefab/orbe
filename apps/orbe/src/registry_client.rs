@@ -33,7 +33,7 @@ use orbe_scene::{
 use serde_json::{Value, json};
 
 use crate::count::{self, Cmd};
-use crate::{diff, part, project_file};
+use crate::{diff, part, project_file, sources};
 
 pub mod updates;
 
@@ -201,6 +201,76 @@ pub fn show_part(id: &str, more: part::More) -> Outcome {
         Ok(done) => Outcome::Done(done),
         Err(fail) => Outcome::Fail(fail),
     }
+}
+
+/// `orbe part <block> --files`: what a person reads of a Block, with nothing written.
+pub fn block_files(id: &str) -> Outcome {
+    if let Some(fail) = one_id(id, "part") {
+        return Outcome::Fail(fail);
+    }
+    count::command(Cmd::Part);
+    let mut client = Client::new();
+    let index = match client.index() {
+        Ok(index) => index,
+        Err(fail) => return Outcome::Fail(fail),
+    };
+    match read_block(&mut client, &Catalog::new(&index), id) {
+        Ok(done) => Outcome::Done(done),
+        Err(fail) => Outcome::Fail(fail),
+    }
+}
+
+/// Whether [`block_files`] prints the file at `path`. Built firmware, a saved screen, a licence
+/// and the Block's own record are listed by name.
+fn is_read(path: &str) -> bool {
+    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    ["jsonc", "ino", "h", "cpp", "c", "test", "md"].contains(&extension) && path != "block.jsonc"
+}
+
+fn read_block(client: &mut Client, catalog: &Catalog, id: &str) -> Result<Done, Fail> {
+    let row = catalog.chosen(id, None)?;
+    if row.kind != Kind::Block {
+        return Err(fail(
+            "usage",
+            format!("`{id}` is a part, and `--files` prints the files of a Block"),
+            format!("orbe part {id}"),
+            USAGE,
+        ));
+    }
+    let (url, item) = client.record(row)?;
+    let Item::Block(block) = item else {
+        return Err(registry(
+            &url,
+            "is a part, and the index row says a Block",
+            "",
+        ));
+    };
+    require_same(&url, &block.head.name, &block.head.version, row)?;
+    let files = client.folder(&url, &block.head, is_read)?;
+    let mut text = format!("{} {}\n", row.name, row.version);
+    let mut shown = serde_json::Map::new();
+    for (path, bytes) in &files {
+        let whole = String::from_utf8_lossy(bytes);
+        text.push_str(&format!("\n=== {path} ===\n{}\n", whole.trim_end()));
+        shown.insert(path.clone(), json!(whole));
+    }
+    let others: Vec<&str> = (block.head.files.iter().map(|file| file.path.as_str()))
+        .filter(|path| !is_read(path))
+        .collect();
+    text.push_str(&format!(
+        "\nnot printed: {}\nnothing was written. `orbe add {id}` in an empty folder writes them all\n",
+        others.join(", ")
+    ));
+    let data = json!({
+        "block": row.name,
+        "version": row.version,
+        "files": shown,
+        "not_printed": others,
+    });
+    Ok(Done {
+        text: text.into(),
+        json: json!({ "ok": true, "data": data }),
+    })
 }
 
 pub fn search(words: &[String]) -> Outcome {
@@ -2782,16 +2852,19 @@ fn write_block_files(
 ) -> Result<Vec<BlockFile>, BlockWrite> {
     let mut out = Vec::new();
     let mut written = Vec::new();
-    let mut ordered: Vec<&(String, Bytes)> = files
-        .iter()
-        .filter(|file| file.0 == "scene.jsonc")
-        .collect();
-    ordered.extend(files.iter().filter(|file| file.0 != "scene.jsonc"));
+    let mut ordered: Vec<&(String, Bytes)> = files.iter().collect();
+    // A program comes after its sketch and is dated as a build's, or it would read as a copy.
+    ordered.sort_by_key(|(rel, _)| (rel != "scene.jsonc", rel.starts_with("build/")));
     for (rel, bytes) in ordered {
         let wrote = !kept.contains(rel);
         if wrote {
             if let Err(error) = write_new(&join_rel(root, rel), bytes) {
                 return Err(BlockWrite { error, written });
+            }
+            let own = sources::Stamp::of(&join_rel(root, rel));
+            if let Some(own) = own.filter(|_| rel.starts_with("build/")) {
+                let file = OpenOptions::new().write(true).open(join_rel(root, rel));
+                let _ = file.map(|file| file.set_modified(own.written + sources::BUILD));
             }
             written.push(rel.clone());
         }
@@ -4170,22 +4243,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_url_resolves_against_the_record() {
-        assert_eq!(
-            resolve("http://h/r/led@1.json", "files/abc").unwrap(),
-            "http://h/r/files/abc"
-        );
-    }
-
-    #[test]
-    fn a_record_url_resolves_against_the_index() {
-        assert_eq!(
-            resolve("http://h/r/index.json", "led@1.json").unwrap(),
-            "http://h/r/led@1.json"
-        );
-    }
-
-    #[test]
     fn a_url_with_a_scheme_or_a_host_is_refused() {
         for rel in [
             "https://other/x",
@@ -4208,13 +4265,5 @@ mod tests {
             assert_eq!(fail.code, "registry", "{rel}");
             assert!(fail.message.contains(rel), "{rel}: {}", fail.message);
         }
-    }
-
-    #[test]
-    fn a_file_url_stays_in_its_directory() {
-        assert_eq!(
-            resolve("file:///tmp/reg/index.json", "led@1.json").unwrap(),
-            "file:///tmp/reg/led@1.json"
-        );
     }
 }

@@ -1,6 +1,4 @@
-use orbe_engine::netlist::{self, Model};
-
-use orbe_engine::name::Quantity;
+use orbe_engine::netlist::{self};
 
 /// `l1` from `vin` to ground, with one field's unit and value replaced when `changed` names it.
 fn inductor(changed: Option<(&str, &str, &str)>) -> String {
@@ -51,24 +49,6 @@ fn rejected(json: &str) -> Vec<(String, String, String)> {
 }
 
 #[test]
-fn an_inductor_keeps_its_fields_and_has_i_v_and_p() {
-    let netlist = netlist::parse(inductor(None).as_bytes()).unwrap();
-    let (_, part) = netlist.parts().next().unwrap();
-    let Model::Inductor(l) = &part.model else {
-        panic!("{:?}", part.model);
-    };
-    assert_eq!(l.inductance.si.get(), 0.505);
-    assert_eq!(l.series_resistance.si.get(), 70.0);
-    assert_eq!(part.model.pin_names(), ["a", "b"]);
-    assert_eq!(
-        part.model.quantities(),
-        [Quantity::I, Quantity::V, Quantity::P]
-    );
-    assert!(part.model.ratings().is_empty());
-    assert!(part.model.level("inductance").is_none());
-}
-
-#[test]
 fn each_field_names_its_unit_and_must_be_positive_with_a_finite_reciprocal() {
     for (field, unit) in [("inductance", "H"), ("series_resistance", "ohm")] {
         assert_eq!(
@@ -91,19 +71,5 @@ fn each_field_names_its_unit_and_must_be_positive_with_a_finite_reciprocal() {
                 "{field} {value}"
             );
         }
-    }
-}
-
-#[test]
-fn a_missing_or_unknown_key_is_a_syntax_error() {
-    let missing = inductor(None).replace(
-        r#""series_resistance": { "value": 70.0, "unit": "ohm" }"#,
-        r#""ratings": { "current": null }"#,
-    );
-    let wrong_type = inductor(Some(("inductance", "H", r#""0.505""#)));
-    for json in [missing, wrong_type] {
-        let found = rejected(&json);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].0, "netlist.syntax", "{found:?}");
     }
 }

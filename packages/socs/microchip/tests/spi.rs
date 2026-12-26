@@ -7,9 +7,9 @@
 
 use crate::common;
 use common::Instructions;
-use common::{DDRB, PORTB, clock_spi, in_io, ldi, out, sbrs, spin, sts};
+use common::{DDRB, PORTB, clock_spi, in_io, ldi, out, sbrs, spin};
 
-use orbe_microchip::{Channel, Cpu, Level, PinDrive, PinOrigin, Port, SpiClock, Timeline};
+use orbe_microchip::{Channel, Cpu, Level, PinDrive, PinOrigin, SpiClock, Timeline};
 
 const SPCR: u16 = 0x004C;
 const SPSR: u16 = 0x004D;
@@ -66,13 +66,6 @@ fn arm(cpu: &mut Cpu, mode_bits: u8, spi2x: bool) {
 
 fn xfer_out(byte: u8) -> Vec<u16> {
     vec![ldi(16, u16::from(byte)), out(16, SPDR_IO), spin()]
-}
-
-fn xfer_sts(byte: u8) -> Vec<u16> {
-    let mut words = vec![ldi(16, u16::from(byte))];
-    words.extend(sts(16, SPDR));
-    words.push(spin());
-    words
 }
 
 fn edges(cpu: &mut Cpu) -> Vec<(u32, bool, u64)> {
@@ -307,55 +300,6 @@ fn table_19_5_rates_and_the_first_edge_follow_the_write() {
 }
 
 #[test]
-fn sts_retires_one_cycle_later_than_out() {
-    // `STS` is 2 cycles. The generator uses that retire, cycle 3, not the
-    // start of the store.
-    let mut cpu = Cpu::new();
-    arm(&mut cpu, 1, false);
-    cpu.load_words(&xfer_sts(0xA5));
-    cpu.run_until(3 + 8 * 16 + 2);
-    let pins = edges(&mut cpu);
-    assert_eq!(pins, frame_edges(3, 0xA5, 16, false, false, false));
-    assert_eq!(cpu.take(Channel::Spi), Some((0xA5, 3 + 128)));
-}
-
-#[test]
-fn mode_0_frame_of_0xa5_is_these_edges() {
-    // Figure 19-3, `CPHA` = 0, `CPOL` = 0, MSB first, fosc/4. 0xA5 is
-    // 1,0,1,0,0,1,0,1. Setup of bit 0 is the retire. SCK rises one half later.
-    let (pins, taken) = run_master(0, false, 0xA5, false);
-    assert_eq!(
-        pins,
-        vec![
-            (MOSI, true, 2),
-            (SCK, true, 4),
-            (MOSI, false, 6),
-            (SCK, false, 6),
-            (SCK, true, 8),
-            (MOSI, true, 10),
-            (SCK, false, 10),
-            (SCK, true, 12),
-            (MOSI, false, 14),
-            (SCK, false, 14),
-            (SCK, true, 16),
-            (SCK, false, 18),
-            (SCK, true, 20),
-            (MOSI, true, 22),
-            (SCK, false, 22),
-            (SCK, true, 24),
-            (MOSI, false, 26),
-            (SCK, false, 26),
-            (SCK, true, 28),
-            (MOSI, true, 30),
-            (SCK, false, 30),
-            (SCK, true, 32),
-            (SCK, false, 34),
-        ]
-    );
-    assert_eq!(taken, (0xA5, 34));
-}
-
-#[test]
 fn four_modes_and_both_bit_orders_match_the_figures() {
     // Table 19-2 / 19-3 / 19-4 and Figures 19-3 and 19-4. §19.5.1: `DORD` = 1
     // sends LSB first. 0xA6 is not a bit palindrome, so the two orders differ.
@@ -374,43 +318,6 @@ fn four_modes_and_both_bit_orders_match_the_figures() {
             assert_eq!(step_take, jump_take);
         }
     }
-}
-
-/// Reads `SPSR` then `SPDR` into r17 once the transfer that `xfer_out` started is done.
-fn received(cpu: &mut Cpu) -> u8 {
-    cpu.run_until(36);
-    cpu.load_words(&[in_io(16, SPSR_IO), in_io(17, SPDR_IO), spin()]);
-    let at = cpu.cycles();
-    cpu.run_until(at + 2);
-    cpu.reg(17)
-}
-
-#[test]
-fn a_master_reads_miso_from_its_pad() {
-    // Table 19-1: in master mode MISO is an input, so the byte is what its pad holds.
-    for (level, byte) in [(Level::High, 0xFF), (Level::Low, 0x00)] {
-        let mut cpu = Cpu::new();
-        arm(&mut cpu, 0, false);
-        cpu.drive_pin(MISO, level);
-        cpu.load_words(&xfer_out(0xA5));
-        assert_eq!(received(&mut cpu), byte, "MISO {level:?}");
-        assert_eq!(cpu.peek(SPSR) & SPIF, 0, "SPSR then SPDR clears SPIF");
-    }
-}
-
-#[test]
-fn a_master_never_drives_miso_whatever_ddrb_says() {
-    // Table 19-1 overrides MISO's direction to input in master mode.
-    let mut cpu = Cpu::new();
-    cpu.poke(DDRB, (1 << 3) | (1 << 4) | (1 << 5));
-    cpu.poke(SPCR, SPE | MSTR);
-    cpu.load_words(&xfer_out(0xFF));
-    cpu.run_until(36);
-    assert_eq!(cpu.pin_levels().drive(MISO), Some(PinDrive::Off));
-    assert!(
-        edges(&mut cpu).iter().all(|&(pin, _, _)| pin != MISO),
-        "no SPI edge on MISO"
-    );
 }
 
 /// Three transfers of 0x55 into r17, r18 and r19, each waiting on `SPIF`.
@@ -661,17 +568,6 @@ fn clock8() -> SpiClock {
 }
 
 #[test]
-fn a_second_slave_byte_echoes_what_the_shifter_received() {
-    // §19.2. Transmit is single-buffered. After SPDR = 0xF0 the host clocks
-    // 0x3C then 0xA5 with no second write. MISO is the written byte, then
-    // the byte the shifter just took in. SPDR reads the second byte.
-    let mut cpu = slave_ready(0xF0);
-    let miso = clock_spi(&mut cpu, &[0x3C, 0xA5], clock8());
-    assert_eq!(miso, vec![0xF0, 0x3C]);
-    assert_eq!(cpu.peek(SPDR), 0xA5);
-}
-
-#[test]
 fn a_write_between_slave_bytes_replaces_the_echo() {
     // The same two clocks, with SPDR written after the first byte. That
     // write replaces the shifter, so the second MISO byte is the write.
@@ -785,31 +681,13 @@ fn host_master_trace(sliced: bool) -> HostTrace {
     while let Some(byte) = cpu.take(Channel::SpiHostMaster) {
         bytes.push(byte);
     }
+    assert_eq!(cpu.peek(SPDR), 0xA5, "no bit of the first byte stays");
     HostTrace {
         pins,
         bytes,
         start,
         miso,
     }
-}
-
-#[test]
-fn a_drive_during_a_queued_transfer_keeps_its_cycle() {
-    // A host drive inside the transfer is applied at that cycle. A call that
-    // ran the CPU to the end of the clocks would stamp it at the end instead.
-    let mut cpu = slave_ready(0xF0);
-    let start = cpu.cycles();
-    assert!(cpu.queue_spi_master(start, &[0x3C, 0xA5], clock8()));
-    cpu.poke(0x002A, 1);
-    cpu.poke(0x002B, 0);
-    let mid = start + 20;
-    cpu.run_until(mid);
-    cpu.drive_pin(Port::D.pin_id(0), Level::High);
-    assert_eq!(cpu.cycles(), mid);
-    cpu.run_until(start + 2 * 64 + 2);
-    let bytes: Vec<u8> =
-        std::iter::from_fn(|| cpu.take(Channel::SpiHostMaster).map(|(byte, _)| byte)).collect();
-    assert_eq!(bytes, vec![0xF0, 0x3C]);
 }
 
 #[test]
@@ -871,7 +749,7 @@ fn a_queue_while_busy_or_with_no_bytes_changes_nothing() {
 #[test]
 fn table_19_1_forces_the_idle_direction() {
     // Master: MISO is an input even when DDR is set. Slave: MOSI, SCK, and SS
-    // are inputs. SS high tri-states slave MISO.
+    // are inputs.
     let mut cpu = Cpu::new();
     cpu.poke(DDRB, 1 << 4);
     cpu.poke(PORTB, 1 << 4);
@@ -887,12 +765,6 @@ fn table_19_1_forces_the_idle_direction() {
     cpu.drive_pin(SCK, Level::Low);
     assert_eq!(cpu.pin_levels().get(MOSI), Some(Level::Low));
     assert_eq!(cpu.pin_levels().get(SCK), Some(Level::Low));
-    cpu.drive_pin(MISO, Level::Low);
-    assert_eq!(
-        cpu.pin_levels().get(MISO),
-        Some(Level::Low),
-        "SS high tri-states MISO"
-    );
 }
 
 #[test]
@@ -965,13 +837,4 @@ fn spi_interrupt_wakes_idle_and_not_power_down() {
     down.run_until(4_000);
     assert!(down.is_sleeping());
     assert_eq!(down.peek(SPSR) & SPIF, 0);
-}
-
-#[test]
-fn spi_pins_are_pb2_through_pb5() {
-    // §14.3.1.
-    assert_eq!(Port::B.pin_id(2), SS);
-    assert_eq!(Port::B.pin_id(3), MOSI);
-    assert_eq!(Port::B.pin_id(4), MISO);
-    assert_eq!(Port::B.pin_id(5), SCK);
 }

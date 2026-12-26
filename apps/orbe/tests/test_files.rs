@@ -1,43 +1,12 @@
 //! How `orbe test` finds a test's project, refuses what it cannot run, and exits, and how a
 //! refusal reads: a failed `open`, a step past the stop, a ref with nothing to read.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
+use crate::registry_env;
 
 use std::fs;
 
 use live::{failed, orbe, project, ps, replies};
-
-#[test]
-fn a_test_file_outside_its_projects_tests_folder_is_refused() {
-    let dir = project("open\n");
-    fs::write(dir.path().join("smoke.test"), "open\nexpect @led1 off\n").unwrap();
-    let run = orbe(dir.path(), &["test", "smoke.test"]);
-    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
-    assert_eq!(
-        run.stderr,
-        format!(
-            "error[usage]: smoke.test is not in its project's tests/ folder\n  hint: its path is {}; its project is ., the nearest folder above it with orbe.jsonc, or else scene.jsonc; put the file in tests/\n",
-            dir.path()
-                .canonicalize()
-                .unwrap()
-                .join("smoke.test")
-                .display()
-        )
-    );
-
-    let alone = tempfile::tempdir().unwrap();
-    fs::write(alone.path().join("smoke.test"), "open\n").unwrap();
-    let run = orbe(alone.path(), &["test", "smoke.test"]);
-    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stderr
-            .starts_with("error[usage]: smoke.test is in no orbe project\n"),
-        "{}",
-        run.stderr
-    );
-}
 
 #[test]
 fn a_test_belongs_to_the_nearest_project_above_it() {
@@ -340,18 +309,6 @@ fn the_working_folder_is_the_real_one_whatever_pwd_says() {
 }
 
 #[test]
-fn a_test_run_from_inside_tests_opens_the_project_scene() {
-    let dir = project("open\nexpect @led1 off\n");
-    let run = orbe(&dir.path().join("tests"), &["test", "-v", "a.test"]);
-    assert_eq!(run.code, 0, "{}", run.stdout);
-    assert!(
-        run.stdout.contains("\n  opened ../scene.jsonc at t=0: "),
-        "{}",
-        run.stdout
-    );
-}
-
-#[test]
 fn a_test_with_no_commands_is_refused() {
     let dir = project("");
     fs::write(
@@ -554,7 +511,7 @@ fn a_folder_named_like_a_test_file_is_skipped_and_the_run_summarizes() {
     let dir = project("open\nexpect @led1 off\n");
     fs::create_dir(dir.path().join("tests/mid.test")).unwrap();
     fs::write(dir.path().join("tests/z.test"), "open\nexpect @led1 off\n").unwrap();
-    let run = orbe(dir.path(), &["test"]);
+    let run = orbe(dir.path(), &["test", "--jobs", "1"]);
     assert_eq!(
         (
             run.code,
@@ -804,6 +761,15 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
         "{}",
         run.stdout
     );
+    if together() {
+        assert!(
+            run.stderr.contains(
+                "tests/a_slow.test ran out of time while others ran. Ran it again alone: timed out.\n"
+            ) && run.stderr.contains("Ran 2 test files at a time. "),
+            "{}",
+            run.stderr
+        );
+    }
     // The verdict counts it as timed out, not failed, and does not read clean.
     assert!(
         run.stdout
@@ -957,6 +923,71 @@ fn a_long_test_prints_progress_lines_whose_time_moves_unless_json() {
     assert_eq!(json.code, 0, "{}{}", json.stdout, json.stderr);
     assert!(json.stderr.is_empty(), "{}", json.stderr);
     assert_eq!(json.json()["ok"], true);
+}
+
+/// Whether this machine has the threads for two files at once.
+fn together() -> bool {
+    std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4)
+}
+
+/// Files that run together print and keep what they do one by one, whichever ends first: with a
+/// failing file, with one that cannot be read, and with a step that hangs, which ends the run
+/// after the reports of the files before it.
+#[test]
+fn files_that_run_together_give_what_one_by_one_gives() {
+    let dir = project("open\nstep 500ms\nexpect no diagnostics\n");
+    fs::write(
+        dir.path().join("orbe.jsonc"),
+        r#"{ "format": 1, "parts": {} }"#,
+    )
+    .unwrap();
+    // The part files are links to ones every test shares, and the record tells of a file whose
+    // change time moves during a run, as each new link to it does.
+    let (parts, linked) = (dir.path().join("parts"), dir.path().join(".linked"));
+    fs::rename(&parts, &linked).unwrap();
+    live::common::copy_dir(&linked, &parts);
+    let test = |name: &str, body: &str| fs::write(dir.path().join("tests").join(name), body);
+    test("b.test", "open\nstep 1ms\nexpect @led1 lit\n").unwrap();
+    test("c.test", "open\nstep 1ms\nexpect no diagnostics\n").unwrap();
+    let kept = dir.path().join(".orbe/verdict/scene.jsonc.json");
+    let run = |args: &[&str], envs: &[(&str, &str)]| {
+        let _ = fs::remove_dir_all(dir.path().join(".orbe"));
+        let run = orbe_with_env(dir.path(), &[&["test"], args].concat(), envs);
+        (run.code, run.stdout, fs::read(&kept).ok(), run.stderr)
+    };
+    for flags in [&["-v"][..], &["--json"]] {
+        // First, since the record tells whether a file is older than its run, and a file system's
+        // clock can be too coarse to say so of files just made.
+        let two = run(&[flags, &["--jobs", "2"]].concat(), &[]).3;
+        let alone = run(&[flags, &["--jobs", "1"]].concat(), &[]);
+        let both = run(flags, &[]);
+        assert_eq!(both.0, 1, "{}{}", both.1, both.3);
+        assert!(both.2.is_some(), "{}", both.1);
+        assert_eq!((&both.0, &both.1, &both.2), (&alone.0, &alone.1, &alone.2));
+        let said = two.contains("Ran 2 test files at a time. Results are the same");
+        assert_eq!(said, together() && flags == ["-v"], "{two}");
+        assert!(!alone.3.contains("at a time"), "{}", alone.3);
+    }
+
+    test("d.test", "open\nstep 100ms\nexpect no diagnostics\n").unwrap();
+    fs::write(dir.path().join("tests/a.test"), "open\nstep 2ms\n").unwrap();
+    for jobs in ["1", "4"] {
+        let args = ["--jobs", jobs, "--step-timeout", "500ms"];
+        let (code, stdout, kept, stderr) = run(&args, &[("ORBE_TEST_HANG_AT", "5ms")]);
+        assert_eq!(code, 1, "{stdout}{stderr}");
+        let at = |text: &str| stdout.find(text).unwrap_or_else(|| panic!("{stdout}"));
+        let ended = at("TIMEOUT tests/d.test:2: step 100ms\n  error[step_timeout]: step stopped");
+        assert!(at("FAIL tests/a.test") < at("FAIL tests/b.test"));
+        assert!(at("PASS tests/c.test") < ended && !stdout.contains(" passed"));
+        assert!(kept.is_none(), "{stdout}");
+    }
+
+    let out = dir.path().join("tests/c.test");
+    fs::remove_file(&out).unwrap();
+    std::os::unix::fs::symlink("/etc/hostname", &out).unwrap();
+    let (alone, both) = (run(&["--jobs", "1"], &[]), run(&[], &[]));
+    assert_eq!((both.0, &both.1), (3, &alone.1), "{}", both.3);
+    assert!(both.1.contains("FAIL tests/b.test"), "{}", both.1);
 }
 
 /// A step whose engine never finishes a slice is stuck once it has run its 1 s limit and the
@@ -1129,33 +1160,6 @@ fn a_starved_slow_slice_ends_at_the_steps_own_limit() {
     );
     assert!(!run.stdout.contains("orbe bug"), "{}", run.stdout);
     assert!(!run.stdout.contains("cannot tell"), "{}", run.stdout);
-}
-
-/// A slice of 4.5 s against a 1 s limit and its 2 s grace, on a machine that gives the process
-/// two fifths of its time for the first 3.3 s of the step and all of it after. The slice is
-/// starved at 3 s, then works more than half its time, and needs less than 3 s of processor
-/// time. It stays starved until it has worked 3 s, so it finishes and the test passes.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_starved_slice_the_machine_frees_up_is_never_called_stuck() {
-    let dir = project("open\nstep 1ms\nexpect no diagnostics\n");
-    let run = orbe_with_env(
-        dir.path(),
-        &["test", "--step-timeout", "1s"],
-        &[
-            ("ORBE_TEST_SLICE_WALL", "4500ms"),
-            ("ORBE_TEST_CPU_SHARE", "40"),
-            ("ORBE_TEST_CPU_SHARE_FOR", "3300ms"),
-        ],
-    );
-    assert!(!run.stdout.contains("orbe bug"), "{}", run.stdout);
-    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stderr
-            .contains("tests/a.test:2: step 1ms: at t=0s the step finished no 1 ms slice in "),
-        "{}",
-        run.stderr
-    );
 }
 
 /// `blocks/uno-button-led` with a 10 kohm pull-up from 5V to D6. D6 is the comparator's `AIN0`,

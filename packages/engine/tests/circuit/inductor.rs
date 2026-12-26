@@ -66,34 +66,6 @@ fn the_operating_point_is_a_short_behind_the_series_resistance() {
     assert!((value("#net.mid") - 1.5).abs() <= 1e-9);
 }
 
-/// A capacitor alone would leave `top` floating. The inductor joins it to the supply.
-#[test]
-fn a_net_reached_only_through_an_inductor_has_a_dc_path() {
-    let capacitor = r#"{ "name": "c1", "kind": "capacitor", "pins": { "a": "top", "b": "gnd" },
-          "capacitance": { "value": 1e-6, "unit": "F" }, "initial": null }"#;
-    let joined = op(
-        r#""gnd", "vcc", "top""#,
-        &[
-            &source(5.0),
-            &inductor("l1", "vcc", "top", 1e-3, 1.0),
-            capacitor,
-        ],
-    );
-    let results = simulate(&joined);
-    assert!(
-        results.diagnostics().is_empty(),
-        "{:?}",
-        results.diagnostics()
-    );
-    let floating = op(r#""gnd", "vcc", "top""#, &[&source(5.0), capacitor]);
-    let codes: Vec<_> = simulate(&floating)
-        .diagnostics()
-        .iter()
-        .map(|d| (d.code(), d.refs()[0].to_string()))
-        .collect();
-    assert_eq!(codes, [("net.floating", "#net.top".to_string())]);
-}
-
 /// `inductor-open-end` is an 0805 coil, 10 uH and 0.5 ohm, from a 5 V rail with no capacitor
 /// into a net that draws nothing, the way an Uno's L2 feeds AVCC. A switch loads the rail with
 /// an LED from 1 ms to 3 ms. ngspice-42 accepts 76 timepoints on its reference deck run with

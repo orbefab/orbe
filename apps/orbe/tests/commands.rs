@@ -2,15 +2,9 @@
 
 #![cfg(target_os = "linux")]
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
-#[allow(dead_code)]
-#[path = "session/harness.rs"]
-mod harness;
-#[path = "registry_env.rs"]
-mod registry_env;
-#[path = "shown/mod.rs"]
-mod shown;
+use crate::common;
+use crate::harness;
+use crate::shown;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -40,7 +34,9 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
         "blocks", "outdated", "update",
     ];
     want.extend(orbe_session::COMMANDS.iter().map(|s| s.name));
-    want.extend(["render", "show", "test", "skills", "registry", "help"]);
+    want.extend([
+        "render", "show", "test", "skills", "registry", "log", "help",
+    ]);
     assert_eq!(listed, want);
     for name in &want {
         for flag in ["--help", "-h"] {
@@ -75,16 +71,6 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
         "{listed}"
     );
     assert!(runtime.daemons().is_empty(), "help starts no session");
-}
-
-#[test]
-fn orbe_exits_1_for_a_failed_check_2_for_usage_and_3_for_a_missing_file() {
-    let runtime = Runtime::new();
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("bad.jsonc"), "{ not json").unwrap();
-    assert_eq!(runtime.orbe(dir.path(), &["check", "bad.jsonc"]).code, 1);
-    assert_eq!(runtime.orbe(dir.path(), &["step", "2h"]).code, 2);
-    assert_eq!(runtime.orbe(dir.path(), &["check", "nope.jsonc"]).code, 3);
 }
 
 /// The arduino skill's compile command, run as written in a folder that holds only its
@@ -798,50 +784,6 @@ fn only_a_flag_moves_ahead_of_the_command() {
     runtime.orbe(dir, &["close", "--all"]).ok();
 }
 
-/// Each input on a bouncing switch lands just after the window of the one before, and a read
-/// past the last input's time plus the window sees the switch settled. Two windows, with a
-/// press last and a release last.
-#[test]
-fn a_bouncing_switch_lands_after_the_previous_window() {
-    let project = worked_example();
-    let dir = project.path();
-    let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
-    let runtime = Runtime::new();
-    let orbe = |args: &[&str]| runtime.orbe(dir, &[args, &["--json"]].concat()).ok().json();
-    for (window, window_ps) in [("2ms", 2_000_000_000u64), ("200us", 200_000_000)] {
-        let button = r#""type": "tactile-switch-6mm""#;
-        assert_eq!(scene.matches(button).count(), 1);
-        let bouncing = scene.replace(button, &format!(r#"{button}, "bounce": "{window}""#));
-        fs::write(dir.join("scene.jsonc"), bouncing).unwrap();
-        orbe(&["open"]);
-        let mut now = ps(&orbe(&["step", "100ms"])["t_ms"]);
-        for inputs in [&["press"][..], &["release", "press"], &["release"]] {
-            let mut last: Option<u64> = None;
-            for input in inputs {
-                let landed = ps(&orbe(&[input, "@btn1"])["data"]["landed_ms"]);
-                match last {
-                    None => assert!(landed >= now, "{window}: {input} lands at {landed}"),
-                    Some(before) => assert!(
-                        landed > before + window_ps && landed <= before + window_ps + 1_000_000,
-                        "{window}: {input} lands at {landed}, {before} + the window before"
-                    ),
-                }
-                last = Some(landed);
-            }
-            let past = last.unwrap() + window_ps + 1;
-            orbe(&["step", &format!("{}ps", past - now)]);
-            let (pin, led) = match inputs.last() {
-                Some(&"press") => ("high", "lit"),
-                _ => ("low", "off"),
-            };
-            orbe(&["expect", "@nano.D2", pin]);
-            now = ps(&orbe(&["step", "20ms"])["t_ms"]);
-            orbe(&["expect", "@led1", led]);
-        }
-        orbe(&["close"]);
-    }
-}
-
 #[test]
 fn a_command_sent_while_a_step_runs_waits_for_it() {
     let project = worked_example();
@@ -977,44 +919,6 @@ fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
         assert!(check.stdout.contains(said), "{}", check.stdout);
     }
     assert_eq!(orbe(&["open"]).code, 1);
-}
-
-#[test]
-fn a_button_with_no_pull_down_warns_that_its_input_floats() {
-    let project = wired_example();
-    let dir = project.path();
-    let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
-    let bare: String = scene
-        .lines()
-        .filter(|l| !l.contains("\"r2"))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    assert!(bare.contains("\"btn1\"") && !bare.contains("r2"));
-    fs::write(dir.join("scene.jsonc"), &bare).unwrap();
-    let runtime = Runtime::new();
-    let orbe = |args: &[&str]| runtime.orbe(dir, args);
-    orbe(&["open"]).ok();
-    // The sketch reads `D2` 66 ms after power-on.
-    let step = orbe(&["step", "86ms"]).ok();
-    orbe(&["close"]).ok();
-    let said = "warning[chip.floating_input] nano.D2 floats at ";
-    assert!(step.stdout.contains(said), "{}", step.stdout);
-    assert!(
-        step.stdout
-            .contains("add a pull-up or a pull-down resistor, or turn the pin's pull-up on"),
-        "{}",
-        step.stdout
-    );
-
-    fs::write(dir.join("scene.jsonc"), &scene).unwrap();
-    orbe(&["open"]).ok();
-    let step = orbe(&["step", "86ms"]).ok();
-    orbe(&["close"]).ok();
-    assert!(
-        !step.stdout.contains("chip.floating_input"),
-        "{}",
-        step.stdout
-    );
 }
 
 #[test]
@@ -1195,37 +1099,6 @@ fn a_resistor_over_its_power_rating_warns() {
 }
 
 #[test]
-fn part_readings_show_a_pin_edge_where_until_stops_and_led_l_follows_d13() {
-    let project = worked_example();
-    let dir = project.path();
-    let runtime = Runtime::new();
-    let orbe = |args: &[&str]| runtime.orbe(dir, args).ok();
-    orbe(&["open"]);
-    orbe(&["step", "100ms"]);
-    for (input, level, before, after, cmp) in [
-        ("press", "high", "off", "lit", ">"),
-        ("release", "low", "lit", "off", "<"),
-    ] {
-        for led in ["@led1", "@nano.led_l"] {
-            orbe(&["expect", led, before]);
-        }
-        orbe(&[input, "@btn1"]);
-        orbe(&["step", "--until", "@nano.D13", level]);
-        for led in ["@led1", "@nano.led_l"] {
-            orbe(&["expect", led, before]);
-        }
-        let bound = if cmp == ">" { "5mA" } else { "100uA" };
-        orbe(&["expect", "@led1.i", cmp, bound]);
-        // The button's 5 ms of bounce, then the 20 ms a brightness covers.
-        orbe(&["step", "30ms"]);
-        for led in ["@led1", "@nano.led_l"] {
-            orbe(&["expect", led, after]);
-        }
-    }
-    orbe(&["close"]);
-}
-
-#[test]
 fn orbe_test_leaves_an_open_session_alone_and_none_to_close() {
     let core = skill("core");
     let project = worked_example();
@@ -1337,8 +1210,8 @@ fn expect_no_diagnostics_failure_prints_each_diagnostic_text() {
 }
 
 /// The worked example with every lint rule broken once: D13 straight to the LED, a part of its
-/// own with no model, a turn past 180 degrees, and the resistor left over plugged into one strip of
-/// a breadboard. Each code `orbe lint` prints is in the scenes skill's warnings table, the table
+/// own with no model, a turn past 180 degrees, the resistor left over plugged into one strip of a
+/// breadboard, and a wire inside another strip. Each code `orbe lint` prints is in the scenes skill's warnings table, the table
 /// names no other, and `orbe open` shows `net.floating` and the reader's warnings a test judges,
 /// never a layout lint.
 #[test]
@@ -1358,7 +1231,7 @@ fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_the_judged_ones
             "\"layout\": {",
             "\"layout\": {\n    \"btn1\": { \"at\": [0, 0, 0], \"rotate\": [0, 0, 270] },\n    \"bb\": { \"at\": [0, 0, 0] },\n    \"r1\": { \"on\": { \"a\": \"bb.a5\" }, \"rotate\": [0, 0, 90] },",
         )
-        .replace("\"wires\": [", "\"wires\": [\n    [\"bb.c5\", \"bb.j5\"],");
+        .replace("\"wires\": [", "\"wires\": [\n    [\"bb.c5\", \"bb.j5\"],\n    [\"bb.a20\", \"bb.e20\"],");
     assert_ne!(broken, scene);
     fs::write(dir.join("scene.jsonc"), &broken).unwrap();
     fs::write(

@@ -12,7 +12,12 @@ use sha2::{Digest, Sha256};
 /// 1 to 64 ASCII letters, digits, `.`, `_` and `-`, starting with a letter or digit, so it is
 /// one file name and never reads as a flag.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Name(String);
+pub struct Name {
+    name: String,
+    /// The short hash of the project folder a name a person gave counts in. A name orbe made
+    /// has none, and neither has one from an orbe before 1.1, whose names every project shared.
+    project: Option<String>,
+}
 
 impl Name {
     pub fn parse(text: &str) -> Result<Name, String> {
@@ -23,7 +28,10 @@ impl Name {
                 "`{text}` is not a session name; use 1 to 64 letters, digits, `.`, `_` and `-`, starting with a letter or digit"
             ));
         }
-        Ok(Name(text.to_string()))
+        Ok(Name {
+            name: text.to_string(),
+            project: None,
+        })
     }
 
     /// The project folder [`project_folder`] finds above `cwd`: its folder name and a short
@@ -51,20 +59,54 @@ impl Name {
             hashed.push(b'\n');
             hashed.extend_from_slice(scene.as_os_str().as_encoded_bytes());
         }
-        let hash = Sha256::digest(&hashed);
-        let short: String = hash[..4].iter().map(|b| format!("{b:02x}")).collect();
-        Name(format!("{stem}-{short}"))
+        Name {
+            name: format!("{stem}-{}", short_hash(&hashed)),
+            project: None,
+        }
+    }
+
+    /// The name as its session's folder in [`Place`] has it, such as `hand@1a2b3c4d`.
+    pub fn of_state(text: &str) -> Result<Name, String> {
+        let (name, project) = text.split_once('@').unwrap_or((text, ""));
+        let project = (!project.is_empty()).then(|| project.to_string());
+        Name::parse(name).map(|name| Name { project, ..name })
+    }
+
+    pub fn state(&self) -> String {
+        match &self.project {
+            Some(project) => format!("{}@{project}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// The name as it counts in the project at `folder`.
+    fn within(&self, folder: &Path) -> Name {
+        Name {
+            name: self.name.clone(),
+            project: Some(short_hash(folder.as_os_str().as_encoded_bytes())),
+        }
+    }
+
+    /// For a name a person gave, whether it is of the project at `folder`.
+    pub fn is_of(&self, folder: &Path) -> Option<bool> {
+        self.project.as_ref()?;
+        Some(*self == self.within(folder))
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.name
     }
 }
 
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.name)
     }
+}
+
+fn short_hash(bytes: &[u8]) -> String {
+    let hash = Sha256::digest(bytes);
+    hash[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A file or folder name as a session name's part: at most `most` letters, digits, `_` and
@@ -126,9 +168,30 @@ impl Place {
         Ok(Place { dir })
     }
 
+    /// The session `name`, as a person gave it in the folder `cwd`, reaches: the one of that
+    /// name in the project there. A session orbe named, or one an orbe before 1.1 started, has
+    /// a folder with no project's hash, and its name reaches it from anywhere while it runs.
+    /// When it does not run, the name is still orbe's own where orbe gives it to the project,
+    /// to `opening`, the scene `open` names, or to the scene a crashed session left.
+    pub fn given(&self, name: Name, cwd: &Path, opening: Option<&str>) -> Name {
+        let own = name.within(project_folder(cwd));
+        let left = || fs::read_to_string(self.scene(&name)).ok();
+        let scene = opening.map(String::from).or_else(left);
+        let scene = scene.as_deref().map(|scene| Path::new(scene.trim_end()));
+        let orbes = |scene: Option<&Path>| Name::default_for(cwd, scene) == name;
+        if !self.runs(&own) && (self.runs(&name) || orbes(None) || orbes(scene)) {
+            return name;
+        }
+        own
+    }
+
+    pub fn runs(&self, name: &Name) -> bool {
+        self.read_pid(name).is_some_and(pid_alive)
+    }
+
     /// `<runtime>/orbe/<name>/`, the session's pid, socket, log and crash files.
     pub fn state(&self, name: &Name) -> PathBuf {
-        self.dir.join(name.as_str())
+        self.dir.join(name.state())
     }
 
     /// Creates the session's folder, after refusing a socket path the system cannot bind.
@@ -176,6 +239,18 @@ impl Place {
         self.state(name).join("scene")
     }
 
+    /// The project folder the session's name counts in, one line, written with `scene`.
+    pub fn project(&self, name: &Name) -> PathBuf {
+        self.state(name).join("project")
+    }
+
+    /// What [`Self::project`] holds, for a name a person gave.
+    pub fn project_of(&self, name: &Name) -> Option<String> {
+        name.project.as_ref()?;
+        let text = fs::read_to_string(self.project(name)).ok()?;
+        Some(text.trim_end_matches('\n').to_string())
+    }
+
     /// Held for as long as the session's process runs, so a second start leaves it alone.
     pub fn lock(&self, name: &Name) -> PathBuf {
         self.state(name).join("lock")
@@ -192,12 +267,12 @@ impl Place {
             .filter_map(Result::ok)
             .filter_map(|entry| {
                 let file = entry.file_name();
-                let name = Name::parse(file.to_str()?).ok()?;
+                let name = Name::of_state(file.to_str()?).ok()?;
                 let state = entry.path();
                 (state.join("sock").exists() || state.join("pid").exists()).then_some(name)
             })
             .collect();
-        names.sort_by(|a, b| a.0.cmp(&b.0));
+        names.sort_by_key(Name::state);
         Ok(names)
     }
 
@@ -214,7 +289,7 @@ impl Place {
 /// log. A child of this process that has ended is reaped here, which needs no `/proc`, so it
 /// reads as dead on macOS too. A pid this user cannot signal belongs to another user, so it is
 /// not a session.
-pub(super) fn pid_alive(pid: u32) -> bool {
+pub(crate) fn pid_alive(pid: u32) -> bool {
     let Some(raw) = rustix::process::Pid::from_raw(pid as i32) else {
         return false;
     };

@@ -1,4 +1,4 @@
-import type { ClosedMessage, Command, FrameMessage, FromSession, Reply, SceneMessage, ScreenImage, ToViewer } from "./protocol";
+import type { ClosedMessage, Command, FrameMessage, FromSession, Reply, SceneMessage, ScreenImage, TestedMessage, ToViewer } from "./protocol";
 import { applyNetwork, EMPTY_NETWORK, type NetworkView, networkReplay } from "./network";
 import { applyPorts, EMPTY_VIEWS, serialReplay, type SerialViews } from "./serial";
 import type { SessionSource } from "./session";
@@ -7,6 +7,9 @@ import type { SessionSource } from "./session";
 export interface Inbox {
   /** One message from the session. */
   message(message: FromSession): void;
+  /** The channel broke and is being opened again: the commands it left unanswered reject.
+   * False once the session closed, when there is nothing to open again. */
+  lost(): boolean;
   /** The channel ended without the session's own `closed`, with why. */
   drop(reason: string): void;
 }
@@ -58,7 +61,7 @@ function heldScreens(held: readonly (ScreenImage | null)[], frame: FrameMessage)
 }
 
 /** A session over a channel that carries its messages: `connect` opens the channel. A new
- * listener gets the current scene, then the latest frame. That frame carries the serial text
+ * listener gets the current scene, then the last test result, then the latest frame. That frame carries the serial text
  * already delivered, bounded to 4096 bytes a port, with `trimmed` when earlier bytes were dropped, the
  * network lines already delivered, bounded to 256, and each screen's last glass.
  * Once the session closes or the channel drops, every listener gets a `closed` message,
@@ -68,6 +71,7 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
   const listeners = new Set<(message: ToViewer) => void>();
   const waiting = new Map<number, { resolve: (reply: Reply) => void; reject: (error: Error) => void }>();
   let scene: SceneMessage | null = null;
+  let tested: TestedMessage | null = null;
   let frame: FrameMessage | null = null;
   let serialViews: SerialViews = EMPTY_VIEWS;
   let networkView: NetworkView = EMPTY_NETWORK;
@@ -78,11 +82,14 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
   const broadcast = (message: ToViewer) => {
     for (const listener of listeners) listener(message);
   };
+  const rejectWaiting = (reason: string) => {
+    for (const { reject } of waiting.values()) reject(new Error(reason));
+    waiting.clear();
+  };
   const end = (message: ClosedMessage) => {
     if (closed !== null) return;
     closed = message;
-    for (const { reject } of waiting.values()) reject(new Error(message.reason));
-    waiting.clear();
+    rejectWaiting(message.reason);
     broadcast(message);
   };
 
@@ -92,6 +99,7 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
       switch (message.type) {
         case "scene":
           scene = message;
+          tested = null;
           frame = null;
           serialViews = EMPTY_VIEWS;
           networkView = EMPTY_NETWORK;
@@ -105,6 +113,10 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
           if (message.screens !== undefined) screens = heldScreens(screens, message);
           broadcast(message);
           break;
+        case "tested":
+          tested = message;
+          broadcast(message);
+          break;
         case "reply":
           if (message.id === null) break;
           waiting.get(message.id)?.resolve(message.reply);
@@ -114,6 +126,10 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
           end(message);
           break;
       }
+    },
+    lost() {
+      if (closed === null) rejectWaiting("the connection to the session broke");
+      return closed === null;
     },
     drop(reason) {
       end({ type: "closed", reason });
@@ -125,6 +141,7 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
     subscribe(listener) {
       listeners.add(listener);
       if (scene !== null) listener(scene);
+      if (tested !== null) listener(tested);
       if (frame !== null) listener(replayFrame(frame, serialViews, networkView, screens));
       if (closed !== null) listener(closed);
       return () => {

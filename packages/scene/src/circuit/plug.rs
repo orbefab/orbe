@@ -24,7 +24,8 @@ use serde_json::Value;
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::Code;
-use crate::model::{Part, PinDef, Plug};
+use crate::facts::row_column;
+use crate::model::{Part, PinDef, Plug, Ref, Wire};
 use crate::name::did_you_mean;
 use crate::source::FileId;
 use crate::syntax;
@@ -773,6 +774,60 @@ impl Circuit<'_> {
         }
         legs.sort_by(|a, b| a.leaf.cmp(&b.leaf).then(a.lead.cmp(&b.lead)));
         legs
+    }
+
+    /// The holes the legs of pin `key` fill, when each leg it has sits in one. Empty for a hole,
+    /// and for a pin a wire can still reach.
+    pub(super) fn filled_by(&self, key: usize) -> Vec<usize> {
+        let mut holes = Vec::new();
+        let mut pins = vec![key];
+        while let Some(key) = pins.pop() {
+            let pin = &self.pins[key];
+            let def = self.part(pin.inst).and_then(|part| part.pin(&pin.name));
+            if let Some(PinDef::Label(refs)) = def.map(|pin| &pin.def) {
+                let inner = refs.iter().map(|r| self.lookup(pin.inst, r).ok().flatten());
+                pins.extend(inner.flatten());
+                continue;
+            }
+            let legs = self.seated.values().flat_map(|seated| &seated.contacts);
+            let before = holes.len();
+            holes.extend(
+                legs.filter(|leg| leg.pin_key == key)
+                    .map(|leg| leg.hole_key),
+            );
+            if holes.len() == before {
+                return Vec::new();
+            }
+        }
+        holes
+    }
+
+    /// Whether one strip of a board already joins both ends of `wire`, each a hole or a leg in
+    /// one, so the wire does nothing. A power rail joins no two holes here, as some boards cut
+    /// theirs in the middle and a wire bridges the gap.
+    pub(super) fn idle(&self, wire: &Wire) -> bool {
+        let rail = |strip: &[String]| {
+            let mut rows = (strip.iter()).map(|hole| row_column(hole).map(|(row, _)| row));
+            let first = rows.next().flatten();
+            first.is_some() && rows.all(|row| row == first)
+        };
+        let between_holes = (wire.ends.iter()).all(|end| {
+            let key = self.lookup(ROOT, end).ok().flatten();
+            key.is_some_and(|key| self.pins[key].hole)
+        });
+        let strips = |end: &Ref| -> Vec<(usize, Vec<String>)> {
+            let Some(key) = self.lookup(ROOT, end).ok().flatten() else {
+                return Vec::new();
+            };
+            let mut holes = self.filled_by(key);
+            holes.push(key);
+            (holes.into_iter())
+                .filter_map(|hole| Some((self.pins[hole].inst, self.strip_of(hole)?)))
+                .filter(|(_, strip)| !(between_holes && rail(strip)))
+                .collect()
+        };
+        let [a, b] = wire.ends.each_ref().map(strips);
+        wire.kind == "jumper" && a.iter().any(|strip| b.contains(strip))
     }
 
     /// Holes a plugged leg or a scene wire already names.

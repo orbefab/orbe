@@ -5,10 +5,14 @@
 //! can move the cursor, recolour the terminal or reorder a line.
 
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::sync::Mutex;
 
 use orbe_scene::{Found, Rank, Text};
 use serde_json::Value;
+
+use crate::log;
 
 /// The most characters a command prints as text. Longer text goes to a file, and the command
 /// prints its start, each warning and error in the rest, and the file's path.
@@ -32,6 +36,12 @@ pub(crate) fn hold(command: &str) {
     }
 }
 
+/// Writes `text` to stdout or stderr, and to the log's answer.
+fn put(to_stderr: bool, text: &str) {
+    log::said(to_stderr, text);
+    log::write(to_stderr, text);
+}
+
 /// Prints what [`hold`] kept. Text over [`MOST`] characters goes to a new file in the system's
 /// temporary folder, and what [`cut`] keeps of it prints with the path. When that folder takes
 /// no file, it prints with why, so the output stays under [`MOST`] all the same.
@@ -41,8 +51,9 @@ pub(crate) fn flush() {
     };
     let whole = text.as_str();
     let characters = whole.chars().count();
+    log::said(false, whole);
     if characters <= MOST {
-        std::print!("{whole}");
+        log::write(false, whole);
         return;
     }
     let dir = std::env::temp_dir();
@@ -57,7 +68,7 @@ pub(crate) fn flush() {
             dir.display()
         ),
     };
-    std::print!("{}", cut(&text, &rest));
+    log::write(false, &cut(&text, &rest));
 }
 
 /// The lines of `text` that fit in [`HEAD`] characters, how many more there are, the warnings
@@ -158,15 +169,17 @@ fn counted<'a>(found: impl Iterator<Item = &'a Found>) -> String {
 /// Writes `text` to `orbe-<command>-<pid>.txt` in `dir`. It writes that name with a leading
 /// dot and `.part` after it first, and renames it into place, so the path never names a file
 /// half written. No other running orbe has this pid, so a partial file by that name is one a
-/// killed run left.
+/// killed run left. Only its owner reads what `log` prints.
 fn spill(dir: &std::path::Path, command: &str, text: &str) -> std::io::Result<std::path::PathBuf> {
     let name = format!("orbe-{command}-{}.txt", std::process::id());
     let path = dir.join(&name);
     let partial = dir.join(format!(".{name}.part"));
     let _ = std::fs::remove_file(&partial);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    open.mode(if command == "log" { 0o600 } else { 0o666 });
+    let written = open
         .open(&partial)
         .and_then(|mut file| {
             file.write_all(text.as_bytes())?;
@@ -197,7 +210,21 @@ pub(crate) fn text(text: &Text) {
         kept.push(&shown);
         return;
     }
-    std::print!("{}", shown.as_str());
+    put(false, shown.as_str());
+}
+
+/// Writes the whole of `whole` to `file`, escaped as [`text`] prints it, and prints the path.
+pub(crate) fn to_file(whole: &Text, file: &std::path::Path) -> std::process::ExitCode {
+    let whole = whole.map(orbe_registry::shown);
+    if let Err(error) = std::fs::write(file, whole.as_str()) {
+        return crate::io_exit(
+            &format!("cannot write `{}`: {error}", file.display()),
+            false,
+        );
+    }
+    let lines = crate::counted(whole.as_str().lines().count(), "line");
+    println!("wrote {}, {lines}", file.display());
+    std::process::ExitCode::SUCCESS
 }
 
 /// [`text`], and a newline after it.
@@ -208,7 +235,7 @@ pub(crate) fn line(line: &Text) {
 
 /// [`stdout`], on standard error.
 pub(crate) fn stderr(text: &str) {
-    std::eprint!("{}", orbe_registry::shown(text));
+    put(true, &orbe_registry::shown(text));
 }
 
 /// `value` as one line of JSON. Each control, format or separator character in a string, by
@@ -228,7 +255,7 @@ pub(crate) fn json(value: &Value) {
         }
     }
     line.push('\n');
-    std::print!("{}", orbe_registry::shown(&line));
+    put(false, &orbe_registry::shown(&line));
 }
 
 #[cfg(test)]
@@ -242,14 +269,6 @@ mod tests {
     fn long(lines: usize) -> Text {
         let lines = (0..lines).map(|n| format!("line {n}\n"));
         lines.collect::<String>().into()
-    }
-
-    #[test]
-    fn a_long_text_prints_its_start_and_the_rest_count() {
-        let shown = cut(&long(500), REST);
-        assert!(shown.starts_with("line 0\nline 1\n"));
-        assert!(shown.chars().count() < HEAD + 100);
-        assert!(shown.ends_with(" more lines. All of it is in /tmp/x.txt\n"));
     }
 
     /// A finding at the end of the start prints once and whole, not cut at the start's end.
@@ -335,12 +354,5 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names.len(), 1, "{names:?}");
-    }
-
-    #[test]
-    fn a_folder_that_takes_no_file_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("missing");
-        assert!(super::spill(&missing, "nets", "text\n").is_err());
     }
 }

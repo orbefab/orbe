@@ -40,8 +40,8 @@ pub use layout::{Layout, LayoutJoint, LayoutKeepout, LayoutMount, LayoutPart};
 pub use map::{Amount, EnginePart, MapAccept, MapParam, MapPart, Reading, RefMap};
 pub use mount::Pose;
 pub use view::{
-    Controls, Full, Instance, Joint, JointBy, Model, MountedOn, PartData, PinWhy, Placement, Press,
-    Readings, View, Wire,
+    Controls, Full, Hand, Instance, Joint, JointBy, Model, MountedOn, PartData, PinWhy, Placement,
+    Press, Readings, View, Wire,
 };
 
 const ROOT: usize = 0;
@@ -300,6 +300,8 @@ pub struct Netlist {
     /// The `scene.unconnected` warnings `orbe lint` alone prints about a supply or a ground, as
     /// the wiring does not settle them. A test states each as a fact.
     pub doubts: Vec<crate::Diagnostic>,
+    /// The `scene.two_supplies` errors, which stop a run and nothing else.
+    pub(crate) two_supplies: Vec<crate::Diagnostic>,
     /// Each world quantity a part's model reads that the scene does not set, in table order.
     /// The netlist holds the table's default for it.
     pub made_up: Vec<MadeUp>,
@@ -1514,7 +1516,7 @@ impl<'p> Circuit<'p> {
                     inst,
                     p,
                     n,
-                    names: [self.side_name(p), self.side_name(n)],
+                    names: [self.side_name(p, &[]), self.side_name(n, &[])],
                 });
             }
         }
@@ -1522,8 +1524,9 @@ impl<'p> Circuit<'p> {
     }
 
     /// A name for the net `key` is on before the scene's wires join anything: the smallest pin
-    /// of a scene part on it, such as `nano.5V`, else `key` itself.
-    fn side_name(&mut self, key: usize) -> String {
+    /// of a scene part on it, such as `nano.5V`, else `key` itself. A pin of a scene part in
+    /// `last` names it only when no other does.
+    fn side_name(&mut self, key: usize, last: &[&str]) -> String {
         let root = self.find(key);
         let mut top = Vec::new();
         for k in 0..self.pins.len() {
@@ -1532,17 +1535,62 @@ impl<'p> Circuit<'p> {
                 continue;
             }
             let name = format!("{}.{}", inst.dotted(), self.pins[k].name);
+            let named = (last.contains(&inst.path[0].as_str()), name);
             if self.find(k) == root {
-                top.push(name);
+                top.push(named);
             }
         }
-        top.into_iter().min().unwrap_or_else(|| {
-            format!(
-                "{}.{}",
-                self.insts[self.pins[key].inst].dotted(),
-                self.pins[key].name
-            )
-        })
+        top.into_iter().min().map_or_else(
+            || {
+                format!(
+                    "{}.{}",
+                    self.insts[self.pins[key].inst].dotted(),
+                    self.pins[key].name
+                )
+            },
+            |(_, name)| name,
+        )
+    }
+
+    /// An error for each voltage source with no series resistance that holds the two nets another
+    /// one does, such as a second USB cable's.
+    fn two_supplies(&mut self, parts: &[Written]) -> Findings {
+        let mut out = Findings::default();
+        let mut first: BTreeMap<(&str, &str), &Written> = BTreeMap::new();
+        for part in parts {
+            let fields = &part.fields;
+            if fields["kind"] != "voltage_source" || !fields["series_resistance"].is_null() {
+                continue;
+            }
+            let (Some(p), Some(n)) = (fields["pins"]["p"].as_str(), fields["pins"]["n"].as_str())
+            else {
+                continue;
+            };
+            let Some(&other) = first.get(&(p, n)) else {
+                first.insert((p, n), part);
+                continue;
+            };
+            let paths = [other, part].map(|of| (&self.insts[of.inst].path, &of.body));
+            // The scene's own parts, or the path of each inside the one part that holds both.
+            let one = paths[0].0[0] == paths[1].0[0];
+            let [a, b] = paths.map(|(path, body)| match body {
+                Some(body) if one => format!("{}.{body}", path.join(".")),
+                _ if one => path.join("."),
+                _ => path[0].clone(),
+            });
+            let body = (self.part(part.inst).into_iter().flat_map(|of| &of.bodies))
+                .find(|body| body.name == part.body);
+            let pin = body.and_then(|body| body.pins.iter().find(|(engine, _)| *engine == "p"));
+            let Some((_, pin)) = pin else { continue };
+            let net = self.side_name(self.keys[&(part.inst, pin.clone())], &[&a, &b]);
+            out.push(
+                Code::TwoSupplies,
+                self.insts[part.inst].top_span,
+                format!("`{a}` and `{b}` both power `{net}`"),
+                "orbe runs with one of them, so remove the other".into(),
+            );
+        }
+        out
     }
 
     fn short(&mut self, supply: &HeldApart, wire: &crate::model::Wire) {
@@ -1694,6 +1742,38 @@ impl<'p> Circuit<'p> {
         }
     }
 
+    /// What to do about the grounds `a` and `b` on two nets. When no net leads from the one scene
+    /// part to the other, through any part, the real build works without a shared ground. Naming
+    /// one of the two would leave the other part with no way to ground, so no hint says that.
+    fn apart_hint(&mut self, a: &str, b: &str) -> String {
+        let [a, b] = [a, b].map(|text| text.split('.').next().unwrap_or(text));
+        let roots: Vec<usize> = (0..self.pins.len()).map(|key| self.find(key)).collect();
+        let mut on: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
+        for (pin, root) in self.pins.iter().zip(roots).filter(|(pin, _)| !pin.hole) {
+            on.entry(root)
+                .or_default()
+                .insert(&self.insts[pin.inst].path[0]);
+        }
+        let mut near = BTreeSet::from([a]);
+        loop {
+            let joined = on.values().filter(|tops| !tops.is_disjoint(&near));
+            let more: BTreeSet<&str> = joined.flatten().copied().collect();
+            if more.len() <= near.len() {
+                break;
+            }
+            near = more;
+        }
+        if near.contains(b) {
+            format!(
+                "{a} and {b} share no ground wire, and orbe needs one. Join a GND pin of each with a wire."
+            )
+        } else {
+            format!(
+                "{a} and {b} share no ground wire, and orbe needs one for now. Join a GND pin of each with a wire that is only for the simulation."
+            )
+        }
+    }
+
     /// Every `ground` in the tree must land on one net. The scene's own, when it has one, wins.
     /// That net is named `GND` when the scene's `nets` does not give `GND` to a net, unless the
     /// scene already named this net.
@@ -1726,7 +1806,7 @@ impl<'p> Circuit<'p> {
                     Code::Ground,
                     span,
                     "nothing in the scene names a ground",
-                    hint.clone(),
+                    hint,
                 );
             }
             return None;
@@ -1737,7 +1817,7 @@ impl<'p> Circuit<'p> {
                 Code::Ground,
                 span,
                 format!("the ground `{first_text}` is on no simulated net"),
-                hint.clone(),
+                hint,
             );
             return None;
         };
@@ -1745,12 +1825,9 @@ impl<'p> Circuit<'p> {
             .iter()
             .find(|(root, _)| named(*root) != Some(first))
         {
-            self.out.push(
-                Code::Ground,
-                span,
-                format!("the grounds `{first_text}` and `{other}` sit on different nets"),
-                hint,
-            );
+            let message = format!("the grounds `{first_text}` and `{other}` sit on different nets");
+            let hint = self.apart_hint(first_text, other);
+            self.out.push(Code::Ground, span, message, hint);
             return None;
         }
         let Some(root) = first_root else {
@@ -1947,6 +2024,7 @@ impl<'p> Circuit<'p> {
             head["world"] = world;
         }
         let made_up = self.made_up(scene, &parts);
+        let two_supplies = self.two_supplies(&parts);
         if let Some(network) = &scene.network {
             head["network"] = network.netlist();
         }
@@ -2070,6 +2148,7 @@ impl<'p> Circuit<'p> {
             blobs: std::mem::take(&mut self.blobs),
             warnings: Vec::new(),
             doubts: Vec::new(),
+            two_supplies: two_supplies.into_diagnostics(&self.project.sources),
             made_up,
             seats,
             sources: self

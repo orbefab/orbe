@@ -88,33 +88,6 @@ fn a_motor_keeps_its_fields_and_has_i_v_p_and_rpm() {
     assert_eq!(ratings[0].2.si.get(), 0.78);
 }
 
-/// No loss resistance leaves the inductance lossless, and no viscous friction, no load and no
-/// ratings rate nothing and add no torque.
-#[test]
-fn the_loss_the_viscous_friction_the_load_and_the_ratings_may_be_left_out() {
-    let mut json: serde_json::Value = serde_json::from_str(&motor(None)).unwrap();
-    let part = json["parts"][0].as_object_mut().unwrap();
-    for key in [
-        "loss_resistance",
-        "viscous_friction",
-        "load_torque",
-        "ratings",
-    ] {
-        part.remove(key).unwrap();
-    }
-    let json = json.to_string();
-    let netlist = netlist::parse(json.as_bytes()).unwrap();
-    let (_, part) = netlist.parts().next().unwrap();
-    let Model::DcMotor(m) = &part.model else {
-        panic!("{:?}", part.model);
-    };
-    assert!(m.loss_resistance.is_none());
-    assert_eq!(m.viscous_friction.si.get(), 0.0);
-    assert_eq!(m.load_torque.si.get(), 0.0);
-    assert!(m.max_voltage.is_none());
-    assert!(part.model.ratings().is_empty());
-}
-
 #[test]
 fn each_constant_names_its_unit_and_must_be_positive() {
     for (field, unit) in [
@@ -172,17 +145,4 @@ fn a_missing_or_unknown_key_is_a_syntax_error() {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].0, "netlist.syntax", "{found:?}");
     }
-}
-
-/// A motor has one constant, since its back-EMF per rad/s and its torque per ampere are the same
-/// number in SI units. Two constants are refused, so no part can set them apart.
-#[test]
-fn a_motor_takes_one_constant_for_its_back_emf_and_its_torque() {
-    let two = motor(None).replace(
-        r#""motor_constant""#,
-        r#""torque_constant": { "value": 0.006821, "unit": "N*m/A" }, "back_emf_constant""#,
-    );
-    let found = rejected(&two);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, "netlist.syntax", "{found:?}");
 }

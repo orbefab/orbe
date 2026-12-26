@@ -287,8 +287,19 @@ fi
 rm -rf "$home_case"
 echo "check-wasm: a replacement home is not a leak"
 
+# The three builds write three target folders, so none waits for another. Each is mostly one crate
+# after another, so together they take little longer than one.
+CARGO_TARGET_DIR=$scratch/target "$repo/scripts/wasm.sh" "$scratch/again" >"$scratch/again.log" 2>&1 &
+again=$!
+cargo build -p orbe --locked >"$scratch/orbe.log" 2>&1 &
+orbe=$!
+# A build that fails leaves no other one running, and prints its log.
+trap 'kill "$again" "$orbe" 2>/dev/null || true' EXIT
 "$repo/scripts/wasm.sh" "$scratch/pkg"
-CARGO_TARGET_DIR=$scratch/target "$repo/scripts/wasm.sh" "$scratch/again"
+wait "$again" || { cat "$scratch/again.log" >&2; exit 1; }
+wait "$orbe" || { cat "$scratch/orbe.log" >&2; exit 1; }
+trap - EXIT
+rm -f "$scratch/again.log" "$scratch/orbe.log"
 if ! diff -r "$scratch/pkg" "$scratch/again" >/dev/null; then
   echo "check-wasm: a build with a fresh target directory wrote other bytes" >&2
   diff -rq "$scratch/pkg" "$scratch/again" >&2 || true
@@ -317,7 +328,6 @@ for line in \
   fi
 done
 
-cargo build -p orbe --locked
 target=$(cargo metadata --format-version 1 --no-deps |
   sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
 "$target/debug/orbe" registry build . "$scratch/registry" >/dev/null

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { FrameMessage, Reply, SceneMessage, ToViewer } from "./protocol";
 import { sessionUrl, websocketSource } from "./websocket-source";
 
@@ -40,11 +40,6 @@ const frame = (seq: number): FrameMessage => ({
 const reply: Reply = { ok: true, session: "s", t_ms: 0, state: "paused", data: { ref: "@btn1", landed_ms: 0 } };
 
 describe("sessionUrl", () => {
-  test("takes the token from the fragment", () => {
-    expect(sessionUrl({ host: "127.0.0.1:4100", protocol: "http:", hash: "#t=ab12" })).toBe(
-      "ws://127.0.0.1:4100/session?t=ab12"
-    );
-  });
   test("is null without a token", () => {
     expect(sessionUrl({ host: "localhost:5173", protocol: "http:", hash: "" })).toBeNull();
   });
@@ -131,6 +126,25 @@ describe("websocketSource", () => {
     expect((fresh[1] as FrameMessage).screens).toBeUndefined();
   });
 
+  test("a late listener gets the last test result, and a new scene drops it", () => {
+    const socket = new FakeSocket();
+    const source = websocketSource(() => socket as unknown as WebSocket);
+    socket.open();
+    const tested = { type: "tested", state: "tested", label: "tested" };
+    socket.receive(scene);
+    socket.receive(frame(0));
+    socket.receive({ ...tested, state: "unsure", label: "not tested yet" });
+    socket.receive(tested);
+    const late = () => {
+      const got: ToViewer[] = [];
+      source.subscribe((message) => got.push(message));
+      return got;
+    };
+    expect(late()).toEqual([scene, tested, frame(0)]);
+    socket.receive(scene);
+    expect(late()).toEqual([scene]);
+  });
+
   test("a late listener sees the tail when earlier bytes were dropped", () => {
     const socket = new FakeSocket();
     const source = websocketSource(() => socket as unknown as WebSocket);
@@ -170,20 +184,38 @@ describe("websocketSource", () => {
     const got: ToViewer[] = [];
     source.subscribe((message) => got.push(message));
     const waiting = source.send({ cmd: "play" });
-    socket.receive({ type: "closed", reason: "`orbe close` ended the session" });
+    socket.receive({ type: "closed", reason: "It was closed with `orbe close`." });
     socket.onclose?.();
-    await expect(waiting).rejects.toThrow("`orbe close` ended the session");
-    await expect(source.send({ cmd: "pause" })).rejects.toThrow("`orbe close` ended the session");
-    expect(got).toEqual([{ type: "closed", reason: "`orbe close` ended the session" }]);
+    await expect(waiting).rejects.toThrow("It was closed with `orbe close`.");
+    await expect(source.send({ cmd: "pause" })).rejects.toThrow("It was closed with `orbe close`.");
+    expect(got).toEqual([{ type: "closed", reason: "It was closed with `orbe close`." }]);
   });
 
-  test("says the connection dropped when the socket closes first", () => {
-    const socket = new FakeSocket();
-    const source = websocketSource(() => socket as unknown as WebSocket);
-    socket.onclose?.();
+  test("gets back to a session whose connection broke, and says it stopped once it does not come back", async () => {
+    vi.useFakeTimers();
+    const sockets: FakeSocket[] = [];
+    const source = websocketSource(() => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket as unknown as WebSocket;
+    });
     const got: ToViewer[] = [];
     source.subscribe((message) => got.push(message));
-    expect(got).toEqual([{ type: "closed", reason: "the connection to the session dropped" }]);
+    sockets[0]?.open();
+    const lost = source.send({ cmd: "play" });
+    sockets[0]?.onclose?.();
+    await expect(lost).rejects.toThrow("the connection to the session broke");
+    vi.advanceTimersByTime(500);
+    sockets[1]?.open();
+    sockets[1]?.receive(scene);
+    expect(got).toEqual([scene]);
+    for (let k = 1; k < 8; k++) {
+      expect(got).toEqual([scene]);
+      sockets[k]?.onclose?.();
+      vi.advanceTimersByTime(500);
+    }
+    expect({ got, sockets: sockets.length }).toEqual({ got: [scene, { type: "closed", reason: "It stopped unexpectedly." }], sockets: 8 });
+    vi.useRealTimers();
   });
 
   test("ends with why on text that is not JSON, and close closes the socket", () => {

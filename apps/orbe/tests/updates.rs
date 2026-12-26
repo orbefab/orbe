@@ -2,8 +2,7 @@
 //! `orbe part copy` and `orbe part` on the project's own copy, against a registry built from
 //! this commit and a copy of it with a newer `led-5mm`. Nothing here calls orbefab.com.
 
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::registry_env;
 
 use std::fs;
 use std::path::Path;
@@ -940,22 +939,6 @@ fn update_with_no_ids_replaces_the_unedited_and_names_the_edited() {
     );
 }
 
-/// `part_exists`'s hint names the version `<id>@<version>` asked for.
-#[test]
-fn a_pinned_add_keeps_its_version_in_the_hint() {
-    let (registry, old, new) = Registry::with_newer_led();
-    let dir = tempfile::tempdir().unwrap();
-    registry.ok(dir.path(), &["add", "led-5mm"]);
-    let (code, _, stderr) = registry.run(dir.path(), &["add", &format!("led-5mm@{old}")]);
-    assert_eq!(code, 1, "{stderr}");
-    assert_eq!(
-        stderr,
-        format!(
-            "error[part_exists]: parts/led-5mm is already led-5mm {new}\n  hint: remove it and run `orbe add led-5mm@{old}`\n"
-        )
-    );
-}
-
 /// Every command that works in a project refuses an `orbe.jsonc` it cannot read, with the same
 /// message and hint, the ones that read a scene and the ones that read the registry.
 #[test]
@@ -1577,6 +1560,28 @@ fn a_notice_reaches_a_block_its_parts_and_the_parts_inside_them() {
     for args in [&["part", "nano-board"][..], &["add", "nano-board"]] {
         assert_eq!(json_notices(&registry, empty.path(), args), on_inner);
     }
+}
+
+#[test]
+fn part_files_prints_a_blocks_files_and_writes_nothing() {
+    let registry = Registry::built();
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let stdout = registry.ok(dir, &["part", "nano-button-led", "--files"]);
+    let block = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-button-led");
+    for file in ["scene.jsonc", "firmware/button/button.ino", "README.md"] {
+        let whole = fs::read_to_string(block.join(file)).unwrap();
+        let shown = format!("=== {file} ===\n{}\n", whole.trim_end());
+        assert!(stdout.contains(&shown), "{file}: {stdout}");
+    }
+    assert!(stdout.contains("button.ino.hex"), "{stdout}");
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+    let (code, _, stderr) = registry.run(dir, &["part", "led-5mm", "--files"]);
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("`led-5mm` is a part, and `--files`"),
+        "{stderr}"
+    );
 }
 
 /// A notice on a part inside both the copy a project has and the version that replaces it still

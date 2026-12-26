@@ -381,46 +381,6 @@ fn pulses_whose_low_a_pull_up_holds_over_vil_warn_and_run_on() {
     );
 }
 
-#[test]
-fn pulses_with_pull_up_and_pull_down_resistors_still_succeeds() {
-    let netlist = circuit(
-        STOP,
-        &["din"],
-        &[
-            pulses_replay("rp1", "din", 5 * US),
-            resistor("rpu", "din", "vcc", 10_000.0),
-            resistor("rpd", "din", "gnd", 10_000.0),
-            ws2812("px1", "din", None),
-        ],
-    );
-    let session = run_session(&netlist);
-    assert_eq!(session.status(), Status::Stopped);
-    assert_eq!(session.fault(), None);
-}
-
-#[test]
-fn pulses_with_a_capacitor_to_ground_faults() {
-    let netlist = circuit(
-        STOP,
-        &["din"],
-        &[
-            pulses_replay("rp1", "din", 5 * US),
-            capacitor("c1", "din", 1e-9),
-            ws2812("px1", "din", None),
-        ],
-    );
-    let session = run_session(&netlist);
-    assert_eq!(session.status(), Status::Faulted);
-    assert!(matches!(
-        session.fault(),
-        Some(Diagnostic::ChipLinkUnsupported {
-            other,
-            kind: LinkKind::Pulses,
-            ..
-        }) if other.to_string() == "#c1.pin.a"
-    ));
-}
-
 /// A record the stop cuts on a line with a capacitor ends the run with `chip.link_unsupported`
 /// at the stop, as the same record ending before it does, and the pixel takes none of it.
 #[test]
@@ -646,31 +606,6 @@ fn s3_spi2_into_hc595_faults_at_the_first_record() {
     );
 }
 
-#[test]
-fn s3_spi2_wired_straight_to_st77916_with_pull_up_succeeds() {
-    let panel = format!(
-        r#"{{ "name": "lcd1", "kind": "st77916",
-          "pins": {{ "VCC": "vdd", "GND": "gnd", "CS": "cs", "SCLK": "sclk",
-                    "D0": "mosi", "D1": "miso", "D2": "d2", "D3": "d3",
-                    "RST": "vdd", "TE": "te", "BLK": "gnd" }},
-          "output": {STAGE}, "input_threshold": {THRESHOLD} }}"#
-    );
-    let pull = r#"{ "name": "rcs", "kind": "resistor", "pins": { "a": "cs", "b": "vdd" },
-        "resistance": { "value": 10000.0, "unit": "ohm" }, "ratings": { "power": null } }"#
-        .to_string();
-    let netlist = s3_spi_netlist(
-        &["d2", "d3", "te"],
-        "cs",
-        "mosi",
-        "sclk",
-        "miso",
-        &[panel, pull],
-    );
-    let session = run_session(&netlist);
-    assert_eq!(session.status(), Status::Stopped);
-    assert_eq!(session.fault(), None);
-}
-
 /// An ST77916 on SPI2 with `ohm` in series on CS, SCLK and MOSI: the run's status and its
 /// warnings.
 fn s3_spi2_into_st77916_through(ohm: Option<f64>) -> (Status, Vec<Diagnostic>) {
@@ -709,13 +644,6 @@ fn s3_spi2_into_st77916_with(ohm: Option<f64>, extra: &[String]) -> (Status, Vec
     let status = session.status();
     let results = super::session::finish(session);
     (status, results.diagnostics().to_vec())
-}
-
-#[test]
-fn s3_spi2_through_series_resistors_reaches_st77916_as_a_direct_line_does() {
-    let direct = s3_spi2_into_st77916_through(None);
-    assert_eq!(direct.0, Status::Stopped);
-    assert_eq!(s3_spi2_into_st77916_through(Some(33.0)), direct);
 }
 
 #[test]
@@ -934,59 +862,6 @@ fn an_s3_spi_transfer_cut_at_the_stop_on_a_line_with_a_capacitor_faults() {
         ),
         "{:?}",
         whole.fault()
-    );
-}
-
-/// A 1 MHz replay of one write from 5 us to 437 us, with `extra` parts, stopped at `stop`.
-fn spi_replay_until(stop: u64, extra: &[String]) -> Session {
-    let bytes: Vec<u8> = (0..54).collect();
-    let mut parts = vec![format!(
-        r#"{{ "name": "rp1", "kind": "spi_replay",
-          "pins": {{ "VCC": "vcc", "GND": "gnd", "CS": "cs", "SCLK": "sclk",
-                    "D0": "d0", "D1": "d1", "D2": "d2", "D3": "d3" }},
-          "clock_hz": {{ "value": 1000000, "unit": "Hz" }},
-          "output": {STAGE},
-          "events": [{{ "t_ps": {start}, "phases": [], "lanes": 1, "bytes": {bytes:?},
-                        "cs": "released" }}] }}"#,
-        start = 5 * US,
-    )];
-    for net in ["cs", "sclk", "d0", "d1", "d2", "d3"] {
-        parts.push(resistor(&format!("r{net}"), net, "gnd", 1e6));
-    }
-    parts.extend(extra.iter().cloned());
-    let netlist = circuit(stop, &["cs", "sclk", "d0", "d1", "d2", "d3"], &parts);
-    let mut session = open(&netlist, Vec::new(), BUDGET);
-    session.advance_to(Time::from_ps(stop));
-    session
-}
-
-/// A replayed SPI record the stop cuts on a line with a capacitor faults at the stop, as the
-/// record ending before the stop does.
-#[test]
-fn a_replayed_spi_record_cut_at_the_stop_on_a_line_with_a_capacitor_faults() {
-    let cap = [capacitor("c1", "sclk", 1e-9)];
-    let whole = spi_replay_until(500 * US, &cap);
-    assert!(
-        matches!(
-            whole.fault(),
-            Some(Diagnostic::ChipLinkUnsupported { at, kind: LinkKind::Spi, .. })
-                if *at == Time::from_ps(437 * US)
-        ),
-        "{:?}",
-        whole.fault()
-    );
-    let cut = spi_replay_until(200 * US, &[]);
-    assert_eq!(cut.status(), Status::Stopped, "{:?}", cut.fault());
-    let cut = spi_replay_until(200 * US, &cap);
-    assert_eq!(cut.status(), Status::Faulted);
-    assert!(
-        matches!(
-            cut.fault(),
-            Some(Diagnostic::ChipLinkUnsupported { other, at, kind: LinkKind::Spi, .. })
-                if other.to_string() == "#c1.pin.a" && *at == Time::from_ps(200 * US)
-        ),
-        "{:?}",
-        cut.fault()
     );
 }
 

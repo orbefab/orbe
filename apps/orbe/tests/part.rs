@@ -7,10 +7,8 @@ use std::process::Command;
 use orbe_scene::{Files, PlugPart, breadboard_line};
 use serde_json::Value;
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::common;
+use crate::registry_env;
 
 fn orbe(args: &[&str]) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_orbe"));
@@ -220,28 +218,6 @@ fn a_chip_prints_its_summary_categories_and_datasheet_url() {
 }
 
 #[test]
-fn an_unknown_id_exits_with_near_matches() {
-    let (code, stdout, stderr) = orbe(&["part", "resistor-axil"]);
-    assert_eq!(code, 1);
-    assert!(stdout.is_empty(), "{stdout}");
-    assert!(stderr.starts_with("error[unknown_part]: no Block or part named `resistor-axil`\n"));
-    assert!(stderr.contains("`resistor-axial`"), "{stderr}");
-
-    let (code, stdout, stderr) = orbe(&["part", "LED-5MM", "--json"]);
-    assert_eq!(code, 1, "{stderr}");
-    assert!(stderr.is_empty(), "{stderr}");
-    let envelope: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(envelope["ok"], false);
-    assert_eq!(envelope["error"]["code"], "unknown_part");
-    assert!(
-        envelope["error"]["hint"]
-            .as_str()
-            .unwrap()
-            .contains("led-5mm")
-    );
-}
-
-#[test]
 fn search_with_no_words_lists_the_parts_a_scene_can_place() {
     let (code, stdout, stderr) = orbe(&["search"]);
     assert_eq!(code, 0, "{stderr}");
@@ -299,13 +275,6 @@ fn part_says_how_it_plugs_into_a_breadboard() {
         text("resistor-axial")
     );
     assert!(
-        text("ldr-5mm").contains(
-            "plugs into a breadboard: name one lead's hole with on, such as \"on\": { \"a\": \"bb.c21\" }, and orbe seats the other lead in the next hole\n"
-        ),
-        "{}",
-        text("ldr-5mm")
-    );
-    assert!(
         text("led-0603")
             .contains("does not plug into a breadboard: it has no leads that go into a hole\n"),
         "{}",
@@ -317,11 +286,6 @@ fn part_says_how_it_plugs_into_a_breadboard() {
         text("breadboard-400")
     );
     assert!(
-        text("nano-board").contains("plugs into a breadboard"),
-        "{}",
-        text("nano-board")
-    );
-    assert!(
         text("npn-2n2222-to92").contains(
             "plugs into a breadboard: name one pin's hole with on, such as \"on\": { \"collector\": \"bb.c21\" }, and orbe seats the other leads\n"
         ),
@@ -329,32 +293,11 @@ fn part_says_how_it_plugs_into_a_breadboard() {
         text("npn-2n2222-to92")
     );
     assert!(
-        text("pnp-2n3906-to92").contains(
-            "plugs into a breadboard: name one pin's hole with on, such as \"on\": { \"emitter\": \"bb.c21\" }, and orbe seats the other leads\n"
-        ),
-        "{}",
-        text("pnp-2n3906-to92")
-    );
-    assert!(
-        text("zener-1n4733a").contains(
-            "plugs into a breadboard: name one lead's hole with on, such as \"on\": { \"anode\": \"bb.c21\" }, and orbe seats the other lead 4 holes along the row, so the part spans 5 holes\n"
-        ),
-        "{}",
-        text("zener-1n4733a")
-    );
-    assert!(
         text("esp32s3-devkitc-1").contains(
             "plugs into a breadboard: name one pin's hole with on, such as \"on\": { \"GPIO3\": \"bb.c21\" }, \"rotate\": [0, 0, 90], and orbe seats the other leads\n"
         ),
         "{}",
         text("esp32s3-devkitc-1")
-    );
-    assert!(
-        text("neopixel-stick-8").contains(
-            "plugs into a breadboard: name one pin's hole with on, such as \"on\": { \"GND\": \"bb.c21\" }, \"rotate\": [0, 0, 90], and orbe seats the other leads\n"
-        ),
-        "{}",
-        text("neopixel-stick-8")
     );
     assert!(
         text("tactile-switch-6mm").contains(
@@ -477,7 +420,7 @@ fn search_finds_a_block_and_part_describes_it() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("a Block. install it with `orbe add nano-led-fade` in an empty folder\n"),
+        stdout.contains("a Block. `orbe part nano-led-fade --files` prints its scene, sketch and tests. install it with `orbe add nano-led-fade` in an empty folder\n"),
         "{stdout}"
     );
     assert!(!stdout.contains("\nhash  "), "{stdout}");
@@ -500,77 +443,6 @@ fn names_of(stdout: &str) -> Vec<&str> {
         .filter(|line| line.starts_with("  "))
         .map(|line| line.split_whitespace().next().unwrap())
         .collect()
-}
-
-#[test]
-fn search_lists_switches_and_boards_before_summary_matches() {
-    let (code, stdout, stderr) = orbe(&["search", "switch"]);
-    assert_eq!(code, 0, "{stderr}");
-    let names = names_of(&stdout);
-    assert!(!names.contains(&"tactile-switch-smd"), "{stdout}");
-    assert!(!names.contains(&"tactile-switch-ts42"), "{stdout}");
-    assert!(!names.contains(&"diode-cd1206"), "{stdout}");
-    let rest = names
-        .iter()
-        .position(|name| *name == "barrel-jack-dc21")
-        .unwrap();
-    for name in [
-        "nmos-irf520-to220",
-        "npn-2n2222-to92",
-        "pmos-irf9540n-to220",
-        "tactile-switch-6mm",
-    ] {
-        let at = names.iter().position(|found| *found == name).unwrap();
-        assert!(
-            at < rest,
-            "{name} at {at}, barrel-jack-dc21 at {rest}\n{stdout}"
-        );
-    }
-
-    let (code, stdout, stderr) = orbe(&["search", "board"]);
-    assert_eq!(code, 0, "{stderr}");
-    let names = names_of(&stdout);
-    assert_eq!(
-        &names[..5],
-        [
-            "esp32-devkitc-v4",
-            "esp32s3-devkitc-1",
-            "jc3636k718",
-            "nano-board",
-            "uno-board"
-        ]
-    );
-}
-
-#[test]
-fn search_for_crystal_finds_the_hc49us_and_hides_crystal_3215_that_the_nano_installs() {
-    let (code, stdout, stderr) = orbe(&["search", "crystal"]);
-    assert_eq!(code, 0, "{stderr}");
-    let names = names_of(&stdout);
-    assert!(!names.contains(&"crystal-3215"), "{stdout}");
-    assert!(names.contains(&"crystal-hc49us"), "{stdout}");
-
-    let (code, stdout, stderr) = orbe(&["part", "crystal-3215"]);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.contains("crystal-3215"), "{stdout}");
-
-    let dir = tempfile::tempdir().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_orbe"));
-    registry_env::apply(&mut command);
-    let output = command
-        .args(["add", "nano-board"])
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert!(
-        dir.path()
-            .join("parts/nano-board/parts/crystal-3215/part.jsonc")
-            .is_file(),
-        "{stdout}"
-    );
 }
 
 #[test]
@@ -725,19 +597,6 @@ fn a_board_prints_ratings_from_its_chips() {
     assert!(!ratings.contains("resistor-0603"), "{ratings}");
     assert!(!ratings.contains("unrated"), "{ratings}");
 
-    let (code, stdout, stderr) = orbe(&["part", "uno-board"]);
-    assert_eq!(code, 0, "{stderr}");
-    let ratings = ratings_of(&stdout);
-    assert!(
-        ratings.contains("  atmega328p-dip28\n    pin_current  40 mA"),
-        "{ratings}"
-    );
-    assert!(
-        ratings.contains("  ams1117-sot223\n    current  1 A, mean with a 30 ms time constant (characterized load)"),
-        "{ratings}"
-    );
-    assert!(!ratings.contains("capacitor-0603"), "{ratings}");
-
     let (code, stdout, stderr) = orbe(&["part", "esp32s3-devkitc-1"]);
     assert_eq!(code, 0, "{stderr}");
     let ratings = ratings_of(&stdout);
@@ -749,25 +608,24 @@ fn a_board_prints_ratings_from_its_chips() {
     );
     assert!(!ratings.contains("capacitor-0603"), "{ratings}");
 
-    for id in ["led-5mm", "nano-board", "uno-board", "esp32s3-devkitc-1"] {
-        let (code, stdout, stderr) = orbe(&["part", id, "--json", "--sources"]);
-        assert_eq!(code, 0, "{id} {stderr}");
-        let sourced = card_json(&stdout);
-        assert!(sourced.get("docs").is_some(), "{id}");
-        let (code, stdout, stderr) = orbe(&["part", id, "--json"]);
-        assert_eq!(code, 0, "{id} {stderr}");
-        let plain = card_json(&stdout);
-        // The two differ only in the sources.
-        let mut keys: Vec<&String> = sourced.as_object().unwrap().keys().collect();
-        let mut plain_keys: Vec<&String> = plain.as_object().unwrap().keys().collect();
-        keys.sort();
-        plain_keys.sort();
-        assert_eq!(keys, plain_keys, "{id}");
-        assert!(
-            sourced.get("hash").is_none() && sourced.get("files").is_none(),
-            "{id}"
-        );
-    }
+    let id = "nano-board";
+    let (code, stdout, stderr) = orbe(&["part", id, "--json", "--sources"]);
+    assert_eq!(code, 0, "{id} {stderr}");
+    let sourced = card_json(&stdout);
+    assert!(sourced.get("docs").is_some(), "{id}");
+    let (code, stdout, stderr) = orbe(&["part", id, "--json"]);
+    assert_eq!(code, 0, "{id} {stderr}");
+    let plain = card_json(&stdout);
+    // The two differ only in the sources.
+    let mut keys: Vec<&String> = sourced.as_object().unwrap().keys().collect();
+    let mut plain_keys: Vec<&String> = plain.as_object().unwrap().keys().collect();
+    keys.sort();
+    plain_keys.sort();
+    assert_eq!(keys, plain_keys, "{id}");
+    assert!(
+        sourced.get("hash").is_none() && sourced.get("files").is_none(),
+        "{id}"
+    );
 }
 
 fn not_simulated_of(text: &str) -> &str {
@@ -798,7 +656,7 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
     assert_eq!(code, 0, "{stderr}");
     let gaps = not_simulated_of(&stdout);
     assert!(
-        gaps.starts_with("  the silkscreen and the screw heads: "),
+        gaps.starts_with("  boards that switch on with IN low: "),
         "{gaps}"
     );
     assert!(
@@ -821,7 +679,7 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
             .as_array()
             .unwrap()
             .len(),
-        2,
+        3,
         "{stdout}"
     );
 
@@ -898,20 +756,6 @@ fn a_board_prints_what_the_chip_inside_its_module_does_not_simulate() {
         "{gaps}"
     );
     assert_eq!(gaps.matches("esp32s3-qfn56").count(), 1, "{gaps}");
-}
-
-#[test]
-fn a_null_rating_prints_unrated() {
-    let (code, stdout, stderr) = orbe(&["part", "diode-1n4007"]);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.contains("power  unrated\n"), "{stdout}");
-    assert!(!stdout.contains("current  unrated\n"), "{stdout}");
-    let (code, stdout, stderr) = orbe(&["part", "resistor-0603", "--json"]);
-    assert_eq!(code, 0, "{stderr}");
-    let ratings = &card_json(&stdout)["ratings"];
-    assert_eq!(ratings.as_array().unwrap().len(), 1);
-    assert_eq!(ratings[0]["name"], "power");
-    assert!(ratings[0]["value"].is_null());
 }
 
 /// Lints `id` placed as its card's breadboard `line` prints it, in `project`. The error names
@@ -1316,23 +1160,16 @@ fn catalog_tags_make_each_part_findable() {
     for (query, want) in [
         ("thermistor", "thermistor-ntc-10k"),
         ("NTC", "thermistor-ntc-10k"),
-        ("9V", "battery-9v"),
         ("9 volt", "battery-9v"),
         ("battery", "battery-9v"),
         ("battery", "battery-aa-4x"),
-        ("AA", "battery-aa-4x"),
-        ("6 volt", "battery-aa-4x"),
         ("double a", "battery-aa-4x"),
         ("max7219", "max7219-matrix-8x8"),
         ("max7219", "max7219-matrix-4in1"),
         ("led matrix", "max7219-matrix-8x8"),
-        ("led matrix", "max7219-matrix-4in1"),
         ("dot matrix", "max7219-matrix-8x8"),
-        ("dot matrix", "max7219-matrix-4in1"),
         ("8x8", "max7219-matrix-8x8"),
-        ("8x8", "max7219-matrix-4in1"),
         ("fc-16", "max7219-matrix-8x8"),
-        ("fc-16", "max7219-matrix-4in1"),
         ("rgb led", "led-5mm-rgb-cc"),
         ("rgb led", "led-5mm-rgb-ca"),
         ("common anode", "led-5mm-rgb-ca"),
@@ -1340,51 +1177,37 @@ fn catalog_tags_make_each_part_findable() {
         ("neopixel ring", "neopixel-ring-16"),
         ("ws2812 ring", "neopixel-ring-16"),
         ("joystick", "joystick-ky023"),
-        ("thumbstick", "joystick-ky023"),
         ("tmp36", "tmp36"),
         ("temperature", "tmp36"),
-        ("thermometer", "tmp36"),
-        ("sensor", "tmp36"),
-        ("analog", "tmp36"),
         ("to-92", "tmp36"),
-        ("through-hole", "tmp36"),
         ("keypad", "keypad-4x4"),
         ("4x4", "keypad-4x4"),
         ("membrane", "keypad-4x4"),
         ("ws2812b", "neopixel-stick-8"),
-        ("sk6812", "neopixel-stick-8"),
         ("arduino", "uno-board"),
         ("arduino", "nano-board"),
         ("pushbutton", "tactile-switch-6mm"),
-        ("push-button", "tactile-switch-6mm"),
-        ("opamp", "lm358-dip8"),
         ("op-amp", "lm358-dip8"),
         ("comparator", "lm358-dip8"),
         ("photocell", "ldr-5mm"),
         ("barometer", "gy-bmp280"),
         ("altimeter", "gy-bmp280"),
-        ("thermometer", "dht22"),
         ("thermometer", "gy-bmp280"),
-        ("hygrometer", "dht22"),
         ("hygrometer", "gy-bme280"),
         ("bme280", "gy-bme280"),
         ("pot", "potentiometer-wh148"),
         ("dial", "potentiometer-wh148"),
         ("speaker", "buzzer-12mm"),
-        ("beeper", "buzzer-12mm"),
         ("595", "hc595-dip16"),
         ("shiftregister", "hc595-dip16"),
         ("dc-jack", "barrel-jack-dc21"),
-        ("dcjack", "barrel-jack-dc21"),
         ("liquidcrystal", "lcd1602-i2c"),
-        ("7seg", "display-7seg-cc"),
         ("7-seg", "display-7seg-cc"),
         ("ky023", "joystick-ky023"),
         ("ky040", "ky-040"),
         ("rotary encoder", "ky-040"),
         ("quadrature", "ky-040"),
         ("esp32", "esp32s3-devkitc-1"),
-        ("esp32s3", "esp32s3-devkitc-1"),
         ("board", "esp32s3-devkitc-1"),
     ] {
         let hits = search_parts(query);

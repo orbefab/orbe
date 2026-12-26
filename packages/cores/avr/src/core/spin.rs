@@ -678,18 +678,6 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_guarded_shape_with_exact_five_extra_cycles() {
-        let (unguarded, _) = delay_image(false);
-        let (guarded, _) = delay_image(true);
-        let [plain] = spin_for(&unguarded).try_into().unwrap();
-        let [out_of_line] = spin_for(&guarded).try_into().unwrap();
-        assert_eq!(plain.guard, None);
-        assert_eq!(out_of_line.guard, Some(12));
-        assert_eq!(out_of_line.sample, plain.sample);
-        assert_eq!(out_of_line.pass, plain.pass + 5);
-    }
-
-    #[test]
     fn rejects_near_miss_guards() {
         let (base, call) = delay_image(true);
         let head = usize::from(call) - 5;

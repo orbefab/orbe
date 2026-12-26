@@ -70,6 +70,7 @@ pub(crate) fn sheet(
     only: Option<Section>,
     json: bool,
     pictures: Option<&Path>,
+    out: Option<&Path>,
 ) -> ExitCode {
     if let Some(exit) = crate::no_scene(scene, json) {
         return exit;
@@ -83,7 +84,9 @@ pub(crate) fn sheet(
     let record = crate::verdict::last_record(scene).unwrap_or_default();
     // What a run of the scene simplifies, from its netlist, so the list needs no test first.
     let simplified = if only.is_none_or(|section| section == Section::Bench) {
-        orbe_scene::read(&Files::disk(), scene)
+        orbe_scene::read_unbuilt(&Files::disk(), scene)
+            .ok()
+            .and_then(Result::ok)
             .map(|netlist| orbe_session::not_checked(&netlist))
             .unwrap_or_default()
     } else {
@@ -163,12 +166,28 @@ pub(crate) fn sheet(
             let at = text.as_str()[start..]
                 .find("\n\n")
                 .map_or(text.as_str().len(), |n| start + n + 2);
-            let link = format!("![{}](<{}>)\n\n", picture.title, picture.file.display());
+            let file = linked(&picture.file, out);
+            let link = format!("![{}](<{}>)\n\n", picture.title, file.display());
             text.insert_str(at, &link);
         }
     }
+    if let Some(file) = out {
+        return crate::out::to_file(&text, file);
+    }
     crate::out::text(&text);
     ExitCode::SUCCESS
+}
+
+/// The path that links `picture` from the sheet. A sheet written to `out` links from its folder.
+fn linked(picture: &Path, out: Option<&Path>) -> PathBuf {
+    let folder = out.and_then(Path::parent);
+    let Some(folder) = folder.filter(|folder| !folder.as_os_str().is_empty()) else {
+        return picture.to_path_buf();
+    };
+    match (picture.canonicalize(), folder.canonicalize()) {
+        (Ok(real), Ok(folder)) => orbe_session::test::shown(&real, &folder),
+        _ => picture.to_path_buf(),
+    }
 }
 
 /// Draws the pictures of `sections` at rest into `folder`: the layout from the viewer's 3D
@@ -228,6 +247,7 @@ fn draw(
         let file = folder.join(name);
         std::fs::write(&file, &picture.png)
             .map_err(|error| format!("cannot write `{}`: {error}", file.display()))?;
+        crate::log::picture(&file);
         drawn.push(Picture {
             section,
             title,
@@ -442,7 +462,11 @@ fn wiring_text(text: &mut Text, sheet: &Sheet) {
     let _ = writeln!(text, "| Part | Where |");
     let _ = writeln!(text, "| --- | --- |");
     for placed in &sheet.placed {
-        let _ = writeln!(text, "| `{}` | {} |", placed.r#ref, place_text(&placed.at));
+        let marks = (placed.marks.iter())
+            .map(|mark| format!("; {} is the {}", mark.pin, mark.mark))
+            .collect::<String>();
+        let place = place_text(&placed.at);
+        let _ = writeln!(text, "| `{}` | {place}{marks} |", placed.r#ref);
     }
     text.push_str("\n");
     let (wires, touching) = sheet.split_wires();

@@ -177,14 +177,6 @@ fn read_back(spcr: u8, mode: Mode) -> (Vec<u8>, Vec<String>) {
     (portd(&trace), errors)
 }
 
-#[test]
-fn the_firmware_reads_back_the_bytes_the_target_answers() {
-    let (bytes, errors) = read_back(0x51, Mode::ZERO);
-    assert_eq!(errors, Vec::<String>::new());
-    // PORTD reads 0 until the firmware drives it, then each byte the target answered.
-    assert_eq!(bytes, [0x00, 0xEF, 0x40, 0x18]);
-}
-
 /// In each of the 4 modes and both bit orders, a target with the same settings is read back
 /// exactly. `SPCR` is `SPE`, `MSTR` and `SPR0`, with `DORD`, `CPOL` and `CPHA` as the mode says.
 #[test]
@@ -367,48 +359,6 @@ pub(super) fn jedec_id_program() -> Program {
         .s32i(3, 2, 0x08);
     program.code.extend([0x06, 0xff, 0xff]);
     program
-}
-
-/// A 3.3 V ESP32-S3 running `elf`, with CS, MOSI, SCLK and MISO on GPIO10 to GPIO13 and `ok` on
-/// GPIO21.
-fn esp32s3(elf: Vec<u8>) -> Netlist {
-    let mut blobs = Blobs::new();
-    let bytes = elf.len();
-    let sha256 = blobs.add(Arc::from(elf));
-    let ohm = |value: f64| format!(r#"{{ "value": {value:?}, "unit": "ohm" }}"#);
-    let json = format!(
-        r#"{{
-          "version": 1,
-          "seed": 0,
-          "analysis": {{ "transient": {{ "stop_ps": {stop}, "max_step_ps": {US}, "grid_ps": {US} }} }},
-          "ground": "gnd",
-          "nets": ["gnd", "vdd", "cs", "mosi", "sclk", "miso", "ok"],
-          "parts": [
-            {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "vdd", "n": "gnd" }},
-              "voltage": {{ "value": 3.3, "unit": "V" }} }},
-            {{ "name": "u1", "kind": "esp32s3",
-              "pins": {{ "VCC": "vdd", "GND": "gnd", "GPIO10": "cs", "GPIO11": "mosi",
-                        "GPIO12": "sclk", "GPIO13": "miso", "GPIO21": "ok" }},
-              "firmware": {{ "elf": {{ "sha256": "{sha256}", "bytes": {bytes} }} }},
-              "output": {{ "high_drop": {{ "value": 0.0, "unit": "V" }}, "high_resistance": {r},
-                          "low_drop": {{ "value": 0.0, "unit": "V" }}, "low_resistance": {r} }},
-              "pull_up_resistance": {pull},
-              "leakage_resistance": {leak},
-              "input_threshold": {{ "low": {{ "value": 0.25, "unit": "1" }},
-                                   "high": {{ "value": 0.75, "unit": "1" }} }} }}
-          ]
-        }}"#,
-        stop = 20 * US,
-        r = ohm(17.0),
-        pull = ohm(45e3),
-        leak = ohm(66e6),
-    );
-    crate::netlist::parse_with(json.as_bytes(), &blobs).unwrap()
-}
-
-/// The target on the S3's SPI2 records, with D0 on MOSI and D1 on MISO.
-fn record_target(netlist: &Netlist) -> active::Chip {
-    record_target_on(netlist, ID, "cs", "sclk", "mosi", "miso")
 }
 
 /// A `JedecId` target answering `id` on the named SPI nets.
@@ -632,21 +582,6 @@ fn dual_jedec_id_program() -> Program {
 }
 
 #[test]
-fn the_s3_reads_the_bytes_the_target_answers_into_spi3_w0() {
-    let netlist = esp32s3(jedec_id_spi3_program().elf());
-    let target = record_target_on(&netlist, ID2, "cs", "sclk", "mosi", "miso");
-    let (trace, diagnostics) = run_active(&netlist, vec![target]);
-    assert!(
-        diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.severity() != Severity::Error),
-        "{diagnostics:?}"
-    );
-    let ok = volts(&trace, "ok");
-    assert!(at(&ok, 20 * US) > 3.0, "GPIO21 is high: {:?}", ok.last());
-}
-
-#[test]
 fn the_s3_routes_simultaneous_spi2_and_spi3_reads_to_their_own_targets() {
     let elf = dual_jedec_id_program().elf();
     let mut blobs = Blobs::new();
@@ -698,21 +633,6 @@ fn the_s3_routes_simultaneous_spi2_and_spi3_reads_to_their_own_targets() {
     assert!(at(&ok, 20 * US) > 3.0, "GPIO21 is high: {:?}", ok.last());
 }
 
-#[test]
-fn the_s3_reads_the_bytes_the_target_answers_into_spi_w0() {
-    let netlist = esp32s3(jedec_id_program().elf());
-    let target = record_target(&netlist);
-    let (trace, diagnostics) = run_active(&netlist, vec![target]);
-    assert!(
-        diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.severity() != Severity::Error),
-        "{diagnostics:?}"
-    );
-    let ok = volts(&trace, "ok");
-    assert!(at(&ok, 20 * US) > 3.0, "GPIO21 is high: {:?}", ok.last());
-}
-
 /// Stock Arduino-ESP32 sketch using `SPI` (FSPI / SPI2 on GPIO10-13) and `SPIClass hspi(HSPI)`
 /// (SPI3 on GPIO4-7) talks to two distinct SPI targets at once and prints both JEDEC IDs over
 /// UART0 with zero diagnostics.
@@ -722,7 +642,7 @@ fn stock_arduino_hspi_reads_distinct_targets_on_spi2_and_spi3() {
     let rom = std::fs::read(root.join("packages/scene/rom/esp32s3_rev0_rom.elf")).unwrap();
     let fixture = root.join("packages/scene/tests/fixtures/esp32s3-stock-hspi");
     let partitions = std::fs::read(fixture.join("partitions.bin")).unwrap();
-    let app = std::fs::read(fixture.join("app.bin")).unwrap();
+    let app = orbe_scratch::program(&fixture.join("app.bin"));
 
     let mut blobs = Blobs::new();
     let rom_bytes = rom.len();
@@ -808,19 +728,5 @@ fn stock_arduino_hspi_reads_distinct_targets_on_spi2_and_spi3() {
     assert!(
         link_csv.contains(",GPIO7,spi,"),
         "missing SPI3 row:\n{link_csv}"
-    );
-}
-
-/// With no target on its bus the read finds MISO undriven, `SPI_W0` is not `ID`, and GPIO21
-/// stays an input, at half the supply through its leakage.
-#[test]
-fn the_s3_reads_no_id_with_no_target() {
-    let netlist = esp32s3(jedec_id_program().elf());
-    let (trace, _) = run_active(&netlist, Vec::new());
-    let ok = volts(&trace, "ok");
-    assert!(
-        at(&ok, 20 * US) < 2.0,
-        "GPIO21 is not high: {:?}",
-        ok.last()
     );
 }

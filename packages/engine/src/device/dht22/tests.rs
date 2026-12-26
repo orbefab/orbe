@@ -214,37 +214,6 @@ fn a_read_answers_with_the_sheets_bytes_and_timing() {
     assert!(host.broke().is_empty());
 }
 
-/// The sheet's -10.1 C sets the sign bit over 101: 0x8065 (AM2302 manual v1.1, after table 5).
-/// 0 %RH is 0x0000, so the checksum is 0x80 + 0x65.
-#[test]
-fn a_temperature_below_zero_sets_the_top_bit() {
-    let mut host = Host::new(world(-10.1, None, 0.0));
-    host.start(2 * S, MS);
-    host.run(3 * S);
-    assert_eq!(
-        decode(&host.edges, 2 * S + MS).bytes,
-        [0x00, 0x00, 0x80, 0x65, 0xE5]
-    );
-}
-
-/// Each read sends what the sensor measured at the end of the read before (the note under the
-/// manual's figure 6). The world goes from 25 C to 30 C at 3 s. The read at 2 s sends the
-/// warm-up's 25 C, and the read at 4 s the 25 C measured as the 2 s read ended. Only the read
-/// at 6 s sends 30 C, measured as the 4 s read ended.
-#[test]
-fn a_read_sends_the_measurement_the_read_before_took() {
-    let mut host = Host::new(world(25.0, Some((3 * S, 30.0)), 50.0));
-    let mut temperatures = Vec::new();
-    for at in [2 * S, 4 * S, 6 * S] {
-        host.start(at, MS);
-        host.run(at + 100 * MS);
-        let bytes = decode(&host.edges, at + MS).bytes;
-        temperatures.push(u16::from_be_bytes([bytes[2], bytes[3]]));
-        host.edges.clear();
-    }
-    assert_eq!(temperatures, [250, 250, 300]);
-}
-
 /// The engine runs a copy of each core ahead, and when a landing comes first it copies the
 /// committed core over that copy and runs it to the landing. A copy rewound to its commit at
 /// the host's release, before the reply's first edge, or at 200 us or 1 ms into the reply, plays

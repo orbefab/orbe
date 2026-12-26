@@ -4,7 +4,7 @@
 
 ## Facts
 
-Copy every hole from `orbe facts`, never from memory or from `scene.jsonc`.
+Copy every hole from `orbe facts`, never from memory or from `scene.jsonc`. `orbe facts --out facts.txt` writes them whole.
 
 ```console
 $ orbe facts

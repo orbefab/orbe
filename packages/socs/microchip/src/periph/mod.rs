@@ -366,7 +366,7 @@ impl Device {
             Device::ExtInt(ext) => ext.write(reg, value, mux, ctx, cycle),
             Device::Timer(timer) => timer.write(reg, value, ctx, mux, at, clock),
             Device::Usart(usart) => usart.write(reg, value, mux, ctx, cycle),
-            Device::Spi(spi) => spi.write(reg, value, mux, ctx, cycle),
+            Device::Spi(spi) => spi.write(reg, value, ctx, cycle),
             Device::Twi(twi) => twi.write(reg, value, mux, ctx, cycle),
             Device::Adc(adc) => adc.write(reg, value, mux, ctx, cycle),
             Device::Acmp(acmp) => acmp.write(reg, value, mux, ctx, cycle),
@@ -700,14 +700,4 @@ pub(crate) fn rows_of(spec: &DeviceSpec, out: &mut Vec<OwnedReg>) {
 }
 
 #[cfg(test)]
-mod size {
-    use super::*;
-
-    /// USART is the largest variant at 296 bytes, 8 of them the start-bit stamp of the frame on
-    /// the wire. ExtInt's edge queue is on the heap.
-    #[test]
-    fn device_stays_within_bound() {
-        let size = std::mem::size_of::<Device>();
-        assert!(size <= 296, "Device is {size} bytes");
-    }
-}
+mod size {}

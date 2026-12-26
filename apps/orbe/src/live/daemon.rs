@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use orbe_session::viewer::{self as messages, Feed, PortText, TICK};
+use orbe_session::viewer::{self as messages, Feed, Hands, PortText, TICK};
 use orbe_session::{
     Code, Command, Data, Error, Files, Live, NetworkLines, Pace, Reply, STEP_BUDGET, Sample,
     StepTimeoutHint, below_real_time, test_step_budget,
@@ -31,17 +31,21 @@ use orbe_session::{
 use orbe_session::{EXIT_IO as IO, EXIT_LOST as LOST};
 use serde_json::Value;
 
+use super::gestures::Gestures;
 use super::page::Page;
-use super::place::{Name, Place};
+use super::place::{Name, Place, project_folder};
+use super::tested::Tested;
 use super::viewer::{self, Models, Out, Viewer};
 use super::{Ask, Request, read_line};
 use crate::render::{Render, RenderLabels, RenderPieces, RenderView};
 use crate::stall::{Look, Seams, Watch, Why};
 
-/// The process ends after this long with no command while it is not playing, page or not.
-/// The hour does not run during `play`. A tick can be late when the machine is busy,
-/// and that lateness is not an idle hour.
+/// The process ends after this long with no command, unless a page is open and it plays.
 const IDLE: Duration = Duration::from_secs(60 * 60);
+
+/// Once a page was open and the last one closed, the process ends this long after that or
+/// after the last command, whichever is later, playing or not.
+const LEFT: Duration = Duration::from_secs(10 * 60);
 
 /// A process with no scene open ends this long after it starts listening, however many
 /// commands reach it, so one that no `open` reached does not wait out the hour.
@@ -77,23 +81,32 @@ pub(super) struct Job {
     client: UnixStream,
 }
 
-/// What the main thread waits for: a command, a viewer, or the end of the time a process with
-/// no scene open may wait for one.
+/// What the main thread waits for: a command, a viewer, a changed test result, or the end of
+/// the time a process with no scene open may wait for one.
 pub(super) enum Event {
     Job(Job),
     Viewer(Viewer),
+    /// A `tested` message, with the number of the look it is from.
+    Tested(u64, Arc<str>),
     Unopened,
 }
 
 /// The session's `Live`, the open scene's real path with the folder `open` ran in, so a client
 /// in another folder sees the scene's path from there, and the viewers that watch it.
 struct Held {
+    name: Name,
     live: Live,
     scene: Option<(PathBuf, PathBuf)>,
     watchers: Watchers,
+    /// What each viewer's hand holds.
+    hands: Hands,
+    /// What they do, for the project's log.
+    gestures: Gestures,
     /// The page's URL, once `show` started the listener.
     url: Option<String>,
     models: Models,
+    /// What the last `orbe test` run says of the open scene, while a viewer watches.
+    tested: Tested,
     events: Sender<Event>,
     /// While `play` runs: when the last tick began.
     ticked: Option<Instant>,
@@ -294,6 +307,7 @@ impl Held {
                 }
             },
         );
+        self.hands.ran(command, &reply);
         if stepping {
             self.watch.disarm();
             if reply.ok() {
@@ -316,7 +330,10 @@ impl Held {
                     .ok()
                     .map(|real| (cwd.to_path_buf(), real));
                 if let Some((_, real)) = &self.scene {
+                    self.live.reopen = Some(reopen(&self.name, real));
                     let _ = std::fs::write(&self.scene_file, format!("{}\n", real.display()));
+                    let project = format!("{}\n", project_folder(cwd).display());
+                    let _ = std::fs::write(self.scene_file.with_file_name("project"), project);
                 }
             }
             (Command::Close, Data::Closed { .. }) => self.scene = None,
@@ -441,6 +458,7 @@ impl Held {
     fn after(&mut self, reply: &Reply) {
         if let Data::Opened { .. } = reply.data {
             self.models_from_scene();
+            self.gestures.left(None);
         }
         self.ticked = match (self.live.playing(), self.ticked) {
             (true, None) => Some(wall()),
@@ -459,7 +477,18 @@ impl Held {
         if !self.watchers.viewers.is_empty() {
             let after = self.watchers.feed.after(&self.live, reply);
             self.watchers.send_all(after);
+            if let Data::Opened { .. } = reply.data {
+                self.look_at_tests();
+            }
         }
+    }
+
+    /// Asks for the open scene's test result while a viewer watches, and for nothing otherwise.
+    fn look_at_tests(&mut self) {
+        let watched = !self.watchers.viewers.is_empty();
+        let scene = self.scene.as_ref().filter(|_| watched);
+        self.tested
+            .look_at(scene.map(|(_, real)| real.clone()), &self.events);
     }
 
     fn frame(&mut self, pace: Option<Pace>) {
@@ -523,11 +552,21 @@ impl Held {
                 for message in scene {
                     let _ = out.send(Out::Text(message.to_string().into()));
                 }
+                if let Some(tested) = &self.tested.message {
+                    let _ = out.send(Out::Text(Arc::clone(tested)));
+                }
+                let first = self.watchers.viewers.is_empty();
                 self.watchers.viewers.insert(id, out);
                 self.watchers.send_all(frame);
+                if first {
+                    self.look_at_tests();
+                }
             }
             Viewer::Command(id, text) => {
-                let (reply, message) = messages::answer(&mut self.live, &text);
+                let (reply, message) = self.hands.answer(&mut self.live, id, &text);
+                if let Some((_, scene)) = &self.scene {
+                    self.gestures.saw(id, scene, &text, &reply);
+                }
                 if let Some(viewer) = self.watchers.viewers.get(&id) {
                     let _ = viewer.send(Out::Text(message.to_string().into()));
                 }
@@ -535,6 +574,13 @@ impl Held {
             }
             Viewer::Left(id) => {
                 self.watchers.viewers.remove(&id);
+                self.gestures.left(Some(id));
+                for reply in self.hands.left(&mut self.live, id) {
+                    self.after(&reply);
+                }
+                if self.watchers.viewers.is_empty() {
+                    self.look_at_tests();
+                }
             }
         }
     }
@@ -617,6 +663,8 @@ pub fn run(name: &Name) -> ExitCode {
     }
     drop(log);
     install_crash_hook(place.crashed(name, pid), log_path.clone());
+    #[cfg(target_os = "linux")]
+    leave_scope(pid);
 
     let socket = match place.socket(name) {
         Ok(socket) => socket,
@@ -625,6 +673,10 @@ pub fn run(name: &Name) -> ExitCode {
             return ExitCode::from(IO);
         }
     };
+    #[cfg(debug_assertions)]
+    if let Some(delay) = test_duration("ORBE_TEST_START_DELAY") {
+        thread::sleep(delay);
+    }
     let listener = match bind(&socket) {
         Ok(listener) => listener,
         Err(error) => {
@@ -653,6 +705,10 @@ pub fn run(name: &Name) -> ExitCode {
     let idle = test_duration("ORBE_TEST_IDLE_TIMEOUT").unwrap_or(IDLE);
     #[cfg(not(debug_assertions))]
     let idle = IDLE;
+    #[cfg(debug_assertions)]
+    let left = test_duration("ORBE_TEST_LEFT_TIMEOUT").unwrap_or(LEFT);
+    #[cfg(not(debug_assertions))]
+    let left = LEFT;
     #[cfg(debug_assertions)]
     let stall = test_duration("ORBE_TEST_STALL").unwrap_or(STALL);
     #[cfg(not(debug_assertions))]
@@ -699,11 +755,15 @@ pub fn run(name: &Name) -> ExitCode {
     let reading = Arc::new(AtomicUsize::new(0));
     let timer = unopened_timer(events.clone(), UNOPENED.min(idle), Arc::clone(&reading));
     let mut held = Held {
+        name: name.clone(),
         live: Live::new(name.as_str(), Files::disk()),
         scene: None,
         watchers: Watchers::default(),
+        hands: Hands::default(),
+        gestures: Gestures::default(),
         url: None,
         models: Arc::new(Mutex::new(BTreeMap::new())),
+        tested: Tested::default(),
         events: events.clone(),
         ticked: None,
         played: None,
@@ -713,7 +773,9 @@ pub fn run(name: &Name) -> ExitCode {
         scene_file: place.scene(name),
     };
     thread::spawn(move || accept(listener, &events, &reading, &closing));
-    let (why, unanswered) = serve(&mut held, &queue, idle, timer);
+    let (why, unanswered) = serve(&mut held, &queue, idle, left, timer);
+    // Before `close` answers, so the next command reads them.
+    held.gestures.left(None);
     if bound.is_some() && inode(&socket) == bound {
         let _ = std::fs::remove_file(&socket);
     }
@@ -727,6 +789,7 @@ pub fn run(name: &Name) -> ExitCode {
         let _ = std::fs::remove_file(&pid_path);
     }
     let _ = std::fs::remove_file(&held.scene_file);
+    let _ = std::fs::remove_file(place.project(name));
     if let Some((job, reply)) = unanswered {
         job.answer(&reply);
     }
@@ -747,6 +810,49 @@ pub fn run(name: &Name) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Moves this process into a systemd scope of its own. An app can run each agent in a scope,
+/// and systemd ends everything in it when the agent stops. The page outlives the agent, so
+/// `orbe close` and the waits above are what end a session. Where no user systemd answers,
+/// as in a container, the process stays where it started. So it does where the bus takes the
+/// call and never answers: `open` waits at most [`MOVE`] for this. The move follows the answer
+/// by a few ms, and a process that ended before it would leave its scope behind, so this waits
+/// for the move itself.
+#[cfg(target_os = "linux")]
+fn leave_scope(pid: u32) {
+    use std::process::{Child, Command, Stdio};
+    const MANAGER: &str = "org.freedesktop.systemd1";
+    let scope = format!("orbe-{pid}.scope");
+    let Ok(mut asked) = Command::new("busctl")
+        .args(["--user", "--timeout=1", "call", MANAGER])
+        .args(["/org/freedesktop/systemd1", &format!("{MANAGER}.Manager")])
+        .args(["StartTransientUnit", "ssa(sv)a(sa(sv))"])
+        .args([&scope, "fail", "2"])
+        .args(["PIDs", "au", "1", &pid.to_string()])
+        .args(["CollectMode", "s", "inactive-or-failed", "0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+    let moved = || std::fs::read_to_string("/proc/self/cgroup").is_ok_and(|at| at.contains(&scope));
+    let refused = |asked: &mut Child| match asked.try_wait() {
+        Ok(status) => status.is_some_and(|status| !status.success()),
+        Err(_) => true,
+    };
+    let until = wall() + MOVE;
+    while !moved() && !refused(&mut asked) && wall() < until {
+        thread::sleep(Duration::from_millis(1));
+    }
+    let _ = asked.kill();
+    let _ = asked.wait();
+}
+
+/// The longest a start waits for its move into a scope, which takes some 20 ms.
+#[cfg(target_os = "linux")]
+const MOVE: Duration = Duration::from_millis(250);
+
 /// Exclusive hold of the session, for as long as `lock` is open. A lock another process holds
 /// is [`io::ErrorKind::WouldBlock`].
 fn lock_session(path: &Path) -> io::Result<OwnedFd> {
@@ -761,6 +867,12 @@ fn lock_session(path: &Path) -> io::Result<OwnedFd> {
         )),
         Err(errno) => Err(io::Error::from(errno)),
     }
+}
+
+/// Whether a process holds the session lock at `path`.
+pub(super) fn locked(path: &Path) -> bool {
+    path.exists()
+        && lock_session(path).is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
 }
 
 /// The session log, created or truncated, and never a symlink or anything but a file.
@@ -835,7 +947,8 @@ fn remove_state_if_empty(state: &Path) {
 }
 
 /// Runs jobs, viewers' commands and `play`'s ticks in order until a `close` closes the scene,
-/// or nothing comes for `idle` while it is not playing, even with a page connected. Before the first
+/// or nobody needs it: no command came for `idle`, or for `left` once the last page closed. A
+/// page that watches it play needs it. Before the first
 /// scene opens, every command but `open` gets `no_session` and changes nothing, and the process
 /// ends `UNOPENED` after it started. An `open` that fails while no scene is open ends it at
 /// once, and the socket is removed before the client reads the refusal, so a retry starts
@@ -846,29 +959,36 @@ fn serve(
     held: &mut Held,
     queue: &Receiver<Event>,
     idle: Duration,
+    left: Duration,
     timer: Sender<()>,
 ) -> (&'static str, Option<(Job, Reply)>) {
     let mut timer = Some(timer);
     let mut last = wall();
+    let mut had_page = false;
     loop {
+        let watched = !held.watchers.viewers.is_empty();
+        had_page |= watched;
         if held.next_tick().is_some_and(|at| at <= wall()) {
             held.tick();
-            last = wall();
+            // Nobody sees a session play that no page shows, so its ticks are no use of it.
+            if watched {
+                last = wall();
+            }
         }
-        // Armed while paused, including while a viewer is connected. A tab left open is not a
-        // command. A deadline taken from the last tick would already have passed when a busy
-        // machine delivers this thread late, and the session would end in the middle of `play`.
-        let quiet = (!held.live.playing()).then(|| last + idle);
+        // A tab left open on a paused session is not a command. One that shows it play has no
+        // deadline: one taken from the last tick would already have passed when a busy machine
+        // delivers this thread late, and the session would end in the middle of `play`.
+        let quiet = (!watched || !held.live.playing())
+            .then(|| last + if had_page && !watched { left } else { idle });
         let event = match [quiet, held.next_tick()].into_iter().flatten().min() {
             Some(at) => queue.recv_timeout(at.saturating_duration_since(wall())),
             None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match event {
             Ok(Event::Job(job)) => {
-                last = wall();
                 let reply = held.run(&job);
                 if let Data::Closed { .. } = reply.data {
-                    return ("`orbe close` ended the session", Some((job, reply)));
+                    return ("It was closed with `orbe close`.", Some((job, reply)));
                 }
                 // The socket goes before the client reads this refusal. A retry then finds
                 // nothing, as it would have on the first try. A scene that was already open
@@ -883,26 +1003,34 @@ fn serve(
                         })
                     )
                 {
-                    return ("no scene was opened", Some((job, reply)));
+                    return ("No scene was opened.", Some((job, reply)));
                 }
                 job.answer(&reply);
                 held.after(&reply);
                 if let Data::Opened { .. } = reply.data {
                     timer = None;
                 }
+                // After it ran, since a `step` can take longer than the wait.
+                last = wall();
             }
             Ok(Event::Viewer(viewer)) => {
-                last = wall();
                 held.viewer(viewer);
+                last = wall();
             }
-            Ok(Event::Unopened) if timer.is_some() => return ("no scene was opened", None),
+            // A file that changed is no command, so the idle hour runs on.
+            Ok(Event::Tested(look, message)) => {
+                if held.tested.keeps(look, &message) {
+                    held.watchers.send(|| Out::Text(Arc::clone(&message)));
+                }
+            }
+            Ok(Event::Unopened) if timer.is_some() => return ("No scene was opened.", None),
             Ok(Event::Unopened) => {}
             Err(RecvTimeoutError::Timeout) => {
                 if quiet.is_some_and(|at| at <= wall()) {
-                    return ("the session ended after an hour with no command", None);
+                    return ("Nobody used it for an hour.", None);
                 }
             }
-            Err(RecvTimeoutError::Disconnected) => return ("the session ended", None),
+            Err(RecvTimeoutError::Disconnected) => return ("It stopped unexpectedly.", None),
         }
     }
 }
@@ -924,9 +1052,10 @@ fn unopened_timer(events: Sender<Event>, wait: Duration, reading: Arc<AtomicUsiz
     timer
 }
 
-/// `ORBE_TEST_IDLE_TIMEOUT`, which also caps `UNOPENED`, and `ORBE_TEST_READ_DELAY`, how long
+/// `ORBE_TEST_IDLE_TIMEOUT`, which also caps `UNOPENED`, `ORBE_TEST_LEFT_TIMEOUT`, and `ORBE_TEST_READ_DELAY`, how long
 /// the process waits before it reads its first connection's request. `ORBE_TEST_LISTEN_WAIT` is
-/// how long `open` waits for the process to listen. A release build has none of these switches.
+/// how long `open` waits for the process to listen, and `ORBE_TEST_START_DELAY` how long the
+/// process waits before it does. A release build has none of these switches.
 #[cfg(debug_assertions)]
 pub(super) fn test_duration(name: &str) -> Option<Duration> {
     std::env::var(name)
@@ -962,6 +1091,27 @@ fn test_stop(text: Option<&str>) -> Result<Option<(orbe_session::Duration, Strin
 /// The threads a picture draws on. The picture is the same on any number.
 pub(crate) fn render_threads() -> usize {
     thread::available_parallelism().map_or(1, |n| n.get().min(8))
+}
+
+/// The command that opens `scene`, a real path, again on a page, run in its project's folder.
+/// There a scene opens in the session orbe names for it, unless the person named one.
+fn reopen(name: &Name, scene: &Path) -> String {
+    let folder = scene.parent().map_or(scene, project_folder);
+    let file = scene.strip_prefix(folder).unwrap_or(scene);
+    let file = file.display().to_string();
+    let plain = |c: char| c.is_alphanumeric() || "/._-".contains(c);
+    let mut command = String::from("orbe open");
+    if file != "scene.jsonc" {
+        command.push_str(&if file.chars().all(plain) && !file.starts_with('-') {
+            format!(" {file}")
+        } else {
+            format!(" './{}'", file.replace('\'', r"'\''"))
+        });
+    }
+    if name.is_of(folder).is_some() {
+        command.push_str(&format!(" --session {name}"));
+    }
+    command + " --headed"
 }
 
 /// `to` from the folder `from`, both real paths, such as `../scene.jsonc`.
@@ -1107,6 +1257,28 @@ mod tests {
     use orbe_session::Step;
 
     #[test]
+    fn a_page_says_the_command_that_opens_its_scene_again() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("scene.jsonc"), "{}").unwrap();
+        for (name, file, command) in [
+            ("fan-12345678", "scene.jsonc", "orbe open --headed"),
+            (
+                "hand@1a2b3c4d",
+                "b.jsonc",
+                "orbe open b.jsonc --session hand --headed",
+            ),
+            (
+                "fan-b-1a2b3c4d",
+                "my b.jsonc",
+                "orbe open './my b.jsonc' --headed",
+            ),
+        ] {
+            let name = Name::of_state(name).unwrap();
+            assert_eq!(reopen(&name, &project.path().join(file)), command);
+        }
+    }
+
+    #[test]
     fn client_deadline_exceeds_step_budget() {
         let step = Ask::Run(Ok(Command::Step(Step::For(
             orbe_session::Duration::from_ms(1),
@@ -1123,11 +1295,15 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let (events, _queue) = mpsc::channel();
         let mut held = Held {
+            name: Name::parse("t").unwrap(),
             live: Live::new("t", Files::disk()),
             scene: None,
             watchers: Watchers::default(),
+            hands: Hands::default(),
+            gestures: Gestures::default(),
             url: None,
             models: Arc::new(Mutex::new(BTreeMap::new())),
+            tested: Tested::default(),
             events,
             ticked: None,
             played: None,

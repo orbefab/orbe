@@ -8,8 +8,10 @@
 //! `orbe show` asks the process for a viewer's URL and opens it in the default browser.
 
 mod daemon;
+mod gestures;
 mod page;
 mod place;
+mod tested;
 mod viewer;
 
 use std::fs;
@@ -29,6 +31,7 @@ use orbe_session::{Code, Command, Data, Error, Reading, Reply, Show, Spec, State
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub(crate) use place::pid_alive;
 use place::{Name, Place};
 
 use crate::render::Render;
@@ -60,9 +63,10 @@ enum Ask {
 /// The longest line either side reads.
 const LINE: u64 = 2 << 20;
 
-/// `open` waits this long for a process it started to listen, polling every `POLL`. A process
-/// that starts and never listens would otherwise hang the command.
-const LISTEN: Duration = Duration::from_secs(2);
+/// `open` waits this long for a process it started to listen, polling every `POLL`. A start
+/// takes some 20 ms, and seconds when a busy disk has to hand over the program first. A process
+/// that ends is seen at the next poll. One that never listens would otherwise hang the command.
+const LISTEN: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(10);
 
 /// How many times `open` reaches a process, when the one it reached ended before it answered.
@@ -108,7 +112,7 @@ pub(crate) fn broken_pipe(info: &std::panic::PanicHookInfo<'_>) -> bool {
 
 /// `orbe daemon --session <name>`.
 pub fn daemon(session: &str) -> ExitCode {
-    match Name::parse(session) {
+    match Name::of_state(session) {
         Ok(name) => daemon::run(&name),
         Err(message) => {
             eprintln!("error[usage]: {message}");
@@ -353,6 +357,9 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
         _ => return Err("`--out` writes a screen or the serial text".into()),
     };
     fs::write(file, bytes).map_err(|error| format!("cannot write `{shown}`: {error}"))?;
+    if matches!(reply.data, Data::Got(_)) {
+        crate::log::picture(file);
+    }
     Ok(format!("{shown}, {what}"))
 }
 
@@ -370,13 +377,16 @@ enum Answer {
 /// What `close --all` closed, and the sessions of other projects it left open.
 struct Closed {
     closed: Vec<Result<Done, Refusal>>,
-    others: Vec<Name>,
+    /// Each with the project folder its name counts in, when a person gave it.
+    others: Vec<(Name, Option<String>)>,
 }
 
 /// `orbe render [--view ...] [--focus @ref] [--labels ...] [--pieces ...] [--out <file>]`.
 pub fn render(session: Option<&str>, mut ask: Render, json: bool) -> ExitCode {
+    let mut out = PathBuf::new();
     let rendered = Client::new(session, None).and_then(|client| {
         ask.out = Path::new(&client.cwd).join(&ask.out);
+        out.clone_from(&ask.out);
         match client.find()? {
             Found::Listening(stream) => client.send(stream, Ask::Render(ask)),
             Found::Missing => Err(client.no_session()),
@@ -385,6 +395,9 @@ pub fn render(session: Option<&str>, mut ask: Render, json: bool) -> ExitCode {
     });
     match rendered {
         Ok(reply) => {
+            if reply.ok() {
+                crate::log::picture(&out);
+            }
             if json {
                 print_json(&reply.json());
             } else if reply.ok() {
@@ -665,10 +678,7 @@ enum Found {
 fn last_opened(place: &Place, project: &Name) -> Option<Name> {
     let text = fs::read_to_string(place.state(project).join("last")).ok()?;
     let name = Name::parse(text.trim()).ok()?;
-    place
-        .read_pid(&name)
-        .is_some_and(place::pid_alive)
-        .then_some(name)
+    place.runs(&name).then_some(name)
 }
 
 /// One session, as this shell names it.
@@ -728,6 +738,7 @@ impl Client {
             })?;
             let place = Place::find()
                 .map_err(|(message, hint)| refusal(name.as_str(), Code::IoError, message, hint))?;
+            let name = place.given(name, Path::new(&cwd), opening.filter(|s| !s.is_empty()));
             return Client::named(name, flag.is_some(), place, cwd);
         }
         let project = Name::default_for(Path::new(&cwd), None);
@@ -805,7 +816,7 @@ impl Client {
         names
             .into_iter()
             .filter(|name| name != &self.name)
-            .filter(|name| self.place.read_pid(name).is_some_and(place::pid_alive))
+            .filter(|name| self.place.runs(name))
             .filter(|name| self.in_project(name, &project) == Some(true))
             .collect()
     }
@@ -820,8 +831,12 @@ impl Client {
 
     /// Whether the scene session `name` runs is in the project at `project`: the project
     /// folder found above the scene is that one. A project nested in another, with its own
-    /// `orbe.jsonc`, is a project apart. `None` when the session names no scene.
+    /// `orbe.jsonc`, is a project apart. `None` when the session names no scene. A session a
+    /// person named is in the project its name counts in, whichever scene it runs.
     fn in_project(&self, name: &Name, project: &Path) -> Option<bool> {
+        if let Some(ours) = name.is_of(project) {
+            return Some(ours);
+        }
         let scene = fs::read_to_string(self.place.scene(name)).ok()?;
         let scene = Path::new(scene.trim_end_matches('\n'));
         let folder = place::project_folder(scene.parent()?);
@@ -1025,7 +1040,7 @@ impl Client {
         self.refuse_bad_log()?;
         let spawned = std::env::current_exe().and_then(|exe| {
             std::process::Command::new(exe)
-                .args(["daemon", &format!("--session={}", self.name)])
+                .args(["daemon", &format!("--session={}", self.name.state())])
                 .current_dir("/")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -1059,6 +1074,10 @@ impl Client {
             }
             if let Ok(Found::Listening(stream)) = self.find() {
                 return Ok(stream);
+            }
+            // The process that held the lock ended before it listened, so `open` starts again.
+            if lost && !daemon::locked(&self.place.lock(&self.name)) {
+                return Err(self.no_session());
             }
             std::thread::sleep(POLL);
         }
@@ -1253,14 +1272,29 @@ impl Client {
     }
 
     fn no_session(&self) -> Refusal {
+        let mut message = format!("no session `{}` is running", self.name);
+        let mut hint = self.open_hint("to start it");
+        let elsewhere = self.elsewhere();
+        if !elsewhere.is_empty() {
+            let folders = elsewhere.join(" and ");
+            message.push_str(&format!(" in this project; one runs in {folders}"));
+            let open = self.open_hint("to start one here");
+            hint = format!("run the command there to reach it, or {open}");
+        }
         Refusal {
             at: Some((0, State::Closed)),
-            ..self.refuse(
-                Code::NoSession,
-                format!("no session `{}` is running", self.name),
-                self.open_hint("to start it"),
-            )
+            ..self.refuse(Code::NoSession, message, hint)
         }
+    }
+
+    /// The folders of the other projects where a session of this name runs.
+    fn elsewhere(&self) -> Vec<String> {
+        let names = self.place.names().unwrap_or_default().into_iter();
+        names
+            .filter(|name| name.as_str() == self.name.as_str() && name != &self.name)
+            .filter(|name| self.place.runs(name))
+            .filter_map(|name| self.place.project_of(&name))
+            .collect()
     }
 
     /// A process that is alive and did not answer within `waited`. A run that finishes no slice
@@ -1426,6 +1460,7 @@ impl Client {
             self.place.log(&self.name),
             self.place.version(&self.name),
             self.place.scene(&self.name),
+            self.place.project(&self.name),
             self.place.lock(&self.name),
         ] {
             if let Err(error) = fs::remove_file(&path)
@@ -1556,8 +1591,13 @@ impl Client {
         let project = self.project_dir();
         let (ours, others): (Vec<Name>, Vec<Name>) = names.into_iter().partition(|name| {
             let elsewhere = self.in_project(name, &project) == Some(false);
-            !elsewhere || !self.place.read_pid(name).is_some_and(place::pid_alive)
+            !elsewhere || !self.place.runs(name)
         });
+        let with_folder = |name: Name| {
+            let folder = self.place.project_of(&name);
+            (name, folder)
+        };
+        let others = others.into_iter().map(with_folder).collect();
         let closed = ours
             .into_iter()
             .map(|name| {
@@ -1586,7 +1626,7 @@ fn arm_ctrlc(stream: &UnixStream) {
         let _ = ctrlc::set_handler(|| {
             static PRESSED: AtomicBool = AtomicBool::new(false);
             if PRESSED.swap(true, Ordering::Relaxed) {
-                std::process::exit(130);
+                std::process::exit(i32::from(crate::log::end(130)));
             }
             if let Ok(slot) = HANGUP.lock()
                 && let Some(stream) = slot.as_ref()
@@ -1651,8 +1691,8 @@ fn read_reply(
     }
 }
 
-/// `LISTEN`, or `ORBE_TEST_LISTEN_WAIT` in a debug build, for a test on a machine too busy to
-/// start a process in that time.
+/// `LISTEN`, or `ORBE_TEST_LISTEN_WAIT` in a debug build, for a test of a process that never
+/// listens.
 fn listen_wait() -> Duration {
     #[cfg(debug_assertions)]
     if let Some(wait) = daemon::test_duration("ORBE_TEST_LISTEN_WAIT") {
@@ -1696,7 +1736,7 @@ fn what_is(meta: &fs::Metadata) -> (&'static str, &'static str) {
 
 fn print_all(all: &Closed, json: bool) -> ExitCode {
     let closed = &all.closed;
-    let others: Vec<&str> = all.others.iter().map(Name::as_str).collect();
+    let others: Vec<&str> = all.others.iter().map(|(name, _)| name.as_str()).collect();
     let exit = closed
         .iter()
         .map(|c| c.as_ref().map_or_else(Refusal::exit, Done::exit))
@@ -1727,10 +1767,17 @@ fn print_all(all: &Closed, json: bool) -> ExitCode {
             }
         }
     }
-    if let Some(first) = others.first() {
+    if let Some((first, folder)) = all.others.first() {
+        let listed = all.others.iter().map(|(name, folder)| match folder {
+            Some(folder) => format!("{name} ({folder})"),
+            None => name.to_string(),
+        });
+        let listed: Vec<String> = listed.collect();
+        let at = folder.as_ref().map(|folder| format!(" in {folder}"));
         println!(
-            "still open in other projects: {}; close one with `orbe close --session {first}`",
-            others.join(", ")
+            "still open in other projects: {}; close one with `orbe close --session {first}`{}",
+            listed.join(", "),
+            at.unwrap_or_default()
         );
     }
     ExitCode::from(exit)

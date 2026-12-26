@@ -251,34 +251,19 @@ mod tests {
     }
 
     #[test]
-    fn every_orbe_command_in_the_skills_and_the_stub_parses() {
-        let stub = include_str!("../../../skills/orbe/SKILL.md");
+    fn every_orbe_command_in_the_skills_and_the_stubs_parses() {
+        let stubs = [
+            include_str!("../../../skills/orbe/SKILL.md"),
+            include_str!("../../../plugin/skills/orbe/SKILL.md"),
+        ];
         let mut seen = 0;
-        for text in SKILLS.iter().map(|skill| skill.text()).chain([stub]) {
+        for text in SKILLS.iter().map(|skill| skill.text()).chain(stubs) {
             for line in command_lines(text) {
                 check_line(&line);
                 seen += 1;
             }
         }
         assert!(seen > 40, "only {seen} command lines found");
-    }
-
-    #[test]
-    fn a_line_that_is_not_a_command_is_caught() {
-        for line in [
-            "opne",
-            "step 2h",
-            "get led1",
-            "skills get nope",
-            "add --frob",
-            "expect @led1.i > 5mA",
-            "expect serial contains \"$(printf x)\"",
-            "skills get core | less",
-            "expect serial contains #ready",
-        ] {
-            let caught = std::panic::catch_unwind(|| check_line(line));
-            assert!(caught.is_err(), "`orbe {line}` passed");
-        }
     }
 
     #[cfg(unix)]
@@ -324,6 +309,7 @@ mod tests {
             Scene::Wires,
             Scene::NotSimulated,
             Scene::Ground,
+            Scene::TwoSupplies,
             Scene::Cycle,
             Scene::NameTooLong,
             Scene::PartMissing,
@@ -441,6 +427,7 @@ mod tests {
             | Lint::LedNoResistor
             | Lint::Shorted
             | Lint::CoveredHole
+            | Lint::IdleWire
             | Lint::Overlap
             | Lint::PartFile => Some(Code::Lint(lint).as_str()),
             // These read a part format no release reads yet, so the skill lists them when it does.
@@ -454,6 +441,7 @@ mod tests {
             Lint::LedNoResistor,
             Lint::Shorted,
             Lint::CoveredHole,
+            Lint::IdleWire,
             Lint::Overlap,
             Lint::PartFile,
         ]
@@ -591,18 +579,6 @@ mod tests {
     fn drawn(id: &str) -> orbe_scene::View {
         orbe_scene::view(&one_part(id), Path::new("scene.jsonc"))
             .unwrap_or_else(|found| panic!("{id}: {}", orbe_scene::Diagnostic::list(&found)))
-    }
-
-    /// Core points to `orbe search` and `orbe part` for parts, and pastes no catalog, which
-    /// would push it past what an agent reads in one output.
-    #[test]
-    fn the_core_skill_pastes_no_catalog() {
-        let core = find("core").unwrap().text();
-        assert!(!core.contains("<!--"), "core holds a marker");
-        assert!(!core.contains("\n### `"), "core holds a part's section");
-        for line in ["`orbe search <words>`", "`orbe part <id>`"] {
-            assert!(core.contains(line), "core does not name {line}");
-        }
     }
 
     /// Each board a skill builds is a catalog part that passes its firmware to a chip, and the

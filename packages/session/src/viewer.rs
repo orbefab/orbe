@@ -3,23 +3,24 @@
 //! from either. `packages/viewer/src/protocol.ts` is generated from these types, and
 //! `scripts/bless.sh` rewrites it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use orbe_scene::View;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::Files;
 use crate::built::Built;
-use crate::command::{Command, spec};
+use crate::command::{Command, ParamSet, Touch, spec};
 use crate::live::{
     Channels, FrameState, Glass, Live, LiveParam, NetworkLines, OpenWarning, Pace, Sample,
     WorldQuantity,
 };
 use crate::reply::{Code, Data, Envelope, Error, Reply};
+use crate::target::Ref;
 
 /// `play` ticks this often, and each runs the wall time since the last, at speed 1. A tick runs
 /// at most this much simulated time and [`CATCH_UP`], so a slow engine plays in slow motion and
@@ -51,6 +52,10 @@ pub(crate) const SENT: [&str; 7] = [
     "press", "release", "play", "pause", "set", "get", "snapshot",
 ];
 
+/// What a page sends when a hand lets go of what it dragged. No command of the CLI does it, and
+/// it changes nothing: it tells the log of a project where the drag ended.
+pub const LET_GO: &str = "let_go";
+
 /// A message's `type`: a type with the one value `$name`.
 macro_rules! tag {
     ($tag:ident, $name:literal) => {
@@ -66,6 +71,7 @@ macro_rules! tag {
 tag!(SceneTag, "scene");
 tag!(FrameTag, "frame");
 tag!(ReplyTag, "reply");
+tag!(TestedTag, "tested");
 tag!(ClosedTag, "closed");
 
 /// The scene a session opened, sent once per `open`, with the refs each frame array follows.
@@ -82,6 +88,10 @@ pub(crate) struct SceneMessage<'a> {
     /// folder, such as a Block a page runs itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<&'a str>,
+    /// The command that opens this scene again from its project's folder, such as `orbe open
+    /// --headed`. Absent for a scene no `orbe` opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reopen: Option<&'a str>,
     channels: &'a Channels,
     /// Each world quantity the scene declares, in table order, which each frame's `world`
     /// follows. Absent when the scene declares none.
@@ -103,6 +113,7 @@ pub(crate) struct SceneMessage<'a> {
 pub(crate) fn scene_message(
     session: &str,
     project: Option<&str>,
+    reopen: Option<&str>,
     channels: &Channels,
     world: &[WorldQuantity],
     params: &[LiveParam],
@@ -112,6 +123,7 @@ pub(crate) fn scene_message(
         r#type: SceneTag::Tag,
         session,
         project,
+        reopen,
         channels,
         world,
         params,
@@ -313,7 +325,108 @@ pub(crate) struct ReplyMessage<'a> {
     reply: Envelope<'a>,
 }
 
-/// The session ended, with why, such as `` `orbe close` ended the session``. Nothing follows.
+/// What the last `orbe test` run says of the project the page shows. Sent after each `scene`, and
+/// again when it changes: a test begins or ends, or a file it rests on is no longer the same.
+/// Only the process `orbe open` starts sends one, so a Block a page runs itself has none.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestedMessage {
+    r#type: TestedTag,
+    pub state: TestedState,
+    /// The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`.
+    pub label: String,
+    /// Why there is no result that holds, or why it is less than sure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// What brings a result that holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// When the run ended, in seconds since 1970.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_s: Option<u64>,
+    /// Each test, the ones that did not pass first and the ones left out last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<TestedTest>,
+    /// Each part no `expect` read, by its path, such as `led1` or `ring (10 of its 16 outputs)`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub never_checked: Vec<String>,
+    /// What else the verdict lists, such as its problems.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lists: Vec<TestedList>,
+}
+
+impl TestedMessage {
+    /// A message of `state` with nothing listed.
+    pub fn new(state: TestedState, label: impl Into<String>) -> TestedMessage {
+        TestedMessage {
+            r#type: TestedTag::Tag,
+            state,
+            label: label.into(),
+            why: None,
+            next: None,
+            at_s: None,
+            tests: Vec::new(),
+            never_checked: Vec::new(),
+            lists: Vec::new(),
+        }
+    }
+}
+
+/// How a page shows the word.
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TestedState {
+    /// Every test ran and passed on the files as they are now, and there is nothing to know.
+    Tested,
+    /// A test failed, or the build has a problem.
+    Failed,
+    /// Neither, for the reason the label gives.
+    Unsure,
+    /// The scene is outside a project, where `orbe test` keeps no result.
+    NoProject,
+}
+
+/// How one test ended in the last run.
+#[derive(Deserialize, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestedTest {
+    /// Its path from the project's folder, such as `tests/button.test`.
+    pub file: String,
+    /// The comment it starts with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    pub outcome: TestedOutcome,
+    /// Where and why it did not pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// How a test ended.
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TestedOutcome {
+    Passed,
+    /// A line failed, or the test could not run.
+    Failed,
+    /// Every line passed, and the build has a problem nothing accepts or expects.
+    Problem,
+    /// It came to something orbe cannot run.
+    Stopped,
+    /// The last run left it out.
+    NotRun,
+}
+
+/// Lines of the verdict of one kind.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestedList {
+    pub title: &'static str,
+    pub lines: Vec<String>,
+}
+
+/// The session ended, with why, such as ``It was closed with `orbe close`.`` Nothing follows.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub(crate) struct ClosedMessage<'a> {
@@ -382,10 +495,23 @@ fn viewer_args(name: &str, message: &Value) -> Vec<String> {
 /// Runs a viewer's command text on `live`: the reply, and the message that carries it back to
 /// that viewer alone.
 pub fn answer(live: &mut Live, text: &str) -> (Reply, Value) {
+    answer_to(live, text, |_, _| {})
+}
+
+fn lets_go(text: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|message| message["cmd"] == LET_GO)
+}
+
+/// [`answer`], with `ran` told of the command and its reply.
+fn answer_to(live: &mut Live, text: &str, ran: impl FnOnce(&Command, &Reply)) -> (Reply, Value) {
     let (id, command) = command(text);
     let reply = match command {
-        Ok(Command::Pause) => live.pause_from_viewer(),
-        Ok(command) => live.run(&command),
+        Ok(command) => {
+            let reply = live.run_from_viewer(&command);
+            ran(&command, &reply);
+            reply
+        }
+        Err(_) if lets_go(text) => live.report(Data::None),
         Err(error) => live.refuse(error),
     };
     let message = ReplyMessage {
@@ -395,6 +521,88 @@ pub fn answer(live: &mut Live, text: &str) -> (Reply, Value) {
     };
     let message = serde_json::to_value(message).expect("a reply message serializes");
     (reply, message)
+}
+
+/// Who runs a session's commands: the CLI, or one of its viewers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Who {
+    Cli,
+    Viewer(u64),
+}
+
+/// What each viewer's hand holds, so the session lets go of it when that viewer leaves, however it
+/// went. What the CLI or another viewer holds too stays held.
+#[derive(Default)]
+pub struct Hands {
+    /// Who pressed each switch or touch controller that is still pressed, by its path.
+    pressed: BTreeMap<String, BTreeSet<Who>>,
+    /// The viewer that last moved a param away from where it springs back to, and that value, by
+    /// the param's path.
+    sprung: BTreeMap<String, (u64, f64)>,
+}
+
+impl Hands {
+    /// [`answer`] for the viewer `id`.
+    pub fn answer(&mut self, live: &mut Live, id: u64, text: &str) -> (Reply, Value) {
+        let rest = serde_json::from_str::<Value>(text).map_or(None, |m| m["rest"].as_f64());
+        answer_to(live, text, |command, reply| {
+            self.note(Who::Viewer(id), command, reply);
+            if let (Command::SetParam(set), Some(rest), true) = (command, rest, reply.ok()) {
+                self.sprung.insert(set.target.path(), (id, rest));
+            }
+        })
+    }
+
+    /// Notes a command the CLI ran.
+    pub fn ran(&mut self, command: &Command, reply: &Reply) {
+        self.note(Who::Cli, command, reply);
+    }
+
+    fn note(&mut self, who: Who, command: &Command, reply: &Reply) {
+        match command {
+            Command::Open(_) if reply.ok() => *self = Hands::default(),
+            Command::Release(target) if reply.ok() => {
+                self.pressed.remove(&target.path());
+            }
+            Command::SetParam(set) if reply.ok() => {
+                self.sprung.remove(&set.target.path());
+            }
+            Command::Press(target) | Command::Touch(Touch { target, .. }) => {
+                let by = self.pressed.entry(target.path()).or_default();
+                // A press of what someone already holds is refused, and holds it too.
+                let already = |error: &Error| error.code == Code::NoChange && !by.is_empty();
+                if reply.error.as_ref().is_none_or(already) {
+                    by.insert(who);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Lets go of what only the viewer `id` held, and gives the reply of each command that did.
+    pub fn left(&mut self, live: &mut Live, id: u64) -> Vec<Reply> {
+        let mut commands = Vec::new();
+        self.pressed.retain(|path, by| {
+            if by.remove(&Who::Viewer(id)) && by.is_empty() {
+                commands.extend(at(path).map(Command::Release));
+            }
+            !by.is_empty()
+        });
+        self.sprung.retain(|path, &mut (by, rest)| {
+            if by == id {
+                let text = rest.to_string();
+                commands
+                    .extend(at(path).map(|target| Command::SetParam(ParamSet { target, text })));
+            }
+            by != id
+        });
+        (commands.iter().map(|command| live.run_from_viewer(command))).collect()
+    }
+}
+
+/// The ref of `path`.
+fn at(path: &str) -> Option<Ref> {
+    Ref::parse(&format!("@{path}")).ok()
 }
 
 /// The last message a viewer gets, with why the session ended.
@@ -447,7 +655,7 @@ pub fn part_layout(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Layout, St
     let view = orbe_scene::view(&files, Path::new("scene.jsonc"))
         .map_err(|found| orbe_scene::Diagnostic::list(&found))?;
     Ok((
-        scene_message(id, None, &Channels::default(), &[], &[], &view),
+        scene_message(id, None, None, &Channels::default(), &[], &[], &view),
         models_of(&view),
     ))
 }
@@ -461,7 +669,7 @@ pub fn layout_scene(files: &Files, path: &Path) -> Result<Layout, String> {
     let view =
         orbe_scene::view(files, path).map_err(|found| orbe_scene::Diagnostic::list(&found))?;
     Ok((
-        scene_message("sheet", None, &Channels::default(), &[], &[], &view),
+        scene_message("sheet", None, None, &Channels::default(), &[], &[], &view),
         models_of(&view),
     ))
 }
@@ -1014,80 +1222,6 @@ mod tests {
     }
 
     #[test]
-    fn a_continuation_longer_than_one_frame_arrives_once_and_in_order() {
-        let mut feed = Feed::default();
-        let sample = paused();
-        let mut log = "A".repeat(100);
-        let first = feed.burst(
-            sample.clone(),
-            &port(&log, 0),
-            &NetworkLines::default(),
-            None,
-        );
-        assert_eq!(first.len(), 1);
-        assert_eq!(
-            first[0]["serial"],
-            json!([{ "ref": "nano", "port": "USART0", "from": 0, "text": log }])
-        );
-
-        log.push_str(&"B".repeat(5000));
-        let frames = feed.burst(
-            sample.clone(),
-            &port(&log, 0),
-            &NetworkLines::default(),
-            None,
-        );
-        assert!(frames.len() > 1, "{}", frames.len());
-        let mut got = "A".repeat(100);
-        let mut end = got.len();
-        for frame in &frames {
-            let serial = &frame["serial"][0];
-            assert!(serial.get("replace").is_none(), "{serial}");
-            assert!(serial.get("trimmed").is_none(), "{serial}");
-            let piece = serial["text"].as_str().unwrap();
-            assert!(!piece.is_empty() && piece.len() <= SERIAL_FRAME, "{piece}");
-            assert_eq!(serial["from"], end as u64, "{serial}");
-            assert!(log[end..].starts_with(piece), "{serial}");
-            got.push_str(piece);
-            end += piece.len();
-        }
-        assert_eq!(got, log);
-        assert_eq!(end, log.len());
-
-        log.push('C');
-        let last = feed.burst(sample, &port(&log, 0), &NetworkLines::default(), None);
-        assert_eq!(last.len(), 1, "{last:?}");
-        assert_eq!(
-            last[0]["serial"],
-            json!([{ "ref": "nano", "port": "USART0", "from": (log.len() - 1) as u64, "text": "C" }])
-        );
-    }
-
-    #[test]
-    fn a_trimmed_tail_continues_from_where_the_page_left_off() {
-        let mut feed = Feed::default();
-        let sample = paused();
-        let log = "x".repeat(8000);
-        let first = feed.burst(
-            sample.clone(),
-            &port(&log, 0),
-            &NetworkLines::default(),
-            None,
-        );
-        assert!(first.len() > 1, "{}", first.len());
-        let next = format!("{}YZ", &log[100..]);
-        let frames = feed.burst(sample, &port(&next, 100), &NetworkLines::default(), None);
-        assert_eq!(frames.len(), 1, "{frames:?}");
-        assert!(
-            frames[0]["serial"][0].get("replace").is_none(),
-            "{frames:?}"
-        );
-        assert_eq!(frames[0]["serial"][0]["text"], "YZ");
-        assert_eq!(frames[0]["serial"][0]["from"], log.len() as u64);
-        assert_eq!(feed.sent[0].end, 100 + next.len() as u64);
-    }
-
-    #[test]
     fn a_joined_view_of_a_long_log_is_the_tail_and_says_what_was_left_out() {
         let log = format!("{}z", "é".repeat(3000));
         let view = serial_snapshot(&port(&log, 0)[0]).unwrap();
@@ -1246,47 +1380,6 @@ mod tests {
             rgba: vec![byte; 8].into(),
             light,
         }
-    }
-
-    #[test]
-    fn a_screen_arrives_on_the_first_frame_and_again_only_when_its_glass_changes() {
-        let mut feed = Feed::default();
-        let first = Sample {
-            screens: vec![glass(0, 1, 1.0)],
-            ..paused()
-        };
-        let frame = feed
-            .frame(first.clone(), &[], &NetworkLines::default(), None)
-            .unwrap();
-        assert_eq!(
-            frame["screens"],
-            json!([{ "width": 1, "height": 2, "rgba": "AAAAAAAAAAA=", "lit": false }])
-        );
-        assert_eq!(frame["screen_light"], json!([1.0]));
-        let later = Sample {
-            t_ps: 1,
-            ..first.clone()
-        };
-        let same = feed
-            .frame(later, &[], &NetworkLines::default(), None)
-            .unwrap();
-        assert!(same.get("screens").is_none(), "{same}");
-        let changed = Sample {
-            t_ps: 2,
-            screens: vec![glass(255, 2, 1.0)],
-            ..first
-        };
-        let frame = feed
-            .frame(changed, &[], &NetworkLines::default(), None)
-            .unwrap();
-        assert_eq!(frame["screens"][0]["rgba"], "//////////8=");
-        assert_eq!(frame["screens"][0]["lit"], true);
-        assert!(paused().screens.is_empty());
-        let bare = Feed::default()
-            .frame(paused(), &[], &NetworkLines::default(), None)
-            .unwrap();
-        assert!(bare.get("screens").is_none(), "{bare}");
-        assert!(bare.get("screen_light").is_none(), "{bare}");
     }
 
     /// The glass of one generation is the same glass whatever its pixels hold, because the

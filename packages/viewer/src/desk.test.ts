@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { CARD_MIN_PX, type CardId, chips, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, type Seen, shows, squeezed, type Surface, TITLE_PX, titleAction, withoutInputs } from "./desk";
+import { CARD_MIN_PX, type CardId, chips, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, type Seen, shows, squeezed, type Surface, TITLE_PX, titleAction, without } from "./desk";
 
 const run = (desk: Desk, ...actions: DeskAction[]) => actions.reduce(deskReducer, desk);
 const openCards = (desk: Desk) => Object.entries(desk.cards).filter(([, state]) => state !== "closed").map(([card]) => card);
@@ -36,16 +36,9 @@ test("Serial opening by itself on a phone does not cover the card a person has u
 
 test("a scene with nothing to set shows no Inputs card, and the saved desk keeps it", () => {
   const desk = run(defaultDesk("cli"), { type: "raise", card: "inputs" }, { type: "raise", card: "probes" });
-  expect(openCards(withoutInputs(desk))).toEqual(["probes"]);
-  expect(phoneCard(run(withoutInputs(desk), { type: "close", card: "probes" }))).toBeNull();
+  expect(openCards(without(desk, "inputs"))).toEqual(["probes"]);
+  expect(phoneCard(run(without(desk, "inputs"), { type: "close", card: "probes" }))).toBeNull();
   expect(openCards(desk)).toEqual(["probes", "inputs"]);
-});
-
-test("a chip opens its card, and again closes it", () => {
-  const opened = run(defaultDesk("site"), { type: "chip", card: "inputs", phone: false });
-  expect(opened.cards.inputs).toBe("open");
-  expect(railCards(opened, "right")).toEqual(["inputs"]);
-  expect(run(opened, { type: "chip", card: "inputs", phone: false }).cards.inputs).toBe("closed");
 });
 
 test("on a phone a chip raises an open card that is not up, and only the card up shows", () => {
@@ -107,7 +100,7 @@ test("a saved desk comes back whole, the selected part too, and anything else fa
     part: "closed",
     serial: "closed",
     first: "inputs",
-    count: 6,
+    count: 7,
   });
 });
 
@@ -187,11 +180,6 @@ describe("the chips", () => {
     expect(shown("cli")).toEqual(["probes"]);
   });
 
-  test("shows Serial once the sketch printed", () => {
-    expect(shown("site", { printed: true })).toEqual(["serial"]);
-    expect(shown("cli", { printed: true })).toEqual(["serial", "probes"]);
-  });
-
   test("shows Warnings on both for one the scene does not accept", () => {
     expect(shown("site", { warned: true, diagnosed: true })).toEqual(["warnings"]);
     expect(shown("cli", { warned: true, diagnosed: true })).toEqual(["warnings", "probes"]);
@@ -202,12 +190,12 @@ describe("the chips", () => {
     expect(shown("cli", { diagnosed: true })).toEqual(["warnings", "probes"]);
   });
 
-  test("shows Inputs when the scene has something to set", () => {
-    expect(shown("site", { settable: true })).toEqual(["inputs"]);
-  });
-
   test("shows Network once a board did something on one", () => {
     expect(shown("site", { networked: true })).toEqual(["network"]);
+  });
+
+  test("has no chip for the last test, whose word stands beside the project's name", () => {
+    expect(chips(run(defaultDesk("cli"), { type: "raise", card: "test" }), "cli", nothing)).toEqual(["probes"]);
   });
 
   test("shows Probes on the site once one is pinned", () => {

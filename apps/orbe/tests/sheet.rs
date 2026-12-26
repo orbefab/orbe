@@ -1,8 +1,7 @@
 //! `orbe sheet`: the build sheet from a scene, one section with `--only`, the same facts in
 //! `--json`, and a long sheet in a file.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::Command;
@@ -285,6 +284,53 @@ fn a_long_sheet_goes_to_a_file() {
     assert!(
         whole.starts_with(run.stdout.lines().next().unwrap()),
         "{whole}"
+    );
+
+    // `--out` writes the same text whole and prints the path. Its pictures link from its folder.
+    let sheet = tmp.path().join("sheet.md");
+    let run = orbe(&[
+        "sheet",
+        &scene("nano-9v-regulator"),
+        "--out",
+        sheet.to_str().unwrap(),
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout
+            .starts_with(&format!("wrote {}, ", sheet.display())),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(std::fs::read_to_string(&sheet).unwrap(), whole);
+    let pictures = tmp.path().join("pictures");
+    let run = orbe(&[
+        "sheet",
+        &scene("nano-led-fade"),
+        "--only",
+        "parts",
+        "--pictures",
+        pictures.to_str().unwrap(),
+        "--out",
+        sheet.to_str().unwrap(),
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let linked = std::fs::read_to_string(&sheet).unwrap();
+    assert!(
+        linked.contains("![Layout](<pictures/layout.png>)"),
+        "{linked}"
+    );
+    let missing = tmp.path().join("none/sheet.md");
+    let run = orbe(&[
+        "sheet",
+        &scene("nano-led-fade"),
+        "--out",
+        missing.to_str().unwrap(),
+    ]);
+    assert_eq!(run.code, 3);
+    assert!(
+        run.stderr.starts_with("error[io_error]: cannot write"),
+        "{}",
+        run.stderr
     );
 
     // `--json` is never cut.

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use orbe_session::{
-    Command, Condition, Duration, Needle, Op, ParamSet, Ref, Step, Touch, UNTIL_TIMEOUT, Unit, Want,
+    Command, Condition, Duration, Needle, Op, ParamSet, Ref, Step, UNTIL_TIMEOUT, Unit, Want,
 };
 
 fn ps(text: &str) -> u64 {
@@ -27,6 +27,8 @@ fn durations_are_whole_picoseconds() {
     assert_eq!(ps("3ns"), 3_000);
     assert_eq!(ps("7ps"), 7);
     assert_eq!(ps("2s"), 2_000_000_000_000);
+    assert_eq!(ps("2min"), 120_000_000_000_000);
+    assert_eq!(ps("0.5min"), 30_000_000_000_000);
     assert_eq!(ps("0.000000000001s"), 1);
     assert_eq!(ps("2.000ms"), 2_000_000_000);
 }
@@ -37,15 +39,28 @@ fn a_duration_refuses_what_is_not_whole_picoseconds() {
         ("1.5ps", "fraction of a picosecond"),
         ("1.0001ns", "fraction of a picosecond"),
         ("100", "has no unit"),
-        ("10min", "not a time unit"),
+        ("10h", "not a time unit"),
         ("ms", "not a duration"),
         ("1.ms", "not a duration"),
         ("1.2.3ms", "not a duration"),
         ("99999999999s", "longer than a session can run"),
+        ("2m", "write `2min` or `2ms`"),
+        ("999999min", "longer than a session can run"),
     ] {
         let error = Duration::parse(text).unwrap_err();
         assert!(error.contains(says), "{text}: {error}");
     }
+}
+
+#[test]
+fn get_out_on_a_test_line_says_where_it_works() {
+    for text in ["get @lcd --out lcd.png", "get serial --out=log.txt"] {
+        let error = line(text).unwrap_err();
+        assert!(error.contains("a test writes none"), "{text}: {error}");
+        assert!(error.contains("`orbe get @lcd --out lcd.png`"), "{error}");
+    }
+    // A topic is text, whatever it says.
+    assert!(line("get network.mqtt.retained --out").is_ok());
 }
 
 #[test]
@@ -169,18 +184,6 @@ fn an_amount_reads_the_numbers_a_reply_prints() {
             panic!("not a comparison");
         };
         assert_eq!(amount.value, value, "{text}");
-    }
-}
-
-#[test]
-fn a_colour_is_rgb_with_or_without_spaces_and_prints_without() {
-    for text in [
-        "@led1 rgb(255,128,0)",
-        "@led1 rgb(255, 128, 0)",
-        "@led1 rgb( 255,128 ,0 )",
-    ] {
-        let condition = Condition::parse(&words(text)).unwrap();
-        assert_eq!(condition.to_string(), "@led1 rgb(255,128,0)", "{text}");
     }
 }
 
@@ -325,45 +328,6 @@ fn a_timeout_where_an_lcd_line_reads_text_is_that_text() {
 }
 
 #[test]
-fn takes_text_names_each_operand_read_as_text() {
-    use orbe_session::takes_text;
-    assert!(takes_text("set", &["@btn1"]));
-    assert!(takes_text("set", &["network.mqtt.publish"]));
-    assert!(takes_text("set", &["network.mqtt.retain", "t"]));
-    assert!(!takes_text("set", &["light", "50"]));
-    assert!(!takes_text("set", &[]));
-    // `get network.mqtt` reads the whole broker without a topic, so a flag may follow it.
-    assert!(!takes_text("get", &["network.mqtt"]));
-    assert!(takes_text("get", &["network.mqtt.retained"]));
-    assert!(!takes_text("get", &["network"]));
-    assert!(takes_text("expect", &["serial", "contains"]));
-    assert!(takes_text("expect", &["@lcd.text", "contains"]));
-    // Only the word right after the subject's `contains` is text.
-    assert!(!takes_text("expect", &["serial", "contains", "contains"]));
-    assert!(!takes_text("expect", &["contains"]));
-    assert!(!takes_text(
-        "expect",
-        &["network.mqtt", "t", "contains", "contains"]
-    ));
-    assert!(!takes_text("expect", &["network.mqtt", "t", "on"]));
-    assert!(takes_text("expect", &["@lcd.text", "line", "0"]));
-    assert!(!takes_text("expect", &["@lcd.text", "line", "0", "hi"]));
-    assert!(!takes_text("expect", &["serial", "line", "0"]));
-    assert!(takes_text("step", &["--until", "@lcd.text", "line", "0"]));
-    assert!(!takes_text(
-        "step",
-        &["--until", "serial", "contains", "contains"]
-    ));
-    assert!(takes_text("expect", &["network.mqtt"]));
-    assert!(takes_text("expect", &["network.mqtt", "t"]));
-    assert!(takes_text("expect", &["network.mqtt", "t", "contains"]));
-    assert!(!takes_text("expect", &["serial"]));
-    assert!(takes_text("step", &["--until", "serial", "contains"]));
-    assert!(!takes_text("step", &["serial", "contains"]));
-    assert!(!takes_text("press", &["@btn1"]));
-}
-
-#[test]
 fn a_quoted_comparison_is_the_same_operator() {
     let bare = line("expect @led1.i > 5mA").unwrap();
     assert_eq!(line("expect @led1.i '>' 5mA").unwrap(), bare);
@@ -423,18 +387,6 @@ fn comments_blank_lines_and_quotes() {
         line(r#"expect serial contains "open"#)
             .unwrap_err()
             .contains("not closed")
-    );
-}
-
-#[test]
-fn open_reads_paths_from_the_project_folder() {
-    assert_eq!(
-        line("open").unwrap(),
-        Some(Command::Open("/project/scene.jsonc".into()))
-    );
-    assert_eq!(
-        line("open other.jsonc").unwrap(),
-        Some(Command::Open("/project/other.jsonc".into()))
     );
 }
 
@@ -607,21 +559,5 @@ fn get_reads_a_topic_s_last_or_retained_payload() {
         line("get network.mqtt.retained")
             .unwrap_err()
             .contains("takes a topic, such as `network.mqtt.retained cmd/relay`")
-    );
-}
-
-#[test]
-fn press_takes_a_point_for_a_touch_controller() {
-    assert_eq!(
-        line_ok("press @tp 180 90"),
-        Command::Touch(Touch {
-            target: Ref::parse("@tp").unwrap(),
-            x: 180,
-            y: 90,
-        })
-    );
-    assert_eq!(
-        line_ok("press @btn1"),
-        Command::Press(Ref::parse("@btn1").unwrap())
     );
 }

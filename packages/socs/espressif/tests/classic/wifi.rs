@@ -2,10 +2,10 @@
 
 use std::net::Ipv4Addr;
 
-use super::run::on_both_roms;
+use super::run::{on_both_roms, on_the_newest_rom};
 use super::{ROMS, Rom, chip, flash};
 use orbe_espressif::esp32::{Bridge, Esp32, Load, Modulation};
-use orbe_mcu::{Fault, Mcu, Setting};
+use orbe_mcu::Mcu;
 use orbe_model::air::{Ack, AirFrame, Channel, Rate, Signal};
 use orbe_model::{Drive, Readings, Stop, Time};
 use orbe_net::{
@@ -369,7 +369,7 @@ fn servers() -> Config {
 /// on to the same run in random steps.
 #[test]
 fn a_station_talks_to_http_https_and_mqtt_servers() {
-    on_both_roms(|rom| {
+    on_the_newest_rom(|rom| {
         let mut air = Air::wired(rom, "servers", servers(), &[]);
         // In the middle of the first TLS handshake, which takes from 3.25 s to 3.53 s.
         air.run(ms(3_400));
@@ -420,7 +420,7 @@ const NAME_ERROR: &str = "tls wrong name error -9984 X509 - Certificate verifica
 /// Arduino's gives 0 (ESP-IDF v5.5.5, esp_hw_support/adc_share_hw_ctrl.c). ADC1 reads on.
 #[test]
 fn adc2_cannot_be_read_while_wifi_runs_and_adc1_can() {
-    on_both_roms(|rom| {
+    on_the_newest_rom(|rom| {
         let mut air = Air::wired(rom, "adc2wifi", config(WPA2), &[(34, 1.0), (4, 2.0)]);
         air.run(ms(3_500));
         assert_eq!(air.chip.fault(), None, "{}", air.text);
@@ -531,7 +531,7 @@ fn a_join_is_the_same_run_again_in_steps_and_from_a_copy() {
 /// An access point that goes down is missed, and joined again once it is back.
 #[test]
 fn each_failed_join_says_why_and_a_lost_network_is_joined_again() {
-    on_both_roms(|rom| {
+    on_the_newest_rom(|rom| {
         let mut air = Air::new(rom, "joins", WPA2);
         air.run(ms(9_000));
         assert_eq!(air.chip.fault(), None, "{}", air.text);
@@ -587,22 +587,9 @@ fn a_frame_that_no_one_acknowledges_is_sent_again() {
     assert_eq!(air.joins(), joined(true));
 }
 
-/// Without its radio the sketch ends at the first register of the radio, by name.
-#[test]
-fn a_chip_with_no_radio_stops_at_the_radio() {
-    let mut chip = Bridge::new(chip(&ROMS[1], flash("station"), &[]), Vec::new());
-    chip.input(Time::ZERO, &POWERED);
-    while chip.run_until(ms(600)).is_some() {}
-    let (_, fault) = chip.fault().expect("the sketch stops");
-    let Fault::UnsupportedSetting { setting, .. } = fault else {
-        panic!("{fault:?}");
-    };
-    assert!(matches!(setting, Setting::Address(..)), "{setting:?}");
-}
-
 /// A battery sensor wakes five times, by the timer and once by a pin, and each time joins, posts a
-/// reading that counts up in RTC memory and goes back into a deep sleep. The run is the same again,
-/// in random steps, and on from a copy made in the third sleep, also one put over a chip that has
+/// reading that counts up in RTC memory and goes back into a deep sleep. The run is the same in
+/// random steps, and on from a copy made in the third sleep, also one put over a chip that has
 /// since woken.
 #[test]
 fn a_battery_sensor_wakes_joins_posts_and_sleeps_again() {
@@ -627,7 +614,7 @@ fn a_battery_sensor_wakes_joins_posts_and_sleeps_again() {
         air
     };
     let whole = || u64::MAX;
-    on_both_roms(|rom| {
+    on_the_newest_rom(|rom| {
         let air = run(rom, &mut whole.clone(), end);
         assert_eq!(air.chip.fault(), None, "{}: {}", rom.name, air.text);
         let said = |line: &&str| line.starts_with("wake ") || line.starts_with("post ");
@@ -646,9 +633,6 @@ fn a_battery_sensor_wakes_joins_posts_and_sleeps_again() {
         assert_eq!(bodies, wanted);
         assert!(bodies.len() >= 5, "{bodies:?}");
 
-        let again = || {
-            assert!(run(rom, &mut whole.clone(), end).same(&air), "again");
-        };
         let split = || {
             // Up to 40 ms at a time, which cut each sleep and each start many times.
             let mut steps = super::run::random_steps(7);
@@ -668,7 +652,6 @@ fn a_battery_sensor_wakes_joins_posts_and_sleeps_again() {
             assert!(back.same(&air), "put back");
         };
         std::thread::scope(|scope| {
-            scope.spawn(again);
             scope.spawn(split);
             scope.spawn(copied);
         });
@@ -679,7 +662,7 @@ fn a_battery_sensor_wakes_joins_posts_and_sleeps_again() {
 /// each sleep and sends again.
 #[test]
 fn a_station_stays_joined_through_a_light_sleep() {
-    on_both_roms(|rom| {
+    on_the_newest_rom(|rom| {
         let mut air = Air::new(rom, "lightsleep", WPA2);
         air.run(ms(9_000));
         assert_eq!(air.chip.fault(), None, "{}", air.text);

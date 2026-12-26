@@ -2,8 +2,8 @@
 """Murata CSTCE 16 MHz ceramic resonator, three terminals: the ATmega328P's clock.
 
 Part frame: on its pads, body underside on z = 0, length along X, centred
-on the origin. Lead 1 (IN) is the end at -X, lead 2 (GND) the band across
-the middle, lead 3 (OUT) the end at +X.
+on the origin. Lead 1 (IN) is the band at -X, lead 2 (GND) the band across
+the middle, lead 3 (OUT) the band at +X, 0.95 apart as on Murata's drawing.
 """
 
 import sys
@@ -17,14 +17,13 @@ from cad.color import plastic
 from cad.geom import box
 
 CSTCE_SIZE = (3.2, 1.5, 0.7)  # length, width, height  # verify
+PITCH = 0.95  # between terminals
 
 _GOLD = plastic("#C6A15A")
 
 
 def _terminal_x():
-    length = CSTCE_SIZE[0]
-    offset = length / 2.0 - cap_length(length) / 2.0
-    return ((1, -offset), (2, 0.0), (3, offset))
+    return ((1, -PITCH), (2, 0.0), (3, PITCH))
 
 
 def resonator_cstce_shape():

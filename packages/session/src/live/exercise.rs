@@ -8,8 +8,10 @@ use orbe_scene::{EnginePart, MapPart, RefMap};
 
 use super::bound::Bound;
 use super::{Open, board, engine_name, relay_engine};
+use crate::command::Command;
 use crate::digit;
-use crate::target::{TOUCH_KINDS, screen_engines, text_reading};
+use crate::reply::Code;
+use crate::target::{Ref, TOUCH_KINDS, screen_engines, text_reading};
 
 /// Something in the scene that lights, shows, moves, sounds or switches.
 pub(super) struct Output {
@@ -311,6 +313,42 @@ impl Open {
         )
     }
 
+    /// Each input `lines` would drive, but for a line past a `close` or another scene's `open`.
+    pub(super) fn aimed<'a>(&self, lines: impl Iterator<Item = &'a Command>) -> Vec<String> {
+        let mut here = true;
+        let mut keys = BTreeSet::new();
+        for line in lines {
+            let key = match line {
+                Command::Open(scene) => {
+                    here = scene.display().to_string() == self.scene;
+                    None
+                }
+                Command::Close => {
+                    here = false;
+                    None
+                }
+                Command::Press(r) | Command::Release(r) => self.moved_by(r),
+                Command::Touch(touch) => self.moved_by(&touch.target),
+                Command::SetParam(set) => (self.live_param(&set.target, Code::NotSettable).ok())
+                    .and_then(|(_, engine, spec)| Some(param_key(&engine, &spec.field?))),
+                Command::Set(set) => Some(format!("world.{}", set.quantity.name())),
+                _ => None,
+            };
+            keys.extend(key.filter(|_| here));
+        }
+        let aimed = self.inputs.iter().filter(|i| keys.contains(&i.key));
+        aimed.map(|input| input.name.clone()).collect()
+    }
+
+    /// The switch or touch controller a `press` or a `release` of `r` moves.
+    fn moved_by(&self, r: &Ref) -> Option<String> {
+        if let Some((_, engine)) = self.touch_part(r) {
+            return Some(engine);
+        }
+        let (_, input) = self.contact_input(r, true, self.engine.now()).ok()?;
+        Some(input.part.as_str().to_string())
+    }
+
     /// Notes that a line moved the switch or touch controller `engine`.
     pub(super) fn note_moved(&mut self, engine: &str) {
         self.exercised.driven.insert(engine.to_string());
@@ -337,6 +375,9 @@ impl Open {
             Bound::Light { index, .. } | Bound::Brightness { index, .. } => {
                 named(&self.light.lamps()[*index].column)
             }
+            Bound::Dark { lamps } => (lamps.iter())
+                .flat_map(|&index| named(&self.light.lamps()[index].column))
+                .collect(),
             Bound::MatrixBrightness { path, .. } => self.ordered_screen_engines(path),
             Bound::Hertz { index, .. } => named(self.tone.column(*index)),
             Bound::Contact { label, .. } => relay_engine(&self.refs, label).into_iter().collect(),

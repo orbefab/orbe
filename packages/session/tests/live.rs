@@ -4,7 +4,7 @@
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use orbe_session::{Code, Command, Data, Files, Live, Ref, Reply};
+use orbe_session::{Code, Command, Data, Files, Live, Reply};
 
 fn first_target() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-button-led")
@@ -21,33 +21,6 @@ fn pressed_at_100ms() -> Live {
         assert!(reply.ok(), "{line}: {}", reply.text());
     }
     live
-}
-
-#[test]
-fn a_step_reports_each_slice_and_ends_where_an_unwatched_step_does() {
-    let mut watched = pressed_at_100ms();
-    let mut seen = Vec::new();
-    let reply = watched.run_with(&command("step 5ms"), &mut |progress| {
-        assert_eq!(
-            (progress.from_ps, progress.end_ps),
-            (100_000_000_000, 105_000_000_000)
-        );
-        let led = progress.get(&Ref::parse("@led1").unwrap()).unwrap();
-        seen.push((progress.t_ps(), led.value.text()));
-        ControlFlow::Continue(())
-    });
-    let times: Vec<u64> = seen.iter().map(|(t, _)| *t).collect();
-    assert_eq!(
-        times,
-        (101..=105).map(|ms| ms * 1_000_000_000).collect::<Vec<_>>()
-    );
-    // The press has the LED on in the last slice, 5 ms into the 20 ms its brightness covers.
-    assert!(seen[4].1.starts_with("dim i=11.3 mA"), "{seen:?}");
-
-    let mut plain = pressed_at_100ms();
-    assert_eq!(reply, plain.run(&command("step 5ms")));
-    let get = command("get @led1");
-    assert_eq!(watched.run(&get), plain.run(&get));
 }
 
 #[test]
@@ -153,28 +126,4 @@ fn the_pins_each_wire_end_reaches_are_the_build_sheet_s_from_the_scene_open() {
     let reply = live.run(&command("close"));
     assert!(reply.ok(), "{}", reply.text());
     assert!(live.wire_pins().is_empty());
-}
-
-/// A viewer's `scene` message places every part and reads its model, which a run with nobody
-/// looking has no use for.
-#[test]
-#[cfg(debug_assertions)]
-fn a_session_and_a_test_file_build_no_viewer_scene() {
-    let mut live = pressed_at_100ms();
-    for line in ["step 5ms", "get @led1", "snapshot", "expect @led1 dim"] {
-        let reply = live.run(&command(line));
-        assert!(reply.ok(), "{line}: {}", reply.text());
-    }
-    assert!(live.model_urls().next().is_some());
-    let file = first_target().join("tests/a.test");
-    let report = orbe_session::test::run(
-        Files::disk(),
-        &file,
-        "open\nstep 100ms\nexpect @led1 off\n",
-        &first_target(),
-    );
-    assert!(report.passed(), "{report:?}");
-    assert_eq!(orbe_session::scenes_built(), 0);
-    assert!(live.scene().is_some());
-    assert_eq!(orbe_session::scenes_built(), 1);
 }

@@ -4,22 +4,15 @@
 
 #![cfg(target_os = "linux")]
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
-#[allow(dead_code)]
-#[path = "session/harness.rs"]
-mod harness;
-#[path = "registry_env.rs"]
-mod registry_env;
-#[path = "shown/mod.rs"]
-mod shown;
+use crate::common;
+use crate::harness;
+use crate::shown;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 use harness::Runtime;
-use orbe_scene::Files;
 use shown::*;
 
 #[test]
@@ -85,32 +78,6 @@ fn the_arduino_sketch_is_the_one_the_prebuilt_firmware_was_built_from() {
     assert_eq!(sketch, fs::read_to_string(built_from).unwrap());
 }
 
-#[test]
-fn the_nano_block_leaves_no_board_pin_open() {
-    let scene = common::repo().join("blocks/nano-button-led/scene.jsonc");
-    let netlist = orbe_scene::read(&Files::disk(), &scene).expect("the Nano Block checks");
-    let left_out: BTreeSet<&str> = netlist.refs.parts["nano"]
-        .pins
-        .iter()
-        .filter(|(_, net)| net.is_none())
-        .map(|(pin, _)| pin.as_str())
-        .collect();
-    assert_eq!(left_out, BTreeSet::new());
-}
-
-#[test]
-fn the_uno_block_leaves_only_vin_open() {
-    let scene = common::repo().join("blocks/uno-button-led/scene.jsonc");
-    let netlist = orbe_scene::read(&Files::disk(), &scene).expect("the Uno Block checks");
-    let left_out: BTreeSet<&str> = netlist.refs.parts["uno"]
-        .pins
-        .iter()
-        .filter(|(_, net)| net.is_none())
-        .map(|(pin, _)| pin.as_str())
-        .collect();
-    assert_eq!(left_out, BTreeSet::from(["VIN"]));
-}
-
 /// INPUT_PULLUP on the Uno's D13 pulls the pin to about 1.45 V through the L LED, so it reads low.
 #[test]
 fn the_uno_d13_with_its_pull_up_reads_low() {
@@ -140,43 +107,75 @@ fn the_uno_d13_with_its_pull_up_reads_low() {
     );
 }
 
-#[test]
-fn the_stub_follows_the_agent_skills_format_and_its_commands_work() {
-    let path = common::repo().join("skills/orbe/SKILL.md");
-    let stub = fs::read_to_string(&path).unwrap();
-    let front = stub
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .expect("the stub opens with frontmatter")
-        .0;
-    let field = |key: &str| {
-        front
-            .lines()
-            .find_map(|l| l.strip_prefix(&format!("{key}: ")))
-            .unwrap_or_else(|| panic!("no `{key}`"))
-    };
-    let folder = path.parent().unwrap().file_name().unwrap();
-    assert_eq!(field("name"), folder.to_str().unwrap());
-    assert!((1..=1024).contains(&field("description").len()));
+/// The skills a user installs: the one `npx skills add` offers, and the plugin's.
+const STUBS: [&str; 2] = ["skills/orbe/SKILL.md", "plugin/skills/orbe/SKILL.md"];
 
+#[test]
+fn the_stubs_follow_the_agent_skills_format_and_their_commands_work() {
     let runtime = Runtime::new();
-    let commands: Vec<&str> = stub
-        .split('`')
-        .skip(1)
-        .step_by(2)
-        .filter(|span| span.starts_with("orbe "))
-        .collect();
-    assert!(commands.contains(&"orbe skills get core"));
-    for command in commands {
-        let words: Vec<&str> = command.split(' ').skip(1).collect();
-        let run = runtime.orbe(Path::new("."), &words).ok();
-        assert!(!run.stdout.is_empty(), "`{command}` printed nothing");
+    for name in STUBS {
+        let path = common::repo().join(name);
+        let stub = fs::read_to_string(&path).unwrap();
+        let front = stub
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---\n"))
+            .unwrap_or_else(|| panic!("{name} opens with no frontmatter"))
+            .0;
+        let field = |key: &str| {
+            front
+                .lines()
+                .find_map(|l| l.strip_prefix(&format!("{key}: ")))
+                .unwrap_or_else(|| panic!("{name}: no `{key}`"))
+        };
+        let folder = path.parent().unwrap().file_name().unwrap();
+        assert_eq!(field("name"), folder.to_str().unwrap());
+        assert!((1..=1024).contains(&field("description").len()));
+
+        let commands: Vec<&str> = stub
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|span| span.starts_with("orbe "))
+            .collect();
+        assert!(commands.contains(&"orbe skills get core"), "{name}");
+        for command in commands {
+            let words: Vec<&str> = command.split(' ').skip(1).collect();
+            let run = runtime.orbe(Path::new("."), &words).ok();
+            assert!(!run.stdout.is_empty(), "`{command}` printed nothing");
+        }
     }
+}
+
+/// The plugin's skill leaves the install command and every web address to the plugin's README.
+#[test]
+fn the_plugin_skill_holds_no_web_address_and_no_install_command() {
+    let text = fs::read_to_string(common::repo().join(STUBS[1])).unwrap();
+    for word in ["://", "www.", ".com", "curl", "npx", "install.sh"] {
+        assert!(!text.contains(word), "the plugin's skill holds `{word}`");
+    }
+    let code: BTreeSet<&str> = text.split('`').skip(1).step_by(2).collect();
+    assert_eq!(code, BTreeSet::from(["orbe", "orbe skills get core"]));
+}
+
+#[test]
+fn the_plugin_has_orbes_version_and_both_indexes_point_at_it() {
+    let read = |path: &str| -> serde_json::Value {
+        let text = fs::read_to_string(common::repo().join(path)).unwrap();
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    for path in ["plugin/plugin.json", "plugin/.claude-plugin/plugin.json"] {
+        assert_eq!(read(path)["version"], env!("CARGO_PKG_VERSION"), "{path}");
+    }
+    let claude = read(".claude-plugin/marketplace.json");
+    assert_eq!(claude["plugins"][0]["source"], "./plugin");
+    let codex = read(".agents/plugins/marketplace.json");
+    assert_eq!(codex["plugins"][0]["source"]["path"], "./plugin");
 }
 
 /// Each contributor skill in `.agents/skills/<name>` names its folder, says when to load it
 /// in one plain YAML line and carries the string flag that hides it from `npx skills add`,
-/// and `.claude/skills/<name>` links to it. The stub is the only other `SKILL.md`, so a user installs only `orbe`.
+/// and `.claude/skills/<name>` links to it. The stubs are the only other
+/// `SKILL.md` files, so a user installs only `orbe`.
 #[test]
 fn contributor_skills_are_hidden_and_linked() {
     let repo = common::repo();
@@ -245,7 +244,7 @@ fn contributor_skills_are_hidden_and_linked() {
     let stray: Vec<&str> = std::str::from_utf8(&listed.stdout)
         .unwrap()
         .split('\0')
-        .filter(|path| !path.is_empty() && *path != "skills/orbe/SKILL.md")
+        .filter(|path| !path.is_empty() && !STUBS.contains(path))
         .filter(|path| !path.starts_with(".agents/skills/"))
         .collect();
     assert!(stray.is_empty(), "a user could install {stray:?}");

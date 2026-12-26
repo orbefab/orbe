@@ -2,16 +2,16 @@
   "part": "usb-micro-b",
   "source": {
     "script": "model.py",
-    "sha256": "e3876975000ffa53d224fb4ce3f33d82d82976c1c4af2043b61263627803d95c",
-    "bytes": 2751
+    "sha256": "f63e35ceedb5bcbb5ca7a738ab6700b611be2f938f10f56a2488d5e1012a26ae",
+    "bytes": 2861
   },
   "files": {
     "usb-micro-b.glb": {
-      "sha256": "875a7ede3550cdcd0b65de81b348aa5dd596b15b772aebc59a96a8bd72109ac2",
-      "bytes": 10644
+      "sha256": "4992f9a37d5d044b8cdad29540f5e276a5fba46d993f07671b9ecd8a24533c0c",
+      "bytes": 10660
     },
     "usb-micro-b.anchors.json": {
-      "sha256": "ea5cba267a13de64e33e955f2d12f3918bf4c62eb4a127778037ad6ad7530977",
+      "sha256": "d51383db9b8ab7f304cb1e38dad16f03e98f639a33e334f033162eeb8cec6ae0",
       "bytes": 1071
     }
   },

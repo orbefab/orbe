@@ -90,7 +90,7 @@ pub fn flash(name: &str) -> Vec<u8> {
         (0x1_0000, folder.join(format!("{name}/{name}.ino.bin"))),
     ];
     for (at, path) in parts {
-        let bytes = std::fs::read(&path).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        let bytes = orbe_scratch::program(&path);
         flash[at..at + bytes.len()].copy_from_slice(&bytes);
     }
     flash

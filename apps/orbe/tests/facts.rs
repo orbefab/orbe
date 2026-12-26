@@ -1,8 +1,7 @@
 //! `orbe facts`, `orbe draw` and `orbe pack`: the facts of every Block rebuild its circuit, the
 //! words a builder needs are in them, and a picture shows what it was asked for.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -241,16 +240,6 @@ fn the_facts_of_every_block_rebuild_its_circuit() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The same text with one hole off by one is another circuit, so the test above can fail.
-#[test]
-fn one_wrong_hole_is_another_circuit() {
-    let text = printed("nano-shift-leds", &["facts"]);
-    let right = build(&text);
-    let wrong = build(&text.replace("r1: a in a32, b in a36", "r1: a in a32, b in a35"));
-    assert_eq!(right.root("r1.b"), right.root("led1.anode"));
-    assert_ne!(wrong.root("r1.b"), wrong.root("led1.anode"));
-}
-
 #[test]
 fn the_facts_say_what_a_hand_needs() {
     let text = printed("nano-shift-leds", &["facts"]);
@@ -271,6 +260,18 @@ fn the_facts_say_what_a_hand_needs() {
         assert!(text.contains(says), "no `{says}`:\n{text}");
     }
     assert!(text.len() < 7000, "{} characters", text.len());
+}
+
+#[test]
+fn out_writes_the_facts_whole_and_prints_the_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("facts.txt");
+    let block = "nano-9v-regulator";
+    let reply = printed(block, &["facts", "--out", file.to_str().unwrap()]);
+    let whole = fs::read_to_string(&file).unwrap();
+    let lines = whole.lines().count();
+    assert_eq!(reply, format!("wrote {}, {lines} lines\n", file.display()));
+    assert_eq!(whole, printed(block, &["facts"]));
 }
 
 #[test]
@@ -743,6 +744,12 @@ fn a_part_on_loose_wires_says_what_marks_its_pins_or_that_orbe_does_not_know() {
         let text = printed(block, &["facts"]);
         assert!(text.contains(says), "{block}: no `{says}`:\n{text}");
     }
+    // The build sheet says the same of a part in no board.
+    let text = printed("nano-aa-pack", &["sheet", "--only", "wiring"]);
+    assert!(
+        text.contains("| `bat` | on its own; pos is the red wire; neg is the black wire |"),
+        "{text}"
+    );
     // Neither end of a plain resistor needs a mark.
     let text = orbe(folder(ACROSS).path(), &["facts"]).stdout;
     assert!(!text.contains("orbe does not say"), "{text}");

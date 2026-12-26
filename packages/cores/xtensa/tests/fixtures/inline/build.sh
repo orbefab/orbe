@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 prefix=${XTENSA_ESP32S3_PREFIX:-xtensa-esp32s3-elf-}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-for program in ops windows loops smc; do
+for program in ops windows loops smc idle; do
   "${prefix}as" --no-transform -o "$work/$program.o" "$program.S"
   "${prefix}ld" -Ttext=0x40200000 -e start -o "$work/$program.elf" "$work/$program.o"
   "${prefix}objcopy" -O binary -j .text "$work/$program.elf" "$program.bin"

@@ -4,7 +4,7 @@
 //! that file and says how to update it. It never names `orbe add`, which would write
 //! `parts/<id>/` and leave the file as it is.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::fs;

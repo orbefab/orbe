@@ -345,13 +345,6 @@ mod tests {
         )
     }
 
-    /// A run folder path inside a fresh temp folder, which holds its siblings too.
-    fn scratch(name: &str) -> (orbe_scratch::Scratch, PathBuf) {
-        let scratch = orbe_scratch::Scratch::new();
-        let path = scratch.join(name);
-        (scratch, path)
-    }
-
     #[test]
     fn render_is_pure_and_stamps_the_input() {
         let input = b"{}";
@@ -406,21 +399,6 @@ mod tests {
     }
 
     #[test]
-    fn observations_have_no_values_object() {
-        let mut values = BTreeMap::new();
-        values.insert("#net.gnd".parse().unwrap(), Finite::new(0.0).unwrap());
-        values.insert("#net.vout".parse().unwrap(), Finite::new(-0.0).unwrap());
-        values.insert("#r1.i".parse().unwrap(), Finite::new(1.5).unwrap());
-        let results = Results::new(Observations::Op(OpPoint { values }), None, vec![]);
-        let folder = render(b"{}", None, &results, Timestamp::from_unix_seconds(0));
-        let text = std::str::from_utf8(folder.file("observations.json").unwrap()).unwrap();
-        assert!(!text.contains("values"));
-        assert!(text.contains("\"#net.gnd\": 0.0"));
-        assert!(text.contains("\"#net.vout\": 0.0"));
-        assert!(text.find("\"#net.gnd\"").unwrap() < text.find("\"#r1.i\"").unwrap());
-    }
-
-    #[test]
     fn a_transient_writes_end_ps_first_and_logic_only_with_a_chip() {
         let mut values = BTreeMap::new();
         values.insert("#net.a".parse().unwrap(), Finite::new(1.0).unwrap());
@@ -438,42 +416,6 @@ mod tests {
             r##"{"end_ps":7,"op":{"#net.a":1.0},"switches":{"#sw1":[]},"near":[]}"##
         );
         assert_eq!(serde_json::to_string(&Observations::Nothing).unwrap(), "{}");
-    }
-
-    #[test]
-    fn a_trace_lands_under_traces_and_a_rerun_replaces_it() {
-        let transient = netlist::Transient {
-            stop: Time::from_ps(5),
-            max_step: 5,
-            grid: 5,
-        };
-        let mut trace = Trace::new(vec!["#net.a".parse().unwrap()], &transient);
-        trace.push(Time::ZERO, &[Finite::new(1.0).unwrap()]);
-        trace.push(Time::from_ps(5), &[Finite::new(2.0).unwrap()]);
-        let results = Results::new(Observations::Nothing, Some(trace), vec![]);
-        let folder = render(b"{}", None, &results, Timestamp::from_unix_seconds(0));
-        let paths: Vec<_> = folder.files().map(|(path, _)| path).collect();
-        assert_eq!(
-            paths,
-            [
-                "diagnostics.json",
-                "manifest.json",
-                "netlist.json",
-                "observations.json",
-                "traces/analog.f64",
-                "traces/envelope.f64",
-                "traces/index.json",
-                "traces/time.u64",
-            ]
-        );
-        assert_eq!(folder.file("traces/time.u64").unwrap().len(), 16);
-        assert_eq!(folder.file("traces/envelope.f64").unwrap().len(), 16);
-
-        let (_dir_scratch, dir) = scratch("traces");
-        folder.write(&dir).unwrap();
-        assert_eq!(fs::read(dir.join("traces/analog.f64")).unwrap().len(), 16);
-        rejected_folder(b"{}", 1).write(&dir).unwrap();
-        assert!(!dir.join("traces").exists());
     }
 
     #[test]

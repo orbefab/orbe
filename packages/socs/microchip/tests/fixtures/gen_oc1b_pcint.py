@@ -10,13 +10,11 @@ main sets DDRB, enables PCIE0 and PCINT2 (PB2), sets ICR1 to 0x9F and
 OCR1B to 0, toggles OC1B (COM1B0), enables OCIE1B, and runs Timer1 in CTC
 mode 12 at clk/64. It then selects idle sleep and enables interrupts.
 
-The loop sleeps, does one store, and jumps back.
-  eear: store 0 to EEARL. DDRB is PB2 and PB5. The handler is SBI PINB,5.
-  gpior: store 0 to GPIOR0, then a nop. Same pins and handler as eear.
+The loop sleeps, stores 0 to GPIOR0, does a nop and jumps back. DDRB is PB2
+and PB5. The handler is SBI PINB,5.
 
 Usage:
-  python3 gen_oc1b_pcint.py eear oc1b_pcint_eear.hex
-  python3 gen_oc1b_pcint.py gpior oc1b_pcint_gpior.hex
+  python3 gen_oc1b_pcint.py oc1b_pcint_gpior.hex
 """
 
 import sys
@@ -34,7 +32,7 @@ def sts(k, r):
     return [0x9200 | (r << 4), k]
 
 
-def program(kind):
+def program():
     words = [0] * 0x80
     words[0] = 0x940C
     words[1] = 0x40
@@ -51,10 +49,7 @@ def program(kind):
     main += [ldi(16, 1), out(0x33, 16), 0x9478]
     loop_start = 0x40 + len(main)
     main += [0x9588]
-    if kind == "eear":
-        main += [ldi(17, 0)] + sts(0x41, 17)
-    else:
-        main += [ldi(17, 0), out(0x1E, 17), 0]
+    main += [ldi(17, 0), out(0x1E, 17), 0]
     main.append(0xC000 | ((loop_start - (0x40 + len(main) + 1)) & 0xFFF))
     words[0x40 : 0x40 + len(main)] = main
     words[0x70] = 0x9A1D
@@ -74,10 +69,10 @@ def ihex(words):
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("eear", "gpior"):
-        sys.exit("usage: gen_oc1b_pcint.py eear|gpior OUT.hex")
-    with open(sys.argv[2], "w", encoding="ascii") as out_file:
-        out_file.write(ihex(program(sys.argv[1])))
+    if len(sys.argv) != 2:
+        sys.exit("usage: gen_oc1b_pcint.py OUT.hex")
+    with open(sys.argv[1], "w", encoding="ascii") as out_file:
+        out_file.write(ihex(program()))
 
 
 if __name__ == "__main__":

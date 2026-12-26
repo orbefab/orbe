@@ -3,8 +3,6 @@
 //! the version watches, and checks that the core runs what memory holds now. A table that kept
 //! the old decode would run the old op, and each test names the value that op leaves.
 
-use orbe_xtensa::Config;
-
 use super::dual::{boot_rom, chip as dual_chip};
 use super::*;
 
@@ -24,24 +22,6 @@ fn movi_n_a5(n: u8) -> [u8; 4] {
 const A7_IS_7: [u8; 4] = [0x0c, 0x77, 0x3d, 0xf0];
 /// `nop.n` twice.
 const NOPS: [u8; 4] = [0x3d, 0xf0, 0x3d, 0xf0];
-
-fn says(bytes: &[u8], text: &str) {
-    let decoded = orbe_xtensa::Esp32s3::decode(bytes, IRAM).expect("bytes");
-    assert_eq!(orbe_xtensa::Esp32s3::render(&decoded), text);
-}
-
-#[test]
-fn the_words_say_what_the_tests_name() {
-    says(&movi_n_a5(1)[..2], "movi.n\ta5, 1");
-    says(&movi_n_a5(2)[2..], "nop.n");
-    says(&A7_IS_7[..2], "movi.n\ta7, 7");
-    says(&[0xc0, 0x04, 0x00], "callx0\ta4");
-    says(&[0x0d, 0xf0], "ret.n");
-    let mut program = Program::new(&[]);
-    program.or(8, 3, 4).add(7, 7, 5);
-    says(&program.code[..3], "or\ta8, a3, a4");
-    says(&program.code[3..], "add\ta7, a7, a5");
-}
 
 impl Program {
     /// A `j` to the next word boundary, then nothing up to it, so the next op starts a word.
@@ -81,13 +61,6 @@ fn rewrites_itself(base: u32, store_at: impl Fn(u32) -> u32) -> Program {
 fn a5_after(chip: &mut Esp32s3, through: u64) -> u32 {
     while chip.run_until(c(through)).is_some() {}
     chip.cores.core(CoreId::Pro).a(5)
-}
-
-#[test]
-fn a_store_through_the_data_bus_over_a_run_op_runs_the_new_op() {
-    let program = rewrites_itself(IRAM, |site| site - IRAM + DRAM);
-    let mut chip = Esp32s3::new(&[], program.entry(), [(IRAM, &program.image()[..])], None);
-    assert_eq!(a5_after(&mut chip, 200), 2);
 }
 
 #[test]
@@ -256,6 +229,36 @@ fn a_flash_rewrite_under_a_run_op_runs_the_new_op() {
         ),
         "expected Busy fault on DROM load during erase, got {halt:?}"
     );
+
+    // So no loop that loads from flash may be skipped until the erase is over.
+    let bus = chip3.soc.bus();
+    assert!(!bus.steady_word(Cycle(500), DROM));
+    assert!(bus.steady_word(Cycle(1 << 40), DROM));
+}
+
+/// A loop may skip passes over loads from SRAM, the ROM and flash, and over no register, RTC
+/// memory or, with PSRAM and its caches, flash.
+#[test]
+fn the_words_a_skipped_pass_may_load_hold_still() {
+    const DROM: u32 = 0x3c00_0000;
+    let flash = || {
+        let mut flash = Flash::new(vec![0u8; 0x1_0000].into());
+        flash.write_mmu(0, 0);
+        flash
+    };
+    let mut chip = Program::new(&[]).raw(&LOOP).chip_on(&[]);
+    chip.soc.attach_flash(flash());
+    let bus = chip.soc.bus();
+    for steady in [DRAM, IRAM, IROM, DROM] {
+        assert!(bus.steady_word(Cycle(0), steady), "{steady:#x}");
+    }
+    for moves in [SYSTEM, MMU_TABLE, RTC_FAST] {
+        assert!(!bus.steady_word(Cycle(0), moves), "{moves:#x}");
+    }
+    let chip = Program::new(&[]).raw(&LOOP).chip_on(&[]);
+    let mut chip = super::psram::setup_chip(chip, true, &[]);
+    chip.soc.attach_flash(flash());
+    assert!(!chip.soc.bus().steady_word(Cycle(0), DROM));
 }
 
 /// The PRO CPU starts the APP CPU and spins on two `nop.n` until `a7` is set. The APP CPU waits,

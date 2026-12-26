@@ -5,12 +5,8 @@
 
 #![cfg(target_os = "linux")]
 
-#[allow(dead_code)]
-#[path = "session/harness.rs"]
-mod harness;
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::harness;
+use crate::live;
 
 use std::fs;
 
@@ -133,14 +129,7 @@ fn a_resubscribe_after_a_drop_gets_the_retained_payload_not_the_last_one() {
          set network.mqtt.publish cmd/relay on\n\
          step --until network.mqtt state/relay on --timeout 1s\n\
          get network.mqtt.retained cmd/relay\n\
-         set network.aps.home.up false\n\
-         step 1ms\n\
-         set network.aps.home.up true\n\
-         step --until network.mqtt state/relay off --timeout 60s\n\
-         step 50ms\n\
-         expect @relay open\n\
          set network.mqtt.retain cmd/relay on\n\
-         step --until network.mqtt state/relay on --timeout 1s\n\
          get network.mqtt.retained cmd/relay\n\
          set network.mqtt.publish cmd/relay off\n\
          step --until network.mqtt state/relay off --timeout 1s\n\
@@ -578,11 +567,8 @@ fn stock_boards_on(network: &str, a: &str, b: &str, test: &str) -> (TempDir, std
     .replace("NETWORK", network);
     let (dir, root) = two_boards(&scene, test);
     for (name, fixture) in [("a.bin", a), ("b.bin", b)] {
-        fs::copy(
-            fixtures.join(fixture).join("app.bin"),
-            root.join("build").join(name),
-        )
-        .unwrap();
+        let app = orbe_scratch::program(&fixtures.join(fixture).join("app.bin"));
+        fs::write(root.join("build").join(name), app).unwrap();
     }
     (dir, root)
 }

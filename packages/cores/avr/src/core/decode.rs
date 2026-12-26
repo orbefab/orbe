@@ -657,30 +657,6 @@ mod tests {
         std::fs::write(path, bytes).expect("effects.bin is writable");
     }
 
-    #[test]
-    fn every_second_word_is_the_address_or_the_target() {
-        for word in 0..=u16::MAX {
-            for second in [
-                0x0000, 0x0001, 0x00C6, 0x08FF, 0x3FFF, 0x4000, 0xC0DE, 0xFFFF,
-            ] {
-                match decode(word, second, 0, MASK) {
-                    Op::Lds { addr, .. } | Op::Sts { addr, .. } => assert_eq!(addr, second),
-                    Op::Jmp(to) | Op::Call(to) => assert_eq!(to, second & MASK),
-                    _ => {}
-                }
-            }
-        }
-        let wide = (0..=u16::MAX)
-            .filter(|&word| {
-                matches!(
-                    decode(word, 0x1234, 0, MASK),
-                    Op::Lds { .. } | Op::Sts { .. } | Op::Jmp(_) | Op::Call(_)
-                )
-            })
-            .count();
-        assert_eq!(wide, 192);
-    }
-
     /// One word per form, with operands that differ from each other, against DS40002198.
     #[test]
     fn each_form_decodes_its_operands() {

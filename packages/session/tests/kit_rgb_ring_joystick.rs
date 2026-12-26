@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use orbe_session::viewer::{self, Feed};
+use orbe_session::viewer::{self, Feed, Hands};
 use orbe_session::{Command, Files, Live};
 use serde_json::{Value, json};
 
@@ -111,6 +111,15 @@ fn rgb_led_cc_and_ca_forward_curves_and_wrong_polarity_match_bench() {
     });
     let mut live = open_scene(cc_as_cc, vec![]);
     run(&mut live, "step 30ms");
+    // `off` on the whole light asks it of each colour.
+    let off = Command::parse("expect @rgb off", Path::new("."))
+        .unwrap()
+        .unwrap();
+    let lit = live.run(&off).text();
+    assert!(
+        lit.contains("rgb.blue lit, rgb.green lit, rgb.red lit"),
+        "{lit}"
+    );
     for die in ["@rgb.red", "@rgb.green", "@rgb.blue"] {
         run(&mut live, &format!("expect {die} lit"));
     }
@@ -120,6 +129,19 @@ fn rgb_led_cc_and_ca_forward_curves_and_wrong_polarity_match_bench() {
     assert!((1.85..2.15).contains(&vr), "CC Red VF = {vr} V");
     assert!((3.05..3.45).contains(&vg), "CC Green VF = {vg} V");
     assert!((3.05..3.45).contains(&vb), "CC Blue VF = {vb} V");
+
+    // 1b. With no supply to its anodes, the same light is off.
+    let unfed = json!({
+        "format": 1,
+        "parts": {
+            "v1": { "type": "./source.jsonc", "voltage": "0" },
+            "rr": { "type": "resistor-axial", "resistance": "150" },
+            "rgb": { "type": "led-5mm-rgb-cc" },
+        },
+        "wires": [["v1.pos", "rr.a"], ["rr.b", "rgb.R"], ["rgb.COM", "v1.neg"]],
+        "ground": "v1.neg",
+    });
+    run(&mut open_scene(unfed, vec![]), "expect @rgb off");
 
     // 2. Common-anode wired as CA (COM -> 5 V, R/G/B through resistors -> GND): all three light.
     let ca_as_ca = json!({
@@ -572,7 +594,7 @@ fn joystick_ky023_axes_button_viewer_controls_and_unpowered_behavior() {
         r#"{"id": 4, "cmd": "release", "ref": "@joy.sw"}"#,
     );
     assert!(r4.ok(), "{}", r4.text());
-    run(&mut live, "step 10ms");
+    run(&mut live, "step 80ms");
     assert!((number(&mut live, "@joy.SW") - 5.0).abs() < 1e-3);
 
     // Unpowered joystick (VCC = 0 V): outputs 0 V regardless of axis position.
@@ -640,4 +662,52 @@ fn joystick_ky023_axes_button_viewer_controls_and_unpowered_behavior() {
         run(&mut live, "step 10ms");
         run(&mut live, "expect no diagnostics");
     }
+}
+
+/// A page tilts the stick on both axes, and the CLI then sets one of them.
+#[test]
+fn a_stick_springs_back_when_the_page_that_holds_it_leaves() {
+    let scene = json!({
+        "format": 1,
+        "parts": {
+            "v1": { "type": "./source.jsonc", "voltage": "5" },
+            "joy": { "type": "joystick-ky023" },
+        },
+        "wires": [["v1.pos", "joy.VCC"], ["v1.neg", "joy.GND"]],
+        "ground": "v1.neg",
+    });
+    let mut live = open_scene(scene, vec![]);
+    let mut hands = Hands::default();
+    let shown = |live: &Live| Feed::default().now(live, None)[0]["params"].clone();
+    let tilt = |hands: &mut Hands, live: &mut Live, more: &str| {
+        for axis in ["x", "y"] {
+            let set = format!(
+                r#"{{"id": 1, "cmd": "set", "ref": "@joy.{axis}.position", "value": 0.9{more}}}"#
+            );
+            let (reply, _) = hands.answer(live, 7, &set);
+            assert!(reply.ok(), "{}", reply.text());
+        }
+    };
+
+    tilt(&mut hands, &mut live, r#", "rest": 0.5"#);
+    assert!(
+        hands.left(&mut live, 8).is_empty(),
+        "another page held nothing"
+    );
+    let set = Command::parse("set @joy.y.position 0.2", Path::new(""))
+        .unwrap()
+        .unwrap();
+    let reply = live.run(&set);
+    hands.ran(&set, &reply);
+    assert_eq!(hands.left(&mut live, 7).len(), 1);
+    assert_eq!(
+        shown(&live),
+        json!([0.5, 0.2]),
+        "the CLI's axis stays where it set it"
+    );
+
+    // A `set` no hand holds, as Inputs sends, outlives its page.
+    tilt(&mut hands, &mut live, "");
+    assert!(hands.left(&mut live, 7).is_empty());
+    assert_eq!(shown(&live), json!([0.9, 0.9]));
 }

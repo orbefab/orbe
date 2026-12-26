@@ -40,6 +40,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import esp32_programs
+
 ROOT = Path(__file__).resolve().parent.parent
 
 QEMU_TAG = "esp-develop-9.2.2-20261109"
@@ -957,8 +959,6 @@ def _s3_app_images(app: AppSpec) -> tuple[Path, Path]:
     if app.kind == "fixture":
         part = base / "partitions.bin"
         bin_path = base / "app.bin"
-        if not part.is_file() or not bin_path.is_file():
-            raise FileNotFoundError(f"missing fixture binaries under {base}")
         return part, bin_path
     if app.kind == "circuit":
         nl = json.loads((base / "netlist.json").read_text())
@@ -970,7 +970,7 @@ def _s3_app_images(app: AppSpec) -> tuple[Path, Path]:
 
 def build_merged_flash(images: dict[int, Path], dest: Path) -> int:
     app_path = images[0x10000]
-    app_bytes = app_path.read_bytes()
+    app_bytes = esp32_programs.read(app_path)
     if len(app_bytes) < 24 or app_bytes[0] != 0xE9:
         raise ValueError(f"{app_path} is not a valid ESP app image")
     size_nibble = (app_bytes[3] >> 4) & 0xF
@@ -978,7 +978,7 @@ def build_merged_flash(images: dict[int, Path], dest: Path) -> int:
 
     image = bytearray(b"\xff" * (flash_mb * 1024 * 1024))
     for offset, path in images.items():
-        data = path.read_bytes()
+        data = esp32_programs.read(path)
         if offset == min(images):
             data = patch_bootloader_flash_size(data, flash_mb)
         image[offset : offset + len(data)] = data
@@ -1190,7 +1190,7 @@ def run_orbe(
         for offset, path in images.items():
             if offset == chip.boot_offset and not chip.boots_rom:
                 continue
-            data = path.read_bytes()
+            data = esp32_programs.read(path)
             sha = hashlib.sha256(data).hexdigest()
             (bdir / sha).write_bytes(data)
             flash.append({"offset": offset, "sha256": sha, "bytes": len(data)})

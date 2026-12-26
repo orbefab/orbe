@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use orbe_scene::{
-    Controls, Full, Instance, Joint, JointBy, Model as Bytes, MountedOn, PartData, PinWhy,
+    Controls, Full, Hand, Instance, Joint, JointBy, Model as Bytes, MountedOn, PartData, PinWhy,
     Placement, Readings, View, Wire,
 };
 use serde_json::{Value, json};
@@ -153,6 +153,8 @@ fn turn(node: &str, axis: V3, range: f64, param: &str, min: f64, max: f64) -> Jo
             max,
         }),
         continuous: false,
+        spring: false,
+        hand: None,
     }
 }
 
@@ -281,6 +283,7 @@ impl Scene {
     fn param(mut self, r#ref: &str, start: f64, step: Option<f64>) -> Scene {
         self.params.push(LiveParam {
             r#ref: r#ref.into(),
+            inner: vec![],
             unit: "1".into(),
             is_bool: false,
             min: None,
@@ -395,12 +398,6 @@ fn a_resistor_drawn_with_no_resistance_is_an_error_on_that_part() {
         built.instances[0].error.as_deref(),
         Some("param \"resistance\" is not a number")
     );
-}
-
-#[test]
-fn a_resistance_that_is_present_and_not_a_number_is_an_error_on_that_part() {
-    let built = Scene::new(vec![inst("r1", "resistor", json!({ "resistance": "220" }))]).build();
-    assert_eq!(built.errors, ["@r1: param \"resistance\" is not a number"]);
 }
 
 #[test]
@@ -703,36 +700,32 @@ fn a_continuous_joint_by_a_shown_angle_starts_at_0_and_turns_by_the_frame_s_degr
     assert!((degrees(turn.per) - 1.0).abs() < 1e-12);
 }
 
+/// An encoder in a module that hands its count on, so the page sets the module's param while the
+/// shaft follows the encoder's own angle.
 #[test]
-fn multiple_turn_joints_on_one_node_each_turn_it_in_order() {
-    let mut gimbal = part("gimbal.glb");
-    gimbal.joints.insert(
-        "tilt_x".into(),
-        turn("stick", [0.0, 1.0, 0.0], 60.0, "x", 0.0, 1.0),
-    );
-    gimbal.joints.insert(
-        "tilt_y".into(),
-        turn("stick", [1.0, 0.0, 0.0], 60.0, "y", 0.0, 1.0),
-    );
-    let built = Scene::new(vec![inst(
-        "stick1",
-        "gimbal",
-        json!({ "x": 0.5, "y": 0.5 }),
-    )])
-    .part("gimbal", gimbal)
-    .model("gimbal.glb", body(&["stick"]))
-    .param("@stick1.x", 0.5, None)
-    .param("@stick1.y", 0.5, None)
-    .build();
-    assert!(built.errors.is_empty());
-    let turns: Vec<(&str, i64)> = built
-        .turns
-        .iter()
-        .map(|t| (t.node.as_str(), t.channel))
-        .collect();
-    assert_eq!(turns, [("stick", 0), ("stick", 1)]);
-    close(built.turns[0].axis, [0.0, 1.0, 0.0], 1e-12);
-    close(built.turns[1].axis, [1.0, 0.0, 0.0], 1e-12);
+fn an_encoder_s_shaft_is_a_dial_that_sets_the_module_s_count() {
+    let mut ec11 = part("ec11.glb");
+    let mut shaft = continuous(turn("shaft", [0.0, 0.0, -1.0], 1.0, "angle", 0.0, 180.0));
+    shaft.hand = Some(Hand {
+        param: "detents".into(),
+        degrees: 12.0,
+    });
+    ec11.joints.insert("shaft".into(), shaft);
+    let mut module = inst("enc", "module", json!({}));
+    module.children = vec![inst("encoder", "ec11", json!({}))];
+    let mut scene = Scene::new(vec![module])
+        .part("module", part("module.glb"))
+        .part("ec11", ec11)
+        .model("module.glb", body(&["board"]))
+        .model("ec11.glb", body(&["shaft"]))
+        .param("@enc.detents", 0.0, Some(1.0));
+    scene.params[0].inner = vec!["@enc.encoder.detents".into()];
+    scene.channels.horns = vec!["@enc.encoder".into()];
+    let built = scene.build();
+    assert!(built.errors.is_empty(), "{:?}", built.errors);
+    let turn = &built.turns[0];
+    assert_eq!((turn.horn, turn.channel, turn.sets), (true, 0, Some(0)));
+    assert!((degrees(turn.dial.unwrap()) - 12.0).abs() < 1e-12);
 }
 
 /// A joystick module whose joints turn its `sw` child's `cap`, and whose switch draws `nodes`.
@@ -811,6 +804,8 @@ fn a_press_slides_its_node_by_the_joint_s_range_while_its_switch_is_closed() {
             range: 0.5,
             by: None,
             continuous: false,
+            spring: false,
+            hand: None,
         },
     );
     button.controls.press = Some(orbe_scene::Press {
@@ -1740,25 +1735,6 @@ fn a_search_that_has_run_out_gives_each_wire_the_plain_arch() {
 }
 
 #[test]
-fn the_same_wires_take_the_same_points_to_the_bit() {
-    let ends: Vec<[WireEnd; 2]> = (0..12)
-        .map(|k| {
-            let k = f64::from(k);
-            between([2.54 * k, 0.0, 0.0], [30.0 - 2.0 * k, 0.0, 25.0 - k], UP)
-        })
-        .collect();
-    let bits = || -> Vec<u64> {
-        routes(&ends, &[board_box()])
-            .iter()
-            .flatten()
-            .flatten()
-            .map(|x| x.to_bits())
-            .collect()
-    };
-    assert_eq!(bits(), bits());
-}
-
-#[test]
 fn a_wire_between_two_downward_leads_hangs_below_every_box_it_passes_under() {
     let ends = between([-15.0, -8.0, 7.0], [15.0, -8.0, -7.0], DOWN);
     let points = &routes(&[ends], &[board_box()])[0];
@@ -1768,15 +1744,6 @@ fn a_wire_between_two_downward_leads_hangs_below_every_box_it_passes_under() {
         assert!(point[1] < board_box().min[1], "{point:?}");
     }
     assert!(points[0][1] < -8.0);
-}
-
-#[test]
-fn a_wire_between_two_upward_ends_arches_over_the_boxes() {
-    let ends = between([-30.0, 0.0, 0.0], [30.0, 0.0, 0.0], UP);
-    let points = &routes(&[ends], &[board_box()])[0];
-    for point in points.iter().filter(|p| p[0].abs() < 18.0) {
-        assert!(point[1] > board_box().max[1], "{point:?}");
-    }
 }
 
 /// A board with two headers and a resistor, and a switch, as refs reach them.

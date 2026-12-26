@@ -1,7 +1,7 @@
 import type { Command, LiveParam, WorldQuantity } from "./protocol";
 
 /** Drops the binary noise of a sum such as `-40 + 3 * 0.5`. */
-const clean = (value: number) => Number(value.toPrecision(12));
+export const clean = (value: number) => Number(value.toPrecision(12));
 
 /** The values a quantity's thumb steps through, ascending: its scale's values inside its range,
  * both ends of the range, and the value the scene starts it at. */
@@ -113,6 +113,15 @@ export function paramKind(param: LiveParam): ControlKind {
   return "slider";
 }
 
+/** How far one step of a param goes: its `step`, else a hundredth of its range rounded down to a
+ * power of ten, else 1 for a param with no ends. */
+export function stepOf(param: LiveParam): number {
+  if (param.step !== undefined) return param.step;
+  const lo = param.min ?? param.above;
+  const hi = param.max ?? param.below;
+  return lo === undefined || hi === undefined ? 1 : 10 ** Math.floor(Math.log10((hi - lo) / 100));
+}
+
 /** Maximum stops materialized for a slider before coarsening by an integer multiple of `step`. */
 const MAX_STOPS = 10_000;
 
@@ -124,7 +133,7 @@ export function paramStops(param: LiveParam): number[] {
   const lo = param.min ?? param.above;
   const hi = param.max ?? param.below;
   if (lo === undefined || hi === undefined) return [param.start];
-  const baseStep = param.step ?? 10 ** Math.floor(Math.log10((hi - lo) / 100));
+  const baseStep = stepOf(param);
   const inside = (value: number) =>
     (param.min === undefined || value >= param.min) &&
     (param.above === undefined || value > param.above) &&

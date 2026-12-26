@@ -1,8 +1,8 @@
 {
-  "format": 10, "part": "usb-micro-b", "version": "0.3.1", "title": "USB micro-B socket", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "usb-micro-b", "version": "0.3.2", "title": "USB micro-B socket", "license": "MIT OR Apache-2.0",
   "summary": "Right-angle USB micro-B receptacle. Five contacts on 0.65 mm and four shell feet. The shell feet are GND with pin 5.",
   "tags": ["usb", "connector", "socket", "surface-mount"],
-  "docs": { "USB 2.0 specification": null },
+  "docs": { "USB 2.0 specification": "https://www.usb.org/document-library/usb-20-specification", "Molex 105017-0001": "https://datasheet.lcsc.com/datasheet/pdf/40af9a72f2575f943990d908e23172df.pdf?productCode=C136000" },
   "real": { "generic": true, "maker": null, "number": null, "datasheet": "USB 2.0 specification" },
   "pins": { "VBUS": [1], "DM": [2], "DP": [3], "ID": [4], "GND": [5, 6, 7, 8, 9] },
   // The mate frame sits at the centre of the mouth, its +Z out of it. The socket holds no supply:

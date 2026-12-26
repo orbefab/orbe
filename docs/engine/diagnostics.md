@@ -679,7 +679,7 @@ An `atmega328p` ends the run on these, each a firmware store unless it says othe
 - `SPMCSR`, with `peripheral` `BOOT_LOAD`: the store set a bit of `SPMCSR` below `SPMIE`. With `SPMIE` set, `setting` is `interrupt`.
 - `AS2` and `EXCLK`, with `peripheral` `TC2`: the store set that bit of `ASSR`.
 - `synchronous`, `UMSEL` and `UPM`, with `peripheral` `USART0`: the store wrote `UMSEL0` 01 or 10, or `UPM0` 01, to `UCSR0C`.
-- `slave`, with `peripheral` `TWI`: a store to `TWAR`, or a store setting a nonzero bit 7:1 mask in `TWAMR`, while `TWCR` holds `TWEN` and `TWEA`, or a store to `TWCR` setting both after such a store since the last reset.
+- `slave`, with `peripheral` `TWI`: a store to `TWAR`, or a store setting a nonzero bit 7:1 mask in `TWAMR`, while `TWCR` holds `TWEN` and `TWEA`, or a store to `TWCR` setting both after such a store since the last reset. A store that puts back the byte loaded from `TWAR` before `TWEN` was cleared, as Wire's reset after a timeout makes, does not count.
 - `sleep`, with `peripheral` `CPU`: a `SLEEP` with `SE` set in `SM` 100 or 101.
 - `unsimulated`, with `peripheral` `Optiboot`: either a byte reached USART0 while Optiboot waited for an upload after a reset from `RESET`, on a part that names `"bootloader": "optiboot"` with `BOOTRST` programmed (`pc` is `getch`, `0x00007fa6`, and `t_ps` is the poll that found `RXC0` set), or the sketch jumped or called into Optiboot's unloaded boot section (`0x7E00` to `0x7FFF`, such as `do_spm` at `0x7FFC`), where `pc` is the fetched boot-section word. Neither is a store.
 
@@ -1285,6 +1285,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `scene.unplaced` | `lint` |
 | `scene.unconnected` | `build_problem` |
 | `scene.covered_hole` | `lint` |
+| `scene.idle_wire` | `lint` |
 | `scene.overlap` | `lint` |
 | `scene.keepout` | `lint` |
 | `scene.fit` | `lint` |

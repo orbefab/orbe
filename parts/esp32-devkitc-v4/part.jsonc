@@ -32,9 +32,9 @@
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/3269", "checked": "2026-12-23" }
   ],
   "uses": {
-    "ams1117-3v3-sot223": "0.1.0", "auto-program-hold": "0.1.0", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.4", "diode-bat760-sod323": "0.1.0",
+    "ams1117-3v3-sot223": "0.1.0", "auto-program-hold": "0.1.0", "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.5", "diode-bat760-sod323": "0.1.0",
     "esp32-wroom-32e": "0.1.0", "led-0603": "0.2.4", "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.6",
-    "pin-header-1x19": "0.1.0", "resistor-0603": "0.2.0", "tactile-switch-pts820": "0.1.0", "usb-micro-b": "0.3.1"
+    "pin-header-1x19": "0.1.0", "resistor-0603": "0.2.0", "tactile-switch-pts820": "0.1.0", "usb-micro-b": "0.3.2"
   },
   "params": { "bootloader": {}, "partitions": {}, "app": {} },
   "ground": "mod.GND", // on the net every ground trace joins

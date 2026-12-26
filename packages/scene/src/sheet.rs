@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::circuit::{self, Instance, Netlist, PartData};
 use crate::diagnostic::{Code, Diagnostic, Findings};
-use crate::facts::{Bands, Shop, bands, value_words};
+use crate::facts::{Bands, PinMark, Shop, bands, value_words};
 use crate::files::Files;
 use crate::listed::WrittenValue;
 use crate::project::{self, Project};
@@ -138,6 +138,9 @@ pub struct Placed {
     pub r#ref: String,
     #[serde(flatten)]
     pub at: Place,
+    /// What tells its pins apart by eye, as its file lists it, on a part in no board.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<PinMark>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -311,7 +314,7 @@ pub(crate) fn sheet_with<T>(
         .unwrap_or_default();
     let mut sheet = Sheet {
         parts: parts_list(&netlist, &trees, &values),
-        placed: placed(&project, &netlist),
+        placed: placed(&project, &netlist, &trees),
         wires: wires(&netlist, &trees),
         supplies: supplies(&project, &netlist),
         ground: netlist.ground.clone(),
@@ -571,7 +574,7 @@ fn parts_list(
 }
 
 /// Where each scene part sits, from the scene's `layout`.
-fn placed(project: &Project<'_>, netlist: &Netlist) -> Vec<Placed> {
+fn placed(project: &Project<'_>, netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<Placed> {
     let scene = &project.scene;
     netlist
         .view
@@ -596,9 +599,20 @@ fn placed(project: &Project<'_>, netlist: &Netlist) -> Vec<Placed> {
             } else {
                 Place::Free
             };
+            let marks = (trees.get(&instance.part))
+                .filter(|_| matches!(at, Place::Free))
+                .and_then(|tree| tree.get("marks")?.items());
             Placed {
                 r#ref: instance.name.clone(),
                 at,
+                marks: (marks.into_iter().flatten())
+                    .filter_map(|mark| {
+                        Some(PinMark {
+                            pin: text(mark, "pin")?,
+                            mark: text(mark, "what")?,
+                        })
+                    })
+                    .collect(),
             }
         })
         .collect()

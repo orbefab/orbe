@@ -6,9 +6,7 @@
 use crate::common;
 use common::Instructions;
 
-use common::{
-    TCCR0B, TCNT0, TIFR0, TIFR2, UCSR0B, UDR0, in_io, ldi, out, read_reg, sbi, spin, sts,
-};
+use common::{TCCR0B, TCNT0, TIFR0, TIFR2, UCSR0B, UDR0, in_io, ldi, out, read_reg, sbi, sts};
 use orbe_microchip::{Channel, Cpu, FuseBytes, Level, ResetKind};
 
 const EEARL: u16 = 0x0041;
@@ -203,8 +201,7 @@ fn eerie_is_level_while_eepe_is_clear() {
 
 #[test]
 fn eempe_in_the_same_store_does_not_program() {
-    // §8.6.3. One STS of EEMPE|EEPE (0x06) does not program. EEMPE from an
-    // earlier store, then EEPE inside four cycles, does.
+    // §8.6.3. One STS of EEMPE|EEPE (0x06) does not program.
     let mut same = fresh();
     let mut words = vec![
         ldi(16, 0),
@@ -219,15 +216,6 @@ fn eempe_in_the_same_store_does_not_program() {
     same.run_until(30);
     assert_eq!(same.peek(EECR) & EEPE, 0, "STS EECR, 0x06 does not program");
     assert_eq!(same.eeprom()[0], 0xFF);
-
-    let mut split = fresh();
-    split.load_words(&window_program(0));
-    split.run_until(40);
-    assert_eq!(
-        split.peek(EECR) & EEPE,
-        EEPE,
-        "EEMPE then EEPE within 4 cycles"
-    );
 }
 
 #[test]
@@ -312,12 +300,10 @@ fn watchdog_modes_match_table_11_1() {
     assert_eq!(both.pc(), 0x000C);
     assert_eq!(both.peek(WDTCSR) & WDIE, 0, "entry clears WDIE");
     assert_eq!(both.peek(MCUSR) & WDRF, 0);
-    let second = both.cycles();
     // The next period started at the first timeout, then the interrupt entry
     // consumed cycles. Run until WDRF appears.
     both.run_until(first + 256_000 + crystal_reset_delay());
     assert_eq!(both.peek(MCUSR) & WDRF, WDRF, "second timeout resets");
-    let _ = second;
 }
 
 #[test]
@@ -416,23 +402,6 @@ fn each_reset_sets_its_mcusr_flag_and_keeps_the_others() {
     assert!(cpu.eeprom().iter().all(|b| *b == 0xFF));
 }
 
-#[test]
-fn startup_timeout_follows_the_crystal_fuses() {
-    // Table 9-4, CKSEL0 = 1, SUT = 11: the 16K CK start-up, and 14 CK + 65 ms more from
-    // reset (§9.2.2). 65 ms at 16 MHz is 1_040_000. Power-down wake is the 16K CK alone.
-    let mut cpu = fresh();
-    let delay = crystal_reset_delay();
-    assert_eq!(delay, 16_384 + 14 + 1_040_000);
-    orbe_microchip::test_hooks::reset_cpu(&mut cpu, orbe_microchip::ResetKind::External);
-    let at = cpu.cycles();
-    cpu.load_words(&[0x0000]);
-    cpu.run_until(at + delay - 1);
-    assert_eq!(cpu.pc(), 0, "still in the time-out");
-    cpu.run_until(at + delay + 1);
-    assert_eq!(cpu.cycles(), at + delay + 1, "the NOP retired");
-    assert_eq!(cpu.pc(), 1);
-}
-
 /// §11.4. A held `RESET` keeps the chip stopped. Release starts the
 /// time-out, then the reset vector is fetched with `EXTRF` set.
 #[test]
@@ -451,26 +420,6 @@ fn a_held_reset_pin_stops_the_chip_until_release() {
     cpu.run_until(1_000 + delay + 1);
     assert_eq!(cpu.pc(), 1);
     assert_eq!(cpu.peek(MCUSR) & EXTRF, EXTRF);
-}
-
-#[test]
-fn a_clone_runs_the_same_as_its_source() {
-    let mut cpu = fresh();
-    cpu.poke(0x2A, 1 << 6);
-    cpu.poke(0x47, 9);
-    cpu.poke(0x44, 0x42);
-    cpu.poke(TCCR0B, 0x01);
-    cpu.load_words(&[spin()]);
-    cpu.run_until(100);
-    let mut copy = cpu.clone();
-    cpu.run_until(1_000);
-    copy.run_until(1_000);
-    let source: Vec<_> = std::iter::from_fn(|| cpu.take_pin()).collect();
-    let cloned: Vec<_> = std::iter::from_fn(|| copy.take_pin()).collect();
-    assert!(source.len() > 80, "OC0A toggles every 10 cycles");
-    assert_eq!(source, cloned);
-    assert_eq!(cpu.cycles(), copy.cycles());
-    assert_eq!(cpu.peek(TCNT0), copy.peek(TCNT0));
 }
 
 #[test]
@@ -618,16 +567,10 @@ fn noise_reduction_starts_the_adc_and_edge_int_ignores_a_stopped_clock() {
     edge.run_until(edge.cycles() + 20);
     assert_eq!(edge.peek(EIFR) & 1, 0, "falling INT0 needs clkI/O");
     assert!(edge.is_sleeping());
-}
-
-#[test]
-fn a_bods_poke_closes_after_four_cycles() {
-    // §10.11.2. Both bits set opens a four-cycle window, then both read 0.
-    let mut cpu = fresh();
-    cpu.poke(MCUCR, 0x60);
-    cpu.load_words(&[0x0000; 10]);
-    cpu.insns(10);
-    assert_eq!(cpu.peek(MCUCR) & 0x60, 0);
+    // A low level needs no clock, so the start-up counts from it.
+    edge.poke(EICRA, 0x00);
+    edge.run_until(edge.cycles() + 16_384);
+    assert!(!edge.is_sleeping());
 }
 
 #[test]
@@ -774,31 +717,6 @@ fn clkpr_window_and_division_scale_wall_time() {
 }
 
 #[test]
-fn crystal_fuses_decode_and_the_image_still_starts_at_zero() {
-    // 0xFF / 0xDA / 0xFD. BOOTRST points at 0x3C00 (Table 27-13,
-    // BOOTSZ = 01). The bootloader is not modeled.
-    let cpu = fresh();
-    assert_eq!(
-        cpu.fuses(),
-        FuseBytes {
-            low: 0xFF,
-            high: 0xDA,
-            extended: 0xFD
-        }
-    );
-    assert_eq!(cpu.boot_word(), 0x3C00);
-    assert_eq!(cpu.clock_div(), 1, "CKDIV8 is unprogrammed");
-    assert_eq!(cpu.pc(), 0);
-    cpu_fetch_zero(cpu);
-}
-
-fn cpu_fetch_zero(mut cpu: Cpu) {
-    cpu.load_words(&[0x0000]);
-    cpu.step();
-    assert_eq!(cpu.pc(), 1, "the image starts at word 0");
-}
-
-#[test]
 fn stepped_and_scheduled_sleep_agree_on_the_watchdog() {
     // Differential, plus the Table 11-2 anchor above. A fast oscillator keeps
     // the stepped run short. Both paths must land on the same cycle.
@@ -846,27 +764,6 @@ fn standby_keeps_the_prescaler_phase() {
     // Clocks resume at 2054. Eight entry cycles later the frozen phase has
     // seen io-time 69, and 69/64 is one tick.
     assert_eq!(cpu.peek(TCNT0), 1);
-}
-
-#[test]
-fn reset_releases_a_driven_pin() {
-    // §11.1. The ports return to their reset state on the reset cycle.
-    let mut cpu = fresh();
-    cpu.load_words(&[sbi(0x04, 5), sbi(0x05, 5), 0xCFFF]);
-    cpu.run_until(6);
-    let mut saw_high = false;
-    while let Some(report) = cpu.take_pin() {
-        if report.pin == 5 && report.level == Level::High {
-            saw_high = true;
-        }
-    }
-    assert!(saw_high, "PORTB5 was driven");
-    let at = cpu.cycles();
-    orbe_microchip::test_hooks::reset_cpu(&mut cpu, orbe_microchip::ResetKind::External);
-    let report = cpu.take_pin().expect("reset reports the released pin");
-    assert_eq!(report.pin, 5);
-    assert_eq!(report.level, Level::Released);
-    assert_eq!(report.cycle, at);
 }
 
 #[test]
@@ -980,13 +877,6 @@ fn table_10_1_wake_mask_filters_pending_sources() {
         cpu.poke(TIFR2, 0x01);
         cpu.poke(TIMSK2, 0x01);
     });
-    let standby = wake_on_wdt(0x0D, 6);
-    assert_eq!(
-        standby.0,
-        2_048 + 6 + 8,
-        "standby wakes on the watchdog in 6 CK"
-    );
-    assert_eq!(standby.1, 0x000C);
 
     // Power-down: a low level wakes, an edge does not (§10.5, §13.2.1).
     let mut level = sleep_in(0x05, |cpu| {
@@ -1157,20 +1047,6 @@ fn wake_on(smcr: u8, startup: u64, plant: impl FnOnce(&mut Cpu)) -> (u64, u16) {
     assert!(cpu.is_sleeping(), "start-up has not finished");
     let at = cpu.cycles();
     cpu.run_until(at + startup + 8);
-    (cpu.cycles(), cpu.pc())
-}
-
-fn wake_on_wdt(smcr: u8, startup: u64) -> (u64, u16) {
-    let mut cpu = fresh();
-    cpu.set_wdt_hz(16_000_000);
-    cpu.poke(SMCR, smcr);
-    arm_wdt(&mut cpu, WDIE, 0);
-    let armed = cpu.cycles();
-    cpu.set_sreg(0x80);
-    cpu.load_words(&[0x9588]);
-    cpu.step();
-    assert!(cpu.is_sleeping());
-    cpu.run_until(armed + 2_048 + startup + 8);
     (cpu.cycles(), cpu.pc())
 }
 

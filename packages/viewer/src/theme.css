@@ -22,16 +22,6 @@
   --shadow-orbe: 0 10px 30px rgba(0, 0, 0, 0.4), 0 0 0 1px var(--screen-border);
   --font-orbe: var(--face-text);
   --font-orbe-mono: var(--face-code);
-  --animate-orbe-ring: orbe-ring 1.8s ease-out 4;
-
-  @keyframes orbe-ring {
-    from {
-      box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 55%, transparent);
-    }
-    to {
-      box-shadow: 0 0 0 16px transparent;
-    }
-  }
 }
 
 /* The floor under the circuit, which stage-theme.ts reads off the page for three.js. */

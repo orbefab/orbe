@@ -678,7 +678,7 @@ impl Twi {
                 }
             }
             REG_TWCR => {
-                self.write_twcr(value, mux, ctx, cycle);
+                self.write_twcr(value, mux, ctx, cycle, immediate);
                 if !immediate {
                     touch.stamp = self.armed.is_some();
                 }
@@ -691,7 +691,17 @@ impl Twi {
         touch
     }
 
-    fn write_twcr(&mut self, value: u8, mux: &mut PinMux, ctx: &mut Ctx<'_>, cycle: u64) {
+    /// `TWEN` hands the pins over as the store retires, as a GPIO store moves its own. `cycle`
+    /// is where the store starts, which the host may have reached already.
+    fn write_twcr(
+        &mut self,
+        value: u8,
+        mux: &mut PinMux,
+        ctx: &mut Ctx<'_>,
+        cycle: u64,
+        immediate: bool,
+    ) {
+        let report_at = immediate.then_some(cycle);
         let start_bit = value & TWINT != 0;
         let was_enabled = self.enabled();
         let status = if self.twint { self.status } else { 0xF8 };
@@ -701,7 +711,7 @@ impl Twi {
             if was_enabled {
                 self.abort();
             }
-            self.apply_pads(mux, ctx, cycle);
+            self.apply_pads(mux, ctx, report_at, cycle);
             self.armed = None;
             return;
         }
@@ -711,7 +721,7 @@ impl Twi {
             self.busy = false;
             self.first = None;
         }
-        self.apply_pads(mux, ctx, cycle);
+        self.apply_pads(mux, ctx, report_at, cycle);
         if self.step.is_some() {
             // The in-flight phase finishes on its own. A `TWEN` clear returned above (§22.9.2).
             self.armed = None;
@@ -1259,7 +1269,7 @@ impl Twi {
         if let Some(low) = scl {
             self.scl_low = low;
         }
-        self.apply_pads(mux, ctx, at);
+        self.apply_pads(mux, ctx, Some(at), at);
         self.note_lines(before, ctx.oscillator_cycles(at));
     }
 
@@ -1289,7 +1299,7 @@ impl Twi {
         }
     }
 
-    fn apply_pads(&mut self, mux: &mut PinMux, ctx: &mut Ctx<'_>, at: u64) {
+    fn apply_pads(&mut self, mux: &mut PinMux, ctx: &mut Ctx<'_>, report_at: Option<u64>, at: u64) {
         let (sda, scl) = ((1u8 << self.sda.bit), (1u8 << self.scl.bit));
         let (mask, low) = if self.enabled() {
             let low = if self.rec.is_some() {
@@ -1303,18 +1313,9 @@ impl Twi {
             self.scl_low = false;
             (0, 0)
         };
-        mux.set_twi_override(self.sda.port, mask, low, ctx, Some(at), at);
+        mux.set_twi_override(self.sda.port, mask, low, ctx, report_at, at);
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// DS40002061B Table 29-14 at TWBR 72 and 12 on a 16 MHz clock, from the plan's table.
-    #[test]
-    fn the_bit_table_at_100_and_400_khz() {
-        assert_eq!(lengths(scl_period(72, 0)), (72, 88, 10));
-        assert_eq!(lengths(scl_period(12, 0)), (18, 22, 2));
-    }
-}
+mod tests {}

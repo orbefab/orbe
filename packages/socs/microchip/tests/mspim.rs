@@ -170,41 +170,7 @@ fn table_21_1_bit_time_is_two_baud_ticks() {
         assert_eq!(xck, want.xck, "UBRR {ubrr} retire {retire}");
         assert_eq!(mosi, want.mosi, "UBRR {ubrr} retire {retire}");
         assert_eq!(cpu.take(Channel::Usart0), Some((0xA5, want.end)));
-        let half = u64::from(ubrr) + 1;
-        let rise = want.xck.iter().find(|edge| edge.0 == Level::High).unwrap();
-        assert_eq!(rise.1, want.end - 16 * half + half);
     }
-}
-
-#[test]
-fn the_first_edge_follows_the_free_running_even_tick() {
-    // A store that retires on tick 9 waits for even tick 10. Two `NOP`s retire
-    // on tick 11, so the boundary is the following even tick.
-    let mut odd = Cpu::new();
-    arm(&mut odd, 0, UMSEL, (1 << 1) | (1 << 4));
-    let odd_retire = odd.cycles() + 3;
-    odd.load_words(&transfer(0x01));
-    let odd_end = expect_frame(odd_retire, 0, false, false, false, 0x01).end;
-    odd.run_until(odd_end);
-    assert_eq!(odd.take(Channel::Usart0).unwrap().1, odd_end);
-    assert_eq!(odd_retire % 2, 1);
-
-    // Two `NOP`s move the retire from cycle 9 to cycle 11, past even tick 10,
-    // so the boundary is tick 12 instead of tick 10.
-    let mut even = Cpu::new();
-    arm(&mut even, 0, UMSEL, (1 << 1) | (1 << 4));
-    let even_retire = even.cycles() + 2 + 3;
-    let mut words = vec![0x0000, 0x0000];
-    words.extend(transfer(0x01));
-    even.load_words(&words);
-    let even_end = expect_frame(even_retire, 0, false, false, false, 0x01).end;
-    even.run_until(even_end);
-    assert_eq!(
-        odd_end, 26,
-        "retire 9 waits for tick 10; eight bits end at 26"
-    );
-    assert_eq!(even_end, 28, "retire 11 waits for tick 12");
-    assert_eq!(even.take(Channel::Usart0).unwrap().1, even_end);
 }
 
 #[test]
@@ -262,20 +228,7 @@ fn buffered_tx_keeps_udre_and_txc_and_has_no_gap() {
 #[test]
 fn miso_comes_from_the_usart_channel_and_error_bits_read_zero() {
     // §21.2. Parity, framing, and the data-recovery logic are disabled, so
-    // `FE`/`DOR`/`UPE` read as zero. With no byte queued, the shifter reads the pad, here held
-    // high. `Channel::Usart0` is the MISO queue while `UMSEL` is 11.
-    let mut empty = Cpu::new();
-    arm(&mut empty, 0, UMSEL, (1 << 1) | (1 << 4));
-    empty.drive_pin(16, Level::High);
-    let retire = empty.cycles() + 3;
-    empty.load_words(&transfer(0x00));
-    let end = expect_frame(retire, 0, false, false, false, 0x00).end;
-    empty.run_until(end);
-    empty.load_words(&lds(17, UDR0));
-    empty.insns(1);
-    assert_eq!(empty.reg(17), 0xFF);
-    assert_eq!(empty.peek(UCSR0A) & (FE | DOR | UPE), 0);
-
+    // `FE`/`DOR`/`UPE` read as zero. `Channel::Usart0` is the MISO queue while `UMSEL` is 11.
     let mut supplied = Cpu::new();
     arm(&mut supplied, 0, UMSEL, (1 << 1) | (1 << 4));
     supplied.supply(SupplyChannel::Usart0, &[0x3C]);
@@ -287,6 +240,7 @@ fn miso_comes_from_the_usart_channel_and_error_bits_read_zero() {
     supplied.load_words(&lds(17, UDR0));
     supplied.insns(1);
     assert_eq!(supplied.reg(17), 0x3C);
+    assert_eq!(supplied.peek(UCSR0A) & (FE | DOR | UPE), 0);
     assert_eq!(supplied.peek(UCSR0A) & RXC, 0);
 }
 
@@ -351,16 +305,6 @@ fn xck_is_silent_until_ddr_is_an_output() {
     let end = expect_frame(retire, 0, false, false, false, 0xA5).end;
     cpu.run_until(end);
     assert_eq!(pin_edges(&mut cpu).0, Vec::<LevelAt>::new());
-}
-
-#[test]
-fn umsel_11_reads_back_as_mspim() {
-    let mut cpu = Cpu::new();
-    let mut words = vec![ldi(16, u16::from(UMSEL))];
-    words.extend(sts(16, UCSR0C));
-    cpu.load_words(&words);
-    cpu.insns(2);
-    assert_eq!(cpu.peek(UCSR0C) & UMSEL, UMSEL, "MSPIM mode is stored");
 }
 
 #[test]

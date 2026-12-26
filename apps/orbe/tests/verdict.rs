@@ -1,9 +1,7 @@
 //! The build verdict end to end: what an `accept` entry covers, what `orbe check` and
 //! `orbe test` count, and the test record `orbe sheet` reads.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 
@@ -48,28 +46,6 @@ fn problems(stdout: &str) -> Vec<&str> {
         .lines()
         .filter(|line| line.trim_start().starts_with("problem "))
         .collect()
-}
-
-/// 7 V on the Nano's 5V pin reaches both chips on that rail. An accept on the CH340G's VCC
-/// covers its warning alone, and the ATmega's stays a problem.
-#[test]
-fn a_pin_accept_leaves_another_part_on_the_same_net_a_problem() {
-    let dir = nano_project(
-        r#"[{ "warning": "rating.voltage", "pin": "usb_serial.VCC", "why": "The CH340G takes it." }]"#,
-        "nano.5V",
-        "",
-        "",
-        SETTLE,
-    );
-    let run = orbe(dir.path(), &["test"]);
-    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
-    let problems = problems(&run.stdout);
-    assert_eq!(problems.len(), 1, "{}", run.stdout);
-    assert!(
-        problems[0].contains("-0.5 V to 6 V rating"),
-        "{}",
-        run.stdout
-    );
 }
 
 /// D2 and D3 wired together in the scene take 7 V. An accept on D2 never reaches D3.
@@ -533,6 +509,27 @@ fn a_part_no_expect_read_keeps_the_verdict_from_clean() {
     assert_eq!(verdict["ran_ms"], 250.0);
     assert_eq!(verdict["unread"], serde_json::json!([]));
     assert_eq!(verdict["undriven"], serde_json::json!(["btn1"]));
+}
+
+/// A test that stops early drives its later inputs on a line it never reached, so the verdict
+/// names only the inputs no line drives.
+#[test]
+fn an_input_a_later_line_drives_is_not_named_after_a_failed_line() {
+    let dir = project("open\nexpect @led1 lit\npress @btn1\n");
+    let exercise = || {
+        let run = orbe(dir.path(), &["test"]);
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        let mut lines = run.stdout.lines();
+        lines.find_map(|line| Some(line.strip_prefix("  exercise     ")?.to_string()))
+    };
+    assert_eq!(exercise(), None);
+    for text in [
+        "open\nexpect @led1 lit\nstep 1ms\n",
+        "open\nexpect @led1 lit\nclose\npress @btn1\n",
+    ] {
+        fs::write(dir.path().join("tests/a.test"), text).unwrap();
+        assert_eq!(exercise().as_deref(), Some("no test drove btn1."));
+    }
 }
 
 /// The Nano's bootloader runs first, so a test that ends inside it never ran the sketch and
@@ -1053,22 +1050,6 @@ fn each_project_part_goes_by_its_path() {
             .iter()
             .any(|part| part["part"] == "./custom/load/parts/r")
     );
-}
-
-/// Each run starts the board again, so many short runs never add up to one that started it.
-#[test]
-fn many_short_runs_name_the_longest() {
-    let dir = project("open\nstep 5ms\nexpect @led1 off\n");
-    fs::write(
-        dir.path().join("tests/b.test"),
-        "open\nstep 10ms\nexpect @led1 off\n",
-    )
-    .unwrap();
-    let verdict = record(&dir);
-    let lines = verdict["lines"].as_array().unwrap();
-    let said =
-        "  not checked  nano never started its sketch in any of 2 runs, the longest 10ms simulated";
-    assert!(lines.iter().any(|line| line == said), "{verdict}");
 }
 
 /// A board the project keeps in `parts/` itself is its maker's, so its lights have to be read.

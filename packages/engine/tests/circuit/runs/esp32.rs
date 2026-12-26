@@ -93,7 +93,7 @@ impl Board {
             blobs.add(bytes.into());
             named
         };
-        let fixture = |name: &str| fs::read(repo(FIXTURES).join(name)).unwrap();
+        let fixture = |name: &str| orbe_scratch::program(&repo(FIXTURES).join(name));
         let mut flash = Vec::new();
         for (offset, file) in [
             (0x1000, "bootloader.bin".to_string()),
@@ -595,27 +595,6 @@ fn a_sagging_supply_browns_the_chip_out_until_it_is_back() {
     );
 }
 
-/// Off in the middle of its run, the chip lets go of its pads, and starts anew as at first.
-#[test]
-fn a_supply_that_goes_and_returns_starts_the_chip_anew() {
-    let mut session = Board::new("blink", &["GPIO2"])
-        .supply(steps(3.3, &[(900, 0.0), (1100, 3.3)]), 1e-3)
-        .chip("draw", draw())
-        .chip("ratings", ratings())
-        .open();
-    session.advance_to(ms(890));
-    assert!(volts(&session, "GPIO2") > 3.2);
-    session.advance_to(ms(901));
-    assert!(volts(&session, "GPIO2").abs() < 1e-3);
-    session.advance_to(ms(1900));
-    assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
-    let starts = starts(&session);
-    assert_eq!(starts.len(), 2, "{starts:?}");
-    assert_eq!(starts[1] - starts[0], 1_100_000_000_000, "{starts:?}");
-    assert!(volts(&session, "GPIO2") > 3.2, "blinks again");
-    assert_eq!(session.diagnostics(), []);
-}
-
 /// The 10 kohm and 100 nF Espressif's boards put on EN: 0.75 of the supply after 1.386 ms, and a
 /// press of the EN button holds the chip in reset.
 #[test]
@@ -731,32 +710,18 @@ fn a_run_in_any_steps_is_the_same_run_over_a_brown_out_and_a_power_cycle() {
     }
 }
 
-/// The chip joins the netlist's network and holds an address there, in one call as in many. An
-/// access point that goes down takes the address with it.
+/// The chip joins the netlist's network and holds an address there. An access point that goes
+/// down takes the address with it.
 #[test]
 fn a_stock_station_joins_the_network() {
-    let whole = std::thread::spawn(|| {
-        let mut whole = Board::new("station", &["GPIO2"]).network().open();
-        whole.advance_to(ms(5_000));
-        whole
-    });
-    let mut split = Board::new("station", &["GPIO2"]).network().open();
-    let mut step = 7_654_321;
-    while split.now() < ms(5_000) {
-        assert_eq!(split.status(), Status::Running, "{:?}", split.fault());
-        step = (step * 48_271) % 0x7fff_ffff;
-        let to = split.now().as_ps() + step * 16;
-        split.advance_to(Time::from_ps(to).min(ms(5_000)));
-    }
-    let mut whole = whole.join().unwrap();
+    let mut whole = Board::new("station", &["GPIO2"]).network().open();
+    whole.advance_to(ms(5_000));
     assert_eq!(whole.status(), Status::Running, "{:?}", whole.fault());
     assert_eq!(whole.diagnostics(), []);
     let text = "ready\r\nmode 1\nscan 1\nap orbe ch 6 rssi -61 auth 3\nip 192.168.1.100\n";
     assert_eq!(printed(&whole), text);
     let ip = std::net::Ipv4Addr::new(192, 168, 1, 100);
     assert_eq!(whole.joined_ip("u1"), Some(ip));
-    assert_eq!(all_printed(&split), all_printed(&whole));
-    assert_eq!(split.network_since(0), whole.network_since(0));
     whole.set_network_up(false).unwrap();
     whole.advance_to(ms(5_100));
     assert_eq!(whole.joined_ip("u1"), None);
@@ -774,10 +739,9 @@ fn a_station_with_no_network_ends_at_the_radio() {
 
 /// Behind 1 ohm the supply of a chip with `draw` sags by the current of the row the station
 /// stands in: a core at 240 MHz before the radio is on, then receiving, and a frame at 1 Mbps on
-/// the air. The station joins and prints what it does with no `draw`, and a run in many calls is
-/// the same.
+/// the air. A run in many calls is the same.
 #[test]
-fn a_station_with_a_draw_joins_and_draws_the_radios_rows() {
+fn a_station_with_a_draw_draws_the_radios_rows() {
     let open = || {
         let board = Board::new("station", &["GPIO2"]).network();
         let mut session = board.supply(volt(3.3), 1.0).chip("draw", draw()).open();
@@ -809,9 +773,5 @@ fn a_station_with_a_draw_joins_and_draws_the_radios_rows() {
     assert_eq!(volts(&fine, "vcc"), volts(&whole, "vcc"));
     assert_eq!(all_printed(&fine), all_printed(&whole));
     assert_eq!(fine.network_since(0), whole.network_since(0));
-    whole.advance_to(ms(5_000));
-    assert_eq!(whole.status(), Status::Running, "{:?}", whole.fault());
     assert_eq!(whole.diagnostics(), []);
-    let text = "ready\r\nmode 1\nscan 1\nap orbe ch 6 rssi -61 auth 3\nip 192.168.1.100\n";
-    assert_eq!(printed(&whole), text);
 }

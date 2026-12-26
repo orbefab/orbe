@@ -171,7 +171,7 @@ impl orbe_avr::Bus for Bus {
         if let Some(index) = io_index(addr) {
             self.note_read(index);
             if self.gap_watched_load(addr) {
-                self.gap_load(core);
+                self.gap_load(core, addr);
             }
             return self.load_io(index);
         }
@@ -635,12 +635,6 @@ impl Bus {
         self.test_irq.raise_at(vector, at_cycle, now);
         self.recompute_irq();
         self.note_schedule();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn clear_irq(&mut self, vector: u8) {
-        self.test_irq.clear(vector);
-        self.recompute_irq();
     }
 
     #[cfg(test)]

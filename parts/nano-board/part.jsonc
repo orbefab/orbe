@@ -8,7 +8,7 @@
 {
   "format": 7,
   "part": "nano-board",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "title": "Nano (CH340 clone)",
   "summary": "Nano clone: ATmega328P at 16 MHz. Its CH340G holds D0 high through 1k and feeds 3V3, 30 mA max. D13 drives led_l, so its pull-up reads low. sw_reset grounds RESET.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "arduino", "nano"],
@@ -28,9 +28,9 @@
   ],
   "uses": {
     "ams1117-sot223": "0.2.5", "atmega328p-tqfp32": "0.2.7", "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.4", "ch340g": "0.2.6", "crystal-3215": "0.2.1",
+    "capacitor-tantalum-3216": "0.2.5", "ch340g": "0.2.6", "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2", "led-0603": "0.2.4", "pin-header-1x15": "0.2.1", "pin-header-2x3": "0.2.1",
-    "resistor-0603": "0.2.0", "resonator-cstce": "0.2.2", "tactile-switch-smd": "0.2.2", "usb-mini-b": "0.3.1",
+    "resistor-0603": "0.2.0", "resonator-cstce": "0.2.3", "tactile-switch-smd": "0.2.2", "usb-mini-b": "0.3.2",
   },
   "params": {
     "firmware": {}, // the scene must set it, as `"firmware": "build/button.ino.hex"`
@@ -155,10 +155,10 @@
     "mcu": { "at": [-6.03, 0, 4.14], "rotate": [0, 0, 45] },
     "sw_reset": { "at": [4.76, 0, 4.14] },
     "resonator": { "at": [0.32, -4.76, 4.14] },
-    "r_l": { "at": [8.5, 3.3, 4.14] }, "r_pwr": { "at": [8.5, 1.1, 4.14] },
-    "r_tx": { "at": [8.5, -1.1, 4.14] }, "r_rx": { "at": [8.5, -3.3, 4.14] },
-    "led_l": { "at": [11.3, 3.3, 4.14] }, "led_pwr": { "at": [11.3, 1.1, 4.14] },
-    "led_tx": { "at": [11.3, -1.1, 4.14] }, "led_rx": { "at": [11.3, -3.3, 4.14] },
+    "r_l": { "at": [8.5, -3.3, 4.14] }, "r_pwr": { "at": [8.5, -1.1, 4.14] },
+    "r_tx": { "at": [8.5, 1.1, 4.14] }, "r_rx": { "at": [8.5, 3.3, 4.14] },
+    "led_l": { "at": [11.3, -3.3, 4.14] }, "led_pwr": { "at": [11.3, -1.1, 4.14] },
+    "led_tx": { "at": [11.3, 1.1, 4.14] }, "led_rx": { "at": [11.3, 3.3, 4.14] },
     // Underside: a half turn about X hangs each child from the board's underside.
     "usb_serial": { "at": [-10.48, 0, 2.54], "rotate": [180, 0, 0] },
     "regulator": { "at": [11.4, 2.3, 2.54], "rotate": [180, 0, 0] },

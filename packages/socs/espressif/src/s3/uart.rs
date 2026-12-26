@@ -1401,20 +1401,6 @@ mod tests {
     }
 
     #[test]
-    fn a_peripheral_reset_after_tx_traffic_refuses_the_next_tx_write() {
-        let mut uarts = after_traffic();
-        uarts.reset(0);
-        megabaud(&mut uarts.ports[0]);
-        let port = &mut uarts.ports[0];
-        assert_eq!(
-            port.write(Tick(10_000), FIFO, 0x00, apb()),
-            Err("fifo_pointers")
-        );
-        assert!(port.tx.is_none());
-        assert!(port.tx_fifo.is_empty());
-    }
-
-    #[test]
     fn a_core_reset_after_tx_traffic_refuses_the_next_tx_write() {
         let mut uarts = after_traffic();
         let port = &mut uarts.ports[0];

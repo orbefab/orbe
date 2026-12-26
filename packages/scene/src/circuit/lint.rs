@@ -18,15 +18,16 @@ use super::plug::Join;
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::{Code, Findings, Lint};
-use crate::model::{Instance, MateAs, Part, TypeRef};
+use crate::model::{Instance, MateAs, Part, TypeRef, Wire};
 use crate::name::and_list;
 use crate::source::{FileId, Span};
 use crate::syntax::{self, Node};
 
-const RULES: [fn(&Scope, &mut Findings); 7] = [
+const RULES: [fn(&Scope, &mut Findings); 8] = [
     |s, out| s.circuit.part_files(out),
     unplaced,
     covered_hole,
+    idle_wire,
     overlap,
     mesh_fit,
     moving_wire,
@@ -530,9 +531,17 @@ fn shorted(s: &Scope, out: &mut Findings) {
     }
 }
 
-/// A body covers a hole when the hole centre sits more than this far inside the body's XY
-/// footprint, so touching or grazing edges do not warn.
-const HOLE_TOL_MM: f64 = 0.5;
+/// How far a hole's centre may sit inside the XY footprint of a circuit board, and of any other
+/// body, before the body covers it. This is for a lead, which bends past an edge.
+const LEAD_TOL_MM: [f64; 2] = [0.5, 0.5];
+/// For a jumper, which a circuit board's edge stops at any hole centre it reaches, as the
+/// ESP32-S3-DevKitC-1's antenna does over row g. Any other body may be round, and then it fills
+/// only part of its box.
+const JUMPER_TOL_MM: [f64; 2] = [0.0, 0.5];
+/// For a hole a hint offers, which has to be clear of every body for sure.
+const OFFER_TOL_MM: [f64; 2] = [0.0, 0.0];
+/// A box this thin on a part that joins its own parts by traces is a circuit board.
+const CIRCUIT_BOARD_MM: f64 = 2.0;
 /// Height a jumper housing stands above the board (`HOUSING_MM - INSERT_MM` in
 /// `packages/session/src/built/wire.rs`). A body raised past this on long leads (an LED at
 /// 19.4 mm, an LDR at 23.9 mm) leaves room underneath and does not cover the hole.
@@ -541,8 +550,9 @@ const HOLE_HEADROOM_MM: f64 = 11.5;
 /// flush against each other (or on a board's silkscreen) do not warn.
 const OVERLAP_TOL_MM: f64 = 0.5;
 
-/// A breadboard hole used by a scene wire end or a seated part's lead that another part's body
-/// covers, so a jumper or lead could not enter it on a real bench.
+/// A breadboard hole a jumper or lead could not enter on a real bench: one used by a scene wire
+/// end or a seated part's lead that another part's body covers, or one a leg fills while a scene
+/// wire names that leg.
 fn covered_hole(s: &Scope, out: &mut Findings) {
     let boards: Vec<&Placed> = s.placed.iter().filter(|p| p.part.holes.is_some()).collect();
     if boards.is_empty() {
@@ -564,29 +574,29 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
             .map(|(idx, hole)| (hole.key, idx))
             .collect();
         let inv_board = Mat4::inverse_placement(board.placement);
-        let others: Vec<(usize, &str, Vec<Aabb>)> = s
+        let others: Vec<(usize, &str, bool, Vec<Aabb>)> = s
             .placed
             .iter()
             .filter(|p| p.id != board.id)
             .map(|p| {
                 let rel = inv_board.mul(&Mat4::from_placement(p.placement));
                 let boxes = p.local_boxes.iter().map(|b| b.transform(&rel)).collect();
-                (p.id, p.instance.name.as_str(), boxes)
+                let traces = p.part.comp.wires.iter().any(|wire| wire.kind == "trace");
+                (p.id, p.instance.name.as_str(), traces, boxes)
             })
             .collect();
 
-        let covering = |at: [f64; 3], skip: Option<usize>| -> Option<&str> {
-            for &(other_id, other_name, ref boxes) in &others {
+        let covering = |at: [f64; 3], skip: Option<usize>, tol: [f64; 2]| -> Option<&str> {
+            for &(other_id, other_name, traces, ref boxes) in &others {
                 if Some(other_id) == skip {
                     continue;
                 }
                 if boxes.iter().any(|b| {
+                    let circuit_board = traces && b.max[2] - b.min[2] <= CIRCUIT_BOARD_MM;
+                    let tol = tol[usize::from(!circuit_board)];
                     b.min[2] < at[2] + HOLE_HEADROOM_MM
                         && b.max[2] > at[2] - 0.1
-                        && at[0] > b.min[0] + HOLE_TOL_MM
-                        && at[0] < b.max[0] - HOLE_TOL_MM
-                        && at[1] > b.min[1] + HOLE_TOL_MM
-                        && at[1] < b.max[1] - HOLE_TOL_MM
+                        && (0..2).all(|k| at[k] > b.min[k] + tol && at[k] < b.max[k] - tol)
                 }) {
                     return Some(other_name);
                 }
@@ -606,7 +616,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                         return None;
                     }
                     let hole = &holes[*by_key.get(&key)?];
-                    covering(hole.at, None)
+                    covering(hole.at, None, OFFER_TOL_MM)
                         .is_none()
                         .then(|| format!("{board_name}.{name}"))
                 })
@@ -615,6 +625,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
 
         // Wire ends that land in a covered hole.
         for (wire_idx, wire) in scene_wires.iter().enumerate() {
+            taken_hole(s, board.id, wire, &clear_in_strip, out);
             let is_contact = wire_nodes
                 .and_then(|items| items.get(wire_idx))
                 .and_then(Node::items)
@@ -638,7 +649,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                     None
                 };
                 let hole = &holes[hole_idx];
-                let Some(coverer) = covering(hole.at, skip) else {
+                let Some(coverer) = covering(hole.at, skip, JUMPER_TOL_MM) else {
                     continue;
                 };
                 let full = format!("{board_name}.{}", hole.name);
@@ -678,7 +689,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                     continue;
                 };
                 let hole = &holes[hole_idx];
-                let Some(coverer) = covering(hole.at, Some(id)) else {
+                let Some(coverer) = covering(hole.at, Some(id), LEAD_TOL_MM) else {
                     continue;
                 };
                 if !reported.insert(coverer) {
@@ -700,6 +711,76 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
             }
         }
     }
+}
+
+/// Each end of `wire` on a part's leg that fills a hole of `board`. A person can run it only to
+/// another hole of that strip. An end on a pin with a place outside a board, such as a screw
+/// terminal, is free. So is one on a seated part that only joins wires, such as a pin header,
+/// whose pins take a plug on top. A connector with a `mate` takes its plug there instead.
+fn taken_hole(
+    s: &Scope,
+    board: usize,
+    wire: &Wire,
+    clear_in_strip: &dyn Fn(usize) -> Vec<String>,
+    out: &mut Findings,
+) {
+    if wire.kind != "jumper" || s.circuit.idle(wire) {
+        return;
+    }
+    for end in &wire.ends {
+        let Some(key) = s.circuit.lookup(ROOT, end).ok().flatten() else {
+            continue;
+        };
+        let inst = s.circuit.pins[key].inst;
+        let header = |part: &Part| part.joins_only && part.mate.is_none();
+        if s.circuit.seated.contains_key(&inst) && s.circuit.part(inst).is_some_and(header) {
+            continue;
+        }
+        let filled = s.circuit.filled_by(key);
+        let clear = |hole: &usize| clear_in_strip(*hole);
+        let Some(hole) = (filled.iter().find(|hole| !clear(hole).is_empty()))
+            .or(filled.first())
+            .filter(|hole| s.circuit.pins[**hole].inst == board)
+        else {
+            continue;
+        };
+        out.push(
+            Code::Lint(Lint::CoveredHole),
+            end.span,
+            format!(
+                "{} ends in {}, which `{}` already holds",
+                s.circuit.wire_lead(ROOT, &wire.ends),
+                s.circuit.hole_label(*hole),
+                end.text
+            ),
+            super::shared_hole_hint(&clear(hole)),
+        );
+    }
+}
+
+/// The wires that do nothing, in one warning, as a scene that writes one often writes many.
+fn idle_wire(s: &Scope, out: &mut Findings) {
+    let wires = &s.circuit.project.scene.comp.wires;
+    let idle: Vec<&Wire> = wires.iter().filter(|wire| s.circuit.idle(wire)).collect();
+    let Some(first) = idle.first() else {
+        return;
+    };
+    let named: Vec<String> = (idle.iter().take(3))
+        .map(|wire| s.circuit.wire_lead(ROOT, &wire.ends))
+        .collect();
+    let (message, hint) = if idle.len() == 1 {
+        let message = format!("{} joins what the breadboard already joins", named[0]);
+        (message, "leave it out")
+    } else {
+        let these = if idle.len() > 3 { ", such as " } else { ": " };
+        let message = format!(
+            "{} wires join what the breadboard already joins{these}{}",
+            idle.len(),
+            and_list(&named.iter().map(String::as_str).collect::<Vec<_>>())
+        );
+        (message, "leave them out")
+    };
+    out.push(Code::Lint(Lint::IdleWire), first.span, message, hint.into());
 }
 
 /// Two placed top-level parts whose bodies intersect in 3D space (excluding a part and the board

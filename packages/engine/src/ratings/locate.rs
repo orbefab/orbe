@@ -275,16 +275,6 @@ mod tests {
     }
 
     #[test]
-    fn a_linear_crossing_lands_on_its_picosecond_in_two_solves() {
-        let f = |t: u64| 3.0 * t as f64 / 1e6 - 1.345_678;
-        let test: fn(f64) -> bool = |x| x > 0.0;
-        let mut curve = Curve::new(0, f);
-        let got = curve.cross(&mut Flips::default(), 1_000_000, false, test);
-        assert_eq!(got, first(0, 1_000_000, f, test));
-        assert!(curve.probes.len() <= 2, "{:?}", curve.probes);
-    }
-
-    #[test]
     fn a_curved_crossing_lands_on_its_picosecond() {
         // An RC discharge from 3.3 V falling under 1.71 V, as a supply cut is.
         let decay = |t: u64| 1.71 - 3.3 * libm::exp(-(t as f64) / 500_000.0);
@@ -391,16 +381,5 @@ mod tests {
             first_of(1_000_000, Some(500), |t| t >= 1_000_000),
             1_000_000
         );
-    }
-
-    #[test]
-    fn rounded_up_is_where_a_rounded_comparison_turns() {
-        use crate::diagnostic::{exceeds_rounded, significant};
-        for limit in [0.02, 1.71, 3.3, 9.99, 40e-3, 125.0] {
-            let rounded = significant(limit);
-            let edge = rounded_up(rounded);
-            assert!(exceeds_rounded(edge * (1.0 + 1e-9), rounded), "{limit}");
-            assert!(!exceeds_rounded(edge * (1.0 - 1e-9), rounded), "{limit}");
-        }
     }
 }

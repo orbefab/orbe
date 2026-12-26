@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Writes a manifest of every engine run this repo checks.
 #
-# Usage: scripts/run-hashes.sh [--time]
+# Usage: scripts/run-hashes.sh [--time | --keep <dir>]
 #
 # Runs each netlist in packages/engine/tests/circuits. Prints one line per
 # run-folder file, `sha256  path`. A manifest.json line is the hash of its JSON
@@ -24,7 +24,8 @@
 # A run that does not exit 0 stops the script. It names the circuit and the
 # exit code, prints the runner's report, and exits with that code. A Block
 # test that fails prints its output and exits with the test's status.
-# Paths are relative to the repo root. Stderr names each circuit and Block as it starts.
+# Paths are relative to the repo root. Stderr names each circuit and Block as it starts. Four
+# run at a time, and one at a time with --time.
 #
 # --time adds, after those lines, `time circuits/<name> <milliseconds>` for
 # each circuit. The number is the median wall time of five runs of that
@@ -36,6 +37,10 @@
 # hash run without it stays one run per Block.
 # Leave --time off when you diff two manifests. The timing waits until the
 # 1-minute load is at most 2, and exits 2 if it is still above 2 after 10 minutes.
+#
+# --keep writes what it made of each Block into <dir>: `orbe-test/<id>`, the stdout of
+# `orbe test -v`, `netlists/<id>.json`, the resolved netlist, and `blobs/`, the blobs those
+# netlists name. scripts/main-baseline.sh keeps them, so it plays no Block a second time.
 #
 # RUNNER is the binary that accepts `run <netlist> --out <dir> [--blobs <dir>]`.
 # When RUNNER is unset, the script builds release orbe-run.
@@ -49,7 +54,7 @@ cd "$(dirname "$0")/.."
 export LC_ALL=C
 
 usage() {
-  echo "usage: scripts/run-hashes.sh [--time]" >&2
+  echo "usage: scripts/run-hashes.sh [--time | --keep <dir>]" >&2
   exit 2
 }
 
@@ -120,16 +125,13 @@ hash_tree() {
 }
 
 run_netlist() {
-  local label=$1 netlist=$2 out=$3 code
+  local label=$1 netlist=$2 out=$3 code=0
   shift 3
   rm -rf "$out"
-  set +e
-  "$RUNNER" run "$netlist" --out "$out" --blobs "$blobs" "$@" >"$scratch/report.json"
-  code=$?
-  set -e
+  "$RUNNER" run "$netlist" --out "$out" --blobs "$blobs" "$@" >"$out.report.json" || code=$?
   if ((code != 0)); then
     echo "run-hashes: $label exited $code" >&2
-    cat "$scratch/report.json" >&2
+    cat "$out.report.json" >&2
     exit "$code"
   fi
   if [[ ! -f $out/manifest.json ]]; then
@@ -147,11 +149,13 @@ median_ms() {
 }
 
 time_flag=0
-case $# in
-  0) ;;
-  1)
-    [[ $1 == --time ]] || usage
-    time_flag=1
+keep=""
+case $#:${1:-} in
+  0:) ;;
+  1:--time) time_flag=1 ;;
+  2:--keep)
+    mkdir -p "$2/orbe-test" "$2/netlists" "$2/blobs"
+    keep=$(cd "$2" && pwd)
     ;;
   *) usage ;;
 esac
@@ -176,7 +180,14 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/run-hashes.XXXXXX")
 lines=$(mktemp)
 times=$(mktemp)
 block_samples=$(mktemp)
-trap 'rm -rf "$scratch" "$lines" "$times" "$block_samples"' EXIT
+# A run that fails stops the others, each a shell and the program it started.
+clean_up() {
+  local shells
+  mapfile -t shells < <(jobs -p)
+  ((${#shells[@]} == 0)) || kill $(pgrep -P "$(IFS=,; echo "${shells[*]}")") "${shells[@]}" 2>/dev/null || true
+  rm -rf "$scratch" "$lines" "$times" "$block_samples"
+}
+trap clean_up EXIT
 
 # Timing includes this script's own build in the 1-minute load, so wait that out.
 # A machine that stays busy does not get a number.
@@ -228,12 +239,12 @@ else
   check_lock_release_slot
 fi
 
-for netlist in packages/engine/tests/circuits/*/netlist.json; do
-  name=$(basename "$(dirname "$netlist")")
+# hash_circuit <name>: runs one circuit and writes its lines to its own file under $scratch/lines.
+hash_circuit() {
+  local name=$1 out=$scratch/circuit-$1 netlist=packages/engine/tests/circuits/$1/netlist.json start end
+  local -a samples=()
   echo "run-hashes: circuits/$name" >&2
-  out=$scratch/run
   if [[ $time_flag -eq 1 ]]; then
-    samples=()
     for _ in 1 2 3 4 5; do
       start=$(date +%s%N)
       run_netlist "$netlist" "$netlist" "$out"
@@ -244,46 +255,86 @@ for netlist in packages/engine/tests/circuits/*/netlist.json; do
   else
     run_netlist "$netlist" "$netlist" "$out"
   fi
-  hash_tree "$out" "circuits/$name" >>"$lines"
-done
+  hash_tree "$out" "circuits/$name" >"$scratch/lines/circuit-$name"
+  rm -rf "$out"
+}
 
-for scene in blocks/*/scene.jsonc; do
-  name=$(basename "$(dirname "$scene")")
+# hash_block <name>: the same for one Block, and what --keep keeps of it.
+hash_block() {
+  local name=$1 dir=$scratch/block-$1 scene=blocks/$1/scene.jsonc digest start end code=0
+  local -a samples=()
   echo "run-hashes: blocks/$name" >&2
-  rm -rf "$scratch/blobs"
-  "$resolve" --blobs "$scratch/blobs" "$scene" >"$scratch/netlist.json"
-  digest=$(sha256sum "$scratch/netlist.json")
+  mkdir "$dir"
+  "$resolve" --blobs "$dir/blobs" "$scene" >"$dir/netlist.json"
+  digest=$(sha256sum "$dir/netlist.json")
   digest=${digest%% *}
-  printf '%s  %s\n' "$digest" "blocks/$name/netlist.json" >>"$lines"
-  cut_stop "$scratch/netlist.json" "$scratch/short.json"
+  printf '%s  %s\n' "$digest" "blocks/$name/netlist.json" >"$dir/lines"
+  if [[ -n $keep ]]; then
+    cp "$dir/netlist.json" "$keep/netlists/$name.json"
+    if compgen -G "$dir/blobs/*" >/dev/null; then
+      # Two Blocks can hold one blob. The later copy is the same bytes.
+      cp --remove-destination "$dir"/blobs/* "$keep/blobs/"
+    fi
+  fi
+  cut_stop "$dir/netlist.json" "$dir/short.json"
   if [[ $time_flag -eq 1 ]]; then
-    samples=()
     for _ in 1 2 3; do
       start=$(date +%s%N)
-      run_netlist "blocks/$name" "$scratch/short.json" "$scratch/run" --blobs "$scratch/blobs"
+      run_netlist "blocks/$name" "$dir/short.json" "$dir/run" --blobs "$dir/blobs"
       end=$(date +%s%N)
       samples+=("$((end - start))")
     done
     printf '%s %s\n' "$name" "${samples[*]}" >>"$block_samples"
   else
-    run_netlist "blocks/$name" "$scratch/short.json" "$scratch/run" --blobs "$scratch/blobs"
+    run_netlist "blocks/$name" "$dir/short.json" "$dir/run" --blobs "$dir/blobs"
   fi
-  hash_tree "$scratch/run" "blocks/$name/run" >>"$lines"
-  set +e
+  hash_tree "$dir/run" "blocks/$name/run" >>"$dir/lines"
   # This hashes the output, not the speed, so a step gets longer than the default 120 s on a
   # busy machine.
-  "$orbe" test -v --step-timeout 600s "blocks/$name" >"$scratch/test.out"
-  code=$?
-  set -e
+  "$orbe" test -v --step-timeout 600s "blocks/$name" >"$dir/test.out" || code=$?
   if ((code != 0)); then
     echo "run-hashes: blocks/$name orbe test exited $code" >&2
-    cat "$scratch/test.out" >&2
+    cat "$dir/test.out" >&2
     exit "$code"
   fi
-  digest=$(sha256sum "$scratch/test.out")
+  if [[ -n $keep ]]; then
+    cp "$dir/test.out" "$keep/orbe-test/$name"
+  fi
+  digest=$(sha256sum "$dir/test.out")
   digest=${digest%% *}
-  printf '%s  %s\n' "$digest" "blocks/$name/orbe-test" >>"$lines"
+  printf '%s  %s\n' "$digest" "blocks/$name/orbe-test" >>"$dir/lines"
+  mv "$dir/lines" "$scratch/lines/block-$name"
+  rm -rf "$dir"
+}
+
+# start <function> <name>: runs it beside at most three others. With --time each runs alone.
+most=4
+[[ $time_flag -eq 0 ]] || most=1
+running=0
+# Waits for one of them, and ends the script with its code when it failed.
+reap() {
+  local code=0
+  wait -n || code=$?
+  ((code == 0)) || exit "$code"
+  running=$((running - 1))
+}
+start() {
+  ((running < most)) || reap
+  "$@" &
+  running=$((running + 1))
+}
+
+mkdir "$scratch/lines"
+for netlist in packages/engine/tests/circuits/*/netlist.json; do
+  start hash_circuit "$(basename "$(dirname "$netlist")")"
 done
+for scene in blocks/*/scene.jsonc; do
+  start hash_block "$(basename "$(dirname "$scene")")"
+done
+while ((running > 0)); do
+  reap
+done
+cat "$scratch"/lines/* >"$lines"
 
 LC_ALL=C sort -k2 -o "$lines" "$lines"
 cat "$lines"

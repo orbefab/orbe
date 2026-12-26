@@ -79,6 +79,8 @@ pub struct Live {
     files: Files,
     open: Option<Open>,
     stop: Option<(Duration, String)>,
+    /// The command that opens the scene again, which the page shows once the session closed.
+    pub reopen: Option<String>,
 }
 
 struct Open {
@@ -186,6 +188,8 @@ struct Finger {
     y: u16,
     down: bool,
     at: Option<Time>,
+    /// When the press that put it down was asked for.
+    since: Option<Time>,
 }
 
 /// How often a touch controller reports its finger: 10 ms. Hynitron's CST816S datasheet V1.3
@@ -193,6 +197,11 @@ struct Finger {
 /// reports what a scan saw, so a touch lands at least this long after the controller's
 /// previous one, and a press and a release sent together read as a tap of this length.
 pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
+
+/// The least time a press made on the page lasts, and the least time from a release to the page's
+/// next press there: 80 ms. A sketch that debounces for 50 ms and has a `delay(10)` in its loop
+/// can take 70 ms and its button's bounce to see a change.
+pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
@@ -226,6 +235,7 @@ impl Live {
             files,
             open: None,
             stop: None,
+            reopen: None,
         }
     }
 
@@ -274,12 +284,11 @@ impl Live {
                 Error::new(Code::NoSession, "no session is open", "run `open` first"),
                 Data::None,
             )),
-            (Command::Press(r), Some(open)) => open.contact(r, true),
-            (Command::Touch(touch), Some(open)) => open.touch(&touch.target, Some(touch)),
-            (Command::Release(r), Some(open)) => match open.touch_part(r) {
-                Some(_) => open.touch(r, None),
-                None => open.contact(r, false),
-            },
+            (Command::Press(r), Some(open)) => open.contact(r, true, open.engine.now()),
+            (Command::Touch(touch), Some(open)) => {
+                open.touch(&touch.target, Some(touch), open.engine.now())
+            }
+            (Command::Release(r), Some(open)) => open.release(r, open.engine.now()),
             (Command::Set(set), Some(open)) => open.set(set),
             (Command::SetParam(set), Some(open)) => open.set_param(set),
             (Command::Get(r), Some(open)) => open.get(r).map(Data::Got).map_err(fail),
@@ -322,6 +331,11 @@ impl Live {
         if let Some(open) = self.open.as_mut() {
             open.declare(planned);
         }
+    }
+
+    /// Each input of the open scene that `lines`, which a test stopped before, would drive.
+    pub(crate) fn aimed<'a>(&self, lines: impl Iterator<Item = &'a Command>) -> Vec<String> {
+        (self.open.as_ref()).map_or(Vec::new(), |open| open.aimed(lines))
     }
 
     /// A reply with no command behind it, such as a test line that does not parse.
@@ -382,6 +396,7 @@ impl Live {
                 .collect(),
             inputs,
             driven,
+            not_reached: Vec::new(),
             outputs,
             module_lights,
             read,
@@ -425,6 +440,25 @@ impl Live {
             },
             None,
         )
+    }
+
+    /// A page's command. Its press and its release land where [`Open::page_time`] says, so a
+    /// sketch sees every quick click.
+    pub(crate) fn run_from_viewer(&mut self, command: &Command) -> Reply {
+        let result = match (command, &mut self.open) {
+            (Command::Pause, _) => return self.pause_from_viewer(),
+            (Command::Press(r), Some(open)) => open.contact(r, true, open.page_time(r, true)),
+            (Command::Touch(touch), Some(open)) => {
+                let at = open.page_time(&touch.target, true);
+                open.touch(&touch.target, Some(touch), at)
+            }
+            (Command::Release(r), Some(open)) => open.release(r, open.page_time(r, false)),
+            _ => return self.run(command),
+        };
+        match result {
+            Ok(data) => self.reply(data, None),
+            Err(failed) => self.reply(failed.data, Some(failed.error)),
+        }
     }
 
     /// One `play` tick, `wall` after the one before: advances a playing session by as much
@@ -1337,7 +1371,38 @@ impl Open {
         Ok((path, input))
     }
 
-    fn contact(&mut self, r: &Ref, pressed: bool) -> Outcome {
+    /// Where a page's press or release of `r` asks to land: now, or [`PAGE_PRESS`] after the
+    /// release or the press before it when that is later and before the session's stop. So quick
+    /// clicks line up one after the other. A finger that moves on the glass moves now.
+    fn page_time(&self, r: &Ref, pressed: bool) -> Time {
+        let now = self.engine.now();
+        let last = match self.touch_part(r) {
+            Some((_, engine)) => self.fingers.get(&engine).and_then(|finger| {
+                let at = if finger.down { finger.since } else { finger.at };
+                Some((at?.as_ps(), finger.down))
+            }),
+            None => (self.contact_input(r, pressed, now).ok())
+                .and_then(|(_, input)| self.contacts.get(input.part.as_str())?.1.last().copied()),
+        };
+        let from = last
+            .filter(|(_, was)| *was != pressed)
+            .map_or(0, |(at, _)| at.saturating_add(PAGE_PRESS.as_ps()));
+        if from < self.stop_ps {
+            now.max(Time::from_ps(from))
+        } else {
+            now
+        }
+    }
+
+    /// Opens the switch `r`, or lifts the finger off a touch controller, at `at`.
+    fn release(&mut self, r: &Ref, at: Time) -> Outcome {
+        match self.touch_part(r) {
+            Some(_) => self.touch(r, None, at),
+            None => self.contact(r, false, at),
+        }
+    }
+
+    fn contact(&mut self, r: &Ref, pressed: bool, at: Time) -> Outcome {
         if pressed && let Some((path, _)) = self.touch_part(r) {
             return Err(fail(Error::new(
                 Code::Usage,
@@ -1345,9 +1410,7 @@ impl Open {
                 format!("press it at a point in its coordinates, such as `press @{path} 180 90`"),
             )));
         }
-        let (path, input) = self
-            .contact_input(r, pressed, self.engine.now())
-            .map_err(fail)?;
+        let (path, input) = self.contact_input(r, pressed, at).map_err(fail)?;
         let engine = input.part.as_str().to_string();
         let applied = self
             .engine
@@ -1414,6 +1477,7 @@ impl Open {
                 y: touch.y,
                 down: true,
                 at: Some(at),
+                since: last.since.filter(|_| last.down).or(Some(at)),
             },
             None if last.down => Finger {
                 down: false,
@@ -1445,9 +1509,9 @@ impl Open {
 
     /// Puts a finger down on the touch controller `r` at `touch`'s point, or moves it there, or
     /// lifts it when `touch` is `None`.
-    fn touch(&mut self, r: &Ref, touch: Option<&Touch>) -> Outcome {
+    fn touch(&mut self, r: &Ref, touch: Option<&Touch>, at: Time) -> Outcome {
         let (path, engine, finger, input) = self
-            .touch_input(r, touch, self.engine.now(), &self.fingers)
+            .touch_input(r, touch, at, &self.fingers)
             .map_err(fail)?;
         let applied = self.engine.apply(&input).map_err(|e| {
             let error = match e {

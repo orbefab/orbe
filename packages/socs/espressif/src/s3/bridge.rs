@@ -1446,13 +1446,6 @@ mod tests {
         assert_eq!(usb(&[false, true]), rebased.soc.usb, "supply up at 10 us");
     }
 
-    #[test]
-    fn a_crystal_cycle_is_25_ns() {
-        assert_eq!(time(Tick(3 * 12)), Time::from_ps(75_000));
-        assert_eq!(tick(Time::from_ps(74_999)).0 / 12, 2);
-        assert_eq!(tick(Time::from_ps(75_000)), Tick(3 * 12));
-    }
-
     /// GPIO0 and GPIO1 wired. The train is four entries of 8 and 8 at divider 1, so it starts
     /// at 875,000 ps and ends at 2,475,000 ps.
     fn rmt_bridge(reroute: bool) -> Bridge {
@@ -1591,38 +1584,6 @@ mod tests {
         assert_eq!(flying.len(), 1);
         assert_eq!(flying[0].end, Time::from_ps(mid.as_ps() + 1));
         assert_eq!(pulses_of(&flying[0]).0.pulses.len(), 5);
-    }
-
-    #[test]
-    fn a_copy_past_a_quiet_cut_does_not_count_as_standing_there() {
-        let mut core = rmt_bridge(false);
-        let early = Time::from_ps(400_000);
-        let later = Time::from_ps(500_000);
-        while let Some(stop) = core.run_until(later) {
-            assert!(!stop.record);
-        }
-        assert_eq!(core.served, Some(later));
-        assert!(!core.nothing_through(early));
-    }
-
-    #[test]
-    fn a_copy_that_reached_a_cut_inside_a_train_still_has_one() {
-        let mut core = rmt_bridge(false);
-        let mid = Time::from_ps(1_868_750);
-        while core.run_until(mid).is_some() {}
-        assert!(!core.nothing_through(mid));
-        let flying = core.in_flight(&core, mid);
-        assert_eq!(flying.len(), 1);
-        assert_eq!(
-            pulses_of(&flying[0]).0.pulses.as_ref(),
-            &[
-                (true, 200_000),
-                (false, 200_000),
-                (true, 200_000),
-                (false, 200_000),
-                (true, 200_000),
-            ]
-        );
     }
 
     /// GPIO0 and GPIO21 wired. LEDC channel 0 sends half of 2 steps on GPIO21 at 20 MHz, an

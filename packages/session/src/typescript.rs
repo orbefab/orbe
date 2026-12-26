@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::live::WorldName;
 use crate::target::Ref;
-use crate::viewer::{ClosedMessage, FrameMessage, ReplyMessage, SENT, SceneMessage};
+use crate::viewer::{ClosedMessage, FrameMessage, ReplyMessage, SENT, SceneMessage, TestedMessage};
 
 /// Everything a viewer gets from its session's source.
 #[derive(JsonSchema)]
@@ -25,6 +25,7 @@ use crate::viewer::{ClosedMessage, FrameMessage, ReplyMessage, SENT, SceneMessag
 enum ToViewer<'a> {
     Scene(Box<SceneMessage<'a>>),
     Frame(Box<FrameMessage<'a>>),
+    Tested(Box<TestedMessage>),
     Closed(ClosedMessage<'a>),
 }
 
@@ -88,7 +89,18 @@ enum Command {
     SetParam {
         r#ref: Ref,
         value: ParamValue,
+        /// While a hand holds the part away from where it springs back to, such as a joystick's
+        /// stick: that value, which the session sets when this viewer leaves.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rest: Option<f64>,
+        /// On each value of a drag, until `let_go`: the value the hand took hold of the part at.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        drag: Option<f64>,
     },
+    /// The hand let go of what it dragged, and the circuit has the drag's last value. It changes
+    /// nothing.
+    #[serde(rename = "let_go")]
+    LetGo,
     /// Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
     /// --json` prints.
     Get {
@@ -404,6 +416,8 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
             Command::SetParam {
                 r#ref: Ref::parse("@pot1.position").unwrap(),
                 value: ParamValue::Number(0.8),
+                rest: Some(0.5),
+                drag: Some(0.5),
             },
             "set @pot1.position 0.8",
         ),
@@ -411,6 +425,8 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
             Command::SetParam {
                 r#ref: Ref::parse("@pir1.motion").unwrap(),
                 value: ParamValue::Bool(true),
+                rest: None,
+                drag: None,
             },
             "set @pir1.motion true",
         ),
@@ -418,6 +434,8 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
             Command::SetParam {
                 r#ref: Ref::parse("@us1.distance").unwrap(),
                 value: ParamValue::Text("50cm".into()),
+                rest: None,
+                drag: None,
             },
             "set @us1.distance 50cm",
         ),
@@ -435,6 +453,9 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
         .collect();
     names.dedup();
     assert_eq!(names, SENT);
+    // The CLI has none of this one.
+    let let_go = serde_json::to_value(Command::LetGo).unwrap();
+    assert_eq!(let_go["cmd"], crate::viewer::LET_GO);
     for (id, (command, line)) in (1..).zip(commands) {
         let text = serde_json::to_string(&CommandMessage { id, command }).unwrap();
         let (read, parsed) = crate::viewer::command(&text);

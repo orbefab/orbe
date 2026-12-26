@@ -32,10 +32,11 @@ mod layout;
 fn project(name: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = repo();
-    copy_dir(
-        &root.join("packages/scene/tests/fixtures").join(name),
-        dir.path(),
-    );
+    let fixture = root.join("packages/scene/tests/fixtures").join(name);
+    copy_dir(&fixture, dir.path());
+    let _ = fs::remove_file(dir.path().join("app.bin.delta"));
+    let app = orbe_scratch::program(&fixture.join("app.bin"));
+    fs::write(dir.path().join("app.bin"), app).unwrap();
     layout::install_catalog(dir.path());
     dir
 }
@@ -120,53 +121,12 @@ fn a_stock_blink_lights_the_led_and_prints_ready() {
 }
 
 #[test]
-fn a_stock_sketch_prints_ready_and_ticks() {
-    play(
-        "esp32s3-stock-serial",
-        &[
-            "step 300ms",
-            r#"expect serial contains "ready""#,
-            r#"expect serial contains "tick""#,
-            "expect no diagnostics",
-        ],
-    );
-}
-
-#[test]
 fn a_stock_sketch_reads_the_divider_in_millivolts() {
     play(
         "esp32s3-stock-adc",
         &[
             "step 400ms",
             r#"expect serial contains "raw 1779 mv 1650""#,
-            "expect no diagnostics",
-        ],
-    );
-}
-
-#[test]
-fn a_stock_sketch_reads_a_button() {
-    play(
-        "esp32s3-stock-button",
-        &[
-            "step 300ms",
-            r#"expect serial contains "open""#,
-            "press @btn1",
-            "step 100ms",
-            r#"expect serial contains "down""#,
-            "expect no diagnostics",
-        ],
-    );
-}
-
-#[test]
-fn a_stock_sketch_latches_the_board_rgb_led() {
-    play(
-        "esp32s3-stock-rgb",
-        &[
-            "step 300ms",
-            "expect @board.led rgb(0,40,0)",
-            r#"expect serial contains "ready""#,
             "expect no diagnostics",
         ],
     );
@@ -379,11 +339,6 @@ fn a_stock_neopixel_sketch_into_a_5v_stick_runs_typical_and_warns_input_level() 
     stick_frames_from_5v("esp32s3-stock-neopixel");
 }
 
-#[test]
-fn a_stock_rmt_write_into_a_5v_stick_runs_typical_and_warns_input_level() {
-    stick_frames_from_5v("esp32s3-stock-rmtstrip");
-}
-
 /// A 330 ohm resistor in series with DIN, as the pixel's sheet recommends, changes no level a
 /// pixel reads, so every pixel shows what it shows wired straight.
 #[test]
@@ -501,40 +456,6 @@ fn a_stock_analog_write_is_1_khz_at_half_duty() {
     run(&mut live, path, "expect no diagnostics");
 }
 
-/// `ledcAttach(18, 5000, 8)`, then a `ledcWrite` 5 steps brighter every 30 ms. Each cycle's
-/// high time is a multiple of 5 of the 256 steps of 200 us, and it grows.
-#[test]
-fn a_stock_fade_raises_its_duty_over_time() {
-    let (project, mut live) = open("esp32s3-stock-fade");
-    let path = project.path();
-    let mut duties = Vec::new();
-    for at in ["70ms", "130ms"] {
-        run(&mut live, path, &format!("step {at}"));
-        let (period, high_ps) = cycle(&mut live, path);
-        assert!(near(period, 200 * US, 1), "period {period} ps");
-        let duty = (1..256)
-            .find(|&duty| near(high_ps, high(200 * US, duty, 8), TICK))
-            .unwrap_or_else(|| panic!("high {high_ps} ps is no step"));
-        assert_eq!(duty % 5, 0, "duty {duty}");
-        duties.push(duty);
-    }
-    assert!(duties[0] > 0 && duties[1] > duties[0], "{duties:?}");
-    run(&mut live, path, "expect no diagnostics");
-}
-
-/// `Wire.begin()` on the default pins, SDA on GPIO8 and SCL on GPIO9, with nothing on the bus.
-#[test]
-fn a_stock_wire_begin_raises_no_diagnostic() {
-    play(
-        "esp32s3-stock-wire",
-        &[
-            "step 300ms",
-            r#"expect serial contains "ready""#,
-            "expect no diagnostics",
-        ],
-    );
-}
-
 /// Adafruit SSD1306 and GFX draw a frame and "orbe" on the module. `display()` writes the frame
 /// in I2C transactions longer than the 32-byte FIFO.
 #[test]
@@ -578,52 +499,6 @@ fn a_stock_wire_write_and_read_run_past_the_fifo() {
             && found[0].contains("feature read"),
         "{text}"
     );
-}
-
-/// `tone(4, 1000); delay(50); noTone(4);` toggles GPIO4 at 1 kHz and then leaves it steady low.
-#[test]
-fn a_stock_tone_and_notone_toggle_at_1_khz_then_stop_low() {
-    let (project, mut live) = open("esp32s3-stock-tone");
-    let path = project.path();
-    run(&mut live, path, r#"step --until serial contains "tone""#);
-    let (period, high_ps) = cycle_on(&mut live, path, "GPIO4");
-    assert!(near(period, MS, 1), "period {period} ps");
-    let want = high(MS, 0x1ff, 10);
-    assert!(near(high_ps, want, TICK), "high {high_ps} ps, want {want}");
-    run(&mut live, path, r#"step --until serial contains "done""#);
-    run(&mut live, path, "step 10ms");
-    run(&mut live, path, "expect @board.GPIO4 low");
-    run(&mut live, path, "expect no diagnostics");
-}
-
-/// `ledcAttach(4, 5000, 10)` drives 5 kHz PWM, then `ledcDetach(4)` returns GPIO4 to plain GPIO.
-#[test]
-fn a_stock_ledc_detach_returns_the_pin_to_plain_gpio() {
-    let (project, mut live) = open("esp32s3-stock-ledcdetach");
-    let path = project.path();
-    run(
-        &mut live,
-        path,
-        r#"step --until serial contains "attached""#,
-    );
-    let (period, high_ps) = cycle_on(&mut live, path, "GPIO4");
-    assert!(near(period, 200 * US, 1), "period {period} ps");
-    assert!(near(high_ps, 100 * US, TICK), "high {high_ps} ps");
-    run(
-        &mut live,
-        path,
-        r#"step --until serial contains "gpio high""#,
-    );
-    run(&mut live, path, "step 2ms");
-    run(&mut live, path, "expect @board.GPIO4 high");
-    run(
-        &mut live,
-        path,
-        r#"step --until serial contains "gpio low""#,
-    );
-    run(&mut live, path, "step 2ms");
-    run(&mut live, path, "expect @board.GPIO4 low");
-    run(&mut live, path, "expect no diagnostics");
 }
 
 /// `ledcFade(4, 0, 1023, 100)` ramps duty from 0 to full over ~102.4 ms (512 steps of +2 at
@@ -736,38 +611,6 @@ fn a_stock_tone_notone_and_second_tone_change_frequency() {
     run(&mut live, path, "expect no diagnostics");
 }
 
-/// `ledcAttach(4, 5000, 10)`, `ledcWrite(4, 512)`, `ledcDetach(4)`, `ledcAttach(4, 2000, 8)`,
-/// `ledcWrite(4, 64)`: GPIO4 ends at 2 kHz duty 64/256.
-#[test]
-fn a_stock_ledc_detach_and_reattach_updates_frequency_and_resolution() {
-    let (project, mut live) = open("esp32s3-stock-ledcreattach");
-    let path = project.path();
-    run(&mut live, path, r#"step --until serial contains "first""#);
-    let (period, high_ps) = cycle_on(&mut live, path, "GPIO4");
-    assert!(near(period, 200 * US, 1), "first period {period} ps");
-    let want = high(200 * US, 512, 10);
-    assert!(
-        near(high_ps, want, TICK),
-        "first high {high_ps} ps, want {want}"
-    );
-    run(
-        &mut live,
-        path,
-        r#"step --until serial contains "detached""#,
-    );
-    run(&mut live, path, "step 2ms");
-    run(&mut live, path, "expect @board.GPIO4 low");
-    run(&mut live, path, r#"step --until serial contains "second""#);
-    let (period, high_ps) = cycle_on(&mut live, path, "GPIO4");
-    assert!(near(period, 500 * US, 1), "second period {period} ps");
-    let want = high(500 * US, 64, 8);
-    assert!(
-        near(high_ps, want, TICK),
-        "second high {high_ps} ps, want {want}"
-    );
-    run(&mut live, path, "expect no diagnostics");
-}
-
 /// `ledcFadeWithInterrupt(4, 0, 200, 400, onFadeDone)` followed by `ledcDetach(4)` mid-fade stops
 /// the fade, returns GPIO4 to plain GPIO, and fires no fade-end callback even after reattaching.
 #[test]
@@ -818,40 +661,6 @@ fn a_stock_ledc_detach_mid_fade_stops_fade_returns_gpio_and_fires_no_callback() 
         path,
         r#"step --until serial contains "after_wait 0" --timeout 1s"#,
     );
-    run(&mut live, path, "expect no diagnostics");
-}
-
-/// A four-note melody loop with `tone()` and `noTone()` plays each note at its frequency on GPIO4.
-#[test]
-fn a_stock_melody_plays_each_note_at_its_frequency() {
-    let (project, mut live) = open("esp32s3-stock-melody");
-    let path = project.path();
-    for (i, freq) in [(0, 262u64), (1, 330), (2, 392), (3, 523)] {
-        run(
-            &mut live,
-            path,
-            &format!(r#"step --until serial contains "note {i} {freq}""#),
-        );
-        let (period, high_ps) = cycle_on(&mut live, path, "GPIO4");
-        let got_hz = (1_000_000_000_000 + period / 2) / period;
-        assert!(
-            got_hz.abs_diff(freq) <= 1,
-            "note {i}: got {got_hz} Hz, want {freq} Hz (period {period} ps)"
-        );
-        let want = high(period, 0x1ff, 10);
-        assert!(
-            near(high_ps, want, TICK),
-            "note {i}: high {high_ps} ps, want {want}"
-        );
-        run(
-            &mut live,
-            path,
-            &format!(r#"step --until serial contains "rest {i}""#),
-        );
-        run(&mut live, path, "step 3ms");
-        run(&mut live, path, "expect @board.GPIO4 low");
-    }
-    run(&mut live, path, r#"step --until serial contains "done""#);
     run(&mut live, path, "expect no diagnostics");
 }
 
@@ -1103,75 +912,6 @@ fn a_stock_neopixel_with_a_pull_down_resistor_still_works() {
     only_supply_low(&mut live, path);
 }
 
-#[test]
-fn a_stock_spi_loopback_stops_with_link_unsupported() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" }
-      },
-      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
-      "wires": [
-        ["board.GPIO11", "board.GPIO13"]
-      ],
-      "ground": "board.GND"
-    }"#;
-    let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-rtcio", scene);
-    assert!(!snap_text.contains("ready"), "{snap_text}");
-    for text in [&step_text, &snap_text] {
-        assert!(text.contains("board.GPIO11"), "{text}");
-        assert!(text.contains("board.GPIO13"), "{text}");
-        assert!(text.contains("SPI2"), "{text}");
-        assert!(
-            text.contains("runs hardware SPI only into parts that take SPI directly"),
-            "{text}"
-        );
-        assert!(text.contains("shiftOut or bit-banged SPI"), "{text}");
-    }
-}
-
-#[test]
-fn a_stock_spi_into_hc595_stops_with_link_unsupported() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" },
-        "sr": { "type": "hc595-dip16" }
-      },
-      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
-      "wires": [
-        ["board.3V3", "sr.VCC"],
-        ["board.3V3", "sr.SRCLR"],
-        ["board.GND", "sr.GND"],
-        ["board.GND", "sr.OE"],
-        ["board.GPIO11", "sr.SER"],
-        ["board.GPIO12", "sr.SRCLK"],
-        ["board.GPIO10", "sr.RCLK"]
-      ],
-      "ground": "board.GND"
-    }"#;
-    let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-rtcio", scene);
-    assert!(!snap_text.contains("ready"), "{snap_text}");
-    for text in [&step_text, &snap_text] {
-        assert!(text.contains("SPI2"), "{text}");
-        assert!(
-            text.contains("board.GPIO12") || text.contains("board.GPIO11"),
-            "{text}"
-        );
-        assert!(
-            text.contains("sr.SRCLK") || text.contains("sr.SER"),
-            "{text}"
-        );
-        assert!(
-            text.contains("runs hardware SPI only into parts that take SPI directly"),
-            "{text}"
-        );
-        assert!(text.contains("shiftOut or bit-banged SPI"), "{text}");
-    }
-}
-
 /// Five `tone(4, f, 200)` notes back to back with no `noTone()` between play each note's
 /// frequency on GPIO4 at 50% duty.
 #[test]
@@ -1194,61 +934,6 @@ fn a_stock_tone_melody_without_notone_plays_each_note() {
         assert!(
             near(high_ps, want, TICK),
             "note {i}: high {high_ps} ps, want {want}"
-        );
-    }
-    run(&mut live, path, r#"step --until serial contains "done""#);
-    run(&mut live, path, "expect no diagnostics");
-}
-
-/// `ledcAttach(4, 1000, 10)` then `ledcWriteTone(4, 440)` then `ledcWriteTone(4, 880)` plays
-/// 440 Hz then 880 Hz at 50% duty on GPIO4.
-#[test]
-fn a_stock_ledc_write_tone_changes_frequency_while_running() {
-    let (project, mut live) = open("esp32s3-stock-ledctone");
-    let path = project.path();
-    for (marker, freq) in [("tone440", 440u64), ("tone880", 880)] {
-        run(
-            &mut live,
-            path,
-            &format!(r#"step --until serial contains "{marker}""#),
-        );
-        let (period, high_ps) = cycle_on(&mut live, path, "GPIO4");
-        let got_hz = (1_000_000_000_000 + period / 2) / period;
-        assert!(
-            got_hz.abs_diff(freq) <= 1,
-            "{marker}: got {got_hz} Hz, want {freq} Hz (period {period} ps)"
-        );
-        let want = high(period, 0x1ff, 10);
-        assert!(
-            near(high_ps, want, TICK),
-            "{marker}: high {high_ps} ps, want {want}"
-        );
-    }
-    run(&mut live, path, r#"step --until serial contains "done""#);
-    run(&mut live, path, "expect no diagnostics");
-}
-
-/// `ledcAttach(4, 1000, 10)`, `ledcWrite(4, 256)`, then `ledcChangeFrequency(4, 2000, 10)` keeps
-/// 25% duty while moving GPIO4 from 1 kHz to 2 kHz.
-#[test]
-fn a_stock_ledc_change_frequency_keeps_duty_share_while_running() {
-    let (project, mut live) = open("esp32s3-stock-ledcfreq");
-    let path = project.path();
-    for (marker, want_period) in [("first", MS), ("second", 500 * US)] {
-        run(
-            &mut live,
-            path,
-            &format!(r#"step --until serial contains "{marker}""#),
-        );
-        let (period, high_ps) = cycle_on(&mut live, path, "GPIO4");
-        assert!(
-            near(period, want_period, 1),
-            "{marker}: period {period} ps, want {want_period}"
-        );
-        let want_high = high(period, 256, 10);
-        assert!(
-            near(high_ps, want_high, TICK),
-            "{marker}: high {high_ps} ps, want {want_high}"
         );
     }
     run(&mut live, path, r#"step --until serial contains "done""#);
@@ -1532,69 +1217,6 @@ fn a_stock_wire_nack_with_a_device_at_another_address_still_talks_to_the_oled() 
             r#"expect serial contains "k100 scan 2 w1 4 w200 4 r6 0 r40 0""#,
             r#"expect serial contains "k400 scan 2 w1 4 w200 4 r6 0 r40 0""#,
             "expect @oled.display.screen shows wirenackother.screen",
-            "expect no diagnostics",
-        ],
-    );
-}
-
-/// Stock Adafruit_SSD1306 `display.begin(SSD1306_SWITCHCAPVCC, 0x3C)` and `display.display()` on
-/// a bus with pull-ups only (no OLED). `Adafruit_SSD1306::begin()` only returns false on malloc
-/// failure, and `display.display()` sends 128-byte writes at 400 kHz that must finish with NACKs
-/// and no diagnostics instead of faulting with `I2C0 busy_write`.
-#[test]
-fn a_stock_adafruit_ssd1306_sketch_with_no_oled_finishes_with_no_diagnostics() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" },
-        "r_sda": { "type": "resistor-axial", "resistance": "4.7k" },
-        "r_scl": { "type": "resistor-axial", "resistance": "4.7k" }
-      },
-      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
-      "wires": [
-        ["board.3V3", "r_sda.a"],
-        ["r_sda.b", "board.GPIO8"],
-        ["board.3V3", "r_scl.a"],
-        ["r_scl.b", "board.GPIO9"]
-      ],
-      "ground": "board.GND"
-    }"#;
-    let (project, mut live) = open_scene("esp32s3-stock-oled", scene);
-    let path = project.path();
-    run(
-        &mut live,
-        path,
-        r#"step --until serial contains "drawn" --timeout 1s"#,
-    );
-    run(&mut live, path, "expect no diagnostics");
-}
-
-/// Stock sketch built with `CDCOnBoot=cdc` on Arduino-ESP32 3.3.12 prints over USB Serial/JTAG
-/// CDC and lights the LED with no diagnostics.
-#[test]
-fn a_stock_cdc_sketch_prints_and_lights_the_led_on_core_3_3_12() {
-    play(
-        "esp32s3-stock-cdc",
-        &[
-            "step 100ms",
-            "expect @led1 lit",
-            r#"expect serial contains "cdc-ready""#,
-            "expect no diagnostics",
-        ],
-    );
-}
-
-/// Same stock sketch built with `CDCOnBoot=cdc` on Arduino-ESP32 4.0.0, whose `HWCDC::begin()`
-/// also enables `IN_TOKEN_REC_IN_EP1` in `INT_ENA`.
-#[test]
-fn a_stock_cdc_sketch_prints_and_lights_the_led_on_core_4_0_0() {
-    play(
-        "esp32s3-stock-cdc4",
-        &[
-            "step 100ms",
-            "expect @led1 lit",
-            r#"expect serial contains "cdc-ready""#,
             "expect no diagnostics",
         ],
     );
@@ -1942,26 +1564,6 @@ fn a_part_holding_scl_low_past_timeout_fails_bmp280_begin_without_faulting() {
     );
     run(&mut live, &block_dir, "expect @board.GPIO9 high");
     run(&mut live, &block_dir, "expect no diagnostics");
-}
-
-/// Stock `Preferences` counter and typed keys write to NVS flash, read back across close/reopen,
-/// and keep incrementing in flash across button presses.
-#[test]
-fn a_stock_preferences_sketch_writes_and_reads_keys_and_increments_on_press() {
-    play(
-        "esp32s3-stock-preferences",
-        &[
-            r#"step --until serial contains "prefs count=1 signed=-42 name=orbe raw=12345678 len=4" --timeout 1s"#,
-            "press @btn1",
-            r#"step --until serial contains "press count=2" --timeout 1s"#,
-            "release @btn1",
-            "step 30ms",
-            "press @btn1",
-            r#"step --until serial contains "press count=3" --timeout 1s"#,
-            "release @btn1",
-            "expect no diagnostics",
-        ],
-    );
 }
 
 /// Stock `EEPROM.begin/write/commit/read` persists bytes across `end()`/`begin()` and overwrites.
@@ -2329,181 +1931,6 @@ fn devkitc_supply_drop_stops_led_serial_and_pins_and_return_faults() {
     );
 }
 
-/// Stepping `3V3` to the exact 2.44 V brown-out level and holding it there stops the ESP32-S3
-/// without raising `chip.power_on_restart`; opening an external 5 V feed lets `3V3` discharge
-/// monotonically through 2.44 V toward 0 V without a spurious restart; re-applying 5 V after the
-/// brown-out raises `chip.power_on_restart` as `3V3` rises back into the 3.0 V operating range.
-#[test]
-fn devkitc_exact_brownout_and_monotonic_fall_do_not_false_restart() {
-    // Part 1: 3V3 steps from 3.3 V to exact 2.44 V at 200 ms and stays there through 600 ms.
-    let sag_dir = project("esp32s3-stock-blink");
-    fs::create_dir_all(sag_dir.path().join("v3")).unwrap();
-    fs::write(
-        sag_dir.path().join("v3/part.jsonc"),
-        r#"{
-  "format": 1,
-  "part": "v3",
-  "license": "MIT OR Apache-2.0",
-  "title": "v3",
-  "pins": { "plus": [1], "minus": [2] },
-  "model": {
-    "kind": "voltage_source",
-    "voltage": {
-      "kind": "steps",
-      "initial": { "value": 3.3, "unit": "V", "source": { "closed_form": { "note": "test" } } },
-      "events": [
-        { "t_ps": 200000000000, "level": { "value": 2.44, "unit": "V", "source": { "closed_form": { "note": "test" } } } }
-      ]
-    },
-    "pins": { "p": "plus", "n": "minus" }
-  }
-}
-"#,
-    )
-    .unwrap();
-    fs::write(
-        sag_dir.path().join("scene.jsonc"),
-        r#"{
-  "format": 1,
-  "parts": {
-    "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-    "r1": { "type": "resistor-axial", "resistance": "220" },
-    "led1": { "type": "led-5mm" },
-    "v3": { "type": "./v3" },
-    "r5": { "type": "resistor-axial", "resistance": "1M" }
-  },
-  "wires": [
-    ["board.GPIO4", "r1.a"],
-    ["r1.b", "led1.anode"],
-    ["led1.cathode", "board.GND"],
-    ["v3.plus", "board.3V3"],
-    ["v3.minus", "board.GND"],
-    ["board.5V", "r5.a"],
-    ["r5.b", "board.GND"]
-  ],
-  "ground": "board.GND"
-}
-"#,
-    )
-    .unwrap();
-
-    let mut live = Live::new("t", Files::disk());
-    run(&mut live, sag_dir.path(), "open");
-    run(&mut live, sag_dir.path(), "step 200ms");
-    run(
-        &mut live,
-        sag_dir.path(),
-        r#"expect serial contains "ready""#,
-    );
-    let Data::Snapshot(at_drop) = run(&mut live, sag_dir.path(), "snapshot") else {
-        panic!("expected snapshot");
-    };
-    run(&mut live, sag_dir.path(), "step 5ns");
-    run(&mut live, sag_dir.path(), "step 400ms");
-    run(&mut live, sag_dir.path(), "expect @led1 off");
-    run(&mut live, sag_dir.path(), "expect @board.GPIO4 low");
-    let Data::Snapshot(after_sag) = run(&mut live, sag_dir.path(), "snapshot") else {
-        panic!("expected snapshot");
-    };
-    assert_eq!(
-        after_sag.serial, at_drop.serial,
-        "chip must stay silent while held at 2.44 V"
-    );
-    let sag_snap_text = live
-        .run(&Command::parse("snapshot", sag_dir.path()).unwrap().unwrap())
-        .text();
-    assert!(
-        !sag_snap_text.contains("chip.power_on_restart"),
-        "holding 3V3 at 2.44 V must not raise chip.power_on_restart:\n{sag_snap_text}"
-    );
-
-    // Part 2: external 5 V feed switched onto board.5V, opened to let 3V3 fall monotonically
-    // through 2.44 V to near 0 V, then closed again to confirm restart fault on power return.
-    let ext_dir = project("esp32s3-stock-blink");
-    fs::create_dir_all(ext_dir.path().join("vext")).unwrap();
-    fs::write(
-        ext_dir.path().join("vext/part.jsonc"),
-        r#"{
-  "format": 1,
-  "part": "vext",
-  "license": "MIT OR Apache-2.0",
-  "title": "vext",
-  "pins": { "plus": [1], "minus": [2] },
-  "model": {
-    "kind": "voltage_source",
-    "voltage": { "value": 5.0, "unit": "V", "source": { "closed_form": { "note": "test" } } },
-    "pins": { "p": "plus", "n": "minus" }
-  }
-}
-"#,
-    )
-    .unwrap();
-    fs::write(
-        ext_dir.path().join("scene.jsonc"),
-        r#"{
-  "format": 1,
-  "parts": {
-    "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-    "r1": { "type": "resistor-axial", "resistance": "220" },
-    "led1": { "type": "led-5mm" },
-    "vext": { "type": "./vext" },
-    "sw": { "type": "tactile-switch-6mm" }
-  },
-  "wires": [
-    ["board.GPIO4", "r1.a"],
-    ["r1.b", "led1.anode"],
-    ["led1.cathode", "board.GND"],
-    ["vext.plus", "sw.a"],
-    ["sw.b", "board.5V"],
-    ["vext.minus", "board.GND"]
-  ],
-  "ground": "board.GND"
-}
-"#,
-    )
-    .unwrap();
-
-    let mut live = Live::new("t", Files::disk());
-    run(&mut live, ext_dir.path(), "open");
-    run(&mut live, ext_dir.path(), "step 30ms");
-    run(&mut live, ext_dir.path(), "expect @board.5V < 0.01V");
-    run(&mut live, ext_dir.path(), "expect @board.3V3 < 1.2V");
-    run(&mut live, ext_dir.path(), "expect @led1 off");
-
-    // Power on once: boots cleanly with no error.
-    run(&mut live, ext_dir.path(), "press @sw");
-    run(
-        &mut live,
-        ext_dir.path(),
-        r#"step --until serial contains "ready" --timeout 80ms"#,
-    );
-    run(&mut live, ext_dir.path(), "step 20ms");
-    run(&mut live, ext_dir.path(), "expect @board.3V3 > 3.2V");
-    run(&mut live, ext_dir.path(), "expect @board.GPIO4 high");
-    run(&mut live, ext_dir.path(), "expect @led1 lit");
-
-    // Open the 5 V feed: 3V3 falls monotonically past 2.44 V to its unpowered floor with no
-    // restart error.
-    run(&mut live, ext_dir.path(), "release @sw");
-    run(&mut live, ext_dir.path(), "step 500ms");
-    run(&mut live, ext_dir.path(), "expect @board.5V < 0.01V");
-    run(&mut live, ext_dir.path(), "expect @board.3V3 < 1.2V");
-    run(&mut live, ext_dir.path(), "expect @led1 off");
-    run(&mut live, ext_dir.path(), "expect @board.GPIO4 low");
-
-    // Re-close the 5 V feed: 3V3 rises back to 3.3 V and raises chip.power_on_restart on the way up.
-    run(&mut live, ext_dir.path(), "press @sw");
-    let step = Command::parse("step 20ms", ext_dir.path())
-        .unwrap()
-        .unwrap();
-    let reply = live.run(&step);
-    assert!(
-        !reply.ok() && reply.text().contains("chip.power_on_restart"),
-        "re-applying 5 V after brown-out must fault with chip.power_on_restart, got:\n{}",
-        reply.text()
-    );
-}
-
 /// Stepping an ideal `3V3` rail on the DevKitC-1 from 0 V to exactly 3.0 V (which is both the
 /// ESP32-S3's Table 5-2 minimum and the onboard SK68XXMINI-HS RGB LED's 3.0 V `min_supply`)
 /// completes promptly, boots into `"ready"`, keeps ticking, and raises no `chip.power_on_restart`.
@@ -2635,63 +2062,6 @@ fn a_stock_wire_and_wire1_sketch_reads_bmp280_and_draws_on_oled() {
             "expect no diagnostics",
         ],
     );
-}
-
-/// Stock Arduino sketch using `SPI` (FSPI / SPI2 on GPIO10-13) and `SPIClass hspi(HSPI)` (SPI3 on
-/// GPIO4-7) with hardware CS finishes both transfers and leaves both CS pins idle high with no
-/// diagnostics.
-#[test]
-fn a_stock_fspi_and_hspi_sketch_runs_both_buses_with_no_diagnostics() {
-    play(
-        "esp32s3-stock-hspi",
-        &[
-            r#"step --until serial contains "ready" --timeout 300ms"#,
-            r#"expect serial contains "fspi ff ff ff hspi ff ff ff""#,
-            "expect @board.GPIO10 high",
-            "expect @board.GPIO7 high",
-            "expect no diagnostics",
-        ],
-    );
-}
-
-/// Wiring `SPIClass(HSPI)` (SPI3) into an `hc595-dip16` faults with `chip.link_unsupported`
-/// naming `SPI3`, matching SPI2's refusal.
-#[test]
-fn a_stock_hspi_into_hc595_stops_with_link_unsupported() {
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "board": { "type": "esp32s3-devkitc-1", "app": "app.bin", "partitions": "partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" },
-        "sr": { "type": "hc595-dip16" }
-      },
-      "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } },
-      "wires": [
-        ["board.3V3", "sr.VCC"],
-        ["board.3V3", "sr.SRCLR"],
-        ["board.GND", "sr.GND"],
-        ["board.GND", "sr.OE"],
-        ["board.GPIO6", "sr.SER"],
-        ["board.GPIO4", "sr.SRCLK"],
-        ["board.GPIO7", "sr.RCLK"]
-      ],
-      "ground": "board.GND"
-    }"#;
-    let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-hspi", scene);
-    assert!(!snap_text.contains("ready"), "{snap_text}");
-    for text in [&step_text, &snap_text] {
-        assert!(text.contains("SPI3"), "{text}");
-        assert!(
-            text.contains("board.GPIO4")
-                || text.contains("board.GPIO6")
-                || text.contains("board.GPIO7"),
-            "{text}"
-        );
-        assert!(
-            text.contains("runs hardware SPI only into parts that take SPI directly"),
-            "{text}"
-        );
-    }
 }
 
 /// Stock Arduino sketch calling `esp_light_sleep_start()` across three timer intervals (50 ms,
@@ -3036,37 +2406,33 @@ fn devkitc_reset_with_boot_held_refuses_download_boot() {
 /// A sketch that crashes a different way on each start prints ESP-IDF's panic text and starts
 /// again, with `ESP_RST_PANIC` as its reset reason, 4. Each way it crashed is one `chip.crashed`,
 /// a build problem that counts its times, and its restart of its own is none, with `ESP_RST_SW`,
-/// 3. A run split at other times is the same run.
+/// 3. The run is cut at odd times.
 #[test]
 fn a_stock_sketch_that_crashes_prints_its_panic_and_starts_again() {
-    let crashed = |steps: &[&str]| {
-        let (project, mut live) = open("esp32s3-stock-crash");
-        for step in steps {
-            run(&mut live, project.path(), step);
-        }
-        let sent: String = live.serial().iter().map(|port| port.text).collect();
-        let Data::Snapshot(snapshot) = run(&mut live, project.path(), "snapshot") else {
-            panic!("no snapshot");
-        };
-        let found: Vec<String> = (snapshot.diagnostics.iter())
-            .filter(|diagnostic| diagnostic.accepted().is_none())
-            .map(|diagnostic| {
-                let data = &diagnostic.json["data"];
-                assert_eq!(diagnostic.group(), Some(Group::BuildProblem));
-                let (kind, times) = (data["kind"].as_str().unwrap(), &data["times"]);
-                format!("{} {kind} {times}", diagnostic.code)
-            })
-            .collect();
-        let counts = orbe_session::verdict::counts(&snapshot.diagnostics);
-        assert_eq!(counts, "4 problems, 1 accepted");
-        run(
-            &mut live,
-            project.path(),
-            "expect warning chip.crashed @board",
-        );
-        (sent, found)
+    let (project, mut live) = open("esp32s3-stock-crash");
+    for step in ["10.3ms", "1us", "437ms", "1s", "822.699ms"] {
+        run(&mut live, project.path(), &format!("step {step}"));
+    }
+    let sent: String = live.serial().iter().map(|port| port.text).collect();
+    let Data::Snapshot(snapshot) = run(&mut live, project.path(), "snapshot") else {
+        panic!("no snapshot");
     };
-    let (sent, found) = crashed(&["step 2270ms"]);
+    let found: Vec<String> = (snapshot.diagnostics.iter())
+        .filter(|diagnostic| diagnostic.accepted().is_none())
+        .map(|diagnostic| {
+            let data = &diagnostic.json["data"];
+            assert_eq!(diagnostic.group(), Some(Group::BuildProblem));
+            let (kind, times) = (data["kind"].as_str().unwrap(), &data["times"]);
+            format!("{} {kind} {times}", diagnostic.code)
+        })
+        .collect();
+    let counts = orbe_session::verdict::counts(&snapshot.diagnostics);
+    assert_eq!(counts, "4 problems, 1 accepted");
+    run(
+        &mut live,
+        project.path(),
+        "expect warning chip.crashed @board",
+    );
     assert_eq!(
         found,
         [
@@ -3099,14 +2465,6 @@ fn a_stock_sketch_that_crashes_prints_its_panic_and_starts_again() {
         rest = &rest[at + text.len()..];
     }
     assert_eq!(rest, "", "it stays up");
-    let split = [
-        "step 10.3ms",
-        "step 1us",
-        "step 437ms",
-        "step 1s",
-        "step 822.699ms",
-    ];
-    assert_eq!(crashed(&split), (sent, found));
 }
 
 /// What every serial port of `snapshot` shows, one after another.

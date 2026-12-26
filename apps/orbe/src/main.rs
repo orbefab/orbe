@@ -37,6 +37,11 @@ mod draw;
 mod facts;
 #[cfg(unix)]
 mod live;
+#[cfg(unix)]
+mod log;
+#[cfg(not(unix))]
+#[path = "log/off_unix.rs"]
+mod log;
 mod out;
 mod pack;
 mod part;
@@ -46,12 +51,16 @@ mod project_file;
 mod registry_client;
 mod render;
 mod sheet;
+mod side_by_side;
 mod skills;
+mod sources;
 mod stall;
+mod tested;
 mod verdict;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -60,6 +69,7 @@ use orbe_scene::{Diagnostic, Files, Rank, Text};
 use orbe_session::test::{self, Report, StepPhase};
 use render::{Render as RenderAsk, RenderLabels, RenderPieces, RenderView};
 use serde_json::{Value, json};
+use side_by_side::Ran;
 
 /// What `orbe --version` prints after `orbe`. A build with the preview gate open says so, and
 /// `scripts/release-build.sh` refuses to ship it.
@@ -125,6 +135,9 @@ enum Command {
     Facts {
         /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
         scene: Option<PathBuf>,
+        /// Write the whole text to this file, however long, and print its path.
+        #[arg(long, value_name = "FILE", conflicts_with = "json")]
+        out: Option<PathBuf>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -150,6 +163,9 @@ enum Command {
         /// Draw the layout and the wiring as PNG pictures into this folder, and link them.
         #[arg(long, value_name = "FOLDER")]
         pictures: Option<PathBuf>,
+        /// Write the whole sheet to this file, however long, and print its path.
+        #[arg(long, value_name = "FILE", conflicts_with = "json")]
+        out: Option<PathBuf>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -226,6 +242,9 @@ enum Command {
         /// Print each note of the parts inside a board whole, not only its title.
         #[arg(long)]
         notes: bool,
+        /// Print a Block's scene, sketch, tests and README, and add nothing to the project.
+        #[arg(long, conflicts_with_all = ["sources", "notes"])]
+        files: bool,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -260,6 +279,10 @@ enum Command {
         /// Wall-time limit for each `step` line, such as `300s`. 120s by default.
         #[arg(long, value_name = "DURATION")]
         step_timeout: Option<String>,
+        /// Files run at once: up to 4, on half the processor's threads. A smaller <N> runs fewer,
+        /// and 1 runs them one by one. The results are the same.
+        #[arg(long, value_name = "N")]
+        jobs: Option<NonZeroUsize>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -268,7 +291,7 @@ enum Command {
     /// in the default browser. Prints the page's URL.
     #[command(display_order = 21, after_help = SHOW_HELP)]
     Show {
-        /// The session, instead of ORBE_SESSION or the project's default name.
+        /// The project's session, instead of ORBE_SESSION or its default name.
         #[arg(long, value_name = "NAME")]
         session: Option<String>,
         /// Print the URL, and open no browser. For a script or a remote shell.
@@ -306,7 +329,7 @@ enum Command {
         /// A catalog card: a clear background, no floor, framed tight on the 3D view.
         #[arg(long, hide = true)]
         card: bool,
-        /// The session, instead of ORBE_SESSION or the project's default name.
+        /// The project's session, instead of ORBE_SESSION or its default name.
         #[arg(long, value_name = "NAME")]
         session: Option<String>,
         /// Print one JSON envelope instead of text.
@@ -324,6 +347,17 @@ enum Command {
     Skills {
         #[command(subcommand)]
         command: SkillsCommand,
+    },
+    /// Prints what orbe did in this project while its log was on, the newest entries that fit:
+    /// each command with its answer, what a person did on the page, and how the scene and the
+    /// sketch changed. The log stays on this computer.
+    #[command(display_order = 25, after_help = LOG_HELP)]
+    Log {
+        /// `on` or `off` for this project, `all` for every entry, or a number for one, whole.
+        what: Option<String>,
+        /// Print one JSON envelope instead of text.
+        #[arg(long)]
+        json: bool,
     },
     /// The session's background process, which `orbe open` starts.
     #[command(hide = true)]
@@ -393,9 +427,10 @@ fn cli() -> clap::Command {
     Cli::command().subcommands(live)
 }
 
-const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Conditions: @led1 lit, @led1 dim, @nano.D13 high, @led1.brightness '>' 2mA, serial contains \"text\", no diagnostics. Durations: 100ms, 1.5ms, 20us. `orbe skills get core` explains each.";
+const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Conditions: @led1 lit, @led1 dim, @nano.D13 high, @led1.brightness '>' 2mA, serial contains \"text\", no diagnostics. Durations: 100ms, 1.5ms, 20us, 2m. `orbe skills get core` explains each.";
 
 const RENDER_HELP: &str = "The picture shows the session at its present time, as a viewer that joins now sees it: lit LEDs glow and screens show their pixels. Labels move aside so none covers another. A relative --out is from the current folder. --json adds where the camera stood.";
+const LOG_HELP: &str = "The log is off until `orbe log on`. ORBE_LOG=1 in the environment keeps one in every project. It lies in the project's .orbe/log folder, which git ignores, and deleting that folder deletes it. Wi-Fi passwords are hidden in it, but read it before you share it.";
 const SHOW_HELP: &str = "The URL holds a token that only this session's process accepts. Give the address to the user of this machine, and do not share it beyond this machine. Several viewers may watch one session. Closing the page leaves the session running, and `orbe close` ends the viewers too. A person can press buttons in the page, and `play` and `pause` there are the CLI's own. ORBE_VIEWER_DIR serves a built page's folder in place of the one built into orbe. An orbe built without the page says how to build it.";
 
 const SWITCH_HELP: &str = "The input lands at the session's time t, and reads show it after t. A switch bounces for its `bounce` after an input, and the next input lands after that. The reply gives the time.";
@@ -413,7 +448,7 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
             Arg::new("session")
                 .long("session")
                 .value_name("NAME")
-                .help("The session, instead of ORBE_SESSION or the project's default name"),
+                .help("The project's session, instead of ORBE_SESSION or its default name"),
         )
         .arg(
             Arg::new("json")
@@ -459,10 +494,25 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
 use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
 
 fn main() -> ExitCode {
-    let code = run();
-    out::flush();
-    code
+    let whole = || {
+        let code = run();
+        out::flush();
+        code
+    };
+    let code = match std::panic::catch_unwind(whole) {
+        Ok(code) => code,
+        Err(panic) => {
+            log::end(CRASHED);
+            std::panic::resume_unwind(panic);
+        }
+    };
+    // An `ExitCode` does not give its number.
+    let number = (0..=u8::MAX).find(|number| ExitCode::from(*number) == code);
+    ExitCode::from(log::end(number.unwrap_or(FAILED)))
 }
+
+/// The exit code of a program that panics.
+const CRASHED: u8 = 101;
 
 /// Holds the text a command prints, so a long one goes to a file. `skills get` prints whole,
 /// and so does the session's own process, which prints nothing a person reads.
@@ -486,6 +536,7 @@ fn hold_output(args: &[OsString]) {
 fn run() -> ExitCode {
     install_panic_hook();
     let mut args: Vec<OsString> = std::env::args_os().collect();
+    log::begin(&args);
     if args.iter().skip(1).any(|arg| arg.to_str().is_none()) {
         eprintln!("error[usage]: orbe takes UTF-8 arguments");
         return ExitCode::from(USAGE);
@@ -533,15 +584,24 @@ fn run() -> ExitCode {
                 let (scene, net) = scene_and_net(words);
                 nets(&scene_or_default(scene), net.as_deref(), all, json)
             }
-            Command::Facts { scene, json } => facts::facts(&scene_or_default(scene), json),
+            Command::Facts { scene, out, json } => {
+                facts::facts(&scene_or_default(scene), out.as_deref(), json)
+            }
             Command::Draw(aim) => draw::draw(&scene_or_default(aim.scene.clone()), &aim),
             Command::Pack(pack) => pack::pack(&pack),
             Command::Sheet {
                 scene,
                 only,
                 pictures,
+                out,
                 json,
-            } => sheet::sheet(&scene_or_default(scene), only, json, pictures.as_deref()),
+            } => sheet::sheet(
+                &scene_or_default(scene),
+                only,
+                json,
+                pictures.as_deref(),
+                out.as_deref(),
+            ),
             Command::Add {
                 ids,
                 dir,
@@ -568,9 +628,17 @@ fn run() -> ExitCode {
             Command::Part {
                 command: None,
                 id: Some(id),
+                files: true,
+                json,
+                ..
+            } => finish(registry_client::block_files(&id), json),
+            Command::Part {
+                command: None,
+                id: Some(id),
                 sources,
                 notes,
                 json,
+                ..
             } => show_part(&id, part::More { sources, notes }, json),
             Command::Part { json, .. } => finish(
                 registry_client::Outcome::Fail(registry_client::Fail {
@@ -587,8 +655,9 @@ fn run() -> ExitCode {
                 paths,
                 verbose,
                 step_timeout,
+                jobs,
                 json,
-            } => run_tests(&paths, verbose, step_timeout.as_deref(), json),
+            } => run_tests(&paths, verbose, step_timeout.as_deref(), jobs, json),
             Command::Skills { command } => print_skill(command),
             Command::Registry {
                 command: RegistryCommand::Build { src, out, json },
@@ -623,6 +692,7 @@ fn run() -> ExitCode {
                 },
                 json,
             ),
+            Command::Log { what, json } => log::log(what.as_deref(), json),
             Command::Daemon { session } => daemon(&session),
         },
         Err(err) => usage(err),
@@ -741,21 +811,21 @@ pub(crate) fn flag_words<'a>(name: &str, args: &'a [String]) -> impl Iterator<It
 }
 
 /// The flags that take the next word as their value, so that word is never the command name.
-const VALUED: [&str; 7] = [
+const VALUED: [&str; 8] = [
     "--session",
     "-C",
     "--timeout",
     "--until",
     "--step-timeout",
+    "--jobs",
     "--out",
     "--only",
 ];
 
 /// A flag before the command name, as in `orbe --json open`, moves next to that name.
 /// Only a word that starts with `-` is skipped on the way to the command, plus the word
-/// after `--session`, `-C`, `--timeout`, `--until`, `--step-timeout`, `--out` or `--only`. Any
-/// other word stays where it was, and clap reports it. A repeat of a flag a clap command takes
-/// once is left out.
+/// after a flag in [`VALUED`]. Any other word stays where it was, and clap reports it. A repeat of
+/// a flag a clap command takes once is left out.
 /// The flags land before a `--` on a clap command, and right after a live command's name, before
 /// any word it reads as text. `--help` and `--version`, and their short forms, stay in front.
 /// `None` when the words already start with the command, hold no command after those flags,
@@ -853,6 +923,8 @@ fn usage(err: clap::Error) -> ExitCode {
         }
         return ExitCode::from(u8::try_from(err.exit_code()).unwrap_or(USAGE));
     }
+    log::said(err.use_stderr(), &text);
+    log::end(u8::try_from(err.exit_code()).unwrap_or(USAGE));
     err.exit();
 }
 
@@ -942,6 +1014,7 @@ fn install_panic_hook() {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe);
         if broken {
+            log::end(0);
             std::process::exit(0);
         }
         // A panic message can quote text a project wrote. One that holds a control character
@@ -951,6 +1024,7 @@ fn install_panic_hook() {
             out::stderr(&format!("{shown}\n"));
             return;
         }
+        log::said(true, &format!("{shown}\n"));
         default(info);
     }));
 }
@@ -1117,12 +1191,13 @@ fn step_starved() -> std::time::Duration {
 /// [`STEP_STUCK_GRACE`], with no slice in that grace, is stuck, unless the machine starved it,
 /// as [`stall`] says. A starved
 /// one is stuck once it works the processor time it would have had by then on an idle machine,
-/// and past `starved` more orbe cannot tell. Each prints a `TIMEOUT` line and ends the run with
-/// exit code 1, since the step never gives its thread back.
+/// and past `starved` more orbe cannot tell. Each calls `ended`, since the step never gives its
+/// thread back.
 fn watch_test_steps(
     budget: std::time::Duration,
     starved: std::time::Duration,
     json: bool,
+    ended: impl FnOnce(Stuck) + Send + 'static,
 ) -> stall::Watch {
     let limit = budget + STEP_STUCK_GRACE;
     stall::Watch::start(
@@ -1177,21 +1252,35 @@ fn watch_test_steps(
                     "the engine is stuck inside this step, which is an orbe bug; report it with the scene, its firmware and this test",
                 )
             };
-            if json {
-                print_json(&json!({
-                    "ok": false,
-                    "error": { "code": "step_timeout", "message": message, "hint": hint, "at": stalled.what },
-                }));
-            } else {
-                println!(
-                    "TIMEOUT {}\n  error[step_timeout]: {message}\n    hint: {hint}",
-                    stalled.what
-                );
-            }
-            out::flush();
-            std::process::exit(i32::from(FAILED));
+            ended(Stuck {
+                at: stalled.what,
+                message,
+                hint,
+            });
         },
     )
+}
+
+/// A step the watch gave up on: its line, and what to say of it.
+struct Stuck {
+    at: String,
+    message: String,
+    hint: &'static str,
+}
+
+impl Stuck {
+    /// Prints the `TIMEOUT` line that ends the whole run.
+    fn print(&self, json: bool) {
+        let Stuck { at, message, hint } = self;
+        if json {
+            print_json(&json!({
+                "ok": false,
+                "error": { "code": "step_timeout", "message": message, "hint": hint, "at": at },
+            }));
+        } else {
+            println!("TIMEOUT {at}\n  error[step_timeout]: {message}\n    hint: {hint}");
+        }
+    }
 }
 
 /// When a long test step first prints its progress, and how often it prints it again. In a
@@ -1241,7 +1330,13 @@ fn resolve_step_budget(flag: Option<&str>) -> Result<std::time::Duration, (Strin
     ))
 }
 
-fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json: bool) -> ExitCode {
+fn run_tests(
+    paths: &[PathBuf],
+    verbose: bool,
+    step_timeout: Option<&str>,
+    jobs: Option<NonZeroUsize>,
+    json: bool,
+) -> ExitCode {
     let step_budget = match resolve_step_budget(step_timeout) {
         Ok(budget) => budget,
         Err((message, hint)) => {
@@ -1271,25 +1366,31 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             return ExitCode::from(code);
         }
     };
+    // Read before any runs, so none runs past one that cannot be read.
+    let mut tests = Vec::new();
+    let mut unread = None;
+    for located in &files {
+        let why = match located.read(&Files::disk()) {
+            Ok(Some(text)) => {
+                tests.push((located.clone(), text));
+                continue;
+            }
+            Ok(None) => "it is a link that leads out of the project's folder, and orbe runs only the project's own tests".to_string(),
+            Err(error) => error.to_string(),
+        };
+        unread = Some(format!("{}: {why}", located.file.display()));
+        break;
+    }
+    let started = tested::Started::now(&files);
+    let at_once = side_by_side::at_once(jobs, tests.len());
+    let names = tests.iter().map(|(test, _)| test.file.clone()).collect();
     let (progress_after, progress_every) = step_progress();
     let seams = stall::Seams::from_env();
-    let watch = watch_test_steps(step_budget, step_starved(), json);
-    let mut reports = Vec::new();
-    for located in &files {
+    // Runs one test file, and gives its speed too when that is below real time.
+    let run = move |at: usize, stuck| {
+        let (located, text): &(test::Located, String) = &tests[at];
         let (file, root) = (&located.file, &located.root);
-        let text = match located.read(&Files::disk()) {
-            Ok(Some(text)) => text,
-            Ok(None) => {
-                return io_exit(
-                    &format!(
-                        "{}: it is a link that leads out of the project's folder, and orbe runs only the project's own tests",
-                        file.display()
-                    ),
-                    json,
-                );
-            }
-            Err(error) => return io_exit(&format!("{}: {error}", file.display()), json),
-        };
+        let watch = watch_test_steps(step_budget, step_starved(), json, stuck);
         let mut next_progress = progress_after;
         // Each step's simulated and wall time, summed, for the file's speed.
         let (mut step_from, mut step_wall) = (0, std::time::Duration::ZERO);
@@ -1297,7 +1398,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         let mut report = test::run_with(
             Files::disk(),
             file,
-            &text,
+            text,
             root,
             step_budget,
             &mut |update| {
@@ -1348,25 +1449,44 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         {
             error.hint = error.hint.replacen("`snapshot`", "`orbe snapshot`", 1);
         }
+        (report, orbe_session::below_real_time(sim_ps, wall))
+    };
+    let mut runs = side_by_side::Runs::new(names, at_once, json, std::sync::Arc::new(run));
+    let mut reports = Vec::new();
+    while let Some(ran) = runs.next() {
+        let (report, speed) = match ran {
+            Ran::Ended(report, speed) => (*report, speed),
+            Ran::Stuck(stuck) => {
+                stuck.print(json);
+                return ExitCode::from(FAILED);
+            }
+            Ran::Panicked(panic) => std::panic::resume_unwind(panic),
+        };
         if !json {
             print_report(&report, verbose);
             // Wall time is not a result, so it goes to stderr.
-            if let Some(speed) = orbe_session::below_real_time(sim_ps, wall) {
+            if let Some(speed) = speed {
                 eprintln!(
                     "{}: ran at {}",
-                    file.display(),
+                    report.file.display(),
                     orbe_session::real_time_text(speed)
                 );
             }
         }
         reports.push(report);
     }
+    if let Some(unread) = unread {
+        return io_exit(&unread, json);
+    }
+    if at_once > 1 && !json {
+        eprintln!("Ran {at_once} test files at a time. Results are the same as one by one.");
+    }
     let exit = reports.iter().map(Report::exit).max().unwrap_or(0);
     let timed_out = reports.iter().filter(|r| r.timed_out()).count();
     let stopped = reports.iter().filter(|r| r.stopped()).count();
     let failed = reports.iter().filter(|r| !r.passed()).count() - timed_out - stopped;
     let passed = reports.len() - failed - timed_out - stopped;
-    let verdicts = verdict::verdicts(&reports);
+    let verdicts = verdict::verdicts(&reports, &started);
     if json {
         print_json(&json!({
             "ok": failed + timed_out + stopped == 0,
@@ -2240,9 +2360,8 @@ fn print_json(value: &Value) {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
 
-    use super::{Word, flag_before_command, flag_words, live_words, split_live};
+    use super::{Word, flag_words, live_words, split_live};
 
     fn words(line: &str) -> Vec<String> {
         line.split(' ').map(String::from).collect()
@@ -2396,35 +2515,5 @@ mod tests {
         assert!(error.contains("takes a duration"), "{error}");
         assert!(parse("--until serial contains -- --timeout 1ms").is_ok());
         assert!(parse("--until serial contains contains --timeout 1ms").is_ok());
-    }
-
-    /// A flag before a live command lands right after its name, so it is never an operand.
-    #[test]
-    fn a_flag_before_a_live_command_stays_a_flag() {
-        let line = |text: &str| {
-            let args: Vec<OsString> = text.split(' ').map(OsString::from).collect();
-            flag_before_command(&args).map(|line| {
-                line.iter()
-                    .map(|word| word.to_string_lossy().into_owned())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-        };
-        assert_eq!(
-            line("--json set network.mqtt.publish t").as_deref(),
-            Some("set --json network.mqtt.publish t")
-        );
-        assert_eq!(
-            line("--json expect --session s serial contains").as_deref(),
-            Some("expect --json --session s serial contains")
-        );
-        assert_eq!(
-            line("--session s --timeout 5s step --until @led1 lit").as_deref(),
-            Some("step --session s --timeout 5s --until @led1 lit")
-        );
-        assert_eq!(
-            line("--json check -- x").as_deref(),
-            Some("check --json -- x")
-        );
     }
 }

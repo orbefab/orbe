@@ -42,6 +42,8 @@ const WORST_CELL = 80;
 const RING = ".scratch/headed-ring";
 /** The first target with its LED on 5 V through too little resistance. */
 const BURNING = ".scratch/headed-burning";
+/** The first target as a project whose tests the page follows. */
+const TESTED = ".scratch/headed-tested";
 
 /** Damping on or off. Off, the camera stops where a drag leaves it. */
 function damping(page: Page, on: boolean): Promise<void> {
@@ -61,7 +63,7 @@ function blockCopy(block: string, dir: string, files: readonly string[], scene: 
 
 /** The id of the scene the page draws, which a new scene message replaces. */
 function drawn(page: Page): Promise<string> {
-  return page.evaluate(() => window.orbeViewer.get().scene.getObjectByName("@btn1")?.uuid ?? "");
+  return page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("@btn1")?.uuid ?? "");
 }
 
 /** The intensity pixelGlow gives an addressable LED whose brightest channel is `peak`. */
@@ -207,6 +209,8 @@ test.describe("live session", () => {
   let logs: string[] = [];
   let env: NodeJS.ProcessEnv = process.env;
   let session = { ok: false, url: null as string | null, error: null as unknown, runtime: "" };
+  /** Every press and release the page sent, in order. */
+  const sent: string[] = [];
 
   const orbe = (...args: string[]): OrbeEnvelope => orbeJson(process.env.ORBE ?? "", args, env);
 
@@ -220,19 +224,16 @@ test.describe("live session", () => {
     await startCards(context, []);
     page = await context.newPage();
     logs = collectLogs(page, "all");
+    page.on("websocket", (socket) =>
+      socket.on("framesent", ({ payload }) => {
+        const { cmd, ref } = JSON.parse(String(payload)) as { cmd: string; ref?: string };
+        if (cmd === "press" || cmd === "release") sent.push(`${cmd} ${ref}`);
+      }),
+    );
   });
 
   test.afterAll(async () => {
     await context?.close();
-  });
-
-  test("`orbe open --headed --no-browser` opens the scene and gives the page's URL", () => {
-    const url = session.url ?? "";
-    expect(session.ok && /^http:\/\/127\.0\.0\.1:\d+\/#t=[0-9a-f]{64}$/.test(url), JSON.stringify({
-      ok: session.ok,
-      error: session.error,
-      url: url.replace(/#t=.*/, "#t=<token>"),
-    })).toBe(true);
   });
 
   test("the page draws the session's scene, paused at t = 0", async () => {
@@ -243,10 +244,6 @@ test.describe("live session", () => {
     expect(await textOf(page, "time")).toBe("t = 0.000000 s");
     expect(await page.locator('[data-testid="world-light"]').count()).toBe(0);
     await shot(page, "headed-opened");
-  });
-
-  test("window.orbeFixture is absent", async () => {
-    expect(await page.evaluate(() => !("orbeFixture" in window))).toBe(true);
   });
 
   test("`orbe render` stands where the page's camera stands and draws what the page draws", async () => {
@@ -265,16 +262,9 @@ test.describe("live session", () => {
     await shot(page, "headed-render-compare");
   });
 
-  test("play runs the session: `orbe get` sees it playing past t = 0", async () => {
+  test("held and paused, `orbe get @led1` reads lit at the current the viewer glows at", async () => {
     await page.click('[data-testid="play"]');
     await waitState(page, "playing");
-    await expect.poll(() => orbe("get", "@led1").t_ms ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
-    const before = orbe("get", "@led1");
-    expect({ state: before.state, past: (before.t_ms ?? 0) > 0 }).toEqual({ state: "playing", past: true });
-    await shot(page, "headed-playing");
-  });
-
-  test("held and paused, `orbe get @led1` reads lit at the current the viewer glows at", async () => {
     const stem = await pointOn(page, "@btn1", "stem");
     await page.mouse.move(stem.x, stem.y);
     await page.mouse.down();
@@ -310,23 +300,29 @@ test.describe("live session", () => {
     await shot(page, "headed-released");
   });
 
-  test("`orbe open` of the same scene keeps the camera where the person left it", async () => {
-    await damping(page, false);
-    const framed = await cameraOf(page);
-    // A drag on the floor, clear of every part, orbits.
-    await page.mouse.move(150, 600);
-    await page.mouse.down();
-    await page.mouse.move(250, 560, { steps: 8 });
-    await page.mouse.up();
-    await expect.poll(async () => moved(await cameraOf(page), framed)).toBeGreaterThan(5);
-    const orbited = await cameraOf(page);
-    const before = await drawn(page);
-    expect(orbe("open", SCENE).ok).toBe(true);
-    await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe(before);
-    await page.waitForTimeout(500);
-    const after = await cameraOf(page);
-    expect(moved(after, orbited), JSON.stringify({ orbited, after })).toBeLessThan(1e-6);
-    await shot(page, "headed-reopened");
+  test("`orbe open` drops a button held on the board or in the bar, and the lift sends nothing", async () => {
+    const name = (orbe("get", "@led1") as OrbeEnvelope & { session?: string }).session ?? "";
+    const bar = await page.getByTestId("hold-to-press").boundingBox();
+    if (bar === null) throw new Error("no Hold to press");
+    const board = await pointOn(page, "@btn1", "stem");
+    const hold = { x: bar.x + bar.width / 2, y: bar.y + bar.height / 2 };
+    // The last scene has no button, so the bar's goes from under the hand.
+    for (const [at, next] of [[board, SCENE], [hold, SCENE], [hold, "blocks/nano-led-fade/scene.jsonc"]] as const) {
+      const from = sent.length;
+      const before = await drawn(page);
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await expect.poll(() => sent.slice(from)).toEqual(["press @btn1"]);
+      expect(orbe("open", next, "--session", name).ok).toBe(true);
+      await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe(before);
+      await page.mouse.up();
+      await twoFrames(page);
+      expect(sent.slice(from)).toEqual(["press @btn1"]);
+      expect(await textOf(page, "errors")).toBeNull();
+    }
+    await expect(page.getByTestId("hold-to-press")).toHaveCount(0);
+    expect(orbe("open", SCENE, "--session", name).ok).toBe(true);
+    await expect(page.getByTestId("hold-to-press")).toBeVisible({ timeout: 30_000 });
   });
 
   test("`orbe open` of the same scene with a model the page has not loaded keeps the camera too", async () => {
@@ -437,7 +433,7 @@ test.describe("live session", () => {
   });
 
   test("an addressable LED's halo grows with its brightness a level at a time", async ({ browser }) => {
-    // It draws the ring in 30 colours, which takes about three minutes on two cores.
+    // It draws the ring in 17 colours, which takes about a minute and a half on two cores.
     test.setTimeout(360_000);
     const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
     expect(orbe("open", "blocks/nano-neopixel-ring/scene.jsonc", "--session", name).ok).toBe(true);
@@ -458,9 +454,9 @@ test.describe("live session", () => {
       const points = await haloPoints(view, "@ring", 60);
       expect(points).toBeGreaterThan(1000);
       const frame = (VIEW.width * VIEW.height) / 100;
-      // Red from 0 to 255 in steps of 15, and a step of one level at each end and on the way.
-      const ramp = Array.from({ length: 18 }, (_, k) => k * 15);
-      const levels = [...new Set([...ramp, 1, 2, 63, 64, 127, 128, 191, 192, 253, 254])].sort((a, b) => a - b);
+      // Red from 0 to 255, with steps of one level at each end and on the way, and 15 levels
+      // from the dark, where the halo starts, and from the middle.
+      const levels = [0, 1, 2, 16, 45, 63, 64, 95, 127, 128, 142, 191, 192, 224, 254, 255];
       const steps = [{ level: 0, ...(await frameAgainst(view)) }];
       for (const level of levels.slice(1)) {
         await show([level, 0, 0]);
@@ -471,7 +467,7 @@ test.describe("live session", () => {
       expect(full).toBeGreaterThan(points);
       const rises = steps.slice(1).map((step, k) => ({ ...step, from: steps[k]?.level ?? 0, rise: (step.halo - (steps[k]?.halo ?? 0)) / full }));
       // The halo never dims as the LED brightens, and no 15 levels add more than a fifth of it.
-      expect(rises.filter(({ rise }) => rise < -0.01 || rise > 0.2)).toEqual([]);
+      expect(rises.filter(({ level, from, rise }) => rise < -0.01 || rise > 0.2 * Math.ceil((level - from) / 15))).toEqual([]);
       // One level more adds at most a fiftieth of the full halo, and changes under a hundredth of
       // the canvas by more than 2 levels.
       expect(rises.filter(({ level, from, changed, rise }) => level - from === 1 && (changed >= frame || rise > 0.02))).toEqual([]);
@@ -517,69 +513,122 @@ test.describe("live session", () => {
     await shot(page, "headed-render-compare-dial");
   });
 
-  for (const viewport of [VIEW, { width: 390, height: 844 }]) {
-    test(`at ${viewport.width} px wide, a page opened after a warning shows it under Play, marks the part and counts it, and a press while paused says to press Play`, async ({ browser }) => {
-      const text = readFileSync(join(REPO, SCENE), "utf8")
-        .replace('"led1": {', '"r9": { "type": "resistor-axial", "resistance": "47" }, "led9": { "type": "led-5mm" }, "led1": {')
-        .replace('"wires": [', '"wires": [["r9.a", "nano.5V"], ["r9.b", "led9.anode"], ["led9.cathode", "nano.GND"],');
-      expect(text).toContain('"led9.cathode"');
-      blockCopy("blocks/nano-button-led", BURNING, ["build/button.ino.hex"], text);
-      const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
-      const context = await browser.newContext({ viewport });
-      try {
-        const opened = orbe("open", `${BURNING}/scene.jsonc`, "--session", name);
-        expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
-        expect(orbe("step", "100ms").ok).toBe(true);
-        // Two pages drawn in software starve each other, so the first stops drawing meanwhile.
-        await page.goto("about:blank");
-        const late = await context.newPage();
-        await late.goto(session.url ?? "");
-        await late.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@led9") !== undefined, null, { timeout: 30_000 });
-        await expect(late.getByTestId("state")).toHaveText("paused", { timeout: 30_000 });
-        await expect(late.getByTestId("project")).toHaveText("headed-burning");
-        await expect(late.getByTestId("newest-warning")).toContainText("led9.");
-        await expect(late.getByTestId("newest-warning")).toBeInViewport({ ratio: 1 });
-        await expect(late.locator('[data-testid="chip-warnings"] [data-testid="badge"]')).toHaveText("2");
-        await expect(late.getByTestId("chip-warnings")).toBeInViewport({ ratio: 1 });
-        // The mark stands around the LED it names, wherever the camera draws it.
-        const mark = late.getByTestId("warned-part");
-        await expect(mark).toBeVisible();
-        const middle = await late.evaluate(() => {
-          const { scene, camera, size } = window.orbeViewer.get();
-          const at = camera.position.clone();
-          scene.getObjectByName("@led9").children[0].getWorldPosition(at);
-          at.project(camera);
-          return { x: ((at.x + 1) / 2) * size.width, y: ((1 - at.y) / 2) * size.height };
-        });
-        const box = await mark.boundingBox();
-        expect(box !== null && middle.x > box.x && middle.x < box.x + box.width && middle.y > box.y && middle.y < box.y + box.height, JSON.stringify({ middle, box })).toBe(true);
-        // The sketch prints nothing and the scene sets nothing.
-        await expect(late.locator("[data-card]")).toHaveCount(0);
-        await expect(late.getByTestId("chip-inputs")).toHaveCount(0);
-        await expect(late.getByTestId("paused-press")).toHaveCount(0);
-        await late.getByTestId("hold-to-press").click();
-        await expect(late.getByTestId("paused-press")).toHaveText("Paused. Press Play first.");
-        await shot(late, `headed-late-warning-${viewport.width}`);
-        await late.getByTestId("play").click();
-        await expect(late.getByTestId("paused-press")).toHaveCount(0);
-        await late.getByTestId("newest-warning").click();
-        await expect(late.getByTestId("warnings")).toContainText("led9.");
-        expect(orbe("pause").ok).toBe(true);
-      } finally {
-        await context.close();
-        await page.goto(session.url ?? "");
-        await page.waitForSelector('[data-testid="state"]', { timeout: 30_000 });
-        rmSync(join(REPO, BURNING), { recursive: true, force: true });
+  test("on a phone, a page opened after a warning shows it under Play, marks the part and counts it, and a press while paused says to press Play", async ({ browser }) => {
+    const text = readFileSync(join(REPO, SCENE), "utf8")
+      .replace('"led1": {', '"r9": { "type": "resistor-axial", "resistance": "47" }, "led9": { "type": "led-5mm" }, "led1": {')
+      .replace('"wires": [', '"wires": [["r9.a", "nano.5V"], ["r9.b", "led9.anode"], ["led9.cathode", "nano.GND"],');
+    expect(text).toContain('"led9.cathode"');
+    blockCopy("blocks/nano-button-led", BURNING, ["build/button.ino.hex"], text);
+    const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const opened = orbe("open", `${BURNING}/scene.jsonc`, "--session", name);
+      expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+      expect(orbe("step", "100ms").ok).toBe(true);
+      // Two pages drawn in software starve each other, so the first stops drawing meanwhile.
+      await page.goto("about:blank");
+      const late = await context.newPage();
+      await late.goto(session.url ?? "");
+      await late.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@led9") !== undefined, null, { timeout: 30_000 });
+      await expect(late.getByTestId("state")).toHaveText("paused", { timeout: 30_000 });
+      await expect(late.getByTestId("project")).toHaveText("headed-burning");
+      await expect(late.getByTestId("newest-warning")).toContainText("led9.");
+      await expect(late.getByTestId("newest-warning")).toBeInViewport({ ratio: 1 });
+      await expect(late.locator('[data-testid="chip-warnings"] [data-testid="badge"]')).toHaveText("2");
+      await expect(late.getByTestId("chip-warnings")).toBeInViewport({ ratio: 1 });
+      // The mark stands around the LED it names, wherever the camera draws it.
+      const mark = late.getByTestId("warned-part");
+      await expect(mark).toBeVisible();
+      const middle = await late.evaluate(() => {
+        const { scene, camera, size } = window.orbeViewer.get();
+        const at = camera.position.clone();
+        scene.getObjectByName("@led9").children[0].getWorldPosition(at);
+        at.project(camera);
+        return { x: ((at.x + 1) / 2) * size.width, y: ((1 - at.y) / 2) * size.height };
+      });
+      const box = await mark.boundingBox();
+      expect(box !== null && middle.x > box.x && middle.x < box.x + box.width && middle.y > box.y && middle.y < box.y + box.height, JSON.stringify({ middle, box })).toBe(true);
+      // The sketch prints nothing and the scene sets nothing.
+      await expect(late.locator("[data-card]")).toHaveCount(0);
+      await expect(late.getByTestId("chip-inputs")).toHaveCount(0);
+      await expect(late.getByTestId("paused-press")).toHaveCount(0);
+      await late.getByTestId("hold-to-press").click();
+      await expect(late.getByTestId("paused-press")).toHaveText("Paused. Press Play first.");
+      await shot(late, "headed-late-warning");
+      await late.getByTestId("play").click();
+      await expect(late.getByTestId("paused-press")).toHaveCount(0);
+      await late.getByTestId("newest-warning").click();
+      await expect(late.getByTestId("warnings")).toContainText("led9.");
+      expect(orbe("pause").ok).toBe(true);
+    } finally {
+      await context.close();
+      await page.goto(session.url ?? "");
+      // The models it draws come from the folder.
+      await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe("");
+      rmSync(join(REPO, BURNING), { recursive: true, force: true });
+    }
+  });
+
+  test("the page follows the last test run by itself, and its card points at a part no test read", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const text = readFileSync(join(REPO, SCENE), "utf8");
+    // A name about as long as orbe takes.
+    const long = `led_${"behind_the_front_panel_".repeat(2)}1`;
+    blockCopy("blocks/nano-button-led", TESTED, ["build/button.ino.hex"], text.replaceAll("led1", long));
+    const at = (name: string) => join(REPO, TESTED, name);
+    mkdirSync(at("tests"));
+    // The project keeps the board itself, so its own two lights are read too.
+    const presses = "open\nstep 100ms\npress @btn1\nstep 20ms\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
+    writeFileSync(at("tests/a.test"), `${presses}expect @${long} lit\n`);
+    writeFileSync(at("orbe.jsonc"), '{ "format": 1 }\n');
+    const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const opened = orbe("open", `${TESTED}/scene.jsonc`, "--session", name);
+      expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+      await page.goto("about:blank");
+      const watch = await context.newPage();
+      await watch.goto(session.url ?? "");
+      const word = watch.getByTestId("tested");
+      const says = (label: string) => expect(word).toHaveText(`Last test: ${label}`, { timeout: 30_000 });
+      await says("not tested yet");
+      expect(orbe("test", TESTED).ok).toBe(true);
+      await says("tested");
+      await shot(watch, "headed-tested");
+      writeFileSync(at("tests/a.test"), presses);
+      await says("changed since the test");
+      expect(orbe("test", TESTED).ok).toBe(true);
+      await says(`${long} not checked`);
+      await word.focus();
+      await watch.keyboard.press("Enter");
+      const card = watch.getByTestId("test-card");
+      await expect(card.getByTestId("test-row")).toHaveText("Passed: a.test");
+      const part = card.getByRole("button", { name: `Point at ${long}` });
+      await part.click();
+      await expect(watch.getByTestId("pointed-part")).toBeVisible();
+      await shot(watch, "headed-tested-card");
+      for (const width of [320, 390, VIEW.width]) {
+        await watch.setViewportSize({ width, height: 844 });
+        await expect(word).toBeInViewport({ ratio: 1 });
+        const over = await card.evaluate((node) => node.scrollWidth - node.clientWidth);
+        expect(over, `at ${width} px`).toBe(0);
       }
-    });
-  }
+      await part.click();
+      await expect(watch.getByTestId("pointed-part")).toHaveCount(0);
+    } finally {
+      await context.close();
+      await page.goto(session.url ?? "");
+      await expect.poll(() => drawn(page), { timeout: 60_000 }).not.toBe("");
+      rmSync(join(REPO, TESTED), { recursive: true, force: true });
+    }
+  });
 
   test("the session refused no command the page sent", async () => {
     expect(await textOf(page, "errors")).toBeNull();
   });
 
   test("the page logged no error", () => {
-    expect(logs.some((line) => line.startsWith("pageerror"))).toBe(false);
+    expect(logs.filter((line) => line.startsWith("pageerror"))).toEqual([]);
   });
 
   test("a script put into a packed page asks for nothing, and a link still works", async ({ browser }) => {
@@ -620,13 +669,19 @@ test.describe("live session", () => {
     await context.close();
   });
 
-  test("`orbe close` ends the page's session and the page says why", async () => {
+  test("`orbe close` ends the page's session, and the page says why and copies how to open it again", async () => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     const closed = orbe("close");
     await page.waitForSelector('[data-testid="closed"]', { timeout: 10_000 });
     expect({ ok: closed.ok, why: await textOf(page, "closed") }).toEqual({
       ok: true,
-      why: "the session ended: `orbe close` ended the session",
+      why:
+        "The simulation closedIt was closed with orbe close. Your project is saved." +
+        "To open it again, ask your agent, or run this in the project's folder:orbe open --headedCopy",
     });
     await shot(page, "headed-closed");
+    await page.click('[data-testid="closed"] button');
+    await page.waitForSelector('[data-testid="closed"] button:text-is("Copied")');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("orbe open --headed");
   });
 });

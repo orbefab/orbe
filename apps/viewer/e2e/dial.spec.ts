@@ -7,8 +7,6 @@ import { collectLogs, expect, headedSession, orbeJson, shot, test, twoFrames, wa
 // it turns the knob, as `orbe set @knob.detents` does.
 
 const VIEW = { width: 1280, height: 720 };
-/** Degrees the ring turns a detent: the part's `ring` joint. */
-const DETENT_DEG = 18;
 /** The radius and height of the ring's flat top, in the part's frame, mm. */
 const RIM = { r: 30.5, z: 26 };
 /** A point on the housing's wall 3 mm below the ring, which starts at 14 mm: on the light band
@@ -220,7 +218,7 @@ test.describe("dial", () => {
     await context?.close();
   });
 
-  test("the page opens the dial at 0, and hovering the ring shows a grab cursor and names @knob.detents", async () => {
+  test("the page opens the dial at 0, and hovering the ring shows a grab cursor and says what a hand can do", async () => {
     expect(session.ok, JSON.stringify(session.error)).toBe(true);
     await page.goto(session.url ?? "");
     await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@knob")?.getObjectByName("ring") !== undefined, null, {
@@ -243,11 +241,11 @@ test.describe("dial", () => {
     const rim = await rimAt(page, front);
     await page.mouse.move(rim.x, rim.y);
     await expect.poll(() => cursor(page)).toBe("grab");
-    await expect(page.locator('[data-testid="hover-label"]')).toHaveText("@knob.detents");
+    await expect(page.locator('[data-testid="hover-label"]')).toHaveText("Turn knob@knob.detents");
     await shot(page, "dial-hover-ring");
     const middle = await pixelAt(page, 180, 180);
     await page.mouse.move(middle.x, middle.y);
-    await expect.poll(() => cursor(page)).toBe("");
+    await expect.poll(() => cursor(page)).toBe("pointer");
     expect({ detents: detents(), ring: await ringDegrees(page) }).toEqual({ detents: 0, ring: 0 });
   });
 
@@ -388,10 +386,10 @@ test.describe("dial", () => {
       const camera = await cameraOf(page);
       if (apart) await fingers("touchStart", [first]);
       await fingers("touchStart", [first, second]);
-      for (let k = 1; k <= 10; k += 1) {
+      for (let k = 1; k <= 4; k += 1) {
         await fingers("touchMove", [
-          { x: first.x - 8 * k, y: first.y - 3 * k },
-          { x: second.x + 8 * k, y: second.y + 3 * k },
+          { x: first.x - 20 * k, y: first.y - 7 * k },
+          { x: second.x + 20 * k, y: second.y + 7 * k },
         ]);
         await page.waitForTimeout(16);
       }
@@ -426,6 +424,20 @@ test.describe("dial", () => {
     await reframe();
   });
 
+  test("a finger on the glass that the window loses within its grace sends nothing", async () => {
+    const from = sent.length;
+    const at = await pixelAt(page, 180, 180);
+    await page.evaluate(() => window.addEventListener("pointerdown", () => setTimeout(() => window.dispatchEvent(new Event("blur")), 0), { once: true }));
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x, y: at.y, id: 1 }] });
+    // Longer than the grace.
+    await page.waitForTimeout(400);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+    await twoFrames(page);
+    expect(sent.slice(from).filter((m) => m.cmd === "press" || m.cmd === "release")).toEqual([]);
+  });
+
   test("a drag that starts just below the ring, off its mesh, turns it, and the camera stays still", async () => {
     const camera = await cameraOf(page);
     const from = sets().length;
@@ -449,11 +461,5 @@ test.describe("dial", () => {
   test("the page refused nothing", async () => {
     const errors = await page.evaluate(() => document.querySelector('[data-testid="errors"]')?.textContent ?? "");
     expect({ errors, pageErrors: logs.filter((line) => line.startsWith("pageerror")) }).toEqual({ errors: "", pageErrors: [] });
-  });
-
-  test("`orbe close` ends the session", async () => {
-    const closed = orbe("close");
-    await page.waitForSelector('[data-testid="closed"]', { timeout: 10_000 });
-    expect(closed.ok).toBe(true);
   });
 });

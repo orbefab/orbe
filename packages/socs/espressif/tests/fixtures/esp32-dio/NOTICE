@@ -1,8 +1,9 @@
 The sketches in this directory are Arduino-ESP32 programs that scripts/diff-qemu.sh runs in both
 Espressif's QEMU and orbe. They were compiled as those of ../esp32 were, but with fqbn
 esp32:esp32:esp32:FlashMode=dio, since that QEMU misreads the flash of a QIO app.
-packages/socs/espressif/scripts/esp32-arduino.sh builds each one to the bytes kept here. A
-sketch's qemu.txt is what that QEMU printed, from the app's first line to "done".
+packages/socs/espressif/scripts/esp32-arduino.sh builds each one to the bytes kept here, as a
+.delta file, which scripts/esp32_programs.py makes and describes. A sketch's qemu.txt is what that
+QEMU printed, from the app's first line to "done".
 
 ../esp32/NOTICE names the terms of the core and of the libraries under it. The maths, crypto and
 storage sketches link more of the same ones: Mbed TLS from libmbedcrypto.a, and littlefs,

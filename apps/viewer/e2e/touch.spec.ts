@@ -7,6 +7,9 @@ import { collectLogs, expect, headedSession, orbeJson, shot, startCards, test, w
 const VIEW = { width: 1280, height: 720 };
 /** The touch controller's report period, `TOUCH_REPORT` in packages/session. */
 const REPORT_PS = 10_000_000_000;
+/** Past the least time a touch lasts and the least gap after it, `PAGE_PRESS` in packages/session
+ * twice, and the 20 ms the firmware takes to print. */
+const SETTLES = "180ms";
 
 interface Sent {
   readonly id: number;
@@ -120,7 +123,7 @@ test.describe("touch", () => {
       { cmd: "press", ref: "@tp", x: 180, y: 90 },
       { cmd: "release", ref: "@tp", x: undefined, y: undefined },
     ]);
-    expect(orbe("step", "20ms").ok).toBe(true);
+    expect(orbe("step", SETTLES).ok).toBe(true);
     expect(await printed(page, 2)).toEqual([
       [1, 180, 90],
       [0, 180, 90],
@@ -145,11 +148,11 @@ test.describe("touch", () => {
     await page.mouse.move(at.x, at.y);
     await page.mouse.down();
     await expect.poll(() => touchesSent().length).toBe(from + 1);
-    expect(orbe("step", "100ms").ok).toBe(true);
+    expect(orbe("step", SETTLES).ok).toBe(true);
     expect((await printed(page, 3)).slice(2)).toEqual([[1, 90, 270]]);
     await page.mouse.up();
     await expect.poll(() => touchesSent().length).toBe(from + 2);
-    expect(orbe("step", "20ms").ok).toBe(true);
+    expect(orbe("step", SETTLES).ok).toBe(true);
     expect((await printed(page, 4)).slice(2)).toEqual([
       [1, 90, 270],
       [0, 90, 270],
@@ -175,7 +178,7 @@ test.describe("touch", () => {
     await page.waitForTimeout(500);
     await page.click('[data-testid="play"]');
     await waitState(page, "paused");
-    expect(orbe("step", "20ms").ok).toBe(true);
+    expect(orbe("step", SETTLES).ok).toBe(true);
 
     const drag = touchesSent().slice(from);
     const presses = drag.slice(0, -1);

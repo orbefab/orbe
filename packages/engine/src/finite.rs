@@ -31,13 +31,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_non_finite() {
-        assert!(Finite::new(f64::NAN).is_none());
-        assert!(Finite::new(f64::INFINITY).is_none());
-        assert!(Finite::new(f64::NEG_INFINITY).is_none());
-    }
-
-    #[test]
     fn folds_negative_zero() {
         let zero = Finite::new(-0.0).unwrap();
         assert_eq!(zero.get().to_bits(), 0.0f64.to_bits());

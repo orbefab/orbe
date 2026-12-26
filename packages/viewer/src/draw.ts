@@ -23,6 +23,7 @@ import type { Box } from "./camera-frame";
 import { glowColour } from "./glow";
 import type { BuiltInstance, GlowDrive, LiveParam, Ref, SceneMessage, Vec3, WireEnd } from "./protocol";
 import { darkGlass, planarUv, type ScreenBinding } from "./screen";
+import { stepOf } from "./world";
 
 /** The one mapping from the part frame (mm, +Z up) into the viewer's world (mm, +Y up):
  * part (x, y, z) lands at world (x, z, -y). It is the same turn glTF puts on a GLB's root. */
@@ -95,6 +96,7 @@ export interface SlideBinding {
   readonly node: Object3D;
   readonly rest: Vector3;
   readonly delta: Vector3;
+  /** The switch's index in a frame's `switches`. */
   readonly channel: number;
 }
 
@@ -114,17 +116,30 @@ export interface TurnBinding {
   readonly value: number;
 }
 
-/** A node a person turns by dragging around it, such as a knob display's ring: a continuous turn
- * joint that follows a live param counted in whole steps, such as `@knob.detents`. A drag sends
- * that param's `set`, as its `-` and `+` controls do. */
-export interface DialBinding {
-  /** The node a press must start on. The joint turns it about `axis` through its origin. */
+/** What a hand can move on a part, and the switch a push on it closes. */
+interface Handle {
+  /** The node a press must start on. Its joints turn it about axes through its origin. */
   readonly node: Object3D;
+  /** The group of the instance that draws the node. */
+  readonly body: Object3D;
+  /** The name a person gives it, the path of the part its params belong to, such as `pot1`. */
+  readonly name: string;
+  /** The switch a push on it closes, such as `@joy.sw`. */
+  readonly press: Ref | undefined;
+}
+
+/** A node a person turns by dragging it: a turn joint that follows a live param, either counted in
+ * whole steps with no ends, such as a knob display's ring by `@knob.detents`, or between two ends,
+ * such as a potentiometer's shaft by `@pot1.position`. A drag sends that param's `set`, as its `-`
+ * and `+` controls do. */
+export interface DialBinding extends Handle {
   /** The turn axis in the node's parent frame, a unit vector. A turn right-handed about it is
    * toward the param's larger values. */
   readonly axis: Vector3;
-  /** Radians the joint turns for one step of the param. */
+  /** Radians the joint turns for one step of the param, as `stepOf` gives it. */
   readonly perStep: number;
+  /** Radians the joint turns from one end to the other, or undefined for a dial with no ends. */
+  readonly sweep: number | undefined;
   readonly param: LiveParam;
   /** The param's index in a frame's `params`. */
   readonly channel: number;
@@ -132,6 +147,27 @@ export interface DialBinding {
    * than it and reaching a little down the part it turns on, so a press that a person aims at the
    * dial and lands just off its own mesh still turns it. Undefined when the node draws nothing. */
   readonly pick: Mesh | undefined;
+}
+
+/** One way a stick tilts, by a live param with two ends. */
+export interface TiltBinding {
+  /** The turn axis in the node's parent frame, a unit vector. A turn right-handed about it is
+   * toward the param's larger values. */
+  readonly axis: Vector3;
+  /** Radians from one end to the other. */
+  readonly sweep: number;
+  readonly param: LiveParam;
+  readonly channel: number;
+  /** The param's value where the stick stands straight, and how far each end is from it. */
+  readonly middle: number;
+  readonly half: number;
+}
+
+/** A node two joints tilt about axes that cross, such as a joystick's cap. */
+export interface StickBinding extends Handle {
+  readonly tilts: readonly [TiltBinding, TiltBinding];
+  /** It goes back to the middle when a hand lets go. */
+  readonly spring: boolean;
 }
 
 /** How far a dial's pick target reaches out past the dial's widest point, in mm. */
@@ -144,10 +180,10 @@ export function isPickTarget(object: Object3D): boolean {
   return object.userData.orbePick === true;
 }
 
-/** The box around every mesh under `object` that draws. A dial's pick target does not draw:
+/** The box around every mesh under `object` that draws, in the viewer's world. A dial's pick target does not draw:
  * it is not `visible`, so the renderer, its shadows and every walk that skips what is not
  * visible leave it out. */
-function drawnBox(object: Object3D): Box3 {
+export function drawnBox(object: Object3D): Box3 {
   const box = new Box3();
   const own = new Box3();
   object.updateMatrixWorld(true);
@@ -199,7 +235,8 @@ export function hitOn<T extends Hit>(hits: readonly T[]): T | undefined {
   return Math.hypot(at.x, at.z) <= radiusTop && Math.abs(at.y) <= height / 2 ? next : first;
 }
 
-function within(object: Object3D, node: Object3D): boolean {
+/** Whether `object` is `node` or under it. */
+export function within(object: Object3D, node: Object3D): boolean {
   for (let at: Object3D | null = object; at !== null; at = at.parent) if (at === node) return true;
   return false;
 }
@@ -259,6 +296,8 @@ export interface DrawnScene {
   readonly turns: readonly TurnBinding[];
   /** Each turn joint a drag turns, a subset of `turns`. */
   readonly dials: readonly DialBinding[];
+  /** Each node a drag tilts, by two of `turns`. */
+  readonly sticks: readonly StickBinding[];
   readonly wires: readonly DrawnWire[];
   /** One box per top-level instance that draws, and per wire, in the viewer's world. */
   readonly boxes: readonly Box[];
@@ -362,6 +401,40 @@ function applyBody(instance: BuiltInstance, body: Object3D, drawing: Drawing): v
   drawing.printed.push(...printed);
 }
 
+/** A turn a hand can make, while the scene draws. */
+interface Turned {
+  readonly node: Object3D;
+  readonly axis: Vector3;
+  readonly per: number;
+  readonly perStep: number;
+  readonly sweep: number | undefined;
+  readonly param: LiveParam;
+  readonly channel: number;
+  readonly owner: Group;
+  readonly body: Group;
+  readonly name: string;
+  readonly spring: boolean;
+}
+
+/** The part a param belongs to, such as `pot1` for `@pot1.position`. */
+const partOf = (ref: Ref): string => ref.slice(1, ref.lastIndexOf("."));
+
+/** The switch a push on the shaft `node` closes: a part beside `owner` in the same module that
+ * presses and that the shaft, along `axis`, stands on, as an encoder's push switch. */
+function pushedUnder(node: Object3D, axis: Vector3, owner: Object3D): Ref | undefined {
+  const origin = node.getWorldPosition(new Vector3());
+  if (owner.parent === null || tagOf(owner.parent)?.instance === undefined) return undefined;
+  for (const beside of owner.parent.children) {
+    const tagged = tagOf(beside);
+    if (beside === owner || tagged?.instance?.pressable !== true) continue;
+    const box = drawnBox(beside);
+    const from = box.getCenter(new Vector3());
+    const nearest = origin.clone().addScaledVector(axis, from.sub(origin).dot(axis));
+    if (box.containsPoint(nearest)) return tagged.ref;
+  }
+  return undefined;
+}
+
 /** Draws the built scene of `scene` from the parts' loaded models, each model URL's body or
  * why it could not be read. */
 export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group | Error>): DrawnScene {
@@ -437,7 +510,9 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
   }
   const turns: TurnBinding[] = [];
   const dials: DialBinding[] = [];
-  const dialed: { node: Object3D; axis: Vector3; perStep: number; param: LiveParam; channel: number; owner: Object3D }[] = [];
+  const dialed: Omit<Turned, "spring" | "per">[] = [];
+  /** Each turn a hand can make, between two ends. */
+  const bounded: Turned[] = [];
   for (const turn of built.turns) {
     const node = nodeOf(turn.instance, turn.node);
     if (node === undefined) continue;
@@ -452,17 +527,53 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
       horn: turn.horn,
       value: turn.value,
     });
-    const param = scene.params?.[turn.channel];
-    if (turn.dial !== undefined && param !== undefined) {
-      dialed.push({ node, axis, perStep: turn.dial, param, channel: turn.channel, owner: groups[turn.owner] as Group });
+    const channel = turn.sets ?? (turn.horn ? -1 : turn.channel);
+    const param = scene.params?.[channel];
+    if (param === undefined || param.bool === true) continue;
+    const common = { node, axis, param, channel, owner: groups[turn.owner] as Group, body: groups[turn.instance] as Group, name: partOf(param.ref) };
+    if (turn.dial !== undefined) {
+      dialed.push({ ...common, perStep: turn.dial, sweep: undefined });
       // Hover names the param the drag turns, and outlines the dial alone.
-      if (tagOf(node) === undefined) tag(node, { ref: param.ref });
+      if (!turn.horn && tagOf(node) === undefined) tag(node, { ref: param.ref });
+      continue;
     }
+    const [low, high] = [param.min ?? param.above, param.max ?? param.below];
+    if (low === undefined || high === undefined || per <= 0) continue;
+    bounded.push({ ...common, per, perStep: per * stepOf(param), sweep: per * (high - low), spring: turn.spring === true });
+  }
+  const sticks: StickBinding[] = [];
+  const pressable = (group: Object3D | undefined) => (group === undefined ? undefined : tagOf(group)?.instance?.pressable === true ? tagOf(group)?.ref : undefined);
+  /** The params a hand already sets, so a pot inside a joystick is not a second control. */
+  const taken = new Set<number>();
+  for (const [index, first] of bounded.entries()) {
+    const second = bounded.slice(index + 1).find((turn) => turn.node === first.node && turn.channel !== first.channel);
+    if (second === undefined || taken.has(first.channel) || taken.has(second.channel)) continue;
+    taken.add(first.channel).add(second.channel);
+    const tilt = ({ axis, sweep, param, channel, per }: Turned): TiltBinding => {
+      const half = (sweep as number) / per / 2;
+      return { axis, sweep: sweep as number, param, channel, middle: ((param.min ?? param.above) as number) + half, half };
+    };
+    const names = first.name.split(".");
+    const others = second.name.split(".");
+    const apart = names.findIndex((name, k) => name !== others[k]);
+    sticks.push({
+      node: first.node,
+      body: first.body,
+      name: (apart < 0 ? names : names.slice(0, apart)).join(".") || first.name,
+      press: pressable(first.body),
+      tilts: [tilt(first), tilt(second)],
+      spring: first.spring && second.spring,
+    });
+  }
+  for (const turn of bounded) {
+    if (taken.has(turn.channel)) continue;
+    taken.add(turn.channel);
+    dialed.push(turn);
   }
   // After the session's boxes, so a pick target, which nothing draws, widens no part's box.
-  for (const { owner, ...dial } of dialed) {
-    const world = dial.axis.clone().transformDirection((dial.node.parent ?? owner).matrixWorld);
-    dials.push({ ...dial, pick: pickTarget(dial.node, world, owner) });
+  for (const { node, body, axis, perStep, sweep, param, channel, name, owner } of dialed) {
+    const world = axis.clone().transformDirection((node.parent ?? owner).matrixWorld);
+    dials.push({ node, body, axis, perStep, sweep, param, channel, name, press: pressable(body) ?? pushedUnder(node, world, owner), pick: pickTarget(node, world, owner) });
   }
   if (errors.length > 0) console.error(`the viewer could not draw all of the scene:\n${errors.join("\n")}`);
   return {
@@ -472,6 +583,7 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
     slides,
     turns,
     dials,
+    sticks,
     wires: built.wires.map(({ points, ends: [from, to], colour }) => ({ points, ends: [from as WireEnd, to as WireEnd], colour })),
     boxes: built.boxes,
     errors,

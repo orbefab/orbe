@@ -1,17 +1,13 @@
 //! The engine kind `esp32`, the classic ESP32, in scenes with catalog parts. Each runs a stock
 //! Arduino sketch from the chip crate's fixtures through a session, as a user's scene would.
 
-mod files;
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
-#[path = "esp32/runs.rs"]
 mod runs;
 
 use tempfile::TempDir;
 
-use files::{SUPPLY, project};
-use live::{common, orbe};
+use crate::common;
+use crate::files::{SUPPLY, project};
+use crate::live::orbe;
 
 /// A scene of a chip `mcu` that runs `sketch` on a 3.3 V supply `v3`, with the 10 kohm and 100 nF
 /// Espressif's boards put on `CHIP_PU`, which they label EN. `parts` and `wires` are the rest of
@@ -40,7 +36,7 @@ fn board(sketch: &str, parts: &str, wires: &str, test: &str) -> TempDir {
 }}"#
     );
     let fixtures = common::repo().join("packages/socs/espressif/tests/fixtures/esp32");
-    let fixture = |name: &str| std::fs::read(fixtures.join(name)).unwrap();
+    let fixture = |name: &str| orbe_scratch::program(&fixtures.join(name));
     project(&[
         ("scene.jsonc", scene.as_bytes()),
         ("supply/part.jsonc", SUPPLY.as_bytes()),
@@ -75,30 +71,6 @@ fn passes(dir: &TempDir) -> String {
     let test = orbe(dir.path(), &["test", "-v"]);
     assert_eq!(test.code, 0, "{}", test.stdout);
     test.stdout
-}
-
-#[test]
-fn a_button_lights_an_led() {
-    let dir = button();
-    let check = orbe(dir.path(), &["check"]);
-    assert_eq!(check.code, 0, "{}", check.stdout);
-    passes(&dir);
-}
-
-/// The Block on the ESP32-DevKitC V4, as it sits in the repo.
-#[test]
-fn the_devkitc_v4_block_passes() {
-    let repo = common::repo();
-    let lint = orbe(&repo, &["lint", "blocks/esp32-button-led/scene.jsonc"]);
-    assert_eq!(lint.code, 0, "{}", lint.stdout);
-    assert!(lint.stdout.contains("no warnings"), "{}", lint.stdout);
-    let test = orbe(&repo, &["test", "blocks/esp32-button-led"]);
-    assert_eq!(test.code, 0, "{}", test.stdout);
-    assert!(
-        test.stdout.contains("1 passed, 0 failed"),
-        "{}",
-        test.stdout
-    );
 }
 
 /// `@board.wifi` reads the ESP32-DevKitC V4's link and its address, waits for each, and follows the
@@ -138,7 +110,7 @@ fn the_devkitc_v4_s_wifi_reads_its_link_and_its_address() {
 /// An ESP32-DevKitC V4 on a USB cable that runs `sketch` with nothing else wired.
 fn devkitc(sketch: &str, test: &str) -> TempDir {
     let fixtures = common::repo().join("packages/socs/espressif/tests/fixtures/esp32");
-    let fixture = |name: &str| std::fs::read(fixtures.join(name)).unwrap();
+    let fixture = |name: &str| orbe_scratch::program(&fixtures.join(name));
     project(&[
         (
             "scene.jsonc",

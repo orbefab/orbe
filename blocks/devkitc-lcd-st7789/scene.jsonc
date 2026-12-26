@@ -23,9 +23,9 @@
   },
   "nets": { "GND": "board.GND" },
   "wires": [
-    ["bb.i21", "bb.g23", { "color": "#d12b2b" }], // 3V3 to VCC
-    ["bb.j1", "bb.g24", { "color": "#161616" }], // GND to GND
-    ["bb.j6", "bb.g25", { "color": "#e67e22" }], // GPIO11 (MOSI) to DIN
+    ["bb.i21", "bb.h23", { "color": "#d12b2b" }], // 3V3 to VCC
+    ["bb.j1", "bb.h24", { "color": "#161616" }], // GND to GND
+    ["bb.j6", "bb.h25", { "color": "#e67e22" }], // GPIO11 (MOSI) to DIN
     ["bb.j5", "bb.g26", { "color": "#2980b9" }], // GPIO12 (SCK) to CLK
     ["bb.j7", "bb.h27", { "color": "#f1c40f" }], // GPIO10 to CS
     ["bb.j19", "bb.h28"], // GPIO4 to DC
