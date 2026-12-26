@@ -356,6 +356,8 @@ function effectDelta(page: Page, hide: boolean | "full", effect: "bloom" | "outl
           clearTimeout(timer);
           finish();
         };
+        // The page draws only on a change, and what this test changed is not the page's.
+        live.invalidate();
       });
     const glowing = (material: any, minimum: number) => {
       const intensity = material?.emissiveIntensity ?? 0;
@@ -1235,6 +1237,80 @@ test.describe("viewer page", () => {
       expect(live.share).toBeLessThan(0.02);
       expect(Math.abs(live.width - fresh.width)).toBeLessThan(fresh.width * 0.02);
       expect(gap(resized, loaded)).toBeLessThan(1e-3);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("a paused page nobody touches comes to rest and draws nothing, and draws again for a press and a hover", async ({ browser, host }) => {
+    const { context, page } = await open(browser, host.base);
+    const drawn = () => page.evaluate(() => window.orbeViewer.get().gl.info.render.frame as number);
+    const drawnIn = async (ms: number) => {
+      const before = await drawn();
+      await page.waitForTimeout(ms);
+      return (await drawn()) - before;
+    };
+    try {
+      // The first button pulses for 10 s. The first frame can take over a second, which is no rest.
+      await page.waitForTimeout(10_000);
+      await expect.poll(() => drawnIn(2000), { timeout: 60_000 }).toBe(0);
+      let before = await drawn();
+      await page.getByTestId("hold-to-press").focus();
+      await page.keyboard.down("Space");
+      await expect.poll(drawn).toBeGreaterThan(before);
+      await page.keyboard.up("Space");
+      await expect.poll(() => drawnIn(2000), { timeout: 30_000 }).toBe(0);
+      before = await drawn();
+      const at = await pointOn(page, "@btn1", "stem");
+      await page.mouse.move(at.x, at.y);
+      await expect.poll(drawn).toBeGreaterThan(before);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("the last picture is drawn twice, and a change nothing asked a draw for shows at a person's next move", async ({ browser, host }) => {
+    const { context, page } = await open(browser, host.base);
+    const drawn = () => page.evaluate(() => (window as any).drawnFrames as number);
+    const ask = () => page.evaluate(() => window.orbeViewer.get().invalidate());
+    /** Waits until `least` frames are drawn since `before`, then until half a second passes with none. */
+    const rest = async (before: number, least: number, what?: string) => {
+      await expect.poll(async () => (await drawn()) - before, { message: what, timeout: 30_000 }).toBeGreaterThanOrEqual(least);
+      for (let last = -1, now = await drawn(); last !== now; now = await drawn()) {
+        last = now;
+        await page.waitForTimeout(500);
+      }
+    };
+    try {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.evaluate(() => {
+        const get = window.orbeViewer.get;
+        (window as any).drawnFrames = 0;
+        get().internal.subscribe({ current: () => ((window as any).drawnFrames += 1) }, 2, { getState: get });
+      });
+      await ask();
+      await rest(0, 2);
+      let before = await drawn();
+      await ask();
+      await rest(before, 2);
+      expect((await drawn()) - before).toBe(2);
+      before = await drawn();
+      await page.evaluate(() => void (window.orbeViewer.get().scene.getObjectByName("@nano").visible = false));
+      await page.waitForTimeout(1000);
+      expect((await drawn()) - before).toBe(0);
+      const moves: [string, () => Promise<unknown>][] = [
+        ["a pointer move", () => page.mouse.move(4, 4)],
+        ["a press", () => page.mouse.down()],
+        ["a lift", () => page.mouse.up()],
+        ["the wheel", () => page.mouse.wheel(0, 1)],
+        ["a key", () => page.keyboard.press("Shift")],
+        ["the window losing focus", () => page.evaluate(() => window.dispatchEvent(new Event("blur")))],
+      ];
+      for (const [what, move] of moves) {
+        before = await drawn();
+        await move();
+        await rest(before, 2, what);
+      }
     } finally {
       await context.close();
     }

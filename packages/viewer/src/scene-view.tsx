@@ -31,7 +31,7 @@ import { PixelBloomEffect, type Shining } from "./pixel-bloom";
 import type { Hovered, HoverStore } from "./hover";
 import { Marks } from "./marks";
 import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
-import { poseFrame } from "./pose";
+import { changes, poseFrame } from "./pose";
 import { holeAt, instanceAt, refOf, stripText } from "./refs";
 import type { ScreenBinding } from "./screen";
 import { applyRoom, roomTexture, StageFloor, StageLights, StageRoom } from "./stage";
@@ -277,6 +277,7 @@ const GRABBING = "grabbing";
 export function SceneView({
   scene,
   frame,
+  landed,
   ledPeak,
   screens,
   send,
@@ -297,6 +298,9 @@ export function SceneView({
 }: {
   scene: SceneMessage;
   frame: RefObject<FrameMessage | null>;
+  /** What the scene does with each session frame, called once `frame`, `ledPeak` and `screens` hold
+   * it. */
+  landed: RefObject<(() => void) | null>;
   /** Brightest LED current since the previous drawn frame, one entry per channel. */
   ledPeak: RefObject<number[]>;
   /** Each screen's last glass, per `channels.screens`. */
@@ -372,6 +376,12 @@ export function SceneView({
   const glowing = useMemo(() => glowMeshes(built), [built]);
   const lit = useMemo(() => new Set<number>(), []);
   const shining = useMemo<Shining[]>(() => [], []);
+  const invalidate = useThree((state) => state.invalidate);
+  const drawn = useRef<FrameMessage | null>(null);
+  const redraw = () => {
+    if (changes(built, drawn.current, frame.current, ledPeak.current, screens.current)) invalidate();
+  };
+  // Before the marks, which lie on what this poses.
   useFrame(() => {
     poseFrame(built, frame.current, ledPeak.current, screens.current);
     // An LED lit by its current is on its bloom layer only from intensity 1 up, its full
@@ -388,7 +398,10 @@ export function SceneView({
         if (layer === PIXEL_BLOOM_LAYER) shining.push({ mesh, material });
       } else mesh.layers.disable(layer);
     }
-  });
+    drawn.current = frame.current;
+    // An LED drawn at a peak it has already fallen from draws again as it is.
+    redraw();
+  }, -1);
 
   const canvas = useThree((state) => state.gl.domElement);
   const hand = useMemo(() => new Hand(), []);
@@ -429,7 +442,7 @@ export function SceneView({
 
   // A finger on a screen's glass that a touch controller covers. The pointer's place on the
   // glass is a pixel of the panel. Each touch controller's commands go through its own pacer,
-  // which a tick also pumps, so a move held back for the report period goes once time runs.
+  // which a session frame also pumps, so a move held back for the report period goes once time runs.
   const camera = useThree((state) => state.camera);
   const orbit = useThree((state) => state.controls) as OrbitControlsImpl | null;
   /** Keeps the camera still while a pointer acts on a part, and returns how to give it back. A
@@ -464,9 +477,6 @@ export function SceneView({
     },
     [frame, send]
   );
-  useFrame(() => {
-    for (const pacer of pacers.values()) pump(pacer);
-  });
   const glassAt = useCallback(
     (screen: ScreenBinding, clientX: number, clientY: number): Finger => {
       const rgba = screen.texture?.image.data as Uint8Array | undefined;
@@ -553,7 +563,10 @@ export function SceneView({
   );
   /** Says again what a drag has reached, once something else, such as `orbe set`, moved its param. */
   const sayAgain = useRef<(() => void) | null>(null);
-  useFrame(() => {
+  // None of this waits for a draw, which a frame that shows nothing new does not ask for.
+  const onFrame = () => {
+    redraw();
+    for (const pacer of pacers.values()) pump(pacer);
     const now = frame.current;
     if (now === null) return;
     let moved = false;
@@ -562,6 +575,12 @@ export function SceneView({
       if (value !== undefined && pacer.shows(value, now)) moved = true;
     }
     if (moved) sayAgain.current?.();
+  };
+  useLayoutEffect(() => {
+    landed.current = onFrame;
+    return () => {
+      landed.current = null;
+    };
   });
   /** A pointer lands on a knob or a stick. A drag moves it. A pointer that rests on it holds the
    * switch under it, and a tap presses that switch or, where there is none, selects the part. */
