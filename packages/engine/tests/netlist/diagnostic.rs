@@ -1084,6 +1084,11 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
         message,
         "#u1 set SPI2 reset_while_sending at 0x00000010, which the model does not run, at 5 ps"
     );
+    let (message, _) = chip_json(setting(Setting::Register("records_pins"), "I2C0"));
+    assert_eq!(
+        message,
+        "#u1 took the pins of I2C0 from it while an I2C target was in the middle of a transfer that was cut off at 0x00000010, which the model does not run, since the bus runs as records and plain pins do not show what the target does or reach it; give the transfer time to finish, such as with a longer Wire.setTimeOut, at 5 ps"
+    );
     let (message, data) = chip_json(Diagnostic::ChipHalted {
         part: part("u1"),
         at,
