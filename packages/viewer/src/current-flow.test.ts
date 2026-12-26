@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amps, Flows, LEAST_A, lineOf, pathsOf, strength } from "./current-flow";
+import { amps, Flows, LEAST_A, lineOf, pathsOf, seriesOf, strength } from "./current-flow";
 import type { Link, Vec3 } from "./protocol";
 
 const link = (a: string, b: string, shared = false): Link => ({ kind: "wire", ends: [`@${a}`, `@${b}`], ...(shared ? { shared } : {}) });
@@ -71,5 +71,29 @@ describe("pathsOf", () => {
     const links = [link("a", "b"), link("b", "c", true)];
     const paths = pathsOf(links, lines([[[0, 0, 0], [1, 0, 0]], [[1, 0, 0], [2, 0, 0]]]));
     expect(paths).toHaveLength(2);
+  });
+});
+
+describe("seriesOf", () => {
+  const leg = (hole: string, lead: string): Link => ({ kind: "leg", ends: [`@${hole}`, `@${lead}`] });
+  // One path for each link: a wire into a resistor, a wire out of it, and a branch to a gate.
+  const links = [leg("bb.a1", "r1.1"), leg("bb.a5", "r1.2"), leg("bb.a5", "q1.gate"), leg("bb.a9", "q1.drain")];
+  const paths = links.map((_, link) => ({ steps: [{ link, ahead: true, from: 0 }], length: 5 }));
+  const of = (mean: number[]) => {
+    const flows = new Flows(links);
+    flows.take({ over_ps: 0, mean, rms: mean.map(Math.abs) }, 0);
+    return seriesOf(flows, paths).map((group) => ({ paths: [...group.paths].sort(), amperes: group.amperes }));
+  };
+
+  it("gives one group to a current that passes through a part, strongest first", () => {
+    expect(of([0.019, -0.019, 0.0005, 0.022])).toEqual([
+      { paths: [3], amperes: 0.022 },
+      { paths: [0, 1], amperes: 0.019 },
+      { paths: [2], amperes: 0.0005 },
+    ]);
+  });
+
+  it("keeps two currents apart where they differ, and leaves out what carries none", () => {
+    expect(of([0.02, -0.019, 0, 0]).map((group) => group.paths)).toEqual([[0], [1]]);
   });
 });

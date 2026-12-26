@@ -1,17 +1,19 @@
-// What the page says while it shows the current: how to read the look, the choice of looks, and a
+// What the page says while it shows the current: how to read it, the choice of styles, and a
 // button that ends it. And the text for the wire under the pointer.
 
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { X } from "lucide-react";
-import { useEffect, useReducer } from "react";
-import { type CurrentLook, type Flows, LEAST_A } from "./current-flow";
+import { type RefObject, useEffect, useReducer } from "react";
+import { CURRENT_STYLES, type CurrentStyle, type Flows, LEAST_A } from "./current-flow";
+import { MOST_NUMBERS, type NumberNode } from "./current-numbers";
 import { PANEL } from "./play-bar";
 
-const LOOKS: readonly { readonly look: CurrentLook; readonly name: string; readonly says: string }[] = [
-  { look: "arrows", name: "Arrows", says: "Arrows go from plus to minus. More current, faster and bigger." },
-  { look: "map", name: "Map", says: "Current goes the way the arrows point. A thicker line carries more." },
-  { look: "numbers", name: "Numbers", says: "The current in each path, on average." },
-];
+const SAYS: Readonly<Record<CurrentStyle, { readonly name: string; readonly says: string }>> = {
+  arrows: { name: "Arrows", says: "Bigger and faster is more current." },
+  light: { name: "Light", says: "Light runs the way the current goes. Brighter and faster is more." },
+  stripes: { name: "Stripes", says: "The stripes slide the way the current goes. A thicker wire carries more." },
+  path: { name: "Path", says: "Each drop has its thick end in front. A thicker path carries more." },
+};
 
 const SEGMENT = "grid min-h-7 place-items-center rounded-full px-2.5 text-orbe-muted hover:text-orbe-fg data-[checked]:bg-orbe-lift data-[checked]:text-orbe-fg";
 
@@ -24,7 +26,7 @@ function useNow(ms: number): void {
   }, [ms]);
 }
 
-export function CurrentNote({ look, setLook, flows, end }: { look: CurrentLook; setLook: (look: CurrentLook) => void; flows: Flows; end: () => void }) {
+export function CurrentNote({ style, setStyle, flows, end }: { style: CurrentStyle; setStyle: (style: CurrentStyle) => void; flows: Flows; end: () => void }) {
   useNow(400);
   const states = flows.links.map((_, k) => flows.state(k));
   const quiet = flows.known && !states.some((state) => state === "flows" || state === "bursts" || state === "swings");
@@ -35,16 +37,16 @@ export function CurrentNote({ look, setLook, flows, end }: { look: CurrentLook; 
         ? "Press Play to see the current."
         : quiet
           ? "No current flows now."
-          : LOOKS.find((each) => each.look === look)?.says;
-  const unknown = look !== "numbers" && states.some((state) => state === "data" || state === "splits");
+          : SAYS[style].says;
+  const unknown = states.some((state) => state === "data" || state === "splits");
   return (
     <div className={`${PANEL} flex w-fit max-w-full flex-col gap-1.5 rounded-orbe-bar p-1.5 text-sm`} data-testid="current-note">
       <div className="flex items-center gap-2">
-        <span className="pl-2 font-semibold">Current</span>
-        <SegmentedControl aria-label="Show current as" className="flex rounded-full bg-orbe-field p-1 font-semibold" onValueChange={(value) => value !== null && setLook(value)} value={look}>
-          {LOOKS.map(({ look: value, name }) => (
+        <span className="pl-2 font-semibold max-[430px]:sr-only">Current</span>
+        <SegmentedControl aria-label="Show current as" className="flex rounded-full bg-orbe-field p-1 font-semibold" onValueChange={(value) => value !== null && setStyle(value)} value={style}>
+          {CURRENT_STYLES.map((value) => (
             <SegmentedControlItem className={SEGMENT} data-testid={`current-${value}`} key={value} value={value}>
-              {name}
+              {SAYS[value].name}
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
@@ -54,7 +56,7 @@ export function CurrentNote({ look, setLook, flows, end }: { look: CurrentLook; 
       </div>
       <div className="max-w-80 px-2 pb-1 text-orbe-muted" data-testid="current-says">
         {says}
-        {unknown ? " Grey dots: point at them to see why there is no number." : null}
+        {unknown ? " Grey dots: no number is known here." : null}
       </div>
     </div>
   );
@@ -70,6 +72,29 @@ export function CurrentWords({ flows, link }: { flows: Flows; link: number }) {
     <div data-testid="current-words">
       <div className={number ? "font-semibold" : ""}>{line}</div>
       {why === undefined ? null : <div className="text-orbe-muted">{why}</div>}
+    </div>
+  );
+}
+
+/** The numbers on the board, each with a line to its wire. The layer moves them each frame. */
+export function CurrentNumbers({ nodes }: { nodes: RefObject<(NumberNode | null)[]> }) {
+  return (
+    <div className="pointer-events-none absolute inset-0 z-[3] overflow-hidden" data-testid="current-numbers">
+      {Array.from({ length: MOST_NUMBERS }, (_, k) => (
+        <div
+          key={k}
+          ref={(node) => {
+            const [svg, chip] = [node?.firstElementChild, node?.lastElementChild];
+            nodes.current[k] = node === null ? null : { chip: chip as HTMLElement, line: svg?.children[0] as SVGLineElement, dot: svg?.children[1] as SVGCircleElement };
+          }}
+        >
+          <svg aria-hidden="true" className="absolute inset-0 size-full">
+            <line stroke="#f3f2ee" strokeOpacity="0.75" strokeWidth="1.25" style={{ visibility: "hidden" }} />
+            <circle fill="#f3f2ee" r="2.5" stroke="#14161b" strokeWidth="1" style={{ visibility: "hidden" }} />
+          </svg>
+          <div className="absolute left-0 top-0 whitespace-nowrap rounded-full bg-orbe-panel px-2 py-0.5 font-orbe text-[13px] font-semibold tabular-nums text-orbe-fg shadow-orbe" data-number="" style={{ visibility: "hidden" }} />
+        </div>
+      ))}
     </div>
   );
 }

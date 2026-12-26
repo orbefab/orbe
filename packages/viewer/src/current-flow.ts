@@ -4,12 +4,13 @@
 
 import type { CurrentsNow, Link, Vec3 } from "./protocol";
 
-/** How the page shows the current. */
-export type CurrentLook = "arrows" | "map" | "numbers";
+/** How the page draws the current. Each says the way, the amount and the numbers. */
+export type CurrentStyle = "arrows" | "light" | "stripes" | "path";
+export const CURRENT_STYLES: readonly CurrentStyle[] = ["arrows", "light", "stripes", "path"];
 
-/** The least current a look draws, in amperes. An input pin leaks less than this. */
+/** The least current a style draws, in amperes. An input pin leaks less than this. */
 export const LEAST_A = 2e-6;
-/** The current the looks draw largest, in amperes. */
+/** The current the styles draw largest, in amperes. */
 const MOST_A = 1;
 /** The shown current is the mean over at least this much simulated time, or this much on the wall
  * when the session runs slower. A lamp dimmed 490 times a second reads steady, and in slow motion
@@ -192,4 +193,40 @@ export function pathsOf(links: readonly Link[], lines: readonly Line[]): Path[] 
     paths.push({ steps, length: from });
   }
   return paths;
+}
+
+/** Two currents this near each other, as a share of the larger, are one current. */
+const SAME = 0.03;
+
+const sameSize = (one: number, other: number) => Math.abs(one - other) <= SAME * Math.max(one, other);
+
+/** Puts the paths one current runs through in a row into one group, strongest first: through a
+ * part, and past a branch that takes next to none of it. So a loop has one number however many
+ * wires it takes. A path that carries nothing known is in no group. */
+export function seriesOf(flows: Flows, paths: readonly Path[]): { readonly paths: readonly number[]; readonly amperes: number }[] {
+  const size = paths.map(({ steps }) => {
+    const lead = steps.find(({ link }) => ["flows", "bursts"].includes(flows.state(link)));
+    return lead === undefined ? 0 : Math.abs(flows.mean[lead.link] as number);
+  });
+  const up = paths.map((_, k) => k);
+  const root = (k: number): number => (up[k] === k ? k : root(up[k] as number));
+  // The paths that meet at each hole and each part.
+  const at = new Map<string, Set<number>>();
+  for (const [p, { steps }] of paths.entries()) {
+    if (size[p] === 0) continue;
+    for (const { link } of steps) {
+      const { kind, ends } = flows.links[link] as Link;
+      const last = kind === "leg" || kind === "pin" ? ((ends[1] as string).split(".")[0] as string) : (ends[1] as string);
+      for (const end of [ends[0] as string, last]) at.set(end, (at.get(end) ?? new Set()).add(p));
+    }
+  }
+  for (const meet of at.values()) {
+    for (const p of meet) {
+      const like = [...meet].filter((other) => sameSize(size[p] as number, size[other] as number));
+      if (like.length === 2) up[root(like[0] as number)] = root(like[1] as number);
+    }
+  }
+  const groups = new Map<number, number[]>();
+  for (const [p, amperes] of size.entries()) if (amperes > 0) groups.set(root(p), [...(groups.get(root(p)) ?? []), p]);
+  return [...groups.values()].map((each) => ({ paths: each, amperes: Math.max(...each.map((p) => size[p] as number)) })).sort((one, other) => other.amperes - one.amperes);
 }

@@ -17,11 +17,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { ArrowRight, X } from "lucide-react";
+import { X } from "lucide-react";
 import { ClosedCard } from "./closed";
-import { type CurrentLook, Flows } from "./current-flow";
-import { CurrentLayer, type CurrentRead, courseOf, type Tags, tagged } from "./current-layer";
-import { CurrentNote, CurrentWords } from "./current-note";
+import { type CurrentStyle, Flows } from "./current-flow";
+import { CurrentLayer, type CurrentRead } from "./current-layer";
+import { CurrentNote, CurrentNumbers, CurrentWords } from "./current-note";
+import type { NumberNode } from "./current-numbers";
 import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import type { CameraMode } from "./camera-frame";
@@ -618,12 +619,12 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const [seeThrough, setSeeThrough] = useState(true);
   /** The current shows over the board, which it does once a person turns it on. */
   const [current, setCurrent] = useState(false);
-  const [look, setLook] = useState<CurrentLook>("arrows");
+  const [style, setStyle] = useState<CurrentStyle>("light");
   const [read, setRead] = useState<CurrentRead | null>(null);
   const flows = useMemo(() => new Flows(scene?.channels.currents ?? []), [scene, current]);
   const flowsNow = useRef(flows);
   flowsNow.current = flows;
-  const tags = useMemo<Tags>(() => new Map(), []);
+  const numbers = useRef<(NumberNode | null)[]>([]);
   const frame = useRef<FrameMessage | null>(null);
   const ledPeak = useRef<number[]>([]);
   const screens = useRef<(ScreenImage | undefined)[]>([]);
@@ -735,7 +736,6 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       void send({ cmd: "currents", on: false }, false);
     };
   }, [showing, send]);
-  const course = useMemo(() => (showing && scene !== null ? courseOf(scene) : null), [showing, scene]);
 
   /** Sends what a hand does on the board. */
   const act = useCallback(
@@ -1001,7 +1001,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
                 chosen={known}
                 claim={claim}
                 colours={stage}
-                current={course === null ? null : <CurrentLayer colour={stage.background} course={course} flows={flows} frame={frame} look={look} onRead={setRead} scene={scene} tags={tags} />}
+                current={showing ? <CurrentLayer colour={stage.background} flows={flows} frame={frame} numbers={numbers} onRead={setRead} scene={scene} style={style} /> : null}
                 first={holding ?? null}
                 frame={frame}
                 hover={hover}
@@ -1064,7 +1064,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           waiting={waiting}
           unread={unread}
           view={view}
-          note={current ? <CurrentNote end={() => setCurrent(false)} flows={flows} look={look} setLook={setLook} /> : null}
+          note={current ? <CurrentNote end={() => setCurrent(false)} flows={flows} setStyle={setStyle} style={style} /> : null}
         />
       ) : closed === null ? (
         <Overlay
@@ -1100,24 +1100,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           </button>
         </Tip>
       )}
-      {course === null || scene === null || look !== "numbers" || desk.sceneOnly ? null : (
-        <div className="pointer-events-none absolute inset-0 z-[3] overflow-hidden" data-testid="current-tags">
-          {tagged(scene, course).map(({ path }) => (
-            <div
-              className="absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap rounded-full bg-orbe-panel px-2 py-0.5 font-orbe text-[13px] font-semibold text-orbe-fg shadow-orbe"
-              key={path}
-              ref={(node) => {
-                if (node === null) tags.delete(path);
-                else tags.set(path, node);
-              }}
-              style={{ visibility: "hidden" }}
-            >
-              <ArrowRight aria-hidden="true" className="size-3.5 text-[#ffd84a]" />
-              <span />
-            </div>
-          ))}
-        </div>
-      )}
+      {showing && !desk.sceneOnly ? <CurrentNumbers nodes={numbers} /> : null}
       <HoverLabel current={read === null ? null : { read, flows }} box={box} hover={hover} probes={probes} probing={probing} scene={scene} source={source} />
     </div>
   );
