@@ -41,7 +41,7 @@ use orbe_mcu::I2cHold;
 
 use super::Mcu;
 use crate::active::i2c::DATA_HOLD_PS;
-use crate::active::route::NetLines;
+use crate::active::route::{NetLines, fed_volts};
 use crate::active::{Chip, Core, I2cTake, Output};
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
@@ -302,23 +302,27 @@ fn bus_qualifies(
 }
 
 /// Volt, the set voltage of fixed rail `net` over ground, a steady voltage source's or a
-/// linear regulator's output. `None` for any other rail.
+/// linear regulator's output, or a net such a source feeds through a board's fuse and switch.
+/// `None` for any other rail.
 fn rail_volts(netlist: &Netlist, net: NetId) -> Option<f64> {
-    netlist.parts().find_map(|(_, part)| match &part.model {
-        Model::VoltageSource(source)
-            if source.pins == [net, NetId::GROUND]
-                && source
-                    .voltage
-                    .as_steps()
-                    .is_some_and(|s| s.events().is_empty()) =>
-        {
-            Some(source.voltage.as_steps()?.initial().si.get())
-        }
-        Model::LinearRegulator(regulator)
-            if regulator.pins[1] == net && regulator.pins[2] == NetId::GROUND =>
-        {
-            Some(regulator.output_voltage.si.get())
-        }
-        _ => None,
-    })
+    netlist
+        .parts()
+        .find_map(|(_, part)| match &part.model {
+            Model::VoltageSource(source)
+                if source.pins == [net, NetId::GROUND]
+                    && source
+                        .voltage
+                        .as_steps()
+                        .is_some_and(|s| s.events().is_empty()) =>
+            {
+                Some(source.voltage.as_steps()?.initial().si.get())
+            }
+            Model::LinearRegulator(regulator)
+                if regulator.pins[1] == net && regulator.pins[2] == NetId::GROUND =>
+            {
+                Some(regulator.output_voltage.si.get())
+            }
+            _ => None,
+        })
+        .or_else(|| fed_volts(netlist, net))
 }

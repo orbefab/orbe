@@ -46,7 +46,12 @@ fn bus_on(rail: &str, vdd: &str, ohms: f64, parts: &[String], hex: &str) -> Netl
     });
     let nets: Vec<&str> = ["v33", "vp"]
         .into_iter()
-        .filter(|net| [rail, vdd].contains(net))
+        .filter(|net| {
+            [rail, vdd].contains(net)
+                || parts
+                    .iter()
+                    .any(|part| part.contains(&format!("\"{net}\"")))
+        })
         .collect();
     board(3_000_000_000, &nets, &all, mcu.to_string())
 }
@@ -119,6 +124,21 @@ fn pull_ups_past_or_near_a_pins_ceiling_keep_the_bus_on_its_edges() {
     assert!(on(3.7));
     assert!(!on(3.8));
     assert!(!on(5.0));
+}
+
+/// An Uno's 5 V rail sits behind its USB fuse and switch, 0.28 ohm from the host's source. The
+/// source sets it, so its pull-ups arm the bus as a Nano's do. One behind 10 ohm keeps its edges.
+#[test]
+fn a_rail_behind_a_fuse_and_a_switch_arms_the_bus() {
+    let behind = |fuse: f64, switch: f64| {
+        let feed = [
+            resistor("fuse", "vcc", "vp", fuse),
+            resistor("switch", "vp", "v33", switch),
+        ];
+        armed(&bus_on("v33", "v33", 2200.0, &feed, TWI_ON))
+    };
+    assert!(behind(0.15, 0.1286));
+    assert!(!behind(0.15, 10.0));
 }
 
 /// The coverage list names a bus the build armed, while a reading's note and a wait for a level
