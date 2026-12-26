@@ -367,14 +367,14 @@ fn every_official_request_carries_the_facts_and_only_the_index_the_count() {
 fn ci_sends_the_facts_but_never_the_count() {
     let proxy = Proxy::start();
     let home = tempfile::tempdir().unwrap();
-    let run = orbe(&proxy, home.path(), &["blocks"], &[("CI", "true")]);
+    let run = orbe(&proxy, home.path(), &["search"], &[("CI", "true")]);
     assert!(run.ok, "{}", run.stderr);
     assert_eq!(run.stderr, "");
     let requests = proxy.take();
     let index = index_request(&requests);
     assert_eq!(
         header(index, "X-Orbe-Env"),
-        Some(env_header(&os_arch(), "blocks", 1, "none").as_str())
+        Some(env_header(&os_arch(), "search", 1, "none").as_str())
     );
     assert_eq!(header(index, "X-Orbe-Count"), None);
     assert_eq!(state(home.path()), None);

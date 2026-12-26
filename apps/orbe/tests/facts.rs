@@ -180,7 +180,7 @@ fn rebuild(block: &str) -> Result<usize, String> {
             ));
         }
     }
-    let nets = data(block, &["nets", "--json"]);
+    let nets = data(block, &["check", "--nets", "--json"]);
     // The lines of the boards parts plug into, and of the parts that plug into another part,
     // whose plug the facts tell of in words.
     let named = |line: &str| line.trim_start().split(": ").next().unwrap().to_string();

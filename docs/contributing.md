@@ -11,14 +11,14 @@ scripts/check.sh lint
 
 Before a push, run `scripts/check.sh lint` and the tests of the crates you changed, such as `scripts/queue.sh cargo nextest run -p orbe-scene`. CI runs the whole suite.
 
-`cargo install` puts `orbe` on `PATH`. An `orbe` built without the viewer page still runs every headless command, and `orbe show` then says how to build the page. `ORBE_REGISTRY` replaces the registry URL template, which is how a test points `orbe add` at a registry built from this tree. `orbe add`, `orbe search`, `orbe part`, `orbe blocks`, `orbe outdated` and `orbe update` need curl. The header of `scripts/check.sh` says what each tier runs, and the header of [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) says what CI runs, and when.
+`cargo install` puts `orbe` on `PATH`. An `orbe` built without the viewer page still runs every headless command, and `orbe open --headed` then says how to build the page. `ORBE_REGISTRY` replaces the registry URL template, which is how a test points `orbe add` at a registry built from this tree. `orbe add`, `orbe search`, `orbe part` and `orbe update` need curl. The header of `scripts/check.sh` says what each tier runs, and the header of [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) says what CI runs, and when.
 
 ## Folders
 
 | Folder | What it holds |
 | --- | --- |
 | [`apps/orbe`](../apps/orbe/) | The `orbe` CLI in Rust. `orbe` is the binary. |
-| [`apps/viewer`](../apps/viewer/) | The page `orbe show` serves. |
+| [`apps/viewer`](../apps/viewer/) | The page a live session serves. |
 | [`apps/home`](../apps/home/) | The home page of orbefab.com. See [`docs/site.md`](site.md#the-home-page). |
 | [`apps/site`](../apps/site/) | The site at orbefab.com/orbe: the parts catalog, the Blocks live in 3D, and the registry. See [`docs/site.md`](site.md). |
 | [`packages/scene`](../packages/scene/) | `orbe-scene` reads and checks scenes and part files and turns them into a netlist. |

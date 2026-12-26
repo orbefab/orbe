@@ -1,6 +1,6 @@
 # The browser package
 
-`packages/wasm`, crate and package `orbe-wasm`, runs a Block live in a browser Web Worker. It is the scene reader and the session `orbe` runs, compiled to WebAssembly, and it speaks to the viewer in the messages `orbe show`'s WebSocket carries. A page hands it a Block's files, plays it, sends it the viewer's commands, and draws what comes back. [viewer.md](viewer.md#run-a-block-in-the-page) says how the viewer page does that.
+`packages/wasm`, crate and package `orbe-wasm`, runs a Block live in a browser Web Worker. It is the scene reader and the session `orbe` runs, compiled to WebAssembly, and it speaks to the viewer in the messages a live session's WebSocket carries. A page hands it a Block's files, plays it, sends it the viewer's commands, and draws what comes back. [viewer.md](viewer.md#run-a-block-in-the-page) says how the viewer page does that.
 
 The CLI and the Worker share one implementation of what a viewer sees. `orbe_session::viewer` reads a viewer's command, answers it, and builds the `scene` and `frame` messages on open, after each command and on each `play` tick. The session process calls it for its WebSocket, and `orbe-wasm` calls it for the Worker. The `scene` message carries the scene built once, in Rust, as [the viewer](viewer.md#how-it-draws-a-scene) draws it.
 

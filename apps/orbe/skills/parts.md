@@ -66,4 +66,4 @@ Copy both from a catalog part in the same package. If there is none, make boxes 
 
 ## Prove it
 
-Run `orbe check` and `orbe lint`, which names each file that does not match. `orbe part ./probe` prints the model's size to compare with the sheet. Look at `orbe render`'s picture. Then write a test that reads the part's output at two inputs and compares it with numbers from its sheet.
+Run `orbe check`, which names each file that does not match. `orbe part ./probe` prints the model's size to compare with the sheet. Look at `orbe render`'s picture. Then write a test that reads the part's output at two inputs and compares it with numbers from its sheet.

@@ -5,7 +5,8 @@
 //! writes one `Reply` line and closes. A client that hangs up first, as Ctrl-C does, cancels a
 //! running `step`, whose reply still comes back.
 //!
-//! `orbe show` asks the process for a viewer's URL and opens it in the default browser.
+//! `orbe open`, and `orbe get` with nothing after it, also ask the process for the page's URL.
+//! `open --headed` opens it in the default browser.
 
 mod daemon;
 mod gestures;
@@ -37,7 +38,7 @@ use place::{Name, Place};
 use crate::render::Render;
 
 /// One request: what it asks, and the client's working folder. `open` reads its scene from
-/// that folder and `snapshot` shows the scene's path from it, so paths read as they would in
+/// that folder and `get` shows the scene's path from it, so paths read as they would in
 /// `orbe test`. `stop` is `ORBE_TEST_STOP` from the shell that ran `open`, and `step_budget`
 /// is `ORBE_TEST_STEP_BUDGET` from the shell that ran `step` (both debug-only test seams).
 #[derive(Debug, Serialize, Deserialize)]
@@ -126,7 +127,7 @@ struct Invocation {
     words: Vec<String>,
     session: Option<String>,
     all: bool,
-    /// `open --headed`: `show` after it.
+    /// `open --headed`: open the page in a browser, and fail when there is none to open.
     headed: bool,
     browser: bool,
     /// `step --edges` and `get --art`: what the reply prints beyond its default.
@@ -190,7 +191,7 @@ impl Invocation {
 }
 
 /// `--session` once. The same name again counts once. Two names are a usage error, as on
-/// `orbe show`, which takes the flag once.
+/// `orbe render`, which takes the flag once.
 fn one_session(have: &mut Option<String>, name: &str) -> Result<(), String> {
     if have.as_ref().is_some_and(|old| old != name) {
         return Err("the argument '--session <NAME>' cannot be used multiple times".into());
@@ -240,12 +241,19 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                     .map_err(|message| client.refuse(Code::IoError, message, ""))?;
                 return Ok(Answer::Wrote(done, wrote, invocation.show));
             }
+            // `open`, and `get` with nothing after it, name the page. Only `--headed` asked for
+            // it, so without the flag an orbe that serves no page just prints no address.
+            let names_page =
+                spec.name == "open" || (spec.name == "get" && invocation.words.is_empty());
             match done {
-                Done::Reply(opened) if invocation.headed && opened.ok() => Ok(Answer::Headed(
-                    opened,
-                    client.show_opened(),
-                    invocation.browser,
-                )),
+                Done::Reply(reply) if names_page && reply.ok() => {
+                    let page = client.page();
+                    if invocation.headed || page.as_ref().is_ok_and(|page| page.ok()) {
+                        let browser = invocation.headed && invocation.browser;
+                        return Ok(Answer::Page(reply, page, browser, note));
+                    }
+                    Ok(Answer::One(Done::Reply(reply), invocation.show, note))
+                }
                 done => Ok(Answer::One(done, invocation.show, note)),
             }
         });
@@ -279,7 +287,16 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             }
             ExitCode::from(done.exit())
         }
-        Ok(Answer::Headed(opened, shown, browser)) => print_headed(&opened, shown, json, browser),
+        Ok(Answer::Page(reply, page, browser, note)) => {
+            let exit = print_page(&reply, &page, note.as_deref(), json);
+            if browser
+                && let Ok(page) = &page
+                && let Data::Viewer { viewers: 0, .. } = &page.data
+            {
+                open_browser(page);
+            }
+            exit
+        }
         Ok(Answer::All(closed)) => print_all(&closed, json),
         Err(refused) => {
             if json {
@@ -373,8 +390,14 @@ enum Answer {
     One(Done, Show, Option<String>),
     /// `get --out`: the reply, and the file it wrote.
     Wrote(Done, String, Show),
-    /// `open --headed`: `open`'s reply, `show`'s, and whether to open a browser.
-    Headed(Box<Reply>, Result<Box<Reply>, Refusal>, bool),
+    /// `open`, and `get` with nothing after it: the reply, the page's address, whether to open
+    /// it in a browser, and `One`'s line.
+    Page(
+        Box<Reply>,
+        Result<Box<Reply>, Refusal>,
+        bool,
+        Option<String>,
+    ),
     All(Closed),
 }
 
@@ -422,51 +445,28 @@ pub fn render(session: Option<&str>, mut ask: Render, json: bool) -> ExitCode {
     }
 }
 
-/// `orbe show [--session <name>] [--json] [--no-browser]`.
-pub fn show(session: Option<&str>, json: bool, browser: bool) -> ExitCode {
-    let shown = Client::new(session, None).and_then(|client| client.show());
-    match shown {
-        Ok(reply) => {
-            if json {
-                print_json(&reply.json());
-            } else {
-                crate::out::line(&reply.text_with(&Show::default()));
-            }
-            if browser {
-                open_browser(&reply);
-            }
-            ExitCode::from(reply.exit())
-        }
-        Err(refused) => {
-            if json {
-                print_json(&refused.json());
-            } else {
-                eprintln!("{}", refused.text());
-            }
-            ExitCode::from(refused.exit())
-        }
-    }
-}
-
-/// `open`'s reply, then `show`'s URL or its error, with `show`'s exit code. With `--json`, one
-/// envelope: `open`'s, with the URL in `data.url`, or `ok: false` and `show`'s error.
-fn print_headed(
-    opened: &Reply,
-    shown: Result<Box<Reply>, Refusal>,
+/// The reply of `open` or of `get` with nothing after it, then the page's address, or the error
+/// that kept `open --headed` from it, with that error's exit code. With `--json`, one envelope:
+/// the reply's, with the address in `data.url` and how many viewers were connected in
+/// `data.viewers`, or `ok: false` and the error.
+fn print_page(
+    reply: &Reply,
+    page: &Result<Box<Reply>, Refusal>,
+    note: Option<&str>,
     json: bool,
-    browser: bool,
 ) -> ExitCode {
-    let mut envelope = opened.json();
-    let (error, exit) = match &shown {
-        Ok(reply) => (reply.json()["error"].clone(), reply.exit()),
+    let mut envelope = reply.json();
+    let (error, exit) = match page {
+        Ok(page) => (page.json()["error"].clone(), page.exit()),
         Err(refused) => (refused.json()["error"].clone(), refused.exit()),
     };
     if let Ok(Reply {
-        data: Data::Viewer { url, .. },
+        data: Data::Viewer { url, viewers },
         ..
-    }) = shown.as_deref()
+    }) = page.as_deref()
     {
-        envelope["data"]["url"] = url.clone().into();
+        envelope["data"]["url"] = json!(url);
+        envelope["data"]["viewers"] = json!(viewers);
     }
     if !error.is_null() {
         envelope["ok"] = false.into();
@@ -475,17 +475,14 @@ fn print_headed(
     if json {
         print_json(&envelope);
     } else {
-        crate::out::line(&opened.text_with(&Show::default()));
-        match &shown {
-            Ok(reply) => crate::out::line(&reply.text_with(&Show::default())),
+        crate::out::line(&reply.text_with(&Show::default()));
+        if let Some(note) = note {
+            println!("{note}");
+        }
+        match page {
+            Ok(page) => crate::out::line(&page.text_with(&Show::default())),
             Err(refused) => eprintln!("{}", refused.text()),
         }
-    }
-    if browser
-        && let Ok(reply) = &shown
-        && let Data::Viewer { viewers: 0, .. } = &reply.data
-    {
-        open_browser(reply);
     }
     ExitCode::from(exit)
 }
@@ -495,7 +492,7 @@ fn print_headed(
 const BROWSER_POLLS: u32 = 60;
 const BROWSER_POLL: Duration = Duration::from_millis(50);
 
-/// Opens `show`'s URL in the default browser. A browser that does not start leaves the URL to
+/// Opens the page's URL in the default browser. A browser that does not start leaves the URL to
 /// open by hand. The launcher runs in its own process group, and `orbe` waits a moment for it
 /// to hand the URL on, so a shell or agent that ends the command's group as soon as `orbe`
 /// returns does not end the launcher before the browser has the URL.
@@ -1127,26 +1124,22 @@ impl Client {
         self.refuse(Code::IoError, message, hint)
     }
 
-    /// `show` to the session's process. A relative `ORBE_VIEWER_DIR` starts from this folder.
-    fn show(&self) -> Result<Box<Reply>, Refusal> {
+    /// Asks the session's process for the page's address. A relative `ORBE_VIEWER_DIR` starts
+    /// from this folder. A session that has no page to serve stays open, so the hint says so. A
+    /// refusal from this side, such as `no_session`, means it may not be open.
+    fn page(&self) -> Result<Box<Reply>, Refusal> {
         let page = std::env::var_os(page::FOLDER)
             .filter(|dir| !dir.is_empty())
             .map(|dir| Path::new(&self.cwd).join(dir));
-        match self.find()? {
+        let mut shown = match self.find()? {
             Found::Listening(stream) => self.send(stream, Ask::Show { page }),
             Found::Missing => Err(self.no_session()),
             Found::Stale => Err(self.stale_session()),
-        }
-    }
-
-    /// `show` after `open --headed`. A `show` the session refused leaves it open, so the hint
-    /// says so. A refusal from this side, such as `no_session`, means it may not be open.
-    fn show_opened(&self) -> Result<Box<Reply>, Refusal> {
-        let mut shown = self.show()?;
+        }?;
         if let Some(error) = &mut shown.error {
             let flag = self.session_flag();
             let open = format!(
-                "the session stays open, so run `orbe show{flag}` to try again, or `orbe close{flag}` to end it"
+                "the session stays open, so run `orbe open --headed{flag}` to try again, or `orbe close{flag}` to end it"
             );
             error.hint = match error.hint.as_str() {
                 "" => open,
@@ -1228,7 +1221,7 @@ impl Client {
                         self.name,
                         LINE >> 20
                     ),
-                    "ask for less, such as one part with `orbe get @<part>` instead of `snapshot`",
+                    "ask for less, such as one part with `orbe get @<part>` instead of everything",
                 ));
             }
             Err(ReadEnd::Closed) => return Err(self.unanswered(park)),
@@ -1257,14 +1250,14 @@ impl Client {
                 }
                 Code::Stopped => {
                     error.hint = error.hint.replacen(
-                        "`snapshot`",
-                        &format!("`orbe snapshot{}`", self.session_flag()),
+                        "`get`",
+                        &format!("`orbe get{}`", self.session_flag()),
                         1,
                     );
                 }
-                Code::Faulted if error.hint.starts_with("run `snapshot`") => {
+                Code::Faulted if error.hint.starts_with("run `get`") => {
                     error.hint = format!(
-                        "run `orbe snapshot{}` to see the diagnostics, fix the scene or firmware, then {}",
+                        "run `orbe get{}` to see the diagnostics, fix the scene or firmware, then {}",
                         self.session_flag(),
                         self.open_hint("again")
                     );
@@ -1355,7 +1348,7 @@ impl Client {
                 "the process of session `{name}` ended before it answered; a new session `{name}` is running",
                 name = self.name
             ),
-            format!("run `orbe snapshot{}` to see it", self.session_flag()),
+            format!("run `orbe get{}` to see it", self.session_flag()),
         )
     }
 

@@ -177,7 +177,7 @@ struct Circuit<'p> {
     /// The bytes each blob param read, under their SHA-256.
     blobs: Blobs,
     /// A firmware file that is missing leaves its chip out of the netlist instead of stopping
-    /// it, for `orbe lint` and `orbe nets`, which read the wiring and need no program.
+    /// it, for `orbe check`, which reads the wiring and needs no program.
     past_firmware: bool,
     /// The engine parts left out because their firmware is missing, by flat name.
     without_firmware: BTreeSet<String>,
@@ -298,10 +298,10 @@ pub struct Netlist {
     pub view: View,
     /// The bytes of each blob the netlist names, read from the blob params' files.
     pub blobs: Blobs,
-    /// The warnings `orbe check` prints on a scene that reads, such as `scene.no_supply`,
+    /// The warnings every read of a scene gives, such as `scene.no_supply`, without the lint's,
     /// sorted as [`crate::read`] sorts findings.
     pub warnings: Vec<crate::Diagnostic>,
-    /// The `scene.unconnected` warnings `orbe lint` alone prints about a supply or a ground, as
+    /// The `scene.unconnected` warnings the lint alone gives about a supply or a ground, as
     /// the wiring does not settle them. A test states each as a fact.
     pub doubts: Vec<crate::Diagnostic>,
     /// The `scene.two_supplies` errors, which stop a run and nothing else.
