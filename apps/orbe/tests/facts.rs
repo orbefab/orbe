@@ -573,6 +573,37 @@ fn a_contact_is_told_of_apart_from_the_wires() {
     assert_eq!(data["not_labelled"].as_array().unwrap().len(), 0, "{data}");
 }
 
+/// A knob turned round, on the rail of a regulator.
+const TURNED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "bat": { "type": "battery-9v" },
+    "knob": { "type": "potentiometer-wh148", "resistance": "10k" },
+    "reg": { "type": "lm7805-to220" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "bat": { "at": [-100, 0, 0] },
+    "knob": { "on": { "a": "bb.a30" }, "rotate": [0, 0, 180] },
+    "reg": { "on": { "IN": "bb.f5" } },
+  },
+  "ground": "bat.neg",
+  "wires": [
+    ["bat.pos", "bb.j5"], ["bat.neg", "bb.j6"], ["bb.j7", "bb.e30"], ["bat.neg", "bb.e26"],
+  ],
+}"#;
+
+/// A regulator's rail goes by the regulator, whatever other pin is on it.
+#[test]
+fn a_rail_goes_by_its_regulator() {
+    let text = orbe(folder(TURNED).path(), &["facts"]).stdout;
+    assert!(
+        text.contains("j7 (reg.OUT) to e30 (knob.a), carries reg.OUT"),
+        "{text}"
+    );
+}
+
 /// Only a full-size board with each rail in one strip may have a cut the scene does not show.
 #[test]
 fn only_a_full_size_rail_in_one_piece_is_used_on_both_halves() {
