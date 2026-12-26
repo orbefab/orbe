@@ -210,7 +210,7 @@ pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 /// crash of a chip is its own.
 type Key = (
     &'static str,
-    Vec<String>,
+    Vec<EngineRef>,
     bool,
     bool,
     bool,
@@ -220,7 +220,7 @@ type Key = (
 fn key(d: &EngineDiagnostic) -> Key {
     (
         d.code(),
-        d.refs().iter().map(ToString::to_string).collect(),
+        d.refs(),
         d.over_now(),
         d.peak(),
         d.input_range(),
