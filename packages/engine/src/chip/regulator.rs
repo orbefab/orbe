@@ -940,7 +940,7 @@ pub struct LinearRegulator {
     /// the part rates none.
     pub max_input: Option<Value>,
     /// Volt, greater than 0. `V(out) - V(in)` above this warns `rating.voltage` on `out` while a
-    /// supply feeds `out`. `None` when the part rates none.
+    /// supply feeds `out` past the regulator. `None` when the part rates none.
     pub reverse_voltage: Option<Value>,
     /// Volt, greater than 0. The most operating `V(in) - V(gnd)`.
     pub operating_input: Option<Value>,

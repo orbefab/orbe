@@ -1060,7 +1060,7 @@ A supply between `ratings.supply_max` and a `ratings.supply_voltage` the part al
 
 A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its `low` here is that floor.
 
-A `linear_regulator` with `ratings.reverse_voltage` checks `out` over `in`, once a source feeds `out` past the regulator through resistors under 1 kohm. A supply on a board's 3.3 V pin with nothing on its 5 V does. It warns after 1 ms, so a dip of the input stays quiet.
+A `linear_regulator` with `ratings.reverse_voltage` checks `out` over `in` while a source feeds `out` past the regulator, through resistors under 1 kohm and through contacts and transistors that are on. A supply on a board's 3.3 V pin with nothing on its 5 V does. One behind an open button does not. It warns after 1 ms, so a dip of the input stays quiet.
 
 A transistor rates each pair of its pins. A bipolar transistor has `ratings.collector_emitter_voltage`, `ratings.collector_base_voltage` and `ratings.emitter_base_voltage`, and a MOSFET `ratings.drain_source_voltage`, `ratings.gate_source_voltage` and `ratings.drain_gate_voltage`. Each limit is the voltage the pair blocks, so an `npn`'s collector warns above it and a `pnp`'s below its negative, and a gate warns on both sides. One accepted step past it counts, so the kick of a coil with no diode warns. The models conduct no breakdown current, so `peak` is higher than a real transistor lets it go, and once a transistor's collector or drain is past its limit, its other pairs do not warn. While a MOSFET on one of the pair's nets is reverse-biased past its body diode, the pair is not checked, because the model has no such diode and [`mosfet.body_diode`](#mosfetbody_diode) says so.
 

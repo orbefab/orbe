@@ -185,3 +185,133 @@ fn a_supply_on_the_output_past_the_input_warns_and_a_pull_up_does_not() {
     assert_eq!(warned(4_700.0, &on), [""; 0]);
     assert_eq!(warned(0.1, &[(ms, 5.0), (ms + ms / 2, 0.0)]), [""; 0]);
 }
+
+/// A regulator switched off at 1 ms, with 100 uF on its output and a 3.3 V backup behind a
+/// contact or a transistor. While that is open the capacitor alone holds the output over the input,
+/// which harms nothing. Once it closes the backup feeds the output, and that warns.
+#[test]
+fn a_backup_warns_from_when_its_contact_closes() {
+    let ms = 1_000_000_000u64;
+    let at = |ms_from: u64, volts: f64| json!({ "t_ps": ms_from * ms, "level": { "value": volts, "unit": "V" } });
+    let stepped = |name: &str, net: &str, initial: f64, events: Vec<Value>| {
+        let mut source = source(name, net, 0.0);
+        source["voltage"] = json!({
+            "kind": "steps", "initial": { "value": initial, "unit": "V" }, "events": events
+        });
+        source
+    };
+    let resistor = |name: &str, a: &str, b: &str, ohm: f64| {
+        json!({
+            "name": name, "kind": "resistor", "pins": { "a": a, "b": b },
+            "resistance": { "value": ohm, "unit": "ohm" }, "ratings": { "power": null }
+        })
+    };
+    let fixture = |path: &str, kind: &str, pins: Value| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/circuit/fixtures")
+            .join(path)
+            .join("netlist.json");
+        let doc: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut parts = doc["parts"].as_array().unwrap().iter();
+        let mut part = parts.find(|part| part["kind"] == kind).unwrap().clone();
+        part["name"] = json!("x1");
+        part["pins"] = pins;
+        part
+    };
+    // Each with the level of `ctl` that opens it and the level that closes it.
+    let kinds = [
+        (
+            fixture(
+                "p-relay-npn-bare",
+                "relay",
+                json!({ "coil_a": "ctl", "coil_b": "gnd", "com": "vbak", "no": "vout", "nc": "nc" }),
+            ),
+            [0.0, 5.0],
+        ),
+        (
+            fixture(
+                "p-relay-npn-bare",
+                "relay",
+                json!({ "coil_a": "ctl", "coil_b": "gnd", "com": "vout", "no": "nc", "nc": "vbak" }),
+            ),
+            [5.0, 0.0],
+        ),
+        (
+            fixture(
+                "pmos-off",
+                "pmos",
+                json!({ "drain": "vout", "gate": "ctl", "source": "vbak" }),
+            ),
+            [3.3, 0.0],
+        ),
+        (
+            fixture(
+                "pnp-reverse",
+                "pnp",
+                json!({ "collector": "vout", "base": "base", "emitter": "vbak" }),
+            ),
+            [3.3, 0.0],
+        ),
+        (
+            fixture(
+                "regulator-rdo-1",
+                "switch",
+                json!({ "a": "vout", "b": "vbak" }),
+            ),
+            [0.0, 0.0],
+        ),
+    ];
+    for (part_between, [open, closed]) in kinds {
+        for closes in [false, true] {
+            let mut between = part_between.clone();
+            let mut control = Vec::new();
+            if closes {
+                control.push(at(20, closed));
+            }
+            if between["kind"] == "switch" {
+                let events = json!([{ "t_ps": 20 * ms, "state": "closed" }]);
+                between["events"] = if closes { events } else { json!([]) };
+                control.clear();
+            }
+            let mut regulator = part();
+            regulator["reverse_diode"] = json!({
+                "saturation_current": { "value": 1e-13, "unit": "A" },
+                "emission_coefficient": { "value": 1.0, "unit": "1" },
+                "series_resistance": { "value": 100.0, "unit": "ohm" }
+            });
+            regulator["ratings"]["reverse_voltage"] = json!({ "value": 0.3, "unit": "V" });
+            let doc = json!({
+                "version": 1,
+                "seed": 1,
+                "analysis": { "transient": { "stop_ps": 45 * ms, "max_step_ps": ms, "grid_ps": ms } },
+                "ground": "gnd",
+                "nets": ["gnd", "vin", "vout", "vbak", "ctl", "base", "nc"],
+                "parts": [
+                    stepped("v1", "vin", 5.0, vec![at(1, 0.0)]),
+                    source("v2", "vbak", 3.3),
+                    stepped("v3", "ctl", open, control),
+                    regulator,
+                    between.clone(),
+                    { "name": "c1", "kind": "capacitor", "pins": { "a": "vout", "b": "gnd" },
+                      "capacitance": { "value": 1e-4, "unit": "F" }, "initial": null },
+                    resistor("r1", "vout", "gnd", 1e3),
+                    resistor("r2", "ctl", "base", 1e3),
+                    resistor("r3", "nc", "gnd", 1e5)
+                ],
+            });
+            let netlist = netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+            let results = orbe_engine::simulate(&netlist);
+            let found: Vec<Value> = (results.diagnostics().iter())
+                .map(|d| serde_json::to_value(d).unwrap())
+                .filter(|d| d["severity"] == "error" || d["refs"][0] == "#u1.pin.out")
+                .collect();
+            let what = format!("{} closes: {closes}: {found:?}", between["kind"]);
+            assert_eq!(found.len(), usize::from(closes), "{what}");
+            for warning in found {
+                assert_eq!(warning["code"], "rating.voltage", "{what}");
+                let first = warning["t_ps"].as_u64().unwrap();
+                assert!((20 * ms..40 * ms).contains(&first), "{what}");
+            }
+        }
+    }
+}

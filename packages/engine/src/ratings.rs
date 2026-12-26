@@ -27,7 +27,7 @@ use crate::passive::DRIVE_REST_PS;
 use crate::passive::voltage_source::supply_load;
 
 use crate::observe::Columns;
-use crate::topology::scene_part;
+use crate::topology::{Inflow, Inlet, scene_part};
 
 pub(crate) mod locate;
 mod temperature;
@@ -386,7 +386,7 @@ enum Read {
     Contact { relay: usize, k: usize },
 }
 
-/// One rated relay's contact currents, worked out from each row and the contact's state there.
+/// One relay's contact currents, worked out from each row and the contact's state there.
 #[derive(Clone)]
 struct Contacts {
     /// The relay's index in a row's chip states.
@@ -547,6 +547,8 @@ enum Role {
         breaks_down: bool,
         /// A relay's contact, which switches another circuit than the part's own.
         contact: bool,
+        /// A regulator's output counts only while another supply feeds it.
+        feed: Option<Arc<Feed>>,
     },
     /// A supply pin under its ground.
     Reversed {
@@ -558,6 +560,95 @@ enum Role {
         /// regulator.
         feeds: Arc<[usize]>,
     },
+}
+
+/// The ways another supply's current may come to a regulator's output, past its input.
+struct Feed {
+    output: usize,
+    /// The nets a source feeds.
+    sources: Vec<usize>,
+    steps: Vec<FeedStep>,
+}
+
+/// One part on such a way, and where its current reads. `None` for a part with no switch in it
+/// and no current of its own, such as a potentiometer.
+struct FeedStep {
+    from: usize,
+    to: usize,
+    read: Option<Read>,
+    /// 1 when the current read enters at `from`, and -1 when it enters at `to`.
+    sign: f64,
+}
+
+/// The least current that feeds a regulator's output (1 uA). An open button leaks 50 nA at 5 V.
+const FEED_A: f64 = 1e-6;
+
+impl Feed {
+    fn new(netlist: &Netlist, columns: &Columns, output: NetId, inflow: Inflow) -> Feed {
+        let step = |inlet: Inlet| {
+            let part = netlist.part(inlet.part);
+            let [enters, leaves] = inlet.pins;
+            let column = |quantity| {
+                let quantity = Ref::Quantity(part.name.clone(), quantity);
+                columns.index(&quantity).map(Read::Column)
+            };
+            let (read, enters_first) = match &part.model {
+                Model::Relay(_) => {
+                    let before = netlist.parts().take_while(|&(id, _)| id != inlet.part);
+                    let relay = before.filter(|(_, p)| matches!(p.model, Model::Relay(_)));
+                    let relay = relay.count();
+                    let k = CONTACT_PINS
+                        .iter()
+                        .position(|pin| inlet.pins.contains(pin))
+                        .expect("a way through a relay is one of its contacts");
+                    (Some(Read::Contact { relay, k }), enters == Relay::COM)
+                }
+                Model::LinearRegulator(_) => (column(Quantity::Iout), false),
+                Model::Nmos(_) | Model::Pmos(_) => (column(Quantity::Id), enters < leaves),
+                Model::Npn(_) | Model::Pnp(_) => (column(Quantity::Ic), enters < leaves),
+                _ => (column(Quantity::I), enters < leaves),
+            };
+            FeedStep {
+                from: columns.net(inlet.from),
+                to: columns.net(inlet.to),
+                read,
+                sign: if enters_first { 1.0 } else { -1.0 },
+            }
+        };
+        Feed {
+            output: columns.net(output),
+            sources: (inflow.sources.iter())
+                .map(|&net| columns.net(net))
+                .collect(),
+            steps: inflow.steps.into_iter().map(step).collect(),
+        }
+    }
+
+    /// Whether a source's current comes to the output in `row`, through parts that each carry it.
+    fn on(&self, row: &[Finite], contacts: &[Contacts]) -> bool {
+        let carries = |step: &FeedStep| {
+            let amps = match step.read {
+                Some(Read::Contact { relay, k }) => contacts[relay].currents[k],
+                Some(Read::Column(column)) => row[column].get(),
+                _ => return true,
+            };
+            amps * step.sign > FEED_A
+        };
+        let mut seen = vec![self.output];
+        let mut next = 0;
+        while let Some(&net) = seen.get(next) {
+            if self.sources.contains(&net) {
+                return true;
+            }
+            for step in self.steps.iter().filter(|step| step.to == net) {
+                if !seen.contains(&step.from) && carries(step) {
+                    seen.push(step.from);
+                }
+            }
+            next += 1;
+        }
+        false
+    }
 }
 
 /// A MOSFET's body diode, which its model leaves out.
@@ -1341,7 +1432,7 @@ impl Ratings {
             let pin =
                 |name: &str| Ref::Pin(part.name.clone(), Name::new(name).expect("a pin name"));
             let mut between =
-                |names: [&str; 2], nets: [NetId; 2], low, high: Option<f64>, hold_ps| {
+                |names: [&str; 2], nets: [NetId; 2], low, high: Option<f64>, hold_ps, feed| {
                     let [a, b] = nets.map(|net| columns.net(net));
                     let near = diodes
                         .iter()
@@ -1357,6 +1448,7 @@ impl Ratings {
                             diodes: near,
                             breaks_down: ["collector", "drain"].contains(&names[0]),
                             contact: names[1] == Relay::PINS[Relay::COM],
+                            feed,
                         },
                         hold_ps,
                         ..Window::new(pin(names[0]), [a, b, b], low, high.map(Ceiling::Fixed))
@@ -1375,7 +1467,7 @@ impl Ratings {
                             (Some(limit), None)
                         };
                         let names = [Bjt::PINS[a], Bjt::PINS[b]];
-                        between(names, [bjt.pins[a], bjt.pins[b]], low, high, 0);
+                        between(names, [bjt.pins[a], bjt.pins[b]], low, high, 0, None);
                     }
                 }
                 Model::Nmos(Nmos(fet)) | Model::Pmos(Pmos(fet)) => {
@@ -1392,16 +1484,18 @@ impl Ratings {
                             (Some(limit), None)
                         };
                         let names = [Mosfet::PINS[a], Mosfet::PINS[b]];
-                        between(names, [fet.pins[a], fet.pins[b]], low, high, 0);
+                        between(names, [fet.pins[a], fet.pins[b]], low, high, 0, None);
                     }
                 }
                 Model::LinearRegulator(reg) => {
                     let [input, output, _] = reg.pins;
                     if let Some(limit) = &reg.reverse_voltage
-                        && crate::topology::fed_past(netlist, input, output)
+                        && let Some(inflow) = crate::topology::feeds_past(netlist, input, output)
                     {
                         let most = Some(limit.si.get());
-                        between(["out", "in"], [output, input], None, most, REVERSE_HOLD_PS);
+                        let feed = Some(Arc::new(Feed::new(netlist, columns, output, inflow)));
+                        let nets = [output, input];
+                        between(["out", "in"], nets, None, most, REVERSE_HOLD_PS, feed);
                     }
                 }
                 Model::Relay(relay) => {
@@ -1417,6 +1511,7 @@ impl Ratings {
                             limit,
                             limit,
                             CONTACT_HOLD_PS,
+                            None,
                         );
                     }
                 }
@@ -1431,25 +1526,22 @@ impl Ratings {
             let Model::Relay(relay) = &part.model else {
                 continue;
             };
-            let Some(rating) = &relay.max_contact_current else {
-                continue;
-            };
-            for (k, pin) in CONTACT_PINS.into_iter().enumerate() {
-                watch(
-                    &mut watches,
-                    RatingKind::Current,
-                    Ref::Pin(
-                        part.name.clone(),
-                        Name::new(Relay::PINS[pin]).expect("a pin name"),
-                    ),
-                    Read::Contact {
-                        relay: contacts.len(),
-                        k,
-                    },
-                    rating,
-                    sustained(Average::Rms),
-                    true,
-                );
+            if let Some(rating) = &relay.max_contact_current {
+                for (k, pin) in CONTACT_PINS.into_iter().enumerate() {
+                    let pin = Name::new(Relay::PINS[pin]).expect("a pin name");
+                    watch(
+                        &mut watches,
+                        RatingKind::Current,
+                        Ref::Pin(part.name.clone(), pin),
+                        Read::Contact {
+                            relay: contacts.len(),
+                            k,
+                        },
+                        rating,
+                        sustained(Average::Rms),
+                        true,
+                    );
+                }
             }
             contacts.push(Contacts {
                 slot,
@@ -2278,7 +2370,7 @@ struct Step<'a> {
     timing: Timing,
     /// Each rated chip's currents in the row.
     chips: &'a [Gauge],
-    /// Each rated relay's contact currents in the row.
+    /// Each relay's contact currents in the row.
     contacts: &'a [Contacts],
     decays: &'a mut Decays,
     /// The rows inside the step. `None` at an operating point, in a quiet check, and for a
@@ -2737,7 +2829,8 @@ impl Rated for Window {
 
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
-        let reading = self.read(row);
+        let contacts = step.contacts;
+        let reading = self.read(row, contacts);
         if step.timing == Timing::Run {
             self.sample_near(step.at, &reading);
         }
@@ -2747,7 +2840,7 @@ impl Rated for Window {
         } else {
             let mut flips = self.flips;
             let change = step.cross(&mut flips, row, over, |_, row| {
-                let reading = self.read(row);
+                let reading = self.read(row, contacts);
                 (reading.over(), reading.margin())
             });
             self.flips = flips;
@@ -2828,8 +2921,9 @@ impl Rated for Window {
     }
 
     /// A spell not yet held is not quiet: a sample that ends it may find it held long enough.
-    fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
-        self.excursion.is_none() && self.spell.is_none() && !self.read(row).over()
+    fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool {
+        let over = || self.read(row, step.contacts).over();
+        self.excursion.is_none() && self.spell.is_none() && !over()
     }
 }
 
@@ -3703,7 +3797,8 @@ impl WindowReading {
 }
 
 impl Window {
-    fn read(&self, row: &[Finite]) -> WindowReading {
+    /// `contacts` hold each relay's contact currents, whose contacts do not move inside a step.
+    fn read(&self, row: &[Finite], contacts: &[Contacts]) -> WindowReading {
         let ground = row[self.gnd].get();
         let mut v = row[self.column].get() - ground;
         if let Role::InputRange {
@@ -3714,7 +3809,14 @@ impl Window {
             v = v.min(row[other].get() - ground);
         }
         let low = self.below.map(|margin| -margin);
-        let high = self.above.map(|ceiling| match ceiling {
+        // A regulator's output has no ceiling over its input while nothing else feeds it.
+        let fed = match &self.role {
+            Role::Between {
+                feed: Some(feed), ..
+            } => v > 0.0 && feed.on(row, contacts),
+            _ => true,
+        };
+        let high = self.above.filter(|_| fed).map(|ceiling| match ceiling {
             Ceiling::OverSupply(margin) => row[self.vcc].get() - ground + margin,
             Ceiling::Fixed(volts) => volts,
         });
