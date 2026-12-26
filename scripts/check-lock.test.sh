@@ -8,18 +8,19 @@
 # CPUs and a light job on all of them, or each build job runs unpinned and says so where
 # taskset is missing or the machine has too few CPUs; a script that frees its slot gets its
 # CPUs back; a nested call skips what it holds, and a quiet call inside a build job exits 2.
-# Five parts run beside those, each with lock files of its own, and alone as
-# `scripts/check-lock.test.sh turns`, `log_lines`, `browsers`, `signals` or `leftovers`. The first
+# Six parts run beside those, each with lock files of its own, and alone as
+# `scripts/check-lock.test.sh turns`, `log_lines`, `browsers`, `signals`, `leftovers` or `settings`. The first
 # proves whose turn a free slot is when two worktrees wait. The second proves the job log, for jobs
 # that end, fail and are killed. The third proves that one browser suite runs at a time, beside
 # builds and light jobs. The fourth proves that a signal ends a job that waits, and that Ctrl-C ends a
 # loop around queue.sh. The fifth proves that what a killed job leaves holds nobody up once its pid
-# is reused.
+# is reused. The sixth proves the cores and the memory limit a computer sets.
 # Each job is a short wait on a file in place of real work. The test takes its own lock files,
 # so it never waits behind a real job.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset CI ORBE_CHECK_LOCK_HELD CARGO_BUILD_JOBS NEXTEST_TEST_THREADS ORBE_VIEWER_PORT ORBE_CHECK_BUILD_SLOTS
+unset ORBE_CHECK_SLOT_CORES ORBE_CHECK_SLOT_MEMORY
 
 work=$(mktemp -d)
 repo=$work/repo
@@ -53,7 +54,7 @@ worktree() {
   cp scripts/queue.sh scripts/site-port.sh "$1/scripts/"
 }
 worktree "$repo"
-export XDG_CACHE_HOME=$work/cache
+export XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$work/config
 log=$XDG_CACHE_HOME/orbe/queue.log
 lock=$work/check-${UID:-$(id -u)}.lock
 
@@ -506,15 +507,135 @@ leftovers() {
     fail "a job ended when its record's folder was removed: $(cat "$work/err.removed")"
 }
 
+# without TOOL DIR: fills DIR with every command on the PATH but TOOL.
+without() {
+  local dir
+  local -a path_dirs
+  mkdir "$2"
+  IFS=: read -ra path_dirs <<<"$PATH"
+  for dir in "${path_dirs[@]}"; do
+    if [[ -d $dir && $dir == /* ]]; then
+      cp -sn "$dir"/* "$2/" 2>/dev/null || true
+    fi
+  done
+  rm -f "$2/$1"
+}
+
+settings() {
+  local a=$work/a conf=$XDG_CONFIG_HOME/orbe/queue.conf q code got name limit
+  # It grows to 150 MB, so a limit that does not hold costs little.
+  local -a big=(bash -c 'head -c 150000000 /dev/zero | tail -c 150000000 >/dev/null; echo survived')
+  worktree "$a"
+  q=$a/scripts/queue.sh
+  mkdir -p "${conf%/*}"
+
+  # The file sets the cores of a slot, and the environment goes before it.
+  echo ORBE_CHECK_SLOT_CORES=1 >"$conf"
+  repo=$a start c1
+  started c1
+  [[ $(cat "$work/env.c1") == "1|1|"* ]] || fail "a slot of one core ran with '$(cat "$work/env.c1")'"
+  if command -v taskset >/dev/null 2>&1 && [[ $(nproc) -ge 2 ]]; then
+    [[ $(cat "$work/cpus.c1") =~ ^[0-9]+$ ]] || fail "a slot of one core ran on CPUs '$(cat "$work/cpus.c1")'"
+  fi
+  stop c1
+  # shellcheck disable=SC2016 # the job expands its own variables
+  got=$(ORBE_CHECK_SLOT_CORES=5000 "$q" bash -c 'echo "$CARGO_BUILD_JOBS|$NEXTEST_TEST_THREADS"' 2>"$work/err.many")
+  [[ $got == "5000|5000" ]] || fail "a slot of 5000 cores ran with '$got'"
+  said many "build slot 1 runs unpinned"
+  code=0
+  ORBE_CHECK_SLOT_CORES=two "$q" true 2>"$work/err.two" || code=$?
+  [[ $code -eq 2 ]] || fail "a wrong number of cores exited $code, not 2"
+
+  # Without systemd-run, a limit changes nothing.
+  echo ORBE_CHECK_SLOT_MEMORY=60M >"$conf"
+  without systemd-run "$work/none"
+  got=$(PATH=$work/none "$q" "${big[@]}" 2>"$work/err.none") || fail "a job without systemd-run failed"
+  [[ $got == survived ]] || fail "a job without systemd-run printed '$got'"
+  if grep -q memory "$work/err.none"; then
+    fail "a job without systemd-run said: $(cat "$work/err.none")"
+  fi
+  # Where systemd-run cannot set the limit, the job runs and says so.
+  printf '#!/bin/sh\nexit 1\n' >"$work/none/systemd-run"
+  chmod +x "$work/none/systemd-run"
+  PATH=$work/none "$q" true 2>"$work/err.refused" || fail "a job whose limit could not be set failed"
+  said refused "runs without its memory limit, since systemd-run could not set 60M"
+
+  "$q" true 2>"$work/err.probe"
+  if grep -q "without its memory limit" "$work/err.probe" || ! command -v systemd-run >/dev/null 2>&1; then
+    echo "scripts/check-lock.test.sh: systemd-run cannot set a memory limit here, so its tests did not run" >&2
+    return 0
+  fi
+  # Over the limit, the whole job ends, and the last line says why.
+  code=0
+  got=$("$q" "${big[@]}" 2>"$work/err.over") || code=$?
+  [[ $code -eq 137 && -z $got ]] || fail "a job over its limit exited $code and printed '$got'"
+  [[ $(grep -vc "runs unpinned" "$work/err.over") == 1 ]] || fail "a job over its limit said: $(cat "$work/err.over")"
+  said over "the memory limit of 60M stopped this build job"
+  # An empty value turns the limit off, and a light job has none.
+  got=$(ORBE_CHECK_SLOT_MEMORY='' "$q" "${big[@]}" 2>/dev/null) || true
+  [[ $got == survived ]] || fail "a job with its limit turned off printed '$got'"
+  got=$("$q" --light "${big[@]}" 2>/dev/null) || true
+  [[ $got == survived ]] || fail "a light job printed '$got'"
+
+  # Under it, the command has its input, folder, arguments, CPUs, slice and exit code as without.
+  mkdir "$work/folder"
+  # shellcheck disable=SC2016 # the job expands its own variables
+  name='read -r line; echo "$line|$PWD|$1|$(taskset -cp $$ 2>/dev/null | sed "s/.*: //")"; sed "s|/[^/]*$||" /proc/self/cgroup; exit 3'
+  for limit in "" 60M; do
+    code=0
+    # shellcheck disable=SC2016 # the argument must arrive as it is
+    (cd "$work/folder" && ORBE_CHECK_SLOT_MEMORY=$limit "$q" bash -c "$name" _ '$HOME ${HOME} %h' <<<input) \
+      >"$work/out.$limit" 2>"$work/err.under" || code=$?
+    [[ $code -eq 3 ]] || fail "a job under the limit '$limit' that exits 3 exited $code"
+    if grep -v "runs unpinned" "$work/err.under"; then
+      fail "a job under the limit '$limit' said that"
+    fi
+  done
+  [[ $(cat /proc/self/cgroup) != */session-*.scope* ]] || sed -i '2,$d' "$work/out." "$work/out.60M"
+  cmp "$work/out." "$work/out.60M" || fail "the limit changed the job: $(cat "$work/out." "$work/out.60M")"
+  code=0
+  "$q" "$work/missing" 2>/dev/null || code=$?
+  [[ $code -eq 127 ]] || fail "a missing command under a limit exited $code, not 127"
+  # A SIGKILL the job sends itself is not the limit's.
+  code=0
+  # shellcheck disable=SC2016 # the job expands its own variable
+  "$q" bash -c 'kill -KILL $$' 2>"$work/err.killed" || code=$?
+  [[ $code -eq 137 ]] || fail "a job that killed itself exited $code, not 137"
+  if grep -q "memory limit" "$work/err.killed"; then
+    fail "a job that killed itself said: $(cat "$work/err.killed")"
+  fi
+
+  if ! command -v python3 >/dev/null 2>&1; then
+    return 0
+  fi
+  # Ctrl-C ends a loop around it, a command that handles Ctrl-C exits as it likes, and a signal to
+  # queue.sh alone ends its command.
+  # shellcheck disable=SC2016 # the loop expands its own variables
+  got=$(SIGNAL=INT READY=$work/ready ended_by bash -c 'for i in 1 2; do
+      "$0" bash -c '\''echo x >>"$READY"; exec sleep 3'\''
+    done' "$q" 2>/dev/null)
+  [[ $got == "signal 2" && $(wc -l <"$work/ready") == 1 ]] || fail "Ctrl-C in a loop under a limit: $got"
+  # shellcheck disable=SC2016 # the job expands its own variables
+  got=$(SIGNAL=INT READY=$work/ready2 ended_by "$q" bash -c 'trap "exit 5" INT
+    touch "$READY"; while :; do sleep 0.1; done' 2>/dev/null)
+  [[ $got == "exit 5" ]] || fail "a job under a limit that handles Ctrl-C ended by $got"
+  for name in TERM HUP KILL; do
+    # shellcheck disable=SC2016 # the job expands its own variables
+    SIGNAL=$name READY=$work/ready.$name ALONE=1 ended_by "$q" bash -c 'trap "touch $READY.gone; exit" TERM
+      touch "$READY"; while :; do sleep 0.1; done' >/dev/null 2>&1
+    wait_for "$work/ready.$name.gone" || fail "SIG$name to queue.sh under a limit left its command running"
+  done
+}
+
 # With a part's name, this run is that part. Without one, it starts all of them beside the rest.
 parts=()
 case ${1:-} in
-  turns | log_lines | browsers | signals | leftovers)
+  turns | log_lines | browsers | signals | leftovers | settings)
     "$1"
     exit 0
     ;;
 esac
-for part in turns log_lines browsers signals leftovers; do
+for part in turns log_lines browsers signals leftovers settings; do
   scripts/check-lock.test.sh "$part" &
   parts+=($!)
   pids+=($!)
@@ -676,14 +797,7 @@ fi
 
 # Without taskset a build job runs unpinned and says so once.
 bin=$work/no-taskset
-mkdir "$bin"
-IFS=: read -ra path_dirs <<<"$PATH"
-for dir in "${path_dirs[@]}"; do
-  if [[ -d $dir && $dir == /* ]]; then
-    cp -sn "$dir"/* "$bin/" 2>/dev/null || true
-  fi
-done
-rm -f "$bin/taskset"
+without taskset "$bin"
 PATH=$bin "$repo/scripts/queue.sh" true 2>"$work/err.no-taskset" ||
   fail "a build job without taskset failed: $(cat "$work/err.no-taskset")"
 said no-taskset "build slot 1 runs unpinned, since taskset is not installed"

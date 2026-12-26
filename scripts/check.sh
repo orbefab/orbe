@@ -51,8 +51,8 @@
 # `full` and `engine-circuits` also need ngspice-42. `full` and `engine-wasm` need rustup with
 # the wasm32-wasip1 target and that wasm-bindgen CLI.
 # Outside CI, each tier runs as a build job of the shared per-user check lock
-# (`scripts/check-lock.sh`), with 4 cargo jobs and 4 nextest threads unless `CARGO_BUILD_JOBS` or
-# `NEXTEST_TEST_THREADS` is set. `viewer` and `web` hold no slot themselves. Each script they run
+# (`scripts/check-lock.sh`), with 4 cargo jobs and 4 nextest threads unless the computer sets
+# another number of cores there, or `CARGO_BUILD_JOBS` or `NEXTEST_TEST_THREADS` is set. `viewer` and `web` hold no slot themselves. Each script they run
 # takes one to build and frees it before it drives a browser.
 # Before a push, run `lint` and the tests of the crates you changed once. `fast`, `rust`, `web`
 # and `full` repeat what CI runs, so run them only to chase a CI failure or where CI cannot.
