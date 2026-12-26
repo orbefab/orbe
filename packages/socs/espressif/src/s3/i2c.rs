@@ -243,8 +243,7 @@ pub(crate) struct I2c {
     /// The level SCL and SDA last read, and the tick that level began. Both idle
     /// released, so a high line is not an edge at the first sample.
     seen: [(bool, Tick); 2],
-    /// The transfer runs as records, on a pair of pads the host armed. It moves no pad unless
-    /// `follows` is set.
+    /// The transfer runs as records, on a pair of pads the host armed, and moves no pad.
     records: bool,
     /// The level this master puts on SCL while it runs as records.
     scl_out: bool,
@@ -267,11 +266,6 @@ pub(crate) struct I2c {
     target_due: Option<(Tick, bool)>,
     /// The line edges since the last record.
     edges: Vec<OutEdge>,
-    /// Nothing feeds the pull-ups of a bus of records, as the host last said.
-    pub(crate) unfed: bool,
-    /// The pads follow this master on a bus of records, from a START it makes while `unfed` to the
-    /// next stop it makes, which leaves each target idle on its pins.
-    follows: bool,
 }
 
 /// The lengths a transfer runs with, in cycles of the I2C clock, each the length the hardware
@@ -525,19 +519,7 @@ impl I2c {
             target_low: false,
             target_due: None,
             edges: Vec::new(),
-            unfed: false,
-            follows: false,
         }
-    }
-
-    /// Puts port `port` back to its reset values. What the host says of its supply stays, and
-    /// pads that follow a transfer do so until a stop, since a target may still be inside it.
-    pub(crate) fn reset(&mut self, port: usize) {
-        *self = I2c {
-            unfed: self.unfed,
-            follows: self.follows,
-            ..I2c::new(port)
-        };
     }
 
     /// The end of the first record not reported yet.
@@ -1049,9 +1031,7 @@ impl I2c {
     }
 
     /// Puts `level` on `signal` at `at`. A move of a netted pad's drive waits for its halt, and
-    /// any other takes effect at once. On a bus of records the pads stay let go while its
-    /// pull-ups are fed. With no supply behind them each low pulls their rail down, so a transfer
-    /// that starts there moves the pads too, and this master reads the line that is left.
+    /// any other takes effect at once.
     fn drive(&mut self, at: Tick, signal: u16, level: bool, gpio: &mut Gpio) {
         if self.records {
             self.land_target(at);
@@ -1061,11 +1041,7 @@ impl I2c {
             } else if signal == self.scl {
                 self.scl_out = level;
             }
-            if self.follows && gpio.moves(signal, level) {
-                self.moved = Some((at, signal, level));
-            } else {
-                self.note_lines(before, at, 0);
-            }
+            self.note_lines(before, at, 0);
             return;
         }
         if signal == self.sda {
@@ -1154,7 +1130,6 @@ impl I2c {
         match run.phase {
             Phase::Start(Edge::Sda) => {
                 self.busy = true;
-                self.follows |= self.unfed;
                 self.drive(at, self.sda, false, gpio);
                 if self.records {
                     self.pending_start = true;
@@ -1262,7 +1237,6 @@ impl I2c {
             }
             Phase::Stop { released: false } => {
                 self.drive(at, self.sda, true, gpio);
-                self.follows = false;
                 if self.records {
                     self.emit(at, I2cOp::Stop);
                 }

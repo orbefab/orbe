@@ -60,8 +60,6 @@ pub struct Bridge {
     strong_pull_up: Vec<bool>,
     /// The levels it last took, in watch order. Empty before the power-on input.
     levels: Vec<bool>,
-    /// The watch that reads high while the pull-ups of the armed I2C buses have a supply.
-    fed: Option<usize>,
     /// Completed serial frames from before a `CHIP_PU` reset that `deliver` has not drained yet.
     archived_frames: VecDeque<Frame>,
     /// Notes recorded before a `CHIP_PU` reset.
@@ -105,7 +103,6 @@ impl Clone for Bridge {
             pulled_down: self.pulled_down.clone(),
             strong_pull_up: self.strong_pull_up.clone(),
             levels: self.levels.clone(),
-            fed: self.fed,
             archived_frames: self.archived_frames.clone(),
             archived_notes: self.archived_notes.clone(),
             fault: self.fault,
@@ -132,7 +129,6 @@ impl Clone for Bridge {
             pulled_down,
             strong_pull_up,
             levels,
-            fed,
             archived_frames,
             archived_notes,
             fault,
@@ -155,7 +151,6 @@ impl Clone for Bridge {
         pulled_down.clone_from(&source.pulled_down);
         strong_pull_up.clone_from(&source.strong_pull_up);
         levels.clone_from(&source.levels);
-        *fed = source.fed;
         archived_frames.clone_from(&source.archived_frames);
         archived_notes.clone_from(&source.archived_notes);
         *fault = source.fault;
@@ -244,7 +239,6 @@ impl Bridge {
             strong_pull_up: vec![false; gpios.len()],
             gpios,
             levels: Vec::new(),
-            fed: None,
             archived_frames: VecDeque::new(),
             archived_notes: Vec::new(),
             fault: None,
@@ -543,15 +537,13 @@ impl Bridge {
     }
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
-    /// as records, held to `hold`, as [`Esp32s3::hold_i2c`] says. `fed` is the watch that reads
-    /// high while their pull-ups have a supply, `None` where they always do.
-    pub fn hold_i2c(&mut self, buses: &[(usize, usize)], hold: mcu::I2cHold, fed: Option<usize>) {
+    /// as records, held to `hold`, as [`Esp32s3::hold_i2c`] says.
+    pub fn hold_i2c(&mut self, buses: &[(usize, usize)], hold: mcu::I2cHold) {
         let pads = buses
             .iter()
             .map(|&(scl, sda)| (self.gpios[scl], self.gpios[sda]))
             .collect();
         self.chip.hold_i2c(pads, hold);
-        self.fed = fed;
     }
 
     /// The `SCL` and `SDA` outputs of each bus [`Bridge::hold_i2c`] armed.
@@ -844,15 +836,14 @@ impl Mcu for Bridge {
     /// Its GPIOs' levels, in watch order, followed by the optional supply watch (high once
     /// `VCC - GND` reaches [`OPERATING_SUPPLY_MIN_V`](super::OPERATING_SUPPLY_MIN_V), low at or
     /// below [`MIN_SUPPLY_V`](super::MIN_SUPPLY_V)) and optional `CHIP_PU` watch (high above
-    /// `0.75 * VDD`, low below `0.25 * VDD`), then the watch [`Bridge::hold_i2c`] names.
+    /// `0.75 * VDD`, low below `0.25 * VDD`).
     fn input(&mut self, at: Time, levels: &[bool]) {
         debug_assert!(
-            levels.len() >= self.gpios.len() && levels.len() <= self.gpios.len() + 3,
-            "expected one watch per GPIO plus optional supply, CHIP_PU and I2C supply watches"
+            levels.len() >= self.gpios.len() && levels.len() <= self.gpios.len() + 2,
+            "expected one watch per GPIO plus optional supply and CHIP_PU watches"
         );
         let powered = levels.get(self.gpios.len()).copied().unwrap_or(true);
-        let chip_pu = Some(self.gpios.len() + 1).filter(|&k| self.fed != Some(k));
-        let chip_pu = (chip_pu.and_then(|k| levels.get(k)).copied()).unwrap_or(true);
+        let chip_pu = levels.get(self.gpios.len() + 1).copied().unwrap_or(true);
         let gpio_levels = &levels[..self.gpios.len()];
         match (self.power, powered, chip_pu) {
             (Power::Init, true, true) => {
@@ -981,9 +972,6 @@ impl Mcu for Bridge {
             (Power::Restarted { .. }, _, _) => {}
         }
         self.hold_load(at);
-        if let Some(fed) = self.fed {
-            self.chip.feed_i2c(levels[fed]);
-        }
         self.levels = levels.to_vec();
     }
 
