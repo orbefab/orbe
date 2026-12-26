@@ -178,7 +178,7 @@ pub struct Sent {
     pub end: u64,
 }
 
-/// MSPIM shifter. The half-period is snapshotted when the bit boundary arrives.
+/// MSPIM shifter. Each clock edge is a baud tick.
 #[derive(Debug, Clone, Copy)]
 struct MspimSh {
     byte: u8,
@@ -186,7 +186,6 @@ struct MspimSh {
     bit: u8,
     /// 0 waits for the bit boundary. 1 is the leading edge. 2 is the trailing edge.
     phase: u8,
-    half: u64,
     cpha: bool,
     cpol: bool,
     lsb: bool,
@@ -746,7 +745,7 @@ impl Usart {
         }
         if let Some(high) = self.pending_ubrrh.take() {
             self.apply_ubrrh(high, cycle);
-            if self.tx.is_some() || !matches!(self.rx, Rx::Hunt) {
+            if self.tx.is_some() || self.mspim_sh.is_some() || !matches!(self.rx, Rx::Hunt) {
                 self.resync(cycle, mux, ctx);
             }
         }
@@ -1087,6 +1086,15 @@ impl Usart {
     }
 
     fn resync_tx(&mut self, now: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
+        if let Some(sh) = &self.mspim_sh {
+            // What was due by `now` has fired. The byte waits for an even tick to start.
+            self.next_tx = if sh.phase == 0 {
+                self.next_even_tick(now + 1)
+            } else {
+                self.first_tick_at_or_after(now + 1).0
+            };
+            return;
+        }
         let Some(live) = self.tx else {
             self.next_tx = u64::MAX;
             return;
@@ -1257,7 +1265,6 @@ impl Usart {
             rx: 0,
             bit: 0,
             phase: 0,
-            half: 1,
             cpha: self.ucsrc & 0x02 != 0,
             cpol: self.ucsrc & 0x01 != 0,
             lsb: self.ucsrc & 0x04 != 0,
@@ -1272,13 +1279,11 @@ impl Usart {
     }
 
     fn begin_mspim(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
-        let half = self.reg_period().max(1);
         let (cpha, cpol) = {
             let Some(sh) = self.mspim_sh.as_mut() else {
                 self.next_tx = u64::MAX;
                 return;
             };
-            sh.half = half;
             sh.phase = 1;
             (sh.cpha, sh.cpol)
         };
@@ -1286,7 +1291,7 @@ impl Usart {
             self.present_mspim(0, at, mux, ctx);
         }
         self.drive_xck(cpol, at, mux, ctx);
-        self.next_tx = at + half;
+        self.next_tx = at + self.reg_period();
     }
 
     fn fire_mspim(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
@@ -1298,9 +1303,10 @@ impl Usart {
             self.begin_mspim(at, mux, ctx);
             return;
         }
-        let (half, cpha, cpol, lsb, bit) = {
+        let half = self.reg_period();
+        let (cpha, cpol, lsb, bit) = {
             let sh = self.mspim_sh.as_ref().unwrap();
-            (sh.half.max(1), sh.cpha, sh.cpol, sh.lsb, sh.bit)
+            (sh.cpha, sh.cpol, sh.lsb, sh.bit)
         };
         if phase == 1 {
             if cpha {
@@ -1368,15 +1374,10 @@ impl Usart {
                 sh.phase = 1;
             }
             self.mspim_miso = pop_front(&mut self.host_q);
-            let (cpha, half) = self
-                .mspim_sh
-                .as_ref()
-                .map(|sh| (sh.cpha, sh.half.max(1)))
-                .unwrap_or((false, 1));
-            if !cpha {
+            if self.mspim_sh.as_ref().is_some_and(|sh| !sh.cpha) {
                 self.present_mspim(0, at, mux, ctx);
             }
-            self.next_tx = at + half;
+            self.next_tx = at + self.reg_period();
             return;
         }
         self.mspim_sh = None;

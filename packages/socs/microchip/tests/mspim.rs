@@ -357,3 +357,45 @@ fn rxc_txc_and_udre_use_the_usart_vectors() {
     udre.run_until(end1 + 16);
     assert_eq!(udre.pc(), 0x0026);
 }
+
+/// Stores 0xA5 to `UDR0`, then `value` to `reg` inside the byte. Returns the chip, the cycle the
+/// `UDR0` store retires, and the one the second store does.
+fn store_mid_byte(ubrr: u16, reg: u16, value: u8) -> (Cpu, u64, u64) {
+    let mut cpu = Cpu::new();
+    arm(&mut cpu, ubrr, UMSEL, (1 << 1) | (1 << 4));
+    let retire = cpu.cycles() + 3;
+    let mut words = transfer(0xA5);
+    words.pop();
+    words.extend([0; 100]);
+    words.push(ldi(16, u16::from(value)));
+    words.extend(sts(16, reg));
+    words.push(spin());
+    cpu.load_words(&words);
+    (cpu, retire, retire + 103)
+}
+
+/// §20.11.5, which §21.8.5 keeps for this mode. A `UBRR0L` store reloads the baud counter at once,
+/// so the byte's next clock edge comes a full new period after it, and the byte goes on. A
+/// `UBRR0H` store takes effect from the next edge.
+#[test]
+fn a_baud_store_inside_a_byte_moves_its_clock_and_does_not_stop_it() {
+    for (reg, value, half) in [(UBRR0L, 20, 21), (UBRR0L, 6, 7), (UBRR0H, 1, 277)] {
+        let (mut cpu, retire, store) = store_mid_byte(20, reg, value);
+        cpu.run_until(20_000);
+        let (xck, _) = pin_edges(&mut cpu);
+        let mut want = expect_frame(retire, 20, false, false, false, 0xA5).xck;
+        let next = want.iter().position(|&(_, at)| at > store).unwrap();
+        assert!(next > 0 && next < 16);
+        let first = if reg == UBRR0L {
+            store + half
+        } else {
+            want[next].1
+        };
+        for (k, edge) in want[next..].iter_mut().enumerate() {
+            edge.1 = first + half * k as u64;
+        }
+        assert_eq!(xck, want, "{reg:#x} = {value}");
+        assert_eq!(cpu.peek(UCSR0A) & (TXC | RXC), TXC | RXC);
+        assert_eq!(cpu.take(Channel::Usart0), Some((0xA5, want[15].1)));
+    }
+}
