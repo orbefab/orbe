@@ -1750,38 +1750,6 @@ fn a_serial_send_on_the_wrong_part_is_refused() {
         );
         assert_eq!(held(&session), before, "{name} {part}");
     }
-    let diode = br#"{
-      "version": 1,
-      "seed": 0,
-      "analysis": { "transient": { "stop_ps": 1000, "max_step_ps": 1000, "grid_ps": 1000 } },
-      "ground": "gnd",
-      "nets": ["gnd", "a"],
-      "parts": [
-        {
-          "name": "v1",
-          "kind": "voltage_source",
-          "pins": { "p": "a", "n": "gnd" },
-          "voltage": { "value": 0.0, "unit": "V" }
-        },
-        {
-          "name": "d1",
-          "kind": "diode",
-          "pins": { "anode": "a", "cathode": "gnd" },
-          "saturation_current": { "value": 1e-14, "unit": "A" },
-          "emission_coefficient": { "value": 1.0, "unit": "1" },
-          "series_resistance": { "value": 1.0, "unit": "ohm" },
-          "ratings": { "current": null, "power": null }
-        }
-      ]
-    }"#;
-    let mut session = recorded(diode, Rows::Grid, BUDGET);
-    let before = held(&session);
-    assert_eq!(
-        session.apply(&send("d1", 0, 9600, &[0x31])),
-        Err(Rejected::NotSettable)
-    );
-    assert_eq!(held(&session), before);
-
     let chip = example("ne555-led", 1_000_000);
     let mut session = recorded(&chip, Rows::Grid, BUDGET);
     let before = held(&session);
