@@ -28,8 +28,10 @@
 //! while the rail its regulator's input can give, as solved now, puts the line over the master's
 //! own threshold. An ATmega328P and an ESP32 read the line high only then, and an ATmega328P that
 //! waits for `SCL` holds `SDA` as it does on its edges. A transfer an ESP32-S3 starts while the
-//! form is at or below 0 moves its pads too, up to its STOP, so its lows load the rail as on its
-//! edges and it reads the line that is left. A target reads its supply as solved, as ever.
+//! form is at or below 0 moves its pads up to its STOP, as a bus on its edges does, so its lows
+//! load the rail and it reads the line that is left. A target reads its supply as solved, as ever,
+//! and an ESP32-S3 reads each target's too, since a target that loses it forgets the byte it was
+//! in and lets go of `SDA`.
 //!
 //! A bus that runs as records still gets the edge check's verdict. Each record carries the
 //! level changes a pin-level bus would have made on SCL and SDA, at their times, and the run
@@ -47,6 +49,7 @@
 //! the pads. Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only
 //! while its hardware runs it.
 
+use orbe_espressif::s3::I2cWatches;
 use orbe_mcu::I2cHold;
 
 use super::Mcu;
@@ -139,19 +142,37 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         if armed.is_empty() {
             continue;
         }
+        let supplies: Vec<(u8, Watch)> = (actives.iter())
+            .filter(|other| {
+                (armed.iter()).any(|&(scl, sda)| {
+                    let nets = [scl, sda].map(|o| actives[k].outputs[o].pin);
+                    (other.takes.i2c).is_some_and(|take| [take.scl, take.sda] == nets)
+                })
+            })
+            .filter_map(|other| Some((other.core.i2c_bus()?, other)))
+            .flat_map(|(bus, other)| {
+                (bus.power.iter()).map(move |&w| (bus.address, other.watches[w].clone()))
+            })
+            .collect();
         let chip = &mut actives[k];
         let mut fed: Vec<(usize, Signal)> = feeds.iter().filter_map(|f| f.lifts(chip)).collect();
-        // An ESP32-S3 takes the forms as one watch of its own, after its others.
-        let own = chip.watches.len();
-        if let Core::Mcu(Mcu::Esp32s3(_)) = &chip.core
-            && let Some((_, first)) = fed.pop()
-        {
-            chip.watches.push(Watch {
-                rise: first.clone(),
-                fall: first,
-                gate: Some(fed.drain(..).map(|(_, signal)| signal).collect()),
-                guaranteed: None,
-            });
+        // An ESP32-S3 takes them after its own watches: each target's supply, and then the forms as
+        // one watch.
+        let first = chip.watches.len();
+        let mut targets = Vec::new();
+        if let Core::Mcu(Mcu::Esp32s3(_)) = &chip.core {
+            for (address, supply) in supplies {
+                targets.push(address);
+                chip.watches.push(supply);
+            }
+            if let Some((_, form)) = fed.pop() {
+                chip.watches.push(Watch {
+                    rise: form.clone(),
+                    fall: form,
+                    gate: Some(fed.drain(..).map(|(_, signal)| signal).collect()),
+                    guaranteed: None,
+                });
+            }
         }
         for (watch, signal) in fed {
             (chip.watches[watch].gate.get_or_insert_default()).push(signal);
@@ -160,8 +181,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             Core::Mcu(Mcu::Atmega328p(host)) => host.mcu.hold_i2c(HOLD),
             Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD),
             Core::Mcu(Mcu::Esp32s3(host)) => {
-                let fed = (chip.watches.len() > own).then_some(own);
-                host.mcu.hold_i2c(&armed, HOLD, fed);
+                (host.mcu).hold_i2c(&armed, HOLD, I2cWatches { first, targets });
             }
             _ => unreachable!("only a master has an I2C bus"),
         }

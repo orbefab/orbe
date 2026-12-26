@@ -264,7 +264,7 @@ fn devkitc_switched(initial: &str, events: &[(u64, &str)], stop_us: u64) -> (Vec
 }
 
 /// An ESP32-S3's transfer waits on a module with no supply, and the supply comes up at a
-/// picosecond inside a tick of the chip. Nothing the chip does there may land before it.
+/// picosecond inside a tick of the chip.
 #[test]
 fn a_supply_that_comes_up_inside_a_transfer_leaves_an_esp32s3_running() {
     for at in [119_580_000_100, 121_000_000_900, 122_345_678_901] {
@@ -278,7 +278,7 @@ fn a_supply_that_comes_up_inside_a_transfer_leaves_an_esp32s3_running() {
 /// sketch gets errors and runs on.
 #[test]
 fn a_supply_lost_while_an_esp32s3_draws_gives_the_sketch_errors() {
-    let (ended, lit) = devkitc_switched("closed", &[(105_000_000_000, "open")], 230_000);
+    let (ended, lit) = devkitc_switched("closed", &[(130_000_000_000, "open")], 230_000);
     assert_eq!(ended, [""; 0]);
     assert!(!lit);
 }

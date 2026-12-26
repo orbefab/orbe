@@ -84,7 +84,7 @@ use soc::{Ending, Soc};
 use timers::{Action, Watchdogs};
 
 pub use boot::Segment;
-pub use bridge::{Bridge, PINS};
+pub use bridge::{Bridge, I2cWatches, PINS};
 pub use clock::{TICK_HZ, Tick};
 pub use cores::CoreId;
 pub use draw::{Load, Modulation, Speed};
@@ -1544,17 +1544,27 @@ impl Esp32s3 {
     }
 
     /// Arms the I2C buses on `pads`, each a pair of `SCL` and `SDA` GPIO numbers, to run as
-    /// records, held to `hold`. A transfer a port starts on one of those pairs sends each bus event
-    /// a target acts on as a record, and moves no pad while the bus is fed, as
-    /// [`Esp32s3::feed_i2c`] says. A chip reset keeps the arming.
+    /// records, held to `hold`. What a port starts on one of those pairs moves no pad while they
+    /// are fed, as [`Esp32s3::feed_i2c`] says, and sends each bus event a target acts on as a
+    /// record. A chip reset keeps the arming.
     pub fn hold_i2c(&mut self, pads: Vec<(u8, u8)>, hold: orbe_mcu::I2cHold) {
-        self.soc.i2c_armed = Some(Box::new(i2c::Armed { pads, hold }));
+        let fed = true;
+        self.soc.i2c_armed = Some(Box::new(i2c::Armed { pads, hold, fed }));
     }
 
-    /// Says whether the pull-ups of the armed I2C buses have a supply from now on.
+    /// Says whether the pull-ups of the armed I2C buses have a supply from now on. What a port
+    /// starts while they have none moves its pads.
     pub fn feed_i2c(&mut self, fed: bool) {
+        if let Some(armed) = &mut self.soc.i2c_armed {
+            armed.fed = fed;
+        }
+    }
+
+    /// The I2C target at `address`, or at the other address its address pin picks, lost its supply
+    /// at `at`.
+    pub fn lose_i2c_target(&mut self, at: Tick, address: u8) {
         for port in &mut self.soc.i2c {
-            port.unfed = !fed;
+            port.lose_target(at, address);
         }
     }
 
@@ -1576,9 +1586,7 @@ impl Esp32s3 {
     pub(crate) fn take_i2c(&mut self) -> Vec<(usize, Option<u8>, Option<u8>, i2c::Out)> {
         let mut all = Vec::new();
         for port in 0..2 {
-            let (scl, sda) = self.soc.i2c[port].signals();
-            let scl = self.soc.gpio.routed(scl);
-            let sda = self.soc.gpio.routed(sda);
+            let [scl, sda] = self.soc.i2c[port].pads();
             for out in self.soc.i2c[port].take_records() {
                 all.push((port, scl, sda, out));
             }

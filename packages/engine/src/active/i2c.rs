@@ -420,6 +420,7 @@ impl Engine {
         if reset {
             if !self.in_reset {
                 self.phase = Phase::Idle;
+                self.rec = Rec::Idle;
                 self.release_on_fall = false;
                 self.release_anyway(at);
             }
@@ -884,6 +885,23 @@ mod tests {
             assert_eq!(pins.engine.take_ops(at, &ops, &mut pins.dev), None);
         }
         assert_eq!(pins.dev.events, [Ev::Held(Talk::Address)]);
+    }
+
+    /// A target that loses its supply in a transfer of records forgets it, also when the supply is
+    /// back before the next record.
+    #[test]
+    fn a_power_cycle_ends_a_transfer_of_records() {
+        let mut pins = Pins::new(false);
+        let at = Time::from_ps(1);
+        let read = [I2cOp::Start, I2cOp::Write(0x15 << 1 | 1)];
+        assert_eq!(pins.engine.take_ops(at, &read, &mut pins.dev), Some(0));
+        for off in [true, false] {
+            pins.off = off;
+            pins.set(true, true);
+        }
+        let more = [I2cOp::MasterAck(true), I2cOp::Read];
+        assert_eq!(pins.engine.take_ops(at, &more, &mut pins.dev), None);
+        assert_eq!(pins.dev.events, [Ev::StartRead]);
     }
 
     struct Step {

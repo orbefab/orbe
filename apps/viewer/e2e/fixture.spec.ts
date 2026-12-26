@@ -88,6 +88,14 @@ async function still(page: Page) {
   if (settled.calm < 5) throw new Error(`the camera still moved after ${settled.frames} frames: ${JSON.stringify(settled.now)}`);
 }
 
+/** The camera holds still, so a press lands where the test aims it. A pointer that moved while it
+ * held btn1 turned the camera too, and that turn eases out over many frames after the lift.
+ * `viewSettled` sees only the view offset, and draws the frames that show the pose. */
+async function cameraAtRest(page: Page) {
+  await still(page);
+  await viewSettled(page);
+}
+
 async function toggleView(page: Page, type: string) {
   await page.keyboard.press("t");
   await page.waitForFunction((type) => {
@@ -637,7 +645,7 @@ test.describe("viewer page", () => {
     });
 
     // Each test ends with btn1 up. A click may have opened a card, which moves the picture.
-    test.beforeEach(() => viewSettled(opened.page));
+    test.beforeEach(() => cameraAtRest(opened.page));
 
     test.afterAll(async () => {
       await opened?.context.close();
@@ -722,7 +730,7 @@ test.describe("viewer page", () => {
     });
 
     // Each test ends with btn1 up. A click may have opened a card, which moves the picture.
-    test.beforeEach(() => viewSettled(opened.page));
+    test.beforeEach(() => cameraAtRest(opened.page));
 
     test.afterAll(async () => {
       await opened?.context.close();
