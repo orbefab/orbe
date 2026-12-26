@@ -1430,8 +1430,9 @@ impl Usart {
         }
     }
 
+    /// Table 14-10. `UMSEL` hands the pin to `XCK`, whatever `TXEN` holds.
     fn sync_xck(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
-        let want = self.mspim() && self.ucsrb & TXEN != 0;
+        let want = self.mspim();
         if want && self.mspim_sh.is_none() {
             self.drive_xck(self.ucsrc & 0x01 != 0, at, mux, ctx);
         } else if !want && self.xck_on {

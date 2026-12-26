@@ -81,9 +81,8 @@ fn transfer(byte: u8) -> Vec<u16> {
     words
 }
 
-/// Table 21-1 and the even baud tick. XCK idles at `UCPOL` and is already
-/// low when `DDR` drives `PORT` 0, so the idle drive at the boundary is an
-/// edge only when `UCPOL` is 1. TXD idles high after `TXEN` (§20.6.1, kept
+/// Table 21-1 and the even baud tick. XCK idles at `UCPOL` from the `UCSRC`
+/// store on, so its first edge is the leading one. TXD idles high after `TXEN` (§20.6.1, kept
 /// for MSPIM by §21.2).
 fn expect_frame(retire: u64, ubrr: u16, cpol: bool, cpha: bool, lsb: bool, byte: u8) -> Frame {
     let half = u64::from(ubrr) + 1;
@@ -93,7 +92,7 @@ fn expect_frame(retire: u64, ubrr: u16, cpol: bool, cpha: bool, lsb: bool, byte:
     }
     let boundary = tick * half;
     let idle = if cpol { Level::High } else { Level::Low };
-    let mut xck_now = Level::Low;
+    let mut xck_now = idle;
     let mut mosi_now = Level::High;
     let mut xck = Vec::new();
     let mut mosi = Vec::new();
@@ -111,7 +110,6 @@ fn expect_frame(retire: u64, ubrr: u16, cpol: bool, cpha: bool, lsb: bool, byte:
             Level::Low
         }
     };
-    note(&mut xck, &mut xck_now, idle, boundary);
     if !cpha {
         note(&mut mosi, &mut mosi_now, bit(0), boundary);
     }
@@ -411,4 +409,25 @@ fn txen_cleared_inside_a_byte_releases_txd_after_it() {
     let (xck, mosi) = pin_edges(&mut cpu);
     assert_eq!((xck, mosi), (want.xck, want.mosi));
     assert_eq!(cpu.take(Channel::Usart0), Some((0xA5, want.end)));
+}
+
+/// Table 14-10: `UMSEL` hands `PD4` to `XCK`, whatever `TXEN` holds. With `UCPOL` 1 it idles high
+/// (Table 21-2) from the `UCSR0C` store on, in either order of the two stores.
+#[test]
+fn xck_idles_at_ucpol_in_either_store_order() {
+    let ucsrc = (UCSR0C, UMSEL | UCPOL);
+    let ucsrb = (UCSR0B, TXEN);
+    for (stores, at) in [([ucsrc, ucsrb], 3), ([ucsrb, ucsrc], 6)] {
+        let mut cpu = Cpu::new();
+        cpu.poke(DDRD, 1 << 4);
+        let mut words = vec![];
+        for (reg, value) in stores {
+            words.push(ldi(16, u16::from(value)));
+            words.extend(sts(16, reg));
+        }
+        words.push(spin());
+        cpu.load_words(&words);
+        cpu.run_until(100);
+        assert_eq!(pin_edges(&mut cpu).0.last(), Some(&(Level::High, at)));
+    }
 }
