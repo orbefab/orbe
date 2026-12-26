@@ -175,6 +175,26 @@ test.describe("knob", () => {
     await page.mouse.up();
   });
 
+  test("a camera glide that a hand on the knob stops goes on once the hand is gone, with nothing else to draw", async () => {
+    const drawn = () => page.evaluate(() => window.orbeViewer.get().gl.info.render.frame as number);
+    const top = await knobTop();
+    await page.mouse.move(100, 120);
+    await page.mouse.down();
+    await page.mouse.move(103, 120);
+    await page.mouse.move(125, 122);
+    await page.mouse.up();
+    await page.mouse.move(top.x, top.y);
+    await page.mouse.down();
+    // Under the hand the camera stands, and the page stops drawing.
+    let last = -1;
+    await expect.poll(async () => { const was = last; last = await drawn(); return last - was; }, { intervals: [500] }).toBe(0);
+    const held = await cameraOf(page);
+    // The window losing focus ends the drag, and changes nothing the page shows.
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect.poll(async () => moved(held, await cameraOf(page))).toBeGreaterThan(1);
+    await page.mouse.up();
+  });
+
   test("a position out of range goes to the session and shows its exact reply, as orbe set does", async () => {
     const from = sets.length;
     const field = page.locator(FIELD);

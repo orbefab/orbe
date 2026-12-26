@@ -1,5 +1,5 @@
-//! Builds the viewer page into `orbe` when `apps/viewer/dist` holds one, so `orbe show` serves
-//! it with nothing else installed. Without it, `orbe` builds with no page, and `show` says how
+//! Builds the viewer page into `orbe` when `apps/viewer/dist` holds one, so a session serves
+//! it with nothing else installed. Without it, `orbe` builds with no page, and `orbe open --headed` says how
 //! to build one. Building the page needs Node, which `cargo build` never runs.
 //! Also writes one test function per Block folder under `blocks/` into `OUT_DIR/block_tests.rs`,
 //! so `tests/test_command.rs` runs every Block in parallel under nextest.

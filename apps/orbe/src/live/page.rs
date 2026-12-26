@@ -1,4 +1,4 @@
-//! The viewer page `show` serves: the one built into this `orbe`, or a built page's folder that
+//! The viewer page a session serves: the one built into this `orbe`, or a built page's folder that
 //! `ORBE_VIEWER_DIR` names.
 
 use std::borrow::Cow;

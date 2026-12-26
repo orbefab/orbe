@@ -282,13 +282,14 @@ async function sceneFacts(): Promise<Record<string, string>> {
 
 let cachedSummaries: ReadonlyMap<string, string | undefined> | undefined;
 
-/** Each Block's summary, from `orbe blocks --json`, which reads the registry this build wrote. */
+/** Each Block's summary, from `orbe search --json`, which reads the registry this build wrote. */
 function summaries(): ReadonlyMap<string, string | undefined> {
   if (cachedSummaries !== undefined) return cachedSummaries;
-  const envelope = orbeJson(process.env.ORBE ?? "", ["blocks"]) as {
-    data?: { blocks?: { id: string; description?: string }[] };
+  const envelope = orbeJson(process.env.ORBE ?? "", ["search"]) as {
+    data?: { groups?: { category: string; items: { id: string; description?: string }[] }[] };
   };
-  cachedSummaries = new Map((envelope.data?.blocks ?? []).map((row) => [row.id, row.description]));
+  const blocks = envelope.data?.groups?.find((group) => group.category === "blocks")?.items ?? [];
+  cachedSummaries = new Map(blocks.map((row) => [row.id, row.description]));
   return cachedSummaries;
 }
 
@@ -506,7 +507,8 @@ test.describe("docs", () => {
       "X-Orbe-Env",
       "linux, macos, windows or other",
       "x86_64, aarch64 or other",
-      "add, search, part, blocks or other",
+      "add, search, part or other",
+      "orbe 1.1.0 and older also send blocks",
       "claude, codex, gemini, cursor, copilot, opencode, other or none",
       "X-Orbe-Count",
       "It reads no IP address and keeps no ID.",

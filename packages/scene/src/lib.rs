@@ -200,46 +200,42 @@ pub fn view(files: &Files, scene: &Path) -> Result<View, Vec<Diagnostic>> {
     Ok(circuit::view_only(&project))
 }
 
-/// [`read`], then on a scene that reads, its warnings and the lint rules' warnings, sorted by
-/// file, line and column. Otherwise `read`'s errors.
-pub fn lint(files: &Files, scene: &Path) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    compile(files, scene, true, None).map(|(_, warnings)| warnings)
-}
-
-/// What a scene gives when the only thing that stops it is firmware not built yet: the wiring
-/// reads, with each chip whose firmware is missing left out.
-pub struct Unbuilt {
-    /// The `firmware_missing` errors.
+/// What a scene gives once its files read and its wiring makes a netlist.
+pub struct Checked {
+    /// What still stops it: firmware not built yet, or `scene.two_supplies`.
     pub errors: Vec<Diagnostic>,
-    /// The netlist, with each such chip left out.
+    /// The netlist, with each chip whose firmware is missing left out.
     pub netlist: Netlist,
-    /// The lint warnings of every rule but [`Unbuilt::skipped`]'s.
+    /// The netlist's warnings and those of every lint rule but [`Checked::skipped`]'s, sorted by
+    /// file, line and column.
     pub warnings: Vec<Diagnostic>,
     /// The codes of the lint rules that read the chips, which wait for the firmware.
     pub skipped: &'static [&'static str],
 }
 
-/// [`lint`], except that a scene whose only errors are `firmware_missing` still lints, as
-/// [`Unbuilt`] says. Any other error is `Err`, as `lint` gives it.
-pub fn lint_unbuilt(
-    files: &Files,
-    scene: &Path,
-) -> Result<Result<Vec<Diagnostic>, Unbuilt>, Vec<Diagnostic>> {
+/// What `orbe check` prints of a scene: [`read`]'s errors, and on a scene that gives a netlist
+/// its warnings and the lint rules' too, as [`Checked`] says.
+pub fn check(files: &Files, scene: &Path) -> Result<Checked, Vec<Diagnostic>> {
     match compile(files, scene, true, None) {
-        Ok((_, warnings)) => Ok(Ok(warnings)),
-        Err(errors) if only_firmware(&errors) => past_firmware(files, scene, true)
-            .map(Err)
-            .map_err(|_| errors),
+        Ok((netlist, warnings)) => Ok(Checked {
+            errors: netlist.two_supplies.clone(),
+            netlist,
+            warnings,
+            skipped: &[],
+        }),
+        Err(errors) if only_firmware(&errors) => {
+            past_firmware(files, scene, true).map_err(|_| errors)
+        }
         Err(errors) => Err(errors),
     }
 }
 
 /// [`read`], except that a scene whose only errors are `firmware_missing` still gives its
-/// netlist, as [`Unbuilt`] says.
+/// netlist, as [`Checked`] says.
 pub fn read_unbuilt(
     files: &Files,
     scene: &Path,
-) -> Result<Result<Netlist, Unbuilt>, Vec<Diagnostic>> {
+) -> Result<Result<Netlist, Checked>, Vec<Diagnostic>> {
     match compile(files, scene, false, None) {
         Ok((netlist, _)) => Ok(Ok(netlist)),
         Err(errors) if only_firmware(&errors) => past_firmware(files, scene, false)
@@ -254,7 +250,7 @@ fn only_firmware(errors: &[Diagnostic]) -> bool {
 }
 
 /// The scene read again with each missing firmware's chip left out.
-fn past_firmware(files: &Files, scene: &Path, lint: bool) -> Result<Unbuilt, ()> {
+fn past_firmware(files: &Files, scene: &Path, lint: bool) -> Result<Checked, ()> {
     let mut findings = diagnostic::Findings::default();
     let project = project::load(files, scene, &mut findings).map_err(|_| ())?;
     let mut warnings = diagnostic::Findings::default();
@@ -269,7 +265,7 @@ fn past_firmware(files: &Files, scene: &Path, lint: bool) -> Result<Unbuilt, ()>
     )
     .ok_or(())?;
     lints.extend_from(&warnings.copied_since(0));
-    Ok(Unbuilt {
+    Ok(Checked {
         errors: findings.into_diagnostics(&project.sources),
         netlist,
         warnings: lints.into_diagnostics(&project.sources),

@@ -201,7 +201,8 @@ fn a_part_with_no_model_only_joins_wires_or_is_never_quiet() {
         let other = json!({ "type": "resistor-axial", "resistance": "1k" });
         let wires = json!([[format!("x.{pin}"), "r.a"]]);
         let (dir, files) = scene_of(&id, &part, &[("r", other)], &wires);
-        let (Ok(found) | Err(found)) = orbe_scene::lint(&files, &dir.join("scene.jsonc"));
+        let (Ok(found) | Err(found)) =
+            orbe_scene::check(&files, &dir.join("scene.jsonc")).map(|found| found.warnings);
         let named = [Code::NotSimulated, Code::Lint(Lint::NoModel)];
         assert!(
             found.iter().any(|d| named.contains(&d.code)),

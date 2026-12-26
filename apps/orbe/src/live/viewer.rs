@@ -1,7 +1,7 @@
-//! The session process's viewer listener, which the first `show` starts on 127.0.0.1 at a
+//! The session process's viewer listener, which the first request for the page starts on 127.0.0.1 at a
 //! random port. It serves the page and the scene's part models over HTTP, and each viewer's
 //! WebSocket at `/session`. The page holds no secret, so a `GET` checks only Host. The upgrade
-//! checks the token `show` made, Host and Origin, once, and is refused when any differs.
+//! checks the token that start made, Host and Origin, once, and is refused when any differs.
 //! Nothing here logs a request line, so the token stays out of the session's log.
 
 use std::borrow::Cow;

@@ -388,7 +388,7 @@ mod tests {
             let circuit = Circuit::new(netlist.clone()).unwrap();
             let plain = climb_op(&circuit, |_| OP_BUDGET).unwrap();
             let stepped = climb_op(&circuit, |rung| match rung {
-                Rung::Plain | Rung::Source { .. } => 1,
+                Rung::Plain | Rung::Source { .. } | Rung::Damped => 1,
                 Rung::Gmin { .. } => OP_BUDGET,
             })
             .unwrap();
@@ -404,11 +404,25 @@ mod tests {
             let circuit = Circuit::new(netlist.clone()).unwrap();
             let plain = climb_op(&circuit, |_| OP_BUDGET).unwrap();
             let stepped = climb_op(&circuit, |rung| match rung {
-                Rung::Plain | Rung::Gmin { .. } => 1,
+                Rung::Plain | Rung::Gmin { .. } | Rung::Damped => 1,
                 Rung::Source { .. } => OP_BUDGET,
             })
             .unwrap();
             assert_same_point(&plain, &stepped);
+        }
+    }
+
+    #[test]
+    fn damped_newton_reaches_the_plain_newton_point() {
+        for name in ["led-5v", "led-9v"] {
+            let circuit = Circuit::new(parse(&example(name))).unwrap();
+            let plain = climb_op(&circuit, |_| OP_BUDGET).unwrap();
+            let damped = climb_op(&circuit, |rung| match rung {
+                Rung::Damped => OP_BUDGET,
+                _ => 1,
+            })
+            .unwrap();
+            assert_same_point(&plain, &damped);
         }
     }
 
@@ -420,7 +434,7 @@ mod tests {
         let text = serde_json::to_string(&failed).unwrap();
         assert_eq!(
             text,
-            r##"{"code":"solver.convergence","severity":"error","refs":["#led1"],"t_ps":0,"message":"Newton did not converge at #led1 after 3 iterations; source stepping reached 0","data":{"gmin":null,"iterations":3,"source_scale":0.0}}"##
+            r##"{"code":"solver.convergence","severity":"error","refs":["#led1"],"t_ps":0,"message":"Newton did not converge at #led1 after 4 iterations; source stepping reached 0","data":{"gmin":null,"iterations":4,"source_scale":0.0}}"##
         );
     }
 

@@ -9,4 +9,4 @@ A 10k trimmer across 5V and ground sets V0 for contrast, where `orbe set @trim.p
 arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/hello
 ```
 
-Check it with `orbe check scene.jsonc`, lint it with `orbe lint scene.jsonc`, and run its tests with `orbe test`.
+Check it with `orbe check scene.jsonc`, and run its tests with `orbe test`.

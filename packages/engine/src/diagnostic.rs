@@ -39,7 +39,7 @@ pub enum Group {
     Solver,
     /// The netlist is not one this engine runs, so the run never starts.
     Input,
-    /// A layout rule only `orbe lint` reports. No verdict reads it.
+    /// A layout rule only `orbe check` reports. No verdict reads it.
     Lint,
 }
 
@@ -1232,8 +1232,8 @@ pub enum Diagnostic {
     /// `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like
     /// `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always
     /// `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws
-    /// nothing and runs none of its firmware. `orbe check` and `orbe lint` print the same condition
-    /// with the scene's names and a hint that lists the inputs that would feed the chip.
+    /// nothing and runs none of its firmware. `orbe check` prints the same condition with the
+    /// scene's names and a hint that lists the inputs that would feed the chip.
     NoSupply { part: Ref, pins: Vec<&'static str> },
     /// A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
     ///
@@ -2525,10 +2525,12 @@ pub enum Diagnostic {
     /// adds a conductance to ground from every node but a bipolar transistor's internal ones and
     /// the internal nodes of a diode, an LED or a zener, from 1e-2 S down by decades, and ends at
     /// nominal. An `nmos` or a `pmos` has no internal node, so the stepping reaches its drain, gate
-    /// and source. If that fails, source stepping scales every source from 0 up to 1. This code
-    /// means all three failed. `iterations` counts Newton iterations over all of them. `gmin` is
-    /// the smallest added conductance that converged, in S, or `null`. `source_scale` is the
-    /// largest scale that converged, or 0.
+    /// and source. If that fails, source stepping scales every source from 0 up to 1. If that fails
+    /// too, damped Newton runs at nominal conditions and ties each net to its last value through a
+    /// conductance that falls to none, which settles a part whose supply or input little but
+    /// leakage holds. This code means all four failed. `iterations` counts Newton iterations over
+    /// all of them. `gmin` is the smallest added conductance that converged, in S, or `null`.
+    /// `source_scale` is the largest scale that converged, or 0.
     ///
     /// The restart solve runs the same ladder, with every capacitor held at its voltage, every
     /// inductor held at its current, and the new contacts, source levels and chip states in force.
@@ -3037,7 +3039,7 @@ pub enum Diagnostic {
     /// the part's `ratings.temperature`. `peak` is the level farthest outside the range, and
     /// `peak_ps` when the world reached it. `over_ps` is `null` for an operating point and sums the
     /// time outside through the last accepted step, every visit merged into one warning per part.
-    /// `over_ratings` sums it through its probe, so a live session's `snapshot` counts the time up
+    /// `over_ratings` sums it through its probe, so a live session's `get` counts the time up
     /// to `now`.
     ///
     /// The world's temperature is a schedule of levels, so the check reads the schedule, not a row:

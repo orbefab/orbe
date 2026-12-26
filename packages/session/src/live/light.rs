@@ -312,7 +312,7 @@ impl Log {
     /// yet cover a full window, so the caller asks for a longer step.
     ///
     /// A full window states the measured average, the state that average reads, and the
-    /// range `want` needs, then says to check the circuit with `snapshot`.
+    /// range `want` needs, then says to check the circuit with `get`.
     pub(super) fn steady_hint(&self, index: usize, want: Light, end: Glow) -> Option<String> {
         if end.over_ps < BRIGHTNESS_WINDOW.as_ps() {
             return None;
@@ -461,7 +461,7 @@ fn steady_sentence(part: &str, want: Light, end: Glow, lit: f64, dim: f64) -> St
         Light::Off => "is off",
     };
     format!(
-        "{part} carries {} averaged over the last {} and {how}. {need}. Check the circuit with snapshot.",
+        "{part} carries {} averaged over the last {} and {how}. {need}. Check the circuit with `get`.",
         amperes_text(end.amperes, lit, dim),
         crate::duration::shown(end.over_ps),
     )
@@ -610,7 +610,7 @@ mod tests {
 
     fn measured(part: &str, current: &str, how: &str, need: &str) -> String {
         format!(
-            "{part} carries {current} averaged over the last 20ms and {how}. {need}. Check the circuit with snapshot."
+            "{part} carries {current} averaged over the last 20ms and {how}. {need}. Check the circuit with `get`."
         )
     }
 

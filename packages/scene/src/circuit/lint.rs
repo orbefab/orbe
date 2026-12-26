@@ -39,8 +39,7 @@ const RULES: [fn(&Scope, &mut Findings); 8] = [
 const CHIP_RULES: [fn(&Scope, &mut Findings); 1] = [floating];
 
 /// The rules whose warnings a test judges, a build problem or an orbe limit, which every read
-/// of a scene runs, so `orbe check` and `orbe test` see them as `orbe lint` does. They read no
-/// layout.
+/// of a scene runs, so `orbe test` sees them as `orbe check` does. They read no layout.
 const JUDGED_RULES: [fn(&Scope, &mut Findings); 3] = [shorted, no_model, unpowered];
 
 /// [`JUDGED_RULES`] that read the chips' models, which wait for a missing firmware as
@@ -1724,13 +1723,14 @@ fn floating(s: &Scope, out: &mut Findings) {
         let span = s.circuit.insts[s.circuit.pins[first].inst].top_span;
         let value = serde_json::to_value(&found).unwrap_or_default();
         let pin = net.replace("__", ".");
-        out.push(
+        out.push_about(
             Code::Lint(Lint::Floating),
             span,
             value["message"].as_str().unwrap_or_default().to_string(),
             format!(
                 "if a part reads `{pin}`, wire it to a source, or through a resistor to ground; a net nothing reads can stay as it is"
             ),
+            vec![format!("#net.{net}")],
         );
     }
 }

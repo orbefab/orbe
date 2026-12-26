@@ -132,9 +132,9 @@ fn a_restart_that_fails_keeps_the_edge_row_and_names_the_edge() {
     let [failed] = diagnostics.as_slice() else {
         panic!("{diagnostics:?}");
     };
-    // Plain Newton, then a try with gmin and one with the sources stepped.
+    // Plain Newton, then a try with gmin, one with the sources stepped and one damped.
     assert_failed_within(
-        3..=3,
+        4..=4,
         failed,
         r##"{"code":"solver.convergence","severity":"error","refs":["#led1"],"t_ps":1000000,"message":"Newton did not converge at #led1 after N iterations in the restart solve at 1000000 ps; source stepping reached 0","data":{"gmin":null,"iterations":N,"source_scale":0.0}}"##,
     );

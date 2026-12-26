@@ -9,4 +9,4 @@ The sketch uses LiquidCrystal_I2C 2.0.0 to turn on the backlight and print `Hell
 arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/hello
 ```
 
-Check it with `orbe check scene.jsonc`, lint it with `orbe lint scene.jsonc`, and run its tests with `orbe test`.
+Check it with `orbe check scene.jsonc`, and run its tests with `orbe test`.

@@ -142,7 +142,7 @@ pub enum OwnPartProblem {
 /// path, as `./case`. Its one model, if any, is the
 /// `<part>.glb` its part file's `part` names. Laid out beside the copy of each
 /// part the scene names in `parts/<id>/`, no two of its files are one on a disk that ignores
-/// case. `orbe registry build` and `orbe add` run this on a Block's files before anything is
+/// case. `orbe-registry`'s tool and `orbe add` run this on a Block's files before anything is
 /// written.
 pub fn own_part_problem<B: AsRef<[u8]>>(
     block: &str,

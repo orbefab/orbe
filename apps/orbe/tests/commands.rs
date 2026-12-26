@@ -22,22 +22,25 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
     let runtime = Runtime::new();
     let here = Path::new(".");
     let help = runtime.orbe(here, &["--help"]).ok().stdout;
+    // Each command stands once, under one of the five headings.
     let listed: Vec<&str> = help
         .lines()
-        .skip_while(|l| *l != "Commands:")
-        .skip(1)
-        .take_while(|l| !l.is_empty())
+        .skip_while(|l| !l.starts_with("Find parts:"))
+        .take_while(|l| !l.starts_with("Options:"))
+        .filter_map(|l| l.strip_prefix("  "))
         .map(|l| l.split_whitespace().next().unwrap())
         .collect();
     let mut want = vec![
-        "check", "lint", "nets", "add", "draw", "facts", "pack", "sheet", "part", "search",
-        "blocks", "outdated", "update",
+        "add", "check", "draw", "log", "pack", "part", "render", "search", "sheet", "skills",
+        "test", "update",
     ];
-    want.extend(orbe_session::COMMANDS.iter().map(|s| s.name));
-    want.extend([
-        "render", "show", "test", "skills", "registry", "log", "help",
-    ]);
-    assert_eq!(listed, want);
+    let live = orbe_session::COMMANDS.iter().map(|s| s.name);
+    want.extend(live.filter(|name| *name != "snapshot"));
+    want.sort();
+    let mut sorted = listed.clone();
+    sorted.sort();
+    assert_eq!(sorted, want);
+    assert!(help.contains("\n\nRun it:\n  open "), "{help}");
     for name in &want {
         for flag in ["--help", "-h"] {
             let run = runtime.orbe(here, &[name, flag]).ok();
@@ -439,7 +442,7 @@ fn the_session_name_comes_from_the_project_folder() {
     fs::write(project.join("scene.jsonc"), "{}").unwrap();
     let runtime = Runtime::new();
     let name = |dir: &Path| {
-        let json = runtime.orbe(dir, &["snapshot", "--json"]).json();
+        let json = runtime.orbe(dir, &["get", "--json"]).json();
         assert_eq!(json["error"]["code"], "no_session");
         json["session"].as_str().unwrap().to_string()
     };
@@ -792,7 +795,7 @@ fn a_command_sent_while_a_step_runs_waits_for_it() {
     runtime.orbe(dir, &["open"]).ok();
     let stepping = runtime.spawn(dir, &["step", "600s", "--json"]);
     std::thread::sleep(Duration::from_millis(300));
-    let mut reading = runtime.spawn(dir, &["snapshot", "--json"]);
+    let mut reading = runtime.spawn(dir, &["get", "--json"]);
     std::thread::sleep(Duration::from_millis(300));
     assert!(
         reading.try_wait().unwrap().is_none(),
@@ -820,7 +823,7 @@ fn snapshot_joins_the_last_serial_lines_with_a_newline_and_a_println_in_loop_rep
     runtime.orbe(dir, &["open"]).ok();
     // The sketch starts 66 ms after power-on.
     runtime.orbe(dir, &["step", "116ms"]).ok();
-    let snapshot = runtime.orbe(dir, &["snapshot", "--json"]).ok().json();
+    let snapshot = runtime.orbe(dir, &["get", "--json"]).ok().json();
     let serial = snapshot["data"]["serial"][0]["text"].as_str().unwrap();
     assert_eq!(serial.split('\n').count(), 10, "{serial:?}");
     assert!(!serial.contains('\r'), "{serial:?}");
@@ -893,10 +896,10 @@ fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
     let supply = found(&open, "usb.host.i ").unwrap_or_else(|| panic!("{open}"));
     assert!(found(&open, "nano.diode.i ").is_none(), "{open}");
     orbe(&["step", "17ms"]).ok();
-    let early = orbe(&["snapshot", "--json"]).ok().json();
+    let early = orbe(&["get", "--json"]).ok().json();
     assert!(found(&early, "nano.diode.i ").is_none(), "{early}");
     orbe(&["step", "2ms"]).ok();
-    let held = orbe(&["snapshot", "--json"]).ok().json();
+    let held = orbe(&["get", "--json"]).ok().json();
     let diode = found(&held, "nano.diode.i ").unwrap_or_else(|| panic!("{held}"));
     orbe(&["close"]).ok();
     assert_eq!(supply["data"]["now"], false, "{supply}");
@@ -940,7 +943,7 @@ fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
     fs::write(dir.join("scene.jsonc"), bare).unwrap();
     let runtime = Runtime::new();
     let orbe = |args: &[&str]| runtime.orbe(dir, args);
-    let lint = orbe(&["lint", "scene.jsonc"]).ok().stdout;
+    let lint = orbe(&["check", "scene.jsonc"]).ok().stdout;
     let caught = "warning[scene.led_no_resistor]: nothing limits the current through `led1`";
     assert!(lint.contains(caught), "{lint}");
     let open = orbe(&["open"]).ok().stdout;
@@ -1137,7 +1140,7 @@ fn orbe_test_leaves_an_open_session_alone_and_none_to_close() {
         flagged.stderr
     );
     let kept = runtime
-        .orbe(dir, &[&["snapshot", "--json"][..], &live].concat())
+        .orbe(dir, &[&["get", "--json"][..], &live].concat())
         .ok()
         .json();
     assert_eq!(
@@ -1211,11 +1214,11 @@ fn expect_no_diagnostics_failure_prints_each_diagnostic_text() {
 
 /// The worked example with every lint rule broken once: D13 straight to the LED, a part of its
 /// own with no model, a turn past 180 degrees, the resistor left over plugged into one strip of a
-/// breadboard, and a wire inside another strip. Each code `orbe lint` prints is in the scenes skill's warnings table, the table
+/// breadboard, and a wire inside another strip. Each code `orbe check` prints is in the scenes skill's warnings table, the table
 /// names no other, and `orbe open` shows `net.floating` and the reader's warnings a test judges,
 /// never a layout lint.
 #[test]
-fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_the_judged_ones() {
+fn the_warnings_table_lists_the_codes_check_prints_and_open_shows_the_judged_ones() {
     let project = wired_example();
     let dir = project.path();
     add_parts(dir, &["breadboard-400"]);
@@ -1240,7 +1243,7 @@ fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_the_judged_ones
     )
     .unwrap();
     let runtime = Runtime::new();
-    let lint = runtime.orbe(dir, &["lint", "scene.jsonc"]).ok().stdout;
+    let lint = runtime.orbe(dir, &["check", "scene.jsonc"]).ok().stdout;
     let code = |line: &str| {
         let rest = line.split_once("warning[")?.1;
         Some(rest.split(']').next()?.to_string())

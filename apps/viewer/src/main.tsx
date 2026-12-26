@@ -3,7 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
 
-/** The live session when `orbe show` served the page, which puts a token in the URL's
+/** The live session when a session served the page, which puts a token in the URL's
  * fragment. Otherwise a Block from a registry, run in orbe-wasm's Worker, the same path
  * `?block=<id>` uses. With no `block`, the page runs `nano-button-led`. `registry` names the
  * registry's folder and `wasm` the package's, by default `registry/` and `orbe-wasm/` beside
