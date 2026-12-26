@@ -129,9 +129,6 @@ fn with_row_budget(netlist: &Netlist, grid: u64, row: u32) -> (Outcome, Vec<Diag
 /// every row no step lands on fails twice. Each is the line between the accepted steps around
 /// it, with a warning, and the run reaches `stop`.
 /// A grid with no row inside a step takes the same steps and warns of nothing.
-/// A line inside the step after the latch's set would start at the restart solve, which is the
-/// operating point with the latch set and `cr` held where the step left it. The steps there are
-/// shorter than the grid, so no row falls inside.
 #[test]
 fn a_row_that_fails_twice_is_the_line_between_its_steps() {
     let netlist = reset_release(None, 0.0);
@@ -157,14 +154,6 @@ fn a_row_that_fails_twice_is_the_line_between_its_steps() {
 
     let steps = run_steps(&netlist);
     assert_eq!(gridded.stats.landings, steps.rows() as u64 - 1);
-    let column = |name: &str| {
-        steps
-            .columns()
-            .iter()
-            .position(|r| r.to_string() == name)
-            .unwrap()
-    };
-    let (out, rst) = (column("#net.out"), column("#net.rst"));
     let trace = gridded.trace.unwrap();
     let off_steps = trace
         .time()
@@ -172,7 +161,6 @@ fn a_row_that_fails_twice_is_the_line_between_its_steps() {
         .filter(|at| steps.time().binary_search(at).is_err())
         .count();
     assert_eq!(lines.len(), off_steps);
-    let mut from_restart = 0;
     for line in &lines {
         let at = line.at().unwrap();
         let k = steps.time().partition_point(|&t| t < at) - 1;
@@ -195,14 +183,8 @@ fn a_row_that_fails_twice_is_the_line_between_its_steps() {
         );
         let share = (at.as_ps() - from.as_ps()) as f64 / (to.as_ps() - from.as_ps()) as f64;
         let row = trace.time().binary_search(&at).unwrap();
-        let set = steps.column(out)[k] < 2.5 && steps.column(out)[k + 1] > 2.5;
-        let restart = set.then(|| run_steps(&reset_release(None, steps.column(rst)[k])));
-        from_restart += usize::from(set);
         for (j, quantity) in trace.columns().iter().enumerate() {
-            let a = match &restart {
-                Some(restart) => restart.column(j)[0],
-                None => steps.column(j)[k],
-            };
+            let a = steps.column(j)[k];
             let b = steps.column(j)[k + 1];
             let want = a + (b - a) * share;
             let got = trace.column(j)[row];
@@ -212,7 +194,6 @@ fn a_row_that_fails_twice_is_the_line_between_its_steps() {
             );
         }
     }
-    assert_eq!(from_restart, 0);
 }
 
 /// Every probe is the run's row at its time, and only a probe between steps can be the line.

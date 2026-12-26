@@ -106,8 +106,8 @@ def test_millivolts_must_be_idfs_and_within_the_datasheets_error() -> None:
 def test_a_console_without_its_lines_fails() -> None:
     raws = model_raws(1.65)
     assert raises(lambda: Probe(console(raws, done=False)))
-    text = [line for line in console(raws) if line != "adc 2 63 3364 1650"]
-    assert raises(lambda: Probe([line for line in text if not line.startswith("adc 2 63 ")]))
+    text = [line for line in console(raws) if not line.startswith("adc 2 63 ")]
+    assert raises(lambda: Probe(text))
     failed = [line.replace("cali 3 ok", "cali 3 ESP_ERR_NOT_SUPPORTED") for line in console(raws)]
     assert raises(lambda: Probe(failed))
 

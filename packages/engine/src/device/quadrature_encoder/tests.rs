@@ -109,6 +109,13 @@ fn the_shaft_starts_on_its_initial_detent_and_rounds_a_fraction() {
     let mut dev = ec11(0);
     run(&mut dev, 0.0, 1);
     assert_eq!(codes(&run(&mut dev, 0.3, 10 * DETENT_PS)), [A_CLOSED]);
+    // 15 pulses over 40 detents is a step and a half a detent.
+    let params = [
+        ("pulses_per_turn", Value::Int(15)),
+        ("detents_per_turn", Value::Int(40)),
+        ("detent_ps", Value::Int(1)),
+    ];
+    assert!(QuadratureEncoder::new(&Fields::new(&params)).is_err());
 }
 
 #[test]
