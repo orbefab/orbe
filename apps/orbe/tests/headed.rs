@@ -604,6 +604,36 @@ fn play_then_pause_advances_time_at_wall_speed() {
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
+/// A session slower than real time has its next tick due when one ends. What queued during that
+/// tick still all runs before the next, so a round of reads waits one tick and not one each.
+#[test]
+fn what_queued_during_a_slow_tick_all_runs_before_the_next() {
+    let (runtime, dir, page) = (Runtime::new(), project("open\n"), page());
+    let mut open = runtime.command(dir.path(), &["open"]);
+    // A tick of 16 to 20 slices takes about 300 ms.
+    let open = open.env("ORBE_TEST_SLICE_WALL", "15ms").output().unwrap();
+    Run::new(open).ok();
+    let url = show(&runtime, dir.path(), page.path()).ok().stdout;
+    let mut viewer = Viewer::connect(&url);
+    let mut seen = Vec::new();
+    viewer.run(0, "play", None, &mut seen);
+    while viewer.until("frame", &mut seen)["ratio"].is_null() {}
+
+    for id in 1..=10 {
+        viewer.send(json!({"id": id, "cmd": "get", "ref": "@led1"}));
+    }
+    seen.clear();
+    while viewer.until("reply", &mut seen)["id"] != 10 {}
+    let first = seen.iter().position(|m| m["type"] == "reply").unwrap();
+    let ticks = seen[first..]
+        .iter()
+        .filter(|m| m["type"] == "frame")
+        .count();
+    // One, when a tick ends while the reads arrive.
+    assert!(ticks <= 1, "{ticks} ticks between 10 reads");
+    runtime.orbe(dir.path(), &["close"]).ok();
+}
+
 /// Presses `@btn1` for 500 ms, then steps 50 ms past its release, and returns `get @led1`.
 fn pulse(runtime: &Runtime, dir: &Path) -> Value {
     for args in [
