@@ -1,3 +1,4 @@
+export type { Guide } from "./guide/guide";
 export type { CameraMode } from "./camera-frame";
 export * from "./protocol";
 export * from "./session";

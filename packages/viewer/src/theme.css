@@ -40,4 +40,40 @@
   .orbe-viewer button:enabled {
     cursor: pointer;
   }
+
+  /* The names of the holes in a picture of the build guide. */
+  .orbe-guide-names :is(.ring, .line, .drop) {
+    fill: none;
+    stroke: var(--color-orbe-accent);
+    stroke-width: 2.2;
+  }
+
+  .orbe-guide-names .line {
+    stroke-width: 1.6;
+  }
+
+  .orbe-guide-names .drop {
+    stroke-dasharray: 1 6;
+    stroke-linecap: round;
+  }
+
+  .orbe-guide-names rect {
+    fill: var(--color-orbe-panel);
+    stroke: var(--color-orbe-accent);
+    stroke-width: 2;
+  }
+
+  .orbe-guide-names text {
+    fill: var(--color-orbe-fg);
+    font: 700 15px var(--font-orbe);
+    text-anchor: middle;
+  }
+
+  .orbe-guide-names .full rect {
+    fill: var(--color-orbe-accent);
+  }
+
+  .orbe-guide-names .full text {
+    fill: black;
+  }
 }

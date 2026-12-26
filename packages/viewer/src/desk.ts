@@ -5,7 +5,7 @@
 
 import type { Ref } from "./protocol";
 
-export type CardId = "part" | "probes" | "inputs" | "serial" | "warnings" | "network" | "test";
+export type CardId = "part" | "probes" | "inputs" | "serial" | "warnings" | "network" | "test" | "guide";
 export type Rail = "left" | "right";
 /** A folded card shows only its title bar. */
 export type CardState = "closed" | "open" | "folded";
@@ -29,6 +29,7 @@ export const CARDS: Readonly<Record<CardId, CardInfo>> = {
   warnings: { title: "Warnings", rail: "left", stream: false },
   network: { title: "Network", rail: "left", stream: true },
   test: { title: "Last test", rail: "left", stream: false },
+  guide: { title: "Build it", rail: "left", stream: false },
 };
 
 export const CARD_IDS = Object.keys(CARDS) as readonly CardId[];

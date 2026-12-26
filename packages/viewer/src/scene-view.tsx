@@ -33,7 +33,7 @@ import { Marks } from "./marks";
 import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
 import { poseFrame } from "./pose";
 import { holeAt, instanceAt, refOf, stripText } from "./refs";
-import type { ScreenBinding } from "./screen";
+import { lightScreen, type ScreenBinding } from "./screen";
 import { applyRoom, roomTexture, StageFloor, StageLights, StageRoom } from "./stage";
 import type { StageTheme } from "./stage-theme";
 import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
@@ -294,6 +294,7 @@ export function SceneView({
   active,
   chosen,
   used,
+  resting = false,
 }: {
   scene: SceneMessage;
   frame: RefObject<FrameMessage | null>;
@@ -327,6 +328,9 @@ export function SceneView({
   chosen: boolean;
   /** A person has touched the board, so the marks step back. */
   used: boolean;
+  /** The circuit has no power, as while it is still being built: every lamp and screen is dark, and
+   * a press does nothing. */
+  resting?: boolean;
 }) {
   const urls = useMemo(() => modelUrls(scene), [scene]);
   const gltfs = useLoader(GLTFLoader, urls);
@@ -373,7 +377,8 @@ export function SceneView({
   const lit = useMemo(() => new Set<number>(), []);
   const shining = useMemo<Shining[]>(() => [], []);
   useFrame(() => {
-    poseFrame(built, frame.current, ledPeak.current, screens.current);
+    poseFrame(built, resting ? null : frame.current, ledPeak.current, screens.current);
+    if (resting) for (const screen of built.screens) lightScreen(screen, 0);
     // An LED lit by its current is on its bloom layer only from intensity 1 up, its full
     // current. Below that, a highlight on it or on the lens over it would bloom from some
     // angles, and the LED would read as lit. An addressable LED's bloom reads only its own
@@ -702,7 +707,7 @@ export function SceneView({
   // the press listens for its own pointer's end on the canvas.
   const press = (event: ThreeEvent<PointerEvent>) => {
     event.stopPropagation();
-    if (event.button !== 0) return;
+    if (event.button !== 0 || resting) return;
     // A second finger moves the camera with the first, and acts on no part.
     if (event.pointerType === "touch" && fingers.current.size > 1) return;
     const hit = hitOf(event);
@@ -779,7 +784,7 @@ export function SceneView({
     event.stopPropagation();
     // A drag on a part says what it sets, and nothing else lights up under a pointer that is down.
     if (hand.gesture?.kind === "drag") return;
-    if (event.nativeEvent.buttons !== 0 || hand.gesture !== null) {
+    if (event.nativeEvent.buttons !== 0 || hand.gesture !== null || resting) {
       hover.set(null);
       return;
     }
