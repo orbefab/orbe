@@ -96,6 +96,15 @@ The TRM leaves these open, and the model takes them as follows.
 
 On a bus that runs as records, the pulses reach a target as the clocks they are. One that was sending a byte gets its last clocks and a NACK. One that was taking a byte gets the rest of it as ones.
 
+### A transfer cut off on a bus of records
+
+A reset of the port in the middle of a transfer leaves the target where it stood, on records as on the edges. The model takes each `SCL` and `SDA` change of the port to the byte the target is in. A target that holds `SDA` low lets no START and no STOP through. It takes the clocks of the next transfer as the rest of its byte, so that transfer can fail, or read another register, as it does on the wires.
+
+Two cases end the run with `chip.unsupported_setting`, since records have no answer for them.
+
+- `records_reset`: the reset releases `SCL` within 300 ns after its fall, before the target has moved `SDA` for it.
+- `records_pins`: a store takes a pin from the port while the target holds `SDA` low, as `Wire.end()` does, or drives a pin low by hand while the target is in the transfer. A plain pin does not show what the target does or reach it.
+
 ## The SAR ADCs
 
 ADC1 and ADC2 run one-shot conversions under SENS's two RTC controllers, the path IDF v5.5.5's `adc_oneshot_read` takes on the ESP32-S3, with ADC2's hardware arbiter (`APB_SARADC_APB_ADC_ARB_CTRL_REG`, TRM v1.8 §39.3.8) arbitrating between the RTC ADC2 controller and the Wi-Fi PHY's PWDET controller. Channel n of ADC1 is GPIO n + 1, and channel n of ADC2 is GPIO n + 11, for n from 0 to 9, as IDF's `soc/esp32s3/include/soc/adc_channel.h` says. A conversion is always 12 bits: IDF's `adc_oneshot_ll_set_output_bits` writes nothing on the S3, because the chip supports no other width. The register names, places and reset values are IDF's `soc/esp32s3/register/soc/sens_reg.h` and `apb_saradc_reg.h`, and the analog I2C's are `soc/esp32s3/include/soc/regi2c_saradc.h`.

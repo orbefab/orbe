@@ -1995,6 +1995,12 @@ pub enum Diagnostic {
     ///   as records started with an `SCL` low no longer than the 300 ns a target holds `SDA` after
     ///   `SCL` falls, a clock past about 1.6 MHz, whose edges break the target's hold, as
     ///   [avr.md](avr.md#i2c-records) says.
+    /// - `records_reset`, with `peripheral` `I2C0` or `I2C1`: on a bus that runs as records, a
+    ///   store set the port's reset bit, or took `SCL_RST_SLV_EN` clear, with `SCL` low and a
+    ///   target about to move `SDA` for that low, which it does 300 ns after `SCL` falls.
+    /// - `records_pins`, with `peripheral` `I2C0` or `I2C1`: a transfer on a bus that runs as
+    ///   records was cut off with a target inside it, and a store then took a pin from the port, as
+    ///   `Wire.end()` does, while the target held `SDA` low, or drove one low by hand.
     /// - `records_pin_change`, with `peripheral` `TWI`: a transfer on a bus that runs as records
     ///   started while a pin-change interrupt watched `SCL` or `SDA`, which do not move.
     /// - `records_latch`, with `peripheral` `SPI`: a store moved a latch pin of a bus of shift
@@ -4905,6 +4911,12 @@ impl Diagnostic {
                     (_, Setting::Register("records_clock")) => format!(
                         "started a transfer on {peripheral} whose SCL low is no longer than the 300 ns an I2C target holds SDA after SCL falls, a clock past about 1.6 MHz,"
                     ),
+                    (_, Setting::Register("records_reset")) => format!(
+                        "cut a transfer on {peripheral} off within the 300 ns an I2C target takes to move SDA after SCL falls"
+                    ),
+                    (_, Setting::Register("records_pins")) => format!(
+                        "took the pins of {peripheral} from it while an I2C target was in the middle of a transfer that was cut off"
+                    ),
                     (_, Setting::Register("records_pin_change")) => format!(
                         "started a transfer on {peripheral} with a pin change interrupt on SCL or SDA"
                     ),
@@ -4943,6 +4955,12 @@ impl Diagnostic {
                     }
                     (_, Setting::Register("records_clock")) => {
                         "which the model does not run, since the bus runs as records and a target breaks its hold at this clock; set the bus clock to 1 MHz or slower, such as Wire.setClock(1000000)"
+                    }
+                    (_, Setting::Register("records_reset")) => {
+                        "which the model does not run, since the bus runs as records and what the target makes of SCL and SDA rising together depends on how fast each rises; give the transfer time to finish, such as with a longer Wire.setTimeOut"
+                    }
+                    (_, Setting::Register("records_pins")) => {
+                        "which the model does not run, since the bus runs as records and plain pins do not show what the target does or reach it; give the transfer time to finish, such as with a longer Wire.setTimeOut"
                     }
                     (_, Setting::Register("records_pin_change")) => {
                         "which the model does not run, since the bus runs as records and its pins do not move; clear PCINT12 and PCINT13 in PCMSK1 while the TWI runs, and watch the bus through Wire instead"

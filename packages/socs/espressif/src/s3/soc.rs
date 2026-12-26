@@ -1894,7 +1894,7 @@ impl Soc {
             .or_else(|| (base == SENSITIVE).then_some(0))
     }
 
-    fn write_kept(&mut self, now: Tick, addr: u32, value: u32) -> bool {
+    pub(crate) fn write_kept(&mut self, now: Tick, addr: u32, value: u32) -> bool {
         if let Some(radio) = &mut self.radio {
             let sram = &self.sram;
             let byte = |at| Self::sram_offset(at, false).map(|k| sram.read(k, Width::Byte) as u8);
@@ -2275,6 +2275,16 @@ impl Soc {
                         "reset_while_running",
                     ),
                     (
+                        held.contains(&Block::I2c0) && self.i2c[0].target_moves(now),
+                        "I2C0",
+                        "records_reset",
+                    ),
+                    (
+                        held.contains(&Block::I2c1) && self.i2c[1].target_moves(now),
+                        "I2C1",
+                        "records_reset",
+                    ),
+                    (
                         i2c0 && !gates.clocked(Block::I2c0),
                         "I2C0",
                         "reset_while_sending",
@@ -2495,6 +2505,9 @@ impl Soc {
             }
             _ => false,
         };
+        if matches!(base, GPIO | IO_MUX) {
+            self.check_i2c_pads();
+        }
         let raw_value = value;
         let value = if base == EXTMEM {
             extmem::written(offset, value)
@@ -2737,6 +2750,26 @@ impl Soc {
         self.idle_i2c(port);
         // A record the release sent ends here, so the core stops.
         self.started |= self.i2c[port].unreported_end().is_some();
+    }
+
+    /// Ends the run where a store takes the pads of a bus of records from their I2C port while a
+    /// target holds SDA low, or drives one low by hand while a target is inside a transfer. They
+    /// are plain pads then, which neither show what the target does nor reach it.
+    fn check_i2c_pads(&mut self) {
+        for port in 0..2 {
+            let Some((pads, sda_low)) = self.i2c[port].target_inside() else {
+                continue;
+            };
+            let (scl, sda) = self.i2c[port].signals();
+            let left = pads.into_iter().zip([scl, sda]).any(|(pad, signal)| {
+                self.gpio.routed(signal) != Some(pad)
+                    && (sda_low || self.gpio.drive(usize::from(pad)) == PadDrive::Low)
+            });
+            if left {
+                let refused = Refused::Register(i2c::NAMES[port], "records_pins");
+                self.ending = Some(Ending::Refused(refused));
+            }
+        }
     }
 
     fn reset_uart(&mut self, index: usize) {

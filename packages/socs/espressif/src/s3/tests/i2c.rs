@@ -2334,9 +2334,8 @@ fn a_bus_clear_on_a_dead_scl_ends_and_a_reset_cuts_it_short() {
     assert_eq!(word(&mut cut, SCL_SP_CONF), 0);
 }
 
-/// What a bus of records sends its targets when the port's reset cuts a list `after` cycles past
-/// its first store and a bus clear follows, each `read` byte answered with 0.
-fn records_of_a_cut(after: u64, read: bool) -> Vec<orbe_mcu::I2cOp> {
+/// A chip whose one bus runs as records, and what the host armed it with.
+fn records_chip() -> (Esp32s3, crate::s3::i2c::Armed) {
     let hold = orbe_mcu::I2cHold {
         min_low_ps: 300_001,
         target_hold_ps: 300_000,
@@ -2347,56 +2346,78 @@ fn records_of_a_cut(after: u64, read: bool) -> Vec<orbe_mcu::I2cOp> {
     };
     let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
     arm(&mut chip);
+    (chip, armed)
+}
+
+/// Runs the port through `through`, answers each record that reads with 0, an ACK to a written
+/// byte, and returns the events the targets took.
+fn answer_records(chip: &mut Esp32s3, through: Tick) -> Vec<orbe_mcu::I2cOp> {
     let (port, gpio) = (&mut chip.soc.i2c[0], &mut chip.soc.gpio);
     let mut ops = Vec::new();
-    let mut run = |port: &mut crate::s3::i2c::I2c, gpio: &mut _, through: Tick| {
-        loop {
-            port.settle(through, gpio);
-            let Some(end) = port.unreported_end() else {
-                break;
-            };
-            port.report(end);
-            for out in port.take_records() {
-                ops.extend(out.ops);
-                if out.reads {
-                    port.answered(0);
-                }
+    loop {
+        port.settle(through, gpio);
+        let Some(end) = port.unreported_end() else {
+            return ops;
+        };
+        port.report(end);
+        for out in port.take_records() {
+            ops.extend(out.ops);
+            if out.reads {
+                port.answered(0);
             }
         }
-    };
-    let timing: Vec<(u32, u32)> = [SCL_LOW, SDA_HOLD, SDA_SAMPLE, SCL_HIGH]
-        .map(|offset| (offset, port.read(Tick(0), offset, gpio).unwrap()))
-        .to_vec();
-    let last = if read {
-        read_cmd(1, true)
-    } else {
-        write_cmd(1)
-    };
-    for (offset, value) in [
-        (DATA, 0x50 | u32::from(read)),
-        (DATA, 0x00),
-        (COMD0, rstart()),
-        (COMD0 + 4, write_cmd(1)),
-        (COMD0 + 8, last),
-        (COMD0 + 12, stop_cmd()),
-        (CTR, GO),
-    ] {
-        port.write(Tick(0), offset, value, gpio, Some(&armed))
-            .unwrap();
     }
+}
+
+/// Starts a list of `commands` that writes `bytes` at `now` and runs it through `through`.
+fn list_on_records(
+    (chip, armed): &mut (Esp32s3, crate::s3::i2c::Armed),
+    [now, through]: [Tick; 2],
+    bytes: &[u32],
+    commands: &[u32],
+) -> Vec<orbe_mcu::I2cOp> {
+    let (port, gpio) = (&mut chip.soc.i2c[0], &mut chip.soc.gpio);
+    let stores = (bytes.iter().map(|&byte| (DATA, byte)))
+        .chain((0..).zip(commands).map(|(k, &c)| (COMD0 + 4 * k, c)))
+        .chain([(CTR, GO)]);
+    for (offset, value) in stores {
+        (port.write(now, offset, value, gpio, Some(armed))).unwrap();
+    }
+    answer_records(chip, through)
+}
+
+/// A chip whose list of `commands` the port's reset cut `after` cycles past its first store. Its
+/// settings are stored back with `then` after them, as IDF does. Returns what the targets took.
+fn cut_on_records(
+    after: u64,
+    bytes: &[u32],
+    commands: &[u32],
+    then: &[(u32, u32)],
+) -> ((Esp32s3, crate::s3::i2c::Armed), Tick, Vec<orbe_mcu::I2cOp>) {
+    let mut bus = records_chip();
     let cut = Tick(cycles(after));
-    run(port, gpio, cut);
+    let ops = list_on_records(&mut bus, [Tick(0), cut], bytes, commands);
+    let (port, gpio) = (&mut bus.0.soc.i2c[0], &mut bus.0.soc.gpio);
+    let timing: Vec<(u32, u32)> = [SCL_LOW, SDA_HOLD, SDA_SAMPLE, SCL_HIGH]
+        .map(|offset| (offset, port.read(cut, offset, gpio).unwrap()))
+        .to_vec();
     port.reset(cut, 0);
-    run(port, gpio, cut);
-    for (offset, value) in [(CLK_CONF, SCLK_ACTIVE), (CTR, MODE)]
-        .into_iter()
-        .chain(timing)
-        .chain(CLEAR_BUS)
-    {
-        port.write(cut, offset, value, gpio, Some(&armed)).unwrap();
+    let setup = [(CLK_CONF, SCLK_ACTIVE), (CTR, MODE)];
+    for (offset, value) in setup.into_iter().chain(timing).chain(then.iter().copied()) {
+        (port.write(cut, offset, value, gpio, Some(&bus.1))).unwrap();
     }
-    run(port, gpio, Tick(cut.0 + cycles(2000)));
-    assert!(!port.runs());
+    (bus, cut, ops)
+}
+
+/// What a bus of records sends its targets when a bus clear follows the cut of a list that writes
+/// `byte`, or reads one.
+fn records_of_a_cut(after: u64, byte: Option<u32>) -> Vec<orbe_mcu::I2cOp> {
+    let last = byte.map_or(read_cmd(1, true), |_| write_cmd(1));
+    let commands = [rstart(), write_cmd(1), last, stop_cmd()];
+    let bytes = [0x50 | u32::from(byte.is_none()), byte.unwrap_or(0)];
+    let (mut bus, cut, mut ops) = cut_on_records(after, &bytes, &commands, &CLEAR_BUS);
+    ops.extend(answer_records(&mut bus.0, Tick(cut.0 + cycles(2000))));
+    assert!(!bus.0.soc.i2c[0].runs());
     ops
 }
 
@@ -2412,19 +2433,99 @@ fn the_pulses_of_a_bus_clear_end_a_targets_byte_on_a_bus_of_records() {
     let fourth = 1 + SETUP + 12 * clock + 5;
     for after in [third, fourth] {
         assert_eq!(
-            records_of_a_cut(after, true),
+            records_of_a_cut(after, None),
             [Start, Write(0x51), Read, MasterAck(false)]
         );
     }
     // The low's cut releases SCL with SDA already released by the hold's end or rising with it,
     // so a written 0 is a STOP to the target, as it is on the pins.
-    assert_eq!(records_of_a_cut(third, false), [Start, Write(0x50), Stop]);
-    assert_eq!(records_of_a_cut(fourth, false), [Start, Write(0x50), Stop]);
-    // In the low before SDA moves off the ACK's release, the target takes a byte of ones, and
-    // the ninth pulse is the second bit of the next.
-    let ack = 1 + SETUP + 9 * clock + 5;
+    assert_eq!(records_of_a_cut(third, Some(0)), [Start, Write(0x50), Stop]);
     assert_eq!(
-        records_of_a_cut(ack, false),
+        records_of_a_cut(fourth, Some(0)),
+        [Start, Write(0x50), Stop]
+    );
+    // In the low before a written 1, the target takes a byte of ones, and the ninth pulse is the
+    // second bit of the next.
+    let ack = 1 + SETUP + 9 * clock + SDA_HOLD_LEN;
+    assert_eq!(
+        records_of_a_cut(ack, Some(0xff)),
         [Start, Write(0x50), Write(0xff)]
     );
+}
+
+/// The ACK clock's high of the first byte a list writes, and the clock of a bit.
+const CLOCK: u64 = LOW + HIGH_SIDE;
+const ACK_HIGH: u64 = 1 + SETUP + 8 * CLOCK + LOW + 5;
+
+/// A target that holds SDA low when a reset cuts its transfer sees no START in the next list, on
+/// a bus of records as on the pins. It takes the list's clocks as more of the byte it is in.
+#[test]
+fn a_start_over_a_held_sda_is_none_on_a_bus_of_records() {
+    use orbe_mcu::I2cOp::{MasterAck, Start, Stop, Write};
+    let next = |after, bytes: &[u32], commands: &[u32]| {
+        let strobe = [(CTR, MODE | CONF_UPGATE)];
+        let (mut bus, cut, _) = cut_on_records(after, bytes, commands, &strobe);
+        assert!((bus.0.soc.i2c[0].target_inside()).is_some_and(|(_, low)| low));
+        let commands = [
+            rstart(),
+            write_cmd(2),
+            rstart(),
+            write_cmd(1),
+            read_cmd(1, true),
+            stop_cmd(),
+        ];
+        let through = Tick(cut.0 + cycles(5000));
+        let ops = list_on_records(&mut bus, [cut, through], &[0xec, 0xd0, 0xed], &commands);
+        (ops, word(&mut bus.0, INT_RAW))
+    };
+    // The target ACKs a written byte. The next list's address is another byte to it, up to the
+    // list's repeated START, which SDA is free for.
+    let commands = [rstart(), write_cmd(3), stop_cmd()];
+    let (ops, _) = next(ACK_HIGH, &[0xec, 0x10, 0x20], &commands);
+    assert_eq!(ops[..4], [Write(0xec), Write(0xd0), Start, Write(0xed)]);
+    // The target sends the third bit of a 0. It sends the other five over the list's address,
+    // takes the sixth bit of it for a NACK and lets go, so nothing answers the address.
+    let commands = [rstart(), write_cmd(1), read_cmd(2, true), stop_cmd()];
+    let third = ACK_HIGH + 3 * CLOCK;
+    let (ops, int_raw) = next(third, &[0xed], &commands);
+    assert_eq!(ops, [MasterAck(false), Stop]);
+    assert_eq!(int_raw, NACK);
+}
+
+/// Plain pins neither show what a target on a bus of records does nor reach it. So taking them
+/// from the port ends the run while the target of a cut transfer holds SDA low. With SDA high it
+/// does not, until a pin is driven low by hand.
+#[test]
+fn the_pins_of_a_cut_transfer_stay_with_the_port_on_a_bus_of_records() {
+    let refused = Some(Ending::Refused(Refused::Register("I2C0", "records_pins")));
+    let commands = [rstart(), write_cmd(3), stop_cmd()];
+    for (after, low) in [(ACK_HIGH, true), (ACK_HIGH + CLOCK, false)] {
+        let ((mut chip, _), cut, _) = cut_on_records(after, &[0xec, 0xff, 2], &commands, &[]);
+        assert_eq!(chip.soc.i2c[0].target_inside().unwrap().1, low);
+        for pad in [SCL_PAD, SDA_PAD] {
+            let out_sel = GPIO + 0x554 + 4 * u32::from(pad);
+            chip.soc.write_kept(cut, out_sel, 0x100);
+        }
+        assert_eq!(chip.soc.ending, refused.filter(|_| low));
+        chip.soc.write_kept(cut, GPIO + 0x24, 1 << SCL_PAD);
+        assert_eq!(chip.soc.ending, refused);
+    }
+}
+
+/// A reset that releases SCL while a target is about to move SDA for its fall has no answer in
+/// records, so it ends the run. Once the target has moved SDA it has one.
+#[test]
+fn a_reset_as_a_target_moves_sda_ends_the_run_on_a_bus_of_records() {
+    let fall = ACK_HIGH - 5 - LOW;
+    let reset = |after| {
+        let mut bus = records_chip();
+        let at = Tick(cycles(after));
+        let commands = [rstart(), write_cmd(3), stop_cmd()];
+        list_on_records(&mut bus, [Tick(0), at], &[0xec, 1, 2], &commands);
+        (bus.0.soc).write_kept(at, SYSTEM + 0x20, 1 << 7);
+        bus.0.soc.ending
+    };
+    let refused = Refused::Register("I2C0", "records_reset");
+    assert_eq!(reset(fall + 5), Some(Ending::Refused(refused)));
+    assert_eq!(reset(fall + SDA_HOLD_LEN), None);
 }
