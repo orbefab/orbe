@@ -357,6 +357,14 @@ impl System {
         }
     }
 
+    /// Ties every row that takes gmin to its value in `x` through `g` siemens.
+    pub(crate) fn anchor(&mut self, layout: &Layout, g: f64, x: &Solution) {
+        for &row in &layout.gmin_rows {
+            self.add(row, row, g);
+            self.add_rhs(row, g * x.get(row));
+        }
+    }
+
     #[inline]
     pub(crate) fn conductance(&mut self, a: impl Into<Node>, b: impl Into<Node>, g: f64) {
         let (a, b) = (a.into(), b.into());
