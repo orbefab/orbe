@@ -24,7 +24,7 @@ import type { OrbitControlsImpl } from "./camera-rig";
 import { type Control, controlAt, controlsOf } from "./controls";
 import { DialPacer, shownParam } from "./dial";
 import { CLICK_PX, tiltBy, turnBy } from "./drag";
-import { type DrawnScene, disposeDrawn, drawScene, fromGltf, hitOn, showPrinted, type Tag, tagOf } from "./draw";
+import { type DiffuseLook, type DrawnScene, disposeDrawn, drawScene, fromGltf, hitOn, showPrinted, type Tag, tagOf } from "./draw";
 import { bloomsOf, litOnly } from "./glow";
 import { Hand } from "./hand";
 import { PixelBloomEffect, type Shining } from "./pixel-bloom";
@@ -58,7 +58,7 @@ const PIXEL_BLOOM_LAYER = 12;
 /** Each mesh the scene glows, with its glow material and the layer its bloom reads. */
 function glowMeshes(built: DrawnScene): { mesh: Mesh; material: MeshStandardMaterial; layer: number }[] {
   const layers = new Map<MeshStandardMaterial, number>(
-    built.glows.map((glow) => [glow.material, glow.by.kind === "pixel" ? PIXEL_BLOOM_LAYER : BLOOM_LAYER])
+    built.glows.filter((glow) => !glow.behind).map((glow) => [glow.material, glow.by.kind === "pixel" ? PIXEL_BLOOM_LAYER : BLOOM_LAYER])
   );
   const meshes: { mesh: Mesh; material: MeshStandardMaterial; layer: number }[] = [];
   built.root.traverse((object) => {
@@ -294,6 +294,7 @@ export function SceneView({
   active,
   chosen,
   used,
+  diffuse,
 }: {
   scene: SceneMessage;
   frame: RefObject<FrameMessage | null>;
@@ -327,6 +328,8 @@ export function SceneView({
   chosen: boolean;
   /** A person has touched the board, so the marks step back. */
   used: boolean;
+  /** How milky bodies show the light behind them. */
+  diffuse: DiffuseLook;
 }) {
   const urls = useMemo(() => modelUrls(scene), [scene]);
   const gltfs = useLoader(GLTFLoader, urls);
@@ -342,8 +345,8 @@ export function SceneView({
         }
       })
     );
-    return drawScene(scene, models);
-  }, [gltfs, scene, urls]);
+    return drawScene(scene, models, diffuse);
+  }, [diffuse, gltfs, scene, urls]);
   // Before the frame that first draws it, so the camera frames that frame.
   useLayoutEffect(() => onBuilt(built), [built, onBuilt]);
   useEffect(() => () => disposeDrawn(built), [built]);
@@ -387,6 +390,16 @@ export function SceneView({
         lit.add(layer);
         if (layer === PIXEL_BLOOM_LAYER) shining.push({ mesh, material });
       } else mesh.layers.disable(layer);
+    }
+    if (!built.halo) return;
+    for (const { lit: on, meshes, light } of built.diffused) {
+      for (const mesh of meshes) {
+        if (on) {
+          mesh.layers.enable(PIXEL_BLOOM_LAYER);
+          lit.add(PIXEL_BLOOM_LAYER);
+          shining.push({ mesh, material: mesh.material as MeshStandardMaterial, light });
+        } else mesh.layers.disable(PIXEL_BLOOM_LAYER);
+      }
     }
   });
 
@@ -857,7 +870,10 @@ export function SceneView({
     return found;
   }, [built, selected]);
 
-  const blooms = useMemo(() => bloomsOf(built.glows), [built]);
+  const blooms = useMemo(() => {
+    const own = bloomsOf(built.glows.filter((glow) => !glow.behind));
+    return { ...own, pixels: own.pixels || (built.halo && built.diffused.length > 0) };
+  }, [built]);
   return (
     <>
       <StageRoom />
@@ -872,6 +888,7 @@ export function SceneView({
           canvas.style.cursor = probing ? "crosshair" : "";
         }}
       />
+      {built.diffused.map(({ table }, index) => (table === undefined ? null : <primitive key={index} object={table} />))}
       <group name="stage-wires">
         {built.wires.map((wire, index) => (
           <WireMesh key={index} wire={wire} />

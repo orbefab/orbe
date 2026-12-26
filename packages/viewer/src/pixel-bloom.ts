@@ -19,6 +19,8 @@ import { pixelDuty } from "./glow";
 export interface Shining {
   readonly mesh: Mesh;
   readonly material: MeshStandardMaterial;
+  /** A milky body's light, already mixed, in place of the material's own. */
+  readonly light?: MeshBasicMaterial;
 }
 
 /** The frame plus the bloom, except on the lit faces the bloom reads. `faces` holds each lit
@@ -80,7 +82,12 @@ export class PixelBloomEffect extends SelectiveBloomEffect {
     // The camera the effect pass gives it. Its type leaves it out, though every instance has it.
     const camera = (this as unknown as { camera: Camera }).camera;
     const drawn: (Material | Material[])[] = [];
-    for (const [index, { mesh, material }] of this.shining.entries()) {
+    for (const [index, { mesh, material, light }] of this.shining.entries()) {
+      if (light !== undefined) {
+        drawn[index] = mesh.material;
+        mesh.material = light;
+        continue;
+      }
       const swap = this.swapOf(mesh, material);
       swap.light.color.copy(material.emissive).multiplyScalar(pixelDuty(material.emissiveIntensity));
       drawn[index] = mesh.material;

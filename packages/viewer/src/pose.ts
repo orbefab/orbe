@@ -3,6 +3,7 @@
 // The viewer runs it on every drawn frame, and the site's Block pictures run it once on the frame
 // they draw.
 import { Quaternion } from "three";
+import { poseDiffuse } from "./diffuse";
 import type { DrawnScene } from "./draw";
 import { glowIntensity, litColour, pixelGlow, shownCurrent } from "./glow";
 import type { FrameMessage, ScreenImage } from "./protocol";
@@ -38,6 +39,7 @@ export function poseFrame(
     glow.material.emissiveIntensity = intensity;
     litColour(glow.base, intensity, glow.material.color);
   }
+  for (const body of built.diffused) poseDiffuse(body);
   const count = Math.max(peaks.length, live?.led_a.length ?? 0);
   for (let channel = 0; channel < count; channel += 1) peaks[channel] = live?.led_a[channel] ?? 0;
   peaks.length = count;

@@ -20,7 +20,7 @@ import {
 import { X } from "lucide-react";
 import { ClosedCard } from "./closed";
 import { Box3, Color, type Object3D, Vector3 } from "three";
-import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
+import { type DiffuseLook, type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import type { CameraMode } from "./camera-frame";
 import { CameraRig, createCameraPad, createFramingStore } from "./camera-rig";
 import { Card, NetworkBody, PartBody, ProbesBody, SerialBody, useProbeRead, WarningsBody } from "./cards";
@@ -570,6 +570,8 @@ export interface ViewerProps {
    * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
    * with every card closed. The viewer's own page leaves this off. */
   readonly pageScroll?: boolean;
+  /** How a milky body shows the light of the LEDs behind it. */
+  readonly diffuse?: DiffuseLook;
 }
 
 const HINT_MS = 1600;
@@ -588,7 +590,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, diffuse = "table" }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -963,6 +965,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
                 chosen={known}
                 claim={claim}
                 colours={stage}
+                diffuse={diffuse}
                 first={holding ?? null}
                 frame={frame}
                 hover={hover}

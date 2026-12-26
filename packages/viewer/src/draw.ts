@@ -20,6 +20,7 @@ import {
 } from "three";
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 import type { Box } from "./camera-frame";
+import { type DiffuseBinding, diffuse, disposeDiffuse } from "./diffuse";
 import { glowColour } from "./glow";
 import type { BuiltInstance, GlowDrive, LiveParam, Ref, SceneMessage, Vec3, WireEnd } from "./protocol";
 import { darkGlass, planarUv, type ScreenBinding } from "./screen";
@@ -90,7 +91,15 @@ export interface GlowBinding {
   /** The material's colour while the LED is dark. */
   readonly base: Color;
   readonly by: GlowDrive;
+  /** The mesh group that glows. */
+  readonly node: Object3D;
+  /** A milky body in front of it shows its light, so it draws no halo of its own. */
+  behind: boolean;
 }
+
+/** How the milky bodies that spread light show it: not at all, on the body, on the table under it
+ * too, or with a halo around the body as well. */
+export type DiffuseLook = "off" | "body" | "table" | "halo";
 
 export interface SlideBinding {
   readonly node: Object3D;
@@ -290,6 +299,10 @@ export interface DrawnScene {
   /** In the viewer's world. */
   readonly root: Group;
   readonly glows: readonly GlowBinding[];
+  /** Each milky body that shows the light of the LEDs behind it. */
+  readonly diffused: readonly DiffuseBinding[];
+  /** The bodies' halo is drawn. */
+  readonly halo: boolean;
   /** Each screen node the session sends a glass for. */
   readonly screens: readonly ScreenBinding[];
   readonly slides: readonly SlideBinding[];
@@ -373,11 +386,12 @@ function applyBody(instance: BuiltInstance, body: Object3D, drawing: Drawing): v
     for (const material of ownMaterials(named(node), cloned)) material.color.set(colour);
   }
   for (const { node, by } of instance.glows ?? []) {
-    for (const material of ownMaterials(named(node), cloned)) {
+    const lens = named(node);
+    for (const material of ownMaterials(lens, cloned)) {
       material.emissive.copy(glowColour(material.color));
       material.emissiveIntensity = 0;
       material.toneMapped = false;
-      glows.push({ material, base: material.color.clone(), by });
+      glows.push({ material, base: material.color.clone(), by, node: lens, behind: false });
     }
   }
   for (const { node, channel, touch } of instance.screens ?? []) {
@@ -435,9 +449,37 @@ function pushedUnder(node: Object3D, axis: Vector3, owner: Object3D): Ref | unde
   return undefined;
 }
 
+/** How far under the lowest mesh the stage draws its table, less a little, so a glow on it draws
+ * over it. */
+const TABLE_DROP_MM = 0.15;
+
+/** Each part's `view.diffuse` bodies, once every group hangs where it belongs. */
+function diffusers(scene: SceneMessage, bodies: readonly (Object3D | undefined)[], groups: readonly Group[], drawing: Drawing, look: DiffuseLook): DiffuseBinding[] {
+  const found: DiffuseBinding[] = [];
+  if (look === "off") return found;
+  const { built } = scene;
+  const low = Math.min(...built.boxes.map((box) => box.min[1]));
+  for (const [index, instance] of built.instances.entries()) {
+    const body = bodies[index];
+    if (body === undefined) continue;
+    for (const { node, of, spread } of scene.parts[instance.part]?.view?.diffuse ?? []) {
+      const milky = namedNode(body, node, instance.part);
+      const group = groups[index] as Group;
+      const owners = of === undefined ? [group] : groups.filter((_, k) => of.some((name) => built.instances[k]?.path === `${instance.path}.${name}`));
+      const behind = drawing.glows.filter((glow) => owners.some((owner) => within(glow.node, owner)));
+      if (behind.length === 0) continue;
+      ownMaterials(milky, drawing.materials);
+      for (const glow of behind) glow.behind = true;
+      const lamps = behind.map(({ material, node }) => ({ material, at: new Box3().setFromObject(node).getCenter(new Vector3()) }));
+      found.push(diffuse(milky, group, lamps, spread, look === "body" ? undefined : low - TABLE_DROP_MM));
+    }
+  }
+  return found;
+}
+
 /** Draws the built scene of `scene` from the parts' loaded models, each model URL's body or
  * why it could not be read. */
-export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group | Error>): DrawnScene {
+export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group | Error>, look: DiffuseLook = "table"): DrawnScene {
   const { built } = scene;
   const errors: string[] = [...(built.errors ?? [])];
   for (const warning of built.warnings ?? []) console.warn(warning);
@@ -500,6 +542,7 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
     } else node.add(group);
   }
   root.updateMatrixWorld(true);
+  const diffused = diffusers(scene, bodies, groups, drawing, look);
 
   const nodeOf = (index: number, name: string): Object3D | undefined => bodies[index]?.getObjectByName(name);
   const slides: SlideBinding[] = [];
@@ -579,6 +622,8 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
   return {
     root,
     glows: drawing.glows,
+    diffused,
+    halo: look === "halo",
     screens: drawing.screens,
     slides,
     turns,
@@ -596,6 +641,7 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
  * models' geometry and textures stay, since every drawing of the scene shares them. */
 export function disposeDrawn(drawn: DrawnScene): void {
   for (const material of drawn.materials) material.dispose();
+  for (const body of drawn.diffused) disposeDiffuse(body);
   for (const screen of drawn.screens) screen.texture?.dispose();
   for (const { pick } of drawn.dials) {
     pick?.geometry.dispose();
