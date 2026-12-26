@@ -238,6 +238,8 @@ pub(crate) struct PinMux {
     /// The bits of `pinx` the firmware has not loaded since a drive last turned off. A load
     /// reads through `&self`, so the set sits in a `Cell`.
     unread: Cell<[u64; 4]>,
+    /// The pins whose reads the host asks for, one bit per pin id.
+    pub(crate) asked: u64,
     /// The pins an enabled `INTn` or pin-change interrupt watches, one bit per pin id.
     watched: u64,
 }
@@ -261,6 +263,7 @@ impl PinMux {
             off_reads: Cell::new([u64::MAX; crate::PIN_COUNT]),
             pinx: [0; 4],
             unread: Cell::new([0; 4]),
+            asked: u64::MAX,
             watched: 0,
         };
         mux.set_reset_pin(true);
@@ -635,7 +638,7 @@ impl PinMux {
         self.unread.get()[index >> 6] & (1 << (index & 63)) != 0
     }
 
-    /// The firmware has read each pin of the `PINx` at I/O `index` that is off.
+    /// The firmware has read each pin of the `PINx` at I/O `index` that is off and asked for.
     pub(crate) fn loaded(&self, index: usize) {
         let mut unread = self.unread.get();
         unread[index >> 6] &= !(1 << (index & 63));
@@ -658,10 +661,10 @@ impl PinMux {
         }
     }
 
-    /// Whether each pin of `pins` whose drive is off and whose digital input is on was read since
-    /// its drive turned off.
+    /// Whether each pin of `pins` the host asks for, whose drive is off and whose digital input
+    /// is on, was read since its drive turned off.
     pub(crate) fn all_read(&self, pins: u64) -> bool {
-        let mut pins = pins & self.sensing();
+        let mut pins = pins & self.asked & self.sensing();
         while pins != 0 {
             let pin = pins.trailing_zeros() as usize;
             pins &= pins - 1;

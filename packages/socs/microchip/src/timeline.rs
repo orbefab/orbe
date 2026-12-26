@@ -264,6 +264,11 @@ impl Timeline {
         self.held
     }
 
+    /// See [`Cpu::ask_reads`].
+    pub(crate) fn ask_reads(&mut self, pins: u64) {
+        self.cpu.ask_reads(pins);
+    }
+
     /// What the waiting sample-and-hold reads: ADC0 to ADC7 from bit 0, and `AREF` in bit 9.
     pub(crate) fn sampling(&self) -> u32 {
         self.sample.map_or(0, |_| self.cpu.sampling())

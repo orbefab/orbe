@@ -698,6 +698,14 @@ impl Bus {
         self.mux.off_read(pin)
     }
 
+    pub(crate) fn asked_reads(&self) -> u64 {
+        self.mux.asked
+    }
+
+    pub(crate) fn ask_reads(&mut self, pins: u64) {
+        self.mux.asked = pins;
+    }
+
     /// Each pin's [`Self::pin_read_at`] while its drive is off, for [`Self::carry_off_reads`].
     pub(crate) fn off_reads(&self) -> [u64; crate::PIN_COUNT] {
         self.mux.off_reads()

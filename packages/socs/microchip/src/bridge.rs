@@ -561,6 +561,12 @@ impl Mcu for Bridge {
         self.cpu().pin_read_at(pin).map(|cycle| self.time(cycle))
     }
 
+    fn reads_asked(&mut self, outputs: &[usize]) {
+        let pins = (outputs.iter()).filter_map(|&output| DIE.get(output));
+        self.timeline
+            .ask_reads(pins.fold(0, |pins, &pin| pins | 1 << pin));
+    }
+
     fn sampling(&self) -> u32 {
         self.timeline.sampling()
     }

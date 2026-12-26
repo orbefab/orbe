@@ -285,6 +285,22 @@ impl Drivers {
         reaches(&mut self.joined.clone(), net, or)
     }
 
+    /// The outputs of `chip` whose pin a sketch can read floating: each one on a net with another
+    /// part that no part always holds.
+    pub(crate) fn may_float(&self, netlist: &Netlist, chip: &active::Chip) -> Vec<usize> {
+        let Some(id) = chip.part else {
+            return Vec::new();
+        };
+        let mut joined = self.joined.clone();
+        let shared = |net: NetId| {
+            (netlist.parts()).any(|(other, part)| other != id && part.model.pins().contains(&net))
+        };
+        (chip.outputs.iter().enumerate())
+            .filter(|(_, out)| !reaches(&mut joined, out.pin, None) && shared(out.pin))
+            .map(|(output, _)| output)
+            .collect()
+    }
+
     /// Whether each contact of the netlist is closed, in part order.
     pub(crate) fn closed<'a>(&'a self, now: Moment<'a>) -> impl Iterator<Item = bool> + 'a {
         self.contacts.iter().map(move |pair| pair.closed(&now))
@@ -538,7 +554,6 @@ impl Inputs {
         drivers: &Drivers,
         columns: &Columns,
     ) -> Inputs {
-        let mut joined = drivers.joined.clone();
         let mut bands_out = Vec::new();
         for (_, part) in netlist.parts() {
             let Model::Chip(chip) = &part.model else {
@@ -572,22 +587,12 @@ impl Inputs {
             }
         }
         let bands = bands_out;
-        let ground = find(&mut joined, 0);
         let mut candidates = Vec::new();
         for (active, chip) in actives.iter().enumerate() {
             let Some(id) = chip.part else { continue };
             let part = netlist.part(id);
-            for (output, out) in chip.outputs.iter().enumerate() {
-                let net = out.pin;
-                if find(&mut joined, net.index()) == ground {
-                    continue;
-                }
-                let shared = netlist
-                    .parts()
-                    .any(|(other, part)| other != id && part.model.pins().contains(&net));
-                if !shared {
-                    continue;
-                }
+            for output in drivers.may_float(netlist, chip) {
+                let net = chip.outputs[output].pin;
                 let name = part
                     .model
                     .pin_names()
