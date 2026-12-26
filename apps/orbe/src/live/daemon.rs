@@ -8,7 +8,7 @@
 //! same channel, so a viewer's `press` runs between two commands or two ticks, never inside a
 //! `step`, and nothing needs a lock.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::ops::ControlFlow;
@@ -773,7 +773,8 @@ pub fn run(name: &Name) -> ExitCode {
         scene_file: place.scene(name),
     };
     thread::spawn(move || accept(listener, &events, &reading, &closing));
-    let (why, unanswered) = serve(&mut held, &queue, idle, left, timer);
+    let mut waiting = VecDeque::new();
+    let (why, unanswered) = serve(&mut held, &queue, &mut waiting, idle, left, timer);
     // Before `close` answers, so the next command reads them.
     held.gestures.left(None);
     if bound.is_some() && inode(&socket) == bound {
@@ -799,7 +800,7 @@ pub fn run(name: &Name) -> ExitCode {
         format!("session `{name}` has ended"),
         "",
     ));
-    while let Ok(event) = queue.try_recv() {
+    for event in waiting.into_iter().chain(queue.try_iter()) {
         if let Event::Job(job) = event {
             job.answer(&ending);
         }
@@ -953,11 +954,17 @@ fn remove_state_if_empty(state: &Path) {
 /// ends `UNOPENED` after it started. An `open` that fails while no scene is open ends it at
 /// once, and the socket is removed before the client reads the refusal, so a retry starts
 /// clean. A session at its stop stays, so reads still answer there.
+///
+/// An engine slower than real time has its next tick due as soon as one ends. So what queued
+/// while a tick ran, which `waiting` holds, all runs before the next one, for at most as long as
+/// that tick took: a client that floods the session leaves time half its pace.
+///
 /// Returns why it ended, for the viewers, and the `close` or the failed `open` that ended it,
 /// still unanswered.
 fn serve(
     held: &mut Held,
     queue: &Receiver<Event>,
+    waiting: &mut VecDeque<Event>,
     idle: Duration,
     left: Duration,
     timer: Sender<()>,
@@ -965,11 +972,16 @@ fn serve(
     let mut timer = Some(timer);
     let mut last = wall();
     let mut had_page = false;
+    let mut turn = last;
     loop {
         let watched = !held.watchers.viewers.is_empty();
         had_page |= watched;
-        if held.next_tick().is_some_and(|at| at <= wall()) {
+        let now = wall();
+        if held.next_tick().is_some_and(|at| at <= now) && (waiting.is_empty() || turn <= now) {
             held.tick();
+            waiting.extend(queue.try_iter());
+            let ended = wall();
+            turn = ended + ended.duration_since(now);
             // Nobody sees a session play that no page shows, so its ticks are no use of it.
             if watched {
                 last = wall();
@@ -980,9 +992,11 @@ fn serve(
         // delivers this thread late, and the session would end in the middle of `play`.
         let quiet = (!watched || !held.live.playing())
             .then(|| last + if had_page && !watched { left } else { idle });
-        let event = match [quiet, held.next_tick()].into_iter().flatten().min() {
-            Some(at) => queue.recv_timeout(at.saturating_duration_since(wall())),
-            None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        let until = [quiet, held.next_tick()].into_iter().flatten().min();
+        let event = match (waiting.pop_front(), until) {
+            (Some(event), _) => Ok(event),
+            (None, Some(at)) => queue.recv_timeout(at.saturating_duration_since(wall())),
+            (None, None) => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match event {
             Ok(Event::Job(job)) => {
