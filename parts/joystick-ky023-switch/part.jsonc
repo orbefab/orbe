@@ -2,13 +2,13 @@
 {
   "format": 14,
   "part": "joystick-ky023-switch",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "KY-023 push switch and thumbstick cap (internal)",
   "summary": "Unlisted momentary center-push switch and thumbstick cap inside a KY-023 joystick module. Clicking the cap on the page or running `press` closes contacts a and b.",
   "tags": ["switch", "button", "joystick", "internal"],
   "license": "MIT OR Apache-2.0",
   "docs": {
-    "Joy-IT COM-KY023JM Joystick Module Datasheet": "https://www.joy-it.net/files/files/Produkte/COM-KY023JM/COM-KY023JM-Datasheet20201026.pdf",
+    "Joy-IT COM-KY023JM Joystick Module Datasheet": "https://www.joy-it.net/files/files/Produkte/COM-KY023JM/COM-KY023JM_Datasheet-EN_2026-12-03.pdf",
     "ALPS Alpine RKJXV Series catalog, Update 2510": "https://tech.alpsalpine.com/cms.media/product_catalog_mu_01_rkjxv_en_05974b8a16.pdf",
   },
   "real": {

@@ -17,7 +17,7 @@
 {
   "format": 5,
   "part": "relay-module-1ch",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "title": "Relay module, 1 channel, 5 V",
   "summary": "Keyes KY-019 active-high SPDT relay module (SRD-05VDC-SL-C, 7 A/28 V DC). Its 70 ohm coil draws ~70 mA at 5 V (~67 mA at 4.7 V); read @<id>.k.i.",
   "tags": ["relay", "module", "songle", "5v", "ky-019"],
@@ -33,7 +33,7 @@
     "datasheet": "Keyes KY-019 5V relay module"
   },
   "buy": [
-    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/relay-module-5v-x-1/", "checked": "2026-12-17" }
+    { "seller": "HobbyElectronica", "url": "https://www.hobbyelectronica.nl/en/product/relais-module-1-kanaals-5v-ky-019/", "checked": "2026-12-26" }
   ],
   "uses": {
     "relay-srd-05vdc-sl-c": "0.1.5",
@@ -121,6 +121,7 @@
     "closed": { "of": "contact" }
   },
   "not_simulated": [
+    { "what": "boards that switch on with IN low", "why": "Many 1-channel relay modules turn on with IN low, and this one turns on with IN high, so buy a KY-019 or check the level of the board in hand.", "look": true },
     {
       "what": "the silkscreen and the screw heads",
       "why": "The real module has silkscreen and screw terminals that turn, and the 3D model draws its outline and parts with fixed screws."

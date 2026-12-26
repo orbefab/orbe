@@ -9,7 +9,7 @@
   "part": "neopixel-stick-8",
   "version": "0.1.8",
   "title": "NeoPixel stick, 8 RGB LED",
-  "summary": "Eight addressable RGB LEDs on a 50.8 x 10.2 mm board, chained on one data line, with a 3-pin header (GND, 5V, DIN). Draws ~296 mA at full white.",
+  "summary": "Eight addressable RGB LEDs on a 50.8 x 10.2 mm board, chained on one data line. GND, 5V and DIN are solder pads. Draws ~296 mA at full white.",
   "tags": ["led", "rgb", "neopixel", "ws2812", "ws2812b", "sk6812", "strip", "addressable", "pixel", "rgb-led"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -76,9 +76,10 @@
   },
   "pins": { "GND": "j.1", "5V": "j.2", "DIN": "j.3" },
   "not_simulated": [
+    { "what": "the header", "why": "The real stick comes with bare solder pads, and this model has a header fitted, so solder wires or a pin header to GND, 5V and DIN.", "look": true },
     {
       "what": "the drawing's connectors",
-      "why": "The real stick has two 4-pin connectors, and this model fits one 3-pin header with GND, 5V and DIN, so DOUT is not brought out."
+      "why": "The real stick has two rows of four pads, and this model fits one 3-pin header with GND, 5V and DIN, so DOUT is not brought out."
     },
     {
       "what": "the series resistor and the supply capacitors",
