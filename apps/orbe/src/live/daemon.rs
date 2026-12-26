@@ -89,6 +89,8 @@ pub(super) enum Event {
     /// A `tested` message, with the number of the look it is from.
     Tested(u64, Arc<str>),
     Unopened,
+    /// Queued as a tick ends. Its turn comes once every command that queued before it has run.
+    Caught,
 }
 
 /// The session's `Live`, the open scene's real path with the folder `open` ran in, so a client
@@ -953,6 +955,10 @@ fn remove_state_if_empty(state: &Path) {
 /// ends `UNOPENED` after it started. An `open` that fails while no scene is open ends it at
 /// once, and the socket is removed before the client reads the refusal, so a retry starts
 /// clean. A session at its stop stays, so reads still answer there.
+///
+/// An engine slower than real time has its next tick due as soon as one ends. So a tick that ends
+/// queues `Caught`, and the next one waits for it: what queued while the tick ran goes first.
+///
 /// Returns why it ended, for the viewers, and the `close` or the failed `open` that ended it,
 /// still unanswered.
 fn serve(
@@ -965,11 +971,13 @@ fn serve(
     let mut timer = Some(timer);
     let mut last = wall();
     let mut had_page = false;
+    let mut caught = true;
     loop {
         let watched = !held.watchers.viewers.is_empty();
         had_page |= watched;
-        if held.next_tick().is_some_and(|at| at <= wall()) {
+        if caught && held.next_tick().is_some_and(|at| at <= wall()) {
             held.tick();
+            caught = held.events.send(Event::Caught).is_err();
             // Nobody sees a session play that no page shows, so its ticks are no use of it.
             if watched {
                 last = wall();
@@ -1025,7 +1033,9 @@ fn serve(
             }
             Ok(Event::Unopened) if timer.is_some() => return ("No scene was opened.", None),
             Ok(Event::Unopened) => {}
-            Err(RecvTimeoutError::Timeout) => {
+            // An engine that never catches up gets here only by `Caught`.
+            Ok(Event::Caught) | Err(RecvTimeoutError::Timeout) => {
+                caught = true;
                 if quiet.is_some_and(|at| at <= wall()) {
                     return ("Nobody used it for an hour.", None);
                 }
@@ -1287,7 +1297,7 @@ mod tests {
     }
 
     /// `open` hands the page's models over without the viewer's `scene` message, which places
-    /// every part and reads its model, and builds it once a viewer joins.
+    /// every part and reads its model, and builds it once a viewer joins, for the next one too.
     #[test]
     #[cfg(debug_assertions)]
     fn an_open_builds_the_viewers_scene_once_a_viewer_joins() {
@@ -1333,8 +1343,9 @@ mod tests {
         assert!(!held.models.lock().unwrap().is_empty());
         assert_eq!(orbe_session::scenes_built(), 0);
         let (out, shown) = mpsc::channel();
-        held.viewer(Viewer::Joined(1, out));
+        held.viewer(Viewer::Joined(1, out.clone()));
         assert!(matches!(shown.try_recv(), Ok(Out::Text(scene)) if scene.contains("\"scene\"")));
+        held.viewer(Viewer::Joined(2, out));
         assert_eq!(orbe_session::scenes_built(), 1);
     }
 }

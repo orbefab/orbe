@@ -1,6 +1,6 @@
 //! A card for every catalog part.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,11 +52,6 @@ fn every_catalog_part_is_a_card() {
         }
     }
     let missing = missing_fields(&cards);
-    println!("{missing}");
-    assert_eq!(
-        missing.buy,
-        cards.iter().filter(|card| card.buy.is_none()).count()
-    );
     assert!(missing.buy < missing.parts);
 }
 

@@ -72,16 +72,20 @@ fn nacked_from(from: u8, rows: &[Row]) {
 /// The run folder of the netlist in the repo directory `dir`, rendered in memory.
 fn rendered(dir: &str) -> orbe_engine::run_folder::RunFolder {
     let path = repo(&format!("{dir}/netlist.json"));
-    let bytes = std::fs::read(path).unwrap();
-    let parsed = orbe_engine::netlist::parse(&bytes).unwrap();
+    rendered_bytes(&std::fs::read(path).unwrap(), dir)
+}
+
+/// The run folder of the netlist `bytes`, which `name` names, rendered in memory.
+fn rendered_bytes(bytes: &[u8], name: &str) -> orbe_engine::run_folder::RunFolder {
+    let parsed = orbe_engine::netlist::parse(bytes).unwrap();
     let results = orbe_engine::simulate(&parsed);
     assert_eq!(
         serde_json::to_value(results.diagnostics()).unwrap(),
         serde_json::json!([]),
-        "{dir}"
+        "{name}"
     );
     orbe_engine::run_folder::render(
-        &bytes,
+        bytes,
         Some(&parsed),
         &results,
         orbe_engine::timestamp::Timestamp::from_unix_seconds(0),
@@ -351,4 +355,38 @@ fn a_master_that_nacks_a_shared_read_loses_arbitration() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.status.success(), "{got}");
+}
+
+/// `i2c-stretch`'s circuit with `i2c_timeout.hex`, and its switch holding SDA low for 10 ms.
+/// `twi_handleTimeout` resets the TWI and stores `TWBR` and `TWAR` back, which asks for no
+/// slave, so the sketch reads its timeouts and talks on once SDA is free, at the bit rate it set.
+#[test]
+fn wires_timeout_reset_recovers_from_a_held_sda() {
+    const HELD_PS: std::ops::Range<u64> = 5_000_000_000..15_000_000_000;
+    let path = repo("packages/engine/tests/circuit/fixtures/i2c-stretch/netlist.json");
+    let mut netlist: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    netlist["analysis"]["transient"]["stop_ps"] = 40_000_000_000u64.into();
+    for part in netlist["parts"].as_array_mut().unwrap() {
+        if part["name"] == "sw1" {
+            part["pins"]["a"] = "pc4".into();
+            part["events"][0]["t_ps"] = HELD_PS.start.into();
+            part["events"][1]["t_ps"] = HELD_PS.end.into();
+        } else if part["name"] == "u1" {
+            let hex = repo("packages/engine/tests/firmware/sketch/i2c_timeout.hex");
+            part["firmware"] = std::fs::read_to_string(hex).unwrap().into();
+        }
+    }
+    let folder = rendered_bytes(&serde_json::to_vec(&netlist).unwrap(), "i2c-timeout");
+    let serial = &serial_text(folder.file("traces/serial.csv").unwrap())["u1"];
+    assert!(serial.starts_with("2 2 2 5t "), "{serial}");
+    assert!(serial.ends_with(" 2 2 12\r\n"), "{serial}");
+    let rows = rows(folder.file("traces/i2c.csv").unwrap());
+    let scl = pin(folder.file("traces/logic.vcd").unwrap(), "u1", "PC5");
+    let after: Vec<Row> = rows
+        .into_iter()
+        .filter(|row| row.t_ps > HELD_PS.end && row.phase == "address")
+        .collect();
+    assert_eq!(after[0].cells, [Some(0x3C), Some(0), None, Some(0)]);
+    assert_eq!(periods_inside_bytes(&after[..1], &scl), [40 * CYCLE_PS; 8]);
 }

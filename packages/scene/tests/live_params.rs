@@ -1,8 +1,6 @@
 //! Live sensor inputs: Gate 1 part validation, Gate 2 scene initial values, multi-body
 //! `check_live`, composite `Through` live forwarding, the `c` prefix, and part card text.
 
-mod common;
-
 use std::collections::BTreeMap;
 use std::path::Path;
 

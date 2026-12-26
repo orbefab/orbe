@@ -3,9 +3,7 @@
 
 #![cfg(unix)]
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::collections::BTreeMap;
 use std::fs;

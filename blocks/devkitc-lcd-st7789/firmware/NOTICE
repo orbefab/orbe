@@ -9,9 +9,9 @@ from there, with `SOURCE_DATE_EPOCH=1767225600` and
 on the C, C++ and assembler flags. `$work` is that directory, `$sketch` is `$work/hello`,
 `$build` is the build directory and `$out` is the output directory. The command, run with `$work`
 as the working directory, is `SOURCE_DATE_EPOCH=1767225600 arduino-cli compile --clean --fqbn esp32:esp32:esp32s3 --jobs 2 --libraries "$work/libs" --build-path "$build" --output-dir "$out" --build-property "compiler.c.extra_flags=$map" --build-property "compiler.cpp.extra_flags=$map" --build-property "compiler.S.extra_flags=$map" "$sketch"`.
-Two such builds in different directories are the same bytes. The app is 329600 bytes,
-17c700395914a436f9f5f71d721159d2b5e26b4b5b82f330b798cfd9ba2c0276. The ELF is 7565624 bytes,
-989af9c09f6bdfaa3783c3fcaec89e29ba1e65c214d1b01d6eee4ac06986a8be. The partition table is 3072
+Two such builds in different directories are the same bytes. The app is 329616 bytes,
+926786d909ae844de0a351d537ac670fb3fb098f67a358dc6884d4c2cba58f13. The ELF is 7565672 bytes,
+c7a491cf4ecc12cf6a3b9d2a1feae88792873ad1eaaff528edbf53bc77452b54. The partition table is 3072
 bytes, 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1. The chip starts where
 the bootloader leaves the app, so the image needs neither the bootloader nor the merged binary.
 BusIO is unpacked because GFX names it, and none of its code is in the image.

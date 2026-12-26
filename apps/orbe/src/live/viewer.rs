@@ -335,6 +335,8 @@ fn watch(stream: TcpStream, rest: Vec<u8>, events: &Sender<Event>) {
     if stream.set_read_timeout(Some(POLL)).is_err() {
         return;
     }
+    // Else a small answer waits up to 40 ms for the browser to acknowledge the one before it.
+    let _ = stream.set_nodelay(true);
     let mut socket = WebSocket::from_partially_read(stream, rest, Role::Server, None);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let (out, queue) = mpsc::channel();

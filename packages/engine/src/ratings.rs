@@ -1568,19 +1568,12 @@ impl Ratings {
                         });
                     }
                     if let Some(max) = rated.supply_max {
-                        supply_ceilings.push(SupplyCeiling {
-                            near: Default::default(),
-                            pin: pin(max.pin),
-                            vs: columns.net(max.net),
-                            gnd: columns.net(max.gnd),
-                            max: max.max,
-                            max_rounded: significant(max.max),
-                            abs_max_rounded: max.abs_max.map(significant),
-                            worst: 0.0,
-                            over: false,
-                            excursion: None,
-                            flips: Flips::default(),
-                        });
+                        supply_ceilings.push(SupplyCeiling::new(
+                            pin(max.pin),
+                            [columns.net(max.net), columns.net(max.gnd)],
+                            max.max,
+                            max.abs_max,
+                        ));
                     }
                 }
                 Model::OpAmp(op) => {
@@ -1636,23 +1629,22 @@ impl Ratings {
                         ));
                     }
                     if let Some(max) = &sensor.supply_max {
-                        let max = max.si.get();
-                        supply_ceilings.push(SupplyCeiling {
-                            near: Default::default(),
-                            pin: pin("vs"),
-                            vs,
-                            gnd,
-                            max,
-                            max_rounded: significant(max),
-                            abs_max_rounded: sensor
-                                .max_supply
-                                .as_ref()
-                                .map(|abs| significant(abs.si.get())),
-                            worst: 0.0,
-                            over: false,
-                            excursion: None,
-                            flips: Flips::default(),
-                        });
+                        supply_ceilings.push(SupplyCeiling::new(
+                            pin("vs"),
+                            [vs, gnd],
+                            max.si.get(),
+                            sensor.max_supply.as_ref().map(|abs| abs.si.get()),
+                        ));
+                    }
+                }
+                Model::LinearRegulator(reg) => {
+                    if let Some(max) = &reg.operating_input {
+                        supply_ceilings.push(SupplyCeiling::new(
+                            pin("in"),
+                            [columns.net(reg.pins[0]), columns.net(reg.pins[2])],
+                            max.si.get(),
+                            reg.max_input.as_ref().map(|abs| abs.si.get()),
+                        ));
                     }
                 }
                 _ => {}
@@ -3141,6 +3133,23 @@ impl Rated for CoilDrive {
 }
 
 impl SupplyCeiling {
+    /// `pin`, on the columns `[supply, ground]`, held to `max` V up to `abs_max`.
+    fn new(pin: Ref, [vs, gnd]: [usize; 2], max: f64, abs_max: Option<f64>) -> SupplyCeiling {
+        SupplyCeiling {
+            pin,
+            vs,
+            gnd,
+            max,
+            max_rounded: significant(max),
+            abs_max_rounded: abs_max.map(significant),
+            worst: 0.0,
+            over: false,
+            excursion: None,
+            flips: Flips::default(),
+            near: Default::default(),
+        }
+    }
+
     /// The supply over ground in `row`, and whether it is over the operating ceiling but not
     /// past the absolute maximum, where the window warns instead.
     fn read(&self, row: &[Finite]) -> (f64, bool) {
@@ -3203,7 +3212,11 @@ impl Rated for SupplyCeiling {
                         .timing
                         .over_ps()
                         .map(|_| step.at.as_ps() - first.as_ps()),
-                    limit: VoltageLimit::Operating,
+                    limit: if self.abs_max_rounded.is_some() {
+                        VoltageLimit::OperatingSupply
+                    } else {
+                        VoltageLimit::Operating
+                    },
                     over: None,
                 });
             }
@@ -4149,9 +4162,11 @@ impl Gauge {
     /// sources with its gate's state in `states`, and the sums through the supply and ground
     /// pins, at `at`.
     fn read(&mut self, at: Time, row: &[Finite], core: &active::Core, states: &[chip::State]) {
-        let released = self
-            .gate
-            .is_some_and(|slot| states[slot] == chip::State::Supply(active::Powered::Off));
+        let gate = self.gate.and_then(|slot| match states[slot] {
+            chip::State::Supply(gate) => Some(gate),
+            chip::State::Ne555(_) | chip::State::Relay(_) => None,
+        });
+        let released = gate.is_some_and(|gate| !gate.on);
         let drive = core.drive();
         debug_assert_eq!(drive.len(), self.outputs.len());
         let (mut supply, mut ground) = (0.0, 0.0);
@@ -4209,11 +4224,7 @@ impl Gauge {
             ground += own;
         }
         if let Some((vcc, gnd)) = self.draw {
-            let draw = if released {
-                core.released_draw()
-            } else {
-                core.draw()
-            };
+            let draw = core.gated_draw(gate);
             let (amps, _) = draw.at(row[vcc].get() - row[gnd].get());
             supply += amps;
             ground += amps;

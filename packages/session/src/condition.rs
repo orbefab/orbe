@@ -18,7 +18,8 @@ pub enum Condition {
     /// `@oled.display.screen shows tests/hello.screen`: the screen shows the rows the file
     /// holds, by its path from the scene's folder. A file named `.rgb565` holds each pixel of the
     /// glass instead.
-    Shows(Ref, String),
+    /// `shows one of a.screen b.screen` holds when any of its files fits.
+    Shows(Ref, Vec<String>),
     /// `@lcd.display.screen pixel 30 30 rgb(255,0,0)`: the glass pixel at column 30, row 30
     /// shows that colour.
     Pixel(Ref, u16, u16, Rgb),
@@ -348,6 +349,11 @@ pub(crate) fn names_serial(r: &str) -> bool {
     ends_in(r, word::SERIAL)
 }
 
+/// The path `file`, spelled one way. One that leaves the project stays, for its read to refuse.
+fn one_spelling(file: &str) -> String {
+    orbe_scene::project_path(file).unwrap_or_else(|| file.to_string())
+}
+
 impl Condition {
     /// The ref it reads, when it reads one.
     pub fn target(&self) -> Option<&Ref> {
@@ -485,7 +491,11 @@ impl Condition {
                 words.join(" ")
             )),
             [r, "shows", file] if r.starts_with('@') => {
-                Ok(Condition::Shows(Ref::parse(r)?, file.to_string()))
+                Ok(Condition::Shows(Ref::parse(r)?, vec![one_spelling(file)]))
+            }
+            [r, "shows", "one", "of", files @ ..] if r.starts_with('@') && !files.is_empty() => {
+                let files = files.iter().map(|file| one_spelling(file)).collect();
+                Ok(Condition::Shows(Ref::parse(r)?, files))
             }
             [r, "contains", text] if r.starts_with('@') => Ok(Condition::TextContains(
                 Ref::parse(r)?,
@@ -550,7 +560,10 @@ impl fmt::Display for Condition {
                 write!(f, "{r} {} {}", op.as_str(), amount.written)
             }
             Condition::Color(r, rgb) => write!(f, "{r} {rgb}"),
-            Condition::Shows(r, file) => write!(f, "{r} shows {file}"),
+            Condition::Shows(r, files) => match &files[..] {
+                [file] => write!(f, "{r} shows {file}"),
+                _ => write!(f, "{r} shows one of {}", files.join(" ")),
+            },
             Condition::Pixel(r, x, y, rgb) => write!(f, "{r} pixel {x} {y} {rgb}"),
             Condition::TextContains(r, text) => write!(f, "{r} contains {:?}", text.as_str()),
             Condition::TextLine(r, row, text) => write!(f, "{r} line {row} {text:?}"),

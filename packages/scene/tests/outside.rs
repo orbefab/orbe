@@ -2,7 +2,7 @@
 //! steps out of the folder and a link that leads out of it are refused, with a hint to copy the
 //! file in, whether the project is on disk or in memory.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::os::unix::fs::symlink;

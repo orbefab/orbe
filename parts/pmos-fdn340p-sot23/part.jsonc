@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "pmos-fdn340p-sot23",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "title": "FDN340P P-channel MOSFET, SOT-23",
   "license": "MIT OR Apache-2.0",
   "summary": "onsemi FDN340P P-channel MOSFET in SOT-23. Lead 1 is the gate, lead 2 the source and lead 3 the drain. The dot marks lead 1.",
@@ -98,7 +98,7 @@
       "current": {
         "value": 2.0,
         "unit": "A",
-        "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "rms", "tau": { "value": 0.1, "unit": "s", "source": { "closed_form": { "note": "The drain current heats the chip as the power does, so it takes the power rating's 0.1 s. From cold, 4.5 A then passes 2 A RMS after 0.1 s x -ln(1 - 2^2 / 4.5^2) = 22 ms, and Figure 9 allows 4.5 A for 100 ms." } } }, "peak": { "value": 10, "unit": "A", "source": { "datasheet": { "doc": "onsemi FDN340P/D, Rev. 9, May 2025", "at": "Absolute Maximum Ratings, pulsed drain current ID, -10 A. The kind stores the magnitude.", "basis": "absolute_max" } } } } },
         "source": {
           "datasheet": {
             "doc": "onsemi FDN340P/D, Rev. 9, May 2025",
@@ -110,7 +110,7 @@
       "power": {
         "value": 0.5,
         "unit": "W",
-        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.1, "unit": "s", "source": { "closed_form": { "note": "Figure 10, Single Pulse Maximum Power Dissipation, allows about 50 W for 1 ms: 1 ms x 50 W / 0.5 W = 0.1 s. It allows about 8.5 W for 10 ms and 2.3 W for 100 ms, where 0.1 s holds the pulse to 5.3 W and 0.8 W, so the rating warns before the figure's limit." } } } } },
         "source": {
           "datasheet": {
             "doc": "onsemi FDN340P/D, Rev. 9, May 2025",

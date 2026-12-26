@@ -631,10 +631,27 @@ fn backlight_jumper_removed_keeps_backlight_off() {
 fn pcf8574_reads_back_latched_pins_when_not_reading_hd44780() {
     let mut b = Bench::new(true);
     b.power(true);
+    // `P3` latched high reads low, held down by the base of the backlight transistor.
     b.write_port(0xa8);
-    assert_eq!(b.read_port(), 0xa8);
+    assert_eq!(b.read_port(), 0xa0);
     b.write_port(0x00);
     assert_eq!(b.read_port(), 0x00);
+}
+
+/// The two probes of the hd44780 library's `autocfg8574()`, 1.3.2, after it wrote the port low: all
+/// pins high, then all but `E`. Pins 0 to 2 high and `P3` low, then `P4..P7` high without `E`, is a
+/// backpack with its backlight lit by a high `P3`. The first probe is a read in 8-bit mode.
+#[test]
+fn the_hd44780_library_finds_the_backlight_active_high() {
+    let mut b = Bench::new(true);
+    b.power(true);
+    b.advance_us(100_000);
+    b.write_port(0x00);
+    let (_, cx) = b.write_port(0xff);
+    assert_eq!(cx.broken(), None);
+    assert_eq!(b.read_port() & 0x0f, 0x07);
+    b.write_port(!PIN_E);
+    assert_eq!(b.read_port() & 0xf0, 0xf0);
 }
 
 #[test]

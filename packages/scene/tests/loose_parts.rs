@@ -3,7 +3,7 @@
 //! value the scene gives it, and the ATmega16U2 stub drives its TX and DTR pins and refuses a
 //! wire to any other pin.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

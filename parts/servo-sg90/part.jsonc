@@ -11,7 +11,7 @@
 {
   "format": 14,
   "part": "servo-sg90",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "title": "SG90 micro servo",
   "summary": "9 g 180° micro servo (0.12 s/60° at 4.8 V, starts at 90°). 0.5–2.4 ms pulses span 0°–180°, clamping past stops; shaft holds its angle when pulses stop.",
   "tags": ["servo", "sg90", "motor", "pwm", "hobby", "starter"],
@@ -52,8 +52,10 @@
   "readings": {
     "angle": { "of": "angle" }
   },
+  // Luxorparts SG90 datasheet, page 1: the direction with a longer pulse is counterclockwise,
+  // and its dial, seen from above, has 0° right, 90° up and 180° left.
   "joints": {
-    "horn": { "node": "horn", "turn": [0, 0, -1], "range": { "value": 180, "unit": "deg" }, "by": "angle" }
+    "horn": { "node": "horn", "turn": [0, 0, 1], "range": { "value": 180, "unit": "deg" }, "by": "angle" }
   },
   "not_simulated": [
     { "what": "load and stall", "why": "A real SG90 slows and stalls under load, and nothing pushes on the simulated shaft, so it never stalls." },

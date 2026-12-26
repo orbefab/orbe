@@ -394,6 +394,28 @@ impl System {
         terms
     }
 
+    /// How large the terms are that a solve on `x` adds up on each row. They are the row's own,
+    /// and on a net's row also `C / h` times the voltage at each end of a capacitor there, which
+    /// eliminating the capacitor's current leaves on both its nets.
+    #[cfg(debug_assertions)]
+    pub(crate) fn summed(&mut self, layout: &Layout, x: &[f64]) -> Vec<f64> {
+        let own: Vec<f64> = self.terms(x).into_iter().map(|(_, size)| size).collect();
+        let mut summed = own.clone();
+        for branch in (0..x.len()).filter(|&row| layout.is_charge_row(row)) {
+            let ohms = (self.pattern.slot(branch, branch)).map_or(0.0, |k| self.values[k].abs());
+            if ohms == 0.0 {
+                continue;
+            }
+            for slot in self.pattern.column_slots(branch) {
+                let net = self.pattern.row(slot);
+                if net != branch {
+                    summed[net] += self.values[slot].abs() * own[branch] / ohms;
+                }
+            }
+        }
+        summed
+    }
+
     /// Replaces the right-hand side.
     #[cfg(debug_assertions)]
     pub(crate) fn set_rhs(&mut self, b: Vec<f64>) {

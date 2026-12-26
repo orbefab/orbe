@@ -9,7 +9,7 @@
 //! A chip with no supply reads nothing, so every pad of a dead chip reads low, on a rail a
 //! little under its ground or a little over, and a button pressed on it changes no reading.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

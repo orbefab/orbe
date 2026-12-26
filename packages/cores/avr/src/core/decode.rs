@@ -354,7 +354,7 @@ impl Op {
     }
 
     /// The instruction's length in flash words.
-    fn words(self) -> u8 {
+    pub(super) fn words(self) -> u8 {
         match self {
             Op::Lds { .. } | Op::Sts { .. } | Op::Jmp(_) | Op::Call(_) | Op::SpinCall { .. } => 2,
             _ => 1,

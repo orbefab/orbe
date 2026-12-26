@@ -4,15 +4,9 @@
 
 #![cfg(target_os = "linux")]
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
-#[allow(dead_code)]
-#[path = "session/harness.rs"]
-mod harness;
-#[path = "registry_env.rs"]
-mod registry_env;
-#[path = "shown/mod.rs"]
-mod shown;
+use crate::common;
+use crate::harness;
+use crate::shown;
 
 use std::collections::BTreeSet;
 use std::fs;

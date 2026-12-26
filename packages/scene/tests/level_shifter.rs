@@ -4,7 +4,7 @@
 //! A second circuit drives one channel from 5 V and another from 3.3 V, push-pull, and
 //! checks the translated levels and the rise across the module's 10 kohm pull-ups.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

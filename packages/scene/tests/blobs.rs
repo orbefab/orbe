@@ -5,7 +5,7 @@
 //! `packages/engine/scripts/blobs.sh` fills. The same fixture shows that the reader takes the
 //! esp32s3's required pins from the engine: its GPIOs may go unwired, and `VCC` and `GND` may not.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::Path;

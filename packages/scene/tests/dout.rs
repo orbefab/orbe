@@ -3,7 +3,7 @@
 //! as 0.1.1 was, keeps a pin of that name off the chain, and one that maps `DOUT` with no `dout`
 //! is told to add it.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::Path;

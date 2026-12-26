@@ -132,6 +132,13 @@ fn message(root: Option<&Path>, scene: &Path, programs: &mut Vec<PathBuf>) -> Te
     message
 }
 
+fn passed(tests: usize) -> String {
+    match tests {
+        1 => "1 test passed".to_string(),
+        _ => format!("{tests} tests passed"),
+    }
+}
+
 /// The message for a record that still holds.
 fn found(record: &Value) -> TestedMessage {
     let run = &record["run"];
@@ -173,8 +180,8 @@ fn found(record: &Value) -> TestedMessage {
         [] if record["fully_checked"] != true => {
             (TestedState::Unsure, "not fully checked".to_string())
         }
-        [] if record["clean"] == true && sure => (TestedState::Tested, "tested".to_string()),
-        [] => (TestedState::Unsure, "tested, with notes".to_string()),
+        [] if record["clean"] == true && sure => (TestedState::Tested, passed(all)),
+        [] => (TestedState::Unsure, format!("{}, with notes", passed(all))),
     };
     let mut message = TestedMessage::new(state, label);
     if run["built"] == CLOSE_TO {
@@ -234,13 +241,14 @@ mod tests {
             let message = found(&record);
             assert_eq!(
                 message.state == TestedState::Tested,
-                message.label == "tested"
+                message.label.ends_with(" passed")
             );
             message.label
         };
         let not_clean = ("/clean", json!(false));
         let unread = |names: Value| [not_clean.clone(), ("/run/never_checked", names)];
-        assert_eq!(word(&["passed", "passed"], &[]), "tested");
+        assert_eq!(word(&["passed"], &[]), "1 test passed");
+        assert_eq!(word(&["passed", "passed"], &[]), "2 tests passed");
         assert_eq!(word(&["failed"], &[]), "1 test failed");
         assert_eq!(
             word(&["failed", "problem", "passed", "not_run"], &[]),
@@ -259,9 +267,9 @@ mod tests {
         );
         let stopped = ("/fully_checked", json!(false));
         assert_eq!(word(&["stopped"], &[stopped]), "not fully checked");
-        assert_eq!(word(&["passed"], &[not_clean]), "tested, with notes");
+        assert_eq!(word(&["passed"], &[not_clean]), "1 test passed, with notes");
         for noted in [("/run/built", json!(CLOSE_TO)), ("/run/built", Value::Null)] {
-            assert_eq!(word(&["passed"], &[noted]), "tested, with notes");
+            assert_eq!(word(&["passed"], &[noted]), "1 test passed, with notes");
         }
     }
 }

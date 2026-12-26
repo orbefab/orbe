@@ -1,6 +1,6 @@
 //! What a viewer gets of the first target, read from the scene and the part files.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

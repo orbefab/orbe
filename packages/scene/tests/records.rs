@@ -2,7 +2,7 @@
 //! A Nano's I2C, its SPI hardware and `shiftOut` each have a path of their own, and each has a
 //! Block here.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

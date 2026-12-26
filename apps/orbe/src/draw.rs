@@ -623,8 +623,9 @@ impl Plan {
         for item in framed {
             match item {
                 Item::Part(part) | Item::Leg(part, _) => {
+                    // One box, so a picture at an angle has the far corners of its top too.
                     if let Some([lo, hi]) = layout.boxes.get(part) {
-                        frame.extend([about(*lo), about(*hi)]);
+                        frame.push([about(*lo)[0], about(*hi)[1]]);
                     }
                 }
                 Item::Wire(wire) => {
@@ -735,10 +736,11 @@ fn labels(layout: &Layout, aim: &Aim, show: &[Item]) -> Result<BTreeMap<Spot, Wo
                 Spot::Leg(leg) => {
                     let leg = layout.legs[*leg].1;
                     words.hole = Some(layout.short(&leg.hole, &leg.say));
-                    words.mark = leg.mark.as_ref().map(|mark| {
-                        let first = mark.split([' ', ',']).next().unwrap_or(mark);
-                        first.to_string()
-                    });
+                    // A part's own left is the picture's right when the part is turned round.
+                    words.mark = (leg.mark.as_ref())
+                        .map(|mark| mark.split([' ', ',']).next().unwrap_or(mark))
+                        .filter(|first| !["left", "right"].contains(first))
+                        .map(str::to_string);
                     // A corner leg of a big part means little without its pin.
                     if matches!(item, Item::Part(part) if many(part)) {
                         words.pin = Some(leg.pin.clone());

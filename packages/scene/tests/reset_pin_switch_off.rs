@@ -3,7 +3,7 @@
 //! at every switch-off, which is no fault. A pin another supply holds up is one. The DevKitC's
 //! USB bridge has the board's own supply, so its line falls with it.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

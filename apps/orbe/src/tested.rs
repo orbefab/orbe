@@ -36,6 +36,13 @@ impl Started {
         Started(started.collect())
     }
 
+    /// Counts each of `tests`, files of the run's one project that it wrote itself, as it is.
+    pub(crate) fn wrote(&mut self, tests: &[String]) {
+        for (_, folder, _) in &mut self.0 {
+            folder.wrote(tests);
+        }
+    }
+
     /// Takes the mark away, unless a later run made it its own.
     pub(crate) fn ended(&self, root: &Path) {
         let own = std::process::id().to_string();

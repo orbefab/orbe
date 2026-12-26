@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use crate::netlist::{Chip, Conduction, Model, NetId, Netlist, PartId};
 
+use crate::chip::Relay;
 use crate::diagnostic::Diagnostic;
 use crate::element;
 use crate::mna::{Layout, Node};
@@ -12,26 +13,89 @@ mod power;
 pub use power::{Lack, OpenPower, SplitGround, open_power, split_grounds};
 
 /// A `net.floating` warning for each net with no DC path to ground, found from the netlist
-/// alone, before any solve. A net the netlist's `open` lists is left out.
+/// alone, before any solve. A net the netlist's `open` lists is left out, and so is each net of
+/// a circuit that [`own_grounds`] gives its own ground.
 pub fn floating_nets(netlist: &Netlist) -> Vec<Diagnostic> {
-    let count = netlist.nets().len();
-    let mut parent: Vec<usize> = (0..count).collect();
-    for (_, part) in netlist.parts() {
-        let pins = part.model.pins();
-        for &(left, right) in part.model.dc_paths() {
-            unite(&mut parent, pins[left].index(), pins[right].index());
-        }
+    let mut joined = dc_joined(netlist, None);
+    for net in own_grounds(netlist) {
+        unite(&mut joined, 0, net.index());
     }
-    let ground = find(&mut parent, 0);
+    let ground = find(&mut joined, 0);
     let mut out = Vec::new();
     for (id, name) in netlist.nets() {
-        if find(&mut parent, id.index()) != ground && !netlist.is_open(id) {
+        if find(&mut joined, id.index()) != ground && !netlist.is_open(id) {
             out.push(Diagnostic::NetFloating {
                 net: Ref::Net(name.clone()),
             });
         }
     }
     out
+}
+
+/// The nets that DC paths join, without those of `skip`, as a union-find.
+fn dc_joined(netlist: &Netlist, skip: Option<PartId>) -> Vec<usize> {
+    let mut joined: Vec<usize> = (0..netlist.nets().len()).collect();
+    for (_, part) in netlist.parts().filter(|&(id, _)| Some(id) != skip) {
+        let pins = part.model.pins();
+        for &(left, right) in part.model.dc_paths() {
+            unite(&mut joined, pins[left].index(), pins[right].index());
+        }
+    }
+    joined
+}
+
+/// The net each complete circuit apart from the scene's ground returns to, which stands for its
+/// ground, such as the minus side of a battery whose load a relay switches.
+///
+/// It is complete when its DC paths lead from a voltage source's one end to its other without
+/// that source. It is apart when no part joins it to ground or to another source's circuit, in
+/// any way, such as a gate, a capacitor or a chip's input. A relay's contacts are no such join
+/// with its coil. A servo on its own battery with its signal on a board is not apart, and lacks
+/// a wire between the grounds.
+pub(crate) fn own_grounds(netlist: &Netlist) -> Vec<NetId> {
+    let mut joined = dc_joined(netlist, None);
+    let ground = find(&mut joined, 0);
+    let sources: Vec<(PartId, [NetId; 2])> = (netlist.parts())
+        .filter_map(|(id, part)| match &part.model {
+            Model::VoltageSource(source) => Some((id, source.pins)),
+            _ => None,
+        })
+        .filter(|(_, [_, n])| find(&mut joined, n.index()) != ground)
+        .collect();
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    let mut linked: Vec<usize> = (0..netlist.nets().len()).collect();
+    for (_, part) in netlist.parts() {
+        let pins = part.model.pins();
+        let sides = match &part.model {
+            Model::Relay(_) => pins.split_at(Relay::COM),
+            _ => (pins, &[][..]),
+        };
+        for side in [sides.0, sides.1] {
+            for pair in side.windows(2) {
+                unite(&mut linked, pair[0].index(), pair[1].index());
+            }
+        }
+    }
+    let mut own: Vec<NetId> = Vec::new();
+    for &(id, [p, n]) in &sources {
+        let group = find(&mut linked, n.index());
+        let circuit = find(&mut joined, n.index());
+        let apart = group != find(&mut linked, 0)
+            && sources.iter().all(|(_, [_, other])| {
+                find(&mut linked, other.index()) != group
+                    || find(&mut joined, other.index()) == circuit
+            });
+        let told = own
+            .iter()
+            .any(|net| find(&mut joined, net.index()) == circuit);
+        let mut without = dc_joined(netlist, Some(id));
+        if apart && !told && find(&mut without, p.index()) == find(&mut without, n.index()) {
+            own.push(n);
+        }
+    }
+    own
 }
 
 /// The warnings a netlist gets before any solve: `net.floating` for each net with no DC path

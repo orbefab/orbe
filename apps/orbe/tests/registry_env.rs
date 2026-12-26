@@ -24,7 +24,7 @@ pub fn dir() -> &'static Path {
             .join("../..")
             .canonicalize()
             .unwrap();
-        let stamp = source_stamp(&repo);
+        let stamp = source_stamp(&repo, Path::new(env!("CARGO_BIN_EXE_orbe")));
         let lock = File::create(tmp.join("registry.lock")).unwrap();
         rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
         let stamp_path = tmp.join("registry.stamp");
@@ -66,9 +66,10 @@ pub fn dir() -> &'static Path {
     })
 }
 
-/// The parts, Blocks and registry manifest this commit would build. One cargo run shares
-/// the registry when this does not change.
-fn source_stamp(repo: &Path) -> String {
+/// The parts, Blocks and registry manifest this commit would build, and the `orbe` that builds
+/// them, by its size and the time cargo linked it, since the code that makes the cards is in it.
+/// Test runs share the registry while this does not change.
+fn source_stamp(repo: &Path, orbe: &Path) -> String {
     let mut files = Vec::new();
     files.push(repo.join("registry.jsonc"));
     for name in ["parts", "blocks"] {
@@ -76,6 +77,8 @@ fn source_stamp(repo: &Path) -> String {
     }
     files.sort();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let linked = fs::metadata(orbe).unwrap();
+    (linked.len(), linked.modified().unwrap()).hash(&mut hasher);
     for path in files {
         let rel = path.strip_prefix(repo).unwrap();
         rel.hash(&mut hasher);
@@ -120,4 +123,26 @@ pub fn apply_if(command: &mut Command, args: &[&str]) {
     if fetches {
         apply(command);
     }
+}
+
+/// A registry an older `orbe` built holds that `orbe`'s cards, so a new one builds it again.
+#[test]
+fn a_new_orbe_or_a_new_card_builds_the_registry_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, orbe) = (dir.path(), dir.path().join("orbe"));
+    fs::create_dir(repo.join("parts")).unwrap();
+    fs::write(repo.join("registry.jsonc"), "{}").unwrap();
+    fs::write(&orbe, "one").unwrap();
+    let first = source_stamp(repo, &orbe);
+    assert_eq!(source_stamp(repo, &orbe), first);
+
+    let file = File::options().write(true).open(&orbe).unwrap();
+    let linked = file.metadata().unwrap().modified().unwrap();
+    file.set_modified(linked + std::time::Duration::from_secs(1))
+        .unwrap();
+    let second = source_stamp(repo, &orbe);
+    assert_ne!(second, first);
+
+    fs::write(repo.join("parts/part.jsonc"), "{}").unwrap();
+    assert_ne!(source_stamp(repo, &orbe), second);
 }

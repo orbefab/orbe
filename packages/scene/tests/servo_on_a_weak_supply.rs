@@ -2,7 +2,7 @@
 //! servo cannot start on what the resistor passes, so its supply settles under 3.0 V, it warns, and
 //! the run goes on.
 
-mod common;
+use crate::common;
 
 use orbe_engine::{Session, Status};
 use orbe_model::Time;

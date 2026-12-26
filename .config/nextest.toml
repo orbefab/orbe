@@ -18,7 +18,7 @@ threads-required = 4
 
 # The slowest tests of one thread, each over about 40 s on four cores, start next.
 [[profile.ci.overrides]]
-filter = 'test(the_repos_registry_keeps_the_contract) or test(build_writes_a_registry_and_reports_its_files_and_gaps) or test(each_block_passes::devkitc_wifi_ntp_clock) or test(each_block_passes::nano_dc_motor_mosfet) or test(each_block_passes::devkitc_wifi_bmp280_poster) or test(a_resubscribe_after_a_drop_gets_the_retained_payload_not_the_last_one) or test(the_stock_wificlientsecure_makes_https_requests_in_a_run_of_odd_steps) or test(a_record_of_many_dependencies_is_read_in_time_or_refused_at_once) or test(serial_contains_searches_everything_since_open)'
+filter = 'test(the_repos_registry_keeps_the_contract) or test(build_writes_a_registry_and_reports_its_files_and_gaps) or test(each_block_passes::devkitc_wifi_ntp_clock) or test(each_block_passes::nano_dc_motor_mosfet) or test(each_block_passes::devkitc_wifi_bmp280_poster) or test(a_resubscribe_after_a_drop_gets_the_retained_payload_not_the_last_one) or test(the_stock_wificlientsecure_makes_https_requests_in_a_run_of_odd_steps) or test(a_record_of_many_dependencies_is_read_without_rereading_the_index_or_refused_at_once) or test(serial_contains_searches_everything_since_open)'
 priority = 90
 
 [[profile.ci.overrides]]

@@ -7,7 +7,7 @@
 {
   "format": 5,
   "part": "bss138-level-shifter",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "title": "BSS138 level shifter, 4 channel",
   "summary": "Four-channel bidirectional logic level shifter built from BSS138 MOSFETs and 10 kohm pull-ups. HV takes the higher supply, such as 5 V, and LV the lower, such as 3.3 V.",
   "tags": ["level-shifter", "i2c", "bss138", "module"],
@@ -98,6 +98,7 @@
     "HV1": "hv.1", "HV2": "hv.2", "HV": "hv.3", "HV3": "hv.5", "HV4": "hv.6",
   },
   "not_simulated": [
+    { "what": "the headers", "why": "The real board comes with bare holes, and this model has its headers fitted, so solder two 1x6 pin headers before it goes in a breadboard.", "look": true },
     {
       "what": "the body diode",
       "why": "Each real BSS138 has a body diode, and the simulated transistors have none, though the shifter still pulls the low side low from the high side."

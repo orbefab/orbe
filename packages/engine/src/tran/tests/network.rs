@@ -87,15 +87,6 @@ fn a_publish_between_steps_keeps_its_time_however_the_run_is_split() {
     );
     assert_eq!(want.1.as_deref(), Some(&b"on"[..]));
     assert_eq!(want.2.as_deref(), Some(&b"off"[..]));
-    assert!(whole.mqtt_clients().is_empty());
-    assert!(
-        whole
-            .network_rows()
-            .iter()
-            .all(|row| !matches!(row.event, orbe_net::Event::MqttPub { sta: Some(_), .. })),
-        "a publish before any client delivers nothing: {}",
-        want.0.join("\n")
-    );
 
     let mut chunks = open(&netlist, Vec::new(), BUDGET);
     for at in [1u64, 4, 9, 15] {

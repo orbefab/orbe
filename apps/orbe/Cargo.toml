@@ -6,6 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# tests/main.rs holds every integration test, so they link into one program.
+autotests = false
+
+[[test]]
+name = "suite"
+path = "tests/main.rs"
 
 [features]
 # Opens every format and engine kind that has not launched, as `orbe-scene`'s `preview` says.

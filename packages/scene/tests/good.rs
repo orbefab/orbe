@@ -3,7 +3,7 @@
 //! `<engine part> <JSON pointer> <JSON>`, the value the engine gets there. `orbe check` prints
 //! ok for each and exits 0, in the CLI's own tests.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

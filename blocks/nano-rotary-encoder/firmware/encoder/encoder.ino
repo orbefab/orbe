@@ -38,7 +38,7 @@ void loop() {
   }
   if (changed) {
     Serial.print("count=");
-    Serial.print(count);
+    Serial.print(count); // count / 2 on a board that gives two counts a click
     Serial.print(" btn=");
     Serial.println(btn);
   }

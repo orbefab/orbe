@@ -5,7 +5,7 @@ use orbe_model::Time;
 
 use orbe_engine::netlist::Contact;
 
-mod common;
+use crate::common;
 
 use orbe_engine::blob::Blobs;
 use orbe_engine::name::{Name, Ref};

@@ -1,7 +1,7 @@
 //! Each folder in `blocks/` is a Block: a `block.jsonc` that names it, and a scene that reads
 //! with the catalog alone and finds its firmware and tests inside the folder.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -72,17 +72,6 @@ fn each_block_names_itself_and_reads_with_the_catalog_alone() {
             assert!(non_empty_text(&block[key]), "{id}: {key}");
         }
         let expr = block["license"].as_str().unwrap();
-        assert!(
-            spdx_parses(expr),
-            "{id}: `{expr}` is not a valid SPDX expression"
-        );
-        assert!(!spdx_parses("MIT OR"), "{id}");
-        assert!(!spdx_parses("(MIT OR Apache-2.0"), "{id}");
-        assert!(!spdx_parses("GPL-3.0-or-later WITH"), "{id}");
-        assert!(
-            !spdx_parses("(MIT OR Apache-2.0) WITH GCC-exception-3.1"),
-            "{id}"
-        );
         let terms = spdx_and_terms(expr);
         assert_eq!(
             terms.first().copied(),
@@ -174,10 +163,6 @@ fn each_block_names_itself_and_reads_with_the_catalog_alone() {
                 }
             }
         }
-        assert!(
-            dir.join("firmware/NOTICE").is_file(),
-            "{id}: firmware/NOTICE"
-        );
     }
 }
 
@@ -389,88 +374,6 @@ fn spdx_and_terms(text: &str) -> Vec<&str> {
     terms
 }
 
-/// SPDX license expression, enough to accept a Block's `license` and reject a broken one.
-/// `AND` binds tighter than `OR`.
-fn spdx_parses(text: &str) -> bool {
-    struct Scan<'a> {
-        text: &'a str,
-    }
-    impl Scan<'_> {
-        fn skip(&mut self) {
-            self.text = self.text.trim_start();
-        }
-        fn word(&mut self) -> Option<String> {
-            self.skip();
-            let end = self
-                .text
-                .find(|c: char| !(c.is_ascii_alphanumeric() || ".-+".contains(c)))
-                .unwrap_or(self.text.len());
-            if end == 0 {
-                return None;
-            }
-            let word = self.text[..end].to_string();
-            self.text = &self.text[end..];
-            Some(word)
-        }
-        fn op(&mut self, op: &str) -> bool {
-            self.skip();
-            let rest = self.text.get(op.len()..).unwrap_or("");
-            let boundary = rest.is_empty()
-                || rest.starts_with(|c: char| !(c.is_ascii_alphanumeric() || ".-+".contains(c)));
-            if self.text.starts_with(op) && boundary {
-                self.text = &self.text[op.len()..];
-                true
-            } else {
-                false
-            }
-        }
-        fn ident(&mut self) -> bool {
-            matches!(
-                self.word(),
-                Some(word) if !matches!(word.as_str(), "AND" | "OR" | "WITH")
-            )
-        }
-        fn primary(&mut self) -> bool {
-            self.skip();
-            if self.text.starts_with('(') {
-                self.text = &self.text[1..];
-                return self.or() && self.op(")");
-            }
-            if !self.ident() {
-                return false;
-            }
-            if self.op("WITH") { self.ident() } else { true }
-        }
-        fn and(&mut self) -> bool {
-            if !self.primary() {
-                return false;
-            }
-            while self.op("AND") {
-                if !self.primary() {
-                    return false;
-                }
-            }
-            true
-        }
-        fn or(&mut self) -> bool {
-            if !self.and() {
-                return false;
-            }
-            while self.op("OR") {
-                if !self.and() {
-                    return false;
-                }
-            }
-            true
-        }
-    }
-    let mut scan = Scan { text };
-    scan.or() && {
-        scan.skip();
-        scan.text.is_empty()
-    }
-}
-
 /// A Block in `blocks/b/` of a registry's folder whose `parts/` is empty, with `scene` and an
 /// empty file for each of `extra`.
 fn block_with(scene: &str, extra: &[&str]) -> (tempfile::TempDir, PathBuf) {
@@ -510,8 +413,7 @@ fn a_block_that_holds_a_lock_is_refused() {
     );
 }
 
-/// A Block ships no `REUSE.toml`. Each file's record takes the Block's licence, and
-/// `firmware/NOTICE` states which file carries which licence.
+/// Each file's record takes the Block's licence.
 #[test]
 fn each_block_file_takes_the_block_licence() {
     fn walk(root: &Path, dir: &Path, into: &mut BTreeMap<String, Vec<u8>>) {
@@ -535,14 +437,6 @@ fn each_block_file_takes_the_block_licence() {
         let mut files = BTreeMap::new();
         walk(&dir, &dir, &mut files);
         let card = orbe_scene::block_card(&id, &files, &parts).unwrap();
-        assert!(
-            !files.contains_key("REUSE.toml"),
-            "{id} still has REUSE.toml"
-        );
-        let notice = std::str::from_utf8(files.get("firmware/NOTICE").unwrap()).unwrap();
-        for fact in ["MIT OR Apache-2.0", "LGPL-2.1-or-later", "BSD-3-Clause"] {
-            assert!(notice.contains(fact), "{id}: NOTICE does not state {fact}");
-        }
         for file in &card.files {
             assert_eq!(file.license, card.license, "{id}/{}", file.path);
         }

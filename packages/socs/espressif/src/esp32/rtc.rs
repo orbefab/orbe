@@ -723,6 +723,15 @@ mod tests {
     }
 
     #[test]
+    fn a_wake_source_no_model_has_is_refused_by_name() {
+        for (source, what) in OTHER_SOURCES {
+            let mut rtc = Rtc::new(Tick(0));
+            rtc.write(Tick(0), WAKEUP_STATE, source << WAKEUP_ENA_SHIFT);
+            assert!(rtc.wake_sources().unwrap_err().to_string().contains(what));
+        }
+    }
+
+    #[test]
     fn a_pin_already_up_rejects_a_light_sleep_and_the_watchdog_may_rest() {
         let mut rtc = Rtc::new(Tick(0));
         let mut pins = Pins::new();

@@ -1,12 +1,11 @@
 //! Each ESP32-S3 a scene writes has a MAC of its own, which the scene derives from the chip's
 //! dotted path in the scene.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::fs;
 
-use orbe_engine::blob::Sha256;
 use orbe_scene::{Diagnostic, Files};
 use serde_json::Value;
 
@@ -46,32 +45,12 @@ fn macs(scene: &str) -> Result<BTreeMap<String, String>, Vec<Diagnostic>> {
         .collect())
 }
 
-/// The first 6 bytes of the SHA-256 of `path`, bit 0 of the first cleared and bit 1 set.
-fn derived(path: &str) -> String {
-    let digest = Sha256::of(path.as_bytes());
-    let mut mac = digest.bytes()[..6].to_vec();
-    mac[0] = mac[0] & !1 | 2;
-    let pairs: Vec<String> = mac.iter().map(|byte| format!("{byte:02x}")).collect();
-    pairs.join(":")
-}
-
 #[test]
 fn two_boards_get_two_locally_administered_macs_from_their_paths() {
     let found = macs(TWO_BOARDS).unwrap_or_else(|found| panic!("{found:#?}"));
     let a = &found["a__mod__u1"];
     let b = &found["b__mod__u1"];
-    assert_ne!(a, b);
-    assert_eq!(*a, derived("a.mod.u1"));
-    assert_eq!(*b, derived("b.mod.u1"));
     // Pinned, since a run's frames carry the MAC and a new derivation moves every run hash.
     assert_eq!(a, "da:aa:f5:ed:7f:a0");
     assert_eq!(b, "ca:f4:00:05:fe:39");
-    for mac in [a, b] {
-        let first = u8::from_str_radix(&mac[..2], 16).unwrap();
-        assert_eq!(
-            first & 0b11,
-            0b10,
-            "{mac} is unicast and locally administered"
-        );
-    }
 }

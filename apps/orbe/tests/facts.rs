@@ -1,8 +1,7 @@
 //! `orbe facts`, `orbe draw` and `orbe pack`: the facts of every Block rebuild its circuit, the
 //! words a builder needs are in them, and a picture shows what it was asked for.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -400,6 +399,18 @@ fn a_wire_under_another_is_named_with_the_one_over_it() {
     assert_eq!(alone["hidden"].as_array().unwrap().len(), 0, "{alone}");
 }
 
+/// A picture at an angle has room for the whole part, the far corner of its top too.
+#[test]
+fn a_tall_part_is_whole_at_an_angle() {
+    for (block, part) in [("nano-servo-sweep", "servo"), ("nano-lcd-st7789", "lcd")] {
+        let args = ["--view", "angle", "--crop", part, "--number", part];
+        let data = drawn(block, &args);
+        // The number points at the middle of the part's top, so half the top lies over it.
+        let y = data["labels"][0]["at"][1].as_f64().unwrap();
+        assert!(y > 200.0, "{part}: {data}");
+    }
+}
+
 /// A crop puts the same two holes further apart in the picture.
 #[test]
 fn a_crop_is_a_close_picture() {
@@ -560,6 +571,48 @@ fn a_contact_is_told_of_apart_from_the_wires() {
     assert_eq!(texts(data).len(), 4, "{data}");
     assert_eq!(data["wires"].as_array().unwrap().len(), 2, "{data}");
     assert_eq!(data["not_labelled"].as_array().unwrap().len(), 0, "{data}");
+}
+
+/// A knob turned round, on the rail of a regulator.
+const TURNED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "bat": { "type": "battery-9v" },
+    "knob": { "type": "potentiometer-wh148", "resistance": "10k" },
+    "reg": { "type": "lm7805-to220" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "bat": { "at": [-100, 0, 0] },
+    "knob": { "on": { "a": "bb.a30" }, "rotate": [0, 0, 180] },
+    "reg": { "on": { "IN": "bb.f5" } },
+  },
+  "ground": "bat.neg",
+  "wires": [
+    ["bat.pos", "bb.j5"], ["bat.neg", "bb.j6"], ["bb.j7", "bb.e30"], ["bat.neg", "bb.e26"],
+  ],
+}"#;
+
+/// A regulator's rail goes by the regulator, whatever other pin is on it.
+#[test]
+fn a_rail_goes_by_its_regulator() {
+    let text = orbe(folder(TURNED).path(), &["facts"]).stdout;
+    assert!(
+        text.contains("j7 (reg.OUT) to e30 (knob.a), carries reg.OUT"),
+        "{text}"
+    );
+}
+
+/// A knob's own left leg lies to the right when the knob is turned round, so no label says left.
+#[test]
+fn a_turned_knobs_label_names_no_side() {
+    let dir = folder(TURNED);
+    let args = ["draw", "--json", "--out", "a.png", "--show", "knob"];
+    let data: Value = serde_json::from_str(&orbe(dir.path(), &args).stdout).unwrap();
+    let mut labels = texts(&data["data"]);
+    labels.sort_unstable();
+    assert_eq!(labels, ["a26", "a28 middle", "a30"]);
 }
 
 /// Only a full-size board with each rail in one strip may have a cut the scene does not show.

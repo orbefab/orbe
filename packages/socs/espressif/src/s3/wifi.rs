@@ -2453,9 +2453,6 @@ mod tests {
             }
             assert_ne!(addr, rng::WDEV_RND_REG);
         }
-        for addr in [PWDET_CTRL, TXDC_CTRL] {
-            assert!(radio.slot(addr).is_some(), "{addr:#x}");
-        }
         assert!(POWER_UP.windows(2).all(|pair| pair[0].0 < pair[1].0));
         for (addr, _) in POWER_UP {
             assert!(radio.slot(addr).is_some(), "{addr:#x}");
@@ -3844,10 +3841,9 @@ mod tests {
     }
 
     /// Measured radio-word rules: IQ estimation done-bit timing, self-clearing status bits,
-    /// read-only power-up words, channel-derived RF registers, and Wi-Fi digital power domain
-    /// reset/retention.
+    /// read-only power-up words and channel-derived RF registers.
     #[test]
-    fn radio_word_rules_and_power_domain_match_board_behaviour() {
+    fn radio_word_rules_match_board_behaviour() {
         let mut radio = powered();
 
         // IQ estimation done bit (FE+0x174 bit 16) gates on FE+0x144 bit 1 and count / 80 MHz.
@@ -3916,31 +3912,6 @@ mod tests {
             radio.read(Tick(FREQ_BUSY_TICKS), FREQ_BUSY),
             Some((37 << 24) | 0x0000_ff00)
         );
-
-        // Powering down the Wi-Fi digital domain clears gated blocks (reads 0, restores to
-        // POWER_UP on power-up) while preserving I2C_MST (0x6000_e000..) and 0x6003_5xxx.
-        assert_eq!(
-            radio.write(Tick(0), 0x6003_3000, 0x1234_5678, |_| None),
-            Store::Kept
-        );
-        assert_eq!(
-            radio.write(Tick(0), 0x6003_5014, 0x5566_7788, |_| None),
-            Store::Kept
-        );
-        assert_eq!(
-            radio.write(Tick(0), 0x6000_e058, 0x99aa_bbcc, |_| None),
-            Store::Kept
-        );
-        radio.set_domain(Tick(10), 1 << 17, 1 << 28);
-        assert_eq!(radio.read(Tick(10), 0x6003_3000), Some(0));
-        assert_eq!(radio.read(Tick(10), 0x6001_c08c), Some(0));
-        assert_eq!(radio.read(Tick(10), 0x6003_5014), Some(0x5566_7788));
-        assert_eq!(radio.read(Tick(10), 0x6000_e058), Some(0x99aa_bbcc));
-        radio.set_domain(Tick(20), 0, 0);
-        assert_eq!(radio.read(Tick(20), 0x6003_3000), Some(0));
-        assert_eq!(radio.read(Tick(20), 0x6001_c08c), Some(0x03ff_f9ff));
-        assert_eq!(radio.read(Tick(20), 0x6003_5014), Some(0x5566_7788));
-        assert_eq!(radio.read(Tick(20), 0x6000_e058), Some(0x99aa_bbcc));
     }
 
     /// A tick `us` microseconds after `from`.

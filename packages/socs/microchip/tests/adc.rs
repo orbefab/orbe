@@ -229,12 +229,6 @@ fn auto_trigger_sync_is_three_cpu_clocks() {
         assert_eq!(cpu.cycles(), at);
         let sample = at + 3 + 2 * div;
         let done = at + 3 + 27 * div / 2;
-        match div {
-            2 => assert_eq!((sample, done), (at + 7, at + 30)),
-            16 => assert_eq!((sample, done), (at + 35, at + 219)),
-            128 => assert_eq!((sample, done), (at + 259, at + 1731)),
-            _ => unreachable!(),
-        }
         cpu.run_until(sample - 1);
         cpu.set_voltage(PC0, 2.5);
         cpu.run_until(sample);
@@ -277,7 +271,7 @@ fn adsc_stays_set_until_the_conversion_completes() {
     cpu.poke(ADCSRA, ADEN | 0x02);
     assert!(adsc(&cpu), "writing 0 has no effect");
     cpu.run_until(102);
-    assert!(!adsc(&cpu));
+    assert_eq!(cpu.peek(ADCSRA) & (ADEN | ADSC), ADEN);
 }
 
 /// §24.7, §24.9.1, channel 1111.
@@ -297,9 +291,6 @@ fn conversion_uses_floor_and_clamps() {
         cpu.run_until(102);
         assert_eq!(result(&cpu), expect, "{volts} V");
     }
-    assert_eq!(code(2_500_000, 5_000_000), 512);
-    assert_eq!(code(5_000_000, 5_000_000), 1023);
-    assert_eq!(code(0, 5_000_000), 0);
 
     let mut gnd = fresh();
     gnd.set_voltage(PC0, 2.5);

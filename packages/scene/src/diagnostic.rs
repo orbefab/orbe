@@ -30,6 +30,8 @@ pub enum Code {
     Wires,
     NotSimulated,
     Ground,
+    /// Two supplies with no resistance hold the same two nets, which no solve can share out.
+    TwoSupplies,
     /// A chip that runs firmware whose supply pins reach no source, so it stays off. A warning.
     NoSupply,
     /// A part reaches itself, nests more than [`crate::DEEPEST`] levels, or holds more than
@@ -102,6 +104,7 @@ impl Code {
             Code::Wires => "scene.wires",
             Code::NotSimulated => "not_simulated",
             Code::Ground => "scene.ground",
+            Code::TwoSupplies => "scene.two_supplies",
             Code::NoSupply => "scene.no_supply",
             Code::Cycle => "scene.cycle",
             Code::NameTooLong => "scene.name_too_long",

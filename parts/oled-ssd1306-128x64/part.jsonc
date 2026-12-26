@@ -9,7 +9,7 @@
 {
   "format": 7,
   "part": "oled-ssd1306-128x64",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "title": "OLED display module, 0.96 inch 128 x 64, SSD1306, I2C",
   "summary": "0.96 inch 128 x 64 white OLED module with an SSD1306 on I2C at address 0x3C, for 3.3 V or 5 V. Adafruit SSD1306 and U8g2 drive it.",
   "tags": ["oled", "display", "screen", "ssd1306", "128x64", "i2c", "0.96"],
@@ -26,7 +26,7 @@
     "datasheet": "LCDWiki 0.96 inch OLED module MC096GX",
   },
   "buy": [
-    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/oled-0-96-128x64-i2c-blue-display/", "checked": "2026-12-17" }
+    { "seller": "Otronic", "url": "https://www.otronic.nl/en/mini-oled-display-white-0-96-inch-128x64-i2c", "checked": "2026-12-26" }
   ],
   "uses": {
     "capacitor-0603": "0.2.0", "pin-header-1x4": "0.1.1", "resistor-0603": "0.2.0",

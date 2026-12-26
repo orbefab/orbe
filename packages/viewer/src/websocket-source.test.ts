@@ -130,7 +130,7 @@ describe("websocketSource", () => {
     const socket = new FakeSocket();
     const source = websocketSource(() => socket as unknown as WebSocket);
     socket.open();
-    const tested = { type: "tested", state: "tested", label: "tested" };
+    const tested = { type: "tested", state: "tested", label: "2 tests passed" };
     socket.receive(scene);
     socket.receive(frame(0));
     socket.receive({ ...tested, state: "unsure", label: "not tested yet" });

@@ -2,8 +2,7 @@
 //! `orbe part copy` and `orbe part` on the project's own copy, against a registry built from
 //! this commit and a copy of it with a newer `led-5mm`. Nothing here calls orbefab.com.
 
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::registry_env;
 
 use std::fs;
 use std::path::Path;

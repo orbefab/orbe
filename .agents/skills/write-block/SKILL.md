@@ -57,7 +57,7 @@ A Block whose files change, its image included, or whose scene runs a part at a 
 From the repo root, with `<id>` the Block:
 
 ```sh
-scripts/queue.sh cargo nextest run -p orbe-scene --test blocks   # layout, card, image paths, NOTICE, licences
+scripts/queue.sh cargo nextest run -p orbe-scene blocks::   # layout, card, image paths, NOTICE, licences
 scripts/queue.sh cargo build -p orbe --locked
 orbe=$PWD/target/debug/orbe repo=$PWD
 $orbe test -v blocks/<id>                                        # `1 passed, 0 failed`, then the build verdict
@@ -68,7 +68,7 @@ ORBE_REGISTRY="file://$repo/.scratch/registry/{name}.json" $orbe add <id>
 $orbe check scene.jsonc && $orbe lint scene.jsonc && $orbe test
 ```
 
-`scripts/queue.sh cargo nextest run -p orbe --test block` installs every Block the same way. After a firmware change, run `sketches.sh` again and check that `git status` shows no other image changed. CI plays one Block per runtime in the browser.
+`scripts/queue.sh cargo nextest run -p orbe block::` installs every Block the same way. After a firmware change, run `sketches.sh` again and check that `git status` shows no other image changed. CI plays one Block per runtime in the browser.
 
 A clean run does not prove
 

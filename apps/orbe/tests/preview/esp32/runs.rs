@@ -282,18 +282,19 @@ fn screen() -> TempDir {
     )
 }
 
-/// The ST7789 shows what the sketch drew, corner by corner. The sketch then looks for an SD card,
-/// and there is none.
+/// The ST7789 shows what the sketch drew, corner by corner. The sketch keeps the library's first
+/// rotation, which is upside down with the module's header at the bottom, so its (x, y) is the
+/// glass's (239 - x, 239 - y). The sketch then looks for an SD card, and there is none.
 #[test]
 fn an_st7789_shows_what_the_sketch_draws() {
     let mut session = Session::open(screen());
     session.all(&[
         r#"step --until serial contains "card: 0" --timeout 5s"#,
-        "expect @lcd.display.screen pixel 0 0 rgb(0,0,255)",
-        "expect @lcd.display.screen pixel 20 30 rgb(255,0,0)",
-        "expect @lcd.display.screen pixel 79 79 rgb(255,0,0)",
-        "expect @lcd.display.screen pixel 80 79 rgb(0,0,255)",
-        "expect @lcd.display.screen pixel 238 239 rgb(0,0,255)",
+        "expect @lcd.display.screen pixel 239 239 rgb(0,0,255)",
+        "expect @lcd.display.screen pixel 219 209 rgb(255,0,0)",
+        "expect @lcd.display.screen pixel 160 160 rgb(255,0,0)",
+        "expect @lcd.display.screen pixel 159 160 rgb(0,0,255)",
+        "expect @lcd.display.screen pixel 1 0 rgb(0,0,255)",
         "expect no diagnostics",
     ]);
 }

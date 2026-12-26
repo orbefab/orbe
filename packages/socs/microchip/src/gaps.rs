@@ -119,8 +119,11 @@ pub(crate) struct Gaps {
     /// A load of `ACSR` while the comparator was on, at this CPU cycle, that no later access
     /// has yet shown to be a use or a read-modify-write that turns it off, and its refusal.
     pub acsr_read: Option<(u64, Refusal)>,
-    /// The firmware stored `TWAR` since the last reset.
+    /// The firmware stored an address of its own in `TWAR` since the last reset.
     pub twar_set: bool,
+    /// The byte the firmware last loaded from `TWAR` with `TWEN` set and has not stored back
+    /// yet, and whether a store has cleared `TWEN` since.
+    pub twar_read: Option<(u8, bool)>,
     /// The SPI master holds its bytes on a bus of shift registers, so a port store that moves
     /// a latch pin under a held byte is refused.
     pub latches: bool,
@@ -153,6 +156,7 @@ impl Gaps {
             refusal: self.refusal,
             acsr_read: None,
             twar_set: false,
+            twar_read: None,
             latches: self.latches,
         }
     }

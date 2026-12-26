@@ -1,9 +1,7 @@
 //! A Nano sketch whose stack runs out of RAM: its pushes land in the I/O registers, and the run
 //! warns `chip.stack_overflow` before anything else.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use live::{orbe, with_firmware};
 

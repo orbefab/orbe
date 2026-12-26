@@ -13,8 +13,9 @@
   "tags": ["joystick", "thumbstick", "thumb-joystick", "ky-023", "ky023", "analog", "potentiometer", "button", "switch", "2-axis", "input", "module"],
   "license": "MIT OR Apache-2.0",
   "docs": {
-    "Joy-IT COM-KY023JM Joystick Module Datasheet": "https://www.joy-it.net/files/files/Produkte/COM-KY023JM/COM-KY023JM-Datasheet20201026.pdf",
+    "Joy-IT COM-KY023JM Joystick Module Datasheet": "https://www.joy-it.net/files/files/Produkte/COM-KY023JM/COM-KY023JM_Datasheet-EN_2026-12-03.pdf",
     "Joy-IT COM-KY023JM Manual": "https://www.joy-it.net/files/files/Produkte/COM-KY023JM/COM-KY023JM_Manual_2024-05-07.pdf",
+    "Aus Electronics Direct TA0051, dimensions": "https://www.auselectronicsdirect.com.au/assets/brochures/TA0051.pdf",
     "ALPS Alpine RKJXV Series catalog, Update 2510": "https://tech.alpsalpine.com/cms.media/product_catalog_mu_01_rkjxv_en_05974b8a16.pdf",
   },
   "real": {
@@ -27,8 +28,8 @@
     { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/joystick-module/", "checked": "2026-12-17" }
   ],
   "uses": {
-    "joystick-ky023-pot": "0.1.3",
-    "joystick-ky023-switch": "0.1.4",
+    "joystick-ky023-pot": "0.1.4",
+    "joystick-ky023-switch": "0.1.5",
   },
   "params": {
     "x": { "default": 0.5 },
@@ -51,9 +52,9 @@
     ["GND", "sw.b", { "kind": "trace" }],
   ],
   "layout": {
-    "x": { "at": [3.0, 9.4, 1.6] },
-    "y": { "at": [12.4, 0.0, 1.6], "rotate": [0, 0, -90] },
-    "sw": { "at": [3.0, 0.0, 1.6] },
+    "x": { "at": [0.1, 10.45, 1.6] },
+    "y": { "at": [9.5, 1.05, 1.6], "rotate": [0, 0, -90] },
+    "sw": { "at": [0.1, 1.05, 1.6] },
   },
   "pins": { "GND": [1], "VCC": [2], "VRX": [3], "VRY": [4], "SW": [5] },
   // The stick tilts about each pot's own axis, toward +X as x rises and toward -Y as y rises, as

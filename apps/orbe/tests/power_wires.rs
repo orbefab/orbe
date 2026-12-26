@@ -2,9 +2,7 @@
 //! only finds no way from a supply or ground pin, the verdict says so in a `seen` line, and a
 //! build powered in any sound way has neither.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 
@@ -386,12 +384,83 @@ fn a_hint_never_joins_two_supplies() {
     }
 }
 
-/// The missing ground stops the engine at the start, and the test still names it, first.
+/// An HC-SR04 fed from the Nano's 5 V through `feed`, its parts and wires, on the ultrasonic
+/// Block's firmware, with `test` as its test.
+fn ultrasonic(feed: (&str, &str), test: &str) -> TempDir {
+    let (parts, wires) = feed;
+    let dir = nano(
+        true,
+        &format!(r#", "us": {{ "type": "hc-sr04" }}{parts}"#),
+        &format!(
+            r#"["nano.D9", "us.TRIG"], ["nano.D10", "us.ECHO"], ["nano.D10", "r.a"], ["r.b", "nano.GND"], ["us.GND", "nano.GND"], {wires}"#
+        ),
+    );
+    let hex = common::repo().join("blocks/nano-ultrasonic/build/ultrasonic.ino.hex");
+    fs::copy(hex, dir.path().join("build/button.ino.hex")).unwrap();
+    fs::write(dir.path().join("tests/a.test"), test).unwrap();
+    dir
+}
+
+const PULL_DOWN: &str = r#", "r": { "type": "resistor-axial", "resistance": "100k" }"#;
+
+/// An open button leaks enough to lift a module that draws nothing, and not enough to run it. The
+/// module is off until the press, measures while it is held, and is off again after it.
+#[test]
+fn a_module_behind_an_open_button_starts_on_the_press() {
+    let dir = ultrasonic(
+        (
+            &format!(r#"{PULL_DOWN}, "k": {{ "type": "tactile-switch-6mm" }}"#),
+            r#"["nano.5V", "k.a"], ["k.b", "us.VCC"]"#,
+        ),
+        "open\nstep 300ms\nexpect @us.VCC < 0.1V\nexpect serial contains \"Out of range\"\npress @k\nstep 600ms\nexpect @us.VCC > 4.5V\nexpect serial contains \"Distance: 99\"\nrelease @k\nstep 300ms\nexpect @us.VCC < 0.1V\nexpect no diagnostics\n",
+    );
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
+/// A module that starts on its own supply keeps no load on it while off. So the edge of a P
+/// transistor that switches it never pulls its supply under ground, and a diode in the feed drops
+/// nothing before the module starts.
+#[test]
+fn a_module_behind_a_transistor_or_a_diode_starts_as_it_did() {
+    let switched = "open\nstep 300ms\npress @k\nstep 600ms\nexpect serial contains \"Distance: 99\"\nrelease @k\nstep 300ms\n";
+    let high_side = |transistor: &str, [from, gate, to]: [&str; 3]| {
+        (
+            format!(
+                r#"{PULL_DOWN}, "q": {{ "type": "{transistor}" }}, "k": {{ "type": "tactile-switch-6mm" }}, "rg": {{ "type": "resistor-axial", "resistance": "1k" }}, "up": {{ "type": "resistor-axial", "resistance": "10k" }}"#
+            ),
+            format!(
+                r#"["nano.5V", "q.{from}"], ["q.{to}", "us.VCC"], ["nano.5V", "up.a"], ["up.b", "q.{gate}"], ["q.{gate}", "rg.a"], ["rg.b", "k.a"], ["k.b", "nano.GND"]"#
+            ),
+        )
+    };
+    for (transistor, pins) in [
+        ("pnp-2n3906-to92", ["emitter", "base", "collector"]),
+        ("pmos-fdn340p-sot23", ["S", "G", "D"]),
+    ] {
+        let (parts, wires) = high_side(transistor, pins);
+        let run = orbe(ultrasonic((&parts, &wires), switched).path(), &["test"]);
+        assert_eq!(run.code, 0, "{transistor}: {}{}", run.stdout, run.stderr);
+        assert!(!run.stdout.contains("supply_reversed"), "{}", run.stdout);
+    }
+    let diode = (
+        &*format!(r#"{PULL_DOWN}, "d": {{ "type": "diode-1n4007" }}"#),
+        r#"["nano.5V", "d.anode"], ["d.cathode", "us.VCC"]"#,
+    );
+    let measures = "open\nstep 300ms\nexpect serial contains \"Distance: 99\"\n";
+    let run = orbe(ultrasonic(diode, measures).path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
+/// A relay whose closed contact feeds its own coil stops the engine at the start, and the test
+/// still names the wire a sensor lacks, first.
 #[test]
 fn a_run_that_cannot_start_names_the_wire_left_out() {
-    let dir = block(
-        "nano-ultrasonic",
-        &[(r##"["bb.j27", "bb.Z27", { "color": "#161616" }],"##, "")],
+    let dir = bench(
+        r#""v1": { "type": "./supply", "voltage": 5 }, "k": { "type": "relay-srd-05vdc-sl-c" }, "us": { "type": "hc-sr04" }"#,
+        r#"["v1.pos", "k.COM"], ["k.NC", "k.coil_a"], ["k.coil_b", "v1.neg"], ["v1.pos", "us.VCC"]"#,
+        "v1.neg",
+        &[],
     );
     let run = orbe(dir.path(), &["test"]);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
@@ -692,4 +761,81 @@ fn an_open_pin_that_is_no_supply_is_a_lint_alone() {
         "{}",
         lint.stdout
     );
+}
+
+/// Two USB cables on one 5V, in one board or in two joined there, are refused before a run, as
+/// no solve shares a load between them. What runs nothing still reads the scene. One cable runs,
+/// and so does a battery beside it, whose resistance does.
+#[test]
+fn two_usb_cables_on_one_5v_are_refused_by_name() {
+    const CABLE: &str = r#""usb2": { "type": "usb-cable-micro-b" }"#;
+    const BOARD: &str = r#"{ "type": "esp32s3-devkitc-1", "app": "build/button.ino.bin", "partitions": "build/button.ino.partitions.bin" }"#;
+    let said = "error[scene.two_supplies]: `usb` and `usb2` both power `board.5V`\n";
+    let hint = "  hint: orbe runs with one of them, so remove the other\n";
+    let cases = [
+        (String::new(), "", "", None),
+        (
+            format!(", {CABLE}"),
+            r#", "usb2": { "mate": "board.j4" }"#,
+            "",
+            Some(said),
+        ),
+        (
+            format!(r#", "board2": {BOARD}, {CABLE}"#),
+            r#", "board2": { "at": [0, 80, 0] }, "usb2": { "mate": "board2.j2" }"#,
+            r#"["board2.5V", "board.5V"], ["board2.GND", "board.GND"]"#,
+            Some(said),
+        ),
+        (
+            r#", "bat": { "type": "battery-aa-4x" }"#.to_string(),
+            "",
+            r#"["bat.pos", "board.5V"], ["bat.neg", "board.GND"]"#,
+            None,
+        ),
+    ];
+    let dir = block("devkitc-button-led", &[]);
+    fs::write(dir.path().join("tests/a.test"), "open\nstep 1ms\n").unwrap();
+    for (parts, layout, wires, refused) in cases {
+        let scene = format!(
+            r#"{{ "format": 4, "parts": {{ "board": {BOARD}, "usb": {{ "type": "usb-cable-micro-b" }}{parts} }}, "nets": {{ "GND": "board.GND" }}, "layout": {{ "board": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "board.j2" }}{layout} }}, "wires": [{wires}] }}"#
+        );
+        fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
+        let check = orbe(dir.path(), &["check", "scene.jsonc"]);
+        let test = orbe(dir.path(), &["test", "-v"]);
+        if let Some(said) = refused {
+            assert_eq!((check.code, test.code), (1, 1));
+            let whole = format!("{said}{hint}");
+            assert!(check.stdout.contains(&whole), "{}", check.stdout);
+            assert!(test.stdout.contains(said), "{}", test.stdout);
+            for command in ["lint", "facts", "sheet", "draw", "nets"] {
+                let mut args = vec![command, "scene.jsonc"];
+                if command == "draw" {
+                    args.extend(["--out", "a.png"]);
+                }
+                let read = orbe(dir.path(), &args);
+                assert_eq!(read.code, 0, "{command}: {}{}", read.stdout, read.stderr);
+            }
+        } else {
+            assert_eq!(check.code, 0, "{}", check.stdout);
+            assert!(test.stdout.contains("t=1ms (from 0s)"), "{}", test.stdout);
+        }
+    }
+
+    // Two supplies inside one part each go by their own name.
+    let supply = |name: &str| {
+        format!(
+            r#""{name}": {{ "kind": "voltage_source", "pins": {{ "p": "pos", "n": "neg" }}, "voltage": {{ "kind": "steps", "initial": {}, "events": [] }} }}"#,
+            r#"{ "value": 5.0, "unit": "V", "source": "user" }"#
+        )
+    };
+    let pair = format!(
+        r#"{{ "format": 1, "pins": {{ "pos": [1], "neg": [2] }}, "model": {{ {}, {} }} }}"#,
+        supply("main"),
+        supply("spare")
+    );
+    let files = [("pair", pair.as_str())];
+    let dir = bench(r#""a": { "type": "./pair" }"#, "", "a.neg", &files);
+    let check = orbe(dir.path(), &["check", "scene.jsonc"]);
+    let both = "error[scene.two_supplies]: `a.main` and `a.spare` both power `a.pos`\n";
+    assert!(check.stdout.contains(both), "{}", check.stdout);
 }

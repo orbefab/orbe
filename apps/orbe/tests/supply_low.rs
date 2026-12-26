@@ -2,9 +2,7 @@
 //! clock-dependent ATmega328P minimum, ATmega328P reset current at t=0, SK6812 3.7 V minimum,
 //! and a composite part's `accept`.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 use std::path::Path;
@@ -586,7 +584,7 @@ fn atmega328p_minimum_follows_clock_frequency_and_stock_boards_stay_silent() {
             "wires": [["psu.pos", "u.VCC"], ["psu.pos", "u.AVCC"], ["psu.neg", "u.GND"]],
             "ground": "u.GND"
         }),
-        "open\nstep 2ms\nsnapshot\nexpect warning rating.supply_low @u\nexpect warning net.floating @u\n",
+        "open\nstep 2ms\nsnapshot\nexpect warning rating.supply_low @u\n",
         true,
     );
     let run = orbe(avr_3v3.path(), &["test", "-v"]);
@@ -608,7 +606,7 @@ fn atmega328p_minimum_follows_clock_frequency_and_stock_boards_stay_silent() {
             "wires": [["psu.pos", "u.VCC"], ["psu.pos", "u.AVCC"], ["psu.neg", "u.GND"]],
             "ground": "u.GND"
         }),
-        "open\nstep 2ms\nsnapshot\nexpect @u.VCC > 3.7V\nexpect warning net.floating @u\n",
+        "open\nstep 2ms\nsnapshot\nexpect @u.VCC > 3.7V\n",
         true,
     );
     let run = orbe(avr_3v78.path(), &["test", "-v"]);
@@ -687,7 +685,7 @@ fn atmega328p_operating_point_uses_reset_current() {
             ],
             "ground": "u.GND"
         }),
-        "open\nget @u.VCC\nexpect @u.VCC > 3.5V\nexpect @u.VCC < 3.65V\nstep 1us\nget @u.VCC\nexpect @u.VCC > 3.5V\nsnapshot\nstep 200ms\nget @u.VCC\nexpect @u.VCC > 3.5V\nsnapshot\nexpect warning rating.supply_low @u\nexpect warning net.floating @u\n",
+        "open\nget @u.VCC\nexpect @u.VCC > 3.5V\nexpect @u.VCC < 3.65V\nstep 1us\nget @u.VCC\nexpect @u.VCC > 3.5V\nsnapshot\nstep 200ms\nget @u.VCC\nexpect @u.VCC > 3.5V\nsnapshot\nexpect warning rating.supply_low @u\n",
         true,
     );
     let run = orbe(dir.path(), &["test", "-v"]);

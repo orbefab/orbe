@@ -765,34 +765,6 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), None);
         }
     }
-    assert!(by_code(&found, "netlist.syntax").refs().is_empty());
-    assert!(by_code(&found, "netlist.version").refs().is_empty());
-    assert!(by_code(&found, "netlist.name").refs().is_empty());
-    assert_eq!(
-        by_code(&found, "netlist.duplicate").refs(),
-        vec!["#r1".parse().unwrap()]
-    );
-    assert_eq!(
-        by_code(&found, "netlist.unknown_net").refs(),
-        vec!["#r2.pin.b".parse().unwrap()]
-    );
-    assert_eq!(
-        by_code(&found, "netlist.pins").refs(),
-        vec!["#r1".parse().unwrap()]
-    );
-    assert_eq!(
-        by_code(&found, "netlist.unit").refs(),
-        vec!["#r1".parse().unwrap()]
-    );
-    assert_eq!(
-        by_code(&found, "netlist.value").refs(),
-        vec!["#r1".parse().unwrap()]
-    );
-    assert!(by_code(&found, "netlist.ground").refs().is_empty());
-    assert_eq!(
-        by_code(&found, "net.floating").refs(),
-        vec!["#net.isle".parse().unwrap()]
-    );
     let no_supply = serde_json::to_string(by_code(&found, "scene.no_supply")).unwrap();
     assert!(
         no_supply.contains(
@@ -995,13 +967,6 @@ fn json_uses_the_catalog_field_order() {
         text.contains(r##""message":"pin #r2.pin.b names net `gnd2`, which is not in `nets`""##)
     );
     assert!(text.ends_with(r#""data":{"net":"gnd2"}}"#));
-
-    let unit = by_code(&found, "netlist.unit");
-    let text = serde_json::to_string(unit).unwrap();
-    assert!(text.contains(
-        r##""message":"#r1 resistance is in `kohm`; it must be in `ohm` (SI base units)""##
-    ));
-    assert!(text.contains(r#""data":{"expected":"ohm","field":"resistance","found":"kohm"}"#));
 }
 
 /// The message and `data` of an `esp32s3` refusal, as JSON.

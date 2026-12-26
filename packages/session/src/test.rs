@@ -8,9 +8,10 @@ use std::time::Duration;
 use orbe_scene::Files;
 
 use crate::command::{Command, Step};
+use crate::condition::Condition;
 use crate::duration::Duration as Simulated;
-use crate::live::{Live, StepTimeoutHint, TEST_STEP_BUDGET};
-use crate::reply::{Code, Data, Error, Reply};
+use crate::live::{Against, Live, StepTimeoutHint, TEST_STEP_BUDGET};
+use crate::reply::{Check, Code, Data, Error, Reply};
 use crate::verdict::{Asked, Seen};
 
 /// Progress of a running `step` line inside a test file.
@@ -53,9 +54,104 @@ pub struct Report {
     pub refused: Option<Reply>,
     /// What each scene it opened showed, read as it closed or as the test ended.
     pub seen: Vec<Seen>,
+    /// The file the new screen of the failed line goes to, when it failed on one.
+    pub change: Option<Against>,
+    /// Each screen a line read against a file the run accepts.
+    pub looks: Vec<Look>,
+}
+
+/// The screen at the line `line`, against a file the run accepts a new screen for.
+#[derive(Clone, Debug)]
+pub struct Look {
+    pub line: usize,
+    pub screen: Against,
+    /// Whether the file held another screen, or was not there.
+    pub accepted: bool,
+}
+
+/// The files a run can save that the `expect` line `line` compares a screen with.
+pub fn screens(line: &str) -> Vec<String> {
+    let Ok(Some(Command::Expect(Condition::Shows(_, files)))) = Command::parse(line, Path::new(""))
+    else {
+        return Vec::new();
+    };
+    files.into_iter().filter(|file| is_screen(file)).collect()
+}
+
+fn is_screen(file: &str) -> bool {
+    file.ends_with(".screen") || file.ends_with(".rgb565")
+}
+
+/// Reads the screen of an `expect` line that `shows` a file, after its `reply`. A new screen of a
+/// file in `accept` passes the line. Any other one the line failed on is given back.
+fn look(
+    live: &mut Live,
+    command: &Command,
+    accept: &[String],
+    line: usize,
+    reply: &mut Reply,
+    looks: &mut Vec<Look>,
+) -> Option<Against> {
+    let Command::Expect(condition @ Condition::Shows(r, files)) = command else {
+        return None;
+    };
+    if reply.ok() && accept.is_empty() {
+        return None;
+    }
+    let mut all = live.against(r, files);
+    let named = |screen: &Against| accept.contains(&screen.file);
+    let look = |screen, accepted| Look {
+        line,
+        screen,
+        accepted,
+    };
+    if reply.ok() {
+        all.retain(|screen| screen.differ() == Some(0));
+        // The line rests on a file only when no other fits.
+        if all.iter().all(named) {
+            looks.extend(all.into_iter().map(|screen| look(screen, false)));
+        }
+        return None;
+    }
+    let before = |new: &Against| {
+        let mut screens = looks.iter().map(|look| &look.screen);
+        screens.find(|old| old.file == new.file)
+    };
+    // Among several files, one keeps the first screen it had in this test.
+    let free = |new: &Against| before(new).is_none_or(|old| old.now == new.now);
+    all.retain(|new| is_screen(&new.file) && (files.len() == 1 || free(new)));
+    let again = all
+        .iter()
+        .position(|new| named(new) && before(new).is_some());
+    let Some(at) = again.or_else(|| all.iter().position(named)) else {
+        return all.into_iter().next();
+    };
+    looks.push(look(all.swap_remove(at), true));
+    *reply = live.report(Data::Checked(Check {
+        passed: true,
+        expected: condition.to_string(),
+        actual: "a new screen, accepted".to_string().into(),
+        near: None,
+        notes: Vec::new(),
+    }));
+    None
 }
 
 impl Report {
+    /// Fails a test that passed only on a new screen that is not one of `saved` in the end.
+    pub fn not_accepted(&mut self, saved: &[String]) {
+        let mut looks = self.looks.iter();
+        let look = looks.find(|look| look.accepted && !saved.contains(&look.screen.file));
+        if let Some(look) = look.filter(|_| self.refused.is_none() && self.failure().is_none()) {
+            let message = format!(
+                "{} was not accepted at line {}",
+                look.screen.file, look.line
+            );
+            let live = Live::new("", Files::disk());
+            self.refused = Some(live.refuse(Error::new(Code::NoReading, message, "")));
+        }
+    }
+
     /// No line failed, and no scene showed a build problem that nothing accepted or expected.
     pub fn passed(&self) -> bool {
         self.refused.is_none() && self.failure().is_none() && self.problems().is_empty()
@@ -208,18 +304,20 @@ fn bracketed(
 /// Runs a test file's text on a scene in `files` with the default [`TEST_STEP_BUDGET`] wall-time
 /// limit per `step`. Paths in it start from `root`, the project folder above `tests/`.
 pub fn run(files: Files, file: &Path, text: &str, root: &Path) -> Report {
-    run_with(files, file, text, root, TEST_STEP_BUDGET, &mut |_| {})
+    run_with(files, file, text, root, TEST_STEP_BUDGET, &[], &mut |_| {})
 }
 
 /// Runs a test file's text on a scene in `files`, holding each `step` to `step_budget` of wall
 /// time and calling `on_step` as each `step` starts, after each of its slices, and as it
-/// returns. Paths in it start from `root`, the project folder above `tests/`.
+/// returns. Paths in it start from `root`, the project folder above `tests/`. A new screen of a
+/// file in `accept` passes its line, and nothing is saved.
 pub fn run_with(
     files: Files,
     file: &Path,
     text: &str,
     root: &Path,
     step_budget: Duration,
+    accept: &[String],
     on_step: &mut dyn FnMut(StepUpdate<'_>),
 ) -> Report {
     let mut live = Live::new(file.display().to_string(), files.clone());
@@ -228,6 +326,7 @@ pub fn run_with(
     let mut checked = false;
     let mut seen = Vec::new();
     let mut expected: Vec<Asked> = Vec::new();
+    let (mut change, mut looks) = (None, Vec::new());
     let mut test_near: Vec<crate::reply::NearRead> = Vec::new();
     let parsed: Vec<_> = text
         .lines()
@@ -264,7 +363,7 @@ pub fn run_with(
                         phase: StepPhase::Start,
                     });
                 }
-                let reply = live.run_with_budget(
+                let mut reply = live.run_with_budget(
                     &command,
                     step_budget,
                     StepTimeoutHint::Test,
@@ -290,6 +389,14 @@ pub fn run_with(
                         phase: StepPhase::End,
                     });
                 }
+                change = look(
+                    &mut live,
+                    &command,
+                    accept,
+                    line_number,
+                    &mut reply,
+                    &mut looks,
+                );
                 reply
             }
             Err(reason) => live.refuse(Error::new(Code::Usage, reason, "")),
@@ -383,6 +490,8 @@ pub fn run_with(
         lines,
         refused,
         seen,
+        change,
+        looks,
     }
 }
 
@@ -666,7 +775,6 @@ pub fn shown(path: &Path, cwd: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::condition::Condition;
 
     /// Whether the `expect` compare on line `number` of `text` is one end of a bracket pair.
     fn bracket(text: &str, number: usize) -> bool {

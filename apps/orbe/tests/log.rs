@@ -3,12 +3,8 @@
 
 #![cfg(target_os = "linux")]
 
-#[allow(dead_code)]
-#[path = "session/harness.rs"]
-mod harness;
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::harness;
+use crate::live;
 
 use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -328,6 +324,28 @@ fn the_files_are_kept_once_and_each_changed_line_shows() {
         let mode = fs::metadata(&path).unwrap().mode();
         assert_eq!(mode & 0o077, 0, "{} {mode:o}", path.display());
     }
+}
+
+/// The first command after `orbe log on` shows what changed since then.
+#[test]
+fn the_first_change_after_the_log_is_on_shows_its_lines() {
+    let (home, dir) = logged();
+    let test = dir.path().join("tests/a.test");
+    let text = fs::read_to_string(&test).unwrap();
+    fs::write(&test, format!("# new\n{text}")).unwrap();
+    home.orbe(dir.path(), &["check"]).ok();
+    let whole = home.orbe(dir.path(), &["log", "1"]).ok().stdout;
+    assert!(whole.contains("changed tests/a.test: + # new\n"), "{whole}");
+    assert!(whole.contains("\n  +# new\n"), "{whole}");
+    // Turned on again, it goes on from its last entry.
+    home.orbe(dir.path(), &["log", "off"]).ok();
+    fs::write(&test, text).unwrap();
+    home.orbe(dir.path(), &["log", "on"]).ok();
+    home.orbe(dir.path(), &["check"]).ok();
+    assert_eq!(
+        home.last(dir.path())["changed"],
+        json!(["changed tests/a.test: - # new"])
+    );
 }
 
 /// Every way a password reaches orbe: the scene, a header, a sketch, an argument, what a board

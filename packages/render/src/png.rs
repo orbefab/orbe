@@ -43,7 +43,7 @@ pub(crate) fn encode(width: usize, height: usize, rgba: &[u8]) -> Vec<u8> {
     chunk(
         &mut out,
         b"IDAT",
-        &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 9),
+        &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 5),
     );
     chunk(&mut out, b"IEND", &[]);
     out

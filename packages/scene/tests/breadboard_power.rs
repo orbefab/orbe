@@ -10,7 +10,7 @@
 //! under 0.117 ohm because of the vds/2 term. The gate tied to the source leaves the channel
 //! off. A Nano pin through a 2N2222 pulls that gate down and turns the channel on.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

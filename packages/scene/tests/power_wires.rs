@@ -11,7 +11,7 @@ use orbe_engine::blob::Blobs;
 use orbe_model::Time;
 use orbe_scene::Files;
 
-mod common;
+use crate::common;
 
 const SUPPLY: &str = r#"{
   "format": 1,

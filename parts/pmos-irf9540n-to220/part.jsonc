@@ -1,13 +1,14 @@
 {
   "format": 14,
   "part": "pmos-irf9540n-to220",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "title": "P-channel MOSFET, IRF9540N (TO-220)",
   "summary": "100 V, 23 A P-channel power MOSFET in TO-220. It is not logic-level: it turns fully on with the gate 10 V below the source.",
   "tags": ["transistor", "mosfet", "pmos", "switch", "power", "through-hole"],
   "license": "MIT OR Apache-2.0",
   "docs": {
-    "Infineon IRF9540NPbF, Rev. 2.1, 2026-07-17": "https://www.infineon.com/assets/row/public/documents/24/49/infineon-irf9540npbf-datasheet-en.pdf"
+    "Infineon IRF9540NPbF, Rev. 2.1, 2026-07-17": "https://www.infineon.com/assets/row/public/documents/24/49/infineon-irf9540npbf-datasheet-en.pdf",
+    "International Rectifier IRF9540NPbF, PD-94790A, 2004-01-23": "https://datasheet.lcsc.com/datasheet/pdf/b5fd6d032aa1471ca3edd644b5952805.pdf"
   },
   "real": {
     "maker": "Infineon",
@@ -99,7 +100,7 @@
       "current": {
         "value": 23,
         "unit": "A",
-        "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0104, "unit": "s", "source": { "closed_form": { "note": "Figure 8 of International Rectifier PD-94790A, Maximum Safe Operating Area, allows 76 A for 1 ms: 1 ms / -ln(1 - 23^2 / 76^2) = 10.4 ms." } } }, "peak": { "value": 76, "unit": "A", "source": { "datasheet": { "doc": "International Rectifier IRF9540NPbF, PD-94790A, 2004-01-23", "at": "Absolute Maximum Ratings, IDM, pulsed drain current, -76 A. The kind stores the magnitude.", "basis": "absolute_max" } } } } },
         "source": {
           "datasheet": {
             "doc": "Infineon IRF9540NPbF, Rev. 2.1, 2026-07-17",
@@ -111,7 +112,7 @@
       "power": {
         "value": 2.4193548387096775,
         "unit": "W",
-        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.077, "unit": "s", "source": { "closed_form": { "note": "Figure 11 of International Rectifier PD-94790A gives a single 0.1 ms pulse 0.08 C/W from junction to case. From 25 C to 175 C that is 1875 W, and 0.1 ms x 1875 W / 2.42 W = 77 ms. At 10 ms the figure's 0.8 C/W allows 187 W, where 77 ms holds the pulse to 20 W, so the rating warns before the figure's limit." } } } } },
         "source": {
           "closed_form": {
             "note": "with no heat sink: (TJ maximum 175 C minus TA 25 C) over RθJA maximum 62 C/W, from the operating range and thermal resistance of Infineon IRF9540NPbF Rev. 2.1. The 140 W rating needs the case held at 25 C."
