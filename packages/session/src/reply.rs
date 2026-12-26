@@ -269,7 +269,7 @@ pub enum Data {
         playing: bool,
         played: Option<Stepped>,
     },
-    /// A viewer's address, which `show` gives. `viewers` is how many were already connected,
+    /// A viewer's address. `viewers` is how many were already connected,
     /// so `open --headed` does not count the browser it is about to open.
     Viewer {
         url: String,
@@ -3015,7 +3015,7 @@ impl Reply {
         self.json_with(&Show::default())
     }
 
-    /// The envelope, with what `show` asks for beyond the default.
+    /// The envelope, with what a flag asks for beyond the default.
     pub fn json_with(&self, show: &Show) -> Value {
         let mut value = serde_json::to_value(self.envelope(show)).expect("an envelope serializes");
         if let Some(note) = &self.previous_crash {
@@ -3058,7 +3058,7 @@ impl Reply {
         self.text_with(&Show::default()).as_str().to_string()
     }
 
-    /// The text, with what `show` asks for beyond the default.
+    /// The text, with what a flag asks for beyond the default.
     pub fn text_with(&self, show: &Show) -> Text {
         let Some(error) = &self.error else {
             return self.with_crash(self.data.text(self.t_ps, show));

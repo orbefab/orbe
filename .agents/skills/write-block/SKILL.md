@@ -74,7 +74,7 @@ A clean run does not prove
 
 - that the image matches the sketch. The tests read the committed image and never compile.
 - that the circuit works, when the test asserts only text the firmware prints about itself.
-- that the breadboard looks right. No lint rule judges how a wire runs, so look at it with `orbe open` and `orbe show`.
+- that the breadboard looks right. No lint rule judges how a wire runs, so look at it with `orbe open --headed`.
 
 ## Habits
 

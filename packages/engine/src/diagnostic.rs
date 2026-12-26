@@ -3037,7 +3037,7 @@ pub enum Diagnostic {
     /// the part's `ratings.temperature`. `peak` is the level farthest outside the range, and
     /// `peak_ps` when the world reached it. `over_ps` is `null` for an operating point and sums the
     /// time outside through the last accepted step, every visit merged into one warning per part.
-    /// `over_ratings` sums it through its probe, so a live session's `snapshot` counts the time up
+    /// `over_ratings` sums it through its probe, so a live session's `get` counts the time up
     /// to `now`.
     ///
     /// The world's temperature is a schedule of levels, so the check reads the schedule, not a row:

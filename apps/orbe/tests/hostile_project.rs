@@ -172,7 +172,7 @@ fn a_scene_that_places_a_large_part_many_times_is_refused_at_once() {
 }
 
 /// Text a project wrote reached the terminal raw from every command but `orbe add`, `part`,
-/// `search` and `blocks`: an escape that recolours it, or a right-to-left override that shows
+/// `search`: an escape that recolours it, or a right-to-left override that shows
 /// a line reordered. Every command prints through one place now, which escapes them.
 #[test]
 fn no_command_prints_a_control_or_format_character_a_project_wrote() {

@@ -116,7 +116,7 @@ impl Session {
     fn play_to(&self, ms: f64) {
         self.orbe(&["play"]).ok();
         harness::wait_until("the session has played", || {
-            self.orbe(&["snapshot", "--json"]).ok().json()["t_ms"].as_f64() > Some(ms)
+            self.orbe(&["get", "--json"]).ok().json()["t_ms"].as_f64() > Some(ms)
         });
     }
 

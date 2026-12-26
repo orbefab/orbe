@@ -1,12 +1,12 @@
 # orbe
 
-orbe simulates a circuit and the firmware on its microcontroller. `orbe <command> --help` shows one command. `orbe blocks` and `orbe search <words>` browse Blocks and parts. `orbe part <block> --files` prints a Block.
+orbe simulates a circuit and the firmware on its microcontroller. `orbe <command> --help` shows one command. `orbe search <words>` finds Blocks and parts. `orbe part <block> --files` prints a Block.
 
 ## Rules
 
 - For a part, run `orbe part <id>`. It prints pins, params, ratings and what it does not simulate.
 - If orbe cannot simulate or check what was asked, stop and say what is not simulated and why. A test that checks only text the firmware prints about itself does not prove the circuit works. Expect a pin, an LED or another output.
-- Show first. When a person is there, run `orbe open --headed` at the first clean `orbe check` with built firmware, then `orbe play`, only then test. In an app with its own browser pane, add `--no-browser`, open the address there, bring the pane forward, then play. Else add it only in a script or remote shell. The address holds a local key, so give it only to this machine's user.
+- Show first. When a person is there, run `orbe open --headed` at the first clean `orbe check` with built firmware, then `orbe play`, only then test. In an app with its own browser pane, run `orbe open` without `--headed`, open the address it prints there, bring the pane forward, then play. Leave `--headed` out in a script or remote shell too. The address holds a local key, so give it only to this machine's user.
 - Leave the watched session playing. Never step, pause or close it. Test with `orbe test`, or by hand in a second session, with `--session hand` on every command. Close that one at the end.
 - After an edit, `orbe open` reloads the scene and firmware on a fresh chip, at t = 0 and the same address. Then `orbe play`. Never `orbe close` to restart.
 - Write the person one plain line when something is ready to look at and one before a long wait, not one a minute.
@@ -93,6 +93,7 @@ scene.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, ground GN
 no build problem before a run; `orbe test` judges the run
 $ orbe open
 opened scene.jsonc at t=0: bb, nano, usb, btn1, r2, r1, led1 (7 scene parts, expanding to 23 engine parts, 36 nets)
+...
 $ orbe step 100ms
 t=100ms (from 0s)
 ...

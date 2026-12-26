@@ -384,7 +384,7 @@ fn no_password_is_in_any_file_of_the_log() {
         &["open"],
         &["set", "network.mqtt.publish", "cmd/relay", in_header],
         &["get", "network", "--json"],
-        &["snapshot"],
+        &["get"],
         &["close"],
     ] {
         home.orbe(at, args);

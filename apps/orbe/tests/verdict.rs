@@ -397,7 +397,7 @@ fn the_verdict_names_the_catalog_versions_it_judged() {
     assert_ne!(line(&orbe(dir.path(), &["test"])), first);
 }
 
-/// A run that stops at something orbe cannot run names the whole `orbe snapshot` command.
+/// A run that stops at something orbe cannot run names the whole `orbe get` command.
 #[test]
 fn a_stopped_run_hints_the_whole_snapshot_command() {
     let dir = nano_project(
@@ -414,7 +414,7 @@ fn a_stopped_run_hints_the_whole_snapshot_command() {
     .unwrap();
     let run = orbe(dir.path(), &["test"]);
     assert!(
-        run.stdout.contains("hint: run `orbe snapshot` to see"),
+        run.stdout.contains("hint: run `orbe get` to see"),
         "{}{}",
         run.stdout,
         run.stderr

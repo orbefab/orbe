@@ -47,7 +47,7 @@ const NETWORK_FRAME: u64 = 256;
 const NETWORK_LINE: usize = 1024;
 
 /// The commands a viewer sends. `get` and `snapshot` only read, so a page shows a pin's voltage,
-/// a part's current and the diagnostics as `orbe get` and `orbe snapshot` print them.
+/// a part's current and the diagnostics as `orbe get` prints them.
 pub(crate) const SENT: [&str; 7] = [
     "press", "release", "play", "pause", "set", "get", "snapshot",
 ];
@@ -185,7 +185,7 @@ pub(crate) struct FrameMessage<'a> {
     /// The newest warning nothing accepted. Absent while there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     warning: Option<&'a OpenWarning>,
-    /// The diagnostic that faulted the session, as `orbe snapshot` prints it, such as
+    /// The diagnostic that faulted the session, as `orbe get` prints it, such as
     /// `error[solver.convergence] Newton did not converge ...`, then the `hint:` line a refused
     /// command prints. Absent unless `state` is `faulted`.
     #[serde(skip_serializing_if = "Option::is_none")]

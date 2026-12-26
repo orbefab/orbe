@@ -298,7 +298,7 @@ pub struct Sample {
     pub params: Vec<f64>,
     pub diagnostics: usize,
     pub warning: Option<OpenWarning>,
-    /// The fault's diagnostic as `orbe snapshot` prints it, with the hint a command refused for
+    /// The fault's diagnostic as `orbe get` prints it, with the hint a command refused for
     /// it prints, once the session faulted.
     pub fault: Option<String>,
 }
@@ -829,7 +829,7 @@ impl Open {
                 let hint = self
                     .faulted()
                     .hint
-                    .replace("`snapshot`", "`orbe snapshot`")
+                    .replace("`get`", "`orbe get`")
                     .replace("then `open`", "then run `orbe open`");
                 format!("{}\n  hint: {hint}", self.diagnostic(fault).text().as_str())
             }),

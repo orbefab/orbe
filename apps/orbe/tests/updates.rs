@@ -1,4 +1,4 @@
-//! `orbe.jsonc`, `orbe add <id>@<version>`, `--diff`, `orbe outdated`, `orbe update`,
+//! `orbe.jsonc`, `orbe add <id>@<version>`, `--diff`, `orbe update`,
 //! `orbe part copy` and `orbe part` on the project's own copy, against a registry built from
 //! this commit and a copy of it with a newer `led-5mm`. Nothing here calls orbefab.com.
 
@@ -270,7 +270,7 @@ fn add_records_each_part_and_a_second_add_writes_nothing() {
         stdout.starts_with("parts/led-5mm: as published\nled-5mm  "),
         "{stdout}"
     );
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert_eq!(
         stdout,
         "every part orbe.jsonc lists is the newest, as published\n"
@@ -326,7 +326,7 @@ fn a_pinned_version_installs_and_update_replaces_it() {
         "{stderr}"
     );
 
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert_eq!(
         stdout,
         format!(
@@ -334,7 +334,7 @@ fn a_pinned_version_installs_and_update_replaces_it() {
         )
     );
     let before = fs::read(dir.path().join("parts/led-5mm/part.jsonc")).unwrap();
-    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff", "led-5mm"]);
     assert!(
         stdout.starts_with(&format!(
             "parts/led-5mm: {old} to {new}\n--- parts/led-5mm/part.jsonc (yours)\n+++ parts/led-5mm/part.jsonc ({new})\n@@ "
@@ -362,7 +362,7 @@ fn a_pinned_version_installs_and_update_replaces_it() {
         format!("replaced parts/led-5mm {old} with {new}\nwrote orbe.jsonc\n")
     );
     assert_eq!(recorded(dir.path(), "led-5mm")["version"], json!(new));
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert_eq!(
         stdout,
         "every part orbe.jsonc lists is the newest, as published\n"
@@ -394,7 +394,7 @@ fn an_edited_copy_is_named_and_update_stops_until_force() {
     let card = registry.ok(dir.path(), &["part", "led-5mm", "--json"]);
     let card: Value = serde_json::from_str(&card).unwrap();
     assert_eq!(card["data"]["edited"], true);
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert!(
         stdout.starts_with(&format!(
             "led-5mm {old}: edited since published; {new} is newer\n"
@@ -432,7 +432,7 @@ fn an_edited_copy_is_named_and_update_stops_until_force() {
         format!("replaced parts/led-5mm {old} with {new}\nwrote orbe.jsonc\n")
     );
     assert!(!fs::read_to_string(&part).unwrap().contains("my note"));
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert_eq!(
         stdout,
         "every part orbe.jsonc lists is the newest, as published\n"
@@ -455,7 +455,7 @@ fn a_board_copy_covers_the_parts_inside_it() {
     edited.extend_from_slice(b"// mine\n");
     fs::write(&inner, &edited).unwrap();
 
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert_eq!(
         stdout,
         format!(
@@ -471,7 +471,7 @@ fn a_board_copy_covers_the_parts_inside_it() {
     );
     registry.ok(dir.path(), &["update", "--force", "nano-board"]);
     assert_eq!(fs::read(&inner).unwrap(), published);
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert_eq!(
         stdout,
         "every part orbe.jsonc lists is the newest, as published\n"
@@ -485,7 +485,7 @@ fn a_missing_folder_is_named_and_written_again_only_when_named() {
     registry.ok(dir.path(), &["add", "led-5mm"]);
     let version = highest_version(registry_env::dir(), "led-5mm");
     fs::remove_dir_all(dir.path().join("parts/led-5mm")).unwrap();
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert_eq!(
         stdout,
         format!(
@@ -510,7 +510,7 @@ fn a_missing_folder_is_named_and_written_again_only_when_named() {
 fn outdated_and_update_need_a_project_file() {
     let registry = Registry::built();
     let dir = tempfile::tempdir().unwrap();
-    for args in [&["outdated"][..], &["update"][..]] {
+    for args in [&["update", "--diff"][..], &["update"][..]] {
         let (code, stdout, stderr) = registry.run(dir.path(), args);
         assert_eq!(code, 1, "{stdout}{stderr}");
         assert_eq!(
@@ -712,7 +712,7 @@ fn led_out(stderr: &str, shown: &str) {
     );
 }
 
-/// A project reads only inside its own folder, so `outdated`, `update`, `part` and `part
+/// A project reads only inside its own folder, so `update`, `part` and `part
 /// copy` refuse a part folder, a `parts/` or a path that leads out of it, and read nothing
 /// there. A link that stays inside is followed.
 #[cfg(unix)]
@@ -730,7 +730,7 @@ fn a_link_that_leads_out_of_the_project_is_never_read() {
     symlink(&outside, project.join("parts/led-5mm")).unwrap();
 
     for args in [
-        &["outdated"][..],
+        &["update", "--diff"][..],
         &["update"],
         &["update", "--diff", "led-5mm"],
         &["update", "--force", "led-5mm"],
@@ -759,7 +759,7 @@ fn a_link_that_leads_out_of_the_project_is_never_read() {
     fs::rename(project.join("parts"), &parts_out).unwrap();
     fs::rename(&outside, parts_out.join("led-5mm")).unwrap();
     symlink(&parts_out, project.join("parts")).unwrap();
-    let (code, _, stderr) = registry.run(&project, &["outdated"]);
+    let (code, _, stderr) = registry.run(&project, &["update", "--diff"]);
     assert_eq!(code, 1, "{stderr}");
     led_out(&stderr, "parts/led-5mm");
 
@@ -796,7 +796,7 @@ fn a_file_where_a_copy_belongs_is_named_and_replaced_only_by_force() {
             "error[part_exists]: parts/led-5mm is already a file, not a folder\n  hint: remove it and run `orbe add {pinned}`\n"
         )
     );
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert!(
         stdout.starts_with(&format!(
             "led-5mm {old}: parts/led-5mm is a file, not a folder; {new} is newer\n"
@@ -855,7 +855,7 @@ fn part_copy_names_a_block_and_a_part_for_a_newer_orbe() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
-/// A newer version that needs a newer orbe is named, and neither `outdated` nor `update`
+/// A newer version that needs a newer orbe is named, and neither `update --diff` nor `update`
 /// offers `orbe update` for it.
 #[test]
 fn a_version_for_a_newer_orbe_is_named_and_not_offered() {
@@ -864,7 +864,7 @@ fn a_version_for_a_newer_orbe_is_named_and_not_offered() {
     let new = next_patch(&old);
     let dir = tempfile::tempdir().unwrap();
     registry.ok(dir.path(), &["add", "led-5mm"]);
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert_eq!(
         stdout,
         format!(
@@ -875,7 +875,6 @@ fn a_version_for_a_newer_orbe_is_named_and_not_offered() {
         "skipped led-5mm {old}: {new} is newer and needs a newer orbe; `curl -fsSL https://orbefab.com/orbe/install.sh | sh` installs it\nnothing was written\n"
     );
     assert_eq!(registry.ok(dir.path(), &["update"]), skipped);
-    assert_eq!(registry.ok(dir.path(), &["update", "--diff"]), skipped);
     let stdout = registry.ok(dir.path(), &["update", "led-5mm"]);
     assert!(
         stdout.starts_with(&format!(
@@ -906,7 +905,7 @@ fn update_with_no_ids_replaces_the_unedited_and_names_the_edited() {
     text.push_str("// mine\n");
     fs::write(&part, &text).unwrap();
 
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert!(
         stdout.ends_with(
             "run `orbe update` to replace each copy that has a newer version and no edits\n"
@@ -931,8 +930,8 @@ fn update_with_no_ids_replaces_the_unedited_and_names_the_edited() {
         serde_json::from_str(&registry.ok(dir.path(), &["update", "--json"])).unwrap();
     assert_eq!(envelope["data"]["skipped"][0]["id"], "led-5mm");
 
-    // Now only the edited copy is out of date, so `outdated` offers no bare `orbe update`.
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    // Now only the edited copy is out of date, so `--diff` offers no bare `orbe update`.
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert_eq!(
         stdout,
         format!("led-5mm {led}: edited since published; {led_new} is newer\n")
@@ -1006,7 +1005,7 @@ fn every_command_refuses_a_project_file_it_cannot_read() {
             &["open", "scene.jsonc"],
             &["test"],
             &["add", "resistor-axial"],
-            &["outdated"],
+            &["update", "--diff"],
             &["update"],
             &["part", "led-5mm"],
             &["part", "./my-led"],
@@ -1079,66 +1078,6 @@ fn part_copy_renames_the_part_field_whatever_its_spacing() {
     let stdout = registry.ok(dir.path(), &["part", "./my-led"]);
     assert!(
         stdout.lines().nth(1).unwrap().starts_with("my-led  "),
-        "{stdout}"
-    );
-}
-
-/// `orbe update --diff` with no ids shows what `orbe update` with no ids would write: it skips
-/// an edited copy the same way, and only that copy's own line names `--force`.
-#[test]
-fn update_diff_with_no_ids_shows_what_update_writes() {
-    let registry = Registry::changed(&["led-5mm", "resistor-axial"], None, &[]);
-    let led = highest_version(registry_env::dir(), "led-5mm");
-    let resistor = highest_version(registry_env::dir(), "resistor-axial");
-    let (led_new, resistor_new) = (next_patch(&led), next_patch(&resistor));
-    let dir = tempfile::tempdir().unwrap();
-    registry.ok(
-        dir.path(),
-        &[
-            "add",
-            &format!("led-5mm@{led}"),
-            &format!("resistor-axial@{resistor}"),
-        ],
-    );
-    let part = dir.path().join("parts/led-5mm/part.jsonc");
-    let mut text = fs::read_to_string(&part).unwrap();
-    text.push_str("// mine\n");
-    fs::write(&part, &text).unwrap();
-
-    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
-    assert!(
-        stdout.starts_with(&format!(
-            "skipped led-5mm {led}: edited since published; `orbe update led-5mm` shows what {led_new} changes, and `orbe update --force led-5mm` replaces it\nparts/resistor-axial: {resistor} to {resistor_new}\n"
-        )),
-        "{stdout}"
-    );
-    assert!(!stdout.contains("parts/led-5mm/part.jsonc"), "{stdout}");
-    assert!(
-        stdout.ends_with("nothing was written; run `orbe update resistor-axial` to write it\n"),
-        "{stdout}"
-    );
-    let envelope: Value =
-        serde_json::from_str(&registry.ok(dir.path(), &["update", "--diff", "--json"])).unwrap();
-    assert_eq!(envelope["data"]["would_write"], json!(["resistor-axial"]));
-    assert_eq!(envelope["data"]["skipped"][0]["id"], "led-5mm");
-    assert_eq!(envelope["data"]["skipped"][0]["reason"], "edited");
-    assert_eq!(fs::read_to_string(&part).unwrap(), text);
-
-    // `orbe update` writes just what `--diff` named.
-    let envelope: Value =
-        serde_json::from_str(&registry.ok(dir.path(), &["update", "--json"])).unwrap();
-    let wrote: Vec<&Value> = envelope["data"]["wrote"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| &row["id"])
-        .collect();
-    assert_eq!(wrote, [&json!("resistor-axial")]);
-
-    // `--force` adds the edited copy.
-    let stdout = registry.ok(dir.path(), &["update", "--diff", "--force"]);
-    assert!(
-        stdout.ends_with("nothing was written; run `orbe update --force led-5mm` to write it\n"),
         "{stdout}"
     );
 }
@@ -1386,7 +1325,7 @@ fn add_leaves_a_changed_copy_and_names_both_ways_on() {
     );
     assert_eq!(fs::read_to_string(&part).unwrap(), mine);
     registry.ok(dir.path(), &["update", "--force", "led-5mm"]);
-    let stdout = registry.ok(dir.path(), &["outdated"]);
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
     assert_eq!(
         stdout,
         "every part orbe.jsonc lists is the newest, as published\n"
@@ -1449,9 +1388,8 @@ fn a_notice_on_a_version_prints_in_add_outdated_update_and_part() {
         &["add", &pinned, "--diff"][..],
         &["add", &pinned],
         &["add", &pinned],
-        &["outdated"],
-        &["part", "led-5mm"],
         &["update", "--diff"],
+        &["part", "led-5mm"],
         &["update"],
     ] {
         let stdout = registry.ok(said.path(), args);
@@ -1462,7 +1400,7 @@ fn a_notice_on_a_version_prints_in_add_outdated_update_and_part() {
             "{args:?}"
         );
     }
-    for args in [&["outdated"][..], &["part", "led-5mm"], &["update"]] {
+    for args in [&["update", "--diff"][..], &["part", "led-5mm"], &["update"]] {
         let stdout = registry.ok(said.path(), args);
         assert!(!stdout.contains("notice"), "{args:?}: {stdout}");
         assert_eq!(json_notices(&registry, coded.path(), args), [""; 0]);
@@ -1542,7 +1480,11 @@ fn a_notice_reaches_a_block_its_parts_and_the_parts_inside_them() {
         }
     }
     // The project's own copy holds the inner parts, so each command on it finds them.
-    for args in [&["outdated"][..], &["part", "nano-board"], &["update"]] {
+    for args in [
+        &["update", "--diff"][..],
+        &["part", "nano-board"],
+        &["update"],
+    ] {
         let stdout = registry.ok(project.path(), args);
         assert_eq!(stdout.matches(&on_inner).count(), 1, "{args:?}: {stdout}");
     }
