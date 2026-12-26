@@ -1971,7 +1971,9 @@ pub enum Diagnostic {
     ///   arbitration-lost and end-detect bits.
     /// - `clear_bus`, with `peripheral` `I2C0` or `I2C1`: `I2C_CONF_UPGATE` took
     ///   `SCL_RST_SLV_EN` while a transfer ran or an END held the bus. The pulses of a bus clear
-    ///   need an idle master.
+    ///   need an idle master, as [esp32s3.md](esp32s3.md#the-i2c-bus-clear) says. A port that
+    ///   `I2C_TRANS_START` would refuse with `slave_mode`, `push_pull`, `not_routed` or
+    ///   `clock_off` refuses them by that name.
     /// - `opcode`, with `peripheral` `I2C0` or `I2C1`: a command is op 0, 5 or 7, or a read or a
     ///   write whose byte count is 0, or the first command on a bus no END holds is neither a
     ///   repeated START nor a STOP.
