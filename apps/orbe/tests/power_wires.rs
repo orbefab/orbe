@@ -693,8 +693,8 @@ fn an_open_pin_that_is_no_supply_is_a_lint_alone() {
 }
 
 /// Two USB cables on one 5V, in one board or in two joined there, are refused before a run, as
-/// no solve shares a load between them. One cable runs, and so does a battery beside it, whose
-/// resistance does.
+/// no solve shares a load between them. What runs nothing still reads the scene. One cable runs,
+/// and so does a battery beside it, whose resistance does.
 #[test]
 fn two_usb_cables_on_one_5v_are_refused_by_name() {
     const CABLE: &str = r#""usb2": { "type": "usb-cable-micro-b" }"#;
@@ -736,9 +736,35 @@ fn two_usb_cables_on_one_5v_are_refused_by_name() {
             let whole = format!("{said}{hint}");
             assert!(check.stdout.contains(&whole), "{}", check.stdout);
             assert!(test.stdout.contains(said), "{}", test.stdout);
+            for command in ["lint", "facts", "sheet", "draw", "nets"] {
+                let mut args = vec![command, "scene.jsonc"];
+                if command == "draw" {
+                    args.extend(["--out", "a.png"]);
+                }
+                let read = orbe(dir.path(), &args);
+                assert_eq!(read.code, 0, "{command}: {}{}", read.stdout, read.stderr);
+            }
         } else {
             assert_eq!(check.code, 0, "{}", check.stdout);
             assert!(test.stdout.contains("t=1ms (from 0s)"), "{}", test.stdout);
         }
     }
+
+    // Two supplies inside one part each go by their own name.
+    let supply = |name: &str| {
+        format!(
+            r#""{name}": {{ "kind": "voltage_source", "pins": {{ "p": "pos", "n": "neg" }}, "voltage": {{ "kind": "steps", "initial": {}, "events": [] }} }}"#,
+            r#"{ "value": 5.0, "unit": "V", "source": "user" }"#
+        )
+    };
+    let pair = format!(
+        r#"{{ "format": 1, "pins": {{ "pos": [1], "neg": [2] }}, "model": {{ {}, {} }} }}"#,
+        supply("main"),
+        supply("spare")
+    );
+    let files = [("pair", pair.as_str())];
+    let dir = bench(r#""a": { "type": "./pair" }"#, "", "a.neg", &files);
+    let check = orbe(dir.path(), &["check", "scene.jsonc"]);
+    let both = "error[scene.two_supplies]: `a.main` and `a.spare` both power `a.pos`\n";
+    assert!(check.stdout.contains(both), "{}", check.stdout);
 }

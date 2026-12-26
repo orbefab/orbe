@@ -300,6 +300,8 @@ pub struct Netlist {
     /// The `scene.unconnected` warnings `orbe lint` alone prints about a supply or a ground, as
     /// the wiring does not settle them. A test states each as a fact.
     pub doubts: Vec<crate::Diagnostic>,
+    /// The `scene.two_supplies` errors, which stop a run and nothing else.
+    pub(crate) two_supplies: Vec<crate::Diagnostic>,
     /// Each world quantity a part's model reads that the scene does not set, in table order.
     /// The netlist holds the table's default for it.
     pub made_up: Vec<MadeUp>,
@@ -1536,10 +1538,11 @@ impl<'p> Circuit<'p> {
         )
     }
 
-    /// Reports each voltage source with no series resistance that holds the two nets another one
-    /// does, such as a second USB cable's.
-    fn check_two_supplies(&mut self, parts: &[Written]) {
-        let mut first: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    /// An error for each voltage source with no series resistance that holds the two nets another
+    /// one does, such as a second USB cable's.
+    fn two_supplies(&mut self, parts: &[Written]) -> Findings {
+        let mut out = Findings::default();
+        let mut first: BTreeMap<(&str, &str), &Written> = BTreeMap::new();
         for part in parts {
             let fields = &part.fields;
             if fields["kind"] != "voltage_source" || !fields["series_resistance"].is_null() {
@@ -1550,25 +1553,30 @@ impl<'p> Circuit<'p> {
                 continue;
             };
             let Some(&other) = first.get(&(p, n)) else {
-                first.insert((p, n), part.inst);
+                first.insert((p, n), part);
                 continue;
             };
-            let paths = [other, part.inst].map(|inst| &self.insts[inst].path);
+            let paths = [other, part].map(|of| (&self.insts[of.inst].path, &of.body));
             // The scene's own parts, or the path of each inside the one part that holds both.
-            let one = paths[0][0] == paths[1][0];
-            let [a, b] = paths.map(|path| if one { path.join(".") } else { path[0].clone() });
+            let one = paths[0].0[0] == paths[1].0[0];
+            let [a, b] = paths.map(|(path, body)| match body {
+                Some(body) if one => format!("{}.{body}", path.join(".")),
+                _ if one => path.join("."),
+                _ => path[0].clone(),
+            });
             let body = (self.part(part.inst).into_iter().flat_map(|of| &of.bodies))
                 .find(|body| body.name == part.body);
             let pin = body.and_then(|body| body.pins.iter().find(|(engine, _)| *engine == "p"));
             let Some((_, pin)) = pin else { continue };
             let net = self.side_name(self.keys[&(part.inst, pin.clone())], &[&a, &b]);
-            self.out.push(
+            out.push(
                 Code::TwoSupplies,
                 self.insts[part.inst].top_span,
                 format!("`{a}` and `{b}` both power `{net}`"),
                 "orbe runs with one of them, so remove the other".into(),
             );
         }
+        out
     }
 
     fn short(&mut self, supply: &HeldApart, wire: &crate::model::Wire) {
@@ -2002,7 +2010,7 @@ impl<'p> Circuit<'p> {
             head["world"] = world;
         }
         let made_up = self.made_up(scene, &parts);
-        self.check_two_supplies(&parts);
+        let two_supplies = self.two_supplies(&parts);
         if let Some(network) = &scene.network {
             head["network"] = network.netlist();
         }
@@ -2126,6 +2134,7 @@ impl<'p> Circuit<'p> {
             blobs: std::mem::take(&mut self.blobs),
             warnings: Vec::new(),
             doubts: Vec::new(),
+            two_supplies: two_supplies.into_diagnostics(&self.project.sources),
             made_up,
             seats,
             sources: self
