@@ -593,7 +593,7 @@ test.describe("live session", () => {
       const says = (label: string) => expect(word).toHaveText(`Last test: ${label}`, { timeout: 30_000 });
       await says("not tested yet");
       expect(orbe("test", TESTED).ok).toBe(true);
-      await says("tested");
+      await says("1 test passed");
       await shot(watch, "headed-tested");
       writeFileSync(at("tests/a.test"), presses);
       await says("changed since the test");
