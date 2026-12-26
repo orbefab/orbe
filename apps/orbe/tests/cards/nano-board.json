@@ -27,7 +27,7 @@
           "what": "ground current shape"
         },
         {
-          "what": "thermal shutdown and the input diode"
+          "what": "thermal shutdown"
         }
       ],
       "refs": [
@@ -430,13 +430,6 @@
     },
     {
       "pins": [
-        "VIN"
-      ],
-      "what": "the regulator's input diode",
-      "why": "A real Nano shows about 4 V on VIN from USB through the regulator's internal diode, and the simulated VIN reads about 0 V with USB only."
-    },
-    {
-      "pins": [
         "D13"
       ],
       "what": "the L LED during SPI bursts",
@@ -673,7 +666,7 @@
   },
   "title": "Nano (CH340 clone)",
   "uses": {
-    "ams1117-sot223": "0.2.5",
+    "ams1117-sot223": "0.2.6",
     "atmega328p-tqfp32": "0.2.7",
     "capacitor-0603": "0.2.0",
     "capacitor-tantalum-3216": "0.2.5",

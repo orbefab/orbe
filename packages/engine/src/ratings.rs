@@ -375,6 +375,8 @@ struct Recent {
 enum Read {
     /// A column of the row.
     Column(usize),
+    /// A regulator's `iout` column, for the current it gives. What flows back into it is no load.
+    Given(usize),
     /// Entry `k` of a gauge's currents.
     Gauge { gauge: usize, k: usize },
     /// Entry `k` of a relay's contact currents.
@@ -550,6 +552,9 @@ enum Role {
         /// The pin's net and those it feeds inside its scene part, as through a module's
         /// regulator.
         feeds: Arc<[usize]>,
+        /// The scene part of a supply wired backwards to the pin. Another supply may hold the pin
+        /// over its floor.
+        backward: Option<Ref>,
     },
 }
 
@@ -989,6 +994,11 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
         let fed = fed_inside(part, net).into_iter();
         fed.map(|net| columns.net(net)).collect()
     };
+    let backward = |net, gnd| {
+        let source = crate::topology::backward_source(netlist, net, gnd)?;
+        let part = scene_part(&netlist.part(source).name);
+        Some(Ref::Part(Name::new(part).expect("a scene part's name")))
+    };
     let rated = |op: &chip::OpAmp| op.max_supply.is_some() || op.min_supply.is_some();
     for (_, part) in netlist.parts() {
         let Some(power) = power_pins(&part.model) else {
@@ -1021,6 +1031,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
                 blocked,
                 rated: own,
                 feeds: feeds(scene_part(&part.name), net),
+                backward: backward(net, gnd),
             };
             let [net, gnd] = [net, gnd].map(|net| columns.net(net));
             windows.push(Window {
@@ -1049,6 +1060,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
                     blocked: false,
                     rated: false,
                     feeds: feeds(name.as_str(), *net),
+                    backward: backward(*net, ground),
                 },
                 ..Window::new(
                     Ref::Pin(name.clone(), pin.clone()),
@@ -1095,7 +1107,12 @@ impl Ratings {
                     &mut watches,
                     kind,
                     quantity,
-                    Read::Column(column),
+                    match part.model {
+                        Model::LinearRegulator(_) if kind == RatingKind::Current => {
+                            Read::Given(column)
+                        }
+                        _ => Read::Column(column),
+                    },
                     rating,
                     default,
                     early,
@@ -2444,6 +2461,7 @@ impl Watch {
         step.cross(&mut self.flips, row, want, |at, row| {
             let magnitude = match read {
                 Read::Column(column) => row[column].get().abs(),
+                Read::Given(column) => (-row[column].get()).max(0.0),
                 Read::Gauge { gauge, k } => {
                     gauges.map_or(0.0, |gauges| gauges.current(gauge, k, at, row))
                 }
@@ -2603,18 +2621,25 @@ impl Window {
 
     fn finding(&self) -> Option<Diagnostic> {
         let excursion = self.excursion.clone()?;
-        Some(match self.role {
-            Role::Reversed { blocked, rated, .. } => {
-                Diagnostic::RatingSupplyReversed(ReversedExcursion {
+        Some(match &self.role {
+            Role::Reversed {
+                blocked,
+                rated,
+                backward,
+                ..
+            } => {
+                let floor = excursion.low.expect("a reversed supply has a floor");
+                Diagnostic::RatingSupplyReversed(Box::new(ReversedExcursion {
                     pin: excursion.pin,
-                    floor: excursion.low.expect("a reversed supply has a floor"),
+                    source: backward.clone().filter(|_| excursion.peak >= floor),
+                    floor,
                     voltage: excursion.peak,
                     peak_at: excursion.peak_at,
                     first: excursion.first,
                     over_ps: excursion.over_ps,
-                    rated,
-                    blocked,
-                })
+                    rated: *rated,
+                    blocked: *blocked,
+                }))
             }
             _ => Diagnostic::RatingVoltage(Box::new(excursion)),
         })
@@ -3449,6 +3474,7 @@ impl Watch {
 fn magnitude(watch: &Watch, step: &Step, row: &[Finite]) -> f64 {
     match watch.read {
         Read::Column(column) => row[column].get(),
+        Read::Given(column) => row[column].get().min(0.0),
         Read::Gauge { gauge, k } => step.chips[gauge].currents[k],
         Read::Contact { relay, k } => step.contacts[relay].currents[k],
     }
@@ -3664,9 +3690,11 @@ impl Window {
             Role::InputRange { powered, .. } => row[self.vcc].get() - ground >= *powered,
             _ => true,
         };
+        let backward = matches!(&self.role, Role::Reversed { backward, .. } if backward.is_some());
         let below = real
             && !self.floor_elsewhere
-            && low.is_some_and(|low| v < low && exceeds_rounded(-v, -significant(low)));
+            && (backward
+                || low.is_some_and(|low| v < low && exceeds_rounded(-v, -significant(low))));
         let above =
             real && high.is_some_and(|high| v > high && exceeds_rounded(v, significant(high)));
         WindowReading {

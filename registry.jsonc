@@ -11,6 +11,7 @@
     "usb-micro-b@0.3.1": "In 0.3.1 the five pads ran the wrong way round, with VBUS where GND is. 0.3.2 has them as on the USB drawing. Nothing you wire to a board with this socket changes.",
     "usb-mini-b@0.3.1": "In 0.3.1 the five pads ran the wrong way round, with VBUS where GND is. 0.3.2 has them as on the USB drawing. Nothing you wire to a board with this socket changes.",
     "esp32s3-devkitc-1@0.3.5": "In 0.3.5 an idle GPIO0 floated, so after a press of BOOT it could stay low and warn of a floating input. The real board holds it near 2.95 V, and so does 0.3.6.",
+    "nano-board@0.3.4": "In 0.3.4 VIN read about 0 V with only USB plugged in. On the real board the regulator's diode feeds it from the 5V pin, so VIN reads about 4.1 V, and so does 0.3.5.",
   },
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the
   // registry, including as the parts inside a board. A part file's `listed` field is ignored.

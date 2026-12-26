@@ -74,6 +74,8 @@ pub struct Unsupplied {
 /// a resistor, a potentiometer, an inductor, a switch open or closed, a relay's contacts, a
 /// MOSFET either way, a BJT from emitter to collector (an NPN) or back (a PNP), a diode or
 /// an LED from cathode to anode, a Zener either way, a linear regulator from `out` to `in`,
+/// and from `in` to `out` through its reverse diode, after which it crosses no resistor over
+/// 10 ohm, since a pull-up on a dead module's own rail powers no board,
 /// and an op-amp from `gnd` to `out` and from `out` to `vcc`. A wire or contact is already one net. The walk never
 /// enters ground. It never crosses a chip's pins either: a chip fed only through a signal
 /// pin's protection diode is not supplied, since the engine leaves the diodes out and its
@@ -113,24 +115,25 @@ pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
     // The nets a walk from `starts` reaches, nearest first. With `input`, it crosses no
     // resistance too large for a supply's input and goes no further than a signal net.
     let walk = |starts: &[usize], input: bool| -> Vec<usize> {
-        let mut seen = vec![false; count];
+        // A net, and whether the walk goes on from it by low resistance alone, as it does from a
+        // regulator's reverse diode on.
+        let mut seen = BTreeSet::new();
         let mut order = Vec::new();
         let mut queue = VecDeque::new();
         for &net in starts {
-            if !ground(net) && !seen[net] {
-                seen[net] = true;
-                queue.push_back(net);
+            if !ground(net) && seen.insert((net, input)) {
+                queue.push_back((net, input));
             }
         }
-        while let Some(net) = queue.pop_front() {
+        while let Some((net, low)) = queue.pop_front() {
             order.push(net);
             if input && signal[net] {
                 continue;
             }
             for way in &ways.upstream[net] {
-                if !(input && way.ohm > INPUT_OHM) && !ground(way.to) && !seen[way.to] {
-                    seen[way.to] = true;
-                    queue.push_back(way.to);
+                let next = (way.to, low || way.back);
+                if !(low && way.ohm > INPUT_OHM) && !ground(way.to) && seen.insert(next) {
+                    queue.push_back(next);
                 }
             }
         }
@@ -161,7 +164,8 @@ pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
 struct Ways {
     /// Each net's upstream neighbours.
     upstream: Vec<Vec<Way>>,
-    /// The same ways from their other end.
+    /// The same ways from their other end, but for the one back through a regulator. A supply
+    /// reversed on `in` pulls `out` down with it, never the other way round.
     downstream: Vec<Vec<Way>>,
     /// The `p` net of each source, with its scene part.
     sources: Vec<(usize, usize)>,
@@ -176,6 +180,8 @@ struct Way {
     ohm: f64,
     /// It is a resistor, a coil or a diode, which a GPIO feeds or sinks a part through.
     passive: bool,
+    /// It goes back through a regulator's diode.
+    back: bool,
     /// The scene part it is in.
     top: usize,
 }
@@ -201,16 +207,17 @@ impl Ways {
                 part.model,
                 Model::Resistor(_) | Model::Inductor(_) | Model::Diode(_)
             );
+            let way = |to, ohm| Way {
+                to,
+                ohm,
+                passive,
+                back: false,
+                top,
+            };
             let mut one = |from: usize, to: usize, ohm: f64| {
-                let way = |to| Way {
-                    to,
-                    ohm,
-                    passive,
-                    top,
-                };
                 let [from, to] = [from, to].map(|pin| nets[pin]);
-                upstream[from].push(way(to));
-                downstream[to].push(way(from));
+                upstream[from].push(way(to, ohm));
+                downstream[to].push(way(from, ohm));
             };
             let mut both = |a: usize, b: usize, ohm: f64| {
                 one(a, b, ohm);
@@ -248,7 +255,13 @@ impl Ways {
                 Model::Diode(_) => one(1, 0, 0.0),
                 Model::Led(_) => one(1, 0, f64::INFINITY),
                 // In, out, gnd.
-                Model::LinearRegulator(_) => one(1, 0, 0.0),
+                Model::LinearRegulator(regulator) => {
+                    one(1, 0, 0.0);
+                    if regulator.reverse_diode.is_some() {
+                        let back = way(nets[1], 0.0);
+                        upstream[nets[0]].push(Way { back: true, ..back });
+                    }
+                }
                 // In_p, in_n, out, vcc, gnd.
                 Model::OpAmp(_) => {
                     one(2, 3, 0.0);
@@ -299,6 +312,57 @@ pub(crate) fn loops_under(netlist: &Netlist, [from, to]: [NetId; 2], ohm: f64) -
         }
     }
     false
+}
+
+/// Ohm. A fuse or a shunt is under this, and a load is over it.
+const METAL_OHM: f64 = 1.0;
+
+/// The steady supply wired backwards to `pin`, its minus side to `pin` and its plus side to `gnd`,
+/// through nothing but coils, resistance up to [`METAL_OHM`] and a cell's own. A diode, a
+/// transistor or a switch on the way may keep it out.
+pub(crate) fn backward_source(netlist: &Netlist, pin: NetId, gnd: NetId) -> Option<PartId> {
+    let cells: BTreeSet<&str> = (netlist.parts())
+        .filter(|(_, part)| matches!(part.model, Model::VoltageSource(_)))
+        .map(|(_, part)| scene_part(&part.name))
+        .collect();
+    // A net, and the source the walk crossed to it, from minus to plus.
+    let mut stack = vec![(pin, None)];
+    let mut seen = BTreeSet::from([(pin, false)]);
+    while let Some((net, source)) = stack.pop() {
+        if net == gnd {
+            if source.is_some() {
+                return source;
+            }
+            continue;
+        }
+        for (id, part) in netlist.parts() {
+            let ([a, b], crossed) = match &part.model {
+                Model::VoltageSource(cell)
+                    if (cell.voltage.as_steps())
+                        .is_some_and(|v| v.events.is_empty() && v.initial.si.get() > 0.0) =>
+                {
+                    (cell.pins, Some(id))
+                }
+                Model::Inductor(coil) => (coil.pins, None),
+                Model::Resistor(resistor)
+                    if resistor.resistance.fixed().is_some_and(|r| {
+                        let cell = cells.contains(scene_part(&part.name));
+                        r.si.get() <= if cell { INPUT_OHM } else { METAL_OHM }
+                    }) =>
+                {
+                    (resistor.pins, None)
+                }
+                _ => continue,
+            };
+            let to = if net == b { a } else { b };
+            let joined = net == b || (net == a && crossed.is_none());
+            let source = source.or(crossed);
+            if joined && seen.insert((to, source.is_some())) {
+                stack.push((to, source));
+            }
+        }
+    }
+    None
 }
 
 /// Gives the nets that a net feeds inside a scene part, by the part's name, itself the first.

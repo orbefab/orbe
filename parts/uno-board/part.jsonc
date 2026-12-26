@@ -41,9 +41,9 @@
     { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/uno-r3-smd/", "checked": "2026-12-17" }
   ],
   "uses": {
-    "ams1117-sot223": "0.2.5", "atmega328p-dip28": "0.2.7", "barrel-jack-dc21": "0.2.6", "capacitor-0603": "0.2.0",
+    "ams1117-sot223": "0.2.6", "atmega328p-dip28": "0.2.7", "barrel-jack-dc21": "0.2.6", "capacitor-0603": "0.2.0",
     "capacitor-electrolytic-smd": "0.2.4", "ch340g": "0.2.6", "crystal-hc49us": "0.2.2", "diode-cd1206": "0.2.2",
-    "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.1", "led-0805": "0.2.4", "lp2985-sot23-5": "0.2.4",
+    "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.1", "led-0805": "0.2.4", "lp2985-sot23-5": "0.2.5",
     "pin-header-2x3": "0.2.1", "pmos-fdn340p-sot23": "0.2.6", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
     "socket-strip-1x10": "0.2.1", "socket-strip-1x6": "0.2.1", "socket-strip-1x8": "0.2.2",
     "tactile-switch-ts42": "0.2.4", "usb-b-socket": "0.3.3",
@@ -382,7 +382,8 @@
   "open": ["AREF"],
   "load": { "fqbn": "arduino:avr:uno", "arduino_ide": "Arduino Uno" },
   "not_simulated": [
-    { "what": "VIN", "pins": ["VIN"], "why": "The real Uno feeds VIN and its 5 V regulator from the barrel jack, and the simulated board runs from USB, so this pin is unpowered." },
+    { "what": "VIN", "pins": ["VIN"], "why": "The real Uno feeds VIN from its barrel jack, or from USB through the 5 V regulator's own diode, and the simulated VIN is unpowered." },
+    { "what": "damage from reverse current", "pins": ["3V3"], "why": "5 V fed into 3V3 runs back through the real LP2985 and can damage it, and orbe warns only of that regulator's heat." },
     { "what": "Q1", "why": "A 0.1286 ohm resistor stands in for Q1, the always-on USB switch, so Q1's own current, power and gate voltage are not read." },
     { "what": "Q1's ratings", "why": "Q1's 2 A and 0.5 W ratings never warn, though the USB host's 500 mA rating still warns first on an overload." },
     { "what": "Q1 beyond ratings", "pins": ["5V"], "why": "Beyond USB's rated 4.75 to 5.25 V and 500 mA, Q1's drop would change while its stand-in keeps 0.1286 ohm, so 5V can read high." },

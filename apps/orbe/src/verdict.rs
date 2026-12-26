@@ -484,8 +484,13 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
             }
         }
     }
-    // A missing wire can cause every other line of its kind, so it comes first.
-    filed.sort_by_key(|f| (f.kind, f.diagnostic.code != "scene.unconnected"));
+    // A missing wire can cause every other line of its kind, so it comes first, and then a supply
+    // wired backwards.
+    let causes = ["scene.unconnected", "rating.supply_reversed"];
+    filed.sort_by_key(|f| {
+        let cause = causes.iter().position(|code| *code == f.diagnostic.code);
+        (f.kind, cause.unwrap_or(causes.len()))
+    });
     let mut accepts: Vec<&Accept> = Vec::new();
     for (_, seen) in &mine {
         for accept in &seen.accepts {

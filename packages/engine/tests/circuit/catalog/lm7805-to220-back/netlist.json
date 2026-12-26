@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "op": {}
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "vin",
+    "vout"
+  ],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "vout",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V"
+      }
+    },
+    {
+      "name": "rl",
+      "kind": "resistor",
+      "pins": {
+        "a": "vin",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 1000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "u1",
+      "kind": "linear_regulator",
+      "pins": {
+        "in": "vin",
+        "out": "vout",
+        "gnd": "gnd"
+      },
+      "output_voltage": {
+        "value": 5.0,
+        "unit": "V"
+      },
+      "line_regulation": {
+        "value": 0.00016666666666666666,
+        "unit": "1"
+      },
+      "output_resistance": {
+        "value": 0.006688963210702341,
+        "unit": "ohm"
+      },
+      "dropout_voltage": {
+        "value": 1.999,
+        "unit": "V"
+      },
+      "dropout_resistance": {
+        "value": 0.001,
+        "unit": "ohm"
+      },
+      "current_limit": {
+        "value": 2.4,
+        "unit": "A"
+      },
+      "quiescent_current": {
+        "value": 0.0046,
+        "unit": "A"
+      },
+      "ground_current_ratio": {
+        "value": 0,
+        "unit": "1"
+      },
+      "reverse_diode": {
+        "saturation_current": {
+          "value": 1e-13,
+          "unit": "A"
+        },
+        "emission_coefficient": {
+          "value": 1,
+          "unit": "1"
+        },
+        "series_resistance": {
+          "value": 0.05,
+          "unit": "ohm"
+        }
+      },
+      "ratings": {
+        "current": null,
+        "power": null
+      }
+    }
+  ]
+}
