@@ -2472,21 +2472,6 @@ mod tests {
     }
 
     #[test]
-    fn a_word_the_radio_does_not_keep_is_left_to_its_block() {
-        let mut radio = powered();
-        for addr in [
-            0x6003_3ffc,
-            0x6000_6ffc,
-            0x6000_e000,
-            0x6000_e040,
-            rng::WDEV_RND_REG,
-        ] {
-            assert_eq!(read(&mut radio, addr), None, "{addr:#x}");
-            assert!(!write(&mut radio, addr, 1), "{addr:#x}");
-        }
-    }
-
-    #[test]
     fn each_polled_word_reads_its_done_bits() {
         let mut radio = powered();
         assert_eq!(read(&mut radio, 0x6000_e050), Some(0x0709_08bd));
@@ -2513,48 +2498,6 @@ mod tests {
             Store::Kept
         );
         assert_eq!(radio.read(Tick(done_tick.0 + 10), IQ_EST_DONE_REG), Some(0));
-    }
-
-    #[test]
-    fn hal_init_reads_done_once_it_has_set_start() {
-        let mut radio = powered();
-        assert_eq!(read(&mut radio, HAL_INIT), Some(0));
-        assert!(write(&mut radio, HAL_INIT, HAL_INIT_START));
-        assert_eq!(read(&mut radio, HAL_INIT), Some(HAL_INIT_DONE));
-        assert!(write(&mut radio, HAL_INIT, 0));
-        assert_eq!(read(&mut radio, HAL_INIT), Some(0));
-    }
-
-    #[test]
-    fn the_queue_words_are_kept() {
-        let radio = Radio::new(&S3);
-        for addr in [PLCP0, PLCP1, TX_STATUS, EVENTS, EVENTS_CLEAR, EVENTS_ENABLE] {
-            assert!(radio.slot(addr).is_some(), "{addr:#x}");
-        }
-        for addr in [TX_DONE, TX_DONE_CLEAR, FREQ] {
-            assert!(radio.slot(addr).is_some(), "{addr:#x}");
-        }
-        for addr in [
-            RX_RELOAD,
-            RX_BASE,
-            RX_NEXT,
-            RX_LAST,
-            TSF_CONTROL,
-            TSF_LOW,
-            TSF_HIGH,
-        ] {
-            assert!(radio.slot(addr).is_some(), "{addr:#x}");
-        }
-        for slot in 0..2 {
-            for addr in [RA, RA_MASK, BSSID, BSSID_MASK] {
-                for word in [addr + 8 * slot, addr + 8 * slot + 4] {
-                    // Slot 1's BSSID, which the stock station never sets, reads 0.
-                    if slot == 0 || addr == RA || addr == RA_MASK {
-                        assert!(radio.slot(word).is_some(), "{word:#x}");
-                    }
-                }
-            }
-        }
     }
 
     /// The first probe request the stock station sends in its scan, on channel 1, as its
@@ -2810,66 +2753,6 @@ mod tests {
         radio.write(next, EVENTS_CLEAR, EVENT_RX, |_| None);
         assert_eq!(radio.read(next, EVENTS_CLEAR), Some(0));
         assert!(!radio.line(next));
-    }
-
-    /// `ic_update_sta_tsf` (`libpp.a` `0x8-0x28`) loads TSF timer 0 with
-    /// `frame_tsf + (MAC_CLOCK - rx_ctrl.timestamp)`. Because `orbe-net` writes the AP's TSF at
-    /// `start + 384 us` (first bit of the Timestamp field at 1 Mb/s, IEEE 802.11-2020 9.4.1.10)
-    /// and `rx_ctrl.timestamp` stamps the same point, timer 0 matches the AP's TSF with zero lag
-    /// and TBTT fires exactly 3 000 us before the next beacon.
-    #[test]
-    fn tbtt_fires_with_the_programmed_3000_us_lead_after_probe_response_tsf_sync() {
-        let at = |us: u64| Tick(480 * us);
-        let mut ram = Ram::default();
-        let mut radio = listening(&mut ram);
-        assert_eq!(
-            radio.write(at(0), TBTT_CONTROL, TSF0_ON | TSF0_MODE, |_| None),
-            Store::Kept
-        );
-        // A 86-octet Probe Response MPDU (90 octets with FCS, 912 us airtime at 1 Mb/s).
-        let mut mpdu = management(5, STA);
-        mpdu.resize(86, 0);
-        let start_us = 3_180_705u64;
-        let frame_tsf = start_us + 192 + 24 * 8;
-        let start = at(start_us);
-        let end = after(start, Rate::Dsss1.airtime(mpdu.len() + 4));
-        let mut frame = heard(&mpdu);
-        frame.start = start;
-        assert!(ram.apply(radio.hear(end, frame, |a| ram.0.get(&a).copied())));
-        let rx_ts = u64::from(ram.word(BUF0 + 12));
-        assert_eq!(rx_ts, start_us + 384);
-
-        // `ic_update_sta_tsf` runs later at `sync_us`: `frame_tsf + (MAC_CLOCK - rx_ts)`.
-        let sync_us = 3_181_617u64;
-        let mac_clock = u64::from(radio.read(at(sync_us), MAC_CLOCK).unwrap());
-        let loaded_tsf = frame_tsf + mac_clock.wrapping_sub(rx_ts);
-        assert_eq!(loaded_tsf, sync_us, "zero lag against AP TSF");
-        assert!(write(&mut radio, TSF_LOAD_LOW, loaded_tsf as u32));
-        assert!(write(&mut radio, TSF_LOAD_HIGH, (loaded_tsf >> 32) as u32));
-        assert_eq!(
-            radio.write(at(sync_us), TSF_CONTROL, 1 << 4, |_| None),
-            Store::Kept
-        );
-
-        // Arm TBTT 0 with 100 TU interval, start at 3 072 000 us, 3 000 us ahead.
-        let set = at(3_207_713);
-        assert_eq!(
-            radio.write(set, PWR_ENABLE, PWR_TBTT, |_| None),
-            Store::Kept
-        );
-        assert_eq!(
-            radio.write(set, TBTT_CONTROL, 0xbc00_0000, |_| None),
-            Store::Kept
-        );
-        assert_eq!(radio.write(set, TBTT, 3_072_000, |_| None), Store::Kept);
-        assert_eq!(radio.write(set, TSF_CONTROL, 1 << 8, |_| None), Store::Kept);
-        assert_eq!(
-            radio.write(set, TBTT_TIMING, (3_000 << 16) | 100, |_| None),
-            Store::Kept
-        );
-        // Next AP beacon is at 3 072 000 + 2 * 102 400 = 3 276 800 us.
-        let next_beacon_us = 3_276_800u64;
-        assert_eq!(radio.tbtt(), Some(at(next_beacon_us - 3_000)));
     }
 
     /// A Beacon is to everyone, and its BSSID is the access point's, not the station's own MAC

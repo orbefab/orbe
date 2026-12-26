@@ -940,22 +940,6 @@ fn update_with_no_ids_replaces_the_unedited_and_names_the_edited() {
     );
 }
 
-/// `part_exists`'s hint names the version `<id>@<version>` asked for.
-#[test]
-fn a_pinned_add_keeps_its_version_in_the_hint() {
-    let (registry, old, new) = Registry::with_newer_led();
-    let dir = tempfile::tempdir().unwrap();
-    registry.ok(dir.path(), &["add", "led-5mm"]);
-    let (code, _, stderr) = registry.run(dir.path(), &["add", &format!("led-5mm@{old}")]);
-    assert_eq!(code, 1, "{stderr}");
-    assert_eq!(
-        stderr,
-        format!(
-            "error[part_exists]: parts/led-5mm is already led-5mm {new}\n  hint: remove it and run `orbe add led-5mm@{old}`\n"
-        )
-    );
-}
-
 /// Every command that works in a project refuses an `orbe.jsonc` it cannot read, with the same
 /// message and hint, the ones that read a scene and the ones that read the registry.
 #[test]

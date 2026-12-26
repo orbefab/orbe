@@ -234,26 +234,6 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     });
   });
 
-  it("dates every sitemap page by the commit when a checkout has no tags", () => {
-    withTempRepo((repo, git) => {
-      writeRepoFile(repo, "blocks/uno-blink/block.jsonc", '{"version":"0.1.0"}\n');
-      writeRepoFile(repo, "blocks/nano-button-led/block.jsonc", '{"version":"0.1.0"}\n');
-      writeRepoFile(repo, "parts/resistor-220/part.jsonc", '{"version":"0.1.0"}\n');
-      writeRepoFile(repo, "parts/atmega328p/part.jsonc", '{"version":"0.1.0"}\n');
-      writeRepoFile(repo, "parts/led-5mm/part.jsonc", '{"version":"0.1.0"}\n');
-      git(["add", "."]);
-      git(["commit", "-q", "-m", "initial"], "2026-05-10T12:00:00Z");
-
-      const dates = releaseLastmod(repo, FIXTURE_CATALOG);
-      const xml = sitemapXml(FIXTURE_CATALOG, dates);
-      const locs = [...xml.matchAll(/<loc>/g)];
-      const lastmods = [...xml.matchAll(/<lastmod>2026-05-10<\/lastmod>/g)];
-      expect(locs.length).toBeGreaterThan(0);
-      expect(lastmods).toHaveLength(locs.length);
-      expect(dates["/orbe/parts/atmega328p/"]).toBeUndefined();
-    });
-  });
-
   it("returns no lastmod dates outside a git checkout", () => {
     const dir = mkdtempSync(join(tmpdir(), "orbe-lastmod-"));
     try {

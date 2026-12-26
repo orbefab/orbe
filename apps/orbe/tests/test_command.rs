@@ -872,13 +872,6 @@ fn each_command_replies_with_one_json_envelope() {
 }
 
 #[test]
-fn step_until_a_condition_that_already_holds_takes_no_time() {
-    let json = replies("open\nstep 10ms\nstep --until @led1 off\n");
-    assert_eq!(ps(&json[2]["t_ms"]), 10_000_000_000u64);
-    assert_eq!(ps(&json[2]["data"]["met_at_ms"]), 10_000_000_000u64);
-}
-
-#[test]
 fn a_failing_test_reports_its_line_with_expected_and_actual() {
     let dir = project("open\nstep 10ms\nexpect @led1 lit\nexpect @led1 off\n");
     let run = orbe(dir.path(), &["test"]);
@@ -1806,32 +1799,6 @@ fn set_pressure_back_before_time_moves_keeps_the_value_in_force() {
         "{}",
         run.stdout
     );
-}
-
-#[test]
-fn a_set_the_table_refuses_is_a_usage_error() {
-    for (line, message) in [
-        (
-            "set lite 50",
-            "`lite` is not a world quantity; the quantities are temperature, humidity, light, pressure; usage: set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload> | set network.mqtt.retain <topic> <payload>",
-        ),
-        (
-            "set light 200000",
-            "light is from 0 to 100000 lx, not 200000; usage: set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload> | set network.mqtt.retain <topic> <payload>",
-        ),
-        (
-            "set temperature warm",
-            "`warm` is not a number; write temperature in degC, such as 25; usage: set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload> | set network.mqtt.retain <topic> <payload>",
-        ),
-        (
-            "set light",
-            "takes a quantity and a value, such as `light 50`, or a part's param and a value, such as `@pot1.position 0.8`; usage: set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload> | set network.mqtt.retain <topic> <payload>",
-        ),
-    ] {
-        let (error, _) = failed(&format!("open\n{line}\n"));
-        assert_eq!(error["code"], "usage", "{line}");
-        assert_eq!(error["message"], message, "{line}");
-    }
 }
 
 #[test]

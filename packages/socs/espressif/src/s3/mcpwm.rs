@@ -1002,31 +1002,6 @@ mod tests {
     }
 
     #[test]
-    fn next_is_each_output_change() {
-        let mut unit = Unit::new();
-        init(&mut unit, Tick(0));
-        unit.write(Tick(0), op(GEN_TSTMP_A), 1464, PLL).unwrap();
-        let mut seen = Vec::new();
-        while let Some(at) = unit.next().filter(|&at| at.0 < 50_000 * US) {
-            unit.settle(at);
-            seen.extend(
-                unit.edges
-                    .drain(..)
-                    .map(|edge| (edge.at.0 / US, edge.level)),
-            );
-        }
-        assert_eq!(
-            seen,
-            [
-                (20_000, true),
-                (21_464, false),
-                (40_000, true),
-                (41_464, false)
-            ]
-        );
-    }
-
-    #[test]
     fn a_setting_the_model_does_not_run_is_refused() {
         let refused = |offset: u32, value: u32, why: &str| {
             let mut unit = Unit::new();

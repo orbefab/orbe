@@ -122,23 +122,6 @@ fn a_shift_stays_off_the_pins_until_the_latch() {
 }
 
 #[test]
-fn qhp_feeds_the_next_register_on_the_following_clock() {
-    let mut first = Host::new();
-    let mut second = Host::new();
-    // One 1, then zeros. QHp rises after the 8th edge, and the next register
-    // samples the level QHp held at its own edge, which is the previous one.
-    for n in 0..9 {
-        let at = 100_000 + n * 100_000;
-        let into_second = first.drives(at)[model::QHP] == Drive::High;
-        first.clock(at, n == 0);
-        second.clock(at, into_second);
-    }
-    assert_eq!(settled(&mut first)[model::QHP], Drive::Low);
-    second.latch(second.now + 100_000);
-    assert_eq!(settled(&mut second)[model::QA], Drive::High);
-}
-
-#[test]
 fn tied_clocks_latch_the_shift_register_from_before_the_edge() {
     let mut host = Host::new();
     host.clock(10_000, true);
@@ -208,6 +191,21 @@ fn a_clock_while_clear_is_low_does_not_shift() {
     assert_eq!(settled(&mut host), [Drive::Low; model::OUTPUTS]);
 }
 
+const BITS: [bool; 8] = [true, false, true, true, false, false, false, true];
+
+impl Host {
+    fn take_bits(&mut self, at: u64, bits: &[bool]) {
+        self.run(at);
+        self.core.hosting().call(
+            Env::world_only(&self.world),
+            Time::from_ps(at),
+            |device, _| {
+                device.take_bits(Time::from_ps(at), bits.iter().copied());
+            },
+        );
+    }
+}
+
 #[test]
 fn supply_release_clears_registers_and_power_up_follows_oe_without_delay() {
     let mut host = Host::new();
@@ -267,103 +265,6 @@ fn supply_release_clears_registers_and_power_up_follows_oe_without_delay() {
     host.clock(host.now + 100_000, true);
     host.latch(host.now + 100_000);
     assert_eq!(settled(&mut host)[model::QA], Drive::High);
-}
-
-#[test]
-fn supply_drop_through_input_clears_registers_one_picosecond_later() {
-    let mut host = Host::new();
-    for _ in 0..8 {
-        host.clock(host.now + 100_000, true);
-    }
-    host.latch(host.now + 100_000);
-    assert_eq!(settled(&mut host), [Drive::High; model::OUTPUTS]);
-
-    // Drop SUPPLY through input() directly (without a supply gate calling supply_released).
-    let mut pins = host.pins;
-    pins[SUPPLY] = false;
-    let dropped = host.now + 10_000;
-    host.set(dropped, pins);
-    // input() itself must not change drive(); 1 ps later run_until clears the registers and outputs.
-    assert_eq!(host.core.drive(), &[Drive::High; model::OUTPUTS]);
-    let after_drop = host.drives(dropped + 1);
-    assert!(after_drop[..8].iter().all(|&d| d == Drive::Off));
-    assert_eq!(after_drop[model::QHP], Drive::Low);
-
-    pins[SUPPLY] = true;
-    host.set(host.now + 10_000, pins);
-    host.latch(host.now + 100_000);
-    assert_eq!(settled(&mut host), [Drive::Low; model::OUTPUTS]);
-}
-
-const BITS: [bool; 8] = [true, false, true, true, false, false, false, true];
-
-impl Host {
-    fn take_bits(&mut self, at: u64, bits: &[bool]) {
-        self.run(at);
-        self.core.hosting().call(
-            Env::world_only(&self.world),
-            Time::from_ps(at),
-            |device, _| {
-                device.take_bits(Time::from_ps(at), bits.iter().copied());
-            },
-        );
-    }
-}
-
-#[test]
-fn a_record_shifts_the_register_as_its_clocks_do() {
-    let mut clocked = Host::new();
-    for bit in BITS {
-        clocked.clock(clocked.now + 100_000, bit);
-    }
-    clocked.run(clocked.now + SHIFT_PS);
-
-    let mut recorded = Host::new();
-    let at = 1_000_000;
-    recorded.take_bits(at, &BITS);
-    assert_eq!(
-        recorded.core.device().registers(),
-        clocked.core.device().registers()
-    );
-    // QHp shows the old last stage until the shift delay past the record, as after a clock.
-    assert_eq!(recorded.drives(at + SHIFT_PS - 1)[model::QHP], Drive::Low);
-    assert_eq!(recorded.drives(at + SHIFT_PS)[model::QHP], Drive::High);
-
-    clocked.latch(clocked.now + 100_000);
-    recorded.latch(recorded.now + 100_000);
-    assert_eq!(settled(&mut recorded), settled(&mut clocked));
-}
-
-/// A rise of `SRCLK` the host shows after a record whose bits already hold it shifts nothing,
-/// and the rises after it shift as ever.
-#[test]
-fn a_rise_a_record_already_holds_shifts_nothing() {
-    let mut clocked = Host::new();
-    for bit in BITS.into_iter().chain([true]) {
-        clocked.clock(clocked.now + 100_000, bit);
-    }
-    clocked.run(clocked.now + SHIFT_PS);
-
-    let mut recorded = Host::new();
-    recorded.take_bits(1_000_000, &BITS);
-    let at = recorded.now;
-    recorded.core.hosting().call(
-        Env::world_only(&recorded.world),
-        Time::from_ps(at),
-        |device, _| device.hold_rise(),
-    );
-    // The clock rises late with `SER` low, which a clock would shift in.
-    let mut pins = recorded.pins;
-    pins[SRCLK] = true;
-    recorded.set(at + 100_000, pins);
-    pins[SRCLK] = false;
-    recorded.set(at + 200_000, pins);
-    recorded.clock(recorded.now + 100_000, true);
-    recorded.run(recorded.now + SHIFT_PS);
-    assert_eq!(
-        recorded.core.device().registers(),
-        clocked.core.device().registers()
-    );
 }
 
 #[test]

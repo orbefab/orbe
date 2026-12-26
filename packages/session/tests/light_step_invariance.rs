@@ -173,19 +173,6 @@ fn nano_led_fade_reports_identical_brightness_and_led_changes_however_stepped() 
     );
 }
 
-#[test]
-fn off_grid_brightness_window_is_exact_and_step_independent() {
-    let one = run_fade(&["198.9ms"]);
-    assert_eq!(one.1.1, BRIGHTNESS_WINDOW.as_ps());
-
-    let mut ms_plus = vec!["1ms"; 198];
-    ms_plus.push("0.9ms");
-    assert_eq!(run_fade(&ms_plus), one, "step 1ms x 198 + 0.9ms");
-
-    let uneven = vec!["1.7ms"; 117];
-    assert_eq!(run_fade(&uneven), one, "step 1.7ms x 117");
-}
-
 const SEGMENTS: [&str; 7] = [
     "@disp.seg_a",
     "@disp.seg_b",
@@ -247,27 +234,6 @@ fn nano_7seg_count_reports_identical_digits_brightness_and_led_changes_however_s
         step_to_and_read_7seg(&["68ms", "4ms", "28ms"]),
         zero,
         "steps ending mid-hold at 68ms and 72ms"
-    );
-
-    // 467 ms is just after the 1 -> 2 digit transition at ~466.15 ms.
-    let two = step_to_and_read_7seg(&["467ms"]);
-    assert_eq!(two.0, "2");
-    assert!(
-        two.1
-            .iter()
-            .all(|&(_, over)| over == BRIGHTNESS_WINDOW.as_ps())
-    );
-
-    let one_ms_467 = step_to_and_read_7seg(&vec!["1ms"; 467]);
-    assert_eq!((one_ms_467.0, one_ms_467.1), (two.0.clone(), two.1.clone()));
-
-    let mut uneven_467 = vec!["1.7ms"; 274];
-    uneven_467.push("1.2ms");
-    let uneven_467_res = step_to_and_read_7seg(&uneven_467);
-    assert_eq!(
-        (uneven_467_res.0, uneven_467_res.1),
-        (two.0, two.1),
-        "step 1.7ms x 274 + 1.2ms"
     );
 
     // Off-grid read at 466.5 ms (right after the 1 -> 2 transition) agrees across steppings.

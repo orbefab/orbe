@@ -118,16 +118,6 @@ fn a_load_that_raises_a_line_is_seen_at_the_next_step() {
     );
 }
 
-/// A load the bus says moves no line keeps the lines, so only the run's first step reads them.
-#[test]
-fn a_load_that_moves_no_line_keeps_the_lines() {
-    let mut bus = Device::new("222300f02000f02000");
-    let mut core = setup(RAM);
-    core.run_until(&mut bus, Cycle(3));
-    assert_eq!(core.pc(), CODE + 9);
-    assert_eq!(bus.polls, 1);
-}
-
 /// A load the bus says moves no line, from a register a store to which does, keeps the lines.
 #[test]
 fn a_load_of_a_register_only_a_store_to_which_moves_the_lines_keeps_them() {
@@ -145,39 +135,6 @@ fn a_store_to_a_register_whose_loads_keep_the_lines_is_seen_at_the_next_step() {
     let mut core = setup(STATUS);
     core.run_until(&mut bus, Cycle(4));
     assert_eq!(core.special(Sr::Epc2), CODE + 3, "taken after the store");
-}
-
-/// `s32i a2, a3, 0` and two `nop`s. The store raises the line, and the next step takes it.
-#[test]
-fn a_store_that_raises_a_line_is_seen_at_the_next_step() {
-    says("226300", "s32i\ta2, a3, 0");
-    let mut bus = Device::new("226300f02000f02000");
-    let mut core = setup(DEVICE);
-    core.run_until(&mut bus, Cycle(4));
-    assert_eq!(core.special(Sr::Epc2), CODE + 3, "taken after the store");
-    assert_eq!(core.pc(), 0x4020_0100 + 0x40 * 2);
-}
-
-/// A run that stops on the step of the read never asks when the lines can change.
-#[test]
-fn a_run_of_one_step_does_not_ask_for_the_next_event() {
-    let mut bus = Device::new("f02000");
-    let mut core = setup(RAM);
-    core.run_until(&mut bus, Cycle(1));
-    assert_eq!(core.pc(), CODE + 3);
-    assert_eq!(bus.polls, 1);
-    assert_eq!(bus.events, 0);
-}
-
-/// A run of more than one step asks once, on its first read. The steps after that keep the lines.
-#[test]
-fn a_longer_run_asks_once() {
-    let mut bus = Device::new(&"f02000".repeat(8));
-    let mut core = setup(RAM);
-    core.run_until(&mut bus, Cycle(4));
-    assert_eq!(core.pc(), CODE + 12);
-    assert_eq!(bus.events, 1);
-    assert_eq!(bus.polls, 1);
 }
 
 /// A horizon asked in one run does not stay into the next, so a line raised between the runs

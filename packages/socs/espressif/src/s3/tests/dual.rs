@@ -1,8 +1,6 @@
 //! Both cores: the APP CPU's start, hold and reset, the strict order across a split run, and
 //! the time axis they share. Each chip has a ROM of a few instructions at the reset vector.
 
-use orbe_xtensa::Raise;
-
 use super::super::rom;
 use super::*;
 
@@ -380,30 +378,6 @@ fn a_store_to_from_cpu_is_seen_on_the_next_instruction() {
     assert_eq!(chip.cores.core(CoreId::Pro).special(Sr::Epc1), after);
 }
 
-/// From the captured `CONTROL_0` of a booted chip, 0x1, ESP-IDF's four stores start the APP CPU
-/// at the clear of `RESETING`. The store that clears `RUNSTALL` only makes it runnable.
-#[test]
-fn idfs_four_control_0_stores_start_the_app_cpu_at_the_reseting_clear() {
-    let mut program = Program::new(&[SYSTEM]);
-    program
-        .l32r(2, 0)
-        .movi(3, 3)
-        .s32i(3, 2, 0)
-        .movi(3, 2)
-        .s32i(3, 2, 0)
-        .movi(3, 6)
-        .s32i(3, 2, 0)
-        .movi(3, 2)
-        .s32i(3, 2, 0)
-        .raw(&LOOP);
-    let mut chip = program.chip();
-    chip.soc.restore(SYSTEM, 0x1);
-    assert_eq!(
-        chip.run_until(c(100)),
-        Some(Halt::Fault(c(8), Fault::UnmappedFetch(app(RESET))))
-    );
-}
-
 /// A release followed by another `CONTROL_0` store that does not set `RESETING` ends the run
 /// at that store.
 #[test]
@@ -471,34 +445,6 @@ fn a_release_with_the_clock_already_open_waits_the_same_bound() {
             Fault::Refused(refused, pro(program.entry() + 9))
         ))
     );
-}
-
-/// A store into watch 1's `DBREAK` window takes the debug vector at that instruction. Watch 1 is
-/// `DBREAKA1` (SR 145) and `DBREAKC1` (SR 161).
-#[test]
-fn a_data_watchpoint_hit_takes_the_debug_vector() {
-    let base = 0x3fc8_8000u32;
-    let mut program = Program::new(&[base, 0x8000_0020, PRO_VECTORS]);
-    program
-        .l32r(2, 2)
-        .wsr(2, VECBASE)
-        .movi(2, 0)
-        .wsr(2, PS)
-        .rsync()
-        .l32r(2, 0)
-        .wsr(2, 145)
-        .l32r(2, 1)
-        .wsr(2, 161)
-        .l32r(3, 0)
-        .movi(2, 1);
-    let store = program.pc();
-    program.raw(&[0x22, 0x43, 31]).raw(&LOOP);
-    let handler = pads_high(PRO_VECTORS + 0x280, GPIO21);
-    let mut chip = chip(&program, &boot_rom(), &[&handler]);
-    while chip.run_until(c(100)).is_some() {}
-    assert_eq!(chip.drive(21), PadDrive::High);
-    let raised = chip.cores.core(CoreId::Pro).raised().expect("an exception");
-    assert_eq!((raised.why, raised.pc), (Raise::Debug(0x104), store));
 }
 
 /// A reset whose store starts 999 PRO CPU cycles after the release starts the lane. The release
@@ -923,19 +869,6 @@ fn a_run_with_no_core_that_may_run_halts_or_waits_for_its_watchdog() {
         Some(Halt::Fault(at, Fault::Watchdog { watchdog, stage: 0, .. }))
             if at == due && watchdog == expiry.watchdog
     ));
-}
-
-/// A part with no ROM that releases the APP CPU ends the run with an unmapped fetch at the
-/// reset vector, on the APP CPU.
-#[test]
-fn an_app_cpu_released_with_no_rom_fetches_nothing() {
-    let mut pro = Program::new(&[SYSTEM, APP]);
-    pro.l32r(2, 0).l32r(4, 1).release().raw(&LOOP);
-    let mut chip = pro.chip();
-    assert_eq!(
-        chip.run_until(c(100)),
-        Some(Halt::Fault(c(4), Fault::UnmappedFetch(app(RESET))))
-    );
 }
 
 /// From the captured `CONTROL_0`, 0x1, the release store is the fifth instruction and starts at

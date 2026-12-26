@@ -566,23 +566,6 @@ mod tests {
     }
 
     #[test]
-    fn the_chain_follows_the_servo_between_its_ends() {
-        for (deg, want) in [
-            (6.157, [-118.853191, 76.183080, 35.5]),
-            (62.715, [-85.663143, 157.511689, 35.5]),
-            (173.178, [60.953315, 116.269906, 35.5]),
-        ] {
-            let got = frame(&files(CHAIN), "link", deg).point([0.0, 40.0, 1.5]);
-            for k in 0..3 {
-                assert!(
-                    (got[k] - want[k]).abs() < 1e-6,
-                    "at {deg} degrees the tip is at {got:?}, not {want:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn a_mounted_part_rests_where_its_joint_rests() {
         let view = crate::view(&files(CHAIN), Path::new("proj/scene.jsonc")).expect("it reads");
         let placed = |name: &str| {

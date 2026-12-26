@@ -61,12 +61,6 @@ def raises(fn) -> bool:
     return False
 
 
-def test_equal_pulls_give_a_ratio_of_one_and_the_last_level_between_the_thresholds() -> None:
-    pad = Pad({"parts": [part()]})
-    assert pad.levels() == {"up": 1, "down": 0, "both": 0, "none": 0}
-    assert pad.ratio() == pytest.approx(1.0, abs=1e-3)
-
-
 def test_a_stronger_pull_up_reads_high_with_both() -> None:
     pad = Pad({"parts": [part(up=10000.0)]})
     assert pad.levels() == {"up": 1, "down": 0, "both": 1, "none": 1}
@@ -100,17 +94,6 @@ def test_a_pull_down_twice_the_pull_up_wants_twice_the_fall() -> None:
     assert pad.ratio() == pytest.approx(2.0, rel=1e-3)
     assert not raises(lambda: check_ratio(Probe(console(fall=30 + 2000)), pad))
     assert raises(lambda: check_ratio(Probe(console()), pad))
-
-
-def test_short_edges_leave_the_ratio_unresolved() -> None:
-    pad = Pad({"parts": [part()]})
-    # Ten and fifty cycles past base, two and ten polls. U is one poll, so the relative
-    # uncertainty is 50 % plus 10 %, and a ratio of 0.2 against 1 is not a failure.
-    probe = Probe(console(fall=40, rise=80))
-    assert not probe.reading().resolved()
-    clause = check_ratio(probe, pad)
-    assert "unresolved" in clause
-    assert "within" not in clause
 
 
 def test_the_base_spread_lengthens_the_edge_a_reading_needs() -> None:

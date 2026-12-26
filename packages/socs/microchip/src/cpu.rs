@@ -1507,10 +1507,6 @@ impl Cpu {
         self.bus.raise_irq_at(vector, at_cycle);
     }
 
-    pub(crate) fn clear_irq(&mut self, vector: u8) {
-        self.bus.clear_irq(vector);
-    }
-
     pub(crate) fn irq_acked(&self, vector: u8) -> bool {
         self.bus.irq_acked(vector)
     }

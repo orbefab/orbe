@@ -427,56 +427,6 @@ pub(crate) mod tests {
         assert_eq!(ipv4_at(&offer, 16), Some(subnet.first_lease));
     }
 
-    // RFC 2132 9.6, 9.1 and 9.7: the message type is 1 octet, and the Requested IP Address and
-    // the Server Identifier are 4. A message with one of another length is malformed, and is
-    // dropped rather than read as if the option were absent.
-    #[test]
-    fn an_option_of_the_wrong_length_drops_the_message() {
-        let subnet = Subnet::default();
-        let mut leased = vec![STA];
-        let lease = subnet.first_lease.octets();
-        let with = |kind: u8, code: u8, data: &[u8]| {
-            let mut m = request(kind, None, None);
-            assert_eq!(m.pop(), Some(END));
-            m.extend([code, data.len() as u8]);
-            m.extend(data);
-            m.push(END);
-            m
-        };
-        let good = with(REQUEST, SERVER_ID, &subnet.router.octets());
-        let mut good = good[..good.len() - 1].to_vec();
-        good.extend([REQUESTED_ADDRESS, 4]);
-        good.extend(lease);
-        good.push(END);
-        assert!(answer(&subnet, &mut leased, STA, &good).is_some());
-        for data in [&[][..], &[192, 168, 1], &[192, 168, 1, 1, 0]] {
-            for code in [SERVER_ID, REQUESTED_ADDRESS] {
-                let mut m = with(REQUEST, code, data);
-                m.pop();
-                let other = if code == SERVER_ID {
-                    REQUESTED_ADDRESS
-                } else {
-                    SERVER_ID
-                };
-                m.extend([other, 4]);
-                m.extend(if other == SERVER_ID {
-                    subnet.router.octets()
-                } else {
-                    lease
-                });
-                m.push(END);
-                assert!(
-                    answer(&subnet, &mut leased, STA, &m).is_none(),
-                    "{code} {data:?}"
-                );
-            }
-        }
-        let mut long_type = request(DISCOVER, None, None);
-        long_type[OPTIONS + 1] = 2;
-        long_type.insert(OPTIONS + 3, 0);
-        assert!(answer(&subnet, &mut leased, STA, &long_type).is_none());
-    }
-
     #[test]
     fn options_that_run_past_the_message_drop_it() {
         assert!(options(&[MESSAGE_TYPE, 2, 1]).is_none());

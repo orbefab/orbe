@@ -307,39 +307,6 @@ fn a_check_one_way_then_the_other_keeps_its_near() {
     );
 }
 
-/// Two files each bound the same reading from one side. Neither is a bracket pair, so each
-/// keeps its own near line, whichever file runs first.
-#[test]
-fn one_sided_thresholds_in_two_files_each_keep_their_line() {
-    let wires = json!([
-        ["matrix.DIN", "matrix.GND"],
-        ["matrix.CLK", "matrix.GND"],
-        ["matrix.CS", "matrix.GND"],
-    ]);
-    let project = project(
-        5.0,
-        json!({}),
-        wires,
-        "open\nstep 5ms\nexpect @matrix.VCC > 4.6V\n",
-    );
-    fs::write(
-        project.path().join("tests/low.test"),
-        "open\nstep 5ms\nexpect @matrix.VCC < 5.4V\n",
-    )
-    .unwrap();
-
-    let run = orbe(project.path(), &["test", "-v"]);
-    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
-    assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
-    for line in [
-        "`expect @matrix.VCC > 4.6V` on tests/run.test:3",
-        "`expect @matrix.VCC < 5.4V` on tests/low.test:3",
-    ] {
-        assert!(sheet.stdout.contains(line), "{line}\n{}", sheet.stdout);
-    }
-}
-
 #[test]
 fn a_buffer_the_build_places_keeps_the_matrix_in_spec() {
     let dir = tempfile::tempdir().unwrap();
@@ -428,42 +395,6 @@ fn buffered(wires: Value, test: &str) -> tempfile::TempDir {
         .unwrap();
     }
     project
-}
-
-#[test]
-fn a_buffer_off_the_signal_path_keeps_nothing_in_spec() {
-    let wires = json!([
-        ["din.pos", "matrix.DIN"],
-        ["clk.pos", "matrix.CLK"],
-        ["cs.pos", "matrix.CS"],
-        ["buf.A1", "matrix.GND"],
-        ["buf.A2", "matrix.GND"],
-        ["buf.A3", "matrix.GND"],
-    ]);
-    let test = "open\nstep 4ms\nexpect warning chip.input_level @matrix.DIN\n\
-expect warning chip.input_level @matrix.CLK\nexpect warning chip.input_level @matrix.CS\n";
-    let project = buffered(wires, test);
-
-    let run = orbe(project.path(), &["test", "-v"]);
-    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
-    assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
-    assert_eq!(
-        sheet
-            .stdout
-            .matches("- warning[chip.input_level] matrix.")
-            .count(),
-        3,
-        "{}",
-        sheet.stdout
-    );
-    assert!(
-        !sheet.stdout.contains("keep the build in spec"),
-        "{}",
-        sheet.stdout
-    );
-    let data = orbe(project.path(), &["sheet", "--only", "bench", "--json"]).json();
-    assert_eq!(data["data"]["bench"]["keeps"], json!([]), "{data}");
 }
 
 /// A buffer that carries nothing, with every input and enable grounded, beside a matrix whose

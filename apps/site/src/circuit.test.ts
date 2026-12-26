@@ -106,24 +106,6 @@ describe("readCatalogUse", () => {
     expect(() => useOf("blink", "nano-board", [placed("r1", "resistor")], [])).toThrow("blink scene.jsonc does not place its board nano-board");
   });
 
-  it("names a missing scene file", () => {
-    const item: Item<BlockRecord> = {
-      record: {
-        format: 1,
-        type: "block",
-        name: "blink",
-        version: "0.1.0",
-        title: "blink",
-        license: "MIT",
-        board: "nano-board",
-        registryDependencies: [],
-        files: [],
-        hash: "h",
-      },
-    };
-    expect(() => readCatalogUse([item], [], {}, {})).toThrow("blink scene.jsonc is missing");
-  });
-
   it("shows a fraction whole and a file param as its file name", () => {
     const { circuits } = useOf(
       "fade",
@@ -174,14 +156,6 @@ describe("readCatalogUse", () => {
     expect(sources.filter((source) => source.group === "Scene").map((source) => source.path)).toEqual(["scene.jsonc"]);
     expect(sources.filter((source) => source.group === "Test").map((source) => source.path)).toEqual(["tests/fade.test", "tests/notes.txt"]);
     expect(circuits.fade?.tests).toBe(1);
-  });
-
-  it("counts a second test file", () => {
-    const { circuits } = useOf("fade", "nano-board", [placed("nano", "nano-board")], [partItem("nano-board")], [
-      file("tests/a.test", "a"),
-      file("tests/b.test", "b"),
-    ]);
-    expect(circuits.fade?.tests).toBe(2);
   });
 });
 

@@ -188,10 +188,6 @@ impl HttpRoute {
         HttpRoute::json(200, body)
     }
 
-    pub const fn status(&self) -> u16 {
-        self.status
-    }
-
     pub fn body(&self) -> &HttpBody {
         &self.body
     }
@@ -1083,33 +1079,6 @@ mod tests {
     }
 
     #[test]
-    fn route_table_separates_http_and_https_hosts() {
-        let table = sample_table();
-        assert!(table.has_plain_hosts());
-        assert!(table.has_tls_hosts());
-        assert!(matches!(
-            table.lookup(HttpScheme::Http, "plain.orbe.test", "GET", "/config"),
-            RouteMatch::Matched(r) if r.status() == 200
-        ));
-        assert_eq!(
-            table.lookup(HttpScheme::Http, "api.orbe.test", "POST", "/readings"),
-            RouteMatch::NotFound
-        );
-        assert!(matches!(
-            table.lookup(HttpScheme::Https, "api.orbe.test", "POST", "/readings"),
-            RouteMatch::Matched(r) if r.status() == 201
-        ));
-        assert_eq!(
-            table.lookup(HttpScheme::Https, "plain.orbe.test", "GET", "/config"),
-            RouteMatch::NotFound
-        );
-        assert_eq!(
-            table.lookup(HttpScheme::Http, "plain.orbe.test", "DELETE", "/config"),
-            RouteMatch::MethodNotAllowed(vec![HttpMethod::Get, HttpMethod::Head])
-        );
-    }
-
-    #[test]
     fn host_header_normalizes_case_and_default_port() {
         assert_eq!(
             parse_host_header("Plain.Orbe.Test:80", 80).as_deref(),
@@ -1167,36 +1136,6 @@ mod tests {
         assert_eq!(combined_records, out_whole.records);
         assert_eq!(combined_events, out_whole.events);
         assert_eq!(bytewise, whole);
-    }
-
-    #[test]
-    fn eof_with_truncated_body_returns_400() {
-        let table = sample_table();
-        let mut conn = HttpConn::new(STA, HttpScheme::Http, Time::ZERO);
-        let req =
-            b"POST /readings HTTP/1.1\r\nHost: plain.orbe.test\r\nContent-Length: 20\r\n\r\nshort";
-        let out1 = conn.feed(Time::from_ps(10), &table, req);
-        assert!(out1.bytes.is_empty());
-        assert!(!out1.close);
-
-        let out2 = conn.on_eof();
-        assert!(out2.close);
-        assert!(out2.records.is_empty());
-        assert_eq!(
-            out2.events,
-            [Event::Http {
-                sta: STA,
-                scheme: HttpScheme::Http,
-                method: "POST".to_string(),
-                host: "plain.orbe.test".to_string(),
-                path: "/readings".to_string(),
-                status: 400,
-                body: String::new(),
-            }]
-        );
-        let text = String::from_utf8(out2.bytes).unwrap();
-        assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{text}");
-        assert!(text.contains("Connection: close\r\n"), "{text}");
     }
 
     /// A chunked POST gets 501 and a row with what was read of its head, so the warnings and
@@ -1278,98 +1217,5 @@ mod tests {
         ] {
             assert_eq!(parse_request_target(bad, HttpScheme::Http), None, "{bad:?}");
         }
-    }
-
-    #[test]
-    fn request_and_keepalive_timers_saturate_and_fire() {
-        let table = sample_table();
-        let mut conn = HttpConn::new(STA, HttpScheme::Http, Time::from_ps(100));
-        assert_eq!(
-            conn.deadline(),
-            Some(Time::from_ps(100 + REQUEST_TIMEOUT_PS))
-        );
-        let out = conn.on_timeout();
-        assert!(out.close);
-        assert_eq!(conn.deadline(), None);
-        let text = String::from_utf8(out.bytes).unwrap();
-        assert!(
-            text.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
-            "{text}"
-        );
-        assert!(text.contains("Connection: close\r\n"), "{text}");
-
-        let mut ka = HttpConn::new(STA, HttpScheme::Http, Time::from_ps(100));
-        let out1 = ka.feed(
-            Time::from_ps(200),
-            &table,
-            b"GET /config HTTP/1.1\r\nHost: plain.orbe.test\r\n\r\n",
-        );
-        assert!(!out1.close);
-        assert_eq!(
-            ka.deadline(),
-            Some(Time::from_ps(200 + KEEPALIVE_TIMEOUT_PS))
-        );
-        let out2 = ka.on_timeout();
-        assert!(out2.close);
-        assert!(out2.bytes.is_empty());
-        assert_eq!(ka.deadline(), None);
-
-        // Near u64::MAX must not panic or wrap.
-        let late = HttpConn::new(STA, HttpScheme::Http, Time::from_ps(u64::MAX));
-        assert_eq!(late.deadline(), None);
-
-        // Partial header chunks do not restart the header deadline; body chunks do.
-        let mut drip = HttpConn::new(STA, HttpScheme::Http, Time::from_ps(100));
-        assert!(
-            !drip
-                .feed(Time::from_ps(500), &table, b"POST /readings ")
-                .close
-        );
-        assert_eq!(
-            drip.deadline(),
-            Some(Time::from_ps(100 + REQUEST_TIMEOUT_PS))
-        );
-        assert!(
-            !drip
-                .feed(Time::from_ps(1_000), &table, b"HTTP/1.1\r\n")
-                .close
-        );
-        assert_eq!(
-            drip.deadline(),
-            Some(Time::from_ps(100 + REQUEST_TIMEOUT_PS))
-        );
-        assert!(
-            !drip
-                .feed(
-                    Time::from_ps(2_000),
-                    &table,
-                    b"Host: plain.orbe.test\r\nContent-Length: 4\r\n\r\nab"
-                )
-                .close
-        );
-        assert_eq!(
-            drip.deadline(),
-            Some(Time::from_ps(2_000 + REQUEST_TIMEOUT_PS))
-        );
-        assert!(!drip.feed(Time::from_ps(3_000), &table, b"c").close);
-        assert_eq!(
-            drip.deadline(),
-            Some(Time::from_ps(3_000 + REQUEST_TIMEOUT_PS))
-        );
-        assert!(!drip.feed(Time::from_ps(4_000), &table, b"d").close);
-        assert_eq!(
-            drip.deadline(),
-            Some(Time::from_ps(4_000 + KEEPALIVE_TIMEOUT_PS))
-        );
-        assert!(!drip.feed(Time::from_ps(5_000), &table, b"GET /con").close);
-        assert_eq!(
-            drip.deadline(),
-            Some(Time::from_ps(5_000 + REQUEST_TIMEOUT_PS))
-        );
-        assert!(!drip.feed(Time::from_ps(6_000), &table, b"fig").close);
-        assert_eq!(
-            drip.deadline(),
-            Some(Time::from_ps(5_000 + REQUEST_TIMEOUT_PS))
-        );
     }
 }

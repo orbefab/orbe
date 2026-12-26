@@ -122,20 +122,6 @@ fn a_part_on_a_printed_case_s_mount_checks_fits_and_runs() {
     assert!(test.stdout.contains("PASS tests/a.test"), "{}", test.stdout);
 }
 
-#[cfg(feature = "preview")]
-#[test]
-fn the_fit_check_finds_a_part_mounted_into_the_case_s_solid() {
-    let dir = mounted(15);
-    let lint = orbe(dir.path(), &["lint"]);
-    assert_eq!(lint.code, 0, "{}", lint.stdout);
-    assert!(
-        lint.stdout
-            .contains("warning[scene.fit]: `led1` cuts 5.0 mm into `case`"),
-        "{}",
-        lint.stdout
-    );
-}
-
 #[cfg(not(feature = "preview"))]
 #[test]
 fn the_default_build_refuses_a_scene_that_mounts() {

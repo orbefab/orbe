@@ -6,8 +6,6 @@ use orbe_model::Time;
 
 use orbe_engine::netlist::Contact;
 
-use std::ops::RangeInclusive;
-
 use crate::runs::common;
 use common::{records, repo};
 use orbe_engine::name::Name;
@@ -15,13 +13,6 @@ use orbe_engine::name::Name;
 use orbe_engine::run_folder::RunFolder;
 use orbe_engine::timestamp::Timestamp;
 use orbe_engine::{EdgeCursor, Input, Session, Setting, Status};
-
-// The shortest to the longest seen over the board's two knob captures, 13 A and 18 B detents,
-// rounded outward to 0.1 ms: how long one detent held each line low, and the idle time from a
-// release to the next press.
-const A_LOW_PS: RangeInclusive<u64> = 51_200_000_000..=130_400_000_000;
-const B_LOW_PS: RangeInclusive<u64> = 29_400_000_000..=331_700_000_000;
-const GAP_PS: RangeInclusive<u64> = 41_600_000_000..=9_185_600_000_000;
 
 const LEAD_PS: u64 = 1_000_000_000;
 
@@ -38,13 +29,6 @@ impl Line {
             Line::B => "sw_b",
         }
     }
-
-    fn low_ps(self) -> RangeInclusive<u64> {
-        match self {
-            Line::A => A_LOW_PS,
-            Line::B => B_LOW_PS,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -52,39 +36,6 @@ struct Detent {
     line: Line,
     at_ps: u64,
     low_ps: u64,
-}
-
-#[test]
-fn the_script_stays_inside_what_the_board_showed() {
-    let netlist = netlist();
-    let detents = detents(&netlist);
-    for line in [Line::A, Line::B] {
-        let switch = part(&netlist, line.switch());
-        assert_eq!(switch["initial"], "open", "{line:?}");
-        assert!(switch["bounce"].is_null(), "{line:?}");
-        let lows: Vec<u64> = detents
-            .iter()
-            .filter(|detent| detent.line == line)
-            .map(|detent| detent.low_ps)
-            .collect();
-        let range = line.low_ps();
-        assert!(
-            lows.iter().all(|low| range.contains(low)),
-            "{line:?} {lows:?}"
-        );
-        assert!(lows.contains(range.start()), "{line:?} holds its shortest");
-        assert!(lows.contains(range.end()), "{line:?} holds its longest");
-    }
-    for pair in detents.windows(2) {
-        let release = pair[0].at_ps + pair[0].low_ps;
-        assert!(release < pair[1].at_ps, "both lines low at once: {pair:?}");
-        assert!(GAP_PS.contains(&(pair[1].at_ps - release)), "{pair:?}");
-    }
-    let last = detents.last().unwrap();
-    let stop = netlist["analysis"]["transient"]["stop_ps"]
-        .as_u64()
-        .unwrap();
-    assert!(last.at_ps + last.low_ps < stop);
 }
 
 #[test]

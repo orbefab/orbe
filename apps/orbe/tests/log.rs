@@ -160,7 +160,7 @@ fn a_copy_of_a_project_has_its_log_off() {
 fn a_command_cut_off_from_its_log_shows_so_and_writes_no_more() {
     let (home, dir) = logged();
     let at = dir.path();
-    let slow = "open\nstep --until @led1 lit --timeout 60s\n";
+    let slow = "open\nstep --until @led1 lit --timeout 20s\n";
     fs::write(at.join("tests/a.test"), slow).unwrap();
     let runs = |count: usize| {
         let child = home.start(at, &["test"]);

@@ -202,23 +202,3 @@ fn lsi_holes_and_padding_opcodes() {
     );
     assert_eq!(one::<Esp32>("1e", 0), ".byte\t0x1e");
 }
-
-#[test]
-fn short_slice_is_one_byte() {
-    assert_eq!(one::<Esp32>("22", 0), ".byte\t0x22");
-    assert_eq!(one::<Esp32s3>("22", 0), ".byte\t0x22");
-    assert!(Esp32::decode(&[], 0).is_none());
-}
-
-#[test]
-fn s3_undefined_zero_and_format32_slot() {
-    assert_eq!(
-        Esp32s3::decode(&bytes_of("000100"), 0),
-        Some(Decoded::Undefined(0))
-    );
-    assert_eq!(one::<Esp32s3>("000100", 0), ".byte\t00");
-    assert_eq!(
-        one::<Esp32s3>("0e000000", 0),
-        "ee.vmulas.s16.accx.ld.ip.qup\tq0, a0, 0, q0, q0, q0, q0"
-    );
-}

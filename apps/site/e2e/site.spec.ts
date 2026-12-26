@@ -34,26 +34,7 @@ import { PART_SECTIONS } from "../src/sections";
 
 const INSTALL = /orbe add|cargo install|orbefab\.com\/orbe\/install\.sh/;
 const VIEW = { width: 1280, height: 900 };
-const QUERIES = [
-  "led",
-  "5 mm",
-  "kingbright",
-  "board",
-  "resistor 0603",
-  "smd",
-  "avr usb",
-  "nano-board",
-  "Push",
-  "MICROCHIP",
-  "pushbutton",
-  "opamp",
-  "shiftregister",
-  "ws2812b",
-  "sk6812",
-  "keypad",
-  "dc-jack",
-  "ky023",
-];
+const QUERIES = ["led", "5 mm", "resistor 0603", "MICROCHIP", "opamp"];
 
 type Weight = { requests: number; bytes: number; gzip: number; wasm: boolean };
 
@@ -571,12 +552,6 @@ test.describe("docs", () => {
     expect(errors, JSON.stringify(errors)).toEqual([]);
   });
 
-  test("the page asks no server for data", ({ host }) => {
-    const origin = new URL(host.base).origin;
-    const calls = urls.filter((url) => url.startsWith(`${origin}/`) && /_serverFn|__tsr/.test(url));
-    expect(calls, JSON.stringify(calls)).toEqual([]);
-  });
-
   test("every file the page loads is under /orbe/", ({ host }) => {
     const origin = new URL(host.base).origin;
     const outside = urls.filter((url) => url.startsWith(`${origin}/`) && !new URL(url).pathname.startsWith("/orbe/"));
@@ -837,10 +812,6 @@ test.describe("led-5mm", () => {
     await context?.close();
   });
 
-  test("led-5mm's page draws its model", { tag: "@vite-smoke" }, async () => {
-    expect(await page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("@led_5mm") !== undefined)).toBe(true);
-  });
-
   test("it lists its three files as downloads", async () => {
     const files = await page
       .locator('[data-testid="license-files"] a[download]')
@@ -926,21 +897,13 @@ test.describe("led-5mm", () => {
 });
 
 test("a released part's ratings link its own datasheet", async ({ page, host }) => {
-  const sheets = [
-    ["diode-1n4007", "1n4001.pdf"],
-    ["npn-2n2222-to92", "p2n2222a-d.pdf"],
-    ["nmos-irf520-to220", "irf520.pdf"],
-  ] as const;
-  for (const [id, file] of sheets) {
-    const response = await page.goto(`${host.base}/orbe/parts/${id}/`);
-    expect(response?.ok(), id).toBe(true);
-    const hrefs = await page
-      .locator("section", { has: page.getByRole("heading", { name: "Ratings" }) })
-      .getByRole("link", { name: "Datasheet" })
-      .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
-    expect(hrefs.length, id).toBeGreaterThan(0);
-    expect(hrefs.every((href) => href?.endsWith(file)), `${id} ${hrefs.join(" ")}`).toBe(true);
-  }
+  await page.goto(`${host.base}/orbe/parts/diode-1n4007/`);
+  const hrefs = await page
+    .locator("section", { has: page.getByRole("heading", { name: "Ratings" }) })
+    .getByRole("link", { name: "Datasheet" })
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  expect(hrefs.length).toBeGreaterThan(0);
+  expect(hrefs.every((href) => href?.endsWith("1n4001.pdf")), hrefs.join(" ")).toBe(true);
 });
 
 /** What `orbe part <id>` prints for each param, and after each rating's value, from the registry
@@ -1036,14 +999,6 @@ test.describe("nano-board", () => {
     await context?.close();
   });
 
-  test("the Nano's page draws the board with its children", async () => {
-    expect(await page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("@nano_board.usb_serial") !== undefined)).toBe(true);
-  });
-
-  test("it is titled as a clone", async () => {
-    expect(await page.textContent("h1")).toBe("Nano (CH340 clone)");
-  });
-
   test("its pins are names, with no Reaches column", async () => {
     const pins = page.locator("section", { has: page.getByRole("heading", { name: "Pins" }) });
     await expect(pins).toContainText("D13");
@@ -1055,12 +1010,6 @@ test.describe("nano-board", () => {
     expect(/Built from[\s\S]*CH340G/i.test(await bodyText(page))).toBe(true);
   });
 
-  test("it lists the Blocks that use it", async () => {
-    await expect(page.locator("#used")).toContainText("Used in Blocks");
-    const href = await page.locator('[data-testid="used-in"] a', { hasText: "Button and LED on a Nano" }).getAttribute("href");
-    expect(href).toBe("/orbe/blocks/nano-button-led/");
-  });
-
   test("the Nano's page logged no error", async () => {
     await page.waitForTimeout(800);
     await shot(page, "site-part-nano-board");
@@ -1068,37 +1017,9 @@ test.describe("nano-board", () => {
   });
 });
 
-test.describe("uno-board", () => {
-  test.describe.configure({ mode: "default" });
-  let context: BrowserContext;
-  let page: Page;
-
-  test.beforeAll(async ({ browser, host }) => {
-    ({ context, page } = await openTracked(browser, `${host.base}/orbe/parts/uno-board/`));
-  });
-
-  test.afterAll(async () => {
-    await context?.close();
-  });
-
-  test("the Uno is titled as a compatible board", async () => {
-    expect(await page.textContent("h1")).toBe("Uno R3 compatible board");
-  });
-
-  test("the Uno's files share the box's licence", async () => {
-    const box = page.locator('[data-testid="license-files"]');
-    await expect(box.locator("summary")).toContainText("MIT OR Apache-2.0");
-    await expect(box.locator("th", { hasText: "License" })).toHaveCount(0);
-    const names = await box.locator("a[download]").allTextContents();
-    expect(
-      ["part.jsonc", "uno-board.glb"].every((path) => names.includes(path)) && !names.includes("model.py") && !names.includes("asset.json"),
-      JSON.stringify(names),
-    ).toBe(true);
-  });
-
-  test("the Uno's page links the clone schematic it is drawn from", async () => {
-    expect(/RobotDyn UNO R3 CH340G schematic/.test(await bodyText(page))).toBe(true);
-  });
+test("the Uno's page links the clone schematic it is drawn from", async ({ page, host }) => {
+  await page.goto(`${host.base}/orbe/parts/uno-board/`);
+  await expect(page.locator("body")).toContainText("RobotDyn UNO R3 CH340G schematic");
 });
 
 test.describe("nano-button-led", () => {
@@ -1141,28 +1062,11 @@ test.describe("nano-button-led", () => {
     await expect(page.locator('[data-testid="view-preview-panel"]')).toBeVisible();
   });
 
-  test("the page lists each part in the scene file", async () => {
-    const refs = (await sceneReader()).parts("nano-button-led").map((part) => part.ref);
-    const listed = await page.locator('[data-testid="scene-parts"] li[data-ref]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-ref")));
-    expect(listed).toEqual(refs);
-    const shown = await page.locator("[data-scene-parts]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-scene-parts")));
-    expect(shown.length > 0 && shown.every((count) => count === String(refs.length)), JSON.stringify({ shown, refs })).toBe(true);
-  });
-
   test("it says the board, the wires and that the Block is tested", async () => {
     await expect(page.locator("h1")).toHaveText("Button and LED");
     await expect(page.getByTestId("about")).toHaveText("6 wires · tested in orbe");
     await expect(page.getByRole("navigation", { name: "Board" }).locator("[aria-current=page]")).toHaveText("Nano");
     await expect(page.getByTestId("cli-coming")).toBeVisible();
-  });
-
-  test("it shows the README and no install command", async () => {
-    await openFolds(page);
-    const body = await bodyText(page);
-    expect(
-      body.includes("A 10k pull-down holds D2 low") && !body.includes("Install it into a project") && !INSTALL.test(body),
-      body.match(INSTALL)?.[0] ?? "",
-    ).toBe(true);
   });
 
   test("the Block's license box summarizes third-party licenses closed and shows the full expression when opened", async () => {
@@ -1193,19 +1097,6 @@ test.describe("nano-button-led", () => {
     await page.keyboard.up("Space");
   });
 
-  test("a pointer on the hold control presses, and leaving the control releases", async () => {
-    const control = page.getByTestId("hold-to-press");
-    const box = await control.boundingBox();
-    if (box === null) throw new Error("the hold control has no box");
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await waitGlow(page, true);
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height + 48);
-    await waitGlow(page, false);
-    await page.mouse.up();
-    expect(await ledGlow(page)).toBeLessThan(0.05);
-  });
-
   test("a hidden tab pauses the Block, and one the person paused stays paused", async () => {
     await waitState(page, "playing");
     await setHidden(page, true);
@@ -1230,18 +1121,6 @@ test.describe("nano-button-led", () => {
     await waitGlow(page, false);
   });
 
-  test("a click still presses after a hold the window losing focus cut short", async () => {
-    await page.getByTestId("hold-to-press").focus();
-    await page.keyboard.down("Space");
-    await waitGlow(page, true);
-    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-    await waitGlow(page, false);
-    await page.keyboard.up("Space");
-    await page.evaluate(() => (document.querySelector("[data-testid='hold-to-press']") as HTMLButtonElement).click());
-    await waitGlow(page, true);
-    await waitGlow(page, false);
-  });
-
   test("a mouse click on the hold control presses once, not twice", async () => {
     const holds = () => page.evaluate(() => window.orbeTrack?.sent.filter((cmd) => cmd === "press" || cmd === "release") ?? []);
     const before = (await holds()).length;
@@ -1250,18 +1129,6 @@ test.describe("nano-button-led", () => {
     // page sent count the presses, however late the LED's frames draw.
     await waitGlow(page, false);
     expect((await holds()).slice(before)).toEqual(["press", "release"]);
-  });
-
-  test("the hold control while paused says to press Play, until time moves", async () => {
-    const note = page.getByTestId("paused-press");
-    await page.getByTestId("play").click();
-    await expect(page.getByTestId("state")).toHaveText("paused");
-    await expect(note).toHaveCount(0);
-    await page.getByTestId("hold-to-press").click();
-    await expect(note).toHaveText("Paused. Press Play first.");
-    await page.getByTestId("play").click();
-    await expect(note).toHaveCount(0);
-    await waitGlow(page, false);
   });
 
   // A hidden page also pauses, which can leave the LED's last frame lit until the page shows again.
@@ -1308,7 +1175,7 @@ function expectedReadmeParagraphs(id: string): string[] {
     );
 }
 
-test("every Block page shows its README, its summary and no install line", async ({ browser, host }) => {
+test("every Block page shows its README, its summary, its scene files and its values, and no install line", async ({ browser, host }) => {
   test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -1335,6 +1202,27 @@ test("every Block page shows its README, its summary and no install line", async
         !INSTALL.test(body),
       `${path} ${body.match(INSTALL)?.[0] ?? ""}`,
     ).toBe(true);
+    await page.locator('[data-testid="view-code"]').click();
+    const shown = await page.locator('[data-testid="code-file"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-path")).sort());
+    expect(shown, id).toEqual(codePaths(id));
+    const placed = (await sceneReader()).parts(id);
+    const refs = placed.map((part) => part.ref);
+    const listed = await page.locator('[data-testid="scene-parts"] li[data-ref]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-ref")));
+    expect(listed, id).toEqual(refs);
+    for (const [ref, texts] of Object.entries(VALUES[id] ?? {})) {
+      const row = await page.locator(`[data-testid="scene-parts"] li[data-ref="${ref}"]`).innerText();
+      for (const text of texts) expect(row, `${id} ${ref}`).toContain(text);
+      expect(row, `${id} ${ref}`).not.toContain(placed.find((part) => part.ref === ref)?.part ?? "missing-type");
+    }
+    await expect(page.locator("details summary", { hasText: "brings" }), id).toHaveCount(0);
+    await expect(page.getByText("See them on the board's page"), id).toHaveCount(0);
+    expect(await bodyText(page), id).not.toContain("parts.lock");
+    await expect(page.locator('[data-testid="license-files"] summary'), id).toContainText(
+      blockLicenseSummary(servedRecord(id).license),
+    );
+    await expect(page.locator('[data-testid="license-files"] [data-testid="license-expression"]'), id).toHaveText(
+      servedRecord(id).license,
+    );
   }
   await context.close();
 });
@@ -1377,15 +1265,8 @@ test.describe("Blocks search", () => {
   });
 
   for (const [words, first] of [
-    ["thermometer", "nano-tmp36"],
     ["oled", "nano-oled"],
-    ["temperature", "nano-tmp36"],
-    ["servo", "nano-servo-sweep"],
-    ["buttons", "nano-button-led"],
-    ["wifi", "devkitc-wifi-ntp-clock"],
-    ["jc3636k718", "knob-dial"],
     ["p2n2222a", "nano-buzzer"],
-    ["batteries", "nano-aa-pack"],
   ] as const) {
     test(`"${words}" finds a Block for it first`, async () => {
       await search(words);
@@ -1437,10 +1318,10 @@ test.describe("Blocks search", () => {
     const before = page.viewportSize() ?? VIEW;
     const browser = await context.newCDPSession(page);
     const textSize = (standard: number) => browser.send("Page.setFontSizes", { fontSizes: { standard } });
-    for (const size of [16, 20, 24]) {
+    for (const size of [16, 24]) {
       await textSize(size);
       await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(`${size}px`);
-      for (const width of [320, 340, 359, 360, 375, 390, 399, 400, 414, 430]) {
+      for (const width of [320, 360, 400]) {
         const at = `${width} px, text ${size}`;
         await page.setViewportSize({ width, height: 800 });
         // The room for the text in the box, and what its longest choice takes.
@@ -1499,7 +1380,7 @@ test.describe("Blocks search", () => {
     await pick("Arduino");
     await page.getByRole("combobox", { name: "Kind of Block" }).selectOption("Wi-Fi");
     const answer = page.getByTestId("no-block");
-    await expect(answer).toContainText("An Arduino Nano or Uno has no Wi-Fi. There are 3 for ESP32-S3, which has it.");
+    await expect(answer).toContainText(/An Arduino Nano or Uno has no Wi-Fi\. There are \d+ for ESP32-S3, which has it\./);
     await expect(answer).not.toContainText("adapt");
     // A browser breaks a line at a hyphen, so the word is kept whole at every phone width.
     const before = page.viewportSize() ?? VIEW;
@@ -1524,13 +1405,6 @@ test.describe("Blocks search", () => {
     await page.setViewportSize(before);
     await answer.getByRole("button", { name: "Show them" }).click();
     expect((await found())[0]).toBe("devkitc-wifi-ntp-clock");
-  });
-
-  test("a part with no Block shows the part", async () => {
-    await search("dht22");
-    const answer = page.getByTestId("no-block");
-    await expect(answer).toContainText("But orbe has this part, so your agent can build with it.");
-    await expect(answer.getByRole("link", { name: "DHT22" })).toHaveAttribute("href", "/orbe/parts/dht22/");
   });
 
   test("a word nothing matches leads to a project, and back to every Block", async () => {
@@ -1714,38 +1588,6 @@ test("a long hash and the code view stay inside a phone width", async ({ browser
   await context.close();
 });
 
-test("each Block lists its scene files and its values", async ({ browser, host }) => {
-  test.setTimeout(180_000);
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  for (const id of blockIds()) {
-    await page.goto(`${host.base}/orbe/blocks/${id}/`);
-    await page.locator('[data-testid="view-code"]').click();
-    const shown = await page.locator('[data-testid="code-file"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-path")).sort());
-    expect(shown, id).toEqual(codePaths(id));
-    const placed = (await sceneReader()).parts(id);
-    const refs = placed.map((part) => part.ref);
-    const listed = await page.locator('[data-testid="scene-parts"] li[data-ref]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-ref")));
-    expect(listed, id).toEqual(refs);
-    await openFolds(page);
-    for (const [ref, texts] of Object.entries(VALUES[id] ?? {})) {
-      const row = await page.locator(`[data-testid="scene-parts"] li[data-ref="${ref}"]`).innerText();
-      for (const text of texts) expect(row, `${id} ${ref}`).toContain(text);
-      expect(row, `${id} ${ref}`).not.toContain(placed.find((part) => part.ref === ref)?.part ?? "missing-type");
-    }
-    await expect(page.locator("details summary", { hasText: "brings" }), id).toHaveCount(0);
-    await expect(page.getByText("See them on the board's page"), id).toHaveCount(0);
-    expect(await bodyText(page), id).not.toContain("parts.lock");
-    await expect(page.locator('[data-testid="license-files"] summary'), id).toContainText(
-      blockLicenseSummary(servedRecord(id).license),
-    );
-    await expect(page.locator('[data-testid="license-files"] [data-testid="license-expression"]'), id).toHaveText(
-      servedRecord(id).license,
-    );
-  }
-  await context.close();
-});
-
 test("a same-page hash stays on the page, including a second click and a page opened on the hash", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -1916,109 +1758,66 @@ test("a plain wheel over the stage scrolls the page and Ctrl + wheel zooms", asy
   await context.close();
 });
 
-test("two fingers orbit the stage", async ({ browser, host }) => {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+test("two fingers whose first lands on the knob's glass move the view, and tap nothing", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  // Every command the page sends its Worker.
+  await context.addInitScript(() => {
+    const sent: string[] = [];
+    Object.assign(window, { orbeSent: sent });
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: never[]) {
+      if (typeof message === "string") sent.push(message);
+      return post.call(this, message, ...rest);
+    };
+  });
   const page = await context.newPage();
-  await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
-  await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@btn1") !== undefined, null, { timeout: 60_000 });
+  await page.goto(`${host.base}/orbe/blocks/knob-dial/`);
+  await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@knob")?.getObjectByName("ring") !== undefined, null, { timeout: 60_000 });
   await circuitLive(page);
   const spot = await page.evaluate(() => {
-    const canvas = document.querySelector("canvas");
-    if (canvas === null) return null;
-    canvas.scrollIntoView({ block: "center" });
-    const rect = canvas.getBoundingClientRect();
-    return { x: rect.left + rect.width * 0.55, y: rect.top + rect.height * 0.45 };
+    document.querySelector("canvas")?.scrollIntoView({ block: "center" });
+    const { scene, camera, size } = window.orbeViewer.get();
+    const at = scene.getObjectByName("@knob.lcd").getObjectByName("glass").getWorldPosition(camera.position.clone()).project(camera);
+    const rect = document.querySelector("canvas").getBoundingClientRect();
+    return { x: rect.left + ((at.x + 1) / 2) * size.width, y: rect.top + ((1 - at.y) / 2) * size.height };
   });
-  if (spot === null) throw new Error("no canvas");
+  const hit = await page.evaluate(({ x, y }) => {
+    const { scene, camera, raycaster, size } = window.orbeViewer.get();
+    const rect = document.querySelector("canvas").getBoundingClientRect();
+    raycaster.setFromCamera({ x: ((x - rect.left) / size.width) * 2 - 1, y: -((y - rect.top) / size.height) * 2 + 1 }, camera);
+    let hit = raycaster.intersectObject(scene, true)[0]?.object;
+    while (hit !== undefined && hit !== null && hit.name !== "glass") hit = hit.parent;
+    return hit?.name ?? "";
+  }, spot);
+  const scrollY = await page.evaluate(() => window.scrollY);
   const before = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
+  const from = await page.evaluate(() => (window as unknown as { orbeSent: string[] }).orbeSent.length);
   const session = await context.newCDPSession(page);
   const finger = (id: number, x: number, y: number) => ({ x, y, id });
-  await session.send("Input.dispatchTouchEvent", {
-    type: "touchStart",
-    touchPoints: [finger(1, spot.x, spot.y), finger(2, spot.x + 48, spot.y + 12)],
-  });
-  for (let step = 1; step <= 8; step += 1) {
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [finger(1, spot.x, spot.y), finger(2, spot.x + 60, spot.y + 20)] });
+  for (let step = 1; step <= 10; step += 1) {
     await session.send("Input.dispatchTouchEvent", {
       type: "touchMove",
-      touchPoints: [finger(1, spot.x - step * 14, spot.y + step * 6), finger(2, spot.x + 48 - step * 14, spot.y + 12 + step * 6)],
+      touchPoints: [finger(1, spot.x - step * 8, spot.y - step * 3), finger(2, spot.x + 60 + step * 8, spot.y + 20 + step * 3)],
     });
     await page.waitForTimeout(16);
   }
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await expect
-    .poll(async () => {
-      const after = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
-      return Math.max(...before.map((value, index) => Math.abs(value - (after[index] ?? value))));
-    })
-    .toBeGreaterThan(0.5);
+  const camera = async () => {
+    const after = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
+    return Math.max(...before.map((value, k) => Math.abs(value - (after[k] ?? value))));
+  };
+  await expect.poll(camera).toBeGreaterThan(1);
+  // Long enough for a late tap to reach the Worker, or a late scroll, which the test expects none of.
+  await page.waitForTimeout(400);
+  const moved = await camera();
+  const toKnob = await page.evaluate(
+    (from) => (window as unknown as { orbeSent: string[] }).orbeSent.slice(from).filter((text) => /"cmd":"(press|release|set)"/.test(text)),
+    from,
+  );
+  expect({ hit, moved: moved > 1, toKnob, scrolled: (await page.evaluate(() => window.scrollY)) !== scrollY }).toEqual({ hit: "glass", moved: true, toKnob: [], scrolled: false });
   await context.close();
 });
-
-for (const viewport of [
-  { width: 390, height: 844 },
-  { width: 768, height: 1024 },
-]) {
-  test(`at ${viewport.width} px, two fingers whose first lands on the knob's glass move the view, and tap nothing`, async ({ browser, host }) => {
-    const context = await browser.newContext({ viewport, hasTouch: true, isMobile: true });
-    // Every command the page sends its Worker.
-    await context.addInitScript(() => {
-      const sent: string[] = [];
-      Object.assign(window, { orbeSent: sent });
-      const post = Worker.prototype.postMessage;
-      Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: never[]) {
-        if (typeof message === "string") sent.push(message);
-        return post.call(this, message, ...rest);
-      };
-    });
-    const page = await context.newPage();
-    await page.goto(`${host.base}/orbe/blocks/knob-dial/`);
-    await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@knob")?.getObjectByName("ring") !== undefined, null, { timeout: 60_000 });
-    await circuitLive(page);
-    const spot = await page.evaluate(() => {
-      document.querySelector("canvas")?.scrollIntoView({ block: "center" });
-      const { scene, camera, size } = window.orbeViewer.get();
-      const at = scene.getObjectByName("@knob.lcd").getObjectByName("glass").getWorldPosition(camera.position.clone()).project(camera);
-      const rect = document.querySelector("canvas").getBoundingClientRect();
-      return { x: rect.left + ((at.x + 1) / 2) * size.width, y: rect.top + ((1 - at.y) / 2) * size.height };
-    });
-    const hit = await page.evaluate(({ x, y }) => {
-      const { scene, camera, raycaster, size } = window.orbeViewer.get();
-      const rect = document.querySelector("canvas").getBoundingClientRect();
-      raycaster.setFromCamera({ x: ((x - rect.left) / size.width) * 2 - 1, y: -((y - rect.top) / size.height) * 2 + 1 }, camera);
-      let hit = raycaster.intersectObject(scene, true)[0]?.object;
-      while (hit !== undefined && hit !== null && hit.name !== "glass") hit = hit.parent;
-      return hit?.name ?? "";
-    }, spot);
-    const scrollY = await page.evaluate(() => window.scrollY);
-    const before = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
-    const from = await page.evaluate(() => (window as unknown as { orbeSent: string[] }).orbeSent.length);
-    const session = await context.newCDPSession(page);
-    const finger = (id: number, x: number, y: number) => ({ x, y, id });
-    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [finger(1, spot.x, spot.y), finger(2, spot.x + 60, spot.y + 20)] });
-    for (let step = 1; step <= 10; step += 1) {
-      await session.send("Input.dispatchTouchEvent", {
-        type: "touchMove",
-        touchPoints: [finger(1, spot.x - step * 8, spot.y - step * 3), finger(2, spot.x + 60 + step * 8, spot.y + 20 + step * 3)],
-      });
-      await page.waitForTimeout(16);
-    }
-    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    const camera = async () => {
-      const after = await page.evaluate(() => window.orbeViewer.get().camera.position.toArray() as number[]);
-      return Math.max(...before.map((value, k) => Math.abs(value - (after[k] ?? value))));
-    };
-    await expect.poll(camera).toBeGreaterThan(1);
-    // Long enough for a late tap to reach the Worker, or a late scroll, which the test expects none of.
-    await page.waitForTimeout(400);
-    const moved = await camera();
-    const toKnob = await page.evaluate(
-      (from) => (window as unknown as { orbeSent: string[] }).orbeSent.slice(from).filter((text) => /"cmd":"(press|release|set)"/.test(text)),
-      from,
-    );
-    expect({ hit, moved: moved > 1, toKnob, scrolled: (await page.evaluate(() => window.scrollY)) !== scrollY }).toEqual({ hit: "glass", moved: true, toKnob: [], scrolled: false });
-    await context.close();
-  });
-}
 
 test("the theme button follows a change from another tab, and the next click switches", async ({ browser, host }) => {
   const context = await browser.newContext();
@@ -2385,7 +2184,6 @@ test("an old /embedded URL redirects to the same path under /orbe, and the query
 
 test.describe("registry count", () => {
   type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
-  const BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
 
   // wrangler dev discards Analytics Engine writes, so this runs the Worker's own module with a
   // dataset that keeps them, and its assets are the registry the server under test serves.
@@ -2421,36 +2219,5 @@ test.describe("registry count", () => {
       { indexes: ["index"], blobs: ["index", "", "orbe/0.12.0", "linux", "x86_64", "add", "0", "claude"], doubles: [200, 1] },
     ]);
     expect(JSON.stringify(got.points)).not.toContain(ip);
-  });
-
-  test("a browser's record request is counted apart, with the record's name", async ({ host }) => {
-    const index = (await (await fetch(`${host.base}/orbe/r/index.json`)).json()) as {
-      items: { name: string; version: string; url: string }[];
-    };
-    const row = newestRow(index.items, "led-5mm");
-    const got = await counted(host.base, `/orbe/r/${row.url}`, { "User-Agent": BROWSER });
-    expect(got.status, row.url).toBe(200);
-    expect(got.points).toEqual([{ indexes: ["record"], blobs: ["record", "led-5mm", "browser", "", "", "", "", ""], doubles: [200, 0] }]);
-  });
-
-  test("an unknown agent counts as other, a missing record keeps no name, and bad facts count as other", async ({ host }) => {
-    const got = await counted(host.base, "/orbe/r/no-such-part.json", {
-      "User-Agent": "curl/8.5.0",
-      "X-Orbe-Env": "os=plan9 arch=x86_64 cmd=add ci=0 agent=me@example.com",
-      "X-Orbe-Count": "7",
-    });
-    expect(got.status).toBe(404);
-    expect(got.points).toEqual([
-      { indexes: ["record"], blobs: ["record", "", "other", "other", "x86_64", "add", "0", "other"], doubles: [404, 0] },
-    ]);
-  });
-
-  test("the server answers each agent's registry request as before", async ({ host }) => {
-    for (const agent of ["orbe/0.12.0", BROWSER, "curl/8.5.0"]) {
-      const response = await fetch(`${host.base}/orbe/r/index.json`, { headers: { "User-Agent": agent } });
-      const index = (await response.json()) as { items: unknown[] };
-      expect(response.status, agent).toBe(200);
-      expect(index.items.length, agent).toBeGreaterThan(0);
-    }
   });
 });

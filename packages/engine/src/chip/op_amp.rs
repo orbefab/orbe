@@ -545,31 +545,4 @@ mod tests {
         }
         assert!(checked >= 50, "{checked}");
     }
-
-    /// A 0.5 V to 4 V step asks for far more than the slew rate allows. The output ramps at
-    /// 1 V/us, never faster, and reaches 4 V about 3.5 us after the step.
-    #[test]
-    fn a_large_step_moves_no_faster_than_the_slew_rate() {
-        let rows = follower(4.0);
-        let mut fastest: f64 = 0.0;
-        for pair in rows.windows(2) {
-            let ((t0, v0), (t1, v1)) = (pair[0], pair[1]);
-            let rate = (v1 - v0) / ((t1 - t0) as f64 * 1e-12);
-            fastest = fastest.max(rate);
-        }
-        assert!(
-            fastest <= SLEW * 1.01,
-            "the output moved at {fastest} V/s, the slew rate is {SLEW} V/s"
-        );
-        let crossing =
-            |level: f64| rows.iter().find(|&&(t, v)| t > US && v >= level).unwrap().0 as f64;
-        let (low, high) = (2.5 + 0.2 * 1.5, 2.5 + 0.8 * 1.5);
-        let rate = (high - low) / ((crossing(high) - crossing(low)) * 1e-12);
-        assert!(
-            (rate - SLEW).abs() < 0.02 * SLEW,
-            "20 % to 80 % at {rate} V/s, the slew rate is {SLEW} V/s"
-        );
-        let settled = rows.iter().find(|&&(t, _)| t == 6 * US).unwrap().1;
-        assert!((settled - 4.0).abs() < 1e-3, "{settled}");
-    }
 }

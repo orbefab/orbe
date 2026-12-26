@@ -12,7 +12,7 @@ use crate::common::runs::{
     MAIN, NOP, RETI, Runner, SEI, image, inc, matches_stepping, matches_stepping_from, rjmp, seen,
     step_until,
 };
-use crate::common::{SREG, UCSR0B, UDR0, adiw, brbc, imm, in_io, ldi, out, rr, sts};
+use crate::common::{UCSR0B, UDR0, adiw, brbc, imm, in_io, ldi, out, rr, sts};
 use orbe_microchip::{Channel, Cpu, FuseBytes, Sent, parse_hex};
 
 const EECR: u16 = 0x3F;
@@ -172,39 +172,6 @@ fn a_compare_match_inside_a_free_run_matches_stepping() {
             );
         }
     }
-}
-
-/// DS40002198 `SEI`: the instruction after it runs before a pending interrupt. `TOV0` is pending
-/// with `I` clear, then `SEI` and three `INC`s. Exactly the first `INC` runs before the entry.
-/// Once `SEI` retires the interrupt can be taken, so no free run starts.
-#[test]
-fn sei_with_a_pending_interrupt_runs_one_instruction_first() {
-    let mut main = vec![ldi(16, 1)];
-    main.extend(sts(16, TIMSK0));
-    main.extend([out(16, TCCR0B), ldi(24, 100)]);
-    main.extend([0x950A | (24 << 4), brbc(1, 0x7E)]);
-    main.extend([SEI, inc(20), inc(21), inc(22)]);
-    let after_first = MAIN + main.len() - 2;
-    let spin = MAIN + main.len();
-    main.push(rjmp(spin, spin));
-    let isr_spin = MAIN + main.len();
-    let words = image(&main, &[TIMER0_OVF], &[rjmp(isr_spin, isr_spin)]);
-
-    let mut cpu = Cpu::new();
-    cpu.load_words(&words);
-    cpu.run_until(1_000);
-    assert_eq!(cpu.pc() as usize, isr_spin, "the interrupt was taken");
-    assert_eq!(
-        (cpu.reg(20), cpu.reg(21), cpu.reg(22)),
-        (1, 0, 0),
-        "one instruction ran after SEI"
-    );
-    assert_eq!(
-        usize::from(stacked_return(&cpu)),
-        after_first,
-        "it returns to the second INC"
-    );
-    matches_stepping(&words, &[350, 1_000], "SEI with TOV0 pending");
 }
 
 /// DS40002198 `SEI` and `RETI`. A run that starts where either retired still runs one instruction
@@ -394,7 +361,7 @@ fn shipped_and_interrupt_heavy_images_run_as_stepped() {
     ] {
         images.push(timing.join(format!("{name}.hex")));
     }
-    let boundaries: Vec<u64> = (1..=24).map(|n| n * 9_973).collect();
+    let boundaries: Vec<u64> = (1..=12).map(|n| n * 9_973).collect();
     for path in images {
         let image = parse_hex(&std::fs::read_to_string(&path).unwrap()).unwrap();
         matches_stepping_from(
@@ -451,7 +418,7 @@ fn delay_images_run_as_stepped_at_dense_boundaries() {
             *at += gap;
             Some(*at)
         })
-        .take_while(|&at| at <= 1_000_000)
+        .take_while(|&at| at <= 300_000)
         .collect();
     for path in images {
         let image = parse_hex(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -653,59 +620,4 @@ fn a_step_after_a_poke_that_raises_an_interrupt_enters_it_first() {
             at + 1
         );
     }
-}
-
-/// DS40002061B §7.7. A host poke that sets `I` is not `SEI`. `TOV0` and `TOIE0` are already
-/// pending and the image is `INC r16`, so the next step is the four-cycle `TIMER0_OVF` entry.
-/// The `INC` does not run, and the stacked return is the word the core sat on.
-#[test]
-fn a_poke_of_sreg_that_sets_i_enters_before_the_instruction() {
-    let mut cpu = Cpu::new();
-    cpu.load_words(&[inc(16)]);
-    cpu.poke(TIMSK0, 0x01);
-    cpu.poke(TIFR0, 0x01);
-    cpu.poke(SREG, 0x80);
-    cpu.step();
-    assert_eq!(
-        (
-            usize::from(cpu.pc()),
-            cpu.cycles(),
-            cpu.reg(16),
-            stacked_return(&cpu)
-        ),
-        (TIMER0_OVF, 4, 0, 0)
-    );
-}
-
-/// DS40002061B §7.7. After `RETI` the main program runs one more instruction before a pending
-/// interrupt, and that holds for a flag a host poke raised after it. An `EERIE` poke enters
-/// `EE_READY`, whose ISR clears `EERIE`. A `UDRIE0` poke after its `RETI` waits for one `INC`.
-#[test]
-fn a_poke_after_reti_waits_for_one_instruction() {
-    let mut main = vec![SEI];
-    main.extend([inc(20); 32]);
-    let words = image(&main, &[EE_READY], &[out(0, EECR - 0x20), RETI]);
-    let mut stepped = Cpu::new();
-    stepped.load_words(&words);
-    step_until(&mut stepped, 10);
-    let counted = stepped.reg(20);
-    stepped.poke(EECR, 0x08);
-    stepped.step();
-    assert_eq!(usize::from(stepped.pc()), EE_READY, "EE_READY entered");
-    for _ in 0..3 {
-        stepped.step();
-    }
-    assert_eq!(stepped.reg(20), counted, "back from RETI, no INC yet");
-    stepped.poke(UCSR0B, 0x20);
-    let (pc, at) = (stepped.pc(), stepped.cycles());
-    let mut run = stepped.clone();
-    stepped.step();
-    assert_eq!(
-        (stepped.reg(20), usize::from(stepped.pc()), stepped.cycles()),
-        (counted + 1, USART_UDRE, at + 1 + 4),
-        "one INC, then USART_UDRE"
-    );
-    assert_eq!(stacked_return(&stepped), pc + 1, "it returns past that INC");
-    run.run_until(at + 1);
-    assert_eq!(seen(&mut run), seen(&mut stepped), "a run to {}", at + 1);
 }

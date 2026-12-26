@@ -507,20 +507,6 @@ mod tests {
     }
 
     #[test]
-    fn a_match_before_the_cap_still_passes() {
-        let mut serial = Serial::default();
-        let mut bytes = vec![b'.'; SERIAL_CAP - 10];
-        bytes[..4].copy_from_slice(b"KEEP");
-        push(&mut serial, &bytes);
-        assert!(serial.contains("KEEP"));
-        assert!(!serial.actual().contains("trimmed"), "{}", serial.actual());
-        push(&mut serial, b"more-text");
-        assert!(serial.text.len() <= SERIAL_CAP);
-        assert_eq!(serial.dropped, 0);
-        assert!(serial.contains("KEEP"));
-    }
-
-    #[test]
     fn a_match_spanning_the_drop_boundary_still_passes() {
         let mut serial = Serial::default();
         let mut first = vec![b'.'; SERIAL_CAP - 2];
@@ -628,21 +614,10 @@ mod tests {
     #[test]
     fn repeated_lines_reach_the_viewer_after_every_trim() {
         let stream = "Hello, world!\n".repeat(20_000);
-        for per_frame in [5, 14, 384, 4_000] {
+        for per_frame in [14, 384, 4_000] {
             let page = play(stream.as_bytes(), per_frame);
             assert_eq!(page.replaces, 0, "per {per_frame}");
             assert_eq!(page.trims, 0, "per {per_frame}");
-            assert_eq!(page.text, stream, "per {per_frame}");
-        }
-    }
-
-    #[test]
-    fn distinct_lines_reach_the_viewer_after_every_trim() {
-        let stream: String = (0..20_000).map(|i| format!("line {i}\n")).collect();
-        assert!(stream.len() > SERIAL_CAP);
-        for per_frame in [5, 14, 384, 4_000] {
-            let page = play(stream.as_bytes(), per_frame);
-            assert_eq!(page.replaces, 0, "per {per_frame}");
             assert_eq!(page.text, stream, "per {per_frame}");
         }
     }

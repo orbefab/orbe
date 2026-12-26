@@ -520,9 +520,4 @@ impl Hd44780 {
     pub(crate) fn ddram(&self) -> &[u8] {
         &self.controller.ram()[..controller::DDRAM_BYTES]
     }
-
-    #[cfg(test)]
-    pub(crate) fn is_four_bit(&self) -> bool {
-        self.controller.four_bit()
-    }
 }
