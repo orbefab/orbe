@@ -2898,7 +2898,8 @@ pub enum Diagnostic {
     /// A supply between `ratings.supply_max` and a `ratings.supply_voltage` the part also rates is
     /// outside the guarantee and damages nothing, so that warning is in the `margin` group, with
     /// `"operating_supply": true` in its `data`. Without `ratings.supply_voltage` nothing says
-    /// where damage starts, and it stays a build problem.
+    /// where damage starts, and it stays a build problem. A `linear_regulator`'s `ratings.input_max`
+    /// and `ratings.input_voltage` are the same two limits on `#<part>.pin.in`.
     ///
     /// A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its
     /// `low` here is that floor.

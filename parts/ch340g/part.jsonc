@@ -52,7 +52,8 @@
         // 0.1 uF decoupling capacitor at 5 V. `current_limit` still clamps the pass current.
         "current": null,
         "power": null,
-        "input_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "Page 8, section 6.1 Absolute Maximum Value, VCC -0.5 V to 6.0 V. Section 6.2 gives 5.3 V as the top of the 5 V operating range.", "basis": "absolute_max" } } },
+        "input_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "Page 8, section 6.1 Absolute Maximum Value, VCC -0.5 V to 6.0 V.", "basis": "absolute_max" } } },
+        "input_max": { "value": 5.3, "unit": "V", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "Section 6.2, VCC maximum when V3 is not connected to VCC, the top of the 5 V operating range", "basis": "max" } } },
       },
       "pins": { "in": "VCC", "out": "V3", "gnd": "GND" },
     },

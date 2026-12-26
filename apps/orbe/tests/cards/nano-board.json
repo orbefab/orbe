@@ -324,6 +324,11 @@
           "name": "rail.input_voltage",
           "unit": "V",
           "value": 6.0
+        },
+        {
+          "name": "rail.input_max",
+          "unit": "V",
+          "value": 5.3
         }
       ]
     },
@@ -488,7 +493,7 @@
         "D1"
       ],
       "what": "the TX and RX LEDs",
-      "why": "Left out. A real TX LED and its 1k hold an open or weakly pulled-down D1 high."
+      "why": "A real TX LED's 1k pulls D1 high, even over a 10k pull-down."
     }
   ],
   "notices": [],

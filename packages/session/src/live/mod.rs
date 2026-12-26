@@ -1124,7 +1124,20 @@ impl Open {
         found.extend(over);
         found.extend(self.engine.fault().cloned());
         orbe_engine::run_folder::sort_diagnostics(&mut found);
+        let passed: Vec<_> = found.iter().filter_map(|d| self.passed_top(d)).collect();
+        found.retain(|d| self.passed_top(d).is_none_or(|top| lowest(&passed, &top)));
         found
+    }
+
+    /// The scene pin of a supply over its operating maximum, and that maximum. Two chips on one
+    /// board pin each have one, and only the lowest is said.
+    fn passed_top(&self, d: &EngineDiagnostic) -> Option<(String, f64)> {
+        match d {
+            EngineDiagnostic::RatingVoltage(over) if d.operating_supply() => {
+                Some((scene_name(&self.pin_names, &over.pin), over.high?))
+            }
+            _ => None,
+        }
     }
 
     /// What the session saw through `probe`, as `open`, `snapshot`, `expect warning` and the
@@ -1198,10 +1211,18 @@ impl Open {
                         (leds.iter()).any(|led| led.name == lamp.path && !led.forward)
                     })
         };
-        self.engine
-            .near()
+        let found = self.engine.near();
+        let top = |near: &orbe_engine::near::Near| {
+            (near.limit == Limit::OperatingHigh)
+                .then(|| (scene_name(names, &near.subject), near.value))
+        };
+        let mut tops: Vec<_> = found.iter().filter_map(top).collect();
+        let warned = self.engine.diagnostics();
+        tops.extend(warned.iter().filter_map(|d| self.passed_top(d)));
+        found
             .iter()
             .filter(|near| !backwards(near))
+            .filter(|near| top(near).is_none_or(|top| lowest(&tops, &top)))
             .map(|near| {
                 let part = match &near.subject {
                     Ref::Pin(part, _)
@@ -2622,6 +2643,11 @@ impl NotChecked {
     fn records(&self) -> bool {
         self.i2c || self.spi || self.bang
     }
+}
+
+/// Whether no operating maximum in `tops` on the same scene pin is under `top`'s.
+fn lowest(tops: &[(String, f64)], top: &(String, f64)) -> bool {
+    !tops.iter().any(|(pin, max)| *pin == top.0 && *max < top.1)
 }
 
 /// An engine ref by its scene name: a pin as [`pin_names`] names it, or as its scene part's
