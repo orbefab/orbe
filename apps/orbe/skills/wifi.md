@@ -28,6 +28,7 @@ An `esp32s3-devkitc-1` or `jc3636k718` sketch joins Wi-Fi when the scene has `ne
 - The sketch keeps its own SSID and password. A wrong password fails to join, as on the bench, and warns `network.join`.
 - The router is 192.168.1.1, the gateway, DNS and SNTP server. DHCP gives 192.168.1.100, then .101, in the order boards ask.
 - Each board has its own MAC, so each is its own station with its own address. A real chip's MAC comes from the factory. orbe derives one from the chip's place in the scene, the same on every run. A sketch that sets or changes its MAC with `esp_wifi_set_mac` is still read as its board. Two boards on one MAC are one station, as on a real network. The later join takes it over, and only that board reads connected.
+- Nothing can open a page or an API the board serves itself, neither orbe, a browser nor another board. The sketch's server starts and waits, so say that the page is not tested, and check it on the bench.
 - DNS answers `pool.ntp.org` and the other common time servers, each name in `hosts`, and the `mqtt` host. Any other name is not found and warns `network.dns`.
 
 ## Hosts and the broker

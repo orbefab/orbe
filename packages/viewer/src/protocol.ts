@@ -449,7 +449,8 @@ export interface TestedList {
 export interface TestedMessage {
   /** When the run ended, in seconds since 1970. */
   readonly at_s?: number;
-  /** The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`. */
+  /** The state in a few words, such as `3 tests passed`, `1 of 3 tests failed` or `led1 not
+   * checked`. */
   readonly label: string;
   /** What else the verdict lists, such as its problems. */
   readonly lists?: readonly TestedList[];

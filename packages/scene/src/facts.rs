@@ -668,8 +668,21 @@ impl<'a> Reader<'a> {
         rails
     }
 
-    /// What `net` carries: ground, a supply's volts, or else the pin a reader knows it by, the
-    /// board's that runs a program first.
+    /// Each scene part with a regulator that feeds `net`.
+    fn regulators(&self, net: &str) -> Vec<&str> {
+        (self.netlist.refs.parts.iter())
+            .filter(|(_, part)| {
+                (part.engine.iter())
+                    .filter(|engine| engine.kind == "linear_regulator")
+                    .any(|engine| engine.pins.get("out").is_some_and(|out| out == net))
+            })
+            .map(|(path, _)| path.split('.').next().unwrap_or(path))
+            .collect()
+    }
+
+    /// What `net` carries: ground, a supply's volts, or else the pin a reader knows it by. That
+    /// is a regulator's that feeds it, then the pin of a board that runs a program, and of two
+    /// regulators such a board's own.
     fn carries(&self, net: &str) -> String {
         if net == self.sheet.ground {
             return "ground".into();
@@ -685,9 +698,14 @@ impl<'a> Reader<'a> {
             }
         }
         let pins = self.pins_on(net);
-        (self.sheet.files.iter())
-            .find_map(|file| {
-                let own = format!("{}.", file.r#ref);
+        let programs: Vec<&str> = (self.sheet.files.iter())
+            .map(|file| file.r#ref.as_str())
+            .collect();
+        let mut feeds = self.regulators(net);
+        feeds.sort_by_key(|part| !programs.contains(part));
+        (feeds.iter().chain(&programs))
+            .find_map(|part| {
+                let own = format!("{part}.");
                 pins.iter().find(|pin| pin.starts_with(&own))
             })
             .or_else(|| pins.first())
