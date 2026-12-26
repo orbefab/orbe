@@ -28,7 +28,9 @@ use crate::chip;
 use crate::inputs::Inputs;
 use crate::lte::{self, Past, Ranges, Stores};
 use crate::mna::{Solution, Solver};
-use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
+use crate::newton::{
+    Circuit, Conditions, Converged, Failure, History, Iterate, Side, linearised, newton,
+};
 use crate::observe::{self, Columns};
 use crate::op;
 use crate::power_on;
@@ -2642,6 +2644,8 @@ struct SpanRows<'a, 's> {
     span: &'a Span<'s>,
     /// Each row asked for, `None` where both solves failed.
     solved: Vec<(Time, Option<Vec<Finite>>)>,
+    /// The row of the last [`StepRows::without_transistor_charge`], as `solved` keeps one.
+    uncharged: Option<(Time, Option<Vec<Finite>>)>,
     /// Rows solved, and their Newton iterations.
     probes: u64,
     iterations: u64,
@@ -2652,6 +2656,7 @@ impl<'a, 's> SpanRows<'a, 's> {
         SpanRows {
             span,
             solved: Vec::new(),
+            uncharged: None,
             probes: 0,
             iterations: 0,
         }
@@ -2684,6 +2689,36 @@ impl StepRows for SpanRows<'_, '_> {
             }
         };
         self.solved[k].1.as_deref()
+    }
+
+    fn without_transistor_charge(&mut self, at: Time) -> Option<&[Finite]> {
+        if self.uncharged.as_ref().is_none_or(|(t, _)| *t != at) {
+            let Span {
+                circuit,
+                columns,
+                from,
+                to,
+                cores,
+                budget,
+                ..
+            } = self.span;
+            let h = at.as_ps() - from.at.as_ps();
+            let conditions = Conditions {
+                transistor_charge: false,
+                ..step_conditions(from, cores, h, &from.past)
+            };
+            let mut solver = self.span.solver.scratch();
+            let start = &to.converged.iterate;
+            let row = newton(circuit, &mut solver, &conditions, start.clone(), *budget)
+                .map(|converged| converged.iterate.solution)
+                .or_else(|_| linearised(circuit, &mut solver, &conditions, start, false))
+                .ok()
+                .and_then(|x| observe::row(circuit, columns, &x, at, Side::Before).ok());
+            self.probes += 1;
+            self.iterations += solver.solves.total();
+            self.uncharged = Some((at, row));
+        }
+        self.uncharged.as_ref()?.1.as_deref()
     }
 }
 
@@ -2837,14 +2872,24 @@ pub(crate) fn attempt(
     budget: u32,
 ) -> Result<Converged, Failure> {
     let past = if euler { &Past::Start } else { &from.past };
-    let conditions = Conditions {
+    let conditions = step_conditions(from, cores, h, past);
+    newton(circuit, solver, &conditions, start.clone(), budget)
+}
+
+/// What a step of `h` ps from `from` solves under, by the formula `past` gives.
+fn step_conditions<'h>(
+    from: &'h Accepted,
+    cores: &'h [active::Core],
+    h: u64,
+    past: &'h Past,
+) -> Conditions<'h> {
+    Conditions {
         at: Time::from_ps(from.at.as_ps() + h),
         history: History::Step(past.integration(from.at, &from.iterate.solution, h)),
         chips: &from.chips,
         cores,
         ..Conditions::NOMINAL
-    };
-    newton(circuit, solver, &conditions, start.clone(), budget)
+    }
 }
 
 /// The solve after a switch edge, a source jump or a chip drive change at `at`: every capacitor

@@ -164,6 +164,16 @@ pub(crate) fn charges(bjt: &Bjt) -> Vec<OwnedCapacitor> {
     capacitors(bjt).to_vec()
 }
 
+/// One of a transistor's own capacitances, open in a solve that leaves them out.
+fn stamp_charge(stamp: &mut Stamp<'_>, cap: OwnedCapacitor) {
+    if stamp.conditions.transistor_charge {
+        return stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None);
+    }
+    let [a, b] = cap.ends.map(|end| end.node(stamp.layout, stamp.part));
+    stamp.branch_current(a, b, cap.k);
+    stamp.branch_row(a, b, cap.k, 1.0, 0.0, 0.0);
+}
+
 /// Each series resistance, the substrate's `GMIN`, the two junctions linearised at the voltages
 /// `point` evaluated, and the two capacitors.
 pub(crate) fn stamp(bjt: &Bjt, polarity: Polarity, stamp: &mut Stamp<'_>) {
@@ -201,7 +211,7 @@ pub(crate) fn stamp(bjt: &Bjt, polarity: Polarity, stamp: &mut Stamp<'_>) {
         stamp.current(row, ei, s * k);
     }
     for cap in capacitors(bjt) {
-        stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None);
+        stamp_charge(stamp, cap);
     }
 }
 
@@ -1657,7 +1667,7 @@ fn mos_stamp(mosfet: &Mosfet, channel: Channel, stamp: &mut Stamp<'_>) {
     stamp.add(s, d, -gds);
     stamp.current(d, s, sign * (id - gm * vgs - gds * vds));
     for cap in mos_capacitors(mosfet) {
-        stamp_capacitor(stamp, cap.k, cap.ends, cap.farad, None);
+        stamp_charge(stamp, cap);
     }
 }
 

@@ -24,6 +24,14 @@ pub(crate) trait StepRows {
     fn start_row(&self) -> &[Finite];
     /// The row at `at`, strictly inside the step, or `None` when its solve fails.
     fn row(&mut self, at: Time) -> Option<&[Finite]>;
+    /// Where the circuit pulls each net at `at`, inside the step or at its end, with every
+    /// transistor's own capacitances left out. Newton often does not converge next to a
+    /// transistor that barely conducts into a net nothing else holds. One linear solve from the
+    /// step's solution then says which way the net goes, not how far. `None` when neither
+    /// solves.
+    fn without_transistor_charge(&mut self, _at: Time) -> Option<&[Finite]> {
+        None
+    }
 }
 
 /// `rows` reborrowed for one call.

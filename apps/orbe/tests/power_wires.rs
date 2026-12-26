@@ -501,6 +501,126 @@ fn a_reversal_that_ended_hides_no_later_fault() {
     );
 }
 
+/// `module`, its supply on `vcc` and its ground on `gnd`, fed `volts` through a transistor in the
+/// wire `feed` names. A press of `k` for 60 ms turns the transistor on. `more` adds parts and
+/// wires, with `HI` and `LO` for the two nets the switched feed leaves.
+fn switched(
+    feed: &str,
+    volts: f64,
+    module: &str,
+    [vcc, gnd]: [&str; 2],
+    more: [&str; 2],
+) -> TempDir {
+    let high = |ty: &str, [from, gate, to]: [&str; 3]| {
+        (
+            format!(r#""q": {{ "type": "{ty}" }}"#),
+            format!(
+                r#"["s.pos", "q.{from}"], ["s.pos", "up.a"], ["up.b", "q.{gate}"], ["rg.a", "q.{gate}"], ["s.neg", "k.a"]"#
+            ),
+            [format!("q.{to}"), "s.neg".to_string()],
+        )
+    };
+    let low = |ty: &str, [from, gate, to]: [&str; 3]| {
+        (
+            format!(r#""q": {{ "type": "{ty}" }}"#),
+            format!(
+                r#"["s.neg", "q.{from}"], ["s.neg", "up.a"], ["up.b", "q.{gate}"], ["rg.a", "q.{gate}"], ["s.pos", "k.a"]"#
+            ),
+            ["s.pos".to_string(), format!("q.{to}")],
+        )
+    };
+    let (part, wires, [hi, lo]) = match feed {
+        "PNP" => high("pnp-2n3906-to92", ["emitter", "base", "collector"]),
+        "P-MOSFET" => high("pmos-fdn340p-sot23", ["S", "G", "D"]),
+        "NPN in the ground wire" => low("npn-2n2222-to92", ["emitter", "base", "collector"]),
+        "N-MOSFET in the ground wire" => low("nmos-irlz44n-to220", ["source", "gate", "drain"]),
+        _ => panic!("no feed {feed}"),
+    };
+    let [parts, extra] = more.map(|text| text.replace("HI", &hi).replace("LO", &lo));
+    let dir = bench(
+        &format!(
+            r#""s": {{ "type": "./supply", "voltage": {volts} }}, {part}, "k": {{ "type": "tactile-switch-6mm" }}, "rg": {{ "type": "resistor-axial", "resistance": "1k" }}, "up": {{ "type": "resistor-axial", "resistance": "10k" }}, "m": {{ "type": "{module}" }}{parts}"#
+        ),
+        &format!(r#"{wires}, ["rg.b", "k.b"], ["{hi}", "m.{vcc}"], ["{lo}", "m.{gnd}"]{extra}"#),
+        "s.neg",
+        &[],
+    );
+    let test = "open\nstep 50ms\npress @k\nstep 60ms\nrelease @k\nstep 60ms\nexpect @s.neg < 1V\n";
+    fs::write(dir.path().join("tests/a.test"), test).unwrap();
+    dir
+}
+
+const FEEDS: [&str; 4] = [
+    "PNP",
+    "P-MOSFET",
+    "NPN in the ground wire",
+    "N-MOSFET in the ground wire",
+];
+
+/// As a transistor switches a module's supply, its own capacitances push the module's floating
+/// rail under its ground by some picocoulombs. No supply is reversed. A capacitor on the gate
+/// makes that last milliseconds, and a pin with a pull-up goes under the ground with the rail.
+#[test]
+fn a_transistor_that_switches_a_supply_does_not_reverse_it() {
+    let slow = r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }"#;
+    let on_gate = r#", ["c.a", "q.gate"], ["c.b", "s.neg"]"#;
+    let mut cases: Vec<(String, TempDir)> = Vec::new();
+    for feed in FEEDS {
+        for (module, pins) in [("dht22", ["VDD", "GND"]), ("hc-sr501", ["VCC", "GND"])] {
+            let dir = switched(feed, 5.0, module, pins, ["", ""]);
+            cases.push((format!("{module}, {feed}"), dir));
+        }
+    }
+    for (module, pins, [part, wires]) in [
+        ("dht22", ["VDD", "GND"], ["", ""]),
+        ("hc-sr501", ["VCC", "GND"], ["", ""]),
+        (
+            "ds18b20",
+            ["VDD", "GND"],
+            [
+                r#", "rp": { "type": "resistor-axial", "resistance": "4.7k" }"#,
+                r#", ["rp.a", "s.pos"], ["rp.b", "m.DQ"]"#,
+            ],
+        ),
+    ] {
+        let more = [format!("{slow}{part}"), format!("{on_gate}{wires}")];
+        let more = [more[0].as_str(), more[1].as_str()];
+        let dir = switched("N-MOSFET in the ground wire", 5.0, module, pins, more);
+        cases.push((format!("{module}, a capacitor on the gate"), dir));
+    }
+    for (name, dir) in cases {
+        let found = problems(&dir);
+        assert!(found.is_empty(), "{name}: {found:?}");
+    }
+}
+
+/// The same feeds with the module's two wires swapped, from a coin cell to 12 V, and with the
+/// kick of a coil that has no diode beside a module wired right.
+#[test]
+fn a_reversed_module_or_a_coil_behind_a_transistor_is_a_problem() {
+    let reversed = |name: String, dir: TempDir| {
+        let found = problems(&dir);
+        assert!(
+            (found.iter()).any(|line| line.starts_with("rating.supply_reversed: m.V")),
+            "{name}: {found:?}"
+        );
+    };
+    for feed in FEEDS {
+        for volts in [3.0, 5.0, 12.0] {
+            for (module, swapped) in [("dht22", ["GND", "VDD"]), ("hc-sr501", ["GND", "VCC"])] {
+                let dir = switched(feed, volts, module, swapped, ["", ""]);
+                reversed(format!("{module} swapped, {volts} V, {feed}"), dir);
+            }
+        }
+        let coil = [
+            r#", "l": { "type": "relay-srd-05vdc-sl-c" }"#,
+            r#", ["HI", "l.coil_a"], ["LO", "l.coil_b"]"#,
+        ];
+        let dir = switched(feed, 5.0, "dht22", ["VDD", "GND"], coil);
+        reversed(format!("a coil, {feed}"), dir);
+    }
+}
+
 const TWO_CHIPS: &str = r#"{ "format": 1,
     "parts": { "sr": { "type": "hc595-dip16" }, "op": { "type": "lm358-dip8" }, "q": { "type": "nmos-irlz44n-to220" }, "l": { "type": "relay-srd-05vdc-sl-c" } },
     "wires": [["VCC1", "sr.VCC"], ["GND", "sr.GND"], ["GND", "sr.SER"], ["GND", "sr.SRCLK"], ["GND", "sr.RCLK"], ["GND", "sr.OE"], ["GND", "sr.SRCLR"],

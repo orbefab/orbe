@@ -504,6 +504,9 @@ struct Window {
     /// It was once over its ceiling and its ground, or outside while its chip had its supply,
     /// which no reversed supply causes.
     own_fault: bool,
+    /// The circuit held it outside. False while only the charge a switching transistor pushes
+    /// through its own capacitances did, which [`Window::held_outside`] tells.
+    held: bool,
     /// How long the voltage stays outside before it counts, 0 to count at once.
     hold_ps: u64,
     /// The spell outside not yet held for `hold_ps`.
@@ -2007,6 +2010,10 @@ impl Ratings {
             else {
                 return false;
             };
+            // A reversal that is not held gives no warning, so it stands for none.
+            if !reversed.held {
+                return false;
+            }
             let spell = reversed.until.as_ps() - cause.first.as_ps();
             let during = cause.over_ps.is_none_or(|over| over == spell)
                 && cause.first <= own.first
@@ -2580,6 +2587,7 @@ impl Window {
             floor_elsewhere: false,
             until: Time::ZERO,
             own_fault: false,
+            held: false,
             hold_ps: 0,
             spell: None,
             near: WindowNear::default(),
@@ -2594,7 +2602,7 @@ impl Window {
     }
 
     fn finding(&self) -> Option<Diagnostic> {
-        let excursion = self.excursion.clone()?;
+        let excursion = self.excursion.clone().filter(|_| self.held)?;
         Some(match self.role {
             Role::Reversed { blocked, rated, .. } => {
                 Diagnostic::RatingSupplyReversed(ReversedExcursion {
@@ -2610,6 +2618,39 @@ impl Window {
             }
             _ => Diagnostic::RatingVoltage(Box::new(excursion)),
         })
+    }
+
+    /// Whether the circuit holds this window outside at `step`, on the side `below` names, and
+    /// not only the charge a transistor pushes through its own capacitances as it switches.
+    ///
+    /// A floor under ground guards the diode a chip has there from the current a reversed supply
+    /// or a coil drives through it. A transistor's capacitances are a few nanofarads at most, so
+    /// they push some tens of nanocoulombs, however long that takes. The diode takes that
+    /// without harm: a chip's ESD test at 1 kV, 100 pF through 1.5 kohm (ANSI/ESDA/JEDEC
+    /// JS-001), pushes 100 nC. The model has no such diode, and a part with no supply draws
+    /// nothing, so that charge alone moves its pins.
+    ///
+    /// An operating point, a window [`Self::asks_what_holds_it`] leaves out and a step that does
+    /// not solve count as held.
+    fn held_outside(&self, step: &mut Step, below: bool) -> bool {
+        let asks = self.asks_what_holds_it();
+        let Some(inside) = step.inside.as_mut().filter(|_| asks) else {
+            return true;
+        };
+        (inside.rows.without_transistor_charge(step.at)).is_none_or(|row| {
+            let held = self.read(row);
+            held.below && below || held.above && !below
+        })
+    }
+
+    /// Whether [`Self::held_outside`] solves for this window: a supply under its ground, or a
+    /// chip's pin that went outside only with its chip's supply off.
+    fn asks_what_holds_it(&self) -> bool {
+        match self.role {
+            Role::Reversed { .. } => true,
+            Role::Rated => self.vcc != self.gnd && !self.own_fault,
+            _ => false,
+        }
     }
 
     fn sample_near(&mut self, at: Time, reading: &WindowReading) {
@@ -2727,6 +2768,7 @@ impl Rated for Window {
                 _ => reading.above,
             };
             self.own_fault |= over_ground || supply > SUPPLY_UNPOWERED_V;
+            self.held = self.held || self.held_outside(step, reading.below);
         } else if was {
             self.until = change.unwrap_or(step.at);
         }
@@ -2777,8 +2819,12 @@ impl Rated for Window {
         self.settle(step.at);
     }
 
+    /// The row just after an edge lasts no time and cannot be asked [`Window::held_outside`], so
+    /// the step after it answers for a pin outside there.
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
+        let held = self.held || !self.asks_what_holds_it();
         self.sample(step, row);
+        self.held = held || !self.asks_what_holds_it();
     }
 
     /// A spell not yet held is not quiet: a sample that ends it may find it held long enough.

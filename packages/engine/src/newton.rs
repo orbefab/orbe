@@ -393,6 +393,9 @@ pub(crate) struct Conditions<'h> {
     pub(crate) chips: &'h [chip::State],
     /// Each active chip's core in force, by active slot.
     pub(crate) cores: &'h [active::Core],
+    /// Whether a transistor's own capacitances take part. A solve without them leaves out the
+    /// charge its switching pushes into the nets around it.
+    pub(crate) transistor_charge: bool,
 }
 
 impl Conditions<'_> {
@@ -447,6 +450,7 @@ impl Conditions<'static> {
         history: History::Start,
         chips: &[],
         cores: &[],
+        transistor_charge: true,
     };
 }
 
@@ -597,6 +601,23 @@ pub(crate) fn newton(
     })
 }
 
+/// One solve of the circuit linearised at `iterate`, which the solver's memo keeps when
+/// `remember` is set.
+pub(crate) fn linearised(
+    circuit: &Circuit,
+    solver: &mut Solver,
+    conditions: &Conditions,
+    iterate: &Iterate,
+    remember: bool,
+) -> Result<Solution, Failure> {
+    let system = solver.reset(&circuit.layout, conditions.gmin);
+    stamp(circuit, system, conditions, iterate);
+    solver.solve(remember).map_err(|failure| match failure {
+        crate::sparse::Failure::Singular { col } => Failure::Singular { row: col },
+        crate::sparse::Failure::NonFinite { col } => Failure::NonFinite { row: col },
+    })
+}
+
 /// [`newton`], untimed.
 fn solve(
     circuit: &Circuit,
@@ -611,16 +632,9 @@ fn solve(
     // The junction voltages of the iterate before last, whose space the next ones reuse.
     let mut spare = Vec::new();
     for iteration in 1..=budget {
-        let system = solver.reset(layout, conditions.gmin);
-        stamp(circuit, system, conditions, &iterate);
         // A linear circuit's systems repeat whenever its sources, contacts, drives, step and
         // held voltages do. With a junction they seldom repeat, and a miss copies the system.
-        let solution = solver
-            .solve(circuit.linear)
-            .map_err(|failure| match failure {
-                crate::sparse::Failure::Singular { col } => Failure::Singular { row: col },
-                crate::sparse::Failure::NonFinite { col } => Failure::NonFinite { row: col },
-            })?;
+        let solution = linearised(circuit, solver, conditions, &iterate, circuit.linear)?;
 
         let mut junctions: Vec<f64> = std::mem::take(&mut spare);
         junctions.clear();
