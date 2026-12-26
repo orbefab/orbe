@@ -1544,10 +1544,18 @@ impl Esp32s3 {
     }
 
     /// Arms the I2C buses on `pads`, each a pair of `SCL` and `SDA` GPIO numbers, to run as
-    /// records, held to `hold`. A transfer a port starts on one of those pairs moves no pad and
-    /// sends each bus event a target acts on as a record. A chip reset keeps the arming.
+    /// records, held to `hold`. A transfer a port starts on one of those pairs sends each bus event
+    /// a target acts on as a record, and moves no pad while the bus is fed, as
+    /// [`Esp32s3::feed_i2c`] says. A chip reset keeps the arming.
     pub fn hold_i2c(&mut self, pads: Vec<(u8, u8)>, hold: orbe_mcu::I2cHold) {
         self.soc.i2c_armed = Some(Box::new(i2c::Armed { pads, hold }));
+    }
+
+    /// Says whether the pull-ups of the armed I2C buses have a supply from now on.
+    pub fn feed_i2c(&mut self, fed: bool) {
+        for port in &mut self.soc.i2c {
+            port.unfed = !fed;
+        }
     }
 
     /// The `SCL` and `SDA` GPIO pairs [`Esp32s3::hold_i2c`] armed.

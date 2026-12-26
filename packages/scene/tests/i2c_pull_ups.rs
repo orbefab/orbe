@@ -4,14 +4,14 @@
 //! is checked against the run on edges at the commit before the bus could run as records, with
 //! the same cut.
 //!
-//! On an ATmega328P a module's bus runs as records whatever feeds the module, and one with no
-//! supply does not answer there either.
+//! A module's bus runs as records whatever feeds the module, and one with no supply does not
+//! answer there either.
 
 use orbe_engine::Session;
 use orbe_engine::coverage::{Covering, coverage};
 use orbe_engine::display::lit_count;
 use orbe_engine::name::{Name, Ref};
-use orbe_engine::netlist::{parse, parse_with};
+use orbe_engine::netlist::parse;
 use orbe_model::Time;
 use orbe_scene::Files;
 
@@ -225,24 +225,60 @@ fn a_module_fed_by_a_mosfet_runs_as_records() {
     assert!(session.sent_i2c_records());
 }
 
-/// The `devkitc-oled-sh1106` Block without its wire to the module's `VCC`. No run can feed the
-/// module, so the ESP32-S3's bus keeps its edges, whose lows hold the module's rail down. As
-/// records the pull-ups alone lift that rail in a second, and the display then acknowledges. A
-/// button on `VCC` can feed the module, so there the bus runs as records.
+/// The `devkitc-oled-sh1106` Block with a switch in the module's `VCC`, `initial` and then
+/// toggled at each of `events`, run to `stop_us`. The diagnostics' codes that end a run, and
+/// whether the glass shows anything.
+fn devkitc_switched(initial: &str, events: &[(u64, &str)], stop_us: u64) -> (Vec<String>, bool) {
+    let scene = common::repo().join("blocks/devkitc-oled-sh1106/scene.jsonc");
+    let read = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|e| panic!("{e:#?}"));
+    let mut json: serde_json::Value = serde_json::from_str(&read.json).unwrap();
+    let parts = json["parts"].as_array_mut().unwrap();
+    let regulator = (parts.iter_mut())
+        .find(|part| part["name"] == "oled__u1")
+        .unwrap();
+    let supply = std::mem::replace(&mut regulator["pins"]["in"], "vcc".into());
+    let events: Vec<_> = (events.iter())
+        .map(|(ps, state)| serde_json::json!({ "t_ps": ps, "state": state }))
+        .collect();
+    parts.push(serde_json::json!({ "name": "k", "kind": "switch",
+        "pins": { "a": supply, "b": "vcc" },
+        "on_resistance": { "value": 0.1, "unit": "ohm" },
+        "off_resistance": { "value": 1e9, "unit": "ohm" },
+        "initial": initial, "events": events, "bounce": null }));
+    json["nets"].as_array_mut().unwrap().push("vcc".into());
+    let stop = stop_us * 1_000_000;
+    json["analysis"]["transient"]["stop_ps"] = stop.into();
+    let mut session = Session::open_json(json.to_string().as_bytes(), &read.blobs)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    session.advance_to(Time::from_ps(stop));
+    assert!(session.sent_i2c_records());
+    let ended = (session.diagnostics().iter())
+        .map(|d| serde_json::to_value(d).unwrap()["code"].to_string())
+        .filter(|code| code.contains("unsupported"))
+        .collect();
+    let display = session
+        .display(&Name::new("oled__display").unwrap())
+        .unwrap();
+    let lit = lit_count(&display.panel(), &display.pixels()) > 0;
+    (ended, lit)
+}
+
+/// An ESP32-S3's transfer waits on a module with no supply, and the supply comes up at a
+/// picosecond inside a tick of the chip. Nothing the chip does there may land before it.
 #[test]
-fn an_esp32s3_keeps_its_edges_where_nothing_is_wired_to_the_modules_supply() {
-    let path = common::repo().join("blocks/devkitc-oled-sh1106/scene.jsonc");
-    let scene = std::fs::read_to_string(&path).unwrap();
-    let wire = r##"["bb.j2", "bb.h29", { "color": "#d12b2b" }],"##;
-    assert!(scene.contains(wire));
-    let runs_as_records = |scene: String| {
-        let files = Files::over_disk([(&path, scene.into_bytes().into())]);
-        let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
-        armed(&parse_with(read.json.as_bytes(), &read.blobs).unwrap())
-    };
-    assert!(!runs_as_records(scene.replace(wire, "")));
-    let button = r#"["bb.j2", "k.a"], ["k.b", "bb.h29"],"#;
-    let part = r#""parts": { "k": { "type": "tactile-switch-6mm" },"#;
-    let scene = scene.replace(wire, button).replace(r#""parts": {"#, part);
-    assert!(runs_as_records(scene));
+fn a_supply_that_comes_up_inside_a_transfer_leaves_an_esp32s3_running() {
+    for at in [119_580_000_100, 121_000_000_900, 122_345_678_901] {
+        let (ended, _) = devkitc_switched("open", &[(at, "closed")], 125_000);
+        assert_eq!(ended, [""; 0], "closed at {at} ps");
+    }
+}
+
+/// A module that loses its supply while the sketch draws answers no more. Its reset capacitor
+/// holds the pull-ups' rail up for a while, so the bus still clocks, as on its edges, and the
+/// sketch gets errors and runs on.
+#[test]
+fn a_supply_lost_while_an_esp32s3_draws_gives_the_sketch_errors() {
+    let (ended, lit) = devkitc_switched("closed", &[(105_000_000_000, "open")], 230_000);
+    assert_eq!(ended, [""; 0]);
+    assert!(!lit);
 }
