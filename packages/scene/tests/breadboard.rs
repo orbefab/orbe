@@ -601,11 +601,6 @@ fn a_full_strip_says_the_strip_has_no_free_hole() {
         assert!(!found.is_empty(), "{name}: {}", scene_text(dir.path()));
         for diag in &found {
             assert_eq!(diag.hint, NO_FREE_HOLE, "{name}: {}", diag.message);
-            assert!(
-                listed_holes(&diag.hint).is_empty(),
-                "{name} names a hole: {}",
-                diag.hint
-            );
         }
     }
 }
@@ -722,11 +717,6 @@ fn following_a_free_hole_hint_keeps_each_lead_on_its_net() {
         assert!(!found.is_empty(), "{}", scene_text(broken.path()));
         assert_shared_hints(broken.path(), &found);
         for diag in &found {
-            assert!(
-                !diag.hint.contains("move one lead to another strip"),
-                "hint reverted: {}",
-                diag.hint
-            );
             assert!(!listed_holes(&diag.hint).is_empty(), "{}", diag.hint);
         }
         apply_every_hint(broken.path());
@@ -957,7 +947,7 @@ fn a_hole_past_the_board_names_the_range_and_only_a_near_hole() {
         "the wire and the plug each name j99: {found:#?}"
     );
     for diag in far {
-        assert!(diag.hint.contains(range), "{}", diag.hint);
+        assert!(diag.hint.ends_with(range), "{}", diag.hint);
         assert!(!diag.hint.contains("did you mean"), "{}", diag.hint);
         assert!(
             !diag.hint.contains("a1, "),

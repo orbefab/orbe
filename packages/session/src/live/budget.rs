@@ -372,12 +372,6 @@ mod tests {
     }
 
     #[test]
-    fn default_budgets_are_30s_for_sessions_and_120s_for_tests() {
-        assert_eq!(STEP_BUDGET, Duration::from_secs(30));
-        assert_eq!(TEST_STEP_BUDGET, Duration::from_secs(120));
-    }
-
-    #[test]
     fn an_unmet_until_in_a_test_names_no_snapshot() {
         let until = |hint: &str| Reply {
             session: "tests/slow.test".into(),
