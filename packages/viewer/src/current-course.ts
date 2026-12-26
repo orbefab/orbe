@@ -15,10 +15,6 @@ const ROUND_MM = 1.2;
 export interface Course {
   readonly lines: readonly Line[];
   readonly paths: readonly Path[];
-  /** The path each link is in, or -1, and how far along it the link starts. */
-  readonly on: readonly { readonly path: number; readonly from: number; readonly ahead: boolean }[];
-  /** The colour of each link's wire, or null for one that is no wire. */
-  readonly tints: readonly (string | null)[];
 }
 
 /** `points` with each corner rounded. */
@@ -62,16 +58,7 @@ export function courseOf(scene: SceneMessage, faces: ReadonlyMap<string, number>
     return lineOf(rounded(points.map(([x, y, z]): Vec3 => [x, Math.max(y, face + OVER_MM), z])));
   });
   // The paths join by the places the session gave, which the lines above may have left.
-  const joined = pathsOf(links, links.map((_, k) => ({ ...(lines[k] as Line), points: scene.built.currents[k] ?? [] })));
-  const on = links.map(() => ({ path: -1, from: 0, ahead: true }));
-  for (const [path, { steps }] of joined.entries()) for (const { link, from, ahead } of steps) on[link] = { path, from, ahead };
-  const wires = [...scene.built.wires];
-  const tints = links.map((link) => {
-    if (link.kind !== "wire") return null;
-    const at = wires.findIndex(({ between }) => link.ends.every((end, n) => end === `@${between[n]}`));
-    return at === -1 ? null : (wires.splice(at, 1)[0]?.colour ?? null);
-  });
-  return { lines, paths: joined, on, tints };
+  return { lines, paths: pathsOf(links, links.map((_, k) => ({ ...(lines[k] as Line), points: scene.built.currents[k] ?? [] }))) };
 }
 
 const from = new Vector3();

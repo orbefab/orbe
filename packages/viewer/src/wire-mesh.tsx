@@ -5,7 +5,7 @@ import type { DrawnSolder, DrawnWire } from "./draw";
 import { filletGeometry, type Joint, placeJoints } from "./joints";
 import type { Vec3, WireEnd } from "./protocol";
 
-const WIRE_RADIUS_MM = 0.5;
+export const WIRE_RADIUS_MM = 0.5;
 /** A female housing's length. The session routes each wire out of its housings, with the same
  * length and `INSERT_MM` in `packages/session/src/built/wire.rs`. */
 const HOUSING_MM = 14;

@@ -1,5 +1,4 @@
-// What the current's styles are drawn with: one tube along every link, in up to four passes, and
-// small solids that ride along it.
+// What the current is drawn with: a light along every link, and small solids that ride along it.
 
 import {
   BackSide,
@@ -7,117 +6,88 @@ import {
   Color,
   ConeGeometry,
   DataTexture,
+  DoubleSide,
   DynamicDrawUsage,
   Float32BufferAttribute,
   FloatType,
   FrontSide,
-  AdditiveBlending,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   Mesh,
-  NormalBlending,
-  PlaneGeometry,
   RGBAFormat,
   ShaderMaterial,
   SphereGeometry,
   Vector3,
 } from "three";
 import type { Course } from "./current-course";
-import type { CurrentStyle, Line } from "./current-flow";
-import { SOLID_FRAGMENT, SOLID_VERTEX, TUBE_FRAGMENT, TUBE_VERTEX } from "./current-shaders";
-import type { Link } from "./protocol";
+import type { Glow } from "./current-flow";
+import { LIGHT_FRAGMENT, LIGHT_VERTEX, SOLID_FRAGMENT, SOLID_VERTEX } from "./current-shaders";
+import type { Link, Vec3 } from "./protocol";
 
-export const INK = "#ffc933";
-const HOT = "#fff4cf";
+const ARROW = "#ffd02e";
+const GLOW = "#ffc61c";
+/** The line on a breadboard's white face, or in a wire's black end. */
+const STRIP = "#d58900";
 const RIM = "#14161b";
 /** What has no known current. */
 const UNKNOWN = "#aab3c1";
-/** The line inside a breadboard, where there is no wire to show the colour of. */
-const STRIP = "#c98a12";
 
 /** How much of a wire's line its black end holds, in mm, as `wire-mesh.tsx` draws it. */
 const HELD_MM = 11.5;
-/** Corners around the tube. */
-const SIDES = 10;
-/** A tube's round ends, as how wide and how far past the end each ring is, in radii. */
-const CAPS = [
-  [0, 1],
-  [0.7, 0.7],
-] as const;
-
-/** One texel per link and row, as `current-shaders.ts` reads them. */
+/** One texel per link, as `current-shaders.ts` reads them. */
 export class FlowTexture {
   readonly texture: DataTexture;
   private readonly data: Float32Array;
   constructor(readonly links: number) {
-    this.data = new Float32Array(Math.max(1, links) * 2 * 4);
-    this.texture = new DataTexture(this.data, Math.max(1, links), 2, RGBAFormat, FloatType);
+    this.data = new Float32Array(Math.max(1, links) * 4);
+    this.texture = new DataTexture(this.data, Math.max(1, links), 1, RGBAFormat, FloatType);
   }
-  set(link: number, strong: number, shown: number, way: number, moved: number, gap: number): void {
-    this.data.set([strong, shown, way, moved], link * 4);
-    this.data[(Math.max(1, this.links) + link) * 4] = gap;
+  set(link: number, strong: number, shown: number): void {
+    this.data[link * 4] = strong;
+    this.data[link * 4 + 1] = shown;
   }
   sent(): void {
     this.texture.needsUpdate = true;
   }
 }
 
-/** A tube along each link's line, with rounded ends, all in one geometry. */
-export function tubesOf(course: Course, links: readonly Link[]): BufferGeometry {
-  const data: Record<string, number[]> = { position: [], aOut: [], aWay: [], aTint: [], aCap: [], aAlong: [], aLink: [], aInside: [], aHeld: [] };
+/** A ribbon along each link's line, all in one geometry. Its shader turns it to the eye. */
+export function ribbonsOf(course: Course, links: readonly Link[]): BufferGeometry {
+  const data = { position: [] as number[], aWay: [] as number[], aSide: [] as number[], aLink: [] as number[], aKind: [] as number[], aHeld: [] as number[] };
   const index: number[] = [];
-  const [way, out, over, at, next] = [new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3()];
-  const tint = new Color();
-  for (const [k, line] of course.lines.entries()) {
-    const { points } = line as Line;
+  const [way, next] = [new Vector3(), new Vector3()];
+  for (const [k, { points, at, length }] of course.lines.entries()) {
     if (points.length < 2) continue;
-    const { from, ahead } = course.on[k] as Course["on"][number];
-    tint.set(course.tints[k] ?? STRIP);
-    const inside = links[k]?.kind === "strip" ? 1 : 0;
-    const first = (data.aLink as number[]).length;
+    const kind = links[k]?.kind === "wire" ? 2 : links[k]?.kind === "strip" ? 1 : 0;
     const last = points.length - 1;
-    out.set(0, 0, 0);
-    const rings = [...CAPS.map((cap) => [0, cap[0], -cap[1]] as const), ...points.map((_, n) => [n, 1, 0] as const), ...[...CAPS].reverse().map((cap) => [last, cap[0], cap[1]] as const)];
-    for (const [n, wide, past] of rings) {
-      at.fromArray(points[n] as readonly number[] as number[]);
-      way.fromArray(points[Math.min(n + 1, last)] as readonly number[] as number[]).sub(next.fromArray(points[Math.max(n - 1, 0)] as readonly number[] as number[])).normalize();
-      if (out.lengthSq() === 0) out.set(Math.abs(way.y) > 0.9 ? 1 : 0, Math.abs(way.y) > 0.9 ? 0 : 1, 0);
-      // Carried on from the ring before, so the tube never twists.
-      out.addScaledVector(way, -out.dot(way)).normalize();
-      over.crossVectors(way, out);
-      const run = line.at[n] as number;
-      const along = from + (ahead ? run : line.length - run);
-      for (let side = 0; side < SIDES; side += 1) {
-        const turn = (side / SIDES) * Math.PI * 2;
-        const [c, s] = [Math.cos(turn), Math.sin(turn)];
-        (data.position as number[]).push(at.x, at.y, at.z);
-        (data.aOut as number[]).push(out.x * c + over.x * s, out.y * c + over.y * s, out.z * c + over.z * s);
-        // Along the path, not the link, which may run the other way.
-        (data.aWay as number[]).push(way.x, way.y, way.z);
-        (data.aTint as number[]).push(tint.r, tint.g, tint.b);
-        (data.aCap as number[]).push(wide, past);
-        (data.aAlong as number[]).push(along);
-        (data.aLink as number[]).push(k);
-        (data.aInside as number[]).push(inside);
-        (data.aHeld as number[]).push(links[k]?.kind === "wire" && Math.min(run, line.length - run) > HELD_MM ? 0 : 1);
+    const point = (n: number) => points[Math.min(last, Math.max(0, n))] as Vec3;
+    // Each end is there twice, the second time past the line's end, which is round.
+    for (const [n, past] of [[0, -1], ...points.map((_, n) => [n, 0]), [last, 1]] as [number, number][]) {
+      way.set(...point(n + 1)).sub(next.set(...point(n - 1))).normalize();
+      const run = at[n] as number;
+      const held = kind === 2 && Math.min(run, length - run) > HELD_MM ? 0 : 1;
+      if (past !== -1) {
+        const now = data.aLink.length;
+        index.push(now - 2, now - 1, now, now - 1, now + 1, now);
       }
-    }
-    for (let ring = 0; ring < rings.length - 1; ring += 1) {
-      for (let side = 0; side < SIDES; side += 1) {
-        const [a, b] = [first + ring * SIDES + side, first + ring * SIDES + ((side + 1) % SIDES)];
-        index.push(a, b, a + SIDES, b, b + SIDES, a + SIDES);
+      for (const side of [-1, 1]) {
+        data.position.push(...point(n));
+        data.aWay.push(...way);
+        data.aSide.push(side, past);
+        data.aLink.push(k);
+        data.aKind.push(kind);
+        data.aHeld.push(held);
       }
     }
   }
   const geometry = new BufferGeometry();
-  for (const [name, values] of Object.entries(data)) geometry.setAttribute(name, new Float32BufferAttribute(values, name === "aCap" ? 2 : name === "aAlong" || name === "aLink" || name === "aInside" || name === "aHeld" ? 1 : 3));
+  for (const [name, values] of Object.entries(data)) geometry.setAttribute(name, new Float32BufferAttribute(values, name === "position" || name === "aWay" ? 3 : name === "aSide" ? 2 : 1));
   geometry.setIndex(index);
   return geometry;
 }
 
-/** The order things draw in after the board: what dims it, what lies under a surface, what shows,
- * and what glows. */
-const ORDER = { veil: 20, trace: 30, tube: 31, rim: 32, solid: 33, glow: 34 };
+/** The order things draw in after the board: what lies under a surface, the light, the arrows. */
+const ORDER = { trace: 30, light: 31, solid: 33 };
 
 const still = (mesh: Mesh) => {
   mesh.frustumCulled = false;
@@ -125,62 +95,40 @@ const still = (mesh: Mesh) => {
   return mesh as Mesh<BufferGeometry, ShaderMaterial>;
 };
 
-interface TubeLook {
-  readonly shader: 0 | 1 | 2 | 3;
-  /** Its radius in mm for the least current, and what an ampere adds. */
-  readonly wide: readonly [number, number];
-  /** The least radius, in px. */
-  readonly least: number;
-  readonly glow: boolean;
-  /** How wide its dark edge is, in px. */
-  readonly rim: number;
-}
-
-/** How far under a surface a line may lie and still show through as a faint trace, in mm. A wire
- * lies this deep in its own black ends, and a leg in a small part. */
-const REACH_MM = 3;
-
-/** How each style draws its tube, how much it dims the board, and how much room one repeat of its
- * pattern takes, in mm. */
-export const STYLES: Readonly<Record<CurrentStyle, { readonly tube: TubeLook; readonly dims: number; readonly gap: number }>> = {
-  arrows: { tube: { shader: 0, wide: [0.22, 0.2], least: 0.7, glow: false, rim: 0 }, dims: 0, gap: 24 },
-  light: { tube: { shader: 1, wide: [0.6, 0.55], least: 1.5, glow: true, rim: 0.8 }, dims: 0.3, gap: 30 },
-  stripes: { tube: { shader: 2, wide: [0.62, 1.3], least: 1.9, glow: false, rim: 0.8 }, dims: 0, gap: 5 },
-  path: { tube: { shader: 3, wide: [0.72, 0.8], least: 1.7, glow: false, rim: 1 }, dims: 0.5, gap: 20 },
+/** Each strength: how far a middling current's light reaches beside its wire, in mm and at least in
+ * CSS px, and how bright it is. */
+const LIGHT: Readonly<Record<Exclude<Glow, "none">, { readonly beside: readonly [mm: number, px: number]; readonly show: number }>> = {
+  faint: { beside: [0.45, 1.5], show: 0.6 },
+  middle: { beside: [0.8, 2.6], show: 0.85 },
+  strong: { beside: [1.15, 3.8], show: 1 },
 };
 
-/** The passes of one style's tube over the shared geometry. */
-export function tubePasses(geometry: BufferGeometry, flow: FlowTexture, look: TubeLook): Mesh<BufferGeometry, ShaderMaterial>[] {
-  const pass = (kind: 0 | 1 | 2 | 3) => {
+/** The light of one strength over the shared geometry, and the faint line under a surface. */
+export function lightPasses(geometry: BufferGeometry, flow: FlowTexture, glow: Glow): Mesh<BufferGeometry, ShaderMaterial>[] {
+  return ([0, 1] as const).slice(0, glow === "none" ? 1 : 2).map((pass) => {
+    const { beside, show } = LIGHT[glow === "none" ? "faint" : glow];
     const material = new ShaderMaterial({
-      defines: { STYLE: look.shader, PASS: kind },
+      defines: { PASS: pass },
       uniforms: {
         uFlow: { value: flow.texture },
         uLinks: { value: Math.max(1, flow.links) },
         uHigh: { value: 1 },
-        uWide: { value: look.wide },
-        uLeast: { value: look.least },
-        uMore: { value: kind === 2 ? look.rim : 0 },
-        uScale: { value: kind === 3 ? 2.5 : kind === 0 ? 0.8 : 1 },
-        uReach: { value: kind === 0 ? REACH_MM : 0 },
-        uInk: { value: new Color(look.shader === 0 ? STRIP : INK) },
-        uHot: { value: new Color(HOT) },
-        uRim: { value: new Color(RIM) },
-        uShow: { value: kind === 2 ? 0.85 : 1 },
+        uDense: { value: 1 },
+        uBeside: { value: beside },
+        uInk: { value: new Color(STRIP) },
+        uGlow: { value: new Color(GLOW) },
+        uShow: { value: show },
       },
-      vertexShader: TUBE_VERTEX,
-      fragmentShader: TUBE_FRAGMENT,
+      vertexShader: LIGHT_VERTEX,
+      fragmentShader: LIGHT_FRAGMENT,
       transparent: true,
-      depthWrite: kind === 1,
-      side: kind === 2 ? BackSide : FrontSide,
-      blending: kind === 3 ? AdditiveBlending : NormalBlending,
+      depthWrite: false,
+      side: DoubleSide,
     });
     const mesh = still(new Mesh(geometry, material));
-    mesh.renderOrder = [ORDER.trace, ORDER.tube, ORDER.rim, ORDER.glow][kind] as number;
+    mesh.renderOrder = pass === 0 ? ORDER.trace : ORDER.light;
     return mesh;
-  };
-  if (look.shader === 0) return [pass(0)];
-  return [pass(0), pass(1), ...(look.rim > 0 ? [pass(2)] : []), ...(look.glow ? [pass(3)] : [])];
+  });
 }
 
 /** Many copies of one small solid with a dark edge, and a faint trace of each that lies just under
@@ -212,14 +160,13 @@ export class Solids {
       const material = new ShaderMaterial({
         uniforms: {
           uHigh: { value: 1 },
+          uDense: { value: 1 },
           uLeast: { value: arrow ? 2.9 : 2 },
           uMore: { value: pass === "rim" ? 1.1 : 0 },
-          uReach: { value: pass === "trace" ? REACH_MM : 0 },
-          uInk: { value: new Color(pass === "rim" ? RIM : arrow ? INK : UNKNOWN) },
+          uReach: { value: pass === "trace" ? 3 : 0 },
+          uInk: { value: new Color(pass === "rim" ? RIM : arrow ? ARROW : UNKNOWN) },
           uShow: { value: pass === "trace" ? 0.4 : 1 },
           uFlat: { value: pass === "solid" ? 0 : 1 },
-          uFlow: { value: null },
-          uLinks: { value: 1 },
         },
         vertexShader: SOLID_VERTEX,
         fragmentShader: SOLID_FRAGMENT,
@@ -253,25 +200,4 @@ export class Solids {
     this.geometry.dispose();
     for (const { material } of this.meshes) material.dispose();
   }
-}
-
-/** A sheet over the whole picture in the stage's colour. What draws after it stays bright, and
- * the board under it is a little quieter. */
-export function veilOf(colour: string, dims: number): Mesh<BufferGeometry, ShaderMaterial> {
-  const mesh = still(
-    new Mesh(
-      new PlaneGeometry(2, 2),
-      new ShaderMaterial({
-        uniforms: { uColour: { value: new Color(colour) }, uDims: { value: dims } },
-        vertexShader: "void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }",
-        fragmentShader: "uniform vec3 uColour; uniform float uDims; void main() { gl_FragColor = vec4(uColour, uDims);\n#include <colorspace_fragment>\n}",
-        transparent: true,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    ),
-  );
-  mesh.renderOrder = ORDER.veil;
-  mesh.visible = dims > 0;
-  return mesh;
 }

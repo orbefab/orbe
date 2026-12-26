@@ -1,6 +1,6 @@
 // The current over the board: which way it goes, how much of it there is, and its numbers, all in
-// one view. A style says how the way and the amount are drawn. Every mark is a solid in the
-// scene, so a part in front of it covers it, and one that lies just under a surface, such as in a
+// one view. Arrows run along each path, and a quiet light on the path shows all of it at a glance.
+// Every mark is a solid in the scene, so a part in front of it covers it, and one that lies just under a surface, such as in a
 // wire's black end, shows through as a faint trace. A wire whose current is not known wears three
 // still, grey dots, and one with none wears nothing.
 
@@ -8,8 +8,8 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Box3, Mesh, type Object3D, Vector3 } from "three";
 import { along, type Course, courseOf } from "./current-course";
-import { type CurrentStyle, type Flows, type Line, strength } from "./current-flow";
-import { FlowTexture, Solids, STYLES, tubePasses, tubesOf, veilOf } from "./current-marks";
+import { type Flows, type Glow, type Line, strength } from "./current-flow";
+import { FlowTexture, lightPasses, Solids, ribbonsOf } from "./current-marks";
 import { hiddenAt, type NumberNode, Numbers } from "./current-numbers";
 import { tagOf } from "./draw";
 import type { FrameMessage, SceneMessage } from "./protocol";
@@ -20,6 +20,8 @@ const FAST_MM_S = 60;
 /** Nothing moves on by more than this share of its gap in one drawn frame, so it never seems to
  * run backwards on a slow computer. */
 const MOST_SHARE = 0.3;
+/** How far apart the arrows run, in mm. */
+const GAP_MM = 24;
 /** An arrow grows in and out over this much of a path's two ends, in mm. */
 const FADE_MM = 2.5;
 /** How fast a mark follows its current, as a share of the way in a second. */
@@ -69,18 +71,15 @@ const solidsIn = (scene: Object3D) => scene.children.filter((child) => child.nam
 export function CurrentLayer({
   scene,
   flows,
-  style,
+  glow,
   frame,
-  colour,
   numbers,
   onRead,
 }: {
   scene: SceneMessage;
   flows: Flows;
-  style: CurrentStyle;
+  glow: Glow;
   frame: RefObject<FrameMessage | null>;
-  /** The stage's colour, which a style dims the board with. */
-  colour: string;
   /** Where the numbers are drawn, one node for each there may be. */
   numbers: RefObject<(NumberNode | null)[]>;
   onRead: (read: CurrentRead | null) => void;
@@ -90,7 +89,7 @@ export function CurrentLayer({
   const [course, setCourse] = useState<Course | null>(null);
   useLayoutEffect(() => setCourse(courseOf(scene, facesOf(world, boardsOf(scene)))), [scene, world]);
 
-  const shared = useMemo(() => (course === null ? null : { geometry: tubesOf(course, flows.links), flow: new FlowTexture(course.lines.length), shown: new Float64Array(course.lines.length), strong: new Float64Array(course.lines.length), phases: new Float64Array(course.paths.length) }), [course]);
+  const shared = useMemo(() => (course === null ? null : { geometry: ribbonsOf(course, flows.links), flow: new FlowTexture(course.lines.length), shown: new Float64Array(course.lines.length), strong: new Float64Array(course.lines.length), phases: new Float64Array(course.paths.length) }), [course]);
   useEffect(
     () => () => {
       shared?.geometry.dispose();
@@ -99,22 +98,17 @@ export function CurrentLayer({
     [shared],
   );
   const still = useMemo(lessMotion, []);
-  // Light that stands still hardly says its way, so each drop then has an arrow at its front.
-  const pointed = style === "arrows" || (style === "light" && still);
   const parts = useMemo(() => {
     if (course === null || shared === null) return null;
-    const { tube, dims, gap } = STYLES[style];
-    const arrows = course.paths.reduce((sum, path) => sum + Math.ceil(path.length / gap) + 2, 0);
-    return { tubes: tubePasses(shared.geometry, shared.flow, tube), veil: veilOf(colour, dims), arrows: new Solids("arrow", pointed ? arrows : 0), dots: new Solids("dot", course.lines.length * 3) };
-  }, [colour, course, pointed, shared, style]);
+    const arrows = course.paths.reduce((sum, path) => sum + Math.ceil(path.length / GAP_MM) + 2, 0);
+    return { light: lightPasses(shared.geometry, shared.flow, glow), arrows: new Solids("arrow", arrows), dots: new Solids("dot", course.lines.length * 3) };
+  }, [course, glow, shared]);
   useEffect(
     () => () => {
       if (parts === null) return;
-      for (const { material } of parts.tubes) material.dispose();
+      for (const { material } of parts.light) material.dispose();
       parts.arrows.dispose();
       parts.dots.dispose();
-      parts.veil.geometry.dispose();
-      parts.veil.material.dispose();
     },
     [parts],
   );
@@ -152,16 +146,18 @@ export function CurrentLayer({
     if (course === null || shared === null || parts === null || labels === null) return;
     const { flow, shown, strong, phases } = shared;
     const { at, way, a, b } = spots;
-    const { gap: room } = STYLES[style];
-    const high = size.height * gl.getPixelRatio();
-    for (const { material } of [...parts.tubes, ...parts.arrows.meshes, ...parts.dots.meshes]) (material.uniforms.uHigh as { value: number }).value = high;
+    const dense = gl.getPixelRatio();
+    for (const { material } of [...parts.light, ...parts.arrows.meshes, ...parts.dots.meshes]) {
+      (material.uniforms.uHigh as { value: number }).value = size.height * dense;
+      (material.uniforms.uDense as { value: number }).value = dense;
+    }
     const runs = frame.current?.state !== "paused" && !still;
     const follow = Math.min(1, seconds * FOLLOW);
     parts.arrows.start();
     parts.dots.start();
     for (const [p, path] of course.paths.entries()) {
-      // A whole number of arrows or drops, so a short path has one too.
-      const gap = style === "arrows" || style === "light" ? path.length / Math.max(1, Math.round(path.length / room)) : room;
+      // A whole number of arrows, so a short path has one too.
+      const gap = path.length / Math.max(1, Math.round(path.length / GAP_MM));
       // The whole path is one current, so its first link that has one moves all of it.
       const lead = path.steps.find(({ link }) => ["flows", "bursts"].includes(flows.state(link)));
       const goes = lead === undefined ? 1 : (flows.mean[lead.link] as number) > 0 === lead.ahead ? 1 : -1;
@@ -179,7 +175,7 @@ export function CurrentLayer({
         const target = flowing ? strength(mean) : 0;
         shown[link] = (shown[link] as number) + ((flowing ? 1 : 0) - (shown[link] as number)) * follow;
         if (flowing) strong[link] = (shown[link] as number) < 0.2 ? target : (strong[link] as number) + (target - (strong[link] as number)) * follow;
-        flow.set(link, strong[link] as number, shown[link] as number, goes, phase, gap);
+        flow.set(link, strong[link] as number, shown[link] as number);
         if (state === "splits" || state === "data" || state === "swings") {
           // A strip or a leg on such a net says no more than its wire does.
           if (flows.links[link]?.kind !== "wire") continue;
@@ -189,7 +185,7 @@ export function CurrentLayer({
           }
           continue;
         }
-        if (!pointed || !flowing) continue;
+        if (!flowing) continue;
         // `run` is how far the arrow is from where the current enters the path.
         const start = goes > 0 ? from : path.length - from - line.length;
         for (let n = Math.ceil((start - phase) / gap); n * gap + phase < start + line.length; n += 1) {
@@ -249,7 +245,7 @@ export function CurrentLayer({
 
   return (
     <group name="stage-current">
-      {parts === null ? null : [...parts.tubes, ...parts.arrows.meshes, ...parts.dots.meshes, parts.veil].map((mesh) => <primitive key={mesh.uuid} object={mesh} />)}
+      {parts === null ? null : [...parts.light, ...parts.arrows.meshes, ...parts.dots.meshes].map((mesh) => <primitive key={mesh.uuid} object={mesh} />)}
     </group>
   );
 }

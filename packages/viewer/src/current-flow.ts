@@ -4,13 +4,13 @@
 
 import type { CurrentsNow, Link, Vec3 } from "./protocol";
 
-/** How the page draws the current. Each says the way, the amount and the numbers. */
-export type CurrentStyle = "arrows" | "light" | "stripes" | "path";
-export const CURRENT_STYLES: readonly CurrentStyle[] = ["arrows", "light", "stripes", "path"];
+/** How much light runs along the path under the arrows. */
+export type Glow = "none" | "faint" | "middle" | "strong";
+export const GLOWS: readonly Glow[] = ["none", "faint", "middle", "strong"];
 
-/** The least current a style draws, in amperes. An input pin leaks less than this. */
+/** The least current the page draws, in amperes. An input pin leaks less than this. */
 export const LEAST_A = 2e-6;
-/** The current the styles draw largest, in amperes. */
+/** The current the page draws largest, in amperes. */
 const MOST_A = 1;
 /** The shown current is the mean over at least this much simulated time, or this much on the wall
  * when the session runs slower. A lamp dimmed 490 times a second reads steady, and in slow motion

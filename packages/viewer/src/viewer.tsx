@@ -22,7 +22,7 @@ import {
 } from "react";
 import { X } from "lucide-react";
 import { ClosedCard } from "./closed";
-import { type CurrentStyle, Flows } from "./current-flow";
+import { Flows, type Glow } from "./current-flow";
 import { CurrentLayer, type CurrentRead } from "./current-layer";
 import { CurrentNote, CurrentNumbers, CurrentWords } from "./current-note";
 import type { NumberNode } from "./current-numbers";
@@ -622,7 +622,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const [seeThrough, setSeeThrough] = useState(true);
   /** The current shows over the board, which it does once a person turns it on. */
   const [current, setCurrent] = useState(false);
-  const [style, setStyle] = useState<CurrentStyle>("light");
+  const [glow, setGlow] = useState<Glow>("middle");
   const [read, setRead] = useState<CurrentRead | null>(null);
   const flows = useMemo(() => new Flows(scene?.channels.currents ?? []), [scene, current]);
   const flowsNow = useRef(flows);
@@ -1011,7 +1011,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
                 chosen={known}
                 claim={claim}
                 colours={stage}
-                current={showing ? <CurrentLayer colour={stage.background} flows={flows} frame={frame} numbers={numbers} onRead={setRead} scene={scene} style={style} /> : null}
+                current={showing ? <CurrentLayer flows={flows} frame={frame} glow={glow} numbers={numbers} onRead={setRead} scene={scene} /> : null}
                 first={holding ?? null}
                 frame={frame}
                 hover={hover}
@@ -1075,7 +1075,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           waiting={waiting}
           unread={unread}
           view={view}
-          note={current ? <CurrentNote end={() => setCurrent(false)} flows={flows} setStyle={setStyle} style={style} /> : null}
+          note={current ? <CurrentNote end={() => setCurrent(false)} flows={flows} glow={glow} setGlow={setGlow} /> : null}
         />
       ) : closed === null ? (
         <Overlay
