@@ -1,6 +1,6 @@
 //! The fixture scenes read into the netlists investigation 4 measured.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

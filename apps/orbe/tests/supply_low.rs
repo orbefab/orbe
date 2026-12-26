@@ -2,9 +2,7 @@
 //! clock-dependent ATmega328P minimum, ATmega328P reset current at t=0, SK6812 3.7 V minimum,
 //! and a composite part's `accept`.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 use std::path::Path;

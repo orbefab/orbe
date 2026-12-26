@@ -1,9 +1,7 @@
 //! `orbe test` on the first target: each live command's reply as text and as JSON, each error
 //! code, and how a failing test reports.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 

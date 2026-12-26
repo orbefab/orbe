@@ -1,9 +1,7 @@
 //! The build verdict end to end: what an `accept` entry covers, what `orbe check` and
 //! `orbe test` count, and the test record `orbe sheet` reads.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 

@@ -1,9 +1,8 @@
 //! How `orbe test` finds a test's project, refuses what it cannot run, and exits, and how a
 //! refusal reads: a failed `open`, a step past the stop, a ref with nothing to read.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
+use crate::registry_env;
 
 use std::fs;
 

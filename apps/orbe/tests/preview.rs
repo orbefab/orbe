@@ -3,8 +3,7 @@
 //! build, which a release ships, refuses the same scene. A feature's launch PR keeps its run
 //! here, without the `cfg`, and drops its refusal.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 #[path = "preview/esp32.rs"]
 mod esp32;
 

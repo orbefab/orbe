@@ -1,7 +1,7 @@
 //! Each folder in `blocks/` is a Block: a `block.jsonc` that names it, and a scene that reads
 //! with the catalog alone and finds its firmware and tests inside the folder.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

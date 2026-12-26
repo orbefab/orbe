@@ -1,7 +1,7 @@
 //! Parts plugged into a breadboard: where they sit, which holes the strips join, and that a
 //! circuit on a breadboard is the circuit it is wired directly.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::fs;

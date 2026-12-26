@@ -7,10 +7,8 @@ use std::process::Command;
 use orbe_scene::{Files, PlugPart, breadboard_line};
 use serde_json::Value;
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::common;
+use crate::registry_env;
 
 fn orbe(args: &[&str]) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_orbe"));

@@ -1,9 +1,7 @@
 //! `orbe check` and `orbe add` on a project built from the reader's fixture.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::common;
+use crate::registry_env;
 
 use std::fs;
 use std::path::{Path, PathBuf};

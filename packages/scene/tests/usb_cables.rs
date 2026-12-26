@@ -3,7 +3,7 @@
 //! mouth, and lint takes the plug inside its socket as no overlap while it still reports
 //! the cable running through another part.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::Path;
