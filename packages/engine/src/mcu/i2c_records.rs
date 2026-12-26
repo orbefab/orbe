@@ -213,8 +213,9 @@ struct Feed {
 impl Feed {
     /// `chip`'s watch of the line, and a form that is above 0 while the line would rise past the
     /// watch's threshold with its rail at what the regulator's input gives, however high the
-    /// pull-ups alone hold it. A regulator passes no current back, so its input tells what feeds
-    /// it.
+    /// pull-ups alone hold it. Its input tells what feeds it. Back through the regulator's own
+    /// diode the rail lifts an unfed input too, but only to a diode drop under itself, and
+    /// `drop` comes off that again.
     fn lifts(&self, chip: &Chip) -> Option<(usize, Signal)> {
         let line = Node::from(self.line);
         let on = |&(node, _): &(Node, f64)| node == line;
