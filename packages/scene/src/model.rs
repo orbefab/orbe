@@ -67,7 +67,7 @@ const SCREEN_KINDS: &[&str] = &[
 ];
 /// The engine kinds whose glass carries readable character lines and a backlight.
 const TEXT_KINDS: [&str; 2] = ["hd44780_i2c", "hd44780"];
-const WIRE_KINDS: &[&str] = &["jumper", "trace", "contact"];
+const WIRE_KINDS: &[&str] = &["jumper", "trace", "contact", "under", "bridge"];
 /// Meter, the longest wire a hint may give.
 const MAX_WIRE_M: f64 = 10.0;
 /// A live session's stop, investigation 1's 2-hour cap.
@@ -101,6 +101,8 @@ pub(crate) struct Instance {
     pub(crate) accept: Vec<Accept>,
     /// Where `accept` is, when the instance has one.
     pub(crate) accept_span: Option<Span>,
+    /// The holes of a solder board whose copper is cut, each with where the scene names it.
+    pub(crate) cuts: Vec<(String, Span)>,
 }
 
 /// The param a child's value passes down, when it is `{ "param": "<name>" }`.
@@ -282,6 +284,11 @@ pub(crate) struct Holes {
     pub(crate) strips: Vec<Vec<String>>,
     /// Farad each strip a net reaches adds to the edge check's wiring allowance.
     pub(crate) wiring: f64,
+    /// Legs go through the board and are soldered to copper below, as on a hole board or a
+    /// printed circuit board. Any number of wires may end on one joint.
+    pub(crate) solder: bool,
+    /// What the board's design calls a pad, such as `K` for `D1_1`, when its file says.
+    pub(crate) functions: BTreeMap<String, String>,
 }
 
 /// One warning accepted on one pin, part or quantity, with a reason: on a composite part, a
@@ -438,6 +445,16 @@ pub(crate) struct Plug {
     pub(crate) hole: Ref,
     /// The turn about Z, in degrees.
     pub(crate) turn: f64,
+    /// How the part meets a footprint's pads. `None` when `on` names one hole.
+    pub(crate) pads: Option<Pads>,
+}
+
+/// How a part's leads meet the pads of a footprint.
+pub(crate) enum Pads {
+    /// `"on": "pcb.R1"`: lead 1 to pad `R1_1`, lead 2 to `R1_2`.
+    Numbers,
+    /// `"on": { "anode": "pcb.D1_2", "cathode": "pcb.D1_1" }`: each pin to the pad it names.
+    Named(Vec<(String, Span, Ref)>),
 }
 
 pub(crate) struct Scene {
@@ -930,6 +947,7 @@ fn decode_instances(node: &Node, out: &mut Findings) -> Vec<Instance> {
             not_simulated: None,
             accept: Vec::new(),
             accept_span: None,
+            cuts: Vec::new(),
         };
         for field in fields {
             match field.key.as_str() {
@@ -953,6 +971,7 @@ fn decode_instances(node: &Node, out: &mut Findings) -> Vec<Instance> {
                     instance.accept = decode_accept(&field.value, true, out);
                     instance.accept_span = Some(field.key_span);
                 }
+                "cuts" => instance.cuts = crate::solder::decode_cuts(&field.value, out),
                 _ => instance.params.push(field.clone()),
             }
         }
@@ -1165,7 +1184,7 @@ fn decode_wire_hint(hint: &Node, out: &mut Findings) -> (&'static str, Option<f6
                     prop.value.span,
                     format!("`{written}` is not a wire kind"),
                     format!(
-                        "{}the kinds are jumper, trace and contact",
+                        "{}the kinds are jumper, trace, contact, under and bridge",
                         did_you_mean(written, WIRE_KINDS.iter().copied(), "")
                     ),
                 ),
@@ -1552,6 +1571,49 @@ fn decode_on(name: &str, placement: &Node, on: &Prop, out: &mut Findings) -> Opt
         );
         return None;
     }
+    let turn_about_z = || {
+        let angles = placement.get("rotate").and_then(Node::items);
+        let angle = angles.and_then(|angles| angles.get(2)).and_then(Node::number);
+        angle.unwrap_or(0.0)
+    };
+    if on.value.str().is_some() {
+        let hole = decode_ref(&on.value, out)?;
+        if hole.segs.len() != 2 {
+            out.push(
+                Code::Layout,
+                on.value.span,
+                format!("`{}` is not a footprint", hole.text),
+                "name a board and a footprint on it, such as \"pcb.R1\"".into(),
+            );
+            return None;
+        }
+        return Some(Plug {
+            name: name.to_string(),
+            span: on.value.span,
+            pin: String::new(),
+            pin_span: on.value.span,
+            hole,
+            turn: turn_about_z(),
+            pads: Some(Pads::Numbers),
+        });
+    }
+    if let Some(props) = on.value.props().filter(|p| p.len() > 1) {
+        let mut named = Vec::new();
+        for prop in props {
+            let hole = decode_ref(&prop.value, out).filter(|hole| hole.segs.len() == 2)?;
+            named.push((prop.key.clone(), prop.key_span, hole));
+        }
+        let (pin, pin_span, hole) = named[0].clone();
+        return Some(Plug {
+            name: name.to_string(),
+            span: on.value.span,
+            pin,
+            pin_span,
+            hole,
+            turn: turn_about_z(),
+            pads: Some(Pads::Named(named)),
+        });
+    }
     let entries = on.value.props().filter(|p| p.len() == 1);
     let Some([entry]) = entries else {
         out.push(
@@ -1600,6 +1662,7 @@ fn decode_on(name: &str, placement: &Node, on: &Prop, out: &mut Findings) -> Opt
         pin_span: entry.key_span,
         hole,
         turn,
+        pads: None,
     })
 }
 
@@ -1628,6 +1691,12 @@ fn decode_holes(node: &Node) -> Holes {
             .and_then(Node::number)
             .filter(|farads| farads.is_finite() && *farads >= 0.0)
             .unwrap_or(0.0),
+        solder: node.get("solder").and_then(Node::bool).unwrap_or(false),
+        functions: (node.get("functions").and_then(Node::props))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|p| Some((p.key.clone(), p.value.str()?.to_string())))
+            .collect(),
     }
 }
 

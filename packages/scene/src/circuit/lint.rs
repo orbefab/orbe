@@ -41,7 +41,7 @@ const CHIP_RULES: [fn(&Scope, &mut Findings); 1] = [floating];
 /// The rules whose warnings a test judges, a build problem or an orbe limit, which every read
 /// of a scene runs, so `orbe check` and `orbe test` see them as `orbe lint` does. They read no
 /// layout.
-const JUDGED_RULES: [fn(&Scope, &mut Findings); 3] = [shorted, no_model, unpowered];
+const JUDGED_RULES: [fn(&Scope, &mut Findings); 4] = [shorted, footprint, no_model, unpowered];
 
 /// [`JUDGED_RULES`] that read the chips' models, which wait for a missing firmware as
 /// [`CHIP_RULES`] do.
@@ -495,17 +495,17 @@ fn shorted(s: &Scope, out: &mut Findings) {
             }
         }
         for ((board, strip), contacts) in strips {
+            if s.circuit.printed(board) {
+                continue;
+            }
             let mut pins: Vec<&str> = contacts.iter().map(|c| c.shown.as_str()).collect();
             pins.dedup();
             if pins.len() < 2 {
                 continue;
             }
             let board = s.circuit.insts[board].dotted();
-            let holes = s
-                .circuit
-                .part(s.circuit.insts[ROOT].children[&board])
-                .and_then(|p| p.holes.as_ref())
-                .map(|h| &h.strips[strip]);
+            let board_id = s.circuit.insts[ROOT].children[&board];
+            let holes = s.circuit.strips(board_id).get(strip);
             let span = holes.map_or_else(
                 || board.clone(),
                 |h| crate::holes::strip_text(h, &format!("{board}.")),
@@ -524,7 +524,31 @@ fn shorted(s: &Scope, out: &mut Findings) {
                     "{} sit in one strip, {span}, so the strip shorts them",
                     and_list(&shown.iter().map(String::as_str).collect::<Vec<_>>())
                 ),
-                seated.parted.clone().unwrap_or_default(),
+                if s.circuit.solders(board_id) {
+                    "cut the strip between them, with \"cuts\" on the board, or turn the part".into()
+                } else {
+                    seated.parted.clone().unwrap_or_default()
+                },
+                refs.into_iter().collect(),
+            );
+        }
+    }
+}
+
+/// A part that does not match the footprint it is soldered on.
+fn footprint(s: &Scope, out: &mut Findings) {
+    for &(instance, id, _) in &s.tops {
+        for (message, hint) in s.circuit.seated.get(&id).iter().flat_map(|s| &s.doubts) {
+            let mut refs = BTreeSet::new();
+            s.circuit.engine_parts_under(id, &mut refs);
+            if refs.is_empty() {
+                refs.insert(format!("#{}", s.circuit.insts[id].flat()));
+            }
+            out.push_about(
+                Code::Lint(Lint::Footprint),
+                instance.name_span,
+                message.clone(),
+                hint.clone(),
                 refs.into_iter().collect(),
             );
         }

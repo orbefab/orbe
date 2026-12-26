@@ -305,6 +305,8 @@ const HOLES: Shape = Shape::Obj(
         ("wiring", VALUE),
         ("strips", Shape::List(&Shape::List(&Shape::Str))),
         ("rails", Shape::Map(&Shape::Word(&["+", "-"]))),
+        ("solder", Shape::Bool),
+        ("functions", Shape::Map(&Shape::Str)),
     ],
 );
 

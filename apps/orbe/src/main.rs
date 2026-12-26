@@ -31,6 +31,7 @@ macro_rules! eprintln {
     ($($arg:tt)*) => { $crate::out::stderr(&format!("{}\n", format_args!($($arg)*))) };
 }
 
+mod board;
 mod count;
 mod diff;
 mod draw;
@@ -336,6 +337,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Makes a hole board or reads a KiCad board as a part, and lists what a scene solders.
+    #[command(display_order = 22)]
+    Board {
+        #[command(subcommand)]
+        command: board::BoardCommand,
+    },
     /// Builds registries of parts and Blocks.
     #[command(display_order = 24)]
     Registry {
@@ -602,6 +609,7 @@ fn run() -> ExitCode {
                 pictures.as_deref(),
                 out.as_deref(),
             ),
+            Command::Board { command } => board::board(command),
             Command::Add {
                 ids,
                 dir,

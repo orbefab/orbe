@@ -57,6 +57,8 @@ pub(super) struct Seated {
     /// When two of the part's pins sit in one strip, the hint that parts them.
     pub(super) parted: Option<String>,
     pub(super) contacts: Vec<Contact>,
+    /// What looks wrong about how it meets its footprint, each with a hint.
+    pub(super) doubts: Vec<(String, String)>,
 }
 
 /// One leg in one hole.
@@ -81,13 +83,15 @@ pub(super) struct Hole {
     pub(super) strip: Option<usize>,
 }
 
-struct Leg {
+pub(super) struct Leg {
     /// In the plugged part's frame.
-    tip: [f64; 3],
-    pin_key: usize,
-    lead: u64,
-    leaf: String,
-    shown: String,
+    pub(super) tip: [f64; 3],
+    pub(super) pin_key: usize,
+    pub(super) lead: u64,
+    pub(super) leaf: String,
+    pub(super) shown: String,
+    /// A leg that points down, which goes into a hole.
+    pub(super) down: bool,
 }
 
 impl Leg {
@@ -351,7 +355,11 @@ impl Circuit<'_> {
         let mut trees: BTreeMap<FileId, Value> = BTreeMap::new();
         let mut taken: BTreeMap<usize, String> = BTreeMap::new();
         for plug in &scene.plugs {
-            let Some(seated) = self.seat(plug, &mut trees, &mut taken) else {
+            let seated = match &plug.pads {
+                Some(pads) => self.seat_pads(plug, pads, &mut trees, &mut taken),
+                None => self.seat(plug, &mut trees, &mut taken),
+            };
+            let Some(seated) = seated else {
                 continue;
             };
             let inst = self.insts[ROOT].children[&plug.name];
@@ -611,8 +619,9 @@ impl Circuit<'_> {
         }
         let parted = fit.shorts(&legs).then(|| hint(&remedy()));
         let shift = fit.shift;
+        let through = holes.solder;
         let deepest = legs.iter().map(|l| -l.tip[2]).fold(0.0, f64::max);
-        let rise = (deepest - holes.depth).max(0.0);
+        let rise = if through { 0.0 } else { (deepest - holes.depth).max(0.0) };
         let local = [shift[0], shift[1], first_hole.at[2] + rise];
         let board_turn = rotation([0.0, 0.0, board_at.rotate[2]]);
         let moved = turn(&board_turn, local);
@@ -623,6 +632,7 @@ impl Circuit<'_> {
                 rotate: [0.0, 0.0, round(half_turns(board_at.rotate[2] + plug.turn))],
             },
             parted,
+            doubts: Vec::new(),
             contacts: contacts
                 .into_iter()
                 .map(|(key, who, contact)| {
@@ -671,10 +681,7 @@ impl Circuit<'_> {
             .filter(|a| a["kind"] == "socket")
             .filter_map(|a| Some((a["lead"].as_u64()?, three(&a["at"])?)))
             .collect();
-        let strips: BTreeMap<&str, usize> = part
-            .holes
-            .iter()
-            .flat_map(|h| h.strips.iter().enumerate())
+        let strips: BTreeMap<&str, usize> = (self.strips(board).iter().enumerate())
             .flat_map(|(index, strip)| strip.iter().map(move |hole| (hole.as_str(), index)))
             .collect();
         let tree = self.part_tree(part);
@@ -701,7 +708,7 @@ impl Circuit<'_> {
         }
     }
 
-    fn part_tree(&self, part: &Part) -> Value {
+    pub(super) fn part_tree(&self, part: &Part) -> Value {
         let mut quiet = crate::diagnostic::Findings::default();
         syntax::parse(&self.project.sources, part.file, &mut quiet)
             .map_or(Value::Null, |n| n.to_value())
@@ -710,6 +717,16 @@ impl Circuit<'_> {
     /// Every leg under `inst` that points down once placed, in `inst`'s frame: the leg anchors of
     /// its own part and of each child at any depth, placed by each parent's `layout`.
     fn legs(&self, inst: usize, trees: &mut BTreeMap<FileId, Value>) -> Vec<Leg> {
+        self.leads(inst, trees, false)
+    }
+
+    /// [`Circuit::legs`], and with `pads` every pad a part is soldered by too.
+    pub(super) fn leads(
+        &self,
+        inst: usize,
+        trees: &mut BTreeMap<FileId, Value>,
+        pads: bool,
+    ) -> Vec<Leg> {
         let parents = self.parents();
         let mut legs = Vec::new();
         let identity = rotation([0.0; 3]);
@@ -718,7 +735,8 @@ impl Circuit<'_> {
             let Some(part) = self.part(at) else { continue };
             let tree = self.tree(trees, part.file);
             for anchor in self.anchors_of(part) {
-                if anchor["kind"] != "leg" {
+                let pad = pads && anchor["kind"] == "pad";
+                if anchor["kind"] != "leg" && !pad {
                     continue;
                 }
                 let (Some(lead), Some(tip), Some(axis)) = (
@@ -728,7 +746,8 @@ impl Circuit<'_> {
                 ) else {
                     continue;
                 };
-                if turn(&frame, axis)[2] > DOWN {
+                let down = turn(&frame, axis)[2] <= DOWN && !pad;
+                if !down && !pads {
                     continue;
                 }
                 let Some(pin) = part.pins.iter().find(|p| {
@@ -741,13 +760,14 @@ impl Circuit<'_> {
                 };
                 let t = turn(&frame, tip);
                 let tip = [origin[0] + t[0], origin[1] + t[1], origin[2] + t[2]];
-                if tip[2] > ABOVE_BOARD_MM {
+                if tip[2] > ABOVE_BOARD_MM && !pads {
                     continue;
                 }
                 legs.push(Leg {
                     tip,
                     pin_key: self.keys[&(at, pin.name.clone())],
                     lead,
+                    down,
                     leaf: format!("{}.{}", self.insts[at].dotted(), pin.name),
                     shown: self
                         .hover(&parents, at, &pin.name)

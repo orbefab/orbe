@@ -20,6 +20,7 @@ mod facts;
 mod files;
 mod glb;
 mod holes;
+mod solder;
 mod listed;
 mod mechanics;
 mod model;
@@ -53,7 +54,7 @@ pub use circuit::{
     Amount, Controls, EnginePart, FilePath, Full, Hand, Instance, Joint, JointBy, Layout,
     LayoutJoint, LayoutKeepout, LayoutMount, LayoutPart, MadeUp, MapAccept, MapParam, MapPart,
     Model, MountedOn, Netlist, PartData, PinWhy, Placement, Pose, Press, Reading, Readings, RefMap,
-    View, Wire,
+    Solder, View, Wire, solder_list,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
 pub use facts::{

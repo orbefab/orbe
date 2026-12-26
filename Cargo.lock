@@ -931,6 +931,7 @@ dependencies = [
  "ctrlc",
  "httparse",
  "jsonc-parser",
+ "orbe-board",
  "orbe-registry",
  "orbe-render",
  "orbe-scene",
@@ -948,6 +949,13 @@ dependencies = [
 [[package]]
 name = "orbe-avr"
 version = "1.0.0"
+
+[[package]]
+name = "orbe-board"
+version = "1.0.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "orbe-crypto"

@@ -30,6 +30,7 @@ pub(crate) use lint::NEED_FIRMWARE;
 mod map;
 mod mate;
 mod mount;
+mod pads;
 mod part_files;
 mod plug;
 mod supply;
@@ -39,6 +40,7 @@ pub(crate) use layout::LayoutFail;
 pub use layout::{Layout, LayoutJoint, LayoutKeepout, LayoutMount, LayoutPart};
 pub use map::{Amount, EnginePart, MapAccept, MapParam, MapPart, Reading, RefMap};
 pub use mount::Pose;
+pub use pads::{Solder, solder_list};
 pub use view::{
     Controls, Full, Hand, Instance, Joint, JointBy, Model, MountedOn, PartData, PinWhy, Placement,
     Press, Readings, View, Wire,
@@ -181,6 +183,8 @@ struct Circuit<'p> {
     /// plug, a mate, a mount or a scene wire joins it to anything else. An `accept` entry on a
     /// pin covers that net, never what the scene wires to it.
     joined_inside: Vec<usize>,
+    /// The copper of each board the scene cuts, by its instance.
+    cut_strips: BTreeMap<usize, Vec<Vec<String>>>,
 }
 
 /// What [`Circuit::args`] gives an instance, field by field of [`Inst`].
@@ -379,10 +383,12 @@ pub(crate) fn compile(
         *paths = circuit.file_paths();
     }
     circuit.make_pins();
+    circuit.cut_copper();
     circuit.join_inside();
     circuit.plug();
     circuit.mount();
     circuit.mate();
+    circuit.join_solder(scene);
     circuit.check_scene_wires(scene);
     circuit.apply_models();
     let mut nets = circuit.name_nets(scene);
@@ -492,10 +498,12 @@ fn read_far<'p>(project: &'p Project<'p>, out: &'p mut Findings) -> Circuit<'p> 
     let mut circuit = Circuit::new(project, out);
     circuit.instantiate(ROOT, Owner::Scene);
     circuit.make_pins();
+    circuit.cut_copper();
     circuit.join_inside();
     circuit.plug();
     circuit.mount();
     circuit.mate();
+    circuit.join_solder(&project.scene);
     circuit.check_scene_wires(&project.scene);
     circuit
 }
@@ -576,6 +584,7 @@ impl<'p> Circuit<'p> {
             past_firmware: false,
             without_firmware: BTreeSet::new(),
             joined_inside: Vec::new(),
+            cut_strips: BTreeMap::new(),
         }
     }
 
@@ -971,7 +980,7 @@ impl<'p> Circuit<'p> {
                     self.union(a, b);
                 }
             }
-            for strip in part.holes.iter().flat_map(|h| &h.strips) {
+            for strip in self.strips(inst).to_vec() {
                 let keys: Vec<usize> = strip
                     .iter()
                     .filter_map(|hole| self.keys.get(&(inst, hole.clone())).copied())
@@ -1024,7 +1033,8 @@ impl<'p> Circuit<'p> {
                 continue;
             };
             let name = &self.pins[key].name;
-            let Some(strip) = (board.strips.iter()).position(|strip| strip.contains(name)) else {
+            let Some(strip) = (self.strips(inst).iter()).position(|strip| strip.contains(name))
+            else {
                 continue;
             };
             if board.wiring <= 0.0 || !strips.insert((inst, strip)) {
@@ -1198,10 +1208,8 @@ impl<'p> Circuit<'p> {
     fn strip_of(&self, key: usize) -> Option<Vec<String>> {
         let inst = self.pins[key].inst;
         let name = self.pins[key].name.clone();
-        let holes = self.part(inst)?.holes.as_ref()?;
-        holes
-            .strips
-            .iter()
+        self.part(inst)?.holes.as_ref()?;
+        (self.strips(inst).iter())
             .find(|strip| strip.iter().any(|hole| hole == &name))
             .cloned()
     }
@@ -1295,7 +1303,8 @@ impl<'p> Circuit<'p> {
         held: &mut BTreeMap<usize, String>,
         doubled: &mut Vec<Doubled>,
     ) {
-        if self.strip_of(end.key).is_none() {
+        let hole = &self.pins[end.key];
+        if self.strip_of(end.key).is_none() && !(hole.hole && self.solders(hole.inst)) {
             return;
         }
         let Some(other) = held.get(&end.key).cloned() else {
@@ -1350,7 +1359,10 @@ impl<'p> Circuit<'p> {
 
     fn report_doubled(&mut self, held: &BTreeMap<usize, String>, doubled: Vec<Doubled>) {
         for hole in doubled {
-            let hint = shared_hole_hint(&self.free_holes(hole.key, held, hole.owner));
+            let mut hint = shared_hole_hint(&self.free_holes(hole.key, held, hole.owner));
+            if self.solders(self.pins[hole.key].inst) {
+                hint = "a wire on top needs a hole of its own; to solder it to this joint on the copper side, give it { \"kind\": \"under\" }".into();
+            }
             let name = self.hole_label(hole.key);
             self.out.push(
                 Code::Layout,
@@ -1411,6 +1423,10 @@ impl<'p> Circuit<'p> {
             }
             let lead = self.wire_lead(ROOT, &wire.ends);
             for (r, key) in wire.ends.iter().zip(&ends) {
+                // A wire under a solder board ends on a joint, which takes any number.
+                if matches!(wire.kind, "under" | "bridge") {
+                    break;
+                }
                 let Some(key) = *key else { continue };
                 self.note_end(
                     HoleEnd {
@@ -1425,6 +1441,9 @@ impl<'p> Circuit<'p> {
             }
             if let [Some(a), Some(b)] = ends[..] {
                 joins.push((a, b, wire));
+                // A bridge joins each pad it runs over too.
+                let pads = (wire.kind == "bridge").then(|| self.bridged(a, b)).flatten();
+                joins.extend(pads.iter().flat_map(|p| p.windows(2)).map(|p| (p[0], p[1], wire)));
             }
         }
         self.report_doubled(&held, doubled);

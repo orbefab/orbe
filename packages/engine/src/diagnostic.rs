@@ -155,6 +155,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("network.join", Group::BuildProblem),
     ("network.unreachable", Group::BuildProblem),
     ("scene.shorted", Group::BuildProblem),
+    ("scene.footprint", Group::BuildProblem),
     ("scene.led_no_resistor", Group::BuildProblem),
     ("scene.no_model", Group::OrbeLimit),
     ("scene.unplaced", Group::Lint),
@@ -238,6 +239,7 @@ impl Subject {
             | "network.join"
             | "network.unreachable"
             | "scene.shorted"
+            | "scene.footprint"
             | "scene.led_no_resistor" => &[Subject::Part],
             _ => &[],
         }

@@ -1,0 +1,4 @@
+# `start.sh` installs these from this tree.
+parts/
+orbe.jsonc
+draft.jsonc

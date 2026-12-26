@@ -1,0 +1,59 @@
+// A real board, from its KiCad file: https://github.com/itsujwal20/ATmega328P_DevBoard_V1_Ujwal
+// (MIT, see LICENSE). `orbe board read` wrote the parts and the layout. The sketch is a blink.
+{
+  "format": 4,
+  "parts": {
+    "pcb": { "type": "./boards/devboard" },
+    "J2": { "type": "barrel-jack-dc21", "voltage": "9" }, // Barrel_Jack_Switch_Pin3Ring on BarrelJack_Horizontal, the voltage of its supply is a guess
+    "C3": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }, // 100nF on C_Disc_D5.0mm_W2.5mm_P2.50mm
+    "C8": { "type": "capacitor-ceramic-disc", "capacitance": "22p" }, // 22pF on C_Disc_D5.0mm_W2.5mm_P2.50mm
+    "C5": { "type": "capacitor-ceramic-disc", "capacitance": "10u" }, // 10uF on C_Disc_D5.0mm_W2.5mm_P2.50mm
+    "C2": { "type": "capacitor-ceramic-disc", "capacitance": "22p" }, // 22pF on C_Disc_D5.0mm_W2.5mm_P2.50mm
+    "Y1": { "type": "crystal-hc49us" }, // 16MHz on Crystal_HC49-U_Vertical
+    "U2": { "type": "ams1117-sot223" }, // AMS1117 on SOT-223-3_TabPin2
+    "R4": { "type": "resistor-axial", "resistance": "4.7k" }, // 4.7k on R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal
+    "C10": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }, // 100nF on C_Disc_D5.0mm_W2.5mm_P2.50mm
+    "C11": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }, // 100nF on C_Disc_D5.0mm_W2.5mm_P2.50mm
+    "D2": { "type": "led-5mm" }, // LED on R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal
+    "J1": { "type": "pin-header-1x6" }, // Conn_01x06 on PinHeader_1x06_P2.54mm_Vertical
+    "SW1": { "type": "tactile-switch-6mm" }, // SW_Push on SW_PUSH_6mm_H5mm
+    "D1": { "type": "led-5mm" }, // LED on R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal
+    "C9": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }, // 100nF on C_Disc_D5.0mm_W2.5mm_P2.50mm
+    "C1": { "type": "capacitor-ceramic-disc", "capacitance": "22p" }, // 22pF on C_Disc_D5.0mm_W2.5mm_P2.50mm
+    "C7": { "type": "capacitor-ceramic-disc", "capacitance": "22p" }, // 22pF on C_Disc_D5.0mm_W2.5mm_P2.50mm
+    "R1": { "type": "resistor-axial", "resistance": "4.7k" }, // 4.7k on R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal
+    "C6": { "type": "capacitor-ceramic-disc", "capacitance": "10u" }, // 10uF on C_Disc_D5.0mm_W2.5mm_P2.50mm
+    "U1": { "type": "atmega328p-dip28", "firmware": "build/blink.ino.hex" }, // ATmega328-P on DIP-28_W7.62mm
+    "R5": { "type": "resistor-axial", "resistance": "330" }, // 330 on R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal
+    "R3": { "type": "resistor-axial", "resistance": "330" }, // 330 on R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal
+    "R2": { "type": "resistor-axial", "resistance": "10k" }, // 10k on R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal
+  },
+  "layout": {
+    "pcb": { "at": [0, 0, 5] },
+    "J2": { "on": "pcb.J2" },
+    "C3": { "on": "pcb.C3" },
+    "C8": { "on": "pcb.C8" },
+    "C5": { "on": "pcb.C5" },
+    "C2": { "on": "pcb.C2" },
+    "Y1": { "on": "pcb.Y1" },
+    "U2": { "on": "pcb.U2" },
+    "R4": { "on": "pcb.R4" },
+    "C10": { "on": "pcb.C10" },
+    "C11": { "on": "pcb.C11" },
+    "D2": { "on": { "cathode": "pcb.D2_1", "anode": "pcb.D2_2" } },
+    "J1": { "on": "pcb.J1" },
+    "SW1": { "on": { "a": "pcb.SW1_1", "b": "pcb.SW1_2" } },
+    "D1": { "on": { "cathode": "pcb.D1_1", "anode": "pcb.D1_2" } },
+    "C9": { "on": "pcb.C9" },
+    "C1": { "on": "pcb.C1" },
+    "C7": { "on": "pcb.C7" },
+    "R1": { "on": "pcb.R1" },
+    "C6": { "on": "pcb.C6" },
+    "U1": { "on": "pcb.U1" },
+    "R5": { "on": "pcb.R5" },
+    "R3": { "on": "pcb.R3" },
+    "R2": { "on": "pcb.R2" },
+  },
+  "ground": "pcb.J2_2",
+  "wires": [],
+}

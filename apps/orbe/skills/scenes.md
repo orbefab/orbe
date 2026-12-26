@@ -125,6 +125,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | `net.floating` | A net has no DC path to ground. Fix it when a part reads that net. |
 | `scene.unplaced` | A part has no `layout`, or `at` puts a leg in a hole it does not join. Seat it with `on`. |
 | `scene.shorted` | Two pins of one part share a strip. Turn the part a quarter turn. |
+| `scene.footprint` | A part does not match the pads it is soldered to: a leg ends off its pad, a pin sits on a pad the design calls something else, or a pad with copper is left empty. Check the part, turn it, or name each pin's pad in `on`. |
 | `scene.covered_hole` | A body covers the hole of a wire end or lead, or a wire names a leg in its hole. Use a free hole in that strip. |
 | `scene.idle_wire` | A wire joins what a strip already joins. Leave it out. |
 | `scene.overlap` | Two placed parts overlap. Move one so their bodies clear. |

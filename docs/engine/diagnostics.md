@@ -47,6 +47,8 @@ The edge check, [`net.slow_edge`](#netslow_edge), counts the capacitance of a li
 | `jumper` | 1 pF per cm of its length; with no length, its ends' distance in the layout times 1.5, or 10 cm times 1.5 when an end has no place | Estimate. A lone hookup wire over a bench holds a few tenths of a pF per cm, and one bundled beside others or a ground wire nearer 1 pF per cm. orbe takes 1 pF per cm of the length a wire gives. A wire that gives none counts the distance between its ends in the layout times 1.5, since a real wire runs longer than its ends are apart, or 10 cm times 1.5 when an end has no place in the layout. |
 | `trace` | nothing | orbe has no circuit board geometry yet, so a trace adds nothing. A board's own traces are part of its pins. |
 | `contact` | nothing | A lead in a hole or a header in a socket adds no wire. The breadboard strip it sits in counts on the board's own card. |
+| `under` | 1 pF per cm of its length; with no length, its ends' distance in the layout times 1.2, or 5 cm times 1.2 when an end has no place | Estimate. A soldered wire under a hole board is a hookup wire as a jumper is, cut closer to length. |
+| `bridge` | nothing | Solder or bare wire over neighbouring pads is a few mm long, and orbe leaves its capacitance out. |
 
 ## Codes
 
