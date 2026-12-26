@@ -1143,6 +1143,69 @@ fn an_led_on_a_transistor_switch_warns_with_no_collector_resistor() {
     ), "{}", run.stdout);
 }
 
+/// Two LEDs with one leg in common, as the segments and digits of a display have. The path of one
+/// does not run backward through the other, so a resistor in the shared leg limits both. With no
+/// resistor each names its own pins alone.
+#[test]
+fn a_resistor_in_the_leg_two_leds_share_limits_both() {
+    let scene = r#"{
+  "format": 1,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "digit1": { "type": "led-5mm" },
+    "digit2": { "type": "led-5mm" },
+    "r_segment": { "type": "resistor-axial", "resistance": "220" },
+    "row1": { "type": "led-5mm" },
+    "row2": { "type": "led-5mm" },
+    "r_common": { "type": "resistor-axial", "resistance": "220" },
+    "bare1": { "type": "led-5mm" },
+    "bare2": { "type": "led-5mm" },
+    "d1": { "type": "diode-1n4007" },
+    "behind": { "type": "led-5mm" },
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["nano.D2", "r_segment.a"],
+    ["r_segment.b", "digit1.anode"],
+    ["r_segment.b", "digit2.anode"],
+    ["digit1.cathode", "nano.D3"],
+    ["digit2.cathode", "nano.D4"],
+    ["nano.D5", "row1.anode"],
+    ["nano.D6", "row2.anode"],
+    ["row1.cathode", "r_common.a"],
+    ["row2.cathode", "r_common.a"],
+    ["r_common.b", "nano.GND"],
+    ["nano.D7", "bare1.anode"],
+    ["nano.D8", "bare2.anode"],
+    ["bare1.cathode", "nano.D9"],
+    ["bare2.cathode", "nano.D9"],
+    ["nano.5V", "d1.anode"],
+    ["d1.cathode", "behind.anode"],
+    ["behind.cathode", "nano.GND"],
+  ],
+}
+"#;
+    let dir = project(scene);
+    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let bare = ["\"bare1\":", "\"bare2\":", "\"behind\":"].map(|led| line_of(scene, led));
+    assert_eq!(
+        lines_warned(&run, "scene.led_no_resistor"),
+        bare,
+        "{}",
+        run.stdout
+    );
+    for (led, pin) in [("bare1", "D7"), ("bare2", "D8")] {
+        assert!(
+            run.stdout.contains(&format!(
+                "through `{led}`: it joins `nano.{pin}` and `nano.D9` with no resistor in series"
+            )),
+            "{}",
+            run.stdout
+        );
+    }
+}
+
 #[test]
 fn a_resistor_beside_an_led_limits_nothing_and_one_in_series_on_either_side_does() {
     let scene = r#"{

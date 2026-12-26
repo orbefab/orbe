@@ -1906,10 +1906,57 @@ fn reach_held(
     reached
 }
 
-/// An LED whose path, through other junctions, switches, relay contacts and transistors
-/// switched to a held net, joins two driven nets with no resistor in series. A relay's `com`
-/// meets `no` or `nc`, one throw at a time, so a path never runs from `no` through `com` to
-/// `nc`. A diode's cathode is driven when its
+/// The nets current reaches when it leaves `start`, or with `back` the nets it comes to `start`
+/// from, without `skip` and up to each `held` net. It crosses a diode or an LED from anode to
+/// cathode only, so a shared leg does not lead back through the LED beside it.
+fn conducts_to(
+    engine: &Netlist,
+    skip: usize,
+    (start, back): (usize, bool),
+    held: impl Fn(usize) -> bool,
+) -> BTreeSet<usize> {
+    let mut seen = BTreeSet::from([start]);
+    let mut stack = vec![start];
+    while let Some(net) = stack.pop() {
+        if held(net) {
+            continue;
+        }
+        for (id, part) in engine.parts() {
+            if id.index() == skip {
+                continue;
+            }
+            let pins = part.model.pins();
+            let mut cross = |from: usize, to: usize| {
+                let to = pins[to].index();
+                if pins[from].index() == net && seen.insert(to) {
+                    stack.push(to);
+                }
+            };
+            match (&part.model, part.model.conduction()) {
+                (Model::Diode(_) | Model::Led(_), _) if back => cross(1, 0),
+                (Model::Diode(_) | Model::Led(_), _) => cross(0, 1),
+                (_, Conduction::Passes) => {
+                    cross(0, 1);
+                    cross(1, 0);
+                }
+                (_, Conduction::Switches(from, to)) if held(pins[to].index()) => cross(from, to),
+                (_, Conduction::Contacts(pairs)) => {
+                    for &(a, b) in pairs {
+                        cross(a, b);
+                        cross(b, a);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    seen
+}
+
+/// An LED whose path, through other junctions the way they conduct, switches, relay contacts and
+/// transistors switched to a held net, joins two driven nets with no resistor in series. A
+/// relay's `com` meets `no` or `nc`, one throw at a time, so a path never runs from `no` through
+/// `com` to `nc`. A diode's cathode is driven when its
 /// anode is a source's net. One side of the LED can reach a supply through a diode while the
 /// other side reaches it only through a resistor. That resistor is in series. A resistor that
 /// bridges two sides which each already reach a driver is in parallel and limits nothing. A
@@ -1983,10 +2030,12 @@ fn led_no_resistor(s: &Scope, out: &mut Findings) {
             })
         };
         let is_driver = |net: usize| fixed[net] || (chip[net] && !fed(net));
+        let [held_a, held_b] = [(held_a, (a, true)), (held_b, (b, false))]
+            .map(|(reached, from)| &reached & &conducts_to(engine, led_id.index(), from, held));
         if !held_a.iter().any(|&net| is_driver(net)) || !held_b.iter().any(|&net| is_driver(net)) {
             continue;
         }
-        let ends: Vec<String> = all_held
+        let ends: Vec<String> = (&held_a | &held_b)
             .iter()
             .copied()
             .filter(|&net| is_driver(net))
