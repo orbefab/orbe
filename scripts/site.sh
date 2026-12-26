@@ -71,7 +71,7 @@ else
   target=$(cargo metadata --format-version 1 --no-deps |
     sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
   version=$("$target/debug/orbe" --version)
-  scripts/registry.sh --version "${version#orbe }" "$target/debug/orbe" "$scratch/registry"
+  scripts/registry.sh --version "${version#orbe }" "$scratch/registry"
 fi
 if [[ -n ${ORBE_SITE_WASM:-} ]]; then
   if [[ ! -f $ORBE_SITE_WASM/orbe_wasm_bg.wasm ]]; then

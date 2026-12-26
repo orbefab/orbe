@@ -13,7 +13,7 @@ preview = ["orbe-scene/preview"]
 
 [dependencies]
 jsonc-parser = { workspace = true, features = ["serde"] }
-orbe-scene = { workspace = true, features = ["schema"] }
+orbe-scene = { workspace = true, features = ["schema", "rom"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -23,7 +23,6 @@ unicode-general-category.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
-orbe-scene = { workspace = true, features = ["schema", "rom"] }
 orbe-scratch.workspace = true
 orbe-session.workspace = true
 tempfile.workspace = true

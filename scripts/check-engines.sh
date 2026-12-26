@@ -36,7 +36,7 @@ if [[ ! -f .scratch/wasm/pkg/worker.js ]]; then
   exit 2
 fi
 if [[ ! -f .scratch/wasm/registry/index.json ]]; then
-  echo "check-engines: no registry at .scratch/wasm/registry/index.json. Run \`cargo build -p orbe --locked\`, then \`orbe registry build . .scratch/wasm/registry\`." >&2
+  echo "check-engines: no registry at .scratch/wasm/registry/index.json. Run \`cargo run -p orbe-registry --bin registry . .scratch/wasm/registry\`." >&2
   exit 2
 fi
 # shellcheck source=scripts/check-lock.sh
