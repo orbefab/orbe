@@ -12,6 +12,7 @@
 use orbe_engine::blob::Blobs;
 use orbe_engine::netlist::Contact;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -163,6 +164,9 @@ struct Open {
     /// Each screen channel's last glass, by what it was drawn from, so a sample draws a glass
     /// only when that moves.
     glass: frame::Drawn,
+    /// The `scene` message, once [`Live::scene`] has built it. Nothing it holds changes until the
+    /// next `open`: a live param and a world quantity stand there as they started.
+    message: OnceCell<serde_json::Value>,
     /// The warnings the reader gave before the run that a test judges, such as
     /// `scene.shorted`, from [`read_warnings`].
     judged: Vec<Diagnostic>,
@@ -958,6 +962,7 @@ impl Open {
             exercised: exercise::Exercised::default(),
             network_names,
             glass: frame::Drawn::default(),
+            message: OnceCell::new(),
             judged: Vec::new(),
             doubts: Vec::new(),
         };

@@ -389,9 +389,14 @@ impl Live {
             .filter_map(|part| part.model.as_deref())
     }
 
-    /// The `scene` message for the open scene.
+    /// The `scene` message for the open scene, built when a viewer first asks.
     pub fn scene(&self) -> Option<Value> {
         let open = self.open.as_ref()?;
+        let message = open.message.get_or_init(|| self.scene_message(open));
+        Some(message.clone())
+    }
+
+    fn scene_message(&self, open: &Open) -> Value {
         #[cfg(debug_assertions)]
         SCENES.with(|built| built.set(built.get() + 1));
         let world: Vec<WorldQuantity> = open
@@ -427,7 +432,7 @@ impl Live {
                 }
             })
             .collect();
-        Some(viewer::scene_message(
+        viewer::scene_message(
             &self.name,
             self.files.folder(Path::new(&open.scene)).as_deref(),
             self.reopen.as_deref(),
@@ -435,7 +440,7 @@ impl Live {
             &world,
             &params,
             &open.view,
-        ))
+        )
     }
 
     pub fn sample(&self) -> Option<Sample> {

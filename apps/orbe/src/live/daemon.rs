@@ -1287,7 +1287,7 @@ mod tests {
     }
 
     /// `open` hands the page's models over without the viewer's `scene` message, which places
-    /// every part and reads its model, and builds it once a viewer joins.
+    /// every part and reads its model, and builds it once a viewer joins, for the next one too.
     #[test]
     #[cfg(debug_assertions)]
     fn an_open_builds_the_viewers_scene_once_a_viewer_joins() {
@@ -1333,8 +1333,9 @@ mod tests {
         assert!(!held.models.lock().unwrap().is_empty());
         assert_eq!(orbe_session::scenes_built(), 0);
         let (out, shown) = mpsc::channel();
-        held.viewer(Viewer::Joined(1, out));
+        held.viewer(Viewer::Joined(1, out.clone()));
         assert!(matches!(shown.try_recv(), Ok(Out::Text(scene)) if scene.contains("\"scene\"")));
+        held.viewer(Viewer::Joined(2, out));
         assert_eq!(orbe_session::scenes_built(), 1);
     }
 }
