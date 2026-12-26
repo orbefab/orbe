@@ -501,6 +501,8 @@ use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
 fn main() -> ExitCode {
     let whole = || {
         let code = run();
+        #[cfg(debug_assertions)]
+        registry_client::note_rows_read();
         out::flush();
         code
     };

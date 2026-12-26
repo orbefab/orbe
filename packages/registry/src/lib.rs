@@ -24,6 +24,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub use installed::{UNBUILT_DIR, place_part, place_part_with};
+#[cfg(debug_assertions)]
+pub use item::rows_read;
 pub use item::{
     BlockItem, Dependency, File, Format, Head, Index, Item, Kind, PartItem, Row, file_url,
 };
@@ -1252,7 +1254,7 @@ pub fn validate_index(index: &Index) -> Result<(), String> {
         ));
     }
     let mut seen = BTreeSet::new();
-    for row in &index.items {
+    for row in index.rows() {
         if !is_item_id(&row.name) {
             return Err(format!(
                 "lists `{}`, which is not an id: kebab case, starting with a letter, at most 64 characters",
