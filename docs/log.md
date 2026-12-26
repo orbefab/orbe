@@ -18,7 +18,7 @@ The switch belongs to this folder on this computer. A copy, a clone or an unpack
 
 - Each command as typed, with when it ran, how long it took, its exit code and its whole answer. The answer is whole even when it was sent to `/dev/null`, cut by `head` or too long to print. A command that was killed shows as `cut off`, without its answer, and so does one that still ran when the log was turned off.
 - What a person does on the 3D page: a press, a drag, a switch, a value typed, play and pause. A press from down to up is one entry, and so is a drag, from where it began to where the hand let go. It is written once the hand lets go. Turning the camera is none.
-- The scene, the part files, the tests and the sketch, as each command found them. A content is kept once. `orbe log` shows the changed lines between two commands in few words, and `orbe log <number>` shows all of them.
+- The scene, the part files, the tests and the sketch, as each command found them. A content is kept once. `orbe log` shows the changed lines between two commands in few words, and `orbe log <number>` shows all of them. The first command is compared with the files as `orbe log on` found them.
 - Each picture orbe wrote.
 
 It does not keep a file over 1 MB, one that is no text, the 3D models, a sketch outside the project's folder, `orbe log` itself, or what a compiler you run said and built.

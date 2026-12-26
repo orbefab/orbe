@@ -10,6 +10,7 @@ Results are for typical parts at room temperature. Your own parts vary a little,
 - **Your real network and the internet.** A sketch joins the Wi-Fi network your scene describes, and talks to the web and MQTT servers in it.
 - **Batteries running down.** A battery stays fresh for the whole run.
 - **Heat.** Parts do not warm up in a run. A part over its power rating gets a warning.
+- **Noise, and the start of a servo.** An analog read has no noise of its own, and a servo starts to move with no burst of current.
 - **Whether a case fits.** orbe checks the circuit, and leaves the case to you.
 
 ## Where orbe tells you

@@ -45,11 +45,13 @@ pub(crate) fn log(what: Option<&str>, json: bool) -> ExitCode {
 }
 
 fn switch(folder: &Folder, on: bool, json: bool) -> ExitCode {
+    let has_project = folder.own;
     // Asked for by name, so a folder with no project yet is where it will be.
     let folder = Folder::of_project(&folder.home);
     let path = folder.dir.join("on");
     let done = match on {
         true if folder.is_on() => Ok(()),
+        true if has_project => folder.turn_on().and_then(|()| folder.keep_start()),
         true => folder.turn_on(),
         false if fs::symlink_metadata(&path).is_err() => Ok(()),
         false => fs::remove_file(&path),
@@ -286,7 +288,10 @@ fn rows(folder: &Folder) -> Vec<Row> {
     let read = |number| Some((number, folder.read(number)?));
     let mut entries: Vec<_> = folder.numbers().into_iter().filter_map(read).collect();
     entries.sort_by_key(|(number, entry)| (at_ms(entry), *number));
-    let mut last: Option<(String, Files)> = None;
+    let mut last: Option<(String, Files)> = folder.start().map(|list| {
+        let files = folder.list(&list);
+        (list, files)
+    });
     let row = |(number, entry): (u64, Value)| {
         let mut changed = Vec::new();
         let known = last.as_ref().map(|(list, _)| list.as_str());

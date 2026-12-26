@@ -234,7 +234,10 @@ fn a_wait_on_a_74hc595_the_spi_hardware_drives_reaches_its_level() {
 fn the_records_note_is_on_clock_and_data_and_not_on_chip_select() {
     for block in ["nano-lcd-st7789", "devkitc-lcd-st7789"] {
         let (mut live, opened) = open(block, |text| text);
-        assert!(opened.contains("once a bus runs as records"), "{opened}");
+        assert!(
+            opened.contains("once the sketch sends data over a bus"),
+            "{opened}"
+        );
         assert!(run(&mut live, "step 300ms").ok());
         let note = "takes SPI as whole records";
         for pin in ["@lcd.CLK", "@lcd.DIN"] {
@@ -291,7 +294,7 @@ fn an_i2c_bus_counts_once_its_hardware_runs() {
         open_with("nano-oled", |text| text, &[("build/hello.ino.hex", &blink)]);
     assert!(
         opened.contains(
-            "1 thing not checked in this scene once a bus runs as records; `orbe sheet --only bench` lists it"
+            "1 thing not checked in this scene once the sketch sends data over a bus; `orbe sheet --only bench` lists it"
         ),
         "{opened}"
     );
