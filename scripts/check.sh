@@ -23,7 +23,9 @@
 # the tests of orbe-scene, orbe-registry and `apps/orbe/tests/preview.rs` with the preview gate open.
 # `orbe-avr` and `orbe-microchip` are in that workspace run. Pass `--partition <spec>` (such as
 # `hash:1/2`) after `rust` to run one nextest shard of each run, and `--pass 1` or `--pass 2`
-# to run only the workspace run or only the run with the preview gate open.
+# to run only the workspace run or only the run with the preview gate open. `--crates orbe`,
+# `--crates engine` or `--crates rest` builds and runs one part of the workspace run: the CLI,
+# the engine with its cores, chips and network, or every other crate, a new one included.
 # `full` first fetches the capture orbe-net's WPA2-PSK replay test reads, which skips without it.
 # `viewer` runs `check-viewer.sh`, `check-viewer-e2e.sh`, `check-block.sh` and `check-headed.sh`.
 # `web` runs `viewer`, then `site-port.test.sh`, `check-site.sh` and `check-engines.sh`,
@@ -60,7 +62,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "usage: scripts/check.sh lint [--no-rust]|fast|rust [--pass 1|2] [--partition <spec>]|full|web|viewer|engine-circuits|engine-wasm|engine-wasi" >&2
+  echo "usage: scripts/check.sh lint [--no-rust]|fast|rust [--pass 1|2] [--crates orbe|engine|rest] [--partition <spec>]|full|web|viewer|engine-circuits|engine-wasm|engine-wasi" >&2
   exit 2
 }
 
@@ -182,14 +184,34 @@ lint() {
     --target wasm32-unknown-unknown --locked -- -D warnings
 }
 
-# `rust [pass] [nextest args]`: pass 1 is the workspace run, pass 2 the run with the preview
-# gate open, and `both` runs one, then the other.
+# What `--crates engine` builds. `rest` is the workspace without these and orbe, so a crate this
+# list lacks still runs.
+ENGINE_CRATES=(orbe-engine orbe-device-check orbe-espressif orbe-microchip orbe-mcu orbe-avr
+  orbe-xtensa orbe-net orbe-crypto orbe-model)
+
+# The cargo arguments that pick the crates `--crates <name>` runs, one per line.
+crate_args() {
+  case $1 in
+    all) echo --workspace ;;
+    orbe) printf '%s\n' -p orbe ;;
+    engine) printf -- '-p\n%s\n' "${ENGINE_CRATES[@]}" ;;
+    rest)
+      printf '%s\n' --workspace --exclude orbe
+      printf -- '--exclude\n%s\n' "${ENGINE_CRATES[@]}"
+      ;;
+  esac
+}
+
+# `rust [pass] [nextest args]`: pass 1 is the workspace run, or the part of it `crates` names,
+# pass 2 the run with the preview gate open, and `both` runs one, then the other.
 rust() {
   local pass=$1
   shift
   blobs=$(packages/engine/scripts/blobs.sh)
   if [[ $pass != 2 ]]; then
-    rust_tests --workspace "$@"
+    local -a picked
+    mapfile -t picked < <(crate_args "$crates")
+    rust_tests "${picked[@]}" "$@"
   fi
   if [[ $pass != 1 ]]; then
     # Again with the preview gate open: the crates whose reading it changes, and the end-to-end
@@ -349,6 +371,7 @@ web() {
 cmd=$1
 shift
 partition=""
+crates=all
 pass=both
 lint_rust=1
 case "$cmd" in
@@ -371,6 +394,12 @@ case "$cmd" in
         --pass)
           [[ ${2:-} == 1 || ${2:-} == 2 ]] || usage
           pass=$2
+          shift 2
+          ;;
+        --crates)
+          [[ ${2:-} == orbe || ${2:-} == engine || ${2:-} == rest ]] || usage
+          crates=$2
+          pass=1
           shift 2
           ;;
         --partition)
@@ -400,6 +429,7 @@ source scripts/check-lock.sh
 take_lock() {
   local label="scripts/check.sh $cmd"
   [[ $pass == both ]] || label+=" --pass $pass"
+  [[ $crates == all ]] || label+=" --crates $crates"
   [[ -z $partition ]] || label+=" --partition $partition"
   [[ $lint_rust -eq 1 ]] || label+=" --no-rust"
   check_lock "scripts/check.sh" "$label" build

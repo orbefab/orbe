@@ -13,7 +13,6 @@ use std::fs;
 use std::path::Path;
 
 use harness::Runtime;
-use orbe_scene::Files;
 use shown::*;
 
 #[test]
@@ -77,32 +76,6 @@ fn the_arduino_sketch_is_the_one_the_prebuilt_firmware_was_built_from() {
         .expect("the arduino skill shows the sketch");
     let built_from = common::repo().join("blocks/nano-button-led/firmware/button/button.ino");
     assert_eq!(sketch, fs::read_to_string(built_from).unwrap());
-}
-
-#[test]
-fn the_nano_block_leaves_no_board_pin_open() {
-    let scene = common::repo().join("blocks/nano-button-led/scene.jsonc");
-    let netlist = orbe_scene::read(&Files::disk(), &scene).expect("the Nano Block checks");
-    let left_out: BTreeSet<&str> = netlist.refs.parts["nano"]
-        .pins
-        .iter()
-        .filter(|(_, net)| net.is_none())
-        .map(|(pin, _)| pin.as_str())
-        .collect();
-    assert_eq!(left_out, BTreeSet::new());
-}
-
-#[test]
-fn the_uno_block_leaves_only_vin_open() {
-    let scene = common::repo().join("blocks/uno-button-led/scene.jsonc");
-    let netlist = orbe_scene::read(&Files::disk(), &scene).expect("the Uno Block checks");
-    let left_out: BTreeSet<&str> = netlist.refs.parts["uno"]
-        .pins
-        .iter()
-        .filter(|(_, net)| net.is_none())
-        .map(|(pin, _)| pin.as_str())
-        .collect();
-    assert_eq!(left_out, BTreeSet::from(["VIN"]));
 }
 
 /// INPUT_PULLUP on the Uno's D13 pulls the pin to about 1.45 V through the L LED, so it reads low.

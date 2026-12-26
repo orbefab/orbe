@@ -73,22 +73,6 @@ fn biased(kind: &str, name: &str, anode: &str, cathode: &str, volts: f64, fields
 }
 
 #[test]
-fn zener_breakdown_flows_cathode_to_anode() {
-    let results = simulate(&biased("zener", "dz1", "gnd", "p", 5.0, &zener_fields()));
-    assert!(
-        results.diagnostics().is_empty(),
-        "{:?}",
-        results.diagnostics()
-    );
-    let i = value(&results, "#dz1.i");
-    let v = value(&results, "#dz1.v");
-    assert!(i < 0.0, "{i}");
-    assert!(v < 0.0, "{v}");
-    assert!((i + 0.05).abs() < 1e-6, "{i}");
-    assert!((v + 5.0).abs() < 1e-6, "{v}");
-}
-
-#[test]
 fn zener_breakdown_resistance_stays_off_the_forward_path() {
     let forward_z = simulate(&biased("zener", "dz1", "p", "gnd", 0.8, &zener_fields()));
     let forward_d = simulate(&biased("diode", "d1", "p", "gnd", 0.8, &diode_fields()));

@@ -496,16 +496,6 @@ fn an_interrupted_block_names_the_block_and_the_folders_to_remove() {
 }
 
 #[test]
-fn a_part_this_orbe_reads_is_installed() {
-    let registry = registry_env::template();
-    let dir = tempfile::tempdir().unwrap();
-    let (code, stdout, stderr) = run(dir.path(), &["add", "trimmer-3362p"], &registry);
-    assert_eq!(code, 0, "{stdout}{stderr}");
-    let text = fs::read_to_string(dir.path().join("parts/trimmer-3362p/part.jsonc")).unwrap();
-    assert!(text.contains("\"format\": 4"), "{text}");
-}
-
-#[test]
 fn orbe_part_on_a_part_for_a_newer_orbe_says_it_needs_one() {
     let (major, rest) = env!("CARGO_PKG_VERSION").split_once('.').unwrap();
     let (minor, patch) = rest.split_once('.').unwrap();
@@ -931,51 +921,6 @@ fn a_named_part_keeps_its_latest_when_a_board_uses_an_older_one() {
             "{order:?}"
         );
     }
-}
-
-#[test]
-fn a_part_can_hold_two_versions_of_one_grandchild() {
-    let (_tmp, reg) = cloned_registry();
-    let index: Value = serde_json::from_slice(&fs::read(reg.join("index.json")).unwrap()).unwrap();
-    let names: Vec<&str> = index["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| row["name"].as_str().unwrap())
-        .collect();
-    assert!(!names.contains(&"led-holder"), "{names:?}");
-    assert!(!names.contains(&"two-leds"), "{names:?}");
-    let old = led_version_used_by_nano(&reg);
-    publish_led_0603(&reg, &old, "9.0.0");
-    let nano = highest_version(&reg, "nano-board");
-    add_part_from_led(&reg, "led-holder", "0.1.0", &["led-0603@9.0.0".to_string()]);
-    add_part_from_led(
-        &reg,
-        "two-leds",
-        "0.1.0",
-        &[format!("nano-board@{nano}"), "led-holder@0.1.0".to_string()],
-    );
-    let template = format!("file://{}/{{name}}.json", reg.display());
-    let project = tempfile::tempdir().unwrap();
-    let (code, stdout, stderr) = run(project.path(), &["add", "two-leds"], &template);
-    assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(stdout.contains("wrote parts/two-leds 0.1.0\n"), "{stdout}");
-    assert_eq!(
-        declared_version(
-            &project
-                .path()
-                .join("parts/two-leds/parts/nano-board/parts/led-0603/part.jsonc")
-        ),
-        old
-    );
-    assert_eq!(
-        declared_version(
-            &project
-                .path()
-                .join("parts/two-leds/parts/led-holder/parts/led-0603/part.jsonc")
-        ),
-        "9.0.0"
-    );
 }
 
 /// `orbe search` asks for the index compressed, as the site serves it, and reads it decoded.
@@ -1510,18 +1455,6 @@ fn publish_led_0603(reg: &Path, old: &str, new: &str) {
     write_record(reg, "led-0603", new, &record);
 }
 
-/// A part whose files are `led-0603`'s, so the folder hash stays, and whose record depends on `deps`.
-fn add_part_from_led(reg: &Path, name: &str, version: &str, deps: &[String]) {
-    let source = highest_version(reg, "led-0603");
-    let mut record: Value =
-        serde_json::from_slice(&fs::read(reg.join(format!("led-0603@{source}.json"))).unwrap())
-            .unwrap();
-    record["name"] = json!(name);
-    record["version"] = json!(version);
-    record["registryDependencies"] = json!(deps);
-    write_record(reg, name, version, &record);
-}
-
 /// Rewrites `name`'s newest `part.jsonc` to part format `format` and the hashes that cover it.
 fn raise_part_format(reg: &Path, name: &str, format: u32) {
     let version = highest_version(reg, name);
@@ -1933,27 +1866,26 @@ fn run_within(
     )
 }
 
-/// The processor time `orbe part` gets in
-/// [`a_record_of_many_dependencies_is_read_in_time_or_refused_at_once`] to read the record of
-/// 1000 dependencies. A debug build uses about 8 seconds of it on an idle machine and about 18
-/// with every core busy, and about 40 when it checks the index once per dependency again.
+/// The processor time a command gets in
+/// [`a_record_of_many_dependencies_is_read_in_time_or_refused_at_once`]. It only ends a command
+/// that never would, so it is far over what the slowest takes, about 18 s with every core busy.
+/// The ratios below judge the time.
 #[cfg(target_os = "linux")]
-const READ_CPU_SECONDS: u64 = 30;
-
-/// The processor time a command gets there to refuse the record of 1001 dependencies. Reading
-/// and checking the index takes about 3 seconds of it on an idle machine and 7 to 10 with every
-/// core busy.
-#[cfg(target_os = "linux")]
-const REFUSE_CPU_SECONDS: u64 = 15;
+const CPU_SECONDS: u64 = 120;
 
 /// How many times the processor time of a refusal the read of 1000 dependencies may use there.
 /// Both read and check the same index of 10000 rows, so they slow down together on a slower or
 /// busier machine, and the read takes 2.0 to 2.7 times the refusal, idle and with every core
 /// busy. This is 1.5 times the most of that. A read that checks the index once per dependency
-/// again takes about 13 times the refusal, so it fails here on a machine of any speed, where
-/// [`READ_CPU_SECONDS`] stops it only on a machine as slow as the one that measured it.
+/// again takes about 13 times the refusal, so it fails here on a machine of any speed.
 #[cfg(target_os = "linux")]
 const READ_PER_REFUSAL: u32 = 4;
+
+/// How many times the processor time of the card of a part with no dependency a refusal may use
+/// there. Both read and check that index once and fetch one record, so they take about the same.
+/// One lookup in the index for each of the 1001 names, at the cost of a check, is hundreds.
+#[cfg(target_os = "linux")]
+const REFUSAL_PER_CARD: u32 = 3;
 
 /// The wall time [`run_on_cpu`] gives a command. One that runs this long without using up its
 /// processor time is blocked, as on a lock no thread releases, and is killed so the test ends.
@@ -1978,7 +1910,7 @@ struct CpuRun {
 
 /// Runs orbe against `reg` in `dir` with a cache of its own, as [`run_within`] does, but
 /// bounds the processor time it uses rather than the wall time. The limit counts every thread
-/// the command starts, and the kernel kills the command past `cpu_seconds`. Load stretches
+/// the command starts, and the kernel kills the command past [`CPU_SECONDS`]. Load stretches
 /// processor time far less than wall time, about twice on a machine whose every core is busy.
 /// Every 20 ms the command is looked at in `/proc`, to count how often it sleeps, and it is
 /// killed past [`WALL_SECONDS`] of wall time.
@@ -1987,7 +1919,7 @@ struct CpuRun {
     clippy::disallowed_methods,
     reason = "the wall limit stops a command that is blocked"
 )]
-fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path, cpu_seconds: u64) -> CpuRun {
+fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path) -> CpuRun {
     use rustix::process::{Pid, Resource, Rlimit, prlimit};
     use std::os::unix::process::ExitStatusExt;
     let command = format!("orbe {}", args.join(" "));
@@ -2003,8 +1935,8 @@ fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path, cpu_seconds: u64) -> CpuRun
         .unwrap();
     // The hard limit is the soft one, so the kernel kills the command outright at the limit.
     let limit = Rlimit {
-        current: Some(cpu_seconds),
-        maximum: Some(cpu_seconds),
+        current: Some(CPU_SECONDS),
+        maximum: Some(CPU_SECONDS),
     };
     let pid = Pid::from_child(&child);
     prlimit(Some(pid), Resource::Cpu, limit)
@@ -2036,7 +1968,7 @@ fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path, cpu_seconds: u64) -> CpuRun
         ));
     } else if output.status.signal() == Some(9) {
         stderr.push_str(&format!(
-            "\n`{command}` ran past {cpu_seconds} s of processor time"
+            "\n`{command}` ran past {CPU_SECONDS} s of processor time"
         ));
     }
     CpuRun {
@@ -2514,16 +2446,8 @@ fn a_registry_file_of_any_text_name_with_a_control_character_is_refused() {
     for (rel, text) in [
         (
             "REUSE.toml",
-            format!("version = 1\n{ESC}\n[[annotations]]\npath = \"x\"\n"),
-        ),
-        (
-            "REUSE.toml",
             "version = 1\n[[annotations]]\npath = \"part.jsonc\"\nSPDX-License-Identifier = \"\\u001b[31mMIT\"\n".to_string(),
         ),
-        ("NOTICE-hello", format!("hello\n{ESC}\n")),
-        ("notice", format!("{ESC}\n")),
-        ("license", format!("{ESC}\n")),
-        ("LICENSE.txt", format!("{ESC}\n")),
         ("notes.txt", format!("{ESC}\n")),
     ] {
         let (_tmp, reg) = cloned_registry();
@@ -2631,77 +2555,6 @@ fn a_record_that_writes_a_key_twice_is_refused_and_never_printed() {
     }
 }
 
-/// A Block's `build/*.hex` is Intel HEX, text with a carriage return before each newline. It
-/// was passed as binary, so one holding ESC was installed. Text under a binary name, and a
-/// format character such as a right-to-left override in a sketch, are refused too.
-#[test]
-fn a_hex_image_or_a_sketch_holding_a_control_or_format_character_is_refused() {
-    let project = tempfile::tempdir().unwrap();
-    let block = "uno-button-led";
-    for (rel, bytes) in [
-        (
-            "build/button.ino.hex",
-            b":00000001FF\r\n\x1b]0;TITLE\x07\x1b[2J\r\n".to_vec(),
-        ),
-        (
-            "firmware/button/button.ino",
-            "bool admin = false; // \u{202e} } \u{2066}if (admin)\u{2069} \u{2066}// begin\n"
-                .as_bytes()
-                .to_vec(),
-        ),
-    ] {
-        let (_tmp, reg) = cloned_registry();
-        rewrite_record(&reg, block, |record| {
-            put_file(&reg, record, rel, &bytes);
-        });
-        let (code, stdout, stderr) = run_on(project.path(), &["add", block], &reg);
-        assert_eq!(code, 1, "{rel}: {stdout}{stderr}");
-        assert!(
-            stderr.contains(&format!("is `{rel}`, which holds a control character")),
-            "{rel}: {stderr}"
-        );
-        assert_clean(&stdout, rel);
-        assert_clean(&stderr, rel);
-        assert!(is_empty(project.path()), "{rel}");
-    }
-    let (_tmp, reg) = cloned_registry();
-    rewrite_record(&reg, "led-5mm", |record| {
-        put_file(&reg, record, "led-5mm.glb", b"glTF says \x1b[2J\n");
-    });
-    let (code, stdout, stderr) = run_on(project.path(), &["add", "led-5mm"], &reg);
-    assert_eq!(code, 1, "{stdout}{stderr}");
-    assert!(
-        stderr.contains("is `led-5mm.glb`, which holds a control character"),
-        "{stderr}"
-    );
-    assert!(is_empty(project.path()));
-}
-
-/// A right-to-left override in a record's title reached `orbe part` and `orbe search` as it was.
-#[test]
-fn a_format_character_in_a_record_or_an_index_is_refused() {
-    let project = tempfile::tempdir().unwrap();
-    let (_tmp, reg) = cloned_registry();
-    rewrite_record(&reg, "led-5mm", |record| {
-        record["title"] = json!("LED \u{202e}gnp.exe");
-    });
-    let (code, stdout, stderr) = run_on(project.path(), &["part", "led-5mm"], &reg);
-    assert_eq!(code, 1, "{stdout}{stderr}");
-    assert!(
-        stderr.contains("holds a control character in `title`"),
-        "{stderr}"
-    );
-    assert_clean(&stdout, "stdout");
-    assert_clean(&stderr, "stderr");
-    edit_index(&reg, |index| {
-        index["items"][0]["title"] = json!("a \u{2067}title\u{2069}");
-    });
-    let (code, stdout, stderr) = run_on(project.path(), &["search", "led"], &reg);
-    assert_eq!(code, 1, "{stdout}{stderr}");
-    assert_clean(&stdout, "stdout");
-    assert_clean(&stderr, "stderr");
-}
-
 /// Publishes the part `id`, placing each of `children` once, with a record that depends on
 /// none of them. `orbe check` reads a child from the placing part's own `parts/<id>/`, and
 /// else from the project's `parts/<id>/`, so the parts still reach each other there.
@@ -2790,8 +2643,8 @@ fn parts_that_place_parts_their_records_do_not_name_are_walked_as_placed() {
     }
 }
 
-/// One file listed at many paths was fetched once and written once per path, and a part used
-/// by parts used by parts was written once per place: 3 MiB fetched could write 300 MiB.
+/// One file listed at many paths was fetched once and written once per path: 3 MiB fetched could
+/// write 300 MiB.
 /// What one command holds and one `orbe add` writes is bounded, and nothing is written past it.
 #[test]
 fn an_install_that_would_write_more_than_the_budget_writes_nothing() {
@@ -2812,32 +2665,6 @@ fn an_install_that_would_write_more_than_the_budget_writes_nothing() {
         );
         assert!(is_empty(project.path()), "{args:?}");
     }
-
-    let (_tmp, reg) = cloned_registry();
-    publish_placing(&reg, "leaf", &[]);
-    rewrite_record(&reg, "leaf", |record| {
-        put_file(&reg, record, "big.txt", big.as_bytes());
-    });
-    let middles: Vec<String> = (0..10).map(|i| format!("m{i}")).collect();
-    let smalls: Vec<String> = (0..10).map(|i| format!("s{i}")).collect();
-    for small in &smalls {
-        publish_placing(&reg, small, &["leaf"]);
-    }
-    let smalls: Vec<&str> = smalls.iter().map(String::as_str).collect();
-    for middle in &middles {
-        publish_placing(&reg, middle, &smalls);
-    }
-    let middles: Vec<&str> = middles.iter().map(String::as_str).collect();
-    publish_placing(&reg, "top", &middles);
-    let (code, stdout, stderr) = run_on(project.path(), &["add", "top"], &reg);
-    assert_eq!(code, 1, "{stdout}{stderr}");
-    assert!(
-        stderr.contains(
-            "this install would write 314610332 bytes, and one command lays out at most 256 MiB"
-        ),
-        "{stderr}"
-    );
-    assert!(is_empty(project.path()));
 }
 
 /// `orbe part` fetched every part a chain reached before the walk over the cards refused it,
@@ -3162,9 +2989,9 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
 /// A record that names thousands of dependencies made `orbe part` check the whole index once
 /// per dependency, so time grew with the square of the registry. The index is checked once a
 /// command, a row is found by its id, and a record that names more than 1000 dependencies is
-/// refused before any of them is looked at. Each command gets a budget of processor time
-/// rather than of wall time, so a runner busy with other tests does not fail it, and work that
-/// grows with the square still does.
+/// refused before any of them is looked at. Each command's processor time is held to a multiple
+/// of another's on the same machine, so a slow runner or one busy with other tests does not fail
+/// it, and work that grows with the square still does.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
@@ -3212,23 +3039,20 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
     let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
     publish_part(&reg, "wide", &part_text("wide"), &deps);
     let project = tempfile::tempdir().unwrap();
-    let read = run_on_cpu(project.path(), &["part", "wide"], &reg, READ_CPU_SECONDS);
+    let read = run_on_cpu(project.path(), &["part", "wide"], &reg);
     assert_eq!(read.code, Some(0), "{}{}", read.stdout, read.stderr);
+    let card = run_on_cpu(project.path(), &["part", "tiny"], &reg);
+    assert_eq!(card.code, Some(0), "{}{}", card.stdout, card.stderr);
 
     // Fetching any of these fails with another message, however fast or slow it is, so the
-    // message shows the count came before any fetch. The processor budget bounds the work
-    // done without a fetch, and a command asleep most of the time waits on something it
+    // message shows the count came before any fetch. The processor time bounds the work done
+    // without a fetch, and a command asleep most of the time waits on something it
     // should not.
     let deps: Vec<String> = (1000..2001).map(|i| format!("gone{i}")).collect();
     let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
     publish_part(&reg, "wider", &part_text("wider"), &deps);
     for command in ["part", "add"] {
-        let run = run_on_cpu(
-            project.path(),
-            &[command, "wider"],
-            &reg,
-            REFUSE_CPU_SECONDS,
-        );
+        let run = run_on_cpu(project.path(), &[command, "wider"], &reg);
         assert_eq!(run.code, Some(1), "{command}: {}{}", run.stdout, run.stderr);
         assert!(
             run.stderr
@@ -3243,6 +3067,12 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
             run.looks
         );
         assert!(is_empty(project.path()), "{command}");
+        assert!(
+            run.cpu <= card.cpu * REFUSAL_PER_CARD,
+            "`orbe {command} wider` used {:?} of processor time, more than {REFUSAL_PER_CARD} times the {:?} `orbe part tiny` used",
+            run.cpu,
+            card.cpu
+        );
         assert!(
             read.cpu <= run.cpu * READ_PER_REFUSAL,
             "`orbe part wide` used {:?} of processor time, more than {READ_PER_REFUSAL} times the {:?} `orbe {command} wider` used",

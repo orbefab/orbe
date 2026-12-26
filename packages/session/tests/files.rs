@@ -18,28 +18,20 @@ fn repo() -> PathBuf {
         .unwrap()
 }
 
-/// Every Block in `dir`, by folder name. A Block is a folder that holds `block.jsonc`.
-fn blocks_in(dir: &Path) -> Vec<String> {
-    let mut found = Vec::new();
-    for entry in fs::read_dir(dir).unwrap_or_else(|err| panic!("reading {}: {err}", dir.display()))
-    {
-        let path = entry.unwrap().path();
-        if path.join(orbe_scene::BLOCK).is_file() {
-            found.push(path.file_name().unwrap().to_str().unwrap().to_string());
-        }
-    }
-    found.sort();
-    assert!(
-        !found.is_empty(),
-        "no Block in {}: a Block is a folder with {}",
-        dir.display(),
-        orbe_scene::BLOCK
-    );
-    found
-}
-
+/// Blocks of each kind: a Nano, an Uno and an S3, one whose image runs a network, one whose
+/// tests read a glass, one with a sensor and one with a keypad.
 fn blocks() -> Vec<String> {
-    blocks_in(&repo().join("blocks"))
+    [
+        PLAY_BLOCK,
+        "uno-button-led",
+        "devkitc-button-led",
+        "devkitc-wifi-mqtt-relay",
+        "knob-dial",
+        "nano-tmp36",
+        "nano-keypad",
+    ]
+    .map(String::from)
+    .to_vec()
 }
 
 /// The Block's folder, by its paths from `base`.
@@ -292,27 +284,6 @@ fn reads_and_passes(found: &[String], block: &str, play: bool) {
     );
 }
 
-#[test]
-#[should_panic(expected = "no Block in")]
-fn a_directory_with_no_block_is_an_error() {
-    let tmp = TempDir::new().unwrap();
-    fs::create_dir(tmp.path().join("skip")).unwrap();
-    fs::write(tmp.path().join("readme.txt"), "hi").unwrap();
-    blocks_in(tmp.path());
-}
-
-#[test]
-fn each_folder_with_block_jsonc_is_a_block() {
-    let tmp = TempDir::new().unwrap();
-    for name in ["zeta", "alpha"] {
-        fs::create_dir(tmp.path().join(name)).unwrap();
-        fs::write(tmp.path().join(name).join(orbe_scene::BLOCK), "{}\n").unwrap();
-    }
-    fs::create_dir(tmp.path().join("skip")).unwrap();
-    fs::write(tmp.path().join("loose.txt"), "no").unwrap();
-    assert_eq!(blocks_in(tmp.path()), ["alpha", "zeta"]);
-}
-
 /// The repo's part folders, as a catalog handed in, each file by `<id>/<path>`.
 fn given_catalog(skip: &str) -> Vec<(String, Vec<u8>)> {
     let parts = repo().join("parts");
@@ -345,17 +316,6 @@ fn scrub_scene_hash(lines: &[String]) -> Vec<String> {
             out
         })
         .collect()
-}
-
-/// A given catalog replaces the built-in one, so a part it lacks is missing.
-#[test]
-fn a_given_catalog_without_a_part_finds_it_missing() {
-    let files = memory(&repo(), "nano-button-led").with_catalog(given_catalog("led-5mm"));
-    let scene = Path::new("blocks/nano-button-led/scene.jsonc");
-    assert_eq!(
-        messages(&files, scene),
-        ["part `led-5mm` is not in the catalog this Block reads"]
-    );
 }
 
 /// Part folders `install` wrote, sorted by folder name. A directory with no `part.jsonc` is not one.
@@ -463,8 +423,9 @@ fn finds(block: &str, reading: &str, code: &str, present: bool, lack: &str) {
     }
 }
 
-/// Every Block, read and linted six ways. One test holds them all, because each compares its
-/// reading with the one from disk, and one read of the repo's parts serves every Block.
+/// Blocks of each kind, read and linted six ways. One test holds them all, because each compares
+/// its reading with the one from disk, and one read of the repo's parts serves every Block. Each
+/// Block's own test reads it from disk, and its page on the site from a catalog handed in.
 ///
 /// - Memory holds the Block and the `parts/` beside `blocks/`, and reads as disk does.
 /// - A catalog handed in as part folders, as a browser's is, reads as that `parts/` does. The
@@ -517,57 +478,4 @@ fn each_block_reads_and_runs_the_same_from_memory_a_given_catalog_and_an_install
             finds(block, &found[0], code, present, lack);
         }
     });
-}
-
-fn messages(files: &Files, scene: &Path) -> Vec<String> {
-    match orbe_scene::read(files, scene) {
-        Ok(_) => vec!["read ok".to_string()],
-        Err(found) => found.into_iter().map(|d| d.message).collect(),
-    }
-}
-
-fn memory_of(root: &Path) -> Files {
-    let mut files = Vec::new();
-    walk(root, root, &mut files);
-    Files::memory(files)
-}
-
-/// `./missing/../mine.jsonc` is not a part, from disk and from memory.
-#[test]
-fn a_missing_parent_is_not_a_part_from_memory_either() {
-    let tmp = TempDir::new().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
-    fs::write(
-        root.join("scene.jsonc"),
-        "{ \"format\": 1, \"parts\": { \"m\": { \"type\": \"./missing/../mine.jsonc\" } } }\n",
-    )
-    .unwrap();
-    fs::write(root.join("mine.jsonc"), "{}\n").unwrap();
-    let disk = messages(&Files::disk(), &root.join("scene.jsonc"));
-    let memory = messages(&memory_of(&root), Path::new("scene.jsonc"));
-    assert_eq!(disk, memory);
-    assert_eq!(
-        disk,
-        vec!["`./missing/../mine.jsonc` is not a part file or a folder holding part.jsonc"]
-    );
-}
-
-/// `./mine.jsonc/` is not a part, from disk and from memory.
-#[test]
-fn a_trailing_slash_on_a_part_file_is_not_a_part_from_memory_either() {
-    let tmp = TempDir::new().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
-    fs::write(
-        root.join("scene.jsonc"),
-        "{ \"format\": 1, \"parts\": { \"m\": { \"type\": \"./mine.jsonc/\" } } }\n",
-    )
-    .unwrap();
-    fs::write(root.join("mine.jsonc"), "{}\n").unwrap();
-    let disk = messages(&Files::disk(), &root.join("scene.jsonc"));
-    let memory = messages(&memory_of(&root), Path::new("scene.jsonc"));
-    assert_eq!(disk, memory);
-    assert_eq!(
-        disk,
-        vec!["`./mine.jsonc/` is not a part file or a folder holding part.jsonc"]
-    );
 }

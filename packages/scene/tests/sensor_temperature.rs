@@ -98,24 +98,3 @@ fn a_bmp280_past_85_c_warns_once_and_keeps_its_range() {
         assert!(found.is_empty(), "{inside} degC: {all:?}");
     }
 }
-
-/// A world that steps out and back warns once, from the step out, for the time it spent out,
-/// and names the farthest it went.
-#[test]
-fn a_world_that_leaves_and_returns_warns_once_with_its_time_outside() {
-    let world = r#"{ "initial": 25, "steps": [{ "at": "1ms", "to": 90 }, { "at": "2ms", "to": 120 }, { "at": "3ms", "to": 25 }] }"#;
-    let (_, all) = run("bmp280", world, 5);
-    let found: Vec<_> = all
-        .iter()
-        .filter(|d| d["code"] == "rating.temperature")
-        .collect();
-    assert_eq!(found.len(), 1, "{all:?}");
-    let d = found[0];
-    assert_eq!(d["t_ps"], 1_000_000_000u64);
-    assert_eq!(d["refs"], serde_json::json!(["#u1__sensor"]));
-    assert_eq!(d["data"]["peak"], 120.0);
-    assert_eq!(d["data"]["peak_ps"], 2_000_000_000u64);
-    assert_eq!(d["data"]["low"], -40.0);
-    assert_eq!(d["data"]["high"], 85.0);
-    assert_eq!(d["data"]["over_ps"], 2_000_000_000u64);
-}

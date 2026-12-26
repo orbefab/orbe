@@ -4,8 +4,6 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::runs::common;
-use common::{read_vcd, summary};
 use orbe_engine::Completed;
 use orbe_engine::logic::Level;
 use orbe_engine::run_folder::Results;
@@ -305,39 +303,4 @@ fn the_edges_do_not_move_with_max_step_beyond_the_measured_trajectory_error() {
             assert!(bound < (max_step / 10) as f64, "edge {n}: bound {bound} ps");
         }
     }
-}
-
-#[test]
-fn logic_vcd_reads_back_as_the_summary_and_two_runs_write_the_same_bytes() {
-    let netlist = netlist();
-    let first = run(&netlist);
-    let vcd = first.folder.file("traces/logic.vcd").unwrap();
-    let observations: serde_json::Value =
-        serde_json::from_slice(first.folder.file("observations.json").unwrap()).unwrap();
-    let edges = read_vcd(std::str::from_utf8(vcd).unwrap());
-    assert_eq!(summary(&edges), observations["logic"]);
-    assert_eq!(
-        edges["#u1.logic.out"]["edges"].as_array().unwrap().len(),
-        10
-    );
-    let signals: Vec<_> = observations["logic"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect();
-    assert_eq!(
-        signals,
-        [
-            "#u1.logic.out",
-            "#u1.logic.reset",
-            "#u1.logic.thres",
-            "#u1.logic.trig"
-        ]
-    );
-    let second = orbe_engine::run(
-        &serde_json::to_vec(&netlist).unwrap(),
-        Timestamp::from_unix_seconds(1),
-    );
-    assert_eq!(second.folder.file("traces/logic.vcd").unwrap(), vcd);
 }

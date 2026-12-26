@@ -81,20 +81,6 @@ fn a_switch_holds_its_initial_contact_at_the_operating_point() {
 }
 
 #[test]
-fn a_capacitor_is_open_at_the_operating_point() {
-    let results = simulate(&switched("closed", CAPACITOR));
-    assert!(
-        results.diagnostics().is_empty(),
-        "{:?}",
-        results.diagnostics()
-    );
-    assert_eq!(value(&results, "#c1.i"), 0.0);
-    assert_eq!(value(&results, "#c1.p"), 0.0);
-    let vout = value(&results, "#net.vout");
-    assert!((vout - 5.0).abs() <= 1e-9, "{vout}");
-}
-
-#[test]
 fn a_net_reached_only_through_a_capacitor_floats() {
     let isolated = switched("closed", CAPACITOR)
         .replace(

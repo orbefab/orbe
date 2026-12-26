@@ -1292,10 +1292,6 @@ struct Ahead {
     /// from the snapshot or commit it starts at to the commit.
     #[cfg(test)]
     discarded: u64,
-    /// How far, in ps, commits behind the copy ran from before the last commit, from a snapshot
-    /// the commit left.
-    #[cfg(test)]
-    behind_kept: u64,
 }
 
 /// A delivered byte, the end of its stop bit, and how many bytes its chip staged before it.
@@ -1593,7 +1589,6 @@ impl Ahead {
         {
             let from = latest.map_or(self.kept, |latest| self.snapshots[latest].0);
             self.discarded += at.as_ps() - from.as_ps();
-            self.behind_kept += self.kept.as_ps().saturating_sub(from.as_ps());
         }
         let from = latest.map_or(&*committed, |latest| &self.snapshots[latest].1);
         let runner = match &mut self.runner {
@@ -1778,8 +1773,6 @@ impl Actives {
                     runner: None,
                     #[cfg(test)]
                     discarded: 0,
-                    #[cfg(test)]
-                    behind_kept: 0,
                 }
             })
             .collect();
@@ -2054,12 +2047,6 @@ impl Actives {
     #[cfg(test)]
     pub(crate) fn discarded(&self) -> Vec<u64> {
         self.ahead.iter().map(|ahead| ahead.discarded).collect()
-    }
-
-    /// How far, in ps, commits behind each core's copy ran from before its last commit.
-    #[cfg(test)]
-    pub(crate) fn behind_kept(&self) -> Vec<u64> {
-        self.ahead.iter().map(|ahead| ahead.behind_kept).collect()
     }
 
     /// The copies each core runs ahead on. The next kept copy is cloned from these.

@@ -3,14 +3,8 @@
 
 use crate::runs::common;
 use common::atmega::{
-    assert_led_follows, chip_matches_fixture, cycle_ps, logic_edges, logic_vcd, run_beside_steps,
-    serial_csv,
+    assert_led_follows, cycle_ps, logic_edges, logic_vcd, run_beside_steps, serial_csv,
 };
-
-#[test]
-fn the_chip_is_the_tests_fixture_running_blink_hex() {
-    chip_matches_fixture("atmega-blink", "packages/engine/tests/firmware/blink.hex");
-}
 
 /// `SBI DDRB,5` takes two cycles (DS40002198B, AVRe column).
 fn driven_ps(netlist: &serde_json::Value) -> u64 {

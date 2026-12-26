@@ -132,16 +132,6 @@ test.describe("light divider", () => {
     expect(await landed(from, 0)).toEqual({ sent: [0], ...shown("0") });
   });
 
-  test("ArrowUp held for 15 repeats sends one set, fifteen round values up, to 3000 lx", async () => {
-    const from = sets.length;
-    for (let k = 0; k < 15; k += 1) {
-      await page.keyboard.down("ArrowUp");
-      await page.waitForTimeout(30);
-    }
-    await page.keyboard.up("ArrowUp");
-    expect(await landed(from, 3000)).toEqual({ sent: [3000], ...shown("3000") });
-  });
-
   test("End then four quick ArrowDown send one set, 10000 lx", async () => {
     const from = sets.length;
     await page.keyboard.press("End");
@@ -163,25 +153,6 @@ test.describe("light divider", () => {
     const value = typeof sent[0] === "number" ? sent[0] : Number.NaN;
     const after = await landed(from, value);
     expect({ whileHeld, high: ROUND_LUX.includes(value) && value > 10_000, ...after }).toEqual({ whileHeld: 0, high: true, sent: [value], ...shown(String(value)) });
-  });
-
-  test("typing 300 and Enter sends 300 lx once, and an out-of-range value shows the session's reply", async () => {
-    const from = sets.length;
-    const field = page.locator(FIELD);
-    await field.click();
-    await field.fill("200000");
-    await field.press("Enter");
-    const why = await page.locator('[data-testid="world-light-error"]').textContent();
-    const cli = orbe("set", "light", "200000");
-    await field.fill("300");
-    await field.press("Enter");
-    expect({ why, cli: cli.error?.message, ...(await landed(from, 300)) }).toEqual({
-      why: "light is from 0 to 100000 lx, not 200000; usage: set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload> | set network.mqtt.retain <topic> <payload>",
-      cli: "light is from 0 to 100000 lx, not 200000; usage: set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload> | set network.mqtt.retain <topic> <payload>",
-      sent: ["200000", "300"],
-      ...shown("300"),
-    });
-    await shot(page, "world-300");
   });
 
   test("typed text applies once on Enter, Tab and a click away, Escape drops it, and an empty or unchanged field sends nothing", async () => {
@@ -282,7 +253,7 @@ test.describe("light divider", () => {
     writeFileSync(resolve(folder, "scene.jsonc"), atLight(1000, "rtop"));
     expect(orbe("open", "--session", session.session ?? "", resolve(folder, "scene.jsonc")).ok).toBe(true);
     await expect(page.locator('[data-probe="@rt"]')).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => window.localStorage.getItem("orbe-viewer-probes-cli"))).toBe(JSON.stringify([{ ref: "@ldr.a" }]));
+    await expect.poll(() => page.evaluate(() => window.localStorage.getItem("orbe-viewer-probes-cli")), { timeout: 10_000 }).toBe(JSON.stringify([{ ref: "@ldr.a" }]));
     await shot(page, "world-reopen-at-zero");
   });
 

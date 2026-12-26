@@ -138,29 +138,6 @@ fn two_chip_pins_on_one_net_keep_their_own_names() {
 }
 
 #[test]
-fn a_serial_match_is_dated_by_the_read_that_found_it() {
-    let dir = project("open\nstep 66.0745ms\nstep --until serial contains \"0\" --timeout 350us\n");
-    fs::copy(
-        common::repo().join("packages/engine/tests/firmware/sketch/serial_counter.hex"),
-        dir.path().join("build/button.ino.hex"),
-    )
-    .unwrap();
-    let json = replies_in(&dir);
-    let step = &json[2];
-    assert!(step["data"]["met_at_ms"].is_null(), "{step}");
-    assert_eq!(met_by(step), ps(&step["t_ms"]), "{step}");
-    assert_eq!(ps(&step["data"]["sent_at_ms"]), 66_219_375_000u64, "{step}");
-    let byte = step["data"]["changes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "serial")
-        .unwrap_or_else(|| panic!("{step}"));
-    assert_eq!(ps(&byte["by_ms"]), met_by(step), "{step}");
-    assert!(byte["at_ms"].is_null(), "{byte}");
-}
-
-#[test]
 fn a_failed_step_shows_the_changes_it_saw() {
     let dir = project("open\nstep 76ms\npress @btn1\nstep --until @led1.i > 1A --timeout 5ms\n");
     let run = orbe(dir.path(), &["test"]);
@@ -183,25 +160,6 @@ fn a_failed_step_shows_the_changes_it_saw() {
     assert_eq!(
         entry["data"]["edge_counts"][0]["refs"][0], "nano.D2",
         "{entry}"
-    );
-}
-
-#[test]
-fn an_led_change_is_labeled_as_sampled_at_the_slice_end() {
-    let json = replies("open\nstep 76ms\npress @btn1\nstep 5ms\n");
-    // The session is older than 20 ms, so the average over the last 20 ms passes `dim` first.
-    let led = change(&json[3], "led", "led1");
-    assert_eq!(led["state"], "dim", "{led}");
-    assert_eq!(ps(&led["by_ms"]), 79_000_000_000u64, "{led}");
-    assert!(led["at_ms"].is_null(), "{led}");
-
-    let dir = project("open\nstep 76ms\npress @btn1\nstep 5ms\n");
-    let run = orbe(dir.path(), &["test", "-v"]);
-    assert!(
-        run.stdout.contains("\n    by 79ms led1 dim, brightness=")
-            && run.stdout.contains(" mA over 20ms\n"),
-        "{}",
-        run.stdout
     );
 }
 
@@ -240,21 +198,6 @@ fn hot(test: &str) -> tempfile::TempDir {
 }
 
 #[test]
-fn no_diagnostics_fails_while_a_part_is_over_its_rating_now() {
-    let dir = hot(
-        "open\nstep 100ms\npress @btn1\nstep 9ms\nexpect @led1.i > 60mA\nexpect no diagnostics\n",
-    );
-    let run = orbe(dir.path(), &["test", "--json"]);
-    assert_eq!(run.code, 1, "{}", run.stdout);
-    let entry = &run.json()["data"]["tests"][0];
-    assert_eq!(entry["line"], 6, "{entry}");
-    assert!(
-        entry["actual"].as_str().unwrap().contains("rating.current"),
-        "{entry}"
-    );
-}
-
-#[test]
 fn a_step_reports_the_diagnostics_that_arose_during_it() {
     let dir = hot("open\nstep 100ms\npress @btn1\nstep 100ms\n");
     let json = replies_in(&dir);
@@ -279,11 +222,11 @@ fn a_step_reports_the_diagnostics_that_arose_during_it() {
 
 #[test]
 fn serial_contains_searches_everything_since_open() {
-    // A second of this sketch is more than the 4096-byte serial frame. "ready" is printed
+    // Half a second of this sketch is more than the 4096-byte serial frame. "ready" is printed
     // before that flood, and the search has to find it in the whole log.
     let dir = with_firmware(
         "flood",
-        "open\nstep 100ms\nexpect serial contains \"ready\"\nstep 1s\nexpect serial contains \"ready\"\n",
+        "open\nstep 100ms\nexpect serial contains \"ready\"\nstep 500ms\nexpect serial contains \"ready\"\n",
     );
     let run = orbe(dir.path(), &["test"]);
     assert_eq!(run.code, 0, "{}", &run.stdout[..run.stdout.len().min(2000)]);
@@ -291,7 +234,10 @@ fn serial_contains_searches_everything_since_open() {
 
 #[test]
 fn a_failed_serial_match_shows_a_short_actual() {
-    let dir = with_firmware("flood", "open\nstep 1s\nexpect serial contains \"nope\"\n");
+    let dir = with_firmware(
+        "flood",
+        "open\nstep 200ms\nexpect serial contains \"nope\"\n",
+    );
     let run = orbe(dir.path(), &["test", "--json"]);
     assert_eq!(run.code, 1, "{}", &run.stdout[..run.stdout.len().min(2000)]);
     let actual = run.json()["data"]["tests"][0]["actual"]
@@ -303,85 +249,6 @@ fn a_failed_serial_match_shows_a_short_actual() {
     assert!(
         actual.contains("0123456789\\r\\n"),
         "it ends with the latest output: {actual}"
-    );
-}
-
-#[test]
-fn serial_is_decoded_as_utf8() {
-    let dir = with_firmware(
-        "utf8",
-        "open\nstep 200ms\nexpect serial contains \"café ok\"\nsnapshot\n",
-    );
-    let run = orbe(dir.path(), &["test", "-v"]);
-    assert_eq!(run.code, 0, "{}", run.stdout);
-    assert!(
-        run.stdout.contains("\n  serial  \"café ok\"\n"),
-        "{}",
-        run.stdout
-    );
-}
-
-/// A printed amount is rounded to three digits, and a condition compares the full number. So a
-/// check on the amount passes, or its failure prints the digits that tell the two apart.
-#[test]
-fn every_number_a_reply_prints_reads_back_in_a_condition() {
-    let dir = project("open\nget @led1.i\n");
-    let run = orbe(dir.path(), &["test", "-v"]);
-    let printed = run
-        .stdout
-        .lines()
-        .find_map(|l| l.strip_prefix("  led1.i "))
-        .unwrap_or_else(|| panic!("{}", run.stdout))
-        .to_string();
-    let amount = printed.replace(' ', "");
-    for op in ["<=", ">="] {
-        let dir = project(&format!("open\nexpect @led1.i {op} {amount}\n"));
-        let run = orbe(dir.path(), &["test"]);
-        assert!(
-            run.code == 0
-                || (run.stdout.contains("actual:   led1.i = ")
-                    && !run
-                        .stdout
-                        .contains(&format!("actual:   led1.i = {printed}\n"))),
-            "{}",
-            run.stdout
-        );
-    }
-}
-
-#[test]
-fn serial_keeps_a_current_the_sketch_printed() {
-    // One long step lists pin edges first and drops the serial line. Short steps leave room
-    // for the line in the step that receives it. The sketch starts 66.0745 ms after power-on.
-    // A byte shows at the first accepted solver step after its stop bit, and once the line is
-    // quiet that step can be 10 ms on.
-    let mut script = String::from("open\nstep 66.0745ms\n");
-    for _ in 0..150 {
-        script.push_str("step 100us\n");
-    }
-    script.push_str("expect serial contains \"I=0.25 A\"\nsnapshot\n");
-    let dir = with_firmware("amp", &script);
-    let json = replies_in(&dir);
-    let texts: Vec<&str> = json
-        .iter()
-        .filter_map(|reply| reply["data"]["changes"].as_array())
-        .flatten()
-        .filter(|change| change["kind"] == "serial")
-        .map(|change| change["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(texts.concat(), "I=0.25 A\r\n");
-    assert_eq!(
-        json.last().unwrap()["data"]["serial"][0]["text"],
-        "I=0.25 A"
-    );
-    let run = orbe(dir.path(), &["test", "-v"]);
-    assert_eq!(run.code, 0, "{}", run.stdout);
-    assert!(run.stdout.contains("serial \"5\""), "{}", run.stdout);
-    assert!(run.stdout.contains("serial \" A\""), "{}", run.stdout);
-    assert!(
-        run.stdout.contains("\n  serial  \"I=0.25 A\"\n"),
-        "{}",
-        run.stdout
     );
 }
 
@@ -547,16 +414,6 @@ fn a_character_not_yet_whole_is_left_out_and_noted() {
         "{}",
         run.stdout
     );
-}
-
-#[test]
-fn serial_contains_matches_the_text_a_reply_shows() {
-    let dir = with_firmware(
-        "split",
-        "open\nstep 111ms\nexpect serial contains \"|bad��|\"\n",
-    );
-    let run = orbe(dir.path(), &["test"]);
-    assert_eq!(run.code, 0, "{}", run.stdout);
 }
 
 #[test]

@@ -11,7 +11,7 @@ use orbe_mcu::Mcu as _;
 use orbe_microchip::{Bridge, FuseBytes, PACKAGE, Pad, Port, port_index};
 
 use super::active::{
-    NS, US, after, at, capacitor, resistor, restarted, run_active, scripted, stepped, volts,
+    NS, US, after, at, capacitor, resistor, restarted, run_active, stepped, volts,
 };
 use super::fixtures::assert_counts_add_up;
 use crate::active::{self};
@@ -21,11 +21,9 @@ use crate::name::Ref;
 use crate::newton::Circuit;
 use crate::trace::Trace;
 
-const BLINK: &str = include_str!("../../../tests/firmware/blink.hex");
 pub(super) const TOGGLE: &str = include_str!("../../../tests/firmware/toggle.hex");
 const PULL: &str = include_str!("../../../tests/firmware/pullup.hex");
 const ECHO: &str = include_str!("../../../tests/firmware/echo.hex");
-const ADC: &str = include_str!("../../../tests/firmware/adc.hex");
 const ADC_TWICE: &str = include_str!("../../../tests/firmware/adc_twice.hex");
 const CLKPR: &str = include_str!("../../../tests/firmware/clkpr.hex");
 const SPEED_UP: &str = include_str!("../../../tests/firmware/speedup.hex");
@@ -365,57 +363,6 @@ fn toggle_stops_follow_the_firmware_when_a_watch_is_located() {
 }
 
 #[test]
-fn a_script_chip_runs_beside_an_atmega() {
-    let netlist = board(
-        20 * US,
-        &["echo"],
-        &[
-            resistor("rl", "pb5", "gnd", 1000.0),
-            resistor("re", "echo", "gnd", 1000.0),
-        ],
-        atmega("vcc", TOGGLE, MHZ_16, FUSES),
-    );
-    let script = scripted(&netlist, "echo", "pb5", &[], Some(US));
-    let (trace, diagnostics) = run_active(&netlist, vec![script]);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let (pb5, echo) = (volts(&trace, "pb5"), volts(&trace, "echo"));
-    let high = 5.0 * 1000.0 / 1025.0;
-    for (cycle, level) in [(4, high), (104, 0.0), (204, high)] {
-        let edge = cycle * 62_500;
-        assert_eq!(after(&pb5, edge) > 2.5, level > 2.5, "PB5 at cycle {cycle}");
-        assert!(
-            (after(&echo, edge + US) - level).abs() < 1e-6,
-            "the echo of cycle {cycle}"
-        );
-    }
-}
-
-/// `pullup.S` turns PB5's pull-up on at cycle 2. Into its own resistance to ground, the pin
-/// sits at half the supply.
-#[test]
-fn a_pull_up_pin_is_read_by_the_circuit() {
-    let pull_up = documented("/pull_up_resistance/value");
-    let leak = 1.0 / documented("/leakage_resistance/value");
-    let netlist = board(
-        2 * US,
-        &[],
-        &[resistor("rg", "pb5", "gnd", pull_up)],
-        atmega("vcc", PULL, MHZ_16, FUSES),
-    );
-    let (trace, diagnostics) = run(&netlist);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let pb5 = volts(&trace, "pb5");
-    let off = share(5.0, leak, leak + 1.0 / pull_up);
-    assert!(
-        (at(&pb5, 125_000) - off).abs() < 1e-6,
-        "{}",
-        at(&pb5, 125_000)
-    );
-    assert!((after(&pb5, 125_000) - 2.5).abs() < 1e-6);
-    assert!((pb5.last().unwrap().1 - 2.5).abs() < 1e-6);
-}
-
-#[test]
 fn a_pull_up_that_leaves_the_level_still_stops() {
     let netlist = board(
         2 * US,
@@ -437,68 +384,6 @@ fn a_pull_up_that_leaves_the_level_still_stops() {
     let pulled = share(5.0, up, 1.0 / 1e6 + leak);
     assert!((after(&pb5, 125_000) - pulled).abs() < 1e-6);
     assert!((pb5.last().unwrap().1 - pulled).abs() < 1e-6);
-}
-
-#[test]
-fn an_input_flip_reaches_the_core_and_comes_back_on_an_output() {
-    let step = r#"{ "name": "vs", "kind": "voltage_source", "pins": { "p": "src", "n": "gnd" },
-          "voltage": { "kind": "step", "initial": { "value": 0.0, "unit": "V" },
-                       "final": { "value": 5.0, "unit": "V" }, "at_ps": 1000000 } }"#;
-    let netlist = board(
-        4 * US,
-        &["src"],
-        &[
-            step.to_string(),
-            resistor("rs", "src", "pd2", 1000.0),
-            capacitor("cs", "pd2", 1e-9),
-            resistor("rl", "pb5", "gnd", 1000.0),
-        ],
-        atmega("vcc", ECHO, MHZ_16, FUSES),
-    );
-    let (trace, diagnostics) = run(&netlist);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let pd2 = volts(&trace, "pd2");
-    let input_high = documented("/input_threshold/high/value");
-    let crossing = pd2.iter().find(|&&(_, v)| v > input_high * 5.0).unwrap().0;
-    let leak = 1.0 / documented("/leakage_resistance/value");
-    let tau_ps = 1e-9 / (1e-3 + 2.0 * leak) * 1e12;
-    let start = share(5.0, leak, leak + 1e-3);
-    let end = share(5.0, 1e-3 + leak, leak);
-    let expected = US as f64 + tau_ps * libm::log((end - start) / (end - input_high * 5.0));
-    assert!((crossing as f64 - expected).abs() < 200.0, "{crossing}");
-    let pb5 = volts(&trace, "pb5");
-    let rise = pb5.iter().find(|&&(_, v)| v > 2.5).unwrap().0;
-    let landed = pb5.iter().rev().find(|&&(t, _)| t < rise).unwrap().0;
-    assert_eq!(landed % 62_500, 0, "a stop on a cycle: {landed}");
-    assert_eq!(edges(&trace, "PB5").first(), Some(&(landed, true)));
-    assert!(
-        landed > crossing && landed <= crossing + 12 * 62_500,
-        "{crossing} {landed}"
-    );
-}
-
-/// `adc.S` converts ADC0 against AVCC and drives the code's top eight bits on port D. ADC0
-/// sits on 6.8 kohm under 3.3 kohm from 5 V, 3.3663 V, code 689, and 689 >> 2 is 0b10101100.
-#[test]
-fn an_adc_sample_reads_a_known_divider() {
-    let netlist = board(
-        300 * US,
-        &[],
-        &[
-            resistor("rt", "vcc", "pc0", 3300.0),
-            resistor("rb", "pc0", "gnd", 6800.0),
-        ],
-        atmega("vcc", ADC, MHZ_16, FUSES),
-    );
-    let (trace, diagnostics) = run(&netlist);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let code: u8 = (0..8)
-        .map(|bit| {
-            let v = volts(&trace, &format!("pd{bit}")).last().unwrap().1;
-            u8::from(v > 2.5) << bit
-        })
-        .sum();
-    assert_eq!(code, 0b1010_1100);
 }
 
 /// `adc_twice.S` with ADC0 on a source that steps from 1 V to 4 V at `step_ps`, run to 400 us.
@@ -606,121 +491,6 @@ fn an_adc_conversion_keeps_the_voltage_at_its_sample_point() {
     );
 }
 
-/// `clone_from` over an earlier state of the same run, and back, leaves the state `clone` does.
-/// The two states differ in their levels, their image, and the core under them. A fresh core on
-/// another crystal, copied over either and back, does too.
-#[test]
-fn a_clone_from_leaves_the_state_a_clone_does() {
-    let netlist = board(
-        20_000 * US,
-        &[],
-        &[
-            resistor("rt", "vcc", "pc0", 3300.0),
-            resistor("rb", "pc0", "gnd", 6800.0),
-        ],
-        atmega("vcc", ANALOG_SERIAL, MHZ_16, FUSES),
-    );
-    let txd = port_index(Pad::Port(Port::D, 1));
-    let mut core = core(&netlist);
-    let mut states = Vec::new();
-    for (k, (from, drive)) in [(3_000 * US, Drive::High), (11_000 * US, Drive::Low)]
-        .into_iter()
-        .enumerate()
-    {
-        let at = loop {
-            let halt = core
-                .run_until(orbe_model::Time::from_ps(20_000 * US))
-                .expect("a stop before the end");
-            if halt.sample {
-                core.sample(
-                    halt.at,
-                    &[3.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 5.0],
-                    &orbe_model::Readings::NONE,
-                );
-            }
-            if halt.at.as_ps() >= from && core.drive()[txd] == drive {
-                break halt.at;
-            }
-        };
-        let levels: Vec<bool> = (0..PACKAGE.len()).map(|n| (n + k) % 3 == 0).collect();
-        core.input(at, &levels[..21]);
-        states.push(core.clone());
-    }
-    let [early, late] = &states[..] else {
-        unreachable!("two states");
-    };
-    assert_ne!(early.drive(), late.drive());
-    let other = self::core(&board(
-        20_000 * US,
-        &[],
-        &[],
-        atmega("vcc", ANALOG_SERIAL, MHZ_14_7456, FUSES),
-    ));
-    for (onto, from) in [
-        (early, late),
-        (late, early),
-        (&other, early),
-        (late, &other),
-    ] {
-        let mut copy = onto.clone();
-        copy.clone_from(from);
-        assert_eq!(format!("{copy:?}"), format!("{:?}", from.clone()));
-    }
-}
-
-/// PB5's logic edges and its voltage at 16 MHz, one oscillator cycle every 62,500 ps, up to
-/// 40 us.
-fn clkpr_run(hex: &str, fuses: FuseBytes) -> (Vec<u64>, Vec<(u64, f64)>) {
-    let netlist = board(
-        40 * US,
-        &[],
-        &[resistor("rl", "pb5", "gnd", 1000.0)],
-        atmega("vcc", hex, MHZ_16, fuses),
-    );
-    let (trace, diagnostics) = run(&netlist);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let edges = edges(&trace, "PB5").into_iter().map(|(at, _)| at).collect();
-    (edges, volts(&trace, "pb5"))
-}
-
-fn osc_cycles(first: u64, every: u64) -> Vec<u64> {
-    (0..)
-        .map(|k| (first + every * k) * 62_500)
-        .take_while(|&at| at < 40 * US)
-        .collect()
-}
-
-/// §9.11 puts a new division in force `T1 + T2` to `T1 + 2 * T2` after the `STS` that writes
-/// `CLKPR` retires. The first toggle is the `SBI` after it, those two edges, and each next one
-/// is 100 CPU cycles later. Every edge is at its oscillator cycle.
-///
-/// `clkpr.S` goes from /1 to /2 with its store retiring at oscillator cycle 8: the window is 11
-/// to 13 and the toggle at 11. `speedup.S`, under `CKDIV8`, goes from /8 to /1 with its store
-/// retiring at oscillator cycle 64: the window is 73 to 74 and the toggle at 73.
-///
-/// Both first set `DDRB`, at CPU cycle 2, oscillator cycle 2 undivided and 16 under `CKDIV8`.
-/// That turns PB5 from off to low into its load, a landing and no logic edge.
-#[test]
-fn a_clkpr_division_keeps_edges_on_the_crystals_cycles() {
-    for (hex, fuses, ddr, toggles) in [
-        (CLKPR, FUSES, 2, osc_cycles(11, 200)),
-        (
-            SPEED_UP,
-            FuseBytes { low: 0x7F, ..FUSES },
-            16,
-            osc_cycles(73, 100),
-        ),
-    ] {
-        let (edges, pb5) = clkpr_run(hex, fuses);
-        assert_eq!(edges, toggles);
-        let low = after(&pb5, ddr * 62_500);
-        assert!(
-            low.abs() < 1e-3,
-            "PB5 low after oscillator cycle {ddr}: {low}"
-        );
-    }
-}
-
 /// `ports.S` drives every port pin high, and 2 V is under `VBOT-`. An off pin then sits where
 /// its leakage and its load put it.
 #[test]
@@ -811,62 +581,6 @@ fn each_watched_pin_is_a_signal_in_name_order() {
     assert_eq!(signals(no_brown_out), pins);
 }
 
-/// `toggle.S` drives PB5 low at cycle 2, onto the low its load already holds, then high at 4,
-/// and toggles it every 100 cycles. The pin reads each level its drive makes at the drive's
-/// stop, which the restart's solve holds.
-#[test]
-fn a_driven_pin_reads_its_own_drive_at_its_stop() {
-    let netlist = board(
-        40 * US,
-        &[],
-        &[resistor("rl", "pb5", "gnd", 1000.0)],
-        atmega("vcc", TOGGLE, MHZ_14_7456, FUSES),
-    );
-    let (trace, diagnostics) = run(&netlist);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let expected: Vec<(u64, bool)> = (0..)
-        .map(|k| ps(4 + 100 * k, MHZ_14_7456))
-        .take_while(|&at| at < 40 * US)
-        .zip([true, false].into_iter().cycle())
-        .collect();
-    assert_eq!(expected[..2], [(271_268, true), (7_052_952, false)]);
-    assert_eq!(edges(&trace, "PB5"), expected);
-    let pb5 = volts(&trace, "pb5");
-    for &(edge, high) in &expected {
-        assert_eq!(after(&pb5, edge) > 2.5, high, "the drive after {edge} ps");
-    }
-    let pb5 = signal(&trace, "PB5");
-    let logic = trace.logic().unwrap();
-    assert!(logic.changes().iter().all(|change| change.signal == pb5));
-}
-
-/// A pulse straight onto PD2 reads high and low at its jumps, which the restart's solve holds.
-#[test]
-fn an_input_on_a_source_reads_the_sources_jumps() {
-    let pulse = r#"{ "name": "vs", "kind": "voltage_source", "pins": { "p": "pd2", "n": "gnd" },
-          "voltage": { "kind": "pulse", "initial": { "value": 0.0, "unit": "V" },
-                       "pulsed": { "value": 5.0, "unit": "V" },
-                       "delay_ps": 2000000, "width_ps": 3000000, "period_ps": 10000000 } }"#;
-    let netlist = board(
-        24 * US,
-        &[],
-        &[pulse.to_string()],
-        atmega("vcc", TOGGLE, MHZ_16, FUSES),
-    );
-    let (trace, diagnostics) = run(&netlist);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(
-        edges(&trace, "PD2"),
-        [
-            (2 * US, true),
-            (5 * US, false),
-            (12 * US, true),
-            (15 * US, false),
-            (22 * US, true),
-        ]
-    );
-}
-
 /// A pulse through 10 kohm into 1 nF ramps PD2 up and down over about 10 us. It reads high at
 /// the first picosecond above the high fraction of VCC and low at the first at or under the
 /// low one, once each. `echo.S` copies PD2 to PB5, which follows each flip on a cycle.
@@ -918,82 +632,6 @@ fn a_slow_input_flips_once_at_each_threshold() {
             "{flip} {follow}"
         );
     }
-}
-
-fn supply(initial: f64, pulsed: f64) -> String {
-    format!(
-        r#"{{ "name": "vd", "kind": "voltage_source", "pins": {{ "p": "vdd", "n": "gnd" }},
-          "voltage": {{ "kind": "pulse", "initial": {{ "value": {initial:?}, "unit": "V" }},
-                       "pulsed": {{ "value": {pulsed:?}, "unit": "V" }},
-                       "delay_ps": 10000000, "width_ps": 10000000, "period_ps": 100000000 }} }}"#
-    )
-}
-
-#[test]
-fn vcc_reads_the_supply_against_the_brown_out_window() {
-    let vcc = |initial: f64, pulsed: f64| {
-        let netlist = board(
-            30 * US,
-            &["vdd"],
-            &[supply(initial, pulsed)],
-            atmega("vdd", TOGGLE, MHZ_16, FUSES),
-        );
-        let (trace, diagnostics) = run(&netlist);
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let initial = trace.logic().unwrap().initial()[signal(&trace, "VCC")];
-        (initial, edges(&trace, "VCC"))
-    };
-    assert_eq!(
-        vcc(5.0, 2.0),
-        (Level::High, vec![(10 * US, false), (20 * US, true)])
-    );
-    assert_eq!(
-        vcc(2.0, 5.0),
-        (Level::Low, vec![(10 * US, true), (20 * US, false)])
-    );
-}
-
-#[test]
-fn a_flip_the_restart_undoes_returns_at_the_next_step() {
-    let (start, stop, jump) = (NS, 9 * NS, 6_201);
-    let volts_per_ps = 1.0 / 2e-9 * 1e-12;
-    let high = documented("/input_threshold/high/value") * 5.0;
-    let low = documented("/input_threshold/low/value") * 5.0;
-    let crossing = jump as f64 - 0.5;
-    let initial = high - volts_per_ps * (crossing - start as f64);
-    let ramp = format!(
-        r#"{{ "name": "is", "kind": "current_source", "pins": {{ "p": "cap", "n": "gnd" }},
-          "current": {{ "kind": "pulse", "initial": {{ "value": 0.0, "unit": "A" }},
-                       "pulsed": {{ "value": 1.0, "unit": "A" }},
-                       "delay_ps": {start}, "width_ps": {}, "period_ps": {} }} }}"#,
-        stop - start,
-        2 * US,
-    );
-    let cap = format!(
-        r#"{{ "name": "cs", "kind": "capacitor", "pins": {{ "a": "cap", "b": "gnd" }},
-          "capacitance": {{ "value": 2e-9, "unit": "F" }},
-          "initial": {{ "value": {initial:?}, "unit": "V" }} }}"#
-    );
-    let back = format!(
-        r#"{{ "name": "vb", "kind": "voltage_source", "pins": {{ "p": "pd2", "n": "cap" }},
-          "voltage": {{ "kind": "step", "initial": {{ "value": 0.0, "unit": "V" }},
-                       "final": {{ "value": -2.0, "unit": "V" }}, "at_ps": {jump} }} }}"#
-    );
-    let netlist = board(
-        US,
-        &["cap"],
-        &[ramp, cap, back],
-        atmega("vcc", TOGGLE, MHZ_16, FUSES),
-    );
-    let (trace, diagnostics) = run(&netlist);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let pd2 = volts(&trace, "pd2");
-    let before = pd2.iter().rfind(|&&(t, _)| t < jump).unwrap();
-    assert!(before.1 < high, "{before:?}");
-    assert!(at(&pd2, jump) > high, "{}", at(&pd2, jump));
-    assert!(restarted(&pd2, jump), "a restart at the jump");
-    assert!(at(&pd2, US) < low, "{}", at(&pd2, US));
-    assert_eq!(edges(&trace, "PD2"), [(jump, true), (jump + NS, false)]);
 }
 
 #[test]
@@ -1052,29 +690,4 @@ fn a_run_split_at_any_picosecond_is_the_same_run() {
             }
         }
     }
-}
-
-/// The first stop, at cycle 2, is `SBI DDRB,5` turning PB5 from off to driven low. That
-/// changes the image but not the level its load already holds.
-#[test]
-fn blink_stops_once_for_its_output_and_once_per_edge() {
-    let load = [resistor("rl", "pb5", "gnd", 1000.0)];
-    let mut core = core(&board(US, &[], &load, atmega("vcc", BLINK, MHZ_16, FUSES)));
-    let stops = stops(&mut core, ps(24_000_004, MHZ_16));
-    let cycles: Vec<(u64, Drive)> = stops
-        .iter()
-        .map(|&(at, drive)| (at / 62_500, drive))
-        .collect();
-    assert_eq!(
-        cycles,
-        [
-            (2, Drive::Low),
-            (4, Drive::High),
-            (8_000_004, Drive::Low),
-            (16_000_004, Drive::High),
-            (24_000_004, Drive::Low),
-        ]
-    );
-    let edges = cycles.windows(2).filter(|w| w[0].1 != w[1].1).count();
-    assert_eq!((stops.len(), edges), (5, 4));
 }

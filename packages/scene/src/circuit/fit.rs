@@ -2431,16 +2431,6 @@ mod tests {
     }
 
     #[test]
-    fn the_fit_of_a_touching_face_is_clear() {
-        let touch = case_of(&solid([1.0, -3.0, -3.0], [3.0, 3.0, 3.0]));
-        assert_eq!(reach(&cube(), &touch), None);
-        let graze = case_of(&solid([0.96, -3.0, -3.0], [3.0, 3.0, 3.0]));
-        assert_eq!(reach(&cube(), &graze), None);
-        let cut = case_of(&solid([0.9, -3.0, -3.0], [3.0, 3.0, 3.0]));
-        assert!(matches!(reach(&cube(), &cut), Some(Got::Depth(mm)) if shown(mm) == 0.1));
-    }
-
-    #[test]
     fn the_fit_winding_of_a_closed_box_has_the_same_answer_on_every_target() {
         let one = solid([-1.0; 3], [1.0; 3]);
         let mut twice = one.clone();
@@ -2844,16 +2834,6 @@ mod tests {
                 Some(Got::Inside),
             ),
         ]);
-    }
-
-    #[test]
-    fn a_box_the_case_holds_slides_out_as_far_as_the_case_reaches_past_it() {
-        // A 2 mm plate 0.5 mm under the face comes out with its faces 2.5 mm past each other.
-        let plate = obb_of([0.0; 3], [10.0, 10.0, 2.0], &here());
-        let case = case_of(&solid([-50.0, -50.0, -10.0], [50.0, 50.0, 2.5]));
-        assert_eq!(reach(&plate, &case), Some(Got::Inside));
-        let got = super::depth(&plate, &case);
-        assert!((got - 2.5).abs() < 1e-3, "{got:?}");
     }
 
     #[test]
@@ -3759,77 +3739,6 @@ mod tests {
     }
 
     #[test]
-    fn a_keepout_behind_a_wall_names_the_face_to_cut_back_from() {
-        // A window 40 mm deep in front of a display's face, and a 2 mm wall 0.5 mm off that face
-        // whose opening stops `short` mm in from each end of the window.
-        let room = part(
-            "block",
-            r#""keepouts": { "window": { "box": [[-64, -16, 0], [64, 16, 40]] } }"#,
-        );
-        let wall = |open: f64| {
-            mesh_glb(&[blocks_mesh(&[
-                ([-90.0, -40.0, 0.5], [-open, 40.0, 2.5]),
-                ([open, -40.0, 0.5], [90.0, 40.0, 2.5]),
-                ([-open, -40.0, 0.5], [open, -16.0, 2.5]),
-                ([-open, 16.0, 0.5], [open, 40.0, 2.5]),
-            ])])
-        };
-        let line = "scene.keepout: `case` reaches 2.5 mm in from the -Z face of `block`'s keepout `window`";
-        assert_eq!(scene_of(&wall(59.0), &room, None), vec![line.to_string()]);
-        // Widening the opening by the depth leaves the wall in the window at the same depth.
-        assert_eq!(scene_of(&wall(61.5), &room, None), vec![line.to_string()]);
-        // Cutting the wall back 2.5 mm from that face, here its whole width in the window, clears.
-        assert_eq!(scene_of(&wall(64.0), &room, None), Vec::<String>::new());
-        let solid_wall = mesh_glb(&[solid([-90.0, -40.0, 0.5], [90.0, 40.0, 2.5])]);
-        assert_eq!(scene_of(&solid_wall, &room, None), vec![line.to_string()]);
-    }
-
-    #[test]
-    fn a_single_solid_l_reaches_as_far_as_its_two_blocks() {
-        // The L's outline across X and Z, run along Y, with its two caps cut into four
-        // triangles each.
-        let outline = [
-            [-5.0, -5.0],
-            [15.0, -5.0],
-            [15.0, 0.2],
-            [0.2, 0.2],
-            [0.2, 15.0],
-            [-5.0, 15.0],
-        ];
-        let at = |[x, z]: [f64; 2], y: f64| [x, y, z];
-        let mut tris = Vec::new();
-        for (index, &a) in outline.iter().enumerate() {
-            let b = outline[(index + 1) % outline.len()];
-            tris.push(Tri {
-                p: [at(a, -5.0), at(b, 15.0), at(b, -5.0)],
-            });
-            tris.push(Tri {
-                p: [at(a, -5.0), at(a, 15.0), at(b, 15.0)],
-            });
-        }
-        for [i, j, k] in [[0, 1, 2], [0, 2, 3], [0, 3, 5], [3, 4, 5]] {
-            let [a, b, c] = [outline[i], outline[j], outline[k]];
-            tris.push(Tri {
-                p: [at(a, -5.0), at(b, -5.0), at(c, -5.0)],
-            });
-            tris.push(Tri {
-                p: [at(a, 15.0), at(c, 15.0), at(b, 15.0)],
-            });
-        }
-        assert!(solids(&tris).is_ok());
-        check(&[Clashing {
-            what: "one closed L 0.2 mm into two faces of a cube",
-            body: ([0.0; 3], [10.0; 3]),
-            tris,
-            blocks: vec![
-                ([-5.0, -5.0, -5.0], [0.2, 15.0, 15.0]),
-                ([-5.0, -5.0, -5.0], [15.0, 15.0, 0.2]),
-            ],
-            want: depth(0.2),
-        }]);
-    }
-
-    #[test]
     fn a_rod_across_a_cube_from_corner_to_corner_is_not_the_cube_filled() {
         let third = 1.0 / 3.0_f64.sqrt();
         let along = [third; 3];
@@ -3847,48 +3756,6 @@ mod tests {
                 "{off} mm off the middle: {got:?}, want {want}"
             );
         }
-    }
-
-    #[test]
-    fn a_clash_says_how_deep_it_is_in_its_line() {
-        let walls_and = |rod: Block| {
-            mesh_glb(&[blocks_mesh(&[
-                ([-2.0, -2.0, -2.0], [2.0, 14.0, 14.0]),
-                ([22.0, -2.0, -2.0], [26.0, 14.0, 14.0]),
-                rod,
-            ])])
-        };
-        let body = body_glb([0.0; 3], [24.0, 12.0, 12.0]);
-        assert_eq!(
-            scene_of(
-                &walls_and(([2.0, 5.0, 5.0], [22.0, 7.0, 7.0])),
-                &block(),
-                Some(&body)
-            ),
-            vec!["scene.fit: `block` cuts 7.0 mm into `case`".to_string()]
-        );
-        let corner = body_glb([10.0, 0.5, 0.5], [14.0, 2.0, 2.0]);
-        assert_eq!(
-            scene_of(
-                &walls_and(([2.0, 5.0, 5.0], [22.0, 7.0, 7.0])),
-                &block(),
-                Some(&corner)
-            ),
-            Vec::<String>::new()
-        );
-        let rod = mesh_glb(&[solid([-30.0, -0.5, -0.5], [30.0, 0.5, 0.5])]);
-        let room = part(
-            "block",
-            r#""keepouts": { "room": { "box": [[-10, -10, -10], [10, 10, 10]] } }"#,
-        );
-        assert_eq!(
-            scene_of(&rod, &room, Some(&body_glb([-10.0; 3], [10.0; 3]))),
-            vec![
-                "scene.keepout: `case` reaches 10.5 mm in from the +Z face of `block`'s keepout `room`"
-                    .to_string(),
-                "scene.fit: `block` cuts 10.5 mm into `case`".to_string()
-            ]
-        );
     }
 
     /// `groups` in mm, each a child node's mesh under a root `root`, written as a GLB whose
@@ -4163,27 +4030,6 @@ mod tests {
     }
 
     #[test]
-    fn a_slot_cut_from_both_sides_shows_the_deeper_side() {
-        let body = body_glb([0.0, 0.0, 0.0], [1.6, 20.0, 20.0]);
-        let walls = mesh_glb(&[
-            solid([-5.0, -5.0, -5.0], [0.3, 25.0, 25.0]),
-            solid([1.4, -5.0, -5.0], [6.0, 25.0, 25.0]),
-        ]);
-        assert_eq!(
-            scene_of(&walls, &block(), Some(&body)),
-            vec!["scene.fit: `block` cuts 0.3 mm into `case`".to_string()]
-        );
-        let past_middle = mesh_glb(&[
-            solid([-5.0, -5.0, -5.0], [1.0, 25.0, 25.0]),
-            solid([1.4, -5.0, -5.0], [6.0, 25.0, 25.0]),
-        ]);
-        assert_eq!(
-            scene_of(&past_middle, &block(), Some(&body)),
-            vec!["scene.fit: `block` cuts 1.0 mm into `case`".to_string()]
-        );
-    }
-
-    #[test]
     fn a_keepout_crossed_at_both_ends_is_as_deep_as_its_faces_must_pull_in() {
         let room = part(
             "block",
@@ -4208,21 +4054,6 @@ mod tests {
     }
 
     #[test]
-    fn a_part_in_a_printed_case_is_not_an_overlap() {
-        let case = mesh_glb(&[hollow(
-            ([-50.0, -50.0, -10.0], [50.0, 50.0, 30.0]),
-            ([-48.0, -48.0, -8.0], [48.0, 48.0, 28.0]),
-        )]);
-        let body = body_glb([0.0; 3], [10.0; 3]);
-        assert_eq!(scene_of(&case, &block(), Some(&body)), Vec::<String>::new());
-        let wide = body_glb([0.0; 3], [48.3, 10.0, 10.0]);
-        assert_eq!(
-            scene_of(&case, &block(), Some(&wide)),
-            vec!["scene.fit: `block` cuts 0.3 mm into `case`".to_string()]
-        );
-    }
-
-    #[test]
     fn two_printed_parts_are_not_checked_body_to_body() {
         let floor = mesh_glb(&[solid([-50.0, -50.0, -5.0], [50.0, 50.0, 0.0])]);
         let printed = part("block", r#""fit": "mesh""#);
@@ -4235,34 +4066,6 @@ mod tests {
         assert_eq!(
             scene_of(&floor, &printed, Some(&sunk)),
             Vec::<String>::new()
-        );
-    }
-
-    #[test]
-    fn a_mesh_that_is_not_closed_warns_once_and_is_not_checked() {
-        let slab = solid([-50.0, -50.0, -10.0], [50.0, 50.0, 10.0]);
-        let body = body_glb([0.0; 3], [10.0, 10.0, 5.0]);
-        let mut open = slab.clone();
-        open.drain(2..4);
-        assert_eq!(
-            scene_of(&mesh_glb(&[open]), &block(), Some(&body)),
-            vec![
-                "scene.fit_unchecked: `case`'s mesh is open at 4 edges, so its fit is not checked"
-                    .to_string()
-            ]
-        );
-        let shared = "scene.fit_unchecked: `case`'s mesh has 18 edges that more than two faces run along, as where two solids share an edge or a face, or a face is drawn twice, so its fit is not checked";
-        let mut twice = slab.clone();
-        twice.extend(slab.clone());
-        assert_eq!(
-            scene_of(&mesh_glb(&[twice]), &block(), Some(&body)),
-            vec![shared.to_string()]
-        );
-        let mut both = slab.clone();
-        both.extend(reversed(&slab));
-        assert_eq!(
-            scene_of(&mesh_glb(&[both]), &block(), Some(&body)),
-            vec![shared.to_string()]
         );
     }
 

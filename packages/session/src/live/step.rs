@@ -16,9 +16,8 @@ use crate::command::Step;
 use crate::condition::Condition;
 use crate::duration::Duration;
 use crate::reply::{
-    Change, Check, Code, Data, EdgeCount, Error, Got, LedRead, Level, Light, Met, Stepped,
+    Change, Check, Code, Data, EdgeCount, Error, LedRead, Level, Light, Met, Stepped,
 };
-use crate::target::Ref;
 
 /// What `play` held, then what the step returned. A step that did not run has no list of
 /// its own, so the held stretch is the whole reply. `from_ps` stays the start of that stretch.
@@ -134,11 +133,6 @@ pub struct Progress<'a> {
 impl Progress<'_> {
     pub fn t_ps(&self) -> u64 {
         self.open.engine.now().as_ps()
-    }
-
-    /// Reads a ref as `get` does.
-    pub fn get(&self, r: &Ref) -> Result<Got, Error> {
-        self.open.get(r)
     }
 }
 

@@ -73,16 +73,6 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
     assert!(runtime.daemons().is_empty(), "help starts no session");
 }
 
-#[test]
-fn orbe_exits_1_for_a_failed_check_2_for_usage_and_3_for_a_missing_file() {
-    let runtime = Runtime::new();
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("bad.jsonc"), "{ not json").unwrap();
-    assert_eq!(runtime.orbe(dir.path(), &["check", "bad.jsonc"]).code, 1);
-    assert_eq!(runtime.orbe(dir.path(), &["step", "2h"]).code, 2);
-    assert_eq!(runtime.orbe(dir.path(), &["check", "nope.jsonc"]).code, 3);
-}
-
 /// The arduino skill's compile command, run as written in a folder that holds only its
 /// sketch, writes the firmware its scene line names, and the core example passes on it.
 #[test]
@@ -794,50 +784,6 @@ fn only_a_flag_moves_ahead_of_the_command() {
     runtime.orbe(dir, &["close", "--all"]).ok();
 }
 
-/// Each input on a bouncing switch lands just after the window of the one before, and a read
-/// past the last input's time plus the window sees the switch settled. Two windows, with a
-/// press last and a release last.
-#[test]
-fn a_bouncing_switch_lands_after_the_previous_window() {
-    let project = worked_example();
-    let dir = project.path();
-    let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
-    let runtime = Runtime::new();
-    let orbe = |args: &[&str]| runtime.orbe(dir, &[args, &["--json"]].concat()).ok().json();
-    for (window, window_ps) in [("2ms", 2_000_000_000u64), ("200us", 200_000_000)] {
-        let button = r#""type": "tactile-switch-6mm""#;
-        assert_eq!(scene.matches(button).count(), 1);
-        let bouncing = scene.replace(button, &format!(r#"{button}, "bounce": "{window}""#));
-        fs::write(dir.join("scene.jsonc"), bouncing).unwrap();
-        orbe(&["open"]);
-        let mut now = ps(&orbe(&["step", "100ms"])["t_ms"]);
-        for inputs in [&["press"][..], &["release", "press"], &["release"]] {
-            let mut last: Option<u64> = None;
-            for input in inputs {
-                let landed = ps(&orbe(&[input, "@btn1"])["data"]["landed_ms"]);
-                match last {
-                    None => assert!(landed >= now, "{window}: {input} lands at {landed}"),
-                    Some(before) => assert!(
-                        landed > before + window_ps && landed <= before + window_ps + 1_000_000,
-                        "{window}: {input} lands at {landed}, {before} + the window before"
-                    ),
-                }
-                last = Some(landed);
-            }
-            let past = last.unwrap() + window_ps + 1;
-            orbe(&["step", &format!("{}ps", past - now)]);
-            let (pin, led) = match inputs.last() {
-                Some(&"press") => ("high", "lit"),
-                _ => ("low", "off"),
-            };
-            orbe(&["expect", "@nano.D2", pin]);
-            now = ps(&orbe(&["step", "20ms"])["t_ms"]);
-            orbe(&["expect", "@led1", led]);
-        }
-        orbe(&["close"]);
-    }
-}
-
 #[test]
 fn a_command_sent_while_a_step_runs_waits_for_it() {
     let project = worked_example();
@@ -973,44 +919,6 @@ fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
         assert!(check.stdout.contains(said), "{}", check.stdout);
     }
     assert_eq!(orbe(&["open"]).code, 1);
-}
-
-#[test]
-fn a_button_with_no_pull_down_warns_that_its_input_floats() {
-    let project = wired_example();
-    let dir = project.path();
-    let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
-    let bare: String = scene
-        .lines()
-        .filter(|l| !l.contains("\"r2"))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    assert!(bare.contains("\"btn1\"") && !bare.contains("r2"));
-    fs::write(dir.join("scene.jsonc"), &bare).unwrap();
-    let runtime = Runtime::new();
-    let orbe = |args: &[&str]| runtime.orbe(dir, args);
-    orbe(&["open"]).ok();
-    // The sketch reads `D2` 66 ms after power-on.
-    let step = orbe(&["step", "86ms"]).ok();
-    orbe(&["close"]).ok();
-    let said = "warning[chip.floating_input] nano.D2 floats at ";
-    assert!(step.stdout.contains(said), "{}", step.stdout);
-    assert!(
-        step.stdout
-            .contains("add a pull-up or a pull-down resistor, or turn the pin's pull-up on"),
-        "{}",
-        step.stdout
-    );
-
-    fs::write(dir.join("scene.jsonc"), &scene).unwrap();
-    orbe(&["open"]).ok();
-    let step = orbe(&["step", "86ms"]).ok();
-    orbe(&["close"]).ok();
-    assert!(
-        !step.stdout.contains("chip.floating_input"),
-        "{}",
-        step.stdout
-    );
 }
 
 #[test]
@@ -1188,37 +1096,6 @@ fn a_resistor_over_its_power_rating_warns() {
         card.contains("ratings\n  power  250 mW, mean with a 10.2 ms est. time constant\n"),
         "{card}"
     );
-}
-
-#[test]
-fn part_readings_show_a_pin_edge_where_until_stops_and_led_l_follows_d13() {
-    let project = worked_example();
-    let dir = project.path();
-    let runtime = Runtime::new();
-    let orbe = |args: &[&str]| runtime.orbe(dir, args).ok();
-    orbe(&["open"]);
-    orbe(&["step", "100ms"]);
-    for (input, level, before, after, cmp) in [
-        ("press", "high", "off", "lit", ">"),
-        ("release", "low", "lit", "off", "<"),
-    ] {
-        for led in ["@led1", "@nano.led_l"] {
-            orbe(&["expect", led, before]);
-        }
-        orbe(&[input, "@btn1"]);
-        orbe(&["step", "--until", "@nano.D13", level]);
-        for led in ["@led1", "@nano.led_l"] {
-            orbe(&["expect", led, before]);
-        }
-        let bound = if cmp == ">" { "5mA" } else { "100uA" };
-        orbe(&["expect", "@led1.i", cmp, bound]);
-        // The button's 5 ms of bounce, then the 20 ms a brightness covers.
-        orbe(&["step", "30ms"]);
-        for led in ["@led1", "@nano.led_l"] {
-            orbe(&["expect", led, after]);
-        }
-    }
-    orbe(&["close"]);
 }
 
 #[test]

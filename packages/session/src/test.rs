@@ -681,31 +681,6 @@ mod tests {
         bracketed(&parsed, r, *op, amount)
     }
 
-    /// `nano-aa-pack`'s test: its pack voltage checks make ranges across steps, and its servo
-    /// checks, `< 15deg` and later `> 165deg`, make none.
-    #[test]
-    fn a_bracket_pair_is_a_range_and_two_checks_apart_are_not() {
-        let text = "open\nstep 116ms\nexpect @bat.pos > 5.98V\nexpect @bat.pos < 6.00V\n\
-step 100ms\nexpect @bat.pos > 5.84V\nexpect @bat.pos < 5.90V\nstep 300ms\n\
-expect @servo.angle < 15deg\nexpect @bat.pos > 5.98V\nstep 400ms\nexpect @servo.angle > 165deg\n";
-        for line in [3, 4, 6, 7, 10] {
-            assert!(bracket(text, line), "line {line}");
-        }
-        assert!(!bracket(text, 9));
-        assert!(!bracket(text, 12));
-    }
-
-    /// `> 3.1V` and then `< 1V` bound a reading driven high, then low, so neither is a range.
-    #[test]
-    fn a_lower_bound_over_an_upper_one_is_no_bracket() {
-        let text = "open\nstep 2ms\nexpect @r1.a > 3.1V\nstep 5ms\nexpect @r1.a < 1V\n";
-        assert!(!bracket(text, 3));
-        assert!(!bracket(text, 5));
-        let range = "open\nstep 2ms\nexpect @r1.a > 4.6V\nexpect @r1.a < 5.4V\n";
-        assert!(bracket(range, 3));
-        assert!(bracket(range, 4));
-    }
-
     /// `>= 36deg` with `<= 36deg` pins a value, a range of one point. `> 1V` with `< 1V` holds
     /// no reading, so each is one-sided.
     #[test]

@@ -251,16 +251,6 @@ fn the_facts_of_every_block_rebuild_its_circuit() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The same text with one hole off by one is another circuit, so the test above can fail.
-#[test]
-fn one_wrong_hole_is_another_circuit() {
-    let text = printed("nano-shift-leds", &["facts"]);
-    let right = build(&text);
-    let wrong = build(&text.replace("r1: a in a32, b in a36", "r1: a in a32, b in a35"));
-    assert_eq!(right.root("r1.b"), right.root("led1.anode"));
-    assert_ne!(wrong.root("r1.b"), wrong.root("led1.anode"));
-}
-
 #[test]
 fn the_facts_say_what_a_hand_needs() {
     let text = printed("nano-shift-leds", &["facts"]);

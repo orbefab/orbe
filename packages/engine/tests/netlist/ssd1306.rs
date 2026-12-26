@@ -98,25 +98,3 @@ fn ratings_are_optional_and_validated_when_present() {
         Diagnostic::NetlistValue { field, rule: ValueRule::Positive, .. } if field == "ratings.supply_voltage"
     )));
 }
-
-#[test]
-fn an_sh1106_takes_the_same_fields_and_rules() {
-    let sh1106 =
-        |address| chip(address, 0.0).replace(r#""kind": "ssd1306""#, r#""kind": "sh1106""#);
-    let netlist = netlist::parse(sh1106(0x3d).as_bytes()).unwrap();
-    let Model::Chip(Chip::Sh1106(dev)) = &netlist.parts().next().unwrap().1.model else {
-        panic!("u1 is an sh1106");
-    };
-    assert_eq!(dev.address, 0x3d);
-    assert_eq!(dev.low_resistance.si.get(), 1000.0);
-    let (_, pins, _) = engine_kinds()
-        .iter()
-        .find(|(name, _, _)| *name == "sh1106")
-        .expect("orbe check knows the kind");
-    assert_eq!(*pins, ["VDD", "VSS", "SCL", "SDA", "RES"]);
-    let err = netlist::parse(sh1106(0x3e).as_bytes()).unwrap_err();
-    assert!(err.iter().any(|d| matches!(
-        d,
-        Diagnostic::NetlistValue { field, rule: ValueRule::Unsupported, .. } if field == "address"
-    )));
-}

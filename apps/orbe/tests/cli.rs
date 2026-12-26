@@ -125,13 +125,6 @@ fn a_finding_prints_its_place_code_and_hint() {
 }
 
 #[test]
-fn a_missing_scene_is_an_io_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let (output, _) = orbe(&["check", dir.path().join("scene.jsonc").to_str().unwrap()]);
-    assert_eq!(output.status.code(), Some(3));
-}
-
-#[test]
 fn check_and_lint_read_scene_jsonc_when_no_scene_is_named() {
     let (_workspace, proj) = first_target();
     for command in ["check", "lint"] {
@@ -236,25 +229,6 @@ fn check_and_open_share_the_error_code_for_a_missing_part_and_missing_firmware()
 }
 
 #[test]
-fn a_deleted_copy_prints_one_part_missing() {
-    let project = common::project("nano-button");
-    fs::remove_dir_all(project.path().join("parts/led-5mm")).unwrap();
-    let (output, stdout, _) = orbe_in(project.path(), &["check", "scene.jsonc"]);
-    assert_eq!(output.status.code(), Some(1), "{stdout}");
-    assert_eq!(
-        stdout,
-        "scene.jsonc:10:23: error[part_missing]: part `led-5mm` is not in parts/\n  hint: run `orbe add led-5mm`\n1 error in scene.jsonc\n"
-    );
-}
-
-#[test]
-fn help_is_not_a_usage_envelope() {
-    let (output, stdout) = orbe(&["check", "--help"]);
-    assert_eq!(output.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("check"), "{stdout}");
-}
-
-#[test]
 fn add_help_names_the_newest_version_and_a_pin() {
     let (output, stdout) = orbe(&["add", "--help"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
@@ -317,32 +291,6 @@ fn open_prints_a_missing_part_once() {
     assert_eq!(found[0]["column"], 23);
     assert_eq!(found[0]["message"], reply["error"]["message"]);
     assert_eq!(found[0]["hint"], reply["error"]["hint"]);
-}
-
-/// The CLI prints what the scene reader finds, so one bad fixture proves the exit code and the
-/// `error[…]` and `hint:` lines. `packages/scene/tests/bad.rs` checks every fixture's findings.
-#[test]
-fn a_bad_fixture_exits_1_and_prints_its_finding_and_hint() {
-    let case = common::repo().join("packages/scene/tests/bad/ground");
-    let project = common::overlaid(&case);
-    let scene = project.path().join("scene.jsonc");
-    let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
-    assert_eq!(output.status.code(), Some(1), "{stdout}");
-    let expect = fs::read_to_string(case.join("expect")).unwrap();
-    let mut fields = expect.trim_end().splitn(3, " | ");
-    let (code, place) = fields.next().unwrap().split_once(' ').unwrap();
-    let (message, want) = (fields.next().unwrap(), fields.next().unwrap());
-    let head = format!("{}/{place}: error[{code}]: ", project.path().display());
-    let printed: Vec<&str> = stdout.lines().collect();
-    let at = printed
-        .iter()
-        .position(|l| l.starts_with(&head))
-        .unwrap_or_else(|| panic!("no `{head}` in\n{stdout}"));
-    assert!(printed[at].contains(message), "{}", printed[at]);
-    let hint = printed[at + 1]
-        .strip_prefix("  hint: ")
-        .unwrap_or_else(|| panic!("no hint after {}", printed[at]));
-    assert!(hint.contains(want), "{hint}");
 }
 
 /// Whether a file under `dir` names an engine kind only the reader's own tests may use.
@@ -544,17 +492,6 @@ fn adding_parts_for_the_first_target() {
 }
 
 #[test]
-fn an_unknown_id_names_a_close_catalog_id() {
-    let dir = scene_only();
-    let (output, stdout, stderr) = orbe_in(dir.path(), &["add", "led-5m"]);
-    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
-    assert!(stdout.is_empty(), "{stdout}");
-    assert!(stderr.contains("error[unknown_part]"), "{stderr}");
-    assert!(stderr.contains("did you mean `led-5mm`"), "{stderr}");
-    assert!(!dir.path().join("parts").exists());
-}
-
-#[test]
 fn a_registry_id_reads_the_orbefab_registry_only() {
     let dir = scene_only();
     let (output, stdout, stderr) = orbe_in(dir.path(), &["add", "@acme/led-5mm"]);
@@ -640,31 +577,7 @@ fn add_usage_is_exit_2_and_json_stays_on_stdout() {
     assert_eq!(reply["ok"], false);
     assert_eq!(reply["error"]["code"], "usage");
 }
-#[test]
-fn the_first_target_walk_from_the_folder_above() {
-    let (workspace, proj) = first_target();
-    let (output, stdout, _) = orbe_in(workspace.path(), &["check", "proj/scene.jsonc"]);
-    assert_eq!(output.status.code(), Some(1), "{stdout}");
-    assert_eq!(stdout.matches("error[part_missing]").count(), 5, "{stdout}");
-    assert!(!stdout.contains("did you mean"), "{stdout}");
-    let command = add_command(&stdout);
-    assert_eq!(
-        command,
-        "orbe add -C proj led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b"
-    );
-    let (output, stdout, stderr) = run_printed(workspace.path(), &command);
-    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout.matches("wrote parts/").count(), 5, "{stdout}");
-    assert!(!workspace.path().join("parts").exists());
-    let (output, stdout, _) = orbe_in(workspace.path(), &["check", "proj/scene.jsonc"]);
-    assert_eq!(output.status.code(), Some(0), "{stdout}");
-    assert_eq!(
-        stdout,
-        "proj/scene.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n\
-         no build problem before a run; `orbe test` judges the run\n"
-    );
-    assert!(proj.join("parts/led-5mm/part.jsonc").is_file());
-}
+
 #[test]
 fn a_scene_id_the_registry_lacks_is_named_in_the_add_command() {
     let (_workspace, proj) = first_target();

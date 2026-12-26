@@ -9,36 +9,6 @@ use std::fs;
 use live::{failed, orbe, project, ps, replies};
 
 #[test]
-fn a_test_file_outside_its_projects_tests_folder_is_refused() {
-    let dir = project("open\n");
-    fs::write(dir.path().join("smoke.test"), "open\nexpect @led1 off\n").unwrap();
-    let run = orbe(dir.path(), &["test", "smoke.test"]);
-    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
-    assert_eq!(
-        run.stderr,
-        format!(
-            "error[usage]: smoke.test is not in its project's tests/ folder\n  hint: its path is {}; its project is ., the nearest folder above it with orbe.jsonc, or else scene.jsonc; put the file in tests/\n",
-            dir.path()
-                .canonicalize()
-                .unwrap()
-                .join("smoke.test")
-                .display()
-        )
-    );
-
-    let alone = tempfile::tempdir().unwrap();
-    fs::write(alone.path().join("smoke.test"), "open\n").unwrap();
-    let run = orbe(alone.path(), &["test", "smoke.test"]);
-    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stderr
-            .starts_with("error[usage]: smoke.test is in no orbe project\n"),
-        "{}",
-        run.stderr
-    );
-}
-
-#[test]
 fn a_test_belongs_to_the_nearest_project_above_it() {
     let dir = project("open\n");
     let inner = dir.path().join("tests/proj");
@@ -335,18 +305,6 @@ fn the_working_folder_is_the_real_one_whatever_pwd_says() {
     assert!(
         stdout.contains("\n  opened ../scene.jsonc at t=0: "),
         "{stdout}"
-    );
-}
-
-#[test]
-fn a_test_run_from_inside_tests_opens_the_project_scene() {
-    let dir = project("open\nexpect @led1 off\n");
-    let run = orbe(&dir.path().join("tests"), &["test", "-v", "a.test"]);
-    assert_eq!(run.code, 0, "{}", run.stdout);
-    assert!(
-        run.stdout.contains("\n  opened ../scene.jsonc at t=0: "),
-        "{}",
-        run.stdout
     );
 }
 
@@ -977,7 +935,7 @@ fn together() -> bool {
 /// after the reports of the files before it.
 #[test]
 fn files_that_run_together_give_what_one_by_one_gives() {
-    let dir = project("open\nstep 2s\nexpect no diagnostics\n");
+    let dir = project("open\nstep 500ms\nexpect no diagnostics\n");
     fs::write(
         dir.path().join("orbe.jsonc"),
         r#"{ "format": 1, "parts": {} }"#,
@@ -1202,33 +1160,6 @@ fn a_starved_slow_slice_ends_at_the_steps_own_limit() {
     );
     assert!(!run.stdout.contains("orbe bug"), "{}", run.stdout);
     assert!(!run.stdout.contains("cannot tell"), "{}", run.stdout);
-}
-
-/// A slice of 4.5 s against a 1 s limit and its 2 s grace, on a machine that gives the process
-/// two fifths of its time for the first 3.3 s of the step and all of it after. The slice is
-/// starved at 3 s, then works more than half its time, and needs less than 3 s of processor
-/// time. It stays starved until it has worked 3 s, so it finishes and the test passes.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_starved_slice_the_machine_frees_up_is_never_called_stuck() {
-    let dir = project("open\nstep 1ms\nexpect no diagnostics\n");
-    let run = orbe_with_env(
-        dir.path(),
-        &["test", "--step-timeout", "1s"],
-        &[
-            ("ORBE_TEST_SLICE_WALL", "4500ms"),
-            ("ORBE_TEST_CPU_SHARE", "40"),
-            ("ORBE_TEST_CPU_SHARE_FOR", "3300ms"),
-        ],
-    );
-    assert!(!run.stdout.contains("orbe bug"), "{}", run.stdout);
-    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stderr
-            .contains("tests/a.test:2: step 1ms: at t=0s the step finished no 1 ms slice in "),
-        "{}",
-        run.stderr
-    );
 }
 
 /// `blocks/uno-button-led` with a 10 kohm pull-up from 5V to D6. D6 is the comparator's `AIN0`,

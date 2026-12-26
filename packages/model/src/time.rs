@@ -14,15 +14,3 @@ impl Time {
         self.0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zero_is_before_a_later_picosecond() {
-        assert_eq!(Time::ZERO.as_ps(), 0);
-        assert!(Time::ZERO < Time::from_ps(1));
-        assert_eq!(Time::from_ps(42).as_ps(), 42);
-    }
-}

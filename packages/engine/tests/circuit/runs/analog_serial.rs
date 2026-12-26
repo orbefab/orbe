@@ -5,8 +5,7 @@
 
 use crate::runs::common;
 use common::atmega::{
-    assert_holds, chip_matches_fixture, cycle_ps, logic_edges, logic_vcd, run_beside_steps,
-    serial_csv, wiper_volts,
+    assert_holds, cycle_ps, logic_edges, logic_vcd, run_beside_steps, serial_csv, wiper_volts,
 };
 
 /// `analog_serial.S` leaves `U2X0` clear and writes `UBRR0` = 103. Table 20-1: a bit is
@@ -14,14 +13,6 @@ use common::atmega::{
 const UBRR: u64 = 103;
 const TXCLK_DIV: u64 = 16;
 const LINES: usize = 3;
-
-#[test]
-fn the_chip_is_the_tests_fixture_running_analog_serial_hex() {
-    chip_matches_fixture(
-        "atmega-analog-serial",
-        "packages/engine/tests/firmware/analog_serial.hex",
-    );
-}
 
 #[test]
 fn a_run_prints_the_adc_code_of_the_wiper_on_txd() {

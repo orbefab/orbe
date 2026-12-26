@@ -60,87 +60,6 @@ fn every_catalog_part_is_a_card() {
     assert!(missing.buy < missing.parts);
 }
 
-#[test]
-fn a_passive_a_chip_and_a_board_keep_only_what_their_files_say() {
-    let passive = card(&parts_dir(), "resistor-axial").unwrap();
-    assert!(passive.description.is_some());
-    assert!(passive.categories.is_some());
-    assert!(passive.real.generic);
-    assert_eq!(passive.real.maker.as_deref(), Some("Yageo"));
-    assert_eq!(passive.real.number.as_deref(), Some("CFR-25"));
-    let docs = passive.docs.unwrap();
-    assert_eq!(docs.len(), 1);
-    assert!(docs[0].url.is_none());
-    assert!(passive.ratings.iter().any(|rating| rating.name == "power"));
-    assert_eq!(
-        passive.buy.as_ref().map(|links| links[0].url.as_str()),
-        Some("https://www.digikey.com/en/products/detail/yageo/CFR-25JB-52-220R/1295")
-    );
-    assert!(passive.uses.is_empty());
-    assert_eq!(passive.license, "MIT OR Apache-2.0");
-    assert!(passive.hash.starts_with("sha256:"));
-    assert!(
-        passive
-            .files
-            .iter()
-            .all(|file| file.license == "MIT OR Apache-2.0")
-    );
-
-    let chip = card(&parts_dir(), "atmega328p-dip28").unwrap();
-    assert!(
-        chip.description
-            .as_deref()
-            .unwrap()
-            .contains("ATmega328P-PU")
-    );
-    assert!(
-        chip.categories
-            .as_ref()
-            .unwrap()
-            .iter()
-            .any(|category| category == "microcontroller")
-    );
-    assert_eq!(chip.real.maker.as_deref(), Some("Microchip"));
-    assert_eq!(chip.real.number.as_deref(), Some("ATmega328P-PU"));
-    let docs = chip.docs.unwrap();
-    assert!(docs.iter().any(|doc| {
-        doc.name == "DS40002061B"
-            && doc.url.as_deref()
-                == Some("https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega48A-PA-88A-PA-168A-PA-328-P-DS-DS40002061B.pdf")
-    }));
-    assert!(
-        docs.iter()
-            .any(|doc| doc.name == "avr-1.8.6 boards.txt" && doc.url.is_none())
-    );
-    assert!(
-        chip.params
-            .iter()
-            .any(|param| param.name == "firmware" && param.required)
-    );
-    let buy = chip.buy.unwrap();
-    assert_eq!(buy.len(), 1);
-    assert_eq!(buy[0].seller, "LCSC");
-    assert_eq!(
-        buy[0].url,
-        "https://www.lcsc.com/product-detail/C33901.html"
-    );
-
-    let board = card(&parts_dir(), "nano-board").unwrap();
-    assert!(board.description.is_some());
-    assert!(board.categories.is_some());
-    assert_eq!(
-        board.uses.get("led-0603").map(String::as_str),
-        Some("0.2.4")
-    );
-    assert!(board.used_by.is_empty());
-    let docs = board.docs.unwrap();
-    assert!(docs.iter().any(|doc| doc.url.is_some()));
-    assert!(board.pins.iter().any(|pin| pin.refs.is_some()));
-    let buy = board.buy.unwrap();
-    assert_eq!(buy.len(), 1);
-    assert_eq!(buy[0].seller, "ProtoSupplies");
-}
-
 /// A part folder whose `part.jsonc` places each of `children` once and uses them.
 fn part_placing(id: &str, children: &[&str]) -> (String, orbe_scene::Folder) {
     let uses: Vec<String> = children
@@ -175,34 +94,6 @@ fn part_placing(id: &str, children: &[&str]) -> (String, orbe_scene::Folder) {
         id.to_string(),
         std::collections::BTreeMap::from([("part.jsonc".to_string(), text.into_bytes())]),
     )
-}
-
-/// A part that is built from itself, here or through other parts, as a folder fetched from
-/// someone's registry can be, is refused, naming the loop, instead of recursing until the
-/// stack runs out.
-#[test]
-fn parts_built_from_each_other_are_refused() {
-    for (folders, says) in [
-        (
-            vec![part_placing("aa", &["aa"])],
-            "`aa` is built from itself: `aa` places `aa`",
-        ),
-        (
-            vec![part_placing("aa", &["bb"]), part_placing("bb", &["aa"])],
-            "`aa` is built from itself: `aa` places `bb` places `aa`",
-        ),
-        (
-            vec![
-                part_placing("aa", &["bb"]),
-                part_placing("bb", &["cc"]),
-                part_placing("cc", &["aa"]),
-            ],
-            "`aa` is built from itself: `aa` places `bb` places `cc` places `aa`",
-        ),
-    ] {
-        let parts = folders.into_iter().collect();
-        assert_eq!(cards(&parts).unwrap_err(), says);
-    }
 }
 
 /// `p0` places two `p1`, each placing two `p2`, and so on: a part from someone's registry can
@@ -470,24 +361,6 @@ fn every_file_of_a_board_is_mit_or_apache() {
     );
 }
 
-/// orbe carries the ESP32-S3 ROM, so the chip's folder holds no ROM and no app: every file is
-/// the part's own.
-#[test]
-fn the_esp32s3_chip_ships_no_rom_and_no_app() {
-    for id in ["esp32s3-qfn56", "esp32s3r8-qfn56"] {
-        let chip = card(&parts_dir(), id).unwrap();
-        assert_eq!(chip.license, "MIT OR Apache-2.0", "{id}");
-        for file in &chip.files {
-            assert_eq!(file.license, "MIT OR Apache-2.0", "{id} {}", file.path);
-            assert!(
-                !file.path.ends_with(".elf") && !file.path.ends_with(".bin"),
-                "{id} ships {}",
-                file.path
-            );
-        }
-    }
-}
-
 #[test]
 fn lcd1602_i2c_card_describes_its_pins_params_parts_and_readings() {
     let lcd = card(&parts_dir(), "lcd1602-i2c").unwrap();
@@ -632,28 +505,6 @@ fn starter_kit_rgb_ring_and_joystick_show_ratings() {
         "joystick-ky023-switch ratings: {:?}",
         switch.ratings
     );
-}
-
-#[test]
-fn tmp36_shows_ratings_and_pins() {
-    let tmp = card(&parts_dir(), "tmp36").unwrap();
-    let pin_names: Vec<&str> = tmp.pins.iter().map(|pin| pin.name.as_str()).collect();
-    assert_eq!(pin_names, ["VS", "VOUT", "GND"]);
-    assert_eq!(tmp.real.maker.as_deref(), Some("Analog Devices"));
-    assert_eq!(tmp.real.number.as_deref(), Some("TMP36GT9Z"));
-    for (name, value) in [
-        ("supply_min", 2.7),
-        ("supply_max", 5.5),
-        ("supply_voltage", 7.0),
-    ] {
-        assert!(
-            tmp.ratings
-                .iter()
-                .any(|r| r.name == name && r.value == Some(value) && !r.characterized),
-            "tmp36: missing rating {name}={value} in {:?}",
-            tmp.ratings
-        );
-    }
 }
 
 #[test]

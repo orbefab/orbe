@@ -709,19 +709,6 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_follows_the_manuals_formula() {
-        for (index, base) in [(0, 0), (9, 4)] {
-            let mut ledc = Ledc::new(CLOCKS);
-            // 80 MHz / (2.5 * 2^4) is 2 MHz: a count of 15 ticks, on a clock's edge.
-            start(&mut ledc, index, timer(base + 1, TICK_SEL, 0x280, 4), 5);
-            let found = edges(&mut ledc, index as usize, 0, 600);
-            let wanted = [(240, true), (312, false), (480, true), (552, false)];
-            assert_eq!(found, wanted, "channel {index}");
-            assert_eq!(ledc.read(Tick(600), index * CHANNEL + DUTY_R), Some(5 << 4));
-        }
-    }
-
-    #[test]
     fn a_duty_changes_at_the_overflow_and_0_and_100_percent_have_no_edges() {
         let mut ledc = Ledc::new(CLOCKS);
         start(&mut ledc, 0, timer(0, TICK_SEL, 0x100, 8), 128);

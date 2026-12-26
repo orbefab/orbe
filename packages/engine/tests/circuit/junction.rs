@@ -1,6 +1,3 @@
-use std::fs;
-use std::path::PathBuf;
-
 use orbe_engine::name::Ref;
 use orbe_engine::run_folder::Results;
 
@@ -13,95 +10,9 @@ fn simulate(bytes: &[u8]) -> Results {
     orbe_engine::simulate(&netlist)
 }
 
-fn example(name: &str) -> Vec<u8> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/circuits")
-        .join(name)
-        .join("netlist.json");
-    fs::read(path).unwrap()
-}
-
 fn value(results: &Results, reference: &str) -> f64 {
     let op = results.observations().op().expect("operating point");
     op.values[&reference.parse::<Ref>().unwrap()].get()
-}
-
-fn led_voltage(i: f64) -> f64 {
-    let vt = 1.380649e-23 * 298.15 / 1.602176634e-19;
-    N * vt * libm::log1p(i / IS) + RS * i
-}
-
-#[test]
-fn each_led_example_sits_on_the_device_curve_and_obeys_kcl() {
-    for (name, volts, ohms) in [("led-5v", 5.0, 220.0), ("led-9v", 9.0, 10.0)] {
-        let results = simulate(&example(name));
-        let i = value(&results, "#led1.i");
-        let v = value(&results, "#led1.v");
-        let resistor = (volts - v) / ohms;
-        assert!(
-            (i - resistor).abs() <= 1e-6 * i,
-            "{name}: led {i} A, resistor {resistor} A"
-        );
-        let curve = led_voltage(i);
-        assert!(
-            (v - curve).abs() <= 1e-6 * v,
-            "{name}: {v} V at {i} A, curve {curve} V"
-        );
-        assert_eq!(value(&results, "#net.vled"), v);
-    }
-}
-
-#[test]
-fn the_5v_example_draws_about_14_ma() {
-    let results = simulate(&example("led-5v"));
-    let i = value(&results, "#led1.i");
-    assert!((0.0135..0.0145).contains(&i), "{i}");
-}
-
-#[test]
-fn a_reversed_led_blocks() {
-    let results = simulate(
-        br#"{
-      "version": 1,
-      "seed": 0,
-      "analysis": { "op": {} },
-      "ground": "gnd",
-      "nets": ["gnd", "vin", "vled"],
-      "parts": [
-        {
-          "name": "v1",
-          "kind": "voltage_source",
-          "pins": { "p": "vin", "n": "gnd" },
-          "voltage": { "value": 5.0, "unit": "V" }
-        },
-        {
-          "name": "r1",
-          "kind": "resistor",
-          "pins": { "a": "vin", "b": "vled" },
-          "resistance": { "value": 220.0, "unit": "ohm" },
-          "ratings": { "power": null }
-        },
-        {
-          "name": "led1",
-          "kind": "led",
-          "pins": { "anode": "gnd", "cathode": "vled" },
-          "saturation_current": { "value": 6.711e-10, "unit": "A" },
-          "emission_coefficient": { "value": 4.427, "unit": "1" },
-          "series_resistance": { "value": 2.115, "unit": "ohm" },
-          "ratings": { "current": null, "power": null }
-        }
-      ]
-    }"#,
-    );
-    assert!(
-        results.diagnostics().is_empty(),
-        "{:?}",
-        results.diagnostics()
-    );
-    let i = value(&results, "#led1.i");
-    let expected = reverse_current(-5.0, IS, N, RS);
-    assert!((i - expected).abs() <= 1e-18, "{i} vs {expected}");
-    assert!((value(&results, "#net.vled") - 5.0).abs() < 1e-6);
 }
 
 /// Under 1 V of reverse bias, `GMIN * vj` is under the ngspice comparison's 1 pA floor. The

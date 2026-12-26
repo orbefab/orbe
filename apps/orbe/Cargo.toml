@@ -17,8 +17,6 @@ path = "tests/main.rs"
 # Opens every format and engine kind that has not launched, as `orbe-scene`'s `preview` says.
 # `orbe --version` then ends in `(preview)`, and `scripts/release-build.sh` refuses that binary.
 preview = ["orbe-scene/preview", "orbe-registry/preview"]
-# Tests only: expose `orbe-engine/test-live` for headed viewer checks on a format-8 test fixture.
-test-live = ["orbe-session/test-live"]
 
 [dependencies]
 orbe-registry.workspace = true

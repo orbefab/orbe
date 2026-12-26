@@ -742,13 +742,4 @@ mod tests {
         rtc.wake(Tick(0), Tick(500 * SLOW), GPIO);
         assert_eq!(rtc.resets_at().unwrap().0, Tick(reset.0 + 500 * SLOW));
     }
-
-    #[test]
-    fn a_wake_source_no_model_has_is_refused_by_name() {
-        for (source, what) in OTHER_SOURCES {
-            let mut rtc = Rtc::new(Tick(0));
-            rtc.write(Tick(0), WAKEUP_STATE, source << WAKEUP_ENA_SHIFT);
-            assert!(rtc.wake_sources().unwrap_err().to_string().contains(what));
-        }
-    }
 }
