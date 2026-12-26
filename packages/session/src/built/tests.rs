@@ -1177,6 +1177,21 @@ fn a_mesh_with_no_bounds_reads_its_box_from_its_positions() {
 }
 
 #[test]
+fn a_position_offset_that_overflows_is_an_error_in_the_build_not_a_panic() {
+    let board = unbounded(
+        json!({ "byteOffset": 100 }),
+        json!({ "byteOffset": u64::MAX - 15 }),
+    );
+    let built = Scene::new(vec![inst("nano", "board", json!({}))])
+        .model("board.glb", board)
+        .build();
+    assert_eq!(
+        built.errors,
+        ["@nano: board.glb: a mesh's positions run past the GLB's data"]
+    );
+}
+
+#[test]
 fn positions_closer_than_their_size_are_an_error_however_many_there_are() {
     for stride in [0, 4, 11] {
         let refused = glb::read(
