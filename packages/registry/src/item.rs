@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 use std::fmt;
+#[cfg(debug_assertions)]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use orbe_scene::{
     BlockCard, Buy, Card, CardFile, Doc, Holes, NotSimulated, Param, Pin, Rating, Real, Threshold,
@@ -410,7 +412,30 @@ pub struct Index {
     #[schemars(with = "String", pattern(pattern::HTTPS))]
     pub homepage: Option<String>,
     /// One row per record, by name and then by version, oldest first.
-    pub items: Vec<Row>,
+    pub(crate) items: Vec<Row>,
+}
+
+/// How many rows [`Index::rows`] has given in this process.
+#[cfg(debug_assertions)]
+static ROWS_READ: AtomicU64 = AtomicU64::new(0);
+
+/// How many index rows this process has read through [`Index::rows`], each time it read one. A
+/// debug build counts them, so a test can hold a command's work to the size of the index on a
+/// machine of any speed.
+#[cfg(debug_assertions)]
+pub fn rows_read() -> u64 {
+    ROWS_READ.load(Ordering::Relaxed)
+}
+
+impl Index {
+    /// Every row, in the index's order. A client reaches the rows only here, so a debug build
+    /// counts each one it reads.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.items.iter().inspect(|_| {
+            #[cfg(debug_assertions)]
+            ROWS_READ.fetch_add(1, Ordering::Relaxed);
+        })
+    }
 }
 
 #[derive(
