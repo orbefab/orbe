@@ -91,6 +91,13 @@ not connected: hdr.1 hdr.2 hdr.3 hdr.4 hdr.5 hdr.6
         })
     );
 
+    // Each net a word names, once, in the order of the scene.
+    let run = orbe(dir.path(), &["nets", "spare.a", "GND", "@r.a"]);
+    assert_eq!(run.stdout, "GND: r.a\nspare__a (floating): spare.a\n");
+    let run = orbe(dir.path(), &["nets", "D13", "GND"]);
+    assert_eq!((run.code, run.stdout.as_str()), (1, ""));
+    assert!(run.stderr.contains("named `D13`"), "{}", run.stderr);
+
     let missing = orbe(dir.path(), &["nets", "missing.jsonc"]);
     assert_eq!(missing.code, 3, "{}", missing.stdout);
     assert!(
