@@ -455,6 +455,8 @@ export function SceneView({
       orbit.enabled = false;
       return () => {
         orbit.enabled = enabled;
+        // A glide the press stopped goes on from the next frame.
+        invalidate();
       };
     }
     const touches = orbit.touches;
