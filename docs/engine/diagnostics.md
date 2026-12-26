@@ -293,13 +293,13 @@ A resistor from `vin` to `lonely`, with a voltage source from `vin` to `gnd`, pu
 
 Severity `warning`. Group `build_problem`. `data` holds `pins`.
 
-A chip that runs firmware whose supply pins reach no voltage or current source, so it stays off for the whole run. `pins` are its supply pins, as its kind names them.
+A chip that runs firmware whose supply pins reach no voltage or current source, so it stays off. `pins` are its supply pins, as its kind names them.
 
 Refs is the chip's part. `t_ps` is `null`.
 
 `data` holds `pins`, the chip's supply pins as its kind names them: `["VCC", "AVCC"]` on an ATmega328P and `["VCC"]` on an ESP32-S3.
 
-A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage source or current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws nothing and runs none of its firmware. `orbe check` and `orbe lint` print the same condition with the scene's names and a hint that lists the inputs that would feed the chip.
+A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage source or current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws nothing and runs none of its firmware. A supply can still come in a way the walk does not cross, such as back through a regulator's diode, so the warning goes once the chip has started its program. `orbe check` and `orbe lint` print the same condition with the scene's names and a hint that lists the inputs that would feed the chip.
 
 ## net.short
 
@@ -922,7 +922,7 @@ A rated current went over its limit.
 
 Refs is the rated quantity, `#<part>.i` (a voltage source's too), `#<part>.ic` for a bipolar transistor, `#<part>.id` for an `nmos` or a `pmos`, `#<part>.iout` for a linear regulator, or a chip pin, `#<part>.pin.<pin>`, for an `atmega328p`. `t_ps` is the first time over the rating, 0 for the operating point.
 
-A rating is a peak rating, or a [sustained rating](#sustained-ratings), RMS or mean as its basis says, which can also be [over now](#over-now). When the rating sets `"characterized": true`, the warning names the load its sheet characterizes rather than a rating, and `data` includes `"characterized": true`.
+A rating is a peak rating, or a [sustained rating](#sustained-ratings), RMS or mean as its basis says, which can also be [over now](#over-now). When the rating sets `"characterized": true`, the warning names the load its sheet characterizes rather than a rating, and `data` includes `"characterized": true`. For a voltage source with a `current_limit` the warning says what the current means for the supply, and `data.supply` is `"at_limit"` when the source gives all it can and its voltage falls, `"holds"` when it still holds its voltage, and `"pushed_back"` when another supply drives the current into it.
 
 `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample` and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the quantity, or the largest reading of a sustained rating's filter. `peak_ps` is when it peaked. `sample` is the quantity's own magnitude at `peak_ps`, which is `peak` for a peak rating. `over_ps` is `null` for an operating point, which has no duration. `average` is `"rms"` or `"mean"` and `tau_ps` the time constant for a sustained rating, and both are `null` for a peak rating. `now` is `false` and `held_ps` is `null`, except for a rating over now.
 
@@ -948,7 +948,7 @@ The catalog's LEDs rate their DC forward current as a mean with a 1 ms time cons
 
 The 9 V LED example puts about 0.55 A through an LED rated 0.03 A.
 
-A voltage source with `ratings.current` names its current, `#<part>.i`, over that rating. The host source inside each of the catalog's USB cables carries 0.5 A, the most a high-power USB 2.0 function draws (Table 7-7, `ICCHPF`). A 2.5 ohm load from a Nano's 5V to its GND draws 1.8 A through the board's USB Schottky from a cable `usb` mated into the board's socket, so `#usb__host.i` is over, and so is `#nano__diode.i`, the Schottky's own 0.5 A average forward current.
+A voltage source with `ratings.current` names its current, `#<part>.i`, over that rating. The host source inside each of the catalog's USB cables carries 0.5 A, the most a high-power USB 2.0 function draws (Table 7-7, `ICCHPF`), and holds its `current_limit` under a heavier load. A 2.5 ohm load from a Nano's 5V to its GND draws that much through the board's USB Schottky from a cable `usb` mated into the board's socket, so `#usb__host.i` is over, and so is `#nano__diode.i`, the Schottky's own 0.5 A average forward current.
 
 An `atmega328p` with `ratings.pin_current` names each port pin whose RMS reading is over it, such as `#u1.pin.PB1`. A pin's current is the current out of the pin into the circuit, through its output stage in the state the firmware drives, its pull-up and its leakage to both rails, as [netlist.md](netlist.md#atmega328p) stamps them. With `ratings.supply_current`, `#u1.pin.VCC` is the sum of every port pin's current drawn from `VCC`, and `#u1.pin.GND_8` the sum of every port pin's current into `GND_8`, which carries `GND_22` too. With `active_current`, the chip's own draw through its conductance from `VCC` to `GND_8` is in both sums, and while a reset holds the chip that is `reset_current`'s conductance when the part has one. A row is solved with the drive the firmware had in force until that step, so a pin that changes drive on a step is checked with its new drive from the next step on.
 
@@ -1051,6 +1051,8 @@ A capacitor with `ratings.reverse_voltage` uses the same code on pin `a`. The fl
 An `analog_temp_sensor` checks `vs` over `gnd` using the same code. When `ratings.supply_max` is set, a supply above it (up to `ratings.supply_voltage`, when set) warns, naming the maximum operating supply. When `ratings.supply_voltage` is set, exceeding it warns as a ceiling. A supply below `ratings.supply_min` is [`rating.supply_low`](#ratingsupply_low). A `ds18b20` checks `VDD` over `GND` the same way, as `#<part>.pin.VDD` against `ratings.supply_max`, and checks `VDD` and `DQ` against the window from `ratings.pin_margin` below `GND` to `ratings.supply_voltage` above it. An `hc_sr501` checks `VCC` over `GND` against `ratings.supply_max` the same way, as `#<part>.pin.VCC`. An `ahct125` checks `VCC` over `GND` against `ratings.supply_max` the same way, as `#<part>.pin.VCC`, up to `ratings.supply_voltage`.
 
 A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its `low` here is that floor.
+
+A `linear_regulator` with `ratings.reverse_voltage` checks `out` over `in`, once a source feeds `out` past the regulator through resistors under 1 kohm. A supply on a board's 3.3 V pin with nothing on its 5 V does. It warns after 1 ms, so a dip of the input stays quiet.
 
 A transistor rates each pair of its pins. A bipolar transistor has `ratings.collector_emitter_voltage`, `ratings.collector_base_voltage` and `ratings.emitter_base_voltage`, and a MOSFET `ratings.drain_source_voltage`, `ratings.gate_source_voltage` and `ratings.drain_gate_voltage`. Each limit is the voltage the pair blocks, so an `npn`'s collector warns above it and a `pnp`'s below its negative, and a gate warns on both sides. One accepted step past it counts, so the kick of a coil with no diode warns. The models conduct no breakdown current, so `peak` is higher than a real transistor lets it go, and once a transistor's collector or drain is past its limit, its other pairs do not warn. While a MOSFET on one of the pair's nets is reverse-biased past its body diode, the pair is not checked, because the model has no such diode and [`mosfet.body_diode`](#mosfetbody_diode) says so.
 

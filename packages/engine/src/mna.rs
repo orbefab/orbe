@@ -962,13 +962,6 @@ impl<'a> Stamp<'a> {
         self.sys.current(from, to, amps);
     }
 
-    /// `volts` is the netlist value. The stamp scales it by `conditions.source_scale`.
-    #[inline]
-    pub(crate) fn voltage_source(&mut self, p: NetId, n: NetId, k: usize, volts: f64) {
-        self.branch_current(p, n, k);
-        self.branch_row(p, n, k, 0.0, 1.0, volts * self.conditions.source_scale);
-    }
-
     /// Branch `k` carries a current that enters the part at `p` and leaves at `n`.
     #[inline]
     pub(crate) fn branch_current(&mut self, p: impl Into<Node>, n: impl Into<Node>, k: usize) {

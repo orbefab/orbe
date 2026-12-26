@@ -163,7 +163,8 @@ fn switches_on(drive: Drive, load: Load) {
         Load::Led => (0.0125, 0.0130),
         Load::Ohms("100") => (0.0465, 0.0475),
         Load::Ohms("10") => (0.43, 0.445),
-        Load::Ohms(_) => (1.1, 1.25),
+        // The USB port holds 1 A, and the board takes the rest.
+        Load::Ohms(_) => (0.95, 0.98),
     };
     assert!(
         (wanted.0..=wanted.1).contains(&id),

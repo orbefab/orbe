@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "lm7805-to220",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "LM7805 5 V regulator, TO-220",
   "summary": "Fixed 5 V linear regulator in TO-220 for loads up to 1.5 A. The metal tab is ground.",
   "tags": ["regulator", "linear", "power", "through-hole"],
@@ -98,6 +98,11 @@
         }
       }
     },
+    "reverse_diode": {
+      "saturation_current": { "value": 1e-13, "unit": "A", "source": { "estimate": { "note": "Section 8.1.1: with the input shorted, the output capacitor \"will then discharge through a large internal input to output diode and parasitic transistors.\" The sheet gives no forward curve, so this is a silicon junction, 0.63 V at 5 mA with the emission coefficient." } } },
+      "emission_coefficient": { "value": 1, "unit": "1", "source": { "estimate": { "note": "An ideal silicon junction. The sheet gives no forward curve." } } },
+      "series_resistance": { "value": 0.05, "unit": "ohm", "source": { "estimate": { "note": "The sheet calls the diode large and gives no resistance. This is the AMS1117's estimate, another 1 A class regulator." } } },
+    },
     "ratings": {
       "current": {
         "value": 1.5,
@@ -140,7 +145,7 @@
       "why": "A real 7805 folds its current limit back as the input-output gap grows, and the simulated limit stays flat near 2.4 A."
     },
     {
-      "what": "thermal shutdown and the input diode",
+      "what": "thermal shutdown",
       "why": "A real 7805 shuts down when it overheats, and the simulated one keeps running while its power rating warns."
     },
     {

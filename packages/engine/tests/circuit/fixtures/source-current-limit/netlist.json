@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": {
+    "transient": {
+      "stop_ps": 2000000000,
+      "max_step_ps": 10000000,
+      "grid_ps": 100000000
+    }
+  },
+  "ground": "gnd",
+  "nets": [
+    "gnd",
+    "bus",
+    "short"
+  ],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "bus",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V"
+      },
+      "current_limit": {
+        "value": 1.0,
+        "unit": "A"
+      },
+      "output_capacitor": {
+        "capacitance": {
+          "value": 0.00012,
+          "unit": "F"
+        },
+        "series_resistance": {
+          "value": 0.1,
+          "unit": "ohm"
+        }
+      },
+      "ratings": {
+        "current": null
+      }
+    },
+    {
+      "name": "i1",
+      "kind": "current_source",
+      "pins": {
+        "p": "gnd",
+        "n": "bus"
+      },
+      "current": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.3,
+          "unit": "A"
+        },
+        "events": [
+          {
+            "t_ps": 500000000,
+            "level": {
+              "value": 2.0,
+              "unit": "A"
+            }
+          },
+          {
+            "t_ps": 700000000,
+            "level": {
+              "value": 0.3,
+              "unit": "A"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "v2",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "short",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V"
+      },
+      "current_limit": {
+        "value": 1.0,
+        "unit": "A"
+      },
+      "ratings": {
+        "current": null
+      }
+    },
+    {
+      "name": "r2",
+      "kind": "resistor",
+      "pins": {
+        "a": "short",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 0.5,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "i2",
+      "kind": "current_source",
+      "pins": {
+        "p": "gnd",
+        "n": "short"
+      },
+      "current": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.2,
+          "unit": "A"
+        },
+        "events": [
+          {
+            "t_ps": 500000000,
+            "level": {
+              "value": 0.3,
+              "unit": "A"
+            }
+          },
+          {
+            "t_ps": 700000000,
+            "level": {
+              "value": 0.1,
+              "unit": "A"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 // pin of the same name. The model's plug sits 14.84 mm over the table, the height of
 // a Nano's mini-B socket on a breadboard, and its cable falls from there to the table.
 {
-  "format": 10, "part": "usb-cable-mini-b", "version": "0.1.2", "title": "USB cable, mini-B plug", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "usb-cable-mini-b", "version": "0.1.3", "title": "USB cable, mini-B plug", "license": "MIT OR Apache-2.0",
   "summary": "USB cable with a mini-B plug, for an Arduino Nano's socket. Mated into the socket, it brings a USB host's 5 V on VBUS, rated 500 mA.",
   "tags": ["usb", "cable", "mini-b", "power", "5v", "host"],
   "docs": { "USB 2.0 specification": "https://www.usb.org/document-library/usb-20-specification" },
@@ -12,7 +12,7 @@
   "buy": [
     { "seller": "SparkFun", "url": "https://www.sparkfun.com/sparkfun-usb-mini-b-cable-6-foot.html", "checked": "2026-12-26" }
   ],
-  "uses": { "usb-host-5v": "0.1.0" },
+  "uses": { "usb-host-5v": "0.1.1" },
   "pins": { "VBUS": [1], "DM": [2], "DP": [3], "ID": [4], "GND": [5] },
   "parts": {
     "host": { "type": "usb-host-5v" }, // the host port at the cable's far end
@@ -29,8 +29,8 @@
   "mate": { "kind": "usb-mini-b", "as": "plug", "at": [0, 0, 14.84], "rotate": [0, 90, 0] },
   "not_simulated": [
     { "what": "USB data", "pins": ["DM", "DP", "ID"], "why": "The real cable carries USB data, and the simulated one carries only the host's 5 V, so this pin does nothing." },
-    { "what": "cable resistance", "why": "A real cable's wires drop VBUS under load, and the simulated cable gives the board the host's 5 V at any current." },
+    { "what": "cable resistance", "why": "A real cable's wires drop VBUS under load, and the simulated cable gives the board the port's own voltage." },
     { "what": "enumeration", "why": "A real host allows 100 mA until it configures the device for up to 500 mA, and the simulated host rates 500 mA from the start." },
-    { "what": "over-current shutdown", "why": "A real host port cuts VBUS somewhere above 500 mA, and the simulated host keeps supplying it while its current rating warns." },
+    { "what": "over-current shutdown", "why": "Real ports differ past 500 mA. The simulated one holds its current limit while its 5 V sags, and others give more or switch VBUS off." },
   ],
 }

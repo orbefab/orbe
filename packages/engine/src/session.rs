@@ -876,7 +876,7 @@ impl Session {
     /// `trace.row_interpolated` is absent. It names a grid row, and only a recorded trace
     /// has those rows.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
-        let mut found = self.warnings.clone();
+        let mut found = self.kept_warnings();
         found.extend(self.ratings.now(None, None));
         found.extend(
             self.ratings
@@ -887,6 +887,18 @@ impl Session {
         found.extend_from_slice(self.edge_check.findings());
         found.extend(self.actives.warnings(&self.circuit, self.accepted()));
         crate::run_folder::sort_diagnostics(&mut found);
+        found
+    }
+
+    /// The warnings kept so far, less `scene.no_supply` for a chip that has started its program
+    /// since, because it had a supply.
+    fn kept_warnings(&self) -> Vec<Diagnostic> {
+        let waiting = self.never_started();
+        let mut found = self.warnings.clone();
+        found.retain(|warning| match warning {
+            Diagnostic::NoSupply { part, .. } => waiting.contains(part),
+            _ => true,
+        });
         found
     }
 
@@ -1678,10 +1690,11 @@ impl Session {
     /// own.
     pub(crate) fn outcome(self, diagnostics: &mut Vec<Diagnostic>) -> Outcome {
         let near = self.near();
+        let warnings = self.kept_warnings();
         let (State::Ended { at, row, end }, Some(record)) = (self.state, self.record) else {
             unreachable!("a recorded run finishes once it has ended");
         };
-        diagnostics.extend(self.warnings);
+        diagnostics.extend(warnings);
         diagnostics.extend(self.ratings.now(None, None));
         diagnostics.extend(
             self.ratings

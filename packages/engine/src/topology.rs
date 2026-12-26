@@ -52,6 +52,8 @@ pub(crate) fn static_warnings(netlist: &Netlist) -> Vec<Diagnostic> {
 /// Ohm. A resistor above this is a pull-up or a load, not the way a supply comes in, so a
 /// chip's list of inputs stops there. A fuse, at a fraction of an ohm, stays on the way.
 const INPUT_OHM: f64 = 10.0;
+/// The smallest resistor a signal is pulled up through. A pull-up is no supply.
+const PULL_UP_OHM: f64 = 1e3;
 
 /// A part whose supply pins no source reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -297,6 +299,27 @@ pub(crate) fn loops_under(netlist: &Netlist, [from, to]: [NetId; 2], ohm: f64) -
                 queue.push_back(next);
             }
         }
+    }
+    false
+}
+
+/// Whether a source feeds `output` by a way that does not pass `input`, through resistors under
+/// [`PULL_UP_OHM`], as a supply on a regulator's output does. A chip's pin does not.
+pub(crate) fn fed_past(netlist: &Netlist, input: NetId, output: NetId) -> bool {
+    let ways = Ways::new(netlist, |_| 0);
+    let mut seen = vec![output.index()];
+    let mut next = 0;
+    while let Some(&net) = seen.get(next) {
+        if ways.sources.iter().any(|&(fed, _)| fed == net) {
+            return true;
+        }
+        for way in &ways.upstream[net] {
+            let stop = way.to == input.index() || way.to == NetId::GROUND.index();
+            if way.ohm < PULL_UP_OHM && !stop && !seen.contains(&way.to) {
+                seen.push(way.to);
+            }
+        }
+        next += 1;
     }
     false
 }

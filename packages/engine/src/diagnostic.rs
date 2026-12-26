@@ -1212,7 +1212,7 @@ pub enum Diagnostic {
     /// `orbe-run run` exits 0.
     NetFloating { net: Ref },
     /// A chip that runs firmware whose supply pins reach no voltage or current source, so it
-    /// stays off for the whole run. `pins` are its supply pins, as its kind names them.
+    /// stays off. `pins` are its supply pins, as its kind names them.
     ///
     /// Refs is the chip's part. `t_ps` is `null`.
     ///
@@ -1224,7 +1224,9 @@ pub enum Diagnostic {
     /// `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like
     /// `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always
     /// `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws
-    /// nothing and runs none of its firmware. `orbe check` and `orbe lint` print the same condition
+    /// nothing and runs none of its firmware. A supply can still come in a way the walk does not
+    /// cross, such as back through a regulator's diode, so the warning goes once the chip has
+    /// started its program. `orbe check` and `orbe lint` print the same condition
     /// with the scene's names and a hint that lists the inputs that would feed the chip.
     NoSupply { part: Ref, pins: Vec<&'static str> },
     /// A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
@@ -2549,7 +2551,10 @@ pub enum Diagnostic {
     /// A rating is a peak rating, or a [sustained rating](#sustained-ratings), RMS or mean as its
     /// basis says, which can also be [over now](#over-now). When the rating sets `"characterized":
     /// true`, the warning names the load its sheet characterizes rather than a rating, and `data`
-    /// includes `"characterized": true`.
+    /// includes `"characterized": true`. For a voltage source with a `current_limit` the warning
+    /// says what the current means for the supply, and `data.supply` is `"at_limit"` when the
+    /// source gives all it can and its voltage falls, `"holds"` when it still holds its voltage,
+    /// and `"pushed_back"` when another supply drives the current into it.
     ///
     /// `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample`
     /// and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the
@@ -2660,10 +2665,10 @@ pub enum Diagnostic {
     ///
     /// A voltage source with `ratings.current` names its current, `#<part>.i`, over that rating.
     /// The host source inside each of the catalog's USB cables carries 0.5 A, the most a high-power
-    /// USB 2.0 function draws (Table 7-7, `ICCHPF`). A 2.5 ohm load from a Nano's 5V to its GND
-    /// draws 1.8 A through the board's USB Schottky from a cable `usb` mated into the board's
-    /// socket, so `#usb__host.i` is over, and so is `#nano__diode.i`, the Schottky's own 0.5 A
-    /// average forward current.
+    /// USB 2.0 function draws (Table 7-7, `ICCHPF`), and holds its `current_limit` under a heavier
+    /// load. A 2.5 ohm load from a Nano's 5V to its GND draws that much through the board's USB
+    /// Schottky from a cable `usb` mated into the board's socket, so `#usb__host.i` is over, and so
+    /// is `#nano__diode.i`, the Schottky's own 0.5 A average forward current.
     ///
     /// An `atmega328p` with `ratings.pin_current` names each port pin whose RMS reading is over it,
     /// such as `#u1.pin.PB1`. A pin's current is the current out of the pin into the circuit,
@@ -2883,6 +2888,11 @@ pub enum Diagnostic {
     ///
     /// A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its
     /// `low` here is that floor.
+    ///
+    /// A `linear_regulator` with `ratings.reverse_voltage` checks `out` over `in`, once a source
+    /// feeds `out` past the regulator through resistors under 1 kohm. A supply on a
+    /// board's 3.3 V pin with nothing on its 5 V does. It warns after 1 ms, so a dip of the input
+    /// stays quiet.
     ///
     /// A transistor rates each pair of its pins. A bipolar transistor has
     /// `ratings.collector_emitter_voltage`, `ratings.collector_base_voltage` and
@@ -3301,6 +3311,50 @@ pub struct Excursion {
     /// True when the sheet states no absolute maximum and `limit` is the largest load the sheet
     /// characterizes (such as a primary alkaline battery's plotted test drains).
     pub characterized: bool,
+    /// What the peak does to a `voltage_source` with a `current_limit`, such as a USB port. The
+    /// message then says it. `None` for any other quantity.
+    pub supply: Option<SupplyLoad>,
+}
+
+/// What a current over its rating does to the supply it is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupplyLoad {
+    /// It gives all it can, and its voltage falls.
+    AtLimit,
+    /// It still holds its voltage.
+    Holds,
+    /// Another supply drives the current into it.
+    PushedBack,
+}
+
+impl SupplyLoad {
+    const ALL: [SupplyLoad; 3] = [Self::AtLimit, Self::Holds, Self::PushedBack];
+
+    /// Its text in `data.supply`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AtLimit => "at_limit",
+            Self::Holds => "holds",
+            Self::PushedBack => "pushed_back",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<SupplyLoad> {
+        Self::ALL.into_iter().find(|load| load.as_str() == text)
+    }
+
+    /// What a rating message ends with.
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::AtLimit => {
+                "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds"
+            }
+            Self::Holds => "; this port still holds its voltage, but others may switch off",
+            Self::PushedBack => {
+                "; another supply pushes this current back into the port. Use one supply at a time"
+            }
+        }
+    }
 }
 
 /// One pin outside its rated voltage window, merged over the whole run. Volts are over the
@@ -5636,6 +5690,9 @@ impl Diagnostic {
                 {
                     map.insert("characterized".into(), serde_json::json!(true));
                 }
+                if let Some(supply) = excursion.supply {
+                    data["supply"] = serde_json::json!(supply.as_str());
+                }
                 data
             }
             Diagnostic::RatingVoltage(excursion) => {
@@ -5807,6 +5864,7 @@ fn over_rating(
         sample,
         held_ps,
         characterized,
+        supply,
         ..
     } = excursion;
     let quantity = namer(quantity);
@@ -5816,7 +5874,8 @@ fn over_rating(
     } else {
         format!("over its {} rating", value(*limit))
     };
-    let rating = format!("{bound}{}", for_time(time, *over_ps));
+    let advice = supply.map_or("", SupplyLoad::advice);
+    let rating = format!("{bound}{}{advice}", for_time(time, *over_ps));
     match (basis, held_ps) {
         (_, Some(held)) => format!(
             "{quantity} is {} now, {bound}; it warns if held about {}",

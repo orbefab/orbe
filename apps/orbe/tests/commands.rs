@@ -885,26 +885,27 @@ fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
             })
             .cloned()
     };
-    // The same current passes the USB supply and the Schottky behind 5V, each rated 0.5 A. The
+    // The port holds 1 A, which passes the Schottky behind 5V too, and each is rated 0.5 A. The
     // supply's rating is a peak, so the first sample warns. The diode's is a mean with a 55 ms
     // time constant beside its 5.5 A surge peak, so it is not over now and warns once its filter
-    // crosses, `55 ms * ln(1.82 / 1.32)`, about 18 ms, after open.
+    // crosses, `55 ms * ln(1 / 0.5)`, about 38 ms, after open.
     let open = orbe(&["open", "--json"]).ok().json();
     let supply = found(&open, "usb.host.i ").unwrap_or_else(|| panic!("{open}"));
     assert!(found(&open, "nano.diode.i ").is_none(), "{open}");
-    orbe(&["step", "17ms"]).ok();
+    orbe(&["step", "36ms"]).ok();
     let early = orbe(&["snapshot", "--json"]).ok().json();
     assert!(found(&early, "nano.diode.i ").is_none(), "{early}");
-    orbe(&["step", "2ms"]).ok();
+    orbe(&["step", "3ms"]).ok();
     let held = orbe(&["snapshot", "--json"]).ok().json();
     let diode = found(&held, "nano.diode.i ").unwrap_or_else(|| panic!("{held}"));
     orbe(&["close"]).ok();
     assert_eq!(supply["data"]["now"], false, "{supply}");
-    assert!(supply["data"]["peak"].as_f64().unwrap() > 1.5, "{supply}");
+    let peak = supply["data"]["peak"].as_f64().unwrap();
+    assert!((peak - 1.0).abs() < 0.02, "{supply}");
     assert_eq!(diode["data"]["now"], false, "{diode}");
     assert_eq!(diode["data"]["average"], "mean", "{diode}");
     let sample = diode["data"]["sample"].as_f64().unwrap();
-    assert!(sample > 1.5, "{sample}");
+    assert!((sample - 1.0).abs() < 0.02, "{sample}");
     assert_eq!(supply["data"]["limit"], 0.5);
     assert_eq!(diode["data"]["limit"], 0.5);
 

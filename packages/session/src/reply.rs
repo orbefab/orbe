@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use orbe_engine::diagnostic::{
-    Group, significant, significant_ps, significant_text, sustained_text, while_it_is,
+    Group, SupplyLoad, significant, significant_ps, significant_text, sustained_text, while_it_is,
 };
 use orbe_engine::netlist::Average;
 use orbe_engine::world::Quantity;
@@ -2097,7 +2097,9 @@ fn rating_message(code: &str, message: &str, json: &Value) -> Option<String> {
     } else {
         format!("over its {} rating", value(limit))
     };
-    let rating = format!("{bound}{duration}");
+    let supply = data["supply"].as_str().and_then(SupplyLoad::parse);
+    let advice = supply.map_or("", SupplyLoad::advice);
+    let rating = format!("{bound}{duration}{advice}");
     let head = [" is ", " averages ", " carries ", " peaks at "]
         .iter()
         .filter_map(|verb| message.find(verb))
