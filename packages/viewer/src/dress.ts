@@ -1,6 +1,6 @@
 // Gives each material of a scene the finish of what it is made of, and the light a look reads:
 // rounded edges, the shade of what stands around, and the glow of lit LEDs.
-import { BackSide, Color, type IUniform, Mesh, MeshStandardMaterial, type Object3D, type Texture, Vector3, Vector4 } from "three";
+import { BackSide, Color, Euler, type IUniform, Mesh, MeshStandardMaterial, type Object3D, type Texture, Vector3, Vector4 } from "three";
 import { withCreases } from "./creases";
 import { tagOf } from "./draw";
 import type { Look } from "./look";
@@ -66,6 +66,10 @@ export interface Shared {
   readonly uRoomSide: IUniform<Color>;
   readonly uRoomUp: IUniform<Color>;
   readonly uRoomDown: IUniform<Color>;
+  /** Which way is up in the room, as it turns with the camera. */
+  readonly uRoomAxis: IUniform<Vector3>;
+  /** How high the camera stands over the table: 0 in its plane, less than 0 below it. */
+  readonly uHeight: IUniform<number>;
   /** Each lamp's direction, and the share of the sky it fills. */
   readonly uLampAt: IUniform<Vector4[]>;
   readonly uLampLight: IUniform<Color[]>;
@@ -80,9 +84,14 @@ export const shared: Shared = {
   uRoomSide: { value: new Color() },
   uRoomUp: { value: new Color() },
   uRoomDown: { value: new Color() },
+  uRoomAxis: { value: new Vector3(0, 1, 0) },
+  uHeight: { value: 1 },
   uLampAt: { value: [new Vector4(), new Vector4(), new Vector4()] },
   uLampLight: { value: [new Color(), new Color(), new Color()] },
 };
+
+/** How the room every material mirrors is turned. */
+export const roomEuler = new Euler();
 
 const COMMON_GLSL = `
   varying vec3 vLookWorld;
@@ -108,15 +117,15 @@ const COMMON_GLSL = `
  * without reading an image. `spread` is how wide a surface looks around, as a share of the sky. */
 const ROOM_GLSL = `
   #ifdef LOOK_ROOM
-    uniform vec3 uRoomSide; uniform vec3 uRoomUp; uniform vec3 uRoomDown; uniform vec4 uLampAt[3]; uniform vec3 uLampLight[3]; uniform float uRoom;
+    uniform vec3 uRoomSide; uniform vec3 uRoomUp; uniform vec3 uRoomDown; uniform vec3 uRoomAxis; uniform vec4 uLampAt[3]; uniform vec3 uLampLight[3]; uniform float uRoom;
     vec3 lookWalls(float y) { return y > 0.0 ? mix(uRoomSide, uRoomUp, y) : mix(uRoomSide, uRoomDown, min(1.0, -2.5 * y)); }
     vec3 lookDiffuse(vec3 n) {
-      vec3 sum = lookWalls(n.y * 0.6);
+      vec3 sum = lookWalls(dot(n, uRoomAxis) * 0.6);
       for (int k = 0; k < 3; k++) sum += uLampLight[k] * uLampAt[k].w * 2.0 * max(0.12 + 0.88 * dot(n, uLampAt[k].xyz), 0.0);
       return sum * uRoom;
     }
     vec3 lookMirror(vec3 r, float rough) {
-      vec3 sum = lookWalls(r.y);
+      vec3 sum = lookWalls(dot(r, uRoomAxis));
       float lobe = rough * rough * 0.5 + 0.004;
       for (int k = 0; k < 3; k++) {
         float wide = uLampAt[k].w + lobe; float off = (1.0 - dot(r, uLampAt[k].xyz)) / wide;
@@ -206,8 +215,10 @@ export function dress(root: Object3D, look: Look, room: Texture | null, relief: 
       object.receiveShadow = true;
       if (object.visible) object.layers.enable(RELIEF_LAYER);
       const edged = has("edges") && object.userData.lookSmooth !== true;
-      object.userData.orbeSharp ??= object.geometry;
+      // A wire that is drawn anew brings a geometry this has not seen.
+      if (object.userData.orbeWorn !== object.geometry) object.userData.orbeSharp = object.geometry;
       object.geometry = edged ? withCreases(object.userData.orbeSharp, millimetre) : object.userData.orbeSharp;
+      object.userData.orbeWorn = object.geometry;
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       for (const material of materials) if (material instanceof MeshStandardMaterial) paint(material, own, edged, object.geometry.getAttribute("uv") !== undefined);
     }
@@ -220,6 +231,7 @@ export function dress(root: Object3D, look: Look, room: Texture | null, relief: 
     material.shadowSide = BackSide;
     const chip = look.tier === "full";
     material.envMap = chip || !has("light") ? room : null;
+    material.envMapRotation = roomEuler;
     material.roughness = kept.rough;
     material.metalness = kept.metal;
     if (!isGlow) material.color.copy(kept.colour);

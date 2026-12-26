@@ -6,11 +6,14 @@ import {
   BackSide,
   Color,
   DataTexture,
+  DoubleSide,
   type DirectionalLight,
   LinearFilter,
   LinearMipmapLinearFilter,
   Mesh,
+  MathUtils,
   MeshBasicMaterial,
+  OrthographicCamera,
   PCFShadowMap,
   PlaneGeometry,
   PMREMGenerator,
@@ -25,22 +28,25 @@ import {
   Vector4,
   type WebGLRenderer,
 } from "three";
+import { heightOver, roomTurn, TABLES, tableOf, type TableWay } from "./below";
 import { type Box, union } from "./camera-frame";
 import type { DrawnScene } from "./draw";
-import { shared } from "./dress";
+import { roomEuler, shared } from "./dress";
 import type { Background, Room } from "./backgrounds";
 import type { Look } from "./look";
 import { type Relief, RELIEF_GLSL } from "./relief";
 
-/** Hands the room to the shaders that work it out by formula. */
+/** Hands the room, as far as it has turned, to the shaders that work it out by formula. */
 export function setRoom({ up, side, down, lamps }: Room): void {
   shared.uRoomUp.value.set(up);
   shared.uRoomSide.value.set(side);
   shared.uRoomDown.value.set(down);
+  shared.uRoomAxis.value.set(0, 1, 0).applyEuler(roomEuler);
   for (let k = 0; k < 3; k += 1) {
     const { at: [x, y, z], size: [wide, high], light, colour } = lamps[k] ?? { at: [0, 1, 0], size: [0, 0], light: 0, colour: "#000000" };
     const far = Math.hypot(x, y, z);
-    shared.uLampAt.value[k]?.set(x / far, y / far, z / far, (wide * high) / (2 * Math.PI * far * far));
+    const at = new Vector3(x, y, z).divideScalar(far).applyEuler(roomEuler);
+    shared.uLampAt.value[k]?.set(at.x, at.y, at.z, (wide * high) / (2 * Math.PI * far * far));
     shared.uLampLight.value[k]?.set(colour).multiplyScalar(light);
   }
 }
@@ -92,24 +98,29 @@ export function LookLight({ boxes, look, on, relief, built }: { boxes: readonly 
   const rest = useMemo(() => built.root.children.map((part) => part.position.clone()), [built]);
   const gone = useRef({ low: [0, 0, 0], high: [0, 0, 0] });
   const [reach, setReach] = useState(0);
+  const all = useMemo(() => union(boxes), [boxes]);
+  /** Stands the lamp where the room's turn has it. */
+  const stand = useRef(() => {});
   useLayoutEffect(() => {
     const light = lamp.current;
     if (light === null) return;
     gl.shadowMap.enabled = true;
     gl.shadowMap.type = PCFShadowMap;
     gl.shadowMap.autoUpdate = false;
-    const all = union(boxes);
     const { low, high } = gone.current;
     const box: Box = { min: [all.min[0] + (low[0] ?? 0), all.min[1], all.min[2] + (low[2] ?? 0)], max: [all.max[0] + (high[0] ?? 0), all.max[1] + (high[1] ?? 0), all.max[2] + (high[2] ?? 0)] };
     const [x, y, z] = [(box.min[0] + box.max[0]) / 2, box.min[1], (box.min[2] + box.max[2]) / 2];
     const half = Math.max(Math.hypot(box.max[0] - box.min[0], box.max[2] - box.min[2]) / 2 + 6, 30);
-    const long = Math.hypot(...key.from);
     const away = half * 3;
-    light.position.set(x + (key.from[0] / long) * away, y + (key.from[1] / long) * away, z + (key.from[2] / long) * away);
     light.target.position.set(x, y, z);
     light.target.updateMatrixWorld();
     shared.uKeyLight.value.set(key.colour).multiplyScalar(key.strength);
-    shared.uKeyFrom.value.set(key.from[0] / long, key.from[1] / long, key.from[2] / long);
+    stand.current = () => {
+      const from = shared.uKeyFrom.value.set(...key.from).normalize().applyEuler(roomEuler);
+      light.position.copy(light.target.position).addScaledVector(from, away);
+      gl.shadowMap.needsUpdate = true;
+    };
+    stand.current();
     const { shadow } = light;
     Object.assign(shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: away * 0.2, far: away * 2 });
     shadow.camera.updateProjectionMatrix();
@@ -124,12 +135,23 @@ export function LookLight({ boxes, look, on, relief, built }: { boxes: readonly 
     shadow.bias = -0.0006;
     shadow.normalBias = 0.05;
     relief.cover(box, box.min[1] - 0.5);
-    gl.shadowMap.needsUpdate = true;
     return () => {
       gl.shadowMap.autoUpdate = true;
     };
-  }, [boxes, gl, key, look.tier, reach, relief]);
-  useFrame(() => {
+  }, [all, gl, key, look.tier, reach, relief]);
+  useFrame(({ camera }) => {
+    const height = camera instanceof OrthographicCamera ? 1 : heightOver(all, camera.position);
+    shared.uHeight.value = height;
+    const turn = roomTurn(height);
+    if (turn !== roomEuler.x) {
+      roomEuler.x = turn;
+      setRoom(on.room);
+      stand.current();
+    }
+    // The shade is worked out from one side at a time. It lifts while the camera is in the table's
+    // plane, where nobody sees it change sides.
+    relief.seenFrom(height < 0);
+    relief.uniforms.uReliefBy.value = MathUtils.smoothstep(Math.abs(height), 0, 0.12);
     if (!relief.update(gl, scene, built)) return;
     gl.shadowMap.needsUpdate = true;
     const { low, high } = gone.current;
@@ -193,7 +215,9 @@ function grain(): DataTexture {
 const FLOOR_GLSL = `
   uniform vec3 uBack; uniform vec3 uDesk; uniform vec3 uMat; uniform vec3 uLine; uniform vec2 uMiddle; uniform float uSpread; uniform float uFade; uniform vec3 uGrainBy;
   uniform vec4 uSheet; uniform vec2 uHas; uniform float uCorner; uniform vec2 uBorder; uniform vec3 uCell; uniform vec4 uWide; uniform float uShade; uniform sampler2D uGrain;
+  uniform float uHeight; uniform float uWay; uniform float uBoard; uniform vec3 uGhost;
   varying vec3 vLookWorld;
+  float lookInk; float lookNear;
   float lookLine(vec2 p, float cell, float wide) {
     vec2 g = abs(fract(p / cell - 0.5) - 0.5) * cell; vec2 px = fwidth(p);
     vec2 on = (1.0 - smoothstep(vec2(wide * 0.5), vec2(wide * 0.5) + px, g)) * clamp(wide / px, 0.0, 1.0);
@@ -219,13 +243,20 @@ const FLOOR_GLSL = `
     vec3 under = mix(sheet, desk * (1.0 - smoothstep(6.0, 0.0, edge) * 0.5), off);
     vec3 floor_ = mix(mix(desk, under, uHas.x), uLine, lines);
     float away = length(at - uMiddle) / uSpread;
+    lookInk = lines; lookNear = exp(-1.2 * away * away);
     return mix(uBack, floor_, exp(-uFade * away * away));
+  }
+  /** How open the table is where the eye looks through it at the build. */
+  float lookOpen(vec3 at) {
+    vec3 on = cameraPosition + (at - cameraPosition) * (uBoard - cameraPosition.y) / (at.y - cameraPosition.y);
+    return 1.0 - smoothstep(-4.0, 22.0, lookSlab(on.xz, vec4(uSheet.xy, uSheet.zw - 6.0), 24.0));
   }
 `;
 
 /** The floor in one plane: its colour, the lamp's shadow, the shade under the board and the light
- * of lit LEDs. */
-export function LookFloor({ boxes, look, on, relief }: { boxes: readonly Box[]; look: Look; on: Background; relief: Relief }) {
+ * of lit LEDs. It fades as the camera comes to its plane, and from below it is only a hint of a
+ * table, drawn behind everything, so it never covers a part. */
+export function LookFloor({ boxes, look, on, relief, way }: { boxes: readonly Box[]; look: Look; on: Background; relief: Relief; way: TableWay }) {
   const box = useMemo(() => union(boxes), [boxes]);
   const wide = box.max[0] - box.min[0];
   const deep = box.max[2] - box.min[2];
@@ -235,7 +266,7 @@ export function LookFloor({ boxes, look, on, relief }: { boxes: readonly Box[]; 
   const flat = look.id === "drawn";
   const { material, uniforms } = useMemo(() => {
     const made = new ShadowMaterial();
-    made.transparent = false;
+    made.side = DoubleSide;
     made.customProgramCacheKey = () => `floor:${flat}`;
     const values = {
       uBack: { value: new Color() },
@@ -254,12 +285,16 @@ export function LookFloor({ boxes, look, on, relief }: { boxes: readonly Box[]; 
       uWide: { value: new Vector4() },
       uShade: { value: 0 },
       uGrain: { value: grain() },
+      uWay: { value: 0 },
+      uBoard: { value: 0 },
+      uGhost: { value: new Color() },
+      uHeight: shared.uHeight,
     };
     made.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, values, relief.uniforms);
       shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vLookWorld;")
-        .replace("#include <project_vertex>", "#include <project_vertex>\nvLookWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+        .replace("#include <common>", "#include <common>\nvarying vec3 vLookWorld; uniform float uHeight;")
+        .replace("#include <project_vertex>", "#include <project_vertex>\nvLookWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\nif (uHeight < 0.0) gl_Position.z = gl_Position.w * 0.99999;");
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <common>", `#include <common>\n${FLOOR_GLSL}\n${RELIEF_GLSL}`)
         .replace(
@@ -268,7 +303,14 @@ export function LookFloor({ boxes, look, on, relief }: { boxes: readonly Box[]; 
           float sky = lookShade(vLookWorld, vec3(0.0, 1.0, 0.0));
           float shadow = getShadowMask();
           ${flat ? "float dim = 1.0 - uShade * max(1.0 - shadow, 0.6 * (1.0 - smoothstep(0.2, 0.6, sky)));" : "float dim = (1.0 - uShade * (1.0 - shadow)) * mix(1.0, sky, 0.85);"}
-          gl_FragColor = vec4(floor_ * dim + lookGlow(vLookWorld) * (floor_ * 0.8 + 0.05), 1.0);`
+          vec3 seen = floor_ * dim + lookGlow(vLookWorld) * (floor_ * 0.8 + 0.05);
+          float shown = smoothstep(0.0, 0.13, uHeight);
+          if (uHeight < 0.0) {
+            shown = smoothstep(0.02, 0.24, -uHeight);
+            if (uWay < 0.5) { float ink = lookInk * 0.55; float pool = 0.4 * lookNear; float both = ink + pool * (1.0 - ink); seen = mix(uDesk, uGhost, ink / max(both, 1e-4)); shown *= both * lookNear; }
+            else if (uWay < 1.5) { seen = floor_ * 0.45; shown *= 1.0 - lookOpen(vLookWorld); }
+          }
+          gl_FragColor = vec4(seen, shown);`
         );
     };
     return { material: made, uniforms: values };
@@ -292,9 +334,19 @@ export function LookFloor({ boxes, look, on, relief }: { boxes: readonly Box[]; 
     uniforms.uCell.value.set(lines?.cell ?? 1, lines?.bold ?? 1, lines?.dots === true ? 1 : 0);
     uniforms.uWide.value.set(...(lines?.thin ?? ([0, 0] as const)), ...(lines?.thick ?? ([0, 0] as const)));
     uniforms.uShade.value = on.shade;
-  }, [deep, on, spread, uniforms, wide, x, z]);
+    // Seen through, the lines take the colour that stands out most from what is behind them.
+    const light = (of: string) => new Color(of).getHSL({ h: 0, s: 0, l: 0 }).l;
+    const inks = [lines?.colour, mat?.colour].filter((each) => each !== undefined);
+    uniforms.uGhost.value.set(inks.sort((a, b) => Math.abs(light(b) - light(on.back)) - Math.abs(light(a) - light(on.back)))[0] ?? on.desk);
+    uniforms.uWay.value = TABLES.indexOf(way);
+    uniforms.uBoard.value = (box.min[1] + box.max[1]) / 2;
+  }, [box, deep, on, spread, uniforms, way, wide, x, z]);
+  const plane = useRef<Mesh>(null);
+  useFrame(() => {
+    if (plane.current !== null) plane.current.position.y = way === "behind" && shared.uHeight.value < 0 ? box.max[1] + 0.5 : tableOf(box);
+  }, 0.6);
   return (
-    <mesh material={material} name="stage-mat" position={[x, box.min[1] - 0.5, z]} receiveShadow renderOrder={-20} rotation={[-Math.PI / 2, 0, 0]}>
+    <mesh material={material} name="stage-mat" position={[x, tableOf(box), z]} ref={plane} receiveShadow renderOrder={-20} rotation={[-Math.PI / 2, 0, 0]}>
       <planeGeometry args={[spread * 6, spread * 6]} />
     </mesh>
   );

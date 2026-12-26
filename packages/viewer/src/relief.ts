@@ -48,6 +48,8 @@ export interface ReliefUniforms {
   readonly uReliefBox: { value: Vector4 };
   /** The height that reads 0, and one over the mm that read 1. */
   readonly uReliefRise: { value: Vector2 };
+  /** How much of the shade shows, 0 to 1. */
+  readonly uReliefBy: { value: number };
 }
 
 export class Relief {
@@ -57,7 +59,10 @@ export class Relief {
     uGlow: { value: null },
     uReliefBox: { value: new Vector4(0, 0, 1, 1) },
     uReliefRise: { value: new Vector2(0, 1) },
+    uReliefBy: { value: 1 },
   };
+  private below = false;
+  private covered: { readonly box: Box; readonly floor: number } | null = null;
   private readonly camera = new OrthographicCamera();
   private readonly raw: WebGLRenderTarget;
   private readonly fine: readonly [WebGLRenderTarget, WebGLRenderTarget];
@@ -125,19 +130,29 @@ export class Relief {
     this.lights.add(this.points);
   }
 
+  /** Reads the heights from the side the camera is on: from above, or `below` the table, where what
+   * hangs lowest hides the sky from what is over it. */
+  seenFrom(below: boolean): void {
+    if (this.below === below) return;
+    this.below = below;
+    if (this.covered !== null) this.cover(this.covered.box, this.covered.floor);
+  }
+
   /** Covers `box`, the whole scene in the viewer's world, with the floor at `floor`. */
   cover(box: Box, floor: number): void {
     const wide = Math.max(box.max[0] - box.min[0], box.max[2] - box.min[2]) + 2 * MARGIN_MM;
     const [x, z] = [(box.min[0] + box.max[0]) / 2, (box.min[2] + box.max[2]) / 2];
     this.spanMm = wide;
-    Object.assign(this.camera, { left: -wide / 2, right: wide / 2, top: -wide / 2, bottom: wide / 2, near: 1, far: 1000 });
-    this.camera.position.set(x, 500, z);
-    this.camera.up.set(0, 0, -1);
+    this.covered = { box, floor };
+    const up = this.below ? -1 : 1;
+    Object.assign(this.camera, { left: -wide / 2, right: wide / 2, top: (-up * wide) / 2, bottom: (up * wide) / 2, near: 1, far: 1000 });
+    this.camera.position.set(x, up * 500, z);
+    this.camera.up.set(0, 0, -up);
     this.camera.lookAt(x, 0, z);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     this.uniforms.uReliefBox.value.set(x - wide / 2, z - wide / 2, 1 / wide, 1 / wide);
-    this.uniforms.uReliefRise.value.set(floor, 1 / Math.max(box.max[1] - floor, 10));
+    this.uniforms.uReliefRise.value.set(this.below ? box.max[1] + 0.5 : floor, up / Math.max(box.max[1] - floor, 10));
     this.said = Number.NaN;
     this.lit = "";
   }
@@ -252,7 +267,7 @@ function target(px: number, depth = false): WebGLRenderTarget {
 /** GLSL that reads the relief: `lookShade(world, normal)` is the share of the sky a point keeps,
  * and `lookGlow(world)` the light lit LEDs drop on it. */
 export const RELIEF_GLSL = `
-  uniform sampler2D uFine; uniform sampler2D uCoarse; uniform sampler2D uGlow; uniform vec4 uReliefBox; uniform vec2 uReliefRise;
+  uniform sampler2D uFine; uniform sampler2D uCoarse; uniform sampler2D uGlow; uniform vec4 uReliefBox; uniform vec2 uReliefRise; uniform float uReliefBy;
   float lookHidden(sampler2D from, vec2 at, float y, float reach) {
     vec2 m = texture2D(from, at).rg;
     float s = sqrt(max(m.y - m.x * m.x, 1e-6));
@@ -263,14 +278,14 @@ export const RELIEF_GLSL = `
   float lookShade(vec3 world, vec3 n) {
     float y = (world.y - uReliefRise.x) * uReliefRise.y;
     vec2 at = world.xz - uReliefBox.xy;
-    float near = lookHidden(uFine, (at + n.xz * ${(FINE_MM * 0.8).toFixed(2)}) * uReliefBox.zw, y, ${(FINE_MM * 0.9).toFixed(2)} * uReliefRise.y);
-    float far = lookHidden(uCoarse, (at + n.xz * ${(COARSE_MM * 0.5).toFixed(2)}) * uReliefBox.zw, y, ${(COARSE_MM * 0.9).toFixed(2)} * uReliefRise.y);
-    return (1.0 - 0.75 * near) * (1.0 - 0.7 * far);
+    float near = lookHidden(uFine, (at + n.xz * ${(FINE_MM * 0.8).toFixed(2)}) * uReliefBox.zw, y, ${(FINE_MM * 0.9).toFixed(2)} * abs(uReliefRise.y));
+    float far = lookHidden(uCoarse, (at + n.xz * ${(COARSE_MM * 0.5).toFixed(2)}) * uReliefBox.zw, y, ${(COARSE_MM * 0.9).toFixed(2)} * abs(uReliefRise.y));
+    return mix(1.0, (1.0 - 0.75 * near) * (1.0 - 0.7 * far), uReliefBy);
   }
   vec3 lookGlow(vec3 world) {
     vec4 light = texture2D(uGlow, (world.xz - uReliefBox.xy) * uReliefBox.zw);
     float lamp = light.a / max(dot(light.rgb, vec3(1.0)), 1e-5);
-    float over = ((world.y - uReliefRise.x) * uReliefRise.y - lamp) / uReliefRise.y;
+    float over = ((world.y - uReliefRise.x) * uReliefRise.y - lamp) / abs(uReliefRise.y);
     return light.rgb * (1.0 - smoothstep(1.5, 5.0, over));
   }
 `;

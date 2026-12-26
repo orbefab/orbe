@@ -32,6 +32,7 @@ createRoot(root).render(
         // `get` returns the live state. The state passed here keeps the startup camera.
         Object.assign(window, { orbeViewer: { get: state.get } });
       }}
+      pageScroll={new URLSearchParams(window.location.search).has("embed")}
       source={source}
     />
     <Trial />

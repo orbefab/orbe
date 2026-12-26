@@ -1,5 +1,5 @@
 // A small switch between the looks, for trying them by hand.
-import { DRAWN, type LookId, setLook, useBackground, useLook } from "@orbe/viewer";
+import { DRAWN, type LookId, setLook, setTableWay, type TableWay, TABLES, useBackground, useLook, useTableWay } from "@orbe/viewer";
 import { useEffect, useState } from "react";
 
 const LOOKS: readonly (readonly [LookId, string])[] = [
@@ -15,6 +15,8 @@ const PROJECTS: readonly (readonly [string, string])[] = [
   ["servo", "Servo"],
 ];
 
+const WAYS: Readonly<Record<TableWay, string>> = { lines: "Its lines stay", window: "It opens", behind: "Mat behind" };
+
 const params = () => new URLSearchParams(window.location.search);
 
 /** Writes `name` in the address, and loads the page again when the scene itself changes. */
@@ -29,6 +31,7 @@ function put(name: string, value: string, reload: boolean): void {
 export function Trial() {
   const look = useLook();
   const on = useBackground();
+  const way = useTableWay();
   const theme = look.id === "now" ? "dark" : look.id === "drawn" ? DRAWN[look.theme].theme : on.theme;
   const [open, setOpen] = useState(false);
   const block = params().get("block") ?? "screen-led";
@@ -58,6 +61,13 @@ export function Trial() {
           <div className="trial-row">
             <button aria-pressed={!detail} onClick={() => put("parts", "today", true)} type="button">Parts as today</button>
             <button aria-pressed={detail} onClick={() => put("parts", "middle", true)} type="button">With more detail</button>
+          </div>
+          <div aria-label="The table from below" className="trial-row" role="group">
+            {TABLES.map((id) => (
+              <button aria-pressed={way === id} key={id} onClick={() => (setTableWay(id), put("table", id, false))} type="button">
+                {WAYS[id]}
+              </button>
+            ))}
           </div>
           <select aria-label="Project" onChange={(event) => put("block", event.target.value, true)} value={block}>
             {PROJECTS.map(([id, name]) => (
