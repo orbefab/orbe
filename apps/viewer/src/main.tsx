@@ -13,7 +13,7 @@ function pickSource(): SessionSource {
   const url = sessionUrl(window.location);
   if (url !== null) return websocketSource(() => new WebSocket(url));
   const params = new URLSearchParams(window.location.search);
-  const block = params.get("block") ?? "screen-led";
+  const block = params.get("block") ?? "level";
   const registry = new URL(params.get("registry") ?? (params.get("parts") === "middle" ? "registry-mid/" : "registry/"), document.baseURI);
   const wasm = new URL(params.get("wasm") ?? "orbe-wasm/", document.baseURI);
   return workerSource(

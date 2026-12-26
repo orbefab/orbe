@@ -72,6 +72,9 @@ export class Relief {
   private said = Number.NaN;
   private lit = "";
 
+  /** What stands or moves beside the scene's own parts, such as the hand that holds the build. */
+  also: readonly Object3D[] = [];
+
   /** `px` is the size of the finest image. Half of it looks nearly the same, and a computer without a
    * graphics chip draws it again four times as fast when something moves. */
   constructor(px = FINE_PX) {
@@ -145,7 +148,7 @@ export class Relief {
   /** Draws the heights again when a node of `built` moved, and says whether it did. */
   update(gl: WebGLRenderer, scene: Scene, built: DrawnScene): boolean {
     this.shine(gl, built);
-    const now = stance(built);
+    const now = stance(built, this.also);
     if (now === this.said && this.uniforms.uFine.value !== null) return false;
     this.said = now;
     scene.updateMatrixWorld();
@@ -230,7 +233,7 @@ export class Relief {
 }
 
 /** One number for where every part and every joint of `built` stands, which changes when any moves. */
-function stance(built: DrawnScene): number {
+function stance(built: DrawnScene, also: readonly Object3D[]): number {
   let sum = 0;
   let place = 1;
   const add = ({ position: p, quaternion: q }: Object3D) => {
@@ -239,6 +242,7 @@ function stance(built: DrawnScene): number {
       sum += Math.round(value * 100) * place;
     }
   };
+  for (const each of also) add(each);
   for (const part of built.root.children) add(part);
   for (const { node } of built.turns) add(node);
   for (const { node } of built.slides) add(node);

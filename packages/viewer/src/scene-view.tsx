@@ -44,6 +44,8 @@ import { Develop, LookFloor, LookLight, lookRoom, setRoom } from "./stage-look";
 import type { StageTheme } from "./stage-theme";
 import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
 import { seat } from "./joints";
+import { BLOCK, objectOf, type Room } from "./room";
+import { BlockOnBench, leanBy, leanWords, onBench, RoomRunner } from "./room-view";
 import { CutMesh, JointMesh, SolderMesh, WireMesh } from "./wire-mesh";
 
 /** The outline of what the pointer is over, thin and grey so the part's own colours still read. */
@@ -329,8 +331,17 @@ export function SceneView({
   active,
   chosen,
   used,
+  room,
+  handle,
+  trying,
 }: {
   scene: SceneMessage;
+  /** The bench around the build, and the hand that holds it. */
+  room: Room;
+  /** The tilt sensor is what a hand takes the build by. */
+  handle: boolean;
+  /** A person tries the build: a drag anywhere on it takes it off the bench. */
+  trying: boolean;
   frame: RefObject<FrameMessage | null>;
   /** Brightest LED current since the previous drawn frame, one entry per channel. */
   ledPeak: RefObject<number[]>;
@@ -382,8 +393,10 @@ export function SceneView({
         }
       })
     );
-    return drawScene(scene, models, under);
-  }, [gltfs, scene, under, urls]);
+    const drawn = drawScene(scene, models, under);
+    room.open(scene, drawn);
+    return drawn;
+  }, [gltfs, room, scene, under, urls]);
   const joints = useMemo(() => (made ? seat(built) : []), [built, made]);
   // Before the frame that first draws it, so the camera frames that frame.
   useLayoutEffect(() => onBuilt(built), [built, onBuilt]);
@@ -402,6 +415,8 @@ export function SceneView({
     dress(built.root, look, texture, relief, glows, 1000);
     const wires = stage.getObjectByName("stage-wires");
     if (wires !== undefined) dress(wires, look, texture, relief, glows, 1);
+    if (room.hears !== null) dress(room.offcut, look, texture, relief, glows, 1);
+    relief.also = [room.build, room.offcut];
     if (!plain) return;
     const visit = (object: Object3D) => {
       if (!(object instanceof Mesh)) return;
@@ -423,10 +438,11 @@ export function SceneView({
   useLayoutEffect(() => {
     if (!look.traits.has("light")) return;
     setRoom(on.room);
-    const room = look.tier === "full" ? lookRoom(gl, on.room) : null;
-    relight(built.root, room, on.roomLight);
+    const light = look.tier === "full" ? lookRoom(gl, on.room) : null;
+    relight(built.root, light, on.roomLight);
     const wires = stage.getObjectByName("stage-wires");
-    if (wires !== undefined) relight(wires, room, on.roomLight);
+    if (wires !== undefined) relight(wires, light, on.roomLight);
+    if (room.hears !== null) relight(room.offcut, light, on.roomLight);
   }, [built, gl, look, on, stage]);
 
   const glowing = useMemo(() => glowMeshes(built), [built]);
@@ -583,7 +599,7 @@ export function SceneView({
 
   // A drag on a knob turns it, and one on a stick tilts it. What it reaches goes to the session as
   // the param's `set`, as Inputs sends it, one in flight at a time for each param.
-  const controls = useMemo(() => controlsOf(scene, built), [built, scene]);
+  const controls = useMemo(() => controlsOf(scene, built, handle && room.tilts !== null ? objectOf(built, room.tilts) : null), [built, handle, room, scene]);
   const movers = useMemo(() => {
     const dials = built.dials.map(({ channel, param }) => [channel, new DialPacer(param)] as const);
     const tilts = built.sticks.flatMap(({ spring, tilts }) => tilts.map(({ channel, param, middle }) => [channel, new DialPacer(param, spring ? middle : undefined)] as const));
@@ -725,6 +741,104 @@ export function SceneView({
     (event.target as Element).setPointerCapture(pointerId);
   };
 
+  /** A pointer takes the build off the bench. A drag leans it, and it lands when the hand lets go. */
+  const takeBuild = (event: ThreeEvent<PointerEvent>, picked: Pick | undefined) => {
+    if (hand.gesture !== null || room.tilts === null) return;
+    const { pointerId } = event;
+    const { clientX: x, clientY: y } = event.nativeEvent;
+    const finger = event.pointerType === "touch";
+    const grace = new Grace(finger);
+    let lean = leanBy(camera, room.get().lean, x, y, canvas.getBoundingClientRect());
+    let dragging = false;
+    const follow = (native: PointerEvent) => {
+      if (native.pointerId !== pointerId) return;
+      if (endsPress(native)) {
+        const lifted = lifts(native);
+        hand.end(lifted);
+        if (lifted && !dragging && picked !== undefined) pick.current(picked);
+        return;
+      }
+      if (!dragging && Math.hypot(native.clientX - x, native.clientY - y) <= CLICK_PX) return;
+      if (!dragging) {
+        dragging = true;
+        lean = leanBy(camera, room.get().lean, native.clientX, native.clientY, canvas.getBoundingClientRect());
+      }
+      const to = lean(native.clientX, native.clientY);
+      grace.run(() => {
+        room.take();
+        room.lean(to);
+      });
+    };
+    for (const kind of PRESS_ENDS) canvas.addEventListener(kind, follow);
+    const giveBack = stillCamera(finger);
+    canvas.style.cursor = GRABBING;
+    if (trying) grace.run(() => room.take());
+    hand.take({
+      kind: "drag",
+      grace,
+      stop: () => {
+        for (const kind of PRESS_ENDS) canvas.removeEventListener(kind, follow);
+        giveBack();
+        canvas.style.cursor = "";
+        hover.set(null);
+      },
+      letGo: () => room.drop(),
+    });
+    (event.target as Element).setPointerCapture(pointerId);
+  };
+
+  /** A pointer slides the block on the bench. */
+  const takeBlock = (event: ThreeEvent<PointerEvent>) => {
+    event.stopPropagation();
+    if (event.button !== 0 || probing || hand.gesture !== null || (event.pointerType === "touch" && fingers.current.size > 1)) return;
+    const { pointerId } = event;
+    const finger = event.pointerType === "touch";
+    if (finger) claim.current = true;
+    const grace = new Grace(finger);
+    const at = onBench(camera, canvas, event.point.y);
+    const off = room.offcut.position.clone().sub(event.point);
+    const ref = room.hears?.ref as Ref;
+    const follow = (native: PointerEvent) => {
+      if (native.pointerId !== pointerId) return;
+      if (endsPress(native)) {
+        hand.end(lifts(native));
+        return;
+      }
+      const to = at(native.clientX, native.clientY);
+      if (to === null) return;
+      grace.run(() => room.moveBlock(to.add(off)));
+      const { distance } = room.get();
+      hover.set({ ref, why: undefined, error: undefined, control: ref, name: "Block", value: distance === null ? "nothing in front" : `${(distance / 10).toFixed(1)} cm`, finger, x: native.clientX, y: native.clientY });
+    };
+    for (const kind of PRESS_ENDS) canvas.addEventListener(kind, follow);
+    const giveBack = stillCamera(finger);
+    canvas.style.cursor = GRABBING;
+    room.holdBlock(true);
+    hand.take({
+      kind: "drag",
+      grace,
+      stop: () => {
+        for (const kind of PRESS_ENDS) canvas.removeEventListener(kind, follow);
+        giveBack();
+        canvas.style.cursor = "";
+        hover.set(null);
+      },
+      letGo: () => room.holdBlock(false),
+    });
+    (event.target as Element).setPointerCapture(pointerId);
+  };
+  const overBlock = (event: ThreeEvent<PointerEvent> | null) => {
+    if (hand.gesture !== null) return;
+    if (event === null || event.nativeEvent.buttons !== 0 || probing) {
+      hover.set(null);
+      canvas.style.cursor = "";
+      return;
+    }
+    event.stopPropagation();
+    canvas.style.cursor = GRAB;
+    hover.set({ ref: room.hears?.ref as Ref, does: "Slide the block", why: undefined, error: undefined, object: room.offcut, x: event.nativeEvent.clientX, y: event.nativeEvent.clientY });
+  };
+
   // A click is a press and a lift of one pointer that barely moved between. A press on a
   // button or a glass acts on it instead, and never picks. The click listens on the
   // canvas only until its pointer lifts or moves away.
@@ -777,7 +891,8 @@ export function SceneView({
         y: event.nativeEvent.clientY,
         ref: hole?.ref ?? found.tag.ref,
         part: instance.tag.ref,
-        at: hit.point.toArray() as Vec3,
+        // Where it is on the build as it lies flat, so a probe stays on its pin as the build leans.
+        at: room.build.worldToLocal(hit.point.clone()).toArray() as Vec3,
         touch: finger,
       };
     };
@@ -801,8 +916,13 @@ export function SceneView({
       if (finger && hand.gesture !== null) claim.current = true;
       return;
     }
+    if (control?.kind === "lean" || (trying && room.tilts !== null && instance?.tag.instance?.pressable !== true)) {
+      takeBuild(event, trying ? undefined : picked());
+      if (finger && hand.gesture !== null) claim.current = true;
+      return;
+    }
     if (instance?.tag.instance?.pressable !== true) {
-      pickable();
+      if (!trying) pickable();
       return;
     }
     if (hand.gesture !== null) return;
@@ -847,12 +967,18 @@ export function SceneView({
     const found = nearest(hit.object, () => true);
     const control = probing ? undefined : controlAt(controls, hit.object);
     const presses = !probing && nearest(hit.object, (tag) => tag.instance !== undefined)?.tag.instance?.pressable === true;
-    canvas.style.cursor = probing ? "crosshair" : control?.kind === "dial" || control?.kind === "stick" ? GRAB : control !== undefined || presses ? POINT : "";
+    const leans = !probing && !presses && (control?.kind === "lean" || (control === undefined && trying && room.tilts !== null));
+    canvas.style.cursor = probing ? "crosshair" : leans || control?.kind === "dial" || control?.kind === "stick" ? GRAB : control !== undefined || presses ? POINT : "";
     if (found === undefined) {
       hover.set(null);
       return;
     }
     const at = { object: found.object, x: event.nativeEvent.clientX, y: event.nativeEvent.clientY };
+    // While a person tries the build, its parts say what a hand can do and not their names.
+    if (trying && control === undefined && !presses) {
+      hover.set(null);
+      return;
+    }
     const hole = found.tag.instance === undefined ? undefined : holeUnder(scene, found.tag.ref, found.object, hit.point, event);
     if (hole !== undefined) hover.set(hole);
     else if (control !== undefined) hover.set({ ref: control.ref, does: control.does, control: control.ref, why: found.tag.why, error: found.tag.error, ...at });
@@ -918,11 +1044,27 @@ export function SceneView({
   }, [built, selected]);
 
   const blooms = useMemo(() => bloomsOf(built.glows), [built]);
+  /** What the lamp and the shade cover: the build, and where a hand can take it and the block. */
+  const covered = useMemo(() => {
+    const all = union(built.boxes);
+    if (room.tilts !== null) {
+      // Held up, the build throws its shadow farther.
+      return [...built.boxes, { min: [all.min[0] - 20, all.min[1], all.min[2] - 45], max: [all.max[0] + 95, all.max[1] + 90, all.max[2] + 45] } as Box];
+    }
+    if (room.hears === null) return built.boxes;
+    const { from, along, across, floor } = room.hears;
+    const reach = [0, 300 + 2 * BLOCK[2]].flatMap((far) => [-100, 100].map((aside) => from.clone().addScaledVector(along, far).addScaledVector(across, aside)));
+    const [x, z] = [reach.map((at) => at.x), reach.map((at) => at.z)];
+    return [...built.boxes, { min: [Math.min(...x), floor + 0.5, Math.min(...z)], max: [Math.max(...x), floor + 2 * BLOCK[1], Math.max(...z)] } as Box];
+  }, [built, room]);
   return (
     <>
       {look.tier === "full" || !look.traits.has("light") ? <StageRoom /> : null}
-      {look.traits.has("light") ? <LookLight boxes={built.boxes} built={built} look={look} on={on} relief={relief} /> : <StageLights background={colours.background} boxes={built.boxes} />}
-      {!look.traits.has("light") && look.traits.has("contact") ? <ReliefOnly boxes={built.boxes} built={built} relief={relief} /> : null}
+      {look.traits.has("light") ? <LookLight boxes={covered} built={built} look={look} on={on} relief={relief} /> : <StageLights background={colours.background} boxes={covered} />}
+      {!look.traits.has("light") && look.traits.has("contact") ? <ReliefOnly boxes={covered} built={built} relief={relief} /> : null}
+      <RoomRunner frame={frame} room={room} send={send} />
+      <BlockOnBench accent={colours.accent} always={trying} grab={takeBlock} hovering={overBlock} room={room} />
+      <primitive object={room.build}>
       <primitive
         object={built.root}
         onPointerDown={press}
@@ -943,8 +1085,9 @@ export function SceneView({
         })}
         {joints.length > 0 ? <JointMesh joints={joints} /> : null}
       </group>
-      {look.traits.has("floor") ? <LookFloor boxes={built.boxes} look={look} on={on} relief={relief} /> : <StageFloor boxes={built.boxes} colours={colours} />}
       {marked && !probing ? <Marks accent={colours.accent} active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
+      </primitive>
+      {look.traits.has("floor") ? <LookFloor boxes={room.tilts === null ? covered : built.boxes} look={look} on={on} relief={relief} /> : <StageFloor boxes={built.boxes} colours={colours} />}
       <Effects
         hover={hover}
         leds={blooms.leds}

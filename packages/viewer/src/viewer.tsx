@@ -3,7 +3,7 @@
 // places. The scene moves into the room they leave through the camera's view offset, so a click
 // still lands on what it shows.
 
-import { lens } from "./camera-frame";
+import { type Box as Boxed, lens, union } from "./camera-frame";
 import { useBackground } from "./backgrounds";
 import { DRAWN, useLook } from "./look";
 import { Canvas, type RootState, useFrame, useThree } from "@react-three/fiber";
@@ -22,7 +22,7 @@ import {
 } from "react";
 import { X } from "lucide-react";
 import { ClosedCard } from "./closed";
-import { Box3, Color, type Object3D, Vector3 } from "three";
+import { Box3, Color, Mesh, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import type { CameraMode } from "./camera-frame";
 import { CameraRig, createCameraPad, createFramingStore } from "./camera-rig";
@@ -47,9 +47,10 @@ import {
   titleAction,
   without,
 } from "./desk";
-import { Bar, CameraPadView, ChipRow, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
+import { Bar, CameraPadView, ChipRow, ModeSwitch, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
 import { Figures } from "./figures";
 import { useSize, useTraced } from "./hooks";
+import { FollowGrip, gripsOf, TryTray } from "./grips";
 import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
 import { gutter, Overlay, PHONE_PX, railWidth, ROOMY_PX, type Size } from "./overlay";
@@ -72,11 +73,13 @@ import {
   unstack,
 } from "./readings";
 import { instanceAt } from "./refs";
+import { BLOCK, Room } from "./room";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
 import { useStageTheme } from "./stage-theme";
 import { TestBody, TestedStatus, TestedWord } from "./tested";
 import type { Rect } from "./view-fit";
+import { useWay } from "./way";
 
 class ShowError extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state = { error: null as Error | null };
@@ -184,7 +187,7 @@ function HoverLabel({ hover, box, scene, source, probing, probes }: { hover: Hov
         pinned ? null : <div className={hovered.does === undefined ? "" : "text-orbe-muted"}>{hovered.ref}</div>
       ) : (
         <div className="flex items-baseline gap-2" data-testid="drag-value">
-          <span className="text-orbe-muted">{hovered.ref.slice(1)}</span>
+          <span className="text-orbe-muted">{hovered.name ?? hovered.ref.slice(1)}</span>
           <span className="whitespace-pre font-semibold">
             <Figures>{hovered.value}</Figures>
           </span>
@@ -244,13 +247,13 @@ const LABEL_TOP = -4;
 /** Moves each probe's marker to where it was pinned, or to its part's middle, each frame. A
  * marker past the edge stays on the edge, and its label turns to the side with room. A label
  * that would cover another moves down below it. */
-function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built: DrawnScene | null; marks: Map<Ref, HTMLElement> }) {
+function ProbeMarks({ probes, built, marks, room }: { probes: readonly Probe[]; built: DrawnScene | null; marks: Map<Ref, HTMLElement>; room: Room }) {
   const places = useMemo(
     () =>
       probes.map((probe) => {
         if (probe.at !== undefined) return new Vector3(...probe.at);
         const part = built === null ? null : partObject(built, probe.ref);
-        return part === null ? null : new Box3().setFromObject(part).getCenter(new Vector3());
+        return part === null ? null : room.build.worldToLocal(new Box3().setFromObject(part).getCenter(new Vector3()));
       }),
     [probes, built],
   );
@@ -264,7 +267,7 @@ function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built:
         node.style.visibility = "hidden";
         return;
       }
-      point.copy(place).project(camera);
+      point.copy(place).applyMatrix4(room.build.matrixWorld).project(camera);
       if (point.z > 1) {
         node.style.visibility = "hidden";
         return;
@@ -293,17 +296,26 @@ const MARK_MIN = 30;
 
 /** Moves `mark` around the part `of` belongs to, as the camera draws its box, each frame. A
  * part out of the picture has its mark on the edge it left by. */
-function PartMark({ of, built, mark }: { of: Ref | null; built: DrawnScene | null; mark: { readonly current: HTMLElement | null } }) {
+function PartMark({ of, built, mark, room }: { of: Ref | null; built: DrawnScene | null; mark: { readonly current: HTMLElement | null }; room: Room }) {
   const corners = useMemo(() => {
     const part = built === null || of === null ? null : partObject(built, of);
     if (part === null) return null;
-    const { min, max } = new Box3().setFromObject(part);
+    // The part's box as the build lies flat, which then goes with the build.
+    const box = new Box3();
+    const back = room.build.matrixWorld.clone().invert();
+    part.updateWorldMatrix(true, true);
+    part.traverse((each) => {
+      if (!(each instanceof Mesh) || !each.visible) return;
+      each.geometry.boundingBox ?? each.geometry.computeBoundingBox();
+      box.union(new Box3().copy(each.geometry.boundingBox).applyMatrix4(each.matrixWorld.clone().premultiply(back)));
+    });
+    const { min, max } = box;
     return [0, 1, 2, 3, 4, 5, 6, 7].map((k) => new Vector3(k & 1 ? max.x : min.x, k & 2 ? max.y : min.y, k & 4 ? max.z : min.z));
   }, [built, of]);
   useFrame(({ camera, size }) => {
     const node = mark.current;
     if (node === null) return;
-    const seen = corners?.map((corner) => point.copy(corner).project(camera).toArray()) ?? [];
+    const seen = corners?.map((corner) => point.copy(corner).applyMatrix4(room.build.matrixWorld).project(camera).toArray()) ?? [];
     if (seen.length === 0 || seen.some(([, , z]) => z > 1)) {
       node.style.visibility = "hidden";
       return;
@@ -379,11 +391,22 @@ interface DeskProps {
   pad: ReactNode;
   toast: ReactNode;
   onFree: (free: readonly Rect[] | null) => void;
+  room: Room;
+  drawn: DrawnScene | null;
+  /** One view follows the hand, or a switch goes between looking and trying. */
+  together: boolean;
+  trying: boolean;
+  setTrying: (on: boolean) => void;
+  /** The control touched last. */
+  touched: Ref | null;
+  choose: (ref: Ref) => void;
+  /** Sends what a control beside the board does, as a hand on the board does. */
+  act: (command: Command) => Promise<Reply | null>;
 }
 
 /** The bar, the cards and the probe markers of a running session. It reads `get` for the Part and
  * Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree }: DeskProps) {
+function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree, room, drawn, together, trying, setTrying, touched, choose, act }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -467,12 +490,15 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
   };
   const solo = phone ? phoneCard(desk) : null;
   const hide = desk.sceneOnly;
-  const open = hide ? [] : chips(desk, surface, seen);
+  const holds = useMemo(() => hold?.all ?? [], [hold]);
+  // The room knows its sensors once the scene is built.
+  const grips = useMemo(() => (drawn === null ? [] : gripsOf(scene, room, holds)), [drawn, holds, room, scene]);
+  const open = hide || trying ? [] : chips(desk, surface, seen);
   const own = surface === "cli";
   const roomy = size.width >= ROOMY_PX;
   return (
     <>
-      {probes.map(({ ref }, k) => {
+      {(trying ? [] : probes).map(({ ref }, k) => {
         const reading = reads.got.get(ref);
         const value = probeValue(reading);
         const colour = PROBE_COLOURS[k % PROBE_COLOURS.length];
@@ -508,8 +534,19 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
       })}
       <Overlay
         bar={
-          <Bar full={phone && !hide}>
-            {hide ? null : <PlayControls clock={own && !phone} hold={hold} phone={phone} send={send} source={source} />}
+          <Bar full={phone && !hide} tray={trying && !hide ? (room.tilts === null ? "w-[37rem]" : "w-[30rem]") : undefined}>
+            {trying && !hide ? <TryTray grips={grips} phone={phone} room={room} send={act} source={source} /> : null}
+            {hide ? null : (
+              <PlayControls
+                clock={own && !phone}
+                follow={trying ? null : together ? <FollowGrip at={touched} choose={choose} grips={grips} phone={phone} room={room} send={act} source={source} /> : undefined}
+                hold={hold}
+                phone={phone}
+                send={send}
+                source={source}
+              />
+            )}
+            {together || hide ? null : <ModeSwitch set={setTrying} trying={trying} />}
             {open.length === 0 ? null : (
               <>
                 {roomy ? <Rule /> : null}
@@ -522,7 +559,7 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
                 <ViewTools {...view} />
               </>
             ) : null}
-            <MoreMenu live probing={probing} size={size} setProbing={setProbing} tools={!roomy} touch={touch} view={view} />
+            <MoreMenu live={!trying} probing={probing} size={size} setProbing={setProbing} tools={!roomy} touch={touch} view={view} />
           </Bar>
         }
         head={
@@ -540,6 +577,8 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
             <Notices
               onlyFault={hide}
               onWarning={() => {
+                // What it says is read in the circuit, so trying ends there.
+                if (trying) setTrying(false);
                 if (desk.cards.warnings === "folded") dispatch({ type: "fold", card: "warnings" });
                 else dispatch({ type: "raise", card: "warnings" });
               }}
@@ -553,9 +592,9 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
         onRails={setHeights}
         pad={pad}
         phone={phone}
-        rails={hide || phone ? null : { left: railCards(desk, "left").map(card), right: railCards(desk, "right").map(card) }}
+        rails={hide || phone || trying ? null : { left: railCards(desk, "left").map(card), right: railCards(desk, "right").map(card) }}
         size={size}
-        solo={hide || solo === null ? null : card(solo)}
+        solo={hide || trying || solo === null ? null : card(solo)}
         toast={toast}
       />
     </>
@@ -658,17 +697,53 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   /** The button Hold to press holds, once a press or a step chose one. */
   const [chosen, setChosen] = useState<Ref | null>(null);
   const [waiting, setWaiting] = useState<number | null>(null);
+  const room = useMemo(() => new Room(), []);
+  const together = useWay() === "together";
+  const [asked, setAsked] = useState(false);
+  const trying = asked && !together;
+  /** The control a hand touched last, on the board or in the bar. */
+  const [touched, setTouched] = useState<Ref | null>(null);
+  useEffect(
+    () =>
+      room.subscribe(() => {
+        const { inHand, blockHeld } = room.get();
+        if (inHand && room.tilts !== null) setTouched(room.tilts);
+        else if (blockHeld && room.hears !== null) setTouched(room.hears.ref);
+      }),
+    [room],
+  );
 
   const sceneBuilt = useRef(onSceneBuilt);
   sceneBuilt.current = onSceneBuilt;
+  /** Frames the build, and the bench a hand uses around it once a person tries it. */
+  const frameBuild = useRef((_: DrawnScene) => {});
+  frameBuild.current = (next) => {
+    const boxes: Boxed[] = [...drawnBoxes(next)];
+    const { hears } = room;
+    if (hears !== null) {
+      const [far, aside] = trying ? [230, 62] : [34 + 2 * BLOCK[2], 58 + BLOCK[0]];
+      for (const [ahead, side] of [[far, aside], [far, trying ? -aside : aside], [0, 0]] as const) {
+        const at = hears.from.clone().addScaledVector(hears.along, ahead).addScaledVector(hears.across, side);
+        boxes.push({ min: [at.x, hears.floor, at.z], max: [at.x, hears.floor + (trying ? 10 : 2 * BLOCK[1]), at.z] });
+      }
+    }
+    if (trying && room.tilts !== null) {
+      const all = union(boxes);
+      boxes.push({ min: [all.min[0] - 8, all.min[1], all.min[2] - 14], max: [all.max[0] + 8, all.max[1] + 40, all.max[2] + 8] });
+    }
+    framing.set(boxes, trying ? "try" : "look");
+  };
+  useEffect(() => {
+    if (built !== null) frameBuild.current(built);
+  }, [built, trying]);
   const onBuilt = useCallback(
     (next: DrawnScene) => {
       setPartErrors(next.errors);
       setBuilt(next);
-      framing.set(drawnBoxes(next));
+      frameBuild.current(next);
       sceneBuilt.current?.();
     },
-    [framing],
+    [],
   );
   /** The scene the session runs, from the moment its message comes, before the page draws it. */
   const running = useRef<SceneMessage | null>(null);
@@ -687,7 +762,10 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       if (command.cmd === "press") {
         setUsed(true);
         // A touch on a glass presses no button.
-        if (!("x" in command)) setChosen(command.ref);
+        if (!("x" in command)) {
+          setChosen(command.ref);
+          setTouched(command.ref);
+        }
       }
       return source.send(command).then(
         (reply) => {
@@ -714,6 +792,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     (command: Command) => {
       if (command.cmd === "set" && scene === running.current) {
         setUsed(true);
+        const ref = "ref" in command ? command.ref : null;
+        if (ref?.endsWith(".position") === true) setTouched(ref.slice(0, -".position".length) as Ref);
         if (frame.current?.state === "paused") setWaiting(frame.current.t_ps);
       }
       return send(command);
@@ -751,7 +831,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           setLive(true);
           setWarned(message.warning?.ref ?? null);
           const printed = (message.serial ?? []).filter((port) => port.text !== "");
-          if (printed.length > 0) dispatch({ type: "printed" });
+          // A card that opens by itself would slide the board from under the hand that reaches for it.
+          if (printed.length > 0 && room.tilts === null && room.hears === null) dispatch({ type: "printed" });
           // What arrived while its card was out of sight.
           const wide = (box?.offsetWidth ?? PHONE_PX) >= PHONE_PX;
           const lines = printed.reduce((sum, port) => sum + (port.replace === true ? 0 : Math.max(1, port.text.split("\n").length - 1)), 0);
@@ -931,6 +1012,15 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     [onCreated],
   );
 
+  /** Trying starts the time, as a build on a bench runs. */
+  const setTrying = (on: boolean) => {
+    setAsked(on);
+    if (!on) return;
+    setProbing(false);
+    dispatch({ type: "select", part: null });
+    setMode("tilted");
+    if (frame.current?.state === "paused") void source.send({ cmd: "play" }).catch(() => {});
+  };
   const soldered = scene?.built.instances.some((each) => each.trim !== undefined) ?? false;
   const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, soldered, under, setUnder };
   const seen: Seen = { ...gave, settable, probes: probes.length };
@@ -963,9 +1053,9 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
         <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={created}>
           <StageBackdrop color={look.traits.has("floor") ? ground.back : stage.background} />
           <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
-          <ProbeMarks built={built} marks={marks} probes={probes} />
-          <PartMark built={built} mark={warnedMark} of={warned} />
-          <PartMark built={built} mark={pointedMark} of={pointed} />
+          <ProbeMarks built={built} marks={marks} probes={probes} room={room} />
+          <PartMark built={built} mark={warnedMark} of={warned} room={room} />
+          <PartMark built={built} mark={pointedMark} of={pointed} room={room} />
           {scene === null ? null : (
             <Suspense fallback={null}>
               <SceneView
@@ -975,6 +1065,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
                 colours={stage}
                 first={holding ?? null}
                 frame={frame}
+                handle={together}
                 hover={hover}
                 ledPeak={ledPeak}
                 marked={live && !desk.sceneOnly}
@@ -982,7 +1073,9 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
                 onPick={onPick}
                 outlines={!desk.sceneOnly}
                 probing={probing}
+                room={room}
                 scene={scene}
+                trying={trying}
                 screens={screens}
                 seeThrough={seeThrough}
                 under={under && soldered}
@@ -1010,7 +1103,15 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       {closed === null ? <TestedStatus tested={tested} /> : null}
       {closed === null && box !== null && scene !== null && live ? (
         <DeskLayer
+          act={act}
+          choose={setTouched}
           desk={desk}
+          drawn={built}
+          room={room}
+          setTrying={setTrying}
+          together={together}
+          touched={touched}
+          trying={trying}
           dispatch={dispatch}
           marks={marks}
           onFree={setFree}

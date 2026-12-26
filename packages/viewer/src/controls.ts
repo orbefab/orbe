@@ -35,7 +35,8 @@ export type Control =
   | (Common & { readonly kind: "button"; readonly press: Ref })
   | (Common & { readonly kind: "dial"; readonly dial: DialBinding })
   | (Common & { readonly kind: "stick"; readonly stick: StickBinding })
-  | (Common & { readonly kind: "glass"; readonly screen: ScreenBinding });
+  | (Common & { readonly kind: "glass"; readonly screen: ScreenBinding })
+  | (Common & { readonly kind: "lean"; readonly body: Object3D });
 
 /** From this many buttons in one part, one outline goes around them all. */
 const KEYS = 4;
@@ -84,12 +85,17 @@ const outward = (axis: Vector3, node: Object3D, from: Vector3): Vector3 =>
 
 /** Everything a hand can touch in `built`, the scene's own order first. A board's reset and
  * boot buttons have no mark, though a press on them still works. */
-export function controlsOf(scene: SceneMessage, built: DrawnScene): readonly Control[] {
+export function controlsOf(scene: SceneMessage, built: DrawnScene, tilts: Object3D | null = null): readonly Control[] {
   built.root.updateMatrixWorld(true);
   const controls: Control[] = [];
   const add = (control: Control & { place: Place | undefined }) => {
     if (control.place !== undefined) controls.push(control);
   };
+  if (tilts !== null) {
+    const ref = tagOf(tilts)?.ref as Ref;
+    const axis = new Vector3().setFromMatrixColumn(tilts.matrixWorld, 2).normalize();
+    add({ kind: "lean", body: tilts, ref, does: "Tilt the board", press: undefined, group: undefined, place: placeOf(points(tilts), axis, tilts) as Place });
+  }
   /** The switches a push on a knob or a stick closes, which need no mark of their own. */
   const pushed = new Set<Ref>();
   const verb = (does: string, press: Ref | undefined, name: string) => `${press === undefined ? does : `${does} or press`} ${name}`;
@@ -194,6 +200,8 @@ export function controlAt(controls: readonly Control[], object: Object3D): Contr
     });
   const found = on("glass") ?? on("dial") ?? on("stick");
   if (found !== undefined) return found;
+  const leans = controls.find((each) => each.kind === "lean" && within(object, each.body));
+  if (leans !== undefined) return leans;
   let part: Object3D | null = object;
   while (part !== null && tagOf(part) === undefined) part = part.parent;
   const tag = part === null ? undefined : tagOf(part);

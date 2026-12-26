@@ -161,6 +161,7 @@ function markOf(name: string, place: Place, control: Control | null, shy: boolea
 }
 
 const eye = new Vector3();
+const eyeless = new Matrix4();
 /** Whether the person asks for less motion, which may change while the page is open. */
 const lessMotion = () => (typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null);
 
@@ -233,10 +234,14 @@ export function Marks({
       const chosen = control?.press !== undefined && control.press === active;
       mesh.visible = !shy || lit || (chosen && (used || named));
       if (!mesh.visible) continue;
-      if (under !== undefined && control?.kind === "stick") mesh.matrix.multiplyMatrices(control.stick.node.matrixWorld, under);
+      // The marks lie in the build's own group, which a hand may have turned.
+      if (under !== undefined && control?.kind === "stick") {
+        mesh.matrix.multiplyMatrices(control.stick.node.matrixWorld, under);
+        if (mesh.parent !== null) mesh.matrix.premultiply(eyeless.copy(mesh.parent.matrixWorld).invert());
+      }
       mesh.matrixWorldNeedsUpdate = true;
       // How big one CSS px is here, in mm.
-      const px = (flat ? 1 : -eye.copy(place.middle).applyMatrix4(camera.matrixWorldInverse).z) / scale;
+      const px = (flat ? 1 : -eye.copy(place.middle).applyMatrix4(mesh.parent?.matrixWorld ?? eyeless.identity()).applyMatrix4(camera.matrixWorldInverse).z) / scale;
       const wide = (half: number) => Math.max(half + Math.min(ROOM_MM[1], Math.max(ROOM_MM[0], half * ROOM)), LEAST_PX * px);
       const [x, y] = place.radius === undefined ? place.half.map(wide) : [wide(place.radius), wide(place.radius)];
       const half = [x as number, y as number] as const;

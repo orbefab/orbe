@@ -64,17 +64,23 @@ function sameBounds(a: Box, b: Box): boolean {
  * its place across that. */
 export interface FramingStore {
   get(): readonly Box[] | null;
-  set(next: readonly Box[]): void;
+  /** `view` names what the camera looks at. Another view glides there, and coming back finds the
+   * camera where the person left it. */
+  set(next: readonly Box[], view?: string): void;
+  view(): string;
   subscribe(listener: () => void): () => void;
 }
 
 export function createFramingStore(): FramingStore {
   let current: readonly Box[] | null = null;
+  let name = "";
   const listeners = new Set<() => void>();
   return {
     get: () => current,
-    set(next) {
+    view: () => name,
+    set(next, view = name) {
       current = next;
+      name = view;
       for (const listener of listeners) listener();
     },
     subscribe(listener) {
@@ -240,6 +246,28 @@ export function CameraRig({
   // The pad's moves still to make. The frame loop spends them as the controls spend a drag.
   const padMove = useRef<PadMove>({ theta: 0, phi: 0, shift: new Vector3() });
 
+  /** The view the camera shows, where a person left each one, and the way to the next. */
+  const views = useRef({ name: "", left: new Map<string, Pose>() });
+  const glide = useRef<{ from: Pose; to: Pose; at: number | null } | null>(null);
+  const goTo = (name: string) => {
+    if (controls === null || boxes === null || mode !== "tilted") return;
+    const last = framed.current;
+    const now = poseOf(camera, controls);
+    const { left, name: was } = views.current;
+    if (last !== null && !samePose(last.pose, now)) left.set(was, now);
+    else left.delete(was);
+    views.current.name = name;
+    const from = now;
+    latestFrame.current(true);
+    const to = left.get(name) ?? poseOf(camera, controls);
+    const still = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still) glide.current = { from, to, at: null };
+    else {
+      camera.position.set(...to.position);
+      controls.target.set(...to.target);
+      controls.update();
+    }
+  };
   const frame = (force: boolean) => {
     if (controls === null || boxes === null) return;
     const bounds = union(boxes);
@@ -271,7 +299,35 @@ export function CameraRig({
   const lensNow = useRef(shown);
   const latestFrame = useRef(frame);
   latestFrame.current = frame;
-  useEffect(() => frame(false), [boxes, camera, controls, get, mode]);
+  useEffect(() => {
+    const name = framing.view();
+    if (framed.current !== null && name !== views.current.name && mode === "tilted") goTo(name);
+    else {
+      views.current.name = name;
+      frame(false);
+    }
+  }, [boxes, camera, controls, get, mode]);
+  // A hand on the view stops a glide where it is.
+  useEffect(() => {
+    if (controls === null) return;
+    const stop = () => {
+      glide.current = null;
+    };
+    controls.addEventListener("start", stop);
+    return () => controls.removeEventListener("start", stop);
+  }, [controls]);
+  useFrame(({ clock }) => {
+    const now = glide.current;
+    if (now === null || controls === null) return;
+    now.at ??= clock.elapsedTime;
+    const share = Math.min(1, (clock.elapsedTime - now.at) / 0.5);
+    const eased = share * share * (3 - 2 * share);
+    const mix = (a: readonly number[], b: readonly number[]) => a.map((value, k) => value + ((b[k] as number) - value) * eased) as [number, number, number];
+    camera.position.set(...mix(now.from.position, now.to.position));
+    controls.target.set(...mix(now.from.target, now.to.target));
+    camera.lookAt(controls.target);
+    if (share === 1) glide.current = null;
+  }, -3);
   // Another look may bring another lens, and a camera nobody moved takes its place at once.
   useEffect(() => {
     if (lensNow.current === shown) return;

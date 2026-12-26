@@ -35,7 +35,7 @@
 .trial button { padding: 9px 12px; border-radius: 999px; color: var(--screen-muted); }
 .trial button[aria-pressed="true"] { background: var(--screen-lift); color: var(--screen-foreground); }
 .trial button:disabled { opacity: 0.5; }
-.trial select { padding: 9px 12px; border-radius: 999px; background: var(--screen-secondary); color: var(--screen-foreground); }
+.trial select { padding: 7px 10px; box-shadow: 0 0 0 1px var(--screen-border); border-radius: 999px; background: var(--screen-secondary); color: var(--screen-foreground); }
 @media (max-width: 520px) { .trial { top: 5px; right: 6px; font-size: 12px; } .trial button { padding: 9px 9px; } }
 
 :root[data-look-theme="light"] {

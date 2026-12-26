@@ -9,6 +9,8 @@ export interface Hovered {
   readonly error: string | undefined;
   /** A breadboard hole's strip, such as `strip bb.a20 to bb.e20`. */
   readonly strip?: string;
+  /** What the label calls it, when the hand holds more than the part `ref` names. */
+  readonly name?: string;
   /** What a hand can do here, such as `Turn pot1`. */
   readonly does?: string;
   /** What a drag has set, such as `0.72`, while it moves the part. */

@@ -15,11 +15,27 @@ import { PANEL } from "./play-bar";
 
 /** The bar over the view's lower edge. What does not fit its width goes on a second row, so
  * nothing in it is ever cut or scrolled out of sight. `full` spans the view. */
-export function Bar({ full = false, children }: { full?: boolean; children: ReactNode }) {
+export function Bar({ full = false, tray, children }: { full?: boolean; tray?: string; children: ReactNode }) {
   return (
-    <div className={`${PANEL} relative flex max-w-full flex-wrap items-center gap-1.5 rounded-orbe-bar p-1.5 ${full ? "w-full" : "w-fit"}`} data-testid="bar">
+    <div className={`${PANEL} relative flex max-w-full flex-wrap items-center gap-1.5 rounded-orbe-bar p-1.5 ${full ? "w-full" : (tray ?? "w-fit")}`} data-testid="bar">
       {children}
     </div>
+  );
+}
+
+const MODE = "grid min-h-7 place-items-center rounded-full px-3.5 text-orbe-muted hover:text-orbe-fg data-[checked]:bg-orbe-fg data-[checked]:text-orbe-ground";
+
+/** Look or Try, the switch between the two modes. */
+export function ModeSwitch({ trying, set }: { trying: boolean; set: (on: boolean) => void }) {
+  return (
+    <SegmentedControl aria-label="Mode" className="flex shrink-0 rounded-full bg-orbe-field p-1 text-sm font-semibold" data-testid="mode-switch" onValueChange={(value) => value !== null && set(value === "try")} value={trying ? "try" : "look"}>
+      <SegmentedControlItem className={MODE} title="See inside the circuit" value="look">
+        Look
+      </SegmentedControlItem>
+      <SegmentedControlItem className={MODE} title="Take the build in your hand" value="try">
+        Try
+      </SegmentedControlItem>
+    </SegmentedControl>
   );
 }
 

@@ -1,23 +1,16 @@
-// A small switch between the looks, for trying them by hand.
-import { DRAWN, type LookId, setLook, useBackground, useLook } from "@orbe/viewer";
-import { useEffect, useState } from "react";
+// The trial's own switch: which way to try a build, and which build. It is not part of the viewer.
+import { setWay, useBackground, useLook, useWay } from "@orbe/viewer";
+import { useEffect } from "react";
 
-const LOOKS: readonly (readonly [LookId, string])[] = [
-  ["now", "Today"],
-  ["made", "New"],
-  ["drawn", "Drawn"],
-];
-const PROJECTS: readonly (readonly [string, string])[] = [
-  ["screen-led", "Breadboard, screen and LED"],
-  ["strip", "Stripboard"],
-  ["perf", "Perfboard"],
-  ["kicad", "KiCad board"],
-  ["servo", "Servo"],
+const BUILDS: readonly (readonly [string, string])[] = [
+  ["level", "Marble game"],
+  ["reach", "Distance bar"],
+  ["reach-mistake", "Distance bar with a mistake"],
 ];
 
 const params = () => new URLSearchParams(window.location.search);
 
-/** Writes `name` in the address, and loads the page again when the scene itself changes. */
+/** Writes `name` in the address, and loads the page again when the build itself changes. */
 function put(name: string, value: string, reload: boolean): void {
   const next = params();
   next.set(name, value);
@@ -28,44 +21,27 @@ function put(name: string, value: string, reload: boolean): void {
 
 export function Trial() {
   const look = useLook();
-  const on = useBackground();
-  const theme = look.id === "now" ? "dark" : look.id === "drawn" ? DRAWN[look.theme].theme : on.theme;
-  const [open, setOpen] = useState(false);
-  const block = params().get("block") ?? "screen-led";
-  const detail = params().get("parts") === "middle";
+  const { theme } = useBackground();
+  const way = useWay();
   useEffect(() => {
-    document.documentElement.dataset.lookTheme = theme;
-  }, [theme]);
+    document.documentElement.dataset.lookTheme = look.id === "now" ? "dark" : theme;
+  }, [look, theme]);
   if (params().has("bare")) return null;
-  const pick = (id: LookId) => {
-    setLook({ id });
-    put("look", id, false);
+  const pick = (next: "together" | "modes") => {
+    setWay(next);
+    put("way", next, false);
   };
   return (
     <div className="trial" data-testid="trial">
       <div className="trial-row">
-        {LOOKS.map(([id, name]) => (
-          <button aria-pressed={look.id === id} key={id} onClick={() => pick(id)} type="button">
-            {name}
-          </button>
-        ))}
-        <button aria-expanded={open} aria-label="More choices" onClick={() => setOpen(!open)} type="button">
-          {open ? "Close" : "More"}
-        </button>
+        <button aria-pressed={way === "together"} onClick={() => pick("together")} type="button">1 Together</button>
+        <button aria-pressed={way === "modes"} onClick={() => pick("modes")} type="button">2 Look | Try</button>
       </div>
-      {open ? (
-        <div className="trial-more">
-          <div className="trial-row">
-            <button aria-pressed={!detail} onClick={() => put("parts", "today", true)} type="button">Parts as today</button>
-            <button aria-pressed={detail} onClick={() => put("parts", "middle", true)} type="button">With more detail</button>
-          </div>
-          <select aria-label="Project" onChange={(event) => put("block", event.target.value, true)} value={block}>
-            {PROJECTS.map(([id, name]) => (
-              <option key={id} value={id}>{name}</option>
-            ))}
-          </select>
-        </div>
-      ) : null}
+      <select aria-label="Build" onChange={(event) => put("block", event.target.value, true)} value={params().get("block") ?? "level"}>
+        {BUILDS.map(([id, name]) => (
+          <option key={id} value={id}>{name}</option>
+        ))}
+      </select>
     </div>
   );
 }

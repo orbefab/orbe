@@ -2,7 +2,7 @@
 // the scene's own button down, and what a person watching must not miss.
 
 import { ChevronLeft, ChevronRight, Hand, Pause, Play } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { isBoardButton } from "./controls";
 import { Figures } from "./figures";
 import { HoldButton } from "./hold-button";
@@ -106,6 +106,7 @@ export function PlayControls({
   hold,
   clock,
   phone,
+  follow,
 }: {
   source: SessionSource;
   send: (command: Command) => void;
@@ -113,6 +114,8 @@ export function PlayControls({
   hold: Hold | null;
   clock: boolean;
   phone: boolean;
+  /** Stands in for Hold to press: the control a hand touched last, or null for none at all. */
+  follow?: ReactNode;
 }) {
   const now = useFrameNow(source);
   if (now === null) return null;
@@ -139,7 +142,7 @@ export function PlayControls({
         t = {seconds(now.t_ps)}
       </span>
       {clock ? <Clock source={source} /> : null}
-      {hold === null || ended ? null : <HoldControl hold={hold} phone={phone} send={send} />}
+      {follow !== undefined ? (ended ? null : follow) : hold === null || ended ? null : <HoldControl hold={hold} phone={phone} send={send} />}
     </div>
   );
 }
