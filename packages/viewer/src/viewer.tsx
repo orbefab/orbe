@@ -412,6 +412,8 @@ interface DeskProps {
   guideInCard: boolean;
   /** A page of its own that opens in place of the guide. */
   guidePage: string | undefined;
+  /** That page is one file, to save. */
+  guideSaves: boolean;
   saveGuide: (() => void) | undefined;
 }
 
@@ -510,7 +512,7 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
   const own = surface === "cli";
   const entry =
     guide === null || guide.open || (guideInCard && desk.cards.guide !== "closed") ? null : guidePage !== undefined ? (
-      <GuidePage href={guidePage} />
+      <GuidePage href={guidePage} saves={guideSaves} />
     ) : (
       <GuideButton now={guideInCard ? { ...guide, start: () => dispatch({ type: "chip", card: "guide", phone, folds }) } : guide} />
     );
@@ -595,7 +597,11 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
               </div>
             ) : null}
             {hide ? null : entry}
-            {phone ? null : ending}
+            {phone || ending === null ? null : (
+              <div className="max-w-full" data-covers>
+                {ending}
+              </div>
+            )}
             <Notices
               onlyFault={hide}
               onWarning={() => {
@@ -634,8 +640,12 @@ export interface ViewerProps {
   /** The build guide of the project or the Block. The viewer offers it when every part and wire it
    * names is in the scene. */
   readonly guide?: Guide | undefined;
-  /** Where the guide shows. The viewer's own is `whole`. */
-  readonly guideIn?: "whole" | "card" | { readonly page: string };
+  /** Where the guide shows. The viewer's own is `whole`. `only` is a page with a guide and no
+   * session, which has nothing to go back to. */
+  readonly guideIn?: "whole" | "card" | "only" | { readonly page: string };
+  /** What a view too small for the guide does when a person opens it: fills the window, or opens
+   * another page, as a frame on somebody's site must. */
+  readonly guideSmall?: "fill" | { readonly page: string };
   /** Opens with the guide, as an address that ends in `guide` asks. */
   readonly guideOpen?: boolean;
   /** Saves the guide as one file, for a device this page does not open on. */
@@ -667,7 +677,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, guide, guideIn = "whole", guideOpen = false, onSaveGuide }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, guide, guideIn = "whole", guideSmall, guideOpen = false, onSaveGuide }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -707,6 +717,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
     return tested === null ? without(set, "test") : set;
   }, [kept, settable, tested]);
   const inCard = guideIn === "card";
+  const only = guideIn === "only";
   const fits = useMemo(() => (guide !== undefined && scene !== null && guideFits(scene, guide) ? guide : undefined), [guide, scene]);
   const [aim, setAim] = useState<Aim | null>(null);
   const [guideRoom, setGuideRoom] = useState<readonly Rect[] | null>(null);
@@ -718,11 +729,25 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
     else guiding.leave();
   }, [guideCard, guiding, inCard]);
   /** The steps show, so the circuit has no power and the parts are the guide's to move. */
-  const building = guiding !== null && guiding.open && !guiding.atEnd;
+  const building = guiding !== null && guiding.open && (only || !guiding.atEnd);
   const covered = building && !inCard;
+  /** One finger and the wheel are the page's, unless the guide fills the window. */
+  const scrolls = pageScroll && !filled;
   useEffect(() => {
     if (building) setMode("tilted");
   }, [building]);
+  const fills = useRef(false);
+  fills.current = guideSmall === "fill" && small;
+  useLayoutEffect(() => setFilled(covered && fills.current), [covered]);
+  // The top layer is over everything else on the page, and the canvas stays where it is.
+  useLayoutEffect(() => {
+    if (!filled || box === null) return;
+    box.popover = "manual";
+    box.showPopover();
+    return () => {
+      box.popover = null;
+    };
+  }, [box, filled]);
   /** Beside a card, the steps take the largest room it leaves. */
   const stepRoom = useMemo(() => (covered ? guideRoom : (free?.toSorted((a, b) => b.width * b.height - a.width * a.height) ?? null)), [covered, free, guideRoom]);
   const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1018,7 +1043,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   }, [box]);
 
   useEffect(() => {
-    if (!pageScroll || box === null) return;
+    if (!scrolls || box === null) return;
     let timer = 0;
     const show = (text: string) => {
       setHint(text);
@@ -1065,7 +1090,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
       box.removeEventListener("pointerup", onPointerEnd, { capture: true });
       box.removeEventListener("pointercancel", onPointerEnd, { capture: true });
     };
-  }, [box, claim, pageScroll]);
+  }, [box, claim, scrolls]);
 
   const created = useCallback(
     (state: RootState) => {
@@ -1107,11 +1132,11 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   );
   return (
     <div
-      className="orbe-viewer relative h-full w-full overflow-hidden"
+      className={`orbe-viewer overflow-hidden ${filled ? "fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 p-0" : "relative h-full w-full"}`}
       data-testid="viewer"
       data-surface={surface}
       ref={setBox}
-      style={{ touchAction: pageScroll ? "pan-y" : "none", background: stage.background }}
+      style={{ touchAction: scrolls ? "pan-y" : "none", background: stage.background }}
     >
       <ShowError>
         {/* The effect composer forces tone mapping off. Bloom reads only the LED glow meshes. */}
@@ -1155,7 +1180,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
                 outlines={!desk.sceneOnly}
                 room={room}
                 probing={probing && !building}
-                resting={building && guiding.step > 0}
+                resting={building && guiding.step > 0 && !guiding.atEnd}
                 scene={scene}
                 trying={trying}
                 screens={screens}
@@ -1191,7 +1216,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           choose={setTouched}
           guide={guiding}
           guideInCard={inCard}
-          guidePage={typeof guideIn === "object" ? guideIn.page : undefined}
+          guidePage={typeof guideIn === "object" ? guideIn.page : small && typeof guideSmall === "object" ? guideSmall.page : undefined}
+          guideSaves={typeof guideIn === "object"}
           saveGuide={saveGuide}
           desk={desk}
           drawn={built}

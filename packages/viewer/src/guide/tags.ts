@@ -85,7 +85,7 @@ export function layout(marks: readonly Spot[], room: Rect, mm: number): Tag[] {
   const rows = tags.map((a) =>
     Math.abs(a.dy) < 0.75
       ? a.cy
-      : tags.reduce((y, b) => (b.dy * a.dy > 0 && Math.abs(b.dy) >= 0.75 && a.mark.loose === b.mark.loose && Math.abs(b.x - a.x) < 130 && Math.abs(b.y - a.y) < 60 ? (a.dy > 0 ? Math.max : Math.min)(y, b.cy) : y), a.cy),
+      : tags.reduce((y, b) => (b.dy * a.dy > 0 && Math.abs(b.dy) >= 0.75 && a.mark.loose === b.mark.loose && Math.abs(b.x - a.x) < 130 && Math.abs(b.y - a.y) < 100 ? (a.dy > 0 ? Math.max : Math.min)(y, b.cy) : y), a.cy),
   );
   tags.forEach((tag, k) => {
     tag.cy = rows[k] as number;

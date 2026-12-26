@@ -11,7 +11,7 @@ import type { SceneMessage } from "../protocol";
 import { applyRoom, roomTexture } from "../stage";
 import type { StageTheme } from "../stage-theme";
 import type { Rect } from "../view-fit";
-import { housingMaterial, WIRE_ROUGHNESS } from "../wire-mesh";
+import { housingMaterial, WIRE_RADIUS_MM, WIRE_ROUGHNESS } from "../wire-mesh";
 import { type Aim, type Guide, type GuideStep, type Mark, marksOf, wireAt, wireName } from "./guide";
 import { clamp, type Goes, ground, housing, LooseWire, type Move, paleOf, partMove, pin, schedule, smooth, wireMove } from "./motion";
 import { layout, paint, type Shown, spots, type Tag } from "./tags";
@@ -148,8 +148,17 @@ const eyeFrom = (turn: number, up: number) => {
 };
 const ray = new Raycaster();
 
-/** Where the camera stands for each step: close to what it adds, from the first of a few calm
- * places in which nothing that is there already hides a hole. The last one shows it all. */
+/** How much of the wires a step adds another of them hides, seen from `eye`, from 0 to 1. */
+function covered(wires: readonly (readonly Vector3[])[], eye: Vector3): number {
+  const right = new Vector3(eye.z, 0, -eye.x).normalize();
+  const top = eye.clone().cross(right);
+  const seen = wires.map((points) => points.map((point) => [point.dot(right), point.dot(top)] as const));
+  const hidden = seen.flatMap((points, k) => points.map(([x, y]) => seen.some((others, n) => n !== k && others.some(([a, b]) => Math.hypot(a - x, b - y) < 2.2 * WIRE_RADIUS_MM))));
+  return hidden.length === 0 ? 0 : hidden.filter(Boolean).length / hidden.length;
+}
+
+/** Where the camera stands for each step: close to what it adds, from the one of a few calm
+ * places that hides the fewest holes and the least wire. The first one shows it all. */
 function aimsOf(scene: SceneMessage, guide: Guide, pieces: Pieces, narrow: boolean): Aim[] {
   const added = guide.steps.map((step) => addedBy(scene, step));
   const every = new Set(added.flat());
@@ -187,18 +196,18 @@ function aimsOf(scene: SceneMessage, guide: Guide, pieces: Pieces, narrow: boole
     const close = step.close ?? (wide ? (narrow ? 0.12 : 0) : narrow ? 0.62 : 0.4);
     const box = low(new Box3(had.min.clone().lerp(near.min, close), had.max.clone().lerp(near.max, close)));
     const marks = marksOf(scene, step);
-    let best: { turn: number; up: number; hidden: number } | null = null;
+    const wires = step.wires.map((wire) => (scene.built.wires[wireAt(scene, wire)]?.points ?? []).map((point) => new Vector3(...point)));
+    let best: { turn: number; up: number; cost: number } | null = null;
     // A tall picture looks further down, which fills it.
-    look: for (const up of step.up === undefined ? (narrow ? [60, 67, 74] : [50, 58, 66, 74]) : [step.up]) {
+    for (const up of step.up === undefined ? (narrow ? [60, 67, 74] : [50, 58, 66, 74]) : [step.up]) {
       const turns = step.turn === undefined ? [14, -14, 28, -28, 0].sort((a, b) => Math.abs(a - side) - Math.abs(b - side)) : [step.turn];
       for (const turn of turns) {
         const eye = eyeFrom(turn, up);
-        const hidden = marks.filter(({ at }) => {
+        const cost = marks.filter(({ at }) => {
           ray.set(at.clone().add(new Vector3(0, 0.6, 0)), eye);
           return there.some(({ object, box }) => !boards.some((each) => each.object === object) && ray.ray.intersectsBox(box) && ray.intersectObject(object, true).length > 0);
-        }).length;
-        if (best === null || hidden < best.hidden) best = { turn, up, hidden };
-        if (hidden === 0) break look;
+        }).length + 0.6 * covered(wires, eye) + (up - 50) * 0.01 + Math.abs(turn - side) * 0.01;
+        if (best === null || cost < best.cost) best = { turn, up, cost };
       }
     }
     side = best?.turn ?? side;
@@ -318,13 +327,13 @@ export function GuideStage({
     const dt = Math.min(delta, 0.1);
     const now = play.current;
     const { all } = pieces();
-    const step = open ? now.step : 0;
+    const step = open && now.step <= guide.steps.length ? now.step : 0;
     const current = guide.steps[step - 1];
 
     if (given.current.step !== step || given.current.open !== open || (open && aims.current.length === 0)) {
       if (open && aims.current.length === 0) aims.current = aimsOf(scene, guide, pieces(), narrow);
       given.current = { step, open };
-      onAim(open ? (aims.current[step] ?? null) : null);
+      onAim(open ? (aims.current[step] ?? aims.current[0] ?? null) : null);
     }
     if (own.current.step !== step) {
       const makers = current === undefined ? [] : addedBy(scene, current).flatMap((name) => {
