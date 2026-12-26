@@ -1,5 +1,5 @@
 //! The picture `orbe test` draws of a changed or a new screen, in the project's `.orbe/changed/`.
-//! Each file has one, which a later run writes over and accepting the screen removes.
+//! The folder holds the pictures of the last run alone.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -12,6 +12,25 @@ use crate::verdict;
 
 const FRAME: [u8; 3] = [62, 74, 92];
 const CHANGED: [u8; 3] = [255, 122, 60];
+/// The keyword of the note in each picture, before the file it is of. So two files never have one
+/// picture, and a file that orbe did not draw is known.
+const NOTE: &str = "orbe screen\0\0\0\0\0";
+/// Where the note starts in a PNG, after its signature and size.
+const NOTE_AT: usize = 41;
+
+/// Takes the pictures of the last run out of the project at `root`. One that cannot be removed is
+/// left out, since it would still be there after the next run.
+pub(crate) fn take(root: &Path) -> Vec<Vec<u8>> {
+    let there = fs::read_dir(root.join(".orbe/changed"));
+    let paths = there.into_iter().flatten().flatten().map(|at| at.path());
+    let read = paths.filter_map(|path| Some((fs::read(&path).ok()?, path)));
+    let own = read.filter(|(png, _)| {
+        png.get(NOTE_AT..)
+            .is_some_and(|note| note.starts_with(NOTE.as_bytes()))
+    });
+    own.filter_map(|(png, path)| fs::remove_file(path).ok().map(|()| png))
+        .collect()
+}
 
 /// Writes the picture of `change` in the `.orbe/changed/` of the project at `root`.
 pub(crate) fn draw(
@@ -21,7 +40,12 @@ pub(crate) fn draw(
 ) -> Result<PathBuf> {
     let folder = root.join(".orbe/changed");
     verdict::own_folder(root, &folder)?;
-    let mut paths = paths(root, change);
+    let name = change.file.trim_start_matches("tests/");
+    let name = name.trim_end_matches(".screen").replace('/', "-");
+    let mut paths = (1..).map(|n| match n {
+        1 => folder.join(format!("{name}.png")),
+        _ => folder.join(format!("{name}-{n}.png")),
+    });
     let path = paths.find(|path| drawn.insert(path.clone()));
     let path = path.expect("the names never end");
     verdict::write_whole(&path, &png(change))?;
@@ -29,28 +53,8 @@ pub(crate) fn draw(
     Ok(path)
 }
 
-/// The names a picture of the file of `change` takes, in order.
-fn paths(root: &Path, change: &Against) -> impl Iterator<Item = PathBuf> {
-    let name = change.file.trim_start_matches("tests/");
-    let name = name.trim_end_matches(".screen").replace('/', "-");
-    let folder = root.join(".orbe/changed");
-    (1..).map(move |n| match n {
-        1 => folder.join(format!("{name}.png")),
-        _ => folder.join(format!("{name}-{n}.png")),
-    })
-}
-
-/// The pictures already there of this very change. None when it was never drawn, or when the
-/// screen or its file is another one since.
-pub(crate) fn drawn_before(root: &Path, change: &Against) -> Vec<PathBuf> {
-    let png = png(change);
-    let there = paths(root, change).map_while(|path| Some((fs::read(&path).ok()?, path)));
-    let same = there.filter(|(bytes, _)| *bytes == png);
-    same.map(|(_, path)| path).collect()
-}
-
 /// The old screen, the new one and what changed, left to right, or only the new one.
-fn png(change: &Against) -> Vec<u8> {
+pub(crate) fn png(change: &Against) -> Vec<u8> {
     let in_colour = change.file.ends_with(".rgb565");
     let colour = |dot: &Option<u16>| match *dot {
         None => FRAME,
@@ -91,5 +95,6 @@ fn png(change: &Against) -> Vec<u8> {
     };
     rgb.extend(orbe_render::aim::captions(words, step, across));
     let down = rgb.len() / 3 / across;
-    crate::png::rgb(across as u32, down as u32, &rgb)
+    let note = format!("{NOTE}{}", change.file);
+    crate::png::rgb(across as u32, down as u32, &rgb, &note)
 }

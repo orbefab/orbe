@@ -111,7 +111,7 @@ fn a_changed_screen_fails_until_it_is_accepted_by_name() {
     let record = read(&dir, ".orbe/verdict/scene.jsonc.json");
     let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
     assert_eq!(record["run"]["same"], true);
-    let same = "1 passed. No line found tests/hello.screen changed\n";
+    let same = "1 passed\n  No line found tests/hello.screen changed\n";
     test(&dir, &accept, 0, &[same]);
 }
 
@@ -143,7 +143,7 @@ fn a_new_screen_is_saved_by_the_same_command() {
     write(format!(
         "open\nstep 266ms\nexpect @nano.led_l lit\n{shows}\n"
     ));
-    let said = "0 passed, 1 failed. No line compared a screen with tests/late.screen\n";
+    let said = "0 passed, 1 failed\n  No line compared a screen with tests/late.screen\n";
     test(&dir, &accept, 1, &["FAIL tests/a.test:3", said]);
     write(format!(
         "open\nstep 266ms\n{shows}\nexpect @nano.led_l lit\n"
@@ -175,6 +175,65 @@ fn only_the_screen_that_was_shown_is_accepted() {
     assert!(!dir.path().join("tests/new.screen").exists());
     test(&dir, &accept, 0, &["1 new screen accepted"]);
     assert!(!read(&dir, "tests/new.screen").contains(&b'#'));
+}
+
+/// `a/b.screen` and `a-b.screen` take one picture name, and show one screen here.
+#[test]
+fn a_picture_of_another_file_or_of_the_same_run_is_no_look() {
+    let of = |file: &str| format!("{HELLO} tests/{file}.screen\n");
+    let (a, b) = (of("a/b"), of("a-b"));
+    let dir = project("nano-oled", &[("a.test", &a), ("b.test", &b)]);
+    fs::create_dir(dir.path().join("tests/a")).unwrap();
+    let accept = ["--accept", "tests/a-b.screen"];
+    test(&dir, &accept, 1, &[LOOK]);
+    test(
+        &dir,
+        &["tests/a.test"],
+        1,
+        &["See it in .orbe/changed/a-b.png"],
+    );
+    test(&dir, &accept, 1, &[LOOK]);
+    assert!(!dir.path().join("tests/a-b.screen").exists());
+
+    // A run that ends before it prints its results showed nobody a screen.
+    let unread = dir.path().join("tests/c.test");
+    fs::write(&unread, [0xff]).unwrap();
+    test(
+        &dir,
+        &["--accept", "tests/a/b.screen"],
+        3,
+        &["tests/c.test"],
+    );
+    fs::remove_file(unread).unwrap();
+    test(&dir, &accept, 1, &[LOOK]);
+    test(
+        &dir,
+        &accept,
+        1,
+        &["1 new screen accepted: tests/a-b.screen"],
+    );
+}
+
+/// The dark screen was shown once, and not by the last run.
+#[test]
+fn only_a_picture_of_the_last_run_counts() {
+    let (dark, hello) = (
+        format!("{DARK} tests/x.screen\n"),
+        format!("{HELLO} tests/x.screen\n"),
+    );
+    let dir = project("nano-oled", &[("a.test", &hello), ("b.test", &dark)]);
+    let own = dir.path().join(".orbe/changed/own.png");
+    test(&dir, &[], 1, &["0 passed, 2 new\n", "changed/x-2.png"]);
+    fs::write(&own, "not a picture of orbe's").unwrap();
+    fs::remove_file(dir.path().join("tests/b.test")).unwrap();
+    test(&dir, &[], 1, &["0 passed, 1 new\n"]);
+    assert!(!dir.path().join(".orbe/changed/x-2.png").exists());
+    assert!(own.exists());
+    fs::write(dir.path().join("tests/a.test"), dark).unwrap();
+    // The reason has a line of its own.
+    let why = format!("0 passed, 1 failed\n  tests/x.screen {LOOK}x.png");
+    test(&dir, &["--accept", "tests/x.screen"], 1, &[&why]);
+    assert!(!dir.path().join("tests/x.screen").exists());
 }
 
 /// Each screen goes to the file its yes names, one after the other, though both lines take both.
@@ -217,7 +276,7 @@ fn tests_side_by_side_accept_one_screen_only_when_they_agree() {
     let hello = format!("{HELLO} ./tests//new.screen\n");
     let dir = project("nano-oled", &[("a.test", &dark), ("b.test", &hello)]);
     let accept = ["--accept", "./tests/new.screen", "tests/new.screen"];
-    let why = "0 passed, 2 failed. No new screen accepted: tests/new.screen is one screen at \
+    let why = "0 passed, 2 failed\n  No new screen accepted: tests/new.screen is one screen at \
         tests/a.test:3 and another at tests/b.test:3, so give each its own file\n";
     test(&dir, &accept, 1, &[why]);
     assert!(!dir.path().join("tests/new.screen").exists());
@@ -226,7 +285,7 @@ fn tests_side_by_side_accept_one_screen_only_when_they_agree() {
     let slow = dir.path().join("tests/c.test");
     fs::write(&slow, "open\nstep 7000s\nexpect no diagnostics\n").unwrap();
     let late = [&accept[..], &["--step-timeout", "500ms"]].concat();
-    let why = "1 timed out. No new screen accepted: tests/c.test timed out\n";
+    let why = "1 timed out\n  No new screen accepted: tests/c.test timed out\n";
     test(&dir, &late, 1, &[why]);
     assert!(!dir.path().join("tests/new.screen").exists());
 

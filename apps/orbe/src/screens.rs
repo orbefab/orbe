@@ -52,13 +52,21 @@ pub(crate) fn shown(
         None if new => "See it in".to_string(),
         None => "The file holds a screen of another size. See the new one in".to_string(),
     };
-    let picture = match picture::draw(&located.root, change, drawn) {
-        Ok(path) => path.display().to_string(),
-        Err(error) => format!("no picture, since it cannot be written: {error}"),
+    let (picture, then, accept) = match picture::draw(&located.root, change, drawn) {
+        Ok(path) => (
+            path.display().to_string(),
+            format!("If the new screen is right, run {accept}"),
+            Some(accept),
+        ),
+        Err(error) => (
+            format!("no picture, since .orbe/changed cannot be written: {error}"),
+            "A new screen needs a look first, so fix that and run the test again".to_string(),
+            None,
+        ),
     };
     Some(Shown {
         word: if new { "NEW" } else { "CHANGED" },
-        text: format!("{what}\n  {dots} {picture}\n  If the new screen is right, run {accept}"),
+        text: format!("{what}\n  {dots} {picture}\n  {then}"),
         json: json!({ "file": file, "new": new, "differ": differ, "dots": of, "picture": picture, "accept": accept }),
     })
 }
@@ -88,13 +96,15 @@ pub(crate) fn named(
 }
 
 /// Saves the new screen of each of `names` in the project at `root`, and gives those it saved
-/// and why any other one was not. One with no picture of this very change yet gets that instead.
+/// and why any other one was not. One with no picture of this very change in `last`, those of the
+/// run before, gets that instead.
 /// When a test timed out, or two lines would give a file different screens, it saves none. Each
 /// test that needs a screen it did not save fails.
 pub(crate) fn save(
     names: &[String],
     root: &Path,
     reports: &mut [Report],
+    last: &[Vec<u8>],
     drawn: &mut BTreeSet<PathBuf>,
 ) -> (Vec<String>, Vec<String>) {
     let late = (reports.iter()).find(|r| r.timed_out() && !names.is_empty());
@@ -126,8 +136,7 @@ pub(crate) fn save(
     let mut saved = Vec::new();
     for change in new.into_iter().filter(|_| refused.is_none()) {
         let name = &change.file;
-        let pictures = picture::drawn_before(root, change);
-        if pictures.is_empty() {
+        if !last.contains(&picture::png(change)) {
             let look = match picture::draw(root, change, drawn) {
                 Ok(path) => format!(
                     "Look at {}, and if it is right, run this again",
@@ -141,12 +150,7 @@ pub(crate) fn save(
             continue;
         }
         match write(root, name, &change.bytes()) {
-            Ok(()) => {
-                saved.push(name.clone());
-                pictures
-                    .iter()
-                    .for_each(|path| drop(std::fs::remove_file(path)));
-            }
+            Ok(()) => saved.push(name.clone()),
             Err(error) => why.push(format!("{name} cannot be written: {error}")),
         }
     }

@@ -1396,6 +1396,8 @@ fn run_tests(
         Err(fail) => return finish(registry_client::Outcome::Fail(fail), json),
     };
     let accepts = accept.clone();
+    let roots: BTreeSet<&PathBuf> = files.iter().map(|file| &file.root).collect();
+    let last: Vec<_> = roots.into_iter().flat_map(|at| picture::take(at)).collect();
     let mut started = tested::Started::now(&files);
     let at_once = side_by_side::at_once(jobs, tests.len());
     let names = tests.iter().map(|(test, _)| test.file.clone()).collect();
@@ -1479,11 +1481,12 @@ fn run_tests(
             }
             Ran::Panicked(panic) => std::panic::resume_unwind(panic),
         };
-        let screen = screens::shown(&files[reports.len()], &report, &mut drawn);
         if !json {
             // With `--accept`, a test's result waits until all have run.
             if accepts.is_empty() {
+                let screen = screens::shown(&files[reports.len()], &report, &mut drawn);
                 print_report(&report, screen.as_ref(), verbose);
+                shown.push(screen);
             }
             // Wall time is not a result, so it goes to stderr.
             if let Some(speed) = speed {
@@ -1495,7 +1498,6 @@ fn run_tests(
             }
         }
         reports.push(report);
-        shown.push(screen);
     }
     if let Some(unread) = unread {
         return io_exit(&unread, json);
@@ -1503,7 +1505,12 @@ fn run_tests(
     if at_once > 1 && !json {
         eprintln!("Ran {at_once} test files at a time. Results are the same as one by one.");
     }
-    let (saved, not_accepted) = screens::save(&accepts, &files[0].root, &mut reports, &mut drawn);
+    // A picture counts as seen, so it is drawn only when what names it is printed too.
+    for (located, report) in files.iter().zip(&reports).skip(shown.len()) {
+        shown.push(screens::shown(located, report, &mut drawn));
+    }
+    let root = &files[0].root;
+    let (saved, not_accepted) = screens::save(&accepts, root, &mut reports, &last, &mut drawn);
     started.wrote(&saved);
     if !json && !accepts.is_empty() {
         for (report, screen) in reports.iter().zip(&shown) {
@@ -1549,15 +1556,15 @@ fn run_tests(
                 summary.push_str(&format!(", {count} {word}"));
             }
         }
-        for why in &not_accepted {
-            summary.push_str(&format!(". {why}"));
-        }
         if !saved.is_empty() {
             let (n, s) = (saved.len(), if saved.len() == 1 { "" } else { "s" });
             let saved = saved.join(", ");
             summary.push_str(&format!(". {n} new screen{s} accepted: {saved}"));
         }
         println!("{summary}");
+        for why in &not_accepted {
+            println!("  {why}");
+        }
         for verdict in &verdicts {
             for line in &verdict.lines {
                 println!("{line}");
