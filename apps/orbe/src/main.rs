@@ -1722,6 +1722,9 @@ fn check(scene: &Path, json: bool) -> ExitCode {
         Err(errors) => return invalid(scene, errors, json),
     };
     let netlist = &found.netlist;
+    let own_grounds: Vec<&str> = (netlist.own_grounds.iter())
+        .map(|own| own.name.as_str())
+        .collect();
     let (accepted, open): (Vec<_>, Vec<_>) =
         (found.warnings.iter().cloned()).partition(|warning| netlist.accept_of(warning).is_some());
     let count = check_count(netlist, &open);
@@ -1745,8 +1748,11 @@ fn check(scene: &Path, json: bool) -> ExitCode {
         let data = &mut envelope["data"];
         if errors.is_empty() {
             data["parts"] = json!(netlist.parts);
-            data["nets"] = json!(netlist.nets.len());
+            data["nets"] = json!(netlist.nets.len() + own_grounds.len());
             data["ground"] = json!(netlist.ground);
+            if !own_grounds.is_empty() {
+                data["own_grounds"] = json!(own_grounds);
+            }
             data["problems"] = json!(count.problems);
             data["orbe_limits"] = json!(count.limits);
             data["accepted"] = json!(count.accepted);
@@ -1777,11 +1783,18 @@ fn check(scene: &Path, json: bool) -> ExitCode {
                 n => format!("{}, ", counted(n, "warning")),
             };
             println!(
-                "{}: ok, {warnings}{}, {} nets, ground {}",
+                "{}: ok, {warnings}{}, {} nets, {} {}",
                 scene.display(),
                 orbe_scene::part_counts(netlist.refs.top.len(), netlist.parts),
-                netlist.nets.len(),
-                netlist.ground
+                netlist.nets.len() + own_grounds.len(),
+                if own_grounds.is_empty() {
+                    "ground"
+                } else {
+                    "grounds"
+                },
+                [&[netlist.ground.as_str()], &own_grounds[..]]
+                    .concat()
+                    .join(" and ")
             );
             println!("{}", count.text());
         } else {
@@ -1924,13 +1937,16 @@ fn nets(scene: &Path, words: &[String], all: bool, json: bool) -> ExitCode {
     } else {
         netlist.floating()
     };
+    let names: Vec<&String> = (netlist.nets.iter())
+        .chain(netlist.own_grounds.iter().map(|own| &own.name))
+        .collect();
     let mut pins_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut unconnected = Vec::new();
     for (part, map) in &netlist.refs.parts {
-        for (pin, net) in &map.pins {
+        for pin in map.pins.keys() {
             let dotted = format!("{part}.{pin}");
-            match net {
-                Some(name) => pins_of.entry(name.clone()).or_default().push(dotted),
+            match netlist.net_of(part, pin) {
+                Some(name) => pins_of.entry(name.into()).or_default().push(dotted),
                 None if !holes.contains(&dotted) => unconnected.push(dotted),
                 None => {}
             }
@@ -1939,12 +1955,16 @@ fn nets(scene: &Path, words: &[String], all: bool, json: bool) -> ExitCode {
     let mut only = BTreeSet::new();
     for word in words {
         let word = word.trim_start_matches('@');
-        let found = netlist.nets.iter().find(|name| *name == word).or_else(|| {
-            pins_of
-                .iter()
-                .find(|(_, pins)| pins.iter().any(|pin| pin == word))
-                .map(|(name, _)| name)
-        });
+        let found = names
+            .iter()
+            .copied()
+            .find(|name| *name == word)
+            .or_else(|| {
+                pins_of
+                    .iter()
+                    .find(|(_, pins)| pins.iter().any(|pin| pin == word))
+                    .map(|(name, _)| name)
+            });
         let Some(name) = found else {
             let message = format!(
                 "no net or pin on a net named `{word}` in {}",
@@ -1966,9 +1986,8 @@ fn nets(scene: &Path, words: &[String], all: bool, json: bool) -> ExitCode {
     // A net that is asked for prints whole, the pins inside boards too.
     let all = all || !only.is_empty();
     let mut hidden = 0;
-    let rows: Vec<_> = netlist
-        .nets
-        .iter()
+    let rows: Vec<_> = names
+        .into_iter()
         .filter(|name| only.is_empty() || only.contains(*name))
         .filter_map(|name| {
             let mut pins = pins_of.remove(name).unwrap_or_default();

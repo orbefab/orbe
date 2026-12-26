@@ -30,6 +30,8 @@ pub struct Sheet {
     pub supplies: Vec<Supply>,
     /// The ground net.
     pub ground: String,
+    /// The ground net of each circuit that shares nothing with it.
+    pub own_grounds: Vec<String>,
     /// What orbe did not simulate, part by part, for a check on the real build.
     pub bench: Vec<BenchPart>,
     /// The warnings `orbe check` gives the scene.
@@ -318,6 +320,9 @@ pub(crate) fn sheet_with<T>(
         wires: wires(&netlist, &trees),
         supplies: supplies(&project, &netlist),
         ground: netlist.ground.clone(),
+        own_grounds: (netlist.own_grounds.iter())
+            .map(|own| own.name.clone())
+            .collect(),
         bench: bench(&netlist, &trees),
         warnings,
         files,
@@ -679,7 +684,7 @@ fn wires(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<SheetWire> {
     };
     let net_of = |end: &str| -> Option<String> {
         let (part, pin) = end.rsplit_once('.')?;
-        netlist.refs.parts.get(part)?.pins.get(pin)?.clone()
+        Some(netlist.net_of(part, pin)?.to_string())
     };
     scene
         .get("wires")

@@ -496,8 +496,15 @@ fn power_text(text: &mut Text, sheet: &Sheet, warnings: &[Diagnostic]) {
         .collect();
     let _ = writeln!(
         text,
-        "Ground is net {}. In a session, {} reads the current a supply gives; a source's current reads negative while it supplies.",
+        "Ground is net {}{}. In a session, {} reads the current a supply gives; a source's current reads negative while it supplies.",
         sheet.ground,
+        match &sheet.own_grounds[..] {
+            [] => String::new(),
+            own => format!(
+                ", and {} for each circuit that shares nothing with it",
+                own.join(", ")
+            ),
+        },
         reads.join(" or ")
     );
 }

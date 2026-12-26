@@ -1368,13 +1368,14 @@ fn pins_on<'p>(
 }
 
 /// A part with a supply or a ground pin that nothing outside the part joins, or with no source of
-/// any kind on the way, which does nothing on a bench.
+/// any kind on the way, which does nothing on a bench, and a lone signal between two circuits with
+/// no ground wire, which cannot arrive.
 fn unpowered(s: &Scope, out: &mut Findings) {
     power_wires(s, true, out);
 }
 
 /// A supply or ground pin orbe finds no way from, though one may be there, a battery with one
-/// lead loose, and two circuits that share a signal and no ground orbe finds. None fails a test.
+/// lead loose, and two circuits that share signals and no ground orbe finds. None fails a test.
 fn doubtful_power(s: &Scope, out: &mut Findings) {
     power_wires(s, false, out);
 }
@@ -1452,10 +1453,8 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
         };
         out.push_about(code, instance.name_span, message, hint, s.pin_refs(id, pin));
     }
-    if certain {
-        return;
-    }
-    for split in orbe_engine::split_grounds(s.engine, &unknown) {
+    let splits = orbe_engine::split_grounds(s.engine, &unknown);
+    for split in splits.iter().filter(|split| split.certain == certain) {
         // One missing wire says one thing.
         if (open.iter()).any(|open| [&split.part, &split.source].contains(&&open.part)) {
             continue;
@@ -1471,14 +1470,29 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
         };
         let signal = pin(name, split.signal, &BTreeSet::new())
             .map_or_else(|| format!("`{name}`"), |pin| format!("`{name}.{pin}`"));
-        let back = pin(source, split.back, &grounds)
-            .map_or_else(|| "<part>.GND".to_string(), |pin| format!("{source}.{pin}"));
+        let there = split.to.as_ref().unwrap_or(source);
+        let back = [there, source]
+            .into_iter()
+            .find_map(|part| Some(format!("{part}.{}", pin(part, split.back, &grounds)?)))
+            .unwrap_or_else(|| "<part>.GND".to_string());
+        let message = match (certain, &split.to) {
+            (true, to) => {
+                let to = match to {
+                    Some(to) => format!("`{to}`, which has its own power"),
+                    None => format!("a circuit that `{source}` powers"),
+                };
+                format!(
+                    "{signal} goes to {to}, and no wire joins their grounds, so the signal cannot arrive"
+                )
+            }
+            (false, _) => format!(
+                "{signal} is wired to a circuit that `{source}` powers, and orbe finds no wire that joins their grounds"
+            ),
+        };
         out.push_about(
             code,
             instance.name_span,
-            format!(
-                "{signal} is wired to a circuit that `{source}` powers, and orbe finds no wire that joins their grounds"
-            ),
+            message,
             format!("join their grounds, as [\"{name}.{ground}\", \"{back}\"]"),
             s.pin_refs(id, ground),
         );
@@ -1735,7 +1749,7 @@ fn floating(s: &Scope, out: &mut Findings) {
     }
 }
 
-fn find(parent: &mut [usize], mut net: usize) -> usize {
+pub(super) fn find(parent: &mut [usize], mut net: usize) -> usize {
     let mut root = net;
     while parent[root] != root {
         root = parent[root];
@@ -1748,7 +1762,7 @@ fn find(parent: &mut [usize], mut net: usize) -> usize {
     root
 }
 
-fn unite(parent: &mut [usize], a: usize, b: usize) {
+pub(super) fn unite(parent: &mut [usize], a: usize, b: usize) {
     let a = find(parent, a);
     let b = find(parent, b);
     if a != b {
