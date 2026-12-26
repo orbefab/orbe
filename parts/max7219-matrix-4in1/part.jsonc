@@ -146,5 +146,9 @@
       "what": "external 5 V supply budget at full brightness",
       "why": "All 256 LEDs at full brightness draw over 1 A, more than a USB 5 V pin can give, so a full bright screen needs its own 5 V supply."
     },
+    {
+      "what": "the header pins",
+      "why": "The real board's IN pins bend out past its end and its OUT header comes loose, so two boards do not meet edge to edge as drawn."
+    },
   ],
 }
