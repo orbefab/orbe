@@ -387,7 +387,7 @@
     { "what": "Q1", "why": "A 0.1286 ohm resistor stands in for Q1, the always-on USB switch, so Q1's own current, power and gate voltage are not read." },
     { "what": "Q1's ratings", "why": "Q1's 2 A and 0.5 W ratings never warn, though the USB host's 500 mA rating still warns first on an overload." },
     { "what": "Q1 beyond ratings", "pins": ["5V"], "why": "Beyond USB's rated 4.75 to 5.25 V and 500 mA, Q1's drop would change while its stand-in keeps 0.1286 ohm, so 5V can read high." },
-    { "what": "the 5 V rail's capacitors", "pins": ["5V"], "why": "The real board's capacitors feed a load in its first instant, such as a button onto a capacitor. Without them 5V dips further there and the USB current peaks higher." },
+    { "what": "the 5 V rail's capacitors", "pins": ["5V"], "why": "Without them a button that puts 5V on a capacitor dips 5V further and draws a higher USB peak than on the real board." },
     { "what": "the L LED during hardware SPI", "pins": ["D13"], "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK." },
     { "what": "hardware SPI edges to a display", "pins": ["D11", "D13"], "why": "A display on wires or resistors alone takes each burst as one record, its levels settled through the resistors into 10 pF a pin plus the scene's wiring." },
     { "what": "hardware I2C edges", "pins": ["A4", "A5", "SDA", "SCL"], "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run." },
