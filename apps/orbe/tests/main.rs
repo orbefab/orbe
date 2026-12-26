@@ -33,6 +33,7 @@ mod part;
 mod power_wires;
 mod preview;
 mod registry;
+mod screens;
 mod session;
 mod sheet;
 mod skills;

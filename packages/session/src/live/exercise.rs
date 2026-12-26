@@ -404,6 +404,7 @@ impl Open {
             Bound::ScreenLit { engines, .. }
             | Bound::Shows { engines, .. }
             | Bound::ShowsColour { engines, .. }
+            | Bound::ShowsOneOf { engines, .. }
             | Bound::Pixel { engines, .. } => engines.clone(),
             Bound::Digit { path, .. } => (digit::LETTERS.into_iter())
                 .filter_map(|letter| {

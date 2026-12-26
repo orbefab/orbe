@@ -240,7 +240,8 @@ impl Folder {
             // Any word that is a file, so no macro or comment hides one.
             let named: Vec<&str> = match kind(name).as_str() {
                 _ if test => (text.lines())
-                    .filter_map(|line| line.split_once(" shows ")?.1.split_whitespace().next())
+                    .filter_map(|line| Some(line.split_once(" shows ")?.1.split_whitespace()))
+                    .flat_map(|words| words.take_while(|word| !word.starts_with('#')))
                     .collect(),
                 "ini" => (text.split(|c: char| c.is_whitespace() || "=:,".contains(c))).collect(),
                 _ if !is_source(name) => Vec::new(),
@@ -259,6 +260,15 @@ impl Folder {
             sketch: hash(&sketch),
             tests: hash(&tests),
             unwatched,
+        }
+    }
+
+    /// Counts each of `tests`, which orbe itself wrote just now, as it is.
+    pub(crate) fn wrote(&mut self, tests: &[String]) {
+        for name in tests {
+            if let Some(stamp) = Stamp::of(&self.root.join(name)) {
+                self.files.insert(name.clone(), (Use::Test, stamp));
+            }
         }
     }
 

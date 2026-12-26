@@ -351,6 +351,12 @@ pub fn read_project_file(
         .ok_or_else(|| (params::outside_message(rel), params::OUTSIDE_HINT))
 }
 
+/// `rel` as [`read_project_file`] reads it, with no `.`, `..` or second `/`, so each file has one
+/// spelling. `None` when it leaves the folder.
+pub fn project_path(rel: &str) -> Option<String> {
+    params::catalog_rel(rel)
+}
+
 /// What [`read_paths`] gives: the findings, and each path a file param takes.
 #[derive(Clone, Debug, Default)]
 pub struct ReadPaths {
