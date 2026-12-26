@@ -21,7 +21,7 @@ const ALL: readonly Trait[] = ["aa", "light", "contact", "finish", "edges", "ton
 /** What the drawn look stands on, in each theme. Its light has no room, as it paints flat colours. */
 const DRAWN_KEY = { colour: "#ffffff", strength: 1, from: [-0.6, 1, 0.3], soft: 1.5 } as const;
 const DARK_ROOM: Room = { up: "#000000", side: "#000000", down: "#000000", lamps: [] };
-const DOTS = { cell: 10, bold: 5, thin: [0.84, 1], thick: [0, 0], dots: true } as const;
+const DOTS = { cell: 10, bold: 5, thin: [0.84, 1], thick: [0, 0], as: "dots" } as const;
 export const DRAWN: Readonly<Record<Theme, Background>> = {
   dark: { id: "drawn", name: "Drawn", theme: "dark", back: "#1b1e26", desk: "#1b1e26", fade: 0, lines: { ...DOTS, colour: "#2d323e" }, key: DRAWN_KEY, room: DARK_ROOM, roomLight: 0, shade: 0.55 },
   light: { id: "drawn", name: "Drawn", theme: "light", back: "#f4efe4", desk: "#f4efe4", fade: 0, lines: { ...DOTS, colour: "#ded6c4" }, key: DRAWN_KEY, room: DARK_ROOM, roomLight: 0, shade: 0.2 },

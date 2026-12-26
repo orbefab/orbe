@@ -28,3 +28,13 @@ test("the page keeps the background a person picks, and passes over one it does 
   vi.resetModules();
   expect(BACKGROUNDS.map((each) => each.id)).toContain((await import("./backgrounds")).background().id);
 });
+
+test("one entry follows the device, and keeps its place in the switch", async () => {
+  const { BACKGROUNDS: all, background, setBackground, setDevice } = await import("./backgrounds");
+  setBackground("orbe");
+  setDevice("dark");
+  expect(background().theme).toBe("dark");
+  setDevice("light");
+  expect(background()).toMatchObject({ id: "orbe", theme: "light" });
+  for (const each of all) if (each.light !== undefined) expect([each.light.id, each.light.name]).toEqual([each.id, each.name]);
+});

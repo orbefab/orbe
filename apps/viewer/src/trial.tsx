@@ -1,21 +1,18 @@
-// A small switch between the looks, for trying them by hand.
-import { DRAWN, type LookId, setLook, useBackground, useLook } from "@orbe/viewer";
+// A small switch for trying the backgrounds by hand: a dark or a light device, and the project.
+import { DRAWN, setDevice, setLook, useBackground, useLook } from "@orbe/viewer";
 import { useEffect, useState } from "react";
 
-const LOOKS: readonly (readonly [LookId, string])[] = [
-  ["now", "Today"],
-  ["made", "New"],
-  ["drawn", "Drawn"],
-];
 const PROJECTS: readonly (readonly [string, string])[] = [
+  ["visitor-counter", "Visitor counter"],
   ["screen-led", "Breadboard, screen and LED"],
-  ["strip", "Stripboard"],
-  ["perf", "Perfboard"],
-  ["kicad", "KiCad board"],
-  ["servo", "Servo"],
+  ["knob-dial", "Knob"],
+  ["nano-max7219-scroll", "Wide text display"],
+  ["kicad", "Green board"],
 ];
 
 const params = () => new URLSearchParams(window.location.search);
+// The backgrounds belong to the new look, so this page opens in it.
+if (!params().has("look")) setLook({ id: "made" });
 
 /** Writes `name` in the address, and loads the page again when the scene itself changes. */
 function put(name: string, value: string, reload: boolean): void {
@@ -32,33 +29,25 @@ export function Trial() {
   const theme = look.id === "now" ? "dark" : look.id === "drawn" ? DRAWN[look.theme].theme : on.theme;
   const [open, setOpen] = useState(false);
   const block = params().get("block") ?? "screen-led";
-  const detail = params().get("parts") === "middle";
   useEffect(() => {
     document.documentElement.dataset.lookTheme = theme;
   }, [theme]);
   if (params().has("bare")) return null;
-  const pick = (id: LookId) => {
-    setLook({ id });
-    put("look", id, false);
+  const pick = (next: "dark" | "light") => {
+    setDevice(next);
+    put("theme", next, false);
   };
   return (
     <div className="trial" data-testid="trial">
       <div className="trial-row">
-        {LOOKS.map(([id, name]) => (
-          <button aria-pressed={look.id === id} key={id} onClick={() => pick(id)} type="button">
-            {name}
-          </button>
-        ))}
-        <button aria-expanded={open} aria-label="More choices" onClick={() => setOpen(!open)} type="button">
-          {open ? "Close" : "More"}
+        <button aria-pressed={theme === "dark"} onClick={() => pick("dark")} type="button">Dark</button>
+        <button aria-pressed={theme === "light"} onClick={() => pick("light")} type="button">Light</button>
+        <button aria-expanded={open} aria-label="Pick a project" onClick={() => setOpen(!open)} type="button">
+          {open ? "Close" : "Project"}
         </button>
       </div>
       {open ? (
         <div className="trial-more">
-          <div className="trial-row">
-            <button aria-pressed={!detail} onClick={() => put("parts", "today", true)} type="button">Parts as today</button>
-            <button aria-pressed={detail} onClick={() => put("parts", "middle", true)} type="button">With more detail</button>
-          </div>
           <select aria-label="Project" onChange={(event) => put("block", event.target.value, true)} value={block}>
             {PROJECTS.map(([id, name]) => (
               <option key={id} value={id}>{name}</option>
