@@ -13,10 +13,6 @@ use orbe_microchip::Cpu;
 const I: u8 = 1 << 7;
 const T: u8 = 1 << 6;
 const H: u8 = 1 << 5;
-const S: u8 = 1 << 4;
-const V: u8 = 1 << 3;
-const N: u8 = 1 << 2;
-const Z: u8 = 1 << 1;
 const C: u8 = 1 << 0;
 
 struct Flags {
@@ -37,10 +33,7 @@ fn pack(flags: Flags, incoming: u8) -> u8 {
         | u8::from(flags.n) << 2
         | u8::from(flags.z) << 1
         | u8::from(flags.c);
-    let touched = H | S | V | N | Z | C;
-    (incoming & flags.keep & !touched)
-        | (incoming & flags.keep & touched)
-        | (computed & !flags.keep)
+    (incoming & flags.keep) | (computed & !flags.keep)
 }
 
 fn add_model(rd: u8, rr: u8, cin: bool) -> (u8, bool, bool, bool) {

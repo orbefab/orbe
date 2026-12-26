@@ -286,7 +286,6 @@ fn an_output_toggle_on_int0_raises_int0() {
     cpu.load_words(&program);
     cpu.insns(3);
     assert_eq!(cpu.sreg() & 0x80, 0, "the output edge entered INT0");
-    assert_eq!(cpu.sreg() & 0x80, 0);
 }
 
 /// §13.2.4–§13.2.8. Each 328P group, and the masked-off pin does not set the flag.

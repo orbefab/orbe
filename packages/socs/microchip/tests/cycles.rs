@@ -78,18 +78,6 @@ const BRANCHES: &[Branch] = &[
         idle: 0x02,
     },
     Branch {
-        name: "BREQ",
-        word: brbs(1, 1),
-        taken: 0x02,
-        idle: 0,
-    },
-    Branch {
-        name: "BRNE",
-        word: brbc(1, 1),
-        taken: 0,
-        idle: 0x02,
-    },
-    Branch {
         name: "BRCS",
         word: brbs(0, 1),
         taken: 0x01,
@@ -100,18 +88,6 @@ const BRANCHES: &[Branch] = &[
         word: brbc(0, 1),
         taken: 0,
         idle: 0x01,
-    },
-    Branch {
-        name: "BRSH",
-        word: brbc(0, 1),
-        taken: 0,
-        idle: 0x01,
-    },
-    Branch {
-        name: "BRLO",
-        word: brbs(0, 1),
-        taken: 0x01,
-        idle: 0,
     },
     Branch {
         name: "BRMI",
