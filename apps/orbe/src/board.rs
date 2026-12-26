@@ -47,9 +47,11 @@ fn size(text: &str) -> Result<(usize, usize), String> {
 
 pub(crate) fn board(command: BoardCommand) -> ExitCode {
     let done = match command {
-        BoardCommand::Holes { size: (columns, rows), strips, out } => {
-            holes::board(columns, rows, strips).and_then(|board| write(&board, &out))
-        }
+        BoardCommand::Holes {
+            size: (columns, rows),
+            strips,
+            out,
+        } => holes::board(columns, rows, strips).and_then(|board| write(&board, &out)),
         BoardCommand::Read { file, out, scene } => read(&file, &out, scene.as_deref()),
         BoardCommand::List { scene } => {
             let scene = crate::scene_or_default(scene);
@@ -84,9 +86,14 @@ fn netlist(scene: &Path) -> Result<orbe_scene::Netlist, ExitCode> {
 }
 
 fn write(board: &Board, folder: &Path) -> Result<String, String> {
-    let id = folder.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let id = folder
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
     if !orbe_scene::is_id(id) {
-        return Err(format!("`{id}` is not a part id. Name the folder in kebab-case"));
+        return Err(format!(
+            "`{id}` is not a part id. Name the folder in kebab-case"
+        ));
     }
     let files = part::files(board, id);
     let put = |name: String, bytes: &[u8]| {
@@ -107,13 +114,20 @@ fn read(file: &Path, folder: &Path, scene: Option<&Path>) -> Result<String, Stri
     let mut said = write(&board, folder)?;
     said += &format!(
         "{} footprints, {} pads, {} nets of two pads or more, {} tracks, {} vias, {} filled areas\n",
-        board.prints.len(), board.pads.len(),
+        board.prints.len(),
+        board.pads.len(),
         board.strips.iter().filter(|s| s.len() > 1).count(),
-        board.tracks.len(), board.vias.len(), board.fills.len(),
+        board.tracks.len(),
+        board.vias.len(),
+        board.fills.len(),
     );
     for split in copper::splits(&board) {
         let pieces: Vec<String> = split.pieces.iter().map(|p| p.join(" ")).collect();
-        said += &format!("no copper joins all of {}: {}\n", split.net, pieces.join(" | "));
+        said += &format!(
+            "no copper joins all of {}: {}\n",
+            split.net,
+            pieces.join(" | ")
+        );
     }
     let mut known = 0;
     let mut lacks = Vec::new();
@@ -121,17 +135,30 @@ fn read(file: &Path, folder: &Path, scene: Option<&Path>) -> Result<String, Stri
         match guess::guess(&board, k) {
             guess::Guess::Part { .. } => known += 1,
             guess::Guess::Unknown => {
-                lacks.push(format!("  {}: {} on {}\n", print.name, print.value.replace('\n', " "), print.shape));
+                lacks.push(format!(
+                    "  {}: {} on {}\n",
+                    print.name,
+                    print.value.replace('\n', " "),
+                    print.shape
+                ));
             }
             guess::Guess::Nothing => {}
         }
     }
-    said += &format!("orbe has a part for {known} footprints and none it recognises for {}\n", lacks.len());
+    said += &format!(
+        "orbe has a part for {known} footprints and none it recognises for {}\n",
+        lacks.len()
+    );
     said.extend(lacks);
     if let Some(scene) = scene {
-        let part = folder.strip_prefix(scene.parent().unwrap_or(Path::new(""))).unwrap_or(folder);
-        std::fs::write(scene, guess::scene(&board, &format!("./{}", part.display())))
-            .map_err(|e| format!("{}: {e}", scene.display()))?;
+        let part = folder
+            .strip_prefix(scene.parent().unwrap_or(Path::new("")))
+            .unwrap_or(folder);
+        std::fs::write(
+            scene,
+            guess::scene(&board, &format!("./{}", part.display())),
+        )
+        .map_err(|e| format!("{}: {e}", scene.display()))?;
         said += &format!("wrote {}, a first draft to finish\n", scene.display());
     }
     Ok(said)
@@ -140,9 +167,17 @@ fn read(file: &Path, folder: &Path, scene: Option<&Path>) -> Result<String, Stri
 /// Each pin of the scene's own parts by the net it is on, less the boards they sit on.
 fn pins(netlist: &orbe_scene::Netlist) -> BTreeMap<String, String> {
     let holes = crate::hole_pins(netlist);
-    let boards: BTreeSet<&str> = holes.iter().filter_map(|h| Some(h.split_once('.')?.0)).collect();
+    let boards: BTreeSet<&str> = holes
+        .iter()
+        .filter_map(|h| Some(h.split_once('.')?.0))
+        .collect();
     let mut out = BTreeMap::new();
-    for part in netlist.refs.top.iter().filter(|part| !boards.contains(part.as_str())) {
+    for part in netlist
+        .refs
+        .top
+        .iter()
+        .filter(|part| !boards.contains(part.as_str()))
+    {
         for (pin, net) in &netlist.refs.parts[part].pins {
             let name = format!("{part}.{pin}");
             out.insert(name.clone(), net.clone().unwrap_or(name));
@@ -156,10 +191,15 @@ fn same(one: &Path, a: &orbe_scene::Netlist, other: &Path, b: &orbe_scene::Netli
     let mut out = String::new();
     for (from, to, file) in [(&a, &b, other), (&b, &a, one)] {
         let parts = |pins: &BTreeMap<String, String>| -> BTreeSet<String> {
-            pins.keys().filter_map(|p| Some(p.split_once('.')?.0.to_string())).collect()
+            pins.keys()
+                .filter_map(|p| Some(p.split_once('.')?.0.to_string()))
+                .collect()
         };
         for part in parts(from).difference(&parts(to)) {
-            out += &format!("only the other scene has `{part}`, not {}\n", file.display());
+            out += &format!(
+                "only the other scene has `{part}`, not {}\n",
+                file.display()
+            );
         }
         let mut nets: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (pin, net) in from.iter().filter(|(pin, _)| to.contains_key(*pin)) {

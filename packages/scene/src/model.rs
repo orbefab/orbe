@@ -1573,7 +1573,9 @@ fn decode_on(name: &str, placement: &Node, on: &Prop, out: &mut Findings) -> Opt
     }
     let turn_about_z = || {
         let angles = placement.get("rotate").and_then(Node::items);
-        let angle = angles.and_then(|angles| angles.get(2)).and_then(Node::number);
+        let angle = angles
+            .and_then(|angles| angles.get(2))
+            .and_then(Node::number);
         angle.unwrap_or(0.0)
     };
     if on.value.str().is_some() {

@@ -22,27 +22,40 @@ fn points(item: &Item) -> Vec<P> {
     let get = |name: &str| at(item.get(name));
     let around = |c: P, from: P, sweep: f64| -> Vec<P> {
         let r = far(c, from);
-        let start = (from[1] - c[1]).atan2(from[0] - c[0]);
+        let start = libm::atan2(from[1] - c[1], from[0] - c[0]);
         let steps = (sweep.abs() / std::f64::consts::PI * CURVE).ceil().max(1.0);
         (0..=steps as usize)
             .map(|k| start + sweep * k as f64 / steps)
-            .map(|a| [c[0] + r * a.cos(), c[1] + r * a.sin()])
+            .map(|a| [c[0] + r * libm::cos(a), c[1] + r * libm::sin(a)])
             .collect()
     };
-    let kind = item.head().trim_start_matches("gr_").trim_start_matches("fp_");
+    let kind = item
+        .head()
+        .trim_start_matches("gr_")
+        .trim_start_matches("fp_");
     let found = match kind {
         "line" | "segment" => get("start").zip(get("end")).map(|(a, b)| vec![a, b]),
         "rect" => get("start")
             .zip(get("end"))
             .map(|(a, b)| vec![a, [b[0], a[1]], b, [a[0], b[1]], a]),
-        "circle" => get("center").zip(get("end")).map(|(c, e)| around(c, e, std::f64::consts::TAU)),
+        "circle" => get("center")
+            .zip(get("end"))
+            .map(|(c, e)| around(c, e, std::f64::consts::TAU)),
         "arc" => match (get("start"), get("mid"), get("end")) {
             (Some(a), Some(m), Some(b)) => middle(a, m, b).map(|c| {
-                let angle = |p: P| (p[1] - c[1]).atan2(p[0] - c[0]);
+                let angle = |p: P| libm::atan2(p[1] - c[1], p[0] - c[0]);
                 let turn = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
                 let sweep = turn(angle(a), angle(b));
                 let passes = turn(angle(a), angle(m)) <= sweep;
-                around(c, a, if passes { sweep } else { sweep - std::f64::consts::TAU })
+                around(
+                    c,
+                    a,
+                    if passes {
+                        sweep
+                    } else {
+                        sweep - std::f64::consts::TAU
+                    },
+                )
             }),
             // Before version 6 `start` is the middle, and `angle` the sweep.
             (Some(c), None, Some(from)) => {
@@ -51,9 +64,9 @@ fn points(item: &Item) -> Vec<P> {
             }
             _ => None,
         },
-        "poly" | "polygon" | "filled_polygon" => {
-            item.get("pts").map(|pts| pts.all("xy").filter_map(|xy| at(Some(xy))).collect())
-        }
+        "poly" | "polygon" | "filled_polygon" => item
+            .get("pts")
+            .map(|pts| pts.all("xy").filter_map(|xy| at(Some(xy))).collect()),
         _ => None,
     };
     found.unwrap_or_default()
@@ -85,7 +98,8 @@ fn outline(mut pieces: Vec<Vec<P>>) -> Vec<P> {
         while far(run[0], run[run.len() - 1]) > MEETS {
             let end = run[run.len() - 1];
             let near = |p: &Vec<P>| far(p[0], end).min(far(p[p.len() - 1], end));
-            let next = (0..pieces.len()).min_by(|&a, &b| near(&pieces[a]).total_cmp(&near(&pieces[b])));
+            let next =
+                (0..pieces.len()).min_by(|&a, &b| near(&pieces[a]).total_cmp(&near(&pieces[b])));
             let Some(next) = next.filter(|&k| near(&pieces[k]) <= MEETS) else {
                 break;
             };
@@ -140,33 +154,56 @@ pub fn read(text: &str, title: &str) -> Result<Board, String> {
     if root.head() != "kicad_pcb" {
         return Err("this is no KiCad board file; name the .kicad_pcb".into());
     }
-    let names: BTreeMap<&str, &str> =
-        root.all("net").filter_map(|net| Some((net.text(0)?, net.text(1)?))).collect();
-    let layer = |item: &Item| item.get("layer").and_then(|l| l.text(0)).unwrap_or("").to_string();
+    let names: BTreeMap<&str, &str> = root
+        .all("net")
+        .filter_map(|net| Some((net.text(0)?, net.text(1)?)))
+        .collect();
+    let layer = |item: &Item| {
+        item.get("layer")
+            .and_then(|l| l.text(0))
+            .unwrap_or("")
+            .to_string()
+    };
     let number = |item: &Item, name: &str| item.get(name)?.numbers().first().copied();
     let width = |item: &Item| {
-        number(item, "width").or_else(|| number(item.get("stroke")?, "width")).unwrap_or(0.12)
+        number(item, "width")
+            .or_else(|| number(item.get("stroke")?, "width"))
+            .unwrap_or(0.12)
     };
-    let (mut pads, mut prints, mut drills, mut silk) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut pads, mut prints, mut drills, mut silk) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut edges: Vec<Vec<P>> = (root.items().iter())
         .filter(|item| item.head().starts_with("gr_") && layer(item) == "Edge.Cuts")
         .map(points)
         .filter(|run| run.len() > 1)
         .collect();
     let mut used: BTreeSet<String> = BTreeSet::new();
-    for item in root.items().iter().filter(|i| matches!(i.head(), "footprint" | "module")) {
+    for item in root
+        .items()
+        .iter()
+        .filter(|i| matches!(i.head(), "footprint" | "module"))
+    {
         let place = item.get("at").map(Item::numbers).unwrap_or_default();
         let (origin, angle) = match place[..] {
             [x, y] => ([x, y], 0.0),
             [x, y, a, ..] => ([x, y], a),
             _ => continue,
         };
-        let (s, c) = f64::to_radians(angle).sin_cos();
-        let put = |p: P| [origin[0] + p[0] * c + p[1] * s, origin[1] - p[0] * s + p[1] * c];
+        let (s, c) = libm::sincos(f64::to_radians(angle));
+        let put = |p: P| {
+            [
+                origin[0] + p[0] * c + p[1] * s,
+                origin[1] - p[0] * s + p[1] * c,
+            ]
+        };
         let text = |old: &str, new: &str| {
             let property = item.all("property").find(|p| p.text(0) == Some(new));
             let text = item.all("fp_text").find(|t| t.text(0) == Some(old));
-            property.or(text).and_then(|t| t.text(1)).unwrap_or("").to_string()
+            property
+                .or(text)
+                .and_then(|t| t.text(1))
+                .unwrap_or("")
+                .to_string()
         };
         let reference = text("reference", "Reference");
         let base = plain(&reference);
@@ -193,13 +230,20 @@ pub fn read(text: &str, title: &str) -> Result<Board, String> {
             }
         }
         for pad in item.all("pad") {
-            let Some(at) = at(pad.get("at")) else { continue };
-            let turned = pad.get("at").and_then(|at| at.numbers().get(2).copied()).unwrap_or(0.0);
+            let Some(at) = at(pad.get("at")) else {
+                continue;
+            };
+            let turned = pad
+                .get("at")
+                .and_then(|at| at.numbers().get(2).copied())
+                .unwrap_or(0.0);
             let size = match pad.get("size").map(Item::numbers).unwrap_or_default()[..] {
                 [w, h, ..] => [w, h],
                 _ => continue,
             };
-            let drill = pad.get("drill").and_then(|d| d.numbers().into_iter().reduce(f64::min));
+            let drill = pad
+                .get("drill")
+                .and_then(|d| d.numbers().into_iter().reduce(f64::min));
             let number = pad.text(0).unwrap_or("");
             if number.is_empty() || pad.text(1) == Some("np_thru_hole") {
                 drills.extend(drill.map(|d| (put(at), d)));
@@ -207,14 +251,25 @@ pub fn read(text: &str, title: &str) -> Result<Board, String> {
             }
             let layers: Vec<String> = (pad.get("layers").into_iter())
                 .flat_map(|l| l.items().iter().skip(1).filter_map(Item::word))
-                .filter_map(|l| l.strip_suffix(".Cu").map(|on| if on.contains(['*', '&']) { "*".into() } else { l.to_string() }))
+                .filter_map(|l| {
+                    l.strip_suffix(".Cu").map(|on| {
+                        if on.contains(['*', '&']) {
+                            "*".into()
+                        } else {
+                            l.to_string()
+                        }
+                    })
+                })
                 .collect();
             if layers.is_empty() {
                 continue; // Only paste or mask, as under a chip's middle.
             }
             pads.push(Pad {
                 print: Some(prints.len()),
-                name: format!("{name}_{}", plain(&format!("N{number}")).trim_start_matches('N')),
+                name: format!(
+                    "{name}_{}",
+                    plain(&format!("N{number}")).trim_start_matches('N')
+                ),
                 at: put(at),
                 size,
                 angle: turned,
@@ -225,19 +280,32 @@ pub fn read(text: &str, title: &str) -> Result<Board, String> {
                 drill,
                 layers,
                 net: net_of(pad, &names),
-                function: pad.get("pinfunction").and_then(|f| f.text(0)).map(str::to_string),
+                function: pad
+                    .get("pinfunction")
+                    .and_then(|f| f.text(0))
+                    .map(str::to_string),
             });
         }
         prints.push(Print {
             reference,
             name,
             value: text("value", "Value"),
-            shape: item.text(0).unwrap_or("").rsplit(':').next().unwrap_or("").to_string(),
+            shape: item
+                .text(0)
+                .unwrap_or("")
+                .rsplit(':')
+                .next()
+                .unwrap_or("")
+                .to_string(),
             under,
         });
     }
     let mut tracks = Vec::new();
-    for item in root.items().iter().filter(|i| matches!(i.head(), "segment" | "arc")) {
+    for item in root
+        .items()
+        .iter()
+        .filter(|i| matches!(i.head(), "segment" | "arc"))
+    {
         let run = points(item);
         tracks.extend(run.windows(2).map(|p| Track {
             from: p[0],
@@ -249,12 +317,19 @@ pub fn read(text: &str, title: &str) -> Result<Board, String> {
     }
     let mut vias: Vec<(P, f64, Option<String>)> = (root.all("via"))
         .filter_map(|via| {
-            Some((at(via.get("at"))?, *via.get("size")?.numbers().first()?, net_of(via, &names)))
+            Some((
+                at(via.get("at"))?,
+                *via.get("size")?.numbers().first()?,
+                net_of(via, &names),
+            ))
         })
         .collect();
     let mut fills = Vec::new();
     for zone in root.all("zone") {
-        let named = zone.get("net_name").and_then(|n| n.text(0)).filter(|n| !n.is_empty());
+        let named = zone
+            .get("net_name")
+            .and_then(|n| n.text(0))
+            .filter(|n| !n.is_empty());
         let net = named.map(str::to_string).or_else(|| net_of(zone, &names));
         for fill in zone.all("filled_polygon") {
             let own = layer(fill);
@@ -297,10 +372,16 @@ pub fn read(text: &str, title: &str) -> Result<Board, String> {
             }
         }
     }
-    let thickness = root.get("general").and_then(|g| number(g, "thickness")).unwrap_or(1.6);
+    let thickness = root
+        .get("general")
+        .and_then(|g| number(g, "thickness"))
+        .unwrap_or(1.6);
     Ok(Board {
         title: title.to_string(),
-        from: format!("{title}, a circuit board read from its KiCad file: {} footprints.", prints.len()),
+        from: format!(
+            "{title}, a circuit board read from its KiCad file: {} footprints.",
+            prints.len()
+        ),
         outline: edge,
         thickness,
         strips: nets.into_values().filter(|pads| pads.len() > 1).collect(),
@@ -311,6 +392,9 @@ pub fn read(text: &str, title: &str) -> Result<Board, String> {
         silk,
         drills,
         prints,
-        look: Look { body: "#1f5c3a", copper: "#2f7d50" },
+        look: Look {
+            body: "#1f5c3a",
+            copper: "#58a86c",
+        },
     })
 }

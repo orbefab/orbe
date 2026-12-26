@@ -30,6 +30,9 @@ pub enum View {
     Top,
     /// Level from the front, without perspective.
     Front,
+    /// Straight down on the scene turned over about its left to right line, to see what is
+    /// soldered under a board.
+    Under,
 }
 
 impl View {
@@ -38,6 +41,7 @@ impl View {
             View::Iso => "iso",
             View::Top => "top",
             View::Front => "front",
+            View::Under => "under",
         }
     }
 }
@@ -81,7 +85,7 @@ pub(crate) fn frame(view: View, boxes: &[Box3], width: usize, height: usize) -> 
     let (w, h) = (width as f64, height.max(1) as f64);
     let (uw, uh) = usable(w, h);
     match view {
-        View::Top => {
+        View::Top | View::Under => {
             let zoom =
                 (uw / (all.max.x - all.min.x).max(1.0)).min(uh / (all.max.z - all.min.z).max(1.0));
             Camera::new(

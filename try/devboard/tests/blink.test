@@ -1,9 +1,14 @@
 # The sketch blinks D1 on PB5, and the regulator's 5 V reaches the chip only with the repair wire.
+# The crystal has no model and nothing sits on the serial header, so three capacitors have an open end.
 open repaired.jsonc
 step 100ms
 expect @U1.VCC > 4.9V
 expect @U1.VCC < 5.1V
 expect @D1 lit
+expect @D2 lit
 expect serial contains "led=on"
 step 500ms
 expect @D1 off
+expect warning net.floating @C1.a
+expect warning net.floating @C2.a
+expect warning net.floating @C3.a

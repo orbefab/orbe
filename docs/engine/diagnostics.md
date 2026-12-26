@@ -1280,6 +1280,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `network.join` | `build_problem` |
 | `network.unreachable` | `build_problem` |
 | `scene.shorted` | `build_problem` |
+| `scene.footprint` | `build_problem` |
 | `scene.led_no_resistor` | `build_problem` |
 | `scene.no_model` | `orbe_limit` |
 | `scene.unplaced` | `lint` |

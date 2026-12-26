@@ -124,12 +124,12 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | `scene.unconnected` | A part's supply or ground pin has no wire, or its rail no source. Wire it. In lint alone, orbe found no way to one, a part has no wire, or a small part an open pin. |
 | `net.floating` | A net has no DC path to ground. Fix it when a part reads that net. |
 | `scene.unplaced` | A part has no `layout`, or `at` puts a leg in a hole it does not join. Seat it with `on`. |
-| `scene.shorted` | Two pins of one part share a strip. Turn the part a quarter turn. |
-| `scene.footprint` | A part does not match the pads it is soldered to: a leg ends off its pad, a pin sits on a pad the design calls something else, or a pad with copper is left empty. Check the part, turn it, or name each pin's pad in `on`. |
+| `scene.shorted` | Two pins of one part share a strip. Turn it 90 degrees. |
+| `scene.footprint` | A part misfits its pads. |
 | `scene.covered_hole` | A body covers the hole of a wire end or lead, or a wire names a leg in its hole. Use a free hole in that strip. |
-| `scene.idle_wire` | A wire joins what a strip already joins. Leave it out. |
-| `scene.overlap` | Two placed parts overlap. Move one so their bodies clear. |
-| `scene.part_file` | A part's files do not agree. Fix what it names. |
+| `scene.idle_wire` | A wire joins what a strip joins. Leave it out. |
+| `scene.overlap` | Two parts overlap. Move one. |
+| `scene.part_file` | A part's files disagree. Fix what it names. |
 
 A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `rating.supply_reversed` is a supply pin below ground. Swap its wires. `chip.input_level` is a driven input held between its guaranteed low and high. The part switches at the typical points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
 

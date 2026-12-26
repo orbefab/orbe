@@ -55,13 +55,21 @@ impl Pad {
                 (0..16)
                     .map(|k| {
                         let a = (f64::from(k) + 0.5) * std::f64::consts::TAU / 16.0;
-                        [r * a.cos() + dx * a.cos().signum(), r * a.sin() + dy * a.sin().signum()]
+                        [
+                            r * libm::cos(a) + dx * libm::cos(a).signum(),
+                            r * libm::sin(a) + dy * libm::sin(a).signum(),
+                        ]
                     })
                     .collect()
             }
         };
-        let (s, c) = self.angle.to_radians().sin_cos();
-        let turn = |p: P| [self.at[0] + p[0] * c - p[1] * s, self.at[1] + p[0] * s + p[1] * c];
+        let (s, c) = libm::sincos(self.angle.to_radians());
+        let turn = |p: P| {
+            [
+                self.at[0] + p[0] * c - p[1] * s,
+                self.at[1] + p[0] * s + p[1] * c,
+            ]
+        };
         local.into_iter().map(turn).collect()
     }
 }
@@ -126,7 +134,7 @@ pub struct Board {
 }
 
 pub(crate) fn far(a: P, b: P) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    libm::hypot(a[0] - b[0], a[1] - b[1])
 }
 
 /// How far `p` is from the segment `a` to `b`.

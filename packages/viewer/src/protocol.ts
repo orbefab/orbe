@@ -21,6 +21,8 @@ export interface Built {
   readonly instances: readonly BuiltInstance[];
   /** Each node that slides while a switch is closed, such as a button's plunger. */
   readonly slides: readonly BuiltSlide[];
+  /** The soldering on a hole board's copper side: joints, wires, bridges and cut strips. */
+  readonly solder?: readonly BuiltSolder[];
   /** Each node a param or a servo's horn turns, in the order a frame turns them, so two turns of
    * one node compose. */
   readonly turns: readonly BuiltTurn[];
@@ -69,6 +71,9 @@ export interface BuiltInstance {
   readonly printed?: boolean;
   /** Each node that shows a screen's glass. */
   readonly screens?: readonly BuiltScreen[];
+  /** Where its legs are cut below the board they are soldered to: nothing it draws reaches under
+   * this z of its own frame. */
+  readonly trim?: number;
   /** Why the part is not simulated, for hover. */
   readonly why?: string;
 }
@@ -98,6 +103,17 @@ export interface BuiltSlide {
   /** The index in `instances` of the instance whose body holds the node. */
   readonly instance: number;
   readonly node: string;
+}
+
+/** One mark of the soldering, in the viewer's world: a tube through its points, or a flat dome
+ * at its one point. */
+export interface BuiltSolder {
+  readonly colour: string;
+  /** How far a dome stands off the board, in mm. */
+  readonly height: number;
+  readonly metal: boolean;
+  readonly points: readonly Vec3[];
+  readonly radius: number;
 }
 
 /** A node that turns with a param or a servo's horn. */

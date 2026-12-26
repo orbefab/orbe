@@ -17,7 +17,8 @@ impl Mesh {
     fn face(&mut self, edge: &[P], z: f64, up: bool) {
         let base = self.pos.len() as u32;
         let n = if up { 1.0 } else { -1.0 };
-        self.pos.extend(edge.iter().map(|p| [p[0] as f32, p[1] as f32, z as f32]));
+        self.pos
+            .extend(edge.iter().map(|p| [p[0] as f32, p[1] as f32, z as f32]));
         self.nrm.extend(edge.iter().map(|_| [0.0, 0.0, n]));
         for [a, b, c] in triangles(edge) {
             let (b, c) = if up { (b, c) } else { (c, b) };
@@ -29,13 +30,18 @@ impl Mesh {
         for (k, a) in edge.iter().enumerate() {
             let b = edge[(k + 1) % edge.len()];
             let long = far(*a, b).max(1e-9);
-            let n = [((b[1] - a[1]) / long) as f32, ((a[0] - b[0]) / long) as f32, 0.0];
+            let n = [
+                ((b[1] - a[1]) / long) as f32,
+                ((a[0] - b[0]) / long) as f32,
+                0.0,
+            ];
             let base = self.pos.len() as u32;
             for (p, z) in [(*a, low), (b, low), (b, high), (*a, high)] {
                 self.pos.push([p[0] as f32, p[1] as f32, z as f32]);
                 self.nrm.push(n);
             }
-            self.idx.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            self.idx
+                .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         }
     }
 }
@@ -46,7 +52,9 @@ fn cross(a: P, b: P, c: P) -> f64 {
 
 /// The triangles of a simple polygon, by clipping ears. An edge that crosses itself gives fewer.
 fn triangles(edge: &[P]) -> Vec<[u32; 3]> {
-    let area: f64 = (1..edge.len().max(2) - 1).map(|k| cross(edge[0], edge[k], edge[k + 1])).sum();
+    let area: f64 = (1..edge.len().max(2) - 1)
+        .map(|k| cross(edge[0], edge[k], edge[k + 1]))
+        .sum();
     let mut left: Vec<usize> = (0..edge.len()).collect();
     if area < 0.0 {
         left.reverse();
@@ -91,7 +99,7 @@ fn capsule(t: &Track) -> Vec<P> {
         name: String::new(),
         at: [(t.from[0] + t.to[0]) / 2.0, (t.from[1] + t.to[1]) / 2.0],
         size: [long + t.width, t.width],
-        angle: dy.atan2(dx).to_degrees(),
+        angle: libm::atan2(dy, dx).to_degrees(),
         shape: Shape::Round,
         drill: None,
         layers: Vec::new(),
@@ -105,7 +113,7 @@ fn disc(at: P, wide: f64) -> Vec<P> {
     let half = wide / 2.0;
     (0..12)
         .map(|k| f64::from(k) * std::f64::consts::TAU / 12.0)
-        .map(|a| [at[0] + half * a.cos(), at[1] + half * a.sin()])
+        .map(|a| [at[0] + half * libm::cos(a), at[1] + half * libm::sin(a)])
         .collect()
 }
 
@@ -113,7 +121,11 @@ fn disc(at: P, wide: f64) -> Vec<P> {
 fn linear(hex: &str) -> [f64; 4] {
     let part = |k: usize| {
         let c = f64::from(u8::from_str_radix(&hex[k..k + 2], 16).unwrap_or(0)) / 255.0;
-        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            libm::pow((c + 0.055) / 1.055, 2.4)
+        }
     };
     [part(1), part(3), part(5), 1.0]
 }
@@ -122,8 +134,13 @@ fn linear(hex: &str) -> [f64; 4] {
 const LIFT: f64 = 0.04;
 
 pub fn glb(board: &Board) -> Vec<u8> {
-    let (mut body, mut copper, mut tin, mut dark, mut silk) =
-        (Mesh::default(), Mesh::default(), Mesh::default(), Mesh::default(), Mesh::default());
+    let (mut body, mut copper, mut tin, mut dark, mut silk) = (
+        Mesh::default(),
+        Mesh::default(),
+        Mesh::default(),
+        Mesh::default(),
+        Mesh::default(),
+    );
     let top = board.thickness;
     body.face(&board.outline, top, true);
     body.face(&board.outline, 0.0, false);
@@ -132,7 +149,11 @@ pub fn glb(board: &Board) -> Vec<u8> {
     for (side, up) in [("F", true), ("B", false)] {
         let layer = format!("{side}.Cu");
         let z = |lift: f64| if up { top + lift * LIFT } else { -lift * LIFT };
-        for fill in board.fills.iter().filter(|f| f.layer == layer && f.edge.len() > 2) {
+        for fill in board
+            .fills
+            .iter()
+            .filter(|f| f.layer == layer && f.edge.len() > 2)
+        {
             copper.face(&fill.edge, z(1.0), up);
         }
         for track in board.tracks.iter().filter(|t| t.layer == layer) {
@@ -155,7 +176,13 @@ pub fn glb(board: &Board) -> Vec<u8> {
     }
     let looks = [
         ("board", body, board.look.body, 0.0, 0.7),
-        ("copper", copper, board.look.copper, if hole_board { 0.6 } else { 0.0 }, 0.5),
+        (
+            "copper",
+            copper,
+            board.look.copper,
+            if hole_board { 0.6 } else { 0.0 },
+            0.5,
+        ),
         ("pads", tin, "#c8c3b4", 0.7, 0.35),
         ("silk", silk, "#f2f2ec", 0.0, 0.8),
         ("holes", dark, "#1a1714", 0.0, 0.9),
@@ -203,7 +230,8 @@ pub fn glb(board: &Board) -> Vec<u8> {
     }
     let children: Vec<usize> = (0..nodes.len()).collect();
     let half = std::f64::consts::FRAC_1_SQRT_2;
-    nodes.push(json!({ "name": "root", "rotation": [-half, 0.0, 0.0, half], "children": children }));
+    nodes
+        .push(json!({ "name": "root", "rotation": [-half, 0.0, 0.0, half], "children": children }));
     let head = json!({
         "asset": { "version": "2.0", "generator": "orbe-board" },
         "scene": 0, "scenes": [{ "nodes": [nodes.len() - 1] }],
@@ -235,7 +263,13 @@ mod tests {
         let edge = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [2.0, 1.0], [0.0, 3.0]];
         let area: f64 = triangles(&edge)
             .iter()
-            .map(|t| cross(edge[t[0] as usize], edge[t[1] as usize], edge[t[2] as usize]) / 2.0)
+            .map(|t| {
+                cross(
+                    edge[t[0] as usize],
+                    edge[t[1] as usize],
+                    edge[t[2] as usize],
+                ) / 2.0
+            })
             .sum();
         assert!((area - 8.0).abs() < 1e-9, "{area}");
     }

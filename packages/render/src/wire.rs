@@ -214,6 +214,80 @@ pub(crate) fn tube(points: &[V3], mat: Material) -> Mesh {
     }
 }
 
+fn plain(pos: Vec<[f32; 3]>, nrm: Vec<[f32; 3]>, idx: Vec<u32>, mat: Material) -> Mesh {
+    Mesh {
+        pos,
+        nrm,
+        uv: Vec::new(),
+        idx,
+        mat,
+        printed: false,
+        of: None,
+        wire: None,
+        casts: true,
+    }
+}
+
+/// A round bump `radius` wide and `height` tall about `at`, such as a solder joint.
+pub(crate) fn dome(at: V3, radius: f64, height: f64, mat: Material) -> Mesh {
+    const ROWS: u32 = 6;
+    const COLUMNS: u32 = 12;
+    let (mut pos, mut nrm, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    for row in 0..=ROWS {
+        let (s, c) = libm::sincos(f64::from(row) / f64::from(ROWS) * std::f64::consts::PI);
+        for column in 0..=COLUMNS {
+            let (sin, cos) =
+                libm::sincos(f64::from(column) / f64::from(COLUMNS) * std::f64::consts::TAU);
+            pos.push((at + v3(s * cos * radius, c * height, s * sin * radius)).f32());
+            nrm.push(
+                v3(s * cos / radius, c / height, s * sin / radius)
+                    .norm()
+                    .f32(),
+            );
+            if row < ROWS && column < COLUMNS {
+                let a = row * (COLUMNS + 1) + column;
+                let b = a + COLUMNS + 1;
+                idx.extend([a, a + 1, b, a + 1, b + 1, b]);
+            }
+        }
+    }
+    plain(pos, nrm, idx, mat)
+}
+
+/// A straight wire from point to point, round at each corner.
+pub(crate) fn straight(points: &[V3], radius: f64, mat: Material) -> Mesh {
+    let (mut pos, mut nrm, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    let mut join = |mesh: Mesh| {
+        let base = pos.len() as u32;
+        pos.extend(mesh.pos);
+        nrm.extend(mesh.nrm);
+        idx.extend(mesh.idx.into_iter().map(|i| i + base));
+    };
+    for pair in points.windows(2) {
+        let long = (pair[1] - pair[0]).len();
+        if long < 1e-6 {
+            continue;
+        }
+        let along = (pair[1] - pair[0]).norm();
+        let m = M4::translate(pair[0]).mul(&turn_between(v3(0.0, 1.0, 0.0), along));
+        let (mut pos, mut nrm, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+        for j in 0..=RADIAL as u32 {
+            let (s, c) = libm::sincos(f64::from(j) / RADIAL as f64 * std::f64::consts::TAU);
+            for y in [0.0, long] {
+                pos.push(m.point(v3(c * radius, y, s * radius)).f32());
+                nrm.push(m.dir(v3(c, 0.0, s)).f32());
+            }
+            if j < RADIAL as u32 {
+                let a = 2 * j;
+                idx.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]);
+            }
+        }
+        join(plain(pos, nrm, idx, mat.clone()));
+        join(dome(pair[1], radius, radius, mat.clone()));
+    }
+    plain(pos, nrm, idx, mat)
+}
+
 /// A female housing over the lead tip at `at`, whose lead points along `axis`.
 pub(crate) fn housing(at: V3, axis: V3, mat: Material) -> Mesh {
     let m = M4::translate(at + axis * (HOUSING / 2.0 - INSERT))

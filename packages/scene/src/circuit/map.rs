@@ -148,7 +148,11 @@ impl Circuit<'_> {
                 part.readings = self.readings(file.file);
                 part.margin.clone_from(&file.margin);
                 if let Some(board) = &file.holes {
-                    part.holes = board.strips.iter().flatten().cloned().collect();
+                    part.holes = if board.solder {
+                        file.pins.iter().map(|pin| pin.name.clone()).collect()
+                    } else {
+                        board.strips.iter().flatten().cloned().collect()
+                    };
                 }
                 let active = self.insts[inst].dropped.is_none() && self.built.contains_key(&inst);
                 let flat = self.insts[inst].flat();

@@ -954,6 +954,7 @@ version = "1.0.0"
 name = "orbe-board"
 version = "1.0.0"
 dependencies = [
+ "libm",
  "serde_json",
 ]
 

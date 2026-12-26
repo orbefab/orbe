@@ -1442,8 +1442,14 @@ impl<'p> Circuit<'p> {
             if let [Some(a), Some(b)] = ends[..] {
                 joins.push((a, b, wire));
                 // A bridge joins each pad it runs over too.
-                let pads = (wire.kind == "bridge").then(|| self.bridged(a, b)).flatten();
-                joins.extend(pads.iter().flat_map(|p| p.windows(2)).map(|p| (p[0], p[1], wire)));
+                let pads = (wire.kind == "bridge")
+                    .then(|| self.bridged(a, b))
+                    .flatten();
+                joins.extend(
+                    pads.iter()
+                        .flat_map(|p| p.windows(2))
+                        .map(|p| (p[0], p[1], wire)),
+                );
             }
         }
         self.report_doubled(&held, doubled);

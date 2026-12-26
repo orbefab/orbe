@@ -581,7 +581,7 @@ function undone(command: Command): Command | undefined {
   return undefined;
 }
 
-const KEYS = new Set(["t", "h", "f", "p", "escape"]);
+const KEYS = new Set(["t", "h", "f", "u", "p", "escape"]);
 /** What a person types into, whose letters are its own. A slider takes none. */
 const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]";
 
@@ -600,6 +600,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const [built, setBuilt] = useState<DrawnScene | null>(null);
   const [mode, setMode] = useState<CameraMode>("tilted");
   const [seeThrough, setSeeThrough] = useState(true);
+  const [under, setUnder] = useState(false);
   const frame = useRef<FrameMessage | null>(null);
   const ledPeak = useRef<number[]>([]);
   const screens = useRef<(ScreenImage | undefined)[]>([]);
@@ -843,6 +844,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       if (key === "t") setMode((current) => (current === "top" ? "tilted" : "top"));
       else if (key === "h") dispatch({ type: "sceneOnly", on: !deskNow.current.sceneOnly });
       else if (key === "f") pad.reframe();
+      else if (key === "u") setUnder((on) => !on);
       else if (key === "p") setProbing((on) => !on);
       else if (key === "escape") {
         if (preview !== null) setPreview(null);
@@ -922,7 +924,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     [onCreated],
   );
 
-  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough };
+  const soldered = scene?.built.instances.some((each) => each.trim !== undefined) ?? false;
+  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, soldered, under, setUnder };
   const seen: Seen = { ...gave, settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
@@ -975,6 +978,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
                 scene={scene}
                 screens={screens}
                 seeThrough={seeThrough}
+                under={under && soldered}
                 selected={desk.selected}
                 send={act}
                 used={used}

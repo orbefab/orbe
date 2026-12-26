@@ -621,7 +621,11 @@ impl Circuit<'_> {
         let shift = fit.shift;
         let through = holes.solder;
         let deepest = legs.iter().map(|l| -l.tip[2]).fold(0.0, f64::max);
-        let rise = if through { 0.0 } else { (deepest - holes.depth).max(0.0) };
+        let rise = if through {
+            0.0
+        } else {
+            (deepest - holes.depth).max(0.0)
+        };
         let local = [shift[0], shift[1], first_hole.at[2] + rise];
         let board_turn = rotation([0.0, 0.0, board_at.rotate[2]]);
         let moved = turn(&board_turn, local);

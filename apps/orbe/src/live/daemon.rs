@@ -369,6 +369,7 @@ impl Held {
                 RenderView::Iso => orbe_render::View::Iso,
                 RenderView::Top => orbe_render::View::Top,
                 RenderView::Front => orbe_render::View::Front,
+                RenderView::Under => orbe_render::View::Under,
             },
             focus: ask.focus.clone(),
             labels: match ask.labels {

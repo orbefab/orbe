@@ -24,7 +24,11 @@ pub(crate) fn run(a: &str, b: &str) -> Option<Vec<String>> {
     }
     let step = |k: u8| if to >= from { from + k } else { from - k };
     let count = from.abs_diff(to);
-    Some((0..=count).map(|k| format!("{}{ca}", step(k) as char)).collect())
+    Some(
+        (0..=count)
+            .map(|k| format!("{}{ca}", step(k) as char))
+            .collect(),
+    )
 }
 
 /// `"cuts": ["c12", "a8 to o8"]` as single holes, each with the text that names it.

@@ -40,6 +40,9 @@ pub(crate) struct Built {
     pub(crate) turns: Vec<BuiltTurn>,
     /// Each jumper the viewer draws.
     pub(crate) wires: Vec<BuiltWire>,
+    /// The soldering on a hole board's copper side: joints, wires, bridges and cut strips.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) solder: Vec<BuiltSolder>,
     /// In the viewer's world, one box per top-level instance that draws anything, then one per
     /// wire, for the camera, the lights and the floor.
     pub(crate) boxes: Vec<Bounds>,
@@ -68,6 +71,10 @@ pub(crate) struct BuiltInstance {
     /// The group's transform in the frame of what it hangs under, a 4x4 matrix in column order,
     /// as three's `Matrix4.elements`.
     pub(crate) matrix: [f64; 16],
+    /// Where its legs are cut below the board they are soldered to: nothing it draws reaches
+    /// under this z of its own frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) trim: Option<f64>,
     /// The part has a press control.
     pub(crate) pressable: bool,
     /// Why the part is not simulated, for hover.
@@ -220,6 +227,67 @@ pub(crate) struct BuiltWire {
     pub(crate) colour: String,
     /// The scene's names for its two ends, such as `bb.a12`, in the order of `ends`.
     pub(crate) between: [String; 2],
+}
+
+/// One mark of the soldering, in the viewer's world: a tube through its points, or a flat dome
+/// at its one point.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct BuiltSolder {
+    #[cfg_attr(test, schemars(schema_with = "vec3s"))]
+    pub(crate) points: Vec<V3>,
+    pub(crate) radius: f64,
+    /// How far a dome stands off the board, in mm.
+    pub(crate) height: f64,
+    pub(crate) colour: String,
+    pub(crate) metal: bool,
+}
+
+/// The marks of a view's soldering. Each wire hangs a little lower than the one before, so two
+/// that cross stay apart.
+fn soldering(all: &[orbe_scene::Solder]) -> Vec<BuiltSolder> {
+    const TIN: &str = "#c9ccd1";
+    let world = |p: [f64; 3], down: f64| -> V3 { [p[0], p[2] - down, -p[1]] };
+    let dome = |p: [f64; 3], radius: f64, height: f64, colour: &str| BuiltSolder {
+        points: vec![world(p, 0.0)],
+        radius,
+        height,
+        colour: colour.into(),
+        metal: colour == TIN,
+    };
+    let mut out = Vec::new();
+    let mut hung = 0;
+    for mark in all {
+        match mark.kind {
+            "cut" => out.extend(mark.points.iter().map(|&p| dome(p, 1.25, 0.2, "#6b5230"))),
+            "bridge" => out.push(BuiltSolder {
+                points: mark.points.iter().map(|&p| world(p, 0.4)).collect(),
+                radius: 0.75,
+                height: 0.0,
+                colour: TIN.into(),
+                metal: true,
+            }),
+            "wire" => {
+                let down = 1.8 + 1.1 * f64::from(hung % 4);
+                hung += 1;
+                let (Some(&a), Some(&b)) = (mark.points.first(), mark.points.last()) else {
+                    continue;
+                };
+                out.push(BuiltSolder {
+                    points: vec![world(a, 0.0), world(a, down), world(b, down), world(b, 0.0)],
+                    radius: 0.6,
+                    height: 0.0,
+                    colour: mark.color.clone().unwrap_or_else(|| "#2f6fd0".into()),
+                    metal: false,
+                });
+            }
+            _ => {}
+        }
+        if mark.kind != "cut" {
+            out.extend(mark.points.iter().map(|&p| dome(p, 1.0, 0.8, TIN)));
+        }
+    }
+    out
 }
 
 /// A lead's tip and the unit direction the lead points, out of its part.
@@ -747,6 +815,7 @@ impl<'v> Builder<'v> {
                 node: None,
             }),
             matrix: matrix.0,
+            trim: instance.trim,
             pressable,
             why: instance.not_simulated.clone(),
             error: None,
@@ -1089,7 +1158,10 @@ impl<'v> Builder<'v> {
         let mut solid: Vec<Aabb> = Vec::new();
         for &index in &tops {
             let at = world.mul(&self.frame(index));
-            let area = self.box_of(index, &at, &|k| is_top(k));
+            let mut area = self.box_of(index, &at, &|k| is_top(k));
+            if let Some(trim) = self.groups[index].instance.trim {
+                area.min[1] = area.min[1].max(at.point([0.0, 0.0, trim])[1]);
+            }
             if !area.is_empty() {
                 boxes.push(Bounds::of(&area));
             }
@@ -1124,6 +1196,7 @@ impl<'v> Builder<'v> {
             instances: self.out,
             slides,
             turns,
+            solder: soldering(&view.solder),
             wires,
             boxes,
             errors: self.errors,

@@ -114,6 +114,9 @@ pub fn render(input: &Input, options: &Options) -> Result<Picture, String> {
         .map(|(url, bytes)| (url.clone(), model::read(bytes)))
         .collect();
     let mut drawn = draw::draw(input.scene, input.frame, &models);
+    if options.view == View::Under {
+        drawn.turn_over();
+    }
     let focus = match &options.focus {
         None => None,
         Some(want) => {

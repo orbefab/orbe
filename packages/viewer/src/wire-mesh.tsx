@@ -1,7 +1,7 @@
 // Adapted from maker-sandbox (MIT, Copyright 2026 Alwurts).
 import { useEffect, useMemo } from "react";
-import { BackSide, BoxGeometry, CatmullRomCurve3, MeshStandardMaterial, Quaternion, TubeGeometry, Vector3 } from "three";
-import type { DrawnWire } from "./draw";
+import { BackSide, BoxGeometry, CatmullRomCurve3, MeshStandardMaterial, Quaternion, SphereGeometry, TubeGeometry, Vector3 } from "three";
+import type { DrawnSolder, DrawnWire } from "./draw";
 import type { Vec3, WireEnd } from "./protocol";
 
 const WIRE_RADIUS_MM = 0.5;
@@ -51,5 +51,22 @@ export function WireMesh({ wire }: { wire: DrawnWire }) {
       <Housing end={wire.ends[0]} />
       <Housing end={wire.ends[1]} />
     </group>
+  );
+}
+
+/** A wire, a bridge, a joint or a cut on a hole board's copper side. */
+export function SolderMesh({ mark }: { mark: DrawnSolder }) {
+  const [first] = mark.points;
+  const dome = mark.points.length === 1;
+  const geometry = useMemo(() => {
+    if (dome) return new SphereGeometry(1, 14, 8);
+    const curve = new CatmullRomCurve3(mark.points.map((point) => new Vector3(...point)), false, "catmullrom", 0);
+    return new TubeGeometry(curve, Math.max(mark.points.length * 6, 8), mark.radius, 8, false);
+  }, [mark, dome]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <mesh castShadow geometry={geometry} position={dome ? first : [0, 0, 0]} receiveShadow scale={dome ? [mark.radius, mark.height, mark.radius] : 1}>
+      <meshStandardMaterial color={mark.colour} metalness={mark.metal ? 0.7 : 0} roughness={mark.metal ? 0.3 : 0.5} shadowSide={BackSide} />
+    </mesh>
   );
 }

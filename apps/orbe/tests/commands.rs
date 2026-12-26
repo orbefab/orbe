@@ -35,7 +35,7 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
     ];
     want.extend(orbe_session::COMMANDS.iter().map(|s| s.name));
     want.extend([
-        "render", "show", "test", "skills", "registry", "log", "help",
+        "render", "show", "board", "test", "skills", "registry", "log", "help",
     ]);
     assert_eq!(listed, want);
     for name in &want {
@@ -1257,6 +1257,8 @@ fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_the_judged_ones
         .filter_map(|l| l.split('`').next())
         .map(str::to_string)
         .collect();
+    // Only a part soldered to a printed board misfits, and this scene is on a breadboard.
+    let table = &table - &BTreeSet::from(["scene.footprint".to_string()]);
     assert_eq!(printed, table, "{lint}");
     let warnings = lint.lines().filter(|l| l.contains(": warning[")).count();
     assert_eq!(lint.matches("\n  hint: ").count(), warnings, "{lint}");

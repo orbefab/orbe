@@ -12,7 +12,10 @@ pub fn board(columns: usize, rows: usize, strips: bool) -> Result<Board, String>
     }
     let middle = |n: usize| (n as f64 - 1.0) / 2.0;
     let at = |column: usize, row: usize| -> P {
-        [(column as f64 - middle(columns)) * PITCH, (row as f64 - middle(rows)) * PITCH]
+        [
+            (column as f64 - middle(columns)) * PITCH,
+            (row as f64 - middle(rows)) * PITCH,
+        ]
     };
     let name = |column: usize, row: usize| format!("{}{}", (b'a' + row as u8) as char, column + 1);
     let mut pads = Vec::new();
@@ -40,12 +43,21 @@ pub fn board(columns: usize, rows: usize, strips: bool) -> Result<Board, String>
         layer: "B.Cu".into(),
         net: None,
     };
-    let (w, h) = ((columns as f64 + 1.0) * PITCH / 2.0, (rows as f64 + 1.0) * PITCH / 2.0);
+    let (w, h) = (
+        (columns as f64 + 1.0) * PITCH / 2.0,
+        (rows as f64 + 1.0) * PITCH / 2.0,
+    );
     // A tick beside every fifth column and row, on both sides, to count by.
     let mut silk = Vec::new();
     for side in ["F", "B"] {
         let mut tick = |from: P, to: P| {
-            silk.push(Track { from, to, width: 0.3, layer: side.into(), net: None });
+            silk.push(Track {
+                from,
+                to,
+                width: 0.3,
+                layer: side.into(),
+                net: None,
+            });
         };
         for column in (4..columns).step_by(5) {
             let x = at(column, 0)[0];
@@ -62,15 +74,27 @@ pub fn board(columns: usize, rows: usize, strips: bool) -> Result<Board, String>
     Ok(Board {
         title: format!("{kind}, {columns} by {rows} holes"),
         from: if strips {
-            format!("{kind} on 2.54 mm: rows a to {} are copper strips along columns 1 to {columns}. A scene cuts a strip with `cuts`.", name(0, rows - 1).trim_end_matches('1'))
+            format!(
+                "{kind} on 2.54 mm: rows a to {} are copper strips along columns 1 to {columns}. A scene cuts a strip with `cuts`.",
+                name(0, rows - 1).trim_end_matches('1')
+            )
         } else {
-            format!("{kind} on 2.54 mm: rows a to {} by columns 1 to {columns}, each hole with a pad of its own on the underside.", name(0, rows - 1).trim_end_matches('1'))
+            format!(
+                "{kind} on 2.54 mm: rows a to {} by columns 1 to {columns}, each hole with a pad of its own on the underside.",
+                name(0, rows - 1).trim_end_matches('1')
+            )
         },
         outline: vec![[-w, -h], [w, -h], [w, h], [-w, h]],
         thickness: 1.6,
-        tracks: if strips { (0..rows).map(run).collect() } else { Vec::new() },
+        tracks: if strips {
+            (0..rows).map(run).collect()
+        } else {
+            Vec::new()
+        },
         strips: if strips {
-            (0..rows).map(|row| (0..columns).map(|column| name(column, row)).collect()).collect()
+            (0..rows)
+                .map(|row| (0..columns).map(|column| name(column, row)).collect())
+                .collect()
         } else {
             Vec::new()
         },
@@ -80,6 +104,9 @@ pub fn board(columns: usize, rows: usize, strips: bool) -> Result<Board, String>
         silk,
         drills: Vec::new(),
         prints: Vec::new(),
-        look: Look { body: "#b98a4b", copper: "#c9783a" },
+        look: Look {
+            body: "#b98a4b",
+            copper: "#c9783a",
+        },
     })
 }

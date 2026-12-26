@@ -286,6 +286,53 @@ export interface DrawnWire {
   readonly colour: string;
 }
 
+export interface DrawnSolder {
+  readonly points: readonly Vec3[];
+  readonly radius: number;
+  readonly height: number;
+  readonly colour: string;
+  readonly metal: boolean;
+}
+
+/** Cuts the legs of `body`, a part's own model, at `trim` in its group's frame, by moving every
+ * point below there up to it. The geometry is the instance's own from then on. */
+function trimLegs(body: Object3D, trim: number): void {
+  body.updateMatrixWorld(true);
+  const point = new Vector3();
+  const back = new Matrix4();
+  body.traverse((mesh) => {
+    if (!(mesh instanceof Mesh)) return;
+    mesh.geometry.boundingBox ?? mesh.geometry.computeBoundingBox();
+    if (new Box3().copy(mesh.geometry.boundingBox as Box3).applyMatrix4(mesh.matrixWorld).min.z >= trim) return;
+    mesh.geometry = mesh.geometry.clone();
+    back.copy(mesh.matrixWorld).invert();
+    const at = mesh.geometry.getAttribute("position");
+    for (let index = 0; index < at.count; index += 1) {
+      point.fromBufferAttribute(at, index).applyMatrix4(mesh.matrixWorld);
+      if (point.z >= trim) continue;
+      point.setZ(trim).applyMatrix4(back);
+      at.setXYZ(index, point.x, point.y, point.z);
+    }
+    mesh.geometry.computeBoundingBox();
+    mesh.geometry.computeBoundingSphere();
+  });
+}
+
+/** Turns the whole scene over about its left to right line, as a hand turns a board to solder it:
+ * the columns keep their order, and what was at the back comes to the front. */
+function turnOver(boxes: readonly Box[]) {
+  const all = new Box3();
+  for (const { min, max } of boxes) all.union(new Box3(new Vector3(...min), new Vector3(...max)));
+  const [y, z] = all.isEmpty() ? [0, 0] : [all.min.y + all.max.y, all.min.z + all.max.z];
+  const point = (p: Vec3): Vec3 => [p[0], y - p[1], z - p[2]];
+  return {
+    matrix: new Matrix4().makeRotationX(Math.PI).setPosition(0, y, z),
+    point,
+    end: ({ at, axis }: WireEnd): WireEnd => ({ at: point(at), axis: [axis[0], -axis[1], -axis[2]] }),
+    box: ({ min, max }: Box): Box => ({ min: [min[0], y - max[1], z - max[2]], max: [max[0], y - min[1], z - min[2]] }),
+  };
+}
+
 export interface DrawnScene {
   /** In the viewer's world. */
   readonly root: Group;
@@ -299,6 +346,8 @@ export interface DrawnScene {
   /** Each node a drag tilts, by two of `turns`. */
   readonly sticks: readonly StickBinding[];
   readonly wires: readonly DrawnWire[];
+  /** What is soldered or cut on a hole board's copper side. */
+  readonly solder: readonly DrawnSolder[];
   /** One box per top-level instance that draws, and per wire, in the viewer's world. */
   readonly boxes: readonly Box[];
   /** One line per instance or wire the viewer could not draw as the scene says, each
@@ -437,7 +486,7 @@ function pushedUnder(node: Object3D, axis: Vector3, owner: Object3D): Ref | unde
 
 /** Draws the built scene of `scene` from the parts' loaded models, each model URL's body or
  * why it could not be read. */
-export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group | Error>): DrawnScene {
+export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group | Error>, under = false): DrawnScene {
   const { built } = scene;
   const errors: string[] = [...(built.errors ?? [])];
   for (const warning of built.warnings ?? []) console.warn(warning);
@@ -474,6 +523,7 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
         body = (template as Group).clone(true);
       }
     }
+    if (body !== undefined && instance.trim !== undefined) trimLegs(body, instance.trim);
     if (body !== undefined) group.add(body);
     bodies.push(error === undefined ? body : undefined);
     tag(
@@ -499,6 +549,8 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
       root.add(group);
     } else node.add(group);
   }
+  const over = under ? turnOver(built.boxes) : undefined;
+  if (over !== undefined) root.applyMatrix4(over.matrix);
   root.updateMatrixWorld(true);
 
   const nodeOf = (index: number, name: string): Object3D | undefined => bodies[index]?.getObjectByName(name);
@@ -584,8 +636,13 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
     turns,
     dials,
     sticks,
-    wires: built.wires.map(({ points, ends: [from, to], colour }) => ({ points, ends: [from as WireEnd, to as WireEnd], colour })),
-    boxes: built.boxes,
+    wires: built.wires.map(({ points, ends: [from, to], colour }) => ({
+      points: over === undefined ? points : points.map(over.point),
+      ends: over === undefined ? [from as WireEnd, to as WireEnd] : [over.end(from as WireEnd), over.end(to as WireEnd)],
+      colour,
+    })),
+    solder: (built.solder ?? []).map((mark) => (over === undefined ? mark : { ...mark, points: mark.points.map(over.point) })),
+    boxes: over === undefined ? built.boxes : built.boxes.map(over.box),
     errors,
     materials: drawing.materials,
     printed: drawing.printed,

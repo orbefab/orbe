@@ -525,7 +525,8 @@ fn shorted(s: &Scope, out: &mut Findings) {
                     and_list(&shown.iter().map(String::as_str).collect::<Vec<_>>())
                 ),
                 if s.circuit.solders(board_id) {
-                    "cut the strip between them, with \"cuts\" on the board, or turn the part".into()
+                    "cut the strip between them, with \"cuts\" on the board, or turn the part"
+                        .into()
                 } else {
                     seated.parted.clone().unwrap_or_default()
                 },

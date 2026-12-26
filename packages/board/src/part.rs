@@ -20,12 +20,19 @@ pub fn files(board: &Board, id: &str) -> Files {
     let mut anchors = Vec::new();
     for (k, pad) in board.pads.iter().enumerate() {
         let lead = k + 1;
-        pins.entry(&pad.name).or_insert((k, Vec::new())).1.push(lead);
+        pins.entry(&pad.name)
+            .or_insert((k, Vec::new()))
+            .1
+            .push(lead);
         let under = match pad.print {
             Some(print) => board.prints[print].under,
             None => false,
         };
-        let (z, up) = if under { (0.0, -1.0) } else { (board.thickness, 1.0) };
+        let (z, up) = if under {
+            (0.0, -1.0)
+        } else {
+            (board.thickness, 1.0)
+        };
         let mm = |v: f64| (v * 1e4).round() / 1e4;
         anchors.push(json!({ "lead": lead, "at": [mm(pad.at[0]), mm(pad.at[1]), z], "axis": [0, 0, up], "kind": "socket" }));
     }
@@ -44,21 +51,30 @@ pub fn files(board: &Board, id: &str) -> Files {
     line("  \"joins_only\": true,".into());
     line("  \"pins\": {".into());
     let row = |name: &str| -> String {
-        let hole = name.find(|c: char| c.is_ascii_digit()).unwrap_or(name.len());
-        name.rsplit_once('_').map_or(&name[..hole], |(print, _)| print).to_string()
+        let hole = name
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(name.len());
+        name.rsplit_once('_')
+            .map_or(&name[..hole], |(print, _)| print)
+            .to_string()
     };
     let mut order: Vec<(&str, &(usize, Vec<usize>))> = pins.iter().map(|(n, l)| (*n, l)).collect();
     order.sort_by_key(|(_, (first, _))| *first);
     for group in order.chunk_by(|a, b| row(a.0) == row(b.0)) {
-        let each = group.iter().map(|(name, (_, leads))| format!("{}: {}", json!(name), json!(leads)));
+        let each = group
+            .iter()
+            .map(|(name, (_, leads))| format!("{}: {}", json!(name), json!(leads)));
         line(format!("    {},", each.collect::<Vec<_>>().join(", ")));
     }
     line("  },".into());
     line("  \"holes\": {".into());
     line("    \"solder\": true,".into());
     line(format!("    \"depth\": {},", board.thickness));
-    let named: BTreeMap<&str, &str> =
-        board.pads.iter().filter_map(|p| Some((p.name.as_str(), p.function.as_deref()?))).collect();
+    let named: BTreeMap<&str, &str> = board
+        .pads
+        .iter()
+        .filter_map(|p| Some((p.name.as_str(), p.function.as_deref()?)))
+        .collect();
     if !named.is_empty() {
         line("    // What the design calls each pad.".into());
         line(format!("    \"functions\": {},", json!(named)));

@@ -48,7 +48,7 @@ test("each chip opens its card, reads pressed while it is open, and counts what 
 });
 
 function view(more: Partial<ViewProps> = {}): ViewProps {
-  return { mode: "tilted", setMode: vi.fn(), pad: createCameraPad(), desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), ...more };
+  return { mode: "tilted", setMode: vi.fn(), pad: createCameraPad(), desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), soldered: false, under: false, setUnder: vi.fn(), ...more };
 }
 
 function menu(props: Partial<Parameters<typeof MoreMenu>[0]> = {}) {

@@ -37,7 +37,7 @@ import type { ScreenBinding } from "./screen";
 import { applyRoom, roomTexture, StageFloor, StageLights, StageRoom } from "./stage";
 import type { StageTheme } from "./stage-theme";
 import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
-import { WireMesh } from "./wire-mesh";
+import { SolderMesh, WireMesh } from "./wire-mesh";
 
 /** The outline of what the pointer is over, thin and grey so the part's own colours still read. */
 const HOVER = "#8d939c";
@@ -287,6 +287,7 @@ export function SceneView({
   probing,
   outlines,
   seeThrough,
+  under,
   onPick,
   claim,
   marked,
@@ -313,6 +314,8 @@ export function SceneView({
   outlines: boolean;
   /** Printed parts, such as a case, draw see-through, else solid. */
   seeThrough: boolean;
+  /** The board lies turned over, copper side up. */
+  under: boolean;
   onPick: (pick: Pick) => void;
   /** Set while a finger drags a part, touches a glass or holds a press, so the page does not
    * scroll under it and no gesture hint shows. */
@@ -342,8 +345,8 @@ export function SceneView({
         }
       })
     );
-    return drawScene(scene, models);
-  }, [gltfs, scene, urls]);
+    return drawScene(scene, models, under);
+  }, [gltfs, scene, under, urls]);
   // Before the frame that first draws it, so the camera frames that frame.
   useLayoutEffect(() => onBuilt(built), [built, onBuilt]);
   useEffect(() => () => disposeDrawn(built), [built]);
@@ -875,6 +878,9 @@ export function SceneView({
       <group name="stage-wires">
         {built.wires.map((wire, index) => (
           <WireMesh key={index} wire={wire} />
+        ))}
+        {built.solder.map((mark, index) => (
+          <SolderMesh key={index} mark={mark} />
         ))}
       </group>
       <StageFloor boxes={built.boxes} colours={colours} />

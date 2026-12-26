@@ -46,7 +46,9 @@ fn touch(a: &Piece, b: &Piece) -> bool {
         (Pad(a), Pad(b)) => {
             let shared = a.layers.iter().any(|l| l == "*" || b.on(l)) || b.on("*");
             let edge = b.edge(CLOSE);
-            shared && (a.edge(0.0).into_iter().any(|p| inside(p, &edge)) || inside(b.at, &a.edge(CLOSE)))
+            shared
+                && (a.edge(0.0).into_iter().any(|p| inside(p, &edge))
+                    || inside(b.at, &a.edge(CLOSE)))
         }
         (Pad(pad), Fill(fill)) => {
             let edge = pad.edge(CLOSE);
@@ -88,7 +90,10 @@ pub fn splits(board: &Board) -> Vec<Split> {
             for b in a + 1..pieces.len() {
                 if group[a] != group[b] && touch(&pieces[a], &pieces[b]) {
                     let (from, to) = (group[b], group[a]);
-                    group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
+                    group
+                        .iter_mut()
+                        .filter(|g| **g == from)
+                        .for_each(|g| *g = to);
                 }
             }
         }
@@ -99,7 +104,10 @@ pub fn splits(board: &Board) -> Vec<Split> {
             }
         }
         if by.len() > 1 {
-            out.push(Split { net: net.to_string(), pieces: by.into_values().collect() });
+            out.push(Split {
+                net: net.to_string(),
+                pieces: by.into_values().collect(),
+            });
         }
     }
     out

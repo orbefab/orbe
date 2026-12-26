@@ -76,7 +76,7 @@ fn pose(leads: &[[f64; 2]], pads: &[[f64; 2]], given: f64) -> (f64, [f64; 2]) {
         dot += px * qx + py * qy;
         cross += px * qy - py * qx;
     }
-    let angle = if dot.hypot(cross) < 1e-6 {
+    let angle = if libm::hypot(dot, cross) < 1e-6 {
         given.to_radians()
     } else {
         libm::atan2(cross, dot)
@@ -190,7 +190,10 @@ impl Circuit<'_> {
             if !matches!(wire.kind, "under" | "bridge") {
                 continue;
             }
-            let keys = wire.ends.each_ref().map(|r| self.lookup(ROOT, r).ok().flatten());
+            let keys = wire
+                .ends
+                .each_ref()
+                .map(|r| self.lookup(ROOT, r).ok().flatten());
             let [Some(a), Some(b)] = keys else { continue };
             let on = [a, b].map(|key| self.joint(key));
             if let Some(k) = on.iter().position(Option::is_none) {
@@ -222,7 +225,9 @@ impl Circuit<'_> {
             return self.solders(self.pins[key].inst).then_some(key);
         }
         let filled = self.filled_by(key);
-        filled.into_iter().find(|&hole| self.solders(self.pins[hole].inst))
+        filled
+            .into_iter()
+            .find(|&hole| self.solders(self.pins[hole].inst))
     }
 
     /// Every pad a bridge from `a` to `b` covers.
@@ -253,6 +258,17 @@ impl Circuit<'_> {
         let board = self.insts[ROOT].children.get(board_name).copied();
         let place = |tree: &Value| placement(&tree["layout"][board_name.as_str()]);
         let board_at = place(&self.tree(trees, self.project.scene.file));
+        // A breadboard's part names one pin and its hole.
+        let holes = board.and_then(|b| self.part(b)?.holes.as_ref());
+        if holes.is_some_and(|holes| !holes.solder) {
+            self.out.push(
+                Code::Layout,
+                plug.span,
+                "`on` names one pin and the hole its leg goes into".to_string(),
+                "write \"on\": { \"<pin>\": \"<board>.<hole>\" }".to_string(),
+            );
+            return None;
+        }
         let (Some(board), Some(board_at)) = (board.filter(|&b| self.solders(b)), board_at) else {
             self.out.push(
                 Code::Layout,
@@ -336,7 +352,10 @@ impl Circuit<'_> {
         };
         let far = |pad: &Pad, at: [f64; 2]| libm::hypot(pad.at[0] - at[0], pad.at[1] - at[1]);
         let nearest = |name: &str, at: [f64; 2]| {
-            (of(name).into_iter().min_by(|a, b| far(a, at).total_cmp(&far(b, at)))).expect("a pad found above")
+            (of(name)
+                .into_iter()
+                .min_by(|a, b| far(a, at).total_cmp(&far(b, at))))
+            .expect("a pad found above")
         };
         for _ in 0..3 {
             let (from, to): (Vec<_>, Vec<_>) = (wanted.iter())
@@ -399,7 +418,10 @@ impl Circuit<'_> {
                 self.out.push(
                     Code::Layout,
                     plug.span,
-                    format!("`{}` meets pad {board_name}.{name}, which `{holder}` already holds", lead.shown),
+                    format!(
+                        "`{}` meets pad {board_name}.{name}, which `{holder}` already holds",
+                        lead.shown
+                    ),
                     "a footprint takes one part".into(),
                 );
                 return None;
@@ -421,7 +443,9 @@ impl Circuit<'_> {
                 let print = pad.name.rsplit_once('_').map_or("", |(print, _)| print);
                 footprints.contains(print)
                     && !wanted.iter().any(|(_, name)| *name == pad.name)
-                    && strips.iter().any(|strip| strip.len() > 1 && strip.contains(&pad.name))
+                    && strips
+                        .iter()
+                        .any(|strip| strip.len() > 1 && strip.contains(&pad.name))
             })
             .map(|pad| pad.name.as_str())
             .collect();
@@ -431,7 +455,11 @@ impl Circuit<'_> {
                 "check that this is the part the board was drawn for".to_string(),
             ));
         }
-        let z = if under { 0.0 } else { nearest(&wanted[0].1, [0.0; 2]).at[2] };
+        let z = if under {
+            0.0
+        } else {
+            nearest(&wanted[0].1, [0.0; 2]).at[2]
+        };
         let turned = rotation([0.0, 0.0, board_at.rotate[2]]);
         let moved = turn(&turned, [shift[0], shift[1], z]);
         let whole = compose(&turned, &rotation([0.0, 0.0, angle]));
@@ -450,8 +478,11 @@ impl Circuit<'_> {
     /// Board `inst` is a printed one, whose copper joins what its design means to join.
     pub(super) fn printed(&self, inst: usize) -> bool {
         self.solders(inst)
-            && (self.part(inst))
-                .is_some_and(|p| p.pins.iter().all(|p| crate::facts::row_column(&p.name).is_none()))
+            && (self.part(inst)).is_some_and(|p| {
+                p.pins
+                    .iter()
+                    .all(|p| crate::facts::row_column(&p.name).is_none())
+            })
     }
 
     /// Every place of every pad of board `inst`, in its frame.
@@ -480,8 +511,13 @@ impl Circuit<'_> {
     /// Where a seated part's own legs are trimmed, in its frame, on a board they go through.
     pub(super) fn trim(&self, inst: usize) -> Option<f64> {
         let contact = self.seated.get(&inst)?.contacts.first()?;
-        let part = self.part(contact.board).filter(|_| self.solders(contact.board))?;
-        let top = self.holes(contact.board, part).first().map(|hole| hole.at[2])?;
+        let part = self
+            .part(contact.board)
+            .filter(|_| self.solders(contact.board))?;
+        let top = self
+            .holes(contact.board, part)
+            .first()
+            .map(|hole| hole.at[2])?;
         Some(-(top + STUB_MM))
     }
 
@@ -494,8 +530,20 @@ impl Circuit<'_> {
             let mouth = self.placed_at(key, &mut cache).first().copied()?;
             let inst = self.pins[key].inst;
             let part = self.part(inst)?;
-            let top = self.holes(inst, part).iter().map(|h| h.at[2]).fold(0.0, f64::max);
-            Some([mouth[0], mouth[1], if mouth[2] < top { mouth[2] } else { mouth[2] - top }])
+            let top = self
+                .holes(inst, part)
+                .iter()
+                .map(|h| h.at[2])
+                .fold(0.0, f64::max);
+            Some([
+                mouth[0],
+                mouth[1],
+                if mouth[2] < top {
+                    mouth[2]
+                } else {
+                    mouth[2] - top
+                },
+            ])
         };
         for instance in &scene.comp.parts {
             let Some(&inst) = self.insts[ROOT].children.get(&instance.name) else {
@@ -542,7 +590,11 @@ impl Circuit<'_> {
                 continue;
             }
             out.push(Solder {
-                kind: if wire.kind == "under" { "wire" } else { "bridge" },
+                kind: if wire.kind == "under" {
+                    "wire"
+                } else {
+                    "bridge"
+                },
                 points: keys.iter().filter_map(|&key| below(key)).collect(),
                 holes: keys.iter().map(|&key| self.hole_label(key)).collect(),
                 ends: wire.ends.iter().map(|end| end.text.clone()).collect(),
@@ -562,7 +614,10 @@ impl Circuit<'_> {
         if !matches!(wire.kind, "under" | "bridge") {
             return Vec::new();
         }
-        let keys = wire.ends.each_ref().map(|r| self.lookup(ROOT, r).ok().flatten());
+        let keys = wire
+            .ends
+            .each_ref()
+            .map(|r| self.lookup(ROOT, r).ok().flatten());
         let [Some(a), Some(b)] = keys else {
             return Vec::new();
         };
@@ -570,8 +625,14 @@ impl Circuit<'_> {
             return self.bridged(a, b).unwrap_or_default();
         }
         let [a, b] = [a, b].map(|key| {
-            let holes = if self.pins[key].hole { vec![key] } else { self.filled_by(key) };
-            let places = holes.into_iter().filter_map(|hole| Some((hole, below(hole)?)));
+            let holes = if self.pins[key].hole {
+                vec![key]
+            } else {
+                self.filled_by(key)
+            };
+            let places = holes
+                .into_iter()
+                .filter_map(|hole| Some((hole, below(hole)?)));
             places.collect::<Vec<_>>()
         });
         let apart = |p: [f64; 3], q: [f64; 3]| libm::hypot(p[0] - q[0], p[1] - q[1]);
@@ -581,11 +642,40 @@ impl Circuit<'_> {
     }
 }
 
-/// The soldering of a scene as a maker works through it, side by side with the board: the cuts,
-/// each part's legs by hole, then what runs under the board.
+/// Holes named one by one as runs along a row or a column, such as `c8 to q8`.
+fn runs(holes: &[&str]) -> Vec<String> {
+    let mut out: Vec<(&str, &str)> = Vec::new();
+    for &hole in holes {
+        let next = |last: &str| crate::solder::run(last, hole).is_some_and(|run| run.len() == 2);
+        match out.last_mut() {
+            Some((from, last))
+                if next(last) && (from == last || crate::solder::run(from, hole).is_some()) =>
+            {
+                *last = hole;
+            }
+            _ => out.push((hole, hole)),
+        }
+    }
+    let show = |(a, b): (&str, &str)| {
+        if a == b {
+            a.into()
+        } else {
+            format!("{a} to {b}")
+        }
+    };
+    out.into_iter().map(show).collect()
+}
+
+/// What a person cuts and solders, in the order they do it, from a scene's boards.
 pub fn solder_list(netlist: &super::Netlist) -> String {
-    let marks = &netlist.view.solder;
-    let of = |kind: &str| marks.iter().filter(|m| m.kind == kind).collect::<Vec<_>>();
+    use crate::facts::row_column;
+    let view = &netlist.view;
+    let of = |kind: &str| {
+        view.solder
+            .iter()
+            .filter(|m| m.kind == kind)
+            .collect::<Vec<_>>()
+    };
     let mut out = String::new();
     let mut section = |title: &str, lines: Vec<String>| {
         if !lines.is_empty() {
@@ -593,22 +683,96 @@ pub fn solder_list(netlist: &super::Netlist) -> String {
             lines.iter().for_each(|line| out += &format!("  {line}\n"));
         }
     };
-    let cuts: Vec<String> = of("cut").iter().map(|m| m.holes[0].clone()).collect();
+    let boards: BTreeSet<&str> = netlist
+        .seats
+        .iter()
+        .map(|seat| seat.board.as_str())
+        .collect();
+    let hole_board = |board: &str| {
+        netlist
+            .seats
+            .iter()
+            .any(|s| s.board == board && row_column(&s.hole).is_some())
+    };
+    section(
+        "Hold the board",
+        (boards.iter().filter(|b| hole_board(b)))
+            .map(|b| format!("{b}: parts' side up, row a is at the bottom and column 1 on the left. Turn it over front to back to cut and solder: column 1 stays left and row a is at the top"))
+            .collect(),
+    );
+    let cuts: Vec<&str> = of("cut").iter().map(|m| m.holes[0].as_str()).collect();
+    let bare = |hole: &str| hole.rsplit('.').next().unwrap_or(hole).to_string();
+    let cuts: Vec<String> = cuts.iter().map(|hole| bare(hole)).collect();
     section(
         "Cut the copper at these holes, before any part goes in",
-        cuts.chunks(12).map(|row| row.join(" ")).collect(),
+        runs(&cuts.iter().map(String::as_str).collect::<Vec<_>>()),
     );
-    let mut parts: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for seat in &netlist.seats {
-        let part = seat.pin.split('.').next().unwrap_or("");
-        let pin = seat.pin.split_once('.').map_or("", |(_, pin)| pin);
-        parts.entry(part).or_default().push(format!("{pin} {}", seat.hole));
+    let mut parts = Vec::new();
+    for instance in &view.instances {
+        let mut legs: Vec<(&str, &str)> = (netlist.seats.iter())
+            .filter_map(|s| {
+                Some((
+                    s.pin.strip_prefix(&instance.name)?.strip_prefix('.')?,
+                    s.hole.as_str(),
+                ))
+            })
+            .collect();
+        if legs.is_empty() {
+            continue;
+        }
+        let values: String = [("resistance", "ohm"), ("capacitance", "F")]
+            .iter()
+            .filter_map(|(key, unit)| Some((instance.params.get(*key)?.as_f64()?, unit)))
+            .map(|(value, unit)| format!(", {}", crate::si_amount(value, unit)))
+            .collect();
+        // A part with many legs is placed by the ones at its corners.
+        let all = legs.len();
+        let place = |hole: &str| row_column(hole).map(|(row, column)| (row.to_string(), column));
+        if all > 8
+            && let Some(places) = legs.iter().map(|l| place(l.1)).collect::<Option<Vec<_>>>()
+        {
+            let rows = (
+                places.iter().map(|p| &p.0).min(),
+                places.iter().map(|p| &p.0).max(),
+            );
+            let columns = (
+                places.iter().map(|p| p.1).min(),
+                places.iter().map(|p| p.1).max(),
+            );
+            let corner = |p: &(String, u32)| {
+                [rows.0, rows.1].contains(&Some(&p.0))
+                    && [columns.0, columns.1].contains(&Some(p.1))
+            };
+            let keep: Vec<bool> = places.iter().map(corner).collect();
+            let mut keep = keep.iter();
+            legs.retain(|_| *keep.next().unwrap_or(&true));
+        }
+        let shown: Vec<String> = legs
+            .iter()
+            .map(|(pin, hole)| format!("{pin} {hole}"))
+            .collect();
+        let rest = if legs.len() < all {
+            format!(", {all} legs in all")
+        } else {
+            String::new()
+        };
+        parts.push(format!(
+            "{} ({}{values}): {}{rest}",
+            instance.name,
+            instance.part,
+            shown.join(", ")
+        ));
     }
-    section(
-        "Put in and solder each part, by its legs' holes",
-        parts.iter().map(|(part, legs)| format!("{part}: {}", legs.join(", "))).collect(),
-    );
-    let line = |m: &&Solder| format!("{} ({} to {})", m.ends.join(" to "), m.holes[0], m.holes[m.holes.len() - 1]);
+    section("Put in and solder each part, by its legs' holes", parts);
+    let line = |m: &&Solder| {
+        format!(
+            "{} to {}: {} to {}",
+            bare(&m.holes[0]),
+            bare(&m.holes[m.holes.len() - 1]),
+            m.ends[0],
+            m.ends[1]
+        )
+    };
     section(
         "Join neighbouring pads with solder or bare wire",
         of("bridge").iter().map(line).collect(),
@@ -619,7 +783,10 @@ pub fn solder_list(netlist: &super::Netlist) -> String {
     };
     section(
         "Solder these insulated wires on the copper side",
-        of("wire").iter().map(|m| format!("{}, about {:.0} mm", line(m), mm(m) + 10.0)).collect(),
+        of("wire")
+            .iter()
+            .map(|m| format!("{}, about {:.0} mm", line(m), mm(m) + 10.0))
+            .collect(),
     );
     out
 }

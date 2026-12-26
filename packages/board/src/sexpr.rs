@@ -46,7 +46,11 @@ impl Item {
 
     /// The numbers after the head.
     pub fn numbers(&self) -> Vec<f64> {
-        self.items().iter().skip(1).filter_map(Item::number).collect()
+        self.items()
+            .iter()
+            .skip(1)
+            .filter_map(Item::number)
+            .collect()
     }
 }
 
@@ -84,7 +88,9 @@ pub fn parse(text: &str) -> Result<Item, String> {
                 let ends = |c: char| c.is_whitespace() || matches!(c, '(' | ')' | '"');
                 while chars.next_if(|&(_, c)| !ends(c)).is_some() {}
                 let end = chars.peek().map_or(text.len(), |&(end, _)| end);
-                open.last_mut().expect("a list").push(Item::Word(text[at..end].into()));
+                open.last_mut()
+                    .expect("a list")
+                    .push(Item::Word(text[at..end].into()));
             }
         }
     }

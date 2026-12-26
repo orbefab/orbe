@@ -25,6 +25,8 @@ pub enum RenderView {
     Iso,
     Top,
     Front,
+    /// From the top, with the board turned over to its copper side.
+    Under,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, clap::ValueEnum)]
