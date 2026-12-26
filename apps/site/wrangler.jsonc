@@ -4,7 +4,8 @@
 // dist/client, which scripts/site.sh builds, are mounted at /orbe. A request under /orbe is an
 // asset, so the Worker does not see it. The build bundles redirect.js and writes
 // dist/orbefab_embedded/wrangler.json from this file. Its assets are dist/client.
-// Registry paths run the Worker first. A 200 for r/files/<sha256> can keep for a year.
+// Registry paths run the Worker first. A 200 for r/files/<sha256> can keep for a year, and has a
+// type Cloudflare compresses.
 // A name@version.json record revalidates, and a path that contains @ is read as the
 // percent-encoded asset.
 {
