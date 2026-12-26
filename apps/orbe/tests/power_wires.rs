@@ -231,6 +231,78 @@ fn a_rail_with_no_source_at_all_is_a_problem() {
     );
 }
 
+/// Modules on a supply wire that nothing feeds are no supply to each other. Each says so before
+/// anything else, however many there are, and whatever else is on the wire.
+#[test]
+fn modules_whose_joined_supply_nothing_feeds_are_a_problem() {
+    let bus = |module: &str| {
+        format!(
+            r#"["nano.A4", "{module}.SDA"], ["nano.A5", "{module}.SCL"], ["nano.GND", "{module}.GND"]"#
+        )
+    };
+    let two = r#", "m": { "type": "oled-ssd1306-128x64" }, "n": { "type": "gy-521" }"#;
+    let joined = format!(r#"{}, {}, ["m.VCC", "n.VCC"]"#, bus("m"), bus("n"));
+    let on = |parts: &str, wires: &str| {
+        nano(
+            true,
+            &format!("{two}{parts}"),
+            &format!("{joined}, {wires}"),
+        )
+    };
+    let button = nano(
+        true,
+        &format!(r#"{two}, "k": {{ "type": "tactile-switch-6mm" }}"#),
+        &format!(
+            r#"{}, {}, ["m.VCC", "k.a"], ["k.b", "n.VCC"]"#,
+            bus("m"),
+            bus("n")
+        ),
+    );
+    let relay = block(
+        "nano-relay-led",
+        &[(r##"["bb.W20", "bb.Y20", { "color": "#d12b2b" }],"##, "")],
+    );
+    let cases = [
+        (nano(true, two, &joined), &["m.VCC", "n.VCC"][..]),
+        (uno(true, two, &joined), &["m.VCC", "n.VCC"]),
+        (
+            on(
+                r#", "o": { "type": "gy-bmp280" }"#,
+                &format!(r#"{}, ["n.VCC", "o.VCC"]"#, bus("o")),
+            ),
+            &["m.VCC", "n.VCC", "o.VCC"],
+        ),
+        (
+            on(
+                r#", "u": { "type": "tmp36" }"#,
+                r#"["u.VS", "m.VCC"], ["u.GND", "nano.GND"], ["u.VOUT", "nano.A0"]"#,
+            ),
+            &["m.VCC", "n.VCC", "u.VS"],
+        ),
+        (
+            on(
+                r#", "c": { "type": "capacitor-electrolytic-radial", "capacitance": "10u" }"#,
+                r#"["c.pos", "m.VCC"], ["c.neg", "nano.GND"]"#,
+            ),
+            &["m.VCC", "n.VCC"],
+        ),
+        (button, &["m.VCC", "n.VCC"]),
+        (relay, &["relay.VCC"]),
+    ];
+    for (dir, pins) in cases {
+        let found = problems(&dir);
+        for (line, pin) in found.iter().zip(pins) {
+            let want =
+                format!("scene.unconnected: `{pin}` is wired, and no supply reaches that wire");
+            assert_eq!(*line, want, "{found:#?}");
+        }
+        assert!(found.len() >= pins.len(), "{found:#?}");
+    }
+    // One wire from 5V, and nothing is missing.
+    let fed = on("", r#"["nano.5V", "m.VCC"]"#);
+    assert!(problems(&fed).is_empty());
+}
+
 /// What orbe reads from the wiring alone may be wrong, so it fails no test. `orbe check` warns
 /// and counts no build problem, and the verdict states it.
 #[test]
@@ -238,14 +310,6 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
     let bmp = r#", "u": { "type": "gy-bmp280" }"#;
     let i2c = r#"["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#;
     let cases = [
-        // The rail both modules share has no wire to the board.
-        (
-            block(
-                "nano-relay-led",
-                &[(r##"["bb.W20", "bb.Y20", { "color": "#d12b2b" }],"##, "")],
-            ),
-            "orbe finds no supply within 1 kohm of `relay.VCC`",
-        ),
         // The pull-up from the sensors' supply to their data line feeds nothing.
         (
             block(
