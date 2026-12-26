@@ -325,27 +325,42 @@ fn along(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-/// The impulses that hold every row, by sweeps until none moves.
+/// The impulses that hold every row: the loops exactly, and the bounded rows by sweeps until
+/// none moves, each sweep with the loops held.
 fn impulses(rows: &[Row], answers: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
-    let between: Vec<Vec<f64>> = (rows.iter())
+    let mut between: Vec<Vec<f64>> = (rows.iter())
         .map(|row| answers.iter().map(|answer| along(&row.j, answer)).collect())
         .collect();
-    let wanted: Vec<f64> = rows
+    let mut wanted: Vec<f64> = rows
         .iter()
         .map(|row| row.target - along(&row.j, v))
         .collect();
     let mut hits = vec![0.0; rows.len()];
+    // The loops' rows come last.
+    let bounded = (rows.iter())
+        .position(|row| matches!(row.bound, Bound::Free))
+        .unwrap_or(rows.len());
+    let loops = held(&between, bounded);
+    let by_loops: Vec<Vec<f64>> = (0..bounded)
+        .map(|i| solve(&loops, &between[i][bounded..]))
+        .collect();
+    for i in 0..bounded {
+        wanted[i] -= along(&by_loops[i], &wanted[bounded..]);
+        for k in 0..bounded {
+            between[i][k] -= along(&by_loops[i], &between[k][bounded..]);
+        }
+    }
     for _ in 0..MOST_SWEEPS {
         let (mut moved, mut most) = (0.0_f64, 0.0_f64);
-        for (i, row) in rows.iter().enumerate() {
-            // A row nothing can move, such as a flat loop's sideways one.
+        for (i, row) in rows[..bounded].iter().enumerate() {
+            // A row nothing can move.
             if between[i][i] < 1e-12 {
                 continue;
             }
-            let short = wanted[i] - along(&between[i], &hits);
+            let short = wanted[i] - along(&between[i][..bounded], &hits[..bounded]);
             let free = hits[i] + short / between[i][i];
             let hit = match row.bound {
-                Bound::Free => free,
+                Bound::Free => unreachable!("the loops are held apart"),
                 Bound::Push => free.max(0.0),
                 Bound::Within(most) => free.clamp(-most, most),
                 Bound::Share { mu, of } => free.clamp(-mu * hits[of], mu * hits[of]),
@@ -358,7 +373,28 @@ fn impulses(rows: &[Row], answers: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
             break;
         }
     }
+    let left: Vec<f64> = (bounded..rows.len())
+        .map(|i| wanted[i] - along(&between[i][..bounded], &hits[..bounded]))
+        .collect();
+    hits.splice(bounded.., solve(&loops, &left));
     hits
+}
+
+/// The factor of the loops' own block. A direction no joint can give, such as a flat loop's
+/// sideways one, gets a pivot of its own and no impulse worth the name.
+fn held(between: &[Vec<f64>], bounded: usize) -> Vec<Vec<f64>> {
+    let mut block: Vec<Vec<f64>> = (between[bounded..].iter())
+        .map(|row| row[bounded..].to_vec())
+        .collect();
+    let most = (0..block.len()).fold(0.0_f64, |most, i| most.max(block[i][i]));
+    for i in 0..block.len() {
+        block[i][i] += if block[i][i] < 1e-9 * most {
+            most
+        } else {
+            1e-10 * most
+        };
+    }
+    factor(block)
 }
 
 impl Solver for Own {

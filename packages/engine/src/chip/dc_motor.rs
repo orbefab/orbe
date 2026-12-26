@@ -88,7 +88,8 @@ pub struct DcMotor {
     /// Volt, greater than 0. `|V(a) - V(b)|` above it warns `rating.voltage`. `None` when the
     /// part states none.
     pub max_voltage: Option<Value>,
-    /// Radians per second of a shaft the build's pieces turn. `None` for a shaft of its own.
+    /// How fast the build's pieces speed the shaft up, in rad/s². `None` for a shaft of its own,
+    /// which the winding turns against its friction.
     pub turned: Option<f64>,
 }
 
@@ -97,10 +98,6 @@ impl DcMotor {
 
     /// The capacitance that stands for the rotor's inertia, farad.
     pub(crate) fn inertia_farad(&self) -> f64 {
-        if self.turned.is_some() {
-            // Too little to weigh on a step, and it keeps the inertia's row in the system.
-            return 1e-18;
-        }
         self.inertia.si.get() / (self.k() * self.k())
     }
 
@@ -276,9 +273,10 @@ impl Kind for DcMotor {
         stamp.branch_row(emf, b, SOURCE_BRANCH, 0.0, 1.0, 0.0);
         let source = Node::Row(stamp.layout.branch_row(stamp.part, SOURCE_BRANCH));
         stamp.add(source, shaft, -1.0);
-        if let Some(rad_s) = self.turned {
-            stamp.conductance(shaft, Node::Ground, 1.0);
-            stamp.current(Node::Ground, shaft, self.k() * rad_s);
+        if let Some(rad_s2) = self.turned {
+            // This current into the inertia is a straight ramp of the speed, so nothing jumps.
+            let amps = self.inertia_farad() * self.k() * rad_s2;
+            stamp.current(Node::Ground, shaft, amps);
         } else {
             stamp.add(shaft, source, -1.0);
         }

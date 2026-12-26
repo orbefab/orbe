@@ -1,0 +1,15 @@
+open
+step 500ms
+expect @chassis.x < 1mm
+press @btn
+step 50ms
+release @btn
+step 450ms
+expect @chassis.x > 300mm
+expect @motor.i < 60mA
+# On the 10 degree ramp the pack pushes 265 g uphill, so the current rises to about 100 mA.
+step 1500ms
+expect @chassis.z > 200mm
+expect @motor.i > 95mA
+expect @motor.i < 108mA
+expect no diagnostics

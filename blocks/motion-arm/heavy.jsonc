@@ -1,0 +1,38 @@
+// The same arm with twice the load, more than the servo can lift, on a 100 mm arm. A press asks for
+// 60 degrees above level, and the arm hangs below it.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/arm.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "btn": { "type": "tactile-switch-6mm" },
+    "servo": { "type": "servo-sg90" },
+    "post": { "type": "./post" },
+    "arm": { "type": "./arm" },
+    "load": { "type": "./load-200" },
+  },
+  "layout": {
+    "bb": { "at": [-60, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "btn": { "on": { "a": "bb.f22" }, "rotate": [0, 0, 90] }, // a in column 22, b in 20
+    "post": { "at": [40, 60, 0] },
+    "servo": { "mount": "post.servo" },
+    "arm": { "mount": "servo.horn", "at": [0, 0, 31] }, // the horn turns it, and level is 90 degrees
+    "load": { "mount": "arm.tip", "turns": { "friction": 0.2 } }, // swings from the tip
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
+    ["bb.a20", "bb.X20", { "color": "#161616" }], // btn.b to GND
+    ["bb.j11", "bb.j22"], // D2 to btn.a
+    ["bb.W25", "bb.Y25", { "color": "#d12b2b" }],
+    ["bb.X25", "bb.Z25", { "color": "#161616" }],
+    ["bb.Z7", "servo.GND", { "color": "#161616" }],
+    ["bb.Y5", "servo.VCC", { "color": "#d12b2b" }],
+    ["bb.j4", "servo.SIGNAL", { "color": "#f28c1c" }], // D9
+  ],
+  "motion": {},
+}

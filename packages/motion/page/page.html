@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Builds that move</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.45 system-ui, sans-serif; color: #1b2129; background: #f6f7f9; }
+  body { max-width: 1000px; margin: 0 auto; padding: 20px 20px 40px; }
+  h1 { font-size: 24px; margin: 0 0 12px; }
+  button { font: inherit; color: inherit; background: #fff; border: 1px solid #c5cbd4; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #7aa7e8; outline-offset: 1px; }
+  button[aria-pressed="true"] { background: #1b2129; border-color: #1b2129; color: #fff; }
+  .row, #picks div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #picks { display: flex; flex-wrap: wrap; gap: 10px 28px; margin-top: 14px; }
+  #picks span { color: #59636f; }
+  #say { margin: 12px 0; min-height: 1.45em; }
+  canvas { display: block; width: 100%; aspect-ratio: 16/9; border-radius: 10px; background: #dfe4ea; cursor: grab; touch-action: none; }
+  #push { background: #c8372d; border-color: #a52a21; color: #fff; font-weight: 600; padding: 12px 34px; user-select: none; touch-action: none; }
+  #push.down { background: #8f221a; transform: translateY(1px); }
+  #reads { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+  #reads div { min-width: 118px; }
+  #reads span { display: block; font-size: 13px; color: #59636f; }
+  #reads b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  #warn { margin: 14px 0 0; color: #9a2b12; min-height: 2.9em; }
+  #time { color: #59636f; font-size: 13px; margin: 6px 0 14px; font-variant-numeric: tabular-nums; }
+</style>
+<h1>Builds that move</h1>
+<div class="row">
+  <button type="button" data-build="arm">Arm</button>
+  <button type="button" data-build="lid">Lid</button>
+  <button type="button" data-build="cart">Cart</button>
+</div>
+<p id="say">Loading the simulator…</p>
+<canvas id="view" width="960" height="540" aria-label="The build, drawn as it moves. Drag to look around."></canvas>
+<p id="time">&nbsp;</p>
+<div class="row" style="gap: 28px">
+  <button type="button" id="push">Press the button</button>
+  <div id="reads"></div>
+  <button type="button" id="again">Start again</button>
+</div>
+<p id="warn" role="status"></p>
+<div id="picks"></div>
+<!--data-->
+</html>

@@ -49,7 +49,7 @@ pub enum Out {
         amps: f64,
         stalled: bool,
     },
-    /// The motor's own shaft speed.
+    /// The speed the motor's own shaft has at the next tick.
     Motor {
         rad_s: f64,
     },
@@ -175,10 +175,10 @@ impl Rig {
                         stalled: self.stuck[k] >= STALLED_S,
                     },
                     DriveKind::Motor { ratio, .. } => {
-                        // The circuit holds one speed until the next tick, so it gets the speed
-                        // the shaft will have halfway there.
+                        // The circuit takes this tick's current now, so it runs one tick ahead:
+                        // it gets the speed the shaft will have at the next one.
                         let speed = ratio * v;
-                        let ahead = speed + 0.5 * (speed - self.speed[k]);
+                        let ahead = speed + (speed - self.speed[k]);
                         self.speed[k] = speed;
                         Out::Motor { rad_s: ahead }
                     }

@@ -103,12 +103,12 @@ impl Netlist {
         self.motion.as_ref()
     }
 
-    /// Holds motor `id`'s shaft at `rad_s`, whose own inertia and friction are then the pieces'.
-    pub(crate) fn turn_motor(&mut self, id: PartId, rad_s: f64) {
+    /// Speeds motor `id`'s shaft up by `rad_s2`. Its inertia and friction are then the pieces'.
+    pub(crate) fn turn_motor(&mut self, id: PartId, rad_s2: f64) {
         let Model::DcMotor(motor) = &mut self.parts[id.index()].model else {
             unreachable!("a turned part is a motor");
         };
-        motor.turned = Some(rad_s);
+        motor.turned = Some(rad_s2);
     }
 
     /// Whether a part's design leaves `net` open, so `net.floating` leaves it out.

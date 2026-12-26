@@ -1,0 +1,16 @@
+# Level, the 100 g load hangs at the tip and the servo holds it a little above its 90 degrees.
+open
+step 500ms
+expect @arm.turn > 0deg
+expect @arm.turn < 3deg
+press @btn
+step 50ms
+release @btn
+step 1500ms
+expect @arm.turn > 56deg
+expect @arm.turn < 61deg
+# The load swings free, so it hangs straight under the tip, 87 mm higher than before.
+expect @load.z > 210mm
+expect @load.z < 220mm
+# At power-on the arm sags until the sketch sends its first pulse. Catching it takes 685 mA.
+expect warning rating.current @usb.host.i

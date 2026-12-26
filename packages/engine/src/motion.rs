@@ -22,11 +22,13 @@ pub(crate) struct Moving {
 enum Shaft {
     /// The active chip's slot.
     Servo(usize),
-    /// Its current's column, and that column's integral at the last tick.
+    /// Its current's column, that column's integral at the last tick, and the speed the circuit
+    /// has its shaft at.
     Motor {
         part: PartId,
         column: usize,
         integral: f64,
+        rad_s: f64,
     },
 }
 
@@ -58,6 +60,7 @@ impl Moving {
                             part: id,
                             column,
                             integral: 0.0,
+                            rad_s: 0.0,
                         })
                     }
                     _ => Err(format!("`{}` is no drive of that kind", drive.part)),
@@ -69,6 +72,15 @@ impl Moving {
             shafts,
             last: Time::ZERO,
         }))
+    }
+
+    /// Takes each driven motor's shaft out of the circuit's hands, at rest.
+    pub(crate) fn hold(&self, circuit: &mut Circuit) {
+        for shaft in &self.shafts {
+            if let Shaft::Motor { part, .. } = shaft {
+                circuit.netlist.turn_motor(*part, 0.0);
+            }
+        }
     }
 
     pub(crate) fn next(&self) -> Time {
@@ -104,13 +116,16 @@ impl Moving {
                 }
             })
             .collect();
-        for (shaft, out) in self.shafts.iter().zip(self.rig.tick(&inputs)) {
+        let outs = self.rig.tick(&inputs);
+        let ahead = (self.rig.next_ps() - at.as_ps()) as f64 * 1e-12;
+        for (shaft, out) in self.shafts.iter_mut().zip(outs) {
             match (shaft, out) {
                 (Shaft::Servo(slot), Out::Servo { deg, amps, stalled }) => {
                     actives.turn_shaft(circuit, *slot, at, deg, amps, stalled);
                 }
-                (Shaft::Motor { part, .. }, Out::Motor { rad_s }) => {
-                    circuit.netlist.turn_motor(*part, rad_s);
+                (Shaft::Motor { part, rad_s, .. }, Out::Motor { rad_s: to }) => {
+                    let from = std::mem::replace(rad_s, to);
+                    circuit.netlist.turn_motor(*part, (to - from) / ahead);
                 }
                 _ => unreachable!("each shaft gets its own kind of answer"),
             }

@@ -719,6 +719,10 @@ impl Session {
         let breakpoints = Breakpoints::new(&circuit.netlist, transient.stop);
         let moving =
             crate::motion::Moving::new(&circuit, &columns).expect("a scene checks its pieces");
+        let mut circuit = circuit;
+        if let Some(moving) = &moving {
+            moving.hold(&mut circuit);
+        }
         let ranges = Ranges::start(&stores, &start.iterate.solution);
         let accepted = Accepted {
             at: Time::ZERO,

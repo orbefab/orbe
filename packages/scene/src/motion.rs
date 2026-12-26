@@ -169,6 +169,10 @@ pub(crate) fn decode(root: &Node, out: &mut Findings) -> Option<Motion> {
         .filter_map(|plane| ground(plane, out))
         .collect();
     let whole = |key: &str, or: f64| node.get(key).and_then(Node::number).unwrap_or(or);
+    // A motor's current settles in a tenth of a millisecond, and at this tick its speed stays
+    // within 0.03% of a motor the circuit turns by itself. A servo's shaft takes a coarser one.
+    let geared = moves.iter().any(|m| m.gear.is_some());
+    let (tick, steps) = if geared { (100.0, 1.0) } else { (500.0, 2.0) };
     Some(Motion {
         moves,
         pins,
@@ -178,8 +182,8 @@ pub(crate) fn decode(root: &Node, out: &mut Findings) -> Option<Motion> {
             .and_then(Node::str)
             .unwrap_or("own")
             .into(),
-        tick_us: whole("tick_us", 500.0).clamp(10.0, 10_000.0) as u64,
-        steps: whole("steps", 2.0).clamp(1.0, 100.0) as u32,
+        tick_us: whole("tick_us", tick).clamp(10.0, 10_000.0) as u64,
+        steps: whole("steps", steps).clamp(1.0, 100.0) as u32,
     })
 }
 

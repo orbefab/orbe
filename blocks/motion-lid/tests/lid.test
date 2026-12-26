@@ -1,0 +1,16 @@
+open
+step 500ms
+expect @lid.turn < 3deg
+press @btn
+step 50ms
+release @btn
+step 1500ms
+# 85 degrees of the servo open the lid 66, as the four bars' geometry says.
+expect @lid.turn > 64deg
+expect @lid.turn < 68deg
+press @btn
+step 50ms
+release @btn
+step 1500ms
+expect @lid.turn < 3deg
+expect no diagnostics

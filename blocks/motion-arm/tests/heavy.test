@@ -1,0 +1,11 @@
+# 200 g at 100 mm asks for more than the sheet's 1.8 kgf*cm, so the servo never lifts it.
+open heavy.jsonc
+step 500ms
+press @btn
+step 50ms
+release @btn
+step 3s
+expect @arm.turn < -10deg
+expect warning chip.protocol stalled @servo
+expect warning rating.current @usb.host.i
+expect warning rating.current @nano.diode.i
