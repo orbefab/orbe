@@ -8,7 +8,9 @@
 //!
 //! - Its lines hold nothing else. On its `SCL` net sit only the master's `SCL` pin, I2C
 //!   targets' `SCL` pins and pull-up resistors, and on its `SDA` net the same with `SDA`. Each
-//!   line has a pull-up, and every pull-up on it goes to one fixed rail other than ground.
+//!   line has a pull-up, and every pull-up on it goes to one fixed rail other than ground. A
+//!   regulator's output is one only where a steady source supplies the regulator, since a
+//!   module with no supply, or one behind a button, is held up through its pull-ups alone.
 //! - Each low reads low. The line's released level counts its pull-up resistors, with the rail
 //!   at its set voltage, and each chip output's own pull-up on it to its supply, such as the
 //!   ATmega328P's that `Wire.begin()` turns on. The low each chip output on the line makes
@@ -243,7 +245,7 @@ fn bus_qualifies(
         // The line's released level, its Thevenin source, from the resistors to the rail and
         // each output's own pull-up to its chip's supply, such as the ATmega328P's that
         // `Wire.begin()` turns on.
-        let mut amps = rail_volts(netlist, rail?)? * siemens;
+        let mut amps = rail_volts(netlist, lines, rail?)? * siemens;
         let mut on: Vec<(&Output, f64)> = Vec::new();
         // Each output on the line, the master's one pad and the targets' own.
         let mut mine = 0;
@@ -259,7 +261,7 @@ fn bus_qualifies(
                     (weak, strong) => weak.or(strong),
                 };
                 if let Some(ohms) = strongest {
-                    amps += rail_volts(netlist, output.vcc)? / ohms;
+                    amps += rail_volts(netlist, lines, output.vcc)? / ohms;
                     siemens += 1.0 / ohms;
                 }
                 on.push((output, other.core.weakest(output.low.resistance)));
@@ -289,7 +291,7 @@ fn bus_qualifies(
                     None => continue,
                     Some(Ceiling::Fixed(limit)) => limit * (1.0 - NEAR),
                     Some(Ceiling::OverSupply(margin)) => {
-                        rail_volts(netlist, ratings.vcc.1)? + margin * (1.0 - NEAR)
+                        rail_volts(netlist, lines, ratings.vcc.1)? + margin * (1.0 - NEAR)
                     }
                 };
                 if volts > ceiling {
@@ -302,8 +304,9 @@ fn bus_qualifies(
 }
 
 /// Volt, the set voltage of fixed rail `net` over ground, a steady voltage source's or a
-/// linear regulator's output. `None` for any other rail.
-fn rail_volts(netlist: &Netlist, net: NetId) -> Option<f64> {
+/// linear regulator's output. `None` for any other rail, and for the output of a regulator
+/// nothing supplies, which the line's own pull-ups hold up and each low pulls down.
+fn rail_volts(netlist: &Netlist, lines: &NetLines, net: NetId) -> Option<f64> {
     netlist.parts().find_map(|(_, part)| match &part.model {
         Model::VoltageSource(source)
             if source.pins == [net, NetId::GROUND]
@@ -315,7 +318,9 @@ fn rail_volts(netlist: &Netlist, net: NetId) -> Option<f64> {
             Some(source.voltage.as_steps()?.initial().si.get())
         }
         Model::LinearRegulator(regulator)
-            if regulator.pins[1] == net && regulator.pins[2] == NetId::GROUND =>
+            if regulator.pins[1] == net
+                && regulator.pins[2] == NetId::GROUND
+                && lines.supplied(net) =>
         {
             Some(regulator.output_voltage.si.get())
         }

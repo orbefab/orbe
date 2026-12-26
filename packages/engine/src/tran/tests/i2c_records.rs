@@ -46,7 +46,12 @@ fn bus_on(rail: &str, vdd: &str, ohms: f64, parts: &[String], hex: &str) -> Netl
     });
     let nets: Vec<&str> = ["v33", "vp"]
         .into_iter()
-        .filter(|net| [rail, vdd].contains(net))
+        .filter(|net| {
+            [rail, vdd].contains(net)
+                || parts
+                    .iter()
+                    .any(|part| part.contains(&format!("\"{net}\"")))
+        })
         .collect();
     board(3_000_000_000, &nets, &all, mcu.to_string())
 }
@@ -119,6 +124,42 @@ fn pull_ups_past_or_near_a_pins_ceiling_keep_the_bus_on_its_edges() {
     assert!(on(3.7));
     assert!(!on(3.8));
     assert!(!on(5.0));
+}
+
+/// A module's pull-ups go to its own 3.3 V regulator. They arm the bus where a source feeds the
+/// regulator, also through a diode or a battery's 1.7 ohm. With its supply pin open, or behind a
+/// button, the pull-ups alone hold the module up and each low pulls it down, so the bus keeps
+/// its edges.
+#[test]
+fn a_module_whose_regulator_nothing_feeds_keeps_the_bus_on_its_edges() {
+    let regulator = r#"{ "name": "reg", "kind": "linear_regulator",
+        "pins": { "in": "vp", "out": "v33", "gnd": "gnd" },
+        "output_voltage": { "value": 3.3, "unit": "V" },
+        "line_regulation": { "value": 1e-4, "unit": "1" },
+        "output_resistance": { "value": 0.05, "unit": "ohm" },
+        "dropout_voltage": { "value": 0.1, "unit": "V" },
+        "dropout_resistance": { "value": 1.0, "unit": "ohm" },
+        "current_limit": { "value": 0.4, "unit": "A" },
+        "quiescent_current": { "value": 1e-4, "unit": "A" },
+        "ground_current_ratio": { "value": 0.0, "unit": "1" },
+        "ratings": { "current": { "value": 0.3, "unit": "A" }, "power": null } }"#;
+    let fed = |feed: &str| {
+        let parts = [regulator.to_string(), feed.to_string()];
+        armed(&bus_on("v33", "vcc", 4700.0, &parts, TWI_ON))
+    };
+    let diode = r#"{ "name": "d", "kind": "diode", "pins": { "anode": "vcc", "cathode": "vp" },
+        "saturation_current": { "value": 1e-8, "unit": "A" },
+        "emission_coefficient": { "value": 1.0, "unit": "1" },
+        "series_resistance": { "value": 0.1, "unit": "ohm" }, "ratings": { "current": null, "power": null, "reverse_voltage": null } }"#;
+    let button = r#"{ "name": "k", "kind": "switch", "pins": { "a": "vcc", "b": "vp" },
+        "on_resistance": { "value": 0.1, "unit": "ohm" },
+        "off_resistance": { "value": 1e9, "unit": "ohm" },
+        "initial": "open", "events": [], "bounce": null }"#;
+    assert!(fed(&resistor("wire", "vcc", "vp", 0.1)));
+    assert!(fed(&resistor("cell", "vcc", "vp", 1.7)));
+    assert!(fed(diode));
+    assert!(!fed(&resistor("leak", "vp", "gnd", 100_000.0)));
+    assert!(!fed(button));
 }
 
 /// The coverage list names a bus the build armed, while a reading's note and a wait for a level

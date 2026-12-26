@@ -3,9 +3,16 @@
 //! pull-ups and the ATmega328P's own pull-ups to 5 V, which `Wire.begin()` turns on. Each case
 //! is checked against the run on edges at the commit before the bus could run as records, with
 //! the same cut.
+//!
+//! A module with its supply pin open keeps its edges too, since only its pull-ups hold it up.
 
+use std::fs;
+
+use orbe_engine::Session;
 use orbe_engine::coverage::{Covering, coverage};
+use orbe_engine::name::Ref;
 use orbe_engine::netlist::parse;
+use orbe_model::Time;
 use orbe_scene::Files;
 
 use crate::common;
@@ -108,4 +115,29 @@ fn ten_kohm_pull_ups_on_a_nano_keep_the_bus_on_its_edges() {
         ("#oled__display.pin.SDA", 188_309_000_000, 99_788_312_499.0),
     ];
     assert_edges(&over(&netlist), &edges);
+}
+
+/// The `nano-oled` Block without its wire to the module's `VCC`. The Nano's pull-ups reach the
+/// display through the module's own, and each low on the bus pulls it down again, so it stays
+/// off, under the 1.65 V it needs. With the lines held high through each transfer it climbed
+/// past 4 V.
+#[test]
+fn a_display_module_with_its_supply_open_stays_off() {
+    let project = common::project("nano-button");
+    let block = common::repo().join("blocks/nano-oled");
+    let wire = "[\"bb.b12\", \"bb.b21\"], // 5V to VCC";
+    let whole = fs::read_to_string(block.join("scene.jsonc")).unwrap();
+    assert!(whole.contains(wire));
+    let scene = project.path().join("scene.jsonc");
+    fs::write(&scene, whole.replace(wire, "")).unwrap();
+    let hex = "build/hello.ino.hex";
+    fs::copy(block.join(hex), project.path().join(hex)).unwrap();
+    let read = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert!(!armed(&parse(read.json.as_bytes()).unwrap()));
+
+    let mut session = Session::open_json(read.json.as_bytes(), &read.blobs).unwrap();
+    session.advance_to(Time::from_ps(300_000_000_000));
+    let supply: Ref = "#net.oled__display__BS1".parse().unwrap();
+    let volts = session.probe().unwrap().get(&supply).unwrap().get();
+    assert!(volts < 1.65, "the display's supply is at {volts} V");
 }

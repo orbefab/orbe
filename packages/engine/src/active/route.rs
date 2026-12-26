@@ -1239,10 +1239,59 @@ fn fixed_rails(netlist: &Netlist) -> Vec<bool> {
     fixed_rails
 }
 
+/// Ohm, the most a resistor may have and still carry a supply, such as a battery's 1.7 ohm. A
+/// pull-up has far more.
+const SUPPLY_OHMS: f64 = 10.0;
+
+/// Indexed by `NetId::index()`. The nets a steady grounded source above 0 V supplies, through
+/// resistors of at most [`SUPPLY_OHMS`], inductors, diodes from anode to cathode and linear
+/// regulators from input to output. One past an open wire or a switch is not among them, such
+/// as the 3.3 V of a module whose supply pin a button feeds.
+fn supplied(netlist: &Netlist) -> Vec<bool> {
+    let mut supplied = vec![false; netlist.nets().len()];
+    let mut feeds: Vec<(NetId, NetId)> = Vec::new();
+    for (_, part) in netlist.parts() {
+        match &part.model {
+            Model::VoltageSource(source) if source.pins[1] == NetId::GROUND => {
+                let steps = source.voltage.as_steps();
+                if steps.is_some_and(|s| s.events().is_empty() && s.initial().si.get() > 0.0) {
+                    supplied[source.pins[0].index()] = true;
+                }
+            }
+            Model::Resistor(resistor) => {
+                let ohms = resistor.resistance.fixed();
+                if ohms.is_some_and(|ohms| ohms.si.get() <= SUPPLY_OHMS) {
+                    let [a, b] = resistor.pins;
+                    feeds.extend([(a, b), (b, a)]);
+                }
+            }
+            Model::Inductor(inductor) => {
+                let [a, b] = inductor.pins;
+                feeds.extend([(a, b), (b, a)]);
+            }
+            Model::Diode(diode) => feeds.push((diode.pins[0], diode.pins[1])),
+            Model::LinearRegulator(reg) => feeds.push((reg.pins[0], reg.pins[1])),
+            _ => {}
+        }
+    }
+    let mut moved = true;
+    while moved {
+        moved = false;
+        for &(from, to) in &feeds {
+            if supplied[from.index()] && !supplied[to.index()] && to != NetId::GROUND {
+                supplied[to.index()] = true;
+                moved = true;
+            }
+        }
+    }
+    supplied
+}
+
 /// A netlist's fixed rails and lines, as [`Routing`] runs a record's line through them, for a
 /// chip that decides before the run whether its records reach their takers.
 pub(crate) struct NetLines {
     fixed_rails: Vec<bool>,
+    supplied: Vec<bool>,
     line_of: Vec<usize>,
     lines: Vec<Vec<NetId>>,
 }
@@ -1253,6 +1302,7 @@ impl NetLines {
         let (line_of, lines) = lines(netlist, &fixed_rails);
         NetLines {
             fixed_rails,
+            supplied: supplied(netlist),
             line_of,
             lines,
         }
@@ -1261,6 +1311,11 @@ impl NetLines {
     /// Whether `net` is a rail a line's resistors cannot move.
     pub(crate) fn fixed(&self, net: NetId) -> bool {
         self.fixed_rails[net.index()]
+    }
+
+    /// Whether a steady source supplies `net`, as [`supplied`] says.
+    pub(crate) fn supplied(&self, net: NetId) -> bool {
+        self.supplied[net.index()]
     }
 
     /// The nets of `net`'s line, `net` among them.
