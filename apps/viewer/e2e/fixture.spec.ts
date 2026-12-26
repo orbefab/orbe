@@ -1269,6 +1269,53 @@ test.describe("viewer page", () => {
     }
   });
 
+  test("the last picture is drawn twice, and a change nothing asked a draw for shows at a person's next move", async ({ browser, host }) => {
+    const { context, page } = await open(browser, host.base);
+    const drawn = () => page.evaluate(() => (window as any).drawnFrames as number);
+    const ask = () => page.evaluate(() => window.orbeViewer.get().invalidate());
+    /** Waits until `least` frames are drawn since `before`, then until half a second passes with none. */
+    const rest = async (before: number, least: number, what?: string) => {
+      await expect.poll(async () => (await drawn()) - before, { message: what, timeout: 30_000 }).toBeGreaterThanOrEqual(least);
+      for (let last = -1, now = await drawn(); last !== now; now = await drawn()) {
+        last = now;
+        await page.waitForTimeout(500);
+      }
+    };
+    try {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.evaluate(() => {
+        const get = window.orbeViewer.get;
+        (window as any).drawnFrames = 0;
+        get().internal.subscribe({ current: () => ((window as any).drawnFrames += 1) }, 2, { getState: get });
+      });
+      await ask();
+      await rest(0, 2);
+      let before = await drawn();
+      await ask();
+      await rest(before, 2);
+      expect((await drawn()) - before).toBe(2);
+      before = await drawn();
+      await page.evaluate(() => void (window.orbeViewer.get().scene.getObjectByName("@nano").visible = false));
+      await page.waitForTimeout(1000);
+      expect((await drawn()) - before).toBe(0);
+      const moves: [string, () => Promise<unknown>][] = [
+        ["a pointer move", () => page.mouse.move(4, 4)],
+        ["a press", () => page.mouse.down()],
+        ["a lift", () => page.mouse.up()],
+        ["the wheel", () => page.mouse.wheel(0, 1)],
+        ["a key", () => page.keyboard.press("Shift")],
+        ["the window losing focus", () => page.evaluate(() => window.dispatchEvent(new Event("blur")))],
+      ];
+      for (const [what, move] of moves) {
+        before = await drawn();
+        await move();
+        await rest(before, 2, what);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
   test("each camera pad button moves the camera as its label says in 3D and in the top view, and throws nothing", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: VIEW });
     const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "test"].map((card) => [card, "closed"]));

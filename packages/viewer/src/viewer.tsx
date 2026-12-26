@@ -387,7 +387,7 @@ const Picture = memo(function Picture({
           <SceneView {...shown} scene={scene} />
         </Suspense>
       )}
-      <Redraw hover={shown.hover} />
+      <Redraw />
     </Canvas>
   );
 });

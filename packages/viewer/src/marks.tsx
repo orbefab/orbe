@@ -229,10 +229,7 @@ export function Marks({
     if (used) return;
     const wake = () => {
       const now = performance.now() / 1000;
-      if (pulse(now) < 0) {
-        call.current.from = now;
-        invalidate();
-      }
+      if (pulse(now) < 0) call.current.from = now;
       call.current.until = now + CALL_S;
     };
     window.addEventListener("pointermove", wake);
@@ -241,7 +238,7 @@ export function Marks({
       window.removeEventListener("pointermove", wake);
       window.removeEventListener("pointerdown", wake);
     };
-  }, [invalidate, used]);
+  }, [used]);
   useFrame(({ camera, size }) => {
     const now = performance.now() / 1000;
     if (since.current === null) {
