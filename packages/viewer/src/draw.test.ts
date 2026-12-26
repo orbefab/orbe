@@ -54,7 +54,7 @@ function scene(instances: BuiltInstance[], built: Partial<Built> = {}, extra: Pa
     parts,
     wires: [],
     channels: { pins: [], leds: [], switches: [], pixels: [], horns: [] },
-    built: { instances, slides: [], turns: [], wires: [], boxes: [], ...built },
+    built: { instances, slides: [], turns: [], wires: [], currents: [], boxes: [], ...built },
     ...extra,
   };
 }

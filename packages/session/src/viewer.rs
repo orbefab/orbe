@@ -16,8 +16,8 @@ use crate::Files;
 use crate::built::Built;
 use crate::command::{Command, ParamSet, Touch, spec};
 use crate::live::{
-    Channels, FrameState, Glass, Live, LiveParam, NetworkLines, OpenWarning, Pace, Sample,
-    WorldQuantity,
+    Channels, Currents, FrameState, Glass, Live, LiveParam, NetworkLines, OpenWarning, Pace,
+    Sample, WorldQuantity,
 };
 use crate::reply::{Code, Data, Envelope, Error, Reply};
 use crate::target::Ref;
@@ -55,6 +55,10 @@ pub(crate) const SENT: [&str; 7] = [
 /// What a page sends when a hand lets go of what it dragged. No command of the CLI does it, and
 /// it changes nothing: it tells the log of a project where the drag ended.
 pub const LET_GO: &str = "let_go";
+
+/// What a page sends to see the current in each wire, as `{"cmd": "currents", "on": true}`, or
+/// to stop. No command of the CLI does it, and it changes no result.
+pub const CURRENTS: &str = "currents";
 
 /// A message's `type`: a type with the one value `$name`.
 macro_rules! tag {
@@ -180,6 +184,10 @@ pub(crate) struct FrameMessage<'a> {
     /// achieved it. Under 1 when the engine runs slower than real time.
     #[serde(skip_serializing_if = "Option::is_none")]
     ratio: Option<f64>,
+    /// What each of `channels.currents` carries, once a page asked for it. Absent until time
+    /// moves on from the frame before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    currents: Option<CurrentsNow>,
     /// How many diagnostics the session has, warnings and the fault.
     diagnostics: usize,
     /// The newest warning nothing accepted. Absent while there is none.
@@ -200,6 +208,60 @@ pub(crate) struct FrameMessage<'a> {
     /// already has.
     #[serde(skip_serializing_if = "Option::is_none")]
     network: Option<NetworkText>,
+}
+
+/// The current of each of `channels.currents` since the previous frame that carried it, in
+/// amperes, positive from the link's first end to its second. A shared link's reads 0 and says
+/// nothing.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct CurrentsNow {
+    /// Simulated time the means cover. 0 on the first, which gives the present current.
+    over_ps: u64,
+    mean: Vec<f64>,
+    /// The root of the mean square. It equals the size of `mean` for a steady current, and is
+    /// above it for one that switches or turns round.
+    rms: Vec<f64>,
+    /// The links on a bus whose bytes the session passes on whole, so the current they would
+    /// take is not solved.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    data: Vec<usize>,
+}
+
+impl CurrentsNow {
+    fn of(last: Option<&Currents>, now: &Currents) -> Option<CurrentsNow> {
+        let same = last.filter(|last| last.links.len() == now.links.len());
+        let since = same.filter(|last| now.at_ps > last.at_ps);
+        if since.is_none() && same.is_some_and(|last| last.at_ps == now.at_ps) {
+            return None;
+        }
+        // Four digits, which is more than a page shows.
+        let short = |amperes: f64| -> f64 {
+            match amperes.abs() < 1e-9 {
+                true => 0.0,
+                false => format!("{amperes:.3e}").parse().unwrap_or(amperes),
+            }
+        };
+        let over_ps = since.map_or(0, |last| now.at_ps - last.at_ps);
+        let (mean, rms) = (now.links.iter().enumerate())
+            .map(|(k, link)| match since {
+                Some(last) => {
+                    let (before, span) = (&last.links[k], over_ps as f64);
+                    (
+                        short((link.integral - before.integral) / span),
+                        short(((link.square - before.square) / span).max(0.0).sqrt()),
+                    )
+                }
+                None => (short(link.now), short(link.now.abs())),
+            })
+            .unzip();
+        Some(CurrentsNow {
+            over_ps,
+            mean,
+            rms,
+            data: now.records.clone(),
+        })
+    }
 }
 
 /// What a screen's glass shows: `width` by `height` pixels, rows top to bottom and each row
@@ -498,6 +560,12 @@ pub fn answer(live: &mut Live, text: &str) -> (Reply, Value) {
     answer_to(live, text, |_, _| {})
 }
 
+/// The `on` of a [`CURRENTS`] message.
+fn wants_currents(text: &str) -> Option<bool> {
+    let message = serde_json::from_str::<Value>(text).ok()?;
+    (message["cmd"] == CURRENTS).then(|| message["on"] == true)
+}
+
 fn lets_go(text: &str) -> bool {
     serde_json::from_str::<Value>(text).is_ok_and(|message| message["cmd"] == LET_GO)
 }
@@ -512,6 +580,10 @@ fn answer_to(live: &mut Live, text: &str, ran: impl FnOnce(&Command, &Reply)) ->
             reply
         }
         Err(_) if lets_go(text) => live.report(Data::None),
+        Err(_) if wants_currents(text).is_some() => {
+            live.show_currents(wants_currents(text) == Some(true));
+            live.report(Data::None)
+        }
         Err(error) => live.refuse(error),
     };
     let message = ReplyMessage {
@@ -861,6 +933,12 @@ impl Feed {
             world: (!sample.world.is_empty()).then_some(sample.world.as_slice()),
             params: (!sample.params.is_empty()).then_some(sample.params.as_slice()),
             ratio: pace.map(|pace| pace.ratio),
+            currents: (sample.currents.as_ref()).and_then(|now| {
+                CurrentsNow::of(
+                    self.last.as_ref().and_then(|last| last.currents.as_ref()),
+                    now,
+                )
+            }),
             diagnostics: sample.diagnostics,
             warning: sample.warning.as_ref(),
             fault: sample.fault.as_deref(),
@@ -1101,6 +1179,7 @@ mod tests {
             screens: vec![],
             world: vec![],
             params: vec![],
+            currents: None,
             diagnostics: 0,
             warning: None,
             fault: None,

@@ -222,6 +222,11 @@ impl Layout {
         self.size
     }
 
+    /// The rows before the first internal node, one per net but ground.
+    pub(crate) fn net_rows(&self) -> usize {
+        self.net_rows
+    }
+
     pub(crate) fn junctions(&self) -> usize {
         self.junctions
     }
@@ -406,6 +411,19 @@ impl System {
             return;
         };
         self.add(row, col, value);
+    }
+
+    /// Adds to `out` what the stamps since the last call take from each row at `x`, and forgets
+    /// them. On a net's row that is the current that enters what was stamped. The system must be
+    /// on an empty pattern.
+    pub(crate) fn take_terms(&mut self, x: &Solution, out: &mut [f64]) {
+        debug_assert_eq!(self.pattern.len(), 0);
+        for (row, col, value) in self.off.drain(..) {
+            out[row] += value * x.x[col];
+        }
+        for (out, b) in out.iter_mut().zip(&mut self.b) {
+            *out -= std::mem::take(b);
+        }
     }
 
     /// Moves every entry added off the pattern onto a pattern that has it.

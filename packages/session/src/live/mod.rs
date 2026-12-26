@@ -61,7 +61,7 @@ pub use light::BRIGHTNESS_WINDOW;
 pub(crate) use frame::WorldName;
 #[cfg(debug_assertions)]
 pub use frame::scenes_built;
-pub use frame::{Channels, FrameState, Glass, OpenWarning, Pace, Sample};
+pub use frame::{Channels, Currents, FrameState, Glass, OpenWarning, Pace, Sample};
 #[cfg(test)]
 pub(crate) use frame::{FrameMemory, Source};
 pub(crate) use frame::{LiveParam, WorldQuantity};
@@ -81,6 +81,8 @@ pub struct Live {
     stop: Option<(Duration, String)>,
     /// The command that opens the scene again, which the page shows once the session closed.
     pub reopen: Option<String>,
+    /// A page shows the current in each wire.
+    currents: bool,
 }
 
 struct Open {
@@ -236,6 +238,7 @@ impl Live {
             open: None,
             stop: None,
             reopen: None,
+            currents: false,
         }
     }
 
@@ -566,6 +569,9 @@ impl Live {
             .map(|w| (scene_refs(&w.refs), w.message))
             .collect();
         open.wire_pins = wire_pins;
+        if self.currents {
+            open.follow_currents(true);
+        }
         let data = Data::Opened {
             scene: shown,
             parts: open.refs.top.clone(),
@@ -2806,6 +2812,80 @@ mod tests {
             }
         }
         parts
+    }
+
+    /// The current read from a part's stamp is the one the engine reports for that part, over the
+    /// same time: on every step, across each restart, and through each capacitor. `BLOCK` names
+    /// another Block to check.
+    #[test]
+    fn the_current_into_a_part_is_the_one_the_engine_reports() {
+        let blocks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks");
+        let ids = std::env::var("BLOCK").map_or(
+            vec![
+                "nano-button-led".to_string(),
+                "nano-dc-motor-mosfet".to_string(),
+            ],
+            |id| vec![id],
+        );
+        let mut checked = 0;
+        for id in ids {
+            let dir = blocks.join(&id);
+            let mut live = Live::new("currents", Files::disk());
+            let reply = live.run(&Command::Open(dir.join("scene.jsonc")));
+            assert!(reply.ok(), "{}", reply.text());
+            let open = live.open.as_mut().unwrap();
+            let two_pin: Vec<_> = (open.refs.parts.values().flat_map(|part| &part.engine))
+                .filter(|engine| {
+                    open.reports
+                        .get(&engine.name)
+                        .is_some_and(|q| q.contains(&Quantity::I))
+                        && engine.pins.len() == 2
+                        && engine.pins.values().collect::<BTreeSet<_>>().len() == 2
+                })
+                .flat_map(|engine| {
+                    engine
+                        .pins
+                        .values()
+                        .map(|net| (engine.name.clone(), net.clone()))
+                })
+                .collect();
+            let sums: Vec<_> = (two_pin.iter())
+                .map(|(part, net)| {
+                    vec![orbe_engine::Entering {
+                        part: engine_name(part),
+                        net: engine_name(net),
+                        sign: 1.0,
+                    }]
+                })
+                .collect();
+            assert!(open.engine.follow(&sums));
+            let start = open.engine.probe().unwrap().integrals().to_vec();
+            open.engine.advance_to(Time::from_ps(40_000_000_000));
+            let (at, followed) = open.engine.followed().unwrap();
+            let probe = open.engine.probe().unwrap();
+            for (k, ((part, net), link)) in two_pin.iter().zip(&followed).enumerate() {
+                let column = quantity(part, Quantity::I);
+                let index = probe.refs().iter().position(|r| *r == column).unwrap();
+                let whole = probe.integrals()[index] - start[index];
+                // The read stands past the last step, by at most one step.
+                let past = (probe.at().as_ps() - at.as_ps()) as f64 * probe.values()[index].get();
+                let (got, want) = (link.integral.abs(), (whole - past).abs());
+                assert!(
+                    (got - want).abs() <= 1e-3 * want + 1e-9 * 4e10,
+                    "{id} {part} {net}: {got} is not {want}"
+                );
+                // Of its two pins, one takes what the other gives.
+                if k % 2 == 1 {
+                    let other = &followed[k - 1];
+                    assert!(
+                        (link.integral + other.integral).abs() <= 1e-6 * got + 1.0,
+                        "{id} {part}"
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
     }
 
     /// A value for `param`, a required param: the first choice, a build of the Blocks for a

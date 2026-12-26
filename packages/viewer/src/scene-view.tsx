@@ -2,7 +2,7 @@
 import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fiber";
 import { EffectComposer, Outline } from "@react-three/postprocessing";
 import { BlendFunction, type OutlineEffect, SelectiveBloomEffect } from "postprocessing";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   BackSide,
   Color,
@@ -294,6 +294,7 @@ export function SceneView({
   active,
   chosen,
   used,
+  current = null,
 }: {
   scene: SceneMessage;
   frame: RefObject<FrameMessage | null>;
@@ -327,6 +328,8 @@ export function SceneView({
   chosen: boolean;
   /** A person has touched the board, so the marks step back. */
   used: boolean;
+  /** Drawn over the board, such as the current in its wires. */
+  current?: ReactNode;
 }) {
   const urls = useMemo(() => modelUrls(scene), [scene]);
   const gltfs = useLoader(GLTFLoader, urls);
@@ -877,6 +880,7 @@ export function SceneView({
           <WireMesh key={index} wire={wire} />
         ))}
       </group>
+      {current}
       <StageFloor boxes={built.boxes} colours={colours} />
       {marked && !probing ? <Marks accent={colours.accent} active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
       <Effects

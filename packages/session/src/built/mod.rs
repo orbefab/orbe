@@ -20,10 +20,12 @@ use orbe_scene::{Instance, MountedOn, PartData, Placement, View};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::currents::LinkKind;
 use crate::live::{Channels, LiveParam};
 use glb::Model;
 pub use glb::Primitive;
 use math::{Aabb, M4, V3};
+pub(crate) use refs::pins_of;
 use refs::{LeadAt, instance_at, lead_ref, leads_of, ref_of};
 
 /// The scene as a viewer draws it.
@@ -40,6 +42,11 @@ pub(crate) struct Built {
     pub(crate) turns: Vec<BuiltTurn>,
     /// Each jumper the viewer draws.
     pub(crate) wires: Vec<BuiltWire>,
+    /// Where each of `channels.currents` runs, from its first end to its second, in the viewer's
+    /// world. Empty for one that is not drawn. A line inside a part joins its legs, and is not
+    /// the path the current takes there.
+    #[cfg_attr(test, schemars(schema_with = "vec3lists"))]
+    pub(crate) currents: Vec<Vec<V3>>,
     /// In the viewer's world, one box per top-level instance that draws anything, then one per
     /// wire, for the camera, the lights and the floor.
     pub(crate) boxes: Vec<Bounds>,
@@ -257,6 +264,11 @@ fn vec3(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 }
 
 #[cfg(test)]
+fn vec3lists(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({ "type": "array", "items": { "type": "array", "items": { "$ref": "./view#/$defs/Vec3" } } })
+}
+
+#[cfg(test)]
 fn vec3s(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({ "type": "array", "items": { "$ref": "./view#/$defs/Vec3" } })
 }
@@ -271,6 +283,9 @@ fn to_world() -> M4 {
 fn placed(placement: &Placement) -> M4 {
     M4::euler_zyx(placement.at, placement.rotate.map(|deg| deg.to_radians()))
 }
+
+/// How far a line goes into a part whose inside is not drawn, in mm.
+const PIN_MM: f64 = 5.0;
 
 /// The gap between parts laid out in a row, in mm.
 const LAYOUT_GAP_MM: f64 = 8.0;
@@ -1120,15 +1135,81 @@ impl<'v> Builder<'v> {
             wire.points = points;
         }
         boxes.extend(wires.iter().map(|wire| wire::wire_box(&wire.points)));
+        let currents = self.current_paths(&world, &tops, &wires);
         Built {
             instances: self.out,
             slides,
             turns,
             wires,
+            currents,
             boxes,
             errors: self.errors,
             warnings: self.warnings,
         }
+    }
+
+    /// Where each link of `channels.currents` runs.
+    fn current_paths(&self, world: &M4, tops: &[usize], wires: &[BuiltWire]) -> Vec<Vec<V3>> {
+        let tip = |pin: &str, near: Option<V3>| -> Option<V3> {
+            leads_of(self.view, pin)
+                .iter()
+                .filter_map(|lead| Some(self.wire_end(world, lead).ok()?.at))
+                .min_by(|a, b| {
+                    let far = |at: &V3| near.map_or(0.0, |near| math::length(math::sub(*at, near)));
+                    far(a).total_cmp(&far(b))
+                })
+        };
+        // The middle of a small part that is one piece, which its legs' lines meet in.
+        let middle = |name: &str| -> Option<V3> {
+            let index = *tops
+                .iter()
+                .find(|&&k| self.groups[k].instance.name == name)?;
+            let instance = self.groups[index].instance;
+            let part = self.view.parts.get(&instance.part)?;
+            if !instance.children.is_empty() || part.leads.len() > 4 {
+                return None;
+            }
+            let area = self.box_of(index, &world.mul(&self.frame(index)), &|_| false);
+            (!area.is_empty())
+                .then(|| [0, 1, 2].map(|axis| (area.min[axis] + area.max[axis]) / 2.0))
+        };
+        let beside = |from: V3, axis: V3| [0, 1, 2].map(|k| from[k] - axis[k] * PIN_MM);
+        // Up out of `from`, then across to the middle of the part, or a short way up beside it.
+        let into = |from: V3, name: &str| -> Vec<V3> {
+            match middle(name) {
+                Some(to) => vec![from, [from[0], to[1].max(from[1]), from[2]], to],
+                None => vec![from, beside(from, [0.0, -1.0, 0.0])],
+            }
+        };
+        let mut routes = wires.iter();
+        (self.channels.currents.iter())
+            .map(|link| {
+                let [a, b] = &link.ends;
+                let [a, b] = [a.trim_start_matches('@'), b.trim_start_matches('@')];
+                match link.kind {
+                    LinkKind::Wire => (routes.clone().enumerate())
+                        .find(|(_, wire)| wire.between[0] == a && wire.between[1] == b)
+                        .map(|(k, wire)| {
+                            routes.nth(k);
+                            let mut points = vec![wire.ends[0].at];
+                            points.extend(&wire.points);
+                            points.push(wire.ends[1].at);
+                            points
+                        })
+                        .unwrap_or_default(),
+                    LinkKind::Strip => (tip(a, None).zip(tip(b, None)))
+                        .map(|(a, b)| vec![a, b])
+                        .unwrap_or_default(),
+                    LinkKind::Leg => (tip(a, None))
+                        .map(|hole| into(hole, b.split('.').next().unwrap_or(b)))
+                        .unwrap_or_default(),
+                    LinkKind::Pin => (leads_of(self.view, a).iter())
+                        .find_map(|lead| self.wire_end(world, lead).ok())
+                        .map(|end| vec![end.at, beside(end.at, end.axis)])
+                        .unwrap_or_default(),
+                }
+            })
+            .collect()
     }
 
     /// The pair of lead tips, one at each end, nearest each other. An end on a label may reach

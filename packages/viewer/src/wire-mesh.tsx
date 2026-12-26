@@ -35,12 +35,18 @@ function Housing({ end }: { end: WireEnd }) {
   );
 }
 
+/** The line a wire through `points` bends along. */
+export function wireCurve(points: readonly Vec3[]): CatmullRomCurve3 {
+  const curve = new CatmullRomCurve3(points.map((point) => new Vector3(...point)));
+  curve.curveType = "centripetal";
+  return curve;
+}
+
 export function WireMesh({ wire }: { wire: DrawnWire }) {
-  const geometry = useMemo(() => {
-    const curve = new CatmullRomCurve3(wire.points.map((point) => new Vector3(...point)));
-    curve.curveType = "centripetal";
-    return new TubeGeometry(curve, Math.max(wire.points.length * 2, 8), WIRE_RADIUS_MM, 8, false);
-  }, [wire]);
+  const geometry = useMemo(
+    () => new TubeGeometry(wireCurve(wire.points), Math.max(wire.points.length * 2, 8), WIRE_RADIUS_MM, 8, false),
+    [wire],
+  );
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <group>

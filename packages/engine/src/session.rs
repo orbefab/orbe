@@ -3,7 +3,7 @@ use orbe_model::Time;
 use crate::name::Quantity;
 use crate::netlist::{Analysis, Model, Netlist, PartId, Transient};
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 use std::sync::Arc;
@@ -12,6 +12,7 @@ use crate::blob::Blobs;
 use crate::diagnostic::{Diagnostic, Solve};
 use crate::display::{Displays, Panel, Rectangle};
 use crate::finite::Finite;
+use crate::flow::{Entering, Followed};
 use crate::i2c::{I2c, I2cRow};
 use crate::leds::{Latch, Leds as LedTrace};
 use crate::link::{Link, LinkRow};
@@ -443,6 +444,8 @@ pub struct Session {
     /// landing there.
     declared: BTreeMap<Time, u32>,
     pub(crate) state: State,
+    /// The currents a reader follows. `None` until one asks.
+    flow: RefCell<Option<crate::flow::Flow>>,
     /// The time the last call delivered serial through. A delivery never goes back.
     delivered: Time,
 }
@@ -788,6 +791,7 @@ impl Session {
             predictor,
             declared: BTreeMap::new(),
             state: State::TAKEN,
+            flow: RefCell::default(),
             delivered: Time::ZERO,
         };
         session.state = session.solved(accepted, None);
@@ -1401,6 +1405,70 @@ impl Session {
             interpolated,
             integrals,
         })
+    }
+
+    /// Follows `sums` of the currents that enter parts, from the last accepted step on, in place
+    /// of any followed before. `false`, and nothing followed, when one names a part or a net the
+    /// circuit lacks. It changes no step.
+    pub fn follow(&mut self, sums: &[Vec<Entering>]) -> bool {
+        let at = match &self.state {
+            State::Running { accepted, .. } => accepted.at,
+            State::Ended { at, .. } => *at,
+        };
+        *self.flow.get_mut() = crate::flow::Flow::new(&self.circuit, at, sums);
+        self.flow.get_mut().is_some()
+    }
+
+    pub fn unfollow(&mut self) {
+        *self.flow.get_mut() = None;
+    }
+
+    /// Each sum [`Self::follow`] named, through the last accepted step, with that step's time.
+    /// Before the first step it followed, `now` is what the held step after `now` was solved
+    /// with. `None` when it follows nothing.
+    pub fn followed(&self) -> Option<(Time, Vec<Followed>)> {
+        let mut held = self.flow.borrow_mut();
+        let flow = held.as_mut()?;
+        let mut out = flow.out.clone();
+        if flow.at == flow.since
+            && let State::Running { accepted, next, .. } = &self.state
+        {
+            let past = match next.euler {
+                true => &Past::Start,
+                false => &accepted.past,
+            };
+            let h = next.at.as_ps() - accepted.at.as_ps();
+            let conditions = Conditions {
+                at: next.at,
+                history: History::Step(past.integration(
+                    accepted.at,
+                    &accepted.iterate.solution,
+                    h,
+                )),
+                chips: &accepted.chips,
+                cores: self.actives.cores(),
+                ..Conditions::NOMINAL
+            };
+            let now = flow.read(&self.circuit, &conditions, &next.converged.iterate);
+            for (out, now) in out.iter_mut().zip(now) {
+                out.now = now;
+            }
+        }
+        Some((flow.at, out))
+    }
+
+    /// Each net a bus runs on as records now, so its pins make no edges and carry none of the
+    /// current they would.
+    pub fn record_nets(&self) -> Vec<Ref> {
+        let netlist = &self.circuit.netlist;
+        let mut nets: Vec<Ref> = (0..self.signals.len())
+            .filter(|&signal| self.runs_as_records(signal).is_some())
+            .filter_map(|signal| self.signal_net(signal))
+            .map(|net| Ref::Net(netlist.net_name(net).clone()))
+            .collect();
+        nets.sort();
+        nets.dedup();
+        nets
     }
 
     /// Each chip signal, a `Ref::Logic`, chips in part order.
@@ -2121,6 +2189,26 @@ impl Session {
             (accepted.at, left),
             (landing.at, &landing.row),
         );
+        if let Some(flow) = self.flow.get_mut() {
+            let past = match landing.euler {
+                true => &Past::Start,
+                false => &accepted.past,
+            };
+            let h = landing.at.as_ps() - accepted.at.as_ps();
+            let conditions = Conditions {
+                at: landing.at,
+                history: History::Step(past.integration(
+                    accepted.at,
+                    &accepted.iterate.solution,
+                    h,
+                )),
+                chips: &accepted.chips,
+                cores: self.actives.cores(),
+                ..Conditions::NOMINAL
+            };
+            let landed = flow.read(&self.circuit, &conditions, &landing.converged.iterate);
+            flow.step(landing.at, landed);
+        }
         for (column, range) in &mut self.lamp_volts {
             for volts in [left[*column].get(), landing.row[*column].get()] {
                 *range = [range[0].min(volts), range[1].max(volts)];
@@ -2405,6 +2493,19 @@ impl Session {
             if let Some(record) = &mut self.record {
                 record.restarted(at, &restart_row);
             }
+        }
+        if let Some(flow) = self.flow.get_mut() {
+            let conditions = Conditions {
+                at,
+                history: History::Restart {
+                    previous: &converged.iterate.solution,
+                },
+                chips: &held.chips,
+                cores: self.actives.cores(),
+                ..Conditions::NOMINAL
+            };
+            let after = flow.read(circuit, &conditions, &held.iterate);
+            flow.restarted(after);
         }
         self.actives
             .input(circuit, at, &levels, &held.levels, &held.switched);

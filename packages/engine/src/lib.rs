@@ -10,6 +10,7 @@ pub mod diagnostic;
 pub mod display;
 pub mod edges;
 pub mod finite;
+mod flow;
 pub(crate) mod i2c;
 pub(crate) mod leds;
 pub(crate) mod link;
@@ -59,6 +60,7 @@ use crate::timestamp::Timestamp;
 
 use crate::tran::Rows;
 
+pub use crate::flow::{Entering, Followed};
 pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;
 pub use inputs::{banded_pins, output_pins};

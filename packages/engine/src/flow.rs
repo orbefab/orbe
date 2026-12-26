@@ -1,0 +1,216 @@
+//! The current at a part's pins, read from the solved circuit.
+//!
+//! A solve balances the currents that every part's stamp takes from each net. So one part's own
+//! stamp, evaluated at the solution, is the current that enters it from each net. That holds for
+//! every kind, a chip's outputs included, and needs nothing from the kind. A reader names sums of
+//! those currents, and each accepted step adds to their integrals. It only reads what the run
+//! solved, and a session that follows nothing does none of it.
+
+use orbe_model::Time;
+
+use crate::active;
+use crate::element;
+use crate::mna::{Node, Parallel, Probe, Solution, Stamp, System};
+use crate::name::Name;
+use crate::netlist::{NetId, Netlist, PartId};
+use crate::newton::{Circuit, Conditions, Iterate};
+
+/// The current that enters `part` from `net`, times `sign`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entering {
+    pub part: Name,
+    pub net: Name,
+    pub sign: f64,
+}
+
+/// One followed sum: its current now, and its integrals since the session began following.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Followed {
+    /// Ampere.
+    pub now: f64,
+    /// Ampere picoseconds.
+    pub integral: f64,
+    /// Ampere squared picoseconds.
+    pub square: f64,
+}
+
+/// A part whose stamp the followed sums read, with the row its nets' currents start at.
+struct Read {
+    part: PartId,
+    /// The active chip the part is, by slot.
+    active: Option<usize>,
+    nets: Vec<NetId>,
+    start: usize,
+}
+
+pub(crate) struct Flow {
+    reads: Vec<Read>,
+    /// Each sum, as `(index in values, sign)`.
+    sums: Vec<Vec<(usize, f64)>>,
+    /// On no pattern, so it keeps each term a stamp adds.
+    system: System,
+    by_net: Vec<f64>,
+    values: Vec<f64>,
+    /// The step the integrals reach.
+    pub(crate) at: Time,
+    /// When following began.
+    pub(crate) since: Time,
+    /// Each sum just after `at`. `None` before the first step it followed.
+    left: Option<Vec<f64>>,
+    pub(crate) out: Vec<Followed>,
+}
+
+fn net_id(netlist: &Netlist, name: &Name) -> Option<NetId> {
+    netlist
+        .nets()
+        .find(|(_, net)| *net == name)
+        .map(|(id, _)| id)
+}
+
+impl Flow {
+    /// `None` when a sum names a part or a net the circuit lacks.
+    pub(crate) fn new(circuit: &Circuit, at: Time, sums: &[Vec<Entering>]) -> Option<Flow> {
+        let netlist = &circuit.netlist;
+        let mut wanted: Vec<(PartId, Vec<NetId>)> = Vec::new();
+        for term in sums.iter().flatten() {
+            let (part, net) = (netlist.part_id(&term.part)?, net_id(netlist, &term.net)?);
+            match wanted.iter_mut().find(|(id, _)| *id == part) {
+                Some((_, nets)) if nets.contains(&net) => {}
+                Some((_, nets)) => nets.push(net),
+                None => wanted.push((part, vec![net])),
+            }
+        }
+        let mut start = 0;
+        let reads: Vec<Read> = wanted
+            .into_iter()
+            .map(|(part, nets)| {
+                let read = Read {
+                    part,
+                    active: circuit
+                        .actives
+                        .iter()
+                        .position(|chip| chip.part == Some(part)),
+                    start,
+                    nets,
+                };
+                start += read.nets.len();
+                read
+            })
+            .collect();
+        let place = |term: &Entering| {
+            let (part, net) = (netlist.part_id(&term.part)?, net_id(netlist, &term.net)?);
+            let read = reads.iter().find(|read| read.part == part)?;
+            let k = read.nets.iter().position(|&id| id == net)?;
+            Some((read.start + k, term.sign))
+        };
+        let sums = (sums.iter())
+            .map(|sum| sum.iter().map(place).collect::<Option<Vec<_>>>())
+            .collect::<Option<Vec<_>>>()?;
+        Some(Flow {
+            out: vec![Followed::default(); sums.len()],
+            sums,
+            system: System::new(&circuit.layout),
+            by_net: vec![0.0; circuit.layout.size()],
+            values: vec![0.0; start],
+            reads,
+            at,
+            since: at,
+            left: None,
+        })
+    }
+
+    /// Each sum at `iterate`, a solve of `circuit` under `conditions`.
+    pub(crate) fn read(
+        &mut self,
+        circuit: &Circuit,
+        conditions: &Conditions<'_>,
+        iterate: &Iterate,
+    ) -> Vec<f64> {
+        let layout = &circuit.layout;
+        let mut shared = Vec::new();
+        for read in &self.reads {
+            let part = circuit.netlist.part(read.part);
+            element::Device::stamp(
+                &part.model,
+                &mut Stamp::new(&mut self.system, layout, read.part, iterate, conditions),
+            );
+            if let Some(k) = read.active {
+                active::stamp(
+                    &circuit.actives[k],
+                    &conditions.cores[k],
+                    circuit.released(conditions.chips, k),
+                    &mut self.system,
+                    &iterate.solution,
+                    conditions.source_scale,
+                    conditions.at,
+                );
+            }
+            self.by_net.fill(0.0);
+            self.system.take_terms(&iterate.solution, &mut self.by_net);
+            let nets = layout.net_rows();
+            for (k, net) in read.nets.iter().enumerate() {
+                self.values[read.start + k] = match Node::from(*net) {
+                    Node::Row(row) => self.by_net[row],
+                    // What enters a part from the other nets leaves it to ground.
+                    Node::Ground => -self.by_net[..nets].iter().sum::<f64>(),
+                };
+            }
+            if let Some(Parallel { farad, .. }) = layout.parallel(read.part) {
+                // The first of the capacitors in parallel stamps them all.
+                shared.push((read.part, read.start, farad));
+            }
+        }
+        for (part, start, farad) in shared {
+            self.share(circuit, (part, start), farad, &iterate.solution);
+        }
+        (self.sums.iter())
+            .map(|sum| sum.iter().map(|&(k, sign)| sign * self.values[k]).sum())
+            .collect()
+    }
+
+    fn share(
+        &mut self,
+        circuit: &Circuit,
+        (part, start): (PartId, usize),
+        farad: f64,
+        x: &Solution,
+    ) {
+        let crate::netlist::Model::Capacitor(cap) = &circuit.netlist.part(part).model else {
+            return;
+        };
+        let probe = Probe {
+            layout: &circuit.layout,
+            part,
+            x,
+        };
+        let own = probe.branch(0) * (cap.capacitance.si.get() / farad);
+        let read = (self.reads.iter()).find(|read| read.start == start);
+        for (k, net) in read.map_or(&[][..], |read| &read.nets).iter().enumerate() {
+            let enters = f64::from(u8::from(*net == cap.pins[0]));
+            let leaves = f64::from(u8::from(*net == cap.pins[1]));
+            self.values[start + k] = own * (enters - leaves);
+        }
+    }
+
+    /// Adds the step that ends at `to` with the sums `landed`. `after` is each sum just after
+    /// `to`, when the step restarted there.
+    pub(crate) fn step(&mut self, to: Time, landed: Vec<f64>) {
+        let h = (to.as_ps() - self.at.as_ps()) as f64;
+        let left = self.left.as_ref().unwrap_or(&landed);
+        for ((out, &a), &b) in self.out.iter_mut().zip(left).zip(&landed) {
+            out.integral += h * 0.5 * (a + b);
+            out.square += h * (a * a + a * b + b * b) / 3.0;
+            out.now = b;
+        }
+        self.at = to;
+        self.left = Some(landed);
+    }
+
+    /// The sums just after the last step, which a restart moved.
+    pub(crate) fn restarted(&mut self, after: Vec<f64>) {
+        for (out, &now) in self.out.iter_mut().zip(&after) {
+            out.now = now;
+        }
+        self.left = Some(after);
+    }
+}

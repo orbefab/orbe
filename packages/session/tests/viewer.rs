@@ -126,9 +126,21 @@ fn a_frame_inside_a_step_says_stepping() {
 #[test]
 fn the_scene_message_names_each_channel() {
     let live = opened();
-    let scene = live.scene().unwrap();
+    let mut scene = live.scene().unwrap();
     assert_eq!(scene["type"], "scene");
     assert_eq!(scene["session"], "t");
+    // One line for each link the current can take.
+    let links = scene["channels"]
+        .as_object_mut()
+        .unwrap()
+        .remove("currents");
+    let links = links.unwrap();
+    assert_eq!(
+        links[4],
+        json!({ "kind": "wire", "ends": ["@bb.c1", "@bb.c25"] })
+    );
+    let paths = scene["built"]["currents"].as_array().unwrap();
+    assert_eq!(paths.len(), links.as_array().unwrap().len());
     assert_eq!(
         scene["channels"],
         json!({
@@ -143,6 +155,37 @@ fn the_scene_message_names_each_channel() {
     assert!(
         scene.get("world").is_none(),
         "a scene with no world omits world"
+    );
+}
+
+/// The wire from D13 to the LED's resistor carries the LED's own current while the button is held,
+/// and a page that did not ask for currents gets none.
+#[test]
+fn a_page_that_asks_gets_the_current_of_each_wire() {
+    let mut live = opened();
+    let frame = |live: &Live, feed: &mut Feed| {
+        feed.frame(
+            live.sample().unwrap(),
+            &live.serial(),
+            &live.network(),
+            None,
+        )
+        .unwrap()
+    };
+    let mut feed = Feed::default();
+    assert!(frame(&live, &mut feed).get("currents").is_none());
+    let (reply, _) = viewer::answer(&mut live, r#"{"id":1,"cmd":"currents","on":true}"#);
+    assert!(reply.ok());
+    assert!(live.run(&command("press @btn1")).ok());
+    assert!(live.run(&command("step 100ms")).ok());
+    frame(&live, &mut feed);
+    assert!(live.run(&command("step 100ms")).ok());
+    let shown = frame(&live, &mut feed);
+    let wire = shown["currents"]["mean"][4].as_f64().unwrap();
+    let led = shown["led_a"][0].as_f64().unwrap();
+    assert!(
+        led > 5e-3 && (wire - led).abs() < 1e-3 * led,
+        "{wire} is not {led}"
     );
 }
 

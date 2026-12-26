@@ -34,6 +34,8 @@ export function commandLine(command: Command): string {
     case "pause":
     case "let_go":
       return command.cmd;
+    case "currents":
+      return `currents ${command.on ? "on" : "off"}`;
     case "set":
       return `set ${"ref" in command ? command.ref : command.quantity} ${command.value}`;
     case "get":

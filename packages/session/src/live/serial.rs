@@ -572,6 +572,7 @@ mod tests {
             screens: vec![],
             world: vec![],
             params: vec![],
+            currents: None,
             diagnostics: 0,
             warning: None,
             fault: None,

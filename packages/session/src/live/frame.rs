@@ -9,13 +9,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use orbe_engine::Status;
 use orbe_engine::display::Panel;
 use orbe_engine::world::Quantity;
+use orbe_engine::{Followed, Status};
 use serde::Serialize;
 use serde_json::Value;
 
 use super::{Live, Open, Progress, read_probe};
+use crate::currents::{Link, links};
 use crate::reply::{Code, Diagnostic, Error, Level};
 use crate::target::{
     QUANTITIES, angle_reading, one_engine, rgb_reading, screen_reading, touch_engine,
@@ -63,6 +64,10 @@ pub struct Channels {
     #[serde(skip_serializing_if = "no_touch")]
     #[cfg_attr(test, schemars(with = "Vec<Option<crate::Ref>>"))]
     pub touch: Vec<Option<String>>,
+    /// Each wire, strip and leg some part's current can take. `built.currents` says where each
+    /// runs, and a frame's `currents` follows it. Absent when the scene has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) currents: Vec<Link>,
 }
 
 fn no_touch(touch: &[Option<String>]) -> bool {
@@ -296,11 +301,22 @@ pub struct Sample {
     pub world: Vec<f64>,
     /// Each live param's value, as `world` holds a quantity's, in the scene message's order.
     pub params: Vec<f64>,
+    /// What each link of `channels.currents` carries, once a page asked for it.
+    pub currents: Option<Currents>,
     pub diagnostics: usize,
     pub warning: Option<OpenWarning>,
     /// The fault's diagnostic as `orbe snapshot` prints it, with the hint a command refused for
     /// it prints, once the session faulted.
     pub fault: Option<String>,
+}
+
+/// What each link carries, through the engine's last step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Currents {
+    pub at_ps: u64,
+    pub links: Vec<Followed>,
+    /// The links whose net a bus runs on as records now.
+    pub records: Vec<usize>,
 }
 
 /// A screen's glass: `width` by `height` pixels of red, green, blue and alpha, a byte each, rows
@@ -440,6 +456,15 @@ impl Live {
 
     pub fn sample(&self) -> Option<Sample> {
         self.open.as_ref().and_then(Open::sample)
+    }
+
+    /// Reads the current of each wire from now on, in this scene and each one opened later, or
+    /// stops. It changes no result.
+    pub fn show_currents(&mut self, on: bool) {
+        self.currents = on;
+        if let Some(open) = &mut self.open {
+            open.follow_currents(on);
+        }
     }
 
     /// Each part model's bytes the open scene draws, by the URL its part data's `model` gives,
@@ -604,6 +629,7 @@ impl Open {
             .iter()
             .map(|screen| screen_touch(&screen[1..], &touch).map(|path| format!("@{path}")))
             .collect();
+        bound.names.currents = links(&self.view, &self.refs);
         let mut live_by_target: BTreeMap<(String, String), LiveTarget> = BTreeMap::new();
         for (path, part) in &self.refs.parts {
             let depth = path.matches('.').count();
@@ -731,6 +757,42 @@ impl Open {
             .map_or(*initial, |(_, closed)| *closed)
     }
 
+    /// Follows the current of each link, or stops.
+    pub(super) fn follow_currents(&mut self, on: bool) {
+        if !on {
+            return self.engine.unfollow();
+        }
+        let sums: Vec<_> = (self.channels.names.currents.iter())
+            .map(|link| link.sum.clone())
+            .collect();
+        let followed = self.engine.follow(&sums);
+        debug_assert!(
+            followed,
+            "each link names parts and nets of its own netlist"
+        );
+    }
+
+    fn currents(&self) -> Option<Currents> {
+        let (at, links) = self.engine.followed()?;
+        let nets: Vec<String> = (self.engine.record_nets().iter())
+            .filter_map(|net| match net {
+                orbe_engine::name::Ref::Net(name) => Some(name.as_str().to_string()),
+                _ => None,
+            })
+            .collect();
+        let records = (self.channels.names.currents.iter().enumerate())
+            .filter(|(_, link)| {
+                (link.net.as_ref()).is_some_and(|net| nets.iter().any(|name| name == net))
+            })
+            .map(|(k, _)| k)
+            .collect();
+        Some(Currents {
+            at_ps: at.as_ps(),
+            links,
+            records,
+        })
+    }
+
     /// What a frame shows now. `None` when the engine's columns cannot be read, where the
     /// command's reply carries the fault.
     fn sample(&self) -> Option<Sample> {
@@ -814,6 +876,7 @@ impl Open {
                         .get()
                 })
                 .collect(),
+            currents: self.currents(),
             diagnostics: found.len(),
             warning: OpenWarning::newest(&found),
             fault: self.engine.fault().map(|fault| {

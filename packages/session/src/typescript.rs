@@ -101,6 +101,11 @@ enum Command {
     /// nothing.
     #[serde(rename = "let_go")]
     LetGo,
+    /// Reads the current of each of `channels.currents` into each frame from now on, or stops. It
+    /// changes no result.
+    Currents {
+        on: bool,
+    },
     /// Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
     /// --json` prints.
     Get {
@@ -453,9 +458,11 @@ fn every_command_the_type_allows_is_read_as_the_cli_reads_it() {
         .collect();
     names.dedup();
     assert_eq!(names, SENT);
-    // The CLI has none of this one.
+    // The CLI has none of these two.
     let let_go = serde_json::to_value(Command::LetGo).unwrap();
     assert_eq!(let_go["cmd"], crate::viewer::LET_GO);
+    let currents = serde_json::to_value(Command::Currents { on: true }).unwrap();
+    assert_eq!(currents["cmd"], crate::viewer::CURRENTS);
     for (id, (command, line)) in (1..).zip(commands) {
         let text = serde_json::to_string(&CommandMessage { id, command }).unwrap();
         let (read, parsed) = crate::viewer::command(&text);
