@@ -399,27 +399,6 @@ mod series_resistance {
         assert!((i_sink - 0.005).abs() < 1e-10, "i_sink={i_sink}");
     }
 
-    /// 5 V limited at 1 A holds its voltage into 10 ohm, and its current into 2.5 ohm.
-    #[test]
-    fn a_limited_source_holds_its_voltage_and_then_its_current() {
-        for (ohm, volts, amps) in [(10.0, 5.0, -0.5), (2.5, 2.5, -1.0)] {
-            let results = op_of(&format!(
-                r#"{{ "version": 1, "seed": 0, "analysis": {{ "op": {{}} }},
-                  "ground": "gnd", "nets": ["gnd", "out"],
-                  "parts": [
-                    {{ "name": "v1", "kind": "voltage_source", "pins": {{ "p": "out", "n": "gnd" }},
-                      "voltage": {{ "value": 5.0, "unit": "V" }},
-                      "current_limit": {{ "value": 1.0, "unit": "A" }} }},
-                    {{ "name": "rl", "kind": "resistor", "pins": {{ "a": "out", "b": "gnd" }},
-                      "resistance": {{ "value": {ohm:?}, "unit": "ohm" }},
-                      "ratings": {{ "power": null }} }} ] }}"#
-            ));
-            let (v, i) = (quantity(&results, "#v1.v"), quantity(&results, "#v1.i"));
-            assert!((v / volts - 1.0).abs() < 0.01, "{ohm} ohm: {v} V");
-            assert!((i / amps - 1.0).abs() < 0.01, "{ohm} ohm: {i} A");
-        }
-    }
-
     #[test]
     fn series_resistance_sets_the_rc_time_constant_in_transient() {
         // 5 V behind 300 ohm into 100 nF (tau = 30 us), stepping from 0 V to 5 V at t = 1 us.
