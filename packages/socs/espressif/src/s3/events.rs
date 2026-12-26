@@ -153,9 +153,10 @@ impl Events {
         self.all_lines
     }
 
+    /// Forgets every answer, and the ticks and lines that no mask lets a poll read any more, since
+    /// the last poll of a slice wrote them and the chip's state must not say where that was.
     pub(crate) fn forget(&mut self) {
-        self.held = 0;
-        self.settled = 0;
+        *self = Self::default();
     }
 
     /// Forgets the events an access to the register at `addr` can move. The UART's receivers
@@ -333,6 +334,19 @@ mod tests {
         keep_all(&mut events);
         events.forget();
         assert_eq!(left(&events), [false; 12]);
+    }
+
+    #[test]
+    fn a_forget_leaves_nothing_of_the_last_poll() {
+        let mut events = Events::default();
+        for peripheral in Peripheral::ALL {
+            events.keep(peripheral, Some(Tick(7)));
+            events.keep_lines(peripheral, 1 << peripheral as u32, Some(Tick(9)));
+        }
+        events.keep_next();
+        events.keep_all_lines();
+        events.forget();
+        assert_eq!(format!("{events:?}"), format!("{:?}", Events::default()));
     }
 
     #[test]
