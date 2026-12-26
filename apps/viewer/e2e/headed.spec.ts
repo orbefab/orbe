@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import {
+  BACKS,
   cameraOf,
   canvasColours,
   collectLogs,
@@ -418,14 +419,14 @@ test.describe("live session", () => {
     ).toBe(true);
   });
 
-  test("in the light theme, the ring's bloom leaves the background as the stage colour", async () => {
+  test("in the light theme, the ring's bloom leaves the colour the floor fades into as it is", async () => {
     await stageTheme(page, "light");
     try {
       await page.waitForTimeout(500);
       const sky = await skyPoints(page);
       expect(sky.length).toBeGreaterThan(0);
       const colours = await canvasColours(page, sky);
-      const off = colours.filter((colour) => Math.max(...colour.map((channel, k) => Math.abs(channel - ([233, 233, 236][k] as number)))) > 2);
+      const off = colours.filter((colour) => Math.max(...colour.map((channel, k) => Math.abs(channel - Number.parseInt(BACKS.light.slice(1 + 2 * k, 3 + 2 * k), 16)))) > 2);
       await shot(page, "headed-ring-light");
       expect(off, JSON.stringify(off.slice(0, 5))).toEqual([]);
     } finally {

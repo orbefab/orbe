@@ -227,37 +227,35 @@ export function canvasColours(page: Page, points: readonly { x: number; y: numbe
   );
 }
 
-/** Points of the canvas where no mesh is, only the background, from a grid over its top third. */
+/** Hides the floor, and gives points of the canvas where no mesh is, only the colour the floor
+ * fades into, from a grid over its top third. */
 export function skyPoints(page: Page): Promise<{ x: number; y: number }[]> {
   return page.evaluate(() => {
     const { scene, camera, raycaster, size } = window.orbeViewer.get();
+    const floor = scene.getObjectByName("stage-mat");
+    floor.visible = false;
     const sky = [];
     for (let y = 4; y < size.height / 3; y += 24) {
       for (let x = 4; x < size.width; x += 48) {
         raycaster.setFromCamera({ x: (x / size.width) * 2 - 1, y: -(y / size.height) * 2 + 1 }, camera);
-        if (raycaster.intersectObjects(scene.children, true).length === 0) sky.push({ x, y });
+        if (raycaster.intersectObjects(scene.children, true).every(({ object }) => object === floor)) sky.push({ x, y });
       }
     }
     return sky;
   });
 }
 
-/** Sets the page's stage colours, as the site's light or dark theme does, and waits until the
- * canvas draws them. */
-export async function stageTheme(page: Page, theme: "light" | "dark"): Promise<void> {
-  const colours = theme === "light" ? ["#e9e9ec", "#e2e2e6", "#d2d2d8"] : ["#111216", "#16181d", "#262931"];
-  await page.evaluate(
-    ([theme, stage, mat, line]) => {
-      const root = document.documentElement;
-      root.style.setProperty("--stage", stage);
-      root.style.setProperty("--stage-mat", mat);
-      root.style.setProperty("--stage-line", line);
-      root.classList.remove("light", "dark");
-      root.classList.add(theme);
-    },
-    [theme, ...colours],
-  );
-  await page.waitForFunction((hex) => window.orbeViewer.get().scene.background?.getHexString() === hex, colours[0]?.slice(1));
+/** The colour each background a page starts with fades into. */
+export const BACKS = { light: "#c3ad8b", dark: "#1f1610" } as const;
+
+/** Turns the page light or dark, as the site's button does, and waits until the canvas draws the
+ * background that goes with it. */
+export async function stageTheme(page: Page, theme: keyof typeof BACKS): Promise<void> {
+  await page.evaluate((theme) => {
+    document.documentElement.classList.remove("light", "dark");
+    document.documentElement.classList.add(theme);
+  }, theme);
+  await page.waitForFunction((hex) => window.orbeViewer.get().scene.background?.getHexString() === hex, BACKS[theme].slice(1));
 }
 
 /** The viewer's cards: a page of `context` that has not saved its own layout starts with the

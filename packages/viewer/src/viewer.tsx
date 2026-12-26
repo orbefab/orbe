@@ -20,6 +20,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { X } from "lucide-react";
+import { useBackground } from "./backgrounds";
 import { ClosedCard } from "./closed";
 import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
@@ -74,7 +75,7 @@ import { Redraw } from "./redraw";
 import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
-import { useStageTheme } from "./stage-theme";
+import { stored } from "./stored";
 import { TestBody, TestedStatus, TestedWord } from "./tested";
 import type { Rect } from "./view-fit";
 
@@ -92,24 +93,6 @@ class ShowError extends Component<{ children: ReactNode }, { error: Error | null
     );
   }
 }
-
-/** Reads and writes one key of the page's storage, and shrugs off a page that has none. */
-const stored = {
-  get(key: string): string | null {
-    try {
-      return window.localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  set(key: string, value: string) {
-    try {
-      window.localStorage.setItem(key, value);
-    } catch {
-      // A private window or a sandboxed frame keeps nothing, and the viewer works the same.
-    }
-  },
-};
 
 /** How often the cards read `get` while the session plays, in ms of wall time. */
 const READ_MS = 100;
@@ -209,7 +192,7 @@ function Errors({ errors }: { errors: readonly string[] }) {
   );
 }
 
-/** Paints the canvas clear colour and the scene background from the page theme. */
+/** Paints the canvas clear colour and the scene background. */
 function StageBackdrop({ color }: { color: string }) {
   const gl = useThree((state) => state.gl);
   const scene = useThree((state) => state.scene);
@@ -377,7 +360,7 @@ const Picture = memo(function Picture({
   return (
     // The effect composer forces tone mapping off. Bloom reads only the LED glow meshes.
     <Canvas dpr={[1, 1.75]} flat frameloop="demand" gl={{ antialias: false, alpha: false }} onCreated={onCreated}>
-      <StageBackdrop color={shown.colours.background} />
+      <StageBackdrop color={shown.on.back} />
       <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
       <ProbeMarks built={built} marks={marks} probes={probes} />
       <PartMark built={built} mark={warnedMark} of={warned} />
@@ -663,7 +646,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
  * the scene and `P` the probe. */
 export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
-  const stage = useStageTheme();
+  const on = useBackground();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const size = useSize(box);
   const phone = size.width > 0 && size.width < PHONE_PX;
@@ -989,8 +972,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
 
   const created = useCallback(
     (state: RootState) => {
-      // The first frame is the stage's colour, never the renderer's black.
-      state.gl.setClearColor(new Color(stage.background));
+      // The first frame is the background's colour, never the renderer's black.
+      state.gl.setClearColor(new Color(on.back));
       onCreated?.(state);
     },
     // The backdrop keeps the colour after this.
@@ -1020,8 +1003,9 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       className="orbe-viewer relative h-full w-full overflow-hidden"
       data-testid="viewer"
       data-surface={surface}
+      data-theme={on.theme}
       ref={setBox}
-      style={{ touchAction: pageScroll ? "pan-y" : "none", background: stage.background }}
+      style={{ touchAction: pageScroll ? "pan-y" : "none", background: on.back }}
     >
       <ShowError>
         <Picture
@@ -1029,7 +1013,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           built={built}
           chosen={known}
           claim={claim}
-          colours={stage}
+          on={on}
           first={holding ?? null}
           frame={frame}
           framing={framing}

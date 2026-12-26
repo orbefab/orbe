@@ -15,13 +15,17 @@ export function hasWebgl(): boolean {
   }
 }
 
-/** A drawing of what the stage shows, on orbe's dark ground, with a little light behind it so black
- * parts and cables show. */
+/** What a view stands on until it draws: the colour of the background it starts with, light or dark
+ * as the page is. */
+export const GROUND = "bg-[#c3ad8b] text-[#1b1c20] dark:bg-[#1f1610] dark:text-screen-foreground";
+
+/** A drawing of what the stage shows, on a dark ground with a little light behind it so black parts
+ * and cables show. */
 export function StagePicture({ alt, src }: { alt: string; src: string }) {
   return (
     <img
       alt={alt}
-      className="absolute inset-0 size-full bg-[radial-gradient(closest-side,#34373f,transparent)] object-contain brightness-112"
+      className="absolute inset-0 size-full object-contain dark:bg-[radial-gradient(closest-side,#4a3b30,transparent)] dark:brightness-112"
       height={360}
       src={src}
       width={480}
@@ -69,7 +73,8 @@ export function Stage({
   return (
     <div
       className={cn(
-        "scheme-dark relative overflow-hidden bg-screen text-screen-foreground",
+        "scheme-dark relative overflow-hidden",
+        GROUND,
         fill ? "h-full min-h-0" : "h-[min(62vh,560px)] rounded-[20px] shadow-window",
       )}
     >
@@ -86,7 +91,7 @@ export function Stage({
           {drawn ? null : (
             <p
               className={cn(
-                "absolute inset-x-0 px-6 text-center text-[15px] text-screen-muted",
+                "absolute inset-x-0 px-6 text-center text-[15px]",
                 picture === null ? "top-1/2 -translate-y-1/2" : "bottom-4",
               )}
               data-js
