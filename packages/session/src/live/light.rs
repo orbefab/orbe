@@ -338,12 +338,7 @@ fn missing(path: &str, ty: &str, name: &str) -> Error {
 }
 
 fn integral(probe: &Probe, column: &EngineRef) -> f64 {
-    let index = probe
-        .refs()
-        .iter()
-        .position(|r| r == column)
-        .expect("a checked column");
-    probe.integrals()[index]
+    probe.integral(column).expect("a checked column")
 }
 
 /// The average over the exact [`BRIGHTNESS_WINDOW`] ending at `now`, or since the oldest stored

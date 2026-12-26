@@ -1269,7 +1269,6 @@ mod tests {
         );
     }
 
-    /// A 1 by 2 glass of `byte` drawn from the frame memory of `generation`, giving `light`.
     fn lines(count: u64) -> Vec<(u64, String)> {
         (0..count)
             .map(|k| (k * 1000, format!("line {k}")))
@@ -1353,59 +1352,30 @@ mod tests {
         assert!(network_snapshot(&NetworkLines::default()).is_none());
     }
 
-    fn glass(byte: u8, generation: u64, light: f64) -> Glass {
-        let panel = orbe_engine::display::Panel {
-            kind: "st77916",
-            width: 1,
-            height: 2,
-            format: "rgb565",
-            flags: orbe_engine::display::Flags {
-                display_on: true,
-                inverted: true,
-                reset: false,
-                sleep: false,
-            },
-            settings: orbe_model::Settings::new(&["madctl", "colmod"], [0, 0x55]),
-            registers: 0,
-            brightness: None,
-        };
-        Glass {
-            kind: "st77916",
-            width: 1,
-            height: 2,
-            source: crate::live::Source {
-                panel,
-                frame: crate::live::FrameMemory::Generation(generation),
-            },
-            rgba: vec![byte; 8].into(),
-            light,
-        }
-    }
-
-    /// The glass of one generation is the same glass whatever its pixels hold, because the
-    /// pixels follow from the frame memory it names. A new light alone sends no pixels and the
-    /// new light.
+    /// Glasses that share their pixels show the same, so a new light alone sends no pixels and
+    /// the new light.
     #[test]
-    fn a_screen_sends_pixels_only_for_a_new_generation_and_its_light_on_every_frame() {
+    fn a_screen_sends_pixels_only_for_new_ones_and_its_light_on_every_frame() {
         let mut feed = Feed::default();
+        let glass = Glass {
+            kind: "st77916",
+            width: 1,
+            height: 2,
+            rgba: vec![0; 8].into(),
+            light: 1.0,
+        };
         let first = Sample {
-            screens: vec![glass(0, 7, 1.0)],
+            screens: vec![glass.clone()],
             ..paused()
         };
         feed.frame(first.clone(), &[], &NetworkLines::default(), None)
             .unwrap();
-        let same_generation = Sample {
-            t_ps: 1,
-            screens: vec![glass(255, 7, 1.0)],
-            ..first.clone()
-        };
-        let frame = feed
-            .frame(same_generation, &[], &NetworkLines::default(), None)
-            .unwrap();
-        assert!(frame.get("screens").is_none(), "{frame}");
         let dimmed = Sample {
-            t_ps: 2,
-            screens: vec![glass(0, 7, 0.3)],
+            t_ps: 1,
+            screens: vec![Glass {
+                light: 0.3,
+                ..glass
+            }],
             ..first
         };
         let frame = feed
