@@ -20,6 +20,8 @@
     "nano-board@0.3.4": "In 0.3.4 an open D1 floated. On a real clone the TX LED and its 1k pull D1 up to 5V, and so in 0.3.6. A sketch that reads D1 with a weak pull-down now reads high.",
     "ch340g@0.2.6": "In 0.2.6 the CH340G's supply limit was 5.3 V, the top of its operating range. The datasheet's absolute maximum is 6.0 V, and so in 0.2.7. A board fed 5.3 V to 6 V no longer warns.",
     "relay-srd-05vdc-sl-c@0.1.5": "In 0.1.5 the 3D view had the NO and NC legs of the bare relay swapped. 0.1.6 has them as on the drawing. Check a relay soldered from the 0.1.5 picture. A relay module does not change.",
+    "pmos-fdn340p-sot23@0.2.6": "In 0.2.6 a short pulse of power or current warned too early. 0.2.7 follows the datasheet's pulse curves, so charging a large capacitor passes, and a pulse over 10 A warns.",
+    "pmos-irf9540n-to220@0.2.6": "In 0.2.6 a short pulse of power warned too early. 0.2.7 follows the datasheet's pulse curves, so charging a large capacitor passes, and a pulse over 76 A warns.",
   },
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the
   // registry, including as the parts inside a board. A part file's `listed` field is ignored.
