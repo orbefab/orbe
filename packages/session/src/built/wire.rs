@@ -292,7 +292,11 @@ impl Around<'_> {
                     if near(run, other_run, gap) {
                         pairs += RUN * RUN;
                         let close = |piece, by| apart_squared(piece, by) < gap * gap;
-                        through += line.within(k, |piece| other.run(j).any(|by| close(piece, by)));
+                        // Most pieces of a run are clear of the whole other run.
+                        through += line.within(k, |piece| {
+                            near(&box_around(&piece), other_run, gap)
+                                && other.run(j).any(|by| close(piece, by))
+                        });
                     }
                 }
             }

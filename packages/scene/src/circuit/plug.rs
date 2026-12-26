@@ -18,6 +18,7 @@
 //! whole, which a list of pairs leaves them to rebuild.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use serde_json::Value;
 
@@ -663,8 +664,14 @@ impl Circuit<'_> {
         }
     }
 
-    /// Each hole of a board: its pin, and its mouth in the board's frame.
-    pub(super) fn holes(&self, board: usize, part: &Part) -> Vec<Hole> {
+    /// Each hole of a board: its pin, and its mouth in the board's frame. `part` is `board`'s.
+    /// Read once per board, since every plugged part and every wire end asks.
+    pub(super) fn holes(&self, board: usize, part: &Part) -> Rc<[Hole]> {
+        let read = || self.read_holes(board, part);
+        Rc::clone(self.insts[board].holes.get_or_init(read))
+    }
+
+    fn read_holes(&self, board: usize, part: &Part) -> Rc<[Hole]> {
         let at: BTreeMap<u64, [f64; 3]> = self
             .anchors_of(part)
             .iter()
@@ -925,7 +932,7 @@ impl Circuit<'_> {
                         world[2] - board_at.at[2],
                     ];
                     let local = unturn(&rotation(board_at.rotate), delta);
-                    for hole in holes {
+                    for hole in holes.iter() {
                         // A tip above the mouth, or further below it than the hole is deep,
                         // is not in the board.
                         if local[2] > hole.at[2] + 0.1 || local[2] < hole.at[2] - depth - 0.1 {
