@@ -181,12 +181,26 @@ struct Circuit<'p> {
     /// plug, a mate, a mount or a scene wire joins it to anything else. An `accept` entry on a
     /// pin covers that net, never what the scene wires to it.
     joined_inside: Vec<usize>,
+    /// The ground of each circuit that shares nothing with the scene's ground.
+    own_grounds: Vec<OwnGround>,
 }
 
 /// What [`Circuit::args`] gives an instance, field by field of [`Inst`].
 struct Taken {
     args: BTreeMap<String, Arg>,
     unset: BTreeMap<String, (Span, String)>,
+}
+
+fn top_of(linked: &[usize], mut at: usize) -> usize {
+    while linked[at] != at {
+        at = linked[at];
+    }
+    at
+}
+
+fn join(linked: &mut [usize], a: usize, b: usize) {
+    let (a, b) = (top_of(linked, a), top_of(linked, b));
+    linked[a.max(b)] = a.min(b);
 }
 
 /// The value that set a model field, by the field's JSON pointer.
@@ -281,6 +295,17 @@ impl Written {
     }
 }
 
+/// The ground of a circuit that shares nothing with the scene's, such as a second board's on its
+/// own cable. The netlist holds it on the one ground net, which changes no reading: a single
+/// joint between two circuits carries no current. Its pins are on no wire to the scene's ground.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnGround {
+    /// The net's name as the scene alone gives it, such as `lamp_b__GND`.
+    pub name: String,
+    /// Its pins, dotted.
+    pub pins: BTreeSet<String>,
+}
+
 /// What the reader made of a scene that reads.
 pub struct Netlist {
     /// Netlist v1, pretty-printed.
@@ -290,6 +315,8 @@ pub struct Netlist {
     /// Net names, ground first, then by name.
     pub nets: Vec<String>,
     pub ground: String,
+    /// The grounds of the circuits apart from it.
+    pub own_grounds: Vec<OwnGround>,
     pub refs: RefMap,
     pub view: View,
     /// The bytes of each blob the netlist names, read from the blob params' files.
@@ -578,6 +605,7 @@ impl<'p> Circuit<'p> {
             past_firmware: false,
             without_firmware: BTreeSet::new(),
             joined_inside: Vec::new(),
+            own_grounds: Vec::new(),
         }
     }
 
@@ -1728,39 +1756,8 @@ impl<'p> Circuit<'p> {
         }
     }
 
-    /// What to do about the grounds `a` and `b` on two nets. When no net leads from the one scene
-    /// part to the other, through any part, the real build works without a shared ground. Naming
-    /// one of the two would leave the other part with no way to ground, so no hint says that.
-    fn apart_hint(&mut self, a: &str, b: &str) -> String {
-        let [a, b] = [a, b].map(|text| text.split('.').next().unwrap_or(text));
-        let roots: Vec<usize> = (0..self.pins.len()).map(|key| self.find(key)).collect();
-        let mut on: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
-        for (pin, root) in self.pins.iter().zip(roots).filter(|(pin, _)| !pin.hole) {
-            on.entry(root)
-                .or_default()
-                .insert(&self.insts[pin.inst].path[0]);
-        }
-        let mut near = BTreeSet::from([a]);
-        loop {
-            let joined = on.values().filter(|tops| !tops.is_disjoint(&near));
-            let more: BTreeSet<&str> = joined.flatten().copied().collect();
-            if more.len() <= near.len() {
-                break;
-            }
-            near = more;
-        }
-        if near.contains(b) {
-            format!(
-                "{a} and {b} share no ground wire, and orbe needs one. Join a GND pin of each with a wire."
-            )
-        } else {
-            format!(
-                "{a} and {b} share no ground wire, and orbe needs one for now. Join a GND pin of each with a wire that is only for the simulation."
-            )
-        }
-    }
-
-    /// Every `ground` in the tree must land on one net. The scene's own, when it has one, wins.
+    /// The scene's own `ground`, when it has one, wins over the first a part names. A second circuit
+    /// has a ground of its own, as [`ground_apart`](Self::ground_apart) says.
     /// That net is named `GND` when the scene's `nets` does not give `GND` to a net, unless the
     /// scene already named this net.
     fn ground(&mut self, scene: &Scene, nets: &mut BTreeMap<usize, String>) -> Option<String> {
@@ -1807,15 +1804,6 @@ impl<'p> Circuit<'p> {
             );
             return None;
         };
-        if let Some((_, other)) = resolved
-            .iter()
-            .find(|(root, _)| named(*root) != Some(first))
-        {
-            let message = format!("the grounds `{first_text}` and `{other}` sit on different nets");
-            let hint = self.apart_hint(first_text, other);
-            self.out.push(Code::Ground, span, message, hint);
-            return None;
-        }
         let Some(root) = first_root else {
             return Some(first.to_string());
         };
@@ -1824,11 +1812,108 @@ impl<'p> Circuit<'p> {
             || nets
                 .iter()
                 .any(|(other, name)| *other != root && name == "GND");
-        if kept || gnd_taken {
-            return Some(first.to_string());
+        let name = match kept || gnd_taken {
+            true => first.to_string(),
+            false => "GND".to_string(),
+        };
+        nets.insert(root, name.clone());
+        self.ground_apart(root, nets);
+        Some(name)
+    }
+
+    /// Joins the ground of each circuit that shares nothing with the scene's to it, and keeps its
+    /// name and pins. Its ground is the first one a part in it names, or else the minus side of a
+    /// source whose part is wired on two nets, which no other source stands on.
+    fn ground_apart(&mut self, main: usize, nets: &mut BTreeMap<usize, String>) {
+        let mut linked: Vec<usize> = (0..self.pins.len()).map(|key| self.find(key)).collect();
+        let mut named: Vec<usize> = Vec::new();
+        let mut sources: Vec<[usize; 2]> = Vec::new();
+        let mut tops: Vec<String> = Vec::new();
+        for inst in 1..self.insts.len() {
+            let Some(part) = self.part(inst) else {
+                continue;
+            };
+            if self.insts[inst].dropped.is_some() {
+                // What orbe leaves out may join anything it touches.
+                let mut own = (0..self.pins.len()).filter(|&key| self.pins[key].inst == inst);
+                if let Some(first) = own.next() {
+                    own.for_each(|key| join(&mut linked, first, key));
+                }
+                continue;
+            }
+            for body in &part.bodies {
+                let on = |pin: &str| {
+                    let (_, on) = body.pins.iter().find(|(name, _)| *name == pin)?;
+                    self.keys.get(&(inst, on.clone())).copied()
+                };
+                let sides: Vec<Vec<usize>> = match body.kind.as_str() {
+                    // A coil passes nothing to its contacts.
+                    "relay" => [&["coil_a", "coil_b"][..], &["com", "no", "nc"]]
+                        .map(|side| side.iter().filter_map(|pin| on(pin)).collect())
+                        .into(),
+                    _ => vec![body.pins.iter().filter_map(|(pin, _)| on(pin)).collect()],
+                };
+                for pair in sides.iter().flat_map(|side| side.windows(2)) {
+                    join(&mut linked, pair[0], pair[1]);
+                }
+                if let ("voltage_source", Some(p), Some(n)) = (body.kind.as_str(), on("p"), on("n"))
+                {
+                    sources.push([p, n]);
+                    tops.push(self.insts[inst].path[0].clone());
+                }
+            }
+            if let Some(r) = part.comp.ground.clone()
+                && let Ok(Some(key)) = self.lookup(inst, &r)
+            {
+                named.push(key);
+            }
         }
-        nets.insert(root, "GND".to_string());
-        Some("GND".to_string())
+        let sources: Vec<[usize; 2]> = (sources.iter())
+            .map(|ends| ends.map(|key| self.find(key)))
+            .collect();
+        // Each root with the scene parts whose own pins are on it.
+        let mut on: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+        for key in 0..self.pins.len() {
+            if !self.pins[key].hole {
+                let top = self.insts[self.pins[key].inst].path.first().cloned();
+                on.entry(self.find(key)).or_default().extend(top);
+            }
+        }
+        // A battery's own resistance sits between its source and its lead, so its part is what
+        // counts: another part is on its minus net and on one more net of its.
+        let wired = |top: &str| {
+            on.values()
+                .filter(|tops| tops.len() > 1 && tops.contains(top))
+                .count()
+        };
+        let lowest = (sources.iter().zip(&tops))
+            .filter(|&(&[_, n], top)| {
+                on[&n].len() > 1 && wired(top) > 1 && sources.iter().all(|&[p, _]| p != n)
+            })
+            .map(|(&[_, n], _)| n);
+        let candidates: Vec<usize> = (named.into_iter()).chain(lowest).collect();
+        let mut done = BTreeSet::from([top_of(&linked, main)]);
+        for key in candidates {
+            let root = self.find(key);
+            if !done.insert(top_of(&linked, key)) {
+                continue;
+            }
+            let Some(name) = nets.remove(&root) else {
+                continue;
+            };
+            let mut pins = BTreeSet::new();
+            for key in 0..self.pins.len() {
+                if self.find(key) == root {
+                    let inst = &self.insts[self.pins[key].inst];
+                    pins.insert(format!("{}.{}", inst.dotted(), self.pins[key].name));
+                }
+            }
+            self.own_grounds.push(OwnGround { name, pins });
+            let main = self.find(main);
+            let held = nets.remove(&main).expect("the scene's ground is a net");
+            self.union(main, root);
+            nets.insert(self.find(main), held);
+        }
     }
 
     /// The supply and ground pins of each scene part made of engine parts that have none, such as
@@ -2129,6 +2214,7 @@ impl<'p> Circuit<'p> {
             parts: parts.len() - left_out.len(),
             nets: names,
             ground: ground_name,
+            own_grounds: std::mem::take(&mut self.own_grounds),
             refs,
             view,
             blobs: std::mem::take(&mut self.blobs),

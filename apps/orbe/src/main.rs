@@ -1953,6 +1953,16 @@ fn nets(scene: &Path, only: Option<&str>, all: bool, json: bool) -> ExitCode {
             }
         }
     }
+    // A circuit apart keeps its ground's own name here, so no pin looks wired to another board.
+    let mut netlist = netlist;
+    for own in std::mem::take(&mut netlist.own_grounds) {
+        let shared = pins_of.entry(netlist.ground.clone()).or_default();
+        let (apart, kept) =
+            (std::mem::take(shared).into_iter()).partition(|pin| own.pins.contains(pin));
+        *shared = kept;
+        pins_of.insert(own.name.clone(), apart);
+        netlist.nets.push(own.name);
+    }
     let only = match only {
         None => None,
         Some(word) => {

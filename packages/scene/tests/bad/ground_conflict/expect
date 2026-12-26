@@ -1,1 +1,0 @@
-scene.ground scene.jsonc:2:1 | different nets | a and b share no ground wire, and orbe needs one. Join a GND pin of each with a wire.
