@@ -2738,7 +2738,7 @@ impl Soc {
     }
 
     fn reset_i2c(&mut self, port: usize) {
-        self.i2c[port] = I2c::new(port);
+        self.i2c[port].reset(port);
         self.idle_i2c(port);
     }
 

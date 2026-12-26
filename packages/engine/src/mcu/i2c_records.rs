@@ -24,10 +24,12 @@
 //! A line whose pull-ups go to a rail only a regulator feeds is up while the regulator is fed, and
 //! that can change in the run, with a switch or a MOSFET in the module's supply. On its edges
 //! each low pulls an unfed rail down, but no line moves here, so the pull-ups alone would lift
-//! the rail and the module on it. So the master reads such a line high only while the rail its
-//! regulator's input can give, as solved now, puts the line over the master's own threshold, as
-//! [`Feed`] says. A master that waits on a line that reads low holds its other line as it does on
-//! its edges, and a target reads its supply as solved, as ever.
+//! the rail and the module on it. So the build gives the master a form, [`Feed`], that is above 0
+//! while the rail its regulator's input can give, as solved now, puts the line over the master's
+//! own threshold. An ATmega328P and an ESP32 read the line high only then, and an ATmega328P that
+//! waits for `SCL` holds `SDA` as it does on its edges. A transfer an ESP32-S3 starts while the
+//! form is at or below 0 moves its pads too, up to its STOP, so its lows load the rail as on its
+//! edges and it reads the line that is left. A target reads its supply as solved, as ever.
 //!
 //! A bus that runs as records still gets the edge check's verdict. Each record carries the
 //! level changes a pin-level bus would have made on SCL and SDA, at their times, and the run
@@ -54,7 +56,7 @@ use crate::active::{Chip, Core, I2cTake, Output};
 use crate::mna::Node;
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
-use crate::watch::Signal;
+use crate::watch::{Signal, Watch};
 
 /// The hold every bus that runs as records takes: an SCL low longer than a target's data hold.
 pub(crate) const HOLD: I2cHold = I2cHold {
@@ -138,13 +140,29 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             continue;
         }
         let chip = &mut actives[k];
-        for feed in feeds {
-            feed.gate(chip);
+        let mut fed: Vec<(usize, Signal)> = feeds.iter().filter_map(|f| f.lifts(chip)).collect();
+        // An ESP32-S3 takes the forms as one watch of its own, after its others.
+        let own = chip.watches.len();
+        if let Core::Mcu(Mcu::Esp32s3(_)) = &chip.core
+            && let Some((_, first)) = fed.pop()
+        {
+            chip.watches.push(Watch {
+                rise: first.clone(),
+                fall: first,
+                gate: Some(fed.drain(..).map(|(_, signal)| signal).collect()),
+                guaranteed: None,
+            });
+        }
+        for (watch, signal) in fed {
+            (chip.watches[watch].gate.get_or_insert_default()).push(signal);
         }
         match &mut chip.core {
             Core::Mcu(Mcu::Atmega328p(host)) => host.mcu.hold_i2c(HOLD),
             Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD),
-            Core::Mcu(Mcu::Esp32s3(host)) => host.mcu.hold_i2c(&armed, HOLD),
+            Core::Mcu(Mcu::Esp32s3(host)) => {
+                let fed = (chip.watches.len() > own).then_some(own);
+                host.mcu.hold_i2c(&armed, HOLD, fed);
+            }
             _ => unreachable!("only a master has an I2C bus"),
         }
         chip.sends = true;
@@ -200,22 +218,20 @@ struct Feed {
 }
 
 impl Feed {
-    /// Has each watch of `chip` on the line read low unless the line would rise past the watch's
-    /// threshold with its rail at what the regulator's input gives, however high the pull-ups
-    /// alone hold it. A regulator passes no current back, so its input tells what feeds it.
-    fn gate(&self, chip: &mut Chip) {
+    /// `chip`'s watch of the line, and a form that is above 0 while the line would rise past the
+    /// watch's threshold with its rail at what the regulator's input gives, however high the
+    /// pull-ups alone hold it. A regulator passes no current back, so its input tells what feeds
+    /// it.
+    fn lifts(&self, chip: &Chip) -> Option<(usize, Signal)> {
         let line = Node::from(self.line);
-        for watch in &mut chip.watches {
-            let Some(at) = watch.rise.terms.iter().position(|&(node, _)| node == line) else {
-                continue;
-            };
-            let Signal { mut terms, offset } = watch.rise.clone();
-            let (_, weight) = terms.swap_remove(at);
-            terms.push((Node::from(self.input), weight * self.share));
-            terms.push((Node::from(self.vcc), weight * (1.0 - self.share)));
-            let offset = offset + weight * self.share * self.drop;
-            (watch.gate.get_or_insert_default()).push(Signal { terms, offset });
-        }
+        let on = |&(node, _): &(Node, f64)| node == line;
+        let k = (chip.watches.iter()).position(|watch| watch.rise.terms.iter().any(on))?;
+        let Signal { mut terms, offset } = chip.watches[k].rise.clone();
+        let (_, weight) = terms.swap_remove(terms.iter().position(on)?);
+        terms.push((Node::from(self.input), weight * self.share));
+        terms.push((Node::from(self.vcc), weight * (1.0 - self.share)));
+        let offset = offset + weight * self.share * self.drop;
+        Some((k, Signal { terms, offset }))
     }
 }
 
