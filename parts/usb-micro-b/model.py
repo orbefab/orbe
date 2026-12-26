@@ -8,7 +8,8 @@ Part frame: the shell standing on the board's top at z = 0, centred on the
 origin, its mouth toward -X. Five pads leave the back at +X on 0.65 along
 Y, lead 1 (VBUS) at +Y to lead 5 (GND) at -Y, as in
 the Micro-USB 1.01 specification, Figure 4-12. Leads 6 to 9 are shell feet,
-6 and 7 beside the mouth and 8 and 9 beside the back, odd numbers at -Y.
+6 and 7 beside the mouth and 8 and 9 beside the back, even numbers at -Y.
+The mouth is the specification's Figure 4-10.
 """
 
 import sys
@@ -23,8 +24,8 @@ from cad.geom import box
 USB_W = 7.5  # verify
 USB_H = 2.8  # verify
 USB_L = 5.6  # verify
-USB_MOUTH = (4.0, 6.4, 1.6)  # depth, width, height  # verify
-USB_PAD = (1.2, 0.35, 0.12)  # length out of the back, width, thickness  # verify
+USB_MOUTH = (3.5, 6.9, 1.85)  # depth, width, height
+USB_PAD = (1.2, 0.25, 0.12)  # length out of the back, width, thickness  # verify, all but the width
 USB_PAD_PITCH = 0.65
 USB_SHELL = (1.0, 0.9, 0.2)  # x, y, thickness  # verify
 USB_SHELLS = (
@@ -56,7 +57,7 @@ def usb_micro_b_shape():
     children = [
         paint(shell - cutter, "body", _TIN),
         paint(box(front + depth - 0.3, 0, z + 0.15, 0.35, mouth_w - 0.4, mouth_h - 0.3), "mouth", _DARK),
-        paint(box(front + 0.8, 0, z - 0.25, 1.8, 5.2, 0.3), "tongue", _TONGUE),
+        paint(box(front + 0.8, 0, z + 0.45, 1.8, 5.2, 0.3), "tongue", _TONGUE),
     ]
     length, width, thick = USB_PAD
     for lead in range(1, 6):

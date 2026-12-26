@@ -32,7 +32,7 @@ NANO_HOLE_INSET = 1.29  # verify
 NANO_SILK_T = 0.06
 NANO_LEGEND_X = 12.9
 NANO_LEGEND_SIZE = 0.9
-NANO_LEGEND = (("L", 3.3), ("PWR", 1.1), ("TX", -1.1), ("RX", -3.3))
+NANO_LEGEND = (("L", -3.3), ("PWR", -1.1), ("TX", 1.1), ("RX", 3.3))
 
 _BLUE = plastic("#164E86")
 _WHITE = plastic("#F4F1E8")

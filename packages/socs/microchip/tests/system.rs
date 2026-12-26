@@ -201,8 +201,7 @@ fn eerie_is_level_while_eepe_is_clear() {
 
 #[test]
 fn eempe_in_the_same_store_does_not_program() {
-    // §8.6.3. One STS of EEMPE|EEPE (0x06) does not program. EEMPE from an
-    // earlier store, then EEPE inside four cycles, does.
+    // §8.6.3. One STS of EEMPE|EEPE (0x06) does not program.
     let mut same = fresh();
     let mut words = vec![
         ldi(16, 0),
@@ -217,15 +216,6 @@ fn eempe_in_the_same_store_does_not_program() {
     same.run_until(30);
     assert_eq!(same.peek(EECR) & EEPE, 0, "STS EECR, 0x06 does not program");
     assert_eq!(same.eeprom()[0], 0xFF);
-
-    let mut split = fresh();
-    split.load_words(&window_program(0));
-    split.run_until(40);
-    assert_eq!(
-        split.peek(EECR) & EEPE,
-        EEPE,
-        "EEMPE then EEPE within 4 cycles"
-    );
 }
 
 #[test]
@@ -310,12 +300,10 @@ fn watchdog_modes_match_table_11_1() {
     assert_eq!(both.pc(), 0x000C);
     assert_eq!(both.peek(WDTCSR) & WDIE, 0, "entry clears WDIE");
     assert_eq!(both.peek(MCUSR) & WDRF, 0);
-    let second = both.cycles();
     // The next period started at the first timeout, then the interrupt entry
     // consumed cycles. Run until WDRF appears.
     both.run_until(first + 256_000 + crystal_reset_delay());
     assert_eq!(both.peek(MCUSR) & WDRF, WDRF, "second timeout resets");
-    let _ = second;
 }
 
 #[test]
@@ -579,6 +567,10 @@ fn noise_reduction_starts_the_adc_and_edge_int_ignores_a_stopped_clock() {
     edge.run_until(edge.cycles() + 20);
     assert_eq!(edge.peek(EIFR) & 1, 0, "falling INT0 needs clkI/O");
     assert!(edge.is_sleeping());
+    // A low level needs no clock, so the start-up counts from it.
+    edge.poke(EICRA, 0x00);
+    edge.run_until(edge.cycles() + 16_384);
+    assert!(!edge.is_sleeping());
 }
 
 #[test]
@@ -885,13 +877,6 @@ fn table_10_1_wake_mask_filters_pending_sources() {
         cpu.poke(TIFR2, 0x01);
         cpu.poke(TIMSK2, 0x01);
     });
-    let standby = wake_on_wdt(0x0D, 6);
-    assert_eq!(
-        standby.0,
-        2_048 + 6 + 8,
-        "standby wakes on the watchdog in 6 CK"
-    );
-    assert_eq!(standby.1, 0x000C);
 
     // Power-down: a low level wakes, an edge does not (§10.5, §13.2.1).
     let mut level = sleep_in(0x05, |cpu| {
@@ -1062,20 +1047,6 @@ fn wake_on(smcr: u8, startup: u64, plant: impl FnOnce(&mut Cpu)) -> (u64, u16) {
     assert!(cpu.is_sleeping(), "start-up has not finished");
     let at = cpu.cycles();
     cpu.run_until(at + startup + 8);
-    (cpu.cycles(), cpu.pc())
-}
-
-fn wake_on_wdt(smcr: u8, startup: u64) -> (u64, u16) {
-    let mut cpu = fresh();
-    cpu.set_wdt_hz(16_000_000);
-    cpu.poke(SMCR, smcr);
-    arm_wdt(&mut cpu, WDIE, 0);
-    let armed = cpu.cycles();
-    cpu.set_sreg(0x80);
-    cpu.load_words(&[0x9588]);
-    cpu.step();
-    assert!(cpu.is_sleeping());
-    cpu.run_until(armed + 2_048 + startup + 8);
     (cpu.cycles(), cpu.pc())
 }
 

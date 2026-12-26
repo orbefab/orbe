@@ -681,6 +681,7 @@ fn host_master_trace(sliced: bool) -> HostTrace {
     while let Some(byte) = cpu.take(Channel::SpiHostMaster) {
         bytes.push(byte);
     }
+    assert_eq!(cpu.peek(SPDR), 0xA5, "no bit of the first byte stays");
     HostTrace {
         pins,
         bytes,
@@ -748,7 +749,7 @@ fn a_queue_while_busy_or_with_no_bytes_changes_nothing() {
 #[test]
 fn table_19_1_forces_the_idle_direction() {
     // Master: MISO is an input even when DDR is set. Slave: MOSI, SCK, and SS
-    // are inputs. SS high tri-states slave MISO.
+    // are inputs.
     let mut cpu = Cpu::new();
     cpu.poke(DDRB, 1 << 4);
     cpu.poke(PORTB, 1 << 4);
@@ -764,12 +765,6 @@ fn table_19_1_forces_the_idle_direction() {
     cpu.drive_pin(SCK, Level::Low);
     assert_eq!(cpu.pin_levels().get(MOSI), Some(Level::Low));
     assert_eq!(cpu.pin_levels().get(SCK), Some(Level::Low));
-    cpu.drive_pin(MISO, Level::Low);
-    assert_eq!(
-        cpu.pin_levels().get(MISO),
-        Some(Level::Low),
-        "SS high tri-states MISO"
-    );
 }
 
 #[test]

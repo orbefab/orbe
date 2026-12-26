@@ -657,7 +657,7 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
     assert_eq!(code, 0, "{stderr}");
     let gaps = not_simulated_of(&stdout);
     assert!(
-        gaps.starts_with("  the silkscreen and the screw heads: "),
+        gaps.starts_with("  boards that switch on with IN low: "),
         "{gaps}"
     );
     assert!(
@@ -680,7 +680,7 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
             .as_array()
             .unwrap()
             .len(),
-        2,
+        3,
         "{stdout}"
     );
 
