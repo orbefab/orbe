@@ -81,7 +81,10 @@ pub trait Device: State {
         Draw::NONE
     }
     /// What it draws from its supply while its supply gate is off, when
-    /// [`min_supply_v`](Self::min_supply_v) is `Some`. [`Draw::NONE`] by default.
+    /// [`min_supply_v`](Self::min_supply_v) is `Some`. [`Draw::NONE`] by default. Once a start
+    /// failed because the supply cannot carry [`draw`](Self::draw), as behind an open switch, the
+    /// host stamps that in its place for the rest of the run. So `draw` after
+    /// [`supply_released`](Self::supply_released) is what the device draws on powering up.
     fn released_draw(&self) -> Draw {
         Draw::NONE
     }

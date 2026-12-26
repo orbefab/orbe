@@ -208,11 +208,12 @@ pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
-/// on the same quantity is a third. An op-amp input's range and its rating are two. Each kind of
-/// crash of a chip is its own.
+/// on the same quantity is a third. An op-amp input's range and its rating are two, and so are a
+/// supply's operating maximum and its absolute one. Each kind of crash of a chip is its own.
 type Key = (
     &'static str,
     Vec<EngineRef>,
+    bool,
     bool,
     bool,
     bool,
@@ -226,6 +227,7 @@ fn key(d: &EngineDiagnostic) -> Key {
         d.over_now(),
         d.peak(),
         d.input_range(),
+        d.operating_supply(),
         d.crash(),
     )
 }
@@ -1122,7 +1124,20 @@ impl Open {
         found.extend(over);
         found.extend(self.engine.fault().cloned());
         orbe_engine::run_folder::sort_diagnostics(&mut found);
+        let passed: Vec<_> = found.iter().filter_map(|d| self.passed_top(d)).collect();
+        found.retain(|d| self.passed_top(d).is_none_or(|top| lowest(&passed, &top)));
         found
+    }
+
+    /// The scene pin of a supply over its operating maximum, and that maximum. Two chips on one
+    /// board pin each have one, and only the lowest is said.
+    fn passed_top(&self, d: &EngineDiagnostic) -> Option<(String, f64)> {
+        match d {
+            EngineDiagnostic::RatingVoltage(over) if d.operating_supply() => {
+                Some((scene_name(&self.pin_names, &over.pin), over.high?))
+            }
+            _ => None,
+        }
     }
 
     /// What the session saw through `probe`, as `open`, `snapshot`, `expect warning` and the
@@ -1156,6 +1171,9 @@ impl Open {
             EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
             EngineDiagnostic::NetUndriven(undriven) => crate::reply::undriven_margin(undriven.rule),
             EngineDiagnostic::ChipProtocol { rule, .. } => crate::reply::protocol_margin(rule),
+            EngineDiagnostic::RatingVoltage(excursion) if d.operating_supply() => {
+                excursion.high.map(crate::reply::operating_supply_margin)
+            }
             _ => None,
         });
         if !by_design && let Some(margin) = margin {
@@ -1193,10 +1211,18 @@ impl Open {
                         (leds.iter()).any(|led| led.name == lamp.path && !led.forward)
                     })
         };
-        self.engine
-            .near()
+        let found = self.engine.near();
+        let top = |near: &orbe_engine::near::Near| {
+            (near.limit == Limit::OperatingHigh)
+                .then(|| (scene_name(names, &near.subject), near.value))
+        };
+        let mut tops: Vec<_> = found.iter().filter_map(top).collect();
+        let warned = self.engine.diagnostics();
+        tops.extend(warned.iter().filter_map(|d| self.passed_top(d)));
+        found
             .iter()
             .filter(|near| !backwards(near))
+            .filter(|near| top(near).is_none_or(|top| lowest(&tops, &top)))
             .map(|near| {
                 let part = match &near.subject {
                     Ref::Pin(part, _)
@@ -1244,16 +1270,28 @@ impl Open {
                     matches!(near.limit, Limit::Current | Limit::Power) && net.is_some_and(wired);
                 // A board's own reading that a supply the maker wired sets, such as an external
                 // feed into its 5V pin, is the maker's too.
+                // A battery feeds it through its own internal resistance.
                 let fed = net.is_some_and(|net| {
                     self.refs.parts.iter().any(|(path, other)| {
-                        Some(path.split('.').next().unwrap_or(path)) != top
+                        let feeder = path.split('.').next().unwrap_or(path);
+                        let behind = |from: &String| {
+                            self.refs.parts.iter().any(|(path, inner)| {
+                                path.split('.').next() == Some(feeder)
+                                    && inner.engine.iter().any(|r| {
+                                        r.kind == "resistor"
+                                            && r.pins.values().any(|on| on == from)
+                                            && r.pins.values().any(|on| on == net)
+                                    })
+                            })
+                        };
+                        Some(feeder) != top
                             && other.engine.iter().any(|e| {
                                 let out = match e.kind.as_str() {
                                     "voltage_source" => "p",
                                     "linear_regulator" => "out",
                                     _ => return false,
                                 };
-                                e.pins.get(out) == Some(net)
+                                (e.pins.get(out)).is_some_and(|from| from == net || behind(from))
                             })
                     })
                 });
@@ -2605,6 +2643,11 @@ impl NotChecked {
     fn records(&self) -> bool {
         self.i2c || self.spi || self.bang
     }
+}
+
+/// Whether no operating maximum in `tops` on the same scene pin is under `top`'s.
+fn lowest(tops: &[(String, f64)], top: &(String, f64)) -> bool {
+    !tops.iter().any(|(pin, max)| *pin == top.0 && *max < top.1)
 }
 
 /// An engine ref by its scene name: a pin as [`pin_names`] names it, or as its scene part's

@@ -220,7 +220,8 @@ fn the_module_input_draws_the_driver_and_an_unpowered_coil_stays_open() {
 }
 
 /// COM is 1.4 mm inside the 19 mm body, and the body is 15.3 mm tall. The rows stay
-/// 2 mm and then 12.2 mm apart, at ±6 mm.
+/// 2 mm and then 12.2 mm apart, at ±6 mm. Seen from above with COM on the left, NC is at the top
+/// right and NO at the bottom right, the mirror image of the sheet's bottom view.
 #[test]
 fn the_srd_outline_matches_the_drilling_drawing() {
     let dir = common::repo().join("parts/relay-srd-05vdc-sl-c");
@@ -253,10 +254,10 @@ fn the_srd_outline_matches_the_drilling_drawing() {
         com[0] - edge
     );
     assert!((asset["box"]["max"][2].as_f64().unwrap() - 15.3).abs() < 1e-6);
-    assert!((coil[0] - com[0] - 2.0).abs() < 1e-6 && (coil[1] - 6.0).abs() < 1e-6);
-    assert!((coil_b[0] - coil[0]).abs() < 1e-6 && (coil_b[1] + 6.0).abs() < 1e-6);
-    assert!((no[0] - coil[0] - 12.2).abs() < 1e-6 && (no[1] - 6.0).abs() < 1e-6);
-    assert!((nc[0] - no[0]).abs() < 1e-6 && (nc[1] + 6.0).abs() < 1e-6);
+    assert!((coil[0] - com[0] - 2.0).abs() < 1e-6 && (coil[1] + 6.0).abs() < 1e-6);
+    assert!((coil_b[0] - coil[0]).abs() < 1e-6 && (coil_b[1] - 6.0).abs() < 1e-6);
+    assert!((no[0] - coil[0] - 12.2).abs() < 1e-6 && (no[1] + 6.0).abs() < 1e-6);
+    assert!((nc[0] - no[0]).abs() < 1e-6 && (nc[1] - 6.0).abs() < 1e-6);
     for pin in [com, coil, no, nc, coil_b] {
         assert!(pin[2].abs() < 1e-6);
     }

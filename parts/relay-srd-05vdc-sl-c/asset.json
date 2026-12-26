@@ -2,16 +2,16 @@
   "part": "relay-srd-05vdc-sl-c",
   "source": {
     "script": "model.py",
-    "sha256": "a4efa2daf8dc99e619aa4fd043fdd5e6df4a3d29625c262c8c573b837282ef98",
-    "bytes": 1956
+    "sha256": "2ac67539b80ebefe4979e2cb9c0cdd1cab06c41caecbff3a494e2ea8f45d60e2",
+    "bytes": 2064
   },
   "files": {
     "relay-srd-05vdc-sl-c.glb": {
-      "sha256": "72253a3de2df75ca0795b2cc842783ea059b69984e00cb05643c37fdb56cb194",
+      "sha256": "7c4a3b726b14bc0013831c367d8bf59f7778a04ceedc9af36c9ba401c4a407b4",
       "bytes": 3136
     },
     "relay-srd-05vdc-sl-c.anchors.json": {
-      "sha256": "ac7b0ff799e51657d8cc89368126db128bd77423f7c950ee72d2c8d6e4134b32",
+      "sha256": "1d98a05c7da215fd3a1bca7807e5a60d9131143af5b42898fde82b42dfe6f4a0",
       "bytes": 623
     }
   },

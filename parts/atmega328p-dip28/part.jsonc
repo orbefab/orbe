@@ -70,6 +70,7 @@
       "reset_voltage": { "value": 13.0, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Voltage on RESET with respect to Ground, -0.5 V to +13.0 V", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Maximum Operating Voltage, 6.0 V", "basis": "absolute_max" } } },
       "supply_min": { "value": 1.8, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.2 DC Characteristics, page 308: VCC operating voltage 1.8 V to 5.5 V", "basis": "min" } }, "typical": { "value": 1.8, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum. The clock raises that minimum. Figure 29-1 of DS40002061B, the safe operating area, gives 1.8 V up to 4 MHz, 2.7 V at 10 MHz and 4.5 V at 20 MHz, linear in between. So orbe checks 3.78 V at this card's 16 MHz clock_hz. It takes the guaranteed 1.8 V base as typical, the lowest supply the sheet names at any clock." } } } },
+      "supply_max": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.2 DC Characteristics, page 308: VCC operating voltage 1.8 V to 5.5 V", "basis": "max" } } },
     },
   },
   "marks": [{ "what": "notch", "toward": [-1, 0, 0] }],
