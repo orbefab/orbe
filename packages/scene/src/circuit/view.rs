@@ -31,6 +31,9 @@ pub struct View {
     pub parts: BTreeMap<String, PartData>,
     pub wires: Vec<Wire>,
     pub not_simulated: Vec<PinWhy>,
+    /// What is soldered or cut under a board.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub solder: Vec<super::pads::Solder>,
     /// Each part model's bytes, by the URL `PartData::model` gives, for the scene build. A model
     /// whose file could not be read is absent.
     #[serde(skip)]
@@ -61,6 +64,9 @@ pub struct Instance {
     /// What a part the scene mounts sits on, so it moves with that part's joint.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mount: Option<MountedOn>,
+    /// Its legs go through a board and are cut off at this height, in mm in its own frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trim: Option<f64>,
 }
 
 /// The part a scene's `mount` sets a part on, and where on it.
@@ -266,6 +272,7 @@ impl Circuit<'_> {
                 .into_iter()
                 .map(|(r#ref, why)| PinWhy { r#ref, why })
                 .collect(),
+            solder: self.soldering(),
             models,
         }
     }
@@ -322,6 +329,7 @@ impl Circuit<'_> {
                     not_simulated: inst.dropped.clone(),
                     placement,
                     mount: self.mounted_on(id),
+                    trim: self.trim(id),
                 })
             })
             .collect()

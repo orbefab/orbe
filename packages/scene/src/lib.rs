@@ -35,6 +35,7 @@ mod published;
 mod reuse;
 mod shape;
 mod sheet;
+mod solder;
 mod source;
 mod summary;
 mod syntax;
@@ -53,7 +54,7 @@ pub use circuit::{
     Amount, Controls, EnginePart, FilePath, Full, Hand, Instance, Joint, JointBy, Layout,
     LayoutJoint, LayoutKeepout, LayoutMount, LayoutPart, MadeUp, MapAccept, MapParam, MapPart,
     Model, MountedOn, Netlist, PartData, PinWhy, Placement, Pose, Press, Reading, Readings, RefMap,
-    View, Wire,
+    Solder, View, Wire, solder_list,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
 pub use facts::{

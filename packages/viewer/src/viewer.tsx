@@ -3,6 +3,9 @@
 // places. The scene moves into the room they leave through the camera's view offset, so a click
 // still lands on what it shows.
 
+import { lens } from "./camera-frame";
+import { useBackground } from "./backgrounds";
+import { DRAWN, useLook } from "./look";
 import { Canvas, type RootState, useFrame, useThree } from "@react-three/fiber";
 import {
   Component,
@@ -598,7 +601,7 @@ function undone(command: Command): Command | undefined {
   return undefined;
 }
 
-const KEYS = new Set(["t", "h", "f", "p", "c", "escape"]);
+const KEYS = new Set(["t", "h", "f", "u", "p", "c", "escape"]);
 /** What a person types into, whose letters are its own. A slider takes none. */
 const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]";
 
@@ -625,6 +628,11 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const flowsNow = useRef(flows);
   flowsNow.current = flows;
   const numbers = useRef<(NumberNode | null)[]>([]);
+  const [under, setUnder] = useState(() => new URLSearchParams(window.location.search).has("under"));
+  const look = useLook();
+  const chosenBackground = useBackground();
+  const ground = look.id === "drawn" ? DRAWN[look.theme] : chosenBackground;
+  Object.assign(lens, look.traits.has("camera") ? { fov: 22, tilt: 47, azimuth: -35 } : { fov: 30, tilt: 40, azimuth: -35 });
   const frame = useRef<FrameMessage | null>(null);
   const ledPeak = useRef<number[]>([]);
   const screens = useRef<(ScreenImage | undefined)[]>([]);
@@ -880,6 +888,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       if (key === "t") setMode((current) => (current === "top" ? "tilted" : "top"));
       else if (key === "h") dispatch({ type: "sceneOnly", on: !deskNow.current.sceneOnly });
       else if (key === "f") pad.reframe();
+      else if (key === "u") setUnder((on) => !on);
       else if (key === "p") setProbing((on) => !on);
       else if (key === "c") setCurrent((on) => !on);
       else if (key === "escape") {
@@ -960,7 +969,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     [onCreated],
   );
 
-  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, current, setCurrent };
+  const soldered = scene?.built.instances.some((each) => each.trim !== undefined) ?? false;
+  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, current, setCurrent, soldered, under, setUnder };
   const seen: Seen = { ...gave, settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
@@ -989,7 +999,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       <ShowError>
         {/* The effect composer forces tone mapping off. Bloom reads only the LED glow meshes. */}
         <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={created}>
-          <StageBackdrop color={stage.background} />
+          <StageBackdrop color={look.traits.has("floor") ? ground.back : stage.background} />
           <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
           <ProbeMarks built={built} marks={marks} probes={probes} />
           <PartMark built={built} mark={warnedMark} of={warned} />
@@ -1014,6 +1024,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
                 scene={scene}
                 screens={screens}
                 seeThrough={seeThrough}
+                under={under && soldered}
                 selected={desk.selected}
                 send={act}
                 used={used}

@@ -115,6 +115,40 @@ pub(crate) struct Drawn {
 }
 
 impl Drawn {
+    /// Turns the scene over about its left to right line, as the viewer's `turnOver`.
+    pub(crate) fn turn_over(&mut self) {
+        let mut all = Box3::EMPTY;
+        for b in &self.boxes {
+            all.union(b);
+        }
+        let (y, z) = (all.min.y + all.max.y, all.min.z + all.max.z);
+        let at = |p: V3| v3(p.x, y - p.y, z - p.z);
+        let turn = |b: &mut Box3| {
+            if !b.is_empty() {
+                (b.min, b.max) = (
+                    v3(b.min.x, y - b.max.y, z - b.max.z),
+                    v3(b.max.x, y - b.min.y, z - b.min.z),
+                );
+            }
+        };
+        for mesh in &mut self.meshes {
+            for p in &mut mesh.pos {
+                *p = at(V3::of(*p)).f32();
+            }
+            for n in &mut mesh.nrm {
+                *n = [n[0], -n[1], -n[2]];
+            }
+            if let Some(of) = &mut mesh.of {
+                turn(&mut of.rest);
+                turn(&mut of.posed);
+            }
+        }
+        self.boxes.iter_mut().for_each(turn);
+        self.wire_boxes.iter_mut().for_each(turn);
+        self.parts.iter_mut().for_each(|(_, b)| turn(b));
+        self.ends.iter_mut().for_each(|end| end.0 = at(end.0));
+    }
+
     /// One box per part's mesh at rest, then one per wire, which the camera frames, as the
     /// viewer's `drawnBoxes`. With no part's mesh it is the session's boxes.
     pub(crate) fn framed(&self) -> Vec<Box3> {
@@ -539,8 +573,14 @@ pub(crate) fn draw(
                 let prim = &body.model.meshes[&(mesh, prim)];
                 let m = group.mul(&body.frames[at]);
                 let nm = m.normal_matrix();
-                let pos: Vec<[f32; 3]> =
-                    prim.pos.iter().map(|p| m.point(V3::of(*p)).f32()).collect();
+                // A soldered leg is cut at `trim`, in the group's frame.
+                let trim = instances[index]["trim"].as_f64().unwrap_or(f64::MIN);
+                let pos: Vec<[f32; 3]> = (prim.pos.iter())
+                    .map(|p| {
+                        let p = body.frames[at].point(V3::of(*p));
+                        group.point(v3(p.x, p.y, p.z.max(trim))).f32()
+                    })
+                    .collect();
                 let nrm: Vec<[f32; 3]> = if prim.nrm.len() == prim.pos.len() {
                     prim.nrm
                         .iter()
@@ -553,8 +593,13 @@ pub(crate) fn draw(
                 for p in &prim.pos {
                     local.add(V3::of(*p));
                 }
-                let rest = local.transformed(&rest_group.mul(&body.rest[at]));
-                let posed = local.transformed(&m);
+                let mut rest = local.transformed(&rest_group.mul(&body.rest[at]));
+                let mut posed = local.transformed(&m);
+                if trim > f64::MIN {
+                    posed = Box3::EMPTY;
+                    pos.iter().for_each(|p| posed.add(V3::of(*p)));
+                    rest = posed;
+                }
                 own_boxes[index].union(&posed);
                 let mut look = look.clone();
                 let mut uv = Vec::new();
@@ -648,6 +693,23 @@ pub(crate) fn draw(
         for mesh in &mut meshes[first..] {
             mesh.wire = Some(index);
         }
+    }
+    for mark in built["solder"].as_array().into_iter().flatten() {
+        let points: Vec<V3> = (mark["points"].as_array().into_iter().flatten())
+            .map(vec3)
+            .collect();
+        let size = |key: &str| mark[key].as_f64().unwrap_or(1.0);
+        let mut mat = Material::plastic(
+            hex_linear(mark["colour"].as_str().unwrap_or("#ffffff")),
+            0.4,
+        );
+        if mark["metal"] == true {
+            (mat.metallic, mat.env) = (0.7, METAL_ROOM);
+        }
+        meshes.push(match points[..] {
+            [at] => crate::wire::dome(at, size("radius"), size("height"), mat),
+            _ => crate::wire::straight(&points, size("radius"), mat),
+        });
     }
     let boxes: Vec<Box3> = built["boxes"]
         .as_array()

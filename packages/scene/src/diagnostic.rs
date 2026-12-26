@@ -62,6 +62,8 @@ pub enum Lint {
     LedNoResistor,
     /// Two pins of one part in one breadboard strip.
     Shorted,
+    /// A part does not match the footprint it is soldered on: its leads, their order or its size.
+    Footprint,
     /// A wire end or seated lead sits in a breadboard hole that another part's body covers, or a
     /// wire ends on a leg that fills its hole.
     CoveredHole,
@@ -118,6 +120,7 @@ impl Code {
             Code::Lint(Lint::Floating) => "net.floating",
             Code::Lint(Lint::LedNoResistor) => "scene.led_no_resistor",
             Code::Lint(Lint::Shorted) => "scene.shorted",
+            Code::Lint(Lint::Footprint) => "scene.footprint",
             Code::Lint(Lint::CoveredHole) => "scene.covered_hole",
             Code::Lint(Lint::IdleWire) => "scene.idle_wire",
             Code::Lint(Lint::Overlap) => "scene.overlap",

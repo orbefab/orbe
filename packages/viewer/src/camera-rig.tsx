@@ -7,15 +7,16 @@ import { type ComponentRef, useEffect, useRef, useSyncExternalStore } from "reac
 import { type Camera, MOUSE, OrthographicCamera as OrthoImpl, PerspectiveCamera as PerspImpl, Quaternion, Spherical, TOUCH, Vector3 } from "three";
 import {
   type Box,
-  CAMERA_FOV_DEG,
   type CameraMode,
   cameraPosition,
   frameView,
+  lens,
   MIN_DISTANCE_MM,
   TOP_VIEW_ZOOM,
   tiltedOffset,
   union,
 } from "./camera-frame";
+import { useLook } from "./look";
 import { bestFit, easeFit, type Fit, NO_FIT, type Rect, viewOffset } from "./view-fit";
 
 /** The controls drei's OrbitControls makes: three-stdlib's class, not three's own. They differ:
@@ -266,9 +267,18 @@ export function CameraRig({
     fit.current.again = true;
     fit.current.snap = true;
   };
+  const shown = useLook();
+  const lensNow = useRef(shown);
   const latestFrame = useRef(frame);
   latestFrame.current = frame;
   useEffect(() => frame(false), [boxes, camera, controls, get, mode]);
+  // Another look may bring another lens, and a camera nobody moved takes its place at once.
+  useEffect(() => {
+    if (lensNow.current === shown) return;
+    lensNow.current = shown;
+    const last = framed.current;
+    if (last !== null && last.camera === camera && controls !== null && samePose(last.pose, poseOf(camera, controls))) latestFrame.current(true);
+  }, [camera, controls, shown]);
 
   useEffect(() => {
     fit.current.again = true;
@@ -386,7 +396,7 @@ export function CameraRig({
           zoom={TOP_VIEW_ZOOM}
         />
       ) : (
-        <PerspectiveCamera far={4000} fov={CAMERA_FOV_DEG} makeDefault near={0.1} position={[ox, oy, oz]} />
+        <PerspectiveCamera far={4000} fov={lens.fov} makeDefault near={0.1} position={[ox, oy, oz]} />
       )}
       <OrbitControls
         dampingFactor={0.12}

@@ -9,13 +9,12 @@ export interface Box {
   readonly max: Vec3;
 }
 
-export const CAMERA_FOV_DEG = 30;
+/** The lens and the angle the tilted camera takes. A look may set its own. */
+export const lens = { fov: 30, tilt: 40, azimuth: -35 };
 export const MIN_DISTANCE_MM = 28;
 export const TOP_VIEW_ZOOM = 7;
 // Off straight down, from the front left. A connector's opening faces -X in the part frame,
 // so the camera sits in front of that opening, and lower than an overhead view.
-const CAMERA_TILT_DEG = 40;
-const CAMERA_AZIMUTH_DEG = -35;
 const CAMERA_DISTANCE_MM = 110;
 const FRAME_INSET_PX = 56;
 // On a phone the inset would leave a board too small to press, so a picture up to this wide keeps
@@ -26,8 +25,8 @@ const PHONE_SPAN = 0.9;
 // readable without filling the view. The span is every drawn box together, not one part.
 const MIN_FRAME_MM = 16;
 
-const TILT = (CAMERA_TILT_DEG * Math.PI) / 180;
-const AZIMUTH = (CAMERA_AZIMUTH_DEG * Math.PI) / 180;
+const tilt = () => (lens.tilt * Math.PI) / 180;
+const azimuth = () => (lens.azimuth * Math.PI) / 180;
 const TOP_CAMERA_Y = 400;
 
 export type CameraMode = "tilted" | "top";
@@ -48,7 +47,7 @@ interface Basis {
 }
 
 function basis(): Basis {
-  const back: Vec3 = [Math.sin(TILT) * Math.sin(AZIMUTH), Math.cos(TILT), Math.sin(TILT) * Math.cos(AZIMUTH)];
+  const back: Vec3 = [Math.sin(tilt()) * Math.sin(azimuth()), Math.cos(tilt()), Math.sin(tilt()) * Math.cos(azimuth())];
   const raw: Vec3 = [back[2], 0, -back[0]];
   const length = Math.hypot(raw[0], raw[1], raw[2]);
   const right: Vec3 = [raw[0] / length, raw[1] / length, raw[2] / length];
@@ -77,8 +76,8 @@ function corners(box: Box): Vec3[] {
 }
 
 export function tiltedOffset(): Vec3 {
-  const horizontal = CAMERA_DISTANCE_MM * Math.sin(TILT);
-  return [horizontal * Math.sin(AZIMUTH), CAMERA_DISTANCE_MM * Math.cos(TILT), horizontal * Math.cos(AZIMUTH)];
+  const horizontal = CAMERA_DISTANCE_MM * Math.sin(tilt());
+  return [horizontal * Math.sin(azimuth()), CAMERA_DISTANCE_MM * Math.cos(tilt()), horizontal * Math.cos(azimuth())];
 }
 
 /** The width and height of the picture the scene may fill. */
@@ -128,7 +127,7 @@ export function frameView(mode: CameraMode, boxes: readonly Box[], viewport: Vie
     return { mode: "top", target, zoom: Math.min(usableW / spanX, usableH / spanZ) };
   }
   const { back, right, up } = basis();
-  const tanHalf = Math.tan((CAMERA_FOV_DEG * Math.PI) / 180 / 2);
+  const tanHalf = Math.tan((lens.fov * Math.PI) / 180 / 2);
   const height = Math.max(viewport.height, 1);
   const tanV = tanHalf * (usableH / height);
   const tanH = tanHalf * (usableW / height);

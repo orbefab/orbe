@@ -1,0 +1,34 @@
+// The thermistor thermometer on a 30 by 20 perfboard. Every pad is alone, so each join is a
+// wire under the board or a bridge of solder between neighbours.
+{
+  "format": 4,
+  "parts": {
+    "hb": { "type": "./boards/perf-30x20" },
+    "nano": { "type": "nano-board", "firmware": "build/thermistor.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "ntc": { "type": "thermistor-ntc-10k" },
+    "r1": { "type": "resistor-axial", "resistance": "10k" },
+    "r2": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "hb": { "at": [0, 0, 5] },
+    "nano": { "on": { "D13": "hb.h3" } },
+    "usb": { "mate": "nano.usb" },
+    "ntc": { "on": { "a": "hb.e14" } }, // b in e15
+    "r1": { "on": { "a": "hb.e16" } }, // b in e20
+    "r2": { "on": { "a": "hb.q6" } }, // b in q10
+    "led1": { "on": { "anode": "hb.q11" } }, // cathode in q12
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 25 },
+  "wires": [
+    ["nano.5V", "ntc.a", { "kind": "under", "color": "#d12b2b" }],
+    ["ntc.b", "r1.a", { "kind": "bridge" }],
+    ["nano.A0", "ntc.b", { "kind": "under", "color": "#2e8b57" }],
+    ["r1.b", "nano.GND", { "kind": "under", "color": "#161616" }],
+    ["nano.D9", "r2.a", { "kind": "under", "color": "#e07b24" }],
+    ["r2.b", "led1.anode", { "kind": "bridge" }],
+    ["led1.cathode", "nano.GND", { "kind": "under", "color": "#161616" }],
+  ],
+}

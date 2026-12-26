@@ -182,6 +182,7 @@ fn inst(name: &str, part: &str, params: Value) -> Instance {
         children: Vec::new(),
         not_simulated: None,
         placement: Some(AT),
+        trim: None,
         mount: None,
     }
 }
@@ -259,6 +260,7 @@ impl Scene {
                 instances,
                 parts,
                 wires: Vec::new(),
+                solder: Vec::new(),
                 not_simulated: Vec::new(),
                 models: models
                     .into_iter()

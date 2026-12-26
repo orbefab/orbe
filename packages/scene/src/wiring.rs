@@ -29,7 +29,7 @@ pub struct WireAllowance {
 }
 
 /// The allowance of each wire kind, in the order the hint lists them.
-pub const WIRE_ALLOWANCES: [WireAllowance; 3] = [
+pub const WIRE_ALLOWANCES: [WireAllowance; 5] = [
     WireAllowance {
         kind: "jumper",
         per_meter: 100e-12,
@@ -50,6 +50,20 @@ pub const WIRE_ALLOWANCES: [WireAllowance; 3] = [
         slack: 1.0,
         default_length: 0.0,
         basis: "A lead in a hole or a header in a socket adds no wire. The breadboard strip it sits in counts on the board's own card.",
+    },
+    WireAllowance {
+        kind: "under",
+        per_meter: 100e-12,
+        slack: 1.2,
+        default_length: 0.05,
+        basis: "Estimate. A soldered wire under a hole board is a hookup wire as a jumper is, cut closer to length.",
+    },
+    WireAllowance {
+        kind: "bridge",
+        per_meter: 0.0,
+        slack: 1.0,
+        default_length: 0.0,
+        basis: "Solder or bare wire over neighbouring pads is a few mm long, and orbe leaves its capacitance out.",
     },
 ];
 

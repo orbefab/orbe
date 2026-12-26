@@ -1,4 +1,6 @@
 export type { CameraMode } from "./camera-frame";
+export { type Background, BACKGROUNDS, background, setBackground, useBackground } from "./backgrounds";
+export { DRAWN, type Look, type LookId, look, setLook, type Theme, useLook } from "./look";
 export * from "./protocol";
 export * from "./session";
 export { type BlockFiles, compareVersions, fetchBytes, type Get, loadBlock } from "./registry";

@@ -1,7 +1,8 @@
 // Adapted from maker-sandbox (MIT, Copyright 2026 Alwurts).
-import { useEffect, useMemo } from "react";
-import { BackSide, BoxGeometry, CatmullRomCurve3, MeshStandardMaterial, Quaternion, TubeGeometry, Vector3 } from "three";
-import type { DrawnWire } from "./draw";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { BackSide, BoxGeometry, CatmullRomCurve3, CircleGeometry, type InstancedMesh, MeshStandardMaterial, Quaternion, SphereGeometry, TubeGeometry, Vector3 } from "three";
+import type { DrawnSolder, DrawnWire } from "./draw";
+import { filletGeometry, type Joint, placeJoints } from "./joints";
 import type { Vec3, WireEnd } from "./protocol";
 
 const WIRE_RADIUS_MM = 0.5;
@@ -56,6 +57,60 @@ export function WireMesh({ wire }: { wire: DrawnWire }) {
       </mesh>
       <Housing end={wire.ends[0]} />
       <Housing end={wire.ends[1]} />
+    </group>
+  );
+}
+
+/** A wire, a bridge, a joint or a cut on a hole board's copper side. */
+export function SolderMesh({ mark }: { mark: DrawnSolder }) {
+  const [first] = mark.points;
+  const dome = mark.points.length === 1;
+  const geometry = useMemo(() => {
+    if (dome) return new SphereGeometry(1, 14, 8);
+    const curve = new CatmullRomCurve3(mark.points.map((point) => new Vector3(...point)), false, "catmullrom", 0);
+    return new TubeGeometry(curve, Math.max(mark.points.length * 6, 8), mark.radius, 8, false);
+  }, [mark, dome]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <mesh castShadow geometry={geometry} position={dome ? first : [0, 0, 0]} receiveShadow scale={dome ? [mark.radius, mark.height, mark.radius] : 1}>
+      <meshStandardMaterial color={mark.colour} metalness={mark.metal ? 0.7 : 0} roughness={mark.metal ? 0.3 : 0.5} shadowSide={BackSide} />
+    </mesh>
+  );
+}
+
+/** Every joint of a scene, in one draw. */
+export function JointMesh({ joints }: { joints: readonly Joint[] }) {
+  const mesh = useRef<InstancedMesh>(null);
+  const geometry = useMemo(() => filletGeometry(), []);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  useLayoutEffect(() => {
+    if (mesh.current !== null) placeJoints(mesh.current, joints);
+  }, [joints]);
+  return (
+    <instancedMesh args={[geometry, undefined, joints.length]} castShadow key={joints.length} receiveShadow ref={mesh}>
+      <meshStandardMaterial color="#dcdad4" metalness={1} name="solder" roughness={0.18} shadowSide={BackSide} />
+    </instancedMesh>
+  );
+}
+
+/** Where a strip is cut: the copper is drilled away down to the board, around the hole. */
+export function CutMesh({ mark, up }: { mark: DrawnSolder; up: number }) {
+  const [at] = mark.points as readonly [Vec3];
+  const ring = useMemo(() => new CircleGeometry(1.32, 20), []);
+  const hole = useMemo(() => new CircleGeometry(0.5, 12), []);
+  useEffect(() => () => {
+    ring.dispose();
+    hole.dispose();
+  }, [ring, hole]);
+  const turn: Vec3 = [(-up * Math.PI) / 2, 0, 0];
+  return (
+    <group position={[at[0], at[1] + up * 0.17, at[2]]} rotation={[...turn]}>
+      <mesh geometry={ring} receiveShadow>
+        <meshStandardMaterial color="#8f6a35" metalness={0} name="cut" roughness={0.8} />
+      </mesh>
+      <mesh geometry={hole} position={[0, 0, 0.03]}>
+        <meshStandardMaterial color="#120d08" metalness={0} name="cut" roughness={0.9} />
+      </mesh>
     </group>
   );
 }

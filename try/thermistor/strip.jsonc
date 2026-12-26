@@ -1,0 +1,30 @@
+// The thermistor thermometer on a 30 by 20 stripboard. Rows a to t are copper strips. The Nano
+// sits across them, so each of its pins has a strip, and column 8 is cut between its two sides.
+{
+  "format": 4,
+  "parts": {
+    "hb": { "type": "./boards/strip-30x20", "cuts": ["c8 to q8"] },
+    "nano": { "type": "nano-board", "firmware": "build/thermistor.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "ntc": { "type": "thermistor-ntc-10k" },
+    "r1": { "type": "resistor-axial", "resistance": "10k" },
+    "r2": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "hb": { "at": [0, 0, 5] },
+    "nano": { "on": { "D13": "hb.c11" }, "rotate": [0, 0, 90] }, // D9 on f, A0 on f, 5V on n, GND on p
+    "usb": { "mate": "nano.usb" },
+    "ntc": { "on": { "a": "hb.s14" }, "rotate": [0, 0, 90] }, // b on t
+    "r1": { "on": { "b": "hb.p18" }, "rotate": [0, 0, 270] }, // a on t
+    "r2": { "on": { "a": "hb.f3" }, "rotate": [0, 0, 270] }, // b on b
+    "led1": { "on": { "anode": "hb.b2" }, "rotate": [0, 0, 270] }, // cathode on a
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 25 },
+  "wires": [
+    ["hb.n13", "hb.s13", { "kind": "under", "color": "#d12b2b" }], // 5V to ntc.a
+    ["hb.f13", "hb.t13", { "kind": "under", "color": "#2e8b57" }], // A0 to the divider
+    ["hb.a4", "hb.n4", { "kind": "under", "color": "#161616" }], // led1.cathode to GND
+  ],
+}

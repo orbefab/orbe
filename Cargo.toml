@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "apps/orbe",
+  "packages/board",
   "packages/scene",
   "packages/registry",
   "packages/session",
@@ -27,6 +28,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 orbe-scene = { path = "packages/scene" }
+orbe-board = { path = "packages/board" }
 orbe-registry = { path = "packages/registry" }
 orbe-session = { path = "packages/session" }
 # Only `orbe` itself. The site's WASM never holds the renderer.

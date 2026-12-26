@@ -424,6 +424,7 @@ mod tests {
             | Lint::NoModel
             | Lint::Floating
             | Lint::LedNoResistor
+            | Lint::Footprint
             | Lint::Shorted
             | Lint::CoveredHole
             | Lint::IdleWire
@@ -438,6 +439,7 @@ mod tests {
             Lint::NoModel,
             Lint::Floating,
             Lint::LedNoResistor,
+            Lint::Footprint,
             Lint::Shorted,
             Lint::CoveredHole,
             Lint::IdleWire,

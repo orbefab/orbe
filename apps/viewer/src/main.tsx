@@ -2,6 +2,7 @@ import { loadBlock, type SessionSource, sessionUrl, Viewer, websocketSource, wor
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
+import { Trial } from "./trial";
 
 /** The live session when `orbe show` served the page, which puts a token in the URL's
  * fragment. Otherwise a Block from a registry, run in orbe-wasm's Worker, the same path
@@ -12,8 +13,8 @@ function pickSource(): SessionSource {
   const url = sessionUrl(window.location);
   if (url !== null) return websocketSource(() => new WebSocket(url));
   const params = new URLSearchParams(window.location.search);
-  const block = params.get("block") ?? "nano-button-led";
-  const registry = new URL(params.get("registry") ?? "registry/", document.baseURI);
+  const block = params.get("block") ?? "screen-led";
+  const registry = new URL(params.get("registry") ?? (params.get("parts") === "middle" ? "registry-mid/" : "registry/"), document.baseURI);
   const wasm = new URL(params.get("wasm") ?? "orbe-wasm/", document.baseURI);
   return workerSource(
     () => new Worker(new URL("worker.js", wasm), { type: "module" }),
@@ -33,5 +34,6 @@ createRoot(root).render(
       }}
       source={source}
     />
+    <Trial />
   </StrictMode>
 );
