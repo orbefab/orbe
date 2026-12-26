@@ -2143,13 +2143,15 @@ impl<'p> Circuit<'p> {
             two_supplies: two_supplies.into_diagnostics(&self.project.sources),
             made_up,
             seats,
-            sources: self
-                .project
-                .sources
-                .files()
-                .iter()
-                .map(|file| (file.display.clone(), file.text.clone()))
-                .collect(),
+            sources: {
+                // The reader opens `orbe.jsonc` before the scene.
+                let sources = &self.project.sources;
+                let scene = sources.file(self.project.scene.file);
+                let rest = (sources.files().iter()).filter(|file| !std::ptr::eq(*file, scene));
+                (std::iter::once(scene).chain(rest))
+                    .map(|file| (file.display.clone(), file.text.clone()))
+                    .collect()
+            },
         })
     }
 
