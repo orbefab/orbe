@@ -17,6 +17,7 @@ import {
   union,
 } from "./camera-frame";
 import { useLook } from "./look";
+import type { Aim } from "./guide/guide";
 import { bestFit, easeFit, type Fit, NO_FIT, type Rect, viewOffset } from "./view-fit";
 
 /** The controls drei's OrbitControls makes: three-stdlib's class, not three's own. They differ:
@@ -207,6 +208,56 @@ function samePose(a: Pose, b: Pose): boolean {
   return near(a.position, b.position) && near(a.target, b.target) && Math.abs(a.zoom - b.zoom) < 1e-6;
 }
 
+/** Where the camera stands to show one step of the build guide: about the vertical, above the
+ * table, how far, what it looks at, and where in the canvas that sits. */
+interface Stand {
+  readonly target: Vector3;
+  readonly distance: number;
+  /** In radians. */
+  readonly turn: number;
+  readonly up: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+/** How long the camera takes to another step, and to settle once its room changes, in seconds. */
+const STEP_S = 1.1;
+const ROOM_S = 0.35;
+/** Room a step keeps clear on each side, as a share of the room and at most in CSS px. */
+const STEP_MARGIN = 0.05;
+const STEP_MARGIN_PX = 28;
+
+const eased = (share: number) => share * share * share * (share * (6 * share - 15) + 10);
+
+/** The stand that shows `aim`'s box as large as `room` holds it, in the middle of it. */
+function standFor({ box, turn: degrees, up: above }: Aim, room: Rect, height: number): Stand {
+  const [turn, up] = [(degrees * Math.PI) / 180, (above * Math.PI) / 180];
+  const back = new Vector3().setFromSphericalCoords(1, Math.PI / 2 - up, turn);
+  const right = new Vector3(Math.cos(turn), 0, -Math.sin(turn));
+  const top = back.clone().cross(right);
+  const target = new Vector3().addVectors(new Vector3(...box.min), new Vector3(...box.max)).multiplyScalar(0.5);
+  const margin = Math.min(STEP_MARGIN_PX, room.width * STEP_MARGIN);
+  // Half of what the camera sees, a mm away for each mm of distance, across and up the room.
+  const tan = Math.tan((lens.fov * Math.PI) / 360) / height;
+  const [wide, tall] = [Math.max(1, room.width - 2 * margin) * tan, Math.max(1, room.height - 2 * margin) * tan];
+  let distance = 300;
+  for (let n = 0; n < 24; n += 1) {
+    let [left, far, low, high] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let k = 0; k < 8; k += 1) {
+      corner.set((k & 1 ? box.max : box.min)[0], (k & 2 ? box.max : box.min)[1], (k & 4 ? box.max : box.min)[2]).sub(target);
+      const away = Math.max(1, distance - corner.dot(back));
+      const [x, y] = [corner.dot(right) / away, corner.dot(top) / away];
+      left = Math.min(left, x);
+      far = Math.max(far, x);
+      low = Math.min(low, y);
+      high = Math.max(high, y);
+    }
+    target.addScaledVector(right, ((left + far) / 2) * distance).addScaledVector(top, ((low + high) / 2) * distance);
+    distance = Math.max(MIN_DISTANCE_MM, distance * Math.max((far - left) / (2 * wide), (high - low) / (2 * tall)) ** 0.8);
+  }
+  return { target, distance, turn, up, x: room.x + room.width / 2, y: room.y + room.height / 2 };
+}
+
 // The top camera's up is world -Z, so the part frame's +Y points up the screen. The camera
 // has it from its creation, so the controls orbit about Z, and they hold the camera on +Y
 // above the target: polar angle 90 degrees, azimuth 0.
@@ -225,6 +276,8 @@ export function CameraRig({
   pageScroll = false,
   pad,
   free,
+  aim = null,
+  onHand,
 }: {
   mode: CameraMode;
   framing: FramingStore;
@@ -233,6 +286,11 @@ export function CameraRig({
   /** The room the cards leave, in canvas px, or null for the whole canvas. The scene moves into
    * it, and shrinks to fit it when it must, through the camera's view offset. */
   free?: readonly Rect[] | null;
+  /** What a step of the build guide shows, in the first of `free`. The camera goes there, and back
+   * to where it was once this is null. */
+  aim?: Aim | null;
+  /** A person moved the camera away from `aim`. */
+  onHand?: () => void;
 }) {
   const boxes = useSyncExternalStore(framing.subscribe, framing.get);
   const camera = useThree((state) => state.camera);
@@ -361,6 +419,96 @@ export function CameraRig({
     }
   }, [free]);
 
+  // The way to the step the guide shows, or back from the last one. `hand` is a person's own turn
+  // of the view, which the camera leaves alone until the next step.
+  const guided = useRef<{ aim: Aim; room: Rect; height: number; from: Stand | null; to: Stand; t: number; takes: number; hand: boolean; back: Pose } | null>(null);
+  const leaving = useRef<{ from: Pose; to: Pose; x: number; y: number; t: number } | null>(null);
+  const hand = useRef(onHand);
+  hand.current = onHand;
+  useEffect(() => {
+    if (controls === null) return;
+    const start = () => {
+      leaving.current = null;
+      if (guided.current === null) return;
+      guided.current.hand = true;
+      guided.current.from = null;
+      hand.current?.();
+    };
+    controls.addEventListener("start", start);
+    return () => controls.removeEventListener("start", start);
+  }, [controls]);
+  /** Ends what a drag left to ease out, so it does not pull at the camera on its way. */
+  const still = () => {
+    if (controls === null) return;
+    clearPad(padMove.current);
+    const damping = controls.enableDamping;
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = damping;
+  };
+  const standNow = (x: number, y: number): Stand => {
+    const at = controls?.target ?? new Vector3();
+    orbit.setFromVector3(offset.copy(camera.position).sub(at));
+    return { target: at.clone(), distance: orbit.radius, turn: orbit.theta, up: Math.PI / 2 - orbit.phi, x, y };
+  };
+  useFrame((state, delta) => {
+    if (controls === null || boxes === null || !(camera instanceof PerspImpl)) return;
+    const { width, height } = state.size;
+    const room = free?.[0];
+    const now = guided.current;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (aim === null) {
+      if (now !== null) {
+        // Back to where the person had the view before.
+        guided.current = null;
+        still();
+        const seen = camera.view?.enabled === true ? camera.view : null;
+        leaving.current = { from: poseOf(camera, controls), to: now.back, x: seen?.offsetX ?? 0, y: seen?.offsetY ?? 0, t: calm ? 1 : 0 };
+      }
+      const way = leaving.current;
+      if (way === null) return;
+      way.t = Math.min(1, way.t + Math.min(delta, 0.1) / STEP_S);
+      const share = eased(way.t);
+      const between = (a: Pose["target"], b: Pose["target"]) => a.map((from, k) => from + ((b[k] ?? 0) - from) * share) as [number, number, number];
+      camera.position.set(...between(way.from.position, way.to.position));
+      controls.target.set(...between(way.from.target, way.to.target));
+      camera.lookAt(controls.target);
+      camera.setViewOffset(width, height, way.x * (1 - share), way.y * (1 - share), width, height);
+      if (way.t < 1) return;
+      leaving.current = null;
+      fit.current.again = true;
+      return;
+    }
+    if (room === undefined || room.width < 40 || room.height < 40) return;
+    const other = now === null || now.aim !== aim;
+    if (other || now.height !== height || now.room !== room) {
+      const to = standFor(aim, room, height);
+      const seen = camera.view?.enabled === true ? camera.view : null;
+      const [x, y] = [width / 2 - (seen?.offsetX ?? 0), height / 2 - (seen?.offsetY ?? 0)];
+      if (now?.hand !== true || other) still();
+      const back = now?.back ?? leaving.current?.to ?? poseOf(camera, controls);
+      leaving.current = null;
+      guided.current = { aim, room, height, back, from: standNow(x, y), to, t: calm || (!other && now.height !== height) ? 1 : 0, takes: other ? STEP_S : ROOM_S, hand: !other && now.hand };
+      controls.maxDistance = Math.max(controls.maxDistance, to.distance * 3);
+    }
+    const way = guided.current;
+    if (way === null || way.from === null) return;
+    way.t = Math.min(1, way.t + Math.min(delta, 0.1) / way.takes);
+    const share = eased(way.t);
+    const { from, to } = way;
+    const x = from.x + (to.x - from.x) * share;
+    const y = from.y + (to.y - from.y) * share;
+    camera.setViewOffset(width, height, width / 2 - x, height / 2 - y, width, height);
+    if (!way.hand) {
+      const by = ((((to.turn - from.turn) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      controls.target.lerpVectors(from.target, to.target, share);
+      orbit.set(Math.exp(Math.log(from.distance) + Math.log(to.distance / from.distance) * share), Math.PI / 2 - (from.up + (to.up - from.up) * share), from.turn + by * share);
+      camera.position.setFromSpherical(orbit).add(controls.target);
+      camera.lookAt(controls.target);
+    }
+    if (way.t >= 1) way.from = null;
+  }, -3);
+
   useEffect(() => {
     if (pad === undefined || controls === null) return;
     const move = padMove.current;
@@ -390,7 +538,15 @@ export function CameraRig({
       // The controls scale the distance by what dollyIn is given, as the wheel does with 0.95 to
       // come closer, and update.
       zoom: (by) => controls.dollyIn(1 / by),
-      reframe: () => latestFrame.current(true),
+      reframe: () => {
+        const way = guided.current;
+        if (way === null) {
+          latestFrame.current(true);
+          return;
+        }
+        still();
+        guided.current = { ...way, from: standNow(way.to.x, way.to.y), t: 0, takes: STEP_S * 0.7, hand: false };
+      },
     });
     return () => pad.attach(null);
   }, [camera, controls, pad]);
@@ -415,6 +571,13 @@ export function CameraRig({
   useFrame((state) => {
     const { width, height } = state.size;
     const now = fit.current;
+    // A step of the guide has its own place in the room, and the fit takes over from there.
+    if (guided.current !== null || leaving.current !== null) {
+      const seen = (camera as PerspImpl).view;
+      now.now = seen?.enabled === true ? { scale: 1, x: seen.offsetX, y: seen.offsetY } : NO_FIT;
+      now.again = true;
+      return;
+    }
     if (now.again || now.width !== width || now.height !== height) {
       if (now.width !== width || now.height !== height) {
         now.snap = true;

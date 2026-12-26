@@ -1,3 +1,4 @@
+export type { Guide } from "./guide/guide";
 export type { CameraMode } from "./camera-frame";
 export { type Background, BACKGROUNDS, background, setBackground, useBackground } from "./backgrounds";
 export { DRAWN, type Look, type LookId, look, setLook, type Theme, useLook } from "./look";

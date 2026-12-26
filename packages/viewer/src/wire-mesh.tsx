@@ -5,15 +5,16 @@ import type { DrawnSolder, DrawnWire } from "./draw";
 import { filletGeometry, type Joint, placeJoints } from "./joints";
 import type { Vec3, WireEnd } from "./protocol";
 
-const WIRE_RADIUS_MM = 0.5;
+export const WIRE_RADIUS_MM = 0.5;
+export const WIRE_ROUGHNESS = 0.38;
 /** A female housing's length. The session routes each wire out of its housings, with the same
  * length and `INSERT_MM` in `packages/session/src/built/wire.rs`. */
-const HOUSING_MM = 14;
+export const HOUSING_MM = 14;
 /** How far a female housing slides over the lead's tip. */
-const INSERT_MM = 2.5;
-const HOUSING_WIDTH_MM = 2.5;
+export const INSERT_MM = 2.5;
+export const HOUSING_WIDTH_MM = 2.5;
 const housingGeometry = new BoxGeometry(HOUSING_WIDTH_MM, HOUSING_MM, HOUSING_WIDTH_MM);
-const housingMaterial = new MeshStandardMaterial({ color: "#161616", roughness: 0.55, metalness: 0 });
+export const housingMaterial = new MeshStandardMaterial({ color: "#161616", roughness: 0.55, metalness: 0 });
 housingMaterial.shadowSide = BackSide;
 const Y = new Vector3(0, 1, 0);
 
@@ -47,7 +48,7 @@ export function WireMesh({ wire }: { wire: DrawnWire }) {
     <group>
       <mesh castShadow geometry={geometry} receiveShadow>
         {/* Insulation. A wire is plastic, and its colour is the insulation's. */}
-        <meshStandardMaterial color={wire.colour} metalness={0} roughness={0.38} shadowSide={BackSide} />
+        <meshStandardMaterial color={wire.colour} metalness={0} roughness={WIRE_ROUGHNESS} shadowSide={BackSide} />
       </mesh>
       <Housing end={wire.ends[0]} />
       <Housing end={wire.ends[1]} />

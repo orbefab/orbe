@@ -1,4 +1,4 @@
-import { loadBlock, type SessionSource, sessionUrl, Viewer, websocketSource, workerSource } from "@orbe/viewer";
+import { type Guide, loadBlock, type SessionSource, sessionUrl, Viewer, websocketSource, workerSource } from "@orbe/viewer";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
@@ -22,12 +22,24 @@ function pickSource(): SessionSource {
   );
 }
 
+/** The build guide. orbe would send it with the scene. Until then the page asks for the file its
+ * folder holds, which `scripts/try-guide.mjs` writes, and a folder with none has no guide. */
+const wanted = new URLSearchParams(window.location.search);
+const guide = await fetch("guide.json").then(
+  (response) => (response.ok ? (response.json() as Promise<Guide>) : undefined),
+  () => undefined,
+);
+const way = wanted.get("way");
+
 const source = pickSource();
 const root = document.getElementById("root");
 if (root === null) throw new Error("index.html has no #root");
 createRoot(root).render(
   <StrictMode>
     <Viewer
+      guide={guide}
+      guideIn={way === "card" ? "card" : way === "page" ? { page: "guide.html" } : "whole"}
+      guideOpen={wanted.has("guide")}
       onCreated={(state) => {
         // `get` returns the live state. The state passed here keeps the startup camera.
         Object.assign(window, { orbeViewer: { get: state.get } });

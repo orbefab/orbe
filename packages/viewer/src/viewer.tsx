@@ -49,8 +49,12 @@ import {
 } from "./desk";
 import { Bar, CameraPadView, ChipRow, ModeSwitch, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
 import { Figures } from "./figures";
-import { useSize, useTraced } from "./hooks";
 import { FollowGrip, gripsOf, TryTray } from "./grips";
+import { type Aim, type Guide, guideFits } from "./guide/guide";
+import { GuideStage } from "./guide/stage";
+import { type GuideNow, useGuide } from "./guide/use-guide";
+import { GuideButton, GuideCard, GuideDone, GuidePage, GuideWhole } from "./guide/view";
+import { useLatest, useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
 import { gutter, Overlay, PHONE_PX, railWidth, ROOMY_PX, type Size } from "./overlay";
@@ -402,11 +406,18 @@ interface DeskProps {
   choose: (ref: Ref) => void;
   /** Sends what a control beside the board does, as a hand on the board does. */
   act: (command: Command) => Promise<Reply | null>;
+  /** The build guide, when the project has one that fits the scene. */
+  guide: GuideNow | null;
+  /** The guide shows in a card, not over the whole view. */
+  guideInCard: boolean;
+  /** A page of its own that opens in place of the guide. */
+  guidePage: string | undefined;
+  saveGuide: (() => void) | undefined;
 }
 
 /** The bar, the cards and the probe markers of a running session. It reads `get` for the Part and
  * Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree, room, drawn, together, trying, setTrying, touched, choose, act }: DeskProps) {
+function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree, room, drawn, together, trying, setTrying, touched, choose, act, guide, guideInCard, guidePage, saveGuide }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -453,6 +464,8 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
         return <NetworkBody source={source} />;
       case "test":
         return tested === null ? null : <TestBody point={setPointed} pointed={pointed} scene={scene} tested={tested} />;
+      case "guide":
+        return guide === null ? null : <GuideCard now={guide} save={saveGuide} />;
     }
   };
   const drop = (card: CardId) => (x: number, y: number) => {
@@ -495,6 +508,13 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
   const grips = useMemo(() => (drawn === null ? [] : gripsOf(scene, room, holds)), [drawn, holds, room, scene]);
   const open = hide || trying ? [] : chips(desk, surface, seen);
   const own = surface === "cli";
+  const entry =
+    guide === null || guide.open || (guideInCard && desk.cards.guide !== "closed") ? null : guidePage !== undefined ? (
+      <GuidePage href={guidePage} />
+    ) : (
+      <GuideButton now={guideInCard ? { ...guide, start: () => dispatch({ type: "chip", card: "guide", phone, folds }) } : guide} />
+    );
+  const ending = guide?.open === true && guide.atEnd && !guideInCard ? <GuideEnding now={guide} send={send} source={source} /> : null;
   const roomy = size.width >= ROOMY_PX;
   return (
     <>
@@ -574,6 +594,8 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
                 {phone ? <Clock source={source} /> : null}
               </div>
             ) : null}
+            {hide ? null : entry}
+            {phone ? null : ending}
             <Notices
               onlyFault={hide}
               onWarning={() => {
@@ -594,15 +616,30 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
         phone={phone}
         rails={hide || phone || trying ? null : { left: railCards(desk, "left").map(card), right: railCards(desk, "right").map(card) }}
         size={size}
-        solo={hide || trying || solo === null ? null : card(solo)}
+        solo={hide ? null : solo === null || trying ? (phone ? ending : null) : card(solo)}
         toast={toast}
       />
     </>
   );
 }
 
+/** The end of the guide, which knows whether the circuit runs. */
+function GuideEnding({ now, source, send }: { now: GuideNow; source: SessionSource; send: (command: Command) => void }) {
+  const frame = useLatest(source);
+  return <GuideDone now={now} paused={frame?.state === "paused"} start={() => send({ cmd: "play" })} />;
+}
+
 export interface ViewerProps {
   readonly source: SessionSource;
+  /** The build guide of the project or the Block. The viewer offers it when every part and wire it
+   * names is in the scene. */
+  readonly guide?: Guide | undefined;
+  /** Where the guide shows. The viewer's own is `whole`. */
+  readonly guideIn?: "whole" | "card" | { readonly page: string };
+  /** Opens with the guide, as an address that ends in `guide` asks. */
+  readonly guideOpen?: boolean;
+  /** Saves the guide as one file, for a device this page does not open on. */
+  readonly onSaveGuide?: (scene: SceneMessage, frame: FrameMessage | null, screens: readonly (ScreenImage | undefined)[]) => void;
   /** Called once the canvas has its renderer, scene and camera. */
   readonly onCreated?: (state: RootState) => void;
   /** Called each time a scene's parts and wires are built. A page that shows a picture until then
@@ -630,7 +667,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, guide, guideIn = "whole", guideOpen = false, onSaveGuide }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -669,6 +706,28 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     const set = settable ? kept : without(kept, "inputs");
     return tested === null ? without(set, "test") : set;
   }, [kept, settable, tested]);
+  const inCard = guideIn === "card";
+  const fits = useMemo(() => (guide !== undefined && scene !== null && guideFits(scene, guide) ? guide : undefined), [guide, scene]);
+  const [aim, setAim] = useState<Aim | null>(null);
+  const [guideRoom, setGuideRoom] = useState<readonly Rect[] | null>(null);
+  const guiding = useGuide(fits, box, !inCard, pageScroll, pad.reframe, guideOpen);
+  const guideCard = inCard && guiding !== null && shows(desk, "guide", phone) && desk.cards.guide === "open";
+  useEffect(() => {
+    if (!inCard || guiding === null || guideCard === guiding.open) return;
+    if (guideCard) guiding.start();
+    else guiding.leave();
+  }, [guideCard, guiding, inCard]);
+  /** The steps show, so the circuit has no power and the parts are the guide's to move. */
+  const building = guiding !== null && guiding.open && !guiding.atEnd;
+  const covered = building && !inCard;
+  useEffect(() => {
+    if (building) setMode("tilted");
+  }, [building]);
+  /** Beside a card, the steps take the largest room it leaves. */
+  const stepRoom = useMemo(() => (covered ? guideRoom : (free?.toSorted((a, b) => b.width * b.height - a.width * a.height) ?? null)), [covered, free, guideRoom]);
+  const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const names = useRef<SVGSVGElement>(null);
+  const saveGuide = onSaveGuide === undefined || scene === null ? undefined : () => onSaveGuide(scene, frame.current, screens.current);
   const deskNow = useRef(desk);
   deskNow.current = desk;
   const probesKey = `orbe-viewer-probes-${surface}`;
@@ -1058,10 +1117,26 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
         {/* The effect composer forces tone mapping off. Bloom reads only the LED glow meshes. */}
         <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={created}>
           <StageBackdrop color={look.traits.has("floor") ? ground.back : stage.background} />
-          <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
+          <CameraRig aim={building ? aim : null} framing={framing} free={building ? stepRoom : free} mode={mode} onHand={guiding?.onHand} pad={pad} pageScroll={pageScroll} />
           <ProbeMarks built={built} marks={marks} probes={probes} room={room} />
           <PartMark built={built} mark={warnedMark} of={warned} room={room} />
           <PartMark built={built} mark={pointedMark} of={pointed} room={room} />
+          {guiding === null || built === null || scene === null ? null : (
+            <GuideStage
+              built={built}
+              calm={calm}
+              colours={stage}
+              guide={guiding.guide}
+              narrow={phone}
+              onAim={setAim}
+              onTick={guiding.onTick}
+              open={building}
+              play={guiding.play}
+              room={stepRoom?.[0] ?? null}
+              scene={scene}
+              svg={names}
+            />
+          )}
           {scene === null ? null : (
             <Suspense fallback={null}>
               <SceneView
@@ -1074,12 +1149,13 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
                 handle={together}
                 hover={hover}
                 ledPeak={ledPeak}
-                marked={live && !desk.sceneOnly}
+                marked={live && !desk.sceneOnly && !building}
                 onBuilt={onBuilt}
                 onPick={onPick}
                 outlines={!desk.sceneOnly}
-                probing={probing}
                 room={room}
+                probing={probing && !building}
+                resting={building && guiding.step > 0}
                 scene={scene}
                 trying={trying}
                 screens={screens}
@@ -1093,6 +1169,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           )}
         </Canvas>
       </ShowError>
+      <svg aria-hidden="true" className="orbe-guide-names pointer-events-none absolute inset-0 z-[6] size-full font-orbe" ref={names} />
+      {covered && closed === null ? <GuideWhole now={guiding} onRoom={setGuideRoom} save={saveGuide} size={size} /> : null}
       {built === null && closed === null ? (
         <div className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center font-orbe text-sm text-orbe-muted" data-testid="loading">
           {scene === null ? "Waiting for the session…" : "Loading the scene…"}
@@ -1107,10 +1185,14 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
         <div className="pointer-events-none absolute left-0 top-0 z-[4] rounded-orbe-bar border-2 border-orbe-fg" data-ref={pointed} data-testid="pointed-part" ref={pointedMark} style={{ visibility: "hidden" }} />
       )}
       {closed === null ? <TestedStatus tested={tested} /> : null}
-      {closed === null && box !== null && scene !== null && live ? (
+      {closed === null && covered ? null : closed === null && box !== null && scene !== null && live ? (
         <DeskLayer
           act={act}
           choose={setTouched}
+          guide={guiding}
+          guideInCard={inCard}
+          guidePage={typeof guideIn === "object" ? guideIn.page : undefined}
+          saveGuide={saveGuide}
           desk={desk}
           drawn={built}
           room={room}
