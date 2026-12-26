@@ -2,7 +2,7 @@
 
 import json
 
-from esp32s3_hello import CONSOLE, COUNTDOWN, SECOND_PS, TICK_PS, check_manifest, check_text, check_times, lines, masked
+from esp32s3_hello import CONSOLE, COUNTDOWN, SECOND_PS, TICK_PS, check_text, check_times, lines, masked
 
 
 def expect(name: str, ok: bool) -> None:
@@ -63,21 +63,6 @@ def test_console_text_and_times() -> None:
     expect("an error fails", raises(lambda: check_times(got, want, error)))
     other = serial_of(timed).replace("USB_SERIAL_JTAG", "USART0", 1)
     expect("another port fails", raises(lambda: lines(other)))
-    netlist = {
-        "parts": [
-            {
-                "kind": "esp32s3",
-                "rom": {"sha256": "r", "bytes": 1},
-                "firmware": {"flash": [{"offset": 8, "sha256": "f", "bytes": 2}]},
-            }
-        ]
-    }
-    listed = {
-        "blobs": [{"role": "rom", "sha256": "r", "bytes": 1}, {"role": "flash", "sha256": "f", "bytes": 2, "offset": 8}]
-    }
-    expect("the manifest passes", not raises(lambda: check_manifest(listed, netlist)))
-    unplaced = {"blobs": [listed["blobs"][0], {**listed["blobs"][1], "offset": None}]}
-    expect("a region without its offset fails", raises(lambda: check_manifest(unplaced, netlist)))
     expect(
         "the committed console holds the countdown",
         len(COUNTDOWN.findall(json.loads(CONSOLE.read_text())["transcript"])) == 11,

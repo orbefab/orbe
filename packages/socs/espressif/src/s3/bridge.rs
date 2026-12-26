@@ -2400,8 +2400,6 @@ mod tests {
         );
     }
 
-    /// Starting with `CHIP_PU` low at t = 0 keeps the chip held in reset with all pads Off until
-    /// `CHIP_PU` rises, then boots cleanly with `POWERON_RESET`.
     /// The flash goes on with an erase while `CHIP_PU` is low, so a chip let go before it is done
     /// starts when it is, however the run splits. A chip that also lost its supply lost the erase.
     #[test]
@@ -2454,6 +2452,8 @@ mod tests {
         assert_eq!(core.run_until(us(200)), None, "no start without a supply");
     }
 
+    /// Starting with `CHIP_PU` low at t = 0 keeps the chip held in reset with all pads Off until
+    /// `CHIP_PU` rises, then boots cleanly with `POWERON_RESET`.
     #[test]
     fn chip_pu_starting_low_holds_until_released() {
         const GPIO: u32 = 0x6000_4000;
