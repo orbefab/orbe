@@ -233,6 +233,7 @@ pub(crate) struct Twi {
     scl_high: bool,
     /// The first edge read after the cycle the last phase ended.
     first: Option<u64>,
+    /// The oscillator cycle the last phase ended, which can be several `CLKPR` divisions ago.
     ended: Option<u64>,
     edges: [(Line, bool, u64); EDGE_CAP],
     edge_len: u8,
@@ -441,9 +442,8 @@ impl Twi {
     /// Lands a targets' SDA change due at or before oscillator cycle `now`. A change of the
     /// line, which this master or a target pulls low, after the phase that ended stamps the next
     /// phase's start, as a pad edge does in `on_edge`.
-    fn land_target(&mut self, now: u64, ctx: &Ctx<'_>) {
+    fn land_target(&mut self, now: u64) {
         let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
-        let ended = self.ended.map(|end| ctx.oscillator_cycles(end));
         let Some(rec) = self.rec.as_deref_mut() else {
             return;
         };
@@ -462,7 +462,7 @@ impl Twi {
                 high: after,
             });
         }
-        if before != after && mine && ended.is_none_or(|end| at > end) {
+        if before != after && mine && self.ended.is_none_or(|end| at > end) {
             self.first = Some(self.first.map_or(at, |first| first.min(at)));
         }
     }
@@ -952,8 +952,9 @@ impl Twi {
         // An edge on the cycle a phase ended belongs to that phase, as the edge ending it does.
         // Another master's traffic while this one waits or has lost belongs to no phase of its.
         let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
-        if mine && self.ended.is_none_or(|end| at > end) {
-            self.first.get_or_insert(ctx.oscillator_cycles(at));
+        let osc = ctx.oscillator_cycles(at);
+        if mine && self.ended.is_none_or(|end| osc > end) {
+            self.first.get_or_insert(osc);
         }
         if line == Line::Sda && self.scl_high {
             self.busy = !high;
@@ -1008,7 +1009,7 @@ impl Twi {
     /// Runs `step` at `at`, and sets the next one.
     fn act(&mut self, step: Step, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
         let (short, long, data) = lengths(self.period());
-        self.land_target(ctx.oscillator_cycles(at), ctx);
+        self.land_target(ctx.oscillator_cycles(at));
         match step {
             Step::Busy => {}
             Step::StartSda { repeated } => {
@@ -1232,7 +1233,7 @@ impl Twi {
     fn push(&mut self, at: u64, note: I2cNote, ctx: &Ctx<'_>) {
         let end = ctx.oscillator_cycles(at);
         let start = self.first.take().unwrap_or(end);
-        self.ended = Some(at);
+        self.ended = Some(end);
         self.out.push_back(I2cStamp {
             start,
             at: end,
@@ -1257,9 +1258,9 @@ impl Twi {
             let changed = sda.is_some_and(|low| sda_line(low) != sda_line(self.sda_low))
                 || scl.is_some_and(|low| low != self.scl_low);
             let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
-            if changed && mine && self.ended.is_none_or(|end| at > end) {
-                let at = ctx.oscillator_cycles(at);
-                self.first = Some(self.first.map_or(at, |first| first.min(at)));
+            let osc = ctx.oscillator_cycles(at);
+            if changed && mine && self.ended.is_none_or(|end| osc > end) {
+                self.first = Some(self.first.map_or(osc, |first| first.min(osc)));
             }
         }
         let before = self.lines();

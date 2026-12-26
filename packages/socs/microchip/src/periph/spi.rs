@@ -750,6 +750,7 @@ impl Spi {
             level,
             at,
             inside,
+            ..
         } = edge;
         if !self.running() || !self.enabled() {
             return Touch::default();
