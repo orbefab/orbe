@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use orbe_model::Time;
 
-use crate::netlist::{Contact, Model, Netlist, PartId, Schedule, Waveform};
+use crate::netlist::{Contact, Model, NetId, Netlist, PartId, Schedule, Waveform};
 
 use crate::diagnostic::Diagnostic;
 use crate::logic::Level;
@@ -47,6 +47,21 @@ pub(crate) struct Circuit {
     ///
     /// [`Draw`]: orbe_model::Draw
     pub(crate) linear: bool,
+    /// The supply and ground nets of each part whose own diode holds them, each pair once.
+    supply_diodes: Vec<[NetId; 2]>,
+}
+
+/// The drop of the diode a chip has from its ground to its supply, part of its protection. It
+/// passes nothing up to there, so a supply the right way up costs one comparison a stamp.
+pub(crate) const SUPPLY_DIODE_V: f64 = 0.6;
+
+/// The slope of that diode past its drop, 1 ohm.
+pub(crate) const SUPPLY_DIODE_S: f64 = 1.0;
+
+/// Whether the diode of the supply `pair` conducts at `x`.
+#[inline]
+fn supply_conducts([supply, ground]: [NetId; 2], x: &Solution) -> bool {
+    x.voltage(ground) - x.voltage(supply) > SUPPLY_DIODE_V
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -125,6 +140,16 @@ impl Circuit {
             })
             .collect();
         let linear = nonlinear_parts.is_empty() && draw_actives.is_empty();
+        let supply_diodes: Vec<[NetId; 2]> = (netlist.parts())
+            .filter(|(_, part)| {
+                !matches!(&part.model, Model::Chip(chip) if chip::blocks_reversed_supply(chip))
+            })
+            .filter_map(|(_, part)| crate::ratings::power_pins(&part.model))
+            .flat_map(|power| power.supplies)
+            .map(|(_, supply, ground)| [supply, ground])
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let passives = layout.chips().len();
         let gated: Vec<(usize, Watch)> = actives
             .iter()
@@ -152,6 +177,7 @@ impl Circuit {
             nonlinear_parts,
             draw_actives,
             linear,
+            supply_diodes,
         };
         let watches = circuit
             .chips()
@@ -661,6 +687,9 @@ fn solve(
         let settled = worst_junction.is_none()
             && row_ratio > 1.0
             && iteration < budget
+            && circuit.supply_diodes.iter().all(|&pair| {
+                supply_conducts(pair, &before.solution) == supply_conducts(pair, &iterate.solution)
+            })
             && (circuit.linear
                 || nonlinear_settled(
                     circuit,
@@ -888,6 +917,13 @@ fn rounded(
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.
 fn stamp(circuit: &Circuit, system: &mut System, conditions: &Conditions, iterate: &Iterate) {
     stamp_parts(circuit, system, conditions, iterate);
+    for &pair in &circuit.supply_diodes {
+        if supply_conducts(pair, &iterate.solution) {
+            let [supply, ground] = pair;
+            system.conductance(ground, supply, SUPPLY_DIODE_S);
+            system.current(supply, ground, SUPPLY_DIODE_S * SUPPLY_DIODE_V);
+        }
+    }
     for (k, chip) in circuit.actives.iter().enumerate() {
         active::stamp(
             chip,

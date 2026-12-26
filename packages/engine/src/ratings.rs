@@ -23,6 +23,7 @@ use crate::diagnostic::{
 use crate::finite::Finite;
 use crate::name::{Name, Quantity, Ref};
 use crate::near::{Approach, Limit, Near, Reading};
+use crate::newton::{SUPPLY_DIODE_S, SUPPLY_DIODE_V};
 use crate::passive::DRIVE_REST_PS;
 
 use crate::observe::Columns;
@@ -482,6 +483,15 @@ struct SupplyCeiling {
     near: Approach,
 }
 
+/// The charge a chip's supply diode takes without harm, 100 pF at 100 V.
+const DIODE_CHARGE_C: f64 = 10e-9;
+
+/// The least steady current of an operating point that counts, in ampere.
+const DIODE_STEADY_A: f64 = 1e-6;
+
+/// How far a supply behind a series diode goes under its ground before it counts as reversed.
+const BLOCKED_REVERSED_V: f64 = 2.0;
+
 #[derive(Clone)]
 struct Window {
     pin: Ref,
@@ -504,6 +514,12 @@ struct Window {
     /// It was once over its ceiling and its ground, or outside while its chip had its supply,
     /// which no reversed supply causes.
     own_fault: bool,
+    /// The supply diode's current at the last sample, and the coulombs it carried since the
+    /// supply went under its floor.
+    diode: [f64; 2],
+    /// A supply under its floor that harms: its diode carried over [`DIODE_CHARGE_C`] in one
+    /// spell. Always true elsewhere.
+    held: bool,
     /// How long the voltage stays outside before it counts, 0 to count at once.
     hold_ps: u64,
     /// The spell outside not yet held for `hold_ps`.
@@ -1025,6 +1041,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
             let [net, gnd] = [net, gnd].map(|net| columns.net(net));
             windows.push(Window {
                 role,
+                held: false,
                 ..Window::new(pin, [net, gnd, gnd], Some(floor), None)
             });
         }
@@ -2024,6 +2041,13 @@ impl Ratings {
                         && (r < k || !mutual)
                 }
                 // A capacitor across the supply has none of its own.
+                // One that only a dip caused went no further than the dip.
+                Role::Rated
+                    if !reversed.held
+                        && exceeds_rounded(own.peak.abs(), significant(cause.peak.abs())) =>
+                {
+                    false
+                }
                 Role::Rated | Role::InputRange { .. } => {
                     let across = feeds.contains(&window.column) && window.gnd == reversed.gnd;
                     (chip == part || feeds.contains(&window.vcc) || across) && !window.own_fault
@@ -2580,6 +2604,8 @@ impl Window {
             floor_elsewhere: false,
             until: Time::ZERO,
             own_fault: false,
+            diode: [0.0; 2],
+            held: true,
             hold_ps: 0,
             spell: None,
             near: WindowNear::default(),
@@ -2594,7 +2620,7 @@ impl Window {
     }
 
     fn finding(&self) -> Option<Diagnostic> {
-        let excursion = self.excursion.clone()?;
+        let excursion = self.excursion.clone().filter(|_| self.held)?;
         Some(match self.role {
             Role::Reversed { blocked, rated, .. } => {
                 Diagnostic::RatingSupplyReversed(ReversedExcursion {
@@ -2718,6 +2744,20 @@ impl Rated for Window {
             counted.and_then(|excursion| excursion.over_ps.as_mut()),
         );
         self.over = over;
+        if let Role::Reversed { blocked, .. } = self.role {
+            let past = -reading.v - SUPPLY_DIODE_V;
+            let amps = if past > 0.0 { past * SUPPLY_DIODE_S } else { 0.0 };
+            let ps = step.last.map_or(0, |last| step.at.as_ps() - last.as_ps());
+            let coulombs = (self.diode[0] + amps) / 2.0 * ps as f64 / 1e12;
+            self.diode = [amps, if over { self.diode[1] + coulombs } else { 0.0 }];
+            self.held |= match blocked {
+                true => reading.v < -BLOCKED_REVERSED_V,
+                false => {
+                    self.diode[1] > DIODE_CHARGE_C
+                        || step.timing == Timing::Point && amps > DIODE_STEADY_A
+                }
+            };
+        }
         if over {
             self.until = step.at;
             let supply = row[self.vcc].get() - row[self.gnd].get();
