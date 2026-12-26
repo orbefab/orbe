@@ -59,8 +59,8 @@ export class Relief {
     uReliefRise: { value: new Vector2(0, 1) },
   };
   private readonly camera = new OrthographicCamera();
-  private readonly raw = target(FINE_PX, true);
-  private readonly fine = [target(FINE_PX), target(FINE_PX)] as const;
+  private readonly raw: WebGLRenderTarget;
+  private readonly fine: readonly [WebGLRenderTarget, WebGLRenderTarget];
   private readonly coarse = [target(COARSE_PX), target(COARSE_PX)] as const;
   private readonly glow = target(COARSE_PX);
   private readonly quad = new Scene();
@@ -72,7 +72,11 @@ export class Relief {
   private said = Number.NaN;
   private lit = "";
 
-  constructor() {
+  /** `px` is the size of the finest image. Half of it looks nearly the same, and a computer without a
+   * graphics chip draws it again four times as fast when something moves. */
+  constructor(px = FINE_PX) {
+    this.raw = target(px, true);
+    this.fine = [target(px), target(px)];
     this.camera.layers.set(RELIEF_LAYER);
     this.heights = new ShaderMaterial({
       uniforms: { uReliefRise: this.uniforms.uReliefRise },

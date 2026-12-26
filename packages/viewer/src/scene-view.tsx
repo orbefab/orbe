@@ -35,11 +35,12 @@ import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, Screen
 import { poseFrame } from "./pose";
 import { holeAt, instanceAt, refOf, stripText } from "./refs";
 import type { ScreenBinding } from "./screen";
-import { dress } from "./dress";
-import { type Look, useLook } from "./look";
+import { useBackground } from "./backgrounds";
+import { dress, relight } from "./dress";
+import { DRAWN, type Look, useLook } from "./look";
 import { Relief } from "./relief";
 import { applyRoom, roomTexture, StageFloor, StageLights, StageRoom } from "./stage";
-import { Develop, LookFloor, LookLight, lookRoom } from "./stage-look";
+import { Develop, LookFloor, LookLight, lookRoom, setRoom } from "./stage-look";
 import type { StageTheme } from "./stage-theme";
 import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
 import { seat } from "./joints";
@@ -177,10 +178,12 @@ function Effects({
   const target = outlines && hovered?.strip === undefined && hovered?.object !== selected ? hovered?.object : undefined;
   const hoverMeshes = useMemo(() => drawn(target), [target]);
   const selectedMeshes = useMemo(() => drawn(outlines ? selected : null), [outlines, selected]);
+  // Without a graphics chip, four samples for a pixel cost more than the whole picture.
+  const smooth = look.traits.has("aa") && look.tier === "full";
   const develop = useMemo(() => (look.traits.has("tone") ? new Develop() : null), [look]);
   useEffect(() => () => develop?.dispose(), [develop]);
   return (
-    <EffectComposer autoClear={false} key={look.traits.has("aa") ? "smooth" : "sharp"} multisampling={look.traits.has("aa") ? 4 : 0}>
+    <EffectComposer autoClear={false} key={smooth ? "smooth" : "sharp"} multisampling={smooth ? 4 : 0}>
       {leds ? <Bloom layer={BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       <Outline
@@ -389,10 +392,12 @@ export function SceneView({
 
   const gl = useThree((state) => state.gl);
   const stage = useThree((state) => state.scene);
-  const relief = useMemo(() => new Relief(), []);
+  const relief = useMemo(() => new Relief(look.tier === "full" ? 512 : 256), [look.tier]);
+  const picked = useBackground();
+  const on = look.id === "drawn" ? DRAWN[look.theme] : picked;
   const plain = look.traits.size === 0;
   useLayoutEffect(() => {
-    const texture = look.traits.has("light") ? lookRoom(gl, look.id) : roomTexture(gl);
+    const texture = !look.traits.has("light") ? roomTexture(gl) : look.tier === "full" ? lookRoom(gl, on.room) : null;
     const glows = new Set(built.glows.map((glow) => glow.material));
     dress(built.root, look, texture, relief, glows, 1000);
     const wires = stage.getObjectByName("stage-wires");
@@ -407,12 +412,22 @@ export function SceneView({
         if (!(material instanceof MeshStandardMaterial)) continue;
         // A pin or a shell is open. The back faces cast, so the shadow keeps the part's shape.
         material.shadowSide = BackSide;
-        applyRoom(material, texture);
+        if (texture !== null) applyRoom(material, texture);
       }
     };
     built.root.traverse(visit);
     stage.getObjectByName("stage-wires")?.traverse(visit);
   }, [built, gl, look, plain, relief, stage]);
+
+  // After the parts are dressed, and alone when only the background changes.
+  useLayoutEffect(() => {
+    if (!look.traits.has("light")) return;
+    setRoom(on.room);
+    const room = look.tier === "full" ? lookRoom(gl, on.room) : null;
+    relight(built.root, room, on.roomLight);
+    const wires = stage.getObjectByName("stage-wires");
+    if (wires !== undefined) relight(wires, room, on.roomLight);
+  }, [built, gl, look, on, stage]);
 
   const glowing = useMemo(() => glowMeshes(built), [built]);
   const lit = useMemo(() => new Set<number>(), []);
@@ -905,8 +920,8 @@ export function SceneView({
   const blooms = useMemo(() => bloomsOf(built.glows), [built]);
   return (
     <>
-      <StageRoom />
-      {look.traits.has("light") ? <LookLight boxes={built.boxes} built={built} look={look} relief={relief} /> : <StageLights background={colours.background} boxes={built.boxes} />}
+      {look.tier === "full" || !look.traits.has("light") ? <StageRoom /> : null}
+      {look.traits.has("light") ? <LookLight boxes={built.boxes} built={built} look={look} on={on} relief={relief} /> : <StageLights background={colours.background} boxes={built.boxes} />}
       {!look.traits.has("light") && look.traits.has("contact") ? <ReliefOnly boxes={built.boxes} built={built} relief={relief} /> : null}
       <primitive
         object={built.root}
@@ -928,7 +943,7 @@ export function SceneView({
         })}
         {joints.length > 0 ? <JointMesh joints={joints} /> : null}
       </group>
-      {look.traits.has("floor") ? <LookFloor boxes={built.boxes} look={look} relief={relief} /> : <StageFloor boxes={built.boxes} colours={colours} />}
+      {look.traits.has("floor") ? <LookFloor boxes={built.boxes} look={look} on={on} relief={relief} /> : <StageFloor boxes={built.boxes} colours={colours} />}
       {marked && !probing ? <Marks accent={colours.accent} active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
       <Effects
         hover={hover}

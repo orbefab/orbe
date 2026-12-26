@@ -36,14 +36,16 @@
 .trial button[aria-pressed="true"] { background: var(--screen-lift); color: var(--screen-foreground); }
 .trial button:disabled { opacity: 0.5; }
 .trial select { padding: 9px 12px; border-radius: 999px; background: var(--screen-secondary); color: var(--screen-foreground); }
-@media (max-width: 520px) { .trial { left: 10px; top: 44px; justify-items: stretch; } .trial-row { justify-content: space-between; } .trial button { padding: 10px 9px; flex: 1; } }
+@media (max-width: 520px) { .trial { top: 5px; right: 6px; font-size: 12px; } .trial button { padding: 9px 9px; } }
 
 :root[data-look-theme="light"] {
   --screen: #e4e3df;
   --screen-foreground: #1b1c20;
-  --screen-muted: #5c5f68;
+  --screen-muted: #4b4e57;
   --screen-card: #fbfaf8;
   --screen-secondary: #eeece7;
   --screen-lift: #dcd9d2;
   --screen-border: #d3d0c8;
+  --color-orbe-warn: #b46f00;
+  --color-orbe-probe: #007b99;
 }

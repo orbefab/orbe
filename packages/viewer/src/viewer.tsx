@@ -4,8 +4,8 @@
 // still lands on what it shows.
 
 import { lens } from "./camera-frame";
-import { useLook } from "./look";
-import { backOf } from "./stage-look";
+import { useBackground } from "./backgrounds";
+import { DRAWN, useLook } from "./look";
 import { Canvas, type RootState, useFrame, useThree } from "@react-three/fiber";
 import {
   Component,
@@ -605,6 +605,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const [seeThrough, setSeeThrough] = useState(true);
   const [under, setUnder] = useState(() => new URLSearchParams(window.location.search).has("under"));
   const look = useLook();
+  const chosenBackground = useBackground();
+  const ground = look.id === "drawn" ? DRAWN[look.theme] : chosenBackground;
   Object.assign(lens, look.traits.has("camera") ? { fov: 22, tilt: 47, azimuth: -35 } : { fov: 30, tilt: 40, azimuth: -35 });
   const frame = useRef<FrameMessage | null>(null);
   const ledPeak = useRef<number[]>([]);
@@ -959,7 +961,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       <ShowError>
         {/* The effect composer forces tone mapping off. Bloom reads only the LED glow meshes. */}
         <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={created}>
-          <StageBackdrop color={look.traits.has("floor") ? `#${backOf(look).getHexString()}` : stage.background} />
+          <StageBackdrop color={look.traits.has("floor") ? ground.back : stage.background} />
           <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
           <ProbeMarks built={built} marks={marks} probes={probes} />
           <PartMark built={built} mark={warnedMark} of={warned} />

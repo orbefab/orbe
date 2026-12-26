@@ -1,11 +1,10 @@
 // A small switch between the looks, for trying them by hand.
-import { type LookId, setLook, type Theme, useLook } from "@orbe/viewer";
+import { DRAWN, type LookId, setLook, useBackground, useLook } from "@orbe/viewer";
 import { useEffect, useState } from "react";
 
 const LOOKS: readonly (readonly [LookId, string])[] = [
   ["now", "Today"],
-  ["studio", "Studio"],
-  ["bench", "Bench"],
+  ["made", "New"],
   ["drawn", "Drawn"],
 ];
 const PROJECTS: readonly (readonly [string, string])[] = [
@@ -29,20 +28,18 @@ function put(name: string, value: string, reload: boolean): void {
 
 export function Trial() {
   const look = useLook();
+  const on = useBackground();
+  const theme = look.id === "now" ? "dark" : look.id === "drawn" ? DRAWN[look.theme].theme : on.theme;
   const [open, setOpen] = useState(false);
   const block = params().get("block") ?? "screen-led";
   const detail = params().get("parts") === "middle";
   useEffect(() => {
-    document.documentElement.dataset.lookTheme = look.id === "now" ? "dark" : look.theme;
-  }, [look]);
+    document.documentElement.dataset.lookTheme = theme;
+  }, [theme]);
   if (params().has("bare")) return null;
   const pick = (id: LookId) => {
     setLook({ id });
     put("look", id, false);
-  };
-  const theme = (to: Theme) => {
-    setLook({ theme: to });
-    put("theme", to, false);
   };
   return (
     <div className="trial" data-testid="trial">
@@ -58,13 +55,6 @@ export function Trial() {
       </div>
       {open ? (
         <div className="trial-more">
-          <div className="trial-row">
-            {(["dark", "light"] as const).map((each) => (
-              <button aria-pressed={look.id === "now" ? each === "dark" : look.theme === each} disabled={look.id === "now"} key={each} onClick={() => theme(each)} type="button">
-                {each === "dark" ? "Dark" : "Light"}
-              </button>
-            ))}
-          </div>
           <div className="trial-row">
             <button aria-pressed={!detail} onClick={() => put("parts", "today", true)} type="button">Parts as today</button>
             <button aria-pressed={detail} onClick={() => put("parts", "middle", true)} type="button">With more detail</button>

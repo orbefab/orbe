@@ -1,9 +1,10 @@
-// The looks the page can draw a scene in, and the parts of a look that a trial can turn on alone.
+// The looks the page can draw a scene in, and the parts of a look that can be turned on alone.
 import { useSyncExternalStore } from "react";
+import type { Background, Room } from "./backgrounds";
 
 /** One thing a look changes. */
 export type Trait = "aa" | "light" | "contact" | "finish" | "edges" | "tone" | "floor" | "camera" | "boards";
-export type LookId = "now" | "studio" | "bench" | "drawn";
+export type LookId = "now" | "made" | "drawn";
 export type Theme = "dark" | "light";
 /** How much the computer can draw: `full` with a graphics chip, `lite` without one. */
 export type Tier = "full" | "lite";
@@ -17,42 +18,20 @@ export interface Look {
 
 const ALL: readonly Trait[] = ["aa", "light", "contact", "finish", "edges", "tone", "floor", "camera", "boards"];
 
-/** What a stage is lit and floored with, in one theme. Colours are sRGB. */
-export interface Stage {
-  /** The page behind the floor, and the colour the floor fades into. */
-  readonly ground: string;
-  /** The floor under the board, where the light falls. */
-  readonly floor: string;
-  /** Lines printed on the floor, or undefined for none. */
-  readonly line?: string;
-  readonly key: { readonly colour: string; readonly strength: number; readonly from: readonly [number, number, number]; readonly soft: number };
-  /** How strongly the room lights every surface. */
-  readonly room: number;
-  /** The shadow's depth on the floor, 0 to 1. */
-  readonly shade: number;
-}
-
-export const STAGES: Readonly<Record<Exclude<LookId, "now">, Readonly<Record<Theme, Stage>>>> = {
-  studio: {
-    dark: { ground: "#121317", floor: "#33363e", key: { colour: "#fffaf3", strength: 1.75, from: [-0.62, 1, 0.12], soft: 5 }, room: 0.62, shade: 0.8 },
-    light: { ground: "#e4e3df", floor: "#f3f2ef", key: { colour: "#fffaf3", strength: 1.55, from: [-0.62, 1, 0.12], soft: 5 }, room: 0.74, shade: 0.5 },
-  },
-  bench: {
-    dark: { ground: "#543d2b", floor: "#2b343d", line: "#71828f", key: { colour: "#fff6ea", strength: 2.1, from: [-0.95, 1, -0.35], soft: 6 }, room: 0.5, shade: 0.75 },
-    light: { ground: "#d6c2a2", floor: "#5b6b78", line: "#b4c2cc", key: { colour: "#fff6e8", strength: 1.8, from: [-0.95, 1, -0.35], soft: 6 }, room: 0.7, shade: 0.6 },
-  },
-  drawn: {
-    dark: { ground: "#1b1e26", floor: "#1b1e26", line: "#2d323e", key: { colour: "#ffffff", strength: 1, from: [-0.6, 1, 0.3], soft: 1.5 }, room: 0, shade: 0.55 },
-    light: { ground: "#f4efe4", floor: "#f4efe4", line: "#ded6c4", key: { colour: "#ffffff", strength: 1, from: [-0.6, 1, 0.3], soft: 1.5 }, room: 0, shade: 0.2 },
-  },
+/** What the drawn look stands on, in each theme. Its light has no room, as it paints flat colours. */
+const DRAWN_KEY = { colour: "#ffffff", strength: 1, from: [-0.6, 1, 0.3], soft: 1.5 } as const;
+const DARK_ROOM: Room = { up: "#000000", side: "#000000", down: "#000000", lamps: [] };
+const DOTS = { cell: 10, bold: 5, thin: [0.84, 1], thick: [0, 0], dots: true } as const;
+export const DRAWN: Readonly<Record<Theme, Background>> = {
+  dark: { id: "drawn", name: "Drawn", theme: "dark", back: "#1b1e26", desk: "#1b1e26", fade: 0, lines: { ...DOTS, colour: "#2d323e" }, key: DRAWN_KEY, room: DARK_ROOM, roomLight: 0, shade: 0.55 },
+  light: { id: "drawn", name: "Drawn", theme: "light", back: "#f4efe4", desk: "#f4efe4", fade: 0, lines: { ...DOTS, colour: "#ded6c4" }, key: DRAWN_KEY, room: DARK_ROOM, roomLight: 0, shade: 0.2 },
 };
-
-export const stageOf = (look: Look): Stage => STAGES[look.id === "now" ? "studio" : look.id][look.theme];
 
 function query(): Look {
   if (typeof window === "undefined") return { id: "now", theme: "dark", tier: "full", traits: new Set() };
   const params = new URLSearchParams(window.location.search);
-  const id = (params.get("look") ?? "now") as LookId;
+  const asked = params.get("look") ?? "now";
+  const id: LookId = asked === "now" || asked === "drawn" ? asked : "made";
   const only = params.get("traits");
   const without = params.get("without")?.split(",") ?? [];
   const traits = only !== null ? (only.split(",").filter(Boolean) as Trait[]) : id === "now" ? [] : ALL;

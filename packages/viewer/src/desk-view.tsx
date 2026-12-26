@@ -4,6 +4,7 @@
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsLeft, ChevronsRight, Ellipsis, House, Minus, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { BackgroundChoice } from "./background-choice";
 import type { CameraMode } from "./camera-frame";
 import type { CameraPad } from "./camera-rig";
 import { Badge } from "./cards";
@@ -198,6 +199,7 @@ export function MoreMenu({
           <Row act={then(() => dispatch({ type: "pad", open: !desk.pad }))} label="Camera buttons" on={desk.pad} testid="pad" />
           {printed ? <Row act={then(() => setSeeThrough(!seeThrough))} label="See through the case" on={seeThrough} testid="see-through" /> : null}
           {live ? <Row act={then(() => dispatch({ type: "sceneOnly", on: !desk.sceneOnly }))} hint={key("H")} label="Only the circuit" on={desk.sceneOnly} testid="scene-only" /> : null}
+          <BackgroundChoice />
         </div>
       ) : null}
     </div>

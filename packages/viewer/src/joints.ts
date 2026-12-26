@@ -117,10 +117,13 @@ export function seat(drawn: DrawnScene): Joint[] {
       for (let k = 0; k < at.count; k += 1) {
         point.fromBufferAttribute(at, k).applyMatrix4(into);
         if (Math.hypot(point.x - foot.x, point.y - foot.y) > LEG_MM || point.z > top + 1e-3) continue;
-        const low = point.z <= 0.01 ? 1 : lift > 0 ? 0 : Math.max(0, 1 - point.z / Math.max(top, 0.01));
+        // A leg that starts at the body's foot has no corner between its two ends, so it runs
+        // straight from the body to the mouth of the hole, and the joint below hides its end.
+        const straight = top <= 0.01;
+        const low = straight ? (point.z > top - 0.01 ? 0 : 1) : point.z <= 0.01 ? 1 : lift > 0 ? 0 : Math.max(0, 1 - point.z / Math.max(top, 0.01));
         point.x += to.x * low;
         point.y += to.y * low;
-        if (low === 1) point.z -= lift;
+        if (low === 1) point.z = straight && lift > 0 ? -lift - 0.4 : point.z - lift;
         point.applyMatrix4(out);
         at.setXYZ(k, point.x, point.y, point.z);
       }
