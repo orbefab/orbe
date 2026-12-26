@@ -1475,6 +1475,21 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
             .into_iter()
             .find_map(|part| Some(format!("{part}.{}", pin(part, split.back, &grounds)?)))
             .unwrap_or_else(|| "<part>.GND".to_string());
+        // Two cables may be in one computer or in two, which a scene cannot show.
+        let cable = |net: NetId| {
+            s.tops.iter().find_map(|&(cable, id, part)| {
+                let mate = part.mate.as_ref()?;
+                let usb = mate.kind.starts_with("usb-") && matches!(mate.as_, MateAs::Plug);
+                let (_, pins) = pins_on(s, (id, part), &BTreeSet::from([net]), &grounds)?;
+                usb.then(|| format!("{}.{}", cable.name, pins[0]))
+            })
+        };
+        let mut hint = format!("join their grounds, as [\"{name}.{ground}\", \"{back}\"]");
+        if let (Some(one), Some(other)) = (cable(split.ground), cable(split.back)) {
+            hint += &format!(
+                ", or, if both USB cables are in one computer, join the cables, as [\"{one}\", \"{other}\", {{ \"kind\": \"contact\" }}]"
+            );
+        }
         let message = match (certain, &split.to) {
             (true, to) => {
                 let to = match to {
@@ -1493,7 +1508,7 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
             code,
             instance.name_span,
             message,
-            format!("join their grounds, as [\"{name}.{ground}\", \"{back}\"]"),
+            hint,
             s.pin_refs(id, ground),
         );
     }

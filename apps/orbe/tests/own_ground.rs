@@ -154,23 +154,26 @@ fn a_build_that_may_work_gets_no_lone_signal_problem() {
     }
 }
 
-/// Two cables in one computer join the grounds, which orbe cannot see, so the maker says so.
+/// Two cables in one computer join the grounds, which orbe cannot see, so the hint gives the line
+/// that says it. With it there is one ground, and `b` reads what `a` sends.
 #[test]
-fn a_lone_signal_the_maker_accepts_passes() {
-    let dir = two(
-        "",
-        r#"["a.D13", "b.D2"]"#,
-        "open\nstep 1ms\nexpect @a.5V > 4V\n",
+fn two_cables_in_one_computer_carry_a_lone_signal() {
+    let signal = r#"["a.D13", "b.D2"]"#;
+    let joined = r#"["usb_a.GND", "usb_b.GND", { "kind": "contact" }]"#;
+    let check = orbe(two("", signal, "open\n").path(), &["check"]).stdout;
+    let hint = format!(
+        r#"hint: join their grounds, as ["a.GND", "b.GND"], or, if both USB cables are in one computer, join the cables, as {joined}"#
     );
-    let path = dir.path().join("scene.jsonc");
-    let accept = r#""a": { "accept": [{ "warning": "scene.unconnected", "pin": "GND", "why": "both cables are in one computer" }],"#;
-    let scene = fs::read_to_string(&path).unwrap();
-    fs::write(&path, scene.replacen(r#""a": {"#, accept, 1)).unwrap();
+    assert!(check.contains(&hint), "{check}");
+
+    // Each board copies its D2 to its D13.
+    let parts = r#", "btn": { "type": "tactile-switch-6mm" }, "r": { "type": "resistor-axial", "resistance": "10k" }"#;
+    let button = r#"["a.5V", "btn.a"], ["btn.b", "a.D2"], ["a.D2", "r.a"], ["r.b", "a.GND"]"#;
+    let test = "open\nstep 100ms\nexpect @b.D13 < 1V\npress @btn\nstep 100ms\nexpect @b.D13 > 4V\n";
+    let dir = two(parts, &format!("{signal}, {button}, {joined}"), test);
     let run = orbe(dir.path(), &["test"]);
-    assert!(
-        run.stdout.contains("both cables are in one computer"),
-        "{}",
-        run.stdout
-    );
-    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let check = orbe(dir.path(), &["check"]).stdout;
+    assert!(check.contains(", ground GND\n"), "{check}");
+    assert!(!check.contains("scene.unconnected"), "{check}");
 }
