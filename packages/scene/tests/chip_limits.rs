@@ -198,6 +198,9 @@ fn a_supply_over_the_sheet_s_maximum_warns_and_one_inside_it_does_not() {
         ("lm358-dip8", "VCC", "GND", followers, 30.0, 36.0),
         ("lmv358-msop8", "VCC", "GND", followers, 5.0, 6.0),
         ("ch340g", "VCC", "GND", "", 5.8, 6.5),
+        // A segment wired the wrong way round, up to its 5 V reverse limit.
+        ("display-7seg-cc", "com", "a", "", 5.0, 9.0),
+        ("display-7seg-ca", "a", "com", "", 5.0, 9.0),
     ] {
         assert_eq!(
             over_voltage(id, vcc, gnd, extra, inside),

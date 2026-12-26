@@ -22,6 +22,8 @@
     "relay-srd-05vdc-sl-c@0.1.5": "In 0.1.5 the 3D view had the NO and NC legs of the bare relay swapped. 0.1.6 has them as on the drawing. Check a relay soldered from the 0.1.5 picture. A relay module does not change.",
     "pmos-fdn340p-sot23@0.2.6": "In 0.2.6 a short pulse of power or current warned too early. 0.2.7 follows the datasheet's pulse curves, so charging a large capacitor passes, and a pulse over 10 A warns.",
     "pmos-irf9540n-to220@0.2.6": "In 0.2.6 a short pulse of power warned too early. 0.2.7 follows the datasheet's pulse curves, so charging a large capacitor passes, and a pulse over 76 A warns.",
+    "display-7seg-cc@0.1.3": "In 0.1.3 a segment had no reverse voltage limit. The datasheet's is 5 V, and so in 0.1.4. A digit wired the wrong way round on more than 5 V now warns.",
+    "display-7seg-ca@0.1.3": "In 0.1.3 a segment had no reverse voltage limit. The datasheet's is 5 V, and so in 0.1.4. A digit wired the wrong way round on more than 5 V now warns.",
   },
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the
   // registry, including as the parts inside a board. A part file's `listed` field is ignored.
