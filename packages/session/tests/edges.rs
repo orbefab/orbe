@@ -139,6 +139,29 @@ fn an_i2c_line_too_slow_for_its_clock_warns_once() {
 }
 
 #[test]
+fn a_reading_past_the_records_carries_its_note_and_open_counts_them() {
+    let (mut live, opened) = open("nano-lcd-st7789", |text| text);
+    assert!(
+        opened.contains(
+            "2 things not checked in this scene once a bus runs as records; `orbe sheet --only bench` lists them"
+        ),
+        "{opened}"
+    );
+    assert!(run(&mut live, "step 100ms").ok());
+    let sck = run(&mut live, "get @nano.D13");
+    assert!(sck.ok(), "{}", sck.text());
+    assert!(
+        sck.text()
+            .contains("sends SPI as records while its SPI hardware drives SCK and MOSI, so"),
+        "{}",
+        sck.text()
+    );
+    // A reading of a pin the records do not reach carries none.
+    let supply = run(&mut live, "get @nano.5V");
+    assert!(!supply.text().contains("note:"), "{}", supply.text());
+}
+
+#[test]
 fn a_wait_for_a_level_on_a_bus_that_runs_as_records_is_refused() {
     let (mut live, _) = open("nano-lcd-st7789", |text| text);
     // The sketch has started its SPI hardware by then.
@@ -301,6 +324,22 @@ fn an_i2c_bus_counts_once_its_hardware_runs() {
     assert!(run(&mut live, "step 300ms").ok());
     let seen = live.seen(&[]).unwrap();
     assert_eq!(seen.not_checked.len(), 1, "{:?}", seen.not_checked);
+}
+
+/// The list a run counts comes from the netlist alone, so the build sheet can give it before
+/// any session or test.
+#[test]
+fn the_not_checked_list_needs_no_session() {
+    let mut files = Vec::new();
+    walk(&repo().join("blocks/nano-lcd-st7789"), "", &mut files);
+    let mut catalog = Vec::new();
+    walk(&repo().join("parts"), "", &mut catalog);
+    let files = Files::memory(files).with_catalog(catalog);
+    let netlist = orbe_scene::read(&files, Path::new("scene.jsonc")).unwrap();
+    let listed = orbe_session::not_checked(&netlist);
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    let (_, opened) = open("nano-lcd-st7789", |text| text);
+    assert!(opened.contains("2 things not checked"), "{opened}");
 }
 
 /// A line no bus clock paces, which the edge check does not judge, is on the list once, and a

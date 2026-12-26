@@ -620,6 +620,49 @@ mod tests {
         }
     }
 
+    fn solved(netlist: &Netlist) -> [f64; 3] {
+        let results = crate::simulate(netlist);
+        assert!(
+            results.diagnostics().is_empty(),
+            "{:?}",
+            results.diagnostics()
+        );
+        let op = results.observations().op().unwrap();
+        ["#q1.ib", "#q1.ic", "#q1.p"].map(|key| op.values[&key.parse::<Ref>().unwrap()].get())
+    }
+
+    /// The substrate's `GMIN` is on `c'` in an `npn` and on `b'` in a `pnp`. So each current may
+    /// differ by `GMIN` times the pin voltages, and `p` by that times `vc`, beside 1e-9 of each
+    /// value for the different path Newton takes.
+    #[test]
+    fn pnp_is_npn_mirrored() {
+        for (vb, vc) in [(0.75, 5.0), (0.8, 0.1)] {
+            let bias = |kind, s: f64| {
+                circuit(
+                    kind,
+                    ["c", "b", "gnd"],
+                    1.0,
+                    &[("b", s * vb), ("c", s * vc)],
+                )
+            };
+            let [ib, ic, p] = solved(&bias("npn", 1.0));
+            assert!(ic > 1e-3, "{ic}");
+            let pnp = solved(&bias("pnp", -1.0));
+            let leak = GMIN * (vb + vc);
+            for ((got, want), slack) in
+                pnp.into_iter()
+                    .zip([-ib, -ic, p])
+                    .zip([leak, leak, leak * vc])
+            {
+                assert!(
+                    (got - want).abs() <= 1e-9 * want.abs() + slack,
+                    "at {vb} V, {vc} V: {pnp:?} against {:?}",
+                    [-ib, -ic, p]
+                );
+            }
+        }
+    }
+
     /// A probe of `q1` with `v` on `c'`, `b'` and `e'`.
     fn internal(circuit: &Circuit, v: [f64; 3]) -> Solution {
         let (id, _) = q1(&circuit.netlist);
@@ -706,6 +749,26 @@ mod tests {
                 assert!(!report.limited, "{channel:?} {v:?}");
                 assert_eq!(report.mismatch, 0.0, "{channel:?} {v:?}");
             }
+        }
+    }
+
+    #[test]
+    fn off_state_current_is_gmin() {
+        let netlist = npn();
+        let params = Params::new(q1(&netlist).1);
+        let (vbe, vbc) = (0.0, -5.0);
+        let ibc = law(vbc, Junction::VT);
+        let p = params.point(vbe, vbc);
+        let junctions = -ibc * (1.0 - vbc / VAF) - ibc / BR;
+        assert!(junctions < 1e-13, "{junctions}");
+        assert!((p.ic - junctions - 5.0 * GMIN).abs() <= 1e-25, "{}", p.ic);
+        assert!((p.ib - ibc / BR + 5.0 * GMIN).abs() <= 1e-25, "{}", p.ib);
+        let model = Level1::new(m1(&open_mos(0.0)).1);
+        for vds in [5.0, -0.2] {
+            let (id, gm, gds) = model.id(0.0, vds);
+            assert!((id - GMIN * vds).abs() <= 1e-25, "{id} at vds {vds}");
+            assert_eq!(gm, 0.0, "{vds}");
+            assert!((gds - GMIN).abs() <= 1e-25, "{gds} at vds {vds}");
         }
     }
 
@@ -975,6 +1038,74 @@ mod tests {
             .iter()
             .map(|(reference, value)| (reference.to_string(), value.get()))
             .collect()
+    }
+
+    /// Level-1 drain current with `lambda` 0. Reverse bias swaps the terminals. `GMIN` stays on `vds`.
+    fn square_law(vgs: f64, vds: f64) -> f64 {
+        let (gate, drain, sign) = if vds >= 0.0 {
+            (vgs, vds, 1.0)
+        } else {
+            (vgs - vds, -vds, -1.0)
+        };
+        let overdrive = gate - VTO;
+        let channel = if overdrive <= 0.0 {
+            0.0
+        } else if drain >= overdrive {
+            KP * overdrive * overdrive / 2.0
+        } else {
+            KP * drain * (overdrive - drain / 2.0)
+        };
+        sign * channel + GMIN * vds
+    }
+
+    /// A voltage source on the drain sinks the square-law current plus the node `GMIN`.
+    #[test]
+    fn drain_current_matches_the_square_law() {
+        for (vd, vg, name) in [
+            (5.0, 0.0, "cutoff"),
+            (1.0, 5.0, "linear"),
+            (5.0, 5.0, "saturation"),
+            (-2.0, 0.0, "reverse"),
+        ] {
+            let want = square_law(vg, vd);
+            let parts = [
+                mos_part("nmos", ["d", "g", "gnd"], 0.0),
+                source("vd", "d", vd),
+                source("vg", "g", vg),
+            ];
+            let op = solved_op(&assemble(r#"{ "op": {} }"#, &["d", "g"], &parts));
+            let (id, p) = (op["#m1.id"], op["#m1.p"]);
+            within(id, want, 1e-9 * want.abs() + 1e-15, name);
+            within(p, vd * id, 1e-15, name);
+            within(op["#vd.i"] + id + GMIN * vd, 0.0, 1e-12, name);
+            within(op["#vg.i"] + GMIN * vg, 0.0, 1e-15, name);
+        }
+    }
+
+    /// A `pmos` at negated terminal voltages returns the negated drain current and the same power.
+    /// The device `GMIN` flips with `vds`, so there is no extra leak to allow.
+    #[test]
+    fn pmos_is_nmos_mirrored() {
+        for (vg, vd) in [(0.0, 5.0), (3.0, 5.0), (2.0, 0.3), (0.5, 4.0)] {
+            let bias = |kind: &str, sign: f64| {
+                let parts = [
+                    mos_part(kind, ["d", "g", "gnd"], 0.0),
+                    source("vd", "d", sign * vd),
+                    source("vg", "g", sign * vg),
+                ];
+                solved_op(&assemble(r#"{ "op": {} }"#, &["d", "g"], &parts))
+            };
+            let n = bias("nmos", 1.0);
+            let p = bias("pmos", -1.0);
+            let (id, power) = (n["#m1.id"], n["#m1.p"]);
+            assert!(id > 1e-15, "nmos id at vg {vg} V, vd {vd} V: {id}");
+            for (name, got, want) in [("id", p["#m1.id"], -id), ("p", p["#m1.p"], power)] {
+                assert!(
+                    (got - want).abs() <= 1e-9 * want.abs() + 1e-12,
+                    "{name} at vg {vg} V, vd {vd} V: {got} vs {want}"
+                );
+            }
+        }
     }
 
     /// Drain at 12 V, gate at 5 V, 1 kohm from the source to ground.

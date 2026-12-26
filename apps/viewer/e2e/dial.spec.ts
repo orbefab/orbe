@@ -7,6 +7,8 @@ import { collectLogs, expect, headedSession, orbeJson, shot, test, twoFrames, wa
 // it turns the knob, as `orbe set @knob.detents` does.
 
 const VIEW = { width: 1280, height: 720 };
+/** Degrees the ring turns a detent: the part's `ring` joint. */
+const DETENT_DEG = 18;
 /** The radius and height of the ring's flat top, in the part's frame, mm. */
 const RIM = { r: 30.5, z: 26 };
 /** A point on the housing's wall 3 mm below the ring, which starts at 14 mm: on the light band
@@ -386,10 +388,10 @@ test.describe("dial", () => {
       const camera = await cameraOf(page);
       if (apart) await fingers("touchStart", [first]);
       await fingers("touchStart", [first, second]);
-      for (let k = 1; k <= 4; k += 1) {
+      for (let k = 1; k <= 10; k += 1) {
         await fingers("touchMove", [
-          { x: first.x - 20 * k, y: first.y - 7 * k },
-          { x: second.x + 20 * k, y: second.y + 7 * k },
+          { x: first.x - 8 * k, y: first.y - 3 * k },
+          { x: second.x + 8 * k, y: second.y + 3 * k },
         ]);
         await page.waitForTimeout(16);
       }
@@ -461,5 +463,11 @@ test.describe("dial", () => {
   test("the page refused nothing", async () => {
     const errors = await page.evaluate(() => document.querySelector('[data-testid="errors"]')?.textContent ?? "");
     expect({ errors, pageErrors: logs.filter((line) => line.startsWith("pageerror")) }).toEqual({ errors: "", pageErrors: [] });
+  });
+
+  test("`orbe close` ends the session", async () => {
+    const closed = orbe("close");
+    await page.waitForSelector('[data-testid="closed"]', { timeout: 10_000 });
+    expect(closed.ok).toBe(true);
   });
 });

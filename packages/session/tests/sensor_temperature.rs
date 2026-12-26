@@ -118,6 +118,19 @@ fn an_unpowered_sensor_past_its_range_does_not_warn() {
 }
 
 #[test]
+fn a_powered_sensor_counts_its_time_outside_up_to_the_snapshot() {
+    let mut live = open("3.3", true, "110");
+    run(&mut live, "step 10ms");
+    assert_eq!(snapshot(&mut live, "rating.temperature"), both(10 * MS));
+    run(&mut live, "step 1ms");
+    assert_eq!(snapshot(&mut live, "rating.temperature"), both(11 * MS));
+
+    let mut live = open("3.3", true, "110");
+    run(&mut live, "step 30ms");
+    assert_eq!(snapshot(&mut live, "rating.temperature"), both(30 * MS));
+}
+
+#[test]
 fn a_world_that_leaves_mid_run_counts_from_the_change_to_the_snapshot() {
     let world = r#"{ "initial": 25, "steps": [{ "at": "10ms", "to": 110 }] }"#;
     let mut live = open("3.3", true, world);

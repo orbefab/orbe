@@ -8,9 +8,7 @@ use std::path::PathBuf;
 
 use tempfile::TempDir;
 
-#[cfg(not(feature = "preview"))]
-use super::orbe;
-use super::{SUPPLY, common, project};
+use super::{SUPPLY, common, orbe, project};
 
 #[cfg(feature = "preview")]
 #[path = "esp32/runs.rs"]
@@ -88,7 +86,6 @@ fn board(sketch: &str, parts: &str, wires: &str, test: &str) -> TempDir {
 }
 
 /// A button to GND on GPIO4, on the pin's own pull-up, and a red LED through 330 ohm on GPIO5.
-#[cfg(not(feature = "preview"))]
 fn button() -> TempDir {
     board(
         "button",
@@ -102,6 +99,23 @@ fn button() -> TempDir {
          expect @mcu.GPIO5 high\nrelease @btn1\nstep 50ms\nexpect @led1 off\n\
          expect no diagnostics\nclose\n",
     )
+}
+
+/// Runs the test of `dir` with `-v` and gives what it printed.
+#[cfg(feature = "preview")]
+fn passes(dir: &TempDir) -> String {
+    let test = orbe(dir.path(), &["test", "-v"]);
+    assert_eq!(test.code, 0, "{}", test.stdout);
+    test.stdout
+}
+
+#[cfg(feature = "preview")]
+#[test]
+fn a_button_lights_an_led() {
+    let dir = button();
+    let check = orbe(dir.path(), &["check"]);
+    assert_eq!(check.code, 0, "{}", check.stdout);
+    passes(&dir);
 }
 
 #[cfg(not(feature = "preview"))]

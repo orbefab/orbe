@@ -263,6 +263,33 @@ fn open_iset_and_unpowered_blank_the_display() {
     assert!((chip.draw().amps - 150e-6).abs() < 1e-9);
 }
 
+/// The host passes both samples the chip declares. A slice without them is a host bug, and
+/// reading it as 0 V would clear a powered chip's registers with no warning.
+#[test]
+#[should_panic(expected = "a max7219 sample carries V+ and ISET, and this one has 0 volts")]
+fn a_sample_without_v_plus_and_iset_is_a_host_bug() {
+    let mut chip = make_chip(2_000);
+    power_on(&mut chip, 5.0, 10_000.0);
+    let mut t = 0;
+    shift_word(&mut chip, &mut t, 0x01FF, true);
+    assert_eq!(chip.digits()[0], 0xFF);
+    chip.sample(&mut Cx::default(), at(t + US), &[]);
+}
+
+#[test]
+fn dot_ua_setting_does_not_clip_past_u16_max() {
+    let mut chip = make_chip(1_850);
+    power_on(&mut chip, 6.5, 1_000.0);
+    let mut t = 0;
+    shift_word(&mut chip, &mut t, 0x0F01, true); // display test: all 64 dots at 31/32
+    let View::Screen { panel, .. } = chip.view() else {
+        panic!("max7219 shows a screen");
+    };
+    let dot_ua = panel.settings.get("dot_ua").unwrap();
+    assert!(dot_ua > u32::from(u16::MAX), "dot_ua clipped: {dot_ua}");
+    assert!((f64::from(dot_ua) - 65_920.0).abs() < 200.0, "{dot_ua}");
+}
+
 fn make_chained(chain: i64) -> Max7219 {
     let fields = [("vled_mv", Value::Int(2_000)), ("chain", Value::Int(chain))];
     Max7219::new(&Fields::new(&fields)).expect("valid params")
@@ -365,6 +392,20 @@ fn state(chain: &[Max7219]) -> Vec<(u16, [u8; 8], Drive)> {
 }
 
 #[test]
+fn a_record_shifts_one_part_as_its_clocks_do() {
+    let words: [&[u8]; 3] = [&[0x0C, 0x01], &[0x01, 0xA5], &[0x08, 0x3C, 0x02]];
+    let (mut pins, mut records) = (chain_of(1), chain_of(1));
+    let (mut t, mut u) = (0, 0);
+    for bytes in words {
+        clock_in(&mut pins, &mut t, bytes);
+        take_in(&mut records, &mut u, bytes);
+        assert_eq!(state(&records), state(&pins), "after {bytes:02x?}");
+    }
+    assert_eq!(records[0].digits()[0], 0xA5);
+    assert_eq!(frame_of(&records[0]), frame_of(&pins[0]));
+}
+
+#[test]
 fn a_record_shifts_a_chain_of_four_as_its_clocks_do() {
     // MD_MAX72XX writes one word per part, the last part's first, and a no-op word skips a
     // part, so each record leaves every part its own word.
@@ -450,6 +491,12 @@ fn an_unpowered_part_takes_no_record() {
     let mut chip = make_chained(0);
     chip.take_bits(at(US), bits(&[0x01, 0xFF]));
     assert_eq!(chip.shift(), 0);
+}
+
+#[test]
+fn a_chain_place_past_seven_is_refused() {
+    let fields = [("vled_mv", Value::Int(2_000)), ("chain", Value::Int(8))];
+    assert!(Max7219::new(&Fields::new(&fields)).is_err());
 }
 
 /// `ISEG` from `V+` and `RSET` as the chip computes it, with no rounding.

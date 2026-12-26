@@ -1,7 +1,7 @@
 //! Interrupts, the timers and `WAITI` on the flat test bus, with the interrupt table both chips'
 //! `core-isa.h` give.
 
-use orbe_xtensa::{Cause, Core, Cycle, Esp32, Esp32s3, Sr, Stop};
+use orbe_xtensa::{Bus, Cause, Core, Cycle, Esp32, Esp32s3, Exit, Sr, Stop, Width};
 
 use crate::common::{Pieces, run_in_pieces};
 use crate::core::{CODE, Flat, core_at};
@@ -194,6 +194,23 @@ fn waiti_skips_to_the_next_event_and_wakes_there() {
     assert_eq!(bus.polls, 2);
 }
 
+/// A limit inside the wait stops it there, and the next run waits on to the same event.
+#[test]
+fn a_limit_inside_waiti_splits_the_wait() {
+    let mut bus = Flat::new(WAITI);
+    bus.rise = Some((Cycle(5000), LINE2));
+    let mut whole = setup(WOE, LINE2);
+    let mut split = whole.clone();
+    assert_eq!(whole.run_until(&mut bus.clone(), Cycle(6000)), Stop::Bus);
+
+    assert_eq!(split.run_until(&mut bus, Cycle(3000)), Stop::Limit);
+    assert_eq!(split.cycle(), Cycle(3000));
+    assert_eq!(split.pc(), CODE + 3);
+    assert_eq!(split.run_until(&mut bus, Cycle(6000)), Stop::Bus);
+    assert_eq!(split, whole);
+    assert_eq!(split.special(Sr::Epc2), CODE + 3);
+}
+
 /// A core in `WAITI` has no wake until it has idled, so a run whose limit falls on the end of
 /// the `WAITI` itself leaves it to poll there. Each idle then gives the earlier of the bus's
 /// next event and a timer match, whether or not the match is enabled. An interrupt taken ends
@@ -241,6 +258,62 @@ fn a_core_asked_to_stops_where_its_wait_starts_and_ends() {
     assert_eq!(stopped.cycle(), whole.cycle());
     assert_eq!(stopped.pc(), whole.pc());
     assert_eq!(stopped.special(Sr::Ps), whole.special(Sr::Ps));
+}
+
+/// The flat bus with an event due on every cycle it is asked about, which [`Bus::next_event`]
+/// rules out.
+struct EventNow(Flat);
+
+impl Bus for EventNow {
+    fn instruction_bus(&self, addr: u32) -> bool {
+        self.0.instruction_bus(addr)
+    }
+
+    fn fetch(&mut self, now: Cycle, addr: u32) -> Result<u32, Exit> {
+        self.0.fetch(now, addr)
+    }
+
+    fn load(&mut self, now: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {
+        self.0.load(now, addr, width)
+    }
+
+    fn store(&mut self, now: Cycle, addr: u32, width: Width, value: u32) -> Result<(), Exit> {
+        self.0.store(now, addr, width, value)
+    }
+
+    fn interrupts(&mut self, now: Cycle) -> u32 {
+        self.0.interrupts(now)
+    }
+
+    fn next_event(&mut self, now: Cycle) -> Option<Cycle> {
+        Some(now)
+    }
+}
+
+/// An idle whose bus gives an event at the idle's own cycle fails a debug build. A release build
+/// records the wake as the cycle the core moved to, so a core that stops at its limit has its
+/// wake there.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "a wake at Cycle(1), not after Cycle(1)")
+)]
+fn a_wake_not_after_the_idles_cycle_is_the_cycle_it_moved_to() {
+    let mut core = setup(WOE, LINE2);
+    let mut bus = EventNow(Flat::new(WAITI));
+    assert_eq!(core.run_until(&mut bus, Cycle(3000)), Stop::Limit);
+    assert_eq!(core.wake(), Some(Cycle(3000)));
+}
+
+#[test]
+fn waiti_wakes_at_a_timer_match() {
+    let mut bus = Flat::new(WAITI);
+    let mut core = setup(WOE, TIMER0);
+    core.set_special(Sr::Ccompare0, 700);
+    assert_eq!(core.run_until(&mut bus, Cycle(1_000_000)), Stop::Bus);
+    assert_eq!(core.pc(), KERNEL);
+    assert_eq!(core.special(Sr::Epc1), CODE + 3);
+    assert_eq!(core.cycle(), Cycle(700 + 4));
 }
 
 /// `waiti 3` masks a level-2 line, so the core waits to the limit and stops there exactly. It

@@ -4,18 +4,22 @@
 
 use orbe_model::Time;
 
+use orbe_engine::netlist::{self, Appended, Baud, Contact, Frame, Netlist, SerialSend};
+
 use std::fs;
 use std::path::Path;
 
 use crate::runs::common;
 use common::examples::{self as example_files, examples};
 use orbe_engine::blob::Blobs;
-use orbe_engine::diagnostic::{Diagnostic, Severity};
+use orbe_engine::diagnostic::{Diagnostic, Severity, ValueRule};
+use orbe_engine::finite::Finite;
+use orbe_engine::name::Name;
 
 use orbe_engine::run_folder::Results;
 use orbe_engine::run_folder::RunFolder;
 use orbe_engine::timestamp::Timestamp;
-use orbe_engine::{Refused, SerialCursor, Session, Status};
+use orbe_engine::{Input, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status};
 
 /// One 60 Hz frame of a run paced at 1x.
 const FRAME_PS: u64 = 16_666_666_667;
@@ -306,6 +310,16 @@ fn floating() -> serde_json::Value {
     json
 }
 
+#[ignore = "full tier"]
+#[test]
+fn a_session_reads_floating_nets_and_ratings_as_a_batch_run_reports_them() {
+    let json = serde_json::to_vec(&floating()).unwrap();
+    let results = orbe_engine::run(&json, created_at()).results;
+    let codes: Vec<_> = results.diagnostics().iter().map(|d| d.code()).collect();
+    assert_eq!(codes, ["net.floating", "net.floating", "rating.power"]);
+    reads_as_a_batch_run("floating", &json, &Blobs::new(), 0x5eed_8100);
+}
+
 /// The folder `orbe-run run` writes for `json`, the floating `v-steps` changed so it cannot run,
 /// lists the floating nets, then `code`.
 fn reported_after_its_floating_nets(json: &[u8], code: &str) {
@@ -359,4 +373,235 @@ fn a_faulted_session_reads_the_fault_a_batch_run_reports() {
     assert_eq!(session.advance_to(END), Status::Faulted);
     assert_eq!(session.fault().unwrap().code(), "solver.nonfinite");
     reads_as_a_batch_run("fault", &json, &Blobs::new(), 0x5eed_8200);
+}
+
+/// `packages/engine/tests/circuits/<name>` opened and advanced in chunks to its end reads what
+/// `orbe-run run` writes for its bytes. At each chunk end `reject` may apply inputs that are
+/// refused, and those change nothing the session reads.
+fn reads_as_a_batch_run_after_refusals(
+    name: &str,
+    seed: u64,
+    mut reject: impl FnMut(&mut Session),
+) {
+    let json = fs::read(common::repo(&format!(
+        "packages/engine/tests/circuits/{name}/netlist.json"
+    )))
+    .unwrap();
+    let batch = orbe_engine::run(&json, created_at());
+    let mut session = Session::open_json(&json, &Blobs::new()).unwrap();
+    let rows = advance_in_chunks(&mut session, &json, END, &mut Rng(seed), |session, _| {
+        reject(session)
+    });
+    assert_eq!(session.status(), Status::Stopped, "{name}");
+    assert_serial_rows(name, &batch.folder, &rows);
+    assert_reads_the_batch(name, &session, &batch.results);
+}
+
+/// Applies each input, at `now` unless it names a time, and asserts it is refused.
+fn refuse_each(session: &mut Session, refusals: &[(&str, Option<Time>, Setting, Rejected)]) {
+    for (part, at, setting, why) in refusals {
+        let input = Input {
+            part: Name::new(part).unwrap(),
+            at: at.unwrap_or(session.now()),
+            setting: setting.clone(),
+        };
+        assert_eq!(session.apply(&input), Err(*why), "{part}");
+    }
+}
+
+/// At each chunk end `v-steps` refuses its own last level on `v1`, a level on a part it does not
+/// have, a new level on `v1` at `stop`, a contact on `v1`, and a level on `r1`.
+/// `atmega-analog-serial` refuses a position of 2 on `rv1`. That is every kind of refusal a
+/// running session gives.
+#[ignore = "full tier"]
+#[test]
+fn refused_inputs_leave_what_a_session_reads_as_a_batch_run_of_its_bytes() {
+    let level = |field: &str, value| Setting::Level {
+        field: field.to_string(),
+        value: Finite::new(value).unwrap(),
+    };
+    let json = fs::read(common::repo(
+        "packages/engine/tests/circuits/v-steps/netlist.json",
+    ))
+    .unwrap();
+    let stop = Some(Time::from_ps(stop_ps(&json)));
+    let closed = Setting::Contact(Contact::Closed);
+    let v_steps = [
+        ("v1", None, level("voltage", 1.0), Rejected::NoChange),
+        ("v9", None, level("voltage", 1.0), Rejected::UnknownPart),
+        ("v1", stop, level("voltage", 2.0), Rejected::PastStop),
+        ("v1", None, closed, Rejected::WrongSetting),
+        ("r1", None, level("voltage", 1.0), Rejected::NotSettable),
+    ];
+    let pot = [(
+        "rv1",
+        None,
+        level("position", 2.0),
+        Rejected::Value(ValueRule::Fraction),
+    )];
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            reads_as_a_batch_run_after_refusals("v-steps", 0x5eed_8600, |session| {
+                refuse_each(session, &v_steps)
+            })
+        });
+        scope.spawn(|| {
+            reads_as_a_batch_run_after_refusals("atmega-analog-serial", 0x5eed_8601, |session| {
+                refuse_each(session, &pot)
+            })
+        });
+    });
+}
+
+/// `v-steps` advanced to its stop refuses a new level on `v1` with `Ended`.
+#[ignore = "full tier"]
+#[test]
+fn an_input_after_the_end_is_refused() {
+    let json = fs::read(common::repo(
+        "packages/engine/tests/circuits/v-steps/netlist.json",
+    ))
+    .unwrap();
+    let mut session = Session::open_json(&json, &Blobs::new()).unwrap();
+    assert_eq!(session.advance_to(END), Status::Stopped);
+    let level = Setting::Level {
+        field: "voltage".to_string(),
+        value: Finite::new(2.0).unwrap(),
+    };
+    refuse_each(&mut session, &[("v1", None, level, Rejected::Ended)]);
+}
+
+/// What a seeded input writes.
+#[derive(Clone, Copy)]
+enum Seed {
+    Contact,
+    Level,
+    Serial,
+}
+
+/// The part each example takes inputs on, and which setting a seeded input writes.
+const INPUTS: &[(&str, &str, Seed)] = &[
+    ("atmega-button", "sw1", Seed::Contact),
+    ("button-led", "sw1", Seed::Contact),
+    ("rc-switch", "sw1", Seed::Contact),
+    ("v-steps", "v1", Seed::Level),
+    ("v-serial", "v1", Seed::Serial),
+    ("atmega-serial-echo", "vrx", Seed::Serial),
+];
+
+/// One seeded input on `part` at `now`. A contact or a level from 0 V to 5 V, or one 8N1 byte
+/// at 9600 baud. A contact equal to the last is moved to the other one. Where it landed and what
+/// it set, when it landed.
+fn apply_seeded(
+    session: &mut Session,
+    rng: &mut Rng,
+    part: &Name,
+    seed: Seed,
+) -> Option<(Time, Setting)> {
+    let mut settings = Vec::new();
+    match seed {
+        Seed::Contact => {
+            let closed = rng.below(2) == 0;
+            for closed in [closed, !closed] {
+                settings.push(Setting::Contact(if closed {
+                    Contact::Closed
+                } else {
+                    Contact::Open
+                }));
+            }
+        }
+        Seed::Level => {
+            let volts = Finite::new(rng.below(11) as f64 / 2.0).unwrap();
+            settings.push(Setting::Level {
+                field: "voltage".to_string(),
+                value: volts,
+            });
+        }
+        Seed::Serial => settings.push(Setting::Serial(Serial {
+            baud: Baud::new(9600).unwrap(),
+            frame: Frame::EightN1,
+            bytes: vec![u8::try_from(rng.below(256)).unwrap()],
+        })),
+    }
+    for setting in settings {
+        let input = Input {
+            part: part.clone(),
+            at: session.now(),
+            setting,
+        };
+        match session.apply(&input) {
+            Ok(applied) => return Some((applied.at, input.setting)),
+            Err(Rejected::NoChange) => {}
+            Err(rejected) => {
+                assert_eq!(rejected, Rejected::PastStop);
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// `setting` as the event it appends to a part's netlist.
+fn appended(setting: Setting) -> Appended {
+    match setting {
+        Setting::Contact(contact) => Appended::Contact(contact),
+        Setting::Level { field, value } => Appended::Level { field, value },
+        Setting::Serial(Serial { baud, frame, bytes }) => {
+            Appended::Serial(SerialSend { baud, frame, bytes })
+        }
+        other => panic!("no seeded input sets {other:?}"),
+    }
+}
+
+/// `packages/engine/tests/circuits/<name>` opened and advanced in chunks to its end, with a
+/// seeded input on `part` at each chunk end until one lands and at half of them after. Returns
+/// the session, the serial rows it read, and the netlist with each landed input appended where
+/// it landed. One seed gives the same session every time.
+fn with_inputs(
+    name: &str,
+    part: &str,
+    seed_kind: Seed,
+    seed: u64,
+) -> (Session, Vec<String>, Netlist) {
+    let json = fs::read(common::repo(&format!(
+        "packages/engine/tests/circuits/{name}/netlist.json"
+    )))
+    .unwrap();
+    let part = Name::new(part).unwrap();
+    let mut landed = netlist::parse(&json).unwrap();
+    let id = landed.part_id(&part).unwrap();
+    let mut session = Session::open_json(&json, &Blobs::new()).unwrap();
+    let mut applied = 0;
+    let rows = advance_in_chunks(&mut session, &json, END, &mut Rng(seed), |session, rng| {
+        if (applied == 0 || rng.below(2) == 1)
+            && let Some((at, setting)) = apply_seeded(session, rng, &part, seed_kind)
+        {
+            landed.append(id, at, appended(setting));
+            applied += 1;
+        }
+    });
+    assert!(applied > 0, "{name}: no input landed");
+    (session, rows, landed)
+}
+
+/// The example with inputs, advanced to its end, reads what a batch run of the netlist with each
+/// input appended where it landed holds, and the serial rows read are its `serial.csv`.
+fn reads_as_a_batch_run_of_its_landings(name: &str, part: &str, seed_kind: Seed, seed: u64) {
+    let (session, rows, landed) = with_inputs(name, part, seed_kind, seed);
+    assert_eq!(session.status(), Status::Stopped, "{name}");
+    let results = orbe_engine::simulate(&landed);
+    let folder = orbe_engine::run_folder::render(b"", Some(&landed), &results, created_at());
+    assert_serial_rows(name, &folder, &rows);
+    assert_reads_the_batch(name, &session, &results);
+}
+
+#[ignore = "full tier"]
+#[test]
+fn inputs_read_as_a_batch_run_of_the_netlist_they_land_in() {
+    std::thread::scope(|scope| {
+        for (k, &(name, part, seed_kind)) in INPUTS.iter().enumerate() {
+            scope.spawn(move || {
+                reads_as_a_batch_run_of_its_landings(name, part, seed_kind, 0x5eed_8300 + k as u64)
+            });
+        }
+    });
 }

@@ -177,6 +177,37 @@ fn table_21_1_bit_time_is_two_baud_ticks() {
 }
 
 #[test]
+fn the_first_edge_follows_the_free_running_even_tick() {
+    // A store that retires on tick 9 waits for even tick 10. Two `NOP`s retire
+    // on tick 11, so the boundary is the following even tick.
+    let mut odd = Cpu::new();
+    arm(&mut odd, 0, UMSEL, (1 << 1) | (1 << 4));
+    let odd_retire = odd.cycles() + 3;
+    odd.load_words(&transfer(0x01));
+    let odd_end = expect_frame(odd_retire, 0, false, false, false, 0x01).end;
+    odd.run_until(odd_end);
+    assert_eq!(odd.take(Channel::Usart0).unwrap().1, odd_end);
+    assert_eq!(odd_retire % 2, 1);
+
+    // Two `NOP`s move the retire from cycle 9 to cycle 11, past even tick 10,
+    // so the boundary is tick 12 instead of tick 10.
+    let mut even = Cpu::new();
+    arm(&mut even, 0, UMSEL, (1 << 1) | (1 << 4));
+    let even_retire = even.cycles() + 2 + 3;
+    let mut words = vec![0x0000, 0x0000];
+    words.extend(transfer(0x01));
+    even.load_words(&words);
+    let even_end = expect_frame(even_retire, 0, false, false, false, 0x01).end;
+    even.run_until(even_end);
+    assert_eq!(
+        odd_end, 26,
+        "retire 9 waits for tick 10; eight bits end at 26"
+    );
+    assert_eq!(even_end, 28, "retire 11 waits for tick 12");
+    assert_eq!(even.take(Channel::Usart0).unwrap().1, even_end);
+}
+
+#[test]
 fn table_21_2_modes_and_both_data_orders() {
     // 0xA5 is 0b10100101. Mode bits are UCPOL (Table 21-2's column) and UCPHA.
     let cases = [
@@ -320,6 +351,16 @@ fn xck_is_silent_until_ddr_is_an_output() {
     let end = expect_frame(retire, 0, false, false, false, 0xA5).end;
     cpu.run_until(end);
     assert_eq!(pin_edges(&mut cpu).0, Vec::<LevelAt>::new());
+}
+
+#[test]
+fn umsel_11_reads_back_as_mspim() {
+    let mut cpu = Cpu::new();
+    let mut words = vec![ldi(16, u16::from(UMSEL))];
+    words.extend(sts(16, UCSR0C));
+    cpu.load_words(&words);
+    cpu.insns(2);
+    assert_eq!(cpu.peek(UCSR0C) & UMSEL, UMSEL, "MSPIM mode is stored");
 }
 
 #[test]

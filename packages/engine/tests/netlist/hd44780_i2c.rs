@@ -1,7 +1,7 @@
 //! An `hd44780_i2c`: its pins, address 0x20..=0x27, backlight jumper, and SDA's open-drain stage.
 
 use orbe_engine::diagnostic::{Diagnostic, ValueRule};
-use orbe_engine::netlist::{self, Chip, Model};
+use orbe_engine::netlist::{self, Chip, Model, engine_kinds};
 
 fn chip(address: u32, backlight_jumper: bool, low_drop: f64) -> String {
     format!(
@@ -26,6 +26,23 @@ fn chip(address: u32, backlight_jumper: bool, low_drop: f64) -> String {
       }}]
     }}"#
     )
+}
+
+#[test]
+fn a_part_keeps_its_address_jumper_and_stage() {
+    let netlist = netlist::parse(chip(0x27, true, 0.0).as_bytes()).unwrap();
+    let Model::Chip(Chip::Hd44780I2c(dev)) = &netlist.parts().next().unwrap().1.model else {
+        panic!("u1 is an hd44780_i2c");
+    };
+    assert_eq!(dev.address, 0x27);
+    assert!(dev.backlight_jumper);
+    assert_eq!(dev.input_threshold.low.si.get(), 0.3);
+    assert_eq!(dev.input_threshold.high.si.get(), 0.7);
+    let (_, pins, _) = engine_kinds()
+        .iter()
+        .find(|(name, _, _)| *name == "hd44780_i2c")
+        .expect("orbe check knows the kind");
+    assert_eq!(*pins, ["VCC", "GND", "SCL", "SDA"]);
 }
 
 #[test]

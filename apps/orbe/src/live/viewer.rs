@@ -461,6 +461,20 @@ mod tests {
         frame
     }
 
+    #[test]
+    fn a_head_keeps_the_frame_that_shares_its_buffer() {
+        let frame = client_text("hi");
+        let mut bytes = b"GET /session?t=abc HTTP/1.1\r\nHost: 127.0.0.1:9\r\n\r\n".to_vec();
+        bytes.extend_from_slice(&frame);
+        let HeadEnd::Ready(head, end) = take_head(&bytes) else {
+            panic!("a complete head");
+        };
+        assert_eq!(head.path, "/session");
+        assert_eq!(head.query, "t=abc");
+        assert_eq!(head.header("host"), Some("127.0.0.1:9"));
+        assert_eq!(&bytes[end..], frame.as_slice());
+    }
+
     /// The response to a GET of `path` from a site that serves `models`.
     fn get(models: BTreeMap<String, PathBuf>, path: &str) -> Vec<u8> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();

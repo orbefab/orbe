@@ -73,6 +73,25 @@ function inputs(light = 300) {
   return { sent, slider, press, lift, field, at, show };
 }
 
+test("the light's slider reaches 1 lx and 100,000 lx, a step at a time", async () => {
+  const { sent, slider, press, lift, field } = inputs();
+  await press("Home");
+  expect(field()).toBe("0");
+  await press("ArrowRight");
+  expect(field()).toBe("1");
+  expect(slider().getAttribute("aria-valuetext")).toBe("1 lx");
+  await press("ArrowRight");
+  expect(field()).toBe("2");
+  await lift("ArrowRight");
+  await press("End");
+  expect(field()).toBe("100000");
+  await lift("End");
+  expect(sent).toEqual([
+    { cmd: "set", quantity: "light", value: 2 },
+    { cmd: "set", quantity: "light", value: 100_000 },
+  ]);
+});
+
 test("a held key sends one set, when it comes up", async () => {
   const { sent, press, lift, field } = inputs();
   await press("ArrowRight", 3);

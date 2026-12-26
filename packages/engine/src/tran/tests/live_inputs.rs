@@ -3,12 +3,12 @@
 //! existing breakpoint, splitting and rewinding a session against a batch run, wire parsing, and
 //! verifying the fast path on a device that declares no live inputs.
 
-use orbe_model::Time;
+use orbe_model::{Cx, Device, Drives, Error, Params, State, Stop, Time};
 
 use super::active::{NS, US, net, resistor};
 use super::session::{assert_same_folder, finish};
-use crate::active::Core;
-use crate::active::native::{Native, Quiet};
+use crate::active::native::{Env, Hosted, Native, Quiet};
+use crate::active::{self, Core};
 use crate::device::test_live::{ANGLE, DISTANCE, MOTION, TestLive, TestLiveDevice};
 use crate::device::{LiveInputs, resolve_live_input};
 use crate::diagnostic::{Bounds, Diagnostic, ValueRule};
@@ -16,8 +16,9 @@ use crate::finite::Finite;
 use crate::name::{Name, Ref};
 use crate::netlist::json::waveform::WirePosition;
 use crate::netlist::{Appended, Chip, Model, Netlist, Part, Schedule, Value};
-use crate::session::{Input, Planned, Rejected, Session, Setting, Status};
+use crate::session::{BUDGET, Input, Planned, Rejected, Session, Setting, Status};
 use crate::tran::{self, Rows};
+use crate::world::World;
 
 fn dc_source(name: &str, pin_p: &str, volts: f64) -> String {
     format!(
@@ -491,4 +492,86 @@ fn wire_format_matches_potentiometer_and_validates_bool_and_ranges() {
     let wire: WirePosition = serde_json::from_str(r#"{ "value": 1.0, "unit": "cm" }"#).unwrap();
     assert!(resolve_live_input(&part, &DISTANCE, wire, &mut diag).is_none());
     assert!(matches!(diag.as_slice(), [Diagnostic::NetlistUnit { .. }]));
+}
+
+/// A device that declares no live inputs (keeping the default `Device::INPUTS = &[]`).
+#[derive(Clone, Copy, Debug, Default)]
+struct NoInputsDevice {
+    calls: u32,
+}
+
+impl State for NoInputsDevice {}
+
+impl Device for NoInputsDevice {
+    fn new(_params: &Params<'_>) -> Result<Self, Error> {
+        Ok(NoInputsDevice::default())
+    }
+
+    fn run_until(&mut self, _cx: &mut Cx, _limit: Time) -> Option<Stop> {
+        self.calls += 1;
+        None
+    }
+
+    fn drive(&self) -> Drives {
+        Drives::OFF
+    }
+}
+
+#[test]
+fn a_device_with_no_inputs_takes_the_fast_path() {
+    assert!(NoInputsDevice::INPUTS.is_empty());
+    let mut native = Native::new(NoInputsDevice::default(), Quiet, 0);
+    assert!(native.inputs().is_empty());
+
+    // Even if an `Env` with live schedules were passed, the empty-`INPUTS` fast path never reads
+    // them and hands the device `Cx::default()` (`Inputs::NONE`).
+    let world = World::default();
+    let bogus = LiveInputs::new(vec![constant_schedule(42.0)]);
+    assert_eq!(
+        native.run_until(Env::new(&world, &bogus), Time::from_ps(US)),
+        None
+    );
+    assert_eq!(native.device().calls, 1);
+
+    // Run `NoInputsDevice` through `Session::start` as a real active chip to verify it steps
+    // cleanly with no live-input schedules.
+    let json = format!(
+        r#"{{
+          "version": 1,
+          "seed": 0,
+          "analysis": {{ "transient": {{
+            "stop_ps": {stop}, "max_step_ps": {step}, "grid_ps": {step}
+          }} }},
+          "ground": "gnd",
+          "nets": ["gnd", "vcc"],
+          "parts": [{vcc}, {r1}]
+        }}"#,
+        stop = 5 * US,
+        step = US,
+        vcc = dc_source("v1", "vcc", 5.0),
+        r1 = resistor("r1", "vcc", "gnd", 1_000.0),
+    );
+    let netlist = crate::netlist::parse(json.as_bytes()).unwrap();
+    let crate::netlist::Analysis::Transient(transient) = *netlist.analysis() else {
+        unreachable!();
+    };
+    let chip = active::Chip {
+        part: None,
+        outputs: Vec::new(),
+        watches: Vec::new(),
+        signals: Vec::new(),
+        samples: Vec::new(),
+        usarts: &[],
+        twi: false,
+        sends: false,
+        supply: None,
+        draw: None,
+        takes: active::Takes::default(),
+        core: Core::Device(Box::new(Native::new(NoInputsDevice::default(), Quiet, 0))),
+    };
+    let columns = crate::observe::Columns::new(&netlist);
+    let mut session =
+        Session::start(netlist, &transient, vec![chip], BUDGET, columns, None).unwrap();
+    assert!(session.actives.cores()[0].inputs().is_empty());
+    assert_eq!(session.advance_to(Time::from_ps(5 * US)), Status::Stopped);
 }

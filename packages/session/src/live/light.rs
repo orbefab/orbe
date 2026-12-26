@@ -540,6 +540,43 @@ mod tests {
     }
 
     #[test]
+    fn a_step_inside_the_window_averages_to_the_sum() {
+        // 80 ms at 20 mA, then 10 ms at 20 mA and 10 ms at 0. The 20 ms window is the last two
+        // spans, so the earlier charge is outside the average. The last instant is 0 A.
+        let ms = 1_000_000_000u64;
+        let high = 0.02;
+        let before_ps = 80 * ms;
+        let high_ps = 10 * ms;
+        let low_ps = 10 * ms;
+        let before = high * before_ps as f64;
+        let charge = high * high_ps as f64;
+        let samples: VecDeque<Span> = [
+            Span {
+                t_ps: 0,
+                integral: 0.0,
+                instant: high,
+            },
+            Span {
+                t_ps: before_ps,
+                integral: before,
+                instant: high,
+            },
+            Span {
+                t_ps: before_ps + high_ps,
+                integral: before + charge,
+                instant: 0.0,
+            },
+        ]
+        .into_iter()
+        .collect();
+        let now = before_ps + high_ps + low_ps;
+        let (amperes, over) = average(&samples, now, before + charge, 0.0);
+        let expect = charge / (high_ps + low_ps) as f64;
+        assert!((amperes - expect).abs() < 1e-12, "{amperes} vs {expect}");
+        assert_eq!(over, BRIGHTNESS_WINDOW.as_ps());
+    }
+
+    #[test]
     fn a_young_session_averages_since_t_0_and_an_instant_is_the_current() {
         let samples: VecDeque<Span> = [span(0, 0.0)].into_iter().collect();
         let (amperes, over) = average(&samples, 0, 0.0, 3.4e-4);
@@ -548,6 +585,18 @@ mod tests {
         let (amperes, over) = average(&samples, now, 3.4e-4 * now as f64, 3.4e-4);
         assert!((amperes - 3.4e-4).abs() < 1e-12, "{amperes}");
         assert_eq!(over, now);
+    }
+
+    #[test]
+    fn the_first_window_uses_the_current_at_t_0() {
+        let samples: VecDeque<Span> = [span(0, 3.5e-4), span(20, 3.5e-4)].into_iter().collect();
+        let (amperes, over) = average(&samples, 0, 0.0, 3.5e-4);
+        assert_eq!((amperes, over), (3.5e-4, 0));
+        assert_eq!(Light::from_average(amperes, 0.002, 0.0001), Light::Dim);
+        let now = 20_000_000_000;
+        let (amperes, over) = average(&samples, now, 3.5e-4 * now as f64, 3.5e-4);
+        assert_eq!(over, BRIGHTNESS_WINDOW.as_ps());
+        assert_eq!(amperes, 3.5e-4);
     }
 
     /// Samples every 1 ms through `until_ms`. The window average at each sample is `avg_at`.
@@ -573,6 +622,25 @@ mod tests {
 
     fn flat(amperes: f64, until_ms: u64) -> VecDeque<Span> {
         series(until_ms, |_| amperes)
+    }
+
+    /// Low for `low_ms`, then high at `peak` for `high_ms`, repeating. The level on the
+    /// millisecond that ends at a sample is the level before that sample.
+    fn square(low_ms: u64, high_ms: u64, peak: f64, until_ms: u64) -> VecDeque<Span> {
+        let period = low_ms + high_ms;
+        series(until_ms, |t| {
+            if t == 0 {
+                return 0.0;
+            }
+            let from = t.saturating_sub(20);
+            let mut on = 0u64;
+            for k in (from + 1)..=t {
+                if (k - 1) % period >= low_ms {
+                    on += 1;
+                }
+            }
+            peak * on as f64 / (t - from) as f64
+        })
     }
 
     fn lamp_log(path: &str, samples: VecDeque<Span>) -> Log {
@@ -701,6 +769,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_pulse_between_equal_windows_names_the_end_average() {
+        let peak = 3.242585439509286e-3;
+        let half = measured(
+            "led1",
+            "1.62 mA",
+            "glows dimly",
+            "lit needs the average above 2 mA",
+        );
+        let log = lamp_log("led1", square(20, 20, peak, 50));
+        assert_eq!(reading(&log, 40).state, Light::Lit);
+        assert_eq!(reading(&log, 50).state, Light::Dim);
+        assert_eq!(hint(&log, Light::Lit).unwrap(), half);
+
+        let crossed = lamp_log(
+            "led1",
+            series(50, |ms| if ms == 40 { 2.01e-3 } else { 1.99e-3 }),
+        );
+        assert_eq!(reading(&crossed, 40).state, Light::Lit);
+        assert_eq!(
+            hint(&crossed, Light::Lit).unwrap(),
+            measured(
+                "led1",
+                "1.99 mA",
+                "glows dimly",
+                "lit needs the average above 2 mA",
+            )
+        );
+    }
+
+    #[test]
+    fn a_ten_millisecond_square_wave_names_its_average_on_a_full_window() {
+        let peak = 3.242585439509286e-3;
+        let named = measured(
+            "led1",
+            "1.62 mA",
+            "glows dimly",
+            "lit needs the average above 2 mA",
+        );
+        for until in [30, 40, 50, 60] {
+            let log = lamp_log("led1", square(10, 10, peak, until));
+            assert_eq!(hint(&log, Light::Lit).unwrap(), named, "until {until} ms");
+        }
+    }
+
     /// 1650 ohm is lit at 2.0001 mA. Three figures print `2 mA`, which reads as dim.
     /// 36440 ohm is dim at 100.025 uA. Three figures print `0.1 mA`, which reads as off.
     #[test]
@@ -766,6 +879,27 @@ mod tests {
             })
             .collect();
         seen(&segments, now_us * US, 2e-4)
+    }
+
+    #[test]
+    fn a_static_change_shows_at_the_next_sample_without_the_old_segment() {
+        let old = |t: u64| if t < 400_080 { 0.01 } else { 0.0 };
+        let new = |t: u64| if t < 400_080 { 0.0 } else { 0.01 };
+        assert_eq!(seen_at(400_000, &[&old, &new]), [true, false]);
+        for now in [401_000, 403_000, 410_000, 425_000] {
+            assert_eq!(seen_at(now, &[&old, &new]), [false, true], "at {now} us");
+        }
+        let dark = |t: u64| if t < 400_080 { 0.01 } else { 0.0 };
+        assert_eq!(seen_at(401_000, &[&dark]), [false]);
+    }
+
+    #[test]
+    fn drive_lit_a_quarter_of_each_10_ms_holds_through_the_dark_part() {
+        let lit = |t: u64| if t % 10_000 < 2_500 { 0.009 } else { 0.0 };
+        let dark = |_: u64| 0.0;
+        for now in (30_000..60_000).step_by(1_000) {
+            assert_eq!(seen_at(now, &[&lit, &dark]), [true, false], "at {now} us");
+        }
     }
 
     #[test]

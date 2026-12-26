@@ -95,4 +95,12 @@ mod tests {
              500,w1,USART1,255\n"
         );
     }
+
+    #[test]
+    fn an_empty_log_is_the_header() {
+        assert_eq!(
+            Serial::new(usarts(), Vec::new()).csv(),
+            b"t_ps,part,usart,byte\n"
+        );
+    }
 }

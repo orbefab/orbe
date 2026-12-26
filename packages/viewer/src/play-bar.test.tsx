@@ -77,6 +77,10 @@ test("the newest warning shows with how many more there are, and a click on it o
   expect(onWarning).toHaveBeenCalledOnce();
 });
 
+test("a session with only accepted warnings shows no line", () => {
+  expect(shown(frame({ diagnostics: 3 })).at("newest-warning")).toBeNull();
+});
+
 test("the count takes every warning nothing accepted, and the fault, from before the page opened", () => {
   expect(openWarnings(null)).toBe(0);
   expect(openWarnings(frame({ diagnostics: 5 }))).toBe(0);
@@ -132,6 +136,16 @@ test("the clock shows only where the bar has one, to the hundredth while time ru
   expect(shown(frame({ t_ps: 1_234_567_000_000 })).at("time")?.textContent).toBe("t = 1.234567 s");
 });
 
+test("Hold to press presses its part while held and releases it after", () => {
+  const { at, sent } = shown(frame({}), { hold: one });
+  const hold = at("hold-to-press");
+  expect(hold?.textContent).toBe("Hold to press");
+  act(() => void hold?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 })));
+  expect(sent).toEqual([{ cmd: "press", ref: "@btn1" }]);
+  act(() => void hold?.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 1 })));
+  expect(sent).toEqual([{ cmd: "press", ref: "@btn1" }, { cmd: "release", ref: "@btn1" }]);
+});
+
 const pointer = (target: HTMLElement | null, type: string) => act(() => void target?.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1 })));
 
 test("Hold to press can hold every button, read from the board's far left, but never a board's reset or boot", () => {
@@ -163,6 +177,20 @@ test("while it is held it stays on its button, whatever is pressed on the board"
   pointer(at("hold-to-press"), "pointerup");
   expect(sent).toEqual([{ cmd: "press", ref: "@btn1" }, { cmd: "release", ref: "@btn1" }]);
   expect(at("hold-to-press")?.textContent).toBe("Hold to pressbtn2");
+});
+
+test("a new scene drops what it holds, and the lift sends nothing to that scene", () => {
+  const old: Hold = { ref: "@btn3", all: ["@btn1", "@btn3"], choose: () => {} };
+  for (const next of [{ ref: "@btn1", all: ["@btn1", "@btn2"], choose: () => {} }, null] as const) {
+    const { at, sent, hold } = shown(frame({}), { hold: old });
+    pointer(at("hold-to-press"), "pointerdown");
+    expect(sent).toEqual([{ cmd: "press", ref: "@btn3" }]);
+    const toNew: Command[] = [];
+    hold(next, (command) => void toNew.push(command));
+    if (next !== null) expect(at("hold-to-press")?.textContent).toBe("Hold to pressbtn1");
+    act(() => void window.dispatchEvent(new PointerEvent("pointerup", { button: 0, pointerId: 1 })));
+    expect(toNew).toEqual([]);
+  }
 });
 
 test("a button that moves from under a still pointer stays held, and leaving it releases", () => {

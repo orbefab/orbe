@@ -1,6 +1,6 @@
 use orbe_model::{Cx, Device, Drive, Fields, Levels, Time, Value as FieldValue};
 
-use super::glass::glass;
+use super::glass::{backlight_on, glass};
 use super::glass::{text_visible, visible_lines};
 use super::model::controller::BLINK_PS;
 use super::model::{
@@ -193,6 +193,29 @@ fn line0(text: &str) -> String {
 }
 
 #[test]
+fn four_bit_hello_world_shows_on_the_glass() {
+    let mut bench = Bench::new();
+    bench.begin(false);
+    bench.print("hello, world!");
+    bench.command(0xc0);
+    bench.print("0");
+    assert!(bench.dev.is_four_bit());
+    assert_eq!(bench.lines(), [line0("hello, world!"), line0("0")]);
+    assert_eq!(bench.broke, Vec::<&str>::new());
+}
+
+#[test]
+fn eight_bit_bus_writes_a_whole_byte_per_pulse() {
+    let mut bench = Bench::new();
+    bench.begin(true);
+    bench.print("hello, world!");
+    assert!(!bench.dev.is_four_bit());
+    assert_eq!(bench.lines()[0], line0("hello, world!"));
+    assert_eq!(&bench.dev.ddram()[..5], b"hello");
+    assert_eq!(bench.broke, Vec::<&str>::new());
+}
+
+#[test]
 fn unpowered_part_does_nothing_and_draws_nothing() {
     let mut bench = Bench::new();
     bench.bus(false, 0x30);
@@ -204,6 +227,20 @@ fn unpowered_part_does_nothing_and_draws_nothing() {
     assert!(!text_visible(&bench.panel()));
     assert_eq!(bench.dev.ddram()[0], 0x20);
     assert_eq!(bench.broke, Vec::<&str>::new());
+}
+
+#[test]
+fn v0_near_vdd_blanks_the_glass_and_warns_contrast() {
+    let mut bench = Bench::new();
+    bench.levels[WATCH_CONTRAST] = false;
+    bench.begin(false);
+    bench.print("hello, world!");
+    assert_eq!(&bench.dev.ddram()[..5], b"hello");
+    assert_eq!(bench.lines(), [line0(""), line0("")]);
+    assert_eq!(bench.broke, ["contrast"]);
+    // Turning the pot down brings the text back.
+    bench.set(WATCH_CONTRAST, true);
+    assert_eq!(bench.lines()[0], line0("hello, world!"));
 }
 
 /// A bench with a knob at its blank end, on a supply no turn of it works at.
@@ -408,6 +445,16 @@ fn a_read_drives_the_busy_flag_and_address_after_the_data_delay() {
 }
 
 #[test]
+fn an_e_fall_with_no_rise_since_power_on_is_not_a_cycle() {
+    let mut bench = Bench::new();
+    bench.levels[WATCH_E] = true;
+    bench.power(true);
+    bench.wait(US);
+    bench.set(WATCH_E, false);
+    assert_eq!(bench.broke, Vec::<&str>::new());
+}
+
+#[test]
 fn rs_moving_under_an_e_high_since_power_on_is_not_a_cycle() {
     let mut bench = Bench::new();
     bench.levels[WATCH_E] = true;
@@ -417,6 +464,60 @@ fn rs_moving_under_an_e_high_since_power_on_is_not_a_cycle() {
     bench.wait(US);
     bench.set(WATCH_E, false);
     assert_eq!(bench.broke, Vec::<&str>::new());
+}
+
+#[test]
+fn a_write_inside_the_reset_busy_time_is_dropped_and_warns_init_busy() {
+    let mut bench = Bench::new();
+    bench.power(true);
+    // 1 ms after VDD reaches 4.5 V, inside the 10 ms busy time (p. 23).
+    bench.wait(1_000 * US);
+    bench.bus(false, 0x20);
+    bench.pulse();
+    assert_eq!(bench.broke, ["init_busy"]);
+    assert!(!bench.dev.is_four_bit());
+}
+
+/// One 8-bit data write: the byte on the bus, then a 1 us `E` pulse that latches it on its fall,
+/// with no settle after it.
+fn quick_data(bench: &mut Bench, byte: u8) {
+    bench.bus(true, byte);
+    bench.wait(US);
+    bench.set(WATCH_E, true);
+    bench.wait(US);
+    bench.set(WATCH_E, false);
+}
+
+#[test]
+fn a_write_inside_the_37_us_busy_time_is_dropped() {
+    let mut bench = Bench::new();
+    bench.begin(true);
+    quick_data(&mut bench, b'A');
+    // The glass shows the RAM as soon as `E` falls.
+    assert_eq!(bench.lines()[0], line0("A"));
+    // 3 us after the first write latched, inside its 37 us busy time.
+    bench.wait(US);
+    quick_data(&mut bench, b'B');
+    assert_eq!(bench.lines()[0], line0("A"));
+    // 40 us after the first write, past its busy time.
+    bench.wait(34 * US);
+    quick_data(&mut bench, b'C');
+    assert_eq!(bench.lines()[0], line0("AC"));
+    assert_eq!(&bench.dev.ddram()[..3], b"AC ");
+    // The dropped write warns nothing.
+    assert_eq!(bench.broke, Vec::<&str>::new());
+}
+
+#[test]
+fn a_write_after_the_busy_time_inside_the_wait_runs_and_warns_init_wait() {
+    let mut bench = Bench::new();
+    bench.power(true);
+    // 12 ms after VDD reaches 4.5 V: past the 10 ms busy time, inside the 15 ms wait.
+    bench.wait(12_000 * US);
+    bench.bus(false, 0x20);
+    bench.pulse();
+    assert_eq!(bench.broke, ["init_wait"]);
+    assert!(bench.dev.is_four_bit());
 }
 
 /// Whether the character at row 0, column `col` shows all its dots on the glass.
@@ -466,4 +567,32 @@ fn blink_switches_the_cursor_character_at_the_sheet_rate_from_power_on() {
     assert_eq!(bench.panel().settings.get("blink"), Some(0));
     let mut cx = Cx::default();
     assert_eq!(bench.dev.run_until(&mut cx, Time::from_ps(u64::MAX)), None);
+}
+
+#[test]
+fn the_backlight_lights_from_its_led_without_the_controller_supply() {
+    let mut bench = Bench::new();
+    // VDD open: the LED's own A - K still carries its lit current.
+    bench.set(WATCH_BACKLIGHT, true);
+    assert!(backlight_on(&bench.panel()));
+    assert!(!text_visible(&bench.panel()));
+    let pixels = glass(&bench.panel(), display::frame(bench.dev.view()));
+    assert_eq!(&pixels[..4], &[16, 84, 180, 255], "the glass glows blue");
+    assert_eq!(bench.dev.released_draw().amps, 0.0);
+    bench.set(WATCH_BACKLIGHT, false);
+    assert!(!backlight_on(&bench.panel()));
+}
+
+#[test]
+fn a_supply_under_the_module_minimum_runs_and_warns_supply_low() {
+    let mut bench = Bench::new();
+    // VDD past 4.5 V and under the module's 4.7 V.
+    bench.levels[WATCH_VDD] = true;
+    bench.levels[WATCH_VDD_4V5] = true;
+    bench.levels[WATCH_OPERATING] = false;
+    bench.input();
+    bench.begin(false);
+    bench.print("hello, world!");
+    assert_eq!(bench.lines()[0], line0("hello, world!"));
+    assert_eq!(bench.broke, ["bus_cycle"]);
 }

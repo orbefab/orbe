@@ -32,6 +32,8 @@ const CHAIN_STOP: u64 = 200 * US;
 /// Long enough for each of [`HC595`]'s steps and its wait, and for those of [`HC595_PULLUP`]
 /// and [`HC595_IDLE_HIGH`].
 const HC595_STOP: u64 = 400 * US;
+/// Long enough for [`HC595_SPI`]'s eight bytes.
+const HC595_SPI_STOP: u64 = 900 * US;
 
 /// Two MAX7219s chained on the clock `PB0`, the data `PB1` and `LOAD` `PB2`, `m0` first, each
 /// part on `rail`, the chip on `vcc`, with `parts` and `nets` added. The maker wires every net
@@ -114,6 +116,33 @@ fn a_bit_banged_chain_takes_records_that_show_what_its_edges_show() {
     assert_eq!(edges.screens, records.screens);
 }
 
+/// The clock, the data and the chain link run as records once the firmware makes both pins
+/// outputs, and `LOAD` never does, so a wait for a level ends there.
+#[test]
+fn the_lines_of_a_bit_banged_chain_say_they_run_as_records() {
+    let netlist = chain("vcc", &[], &[], &[]);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    for (until, on) in [(0, false), (10 * US, true)] {
+        session.advance_to(Time::from_ps(until));
+        for (name, records) in [
+            ("#u1.logic.PB0", on),
+            ("#u1.logic.PB1", on),
+            ("#m0.logic.DIN", on),
+            ("#m1.logic.DIN", on),
+            ("#m1.logic.LOAD", false),
+            ("#u1.logic.PB4", false),
+        ] {
+            let signal: Ref = name.parse().unwrap();
+            let index = session.signals().iter().position(|s| *s == signal).unwrap();
+            assert_eq!(
+                session.runs_as_records(index),
+                records.then_some("SPI"),
+                "{name} at {until} ps"
+            );
+        }
+    }
+}
+
 /// The chain on a rail 2 ohm behind its source, held by 10 uF, with a board's LED on the clock
 /// through 1 kohm. With `edges`, a capacitor on the clock keeps the bus on its edges.
 fn led_on_clock(edges: bool) -> Netlist {
@@ -157,6 +186,78 @@ fn a_board_led_on_the_clock_draws_from_the_rail_as_its_edges_would() {
             (a - b).abs() < 40e-6,
             "latch {k}: {a} V on records, {b} V on edges"
         );
+    }
+}
+
+/// The held LED's draw, advanced in calls that end inside bursts, at each latch and 1 ps either
+/// side of it, on the step about to land, or a stride on, reads the batch run at every row a
+/// call ends on and writes the same run folder, bit for bit.
+#[test]
+fn a_held_led_draw_split_anywhere_reads_the_batch() {
+    use super::session::{Rng, assert_same_folder, batch};
+    use crate::session::State;
+
+    let netlist = led_on_clock(false);
+    let batch = batch(&netlist, BUDGET);
+    let trace = batch.trace().unwrap();
+    assert!(ran_as_records(trace, "PB0"));
+    let latch: Ref = "#u1.logic.PB2".parse().unwrap();
+    let logic = trace.logic().unwrap();
+    let index = logic.signals().iter().position(|s| *s == latch).unwrap();
+    // Each latch, 1 ps either side of it, odd times inside the frame before it, as each frame
+    // takes about 30 us, and each row.
+    let mut fixed: Vec<u64> = (logic.changes().iter())
+        .filter(|c| c.signal == index && c.at > Time::ZERO)
+        .flat_map(|c| {
+            let at = c.at.as_ps();
+            [1, 0, 1_234_567, 7_700_001, 19_100_003]
+                .map(|before| at.saturating_sub(before))
+                .into_iter()
+                .chain([at + 1])
+        })
+        .filter(|&at| at > 0)
+        .chain((1..=CHAIN_STOP / US).map(|k| k * US))
+        .collect();
+    fixed.sort_unstable();
+    fixed.dedup();
+    for seed in [None, Some(7), Some(31)] {
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        session.warnings.clear();
+        let mut rng = Rng(seed.unwrap_or(1));
+        let mut fixed = fixed.iter().copied().peekable();
+        let mut on_rows = 0;
+        while let State::Running { now, next, .. } = &session.state {
+            let (now, landing) = (now.as_ps(), next.at.as_ps());
+            let to = match seed {
+                None => {
+                    while fixed.next_if(|&at| at <= now).is_some() {}
+                    fixed.next().unwrap_or(CHAIN_STOP)
+                }
+                Some(_) => match rng.below(5) {
+                    0 => landing,
+                    1 => landing - 1,
+                    2 => landing + 1,
+                    3 => now + 1 + rng.below(US),
+                    _ => now + 1 + rng.below(10 * US),
+                },
+            };
+            session.advance_to(Time::from_ps(to.min(CHAIN_STOP)));
+            let probe = session.probe().unwrap();
+            let at = probe.at();
+            if let Ok(k) = trace.time().binary_search(&at) {
+                for (j, value) in probe.values().iter().enumerate() {
+                    assert_eq!(
+                        value.get().to_bits(),
+                        trace.column(j)[k].to_bits(),
+                        "{seed:?}: {} at {at:?}",
+                        trace.columns()[j]
+                    );
+                }
+                on_rows += 1;
+            }
+        }
+        assert!(on_rows > 0, "{seed:?}: no call ended on a row");
+        assert_same_folder(b"", &netlist, &super::session::finish(session), &batch);
     }
 }
 
@@ -620,6 +721,40 @@ fn register(levels: &[Vec<f64>]) -> Vec<u8> {
                 .fold(0, |acc, (bit, _)| acc | 1 << bit)
         })
         .collect()
+}
+
+/// A 74HC595 on the SPI hardware's `SCK` and `MOSI`, which `SPI.transfer` drives, runs on its
+/// edges, and none of its lines says it runs as records, before the module starts or after.
+#[test]
+fn a_74hc595_on_the_spi_hardware_runs_on_its_edges_and_says_so() {
+    let netlist = hc595_running(HC595_SPI, HC595_SPI_STOP, "vcc", "pb5", "qhp", &[], &[]);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    for until in [0, 5 * US, 200 * US, HC595_SPI_STOP] {
+        session.advance_to(Time::from_ps(until));
+        assert!(!session.bang_records_now(), "at {until} ps");
+        for name in [
+            "#u1.logic.PB5",
+            "#u1.logic.PB3",
+            "#sr.logic.SRCLK",
+            "#sr.logic.SER",
+        ] {
+            let signal: Ref = name.parse().unwrap();
+            let index = session.signals().iter().position(|s| *s == signal).unwrap();
+            assert_eq!(session.runs_as_records(index), None, "{name} at {until} ps");
+        }
+    }
+    assert!(!session.sent_bang_records());
+    let (levels, diagnostics, trace) = outputs_to(&netlist, HC595_SPI_STOP);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    // At least eight bytes of eight clocks each.
+    assert!(edge_count(&trace, "u1", "PB5") >= 128);
+    let shown = register(&levels);
+    let mut walked: Vec<u8> = shown.iter().copied().filter(|&v| v != 0).collect();
+    walked.dedup();
+    assert_eq!(
+        walked[..8],
+        [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80]
+    );
 }
 
 /// The `net.slow_edge` each run gives, by net and time.

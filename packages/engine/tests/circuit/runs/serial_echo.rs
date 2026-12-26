@@ -8,7 +8,8 @@ use orbe_engine::netlist::{Baud, Frame};
 
 use crate::runs::common;
 use common::atmega::{
-    assert_led_follows, cycle_ps, logic_edges, logic_vcd, run_beside_steps, serial_csv,
+    assert_led_follows, chip_matches_fixture, cycle_ps, logic_edges, logic_vcd, run_beside_steps,
+    serial_csv,
 };
 use common::read_vcd;
 use orbe_engine::name::Name;
@@ -41,6 +42,14 @@ const VECTOR_TO_UDR: u64 = 4 + 2 + 2 + 1 + 6 + 2 + 2 + 2;
 
 /// `"1"` at 1 ms, then `"0hi"` at 5 ms.
 const EVENTS: &[(u64, &[u8])] = &[(1_000_000_000, b"1"), (5_000_000_000, b"0hi")];
+
+#[test]
+fn the_chip_is_the_tests_fixture_running_serial_echo_hex() {
+    chip_matches_fixture(
+        "atmega-serial-echo",
+        "packages/engine/tests/firmware/serial_echo.hex",
+    );
+}
 
 /// Sample 1 is the first baud tick at or after the start edge (§20.8.1).
 /// The `UBRR0L` store reloads the counter on its cycle (§20.3.1, §20.11.5).

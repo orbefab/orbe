@@ -106,6 +106,31 @@ fn a_device_name_with_spaces_before_its_dot_is_refused() {
 }
 
 #[test]
+fn every_text_file_a_project_gets_is_checked_whatever_the_case_of_its_extension() {
+    let escape = "say \u{1b}[2J hi\n";
+    for path in [
+        "README.MD",
+        "part.JSONC",
+        "notes.Json",
+        "firmware/NOTICE",
+        "firmware/app/app.ino",
+        "firmware/app/app.H",
+        "firmware/app/lib.c",
+        "firmware/app/lib.cpp",
+        "tests/run.TEST",
+    ] {
+        let problem = text_problem(path, escape.as_bytes());
+        assert!(
+            problem.is_some_and(|p| p.contains("control character")),
+            "{path}"
+        );
+        let clean = b"{ \"a\": \"plain\ttext\" }\n";
+        assert_eq!(text_problem(path, clean), None, "{path}");
+    }
+    assert!(text_problem("firmware/app/app.ino", b"\xff\xfe").is_some());
+}
+
+#[test]
 fn a_licence_may_hold_form_feeds_and_no_other_control_character() {
     let pages = "GNU LESSER GENERAL PUBLIC LICENSE\n\u{c}\n  0. Additional Definitions.\n";
     for path in ["firmware/LICENSE-runtime", "LICENSE-rom", "LICENSE"] {
@@ -297,6 +322,51 @@ fn a_format_character_or_a_separator_is_refused_as_a_control_character_is() {
         text_problem("README.md", "caf\u{e9} \u{2014} \u{2264} 5 V\n".as_bytes()),
         None
     );
+}
+
+/// An index row or a record that writes a key twice was checked as its last value and read as
+/// its first, so a first value holding an escaped ESC reached the terminal in a serde message.
+/// The bytes are read once now, a key written twice is refused, also when an escape spells it,
+/// and no message echoes a control character.
+#[test]
+fn an_index_or_a_record_that_writes_a_key_twice_is_refused() {
+    let output = output();
+    let index = String::from_utf8(output["index.json"].clone()).unwrap();
+    let record = String::from_utf8(output["lamp@1.2.0.json"].clone()).unwrap();
+    for (key, twice) in [
+        (
+            r#""type":"#,
+            r#""type": "\u001b[31mPWNED\u001b[0m", "type":"#,
+        ),
+        (r#""type":"#, r#""\u0074ype": "\u001b[31mPWNED", "type":"#),
+    ] {
+        assert!(index.contains(key));
+        let hostile = index.replacen(key, twice, 1);
+        let message = read_index(hostile.as_bytes()).unwrap_err();
+        assert!(message.contains("`type` is listed twice"), "{message}");
+        assert!(!message.chars().any(char::is_control), "{message:?}");
+    }
+    let key = r#""registryDependencies":"#;
+    assert!(record.contains(key));
+    let hostile = record.replacen(
+        key,
+        r#""registryDependencies": ["\u001b[31mX\u001b[0m"], "registryDependencies":"#,
+        1,
+    );
+    let message = read_item(hostile.as_bytes()).unwrap_err();
+    assert!(
+        message.contains("`registryDependencies` is listed twice"),
+        "{message}"
+    );
+    assert!(!message.chars().any(char::is_control), "{message:?}");
+    let hostile = record.replacen(
+        key,
+        r#""\u001b[2J": 1, "\u001b[2J": 2, "registryDependencies":"#,
+        1,
+    );
+    let message = read_item(hostile.as_bytes()).unwrap_err();
+    assert!(!message.chars().any(char::is_control), "{message:?}");
+    read_item(record.as_bytes()).unwrap();
 }
 
 /// A file of many keys is read in time in step with its size. The duplicate check scanned every

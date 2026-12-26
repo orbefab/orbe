@@ -159,4 +159,10 @@ mod tests {
         );
         assert_eq!(finish(), None);
     }
+
+    #[test]
+    fn without_a_clock_nothing_is_kept() {
+        assert_eq!(timed(Part::Chip, || 4), 4);
+        assert_eq!(finish(), None);
+    }
 }

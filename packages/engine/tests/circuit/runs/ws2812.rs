@@ -159,6 +159,26 @@ fn replay(edit: impl FnOnce(&mut serde_json::Value)) -> (String, serde_json::Val
 
 #[ignore = "full tier"]
 #[test]
+fn a_frame_split_across_two_events_writes_the_same_leds() {
+    let whole = replay(|_| {});
+    for at in [288, 289] {
+        let split = replay(|part| {
+            let event = &part["events"][0];
+            let t = event["t_ps"].as_u64().unwrap();
+            let pulses = event["pulses"].as_array().unwrap().clone();
+            let (first, second) = pulses.split_at(at);
+            let end = t + first.iter().map(|p| p["ps"].as_u64().unwrap()).sum::<u64>();
+            part["events"] = serde_json::json!([
+                { "t_ps": t, "pulses": first },
+                { "t_ps": end, "pulses": second },
+            ]);
+        });
+        assert_eq!(split, whole, "split at pulse {at}");
+    }
+}
+
+#[ignore = "full tier"]
+#[test]
 fn an_idle_high_replay_writes_the_same_leds() {
     let low = replay(|_| {});
     let high = replay(|part| part["idle"] = serde_json::json!(true));
@@ -235,8 +255,8 @@ fn last_fall(start: u64, pulses: &[(bool, u64)], idle: bool) -> Option<u64> {
     fall
 }
 
-/// A 2-LED frame split into two events, after a high and after a low at the start, at a byte edge,
-/// at the edge between the LEDs and at the end, and, on an idle-low line, inside the reset low. On an idle-high line, an event also opens on a 500 ns low while the line is
+/// A 2-LED frame split into two events, at each pulse boundary and, on an idle-low line, inside
+/// the reset low. On an idle-high line, an event also opens on a 500 ns low while the line is
 /// held: before the frame from power-on, and after a first event that ends on a low. The second
 /// event starts 0 ps or 1 ps after the first. At each stop, before, inside and after each event
 /// and around each latch, the folder is that of one event holding the frame with the gap at the
@@ -247,9 +267,7 @@ fn a_split_frame_writes_the_folder_of_the_whole_frame(idle: bool) {
     const RES: u64 = 280_000_000;
     const LEAD: u64 = 500_000;
     let pulses = train(&[0x12, 0x34, 0x56, 0xA5, 0x5A, 0xC3]);
-    let last = pulses.len() - 1;
-    let mut splits: Vec<(String, Train, Train)> = [1, 2, 15, 16, 17, 47, 48, 49, last]
-        .into_iter()
+    let mut splits: Vec<(String, Train, Train)> = (1..pulses.len())
         .map(|k| {
             (
                 format!("pulse {k}"),
@@ -275,7 +293,7 @@ fn a_split_frame_writes_the_folder_of_the_whole_frame(idle: bool) {
             vec![(false, LEAD)],
             pulses.clone(),
         ));
-        for k in [2, 16, 48, last - 1] {
+        for k in (2..pulses.len()).step_by(2) {
             let mut second = vec![(false, LEAD)];
             second.extend(&pulses[k..]);
             splits.push((
@@ -570,6 +588,16 @@ fn a_ring_cut_in_three_by_dout_shows_the_whole_ring_s_colours() {
     assert_eq!(pixels[0], serde_json::json!(palette[..1]));
     assert_eq!(pixels[1], serde_json::json!(palette[1..5]));
     assert_eq!(pixels[2], serde_json::json!(palette[5..]));
+    assert_eq!(diagnostics, serde_json::json!([]));
+}
+
+#[ignore = "full tier"]
+#[test]
+fn a_record_goes_on_through_dout_to_the_next_chain() {
+    let (pixels, diagnostics) = chained("ws2812-replay", &[1, 12]);
+    let palette = palette();
+    assert_eq!(pixels[0], serde_json::json!(palette[..1]));
+    assert_eq!(pixels[1], serde_json::json!(palette[1..]));
     assert_eq!(diagnostics, serde_json::json!([]));
 }
 

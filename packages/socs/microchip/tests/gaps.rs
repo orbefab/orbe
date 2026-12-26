@@ -7,7 +7,8 @@ use crate::common::{imm, in_io, ldi, lds, out, sbi, spin, sts};
 
 use orbe_mcu::{Fault, Mcu, Note, Unsupported};
 use orbe_microchip::{
-    Bootloader, Bridge, Cpu, FuseBytes, Refusal, Refused, StackOverflow, Unmodeled,
+    Bootloader, Bridge, Cpu, FuseBytes, Noted, PinDrive, Refusal, Refused, StackOverflow, Timeline,
+    Unmodeled,
 };
 use orbe_model::Time;
 
@@ -28,6 +29,7 @@ const UCSR0C: u16 = 0x00C2;
 
 const SLEEP: u16 = 0x9588;
 const BREAK: u16 = 0x9598;
+const SPM: u16 = 0x95E8;
 /// A word that decodes to no instruction.
 const UNKNOWN: u16 = 0xFFFF;
 
@@ -160,6 +162,21 @@ fn reserved_adc_references_and_channels_stop_the_chip() {
     }
 }
 
+/// ADC6 and ADC7 are channels like the others. A package without their pins reads 0 V there,
+/// which the host's samples give.
+#[test]
+fn adc6_and_adc7_note_and_refuse_nothing() {
+    let mut words = vec![];
+    for mux in [6, 7] {
+        words.push(ldi(16, 0x40 | mux));
+        words.extend(sts(16, ADMUX));
+    }
+    words.push(spin());
+    let cpu = run(&words, 100);
+    assert_eq!(cpu.noted(), []);
+    assert_eq!(cpu.refusal(), None);
+}
+
 #[test]
 fn moving_the_vectors_to_the_boot_section_stops_the_chip() {
     let words = [
@@ -236,6 +253,23 @@ fn a_reserved_sleep_mode_stops_the_chip_at_the_sleep() {
             pc: 2,
         })
     );
+}
+
+#[test]
+fn osccal_is_noted_and_the_run_goes_on() {
+    let mut words = store(OSCCAL, 0x80);
+    words.insert(words.len() - 1, ldi(17, 1));
+    let cpu = run(&words, 100);
+    assert_eq!(
+        cpu.noted(),
+        [Noted {
+            what: Unmodeled::Osccal,
+            at: 1,
+            pc: 1,
+            write: true,
+        }]
+    );
+    assert_eq!(cpu.reg(17), 1);
 }
 
 /// A `TWAR` store of `address << 1` and Wire's `TWCR = TWEN | TWIE | TWEA`, in either order.
@@ -324,6 +358,58 @@ fn break_is_a_nop_without_dwen_and_refused_with_dwen() {
 }
 
 #[test]
+fn spm_is_a_nop_in_application_flash_and_refused_in_the_boot_section() {
+    // Application section (pc < boot_word): §27.3.1 disables SPM in hardware, so it is a 1-cycle
+    // no-op and does not refuse.
+    let app = run(&[SPM, ldi(16, 0x33), spin()], 20);
+    assert_eq!(app.refusal(), None);
+    assert_eq!(app.reg(16), 0x33);
+
+    // Boot Loader Flash section (pc >= boot_word): refused with Refused::Instruction("spm").
+    // Default high fuse 0xD9 selects BOOTSZ 00, boot_word 0x3800.
+    let mut words = vec![0x0000u16; 0x3802];
+    words[0] = 0x940C; // JMP 0x3800
+    words[1] = 0x3800;
+    words[0x3800] = SPM;
+    words[0x3801] = spin();
+    let boot = run(&words, 40);
+    assert_eq!(
+        boot.refusal(),
+        Some(Refusal {
+            what: Refused::Instruction("spm"),
+            at: 3,
+            pc: 0x3800,
+        })
+    );
+}
+
+#[test]
+fn calling_optiboot_boot_section_refuses_as_unsimulated() {
+    // JMP 0x3FFE (Optiboot's do_spm entry vector) with Bootloader::Optiboot and erased boot flash.
+    let mut flash = vec![0xFFu8; 4];
+    flash[0..2].copy_from_slice(&0x940Cu16.to_le_bytes());
+    flash[2..4].copy_from_slice(&0x3FFEu16.to_le_bytes());
+    let fuses = FuseBytes {
+        low: 0xFF,
+        high: 0xDE,
+        extended: 0xFD,
+    };
+    let mut bridge = Bridge::new(16_000_000, fuses, Bootloader::Optiboot, &flash);
+    bridge.power_on();
+    let limit = Time::from_ps(100_000_000_000);
+    while bridge.run_until(limit).is_some() {}
+    let (_, fault) = bridge.fault().expect("do_spm must refuse");
+    assert!(matches!(
+        fault,
+        Fault::UnsupportedSetting {
+            peripheral: "Optiboot",
+            setting: orbe_mcu::Setting::Unsimulated(_),
+            pc,
+        } if pc.pc == 0x7FFC
+    ));
+}
+
+#[test]
 fn a_start_below_about_18_khz_is_noted_for_its_hold_time() {
     // TWBR 255 and TWPS 3 is 16 MHz / (16 + 2 * 255 * 64) = 489 Hz.
     let start = |twbr: u8, twps: u8| {
@@ -343,6 +429,31 @@ fn a_start_below_about_18_khz_is_noted_for_its_hold_time() {
     assert_eq!(start(255, 3), [Unmodeled::TwiHoldTime]);
     // 100 kHz, as Wire runs.
     assert_eq!(start(72, 0), []);
+}
+
+#[test]
+fn a_refusal_halts_the_timeline_and_nothing_after_it_shows() {
+    // PB5 rises, then the chip reaches a word it refuses; the clear after it never shows.
+    let words = [
+        ldi(16, 0x20),
+        out(16, 0x04),
+        out(16, 0x05),
+        UNKNOWN,
+        ldi(16, 0x00),
+        out(16, 0x05),
+        spin(),
+    ];
+    let mut cpu = Cpu::new();
+    cpu.load_words(&words);
+    let mut timeline = Timeline::new(cpu);
+    let mut halts = vec![];
+    while let Some(halt) = timeline.run_until(1_000) {
+        halts.push((halt.at, halt.refused));
+    }
+    assert_eq!(halts.last(), Some(&(4, true)));
+    assert_eq!(halts.iter().filter(|&&(_, refused)| refused).count(), 1);
+    assert_eq!(timeline.drives()[5], PinDrive::High, "PB5 stays high");
+    assert_eq!(timeline.run_until(10_000), None);
 }
 
 #[test]
@@ -447,6 +558,28 @@ fn a_push_below_sram_is_noted_once_and_the_run_goes_on() {
         })
     );
     assert_eq!((cpu.refusal(), cpu.reg(17)), (None, 1));
+}
+
+/// A frame that crosses under `0x0100` moves the stack pointer `SPH` first, as avr-gcc does, so
+/// between the two stores it reads `0x0010`. The note names the push into the frame, with the
+/// stack pointer the frame left. It once named the store to `SPL`, with that passing value.
+#[test]
+fn moving_the_stack_pointer_is_not_the_store_that_is_noted() {
+    let words = [
+        ldi(16, 0x01),
+        out(16, SPH_IO),
+        ldi(16, 0x10),
+        out(16, SPL_IO),
+        ldi(16, 0x00),
+        out(16, SPH_IO),
+        ldi(16, 0xE0),
+        out(16, SPL_IO),
+        push(16),
+        spin(),
+    ];
+    let cpu = run(&words, 100);
+    let noted = cpu.stack_overflow().expect("the push is noted");
+    assert_eq!((noted.pc, noted.sp), (8, 0x00E0));
 }
 
 const SREG_IO: u16 = 0x3F;

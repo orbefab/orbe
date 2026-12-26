@@ -85,6 +85,13 @@ test.describe("knob", () => {
     await shot(page, "knob-opened");
   });
 
+  // The Nano starts the sketch 66 ms after power-on, so 116 ms is 50 ms into it.
+  test("`orbe step 116ms` runs past the sketch's first reading, and the LED stays off", async () => {
+    const stepped = orbe("step", "116ms");
+    await waitGlow(page, false);
+    expect({ ok: stepped.ok, position: value(orbe("get", "@pot1.position")) }).toEqual({ ok: true, position: 0.2 });
+  });
+
   test("typing 0.8 sends one set like `orbe set @pot1.position 0.8`, the knob turns and the LED lights", async () => {
     await page.click('[data-testid="play"]');
     await waitState(page, "playing");
@@ -126,6 +133,15 @@ test.describe("knob", () => {
     expect({ ok: set.ok, sent: sets.slice(from), ...turned }).toEqual({ ok: true, sent: [], field: "0.3", knob: -60 });
   });
 
+  test("five quick ArrowUp presses in the field send one set, five hundredths up", async () => {
+    const from = sets.length;
+    await page.locator(FIELD).focus();
+    for (let k = 0; k < 5; k += 1) await page.keyboard.press("ArrowUp");
+    const turned = await shown(0.35);
+    await page.waitForTimeout(800);
+    expect({ sent: sets.slice(from), ...turned }).toEqual({ sent: [{ ref: "@pot1.position", value: 0.35 }], field: "0.35", knob: -45 });
+  });
+
   /** Where the page draws the middle of the knob's mark. */
   const knobTop = () =>
     page.evaluate(() => {
@@ -143,8 +159,8 @@ test.describe("knob", () => {
     await page.mouse.move(top.x, top.y);
     await expect(page.getByTestId("hover-label")).toHaveText("Turn pot1@pot1");
     await page.mouse.down();
-    await page.mouse.move(top.x + 56, top.y, { steps: 8 });
-    // 50 px past the click, at 1.5 degrees a px, are 75 of its 300 degrees.
+    await page.mouse.move(top.x + 46, top.y, { steps: 8 });
+    // 40 px past the click, at 1.5 degrees a px, are 60 of its 300 degrees.
     await expect(page.getByTestId("drag-value")).toHaveText("pot10.55");
     expect(await shown(0.55)).toEqual({ field: "0.55", knob: 15 });
     await page.mouse.move(top.x + 400, top.y, { steps: 8 });

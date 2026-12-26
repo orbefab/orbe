@@ -272,15 +272,14 @@ fn discarded_cycles(netlist: &crate::netlist::Netlist, call_ps: u64, keep_every:
 }
 
 /// Near a call's end a core that took nothing at a landing runs ahead only to the next stop,
-/// so a commit at the next landing costs no run. A quiet chip beside two fading chips
+/// so a commit at the next landing costs no run. A quiet chip, alone or beside fading chips,
 /// then never runs again at 1 ms slices or at 60 Hz frames. The charging scene's retries land
 /// short of where its copy ran, and there it runs again less than when every core is kept at
 /// each landing within one step of a call's target.
 #[test]
 fn a_core_near_a_calls_end_runs_again_less_than_one_kept_at_every_landing() {
     const MS: u64 = 1_000_000_000;
-    let [_, charging, _, two_fading] = scenes();
-    for (name, input) in [charging, two_fading] {
+    for (name, input) in scenes() {
         let netlist = crate::netlist::parse(&input).unwrap();
         for call_ps in [MS, FRAME_PS] {
             let kept = discarded_cycles(&netlist, call_ps, false);
@@ -532,4 +531,21 @@ fn serial_sends_read_the_same_in_any_split() {
     ];
     let read = splits_read_the_same("atmega-serial-echo", &input, 500_000_000, script);
     assert!(read.len() > 4, "an echo of an applied send");
+}
+
+/// A commit behind its copy runs from the latest snapshot after the last commit, or from that
+/// commit, never from a snapshot the copy took before it. A run from there would be the same
+/// run, only longer. With the quiet chip beside a fading one, in 1 ms calls, a press at 21 ms
+/// and a release at 22 ms leave a snapshot from before a commit that a later commit would
+/// find.
+#[test]
+fn a_commit_behind_its_copy_runs_from_no_snapshot_before_its_last_commit() {
+    let netlist = crate::netlist::parse(&fading_button()).unwrap();
+    let script: &[(u64, &[Ask])] = &[
+        (21, &[Ask::Contact(Contact::Closed)]),
+        (22, &[Ask::Contact(Contact::Open)]),
+    ];
+    let mut session = Session::open(netlist).unwrap();
+    frames(&mut session, 1_000_000_000, script, whole);
+    assert_eq!(session.actives.behind_kept(), [0, 0]);
 }

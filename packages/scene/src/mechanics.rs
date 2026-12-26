@@ -363,6 +363,36 @@ mod tests {
         (found[0].code, found[0].message.as_str())
     }
 
+    /// A Block's own part reads as the scene reads it, under the Block's folder, and a file
+    /// that is not a part, such as `{}`, is refused.
+    #[test]
+    fn a_blocks_own_part_reads_as_its_scene_reads_it() {
+        let case = r#"{ "format": 13, "part": "case", "version": "0.1.0", "title": "Case",
+                        "license": "MIT", "fit": "mesh" }"#;
+        assert_eq!(
+            crate::block_part_findings("clock", "case", case),
+            Vec::new()
+        );
+        let found = crate::block_part_findings("clock", "case", "{}");
+        assert!(!found.is_empty());
+        assert!(
+            found
+                .iter()
+                .all(|d| d.file.ends_with("blocks/clock/case/part.jsonc")),
+            "{found:#?}"
+        );
+    }
+
+    #[test]
+    fn mounts_keepouts_and_fit_read() {
+        let found = part(
+            r#""mounts": { "h1": { "at": [-66, -13, 4.14], "rotate": [180, 0, 0], "hole": 3.0 } },
+               "keepouts": { "jumpers": { "box": [[64.77, -6.35, 6.68], [67.31, 6.35, 24.68]] } },
+               "fit": "mesh""#,
+        );
+        assert_eq!(found, Vec::new());
+    }
+
     #[test]
     fn a_hole_is_above_zero() {
         for hole in ["0", "-3"] {

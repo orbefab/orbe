@@ -244,8 +244,12 @@ fn a_block_refuses_a_folder_with_a_scene_and_writes_nothing() {
     );
     assert_eq!(tree(dir), before, "the refusal wrote nothing");
 
+    let envelope = orbe(dir, &["add", "nano-button-led", "--json"]).json();
+    assert_eq!(envelope["ok"], false);
+    assert_eq!(envelope["error"]["code"], "scene_exists");
+    assert_eq!(tree(dir), before);
+
     let run = orbe(dir, &["add", "nano-led-fade", "--json"]).json();
-    assert_eq!(run["ok"], false);
     assert_eq!(
         run["error"]["code"], "scene_exists",
         "the scene is named even when the firmware differs too"
@@ -318,6 +322,27 @@ fn refuses_the_link(dir: &Path, outside: &Path, link: &str) {
         project_before,
         "the refusal wrote in the project"
     );
+}
+
+#[test]
+fn a_block_refuses_a_symlinked_firmware_directory() {
+    let outside = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    symlink(outside.path(), project.path().join("firmware")).unwrap();
+    refuses_the_link(project.path(), outside.path(), "firmware");
+}
+
+#[test]
+fn a_leftover_add_folder_is_removed_and_the_block_installs() {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let leftover = dir.join("parts/.add-led-5mm");
+    fs::create_dir_all(&leftover).unwrap();
+    fs::write(leftover.join("note"), b"OLD").unwrap();
+    let run = orbe(dir, &["add", "nano-button-led"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(!leftover.exists());
+    assert!(dir.join("scene.jsonc").is_file());
 }
 
 /// A destination that is a link is refused again, even when the target already holds the

@@ -6,7 +6,7 @@ mod common;
 use common::lan::{self, LEASE, ROUTER};
 use common::{
     ANONCE, Air, BSSID, PASSPHRASE, STA, Script, Supplicant, at, by, clear, data_sent,
-    keyed_network, ms, network, subnet_session,
+    keyed_network, ms, network, open_subnet_session, subnet_session,
 };
 use orbe_model::Time;
 use orbe_model::air::{AirFrame, Ofdm, Preamble, Rate};
@@ -188,6 +188,45 @@ fn a_station_joins_wpa2_and_gets_the_time() {
     check_exchange(&air, true);
 }
 
+#[test]
+fn a_station_on_an_open_network_gets_the_same_answers_in_the_clear() {
+    let (script, until) = open_subnet_session();
+    let air = run(script, until, network(Security::Open));
+    check_exchange(&air, false);
+}
+
+#[test]
+fn the_clock_reads_the_configured_epoch_plus_the_simulated_time() {
+    // 2026-03-14T09:26:00Z at time 0, and the request at 100 ms.
+    let subnet = Subnet {
+        epoch: 1_773_480_360,
+        ..Subnet::default()
+    };
+    let config = Config::new(common::SSID, BSSID, common::channel(), Security::Open)
+        .unwrap()
+        .with_subnet(subnet)
+        .unwrap();
+    let (script, until) = open_subnet_session();
+    let air = run(script, until, Network::new(config));
+    assert!(
+        (air.rows_seen().iter()).any(|row| row.ends_with(
+            r#""event":"sntp","sta":"00:0d:93:82:36:3a","sent":"2026-03-14T09:26:00.100Z"}"#
+        )),
+        "{:?}",
+        air.rows_seen()
+    );
+}
+
+#[test]
+fn a_subnet_whose_leases_leave_it_is_refused() {
+    let config = Config::new(common::SSID, BSSID, common::channel(), Security::Open).unwrap();
+    let subnet = Subnet {
+        leases: 200,
+        ..Subnet::default()
+    };
+    assert!(config.with_subnet(subnet).is_none());
+}
+
 /// An open station `sta` joins at `t` ms and sends a DISCOVER at `t + 2`.
 fn join_and_discover(script: Script, sta: Mac, t: f64) -> Script {
     let discover = lan::dhcp(lan::DISCOVER, [0; 4], None, None);
@@ -281,6 +320,28 @@ fn a_station_that_offers_only_1_and_2_mbps_gets_2_mbps() {
     assert_eq!(lan::dhcp_options(&reply).0, lan::OFFER);
 }
 
+// The answers go at a rate the access point advertises: its Association Response names 54
+// Mb/s, and 1 Mb/s, where management frames go, as basic.
+#[test]
+fn the_access_point_advertises_the_rates_it_sends_at() {
+    let (script, until) = open_subnet_session();
+    let air = run(script, until, network(Security::Open));
+    let response = air.sent()[1];
+    assert_eq!(response.mpdu[0], 0x10);
+    // After Capability Information, Status Code and AID: Supported Rates, then Extended.
+    let mut body = &response.mpdu[24 + 6..];
+    let mut rates = Vec::new();
+    while let [id, len, rest @ ..] = body {
+        let (contents, after) = rest.split_at(usize::from(*len));
+        if *id == 1 || *id == 50 {
+            rates.extend(contents);
+        }
+        body = after;
+    }
+    assert!(rates.contains(&0x82));
+    assert!(rates.contains(&0x6c));
+}
+
 // The network's clock must stay within what its rows write, a four-digit year (RFC 3339 5.6),
 // for the longest run: so an epoch near the end of u64 is refused, which would overflow.
 #[test]
@@ -293,6 +354,66 @@ fn an_epoch_past_year_9999_is_refused() {
         };
         assert!(config.clone().with_subnet(subnet).is_none(), "{epoch}");
     }
+}
+
+// 11.2.3.2: a station that wakes by sending a Data frame gets the frames held for it
+// before the answer to that frame, in the order the router made them.
+#[test]
+fn a_station_that_wakes_gets_its_held_frames_first() {
+    let dozing = |mut f: Vec<u8>| {
+        f[1] |= 0x10;
+        f
+    };
+    let script = Script::default()
+        .send(ms(10.0), common::auth(0, 1))
+        .send(ms(11.0), common::assoc(common::SSID, None))
+        .send(ms(20.0), common::null(true))
+        .send(
+            ms(30.0),
+            dozing(clear(STA, BSSID, &lan::ping(1, 1, b"one"))),
+        )
+        .doze(ms(30.5), ms(39.5))
+        .send(ms(40.0), clear(STA, BSSID, &lan::ping(1, 2, b"two")));
+    let air = run(script, ms(50.0), network(Security::Open));
+    let echoes: Vec<_> = (data_sent(&air).into_iter())
+        .map(|f| {
+            let (protocol, _, echo) = lan::read_ipv4(&f.mpdu[24..]);
+            assert_eq!(protocol, 1);
+            assert!(f.start > ms(40.0));
+            echo[4..].to_vec()
+        })
+        .collect();
+    assert_eq!(
+        echoes,
+        [
+            b"\x00\x01\x00\x01one".to_vec(),
+            b"\x00\x01\x00\x02two".to_vec()
+        ]
+    );
+}
+
+// Linux mac80211, the reference access point, sends a frame of the control port protocol, as
+// EAPOL is, at the lowest basic rate (net/mac80211/tx.c sets IEEE80211_TX_CTL_USE_MINRATE),
+// and the rest of its unicast data at the fastest rate both ends name.
+#[test]
+fn eapol_key_frames_go_at_the_lowest_basic_rate() {
+    let (script, until) = subnet_session();
+    let air = run(script, until, keyed_network());
+    let eapol: Vec<_> = (air.sent().into_iter())
+        .filter(|f| f.mpdu.get(24..32) == Some(&common::hex("aaaa03000000888e")))
+        .collect();
+    assert_eq!(eapol.len(), 2, "messages 1 and 3");
+    for f in eapol {
+        assert_eq!(
+            (f.rate, &f.mpdu[2..4]),
+            (Rate::Dsss1, &314u16.to_le_bytes()[..])
+        );
+    }
+    assert!(
+        data_sent(&air)
+            .iter()
+            .all(|f| f.rate == Rate::Ofdm(Ofdm::M54))
+    );
 }
 
 /// `f` with the Power Management bit set.

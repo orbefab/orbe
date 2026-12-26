@@ -603,6 +603,87 @@ fn an_inconsistent_supply_reports_unsettled_rather_than_contradicting() {
     }
 }
 
+/// An HD44780 on an RC-ramped VDD whose pull-ups load VDD via a grounded pin converges cleanly,
+/// powers up at 2.7 V, powers down at 2.4 V, and stays quiet hovering in the band.
+#[test]
+fn hd44780_supply_gate_ramps_and_holds_hysteresis_band() {
+    let make = |wave: serde_json::Value, stop_ps: u64, max_step_ps: u64| {
+        serde_json::json!({
+            "version": 1,
+            "seed": 0,
+            "analysis": { "transient": {
+                "stop_ps": stop_ps, "max_step_ps": max_step_ps, "grid_ps": max_step_ps,
+            } },
+            "ground": "gnd",
+            "nets": ["gnd", "vs", "vdd", "rs", "rw", "e", "d4", "d5", "d6", "d7", "v0", "a"],
+            "parts": [
+                source("vs", "vs", wave),
+                resistor("rs_vdd", "vs", "vdd", 1_000.0),
+                capacitor("cv", "vdd", 1e-6, None),
+                resistor("r_load", "rs", "gnd", 10_000.0),
+                resistor("r_v0", "v0", "gnd", 10_000.0),
+                resistor("r_a", "a", "gnd", 10_000.0),
+                {
+                    "name": "lcd",
+                    "kind": "hd44780",
+                    "pins": {
+                        "VSS": "gnd", "VDD": "vdd", "V0": "v0",
+                        "RS": "rs", "RW": "rw", "E": "e",
+                        "D0": "gnd", "D1": "gnd", "D2": "gnd", "D3": "gnd",
+                        "D4": "d4", "D5": "d5", "D6": "d6", "D7": "d7",
+                        "A": "a", "K": "gnd",
+                    },
+                    "output": stage(100.0, 100.0),
+                    "pull_up": val(20_000.0, "ohm"),
+                    "input_threshold": { "low": val(0.2, "1"), "high": val(0.7, "1") },
+                    "operating_voltage": val(4.5, "V"),
+                    "lcd_voltage": val(3.0, "V"),
+                    "backlight_voltage": val(3.0, "V"),
+                    "draw": {
+                        "logic_current": val(0.001, "A"),
+                        "holds_above": val(2.7, "V"),
+                    },
+                },
+            ],
+        })
+    };
+    let pulse = serde_json::json!({
+        "kind": "pulse", "initial": val(0.0, "V"), "pulsed": val(5.0, "V"),
+        "delay_ps": MS, "width_ps": 30 * MS, "period_ps": 60 * MS,
+    });
+    let netlist = netlist::parse(&serde_json::to_vec(&make(pulse, 60 * MS, MS)).unwrap()).unwrap();
+    let results = orbe_engine::simulate_steps(&netlist);
+    let errors: Vec<_> = results
+        .diagnostics()
+        .iter()
+        .filter(|d| d.severity() == orbe_engine::diagnostic::Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "hd44780 ramp errors: {errors:?}");
+    let vdd = column(&results, "#net.vdd");
+    let rs = column(&results, "#net.rs");
+    // When powered, RS is pulled up by 20 kohm against the 10 kohm load to GND (~1/3 VDD).
+    // When released, RS is at 0 V.
+    let mut driven = Vec::with_capacity(rs.len());
+    for (&v, &r) in vdd.iter().zip(&rs) {
+        driven.push(v > 0.1 && r > 0.1 * v);
+    }
+    let changes: Vec<usize> = (1..driven.len())
+        .filter(|&k| driven[k] != driven[k - 1])
+        .collect();
+    assert_eq!(changes.len(), 2, "hd44780 ramp changes: {changes:?}");
+    assert!(!driven[0] && driven[changes[0]] && !driven[changes[1]]);
+    assert!(
+        (vdd[changes[0] - 1] - 2.695).abs() < 1e-3,
+        "powered up at {} V",
+        vdd[changes[0] - 1]
+    );
+    assert!(
+        (vdd[changes[1] - 1] - 2.4).abs() < 1e-3,
+        "powered down at {} V",
+        vdd[changes[1] - 1]
+    );
+}
+
 /// An HD44780 on 2.8 V through 50 ohm with a 10 mA device draw and no output load. Powered, VDD
 /// sits near 2.3 V (below the 2.4 V release); released, near 2.8 V (above the 2.7 V minimum).
 fn hd44780_draw_netlist(
@@ -651,6 +732,43 @@ fn hd44780_draw_netlist(
         "nets": ["gnd", "vs", "vdd", "rs", "rw", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "v0", "a"],
         "parts": parts,
     })
+}
+
+/// Without a capacitor on VDD, the inconsistent device draw reports `chip.unsettled` promptly
+/// rather than falling into a 1 ps limit cycle.
+#[test]
+fn hd44780_device_draw_without_cap_reports_unsettled_promptly() {
+    // 1) Constant 2.8 V: OP and 10 ms transient both fail at t = 0 with `chip.unsettled`.
+    let dc = hd44780_draw_netlist(val(2.8, "V"), None, 10 * MS, MS / 10);
+    let mut op = dc.clone();
+    op["analysis"] = serde_json::json!({ "op": {} });
+    let op_netlist = netlist::parse(&serde_json::to_vec(&op).unwrap()).unwrap();
+    let op_res = orbe_engine::simulate(&op_netlist);
+    let op_codes: Vec<_> = op_res.diagnostics().iter().map(|d| d.code()).collect();
+    assert_eq!(op_codes, ["chip.unsettled"], "hd44780 draw op");
+    assert!(op_res.observations().op().is_none());
+
+    let dc_netlist = netlist::parse(&serde_json::to_vec(&dc).unwrap()).unwrap();
+    let (dc_res, dc_stats) = orbe_engine::simulate_stats(&dc_netlist);
+    let dc_codes: Vec<_> = dc_res.diagnostics().iter().map(|d| d.code()).collect();
+    assert_eq!(dc_codes, ["chip.unsettled"], "hd44780 draw dc tran");
+    says_the_supply_is_weak(&dc_res.diagnostics()[0], "vdd");
+    assert_eq!(dc_stats.landings, 0, "dc tran must fail at t = 0");
+
+    // 2) Starts cleanly off at 0 V, then steps to 2.8 V at 1 ms with no cap.
+    let step = serde_json::json!({
+        "kind": "step", "initial": val(0.0, "V"), "final": val(2.8, "V"), "at_ps": MS,
+    });
+    let stepped = hd44780_draw_netlist(step, None, 10 * MS, MS / 10);
+    let stepped_netlist = netlist::parse(&serde_json::to_vec(&stepped).unwrap()).unwrap();
+    let (stepped_res, stepped_stats) = orbe_engine::simulate_stats(&stepped_netlist);
+    let stepped_codes: Vec<_> = stepped_res.diagnostics().iter().map(|d| d.code()).collect();
+    assert_eq!(stepped_codes, ["chip.unsettled"], "hd44780 draw stepped");
+    assert!(
+        stepped_stats.landings < 100,
+        "stepped run must stop promptly at the edge, took {} landings",
+        stepped_stats.landings
+    );
 }
 
 /// Local strict maxima and minima of a trace, excluding the endpoints.
@@ -1229,4 +1347,112 @@ fn ws2812_post_reset_load_without_cap_reports_unsettled() {
         "must stop promptly at the edge, took {} landings",
         stats.landings
     );
+}
+
+/// A 74HC595 with `QA` latched high into a heavy ground load whose capacitorless supply steps
+/// from 5 V to 2.1 V through 50 ohm resets its registers on release and settles powered at 2.1 V
+/// with `QA` driving low and no diagnostics (matching `ws2812` and `max7219` brown-out resets).
+#[test]
+fn hc595_latched_high_brown_out_without_cap_resets_and_stays_powered_low() {
+    let step_at = MS;
+    let stop_ps = 2 * MS;
+    let doc = serde_json::json!({
+        "version": 1,
+        "seed": 0,
+        "analysis": { "transient": {
+            "stop_ps": stop_ps, "max_step_ps": 100_000_000u64, "grid_ps": 100_000_000u64,
+        } },
+        "ground": "gnd",
+        "nets": ["gnd", "vs", "vcc", "srclk", "rclk", "qa"],
+        "parts": [
+            source("vs", "vs", serde_json::json!({
+                "kind": "step", "initial": val(5.0, "V"), "final": val(2.1, "V"), "at_ps": step_at,
+            })),
+            resistor("rs", "vs", "vcc", 50.0),
+            resistor("r_qa", "qa", "gnd", 100.0),
+            source("v_srclk", "srclk", serde_json::json!({
+                "kind": "steps", "initial": val(0.0, "V"),
+                "events": [
+                    { "t_ps": 100_000_000u64, "level": val(5.0, "V") },
+                    { "t_ps": 120_000_000u64, "level": val(0.0, "V") },
+                ],
+            })),
+            source("v_rclk", "rclk", serde_json::json!({
+                "kind": "steps", "initial": val(0.0, "V"),
+                "events": [
+                    { "t_ps": 300_000_000u64, "level": val(5.0, "V") },
+                    { "t_ps": 320_000_000u64, "level": val(0.0, "V") },
+                ],
+            })),
+            {
+                "name": "u1",
+                "kind": "hc595",
+                "pins": {
+                    "QB": "gnd", "QC": "gnd", "QD": "gnd", "QE": "gnd", "QF": "gnd", "QG": "gnd",
+                    "QH": "gnd", "GND": "gnd", "QHp": "gnd", "SRCLR": "vcc", "SRCLK": "srclk",
+                    "RCLK": "rclk", "OE": "gnd", "SER": "vcc", "QA": "qa", "VCC": "vcc",
+                },
+                "output": stage(25.0, 25.0),
+                "serial_output": stage(50.0, 50.0),
+                "input_threshold": { "low": val(0.3, "1"), "high": val(0.7, "1") },
+                "ratings": {
+                    "pin_current": null, "supply_current": null,
+                    "input_margin": null, "output_margin": null,
+                },
+            },
+        ],
+    });
+    let netlist = netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    let mut session = Session::open(netlist).unwrap();
+    let vcc_ref: orbe_engine::name::Ref = "#net.vcc".parse().unwrap();
+    let qa_ref: orbe_engine::name::Ref = "#net.qa".parse().unwrap();
+
+    // Before the step: QA is latched high into 100 ohm -> VCC = 5 * 125 / 175 ~ 3.571 V.
+    assert_ne!(
+        session.advance_to(Time::from_ps(step_at - 100_000_000)),
+        Status::Faulted
+    );
+    let vcc_before = session.probe().unwrap().get(&vcc_ref).unwrap().get();
+    let qa_before = session.probe().unwrap().get(&qa_ref).unwrap().get();
+    assert!(
+        (vcc_before - 5.0 * 125.0 / 175.0).abs() < 1e-3,
+        "before VCC {vcc_before}"
+    );
+    assert!(
+        (qa_before - 5.0 * 100.0 / 175.0).abs() < 1e-3,
+        "before QA {qa_before}"
+    );
+
+    // At the step: QA high would pull VCC to 2.1 * 125 / 175 = 1.50 V < 1.8 V, so release resets
+    // storage to 0 and re-powering drives QA low (0 V) with VCC at 2.10 V and no diagnostics.
+    assert_ne!(session.advance_to(Time::from_ps(stop_ps)), Status::Faulted);
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+    let vcc_after = session.probe().unwrap().get(&vcc_ref).unwrap().get();
+    let qa_after = session.probe().unwrap().get(&qa_ref).unwrap().get();
+    assert!((vcc_after - 2.1).abs() < 1e-3, "after VCC {vcc_after}");
+    assert!(qa_after.abs() < 1e-3, "after QA {qa_after}");
+
+    // No 1 ps dip after the step: every accepted step past `step_at` sits at 2.1 V.
+    let stepped =
+        orbe_engine::simulate_steps(&netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap());
+    assert!(
+        stepped.diagnostics().is_empty(),
+        "{:?}",
+        stepped.diagnostics()
+    );
+    let trace = stepped.trace().unwrap();
+    let vcc_steps = column(&stepped, "#net.vcc");
+    for (time, &v) in trace.time().iter().zip(&vcc_steps) {
+        if time.as_ps() > step_at {
+            assert!(
+                (v - 2.1).abs() < 1e-3,
+                "hc595 VCC dipped to {v} V at {} ps (1 ps lag?)",
+                time.as_ps()
+            );
+        }
+    }
 }

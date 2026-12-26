@@ -3,9 +3,9 @@
 
 mod common;
 
-use orbe_xtensa::{Config, Core, Cycle, Decoded, Esp32s3, Missing, Op, Sr, Stop};
+use orbe_xtensa::{Config, Core, Cycle, Decoded, Esp32, Esp32s3, Missing, Op, Sr, Stop};
 
-use common::board::{self, Run, run_probe};
+use common::board::{self, ROM_STUB, Run, bytes_of, run_probe};
 use common::elf::Elf;
 use common::s3board::{self, Run as S3Run};
 use common::{Fixture, Pieces, Straight, first_difference, read_fixture, sha256_hex};
@@ -134,6 +134,23 @@ fn a_double_op_ends_the_classic_run_as_unimplemented() {
     assert!(!run.uart.contains("END fpu"));
 }
 
+/// The `window` and `loop` images cut at random limits print the same text and end in the same
+/// state as one run.
+#[test]
+fn random_limit_splits_of_the_probes_equal_one_run() {
+    for probe in ["window", "loop"] {
+        let (whole, _, _) = run(probe, &[], None);
+        let (split, _, _) = run(probe, &[], Some(Pieces::new(1)));
+        assert_eq!(split.uart, whole.uart, "{probe}");
+        assert_eq!(split.stop, whole.stop, "{probe}");
+        assert_eq!(split.core, whole.core, "{probe}");
+        println!(
+            "split {probe}: equals one run of {} cycles",
+            whole.core.cycle().0
+        );
+    }
+}
+
 /// The classes in the order the probe measures them.
 const CLASSES: [&str; 19] = [
     "overhead",
@@ -214,6 +231,24 @@ fn ccount_rows_fall_inside_the_classic_bounds() {
             "{name} nets {net} cycles, outside {low}..={high}"
         );
         println!("ccount {name}: net {net} in {low}..={high}");
+    }
+}
+
+/// The ROM stand-ins' bytes decode to their text.
+#[test]
+fn the_rom_stub_is_its_text() {
+    for (addr, hex, text) in ROM_STUB {
+        let bytes = bytes_of(hex);
+        let mut at = 0;
+        for line in text {
+            let decoded = Esp32::decode(&bytes[at..], addr + at as u32).unwrap();
+            let Decoded::Insn(insn) = &decoded else {
+                panic!("{addr:#010x}+{at} decodes");
+            };
+            assert_eq!(Esp32::render(&decoded), *line, "{addr:#010x}+{at}");
+            at += insn.len as usize;
+        }
+        assert_eq!(at, bytes.len(), "{addr:#010x} has no bytes past its text");
     }
 }
 
@@ -442,11 +477,11 @@ fn ccount_rows_match_the_s3_board() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Each classic probe that is not a table of one instruction prints the same text, stops alike, ends in the same state and makes the
+/// Each classic probe prints the same text, stops alike, ends in the same state and makes the
 /// same loads and stores on the same cycles, plain and kept.
 #[test]
 fn the_classic_probes_run_the_same_straight() {
-    for probe in ["icount", "window", "loop", "ccount"] {
+    for probe in ["alu", "icount", "window", "loop", "fpu", "mac", "ccount"] {
         let elf = Elf::parse(&read_fixture(&format!("{probe}.elf")));
         let limit = Cycle(1_000_000_000);
         let load = || board::Board::load(&elf, &[]);

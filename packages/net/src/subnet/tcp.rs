@@ -1477,6 +1477,167 @@ mod tests {
     }
 
     #[test]
+    fn handshake_data_exchange_and_fin_teardown() {
+        let mut tcp = Tcp::new();
+        tcp.listen(7000);
+        let (id, mut srv_seq) = handshake(&mut tcp, 40000, 7000, 1000, 5760, Some(1436));
+        let mut cli_seq = 1001u32;
+
+        // Client sends data in two segments.
+        let mut out = Vec::new();
+        let p1 = client_seg(
+            40000,
+            7000,
+            cli_seq,
+            srv_seq,
+            PSH | ACK,
+            5760,
+            None,
+            b"hello ",
+        );
+        tcp.receive(ms(20), ROUTER, STA, CLIENT, &p1, &mut out);
+        cli_seq = cli_seq.wrapping_add(6);
+        assert_eq!(out.len(), 1);
+        assert_eq!(parse_server(&out[0]).ack, cli_seq);
+
+        out.clear();
+        let p2 = client_seg(
+            40000,
+            7000,
+            cli_seq,
+            srv_seq,
+            PSH | ACK,
+            5760,
+            None,
+            b"world",
+        );
+        tcp.receive(ms(21), ROUTER, STA, CLIENT, &p2, &mut out);
+        cli_seq = cli_seq.wrapping_add(5);
+        assert_eq!(out.len(), 1);
+        assert_eq!(parse_server(&out[0]).ack, cli_seq);
+
+        out.clear();
+        assert_eq!(tcp.read(ms(22), ROUTER, id, &mut out), b"hello world");
+        assert!(out.is_empty());
+
+        // Server writes reply and closes; client ACKs and sends FIN.
+        assert_eq!(tcp.write(ms(25), ROUTER, id, b"reply", &mut out), 5);
+        assert_eq!(out.len(), 1);
+        let r = parse_server(&out[0]);
+        assert_eq!(
+            (r.seq, r.ack, r.flags, r.payload),
+            (srv_seq, cli_seq, PSH | ACK, &b"reply"[..])
+        );
+        srv_seq = srv_seq.wrapping_add(5);
+
+        out.clear();
+        tcp.close(ms(26), ROUTER, id, &mut out);
+        assert_eq!(out.len(), 1);
+        let fin = parse_server(&out[0]);
+        assert_eq!((fin.seq, fin.ack, fin.flags), (srv_seq, cli_seq, FIN | ACK));
+        srv_seq = srv_seq.wrapping_add(1);
+
+        // Client ACKs server data + FIN and sends its own FIN.
+        out.clear();
+        let cfin = client_seg(40000, 7000, cli_seq, srv_seq, FIN | ACK, 5760, None, &[]);
+        tcp.receive(ms(30), ROUTER, STA, CLIENT, &cfin, &mut out);
+        cli_seq = cli_seq.wrapping_add(1);
+        assert_eq!(out.len(), 1);
+        let last_ack = parse_server(&out[0]);
+        assert_eq!(
+            (last_ack.seq, last_ack.ack, last_ack.flags),
+            (srv_seq, cli_seq, ACK)
+        );
+        assert!(tcp.peer_closed(id));
+
+        // Connection stays in TIME-WAIT until TIME_WAIT_PS elapses, then is removed.
+        assert_eq!(tcp.next_deadline(), Some(ms(30 + 4000)));
+        out.clear();
+        assert!(tcp.on_timeout(ms(30 + 4000), ROUTER, &mut out));
+        assert!(out.is_empty());
+        assert!(tcp.peer(id).is_none());
+        assert_eq!(tcp.next_deadline(), None);
+    }
+
+    #[test]
+    fn in_flight_data_is_capped_at_min_of_peer_window_and_four_mss() {
+        // Case 1: large peer window -> capped at 4 * peer_mss.
+        let mut tcp = Tcp::new();
+        tcp.listen(80);
+        let (id, srv_seq) = handshake(&mut tcp, 40001, 80, 500, 32768, Some(1436));
+        let payload = vec![0x5a; 10_000];
+        let mut out = Vec::new();
+        assert_eq!(tcp.write(ms(20), ROUTER, id, &payload, &mut out), 10_000);
+        assert_eq!(out.len(), 4, "must cap burst at 4 MSS segments");
+        let total_sent: usize = out.iter().map(|s| parse_server(s).payload.len()).sum();
+        assert_eq!(total_sent, 4 * usize::from(MSS));
+
+        // ACK all 4 segments -> next burst of remaining 4256 bytes (3 segments) goes out.
+        out.clear();
+        let ack = client_seg(
+            40001,
+            80,
+            501,
+            srv_seq.wrapping_add(total_sent as u32),
+            ACK,
+            32768,
+            None,
+            &[],
+        );
+        tcp.receive(ms(30), ROUTER, STA, CLIENT, &ack, &mut out);
+        assert_eq!(out.len(), 3);
+        let rest_sent: usize = out.iter().map(|s| parse_server(s).payload.len()).sum();
+        assert_eq!(rest_sent, 10_000 - total_sent);
+
+        // Case 2: small peer window (2000 < 4 * 1436) -> capped at peer_wnd.
+        let (id2, _) = handshake(&mut tcp, 40002, 80, 900, 2000, Some(1436));
+        out.clear();
+        tcp.write(ms(40), ROUTER, id2, &payload, &mut out);
+        let sent2: Vec<usize> = out.iter().map(|s| parse_server(s).payload.len()).collect();
+        assert_eq!(sent2, vec![1436, 564]);
+    }
+
+    #[test]
+    fn loss_triggers_exponential_backoff_retransmits_and_recovers_on_ack() {
+        let mut tcp = Tcp::new();
+        tcp.listen(9000);
+        let (id, srv_seq) = handshake(&mut tcp, 40003, 9000, 100, 5760, Some(1436));
+        let mut out = Vec::new();
+        tcp.write(ms(100), ROUTER, id, b"reliable", &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(tcp.next_deadline(), Some(ms(600)));
+
+        // Exponential backoff: 500 ms -> 1000 ms -> 2000 ms -> 4000 ms -> 4000 ms.
+        let mut expected_at = 600u64;
+        for next_delta in [1000u64, 2000, 4000, 4000] {
+            out.clear();
+            assert!(!tcp.on_timeout(Time::from_ps(expected_at * MS - 1), ROUTER, &mut out));
+            assert!(tcp.on_timeout(ms(expected_at), ROUTER, &mut out));
+            assert_eq!(out.len(), 1);
+            let seg = parse_server(&out[0]);
+            assert_eq!((seg.seq, seg.payload), (srv_seq, &b"reliable"[..]));
+            expected_at += next_delta;
+            assert_eq!(tcp.next_deadline(), Some(ms(expected_at)));
+        }
+
+        // Peer finally ACKs -> timer clears and RTO resets.
+        out.clear();
+        let ack = client_seg(
+            40003,
+            9000,
+            101,
+            srv_seq.wrapping_add(8),
+            ACK,
+            5760,
+            None,
+            &[],
+        );
+        tcp.receive(ms(expected_at - 100), ROUTER, STA, CLIENT, &ack, &mut out);
+        assert!(out.is_empty());
+        assert_eq!(tcp.next_deadline(), None);
+    }
+
+    #[test]
     fn closed_port_answers_with_rst_ack_and_ignores_rst() {
         let mut tcp = Tcp::new();
         let mut out = Vec::new();
@@ -1549,6 +1710,26 @@ mod tests {
     }
 
     #[test]
+    fn rst_from_peer_and_server_abort_tear_down_immediately() {
+        let mut tcp = Tcp::new();
+        tcp.listen(7000);
+        let (id1, srv_seq1) = handshake(&mut tcp, 44001, 7000, 100, 5760, Some(1436));
+        let mut out = Vec::new();
+        let rst = client_seg(44001, 7000, 101, srv_seq1, RST | ACK, 0, None, &[]);
+        tcp.receive(ms(20), ROUTER, STA, CLIENT, &rst, &mut out);
+        assert!(out.is_empty());
+        assert!(!tcp.is_open(id1));
+        assert!(tcp.peer(id1).is_none());
+
+        let (id2, srv_seq2) = handshake(&mut tcp, 44002, 7000, 200, 5760, Some(1436));
+        tcp.abort(ROUTER, id2, &mut out);
+        assert_eq!(out.len(), 1);
+        let seg = parse_server(&out[0]);
+        assert_eq!((seg.flags, seg.seq, seg.ack), (RST | ACK, srv_seq2, 201));
+        assert!(!tcp.is_open(id2));
+    }
+
+    #[test]
     fn truncated_and_malformed_options_never_panic() {
         let mut tcp = Tcp::new();
         tcp.listen(7000);
@@ -1577,5 +1758,58 @@ mod tests {
             // Every case yields default peer MSS 536 (never 0).
             assert_eq!(t.conns[0].peer_mss, DEFAULT_PEER_MSS);
         }
+    }
+
+    #[test]
+    fn fin_wait_2_times_out_silently_after_60s() {
+        let mut tcp = Tcp::new();
+        tcp.listen(7000);
+        let (id, srv_seq) = handshake(&mut tcp, 46000, 7000, 1000, 5760, Some(1436));
+        let mut out = Vec::new();
+        tcp.close(ms(20), ROUTER, id, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(parse_server(&out[0]).flags, FIN | ACK);
+
+        out.clear();
+        let ack = client_seg(
+            46000,
+            7000,
+            1001,
+            srv_seq.wrapping_add(1),
+            ACK,
+            5760,
+            None,
+            &[],
+        );
+        tcp.receive(ms(30), ROUTER, STA, CLIENT, &ack, &mut out);
+        assert!(out.is_empty());
+        assert!(tcp.is_open(id));
+        let deadline = Time::from_ps(30 * MS + FIN_WAIT_2_PS);
+        assert_eq!(tcp.next_deadline(), Some(deadline));
+
+        assert!(!tcp.on_timeout(Time::from_ps(deadline.as_ps() - 1), ROUTER, &mut out));
+        assert!(tcp.peer(id).is_some());
+
+        assert!(tcp.on_timeout(deadline, ROUTER, &mut out));
+        assert!(
+            out.is_empty(),
+            "FIN-WAIT-2 expiry drops silently with no RST"
+        );
+        assert!(tcp.peer(id).is_none());
+        assert_eq!(tcp.next_deadline(), None);
+
+        let late_ack = client_seg(
+            46000,
+            7000,
+            1001,
+            srv_seq.wrapping_add(1),
+            ACK,
+            5760,
+            None,
+            &[],
+        );
+        tcp.receive(ms(60_040), ROUTER, STA, CLIENT, &late_ack, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(parse_server(&out[0]).flags, RST);
     }
 }

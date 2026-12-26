@@ -220,6 +220,22 @@ mod tests {
     }
 
     #[test]
+    fn elements_closer_than_their_size_are_refused_before_a_value_is_read() {
+        for stride in [0, 4, 11] {
+            let refused = read(&glb(
+                json!({ "count": 1_000_000_000u64 }),
+                json!({ "byteStride": stride }),
+            ));
+            assert_eq!(
+                refused.err(),
+                Some(format!(
+                    "model: an accessor's elements are {stride} bytes apart, and each takes 12"
+                ))
+            );
+        }
+    }
+
+    #[test]
     fn a_count_offset_or_stride_past_the_data_is_refused_without_a_panic() {
         let past = Some("model: an accessor runs past the GLB's data");
         for (normal, view) in [
@@ -260,6 +276,43 @@ mod tests {
         });
         assert_eq!(
             read(&file(&json, &positions(99))).err().as_deref(),
+            Some("model: the GLB's drawn meshes hold over 10000000 values")
+        );
+    }
+
+    #[test]
+    fn a_mesh_is_counted_for_each_node_that_draws_it() {
+        // One mesh of 10,000 triangles, read once, drawn by 400 nodes. Each drawing copies it.
+        let indices: Vec<u8> = (0..30_000).map(|k| (k % 100) as u8).collect();
+        let mut data = positions(100);
+        data.extend(&indices);
+        let mut nodes = vec![json!({ "rotation": [-TURN, 0.0, 0.0, TURN], "children": [] })];
+        for k in 1..=400 {
+            nodes[0]["children"]
+                .as_array_mut()
+                .expect("a list")
+                .push(json!(k));
+            nodes.push(json!({ "mesh": 0 }));
+        }
+        let json = json!({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": nodes,
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 100, "type": "VEC3",
+                  "min": [0, 0, 0], "max": [1, 1, 1] },
+                { "bufferView": 1, "componentType": 5121, "count": 30_000, "type": "SCALAR" },
+            ],
+            "bufferViews": [
+                { "buffer": 0, "byteLength": 1200 },
+                { "buffer": 0, "byteOffset": 1200, "byteLength": 30_000 },
+            ],
+            "buffers": [{ "byteLength": 31_200 }],
+        });
+        assert_eq!(
+            read(&file(&json, &data)).err().as_deref(),
             Some("model: the GLB's drawn meshes hold over 10000000 values")
         );
     }

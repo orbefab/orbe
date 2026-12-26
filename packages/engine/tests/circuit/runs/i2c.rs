@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 
 use crate::runs::common;
-use common::atmega::{folder_file, i2c_csv, logic_edges, run_beside_steps, serial_csv};
+use common::atmega::{
+    chip_matches_fixture, folder_file, i2c_csv, logic_edges, run_beside_steps, serial_csv,
+};
 use common::{read_vcd, repo};
 
 const CYCLE_PS: u64 = 62_500;
@@ -124,6 +126,237 @@ fn rows_sit_on_edges(rows: &[Row], scl: &[(u64, bool)], sda: &[(u64, bool)]) {
     }
 }
 
+#[test]
+fn the_chip_is_the_tests_fixture_running_i2c_scan_hex() {
+    chip_matches_fixture(
+        "atmega-i2c-scan",
+        "packages/engine/tests/firmware/sketch/i2c_scan.hex",
+    );
+}
+
+#[test]
+fn the_fixtures_run_the_committed_hex() {
+    let cases = [
+        (
+            "i2c-scan-400k",
+            "u1",
+            "packages/engine/tests/firmware/sketch/i2c_scan_400k.hex",
+        ),
+        (
+            "i2c-stretch",
+            "u1",
+            "packages/engine/tests/firmware/sketch/i2c_scan.hex",
+        ),
+        (
+            "i2c-arbitration",
+            "u1",
+            "packages/engine/tests/firmware/sketch/i2c_scan.hex",
+        ),
+        (
+            "i2c-contend",
+            "u1",
+            "packages/engine/tests/firmware/sketch/i2c_contend.hex",
+        ),
+        (
+            "i2c-contend",
+            "u2",
+            "packages/engine/tests/firmware/sketch/i2c_contend.hex",
+        ),
+        (
+            "i2c-read-ack",
+            "u1",
+            "packages/engine/tests/firmware/sketch/i2c_read_ack.hex",
+        ),
+        (
+            "i2c-read-ack",
+            "u2",
+            "packages/engine/tests/firmware/sketch/i2c_read_ack.hex",
+        ),
+        (
+            "i2c-cst816-fast",
+            "u1",
+            "packages/engine/tests/firmware/sketch/cst816_fast.hex",
+        ),
+    ];
+    for (name, part, hex) in cases {
+        let path = repo(&format!(
+            "packages/engine/tests/circuit/fixtures/{name}/netlist.json"
+        ));
+        let netlist: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let chip = netlist["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["name"] == part)
+            .unwrap_or_else(|| panic!("{name} has no {part}"));
+        assert_eq!(
+            common::records(chip["firmware"].as_str().unwrap()),
+            common::records(&std::fs::read_to_string(repo(hex)).unwrap()),
+            "{name} {part}"
+        );
+    }
+}
+
+fn decode(dir: &str) -> std::process::Output {
+    std::process::Command::new("uv")
+        .args(["run", "packages/engine/scripts/i2c_decode.py"])
+        .arg(repo(dir))
+        .current_dir(repo("."))
+        .output()
+        .expect("uv run packages/engine/scripts/i2c_decode.py: uv is not installed")
+}
+
+/// An SDA fall during bit 0's high. The same edge is status 0x00 in
+/// `a_start_inside_a_byte_is_a_bus_error`.
+#[test]
+fn a_bit0_sda_change_decodes_as_a_bus_error() {
+    let output = decode("packages/engine/tests/circuit/decode/i2c-bit0");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("2 of 2 rows match"), "{text}");
+}
+
+/// An `arbitration_lost` row at a START's time is rejected. The row has to match a byte.
+#[test]
+fn an_arbitration_row_must_match_a_byte() {
+    let output = decode("packages/engine/tests/circuit/decode/i2c-arbitration-kind");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("matches a start, not a byte"), "{text}");
+}
+
+/// Address 64 or more, so bit 7 is 1. The loss row is that byte's first bus change,
+/// before the first SCL rise. A later rise reads SDA low, and the byte is a bus error.
+#[test]
+fn an_arbitration_loss_on_a_leading_one_matches() {
+    let output = decode("packages/engine/tests/circuit/decode/i2c-arbitration-high");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("2 of 2 rows match"), "{text}");
+}
+
+/// A bus error whose bits 7 to 0 all read SDA high. A loss needs a low read on one of them.
+#[test]
+fn a_bus_error_with_no_low_read_rejects_the_arbitration_row() {
+    let output = decode("packages/engine/tests/circuit/decode/i2c-arbitration-nolow");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("no low read on bits 7 to 0 of an address, on bits 7 to 0 of a write data byte, or on the ACK bit of a read data byte"),
+        "{text}"
+    );
+}
+
+/// Address 0x7F read, so the eight bits are 1. The ACK reads 0 and SDA rises in that high.
+/// The only low read is the ninth bit, and that is not a loss.
+#[test]
+fn an_ack_low_does_not_mark_an_arbitration_loss() {
+    let output = decode("packages/engine/tests/circuit/decode/i2c-arbitration-ack");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("no low read on bits 7 to 0 of an address, on bits 7 to 0 of a write data byte, or on the ACK bit of a read data byte"),
+        "{text}"
+    );
+}
+
+/// Address 0x50 read, acked, then a data byte whose first bit reads 0 and whose next high
+/// changes SDA. The master released those bits, so the low is not a loss.
+#[test]
+fn a_read_data_low_does_not_mark_an_arbitration_loss() {
+    let output = decode("packages/engine/tests/circuit/decode/i2c-arbitration-read");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("no low read on bits 7 to 0 of an address, on bits 7 to 0 of a write data byte, or on the ACK bit of a read data byte"),
+        "{text}"
+    );
+}
+
+/// Address 0x50 read, acked, then eight high data bits. The ninth rise reads low and SDA
+/// rises in that high. The master sends that ACK bit, so the loss matches.
+#[test]
+fn a_read_nack_low_marks_an_arbitration_loss() {
+    let output = decode("packages/engine/tests/circuit/decode/i2c-arbitration-nack");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("3 of 3 rows match"), "{text}");
+}
+
+/// Address 0x50 write, acked, then eight high data bits. The ninth rise reads low and SDA
+/// rises in that high. The target drives that ACK, so the only low is not a loss. Counting
+/// the ACK of a write data byte would accept this folder.
+#[test]
+fn a_write_ack_low_does_not_mark_an_arbitration_loss() {
+    let output = decode("packages/engine/tests/circuit/decode/i2c-arbitration-write-ack");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("no low read on bits 7 to 0 of an address, on bits 7 to 0 of a write data byte, or on the ACK bit of a read data byte"),
+        "{text}"
+    );
+}
+
+/// Address 0x50 write, acked, then a data bit that reads low. SDA rises on the next high.
+/// The master sends bits 7 to 0 of that write, so the loss matches.
+#[test]
+fn a_write_data_low_marks_an_arbitration_loss() {
+    let output = decode("packages/engine/tests/circuit/decode/i2c-arbitration-write");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("3 of 3 rows match"), "{text}");
+}
+
+/// The START before the loss has no row. The decoder names that skipped phase.
+#[test]
+fn an_arbitration_row_does_not_skip_an_earlier_phase() {
+    let output = decode("packages/engine/tests/circuit/decode/i2c-arbitration-skip");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("skips start"), "{text}");
+}
+
 /// Each in-byte SCL period on 100 pF is `T` plus the rise to 0.52 of VCC
 /// through the 4.7 kohm pull-up in parallel with the pin's pull-up, within one cycle.
 #[test]
@@ -210,6 +443,62 @@ fn the_scanner_nacks_every_address_at_100_khz() {
     let periods = periods_inside_bytes(&rows, &scl);
     assert_eq!(periods.len(), 126 * 8);
     assert!(periods.iter().all(|&period| period == 160 * CYCLE_PS));
+}
+
+#[test]
+fn the_scanner_nacks_every_address_at_400_khz() {
+    let folder = fixture("i2c-scan-400k");
+    let rows = rows(folder.file("traces/i2c.csv").unwrap());
+    nacked_from(1, &rows);
+    assert_eq!(
+        serial_text(folder.file("traces/serial.csv").unwrap())["u1"],
+        "no devices\r\n"
+    );
+    let vcd = folder.file("traces/logic.vcd").unwrap();
+    let (scl, sda) = (pin(vcd, "u1", "PC5"), pin(vcd, "u1", "PC4"));
+    rows_sit_on_edges(&rows, &scl, &sda);
+    let periods = periods_inside_bytes(&rows, &scl);
+    assert_eq!(periods.len(), 126 * 8);
+    assert!(periods.iter().all(|&period| period == 40 * CYCLE_PS));
+}
+
+/// `sw1` holds SCL low from 240 us to 290 us, across the TWI's release in the third bit of
+/// address 1. SCL rises when the switch opens, the high is `S` from that rise, and the byte
+/// ends later by the switch's open time less the release, the same run without the switch
+/// being the baseline. The scan then goes on as before.
+#[test]
+fn a_held_scl_stretches_the_bit() {
+    const OPEN_PS: u64 = 290_000_000;
+    let folder = fixture("i2c-stretch");
+    let rows = rows(folder.file("traces/i2c.csv").unwrap());
+    nacked_from(1, &rows);
+    assert_eq!(
+        serial_text(folder.file("traces/serial.csv").unwrap())["u1"],
+        "no devices\r\n"
+    );
+    let scl = pin(folder.file("traces/logic.vcd").unwrap(), "u1", "PC5");
+    let base = rendered("packages/engine/tests/circuits/atmega-i2c-scan");
+    let base_scl = pin(base.file("traces/logic.vcd").unwrap(), "u1", "PC5");
+    let fall = base_scl
+        .iter()
+        .rfind(|&&(at, high)| !high && at < 240_000_000)
+        .unwrap()
+        .0;
+    let release = fall + 88 * CYCLE_PS;
+    let rise = scl.iter().find(|&&(at, high)| high && at > fall).unwrap().0;
+    assert_eq!(rise, OPEN_PS, "SCL rises when the switch lets go");
+    let next = scl.iter().find(|&&(at, _)| at > rise).unwrap();
+    assert_eq!(*next, (rise + 72 * CYCLE_PS, false));
+    // The ninth SCL fall of address 1 ends it. Fall 0 is the START's.
+    let ninth = |edges: &[(u64, bool)]| {
+        edges
+            .iter()
+            .filter(|&&(at, high)| !high && at > rows[1].t_ps)
+            .nth(8)
+            .unwrap()
+            .0
+    };
+    assert_eq!(ninth(&scl) - ninth(&base_scl), OPEN_PS - release);
 }
 
 /// `sw1` pulls SDA low from 285 us, before the TWI releases it for bit 6 of address 1, a 1,

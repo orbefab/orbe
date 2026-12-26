@@ -4,7 +4,7 @@
 
 use orbe_model::{Cx, Device, Drive, Fields, Inputs, Levels, Time, Value};
 
-use super::model::{BLOCK_PS, HcSr501};
+use super::model::{BLOCK_PS, DELAY_MIN_PS, HcSr501, WARMUP_PS};
 
 const MS: u64 = 1_000_000_000;
 const S: u64 = 1_000 * MS;
@@ -95,6 +95,34 @@ fn params(warmup_s: u64, delay_s: u64, retrigger: bool) -> [(&'static str, Value
 }
 
 #[test]
+fn the_defaults_are_a_minute_of_warm_up_the_shortest_delay_and_retriggering() {
+    let mut host = Host::new(&[]);
+    host.motion(10 * S, true);
+    host.run(59 * S);
+    assert!(host.edges.is_empty(), "no output inside the warm-up");
+    host.motion(59 * S, false);
+    host.motion(70 * S, true);
+    host.run(200 * S);
+    assert_eq!(
+        host.edges,
+        [(70 * S + 1, true)],
+        "retriggerable holds while motion lasts"
+    );
+    host.motion(200 * S, false);
+    host.run(300 * S);
+    assert_eq!(host.edges[1], (200 * S + 1 + DELAY_MIN_PS, false));
+    assert_eq!(WARMUP_PS, 60 * S);
+}
+
+#[test]
+fn motion_held_through_the_warm_up_triggers_when_it_ends() {
+    let mut host = Host::new(&params(2, 5, true));
+    host.motion(S, true);
+    host.run(10 * S);
+    assert_eq!(host.edges, [(2 * S, true)]);
+}
+
+#[test]
 fn motion_that_ends_inside_the_warm_up_is_forgotten() {
     let mut host = Host::new(&params(2, 5, true));
     host.motion(S / 2, true);
@@ -158,6 +186,38 @@ fn motion_inside_the_block_time_is_ignored() {
 }
 
 #[test]
+fn motion_that_outlasts_the_block_triggers_when_it_ends() {
+    let mut host = Host::new(&params(0, 5, true));
+    host.motion(S, true);
+    host.motion(2 * S, false);
+    let fall = 2 * S + 1 + 5 * S;
+    host.motion(fall + S, true);
+    host.run(fall + 10 * S);
+    assert_eq!(
+        host.edges,
+        [(S + 1, true), (fall, false), (fall + BLOCK_PS, true)]
+    );
+}
+
+#[test]
+fn a_power_cycle_drops_the_output_and_warms_up_again() {
+    let mut host = Host::new(&params(2, 5, true));
+    host.motion(S, true);
+    host.run(5 * S);
+    assert_eq!(host.edges, [(2 * S, true)]);
+    // The supply falls below its release at 5 s, and returns at 8 s.
+    host.device.supply_released();
+    host.watch(5 * S, false);
+    assert_eq!(host.device.drive().get(0), Drive::Low);
+    host.out = false;
+    host.run(8 * S);
+    host.device.supply_powered(Levels::from_slice(&[true]));
+    host.watch(8 * S, true);
+    host.run(20 * S);
+    assert_eq!(host.edges, [(2 * S, true), (10 * S, true)]);
+}
+
+#[test]
 fn a_run_split_at_any_limit_is_the_same_run() {
     let script = |host: &mut Host, limits: &[u64]| {
         for (at, motion) in [
@@ -186,4 +246,10 @@ fn a_run_split_at_any_limit_is_the_same_run() {
         let tight = script(&mut Host::new(&params(2, 5, retrigger)), &edges);
         assert_eq!(whole, tight, "retrigger {retrigger}");
     }
+}
+
+#[test]
+fn params_out_of_range_are_refused() {
+    assert!(HcSr501::new(&Fields::new(&[("warmup_ps", Value::Int(-1))])).is_err());
+    assert!(HcSr501::new(&Fields::new(&[("delay_ps", Value::Int(0))])).is_err());
 }

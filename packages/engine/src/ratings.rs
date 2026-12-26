@@ -4289,6 +4289,15 @@ mod tests {
     const TAU: f64 = DEFAULT_TAU_PS as f64;
 
     #[test]
+    fn exactly_the_limit_is_not_over() {
+        let (mut ratings, columns) = ratings(Timing::Run);
+        let values = |current| row(&columns, current);
+        ratings.sample(Time::ZERO, &values(0.03), &[], &[]);
+        ratings.sample(Time::from_ps(1), &values(-0.03), &[], &[]);
+        assert!(ratings.findings().is_empty());
+    }
+
+    #[test]
     fn a_reverse_current_counts_by_magnitude_and_the_peak_follows_later_samples() {
         let (mut ratings, columns) = ratings(Timing::Point);
         let values = |current| row(&columns, current);
@@ -4374,6 +4383,19 @@ mod tests {
         assert_eq!(decays.known.len(), 6);
     }
 
+    #[test]
+    fn a_filter_starts_cold() {
+        let mut filter = Filter::new(Average::Rms, DEFAULT_TAU_PS);
+        close(filter.take(Time::ZERO, 0.3, false), 0.0);
+        let half = DEFAULT_TAU_PS / 2;
+        let rise = 0.09 * (1.0 - libm::exp(-0.5f64));
+        close(filter.take(Time::from_ps(half), 0.0, false), rise.sqrt());
+        close(
+            filter.take(Time::from_ps(2 * half), 0.0, false),
+            (rise * libm::exp(-0.5f64)).sqrt(),
+        );
+    }
+
     /// A pin into 100 pF carries about 0.2 A for 4 ns, which reads 0.2 * sqrt(4 ns / 10.2 ms),
     /// 0.13 mA RMS, and then decays.
     #[test]
@@ -4386,6 +4408,21 @@ mod tests {
         assert!((rms / (0.2 * (4_000.0 / TAU).sqrt()) - 1.0).abs() < 1e-6);
         let later = filter.take(Time::from_ps(5_000 + DEFAULT_TAU_PS), 0.0, false);
         close(later, rms * libm::exp(-0.5f64));
+    }
+
+    /// The filter reads the same whichever steps the samples come in.
+    #[test]
+    fn the_step_sizes_do_not_change_the_reading() {
+        let mut one = Filter::new(Average::Mean, DEFAULT_TAU_PS);
+        let mut many = Filter::new(Average::Mean, DEFAULT_TAU_PS);
+        one.take(Time::ZERO, 0.5, false);
+        many.take(Time::ZERO, 0.5, false);
+        for k in 1..=1_000 {
+            many.take(Time::from_ps(k * DEFAULT_TAU_PS / 1_000), 0.5, false);
+        }
+        let whole = one.take(Time::from_ps(DEFAULT_TAU_PS), 0.5, false);
+        assert!((whole / many.reading() - 1.0).abs() < 1e-12);
+        close(whole, 0.5 * (1.0 - libm::exp(-1f64)));
     }
 
     /// A steady 69 mA from 0 crosses 30 mA RMS at `tau * ln(x^2 / (x^2 - L^2))`. The rating
@@ -4512,6 +4549,30 @@ mod tests {
         ratings.findings()
     }
 
+    /// `analogWrite(9, 128)` into 75 ohm behind the 25 ohm stage is 50 mA for 128 / 255 of
+    /// each period: 35.4 mA RMS, under 40 mA, though each pulse is over 1 ms long. The
+    /// filter's ripple tops out at 36.3 mA.
+    #[test]
+    fn a_490_hz_pwm_under_its_rating_on_its_period_rms_is_not_over() {
+        assert_eq!(
+            pwm(0.05, PWM_490_PS, PWM_490_PS * 128 / 255, 100 * PWM_490_PS),
+            []
+        );
+    }
+
+    /// A steady PWM settles to its period's RMS, and the reading at the top of each pulse is
+    /// within a few percent above it: 69.4 mA at 128 / 255 is 49.2 mA RMS.
+    #[test]
+    fn a_490_hz_pwm_over_its_rating_reads_near_its_period_rms() {
+        let found = pwm(0.0694, PWM_490_PS, PWM_490_PS * 128 / 255, 100 * PWM_490_PS);
+        let [Diagnostic::RatingCurrent(excursion)] = found.as_slice() else {
+            panic!("not one current finding: {found:?}");
+        };
+        let rms = 0.0694 * (128.0f64 / 255.0).sqrt();
+        let ratio = excursion.peak / rms;
+        assert!((1.0..1.03).contains(&ratio), "{}", excursion.peak);
+    }
+
     /// Timer0's fast PWM on D5 and D6, 16 MHz / (64 * 256), is 976.6 Hz, high for
     /// `(duty + 1) / 256` of each 1.024 ms. Its reading is within 2% of the period's RMS.
     #[test]
@@ -4526,6 +4587,34 @@ mod tests {
         let ratio = excursion.peak / rms;
         assert!((1.0..1.02).contains(&ratio), "{}", excursion.peak);
         assert_eq!(pwm(0.05, period, high, 200 * period), []);
+    }
+
+    /// A pulse held for many time constants reads its own value.
+    #[test]
+    fn a_pulse_held_for_many_time_constants_reads_its_value() {
+        let long = 10 * DEFAULT_TAU_PS;
+        let found = pwm(0.1, 2 * long, long, 4 * long);
+        let [Diagnostic::RatingCurrent(excursion)] = found.as_slice() else {
+            panic!("not one current finding: {found:?}");
+        };
+        assert!(
+            (excursion.peak / 0.1 - 1.0).abs() < 1e-4,
+            "{}",
+            excursion.peak
+        );
+    }
+
+    #[test]
+    fn a_run_over_only_at_its_last_row_is_over_for_no_time() {
+        let (mut ratings, columns) = ratings(Timing::Run);
+        ratings.sample(Time::ZERO, &row(&columns, 0.0), &[], &[]);
+        ratings.sample(Time::from_ps(9), &row(&columns, 0.5), &[], &[]);
+        let found = ratings.findings();
+        let [Diagnostic::RatingCurrent(excursion)] = found.as_slice() else {
+            panic!("not one current finding");
+        };
+        assert_eq!(excursion.over_ps, Some(0));
+        assert_eq!(excursion.first, Time::from_ps(9));
     }
 
     /// A resistor rated `limit` watts. The watch reads `#r1.p`, which the tests set directly.
@@ -4561,6 +4650,81 @@ mod tests {
         let mut row = vec![Finite::new(0.0).unwrap(); columns.refs().len()];
         row[columns.index(&"#r1.p".parse().unwrap()).unwrap()] = Finite::new(power).unwrap();
         row
+    }
+
+    /// 3 W for 136 ns is 0.4 µJ. Against a 10.2 ms time constant that reads about 40 µW,
+    /// under a 2.419 W rating.
+    #[test]
+    fn a_switching_spike_of_a_few_hundred_nanoseconds_stays_under() {
+        let (mut ratings, columns) = power_ratings(2.419);
+        let values = |power| row_power(&columns, power);
+        ratings.sample(Time::ZERO, &values(0.0), &[], &[]);
+        ratings.sample(Time::from_ps(2_000), &values(3.008), &[], &[]);
+        ratings.sample(Time::from_ps(2_000 + 136_000), &values(0.0), &[], &[]);
+        ratings.sample(Time::from_ps(DEFAULT_TAU_PS), &values(0.0), &[], &[]);
+        assert!(ratings.findings().is_empty());
+    }
+
+    /// A steady 3 W from 0 crosses 2.419 W at `tau * ln(3 / (3 - 2.425))`, since the rating
+    /// rounds to 2.42 W and the reading is over once it rounds above that.
+    #[test]
+    fn a_held_power_overload_crosses_by_its_share_of_the_time_constant() {
+        let (mut ratings, columns) = power_ratings(2.419);
+        let values = |power| row_power(&columns, power);
+        ratings.sample(Time::ZERO, &values(0.0), &[], &[]);
+        ratings.sample(Time::from_ps(1), &values(3.0), &[], &[]);
+        let step = DEFAULT_TAU_PS / 1_000;
+        for k in 1..=5_000 {
+            ratings.sample(Time::from_ps(1 + k * step), &values(3.0), &[], &[]);
+        }
+        let found = ratings.findings();
+        let [Diagnostic::RatingPower(excursion)] = found.as_slice() else {
+            panic!("not one power finding: {found:?}");
+        };
+        let crossing = TAU * libm::log(3.0f64 / (3.0 - 2.425));
+        assert!(
+            excursion.first.as_ps().abs_diff(crossing as u64) <= step,
+            "{:?}",
+            excursion.first
+        );
+        assert!((excursion.peak / 3.0 - 1.0).abs() < 1e-2);
+        assert_eq!(excursion.basis, sustained(Average::Mean));
+    }
+
+    /// `peak` watts for `high` ps of each 490 Hz period, `periods` of them, on a power rating.
+    fn power_pwm(limit: f64, peak: f64, high: u64, periods: u64) -> Vec<Diagnostic> {
+        let (mut ratings, columns) = power_ratings(limit);
+        let values = |power| row_power(&columns, power);
+        ratings.sample(Time::ZERO, &values(0.0), &[], &[]);
+        let mut start = 1;
+        for _ in 0..periods {
+            ratings.sample(Time::from_ps(start), &values(peak), &[], &[]);
+            ratings.sample(Time::from_ps(start + high), &values(0.0), &[], &[]);
+            start += PWM_490_PS;
+        }
+        ratings.sample(Time::from_ps(start), &values(0.0), &[], &[]);
+        ratings.findings()
+    }
+
+    /// 2.5 W at 50% is 1.25 W average, under 1.5 W. At 10% it is 0.25 W, under 1 W, though
+    /// every pulse is over the rating.
+    #[test]
+    fn a_power_pulse_train_under_its_average_is_not_over() {
+        let half = PWM_490_PS / 2;
+        assert!(power_pwm(1.5, 2.5, half, 40).is_empty());
+        assert!(power_pwm(1.0, 2.5, PWM_490_PS / 10, 40).is_empty());
+    }
+
+    /// 2.5 W at 50% averages 1.25 W, and the reading at the top of each pulse is within 5%
+    /// above that.
+    #[test]
+    fn a_power_pulse_train_over_its_average_reads_near_the_period_mean() {
+        let found = power_pwm(1.0, 2.5, PWM_490_PS / 2, 40);
+        let [Diagnostic::RatingPower(excursion)] = found.as_slice() else {
+            panic!("not one power finding: {found:?}");
+        };
+        let ratio = excursion.peak / 1.25;
+        assert!((1.0..1.06).contains(&ratio), "{}", excursion.peak);
     }
 
     /// The one rating over now, through the last sample.
@@ -4604,6 +4768,19 @@ mod tests {
         let want = TAU * libm::log((0.989 - level) / (0.989 - 0.25));
         assert!((held / want - 1.0).abs() < 1e-6, "{held} against {want}");
         assert_eq!(excursion.basis, sustained(Average::Mean));
+    }
+
+    /// A load on at the first sample is over now there, before any time has passed. It warns
+    /// after `tau * ln(2.5 / (2.5 - 0.25))`.
+    #[test]
+    fn a_steady_overload_is_over_now_at_its_first_sample() {
+        let (mut ratings, columns) = power_ratings(0.25);
+        ratings.sample(Time::from_ps(1), &row_power(&columns, 2.5), &[], &[]);
+        assert!(ratings.findings().is_empty());
+        let [excursion] = over_now(&ratings).try_into().unwrap();
+        close(excursion.sample, 2.5);
+        let want = (TAU * libm::log(2.5f64 / 2.25)).ceil() as u64;
+        assert_eq!(excursion.held_ps, NonZeroU64::new(want));
     }
 
     /// 3 W for 136 ns, over a 2.419 W rating, stays under the average over the last 2.04 ms,

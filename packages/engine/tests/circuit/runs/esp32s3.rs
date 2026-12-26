@@ -410,6 +410,29 @@ fn stores(pairs: &[(u32, u32)]) -> (Vec<u32>, Vec<u8>) {
     (literals, code)
 }
 
+/// Timer group 0's stage 0 interrupts 1000 cycles after the store that starts it, store 4 at
+/// cycle 14, and nothing takes the interrupt. Stage 1 resets the system 500 cycles later, at
+/// cycle 1514.
+#[test]
+fn a_watchdog_stage_that_interrupts_leads_to_the_stage_that_resets() {
+    let (literals, code) = stores(&[
+        (0x6000_8098, 0),
+        (0x6001_f048, 0),
+        (0x6001_f050, 1000),
+        (0x6001_f054, 500),
+        (0x6001_f048, 1 << 31 | 1 << 29 | 3 << 27),
+    ]);
+    let doc = run_program(&literals, &code, 10_000_000_000);
+    let found = diagnostics(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "chip.watchdog");
+    assert_eq!(found[0]["t_ps"], 1514 * 25_000);
+    assert_eq!(
+        found[0]["data"],
+        serde_json::json!({ "reset": "system", "stage": 1, "watchdog": "timer group 0" })
+    );
+}
+
 /// The `u1` `GPIO21` changes in `logic.vcd`, as each time and level.
 fn gpio21_edges(vcd: &str) -> Vec<(u64, char)> {
     let mut scope = "";
@@ -576,6 +599,29 @@ fn a_session_advanced_onto_pwm_edges_in_pieces_ends_on_one() {
             session.diagnostics()
         );
         assert_eq!(session.now(), Time::from_ps(725_000));
+    }
+}
+
+/// The screen example stopped on the tick where its backlight PWM next moves GPIO21, and 1 ps
+/// either side, ends ok each time.
+#[test]
+fn the_screen_example_stopped_on_a_backlight_edge_ends_there() {
+    let folder = repo("packages/engine/tests/circuits/esp32s3-screen");
+    let mut blobs = common::examples::blob_dirs(&folder);
+    blobs.push(folder.join("blobs"));
+    let blobs: Vec<&Path> = blobs.iter().map(PathBuf::as_path).collect();
+    let example: serde_json::Value =
+        serde_json::from_slice(&fs::read(folder.join("netlist.json")).unwrap()).unwrap();
+    for stop_ps in [434_109_070_833, 434_109_070_834, 434_109_070_835] {
+        let dir = Scratch::new();
+        let mut netlist = example.clone();
+        stopping_at(&mut netlist, stop_ps);
+        let (code, doc) = run(&dir, &netlist, &blobs);
+        assert_eq!(
+            (code, doc["status"].as_str()),
+            (0, Some("ok")),
+            "{stop_ps}: {doc}"
+        );
     }
 }
 
@@ -747,6 +793,24 @@ fn backlight_by_cycle(pairs: &[(u32, u32)], cycles: &[u64]) -> Vec<(Option<bool>
     seen
 }
 
+/// The duty 1 of 2 into `BLK` on GPIO21 takes effect at cycle 27. Store 9 at cycle 29 pauses
+/// timer 0 while the pin is high and stays routed to the channel, so the glass goes from the
+/// duty's half to full. Store 10 at cycle 32 lets the timer run, and the glass returns to the
+/// half. Midway through cycle 33 the pin is in the duty's low half, so the light is the duty
+/// and not the pin.
+#[test]
+fn a_backlight_paused_on_ledc_follows_the_held_pin_and_resumes_its_duty() {
+    let ledc = 0x6001_9000;
+    let conf = 1 | 256 << 4;
+    let mut pairs = ledc_pairs(&[1]);
+    pairs.push((ledc + 0xa0, conf | 1 << 22));
+    pairs.push((ledc + 0xa0, conf));
+    assert_eq!(
+        backlight_by_cycle(&pairs, &[28, 31, 33]),
+        [(Some(false), 0.5), (Some(true), 1.0), (Some(false), 0.5)]
+    );
+}
+
 /// The duty 1 of 2 into `BLK` on GPIO21 takes effect at cycle 27, so the pin is high in odd
 /// cycles. Store 9 at cycle 29 leaves timer 0 as it is, store 10 at cycle 32 pauses it low, and
 /// store 11 at cycle 35 holds it in reset, which drives the pin high (TRM v1.8, 35.3.3: the
@@ -785,6 +849,33 @@ fn a_backlight_reset_on_a_paused_ledc_timer_follows_the_held_pin() {
             held(true),
             held(true),
             held(true),
+            run(true),
+            run(false),
+            run(true),
+            run(false),
+        ]
+    );
+}
+
+/// The duty 1 of 2 into `BLK` on GPIO21 takes effect at cycle 27, so the pin is high in odd
+/// cycles. Store 9 at cycle 29 holds timer 0 in reset, which keeps the pin high (TRM v1.8,
+/// 35.3.3: the counter shows 0, its `Hpoint`), and the glass is full. Store 10 at cycle 32
+/// lets the timer run from 0, and the glass returns to the duty's half.
+#[test]
+fn a_backlight_reset_on_a_running_ledc_timer_follows_the_held_pin() {
+    let ledc = 0x6001_9000;
+    let conf = 1 | 256 << 4;
+    let mut pairs = ledc_pairs(&[1]);
+    pairs.push((ledc + 0xa0, conf | 1 << 23));
+    pairs.push((ledc + 0xa0, conf));
+    let run = |high| (Some(high), 0.5);
+    assert_eq!(
+        backlight_by_cycle(&pairs, &(28..=35).collect::<Vec<_>>()),
+        [
+            run(false),
+            (Some(true), 1.0),
+            (Some(true), 1.0),
+            (Some(true), 1.0),
             run(true),
             run(false),
             run(true),
@@ -1082,6 +1173,44 @@ fn a_switch_to_the_rc_fast_clock_ends_the_run() {
     );
 }
 
+/// An FPU op runs once `CPENABLE` bit 0 is set, so the run goes on to the `rfi` after it. With
+/// the bit clear the op raises cause 32. `PS.EXCM` is still set from reset, so the core takes it
+/// at the double exception vector, `VECBASE + 0x3c0`, where nothing is mapped.
+#[test]
+fn an_fpu_op_runs_once_its_coprocessor_is_enabled() {
+    // movi.n a2, 1; wsr.cpenable a2; rsync; add.s f0, f1, f2; rfi 1.
+    let doc = run_program(
+        &[0],
+        &[
+            0x0c, 0x12, 0x20, 0xe0, 0x13, 0x10, 0x20, 0x00, 0x20, 0x01, 0x0a, 0x10, 0x31, 0x00,
+        ],
+        10_000_000_000,
+    );
+    let found = diagnostics(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "chip.unsupported_instruction");
+    assert_eq!(
+        found[0]["data"],
+        serde_json::json!({ "op": "rfi", "pc": IRAM + 4 + 11, "reason": "op", "symbol": "main+0xb" })
+    );
+
+    // movi.n a2, 0; wsr.cpenable a2; rsync; add.s f0, f1, f2; rfi 1.
+    let doc = run_program(
+        &[0],
+        &[
+            0x0c, 0x02, 0x20, 0xe0, 0x13, 0x10, 0x20, 0x00, 0x20, 0x01, 0x0a, 0x10, 0x31, 0x00,
+        ],
+        10_000_000_000,
+    );
+    let found = diagnostics(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "chip.unmapped_fetch");
+    assert_eq!(
+        found[0]["data"],
+        serde_json::json!({ "pc": 0x4000_03c0, "symbol": null })
+    );
+}
+
 #[test]
 fn an_spi2_transfer_with_a_setting_the_model_does_not_run_ends_the_run() {
     // l32r a2 <- SPI2; l32r a3 <- USR_DUMMY; l32r a4 <- USR; s32i a3 to USER; s32i a4 to CMD.
@@ -1143,6 +1272,79 @@ fn a_pull_down_on_a_part_that_names_none_ends_the_run() {
     assert_eq!(
         found[0]["message"],
         "#u1 set IO_MUX pull_down at 0x4038000e in main+0x6, which the model does not run, at 50000 ps"
+    );
+}
+
+/// Reading an unmodeled SENS touch register ends the run at that first access, naming the touch
+/// sensor with no prior warning.
+#[test]
+fn a_touch_sensor_access_ends_the_run_naming_the_touch_sensor() {
+    // l32r a2 <- SENS_SAR_TOUCH_CONF_REG; l32i a3, a2, 0; then idle.
+    let mut read_code = vec![0x21, 0xff, 0xff, 0x32, 0x22, 0x00];
+    read_code.extend(IDLE);
+    let doc = run_program(&[0x6000_885c], &read_code, 10_000_000_000);
+    assert_eq!(doc["status"], "failed", "{doc}");
+    let found = diagnostics(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "chip.unsupported_setting");
+    assert_eq!(found[0]["severity"], "error");
+    assert_eq!(found[0]["data"]["peripheral"], "SENS");
+    assert_eq!(found[0]["data"]["setting"], "unsimulated");
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("used SENS, the touch sensor that touchRead uses, at ")
+            && message.contains("which the model does not simulate"),
+        "{message}"
+    );
+}
+
+/// ESP-IDF's light sleep suspends UART0 with `uart_ll_force_xoff` (`SW_FLOW_CON_EN | FORCE_XOFF`)
+/// before writing `RTC_CNTL_SLEEP_EN`. The force-xoff completes so a sleep write with no wakeup
+/// source enabled stops at `RTC_CNTL` and names `no_wakeup` rather than `UART0 sw_flow`.
+#[test]
+fn light_sleep_uart_suspend_reaches_sleep_and_names_sleep() {
+    let (literals, code) = stores(&[(0x6000_0034, 1 | 1 << 3), (0x6000_8018, 1 << 31)]);
+    let doc = run_program(&literals, &code, 10_000_000_000);
+    assert_eq!(doc["status"], "failed", "{doc}");
+    let found = diagnostics(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "chip.unsupported_setting");
+    assert_eq!(found[0]["severity"], "error");
+    assert_eq!(
+        found[0]["data"],
+        serde_json::json!({
+            "peripheral": "RTC_CNTL",
+            "pc": IRAM + 16 + 15,
+            "setting": "no_wakeup",
+            "symbol": "main+0xf",
+        })
+    );
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("RTC_CNTL") && message.contains("no_wakeup"),
+        "{message}"
+    );
+}
+
+/// Setting `RTC_CNTL_DG_WRAP_PD_EN` (deep sleep) and writing `RTC_CNTL_SLEEP_EN` ends loudly with
+/// `chip.unsupported_setting` naming `RTC_CNTL` `deep_sleep`.
+#[test]
+fn deep_sleep_ends_with_unsupported_setting() {
+    let (literals, code) = stores(&[(0x6000_8090, 1 << 31), (0x6000_8018, 1 << 31)]);
+    let doc = run_program(&literals, &code, 10_000_000_000);
+    assert_eq!(doc["status"], "failed", "{doc}");
+    let found = diagnostics(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "chip.unsupported_setting");
+    assert_eq!(found[0]["severity"], "error");
+    assert_eq!(
+        found[0]["data"],
+        serde_json::json!({
+            "peripheral": "RTC_CNTL",
+            "pc": IRAM + 16 + 15,
+            "setting": "deep_sleep",
+            "symbol": "main+0xf",
+        })
     );
 }
 
@@ -1353,6 +1555,211 @@ fn a_console_with_no_usb_host_sends_nothing_and_takes_no_console() {
     assert_eq!(found[0]["data"]["value"], 2.0);
 }
 
+/// Replaces the blink LED load on `gpio21` with one pull-down resistor of `ohms` to `gnd`.
+fn netlist_with_gpio21_resistor(bytes: &[u8], stop_ps: u64, ohms: f64) -> serde_json::Value {
+    let mut netlist = netlist_for(bytes, stop_ps);
+    netlist["nets"] = serde_json::json!(["gnd", "gpio21", "vcc"]);
+    netlist["parts"].as_array_mut().unwrap().truncate(2);
+    netlist["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "r1",
+            "kind": "resistor",
+            "pins": { "a": "gpio21", "b": "gnd" },
+            "resistance": { "value": ohms, "unit": "ohm" },
+            "ratings": { "power": { "value": 0.25, "unit": "W" } }
+        }));
+    netlist
+}
+
+/// Writing `RUE` or `RDE` to an RTCIO pad register warns `chip.unmodeled_register` instead of
+/// silently dropping the write, while clearing the pad register to 0 and setting `FUN_WPU` in
+/// `IO_MUX` pulls the pin high with no diagnostic.
+#[test]
+fn an_rtcio_pad_pull_write_warns_while_io_mux_pull_drives_the_pin() {
+    for bit in [1 << 27, 1 << 28] {
+        let (literals, code) = stores(&[(0x6000_84d8, bit)]);
+        let bytes = program(&literals, &code);
+        let netlist = netlist_with_gpio21_resistor(&bytes, 10_000_000_000, 200_000.0);
+        let dir = Scratch::new();
+        let blobs = dir.join("blobs");
+        fs::create_dir_all(&blobs).unwrap();
+        fs::write(blobs.join(Sha256::of(&bytes).to_string()), &bytes).unwrap();
+        let (code, doc) = run(&dir, &netlist, &[]);
+        assert_eq!((code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+        let found = diagnostics(&doc);
+        assert_eq!(found.len(), 1, "bit {bit:#x}: {found:?}");
+        assert_eq!(found[0]["code"], "chip.unmodeled_register");
+        assert_eq!(found[0]["severity"], "warning");
+        assert_eq!(found[0]["data"]["register"], "RTCIO+0xd8");
+        assert_eq!(found[0]["data"]["write"], true);
+        let vcd = fs::read_to_string(dir.join("out/traces/logic.vcd")).unwrap();
+        assert_eq!(
+            gpio21_edges(&vcd),
+            [],
+            "bit {bit:#x} does not pull digital pad"
+        );
+    }
+
+    // Clearing the RTCIO pad register to 0 (as `rtc_gpio_deinit` does) and enabling `FUN_WPU`
+    // in `IO_MUX_GPIO21_REG` pulls GPIO21 high with no diagnostic.
+    let (literals, code) = stores(&[(0x6000_84d8, 0), (0x6000_9058, 1 << 12 | 1 << 9 | 1 << 8)]);
+    let bytes = program(&literals, &code);
+    let netlist = netlist_with_gpio21_resistor(&bytes, 10_000_000_000, 200_000.0);
+    let dir = Scratch::new();
+    let blobs = dir.join("blobs");
+    fs::create_dir_all(&blobs).unwrap();
+    fs::write(blobs.join(Sha256::of(&bytes).to_string()), &bytes).unwrap();
+    let (code, doc) = run(&dir, &netlist, &[]);
+    assert_eq!((code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+    assert!(diagnostics(&doc).is_empty(), "{doc}");
+    let vcd = fs::read_to_string(dir.join("out/traces/logic.vcd")).unwrap();
+    let edges = gpio21_edges(&vcd);
+    assert_eq!(edges.len(), 1, "{vcd}");
+    assert_eq!(edges[0].1, '1', "IO_MUX pull-up brings GPIO21 high");
+}
+
+/// Driving GPIO21 high, setting its hold bit in `RTC_CNTL_PAD_HOLD_REG`, and then attempting to
+/// drive it low stops the run at the hold store with `chip.unsupported_setting` naming pin hold
+/// (`gpio_hold_en`), before the later low write can move the pin.
+#[test]
+fn setting_a_pin_hold_bit_ends_the_run_before_a_later_write_moves_the_pin() {
+    let (literals, code) = stores(&[
+        (0x6000_9058, 1 << 12),
+        (0x6000_4008, 1 << 21),
+        (0x6000_4024, 1 << 21),
+        (0x6000_80d8, 1 << 21),
+        (0x6000_400c, 1 << 21),
+    ]);
+    let bytes = program(&literals, &code);
+    let netlist = netlist_with_gpio21_resistor(&bytes, 10_000_000_000, 10_000.0);
+    let dir = Scratch::new();
+    let blobs = dir.join("blobs");
+    fs::create_dir_all(&blobs).unwrap();
+    fs::write(blobs.join(Sha256::of(&bytes).to_string()), &bytes).unwrap();
+    let (code, doc) = run(&dir, &netlist, &[]);
+    assert_eq!((code, doc["status"].as_str()), (1, Some("failed")), "{doc}");
+    let found = diagnostics(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "chip.unsupported_setting");
+    assert_eq!(found[0]["severity"], "error");
+    assert_eq!(found[0]["data"]["peripheral"], "RTC_CNTL");
+    assert_eq!(found[0]["data"]["setting"], "pin_hold");
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("pin hold (gpio_hold_en)"),
+        "unexpected message: {message}"
+    );
+    let vcd = fs::read_to_string(dir.join("out/traces/logic.vcd")).unwrap();
+    let edges = gpio21_edges(&vcd);
+    assert_eq!(
+        edges.len(),
+        1,
+        "GPIO21 rose high and never dropped low: {vcd}"
+    );
+    assert_eq!(edges[0].1, '1');
+
+    // Deep-sleep autohold and force-hold bits in `RTC_CNTL_DIG_ISO_REG`, `RTC_CNTL_DIG_PAD_HOLD_REG`,
+    // and `RTC_CNTL_PWC_REG` also stop the run with the same pin hold error.
+    for (addr, value) in [
+        (0x6000_8094, 1 << 11),
+        (0x6000_8094, 1 << 15),
+        (0x6000_80dc, 1 << 5),
+        (0x6000_8088, 1 << 21),
+    ] {
+        let (literals, code) = stores(&[(addr, value)]);
+        let doc = run_program(&literals, &code, 10_000_000_000);
+        assert_eq!(doc["status"], "failed", "{addr:#x} = {value:#x}: {doc}");
+        let found = diagnostics(&doc);
+        assert_eq!(found.len(), 1, "{addr:#x} = {value:#x}: {found:?}");
+        assert_eq!(found[0]["code"], "chip.unsupported_setting");
+        assert_eq!(found[0]["data"]["peripheral"], "RTC_CNTL");
+        assert_eq!(found[0]["data"]["setting"], "pin_hold");
+        assert!(
+            found[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("pin hold (gpio_hold_en)"),
+            "{addr:#x}: {}",
+            found[0]["message"]
+        );
+    }
+}
+
+/// A 10,240-byte CDC burst (160 x 64-byte packets) polling `SERIAL_IN_EP_DATA_FREE` is paced by
+/// the USB 2.0 Full-Speed host read rate (62.5 us per packet, 16 packets per 1 ms frame), so all
+/// 160 packets arrive over >= 10 ms with every inter-packet gap >= 62.5 us.
+#[test]
+fn usb_cdc_burst_is_paced_at_full_speed_and_holds_data_free_low() {
+    // l32r a2 <- USB_SERIAL_JTAG; l32r a3 <- 10240; movi a4, 'A';
+    // loop: l32i a5, a2, 4; bbci a5, 1, loop; s32i a4, a2, 0; addi a3, a3, -1; bnez a3, loop;
+    // j .
+    let code: [u8; 27] = [
+        0x21, 0xfe, 0xff, // l32r a2, lit0 (USB_SERIAL_JTAG)
+        0x31, 0xfe, 0xff, // l32r a3, lit1 (10240)
+        0x42, 0xa0, 0x41, // movi a4, 'A'
+        0x52, 0x22, 0x01, // l32i a5, a2, 4 (EP1_CONF)
+        0x17, 0x65, 0xf9, // bbci a5, 1, -7 (wait SERIAL_IN_EP_DATA_FREE)
+        0x42, 0x62, 0x00, // s32i a4, a2, 0 (EP1)
+        0x32, 0xc3, 0xff, // addi a3, a3, -1
+        0x56, 0x03, 0xff, // bnez a3, -16
+        0x06, 0xff, 0xff, // j .
+    ];
+    let bytes = program(&[0x6003_8000, 10_240], &code);
+    let netlist = netlist_for(&bytes, 20_000_000_000);
+    let dir = Scratch::new();
+    let blobs = dir.join("blobs");
+    fs::create_dir_all(&blobs).unwrap();
+    fs::write(blobs.join(Sha256::of(&bytes).to_string()), &bytes).unwrap();
+    let (code, doc) = run(&dir, &netlist, &[]);
+    assert_eq!((code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+    assert!(diagnostics(&doc).is_empty(), "{doc}");
+
+    let serial = fs::read_to_string(dir.join("out/traces/serial.csv")).unwrap();
+    let rows: Vec<(u64, u8)> = serial
+        .lines()
+        .skip(1)
+        .filter(|row| row.split(',').nth(2) == Some("USB_SERIAL_JTAG"))
+        .map(|row| {
+            let mut fields = row.split(',');
+            let t_ps: u64 = fields.next().unwrap().parse().unwrap();
+            let byte: u8 = fields.nth(2).unwrap().parse().unwrap();
+            (t_ps, byte)
+        })
+        .collect();
+    assert_eq!(rows.len(), 10_240);
+    assert!(rows.iter().all(|&(_, b)| b == b'A'));
+
+    let mut packet_times = Vec::new();
+    for chunk in rows.as_chunks::<64>().0 {
+        let t = chunk[0].0;
+        assert!(chunk.iter().all(|&(at, _)| at == t));
+        packet_times.push(t);
+    }
+    assert_eq!(packet_times.len(), 160);
+    // Each packet takes at least 62.5 us (62,500,000 ps), so 160 packets finish at >= 10 ms.
+    assert!(
+        packet_times[0] >= 62_500_000,
+        "first packet too early: {} ps",
+        packet_times[0]
+    );
+    assert!(
+        *packet_times.last().unwrap() >= 10_000_000_000,
+        "10 kB burst finished too fast: {} ps",
+        packet_times.last().unwrap()
+    );
+    for pair in packet_times.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(
+            gap >= 62_500_000,
+            "packet gap {gap} ps < 62.5 us between {} and {}",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
 /// Replaces the blink LED load with one pull-down resistor of `ohms` from `GPIO20` to `gnd`.
 fn netlist_with_gpio20_resistor(bytes: &[u8], stop_ps: u64, ohms: f64) -> serde_json::Value {
     let mut netlist = netlist_for(bytes, stop_ps);
@@ -1471,6 +1878,135 @@ fn gpio20_shows_usb_dp_pullup_until_firmware_takes_the_pin() {
     assert_eq!(init, '1');
     assert_eq!(edges.len(), 1, "{edges:?}");
     assert_eq!(edges[0].1, '0', "clearing DP_PULLUP releases pull-up");
+}
+
+/// Dropping `esp32s3` VCC to or below 2.44 V stops execution and releases GPIO21; returning VCC to
+/// 3.0 V or above stops the run with `chip.power_on_restart`. Starting at 0 V and powering on once
+/// runs cleanly without error.
+#[test]
+fn supply_drop_stops_s3_and_power_return_fails_with_power_on_restart() {
+    let dir = Scratch::new();
+    // Case 1: brown-out to 2.0 V (below 2.44 V, nonzero rail so Drive::Off is distinct from
+    // Drive::High) at 150 ms, restored to 3.3 V at 350 ms.
+    let mut brownout = example();
+    brownout["parts"][0]["voltage"] = serde_json::json!({
+        "kind": "steps",
+        "initial": { "value": 3.3, "unit": "V" },
+        "events": [
+            { "t_ps": 150_000_000_000u64, "level": { "value": 2.0, "unit": "V" } },
+            { "t_ps": 350_000_000_000u64, "level": { "value": 3.3, "unit": "V" } }
+        ]
+    });
+    brownout["analysis"]["transient"]["stop_ps"] = serde_json::json!(400_000_000_000u64);
+    let (code, doc) = run(&dir, &brownout, &[&example_blobs()]);
+    assert_eq!((code, doc["status"].as_str()), (1, Some("failed")), "{doc}");
+    let found = diagnostics(&doc);
+    let err = found
+        .iter()
+        .find(|d| d["code"] == "chip.power_on_restart")
+        .unwrap_or_else(|| panic!("expected chip.power_on_restart in {found:?}"));
+    assert_eq!(err["severity"], "error");
+    assert_eq!(err["refs"], serde_json::json!(["#u1"]));
+    assert_eq!(err["t_ps"], serde_json::json!(350_000_000_001u64));
+    assert_eq!(err["data"], serde_json::json!({}));
+    assert!(
+        err["message"]
+            .as_str()
+            .unwrap()
+            .contains("power-on restart of the ESP32-S3 is not simulated yet"),
+        "{err}"
+    );
+    // GPIO21 rose once at 100 ms, then released to Drive::Off at 150 ms (dropping below VIL of
+    // the 2.0 V rail) and never toggled again at 200 ms or 300 ms.
+    let vcd = fs::read_to_string(dir.join("out/traces/logic.vcd")).unwrap();
+    let (_, edges) = vcd_signal(&vcd, "GPIO21");
+    assert_eq!(
+        edges.len(),
+        2,
+        "expected rise at 100 ms and fall at brown-out only: {edges:?}"
+    );
+    assert_eq!(edges[0].1, '1');
+    assert_eq!(edges[1].1, '0');
+    assert!(edges[1].0 <= 150_000_000_002, "{edges:?}");
+
+    // Case 2: complete drop to 0 V at 150 ms, restored to 3.3 V at 350 ms. Check analog voltages
+    // via Session so we confirm GPIO21 drops to 0 V while unpowered and power return stops the run.
+    let mut drop_zero = example();
+    drop_zero["parts"][0]["voltage"] = serde_json::json!({
+        "kind": "steps",
+        "initial": { "value": 3.3, "unit": "V" },
+        "events": [
+            { "t_ps": 150_000_000_000u64, "level": { "value": 0.0, "unit": "V" } },
+            { "t_ps": 350_000_000_000u64, "level": { "value": 3.3, "unit": "V" } }
+        ]
+    });
+    let json = serde_json::to_vec(&drop_zero).unwrap();
+    let sha = drop_zero["parts"][1]["firmware"]["elf"]["sha256"]
+        .as_str()
+        .unwrap();
+    let mut blobs = Blobs::new();
+    blobs.add(fs::read(example_blobs().join(sha)).unwrap().into());
+    let mut session = Session::open_json(&json, &blobs).unwrap();
+    let gpio21: orbe_engine::name::Ref = "#net.gpio21".parse().unwrap();
+    session.advance_to(Time::from_ps(120_000_000_000));
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+    let v_lit = session.probe().unwrap().get(&gpio21).unwrap().get();
+    assert!(v_lit > 2.5, "GPIO21 should drive high at 120 ms: {v_lit} V");
+    session.advance_to(Time::from_ps(160_000_000_000));
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+    let v_off = session.probe().unwrap().get(&gpio21).unwrap().get();
+    assert!(
+        v_off.abs() < 1e-3,
+        "GPIO21 should sit at 0 V at 160 ms: {v_off} V"
+    );
+    session.advance_to(Time::from_ps(300_000_000_000));
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session.diagnostics()
+    );
+    let v_still_off = session.probe().unwrap().get(&gpio21).unwrap().get();
+    assert!(
+        v_still_off.abs() < 1e-3,
+        "GPIO21 should stay at 0 V at 300 ms: {v_still_off} V"
+    );
+    assert_eq!(
+        session.advance_to(Time::from_ps(400_000_000_000)),
+        orbe_engine::Status::Faulted
+    );
+    let err = session
+        .fault()
+        .expect("expected chip.power_on_restart fault");
+    assert_eq!(err.code(), "chip.power_on_restart", "{err:?}");
+
+    // Case 3: starting at 0 V and powering on once at 50 ms runs cleanly with no error.
+    let mut delayed = example();
+    delayed["parts"][0]["voltage"] = serde_json::json!({
+        "kind": "steps",
+        "initial": { "value": 0.0, "unit": "V" },
+        "events": [
+            { "t_ps": 50_000_000_000u64, "level": { "value": 3.3, "unit": "V" } }
+        ]
+    });
+    delayed["analysis"]["transient"]["stop_ps"] = serde_json::json!(200_000_000_000u64);
+    let (code, doc) = run(&dir, &delayed, &[&example_blobs()]);
+    assert_eq!((code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+    let vcd = fs::read_to_string(dir.join("out/traces/logic.vcd")).unwrap();
+    let (_, edges) = vcd_signal(&vcd, "GPIO21");
+    assert_eq!(edges.len(), 1, "one rising edge at 50 + 100 ms: {edges:?}");
+    assert_eq!(edges[0].1, '1');
+    assert!(
+        edges[0].0 >= 150_000_000_000 && edges[0].0 < 151_000_000_000,
+        "blink should start 100 ms after power-on at 50 ms: {edges:?}"
+    );
 }
 
 /// Sitting at the 2.44 V brown-out level or rising partway (below the 3.0 V Table 5-2 operating

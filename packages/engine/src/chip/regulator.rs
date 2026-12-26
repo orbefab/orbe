@@ -166,9 +166,13 @@ pub(crate) fn limit_drop(reg: &LinearRegulator, i: f64, vi: f64) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests {
-    use crate::netlist::{self, Model};
+    use crate::netlist::{self, Model, NetId};
 
     use crate::name::Ref;
+
+    use crate::mna::{GMIN, Node, Solution, Stamp, System};
+    use crate::newton::{Circuit, Conditions, Iterate};
+    use crate::op::OP_BUDGET;
 
     use super::{FLOOR_OHM, evaluate};
 
@@ -277,6 +281,55 @@ mod tests {
             panic!("not a regulator");
         };
         reg
+    }
+
+    fn regulator_id(circuit: &Circuit) -> crate::netlist::PartId {
+        circuit
+            .netlist
+            .parts()
+            .find(|(_, part)| matches!(part.model, Model::LinearRegulator(_)))
+            .unwrap()
+            .0
+    }
+
+    fn circuit(json: &str) -> Circuit {
+        Circuit::new(netlist::parse(json.as_bytes()).unwrap()).unwrap()
+    }
+
+    fn regulating() -> Circuit {
+        circuit(&netlist(
+            r#""gnd", "vin", "vout""#,
+            &[
+                &source("v1", "vin", 5.0),
+                &resistor("rl", "vout", "gnd", 33.0),
+                &regulator("vin", "vout", "gnd", 0.0),
+            ],
+        ))
+    }
+
+    fn solve(circuit: &Circuit) -> (crate::newton::Iterate, u32) {
+        let converged = crate::newton::newton(
+            circuit,
+            &mut crate::mna::Solver::new(&circuit.layout),
+            &Conditions::NOMINAL,
+            Iterate::initial(circuit),
+            OP_BUDGET,
+        )
+        .expect("plain Newton");
+        (converged.iterate, converged.iterations)
+    }
+
+    fn net(circuit: &Circuit, name: &str) -> NetId {
+        circuit
+            .netlist
+            .nets()
+            .find(|(_, net)| net.as_str() == name)
+            .map(|(id, _)| id)
+            .unwrap()
+    }
+
+    fn voltage(circuit: &Circuit, solution: &Solution, name: &str) -> f64 {
+        solution.node(net(circuit, name).into())
     }
 
     fn near(got: f64, want: f64, tol: f64) -> bool {
@@ -411,6 +464,99 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_branch_row_carries_line_regulation() {
+        let built = regulating();
+        let id = regulator_id(&built);
+        let Model::LinearRegulator(reg) = &built.netlist.part(id).model else {
+            panic!("not a regulator");
+        };
+        let mut iterate = Iterate::initial(&built);
+        let mut x = vec![0.0; built.layout.size()];
+        let Node::Row(in_row) = Node::from(reg.pins[0]) else {
+            panic!("in is ground");
+        };
+        let Node::Row(out_row) = Node::from(reg.pins[1]) else {
+            panic!("out is ground");
+        };
+        let branch = built.layout.branch_row(id, 0);
+        x[in_row] = 5.0;
+        x[out_row] = 3.3;
+        x[branch] = 0.1;
+        iterate.solution = Solution::from(x);
+        let mut system = System::new(&built.layout);
+        system.reset(&built.layout, GMIN);
+        let conditions = Conditions::NOMINAL;
+        let mut stamp = Stamp::new(&mut system, &built.layout, id, &iterate, &conditions);
+        crate::element::Device::stamp(&built.netlist.part(id).model, &mut stamp);
+        let law = evaluate(reg, 0.1, 5.0);
+        let got = system.term(branch, in_row);
+        assert!(law.dvo_dvi.abs() > 1e-6, "line regulation dropped");
+        assert!(
+            (got - (-law.dvo_dvi)).abs() <= 1e-12,
+            "column {got} is not {}",
+            -law.dvo_dvi
+        );
+    }
+
+    #[test]
+    fn the_ground_current_column_follows_the_pass_current() {
+        let built = circuit(&netlist(
+            r#""gnd", "vin", "vout""#,
+            &[
+                &source("v1", "vin", 5.0),
+                &resistor("rl", "vout", "gnd", 6.6),
+                &regulator("vin", "vout", "gnd", 0.02),
+            ],
+        ));
+        let id = regulator_id(&built);
+        let Model::LinearRegulator(reg) = &built.netlist.part(id).model else {
+            panic!("not a regulator");
+        };
+        let mut iterate = Iterate::initial(&built);
+        let mut x = vec![0.0; built.layout.size()];
+        let Node::Row(in_row) = Node::from(reg.pins[0]) else {
+            panic!("in is ground");
+        };
+        let branch = built.layout.branch_row(id, 0);
+        x[in_row] = 5.0;
+        x[branch] = 0.5;
+        iterate.solution = Solution::from(x);
+        let mut system = System::new(&built.layout);
+        system.reset(&built.layout, GMIN);
+        let conditions = Conditions::NOMINAL;
+        let mut stamp = Stamp::new(&mut system, &built.layout, id, &iterate, &conditions);
+        crate::element::Device::stamp(&built.netlist.part(id).model, &mut stamp);
+        let law = evaluate(reg, 0.5, 5.0);
+        let got = system.term(in_row, branch);
+        assert!(law.dig_di > 0.01, "ratio dropped {}", law.dig_di);
+        assert!(
+            (got - (1.0 + law.dig_di)).abs() <= 1e-12,
+            "column {got} is not {}",
+            1.0 + law.dig_di
+        );
+    }
+
+    #[test]
+    fn the_first_stamp_is_not_the_regulating_point() {
+        let built = regulating();
+        let iterate = Iterate::initial(&built);
+        let mut system = System::new(&built.layout);
+        system.reset(&built.layout, GMIN);
+        let conditions = Conditions::NOMINAL;
+        for (id, part) in built.netlist.parts() {
+            let mut stamp = Stamp::new(&mut system, &built.layout, id, &iterate, &conditions);
+            crate::element::Device::stamp(&part.model, &mut stamp);
+        }
+        let once = system.solve().unwrap();
+        let first = voltage(&built, &once, "vout");
+        let (solved, iterations) = solve(&built);
+        let got = voltage(&built, &solved.solution, "vout");
+        assert!(iterations > 1, "{iterations} iterations");
+        assert!((got - first).abs() > 1.0, "first {first} solved {got}");
+        assert!((got - 3.3).abs() < 1e-3, "{got}");
+    }
+
     fn op_value(json: &str, reference: &str) -> f64 {
         let results = crate::simulate(&netlist::parse(json.as_bytes()).unwrap());
         assert!(
@@ -423,6 +569,22 @@ mod tests {
         );
         let op = results.observations().op().unwrap();
         op.values[&reference.parse::<Ref>().unwrap()].get()
+    }
+
+    #[test]
+    fn regulator_does_not_sink() {
+        let json = netlist(
+            r#""gnd", "vin", "vout""#,
+            &[
+                &source("v1", "vin", 5.0),
+                &source("v2", "vout", 3.4),
+                &regulator("vin", "vout", "gnd", 0.0),
+            ],
+        );
+        let iout = op_value(&json, "#u1.iout");
+        let iin = op_value(&json, "#u1.iin");
+        assert!(iout.abs() < 1e-9, "{iout}");
+        assert!((iin - 0.005).abs() < 1e-6, "{iin}");
     }
 
     #[test]
@@ -467,6 +629,77 @@ mod tests {
         );
         let vout = op_value(&json, "#net.vout");
         assert!((vout - (-0.125)).abs() < 1e-9, "{vout}");
+    }
+
+    #[test]
+    fn an_off_input_does_not_drive_a_capacitor_below_ground() {
+        let json = netlist(
+            r#""gnd", "vin", "vout""#,
+            &[
+                &source("v1", "vin", 0.0),
+                &capacitor("cout", "vout", "gnd"),
+                &regulator("vin", "vout", "gnd", 0.0),
+            ],
+        );
+        let vout = op_value(&json, "#net.vout");
+        assert!(vout >= 0.0, "{vout}");
+        assert!(vout < 1e-3, "{vout}");
+    }
+
+    #[test]
+    fn ground_current_adds_the_ratio_times_the_load() {
+        let json = netlist(
+            r#""gnd", "vin", "vout""#,
+            &[
+                &source("v1", "vin", 5.0),
+                r#"{
+                      "name": "i1",
+                      "kind": "current_source",
+                      "pins": { "p": "gnd", "n": "vout" },
+                      "current": { "value": 0.5, "unit": "A" }
+                    }"#,
+                &regulator("vin", "vout", "gnd", 0.02),
+            ],
+        );
+        let iin = op_value(&json, "#u1.iin");
+        let iout = op_value(&json, "#u1.iout");
+        let ground = iin + iout;
+        let expect = 0.005 + 0.02 * iout.abs();
+        assert!((ground - expect).abs() <= 1e-9, "{ground} vs {expect}");
+    }
+
+    fn fixture(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/circuit/fixtures")
+            .join(name)
+            .join("netlist.json");
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn regulator_fixtures_report_their_newton_iterations() {
+        let names = [
+            "regulator-open",
+            "regulator-short",
+            "regulator-backfeed",
+            "regulator-off",
+            "regulator-off-cap",
+            "regulator-ground",
+            "regulator-sag",
+            "regulator-limit",
+            "regulator-hot",
+        ];
+        for name in names {
+            let built = circuit(&fixture(name));
+            let (solved, iterations) = solve(&built);
+            let vout = voltage(&built, &solved.solution, "vout");
+            eprintln!("{name} iterations {iterations} vout {vout}");
+            assert!(iterations < OP_BUDGET, "{name} {iterations}");
+            if name == "regulator-off-cap" {
+                assert!(vout >= 0.0, "{name} {vout}");
+                assert!(vout < 1e-3, "{name} {vout}");
+            }
+        }
     }
 
     #[test]

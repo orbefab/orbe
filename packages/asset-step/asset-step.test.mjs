@@ -135,6 +135,13 @@ test('a vertex that is not a finite number fails seating and composition', async
   assert.match(out.line('short-rotate'), /composition: placed by the layout, node `u1\/\(unnamed\)` has a vertex that is not a finite number/);
 });
 
+test('a lead whose node has an infinite vertex fails the anchors check', async (t) => {
+  const infinite = leaded('infinite');
+  infinite.nodes[0].points = [...FACE, [0, 0, Infinity]];
+  const fx = await fixture(t, { infinite });
+  assert.match(run(fx, ['infinite']).line('infinite'), /^FAIL {2}infinite {2}anchors: lead 1's node `lead` ends at \(NaN, NaN, NaN\)/);
+});
+
 test('a lead is the mesh of the node its anchor names', async (t) => {
   const fx = await fixture(t, {
     grouped: {
@@ -315,6 +322,12 @@ test('a part that fails keeps the files of its last good run', async (t) => {
   );
 });
 
+test('missing --raw is a usage error', () => {
+  const { status, stderr } = spawnSync(process.execPath, [STEP], { encoding: 'utf8', env });
+  assert.equal(status, 2);
+  assert.match(stderr, /^usage: asset-step\.mjs --raw/);
+});
+
 test('--raw reads the raw export and records model.py', async (t) => {
   const spec = leaded('good');
   const fx = await fixture(t, { good: spec });
@@ -346,4 +359,25 @@ test('--raw reads the raw export and records model.py', async (t) => {
   assert.equal(again.status, 0, again.stdout);
   assert.deepEqual(readFileSync(join(folder, 'good.glb')), merged);
   assert.deepEqual(readFileSync(join(folder, 'asset.json')), record);
+});
+
+test('a failed check leaves the part folder untouched', async (t) => {
+  const spec = leaded('good');
+  const fx = await fixture(t, { good: spec });
+  const folder = join(fx.parts, 'good');
+  writeFileSync(join(folder, 'model.py'), 'x\n');
+  writeFileSync(join(folder, 'kept.txt'), 'stay\n');
+  const raw = join(fx.raw, 'good');
+  writeFileSync(join(raw, 'good.glb'), await glb(spec.nodes));
+  const anchors = { ...spec.anchors, anchors: [{ ...spec.anchors.anchors[0], at: [9, 9, 9] }] };
+  writeFileSync(join(raw, 'good.anchors.json'), JSON.stringify(anchors));
+  const before = readdirSync(folder).sort();
+  const { status, stdout } = spawnSync(process.execPath, [STEP, '--raw', fx.raw, '--parts', fx.parts, 'good'], {
+    encoding: 'utf8',
+    env,
+  });
+  assert.equal(status, 1, stdout);
+  assert.match(stdout, /FAIL {2}good {2}anchors:/);
+  assert.deepEqual(readdirSync(folder).sort(), before);
+  assert.equal(readFileSync(join(folder, 'kept.txt'), 'utf8'), 'stay\n');
 });

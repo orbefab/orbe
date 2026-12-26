@@ -69,6 +69,27 @@ fn detents(from: u64, n: u64, contact: Contacts) -> Vec<(u64, Contacts)> {
 }
 
 #[test]
+fn clockwise_closes_a_for_the_low_time_each_detent() {
+    let mut dev = knob(0);
+    assert_eq!(contacts(&dev), Contacts::Open);
+    assert!(run(&mut dev, 0.0, 10 * DETENT_PS).is_empty());
+    let from = 10 * DETENT_PS;
+    let stops = run(&mut dev, 3.0, 100 * DETENT_PS);
+    assert_eq!(stops, detents(from, 3, Contacts::A));
+    for pair in stops.chunks(2) {
+        assert_eq!(pair[1].0 - pair[0].0, LOW_PS);
+    }
+}
+
+#[test]
+fn counterclockwise_closes_b() {
+    let mut dev = knob(0);
+    run(&mut dev, 0.0, DETENT_PS);
+    let stops = run(&mut dev, -2.0, 100 * DETENT_PS);
+    assert_eq!(stops, detents(DETENT_PS, 2, Contacts::B));
+}
+
+#[test]
 fn a_target_far_ahead_queues_at_the_knobs_cadence() {
     // Ten detents asked at once take ten detent times, each a full close and open.
     let mut dev = knob(0);
@@ -122,4 +143,54 @@ fn the_knob_starts_on_its_initial_detent_and_rounds_a_fraction() {
         run(&mut dev, -0.5, 100 * DETENT_PS),
         detents(10 * DETENT_PS, 4, Contacts::B)
     );
+}
+
+#[test]
+fn a_run_split_at_any_limits_is_the_same_run() {
+    let script = [
+        (0.0, 2 * DETENT_PS),
+        (4.0, 3 * DETENT_PS + OPEN_PS + 7),
+        (-2.0, 3 * DETENT_PS + OPEN_PS + LOW_PS / 3),
+        (0.0, 20 * DETENT_PS),
+        (0.0, 21 * DETENT_PS),
+    ];
+    let mut whole = knob(0);
+    let mut stops = Vec::new();
+    for &(detents, until) in &script {
+        stops.extend(run(&mut whole, detents, until));
+    }
+    let mut split = knob(0);
+    let mut chunked = Vec::new();
+    let mut from = 0;
+    for &(detents, until) in &script {
+        let mut t = from;
+        while t < until {
+            t = (t + 3_333_333_337).min(until);
+            chunked.extend(run(&mut split, detents, t));
+        }
+        from = until;
+    }
+    assert_eq!(chunked, stops);
+    assert_eq!(split, whole);
+    // A then B, never both, and an open between any two closes.
+    let closes: Vec<Contacts> = stops
+        .iter()
+        .map(|&(_, c)| c)
+        .filter(|&c| c != Contacts::Open)
+        .collect();
+    assert_eq!(closes, [Contacts::A, Contacts::A, Contacts::B, Contacts::B]);
+    for pair in stops.windows(2) {
+        assert!(pair[0].1 == Contacts::Open || pair[1].1 == Contacts::Open);
+    }
+}
+
+#[test]
+fn a_detent_no_longer_than_its_low_time_is_refused() {
+    for detent_ps in [LOW_PS, LOW_PS - 1] {
+        let params = [
+            ("low_ps", Value::Int(LOW_PS as i64)),
+            ("detent_ps", Value::Int(detent_ps as i64)),
+        ];
+        assert!(DetentKnob::new(&Fields::new(&params)).is_err());
+    }
 }

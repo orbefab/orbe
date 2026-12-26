@@ -497,6 +497,20 @@ fn findings(dir: &Path) -> Vec<String> {
     }
 }
 
+#[test]
+fn a_block_names_an_id_the_catalog_lacks() {
+    let (_dir, block) = block_with(
+        r#"{ "format": 1, "parts": { "led1": { "type": "led-5mn" } } }"#,
+        &[],
+    );
+    assert_eq!(
+        findings(&block),
+        [
+            "part_missing: part `led-5mn` is not in the catalog this Block reads | the catalog has no part named `led-5mn`"
+        ]
+    );
+}
+
 /// A lock or copies beside a Block would not be read, so the reader says so.
 #[test]
 fn a_block_that_holds_a_lock_is_refused() {

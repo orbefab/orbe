@@ -424,3 +424,24 @@ fn set_up_down_drops_queued_auth_response() {
     let expected = row(ms(20.0), &format!(r#""dropped","sta":"{STA}""#));
     assert_eq!(dropped, [expected.as_str(), expected.as_str()]);
 }
+
+// Going down at the same timestamp as a Probe Request drops the queued Probe Response and
+// records a `dropped` row for it.
+#[test]
+fn set_up_down_drops_queued_probe_response() {
+    let script = Script::default()
+        .send(ms(20.0), hex(common::capture::PROBE_58))
+        .up(ms(20.0), false);
+    let air = run(script, ms(30.0), Security::Open);
+
+    assert!(air.sent().is_empty());
+    let dropped: Vec<&str> = air
+        .rows_seen()
+        .into_iter()
+        .filter(|r| r.contains(r#""event":"dropped""#))
+        .collect();
+    assert_eq!(
+        dropped,
+        [row(ms(20.0), &format!(r#""dropped","sta":"{STA}""#))]
+    );
+}

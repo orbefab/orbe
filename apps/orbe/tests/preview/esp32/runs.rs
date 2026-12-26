@@ -309,6 +309,34 @@ fn servos() -> TempDir {
     )
 }
 
+/// Each servo gets 50 pulses a second of the width its angle asks for, and turns there.
+#[test]
+fn two_servos_turn_to_their_angles() {
+    let mut session = Session::open(servos());
+    // `pan.write(90)` between 500 us and 2400 us, and `tilt.write(0)` between 1000 us and 2000 us,
+    // to the 20 us step of the library's 10-bit duty at 50 Hz.
+    for (pin, us) in [("GPIO18", 1450.0), ("GPIO19", 1000.0)] {
+        session.run(&format!("step --until @mcu.{pin} high --timeout 1s"));
+        let (period, high) = session.cycle(pin);
+        assert!(near(period as f64, 20e9, 2e7), "{pin}: {period} ps");
+        assert!(near(high as f64, us * 1e6, 2e7), "{pin}: {high} ps");
+    }
+    session.run(r#"step --until serial contains "done" --timeout 1s"#);
+    session.run("step 500ms");
+    let (period, high) = session.cycle("GPIO19");
+    assert!(near(period as f64, 20e9, 2e7), "{period} ps");
+    assert!(near(high as f64, 1700e6, 2e7), "{high} ps");
+    // `pan` turned from 90 degrees towards 180 until the sketch let go of it, and `tilt` stands
+    // where 1700 us puts it.
+    session.all(&[
+        "expect @pan.angle > 135deg",
+        "expect @pan.angle < 150deg",
+        "expect @tilt.angle > 113deg",
+        "expect @tilt.angle < 115deg",
+    ]);
+    session.run("expect no diagnostics");
+}
+
 fn strip() -> TempDir {
     board(
         "pixels",
@@ -610,10 +638,16 @@ fn servers() -> TempDir {
 }
 
 /// The chip's part follows its supply draw. It restarts once and joins the scene's WPA2
-/// network, and its sketch gets and posts over HTTP and HTTPS and hears the broker.
+/// network, and its sketch gets and posts over HTTP and HTTPS and hears the broker. The run is the
+/// same in uneven steps with a snapshot read after each.
 #[test]
 fn a_sketch_talks_to_the_scene_s_servers() {
-    let whole = seen(servers(), 4_450, BOOT * MS, &[50 * MS]);
+    let (whole, uneven) = std::thread::scope(|scope| {
+        let whole = scope.spawn(|| seen(servers(), 4_450, BOOT * MS, &[50 * MS]));
+        let uneven = [37 * MS + 13, 11 * MS, 1, 450 * US];
+        let uneven = scope.spawn(move || seen(servers(), 4_450, 13 * MS + 1, &uneven));
+        (whole.join().unwrap(), uneven.join().unwrap())
+    });
     for line in [
         "rst:0xc (SW_CPU_RESET)",
         "ip 192.168.1.100",
@@ -627,4 +661,5 @@ fn a_sketch_talks_to_the_scene_s_servers() {
     ] {
         assert!(whole.0.contains(line), "no {line}: {}", whole.0);
     }
+    assert_eq!(uneven, whole);
 }

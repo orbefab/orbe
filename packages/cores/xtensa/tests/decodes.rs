@@ -60,6 +60,11 @@ impl Memory {
         }
     }
 
+    fn remap(&mut self, bank: usize) {
+        self.bank = bank;
+        self.moved();
+    }
+
     fn fault_fetch(&mut self, addr: u32) {
         self.fetch_fault = Some(addr);
         self.moved();
@@ -180,6 +185,66 @@ fn a_store_over_a_cached_op_runs_the_new_op() {
     }
 }
 
+/// The same store, aimed at the data-bus alias of the instruction window. The fetch address
+/// and the store address differ, and they name one byte.
+#[test]
+fn a_store_through_the_dram_alias_reaches_the_fetch() {
+    says("1b33", CODE, "addi.n\ta3, a3, 1");
+    says("2b33", CODE, "addi.n\ta3, a3, 2");
+    for mut bus in Memory::both("1b335906") {
+        let alias = CODE + 0x200;
+        bus.alias = Some(alias);
+        let mut core = core_at::<Esp32s3>(CODE);
+        core.set_a(5, u32::from_le_bytes([0x2b, 0x33, 0x59, 0x06]));
+        core.set_a(6, alias);
+        assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+        assert_eq!(core.a(3), 1);
+        assert_eq!(again(&mut core, &mut bus), Stop::Bus);
+        assert_eq!(
+            core.a(3),
+            3,
+            "the store through the alias replaced the cached addi.n"
+        );
+    }
+}
+
+/// The other core stores over an op this core has cached. Each core keeps its own table, and
+/// shares the memory. The first core's `addi.n` is followed by a jump out of memory, and the
+/// second core's store at `CODE + 0x108` runs through the alias.
+#[test]
+fn a_store_by_the_other_core_reaches_this_one() {
+    says("861e00", CODE + 2, "j\t0x40100080");
+    for mut bus in Memory::both("1b33861e00") {
+        bus.alias = Some(CODE + 0x100);
+        bus.banks[0].extend(bytes("5906"));
+        let mut pro = core_at::<Esp32s3>(CODE);
+        assert_eq!(pro.run_until(&mut bus, LIMIT), Stop::Bus);
+        assert_eq!((pro.a(3), pro.pc()), (1, CODE + 0x80));
+        let mut app = core_at::<Esp32s3>(CODE + 0x108);
+        app.set_a(5, u32::from_le_bytes([0x2b, 0x33, 0x86, 0x1e]));
+        app.set_a(6, CODE);
+        assert_eq!(app.run_until(&mut bus, LIMIT), Stop::Bus);
+        assert_eq!(again(&mut pro, &mut bus), Stop::Bus);
+        assert_eq!((pro.a(3), pro.pc()), (3, CODE + 0x80));
+    }
+}
+
+/// The fetch reads other bytes at the same PC, as after an MMU remap, here a three-byte op
+/// where a two-byte one was.
+#[test]
+fn a_remap_under_a_cached_pc_runs_what_the_fetch_reads() {
+    says("32c305", CODE, "addi\ta3, a3, 5");
+    for mut bus in Memory::both("1b330000") {
+        bus.banks.push(bytes("32c30500"));
+        let mut core = core_at::<Esp32s3>(CODE);
+        assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+        assert_eq!(core.a(3), 1);
+        bus.remap(1);
+        assert_eq!(again(&mut core, &mut bus), Stop::Bus);
+        assert_eq!(core.a(3), 6);
+    }
+}
+
 /// An op that runs into the next word is keyed by the bytes of both words.
 #[test]
 fn a_change_in_the_second_word_of_an_op_misses() {
@@ -211,6 +276,21 @@ fn the_same_jump_at_two_pcs_goes_to_two_targets() {
     }
 }
 
+/// A cached op whose bytes become `ill` raises the exception on the next pass.
+#[test]
+fn a_cached_op_overwritten_with_ill_raises_it() {
+    for mut bus in Memory::both("1b330000") {
+        let mut core = core_at::<Esp32s3>(CODE);
+        core.set_special(Sr::Ps, WOE);
+        assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+        bus.poke(CODE, "000000");
+        core.set_pc(CODE);
+        core.run_until(&mut bus, Cycle(core.cycle().0 + 1));
+        assert_eq!(core.special(Sr::ExcCause), Cause::IllegalInstruction as u32);
+        assert_eq!(core.special(Sr::Epc1), CODE);
+    }
+}
+
 /// `000100` is not an instruction. Both fetches raise, and a table that kept the word would run it.
 #[test]
 fn an_undefined_word_stays_illegal() {
@@ -224,6 +304,57 @@ fn an_undefined_word_stays_illegal() {
             assert_eq!(core.special(Sr::ExcCause), Cause::IllegalInstruction as u32);
             assert_eq!(core.special(Sr::Epc1), CODE);
         }
+    }
+}
+
+/// `LBEG`, `LEND` and `LCOUNT` are not part of a decode, so a cached loop body runs each
+/// count the loop op sets.
+#[test]
+fn a_cached_loop_body_runs_each_new_count() {
+    for mut bus in Memory::both("7682011b333df0") {
+        let mut core = core_at::<Esp32s3>(CODE);
+        core.set_special(Sr::Ps, WOE);
+        for count in [5, 2, 7] {
+            core.set_a(2, count);
+            core.set_a(3, 0);
+            assert_eq!(again(&mut core, &mut bus), Stop::Bus);
+            assert_eq!((core.a(3), core.special(Sr::Lcount)), (count, 0));
+        }
+    }
+}
+
+/// The window check reads `WindowStart` when the op runs, so a cached op that reaches `a8`
+/// spills once a frame above is live.
+#[test]
+fn a_cached_op_still_checks_the_window() {
+    says("82c801", CODE, "addi\ta8, a8, 1");
+    for mut bus in Memory::both("82c801") {
+        let mut core = core_at::<Esp32s3>(CODE);
+        core.set_special(Sr::Ps, WOE);
+        assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+        assert_eq!(core.a(8), 1);
+        core.set_special(Sr::WindowStart, 0b11);
+        core.set_pc(CODE);
+        core.run_until(&mut bus, Cycle(core.cycle().0 + 1));
+        assert_eq!(core.special(Sr::Epc1), CODE, "the overflow was taken");
+        assert_eq!(core.special(Sr::WindowBase), 1, "at the spilled frame");
+    }
+}
+
+/// A clone starts with an empty table. Equality of two cores does not read the table, so this
+/// checks the bytes each copy runs after a store.
+#[test]
+fn a_clone_runs_what_memory_holds_now() {
+    for mut bus in Memory::both("1b330000") {
+        let mut core = core_at::<Esp32s3>(CODE);
+        assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+        let mut copy = core.clone();
+        bus.poke(CODE, "2b33");
+        assert_eq!(again(&mut copy, &mut bus), Stop::Bus);
+        assert_eq!(copy.a(3), 3);
+        bus.poke(CODE, "3b33");
+        assert_eq!(again(&mut core, &mut bus), Stop::Bus);
+        assert_eq!(core.a(3), 4);
     }
 }
 
@@ -274,6 +405,22 @@ fn a_kept_op_runs_without_a_fetch_while_the_version_holds() {
     bus.moved();
     assert_eq!(again(&mut core, &mut bus), Stop::Bus);
     assert_eq!(core.a(3), 4, "the fetched addi.n a3, a3, 2 ran");
+}
+
+/// A kept op stops where its fetch would have, before it runs and with no cycle charged.
+#[test]
+fn a_held_fetch_stops_before_a_kept_op() {
+    let [_, mut bus] = Memory::both("1b330000");
+    let mut core = core_at::<Esp32s3>(CODE);
+    assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+    bus.held = true;
+    core.set_pc(CODE);
+    let cycle = core.cycle();
+    assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+    assert_eq!((core.a(3), core.pc(), core.cycle()), (1, CODE, cycle));
+    bus.held = false;
+    assert_eq!(core.run_until(&mut bus, LIMIT), Stop::Bus);
+    assert_eq!(core.a(3), 2);
 }
 
 /// One `u32` is the fetched-byte key. A length of 0 is the empty slot, and a length above 4

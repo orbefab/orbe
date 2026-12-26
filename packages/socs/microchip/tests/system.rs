@@ -6,7 +6,9 @@
 use crate::common;
 use common::Instructions;
 
-use common::{TCCR0B, TCNT0, TIFR0, TIFR2, UCSR0B, UDR0, in_io, ldi, out, read_reg, sbi, sts};
+use common::{
+    TCCR0B, TCNT0, TIFR0, TIFR2, UCSR0B, UDR0, in_io, ldi, out, read_reg, sbi, spin, sts,
+};
 use orbe_microchip::{Channel, Cpu, FuseBytes, Level, ResetKind};
 
 const EEARL: u16 = 0x0041;
@@ -414,6 +416,23 @@ fn each_reset_sets_its_mcusr_flag_and_keeps_the_others() {
     assert!(cpu.eeprom().iter().all(|b| *b == 0xFF));
 }
 
+#[test]
+fn startup_timeout_follows_the_crystal_fuses() {
+    // Table 9-4, CKSEL0 = 1, SUT = 11: the 16K CK start-up, and 14 CK + 65 ms more from
+    // reset (§9.2.2). 65 ms at 16 MHz is 1_040_000. Power-down wake is the 16K CK alone.
+    let mut cpu = fresh();
+    let delay = crystal_reset_delay();
+    assert_eq!(delay, 16_384 + 14 + 1_040_000);
+    orbe_microchip::test_hooks::reset_cpu(&mut cpu, orbe_microchip::ResetKind::External);
+    let at = cpu.cycles();
+    cpu.load_words(&[0x0000]);
+    cpu.run_until(at + delay - 1);
+    assert_eq!(cpu.pc(), 0, "still in the time-out");
+    cpu.run_until(at + delay + 1);
+    assert_eq!(cpu.cycles(), at + delay + 1, "the NOP retired");
+    assert_eq!(cpu.pc(), 1);
+}
+
 /// §11.4. A held `RESET` keeps the chip stopped. Release starts the
 /// time-out, then the reset vector is fetched with `EXTRF` set.
 #[test]
@@ -432,6 +451,26 @@ fn a_held_reset_pin_stops_the_chip_until_release() {
     cpu.run_until(1_000 + delay + 1);
     assert_eq!(cpu.pc(), 1);
     assert_eq!(cpu.peek(MCUSR) & EXTRF, EXTRF);
+}
+
+#[test]
+fn a_clone_runs_the_same_as_its_source() {
+    let mut cpu = fresh();
+    cpu.poke(0x2A, 1 << 6);
+    cpu.poke(0x47, 9);
+    cpu.poke(0x44, 0x42);
+    cpu.poke(TCCR0B, 0x01);
+    cpu.load_words(&[spin()]);
+    cpu.run_until(100);
+    let mut copy = cpu.clone();
+    cpu.run_until(1_000);
+    copy.run_until(1_000);
+    let source: Vec<_> = std::iter::from_fn(|| cpu.take_pin()).collect();
+    let cloned: Vec<_> = std::iter::from_fn(|| copy.take_pin()).collect();
+    assert!(source.len() > 80, "OC0A toggles every 10 cycles");
+    assert_eq!(source, cloned);
+    assert_eq!(cpu.cycles(), copy.cycles());
+    assert_eq!(cpu.peek(TCNT0), copy.peek(TCNT0));
 }
 
 #[test]
@@ -582,6 +621,16 @@ fn noise_reduction_starts_the_adc_and_edge_int_ignores_a_stopped_clock() {
 }
 
 #[test]
+fn a_bods_poke_closes_after_four_cycles() {
+    // §10.11.2. Both bits set opens a four-cycle window, then both read 0.
+    let mut cpu = fresh();
+    cpu.poke(MCUCR, 0x60);
+    cpu.load_words(&[0x0000; 10]);
+    cpu.insns(10);
+    assert_eq!(cpu.peek(MCUCR) & 0x60, 0);
+}
+
+#[test]
 fn noise_reduction_stops_clk_io() {
     // Table 10-1. ADC noise reduction stops clkI/O. Timer0 at /1 does not count.
     let mut cpu = fresh();
@@ -725,6 +774,31 @@ fn clkpr_window_and_division_scale_wall_time() {
 }
 
 #[test]
+fn crystal_fuses_decode_and_the_image_still_starts_at_zero() {
+    // 0xFF / 0xDA / 0xFD. BOOTRST points at 0x3C00 (Table 27-13,
+    // BOOTSZ = 01). The bootloader is not modeled.
+    let cpu = fresh();
+    assert_eq!(
+        cpu.fuses(),
+        FuseBytes {
+            low: 0xFF,
+            high: 0xDA,
+            extended: 0xFD
+        }
+    );
+    assert_eq!(cpu.boot_word(), 0x3C00);
+    assert_eq!(cpu.clock_div(), 1, "CKDIV8 is unprogrammed");
+    assert_eq!(cpu.pc(), 0);
+    cpu_fetch_zero(cpu);
+}
+
+fn cpu_fetch_zero(mut cpu: Cpu) {
+    cpu.load_words(&[0x0000]);
+    cpu.step();
+    assert_eq!(cpu.pc(), 1, "the image starts at word 0");
+}
+
+#[test]
 fn stepped_and_scheduled_sleep_agree_on_the_watchdog() {
     // Differential, plus the Table 11-2 anchor above. A fast oscillator keeps
     // the stepped run short. Both paths must land on the same cycle.
@@ -772,6 +846,27 @@ fn standby_keeps_the_prescaler_phase() {
     // Clocks resume at 2054. Eight entry cycles later the frozen phase has
     // seen io-time 69, and 69/64 is one tick.
     assert_eq!(cpu.peek(TCNT0), 1);
+}
+
+#[test]
+fn reset_releases_a_driven_pin() {
+    // §11.1. The ports return to their reset state on the reset cycle.
+    let mut cpu = fresh();
+    cpu.load_words(&[sbi(0x04, 5), sbi(0x05, 5), 0xCFFF]);
+    cpu.run_until(6);
+    let mut saw_high = false;
+    while let Some(report) = cpu.take_pin() {
+        if report.pin == 5 && report.level == Level::High {
+            saw_high = true;
+        }
+    }
+    assert!(saw_high, "PORTB5 was driven");
+    let at = cpu.cycles();
+    orbe_microchip::test_hooks::reset_cpu(&mut cpu, orbe_microchip::ResetKind::External);
+    let report = cpu.take_pin().expect("reset reports the released pin");
+    assert_eq!(report.pin, 5);
+    assert_eq!(report.level, Level::Released);
+    assert_eq!(report.cycle, at);
 }
 
 #[test]

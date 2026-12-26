@@ -76,6 +76,24 @@ fn looping(ps: u32, enabled: u32) -> Core<Esp32s3> {
     core
 }
 
+/// A `CCOMPARE0` match falls inside a straight run, which ends at the match's cycle, so the
+/// interrupt is taken before the same op on the same cycle.
+#[test]
+fn a_timer_match_inside_a_run_is_taken_on_its_cycle() {
+    for at in [700, 701, 702, 703, 5_000] {
+        let mut core = looping(WOE, TIMER0);
+        core.set_special(Sr::Ccompare0, at);
+        let ran = same(&core, flat(LOOP), 0..0, true);
+        assert_eq!(ran.stop, Stop::Bus, "the vector lies outside the code");
+        assert_eq!(ran.core.pc(), KERNEL);
+        let start = ran.core.cycle().0 - 4;
+        assert!(
+            (u64::from(at)..u64::from(at) + 4).contains(&start),
+            "taken at {start}"
+        );
+    }
+}
+
 /// A line that rises at the bus's next event inside a straight run is read on the first step at
 /// or after that cycle.
 #[test]
@@ -322,6 +340,31 @@ fn a_store_that_can_move_the_lines_ends_the_run() {
     let ran = same(&core, || Gate::new(code, Effect::Hold), 0..0, false);
     assert_eq!(ran.stop, Stop::Bus);
     assert_eq!(ran.core.pc(), at);
+}
+
+/// `addi a3, a3, 1` sits word-aligned at `CODE + 8`. Each of six passes stores `a5` to RAM,
+/// except the third, which stores it over that word from inside a straight run, so the op
+/// there becomes `addi a3, a3, 16`. The store moves the code version, so the run stops finding
+/// kept ops. The fourth pass runs the new op from a fetch, and the last two from its decode.
+///
+/// ```text
+///     movi a7, 0; movi a2, 0; mov.n a2, a2
+/// 2:  addi a3, a3, 1; addi a9, a9, -1; mov.n a6, a11; moveqz a6, a10, a9; s32i a5, a6, 0
+///     addi a7, a7, 1; blti a7, 6, 2b
+/// 1:  j 1b
+/// ```
+#[test]
+fn a_store_over_a_kept_op_runs_the_new_op() {
+    let code = "72a00022a0002d0232c30192c9ff6d0b906a8352660072c701a667eb06ffff";
+    let mut core = looping(WOE, 0);
+    core.set_a(5, 0x9210_c332);
+    core.set_a(9, 3);
+    core.set_a(10, CODE + 8);
+    core.set_a(11, RAM);
+    let make = || Gate::new(code, Effect::Line);
+    let ran = same(&core, make, CODE..CODE + 4096, true);
+    assert_eq!(ran.core.a(3), 3 + 3 * 16);
+    assert_eq!(ran.core.pc(), CODE + 0x1c);
 }
 
 /// While `ICOUNT` counts, every op is a full step, and the debug exception lands on the same op.

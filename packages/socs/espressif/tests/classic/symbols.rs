@@ -157,6 +157,7 @@ fn whole(name: &str, pads: &[u8], inputs: &[Input], ms: u64) -> usize {
 fn a_send_told_whole_has_the_levels_of_its_edges() {
     std::thread::scope(|scope| {
         scope.spawn(|| assert_eq!(whole("pixels", &[4, 18], &[], 200), 4));
+        scope.spawn(|| assert_eq!(whole("fastled", &[18], &[], 200), 2));
         scope.spawn(|| assert_eq!(whole("symbols", &[18], &runs(), 400), 3));
     });
 }

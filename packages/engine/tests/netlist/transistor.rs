@@ -1,5 +1,7 @@
-use orbe_engine::netlist::{self, Model};
-use orbe_engine::semiconductor::{Nmos, Pmos};
+use orbe_engine::netlist::{self, Model, RatingKind};
+use orbe_engine::semiconductor::{Nmos, Npn, Pmos, Pnp};
+
+use orbe_engine::name::Quantity;
 
 /// Every field the `npn` and `pnp` kinds take, with its unit and a value that parses.
 const FIELDS: [(&str, &str, f64); 11] = [
@@ -67,6 +69,68 @@ fn rejected(json: &str) -> Vec<(String, String, String)> {
             )
         })
         .collect()
+}
+
+#[test]
+fn an_npn_keeps_every_field_and_rates_ic_and_p() {
+    let netlist = netlist::parse(transistor("npn", None).as_bytes()).unwrap();
+    let (_, part) = netlist.parts().next().unwrap();
+    let Model::Npn(Npn(bjt)) = &part.model else {
+        panic!("{:?}", part.model);
+    };
+    let got = [
+        &bjt.saturation_current,
+        &bjt.forward_beta,
+        &bjt.reverse_beta,
+        &bjt.forward_emission,
+        &bjt.reverse_emission,
+        &bjt.early_voltage,
+        &bjt.base_resistance,
+        &bjt.collector_resistance,
+        &bjt.emitter_resistance,
+        &bjt.base_emitter_capacitance,
+        &bjt.base_collector_capacitance,
+    ]
+    .map(|value| value.si.get());
+    assert_eq!(got, FIELDS.map(|(_, _, value)| value));
+    assert_eq!(part.model.pin_names(), ["collector", "base", "emitter"]);
+    assert_eq!(
+        part.model.quantities(),
+        [Quantity::Ib, Quantity::Ic, Quantity::P]
+    );
+    let ratings: Vec<_> = part
+        .model
+        .ratings()
+        .into_iter()
+        .map(|(kind, quantity, value)| (kind, quantity, value.si.get()))
+        .collect();
+    assert_eq!(
+        ratings,
+        [
+            (RatingKind::Current, Quantity::Ic, 0.2),
+            (RatingKind::Power, Quantity::P, 0.625)
+        ]
+    );
+}
+
+#[test]
+fn a_pnp_takes_the_same_fields_as_an_npn() {
+    let npn = netlist::parse(transistor("npn", None).as_bytes()).unwrap();
+    let pnp = netlist::parse(transistor("pnp", None).as_bytes()).unwrap();
+    let (Model::Npn(Npn(n)), Model::Pnp(Pnp(p))) = (
+        &npn.parts().next().unwrap().1.model,
+        &pnp.parts().next().unwrap().1.model,
+    ) else {
+        panic!("not an npn and a pnp");
+    };
+    assert_eq!(n, p);
+    for (field, _, _) in FIELDS {
+        assert_eq!(
+            rejected(&transistor("pnp", Some((field, "mA", "1.0")))),
+            rejected(&transistor("npn", Some((field, "mA", "1.0")))),
+            "{field}"
+        );
+    }
 }
 
 #[test]
@@ -172,6 +236,59 @@ fn mosfet(kind: &str, changed: Option<(&str, &str, &str)>) -> String {
     }}"#,
         fields.join(",\n          ")
     )
+}
+
+#[test]
+fn an_nmos_keeps_every_field_and_rates_id_and_p() {
+    let netlist = netlist::parse(mosfet("nmos", None).as_bytes()).unwrap();
+    let (_, part) = netlist.parts().next().unwrap();
+    let Model::Nmos(Nmos(mosfet)) = &part.model else {
+        panic!("{:?}", part.model);
+    };
+    let got = [
+        mosfet.transconductance_parameter.si.get(),
+        mosfet.threshold_voltage.si.get(),
+        mosfet.channel_length_modulation.si.get(),
+        mosfet.gate_source_capacitance.si.get(),
+        mosfet.gate_drain_capacitance.si.get(),
+        mosfet.drain_source_capacitance.si.get(),
+    ];
+    assert_eq!(got, MOS_FIELDS.map(|(_, _, value)| value));
+    assert_eq!(part.model.pin_names(), ["drain", "gate", "source"]);
+    assert_eq!(part.model.quantities(), [Quantity::Id, Quantity::P]);
+    let ratings: Vec<_> = part
+        .model
+        .ratings()
+        .into_iter()
+        .map(|(kind, quantity, value)| (kind, quantity, value.si.get()))
+        .collect();
+    assert_eq!(
+        ratings,
+        [
+            (RatingKind::Current, Quantity::Id, 0.2),
+            (RatingKind::Power, Quantity::P, 0.35)
+        ]
+    );
+}
+
+#[test]
+fn a_pmos_takes_the_same_fields_as_an_nmos() {
+    let nmos = netlist::parse(mosfet("nmos", None).as_bytes()).unwrap();
+    let pmos = netlist::parse(mosfet("pmos", None).as_bytes()).unwrap();
+    let (Model::Nmos(Nmos(n)), Model::Pmos(Pmos(p))) = (
+        &nmos.parts().next().unwrap().1.model,
+        &pmos.parts().next().unwrap().1.model,
+    ) else {
+        panic!("not an nmos and a pmos");
+    };
+    assert_eq!(n, p);
+    for (field, _, _) in MOS_FIELDS {
+        assert_eq!(
+            rejected(&mosfet("pmos", Some((field, "mA", "1.0")))),
+            rejected(&mosfet("nmos", Some((field, "mA", "1.0")))),
+            "{field}"
+        );
+    }
 }
 
 #[test]

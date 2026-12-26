@@ -187,6 +187,25 @@ fn hash(bytes: &[u8]) -> String {
     crate::link::hash(bytes)
 }
 
+/// The receiver comes first in part order, `zeta` after it and `alpha` last. Both send at T0.
+/// At the one landing there the receiver takes both, by name, both senders are committed at
+/// T0, and every record cursor is T0.
+#[test]
+fn a_receiver_ahead_of_both_senders_takes_both_at_their_landing() {
+    let netlist = netlist();
+    let chips = vec![receiver(&netlist), zeta(&netlist), alpha(&netlist)];
+    let mut session = open(&netlist, chips, BUDGET);
+    session.advance_to(Time::from_ps(T0));
+    assert_eq!(taken(&session, 0), expected()[..2]);
+    let t0 = Time::from_ps(T0);
+    for k in [1, 2] {
+        let sender = script_core(&session, k);
+        assert_eq!(sender.now(), t0, "sender {k} is committed at T0");
+        assert!(sender.records().is_empty(), "sender {k} holds no record");
+    }
+    assert_eq!(session.actives.record_cursors(), [t0; 3]);
+}
+
 /// A driver flips `x`, which every script watches, 300 ps before each send, and each chunk ends
 /// on the step about to land, so every core is kept at every landing. A sender that ran on to
 /// its send is run again from its last commit to the flip, and sends again later. Each record

@@ -40,6 +40,24 @@ fn pot(resistance: &str, position: &str) -> String {
 }
 
 #[test]
+fn a_potentiometer_parses_its_pins_resistance_and_position() {
+    let netlist = netlist::parse(pot("10000.0", "0.3").as_bytes()).unwrap();
+    let (_, part) = netlist.parts().next().unwrap();
+    let Model::Potentiometer(pot) = &part.model else {
+        panic!("{:?}", part.model);
+    };
+    assert_eq!(part.model.pin_names(), ["a", "wiper", "b"]);
+    assert!(part.model.ratings().is_empty());
+    assert!(part.model.next_change_after(Time::ZERO).is_none());
+    assert_eq!(netlist.net_name(pot.pins[0]).as_str(), "top");
+    assert_eq!(netlist.net_name(pot.pins[1]).as_str(), "mid");
+    assert_eq!(netlist.net_name(pot.pins[2]).as_str(), "gnd");
+    assert_eq!(pot.resistance.si.get(), 10000.0);
+    assert!(pot.position.events().is_empty());
+    assert_eq!(pot.position.initial().si.get(), 0.3);
+}
+
+#[test]
 fn resistance_follows_the_resistor_rules_and_its_unit() {
     assert_eq!(
         errors(&pot("0", "0.3")),
@@ -95,6 +113,41 @@ fn position_is_an_open_fraction_in_unit_1() {
 }
 
 #[test]
+fn pins_are_exactly_a_wiper_and_b_and_every_field_is_required() {
+    assert_eq!(
+        errors(&document(
+            r#""pins": { "a": "top", "b": "gnd" },
+            "resistance": { "value": 10000.0, "unit": "ohm" },
+            "position": { "value": 0.3, "unit": "1" }"#
+        )),
+        [r##""netlist.pins" ["#rv1"] {"missing":["wiper"],"unexpected":[]}"##]
+    );
+    assert_eq!(
+        errors(&document(
+            r#""pins": { "a": "top", "wiper": "mid", "b": "gnd", "c": "top" },
+            "resistance": { "value": 10000.0, "unit": "ohm" },
+            "position": { "value": 0.3, "unit": "1" }"#
+        )),
+        [r##""netlist.pins" ["#rv1"] {"missing":[],"unexpected":["c"]}"##]
+    );
+    for body in [
+        r#""pins": { "a": "top", "wiper": "mid", "b": "gnd" },
+          "resistance": { "value": 10000.0, "unit": "ohm" }"#,
+        r#""pins": { "a": "top", "wiper": "mid", "b": "gnd" },
+          "resistance": { "value": 10000.0, "unit": "ohm" },
+          "position": { "value": 0.3, "unit": "1" },
+          "ratings": { "power": null }"#,
+    ] {
+        let found = errors(&document(body));
+        assert_eq!(found.len(), 1, "{body} {found:?}");
+        assert!(
+            found[0].starts_with(r#""netlist.syntax""#),
+            "{body} {found:?}"
+        );
+    }
+}
+
+#[test]
 fn each_leg_uses_the_resistor_rule_on_field_resistance() {
     let tiny = netlist::parse(pot("1.0", "1e-320").as_bytes()).unwrap_err();
     assert_eq!(tiny.len(), 1, "{tiny:?}");
@@ -124,6 +177,37 @@ fn level_event(t_ps: &str, number: &str, unit: &str) -> String {
 
 fn pot_position(resistance: &str, position: &str) -> String {
     document(&fields(&value(resistance, "ohm"), position))
+}
+
+#[test]
+fn a_steps_position_moves_at_each_event_and_an_empty_list_stays_put() {
+    let moving = pot_position(
+        "10000.0",
+        &steps_position("0.25", &level_event("5000", "0.75", "1")),
+    );
+    let netlist = netlist::parse(moving.as_bytes()).unwrap();
+    let (_, part) = netlist.parts().next().unwrap();
+    let Model::Potentiometer(pot) = &part.model else {
+        panic!("{:?}", part.model);
+    };
+    assert_eq!(pot.position.initial().si.get(), 0.25);
+    assert_eq!(pot.position.events().len(), 1);
+    assert_eq!(pot.position.events()[0].at, Time::from_ps(5_000));
+    assert_eq!(pot.position.events()[0].to.si.get(), 0.75);
+    assert_eq!(
+        part.model.next_change_after(Time::ZERO),
+        Some(Time::from_ps(5_000))
+    );
+
+    let fixed = pot_position("10000.0", &steps_position("0.3", ""));
+    let netlist = netlist::parse(fixed.as_bytes()).unwrap();
+    let (_, part) = netlist.parts().next().unwrap();
+    let Model::Potentiometer(pot) = &part.model else {
+        panic!("{:?}", part.model);
+    };
+    assert!(pot.position.events().is_empty());
+    assert_eq!(pot.position.initial().si.get(), 0.3);
+    assert!(part.model.next_change_after(Time::ZERO).is_none());
 }
 
 #[test]
@@ -310,4 +394,49 @@ fn a_steps_level_leg_uses_the_resistor_rule_on_field_resistance() {
         errors(&pot_position("1e-10", &tiny)),
         [r##""netlist.value" ["#rv1"] {"field":"resistance","rule":"positive","value":0.0}"##]
     );
+}
+
+#[test]
+fn a_step_or_pulse_position_is_a_syntax_error() {
+    let level = value("0.3", "1");
+    let cases = [
+        (
+            format!(
+                r#"{{ "kind": "step", "initial": {level}, "final": {level}, "at_ps": 2000 }}"#,
+                level = level,
+            ),
+            "unknown variant `step`",
+        ),
+        (
+            format!(
+                r#"{{ "kind": "pulse", "initial": {level}, "pulsed": {level}, "delay_ps": 2000, "width_ps": 2000, "period_ps": 5000 }}"#,
+                level = level,
+            ),
+            "unknown variant `pulse`",
+        ),
+        (
+            format!(
+                r#"{{ "value": 0.3, "kind": "steps", "initial": {level}, "events": [] }}"#,
+                level = level,
+            ),
+            "unknown field `value`",
+        ),
+        (
+            steps_position(
+                "0.3",
+                r#"{ "t_ps": 2000.5, "level": { "value": 0.4, "unit": "1" } }"#,
+            ),
+            "invalid type: floating point `2000.5`",
+        ),
+    ];
+    for (position, detail) in cases {
+        let found = netlist::parse(pot_position("10000.0", &position).as_bytes()).unwrap_err();
+        let [diagnostic] = found.as_slice() else {
+            panic!("{position} {found:?}");
+        };
+        let doc = serde_json::to_value(diagnostic).unwrap();
+        assert_eq!(doc["code"], "netlist.syntax", "{position}");
+        let found = doc["data"]["detail"].as_str().unwrap();
+        assert!(found.contains(detail), "{found} lacks {detail}");
+    }
 }

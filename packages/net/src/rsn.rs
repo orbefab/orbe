@@ -229,4 +229,54 @@ pub(crate) fn increment(counter: &mut [u8; 32]) {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use super::*;
+
+    // IEEE 802.11-2020 J.4.2: passphrase "password", SSID "IEEE".
+    #[test]
+    fn the_pmk_of_a_passphrase_is_the_standard_s() {
+        let want = "f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e";
+        let got: String = pmk(b"password", b"IEEE")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_counter_carries() {
+        let mut counter = [0; 32];
+        counter[30] = 0x12;
+        counter[31] = 0xff;
+        increment(&mut counter);
+        assert_eq!(counter[30..], [0x13, 0]);
+        let mut all = [0xff; 32];
+        increment(&mut all);
+        assert_eq!(all, [0; 32]);
+    }
+
+    #[test]
+    fn message_3_pads_its_key_data_and_checks_under_its_own_mic() {
+        let ptk = Ptk {
+            kck: [1; 16],
+            kek: [2; 16],
+            tk: [3; 16],
+        };
+        let group = Group {
+            rsne: &crate::element::RSN_PSK,
+            gtk: &[9; 16],
+            index: 1,
+            pn: 0x0102,
+        };
+        let msdu = message_3(&ptk, 5, &[7; 32], [0; 16], &group);
+        let key = Key::parse(&msdu[8..]).unwrap();
+        assert!(key.mic_ok(&ptk.kck));
+        assert!(!key.mic_ok(&ptk.tk));
+        assert_eq!(key.replay, 5);
+        let plain = key_wrap::unwrap(&ptk.kek, key.data).unwrap();
+        // RSNE 22, GTK KDE 24, then 0xdd and a zero to 48.
+        assert_eq!(plain.len(), 48);
+        assert_eq!(plain[46..], [0xdd, 0]);
+        assert_eq!(plain[22..30], [0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0]);
+    }
+}

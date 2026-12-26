@@ -13,6 +13,11 @@ autotests = false
 name = "suite"
 path = "tests/main.rs"
 
+[features]
+# Tests only: expose `orbe-engine/test-live` through `orbe` so headed viewer checks can run a
+# format-8 test fixture without wiring any production part.
+test-live = ["orbe-engine/test-live"]
+
 [dependencies]
 orbe-scene.workspace = true
 orbe-engine.workspace = true

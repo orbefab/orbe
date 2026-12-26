@@ -411,6 +411,25 @@ fn image_file(part: &Name, format: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn has_glass_names_each_kind_with_a_glass_and_no_other() {
+        for kind in [
+            "st77916",
+            "st7789",
+            "ili9341",
+            "gc9a01",
+            "ssd1306",
+            "sh1106",
+            "hd44780_i2c",
+            "hd44780",
+            "max7219",
+        ] {
+            assert!(has_glass(kind), "{kind}");
+        }
+        assert!(!has_glass("resistor"));
+        assert!(!has_glass("dc_motor"));
+    }
+
     fn panel() -> Panel {
         Panel {
             kind: "st77916",
@@ -455,6 +474,34 @@ mod tests {
         assert_eq!(backlight_pin("gc9a01"), Some("BL"));
         assert_eq!(light(&oled(), Some(false)), 1.0);
         assert_eq!(backlight_pin("ssd1306"), None);
+    }
+
+    #[test]
+    fn a_row_is_its_window_bytes_and_hash() {
+        let mut hash = orbe_model::Sha256::new();
+        hash.update(b"a");
+        hash.update(b"bc");
+        let rows = vec![Rectangle {
+            at: Time::from_ps(500),
+            part: 0,
+            x0: 0,
+            y0: 0,
+            x1: 1,
+            y1: 0,
+            bytes: 3,
+            hash: hash.finish()[..8].try_into().unwrap(),
+        }];
+        let displays = Displays::new(
+            vec![(Name::new("lcd1").unwrap(), panel(), b"abc".to_vec())],
+            rows,
+        );
+        assert_eq!(
+            String::from_utf8(displays.csv()).unwrap(),
+            format!(
+                "t_ps,part,x0,y0,x1,y1,bytes,hash\n500,lcd1,0,0,1,0,3,{}\n",
+                crate::link::hash(b"abc")
+            )
+        );
     }
 
     /// A 128 by 64 `ssd1306` panel with the settings Adafruit SSD1306 leaves.
@@ -515,6 +562,28 @@ mod tests {
             assert!(!has_lit(kind, &[0, 128, 255, 255]), "{kind} backlit blue");
             assert!(has_lit(kind, &[128, 128, 128, 255]), "{kind} lit dot");
         }
+    }
+
+    /// Each red and blue value of 5 bits and each green value of 6 bits widens to within one of
+    /// its exact share of 255, from 0 to 255, rising with the value. Half scale pins the rule.
+    #[test]
+    fn each_channel_widens_by_bit_replication() {
+        let widened = |channel: usize, full: u16, shift: u16| -> Vec<u8> {
+            (0..=full).map(|v| widen(v << shift)[channel]).collect()
+        };
+        for (channel, full, shift) in [(0, 31, 11), (1, 63, 5), (2, 31, 0)] {
+            let values = widened(channel, full, shift);
+            assert_eq!((values[0], values[usize::from(full)]), (0, 255));
+            assert!(values.windows(2).all(|pair| pair[0] < pair[1]));
+            for (v, &got) in values.iter().enumerate() {
+                let exact = v as f64 * 255.0 / f64::from(full);
+                assert!(
+                    (f64::from(got) - exact).abs() < 1.0,
+                    "{channel}: {v} gave {got}"
+                );
+            }
+        }
+        assert_eq!(widen(0x8410), [0x84, 0x82, 0x84]);
     }
 
     #[test]

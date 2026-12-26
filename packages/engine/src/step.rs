@@ -188,4 +188,14 @@ mod tests {
         }
         assert_eq!((tried, attempts), (1, 10));
     }
+
+    #[test]
+    fn clip_lands_on_the_next_breakpoint() {
+        let plan = Plan::RESTART;
+        assert_eq!(plan.clip(Time::from_ps(10), Time::from_ps(400)), 390);
+        assert_eq!(
+            plan.clip(Time::from_ps(10), Time::from_ps(5_000)),
+            EDGE_STEP
+        );
+    }
 }

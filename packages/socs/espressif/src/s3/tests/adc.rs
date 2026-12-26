@@ -447,3 +447,35 @@ fn adc2_arbiter_refuses_slow_apb_clock_and_contended_fair_mode() {
         "contended fair mode: {last:?}"
     );
 }
+
+/// Priority 3 in `ADC_ARB_WIFI_PRIORITY` or `ADC_ARB_RTC_PRIORITY` (outside IDF's documented 0..=2
+/// range) is refused with the named `arbiter` reason when the arbiter is unmasked.
+#[test]
+fn adc2_arbiter_refuses_priority_three() {
+    const FIX: u32 = 1 << 12;
+    for arb in [
+        FIX | 3 << 10 | 1 << 8,
+        FIX | 3 << 10 | 2 << 8,
+        FIX | 1 << 10 | 3 << 8,
+        FIX | 2 << 10 | 3 << 8,
+        3 << 10 | 1 << 8,
+        2 << 10 | 3 << 8,
+    ] {
+        let prog = stores(&setup_adc2(&[], arb, 1, CTRL2_ADC2 | START));
+        let mut chip = prog.chip_on(&[12]);
+        let mut last = None;
+        while let Some(halt) = chip.run_until(c(400)) {
+            last = Some(halt);
+        }
+        assert!(
+            matches!(
+                last,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register("SENS", "arbiter"), _)
+                ))
+            ),
+            "priority 3 arb={arb:#x}: {last:?}"
+        );
+    }
+}

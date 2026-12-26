@@ -1,3 +1,5 @@
+use orbe_model::Drive;
+
 use crate::netlist::Netlist;
 
 use crate::run_folder::{self, Results};
@@ -5,7 +7,11 @@ use crate::serial::SerialByte;
 use crate::timestamp::Timestamp;
 
 use super::super::*;
+use super::active::{NS, US, capacitor, circuit, resistor, scripted};
 use super::fixtures::*;
+use crate::active;
+use crate::active::script::Op;
+use crate::lte::Past;
 use crate::session::Budget;
 use crate::session::{SerialCursor, State, Status};
 
@@ -163,8 +169,28 @@ fn atmega_analog_serial_in_chunks_writes_the_batch_folder() {
 }
 
 #[test]
+fn atmega_blink_in_chunks_writes_the_batch_folder() {
+    chunks_write_the_batch_folder("atmega-blink", AVR_STOP_PS, BUDGET, 0x5eed_0002);
+}
+
+#[test]
+fn atmega_button_in_chunks_writes_the_batch_folder() {
+    chunks_write_the_batch_folder("atmega-button", AVR_STOP_PS, BUDGET, 0x5eed_0003);
+}
+
+#[test]
 fn atmega_fade_in_chunks_writes_the_batch_folder() {
     chunks_write_the_batch_folder("atmega-fade", AVR_STOP_PS, BUDGET, 0x5eed_0004);
+}
+
+#[test]
+fn button_led_in_chunks_writes_the_batch_folder() {
+    chunks_write_the_batch_folder("button-led", u64::MAX, BUDGET, 0x5eed_0005);
+}
+
+#[test]
+fn current_pulse_in_chunks_writes_the_batch_folder() {
+    chunks_write_the_batch_folder("current-pulse", u64::MAX, BUDGET, 0x5eed_0006);
 }
 
 #[test]
@@ -403,4 +429,72 @@ fn chunks_that_end_beside_a_switch_edge_land_on_it_once() {
     assert!(accepted.restart_row.is_some(), "the edge restarts");
     session.advance_to(transient(&netlist).stop);
     assert_same_folder(&[], &netlist, &finish(session), &batch(&netlist, BUDGET));
+}
+
+/// 0 to 5 V at 1 us through 1 kohm into 0.3 nF on `in`, which 2 kohm and an LED load. The chip
+/// watches `in` and drives `out` low from 100 ns. With few enough Newton iterations a step, the
+/// step that crosses 2.5 V stalls before it converges.
+fn stalled_crossing() -> (Netlist, active::Chip) {
+    let step = r#"{ "name": "vs", "kind": "voltage_source", "pins": { "p": "src", "n": "gnd" },
+          "voltage": { "kind": "step", "initial": { "value": 0.0, "unit": "V" },
+                       "final": { "value": 5.0, "unit": "V" }, "at_ps": 1000000 } }"#;
+    let led = r#"{ "name": "led1", "kind": "led", "pins": { "anode": "k", "cathode": "gnd" },
+          "saturation_current": { "value": 6.711e-10, "unit": "A" },
+          "emission_coefficient": { "value": 4.427, "unit": "1" },
+          "series_resistance": { "value": 2.115, "unit": "ohm" },
+          "ratings": { "current": null, "power": null } }"#;
+    let netlist = circuit(
+        3 * US,
+        &["out", "src", "in", "k"],
+        &[
+            resistor("rl", "out", "gnd", 1000.0),
+            step.to_string(),
+            resistor("rs", "src", "in", 1000.0),
+            capacitor("cs", "in", 0.3e-9),
+            resistor("r3", "in", "k", 2000.0),
+            led.to_string(),
+        ],
+    );
+    let chip = scripted(
+        &netlist,
+        "out",
+        "in",
+        &[(100 * NS, Op::Drive(Drive::Low))],
+        None,
+    );
+    (netlist, chip)
+}
+
+/// A step that stalls is halved, and a watch then cuts the halved step. The step after the cut
+/// is planned from the halved one, which is the step it wanted, and not from the plan before
+/// the stall. How few iterations stall the crossing is the solver's own affair, so this tries
+/// each budget up to eight, and one of them has to show such a cut.
+#[test]
+fn a_cut_after_a_stall_plans_from_the_halved_step() {
+    let cuts: Vec<u32> = (1..=8).map(cuts_after_a_stall).collect();
+    assert!(
+        cuts.iter().any(|&cuts| cuts > 0),
+        "a watch cuts a halved step: {cuts:?}"
+    );
+}
+
+/// The cuts of a halved step in a run with `step` Newton iterations a step, each checked to
+/// plan from that halved step.
+fn cuts_after_a_stall(step: u32) -> u32 {
+    let (netlist, chip) = stalled_crossing();
+    let mut session = open(&netlist, vec![chip], Budget { step, ..BUDGET });
+    let mut cuts = 0;
+    while let State::Running { next, .. } = &session.state {
+        let (at, wanted) = (next.at, next.plan);
+        let halved = next.cut && wanted != session.plan;
+        session.advance_to(at);
+        if let State::Running { accepted, .. } = &session.state
+            && halved
+            && !matches!(accepted.past, Past::Start)
+        {
+            assert_eq!(session.plan, wanted, "the plan after the cut at {at:?}");
+            cuts += 1;
+        }
+    }
+    cuts
 }

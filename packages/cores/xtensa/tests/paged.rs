@@ -1,6 +1,6 @@
 //! A SoC-shaped copy of a core and its RAM, as a landing makes one.
 
-use orbe_xtensa::{Core, Cycle, Esp32s3, PAGE, Stop, Width};
+use orbe_xtensa::{Config, Core, Cycle, Esp32s3, PAGE, Stop, Width};
 
 use crate::core::{CODE, Flat, core_at};
 
@@ -33,6 +33,32 @@ impl Soc {
         let ram = &self.bus.ram;
         ram.read(ram.base() + page * PAGE as u32, Width::Word)
     }
+}
+
+#[test]
+fn the_program_is_the_one_described() {
+    let mut text = Vec::new();
+    let mut pc = CODE;
+    let bytes: Vec<u8> = (0..DIRTY_PAGES.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&DIRTY_PAGES[i..i + 2], 16).unwrap())
+        .collect();
+    let mut off = 0;
+    while off < bytes.len() {
+        let decoded = Esp32s3::decode(&bytes[off..], pc).unwrap();
+        text.push(Esp32s3::render(&decoded));
+        off += decoded.size() as usize;
+        pc += u32::from(decoded.size());
+    }
+    assert_eq!(
+        text,
+        [
+            "s32i\ta4, a2, 0",
+            "addmi\ta2, a2, 0x1000",
+            "addi\ta5, a5, -1",
+            "bnez\ta5, 0x40100000",
+        ]
+    );
 }
 
 /// The ahead copy writes `N` pages, the committed copy takes it with `clone_from`, and the ahead

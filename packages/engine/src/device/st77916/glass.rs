@@ -133,6 +133,16 @@ mod tests {
     }
 
     #[test]
+    fn two_colours_in_one_row_keep_their_columns() {
+        let mut frame = vec![0u8; W * H * 2];
+        frame[(40 * W + 170) * 2..][..2].copy_from_slice(&0xf800u16.to_be_bytes());
+        frame[(40 * W + 189) * 2..][..2].copy_from_slice(&0x001fu16.to_be_bytes());
+        let pixels = glass(flags(), &frame);
+        assert_eq!(at(&pixels, 170, 40), [255, 0, 0, 255]);
+        assert_eq!(at(&pixels, 189, 40), [0, 0, 255, 255]);
+    }
+
+    #[test]
     fn display_off_sleep_and_reset_each_show_opaque_black_on_the_glass() {
         let white = vec![0xff; W * H * 2];
         let dark = [

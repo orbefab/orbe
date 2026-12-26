@@ -500,6 +500,28 @@ mod tests {
         assert!(wide.to_string().contains("wider than its bits"), "{wide}");
     }
 
+    #[test]
+    fn a_field_reads_back_what_was_set_across_its_pieces() {
+        let mut set = EfuseSet {
+            name: "test",
+            words: [0; WORDS],
+        };
+        set.set("PSRAM_CAP", 0b01).unwrap();
+        set.set("PSRAM_CAP_3", 0b1).unwrap();
+        set.set("ADC2_CAL_VOL_ATTEN3", 0b10_0001).unwrap();
+        set.set("ADC1_INIT_CODE_ATTEN0", 0xa5).unwrap();
+        assert_eq!(set.field("PSRAM_CAP"), 0b01);
+        assert_eq!(set.field("PSRAM_CAP_3"), 1);
+        assert_eq!(set.words[6 + 131 / 32] >> (131 % 32) & 0b11, 0b01);
+        assert_eq!(set.words[6 + 179 / 32] >> (179 % 32) & 1, 1);
+        assert_eq!(set.field("ADC2_CAL_VOL_ATTEN3"), 0b10_0001);
+        assert_eq!(set.field("ADC1_INIT_CODE_ATTEN0"), 0xa5);
+        assert_eq!(set.field("ADC1_INIT_CODE_ATTEN1"), 0);
+        assert_eq!(number("0b1010"), Some(10));
+        assert_eq!(number("0x1f"), Some(31));
+        assert_eq!(mac("7c:df:a1:00:00:ff"), Some(0xff00_00a1_df7c));
+    }
+
     /// A set given another MAC reads it back first byte first, holds it in the read registers
     /// where IDF's `esp_efuse_mac_get_default` reads it, and keeps every other field.
     #[test]
@@ -514,5 +536,13 @@ mod tests {
             assert_eq!(given.field(field), knob.field(field), "{field}");
         }
         assert_eq!(given.name(), "knob");
+    }
+
+    #[test]
+    fn a_program_command_is_refused() {
+        let mut efuse = Efuse::default();
+        assert_eq!(efuse.write(0x1cc, 0x5a5a), Ok(true));
+        assert_eq!(efuse.write(CMD, PGM_CMD), Err(()));
+        assert_eq!(efuse.write(CMD, PGM_CMD | READ_CMD), Err(()));
     }
 }

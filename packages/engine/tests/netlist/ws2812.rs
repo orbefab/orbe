@@ -78,6 +78,23 @@ fn a_count_of_zero_prints_as_an_integer() {
     );
 }
 
+#[test]
+fn a_count_that_is_no_u16_is_a_syntax_error() {
+    for leds in [
+        "\"leds\": 70000,",
+        "\"leds\": -1,",
+        "\"leds\": 1.5,",
+        "\"leds\": 13.0,",
+    ] {
+        let err = netlist::parse(chain(leds).as_bytes()).unwrap_err();
+        assert!(
+            err.iter()
+                .all(|diagnostic| diagnostic.code() == "netlist.syntax"),
+            "{leds} {err:?}"
+        );
+    }
+}
+
 const DOUT_PIN: &str = r#""pins": { "VCC": "vcc", "GND": "gnd", "DIN": "din", "DOUT": "dout" },"#;
 const PINS: &str = r#""pins": { "VCC": "vcc", "GND": "gnd", "DIN": "din" },"#;
 
@@ -110,6 +127,17 @@ fn part(netlist: &orbe_engine::netlist::Netlist) -> orbe_engine::device::Ws2812 
         Model::Chip(Chip::Ws2812(chain)) => (**chain).clone(),
         other => panic!("ring is {other:?}"),
     }
+}
+
+#[test]
+fn dout_is_a_pin_with_its_output_and_delay() {
+    let netlist = netlist::parse(wired(DOUT_PIN, &dout(500_000, "ohm")).as_bytes()).unwrap();
+    let ring = part(&netlist);
+    assert_eq!(ring.pins.len(), 4);
+    assert_eq!(ring.dout.unwrap().delay.value, 500_000);
+    let netlist = netlist::parse(wired(PINS, "").as_bytes()).unwrap();
+    let ring = part(&netlist);
+    assert_eq!((ring.pins.len(), ring.dout), (3, None));
 }
 
 #[test]

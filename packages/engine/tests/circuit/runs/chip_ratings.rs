@@ -158,6 +158,22 @@ fn the_documented_ratings_are_the_part_files() {
     }
 }
 
+#[test]
+fn a_chip_with_no_ratings_object_is_unrated() {
+    let mut netlist = rated();
+    chip(&mut netlist)
+        .as_object_mut()
+        .unwrap()
+        .remove("ratings");
+    part(&mut netlist, "r1")["resistance"]["value"] = 47.0.into();
+    assert_eq!(run(&netlist), []);
+}
+
+#[test]
+fn the_documented_example_is_inside_every_rating() {
+    assert_eq!(run(&rated()), []);
+}
+
 /// `toggle.S` drives PB5 high from 250 ns to 6.5 us and from 12.75 us to 19 us of the 20 us run.
 /// Into 47 ohm that is 69 mA, the stage's closed form, for 12.5 us in all: well under 40 mA
 /// through a 10.2 ms time constant, as a capacitor's charging pulse is.
@@ -809,6 +825,64 @@ fn supply_min_covers_passive_chips_op_amps_and_dual_supply_devices() {
             "rating.supply_low #timer.pin.vcc",
         ]
     );
+}
+
+#[test]
+fn a_max7219_under_its_4_v_minimum_warns_and_at_5_v_stays_silent() {
+    let at = |volts: f64| {
+        let netlist = serde_json::json!({
+            "version": 1,
+            "seed": 0,
+            "analysis": { "op": {} },
+            "world": {
+                "temperature": { "value": 25.0, "unit": "degC" },
+                "pressure": { "value": 101325.0, "unit": "Pa" }
+            },
+            "ground": "gnd",
+            "nets": ["gnd", "vcc", "din", "clk", "load", "dout", "iset"],
+            "parts": [
+                source("v", "vcc", "gnd", volts),
+                resistor("r_din", "gnd", "din", 10_000.0),
+                resistor("r_clk", "gnd", "clk", 10_000.0),
+                resistor("r_load", "gnd", "load", 10_000.0),
+                resistor("r_dout", "gnd", "dout", 10_000.0),
+                resistor("r_set", "vcc", "iset", 10_000.0),
+                {
+                    "name": "drv",
+                    "kind": "max7219",
+                    "pins": {
+                        "VCC": "vcc", "GND": "gnd", "DIN": "din", "CLK": "clk",
+                        "LOAD": "load", "DOUT": "dout", "ISET": "iset"
+                    },
+                    "input_threshold": {
+                        "low": { "value": 0.8, "unit": "V" },
+                        "high": { "value": 3.5, "unit": "V" }
+                    },
+                    "dout": {
+                        "high_drop": { "value": 0.0, "unit": "V" },
+                        "high_resistance": { "value": 1000.0, "unit": "ohm" },
+                        "low_drop": { "value": 0.0, "unit": "V" },
+                        "low_resistance": { "value": 250.0, "unit": "ohm" }
+                    },
+                    "led_forward_voltage": { "value": 1.85, "unit": "V" },
+                    "ratings": {
+                        "rail_margin": { "value": 0.3, "unit": "V" },
+                        "supply_voltage": { "value": 6.0, "unit": "V" },
+                        "input_voltage": { "value": 6.0, "unit": "V" },
+                        "supply_current": null,
+                        "supply_min": { "value": 4.0, "unit": "V" }
+                    }
+                }
+            ]
+        });
+        run(&netlist)
+    };
+    let low = at(3.3);
+    assert_eq!(refs(&low), ["rating.supply_low #drv.pin.VCC"]);
+    let excursion = supplies(&low)[0];
+    assert_eq!(excursion.min, 4.0);
+    assert!((excursion.voltage - 3.3).abs() < 1e-6, "{excursion:?}");
+    assert_eq!(refs(&at(5.0)), Vec::<String>::new());
 }
 
 #[test]

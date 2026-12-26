@@ -2360,8 +2360,9 @@ fn print_json(value: &Value) {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
 
-    use super::{Word, flag_words, live_words, split_live};
+    use super::{Word, flag_before_command, flag_words, live_words, split_live};
 
     fn words(line: &str) -> Vec<String> {
         line.split(' ').map(String::from).collect()
@@ -2515,5 +2516,35 @@ mod tests {
         assert!(error.contains("takes a duration"), "{error}");
         assert!(parse("--until serial contains -- --timeout 1ms").is_ok());
         assert!(parse("--until serial contains contains --timeout 1ms").is_ok());
+    }
+
+    /// A flag before a live command lands right after its name, so it is never an operand.
+    #[test]
+    fn a_flag_before_a_live_command_stays_a_flag() {
+        let line = |text: &str| {
+            let args: Vec<OsString> = text.split(' ').map(OsString::from).collect();
+            flag_before_command(&args).map(|line| {
+                line.iter()
+                    .map(|word| word.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        };
+        assert_eq!(
+            line("--json set network.mqtt.publish t").as_deref(),
+            Some("set --json network.mqtt.publish t")
+        );
+        assert_eq!(
+            line("--json expect --session s serial contains").as_deref(),
+            Some("expect --json --session s serial contains")
+        );
+        assert_eq!(
+            line("--session s --timeout 5s step --until @led1 lit").as_deref(),
+            Some("step --session s --timeout 5s --until @led1 lit")
+        );
+        assert_eq!(
+            line("--json check -- x").as_deref(),
+            Some("check --json -- x")
+        );
     }
 }

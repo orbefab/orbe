@@ -4,17 +4,19 @@
 
 use orbe_model::Drive;
 
-use crate::netlist::Netlist;
+use crate::netlist::{Appended, Contact, Netlist};
 
 use super::super::*;
 use super::active::{NS, US, capacitor, circuit, net, resistor};
 use super::fixtures::*;
-use super::session::{Rng, finish};
+use super::inputs::without_events;
+use super::session::{AVR_STOP_PS, Rng, batch, example, finish};
 use crate::active;
 use crate::active::script::{self, Op};
+use crate::name::Name;
 use crate::run_folder::Results;
-use crate::session::State;
 use crate::session::predict::Mode;
+use crate::session::{Input, Setting, State, Status};
 
 const LED: &str = r#"{ "name": "led1", "kind": "led", "pins": { "anode": "x", "cathode": "gnd" },
       "saturation_current": { "value": 6.711e-10, "unit": "A" },
@@ -186,6 +188,56 @@ fn a_session_in_chunks_guesses_as_one_call() {
         }
     }
     same_bits(&run(&netlist, &chip, Mode::On, Some(0x5eed_2004)).0, &whole);
+}
+
+/// Live presses drop the held step and run the cores again from a landing. The session guesses
+/// as a batch run with each press in the netlist from the start.
+#[test]
+fn live_presses_guess_as_a_batch_with_them_scheduled() {
+    let input = without_events(&example("atmega-button", AVR_STOP_PS));
+    let netlist = crate::netlist::parse(&input).unwrap();
+    let stop = transient(&netlist).stop.as_ps();
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let mut landings = netlist.clone();
+    let sw1 = Name::new("sw1").unwrap();
+    let mut rng = Rng(0x5eed_2005);
+    let mut contact = Contact::Open;
+    while let State::Running { now, .. } = &session.state {
+        let now = now.as_ps();
+        session.advance_to(Time::from_ps(now + 1 + rng.below(stop / 40)));
+        if session.status() != Status::Running || rng.below(3) != 0 {
+            continue;
+        }
+        contact = contact.flipped();
+        let press = Input {
+            part: sw1.clone(),
+            at: session.now(),
+            setting: Setting::Contact(contact),
+        };
+        let at = session.apply(&press).unwrap().at;
+        let id = landings.part_id(&sw1).unwrap();
+        landings.append(id, at, Appended::Contact(contact));
+    }
+    let stats = session.stats.clone();
+    assert!(stats.guessed > 0, "{stats:?}");
+    same_bits(&finish(session), &batch(&landings, BUDGET));
+}
+
+/// The chunked and live-input tests in `session` and `inputs` run these circuits at these
+/// stops, so they check sessions that guess against the batch.
+#[test]
+fn the_examples_run_in_chunks_guess() {
+    for (name, stop) in [
+        ("atmega-analog-serial", u64::MAX),
+        ("atmega-fade", AVR_STOP_PS),
+        ("ne555-led", u64::MAX),
+    ] {
+        let netlist = crate::netlist::parse(&example(name, stop)).unwrap();
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        session.advance_to(transient(&netlist).stop);
+        let stats = &session.stats;
+        assert!(stats.guessed > 0, "{name}: {stats:?}");
+    }
 }
 
 /// Two transistors cross-coupled through 47 kohm, with a femtofarad or less on each junction,

@@ -45,6 +45,22 @@ test.describe("serial output", () => {
     await shot(page, `${host.name.replaceAll(" ", "-")}-serial-reloaded`);
   });
 
+  test("a Block that prints nothing has no Serial chip", async ({ page, host }) => {
+    await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
+    await waitState(page, "playing");
+    await page.waitForFunction(
+      () => {
+        const time = document.querySelector('[data-testid="time"]')?.textContent ?? "";
+        return time !== "" && time !== "t = 0.000000 s";
+      },
+      null,
+      { timeout: 30_000 },
+    );
+    await expect(page.getByTestId("play")).toBeVisible();
+    await expect(page.locator('[data-testid="chip-serial"]')).toHaveCount(0);
+    await shot(page, `${host.name.replaceAll(" ", "-")}-serial-silent`);
+  });
+
   test("at 375 by 812, the Serial card its chip opens is in view whole, beside the chip", async ({ page, host }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
@@ -64,6 +80,27 @@ test.describe("serial output", () => {
     expect(box.x + box.width).toBeLessThanOrEqual(375 + 1);
     expect(box.y + box.height).toBeLessThanOrEqual(812);
     await shot(page, `${host.name.replaceAll(" ", "-")}-serial-375`);
+  });
+
+  test("the strip stays on a phone-width screen", async ({ page, host }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
+    await waitState(page, "playing");
+    // The site's stage starts with every card closed.
+    await openCard(page, "serial");
+    const strip = page.locator('[data-testid="serial"]');
+    await expect(strip).toContainText("light", { timeout: 30_000 });
+    await strip.scrollIntoViewIfNeeded();
+    const box = await strip.boundingBox();
+    const viewport = page.viewportSize();
+    expect(box, "the strip has a box").not.toBeNull();
+    expect(viewport, "the viewport is set").not.toBeNull();
+    if (box === null || viewport === null) return;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.height).toBeGreaterThan(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1);
+    await shot(page, `${host.name.replaceAll(" ", "-")}-serial-phone`);
   });
 
   test("the strip is light on dark in both themes, as the circuit is", async ({ page, host }) => {

@@ -1,4 +1,4 @@
-//! The IRF520 switching a load from a Nano. Pin D9 drives the gate directly
+//! The IRF520 switching a load from a Nano. Pin D9 drives the gate directly, through 100 ohm,
 //! or through 100 ohm with 10k from the gate to GND. The drain sinks a red LED behind 220 ohm,
 //! or 100 ohm, 10 ohm or 1 ohm, from 5V. The 5V pin sits a Schottky drop under USB, so a heavier
 //! load pulls it lower, and D9's high, the gate, with it. The 1 ohm load wants 5 A, more than a
@@ -30,6 +30,7 @@ const LAMBDA: f64 = 0.0014;
 #[derive(Clone, Copy, Debug)]
 enum Drive {
     Direct,
+    Series,
     PulledDown,
 }
 
@@ -39,7 +40,7 @@ enum Load {
     Ohms(&'static str),
 }
 
-const DRIVES: [Drive; 2] = [Drive::Direct, Drive::PulledDown];
+const DRIVES: [Drive; 3] = [Drive::Direct, Drive::Series, Drive::PulledDown];
 const LOADS: [Load; 4] = [
     Load::Led,
     Load::Ohms("100"),
@@ -56,14 +57,16 @@ fn scene(drive: Drive, load: Load) -> String {
     let mut wires = vec![r#"["m1.source", "nano.GND"]"#.to_string()];
     match drive {
         Drive::Direct => wires.push(r#"["nano.D9", "m1.gate"]"#.into()),
-        Drive::PulledDown => {
+        Drive::Series | Drive::PulledDown => {
             parts.push(r#""rg": { "type": "resistor-axial", "resistance": "100" }"#.into());
             wires.push(r#"["nano.D9", "rg.a"]"#.into());
             wires.push(r#"["rg.b", "m1.gate"]"#.into());
-            parts.push(r#""rpd": { "type": "resistor-axial", "resistance": "10k" }"#.into());
-            wires.push(r#"["m1.gate", "rpd.a"]"#.into());
-            wires.push(r#"["rpd.b", "nano.GND"]"#.into());
         }
+    }
+    if let Drive::PulledDown = drive {
+        parts.push(r#""rpd": { "type": "resistor-axial", "resistance": "10k" }"#.into());
+        wires.push(r#"["m1.gate", "rpd.a"]"#.into());
+        wires.push(r#"["rpd.b", "nano.GND"]"#.into());
     }
     match load {
         Load::Led => {

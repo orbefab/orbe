@@ -85,4 +85,16 @@ mod tests {
         drop(scratch);
         assert!(!root.exists());
     }
+
+    #[test]
+    fn a_panicking_test_leaves_no_folder() {
+        let mut root = None;
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let scratch = Scratch::new();
+            root = Some(scratch.to_path_buf());
+            panic!("the test fails");
+        }));
+        assert!(caught.is_err());
+        assert!(!root.unwrap().exists());
+    }
 }

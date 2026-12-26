@@ -383,6 +383,41 @@ fn write_read_edges() -> Vec<(u64, u8, bool)> {
     wire.stop(fall)
 }
 
+fn assert_low_and_high(edges: &[(u64, u8, bool)]) {
+    let scl = scl_edges(edges);
+    let falls = scl.iter().filter(|(_, level)| !*level).map(|(t, _)| *t);
+    let mut rises = scl.iter().filter(|(_, level)| *level).map(|(t, _)| *t);
+    let mut bit_highs = 0;
+    let mut restarts = 0;
+    let mut stops = 0;
+    for fall in falls {
+        let rise = rises.next().expect("a fall without a release");
+        assert_eq!(rise - fall, cycles(LOW), "SCL low at {fall}");
+        let next_fall = scl
+            .iter()
+            .find(|(t, level)| *t > rise && !*level)
+            .map(|(t, _)| *t);
+        match next_fall.map(|t| t - rise) {
+            Some(delta) if delta == cycles(HIGH_SIDE) => bit_highs += 1,
+            Some(delta) if delta == cycles(SETUP + SETUP) => restarts += 1,
+            Some(delta) => panic!("high side {delta} at {rise}"),
+            None => {
+                let sda = deltas(edges)
+                    .into_iter()
+                    .find(|(t, pad, level)| *pad == SDA_PAD && *level && *t > rise)
+                    .map(|(t, ..)| t);
+                assert_eq!(sda, Some(rise + cycles(SETUP)), "stop setup");
+                stops += 1;
+            }
+        }
+    }
+    assert_eq!(rises.next(), None, "a release with no low before it");
+    assert!(
+        bit_highs > 0 && stops == 1,
+        "highs {bit_highs}, restarts {restarts}, stops {stops}"
+    );
+}
+
 fn refused(halt: Option<Halt>) -> (&'static str, &'static str) {
     match halt {
         Some(Halt::Fault(_, Fault::Refused(Refused::Register(block, setting), _)))
@@ -405,6 +440,37 @@ fn run_refusal(chip: &mut Esp32s3) -> (&'static str, &'static str) {
         }
     }
     refused(seen.expect("a halt"))
+}
+
+#[test]
+fn a_write_read_list_makes_the_waveform_of_its_registers() {
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    write_read(&mut chip);
+    let edges = play(&mut chip, c(4000).0, c(4000).0, read_target).unwrap();
+    assert_low_and_high(&edges);
+    let scl = scl_edges(&edges);
+    let restart = scl
+        .iter()
+        .filter(|(_, level)| *level)
+        .find(|(rise, _)| {
+            scl.iter()
+                .any(|(t, level)| *t > *rise && !*level && *t - *rise == cycles(SETUP + SETUP))
+        })
+        .map(|(t, _)| *t)
+        .expect("a repeated start");
+    let sda_fall = deltas(&edges)
+        .into_iter()
+        .find(|(t, pad, level)| *pad == SDA_PAD && !*level && *t > restart)
+        .map(|(t, ..)| t)
+        .expect("SDA falls for the repeated start");
+    assert_eq!(sda_fall - restart, cycles(SETUP));
+    assert_eq!(word(&mut chip, DATA), 0xa5, "the byte the target drove");
+    assert_eq!(
+        word(&mut chip, INT_RAW) & (TRANS_COMPLETE | NACK),
+        TRANS_COMPLETE
+    );
+    assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
+    assert!(word(&mut chip, COMD0) & CMD_DONE != 0);
 }
 
 #[test]
@@ -509,6 +575,36 @@ fn a_sample_reads_an_input_landed_before_its_tick_and_not_one_at_it() {
 }
 
 #[test]
+fn a_nack_sets_the_bit_and_stops_the_bus() {
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    one_byte(&mut chip);
+    let edges = play(&mut chip, c(4000).0, c(4000).0, |_| false).unwrap();
+    assert_eq!(word(&mut chip, INT_RAW) & NACK, NACK);
+    assert_eq!(word(&mut chip, INT_RAW) & TRANS_COMPLETE, 0);
+    assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
+    assert_eq!(
+        word(&mut chip, COMD0 + 8) & CMD_DONE,
+        0,
+        "the STOP command never runs"
+    );
+    let scl = scl_edges(&edges);
+    let last = scl
+        .iter()
+        .rfind(|(_, level)| *level)
+        .map(|(t, _)| *t)
+        .unwrap();
+    let sda = deltas(&edges)
+        .into_iter()
+        .find(|(t, pad, level)| *pad == SDA_PAD && *level && *t >= last)
+        .map(|(t, ..)| t);
+    assert_eq!(
+        sda,
+        Some(last + cycles(SETUP)),
+        "the hardware stop still releases SDA"
+    );
+}
+
+#[test]
 fn a_held_scl_stretches_the_high_side_from_its_release() {
     let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
     one_byte(&mut chip);
@@ -594,6 +690,37 @@ fn a_stretch_past_the_deadline_raises_time_out_releases_sda_and_clears_busy() {
     assert_eq!(word(&mut chip, INT_RAW) & TRANS_COMPLETE, 0);
     assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
     assert_eq!(word(&mut chip, COMD0 + 4) & CMD_DONE, 0);
+}
+
+/// A status load of `I2C_INT_RAW_REG` that meets the deadline settles `TIME_OUT` cleanly and
+/// leaves the bus idle.
+#[test]
+fn a_timeout_met_by_a_status_load_sets_time_out_and_ends_the_run() {
+    let mut program = Program::new(&[I2C0, GO]);
+    program.l32r(2, 0).l32r(3, 1).rri8(6, 3, 2, CTR as u8);
+    wait_bit(&mut program, INT_RAW, 8, true);
+    program.raw(&LOOP);
+    let mut chip = program.chip_on(&[SCL_PAD, SDA_PAD]);
+    one_byte(&mut chip);
+    let mut fell = false;
+    let release = loop {
+        match chip.run_until(c(4000)) {
+            Some(Halt::Moved(at)) => {
+                if matches!(chip.drive(SCL_PAD), PadDrive::Low) {
+                    fell = true;
+                    chip.input(at, [(SCL_PAD, false)]);
+                } else if fell {
+                    break at;
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    chip.input(Tick(release.0 + cycles(10)), [(SCL_PAD, false)]);
+    assert_eq!(chip.run_until(Tick(release.0 + cycles(1 << 11))), None);
+    assert_eq!(word(&mut chip, INT_RAW) & TIME_OUT, TIME_OUT);
+    assert_eq!(word(&mut chip, INT_RAW) & TRANS_COMPLETE, 0);
+    assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
 }
 
 /// Writing `I2C_TO_REG` takes effect at `CONF_UPGATE` (TRM Table 27.4-1 and Register 27.12), and
@@ -771,6 +898,24 @@ fn a_timeout_then_idfs_peripheral_reset_and_setup_runs_the_next_transfer() {
     assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
 }
 
+#[test]
+fn trans_complete_raises_source_42_on_the_mapped_core() {
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    one_byte(&mut chip);
+    poke(&mut chip, INT_ENA, TRANS_COMPLETE);
+    play(&mut chip, c(4000).0, c(4000).0, |n| n == 9).unwrap();
+    let status = chip
+        .soc
+        .bus()
+        .load(
+            orbe_xtensa::Cycle(0),
+            0x600c_2000 + 0x190,
+            orbe_xtensa::Width::Word,
+        )
+        .unwrap();
+    assert_eq!(status & (1 << 10), 1 << 10, "source 42");
+}
+
 /// A chip that starts `one_byte`, takes source 42 on interrupt 1 and runs `wait`, whose
 /// handler enables GPIO21 and raises it.
 fn interrupt_chip(wait: &[u8]) -> Esp32s3 {
@@ -853,6 +998,24 @@ fn handler_drives(chip: &mut Esp32s3, through: u64, step: u64) -> (Vec<(Halt, Pa
 }
 
 #[test]
+fn trans_complete_wakes_a_parked_core_at_its_tick() {
+    let mut chip = interrupt_chip(&WAITI);
+    let (drives, last) = handler_drives(&mut chip, c(8000).0, c(8000).0);
+    let done = last + cycles(SETUP);
+    let woke = chip
+        .soc
+        .clock
+        .tick(chip.soc.clock.cycle_after(Tick(done + 1)));
+    assert_eq!(
+        drives,
+        [
+            (image_at(Tick(woke.0 + 6 * c(1).0)), PadDrive::Low),
+            (image_at(Tick(woke.0 + 7 * c(1).0)), PadDrive::High),
+        ]
+    );
+}
+
+#[test]
 fn trans_complete_interrupts_a_spinning_core_at_its_tick() {
     let whole = handler_drives(&mut interrupt_chip(&NOP), c(8000).0, c(8000).0);
     let (drives, last) = &whole;
@@ -912,6 +1075,15 @@ fn a_stop_command_on_a_released_bus_raises_trans_complete_with_no_edge() {
     assert_eq!(word(&mut chip, INT_RAW) & TRANS_COMPLETE, TRANS_COMPLETE);
     assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
     assert!(word(&mut chip, COMD0) & CMD_DONE != 0);
+}
+
+#[test]
+fn a_reserved_clk_en_stays_clear_and_the_transfer_runs() {
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    one_byte(&mut chip);
+    assert_eq!(word(&mut chip, CTR) & (1 << 8), 0);
+    let edges = play(&mut chip, c(4000).0, c(4000).0, |n| n == 9).unwrap();
+    assert_eq!(deltas(&edges), write_byte_edges());
 }
 
 #[test]

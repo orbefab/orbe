@@ -1,8 +1,40 @@
-use orbe_engine::netlist::{self, Model};
+use orbe_engine::name::Quantity;
+use orbe_engine::netlist::{self, Model, RatingKind};
 
 use crate::common;
 
 use common::{errors, with_parts};
+
+#[test]
+fn unexpected_pin_on_an_unknown_net_reports_both() {
+    let json = br#"{
+      "version": 1,
+      "seed": 0,
+      "analysis": { "op": {} },
+      "ground": "gnd",
+      "nets": ["gnd", "vin"],
+      "parts": [
+        {
+          "name": "r1",
+          "kind": "resistor",
+          "pins": { "a": "vin", "b": "gnd", "c": "missing" },
+          "resistance": { "value": 1000.0, "unit": "ohm" },
+          "ratings": { "power": null }
+        }
+      ]
+    }"#;
+    let err = netlist::parse(json).unwrap_err();
+    assert_eq!(err.len(), 2, "{err:?}");
+    let pins = err.iter().find(|d| d.code() == "netlist.pins").unwrap();
+    let unknown = err
+        .iter()
+        .find(|d| d.code() == "netlist.unknown_net")
+        .unwrap();
+    assert_eq!(pins.refs(), vec!["#r1".parse().unwrap()]);
+    assert_eq!(unknown.refs(), vec!["#r1.pin.c".parse().unwrap()]);
+    let text = serde_json::to_string(unknown).unwrap();
+    assert!(text.contains(r#""net":"missing""#), "{text}");
+}
 
 #[test]
 fn an_illegal_unexpected_pin_key_stays_a_pin_mismatch() {
@@ -113,6 +145,32 @@ fn led_with_ratings(ratings: &str) -> String {
       ]
     }}"#
     )
+}
+
+#[test]
+fn an_led_keeps_its_parameters_and_ratings() {
+    let json = led_with_ratings(
+        r#"{
+            "current": { "value": 0.03, "unit": "A" },
+            "power": null
+          }"#,
+    );
+    let netlist = netlist::parse(json.as_bytes()).unwrap();
+    let (_, led) = netlist.parts().next().unwrap();
+    let Model::Led(junction) = &led.model else {
+        panic!("{:?}", led.model);
+    };
+    assert_eq!(junction.saturation_current.si.get(), 6.711e-10);
+    assert_eq!(junction.emission_coefficient.si.get(), 4.427);
+    assert_eq!(junction.series_resistance.si.get(), 2.115);
+    assert_eq!(led.model.pin_names(), ["anode", "cathode"]);
+    let ratings: Vec<_> = led
+        .model
+        .ratings()
+        .into_iter()
+        .map(|(kind, quantity, value)| (kind, quantity, value.si.get()))
+        .collect();
+    assert_eq!(ratings, [(RatingKind::Current, Quantity::I, 0.03)]);
 }
 
 #[test]
@@ -227,6 +285,29 @@ fn a_resistor_without_ratings_is_syntax() {
     assert_eq!(err[0].code(), "netlist.syntax");
     let text = serde_json::to_string(&err[0]).unwrap();
     assert!(text.contains("missing field `ratings`"), "{text}");
+}
+
+#[test]
+fn a_voltage_source_has_no_ratings() {
+    let json = br#"{
+      "version": 1,
+      "seed": 0,
+      "analysis": { "op": {} },
+      "ground": "gnd",
+      "nets": ["gnd", "vin"],
+      "parts": [
+        {
+          "name": "v1",
+          "kind": "voltage_source",
+          "pins": { "p": "vin", "n": "gnd" },
+          "voltage": { "value": 5.0, "unit": "V" },
+          "ratings": { "power": null }
+        }
+      ]
+    }"#;
+    let err = netlist::parse(json).unwrap_err();
+    assert_eq!(err.len(), 1, "{err:?}");
+    assert_eq!(err[0].code(), "netlist.syntax");
 }
 
 #[test]

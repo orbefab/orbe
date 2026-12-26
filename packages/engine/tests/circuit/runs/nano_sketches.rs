@@ -208,12 +208,54 @@ fn the_watchdog_resets_a_hung_sketch() {
     assert_eq!(session.diagnostics(), []);
 }
 
+/// The sketch prints `sleep` and powers down until a button pulls D2 low. Nothing runs while it
+/// sleeps. The press wakes it after the crystal's 16K CK start-up (Table 9-4), and `millis()`
+/// says it slept no time, because Timer0 stops in power-down (Table 10-1). Letting go puts it
+/// back to sleep after its 50 ms `delay`.
+#[test]
+fn a_button_wakes_a_sketch_from_power_down() {
+    let mut parts = board("sleep_wake", "", &[]);
+    parts.push(button("sw1", "d2"));
+    let mut session = open(parts, 2200);
+    let mut want = vec!["sleep"];
+    for press_ms in [1000, 2000] {
+        advance(&mut session, press_ms);
+        assert_eq!(text(&lines(&session, "mcu")), want);
+        let pressed = press(&mut session, "sw1", true);
+        advance(&mut session, press_ms + 100);
+        want.push("woke after 0 ms");
+        let printed = lines(&session, "mcu");
+        assert_eq!(text(&printed), want);
+        // The line starts a few hundred cycles after the start-up, the interrupt and the
+        // print's.
+        let lag = printed.last().unwrap().0 - pressed;
+        let least = 16_384 * CYCLE_PS;
+        assert!(
+            (least..least + MS / 10).contains(&lag),
+            "woke {lag} ps after the press, want {least} ps and under 0.1 ms more"
+        );
+        press(&mut session, "sw1", false);
+        advance(&mut session, press_ms + 200);
+        want.push("sleep");
+        assert_eq!(text(&lines(&session, "mcu")), want);
+    }
+    assert_eq!(session.diagnostics(), []);
+}
+
 /// A button on D8 with a 10 kohm pull-up is held for set times. The sketch times each low with
 /// Timer1's input capture at /8, 0.5 us a tick, and prints the width. Both edges pass the same
 /// synchronizer, and each hold is a whole number of ticks, so each width is the hold exactly.
 #[test]
 fn input_capture_times_a_button_hold() {
     assert_times_three_holds("pulse_width");
+}
+
+/// The same holds with Timer1's noise canceler on. The sketch sets `ICNC1` while the pull-up
+/// holds D8 high, so the canceler's output is already high and the first press is a falling
+/// edge (§16.6.3). Both edges also pass the same four samples, so each width is still the hold.
+#[test]
+fn input_capture_with_the_noise_canceler_times_the_first_hold() {
+    assert_times_three_holds("pulse_width_filtered");
 }
 
 fn assert_times_three_holds(sketch: &str) {

@@ -4,6 +4,10 @@ import { bestFit, clip, easeFit, FIT_MARGIN, fitInto, freeRooms, MIN_SCALE, NO_F
 
 const CANVAS = { x: 0, y: 0, width: 1200, height: 700 };
 
+test("a board already in the free room stays where it is", () => {
+  expect(fitInto(CANVAS, { x: 100, y: 100, width: 300, height: 200 }, { x: 0, y: 0, width: 800, height: 700 })).toEqual(NO_FIT);
+});
+
 test("a board under a right rail slides into the free middle, at full size when it fits", () => {
   const fit = fitInto(CANVAS, { x: 400, y: 250, width: 400, height: 200 }, { x: 0, y: 0, width: 800, height: 700 });
   expect(fit.scale).toBe(1);

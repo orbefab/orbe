@@ -65,6 +65,28 @@ fn play_until(session: &mut Session, ms: u64, until: impl Fn(&Value) -> bool) ->
     None
 }
 
+#[test]
+fn a_block_opens_with_its_scene_then_a_frame() {
+    let mut session = Session::start("nano-button-led", block("nano-button-led", "")).unwrap();
+    let opened = messages(&mut session);
+    let types: Vec<&str> = opened.iter().map(|m| m["type"].as_str().unwrap()).collect();
+    assert_eq!(types, ["scene", "frame"]);
+    assert_eq!(opened[0]["session"], "nano-button-led");
+    assert_eq!(
+        opened[0]["parts"]["led-5mm"]["model"],
+        "/parts/led-5mm/led-5mm.glb"
+    );
+    assert_eq!(
+        (opened[1]["t_ps"].as_u64(), opened[1]["state"].as_str()),
+        (Some(0), Some("paused"))
+    );
+    assert!(
+        opened[0].get("world").is_none() && opened[1].get("world").is_none(),
+        "a scene with no world omits world"
+    );
+    assert!(messages(&mut session).is_empty(), "messages drain");
+}
+
 fn light_divider() -> Block {
     let mut block = Block::new();
     add_folder(
@@ -156,6 +178,28 @@ fn a_press_lights_the_led_while_it_plays() {
     let refused = messages(&mut session);
     assert_eq!(refused[0]["reply"]["error"]["code"], "usage");
     assert_eq!(refused[0]["reply"]["t_ms"], at);
+}
+
+#[test]
+fn ticks_that_wake_late_play_at_real_time() {
+    let mut session = Session::start("t", block("nano-button-led", "")).unwrap();
+    messages(&mut session);
+    session.command(r#"{"id": 1, "cmd": "play"}"#);
+    messages(&mut session);
+    // The Worker's timer fires a millisecond late on every tick: none of it is lost.
+    let mut walled = 0.0;
+    let mut t_ps = 0;
+    for _ in 0..60 {
+        session.tick(17.0);
+        walled += 17.0;
+        let frame = messages(&mut session)
+            .into_iter()
+            .rfind(|m| m["type"] == "frame")
+            .expect("a frame each tick");
+        t_ps = frame["t_ps"].as_u64().unwrap();
+        assert!(t_ps as f64 <= walled * 1e9, "play runs ahead of real time");
+    }
+    assert_eq!(t_ps, 1_020_000_000_000);
 }
 
 #[test]

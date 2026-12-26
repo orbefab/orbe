@@ -154,6 +154,11 @@ mod tests {
     }
 
     #[test]
+    fn a_dot_written_at_column_3_row_10_lights_that_pixel() {
+        assert_eq!(lit(&glass(&panel(on(), &[]), &dot(3, 10))), [(3, 10)]);
+    }
+
+    #[test]
     fn display_off_reset_and_no_charge_pump_each_show_every_pixel_dark() {
         let full = vec![0xff; FRAME_BYTES];
         for (flags, change) in [
@@ -219,6 +224,43 @@ mod tests {
         let short = panel(on(), &[("multiplex", 31)]);
         assert_eq!(lit(&glass(&short, &dot(3, 10))), [(3, 10)]);
         assert!(lit(&glass(&short, &dot(3, 40))).is_empty());
+    }
+
+    /// An `sh1106` panel with the settings Adafruit SH110X leaves, and its RAM with the bits at
+    /// `(column, row)` set, written with segment remap on.
+    fn sh1106(dc_dc: u32, dots: &[(usize, usize)]) -> (Panel, Vec<u8>) {
+        let settings = Settings::new(
+            &super::super::model::SH1106_SETTINGS,
+            [0xff, 0, 0, 0, 63, 1, 1, 0x12, dc_dc],
+        );
+        let panel = Panel {
+            kind: "sh1106",
+            format: "mono-pages",
+            settings,
+            ..panel(on(), &[])
+        };
+        let mut frame = vec![0; SH1106_FRAME_BYTES];
+        for &(column, row) in dots {
+            frame[row / 8 * 132 + (131 - column)] |= 1 << (row % 8);
+        }
+        (panel, frame)
+    }
+
+    #[test]
+    fn an_sh1106_glass_shows_ram_columns_2_to_129() {
+        let dots = [
+            (0, 5),
+            (1, 5),
+            (2, 5),
+            (66, 20),
+            (129, 63),
+            (130, 63),
+            (131, 0),
+        ];
+        let (panel, frame) = sh1106(0x8b, &dots);
+        assert_eq!(lit(&glass(&panel, &frame)), [(0, 5), (64, 20), (127, 63)]);
+        let (dark, frame) = sh1106(0x8a, &dots);
+        assert!(lit(&glass(&dark, &frame)).is_empty(), "DC-DC off");
     }
 
     #[test]

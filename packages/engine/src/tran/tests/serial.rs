@@ -241,6 +241,20 @@ fn each_call_reads_the_bytes_that_ended_by_its_time() {
     );
 }
 
+/// A cursor from a session with more bytes reads nothing on one with fewer, and stays.
+#[test]
+fn a_cursor_past_the_end_reads_nothing() {
+    let netlist = analog_serial();
+    let mut longer = Session::open(netlist.clone()).unwrap();
+    longer.advance_to(Time::from_ps(12_000 * US));
+    let (bytes, past) = longer
+        .serial_since(SerialCursor::default())
+        .expect("cursor still held");
+    assert!(!bytes.is_empty());
+    let shorter = Session::open(netlist).unwrap();
+    assert_eq!(shorter.serial_since(past), Some((&[][..], past)));
+}
+
 /// The step limit ends the run partway, and the bytes are the ones whose stop bit ended by
 /// `now`, where it ended.
 #[test]
@@ -427,6 +441,22 @@ fn a_reset_that_dips_over_a_stop_bit_end_drops_the_byte() {
     assert_eq!(log(&session), one_call);
 }
 
+/// A switch closes `PD2` to GND on the start bit of the third byte. The core stops there, so the
+/// landing commits it, and the restart's held solve flips `PD2` on that twin. `analog_serial.S`
+/// never reads `PD2`, so the bytes are the ones the core sends alone, each once.
+#[test]
+fn an_input_on_a_twin_delivers_no_byte_twice() {
+    let netlist = analog_serial_with_a_switch();
+    let stop = transient(&netlist).stop;
+    let want = alone(&netlist, &[MHZ_16], stop);
+    let start = want[2].byte.at;
+    let mut session = Session::open(netlist).unwrap();
+    session.advance_to(Time::from_ps(start.as_ps() - US));
+    assert_eq!(session.apply(&close("sw1", start)).unwrap().at, start);
+    assert_eq!(session.advance_to(stop), Status::Stopped);
+    assert_eq!(log(&session), rows(&want));
+}
+
 /// `swr` pulls `RESET` low 1 us after the first `\n` ends. A step lands where the `\n` ends,
 /// which reads it, and none before. The reset keeps the frames that ended, so the `\n` stays
 /// read, and the core then stays in reset.
@@ -585,6 +615,28 @@ fn a_tie_goes_in_part_order_whichever_byte_started_first() {
     assert!(w.at < u.at, "w's byte started first");
     assert_eq!((u.usart, w.usart), (0, 1));
     assert!(ended.is_sorted_by_key(|&(end, byte)| (end, byte.usart)));
+}
+
+/// Three ATmega328Ps print ADC0 at 16 MHz, so each byte ends on all three at once, and the log
+/// holds the three in part order.
+#[test]
+fn three_bytes_that_end_together_go_in_part_order() {
+    let stop = 2_000 * US;
+    let netlist = boards(stop, &[("u", MHZ_16), ("w", MHZ_16), ("x", MHZ_16)]);
+    let mut session = Session::open(netlist).unwrap();
+    assert_eq!(session.advance_to(Time::from_ps(stop)), Status::Stopped);
+    let got: Vec<_> = log(&session)
+        .iter()
+        .map(|byte| (byte.at.as_ps(), byte.usart, byte.byte))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (254_062_500, 0, b'6'),
+            (254_062_500, 1, b'6'),
+            (254_062_500, 2, b'6')
+        ]
+    );
 }
 
 /// Two ATmega328Ps print ADC0 at 16 MHz, so their bytes end on the same picoseconds, and part

@@ -693,6 +693,18 @@ mod tests {
     }
 
     #[test]
+    fn a_poll_with_nothing_enabled_stays_low_and_int_raw_shows_the_byte() {
+        let mut usb = UsbSerialJtag::default();
+        usb.receive(Tick(1), b"a");
+        assert!(!usb.poll(Tick(1)));
+        assert_eq!(usb.read(Tick(1), 0x08).unwrap() & OUT_RECV, OUT_RECV);
+        assert!(!usb.poll(Tick(1)));
+        usb.write(Tick(1), 0x10, OUT_RECV).unwrap();
+        assert!(usb.poll(Tick(1)));
+        assert_eq!(usb.read(Tick(1), 0x08).unwrap() & OUT_RECV, OUT_RECV);
+    }
+
+    #[test]
     fn a_byte_taken_then_enabled_sets_serial_out_recv_pkt_and_the_level() {
         let mut usb = UsbSerialJtag::default();
         usb.receive(Tick(5), b"a");

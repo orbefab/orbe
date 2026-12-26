@@ -74,4 +74,10 @@ describe("SpeedMeter", () => {
     expect(play(meter, Array(100).fill(64))).toBe("0.25x");
     expect(meter.read("playing", 0, 10_000)).toBeNull();
   });
+
+  test("ignores a non-finite time", () => {
+    const meter = new SpeedMeter();
+    expect(meter.read("playing", Number.NaN, 0)).toBeNull();
+    expect(play(meter, Array(100).fill(64))).toBe("0.25x");
+  });
 });

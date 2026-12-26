@@ -317,6 +317,50 @@ def test_divider_one_high_fails_the_console_and_the_burst_span() -> None:
     expect("the burst span rejects a divider one high", "first stop" in refused)
 
 
+def test_only_the_burst_span_catches_a_divider_one_high() -> None:
+    spec = program(SOURCE.read_text())
+    sent = transfers(spec)
+    tolerance = board_tolerance(spec["bound"])
+    burst = spec["bursts"][0]
+    _baud, div, frag = next(item for item in spec["bauds"] if item[0] == burst["baud"])
+    base = frame_edges(burst["cfg"], burst["byte"], burst["count"], div, frag, spec["apb_hz"], spec["cpu_hz"])
+    high = frame_edges(burst["cfg"], burst["byte"], burst["count"], div + 1, frag, spec["apb_hz"], spec["cpu_hz"])
+    wide = max(got - want for (want, _), (got, _) in zip(base, high, strict=True)) + 1
+    good = _with_burst(spec)
+    bad = _with_burst(spec, div_delta=1)
+    expect("the widened window is past the console bound", wide > spec["bound"])
+    expect(
+        "a widened console window accepts a divider one high",
+        not raises(lambda: check_console(bad, sent, wide)),
+    )
+    refused = _refusal(lambda: check_board(good, "\n".join(bad) + "\n", spec, tolerance))
+    expect("only the burst span rejects a divider one high", "first stop" in refused)
+
+
+def test_fraction_one_high_passes_both_checks() -> None:
+    spec = program(SOURCE.read_text())
+    sent = transfers(spec)
+    tolerance = board_tolerance(spec["bound"])
+    burst = spec["bursts"][0]
+    good = _with_burst(spec)
+    bad = _with_burst(spec, frag_delta=1)
+    base = _burst_edges(good)
+    moved = _burst_edges(bad)
+    expect(
+        "a fraction one high moves the burst's last edge by 24",
+        moved[-1][0] - base[-1][0] == 24,
+    )
+    expect(
+        "a fraction one high lengthens the burst span by 21",
+        burst_span(moved, burst["cfg"], burst["byte"]) - burst_span(base, burst["cfg"], burst["byte"]) == 21,
+    )
+    expect("a fraction one high passes the console", not raises(lambda: check_console(bad, sent, spec["bound"])))
+    expect(
+        "a fraction one high passes the board compare",
+        not raises(lambda: check_board(good, "\n".join(bad) + "\n", spec, tolerance)),
+    )
+
+
 def test_a_bit_is_past_two_polls() -> None:
     spec = program(SOURCE.read_text())
     allowance = board_tolerance(spec["bound"])

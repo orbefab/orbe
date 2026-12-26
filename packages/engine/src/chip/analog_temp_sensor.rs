@@ -578,6 +578,29 @@ mod tests {
     }
 
     #[test]
+    fn unpowered_gives_zero_output_and_zero_draw_and_only_a_reversed_supply_warns() {
+        for supply in [-5.0, 0.0, 0.05, crate::ratings::SUPPLY_UNPOWERED_V] {
+            let netlist =
+                netlist::parse(tmp36_netlist(supply, 25.0, Some(10_000.0)).as_bytes()).unwrap();
+            let results = crate::simulate(&netlist);
+            let codes: Vec<&str> = results.diagnostics().iter().map(|d| d.code()).collect();
+            let want: &[&str] = if supply < 0.0 {
+                &["rating.supply_reversed"]
+            } else {
+                &[]
+            };
+            assert_eq!(codes, want, "supply={supply}");
+            let op = op_of(&results);
+            let vout = op.values[&"#net.vout".parse::<Ref>().unwrap()].get();
+            let iin = op.values[&"#u1.iin".parse::<Ref>().unwrap()].get();
+            let iout = op.values[&"#u1.iout".parse::<Ref>().unwrap()].get();
+            assert!(vout.abs() < 1e-12, "supply={supply} vout={vout}");
+            assert!(iin.abs() < 1e-12, "supply={supply} iin={iin}");
+            assert!(iout.abs() < 1e-12, "supply={supply} iout={iout}");
+        }
+    }
+
+    #[test]
     fn slow_supply_ramp_through_unpowered_floor_solves_cleanly() {
         let json = r#"{
           "version": 1,

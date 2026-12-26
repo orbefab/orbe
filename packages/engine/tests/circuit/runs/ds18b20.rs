@@ -18,15 +18,21 @@
 use std::collections::BTreeMap;
 use std::fs;
 
+use orbe_engine::blob::Blobs;
 use orbe_engine::diagnostic::{Diagnostic, Feature, ProtocolRule};
+use orbe_engine::name::Name;
+use orbe_engine::netlist::Contact;
 use orbe_engine::run_folder::RunFolder;
 use orbe_engine::timestamp::Timestamp;
-use orbe_model::Sha256;
+use orbe_engine::{Input, SerialCursor, Session, Setting, Status};
+use orbe_model::{Sha256, Time};
 
 use crate::runs::common;
-use common::repo;
+use common::{records, repo};
 
 const ATMEGA_NETLIST: &str = "packages/engine/tests/circuits/atmega-ds18b20/netlist.json";
+const ESP32S3_NETLIST: &str = "packages/engine/tests/circuits/esp32s3-ds18b20/netlist.json";
+const ESP32S3_BLOBS: &str = "packages/engine/tests/circuits/esp32s3-ds18b20/blobs";
 
 const US: u64 = 1_000_000;
 const MS: u64 = 1_000 * US;
@@ -115,6 +121,19 @@ fn rom_hex_from_name(name: &str) -> String {
     rom_hex_from_serial(u64::from_le_bytes(le))
 }
 
+fn esp32s3_blobs() -> Blobs {
+    let mut blobs = Blobs::new();
+    for entry in fs::read_dir(repo(ESP32S3_BLOBS)).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            blobs.add(fs::read(&path).unwrap().into());
+        }
+    }
+    let rom = repo("packages/scene/rom/esp32s3_rev0_rom.elf");
+    blobs.add(fs::read(rom).unwrap().into());
+    blobs
+}
+
 fn ds18b20_part(name: &str, vdd: &str, serial: Option<u64>) -> serde_json::Value {
     let mut part = serde_json::json!({
         "name": name,
@@ -143,6 +162,23 @@ fn ds18b20_part(name: &str, vdd: &str, serial: Option<u64>) -> serde_json::Value
 }
 
 #[test]
+fn atmega_ds18b20_fixture_runs_committed_dallas_hex() {
+    let netlist = load_json(ATMEGA_NETLIST);
+    let mcu = netlist["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["name"] == "mcu")
+        .unwrap();
+    assert_eq!(
+        records(mcu["firmware"].as_str().unwrap()),
+        records(&load_hex(
+            "packages/engine/tests/firmware/sketch/ds18b20_dallas.hex"
+        ))
+    );
+}
+
+#[test]
 fn atmega_single_sensor_reads_world_temperature() {
     let netlist = load_json(ATMEGA_NETLIST);
     let (folder, diagnostics) = simulate_json(&netlist);
@@ -157,6 +193,26 @@ fn atmega_single_sensor_reads_world_temperature() {
         text,
         format!("n=1 p=0\r\nr0={expected_rom}\r\nt0=23.5000\r\n")
     );
+}
+
+#[test]
+fn atmega_temperature_changing_during_conversion_is_sampled_at_end() {
+    let mut netlist = load_json(ATMEGA_NETLIST);
+    netlist["world"]["temperature"] = serde_json::json!({
+        "kind": "steps",
+        "initial": { "value": 20.0, "unit": "degC" },
+        "events": [
+            { "t_ps": 300 * MS, "level": { "value": 37.25, "unit": "degC" } }
+        ]
+    });
+    let (folder, diagnostics) = simulate_json(&netlist);
+    assert!(
+        diagnostics.is_empty(),
+        "unexpected diagnostics: {}",
+        serde_json::to_string(&diagnostics).unwrap()
+    );
+    let text = serial_text(&folder);
+    assert!(text.contains("t0=37.2500\r\n"), "{text:?}");
 }
 
 #[test]
@@ -185,6 +241,39 @@ fn atmega_two_sensors_found_by_wired_and_rom_search_and_read_separately() {
     assert_eq!(
         text,
         format!("n=2 p=0\r\nr0={rom1}\r\nr1={rom2}\r\nt0=-10.1250\r\nt1=-10.1250\r\n")
+    );
+}
+
+#[test]
+fn atmega_alarm_search_finds_only_flagged_sensor_and_zeros_9bit_low_bits() {
+    let mut netlist = load_json(ATMEGA_NETLIST);
+    part_mut(&mut netlist, "mcu")["firmware"] =
+        load_hex("packages/engine/tests/firmware/sketch/ds18b20_alarm.hex").into();
+    netlist["analysis"]["transient"]["stop_ps"] = (1000 * MS).into();
+    // 28.1875 C: triggers s1 (TH=25, TL=10), stays clear on s2 (TH=40, TL=10), and rounds to
+    // 28.0 C (0x01C0, low 3 bits == 0) in 9-bit mode.
+    netlist["world"]["temperature"] = serde_json::json!({ "value": 28.1875, "unit": "degC" });
+    let s1_serial = 0x0000_0000_0002_u64;
+    let s2_serial = 0x0000_0000_0003_u64;
+    part_mut(&mut netlist, "s1")["serial"] = serde_json::json!({ "value": s1_serial, "unit": "1" });
+    netlist["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(ds18b20_part("s2", "vcc", Some(s2_serial)));
+
+    let (folder, diagnostics) = simulate_json(&netlist);
+    assert!(
+        diagnostics.is_empty(),
+        "unexpected diagnostics: {}",
+        serde_json::to_string(&diagnostics).unwrap()
+    );
+    let rom1 = rom_hex_from_serial(s1_serial);
+    let text = serial_text(&folder);
+    assert_eq!(
+        text,
+        format!(
+            "n=2\r\nraw0=01C0 cfg0=1F\r\nt0=28.0000\r\nt1=28.0000\r\nalarm={rom1}\r\nalarms=1\r\n"
+        )
     );
 }
 
@@ -431,4 +520,181 @@ fn atmega_supply_unpowered_ramps_sag_and_overvoltage() {
             assert_eq!(doc["data"]["high"], serde_json::json!(6.0), "{doc}");
         }
     }
+}
+
+#[test]
+fn atmega_split_and_rewind_match_batch() {
+    let grid_ps = 10 * MS;
+    let stop_ps = 180 * MS;
+    let mut base = load_json(ATMEGA_NETLIST);
+    part_mut(&mut base, "mcu")["firmware"] =
+        load_hex("packages/engine/tests/firmware/sketch/ds18b20_protocol.hex").into();
+    base["analysis"]["transient"]["stop_ps"] = stop_ps.into();
+    base["analysis"]["transient"]["grid_ps"] = grid_ps.into();
+    base["world"]["temperature"] = serde_json::json!({ "value": 23.1875, "unit": "degC" });
+    base["nets"].as_array_mut().unwrap().push("load".into());
+    base["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "rload",
+            "kind": "resistor",
+            "pins": { "a": "load", "b": "gnd" },
+            "resistance": { "value": 1000.0, "unit": "ohm" },
+            "ratings": { "power": null }
+        }));
+
+    // 1. Live session: split across multiple chunks, stop mid-step inside the 9-bit conversion,
+    //    and close `sw1` via `Session::apply` to force a rewind.
+    let mut live_json = base.clone();
+    live_json["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "sw1",
+            "kind": "switch",
+            "pins": { "a": "vcc", "b": "load" },
+            "on_resistance": { "value": 100.0, "unit": "ohm" },
+            "off_resistance": { "value": 1e9, "unit": "ohm" },
+            "initial": "open",
+            "events": [],
+            "bounce": null
+        }));
+    let live_bytes = serde_json::to_vec(&live_json).unwrap();
+    let mut session = Session::open_json(&live_bytes, &Blobs::new()).unwrap();
+    for split_ms in [10, 25, 45] {
+        assert_eq!(
+            session.advance_to(Time::from_ps(split_ms * MS)),
+            Status::Running
+        );
+    }
+    let next_at = session.next_at().expect("session mid-step before stop");
+    let toggle_at = (session.now().as_ps() + next_at.as_ps()) / 2;
+    assert!(toggle_at > session.now().as_ps() && toggle_at < next_at.as_ps());
+    assert_eq!(
+        session.advance_to(Time::from_ps(toggle_at)),
+        Status::Running
+    );
+    session
+        .apply(&Input {
+            part: Name::new("sw1").unwrap(),
+            at: Time::from_ps(toggle_at),
+            setting: Setting::Contact(Contact::Closed),
+        })
+        .unwrap();
+
+    // 2. Reference batch run with `sw1` statically scheduled at the exact same `toggle_at`.
+    let mut batch_json = base;
+    batch_json["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "sw1",
+            "kind": "switch",
+            "pins": { "a": "vcc", "b": "load" },
+            "on_resistance": { "value": 100.0, "unit": "ohm" },
+            "off_resistance": { "value": 1e9, "unit": "ohm" },
+            "initial": "open",
+            "events": [{ "t_ps": toggle_at, "state": "closed" }],
+            "bounce": null
+        }));
+    let batch_bytes = serde_json::to_vec(&batch_json).unwrap();
+    let batch_parsed = orbe_engine::netlist::parse(&batch_bytes).unwrap();
+    let batch_results = orbe_engine::simulate(&batch_parsed);
+    let batch_trace = batch_results.trace().unwrap();
+    let columns = batch_trace.columns().to_vec();
+    let batch_folder = orbe_engine::run_folder::render(
+        &batch_bytes,
+        Some(&batch_parsed),
+        &batch_results,
+        Timestamp::from_unix_seconds(0),
+    );
+
+    // Advance the rewound session across every remaining grid row and compare trace bits.
+    for row in 0..batch_trace.rows() {
+        let at = (row as u64) * grid_ps;
+        if at <= toggle_at {
+            continue;
+        }
+        let status = session.advance_to(Time::from_ps(at));
+        assert_ne!(status, Status::Faulted, "at {at} ps");
+        let probe = session.probe().unwrap();
+        for (k, col) in columns.iter().enumerate() {
+            assert_eq!(
+                probe.get(col).unwrap().get().to_bits(),
+                batch_trace.column(k)[row].to_bits(),
+                "column {col} at row {row} ({at} ps)"
+            );
+        }
+    }
+    assert_eq!(session.status(), Status::Stopped);
+    assert_eq!(session.diagnostics(), batch_results.diagnostics());
+
+    let (bytes, _) = session.serial_since(SerialCursor::from(0)).unwrap();
+    let live_serial: String = bytes.iter().map(|b| char::from(b.byte)).collect();
+    assert_eq!(live_serial, serial_text(&batch_folder));
+}
+
+#[test]
+fn esp32s3_single_sensor_reads_and_missing_pull_up_warns_floating_input() {
+    let blobs = esp32s3_blobs();
+
+    // 1. With 4.7 kohm pull-up: reads 21.5 C with zero warnings.
+    let netlist = load_json(ESP32S3_NETLIST);
+    let bytes = serde_json::to_vec(&netlist).unwrap();
+    let parsed = orbe_engine::netlist::parse_with(&bytes, &blobs).unwrap();
+    let results = orbe_engine::simulate(&parsed);
+    assert!(
+        results.diagnostics().is_empty(),
+        "unexpected ESP32-S3 diagnostics: {}",
+        serde_json::to_string(results.diagnostics()).unwrap()
+    );
+    let folder = orbe_engine::run_folder::render(
+        &bytes,
+        Some(&parsed),
+        &results,
+        Timestamp::from_unix_seconds(0),
+    );
+    let ports = serial_by_port(folder.file("traces/serial.csv").unwrap());
+    let console = ports
+        .get("USB_SERIAL_JTAG")
+        .expect("USB_SERIAL_JTAG output");
+    assert!(
+        console.contains("n=1 p=0\n")
+            && console.contains("t0=21.5000\n")
+            && console.contains("DS18B20 DONE\n"),
+        "{console:?}"
+    );
+
+    // 2. Without pull-up: finds 0 sensors and warns `chip.floating_input` on GPIO4.
+    let mut no_pull = netlist;
+    no_pull["parts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|part| part["name"] != "rpu");
+    let bytes = serde_json::to_vec(&no_pull).unwrap();
+    let parsed = orbe_engine::netlist::parse_with(&bytes, &blobs).unwrap();
+    let results = orbe_engine::simulate(&parsed);
+    let folder = orbe_engine::run_folder::render(
+        &bytes,
+        Some(&parsed),
+        &results,
+        Timestamp::from_unix_seconds(0),
+    );
+    let ports = serial_by_port(folder.file("traces/serial.csv").unwrap());
+    let console = ports
+        .get("USB_SERIAL_JTAG")
+        .expect("USB_SERIAL_JTAG output");
+    assert!(
+        console.contains("n=0 p=0\n") && console.contains("DS18B20 DONE\n"),
+        "{console:?}"
+    );
+    let floating: Vec<_> = results
+        .diagnostics()
+        .iter()
+        .filter(|d| d.code() == "chip.floating_input")
+        .collect();
+    assert_eq!(floating.len(), 1, "{:?}", results.diagnostics());
+    let refs: Vec<String> = floating[0].refs().iter().map(ToString::to_string).collect();
+    assert_eq!(refs, ["#u1.pin.GPIO4", "#net.dq"]);
 }

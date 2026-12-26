@@ -40,6 +40,11 @@ const frame = (seq: number): FrameMessage => ({
 const reply: Reply = { ok: true, session: "s", t_ms: 0, state: "paused", data: { ref: "@btn1", landed_ms: 0 } };
 
 describe("sessionUrl", () => {
+  test("takes the token from the fragment", () => {
+    expect(sessionUrl({ host: "127.0.0.1:4100", protocol: "http:", hash: "#t=ab12" })).toBe(
+      "ws://127.0.0.1:4100/session?t=ab12"
+    );
+  });
   test("is null without a token", () => {
     expect(sessionUrl({ host: "localhost:5173", protocol: "http:", hash: "" })).toBeNull();
   });

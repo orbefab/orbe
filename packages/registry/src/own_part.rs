@@ -239,7 +239,7 @@ fn path_folder(ty: &str) -> Option<String> {
     is_plain_name(folder).then(|| folder.to_string())
 }
 
-#[cfg(all(test, feature = "preview"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -272,6 +272,13 @@ mod tests {
     }
 
     #[test]
+    fn a_block_that_holds_no_part_folder_ships_in_either_build() {
+        let plain = BTreeMap::from([("scene.jsonc".to_string(), b"{ \"format\": 1 }".to_vec())]);
+        own_part_problem("lamp-demo", &plain).expect("holds none");
+    }
+
+    #[cfg(feature = "preview")]
+    #[test]
     fn a_block_with_a_scene_that_mounts_ships_its_own_part_folder() {
         own_part_problem("lamp-demo", &block(&[])).expect("ships");
         let mut no_model = block(&[]);
@@ -282,8 +289,23 @@ mod tests {
         }
     }
 
+    /// With the preview gate shut, a part folder is a file a Block does not ship, as it was
+    /// before part folders.
+    #[cfg(not(feature = "preview"))]
+    #[test]
+    fn a_build_with_the_gate_shut_refuses_a_part_folder() {
+        assert_eq!(
+            refused(&block(&[])),
+            format!("lists `case/case.glb`, and a Block ships only {BLOCK_FILES}")
+        );
+        for path in ["case/part.jsonc", "case/case.glb"] {
+            assert!(!ships(path, open()), "{path}");
+        }
+    }
+
     /// A part folder holds the part file and its model. A build script, a layout, a STEP or a
     /// print file stays with whoever made the part.
+    #[cfg(feature = "preview")]
     #[test]
     fn a_part_folder_holds_only_its_part_file_and_model() {
         for path in [
@@ -323,8 +345,23 @@ mod tests {
         );
     }
 
+    /// Outside a part folder the message names everything a Block ships.
+    #[cfg(feature = "preview")]
+    #[test]
+    fn a_stray_folder_names_what_a_block_ships() {
+        let detail = refused(&block(&[("docs/notes.md", b"x")]));
+        assert_eq!(
+            detail,
+            format!(
+                "lists `docs/notes.md`, and a Block ships only {}",
+                shipped(true)
+            )
+        );
+    }
+
     /// `PARTS/` is `parts/` on a disk that ignores case, so a Block's own `PARTS/part.jsonc`
     /// would land in the copy of the parts its scene names.
+    #[cfg(feature = "preview")]
     #[test]
     fn a_part_folder_named_like_a_held_folder_in_any_case_is_refused() {
         for folder in ["PARTS", "Parts", "parts", "FIRMWARE", "Build", "TESTS"] {
@@ -338,6 +375,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "preview")]
     #[test]
     fn two_part_folders_that_are_one_by_case_are_refused() {
         let mut files = block(&[]);
@@ -350,6 +388,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "preview")]
     #[test]
     fn a_part_folder_with_no_part_file_is_refused() {
         let mut files = block(&[("arm/arm.glb", b"glTF")]);
@@ -361,6 +400,7 @@ mod tests {
 
     /// The part reader reads each part file, so `{}` or a part format this build does not read
     /// is refused before anything is written.
+    #[cfg(feature = "preview")]
     #[test]
     fn a_part_file_the_reader_refuses_is_refused() {
         for (text, code) in [
@@ -382,6 +422,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "preview")]
     #[test]
     fn a_part_file_its_scene_does_not_name_is_refused() {
         let files = block(&[("arm/part.jsonc", &case_part())]);

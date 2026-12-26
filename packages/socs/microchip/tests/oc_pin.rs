@@ -28,6 +28,17 @@ fn edges(hex: &str, until: u64) -> Vec<(u32, Level, u64)> {
     out
 }
 
+/// `EEARL` does not touch a pin. The compare fire still has to hand `OC1B`
+/// to pin change in that period. The handler's `SBI` retires at 10326.
+#[test]
+fn eear_store_lets_pcint_see_oc1b() {
+    let got = edges(include_str!("fixtures/oc1b_pcint_eear.hex"), 12_000);
+    assert!(
+        got.contains(&(5, Level::Low, 10_326)),
+        "PCINT0 should toggle L at 10326, got {got:?}"
+    );
+}
+
 /// `OCF1B` is a Table 24-6 source, and the same fire toggles `OC1B`.
 /// Pin change has to see that edge in the same period. A `GPIOR0` store
 /// does not flush anything, so the fire itself has to dispatch the pad.

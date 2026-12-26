@@ -93,6 +93,21 @@ pub(crate) fn duration_us(rate: Rate) -> u16 {
 mod tests {
     use super::*;
 
+    // Wireshark's wpa-Induction.pcap: every individually addressed Management frame the access
+    // point sends at 1 Mb/s has Duration 0x013a, 314 us: SIFS and a 304 us ACK.
+    #[test]
+    fn a_frame_at_1_mbps_reserves_its_ack() {
+        assert_eq!(duration_us(BASIC), 314);
+    }
+
+    // At 54 Mb/s the ACK goes at 24 Mb/s: 20 us of preamble and SIGNAL, two symbols and the
+    // 6 us signal extension. Every Data frame the capture's access point sends at 36, 48 or 54
+    // Mb/s has Duration 44.
+    #[test]
+    fn a_frame_at_54_mbps_reserves_its_ack_at_24() {
+        assert_eq!(duration_us(Rate::Ofdm(Ofdm::M54)), 10 + 34);
+    }
+
     #[test]
     fn data_goes_at_the_fastest_rate_both_ends_name() {
         // The capture's station: every ERP rate, the basic bit on the DSSS and CCK ones.

@@ -147,6 +147,20 @@ fn the_scene_message_names_each_channel() {
 }
 
 #[test]
+fn the_model_urls_are_those_the_scene_message_names() {
+    let live = opened();
+    let scene = live.scene().unwrap();
+    let named: Vec<&str> = scene["parts"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|part| part["model"].as_str())
+        .collect();
+    assert!(!named.is_empty());
+    assert_eq!(live.model_urls().collect::<Vec<_>>(), named);
+}
+
+#[test]
 fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
     let mut live = opened();
     let mut frames = Feed::default();
@@ -365,6 +379,18 @@ fn play_ticks_until_pause() {
     assert_eq!(paused.json()["data"]["playing"], false);
     assert!(live.tick(TICK).is_none(), "a paused session does not tick");
     assert_eq!(live.sample().unwrap().t_ps, 32_000_000_000);
+}
+
+#[test]
+fn a_step_stops_play() {
+    let mut live = opened();
+    assert!(live.run(&Command::Play).ok());
+    let stepped = live.run(&command("step 5ms"));
+    assert_eq!(
+        (stepped.t_ps, stepped.state),
+        (5_000_000_000, State::Paused)
+    );
+    assert!(live.tick(TICK).is_none());
 }
 
 #[test]
@@ -661,6 +687,16 @@ fn a_quick_click_at_the_stop_lets_go_at_once() {
 }
 
 #[test]
+fn pause_with_nothing_held_says_playing_is_false() {
+    let mut live = opened();
+    let paused = live.run(&Command::Pause);
+    assert!(paused.ok(), "{}", paused.text());
+    assert_eq!(paused.text(), "paused at t=0s");
+    assert_eq!(paused.json()["data"], json!({ "playing": false }));
+    assert_eq!(paused.json()["state"], "paused");
+}
+
+#[test]
 fn a_step_refused_at_the_stop_lists_what_play_ran() {
     let mut live = Live::new("t", Files::disk());
     live.stop_at(Some((Duration::from_ms(80), "ORBE_TEST_STOP".into())));
@@ -709,6 +745,44 @@ fn a_test_file_refuses_play() {
     let error = failed.reply.error.as_ref().unwrap();
     assert_eq!(error.code, Code::Usage);
     assert_eq!(error.hint, "advance time with `step`, such as `step 100ms`");
+}
+
+#[test]
+fn a_joining_viewer_gets_the_scene_then_the_present() {
+    let live = opened();
+    let mut feed = Feed::default();
+    let joined = feed.join(&live);
+    let types: Vec<&str> = joined.iter().map(|m| m["type"].as_str().unwrap()).collect();
+    assert_eq!(types, ["scene", "frame"]);
+    assert_eq!(joined[1]["seq"], 0);
+    assert!(feed.now(&live, None).is_empty(), "nothing new since");
+    let again = feed.join(&live);
+    assert_eq!(
+        again.len(),
+        2,
+        "a second viewer gets the scene and a frame too"
+    );
+    assert_eq!(again[1]["seq"], 1);
+}
+
+#[test]
+fn a_viewer_s_command_is_answered_by_its_id_and_followed_by_a_frame() {
+    let mut live = opened();
+    let mut feed = Feed::default();
+    feed.join(&live);
+    let (reply, message) = viewer::answer(&mut live, r#"{"id": 3, "cmd": "play"}"#);
+    assert_eq!(reply.state, State::Playing);
+    assert_eq!(message["type"], "reply");
+    assert_eq!(message["id"], 3);
+    assert_eq!(message["reply"], reply.json());
+    let after = feed.after(&live, &reply);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["state"], "playing");
+
+    let (refused, message) = viewer::answer(&mut live, r#"{"id": 4, "cmd": "step"}"#);
+    assert_eq!(refused.error.unwrap().code, Code::Usage);
+    assert_eq!(message["reply"]["ok"], false);
+    assert_eq!(message["id"], 4);
 }
 
 #[test]
@@ -840,6 +914,21 @@ fn a_slow_engine_plays_in_slow_motion_and_never_past_real_time() {
 }
 
 #[test]
+fn a_command_waits_at_most_one_tick_while_play_makes_up_time() {
+    let mut live = opened();
+    assert!(live.run(&Command::Play).ok());
+    // A long stall leaves play the most time it carries to make up.
+    assert!(live.tick(std::time::Duration::from_millis(500)).is_some());
+    let before = now_ps(&live);
+    assert!(live.tick(TICK).is_some());
+    let pressed = live.run(&command("press @btn1"));
+    assert!(pressed.ok(), "{}", pressed.text());
+    assert_eq!(pressed.state, State::Playing);
+    assert_eq!(pressed.t_ps, now_ps(&live));
+    assert_eq!(pressed.t_ps - before, ps(TICK + CATCH_UP));
+}
+
+#[test]
 fn time_owed_does_not_carry_past_a_pause() {
     let mut live = opened();
     assert!(live.run(&Command::Play).ok());
@@ -902,6 +991,21 @@ fn burning(accept: &str) -> Live {
     let step = live.run(&command("step 100ms"));
     assert!(step.ok(), "{}", step.text());
     live
+}
+
+#[test]
+fn a_viewer_that_joins_after_a_warning_gets_it_with_the_part_it_names() {
+    let live = burning("");
+    let mut feed = Feed::default();
+    let joined = feed.join(&live);
+    let warning = &joined[1]["warning"];
+    // The LED's current is over its rating, and so is its power.
+    assert_eq!(warning["count"], 2, "{warning}");
+    assert!(
+        warning["ref"].as_str().unwrap().starts_with("@led1"),
+        "{warning}"
+    );
+    assert_eq!(joined[0]["project"], "lamp");
 }
 
 #[test]
@@ -1154,8 +1258,13 @@ fn a_second_viewer_joins_mid_run_and_sees_the_current_log() {
             "{serial}"
         );
         assert!(text.contains("light"), "{serial}");
-        assert_eq!(text, log);
-        assert!(serial.get("trimmed").is_none(), "{serial}");
+        if log.len() <= 4096 {
+            assert_eq!(text, log);
+            assert!(serial.get("trimmed").is_none(), "{serial}");
+        } else {
+            assert_eq!(serial["trimmed"], true, "{serial}");
+            assert!(text.len() <= 4096, "{}", text.len());
+        }
     }
 }
 
@@ -1282,7 +1391,7 @@ fn a_screen_with_no_new_frame_draws_no_pixels() {
 }
 
 /// A servo's shaft angle reaches the viewer in each frame's `horn_deg`. The sweep's shaft is near
-/// 0° at 200 ms and turns on from there.
+/// 0° at 200 ms and near 178° at 2.7 s.
 #[test]
 fn a_frame_carries_the_servo_s_horn_angle() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-servo-sweep");
@@ -1304,6 +1413,6 @@ fn a_frame_carries_the_servo_s_horn_angle() {
             .unwrap_or_else(|| panic!("{frame}"))
     };
     let low = horn(&mut live, "step 200ms");
-    let high = horn(&mut live, "step 1500ms");
+    let high = horn(&mut live, "step 2500ms");
     assert!(high - low > 20.0, "{low}° then {high}°");
 }

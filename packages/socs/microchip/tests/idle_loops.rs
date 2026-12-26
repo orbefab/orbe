@@ -130,15 +130,13 @@ fn first_pass(head: usize) -> u64 {
 }
 
 /// A run limit at every cycle of the first passes and of the passes around pass `m`, with the
-/// `SREG` bits each loop never writes set and clear at the entry. The long loop differs from
-/// the short ones in its length alone, so it enters with them clear.
+/// `SREG` bits each loop never writes set and clear at the entry.
 #[test]
 fn a_limit_at_every_cycle_ends_as_stepped() {
     let m = 40;
     for shape in shapes() {
-        let heads = [vec![], vec![bset(0), bset(5), bset(6)], vec![bset(1)]];
-        for head in heads.iter().take(if shape.pass > 8 { 1 } else { 3 }) {
-            let words = program(&shape, head, &[]);
+        for head in [vec![], vec![bset(0), bset(5), bset(6)], vec![bset(1)]] {
+            let words = program(&shape, &head, &[]);
             let near = |pass: u64| first_pass(head.len()) + pass * shape.pass;
             let mut limits: Vec<u64> = (1..near(4)).collect();
             limits.extend(near(m - 2)..near(m + 2));
@@ -153,8 +151,7 @@ fn a_limit_at_every_cycle_ends_as_stepped() {
     }
 }
 
-/// `TOV0` sets at every offset of a pass: `TCNT0` starts at more values in a row than a pass has
-/// cycles, and at the last ones before it overflows. The ISR either counts
+/// `TOV0` sets at every offset of a pass: `TCNT0` starts at each value. The ISR either counts
 /// in r20, which the loop does not read, or also sets r28 and the `C` the next `CPC` reads, so
 /// the loop leaves after the interrupt.
 #[test]
@@ -162,7 +159,7 @@ fn a_timer_overflow_at_every_offset_of_a_pass_ends_as_stepped() {
     let isrs: [&[u16]; 2] = [&[inc(20), RETI], &[inc(20), inc(28), bset(0), RETI]];
     for shape in shapes() {
         for isr in isrs {
-            for preset in (0..=shape.pass as u16).chain(250..=255) {
+            for preset in 0..=255u16 {
                 let mut head = vec![ldi(16, 1)];
                 head.extend(sts(16, TIMSK0));
                 head.extend([

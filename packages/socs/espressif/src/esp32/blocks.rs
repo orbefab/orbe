@@ -180,4 +180,12 @@ mod tests {
         assert!(named(0x3ff4_84b8).contains("touch"));
         assert!(named(0x3ff7_ffff).contains("radio"));
     }
+
+    #[test]
+    fn the_ahb_window_shows_the_same_registers() {
+        assert_eq!(register(0x6000_0000), Some(0x3ff4_0000));
+        assert_eq!(register(0x6003_5144), Some(0x3ff7_5144));
+        assert_eq!(register(0x3ff8_0000), None);
+        assert_eq!(register(0x6004_0000), None);
+    }
 }

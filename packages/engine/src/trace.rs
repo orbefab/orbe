@@ -482,8 +482,11 @@ struct Column<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    use crate::i2c::I2cRow;
     use crate::logic::Level;
+    use crate::name::Name;
+    use crate::serial::SerialByte;
+    use orbe_mcu::I2cPhase;
 
     fn finite(values: &[f64]) -> Vec<Finite> {
         values.iter().map(|&v| Finite::new(v).unwrap()).collect()
@@ -572,6 +575,68 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_step_widens_the_open_interval_and_a_row_closes_it() {
+        let mut trace = trace();
+        assert_eq!(trace.intervals(), 1);
+        assert_eq!(trace.min_column(0), [1.0]);
+        assert_eq!(trace.max_column(0), [2.5]);
+        // Two accepted steps after the last row, then a failed run's last row.
+        trace.sample(&finite(&[2.5, 0.25]));
+        trace.sample(&finite(&[0.5, 1.5]));
+        trace.push(Time::from_ps(20), &finite(&[1.5, -0.0]));
+        assert_eq!(trace.rows(), 3);
+        assert_eq!(trace.intervals(), 2);
+        assert_eq!(trace.min_column(0), [1.0, 0.5]);
+        assert_eq!(trace.max_column(0), [2.5, 2.5]);
+        assert_eq!(trace.min_column(1), [0.0, 0.0]);
+        assert_eq!(trace.max_column(1), [0.25, 1.5]);
+        let files = trace.files();
+        let envelope: Vec<f64> = files[3]
+            .1
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| f64::from_le_bytes(*c))
+            .collect();
+        assert_eq!(envelope, [1.0, 0.5, 2.5, 2.5, 0.0, 0.0, 0.25, 1.5]);
+    }
+
+    #[test]
+    fn one_row_writes_an_empty_envelope_and_keeps_the_key() {
+        let columns = vec!["#net.a".parse().unwrap()];
+        let transient = Transient {
+            stop: Time::from_ps(30),
+            max_step: 10,
+            grid: 10,
+        };
+        let mut trace = Trace::new(columns, &transient);
+        trace.push(Time::ZERO, &finite(&[1.0]));
+        assert_eq!(trace.intervals(), 0);
+        let files = trace.files();
+        assert_eq!(files[3].0, "envelope.f64");
+        assert!(files[3].1.is_empty());
+        let index: serde_json::Value = serde_json::from_slice(&files[0].1).unwrap();
+        assert_eq!(index["envelope"]["file"], "envelope.f64");
+        assert_eq!(
+            index["envelope"]["values"],
+            serde_json::json!(["min", "max"])
+        );
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_step_folded_before_the_first_row_is_an_engine_bug() {
+        let columns = vec!["#net.a".parse().unwrap()];
+        let transient = Transient {
+            stop: Time::from_ps(30),
+            max_step: 10,
+            grid: 10,
+        };
+        let mut trace = Trace::new(columns, &transient);
+        trace.sample(&finite(&[1.0]));
+    }
+
+    #[test]
     fn logic_adds_the_vcd_and_maps_each_ref_to_its_scope_var_and_id() {
         let mut trace = trace();
         let signals = ["#u1.logic.out", "#u1.logic.trig"].map(|s| s.parse().unwrap());
@@ -604,5 +669,101 @@ mod tests {
         );
         let text = String::from_utf8(files[4].1.clone()).unwrap();
         assert!(text.contains("$var wire 1 \" trig $end\n"), "{text}");
+    }
+
+    #[test]
+    fn serial_comes_after_the_vcd_and_leaves_the_index_as_it_was() {
+        let mut trace = trace();
+        let signals = ["#u1.logic.PD1".parse().unwrap()];
+        trace.attach_logic(Logic::new(signals.to_vec(), vec![Level::High]));
+        let index = trace.files().swap_remove(0).1;
+        let bytes = vec![SerialByte {
+            at: Time::from_ps(5),
+            usart: 0,
+            byte: 72,
+        }];
+        let usarts = vec![(Name::new("u1").unwrap(), "USART0")];
+        trace.attach_serial(Serial::new(usarts, bytes));
+        let files = trace.files();
+        let names: Vec<_> = files.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names,
+            [
+                "index.json",
+                "time.u64",
+                "analog.f64",
+                "envelope.f64",
+                "logic.vcd",
+                "serial.csv"
+            ]
+        );
+        assert_eq!(files[0].1, index);
+        assert_eq!(files[5].1, b"t_ps,part,usart,byte\n5,u1,USART0,72\n");
+    }
+
+    #[test]
+    fn i2c_comes_after_serial_and_leaves_the_index_as_it_was() {
+        let mut trace = trace();
+        let index = trace.files().swap_remove(0).1;
+        let u1 = Name::new("u1").unwrap();
+        trace.attach_serial(Serial::new(vec![(u1.clone(), "USART0")], Vec::new()));
+        let rows = vec![I2cRow {
+            at: Time::from_ps(7),
+            twi: 0,
+            phase: I2cPhase::Stop,
+        }];
+        trace.attach_i2c(I2c::new(vec![u1], rows));
+        let files = trace.files();
+        let names: Vec<_> = files.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names,
+            [
+                "index.json",
+                "time.u64",
+                "analog.f64",
+                "envelope.f64",
+                "serial.csv",
+                "i2c.csv"
+            ]
+        );
+        assert_eq!(files[0].1, index);
+        assert_eq!(
+            files[5].1,
+            b"t_ps,part,phase,address,read,byte,ack\n7,u1,stop,,,,\n"
+        );
+    }
+
+    #[test]
+    fn link_comes_after_i2c_and_leaves_the_index_as_it_was() {
+        let mut trace = trace();
+        let index = trace.files().swap_remove(0).1;
+        let u1 = Name::new("u1").unwrap();
+        trace.attach_i2c(I2c::new(vec![u1.clone()], Vec::new()));
+        trace.attach_link(Link::new(vec![u1], Vec::new()));
+        let files = trace.files();
+        let names: Vec<_> = files.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names,
+            [
+                "index.json",
+                "time.u64",
+                "analog.f64",
+                "envelope.f64",
+                "i2c.csv",
+                "link.csv"
+            ]
+        );
+        assert_eq!(files[0].1, index);
+        assert_eq!(
+            files[5].1,
+            b"t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes\n"
+        );
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_row_at_or_before_the_last_time_is_an_engine_bug() {
+        let mut trace = trace();
+        trace.push(Time::from_ps(10), &finite(&[0.0, 0.0]));
     }
 }

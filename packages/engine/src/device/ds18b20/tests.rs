@@ -4,8 +4,9 @@ use orbe_model::{
 
 use super::model::{
     ACTIVE_CURRENT_A, CONV_TIME_PS, COPY_TIME_PS, DEFAULT_CONFIG, DEFAULT_TH, DEFAULT_TL, Ds18b20,
-    MIN_SUPPLY_V, POWER_ON_TEMP_LSB, POWER_ON_TEMP_MSB, RELEASE_SUPPLY_V, RESERVED_BYTE_5,
-    RESERVED_BYTE_6, RESERVED_BYTE_7, SERIAL_MAX, STANDBY_CURRENT_A, crc8, encode_temperature,
+    FAMILY_CODE, MIN_SUPPLY_V, POWER_ON_TEMP_LSB, POWER_ON_TEMP_MSB, RELEASE_SUPPLY_V,
+    RESERVED_BYTE_5, RESERVED_BYTE_6, RESERVED_BYTE_7, SERIAL_MAX, STANDBY_CURRENT_A, crc8,
+    encode_temperature, mask_config, rom_from_serial, serial_from_name,
 };
 
 const US: u64 = 1_000_000;
@@ -60,6 +61,32 @@ fn write_scratchpad(dev: &mut Ds18b20, cx: &mut Cx, at: &mut Time, th: u8, tl: u
     write_byte(dev, cx, at, th);
     write_byte(dev, cx, at, tl);
     write_byte(dev, cx, at, cfg);
+}
+
+#[test]
+fn crc8_matches_maxim_test_vector_and_validates_rom_and_scratchpad() {
+    // Maxim AN27 / DS18B20 CRC-8 test vector: 02 1C B8 01 00 00 00 -> A2.
+    let rom_prefix = [0x02, 0x1C, 0xB8, 0x01, 0x00, 0x00, 0x00];
+    assert_eq!(crc8(&rom_prefix), 0xA2);
+    let mut full = [0u8; 8];
+    full[..7].copy_from_slice(&rom_prefix);
+    full[7] = 0xA2;
+    assert_eq!(crc8(&full), 0);
+
+    // Deterministic ROM from serial.
+    let rom = rom_from_serial(0x0123_4567_89AB);
+    assert_eq!(rom[0], FAMILY_CODE);
+    assert_eq!(&rom[1..7], &[0xAB, 0x89, 0x67, 0x45, 0x23, 0x01]);
+    assert_eq!(rom[7], crc8(&rom[..7]));
+    assert_eq!(crc8(&rom), 0);
+
+    // Deterministic serial from part name, distinct across names.
+    let s1 = serial_from_name("s1");
+    let s2 = serial_from_name("s2");
+    assert_eq!(s1, serial_from_name("s1"));
+    assert_ne!(s1, s2);
+    assert!(s1 <= SERIAL_MAX);
+    assert!(s2 <= SERIAL_MAX);
 }
 
 #[test]
@@ -215,6 +242,53 @@ fn every_resolution_conversion_time_draw_and_zeroed_low_bits() {
 }
 
 #[test]
+fn write_scratchpad_masks_reserved_config_bits() {
+    assert_eq!(mask_config(0x00), 0x1F);
+    assert_eq!(mask_config(0xFF), 0x7F);
+    assert_eq!(mask_config(0xA5), 0x3F);
+    assert_eq!(mask_config(0xC0), 0x5F);
+
+    let mut dev = powered_dev(7);
+    let mut cx = world_temp(25.0);
+    let mut at = Time::from_ps(MS);
+    for (written, expected) in [(0x00, 0x1F), (0xFF, 0x7F), (0xA5, 0x3F), (0xC0, 0x5F)] {
+        write_scratchpad(&mut dev, &mut cx, &mut at, 30, 10, written);
+        let sp = read_scratchpad(&mut dev, &mut cx, &mut at);
+        assert_eq!(sp[2], 30);
+        assert_eq!(sp[3], 10);
+        assert_eq!(sp[4], expected, "wrote 0x{written:02X}");
+        assert_eq!(crc8(&sp), 0);
+    }
+}
+
+#[test]
+fn reset_in_middle_of_scratchpad_read_restarts_cleanly() {
+    let mut dev = powered_dev(99);
+    let mut cx = world_temp(25.0);
+    let mut at = Time::from_ps(MS);
+
+    assert!(dev.reset(&mut cx, at));
+    at = Time::from_ps(at.as_ps() + 500 * US);
+    write_byte(&mut dev, &mut cx, &mut at, 0xCC);
+    write_byte(&mut dev, &mut cx, &mut at, 0xBE);
+    // Read only 2 bytes and 3 bits, then issue a Master Reset.
+    let b0 = read_byte(&mut dev, &mut cx, &mut at);
+    let b1 = read_byte(&mut dev, &mut cx, &mut at);
+    assert_eq!([b0, b1], [POWER_ON_TEMP_LSB, POWER_ON_TEMP_MSB]);
+    for _ in 0..3 {
+        assert!(matches!(dev.next_slot(), Slot::Read(_)));
+        dev.read_done(&mut cx, at);
+        at = Time::from_ps(at.as_ps() + 70 * US);
+    }
+    // Reset aborts the read and accepts the next command cleanly.
+    let sp = read_scratchpad(&mut dev, &mut cx, &mut at);
+    assert_eq!(sp[0], POWER_ON_TEMP_LSB);
+    assert_eq!(sp[1], POWER_ON_TEMP_MSB);
+    assert_eq!(crc8(&sp), 0);
+    assert_eq!(cx.broken(), None);
+}
+
+#[test]
 fn world_temperature_changing_during_conversion_is_sampled_at_end() {
     let mut dev = powered_dev(5);
     let mut cx = world_temp(20.0);
@@ -244,7 +318,45 @@ fn world_temperature_changing_during_conversion_is_sampled_at_end() {
 }
 
 #[test]
+fn read_during_conversion_warns_converting_returns_stale_and_lets_conversion_finish() {
+    let mut dev = powered_dev(11);
+    let mut cx = world_temp(31.25);
+    let mut at = Time::from_ps(MS);
 
+    assert!(dev.reset(&mut cx, at));
+    at = Time::from_ps(at.as_ps() + 500 * US);
+    write_byte(&mut dev, &mut cx, &mut at, 0xCC);
+    write_byte(&mut dev, &mut cx, &mut at, 0x44);
+    let conv_start = Time::from_ps(at.as_ps() - 70 * US);
+
+    // Reset + Read Scratchpad at +10 ms (still converting).
+    at = Time::from_ps(conv_start.as_ps() + 10 * MS);
+    let sp_stale = read_scratchpad(&mut dev, &mut cx, &mut at);
+    assert_eq!(
+        [sp_stale[0], sp_stale[1]],
+        [POWER_ON_TEMP_LSB, POWER_ON_TEMP_MSB]
+    );
+    assert_eq!(crc8(&sp_stale), 0);
+    assert!(
+        matches!(cx.broken(), Some(("converting", _))),
+        "got {:?}",
+        cx.broken()
+    );
+
+    // Conversion kept running and completes at conv_start + 750 ms.
+    let mut cx_after = world_temp(31.25);
+    let end = Time::from_ps(conv_start.as_ps() + CONV_TIME_PS[3]);
+    let stop = dev.run_until(&mut cx_after, end).unwrap();
+    assert_eq!(stop.at, end);
+
+    at = Time::from_ps(end.as_ps() + 100 * US);
+    let sp_done = read_scratchpad(&mut dev, &mut cx_after, &mut at);
+    // 31.25 / 0.0625 = 500 = 0x01F4, Table 1's 12-bit count.
+    assert_eq!(i16::from_le_bytes([sp_done[0], sp_done[1]]), 0x01F4);
+    assert_eq!(cx_after.broken(), None);
+}
+
+#[test]
 fn alarm_flags_and_alarm_search_select_only_flagged_sensor() {
     let mut dev_a = powered_dev(0x0001);
     let mut dev_b = powered_dev(0x0002);
@@ -296,6 +408,86 @@ fn alarm_flags_and_alarm_search_select_only_flagged_sensor() {
         )
         .unwrap();
     assert!(dev_b.alarm());
+}
+
+#[test]
+fn two_sensors_wired_and_search_enumerates_both_roms() {
+    let mut a = powered_dev(0x1122_3344_5566);
+    let mut b = powered_dev(0x1122_3344_5567); // differs at bit 8 (LSB of serial)
+    let rom_a = a.rom();
+    let rom_b = b.rom();
+    let mut cx = world_temp(25.0);
+    let mut at = Time::from_ps(MS);
+
+    // Helper running one Search ROM pass picking `branch` on the first discrepancy.
+    let mut search_one = |branch: bool| -> [u8; 8] {
+        assert!(a.reset(&mut cx, at));
+        assert!(b.reset(&mut cx, at));
+        at = Time::from_ps(at.as_ps() + 500 * US);
+        for bit in 0..8 {
+            let v = (0xF0 >> bit) & 1 != 0;
+            a.write_bit(&mut cx, at, v);
+            b.write_bit(&mut cx, at, v);
+            at = Time::from_ps(at.as_ps() + 70 * US);
+        }
+        let mut rom = [0u8; 8];
+        let mut saw_conflict = false;
+        for idx in 0..64 {
+            // Wired-AND across both sensors for bit, then complement.
+            let bit_a = match a.next_slot() {
+                Slot::Read(v) => v,
+                Slot::Ignore => true,
+                Slot::Write => panic!("unexpected write"),
+            };
+            let bit_b = match b.next_slot() {
+                Slot::Read(v) => v,
+                Slot::Ignore => true,
+                Slot::Write => panic!("unexpected write"),
+            };
+            let id_bit = bit_a && bit_b;
+            a.read_done(&mut cx, at);
+            b.read_done(&mut cx, at);
+            at = Time::from_ps(at.as_ps() + 70 * US);
+
+            let cmp_a = match a.next_slot() {
+                Slot::Read(v) => v,
+                Slot::Ignore => true,
+                Slot::Write => panic!("unexpected write"),
+            };
+            let cmp_b = match b.next_slot() {
+                Slot::Read(v) => v,
+                Slot::Ignore => true,
+                Slot::Write => panic!("unexpected write"),
+            };
+            let cmp_bit = cmp_a && cmp_b;
+            a.read_done(&mut cx, at);
+            b.read_done(&mut cx, at);
+            at = Time::from_ps(at.as_ps() + 70 * US);
+
+            let dir = match (id_bit, cmp_bit) {
+                (false, false) => {
+                    saw_conflict = true;
+                    branch
+                }
+                (v, _) => v,
+            };
+            if dir {
+                rom[idx / 8] |= 1 << (idx % 8);
+            }
+            if a.next_slot() == Slot::Write {
+                a.write_bit(&mut cx, at, dir);
+            }
+            if b.next_slot() == Slot::Write {
+                b.write_bit(&mut cx, at, dir);
+            }
+            at = Time::from_ps(at.as_ps() + 70 * US);
+        }
+        assert!(saw_conflict, "both sensors must collide at differing bit");
+        rom
+    };
+
+    assert_eq!(search_one(false), rom_a);
+    assert_eq!(search_one(true), rom_b);
 }
 
 #[test]

@@ -1308,4 +1308,13 @@ impl Twi {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use super::*;
+
+    /// DS40002061B Table 29-14 at TWBR 72 and 12 on a 16 MHz clock, from the plan's table.
+    #[test]
+    fn the_bit_table_at_100_and_400_khz() {
+        assert_eq!(lengths(scl_period(72, 0)), (72, 88, 10));
+        assert_eq!(lengths(scl_period(12, 0)), (18, 22, 2));
+    }
+}

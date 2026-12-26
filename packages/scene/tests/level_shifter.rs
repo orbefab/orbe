@@ -8,7 +8,6 @@ use crate::common;
 
 use std::fs;
 
-use orbe_engine::RunStats;
 use orbe_engine::diagnostic::Severity;
 use orbe_engine::logic::Level;
 use orbe_engine::run_folder::Results;
@@ -31,10 +30,10 @@ fn expand(scene: &str) -> serde_json::Value {
     serde_json::from_str(&netlist.json).unwrap()
 }
 
-fn run(json: &serde_json::Value) -> (Results, RunStats, String) {
+fn run(json: &serde_json::Value) -> (Results, String) {
     let bytes = serde_json::to_vec(json).unwrap();
     let parsed = orbe_engine::netlist::parse(&bytes).expect("the netlist parses");
-    let (results, stats) = orbe_engine::simulate_stats(&parsed);
+    let results = orbe_engine::simulate(&parsed);
     let folder = orbe_engine::run_folder::render(
         &bytes,
         Some(&parsed),
@@ -45,7 +44,7 @@ fn run(json: &serde_json::Value) -> (Results, RunStats, String) {
         .file("traces/serial.csv")
         .map(|bytes| String::from_utf8(bytes.to_vec()).unwrap())
         .unwrap_or_default();
-    (results, stats, serial)
+    (results, serial)
 }
 
 fn index(trace: &Trace, key: &str) -> usize {
@@ -185,6 +184,28 @@ fn touch_scene() -> serde_json::Value {
 }
 
 #[test]
+fn a_nano_reads_a_3v3_touch_controller_through_the_module() {
+    let (results, serial) = run(&touch_scene());
+    assert_eq!(
+        results.count(Severity::Error),
+        0,
+        "{:?}",
+        results.diagnostics()
+    );
+    assert_eq!(serial_text(&serial), TOUCH, "{serial}");
+    let period = scl_period_ps(results.trace().unwrap());
+    assert!(
+        (9_500_000..=10_500_000).contains(&period),
+        "SCL period {period} ps, Wire.setClock(100000) is 10 µs"
+    );
+    let trace = results.trace().unwrap();
+    for net in ["#net.lv_sda", "#net.lv_scl"] {
+        let high = peak(trace, net);
+        assert!(high <= 3.6, "{net} reached {high} V on the 3.3 V side");
+    }
+}
+
+#[test]
 fn a_push_pull_translates_down_and_up() {
     let mut json = expand(
         r#"{
@@ -215,7 +236,7 @@ fn a_push_pull_translates_down_and_up() {
     let parts = json["parts"].as_array_mut().unwrap();
     parts.push(steps("down", "hv1", 5_000_000, 5.0));
     parts.push(steps("up", "lv2", 20_000_000, 3.3));
-    let (results, _, _) = run(&json);
+    let (results, _) = run(&json);
     assert_eq!(
         results.count(Severity::Error),
         0,
@@ -259,24 +280,21 @@ const MOST_REJECTIONS_AN_EDGE: u64 = 38;
 const SCL_RISE_DELAY_PS: f64 = 14_230.0;
 const SCL_FALL_DELAY_PS: f64 = 795.0;
 
-/// The Nano reads both touches at the 100 kHz it asked for. Each SCL edge through the module takes
-/// a few hundred steps, and the levels and the rise on the LV side are what they were at 1 nV.
+/// Each SCL edge through the module takes a few hundred steps, and the levels and the rise on
+/// the LV side are what they were at 1 nV.
 #[test]
 fn an_scl_edge_through_the_module_takes_a_few_hundred_steps() {
-    let (results, stats, serial) = run(&touch_scene());
+    let json = touch_scene();
+    let bytes = serde_json::to_vec(&json).unwrap();
+    let parsed = orbe_engine::netlist::parse(&bytes).unwrap();
+    let (results, stats) = orbe_engine::simulate_stats(&parsed);
     assert_eq!(
         results.count(Severity::Error),
         0,
         "{:?}",
         results.diagnostics()
     );
-    assert_eq!(serial_text(&serial), TOUCH, "{serial}");
     let trace = results.trace().unwrap();
-    let period = scl_period_ps(trace);
-    assert!(
-        (9_500_000..=10_500_000).contains(&period),
-        "SCL period {period} ps, Wire.setClock(100000) is 10 µs"
-    );
     let logic = trace.logic().unwrap();
     let edges = |suffix: &str| -> Vec<(u64, Level)> {
         let signal = logic

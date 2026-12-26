@@ -157,7 +157,7 @@ fn a_source_no_model_has_names_itself() {
 fn a_sleep_is_the_same_run_again_in_steps_and_from_a_copy() {
     on_both_roms(|rom| {
         let awake = awake(rom);
-        for letter in *b"tX" {
+        for letter in *b"taX" {
             let inputs = heard(letter);
             let whole = split_from(&awake, "naps", &inputs, 1800);
             let (before, after): (Vec<_>, Vec<_>) =

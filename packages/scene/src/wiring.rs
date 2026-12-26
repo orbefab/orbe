@@ -128,4 +128,17 @@ mod tests {
             assert!(docs.contains(&row), "{path} has no row {row}");
         }
     }
+
+    #[test]
+    fn each_kind_says_its_allowance_in_words() {
+        let texts: Vec<String> = WIRE_ALLOWANCES.iter().map(WireAllowance::text).collect();
+        assert_eq!(
+            texts,
+            [
+                "1 pF per cm of its length; with no length, its ends' distance in the layout times 1.5, or 10 cm times 1.5 when an end has no place",
+                "nothing",
+                "nothing",
+            ]
+        );
+    }
 }

@@ -153,6 +153,22 @@ fn an_overloaded_led_is_over_for_exactly_the_time_the_button_is_closed() {
     );
 }
 
+#[ignore = "full tier"]
+#[test]
+fn seed_moves_only_the_bounce_edges() {
+    let seven = simulate(&button(220.0, BOUNCE));
+    let eight = simulate(&button(220.0, BOUNCE).replace(r#""seed": 7"#, r#""seed": 8"#));
+    let edges = |results: &Results| {
+        serde_json::to_value(results.observations()).unwrap()["switches"]["#sw1"].clone()
+    };
+    assert_ne!(edges(&seven), edges(&eight));
+    let plain = |seed: &str| {
+        let json = button(220.0, "null").replace(r#""seed": 7"#, seed);
+        serde_json::to_vec(simulate(&json).observations()).unwrap()
+    };
+    assert_eq!(plain(r#""seed": 7"#), plain(r#""seed": 8"#));
+}
+
 fn example_dir(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/circuits")
@@ -213,22 +229,6 @@ fn with_grid(json: &str, blobs: &Blobs, grid: u64) -> orbe_engine::netlist::Netl
     let mut doc: serde_json::Value = serde_json::from_str(json).unwrap();
     doc["analysis"]["transient"]["grid_ps"] = grid.into();
     orbe_engine::netlist::parse_with(doc.to_string().as_bytes(), blobs).unwrap()
-}
-
-#[ignore = "full tier"]
-#[test]
-fn seed_moves_only_the_bounce_edges() {
-    let seven = simulate(&button(220.0, BOUNCE));
-    let eight = simulate(&button(220.0, BOUNCE).replace(r#""seed": 7"#, r#""seed": 8"#));
-    let edges = |results: &Results| {
-        serde_json::to_value(results.observations()).unwrap()["switches"]["#sw1"].clone()
-    };
-    assert_ne!(edges(&seven), edges(&eight));
-    let plain = |seed: &str| {
-        let json = button(220.0, "null").replace(r#""seed": 7"#, seed);
-        serde_json::to_vec(simulate(&json).observations()).unwrap()
-    };
-    assert_eq!(plain(r#""seed": 7"#), plain(r#""seed": 8"#));
 }
 
 /// A row is a probe. Each transient example runs once with a row at every step, once as
@@ -729,6 +729,22 @@ fn held_current(trace: &Trace, name: &str, [a, b]: [&str; 2], farad: f64, initia
         "{name}: {across} V held at {initial} V with {current} A"
     );
     current
+}
+
+#[ignore = "full tier"]
+#[test]
+fn a_held_capacitor_across_a_source_at_its_voltage_takes_no_current() {
+    let json = held(
+        r#""gnd", "vcc""#,
+        &[
+            &source(5.0),
+            &held_capacitor("c1", "vcc", "gnd", 1e-6, 5.0),
+            &resistor("r1", "vcc", "gnd", 1000.0),
+        ],
+    );
+    let results = simulate(&json);
+    let current = held_current(trace(&results), "c1", ["vcc", "gnd"], 1e-6, 5.0);
+    assert!(current.abs() <= 1e-12, "{current}");
 }
 
 #[ignore = "full tier"]

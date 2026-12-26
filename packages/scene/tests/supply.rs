@@ -203,3 +203,17 @@ fn a_board_whose_socket_holds_no_supply_has_none_until_a_cable_mates() {
     let cabled = scene(r#"    "usb": { "type": "test-usb-cable" },"#);
     assert_eq!(warnings(cabled.path()), []);
 }
+
+/// Every catalog Block's scene gets its supply from a board's USB socket or a source of its
+/// own, so none has this warning.
+#[test]
+fn no_block_has_no_supply() {
+    for id in common::block_ids() {
+        let scene = common::repo().join("blocks").join(&id).join("scene.jsonc");
+        let read = orbe_scene::read(&Files::disk(), &scene);
+        match read {
+            Ok(netlist) => assert_eq!(netlist.warnings, [], "{id}"),
+            Err(errors) => panic!("{id}: {errors:#?}"),
+        }
+    }
+}

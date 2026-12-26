@@ -26,6 +26,31 @@ fn assert_failed_within(within: RangeInclusive<u64>, failed: &Diagnostic, want: 
     assert_eq!(text, want);
 }
 
+/// One Newton iteration per step converges only where nothing moves: before the edge.
+#[test]
+fn a_step_that_fails_down_to_one_picosecond_ends_the_run_at_the_last_accepted_time() {
+    let netlist = fast_discharge(false);
+    let mut diagnostics = Vec::new();
+    let outcome = run_with(
+        &netlist,
+        &transient(&netlist),
+        Vec::new(),
+        Budget { step: 1, ..BUDGET },
+        Rows::Grid,
+        &mut diagnostics,
+    );
+    assert_eq!(reached(&outcome), Time::from_ps(1_000_000));
+    let [failed] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    // From 1 ns, ten steps down to 1 ps, then that step again on backward Euler.
+    assert_failed_within(
+        11..=11,
+        failed,
+        r##"{"code":"solver.convergence","severity":"error","refs":["#v1"],"t_ps":1000000,"message":"Newton did not converge at #v1 after N iterations; the time step halved to 1 ps","data":{"gmin":null,"iterations":N,"source_scale":1.0,"step_ps":1}}"##,
+    );
+}
+
 /// `led_switch` with 10 fF from `vk` to ground, which discharges through the LED
 /// after the edge.
 fn led_discharge() -> Netlist {
@@ -107,6 +132,16 @@ fn a_junction_step_that_fails_down_to_one_picosecond_names_the_junction() {
     let mut diagnostics = Vec::new();
     let outcome = run(&netlist, &transient(&netlist), Rows::Grid, &mut diagnostics);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(outcome.trace.unwrap().end(), Some(Time::from_ps(2_000_000)));
+}
+
+#[test]
+fn the_same_circuit_converges_with_the_step_budget() {
+    let netlist = fast_discharge(false);
+    let mut diagnostics = Vec::new();
+    let outcome = run(&netlist, &transient(&netlist), Rows::Grid, &mut diagnostics);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(outcome.observations.end(), Some(Time::from_ps(2_000_000)));
     assert_eq!(outcome.trace.unwrap().end(), Some(Time::from_ps(2_000_000)));
 }
 

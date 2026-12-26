@@ -92,6 +92,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_generators_match_the_reference_vectors() {
+        let mut rng = SplitMix64 { state: 0 };
+        assert_eq!(rng.next(), 0xe220_a839_7b1d_cdaf);
+        assert_eq!(rng.next(), 0x6e78_9e6a_a1b9_65f4);
+        assert_eq!(fnv1a64(b"sw1"), 0x826a_de19_5d0a_12ba);
+        let sw1 = Name::new("sw1").unwrap();
+        assert_eq!(stream(7, &sw1, 0).state, 0xd65f_52ca_546d_d32e);
+    }
+
+    #[test]
     fn the_button_expands_to_the_reference_edges() {
         let events = [
             Edge {
@@ -149,5 +159,17 @@ mod tests {
         let times: Vec<u64> = edges.iter().map(|e| e.at.as_ps()).collect();
         assert_eq!(times, [10_000, 12_000, 14_000]);
         assert_eq!(edges[2].to, Contact::Closed);
+    }
+
+    #[test]
+    fn without_bounce_the_events_are_the_edges() {
+        let events = [Edge {
+            at: Time::from_ps(5),
+            to: Contact::Open,
+        }];
+        assert_eq!(
+            expand(3, &Name::new("s").unwrap(), &events, None),
+            events.to_vec()
+        );
     }
 }

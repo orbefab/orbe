@@ -1,7 +1,7 @@
 use crate::world::World;
 use orbe_model::{Drive, Time, Value};
 
-use super::model::{CHIP_ID, REG_CHIP, REG_FINGERS};
+use super::model::{CHIP_ID, INT_PULSE_PS, REG_CHIP, REG_FINGERS};
 use super::*;
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::native::{Env, Hosted};
@@ -10,6 +10,9 @@ type Core = Native<model::Cst816, Engine>;
 
 const IMAGE_SDA: usize = 0;
 const IMAGE_INT: usize = 1;
+
+/// SDA and INT, released.
+const RELEASED: [Drive; 2] = [Drive::Off, Drive::Off];
 
 struct Touch {
     x: u16,
@@ -191,6 +194,13 @@ impl Bus {
         byte
     }
 
+    fn fast_master_ack(&mut self, ack: bool) {
+        let fall = self.t + 1_000;
+        self.set(fall, false, !ack);
+        self.spin(fall + FAST_LOW_PS);
+        self.set(fall + FAST_LOW_PS, true, !ack);
+    }
+
     fn fast_repeated_start(&mut self) {
         let fall = self.t + 1_000;
         self.set(fall, false, true);
@@ -265,6 +275,140 @@ impl Bus {
     fn sda_low(&self) -> bool {
         self.core.drive()[IMAGE_SDA] == Drive::Low
     }
+}
+
+#[test]
+fn a_matching_address_is_acked_and_another_is_not() {
+    let mut bus = Bus::new();
+    bus.start();
+    bus.byte(ADDRESS << 1);
+    bus.ack_clock();
+    assert!(bus.sda_low(), "0x15 write is ACKed");
+    bus.stop();
+    assert!(!bus.sda_low(), "STOP releases SDA");
+
+    let mut bus = Bus::new();
+    bus.start();
+    bus.byte(0x16 << 1);
+    bus.ack_clock();
+    assert!(!bus.sda_low(), "0x16 is not ACKed");
+}
+
+#[test]
+fn a_read_returns_the_byte_at_the_pointer_and_the_next() {
+    let mut bus = Bus::new();
+    touch(
+        &mut bus.core,
+        Time::from_ps(500),
+        Touch {
+            x: 0x123,
+            y: 0x045,
+            down: true,
+        },
+    );
+    bus.core
+        .run_until(Env::world_only(&World::default()), Time::from_ps(501));
+    bus.start();
+    bus.byte(ADDRESS << 1);
+    bus.ack_clock();
+    bus.byte(REG_FINGERS as u8);
+    bus.ack_clock();
+    bus.repeated_start();
+    bus.byte((ADDRESS << 1) | 1);
+    bus.ack_clock();
+    let mut got = [0u8; 5];
+    for index in 0..got.len() {
+        got[index] = bus.read_byte();
+        bus.master_ack(index + 1 != got.len());
+    }
+    assert_eq!(got, [1, 0x01, 0x23, 0x00, 0x45]);
+}
+
+#[test]
+fn the_chip_id_is_the_byte_at_0xa7() {
+    let mut bus = Bus::new();
+    bus.start();
+    bus.byte(ADDRESS << 1);
+    bus.ack_clock();
+    bus.byte(REG_CHIP as u8);
+    bus.ack_clock();
+    bus.repeated_start();
+    bus.byte((ADDRESS << 1) | 1);
+    bus.ack_clock();
+    assert_eq!(bus.read_byte(), CHIP_ID);
+}
+
+#[test]
+fn a_touch_leaves_the_image_and_pulses_int() {
+    let mut core = power_on();
+    let at = Time::from_ps(5_000);
+    touch(
+        &mut core,
+        at,
+        Touch {
+            x: 10,
+            y: 20,
+            down: true,
+        },
+    );
+    assert_eq!(core.drive(), &RELEASED);
+    assert_eq!(
+        core.run_until(Env::world_only(&World::default()), at),
+        None,
+        "no drive at the touch"
+    );
+    let fall = Time::from_ps(at.as_ps() + 1);
+    let stop = core
+        .run_until(Env::world_only(&World::default()), fall)
+        .expect("INT falls");
+    assert_eq!(stop.at, fall);
+    assert_eq!(core.drive()[IMAGE_INT], Drive::Low);
+    let rise = Time::from_ps(fall.as_ps() + INT_PULSE_PS);
+    assert_eq!(
+        core.run_until(
+            Env::world_only(&World::default()),
+            Time::from_ps(rise.as_ps() - 1)
+        ),
+        None
+    );
+    let stop = core
+        .run_until(Env::world_only(&World::default()), rise)
+        .expect("INT rises");
+    assert_eq!(stop.at, rise);
+    assert_eq!(core.drive()[IMAGE_INT], Drive::Off);
+}
+
+#[test]
+fn reset_releases_int_and_clears_a_point() {
+    let mut bus = Bus::new();
+    touch(
+        &mut bus.core,
+        Time::from_ps(1_000),
+        Touch {
+            x: 1,
+            y: 2,
+            down: true,
+        },
+    );
+    bus.core
+        .run_until(Env::world_only(&World::default()), Time::from_ps(1_001));
+    assert_eq!(bus.core.drive()[IMAGE_INT], Drive::Low);
+    bus.rst_high = false;
+    bus.set(2_000, true, true);
+    let release = Time::from_ps(2_001);
+    let stop = bus
+        .core
+        .run_until(Env::world_only(&World::default()), release)
+        .expect("INT releases");
+    assert_eq!(stop.at, release);
+    assert_eq!(bus.core.drive(), &RELEASED);
+    bus.rst_high = true;
+    bus.set(3_000, true, true);
+    assert_eq!(
+        read_from(&mut bus, REG_FINGERS as u8, 5, true),
+        [0, 0, 0, 0, 0]
+    );
+    assert_eq!(read_from(&mut bus, REG_CHIP as u8, 1, true), [CHIP_ID]);
 }
 
 const FAST_LOW_PS: u64 = 450_000;
@@ -439,6 +583,31 @@ fn sda_changes_only_while_scl_is_low() {
         "the warning stays at the first time"
     );
     assert_eq!(bus.sda_moved_while_scl_high(), None);
+}
+
+#[test]
+fn a_450_ns_low_ends_a_read_on_the_master_nack() {
+    let mut bus = Bus::new();
+    bus.fast_start();
+    bus.fast_byte(ADDRESS << 1);
+    bus.fast_ack();
+    bus.fast_byte(REG_CHIP as u8);
+    bus.fast_ack();
+    bus.fast_repeated_start();
+    bus.fast_byte((ADDRESS << 1) | 1);
+    bus.fast_ack();
+    let id = bus.fast_read_byte();
+    bus.fast_master_ack(true);
+    let next = bus.fast_read_byte();
+    bus.fast_master_ack(false);
+    assert_eq!(id, CHIP_ID);
+    assert_eq!(next, 0, "the byte after the chip id");
+    let fall = bus.t + 1_000;
+    bus.set(fall, false, true);
+    bus.spin(fall + FAST_LOW_PS);
+    assert!(!bus.sda_low(), "the NACK ended the read");
+    assert_eq!(bus.sda_moved_while_scl_high(), None);
+    assert_eq!(sda_blocked_at(&bus.core), None);
 }
 
 #[test]

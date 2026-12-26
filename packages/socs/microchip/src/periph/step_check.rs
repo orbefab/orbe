@@ -284,6 +284,55 @@ fn out(reg: u16, io: u16) -> u16 {
     0xB800 | ((reg & 0x1F) << 4) | ((io & 0x30) << 5) | (io & 0x0F)
 }
 
+fn sts(reg: u16, addr: u16) -> [u16; 2] {
+    [0x9200 | ((reg & 0x1F) << 4), addr]
+}
+
+/// `STS` of `TCNT1H` then `TCNT1L` with a non-zero high byte, then the width wrap.
+#[test]
+fn timer1_temp_store_wraps_from_fff0() {
+    let (mut projected, mut stepped) = fresh();
+    for cpu in [&mut projected, &mut stepped] {
+        cpu.poke(0x80, 0x02); // WGM11
+        cpu.poke(0x81, 0x10); // WGM13, clock stopped
+        cpu.poke(0x87, 0x00);
+        cpu.poke(0x86, 10); // ICR1 = 10
+        cpu.poke(0x24, 0x06); // DDRB1 and DDRB2
+    }
+    let mut prog = vec![ldi(16, 0xFF)];
+    prog.extend(sts(16, 0x0085));
+    prog.push(ldi(16, 0xF0));
+    prog.extend(sts(16, 0x0084));
+    prog.extend(std::iter::repeat_n(0u16, 40));
+    projected.load_words(&prog);
+    stepped.load_words(&prog);
+    // LDI 1, STS high ends at 3, LDI ends at 4, STS low ends at 6.
+    for cycle in 1..=6 {
+        step_both(&mut projected, &mut stepped, cycle, "sts");
+        if cycle == 3 {
+            assert_eq!(projected.timer_observe()[1].0, 0, "TEMP latched");
+            assert_eq!(stepped.timer_observe()[1].0, 0);
+        }
+    }
+    assert_eq!(projected.timer_observe()[1].0, 0xFFF0);
+    assert_eq!(stepped.timer_observe()[1].0, 0xFFF0);
+    projected.poke(0x81, 0x11);
+    stepped.poke(0x81, 0x11);
+    // Clock 16 (cycle 22) wraps to 0. Clock 26 (cycle 32) is TOP. Clock 27 turns.
+    for cycle in 7..=40 {
+        step_both(&mut projected, &mut stepped, cycle, "fff0");
+        let (count, flags) = projected.timer_observe()[1];
+        if cycle == 22 {
+            assert_eq!(count, 0, "width wrap");
+            assert_eq!(flags & 1, 0, "width wrap is not BOTTOM");
+        } else if cycle == 32 {
+            assert_eq!(count, 10);
+        } else if cycle == 33 {
+            assert_eq!(count, 9, "turned at TOP");
+        }
+    }
+}
+
 #[test]
 fn prescaler_tsm_holds_the_count() {
     let (mut projected, mut stepped) = fresh();
@@ -479,4 +528,27 @@ fn fast_pwm_spike_after_force_matches_the_stepped_timer() {
     prog.extend(std::iter::repeat_n(0u16, 300));
     let (mut projected, mut stepped) = pair(&prog);
     step_both(&mut projected, &mut stepped, 300, "spike after force");
+}
+
+/// Fast PWM, OCR0A = 50. `OUT TCNT0, 10` is cycle 301, so 302 holds 10 and
+/// 303 is 11 with the compare blocked. The match at TCNT0 = 50 is cycle 342,
+/// not the clock `block` forced.
+#[test]
+fn fast_pwm_out_tcnt_away_from_the_match_matches_the_stepped_timer() {
+    let mut prog = vec![
+        ldi(16, 1 << 6),
+        out(16, 0x0A),
+        ldi(16, 0x83),
+        out(16, 0x24),
+        ldi(16, 50),
+        out(16, 0x27),
+        ldi(16, 0x01),
+        out(16, 0x25),
+    ];
+    prog.extend(std::iter::repeat_n(0u16, 292));
+    prog.push(ldi(16, 10));
+    prog.push(out(16, 0x26));
+    prog.extend(std::iter::repeat_n(0u16, 120));
+    let (mut projected, mut stepped) = pair(&prog);
+    step_both(&mut projected, &mut stepped, 400, "out tcnt far from match");
 }

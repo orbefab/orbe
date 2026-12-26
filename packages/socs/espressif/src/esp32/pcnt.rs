@@ -416,6 +416,26 @@ mod tests {
     }
 
     #[test]
+    fn a_step_of_2_past_either_end_of_16_bits_meets_the_limit() {
+        for (high, low) in [(i16::MAX, i16::MIN), (i16::MAX, -i16::MAX)] {
+            let mut unit = unit(0, 0).units[6];
+            unit.marks[1] = u32::from(low as u16) << 16 | u32::from(high as u16);
+            for (from, step, event) in [
+                (high - 1, 2, H_LIM),
+                (high - 2, 2, H_LIM),
+                (low + 1, -2, L_LIM),
+                (low + 2, -2, L_LIM),
+            ] {
+                unit.count = from;
+                assert_eq!(unit.moves(step), event, "{from} and {step}");
+                assert_eq!(unit.count, 0);
+            }
+            (unit.count, unit.status) = (high - 3, 0);
+            assert_eq!((unit.moves(2), unit.count), (0, high - 1));
+        }
+    }
+
+    #[test]
     fn a_pause_and_a_reset_drop_edges_and_new_marks_wait_for_a_clear() {
         let mut pcnt = unit(0b00_00_01_00, 0);
         level(&mut pcnt, 1, SIGNAL, true);

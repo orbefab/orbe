@@ -343,6 +343,23 @@ fn riding(swing: f64) -> f64 {
     9.5e-5 * swing
 }
 
+/// 1 mA into 1 kohm parallel 2 kohm, gmin included. The solve matched the formula exactly.
+#[test]
+fn the_current_divider_example_matches_its_closed_form() {
+    let results = simulate(&example("i-divider"));
+    assert!(
+        results.diagnostics().is_empty(),
+        "{:?}",
+        results.diagnostics()
+    );
+    let op = results.observations().op().unwrap();
+    let value = |key: &str| op.values[&key.parse().unwrap()].get();
+    let want = 1e-3 / (1.0 / 1000.0 + 1.0 / 2000.0 + 1e-12);
+    let error = (value("#net.vt") - want).abs();
+    assert!(error <= 1e-15, "{error:e}");
+    assert_eq!(value("#i1.i"), -1e-3);
+}
+
 /// 0 to 1 V at 200 us, back at 400 us, every 600 us, through 1 kohm into 100 nF: tau is
 /// 100 us. `max_step_ps` is the time constant, so the tolerance sets the steps.
 #[test]

@@ -778,7 +778,26 @@ define_kinds! {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{KINDS, engine_kinds};
+    use super::{KINDS, WirePart, engine_kinds};
+
+    /// The kinds serde lists when it meets an unknown one, which is every wire tag in order.
+    fn wire_kinds() -> Vec<String> {
+        let Err(err) = serde_json::from_str::<WirePart>(r#"{"kind": "?"}"#) else {
+            panic!("`?` is a wire kind");
+        };
+        let text = err.to_string();
+        let (_, list) = text.split_once("expected one of ").expect(&text);
+        let (list, _) = list.rsplit_once(" at line").expect(&text);
+        list.split(", ")
+            .map(|name| name.trim_matches('`').to_string())
+            .collect()
+    }
+
+    #[test]
+    fn the_scene_lists_every_wire_kind() {
+        let listed: Vec<&str> = engine_kinds().iter().map(|(name, _, _)| *name).collect();
+        assert_eq!(listed, wire_kinds());
+    }
 
     #[test]
     fn every_kind_but_the_esp32s_atmega328p_and_ws2812_requires_all_its_pins() {

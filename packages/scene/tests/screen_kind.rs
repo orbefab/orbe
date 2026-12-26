@@ -127,3 +127,10 @@ fn a_part_that_names_st7789_still_reads() {
     let text = fs::read_to_string(common::repo().join("parts/st7789-tft/part.jsonc")).unwrap();
     assert_eq!(findings("st7789-tft", &text), []);
 }
+
+#[test]
+fn a_part_that_names_sh1106_reads() {
+    let text =
+        fs::read_to_string(common::repo().join("parts/sh1106-oled-132x64/part.jsonc")).unwrap();
+    assert_eq!(findings("sh1106-oled-132x64", &text), []);
+}

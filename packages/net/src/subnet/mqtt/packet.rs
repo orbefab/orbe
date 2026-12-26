@@ -512,4 +512,39 @@ mod tests {
         );
         assert_eq!(decode_remaining_length(&[0xff, 0xff, 0xff, 0x80]), Err(()));
     }
+
+    #[test]
+    fn connect_bad_protocol_level_returns_refusal_even_with_mqtt5_tail() {
+        // MQTT 5.0 CONNECT has properties after keepalive; protocol level check must fire first.
+        let pkt = [
+            0x10, 0x0f, // CONNECT, rem_len = 15
+            0x00, 0x04, b'M', b'Q', b'T', b'T', // protocol name
+            0x05, // protocol level 5
+            0x02, // clean start
+            0x00, 0x3c, // keepalive 60
+            0x00, // MQTT 5 properties len 0
+            0x00, 0x02, b'c', b'1', // client id
+        ];
+        assert_eq!(
+            parse_packet(&pkt),
+            ParseOutcome::Packet {
+                packet: ClientPacket::ConnectBadProtocolLevel,
+                consumed: pkt.len(),
+            }
+        );
+    }
+
+    #[test]
+    fn encode_connack_never_sets_session_present_on_nonzero_return_code() {
+        assert_eq!(encode_connack(false, CONNACK_ACCEPTED), [0x20, 0x02, 0, 0]);
+        assert_eq!(encode_connack(true, CONNACK_ACCEPTED), [0x20, 0x02, 1, 0]);
+        assert_eq!(
+            encode_connack(true, CONNACK_UNACCEPTABLE_PROTOCOL),
+            [0x20, 0x02, 0, 1]
+        );
+        assert_eq!(
+            encode_connack(true, CONNACK_IDENTIFIER_REJECTED),
+            [0x20, 0x02, 0, 2]
+        );
+    }
 }

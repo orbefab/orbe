@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { FrameMessage, Ref, Reply, SceneMessage } from "./protocol";
-import { findPins, fmt, frameReadings, type Got, gotField, gotOf, gotRows, keepRead, PIN_ROWS, pinProbe, pinsOf, pinsToOffer, probeValue, rangeText, readProbes, repinProbe, Traces, TRACE_READS, unstack } from "./readings";
+import { findPins, fmt, frameReadings, type Got, gotField, gotOf, gotRows, keepProbes, keepRead, PIN_ROWS, pinProbe, pinsOf, pinsToOffer, probeValue, rangeText, readProbes, repinProbe, Traces, TRACE_READS, unstack } from "./readings";
 
 const reply = (data: unknown): Reply => ({ ok: true, data, session: "s", state: "paused", t_ms: 0 });
 
@@ -139,6 +139,14 @@ test("a board with 42 pins lists them all, a filter finds one, and a probe on th
   expect(findPins(pins, "nope")).toEqual({ shown: [], more: 0 });
   const none = gotOf({ ok: false, error: { code: "no_reading", message: "`board` has no reading of its own", hint: "" }, session: "s", state: "paused", t_ms: 0 });
   expect(pinsToOffer(scene, "@board", none)).toHaveLength(42);
+});
+
+test("a new scene keeps the probes whose part it still has, at any depth", () => {
+  const list = [{ ref: "@rled" as const }, { ref: "@ldr" as const }, { ref: "@trim.wiper" as const }, { ref: "@nano.icsp.MISO" as const }];
+  const has = (ref: string) => ref !== "@ldr";
+  expect(keepProbes(list, has)).toEqual([{ ref: "@rled" }, { ref: "@trim.wiper" }, { ref: "@nano.icsp.MISO" }]);
+  const all = (_ref: string) => true;
+  expect(keepProbes(list, all)).toBe(list);
 });
 
 test("a pin filter that changes the refs read keeps each reading still asked for, and drops the rest", () => {

@@ -4,11 +4,68 @@
 //! low, the sketch starts each page at column 0, as an SSD1306 driver does, and the same 1024
 //! bytes leave the glass two columns short on the right.
 
+use orbe_engine::Session;
+use orbe_engine::blob::Blobs;
+use orbe_engine::display::{art, lit_count};
+use orbe_engine::name::Name;
+use orbe_model::Time;
+
 use crate::runs::common::{records, repo};
 
 fn example() -> serde_json::Value {
     let path = repo("packages/engine/tests/circuits/atmega-sh1106/netlist.json");
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// The example with its D2 strap tied to ground instead of the 3.3 V rail.
+fn from_column_0() -> serde_json::Value {
+    let mut netlist = example();
+    let strap = netlist["parts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|part| part["name"] == "rstart")
+        .unwrap();
+    strap["pins"]["a"] = "gnd".into();
+    netlist
+}
+
+/// Runs `netlist` to its stop and returns the session. The run has no diagnostics.
+fn run(netlist: &serde_json::Value) -> Session {
+    let json = serde_json::to_vec(netlist).unwrap();
+    let mut session = Session::open_json(&json, &Blobs::new()).expect("open session");
+    let stop = netlist["analysis"]["transient"]["stop_ps"]
+        .as_u64()
+        .unwrap();
+    session.advance_to(Time::from_ps(stop));
+    assert_eq!(
+        serde_json::to_value(session.diagnostics()).unwrap(),
+        serde_json::json!([])
+    );
+    session
+}
+
+/// The glass's rows as `#` and `.`, and how many of its pixels read lit.
+fn glass(session: &Session) -> (String, usize) {
+    let display = session.display(&Name::new("oled").unwrap()).unwrap();
+    let (panel, pixels) = (display.panel(), display.pixels());
+    assert_eq!(panel.kind, "sh1106");
+    assert_eq!(display.image().len(), 132 * 8);
+    (art(&panel, &pixels), lit_count(&panel, &pixels))
+}
+
+#[test]
+fn a_frame_from_column_2_fills_the_glass() {
+    let (art, lit) = glass(&run(&example()));
+    assert_eq!(lit, 128 * 64, "{art}");
+}
+
+#[test]
+fn a_frame_from_column_0_leaves_the_last_two_columns_dark() {
+    let (art, lit) = glass(&run(&from_column_0()));
+    assert_eq!(lit, 126 * 64, "{art}");
+    let row = format!("{}..\n", "#".repeat(126));
+    assert_eq!(art, row.repeat(64));
 }
 
 /// The example's run folder: `displays.oled` is an `sh1106` with the DC-DC converter on, its

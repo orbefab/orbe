@@ -1,5 +1,7 @@
 use crate::world::World;
-use orbe_model::{Cs, Device, Drawn, Fields, Lanes, Miso, Panel, Spi, SpiPhase, Time, View};
+use orbe_model::{
+    Cs, Device, Drawn, Fields, Lanes, Miso, Panel, Sha256, Spi, SpiPhase, Time, View,
+};
 
 use super::Port;
 use super::model::{
@@ -259,6 +261,41 @@ fn the_generation_moves_with_a_pixel_write_alone() {
 }
 
 #[test]
+fn a_held_write_continues_in_the_next_data_only_transaction() {
+    let mut core = ready();
+    core.take(
+        Time::from_ps(1),
+        &[
+            write(0x02, CASET, &[0, 1, 0, 2]),
+            write(0x02, RASET, &[0, 3, 0, 3]),
+            spi(&[(8, 0x32), (24, 0x2c00)], &[1, 2], Lanes::Four, Cs::Held),
+        ],
+    );
+    assert!(core.closed.is_empty(), "a held write is open");
+    core.take(
+        Time::from_ps(2),
+        &[spi(&[], &[3, 4, 5, 6], Lanes::Four, Cs::Released)],
+    );
+    let mut hash = Sha256::new();
+    hash.update(&[1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        core.closed,
+        [Closed {
+            at: Time::from_ps(2),
+            x0: 1,
+            y0: 3,
+            x1: 2,
+            y1: 3,
+            bytes: 6,
+            hash: hash.finish()[..8].try_into().unwrap(),
+        }]
+    );
+    let image = core.image();
+    let at = |x: usize, y: usize| &image[y * ROW_BYTES + x * 2..][..2];
+    assert_eq!((at(1, 3), at(2, 3)), (&[5, 6][..], &[3, 4][..]));
+}
+
+#[test]
 fn a_command_word_sent_as_bytes_opens_the_command_the_next_bytes_continue() {
     let mut core = ready();
     core.take(
@@ -388,6 +425,46 @@ fn madctl_mirrors_then_exchanges() {
 }
 
 #[test]
+fn madctl_with_mirror_and_swap_lands_the_pixel_after_the_exchange() {
+    let mut core = ready();
+    core.take(
+        Time::from_ps(1),
+        &[
+            write(0x02, CASET, &[0, 3, 0, 3]),
+            write(0x02, RASET, &[0, 7, 0, 7]),
+            write(0x02, MADCTL, &[MX | MV]),
+            write(0x32, RAMWR, &[0xbe, 0xef]),
+        ],
+    );
+    let image = core.image();
+    assert_eq!(pixel(&image, 7, 356), &[0xbe, 0xef]);
+    assert_eq!(pixel(&image, 356, 7), &[0, 0]);
+    assert_eq!(pixel(&image, 352, 3), &[0, 0]);
+}
+
+#[test]
+fn a_pixel_opcode_on_a_register_command_runs_nothing() {
+    let mut core = ready();
+    core.take(
+        Time::from_ps(1),
+        &[spi(
+            &[(8, 0x32), (24, u32::from(CASET) << 8)],
+            &[0, 1, 0, 2],
+            Lanes::Four,
+            Cs::Released,
+        )],
+    );
+    core.take(Time::from_ps(2), &[write(0x32, RAMWR, &[9, 8])]);
+    let image = core.image();
+    assert_eq!(pixel(&image, 0, 0), &[9, 8]);
+    assert_eq!(pixel(&image, 1, 0), &[0, 0]);
+    assert_eq!(
+        core.broke_rules().collect::<Vec<_>>(),
+        [(ProtocolRule::Command, Time::from_ps(1))]
+    );
+}
+
+#[test]
 fn a_register_opcode_on_a_pixel_command_runs_nothing() {
     for command in [RAMWR, RAMWRC] {
         let mut core = ready();
@@ -470,6 +547,51 @@ fn a_nonzero_middle_byte_of_the_command_word_is_ignored() {
 }
 
 #[test]
+fn a_write_wraps_to_the_top_left_of_a_three_row_window() {
+    let mut core = ready();
+    let mut data = Vec::new();
+    for i in 0..7u8 {
+        data.extend([i, 0x10 + i]);
+    }
+    core.take(
+        Time::from_ps(1),
+        &[
+            write(0x02, CASET, &[0, 1, 0, 2]),
+            write(0x02, RASET, &[0, 5, 0, 7]),
+            write(0x32, RAMWR, &data),
+        ],
+    );
+    let image = core.image();
+    assert_eq!(pixel(&image, 1, 5), &[6, 0x16]);
+    assert_eq!(pixel(&image, 2, 5), &[1, 0x11]);
+    assert_eq!(pixel(&image, 2, 7), &[5, 0x15]);
+    assert_eq!(core.closed[0].bytes, 14);
+    assert_eq!((core.closed[0].x0, core.closed[0].y0), (1, 5));
+    assert_eq!((core.closed[0].x1, core.closed[0].y1), (2, 7));
+}
+
+#[test]
+fn ramwrc_continues_from_where_ramwr_stopped() {
+    let mut core = ready();
+    core.take(
+        Time::from_ps(1),
+        &[
+            write(0x02, CASET, &[0, 1, 0, 2]),
+            write(0x02, RASET, &[0, 4, 0, 4]),
+            write(0x32, RAMWR, &[1, 2]),
+        ],
+    );
+    core.take(Time::from_ps(2), &[write(0x32, RAMWRC, &[3, 4])]);
+    let image = core.image();
+    assert_eq!(pixel(&image, 1, 4), &[1, 2]);
+    assert_eq!(pixel(&image, 2, 4), &[3, 4]);
+    assert_eq!(core.closed.len(), 2);
+    assert_eq!(core.closed[0].bytes, 2);
+    assert_eq!(core.closed[1].bytes, 2);
+    assert_eq!((core.closed[1].x0, core.closed[1].y0), (1, 4));
+}
+
+#[test]
 fn a_pixel_split_on_an_odd_byte_joins_across_two_records() {
     let mut core = ready();
     core.take(
@@ -521,6 +643,30 @@ fn a_register_the_model_stores_counts_once_however_often_it_is_written() {
     assert_eq!(panel(&committed).registers, 1, "a copy keeps its own count");
     core.take(Time::from_ps(4), &[write(0x02, 0x01, &[])]);
     assert_eq!(core.panel().registers, 0, "SWRESET clears what it stored");
+}
+
+#[test]
+fn a_ramwr_sent_alone_on_one_lane_draws_the_four_lane_data() {
+    let mut core = ready();
+    core.take(
+        Time::from_ps(1),
+        &[spi(
+            &[(8, 0x32), (24, u32::from(RAMWR) << 8)],
+            &[],
+            Lanes::One,
+            Cs::Held,
+        )],
+    );
+    assert!(core.closed.is_empty(), "a command with no bytes stays open");
+    assert_eq!(core.broke_rules().count(), 0);
+    core.take(
+        Time::from_ps(2),
+        &[spi(&[], &[0x11, 0x22], Lanes::Four, Cs::Released)],
+    );
+    assert_eq!(pixel(&core.image(), 0, 0), &[0x11, 0x22]);
+    assert_eq!(core.closed.len(), 1);
+    assert_eq!(core.closed[0].bytes, 2);
+    assert_eq!(core.broke_rules().count(), 0);
 }
 
 #[test]
@@ -584,4 +730,17 @@ fn a_continuation_on_the_wrong_lanes_drops_its_bytes() {
         core.broke_rules().collect::<Vec<_>>(),
         [(ProtocolRule::Command, Time::from_ps(2))]
     );
+}
+
+/// A record that releases `BLK` from its PWM drops the duty, so the glass follows the pin's
+/// level again until the next duty.
+#[test]
+fn a_released_backlight_drops_its_duty() {
+    let mut core = ready();
+    core.take(Time::from_ps(1), &[duty(1228)]);
+    assert_eq!(core.panel().backlight.map(|d| d.duty), Some(1228));
+    core.take(Time::from_ps(2), &[pwm(None)]);
+    assert_eq!(core.panel().backlight, None);
+    core.take(Time::from_ps(3), &[duty(4096)]);
+    assert_eq!(core.panel().backlight.map(|d| d.duty), Some(4096));
 }

@@ -537,6 +537,21 @@ mod tests {
         running.look(start + secs(30.0), Duration::ZERO, sched(ran, waited))
     }
 
+    #[test]
+    fn a_run_that_finishes_no_slice_grows_quiet() {
+        let stalled = stalled(30.0, 0.0);
+        assert_eq!(stalled.quiet, secs(30.0));
+        assert_eq!(stalled.running, secs(30.0));
+        assert_eq!(
+            stalled.sched,
+            Some(Sched {
+                ran: secs(30.0),
+                waited: Duration::ZERO,
+                over: secs(30.0)
+            })
+        );
+    }
+
     /// A look 30 s late is a process that stood still for 30 s, as under `SIGSTOP`, so a run is
     /// no quieter for it, and its thread neither worked nor waited in it.
     #[test]
@@ -550,6 +565,16 @@ mod tests {
         assert!(!stalled.starved());
         let stalled = running.look(start + secs(32.0), Duration::ZERO, sched(2.0, 0.0));
         assert_eq!(stalled.quiet, secs(2.0));
+    }
+
+    /// The engine beat after the pause and before the look: the run is not quiet at all.
+    #[test]
+    fn a_beat_after_a_pause_stays_the_last_beat() {
+        let start = now();
+        let mut running = run(start);
+        running.beat = start + secs(30.0);
+        let stalled = running.look(start + secs(30.0), secs(30.0), sched(0.0, 0.0));
+        assert_eq!(stalled.quiet, Duration::ZERO);
     }
 
     /// The processor time counts from the first look after the last slice.
@@ -659,6 +684,30 @@ mod tests {
         assert_eq!(stalled.judge(true, secs(1.0)), Look::End(Why::Stuck));
     }
 
+    /// A busy machine's share ends `lasts` into the run, and from then the watch counts all
+    /// the processor time the engine works on top of what it counted.
+    #[test]
+    fn a_busy_machine_that_frees_up_counts_the_rest() {
+        let start = now();
+        let mut running = run(start);
+        let busy = Busy {
+            percent: 25,
+            lasts: Some(secs(4.0)),
+        };
+        assert_eq!(
+            running.busy(sched(2.0, 0.0).unwrap(), busy, start + secs(2.0)),
+            sched(0.5, 1.5).unwrap()
+        );
+        assert_eq!(
+            running.busy(sched(4.0, 0.0).unwrap(), busy, start + secs(4.0)),
+            sched(1.0, 3.0).unwrap()
+        );
+        assert_eq!(
+            running.busy(sched(6.0, 0.0).unwrap(), busy, start + secs(6.0)),
+            sched(3.0, 3.0).unwrap()
+        );
+    }
+
     /// Where the platform says nothing of a thread, the wall clock judges alone, as before, and
     /// the text claims no processor time.
     #[test]
@@ -671,5 +720,27 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(stalled.run_text(), "a step at t=0s");
         assert_eq!(stalled.stuck_text(), "finished no 1 ms slice in 20 s");
+    }
+
+    #[test]
+    fn a_share_counts_the_rest_as_a_wait() {
+        assert_eq!(
+            share(sched(10.0, 1.0).unwrap(), 10),
+            sched(1.0, 10.0).unwrap()
+        );
+    }
+
+    /// The engine's own thread, read as the watch reads it, worked while it spun.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_thread_reads_its_own_processor_time() {
+        let thread = Thread::current().unwrap();
+        let before = thread.sched().unwrap();
+        let until = now() + Duration::from_millis(50);
+        while now() < until {
+            std::hint::spin_loop();
+        }
+        let after = thread.sched().unwrap();
+        assert!(after.ran > before.ran, "{before:?} {after:?}");
     }
 }

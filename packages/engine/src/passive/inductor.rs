@@ -66,6 +66,97 @@ pub(crate) fn stamp_inductor(stamp: &mut Stamp<'_>, k: usize, ends: [StoreEnd; 2
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use crate::name::Name;
+    use crate::netlist;
+
+    use super::*;
+    use crate::mna::{Solution, System};
+    use crate::newton::{Circuit, Conditions, Iterate};
+
+    /// One backward Euler step of 1 ns from 50 mA moves the current by the step times the
+    /// voltage across the inductance over L, the companion read the other way round.
+    #[test]
+    fn a_backward_euler_step_moves_the_current_by_v_h_over_l() {
+        let (i, v) = solved(|previous| {
+            History::Step(crate::newton::Integration {
+                h_ps: 1_000,
+                coefficients: [1.0, -1.0, 0.0],
+                previous,
+                before: None,
+            })
+        });
+        let want = 0.05 + 1e-9 * v / 1e-9;
+        assert!((i - want).abs() <= 1e-12, "{i} vs {want}");
+        assert!((v - (5.0 - 70.0 * i)).abs() <= 1e-9, "{v}");
+    }
+
+    /// 5 V onto 1 nH behind 70 ohm. `history` sees `previous`, with 50 mA in the coil.
+    /// Returns the coil's current and the voltage across its inductance.
+    fn solved(history: impl Fn(&Solution) -> History<'_>) -> (f64, f64) {
+        let netlist = netlist::parse(
+            br#"{
+              "version": 1,
+              "seed": 0,
+              "analysis": { "op": {} },
+              "ground": "gnd",
+              "nets": ["gnd", "vin"],
+              "parts": [
+                { "name": "v1", "kind": "voltage_source", "pins": { "p": "vin", "n": "gnd" },
+                  "voltage": { "value": 5.0, "unit": "V" } },
+                { "name": "l1", "kind": "inductor", "pins": { "a": "vin", "b": "gnd" },
+                  "inductance": { "value": 1e-9, "unit": "H" },
+                  "series_resistance": { "value": 70.0, "unit": "ohm" } }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let circuit = Circuit::new(netlist).unwrap();
+        let layout = &circuit.layout;
+        let l1 = circuit.netlist.part_id(&Name::new("l1").unwrap()).unwrap();
+        let mut previous = vec![0.0; layout.size()];
+        previous[layout.branch_row(l1, 0)] = 0.05;
+        let previous = Solution::from(previous);
+        let conditions = Conditions {
+            history: history(&previous),
+            ..Conditions::NOMINAL
+        };
+        let iterate = Iterate::initial(&circuit);
+        let mut system = System::new(layout);
+        system.reset(layout, conditions.gmin);
+        for (id, part) in circuit.netlist.parts() {
+            crate::element::Device::stamp(
+                &part.model,
+                &mut Stamp::new(&mut system, layout, id, &iterate, &conditions),
+            );
+        }
+        let solution = system.solve().expect("the coil is nonsingular");
+        (
+            solution.get(layout.branch_row(l1, 0)),
+            solution.node(layout.internal(l1, 0)),
+        )
+    }
+
+    /// The restart keeps the current behind `HOLD / L` siemens, so it moves by `HOLD * v / L`,
+    /// toward where the voltage drives it. The new source does not set it.
+    #[test]
+    fn held_current_across_a_restart() {
+        let (i, v) = solved(|previous| History::Restart { previous });
+        assert!((v - (5.0 - 70.0 * 0.05)).abs() < 1e-3, "{v}");
+        let moved = HOLD * v / 1e-9;
+        assert!(moved > 1e-6, "{moved}");
+        assert!(((i - 0.05) - moved).abs() <= 1e-6 * moved, "{i} {v}");
+    }
+
+    #[test]
+    fn operating_point_is_a_short_through_r() {
+        let (i, v) = solved(|_| History::Start);
+        assert!((i - 5.0 / 70.0).abs() <= 1e-12, "{i}");
+        assert!(v.abs() <= 1e-12, "{v}");
+    }
+}
+
 /// An ideal inductance in series with a resistance. `a` reaches the inductance through the
 /// resistance. A short behind the resistance at the operating point.
 #[derive(Clone, Debug, PartialEq)]

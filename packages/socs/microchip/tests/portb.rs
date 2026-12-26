@@ -4,7 +4,59 @@ use crate::common;
 use common::Instructions;
 use common::{imm, in_io, ldi, out, sbi};
 
-use orbe_microchip::{Cpu, Level, PinDrive};
+use orbe_microchip::{Channel, Cpu, Level, PinDrive};
+
+#[test]
+fn image_toggles_pin_5() {
+    // LDI r16, 0x20
+    // OUT DDRB, r16   ; bit 5 is an output, driven low
+    // OUT PORTB, r16  ; driven high
+    // LDI r16, 0
+    // OUT PORTB, r16  ; driven low
+    let program = [
+        imm(0xE000, 16, 0x20),
+        out(16, 0x04),
+        out(16, 0x05),
+        imm(0xE000, 16, 0x00),
+        out(16, 0x05),
+    ];
+    let mut cpu = Cpu::new();
+    cpu.load_words(&program);
+    cpu.insns(5);
+    assert!(!cpu.is_stopped());
+    assert_eq!(cpu.pc(), 5);
+    let levels: Vec<Level> = std::iter::from_fn(|| cpu.take_pin())
+        .map(|report| {
+            assert_eq!(report.pin, 5);
+            report.level
+        })
+        .collect();
+    assert_eq!(levels, vec![Level::Low, Level::High, Level::Low]);
+}
+
+#[test]
+fn other_port_bits_do_not_report_pin_5() {
+    // PB0 is an output. PORTC bit 0 while PC0 is an input enables the pull-up
+    // (DS40002061B Table 14-1), so that pin reports high. Pin 5 does not.
+    let program = [
+        imm(0xE000, 16, 0x01),
+        out(16, 0x04),
+        out(16, 0x05),
+        out(16, 0x08),
+    ];
+    let mut cpu = Cpu::new();
+    cpu.load_words(&program);
+    cpu.insns(4);
+    let reports: Vec<_> = std::iter::from_fn(|| cpu.take_pin()).collect();
+    assert!(reports.iter().all(|report| report.pin != 5));
+    assert_eq!(
+        reports
+            .iter()
+            .map(|report| (report.pin, report.level))
+            .collect::<Vec<_>>(),
+        vec![(0, Level::Low), (0, Level::High), (8, Level::High)]
+    );
+}
 
 #[test]
 fn write_one_to_pinb_toggles_the_driven_pin() {
@@ -70,6 +122,71 @@ fn poke_does_not_report() {
     cpu.poke(0x23, 0x20);
     assert_eq!(cpu.peek(0x0025), 0x20, "PINB poke leaves PORTB");
     assert_eq!(cpu.take_pin(), None);
+}
+
+const MCUCR: u16 = 0x0055;
+const EICRA: u16 = 0x0069;
+const SPCR: u16 = 0x004C;
+const SPDR: u16 = 0x004E;
+const ACSR: u16 = 0x0050;
+const ADCSRA: u16 = 0x007A;
+const DIDR0: u16 = 0x007E;
+const DIDR1: u16 = 0x007F;
+
+/// GPIO, the external interrupts, the ADC, and the comparator.
+///
+/// A pin report lands on the next tick, so the NOPs are what make a leaked
+/// report visible. TWI is the known exception: its poke runs the store and
+/// the launch on the real context, and the TWI tests drive the master that way.
+#[test]
+fn poke_of_rerouted_devices_is_quiet() {
+    let mut cpu = Cpu::new();
+    cpu.poke(common::DDRB, 0x00);
+    cpu.poke(common::PORTB, 0x01);
+    cpu.poke(EICRA, 0x02);
+    cpu.poke(ADCSRA, 0x80);
+    cpu.poke(DIDR0, 0x01);
+    cpu.poke(ACSR, 0x80);
+    cpu.poke(DIDR1, 0x03);
+    cpu.load_words(&[0x0000, 0x0000]);
+    cpu.insns(2);
+
+    assert_eq!(cpu.peek(common::PORTB), 0x01);
+    assert_eq!(cpu.peek(EICRA), 0x02);
+    assert_eq!(cpu.peek(ADCSRA) & 0x80, 0x80);
+    assert_eq!(cpu.peek(DIDR0), 0x01);
+    assert_eq!(cpu.peek(ACSR) & 0x80, 0x80);
+    assert_eq!(cpu.peek(DIDR1), 0x03);
+    assert_eq!(cpu.take_pin(), None);
+
+    // A store reports the pull-up. The following PUD poke must not report
+    // its removal.
+    let mut pud = Cpu::new();
+    pud.load_words(&[imm(0xE000, 16, 0x01), out(16, 0x05)]);
+    pud.insns(2);
+    let pull = pud.take_pin().expect("pull-up");
+    assert_eq!((pull.pin, pull.level), (0, Level::High));
+    pud.poke(MCUCR, 0x10);
+    pud.load_words(&[0x0000, 0x0000]);
+    pud.insns(2);
+    assert_eq!(pud.peek(MCUCR) & 0x10, 0x10);
+    assert_eq!(pud.take_pin(), None);
+}
+
+/// PB5, PB3, and PB2 are outputs. A poke on the real context reports SS at
+/// cycle 0 when `SPCR` selects master. Do not step: a poked `SPDR` in master
+/// mode really starts the transfer.
+#[test]
+fn poke_of_spi_is_quiet() {
+    let mut cpu = Cpu::new();
+    cpu.poke(common::DDRB, 0x2C);
+    cpu.poke(SPCR, 0x50);
+    cpu.poke(SPDR, 0xA5);
+    assert_eq!(cpu.peek(common::DDRB), 0x2C);
+    assert_eq!(cpu.peek(SPCR), 0x50);
+    assert_eq!(cpu.take_pin(), None);
+    assert_eq!(cpu.take(Channel::Spi), None);
+    assert_eq!(cpu.take(Channel::Usart0), None);
 }
 
 /// The host already holds PB0 low, so turning the pin into an output low
@@ -207,4 +324,26 @@ fn an_unchanged_store_is_not_an_edge() {
         (0, Level::Low, PinDrive::Low, 2)
     );
     assert_eq!(poked.take_pin(), None);
+}
+
+/// A same-value poke inside the synchronizer window plants the pad, so `PINx`
+/// shows the new level before the two-cycle delay.
+#[test]
+fn a_same_value_poke_shows_the_pin_during_the_synchronizer_delay() {
+    // `LDI`, `OUT DDRB`, `OUT PORTB` retire at cycles 1, 2, and 3. The high
+    // output is first visible to an instruction that starts at cycle 5.
+    let program = [ldi(16, 0x01), out(16, 0x04), out(16, 0x05)];
+    let mut cpu = Cpu::new();
+    cpu.load_words(&program);
+    cpu.insns(3);
+    assert_eq!(cpu.cycles(), 3);
+    while cpu.take_pin().is_some() {}
+    assert_eq!(cpu.peek(common::PINB) & 1, 0, "still inside the delay");
+    cpu.poke(common::PORTB, 0x01);
+    assert_eq!(
+        cpu.peek(common::PINB) & 1,
+        1,
+        "the poke plants the level before the delay ends"
+    );
+    assert_eq!(cpu.take_pin(), None, "a poke does not report");
 }

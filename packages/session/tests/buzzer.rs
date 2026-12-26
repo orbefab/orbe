@@ -197,6 +197,35 @@ fn a_pin_wired_straight_across_the_coil_still_plays_and_warns() {
 }
 
 #[test]
+fn an_npn_from_5_v_plays_inside_3_v_to_5_v_with_no_rating_tripped() {
+    let mut live = opened(
+        "tone",
+        r#""rs": { "type": "resistor-axial", "resistance": "10" },
+          "rb": { "type": "resistor-axial", "resistance": "1k" },
+          "q1": { "type": "npn-2n2222-to92" },
+          "bz": { "type": "buzzer-12mm" }"#,
+        r#"["nano.5V", "rs.a"], ["rs.b", "bz.+"], ["bz.-", "q1.collector"],
+           ["q1.emitter", "nano.GND"], ["nano.D8", "rb.a"], ["rb.b", "q1.base"]"#,
+    );
+    assert!(run(&mut live, "step 100ms").ok());
+    assert_near(hz(&mut live), 440.0, 0.001);
+    let found = diagnostics(&mut live);
+    assert!(
+        found.iter().all(|(code, _)| !code.starts_with("rating")),
+        "ratings tripped: {found:?}"
+    );
+    let mut peak = 0.0_f64;
+    for _ in 0..12 {
+        assert!(run(&mut live, "step 1ms").ok());
+        peak = peak.max(volts(&mut live));
+    }
+    assert!(
+        (3.0..5.0).contains(&peak),
+        "NPN drive peak {peak} V, want 3 V to 5 V"
+    );
+}
+
+#[test]
 fn whole_kilohertz_tones_read_steadily() {
     let mut live = drive_scene(DRIVE);
     for (name, want) in [("khz", 1000.0), ("two", 2000.0), ("four", 4000.0)] {
@@ -235,6 +264,53 @@ fn notes_at_440_880_and_2048_are_within_a_tenth_of_a_percent() {
     assert_near(hz(&mut live), 880.0, 0.001);
     assert!(run(&mut live, "step 40ms").ok());
     assert_near(hz(&mut live), 2048.0, 0.001);
+}
+
+#[test]
+fn a_rising_note_reads_its_pitch_within_one_period_and_not_a_blend() {
+    let mut live = drive_scene(DRIVE);
+    phase(&mut live, "up");
+    assert!(run(&mut live, "step 70ms").ok());
+    let got = sweep(&mut live, "step 1ms", 50);
+    assert_eq!(only_notes(&got, &[440.1, 880.3]), [440.1, 880.3], "{got:?}");
+    let last_440 = got.iter().rposition(|hz| near(*hz, 440.1, 0.005)).unwrap();
+    let first_880 = got.iter().position(|hz| near(*hz, 880.3, 0.005)).unwrap();
+    assert!(first_880 - last_440 <= 3, "880 lagged: {got:?}");
+}
+
+#[test]
+fn a_falling_note_does_not_read_silence() {
+    let mut live = drive_scene(DRIVE);
+    phase(&mut live, "down");
+    assert!(run(&mut live, "step 80ms").ok());
+    let got = sweep(&mut live, "step 1ms", 50);
+    assert!(
+        got.iter().all(|hz| *hz > 1.0),
+        "silence in a melody: {got:?}"
+    );
+    assert_eq!(only_notes(&got, &[880.3, 440.1]), [880.3, 440.1], "{got:?}");
+    let reply = run(&mut live, "step --until @bz.hz '<' 1Hz --timeout 80ms");
+    assert!(!reply.ok(), "until stopped on a note: {}", reply.text());
+}
+
+#[test]
+fn a_melody_of_30_ms_notes_shows_each_note() {
+    let mut live = drive_scene(DRIVE);
+    phase(&mut live, "melody");
+    settle(&mut live);
+    let got = sweep(&mut live, "step 1ms", 110);
+    let order = only_notes(&got, &[440.1, 880.3, 661.4]);
+    assert_eq!(order, [440.1, 880.3, 661.4, 0.0], "{got:?}");
+}
+
+#[test]
+fn the_startup_pulse_of_tone_does_not_count_as_a_cycle() {
+    let mut live = drive_scene(DRIVE);
+    phase(&mut live, "start");
+    for delay in ["step 25ms", "step 15ms", "step 20ms"] {
+        assert!(run(&mut live, delay).ok());
+        assert_near(hz(&mut live), 600.0, 0.01);
+    }
 }
 
 #[test]
@@ -338,6 +414,32 @@ fn expect_on_hz_rejects_a_voltage() {
     let reply = run(&mut live, "expect @bz.hz > 4V");
     assert!(!reply.ok(), "{}", reply.text());
     assert!(reply.text().contains("Hz"), "{}", reply.text());
+}
+
+#[test]
+fn the_old_pin_numbers_are_not_pins() {
+    let image =
+        std::fs::read(repo().join("packages/engine/tests/firmware/sketch/tone.hex")).unwrap();
+    let block = std::fs::read(repo().join("blocks/nano-buzzer/block.jsonc")).unwrap();
+    let scene = br#"{
+      "format": 4,
+      "parts": {
+        "nano": { "type": "nano-board", "firmware": "firmware/tone.hex" },
+        "usb": { "type": "usb-cable-mini-b" },
+        "bz": { "type": "buzzer-12mm" }
+      },
+      "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
+      "wires": [["nano.D8", "bz.1"], ["bz.2", "nano.GND"]]
+    }"#;
+    let files = Files::memory([
+        ("block.jsonc".to_string(), block),
+        ("firmware/tone.hex".to_string(), image),
+        ("scene.jsonc".to_string(), scene.to_vec()),
+    ])
+    .with_catalog(catalog());
+    let mut live = Live::new("t", files);
+    let open = live.run(&Command::Open(PathBuf::from("scene.jsonc")));
+    assert!(!open.ok(), "bz.1 still opened: {}", open.text());
 }
 
 /// Steps past the rest that ends the phase before, to 2 ms before the phase's first note.
@@ -451,6 +553,25 @@ fn switched(parts: &str, supply: &str) -> Live {
 }
 
 #[test]
+fn a_coil_whose_supply_is_cut_reads_0_while_the_pin_still_plays() {
+    // D9 feeds the coil through 10 ohm. It goes low 100 ms into a 440 Hz tone that plays on
+    // for 60 ms.
+    let mut live = switched(
+        r#""rs": { "type": "resistor-axial", "resistance": "10" }"#,
+        r#"["nano.D9", "rs.a"], ["rs.b", "bz.+"]"#,
+    );
+    phase(&mut live, "cut");
+    assert!(run(&mut live, "step 100ms").ok());
+    assert_near(hz(&mut live), 440.1, 0.002);
+    assert!(run(&mut live, "step 25ms").ok());
+    for _ in 0..4 {
+        assert!(volts(&mut live) < 0.01);
+        assert_eq!(hz(&mut live), 0.0);
+        assert!(run(&mut live, "step 10ms").ok());
+    }
+}
+
+#[test]
 fn a_31_hz_coil_whose_supply_is_cut_reads_0_within_17_ms_while_the_base_still_toggles() {
     // `tone(8, 31)` switches the coil through the 2N2222 while D9 feeds it through 10 ohm. D9
     // goes low about 132.5 ms after `drop` prints, and D8 plays on for 60 ms after that.
@@ -476,6 +597,18 @@ fn a_31_hz_coil_whose_supply_is_cut_reads_0_within_17_ms_while_the_base_still_to
     assert!(v[133..].iter().all(|v| *v < 0.01), "{v:?}");
     // D9 fell before 134 ms and the coil has not swung since, so 17 ms later it reads 0.
     assert!(got[149..].iter().all(|hz| *hz == 0.0), "{got:?}");
+}
+
+#[test]
+fn thirty_ms_of_110_hz_just_after_880_hz_reads_110() {
+    // `tone(8, 880)` for 40 ms, then `tone(8, 110)` for 30 ms, then `noTone`.
+    let mut live = drive_scene(DRIVE);
+    phase(&mut live, "after");
+    settle(&mut live);
+    // `noTone` lands 72 ms in, reads 0 from 89 ms, and `cut` plays at 92 ms.
+    let got = sweep(&mut live, "step 1ms", 90);
+    let order = only_notes(&got, &[880.3, 110.0]);
+    assert_eq!(order, [880.3, 110.0, 0.0], "{got:?}");
 }
 
 #[test]
@@ -1078,10 +1211,10 @@ fn random_melodies(n: usize) {
     );
 }
 
-/// The first 8 events of `melody` and the 300 ms after. `scripts/tone-cases.sh` plays more.
+/// The first 14 events of `melody` and the 300 ms after. `scripts/tone-cases.sh` plays more.
 #[test]
 fn random_melodies_read_only_the_notes_played() {
-    random_melodies(8);
+    random_melodies(14);
 }
 
 /// A case `scripts/tone-cases.sh` records: `melody` from a seed for a count of events, or a

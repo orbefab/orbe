@@ -423,6 +423,12 @@ mod tests {
     }
 
     #[test]
+    fn the_hash_is_the_first_eight_bytes_of_the_sha256() {
+        assert_eq!(hash(b""), "e3b0c44298fc1c14");
+        assert_eq!(hash(b"abc"), "ba7816bf8f01cfea");
+    }
+
+    #[test]
     fn no_record_is_the_header_alone() {
         let link = Link::new(vec![Name::new("rp1").unwrap()], Vec::new());
         assert_eq!(

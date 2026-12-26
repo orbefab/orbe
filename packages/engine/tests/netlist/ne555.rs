@@ -1,4 +1,5 @@
-use orbe_engine::netlist::{self, Netlist};
+use orbe_engine::chip::Ne555;
+use orbe_engine::netlist::{self, Chip, Model, Netlist};
 
 use orbe_engine::diagnostic::Diagnostic;
 
@@ -36,6 +37,39 @@ fn chip(edit: impl FnOnce(&mut serde_json::Value)) -> Result<Netlist, Vec<Diagno
         "parts": [part]
     });
     netlist::parse(&serde_json::to_vec(&document).unwrap())
+}
+
+fn values(netlist: &Netlist) -> Ne555 {
+    let (_, part) = netlist.parts().next().unwrap();
+    match &part.model {
+        Model::Chip(Chip::Ne555(chip)) => (**chip).clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_ne555_parses_with_its_pins_in_package_order() {
+    let netlist = chip(|_| {}).unwrap();
+    let chip = values(&netlist);
+    let nets: Vec<_> = chip
+        .pins
+        .iter()
+        .map(|&id| netlist.net_name(id).as_str())
+        .collect();
+    assert_eq!(
+        nets,
+        ["gnd", "thr", "out", "vcc", "cont", "thr", "dis", "vcc"]
+    );
+    assert_eq!(
+        Ne555::PINS,
+        [
+            "gnd", "trig", "out", "reset", "cont", "thres", "disch", "vcc"
+        ]
+    );
+    assert_eq!(chip.discharge.off_resistance.si.get(), 2.5e8);
+    assert_eq!(chip.output.low_drop.si.get(), 0.0);
+    let (_, part) = netlist.parts().next().unwrap();
+    assert!(part.model.ratings().is_empty());
 }
 
 fn errors(edit: impl FnOnce(&mut serde_json::Value)) -> Vec<String> {
@@ -84,4 +118,18 @@ fn reset_threshold_must_be_positive_volts() {
             .iter()
             .any(|d| d.contains(r#""expected":"ohm","field":"ladder_resistance","found":"kohm""#))
     );
+}
+
+#[test]
+fn a_missing_pin_or_value_is_reported() {
+    let pins = errors(|part| {
+        part["pins"].as_object_mut().unwrap().remove("cont");
+    });
+    assert_eq!(pins.len(), 1, "{pins:?}");
+    assert!(pins[0].contains(r#""data":{"missing":["cont"],"unexpected":[]}"#));
+    let field = chip(|part| {
+        part["output"].as_object_mut().unwrap().remove("high_drop");
+    })
+    .unwrap_err();
+    assert_eq!(field[0].code(), "netlist.syntax");
 }

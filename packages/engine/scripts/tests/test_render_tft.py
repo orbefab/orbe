@@ -331,6 +331,11 @@ def test_ili9341_ramwrc_in_sleep_does_not_write_and_the_other_rows_do() -> None:
         assert controller.broken == {}
 
 
+def test_a_round_glass_whose_sides_differ_is_refused() -> None:
+    with pytest.raises(ValueError, match="round glass"):
+        Controller(TABLES["gc9a01"], {"x": 0, "y": 0, "width": 240, "height": 120})
+
+
 def test_my_mirrors_inside_each_rows_height() -> None:
     ili = awake("ili9341")
     command(ili, 220 * MS, 0x36, [0x80])

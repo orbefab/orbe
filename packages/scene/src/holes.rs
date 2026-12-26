@@ -196,6 +196,21 @@ mod tests {
         assert_eq!(strip_text(&rail, ""), "W1 to W5, W7 to W11");
     }
 
+    #[test]
+    fn holes_read_as_rows_that_share_their_columns() {
+        let mut names: Vec<String> = Vec::new();
+        for row in ["a", "b", "c"] {
+            names.extend((1..=4).map(|c| format!("{row}{c}")));
+        }
+        for row in ["W", "X"] {
+            names.extend([1, 2, 4].iter().map(|c| format!("{row}{c}")));
+        }
+        assert_eq!(
+            holes_text(names.iter().map(String::as_str)),
+            "rows a to c at columns 1 to 4; rows W to X at columns 1 to 2, 4"
+        );
+    }
+
     /// A half-size board: rows a to j, columns 1 to 30, and rails with a gap every sixth column.
     fn board_400() -> Vec<String> {
         let mut names = Vec::new();

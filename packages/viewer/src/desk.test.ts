@@ -41,6 +41,13 @@ test("a scene with nothing to set shows no Inputs card, and the saved desk keeps
   expect(openCards(desk)).toEqual(["probes", "inputs"]);
 });
 
+test("a chip opens its card, and again closes it", () => {
+  const opened = run(defaultDesk("site"), { type: "chip", card: "inputs", phone: false });
+  expect(opened.cards.inputs).toBe("open");
+  expect(railCards(opened, "right")).toEqual(["inputs"]);
+  expect(run(opened, { type: "chip", card: "inputs", phone: false }).cards.inputs).toBe("closed");
+});
+
 test("on a phone a chip raises an open card that is not up, and only the card up shows", () => {
   const two = run(defaultDesk("site"), { type: "chip", card: "inputs", phone: true }, { type: "chip", card: "serial", phone: true });
   expect(phoneCard(two)).toBe("serial");
@@ -180,6 +187,11 @@ describe("the chips", () => {
     expect(shown("cli")).toEqual(["probes"]);
   });
 
+  test("shows Serial once the sketch printed", () => {
+    expect(shown("site", { printed: true })).toEqual(["serial"]);
+    expect(shown("cli", { printed: true })).toEqual(["serial", "probes"]);
+  });
+
   test("shows Warnings on both for one the scene does not accept", () => {
     expect(shown("site", { warned: true, diagnosed: true })).toEqual(["warnings"]);
     expect(shown("cli", { warned: true, diagnosed: true })).toEqual(["warnings", "probes"]);
@@ -188,6 +200,10 @@ describe("the chips", () => {
   test("shows a warning the scene accepts only on a person's own computer", () => {
     expect(shown("site", { diagnosed: true })).toEqual([]);
     expect(shown("cli", { diagnosed: true })).toEqual(["warnings", "probes"]);
+  });
+
+  test("shows Inputs when the scene has something to set", () => {
+    expect(shown("site", { settable: true })).toEqual(["inputs"]);
   });
 
   test("shows Network once a board did something on one", () => {

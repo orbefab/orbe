@@ -27,8 +27,10 @@ const T0_TICK: u64 = 64;
 const SLACK: u64 = 512;
 
 const PB0: u32 = 0;
+const PB1: u32 = 1;
 const PB5: u32 = 5;
 const PD1: u32 = 17;
+const PD2: u32 = 18;
 
 /// An engine test sketch's image.
 fn sketch(name: &str) -> String {
@@ -137,6 +139,134 @@ fn blink_without_delay_toggles_as_millis_passes_each_second() {
             "toggle {second} at {cycle}, millis() reaches it at {overflow}"
         );
     }
+}
+
+#[test]
+fn button_copies_pin_2_to_the_led() {
+    let mut cpu = load("blocks/nano-button-led/build/button.ino.hex");
+    let mut led = edges(&mut cpu, PB5, 100_000);
+    assert_eq!(
+        led.iter().map(|&(_, high)| high).collect::<Vec<_>>(),
+        [false]
+    );
+    for (n, level) in [Level::High, Level::Low, Level::High, Level::Low]
+        .into_iter()
+        .enumerate()
+    {
+        let at = cpu.cycles();
+        cpu.drive_pin(PD2, level);
+        led = edges(&mut cpu, PB5, 100_000 * (n as u64 + 2));
+        assert_eq!(led.len(), 1, "one LED edge per press, {led:?}");
+        let (cycle, high) = led[0];
+        assert_eq!(high, level == Level::High);
+        assert!(
+            cycle > at && cycle < at + SLACK,
+            "LED at {cycle}, pin at {at}"
+        );
+    }
+}
+
+/// `analogWrite(9, b)` sets `OCR1A`. In phase-correct PWM a non-inverting OC1A is high from the
+/// down-count match to the up-count match, `2 * b` timer clocks of the 510 in a period (§16.9.4),
+/// so the duty is `b / 255`, and each pulse is centered on BOTTOM. `analogWrite(9, 255)` is
+/// `digitalWrite(9, HIGH)`, which first disconnects OC1A, so a pulse it lands in drops to
+/// `PORTB1`, still low, until the store that sets it. `delay(30)` holds each step for 14 or 15
+/// periods.
+#[test]
+fn fade_steps_the_duty_on_pin_9_every_30_ms() {
+    const PERIOD: u64 = 510 * 64;
+    // The glitch spans the few instructions of `digitalWrite` between its two stores. This bound
+    // is a tenth of the narrowest pulse, 128 * 5 cycles.
+    const GLITCH: u64 = 64;
+    let mut cpu = load("blocks/nano-led-fade/build/fade.ino.hex");
+    let edges = edges(&mut cpu, PB1, 1700 * MS);
+    assert!(!edges[0].1, "pinMode drives the pin low");
+    let pulses: Vec<(u64, u64)> = edges[1..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[(rise, up), (fall, down)]| {
+            assert!(up && !down, "pulse at {rise}");
+            (rise, fall - rise)
+        })
+        .collect();
+    let mut runs: Vec<(u64, usize)> = Vec::new();
+    for &(_, width) in &pulses {
+        match runs.last_mut() {
+            Some((last, count)) if *last == width => *count += 1,
+            _ => runs.push((width, 1)),
+        }
+    }
+
+    let up: Vec<u64> = (5..=250).step_by(5).collect();
+    let (rising, rest) = runs.split_at(up.len());
+    let ([(cut, 1), (high, 1)], falling) = rest.split_at(2) else {
+        panic!("one cut pulse and one high stretch at 255, {rest:?}");
+    };
+    let widths = |runs: &[(u64, usize)]| runs.iter().map(|&(width, _)| width).collect::<Vec<_>>();
+    assert_eq!(
+        widths(rising),
+        up.iter().map(|b| 128 * b).collect::<Vec<_>>()
+    );
+    let down: Vec<u64> = (5..=250).rev().step_by(5).take(falling.len()).collect();
+    assert_eq!(
+        widths(falling),
+        down.iter().map(|b| 128 * b).collect::<Vec<_>>()
+    );
+    let whole = rising[..rising.len() - 1]
+        .iter()
+        .chain(&falling[..falling.len() - 1]);
+    for &(width, count) in whole {
+        assert!((14..=15).contains(&count), "{count} pulses {width} wide");
+    }
+    assert!(*cut < 128 * 250);
+    let cut_at = runs[..up.len()]
+        .iter()
+        .map(|&(_, count)| count)
+        .sum::<usize>();
+    let gap = pulses[cut_at + 1].0 - pulses[cut_at].0 - cut;
+    assert!(gap < GLITCH, "low for {gap} cycles inside digitalWrite");
+    assert!(
+        (30 * MS - PERIOD..30 * MS + PERIOD).contains(high),
+        "high for {high}"
+    );
+
+    let centers: Vec<u64> = pulses
+        .iter()
+        .enumerate()
+        .filter(|&(n, _)| n != cut_at && n != cut_at + 1)
+        .map(|(_, &(rise, width))| 2 * rise + width)
+        .collect();
+    for pair in centers.windows(2) {
+        assert_eq!(
+            (pair[1] - pair[0]) % (2 * PERIOD),
+            0,
+            "pulse centered at {}",
+            pair[1] / 2
+        );
+    }
+}
+
+#[test]
+fn analog_read_serial_prints_the_code_of_a0_at_9600_baud() {
+    let bit = bit_cycles(9600);
+    assert_eq!(bit, 1664);
+    let mut cpu = load(&sketch("analog_read_serial"));
+    cpu.set_channel_voltage(0, 3.3);
+    let mut txd = edges(&mut cpu, PD1, 1_000_000);
+    cpu.set_channel_voltage(0, 1.0);
+    txd.extend(edges(&mut cpu, PD1, 3_500_000));
+    let frames = decode_txd(&txd, bit, cpu.cycles());
+    assert_back_to_back(&frames, bit);
+    let text = text(&frames);
+    let lines: Vec<&str> = text.split_terminator("\r\n").collect();
+    let before = lines.iter().take_while(|&&line| line == "675").count();
+    let after = lines[before..]
+        .iter()
+        .take_while(|&&line| line == "204")
+        .count();
+    assert!(before > 5 && after > 5, "{text:?}");
+    assert!(before + after + 1 >= lines.len(), "{text:?}");
 }
 
 #[test]

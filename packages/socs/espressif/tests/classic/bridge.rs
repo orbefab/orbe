@@ -241,9 +241,14 @@ fn one_run(name: &str, gpios: &[u8], end: Time, tell: Tell) -> Told {
 /// Asks a bridge for records.
 type Tell = fn(&mut Bridge);
 
-/// Has the strip's second output told whole, or Wire's own bus.
+/// Has the strip's second output told whole, the screen's bus with its CS and reset after the
+/// clock, or Wire's own bus.
 fn strip(bridge: &mut Bridge) {
     bridge.tell(&[], &[], &[1]);
+}
+
+fn screen(bridge: &mut Bridge) {
+    bridge.tell(&[0], &[2, 4], &[]);
 }
 
 fn wire(bridge: &mut Bridge) {
@@ -256,8 +261,9 @@ fn wire(bridge: &mut Bridge) {
 
 #[test]
 fn a_run_with_records_is_the_same_run_split_anywhere_or_put_back() {
-    let sketches: [(&str, &[u8], u64, Tell); 2] = [
+    let sketches: [(&str, &[u8], u64, Tell); 3] = [
         ("pixels", &[4, 18], 180, strip),
+        ("screen", &[18, 23, 15, 2, 4], 1100, screen),
         ("wire", &[21, 22], 160, wire),
     ];
     std::thread::scope(|scope| {
@@ -428,6 +434,26 @@ fn the_chip_is_off_without_its_supply_and_starts_over_when_it_returns() {
     assert_eq!(text.matches("ets Jul 29 2019").count(), 2, "{text}");
     assert_eq!(text.matches("rst:0x1 (POWERON_RESET)").count(), 2, "{text}");
     assert!(host.told.frames.len() > frames);
+}
+
+/// `blink` waits in `delay` on both cores, at the 240 MHz the Arduino core picks, but for a few
+/// microseconds a tick that leave its draw alone.
+#[test]
+fn an_idle_sketch_draws_for_no_core_until_the_power_goes() {
+    let mut host = Host::new(&ROMS[1], flash("blink"), &[2], true);
+    host.run(Time::ZERO, ms(900), whole);
+    let idle = Load::Cpu {
+        clock: Speed::Mhz240,
+        running: 0,
+    };
+    let (since, load) = *host.told.loads.last().unwrap();
+    assert_eq!(load, idle, "{:?}", host.told.loads);
+    assert!(since < ms(400), "{:?}", host.told.loads);
+    host.on = false;
+    host.settle(ms(900));
+    host.run(ms(900), ms(901), whole);
+    let (at, load) = *host.told.loads.last().unwrap();
+    assert_eq!((at.as_ps(), load), (900 * MS + 1, Load::Off));
 }
 
 /// The Arduino core sets the detector to level 0, 2.43 V, and its handler restarts the chip.

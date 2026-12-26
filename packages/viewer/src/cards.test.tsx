@@ -92,6 +92,15 @@ const barOf = (header: HTMLElement) => {
   return bar;
 };
 
+test("a click on the title bar, away from its button, folds the card", () => {
+  const { calls, header } = renderCard();
+  gesture(barOf(header), [{ x: 200, y: 8 }]);
+  expect(calls.fold).toBe(1);
+  expect(calls.drop).toEqual([]);
+  expect(calls.close).toBe(0);
+  expect(calls.swap).toBe(0);
+});
+
 test("a drag past the threshold moves the card and does not fold it", () => {
   const { calls, header } = renderCard();
   const bar = barOf(header);

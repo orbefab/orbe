@@ -651,6 +651,41 @@ mod tests {
         store(rmt, 0, CONF + 8 * n, conf0);
     }
 
+    /// The edges channel `n` sends through `end`.
+    fn edges(rmt: &mut Rmt, n: usize, end: u64) -> Vec<(u64, bool)> {
+        let mut edges = Vec::new();
+        let mut level = rmt.level(n);
+        while let Some(at) = rmt.next().filter(|at| at.0 <= end) {
+            rmt.settle(at);
+            if rmt.level(n) != level {
+                level = !level;
+                edges.push((at.0, level));
+            }
+        }
+        edges
+    }
+
+    #[test]
+    fn a_loop_idles_one_clock_and_ends_after_its_round() {
+        let mut rmt = rmt();
+        channel(&mut rmt, 7, 1, 0);
+        // One clock high and one low at 80 MHz, then two high and the end.
+        store(&mut rmt, 0, 0x800 + 4 * 64 * 7, 0x0001_8001);
+        store(&mut rmt, 0, 0x804 + 4 * 64 * 7, 0x0000_8002);
+        let conf = APB_CLOCK | IDLE_OUT_EN | TX_CONTI_MODE;
+        store(&mut rmt, 60, CONF + 8 * 7 + 4, conf | TX_START);
+        assert!(rmt.level(7), "it starts at the store");
+        let round = [(66, false), (72, true), (84, false), (90, true)];
+        assert_eq!(edges(&mut rmt, 7, 90), round);
+        assert_eq!(load(&rmt, INT_RAW), TX_END << 21);
+        store(&mut rmt, 90, CONF + 8 * 7 + 4, conf & !TX_CONTI_MODE);
+        assert_eq!(
+            edges(&mut rmt, 7, 1_000),
+            [(96, false), (102, true), (114, false)]
+        );
+        assert!(!rmt.busy());
+    }
+
     #[test]
     fn a_send_past_its_memory_wraps_or_fails() {
         for wrap in [false, true] {

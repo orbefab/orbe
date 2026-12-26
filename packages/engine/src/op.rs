@@ -412,6 +412,29 @@ mod tests {
     }
 
     #[test]
+    fn a_singular_rung_ends_the_ladder() {
+        let netlist = parse(
+            &String::from_utf8(example("led-5v"))
+                .unwrap()
+                .replace(
+                    r#""parts": ["#,
+                    r#""parts": [
+    {
+      "name": "v2",
+      "kind": "voltage_source",
+      "pins": { "p": "vin", "n": "gnd" },
+      "voltage": { "value": 3.0, "unit": "V" }
+    },"#,
+                )
+                .into_bytes(),
+        );
+        let circuit = Circuit::new(netlist.clone()).unwrap();
+        let failed = climb_op(&circuit, |_| OP_BUDGET).unwrap_err();
+        assert_eq!(failed.code(), "solver.singular");
+        assert_eq!(failed.refs(), vec!["#v2".parse().unwrap()]);
+    }
+
+    #[test]
     fn source_scale_zero_turns_every_source_off() {
         let divider = String::from_utf8(example("divider")).unwrap();
         let netlist = parse(
@@ -471,6 +494,13 @@ mod tests {
     fn newton_on_a_circuit_without_a_junction_solves_once() {
         let (converged, solves) = newton_from_zeros("divider");
         assert_eq!((converged.iterations, solves), (2, 1));
+    }
+
+    #[test]
+    fn newton_on_a_circuit_with_a_junction_solves_every_iteration() {
+        let (converged, solves) = newton_from_zeros("led-5v");
+        assert!(converged.iterations > 2, "{}", converged.iterations);
+        assert_eq!(solves, u64::from(converged.iterations));
     }
 
     fn bits(converged: &Converged) -> Vec<u64> {

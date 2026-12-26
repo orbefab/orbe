@@ -1,5 +1,7 @@
 use orbe_engine::diagnostic::{Diagnostic, ValueRule};
+use orbe_engine::name::Quantity;
 use orbe_engine::netlist::{Model, parse};
+use orbe_engine::world::{Curve, Param};
 
 fn doc(part_body: &str, world: &str) -> String {
     format!(
@@ -55,6 +57,32 @@ const VALID_BODY: &str = r#"
     "supply_voltage": { "value": 7.0, "unit": "V" }
   }
 "#;
+
+#[test]
+fn valid_analog_temp_sensor_parses_pins_quantities_and_ratings() {
+    let netlist = parse(doc(VALID_BODY, WORLD_TEMP).as_bytes()).unwrap();
+    let part = netlist
+        .parts()
+        .find(|(_, p)| p.name.as_str() == "u1")
+        .unwrap()
+        .1;
+    assert_eq!(part.model.pin_names(), &["vs", "vout", "gnd"]);
+    assert_eq!(
+        part.model.quantities(),
+        &[Quantity::Iin, Quantity::Iout, Quantity::P]
+    );
+    let Model::AnalogTempSensor(sensor) = &part.model else {
+        panic!("expected AnalogTempSensor");
+    };
+    let Param::World(driven) = &sensor.output_resistance else {
+        panic!("expected world-driven output_resistance");
+    };
+    assert!(matches!(driven.curve, Curve::Step { .. }));
+    assert_eq!(sensor.quiescent_current.si.get(), 5e-5);
+    assert_eq!(sensor.supply_min.as_ref().unwrap().si.get(), 2.7);
+    assert_eq!(sensor.supply_max.as_ref().unwrap().si.get(), 5.5);
+    assert_eq!(sensor.max_supply.as_ref().unwrap().si.get(), 7.0);
+}
 
 #[test]
 fn ratings_are_optional_and_fixed_output_voltage_and_resistance_work() {

@@ -242,3 +242,44 @@ fn tmp36_supply_range_warns_operating_above_5v5_abs_max_above_7v_and_no_invented
         "{msg:?}"
     );
 }
+
+#[test]
+fn world_temperature_stays_within_minus_40_to_125c() {
+    // Ends of the world range (-40 C and 125 C) open and run cleanly.
+    for (temp, expected_v) in [(-40.0, 0.10), (25.0, 0.75), (40.0, 0.90), (125.0, 1.75)] {
+        let (vout, _, diags) = run_bench(5.0, temp, None);
+        assert!((vout - expected_v).abs() < 1e-4, "temp={temp} vout={vout}");
+        assert!(diags.is_empty(), "temp={temp} warned: {diags:?}");
+    }
+
+    // Outside -40..125 C (-45 C and 140 C) is refused at scene open.
+    for temp in [-45.0, 140.0] {
+        let (_, reply) = try_open_scene(bench_scene(5.0, temp, None));
+        assert!(
+            !reply.ok(),
+            "world temperature {temp} C must be refused, got: {}",
+            reply.text()
+        );
+    }
+}
+
+#[test]
+fn tmp36_part_text_cites_table_1_and_names_reversed_supply() {
+    let text = std::fs::read_to_string(repo().join("parts/tmp36/part.jsonc")).unwrap();
+    assert!(
+        text.contains("reversed supply"),
+        "not_simulated should document reversed supply"
+    );
+    assert!(
+        text.contains("−105°C ≤ TA ≤ +125°C"),
+        "load-regulation citation should quote Rev. H Table 1's printed '−105°C ≤ TA ≤ +125°C'"
+    );
+    assert!(
+        !text.contains("ISY (ON) < 50 uA"),
+        "supply-current citation should cite Table 1's 50 µA Max cell rather than 'ISY (ON) < 50 uA'"
+    );
+    assert!(
+        text.contains("50 µA") && text.contains("Max"),
+        "supply-current citation should cite 50 µA as the Table 1 Max"
+    );
+}

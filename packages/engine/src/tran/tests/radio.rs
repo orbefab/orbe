@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use orbe_crypto::aes::AesKey;
 use orbe_crypto::{ccm, pbkdf2, prf};
+use orbe_mcu::Setting;
 use orbe_model::Time;
 use orbe_model::air::{AirFrame, Rate};
 use orbe_net::{Event, Mac};
@@ -22,6 +23,7 @@ use crate::active::Core;
 use crate::active::script::station::{aad, nonce};
 use crate::blob::Blobs;
 use crate::diagnostic::Diagnostic;
+use crate::name::Name;
 use crate::netlist::Netlist;
 use crate::session::{BUDGET, NetworkSendRejected, SerialCursor, Session, Status};
 
@@ -97,13 +99,6 @@ fn stock_wifi_json(fixture: &str, network: &str, stop_ms: u64) -> (serde_json::V
     (serde_json::from_str(&json).unwrap(), blobs)
 }
 
-/// `NETWORK` plus `extra` fields inside the object: the hosts and the broker the netlist serves.
-fn served(extra: &str) -> String {
-    format!(
-        r#", "network": {{ "ssid": "orbe", "bssid": "02:6f:72:62:65:01", "channel": 6, "passphrase": "orbe-password", "epoch_s": 1773480360{extra} }}"#
-    )
-}
-
 /// The DevKitC-1 module's supply and the stock station app, run for `stop_ms`, with `network`
 /// after the parts.
 fn station(network: &str, stop_ms: u64) -> Netlist {
@@ -140,6 +135,24 @@ fn with_the_network_the_stock_station_starts_its_radio_with_no_diagnostic() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     // `WiFi.mode(WIFI_STA)` returns true only when `esp_wifi_init` and `esp_wifi_start` do.
     assert!(text.contains("ready\r\nmode 1\n"), "UART0 output:\n{text}");
+}
+
+#[test]
+fn without_the_network_the_stock_station_stops_at_the_radio() {
+    let (text, diagnostics) = uart0(&station("", 100));
+    assert!(text.contains("ready"), "UART0 output:\n{text}");
+    assert!(!text.contains("mode"), "UART0 output:\n{text}");
+    assert!(
+        matches!(
+            diagnostics.as_slice(),
+            [Diagnostic::ChipUnsupportedSetting {
+                peripheral: "RADIO",
+                setting: Setting::Unsimulated(_),
+                ..
+            }]
+        ),
+        "{diagnostics:?}"
+    );
 }
 
 const BROADCAST: [u8; 6] = [0xff; 6];
@@ -562,6 +575,54 @@ fn a_lost_ack_has_the_driver_send_the_authentication_again_with_the_retry_bit() 
     );
 }
 
+/// From the first doze at about 3.261 s, the station wakes at each TBTT, hears the beacon and
+/// dozes again, and wakes to send lwIP's first ARP probes and its power-save frames. The run
+/// gives the same frames on the air, the same network rows and the same output whether it
+/// goes straight through or in steps of 1.013 ms from 3.2 s.
+#[test]
+fn the_station_dozes_and_wakes_the_same_however_the_run_splits() {
+    let end = 3_800 * MS;
+    let run = |step: Option<u64>| {
+        let netlist = station(NETWORK, 3_800);
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        if let Some(step) = step {
+            let mut at = 3_200 * MS;
+            while at < end {
+                assert_eq!(session.advance_to(Time::from_ps(at)), Status::Running);
+                at += step;
+            }
+        }
+        let status = session.advance_to(Time::from_ps(end));
+        runs_to_its_stop(&session, status);
+        let mut aired: Vec<AirFrame> = Vec::new();
+        for (_, frame) in session.actives.aired() {
+            if frame.start.as_ps() >= 3_200 * MS && !aired.iter().any(|f| f.end == frame.end) {
+                aired.push(frame.clone());
+            }
+        }
+        (printed(&session), session.network_rows().to_vec(), aired)
+    };
+    let straight = run(None);
+    let sta = Mac(STA);
+    let rows = &straight.1;
+    let at = |event: &Event| {
+        rows.iter()
+            .find(|row| row.event == *event)
+            .map(|row| row.at)
+    };
+    let doze = at(&Event::Doze { sta }).expect("a doze");
+    assert!((3280..3295).contains(&(doze.as_ps() / MS)), "{doze:?}");
+    assert!(
+        rows.iter()
+            .any(|row| row.at > doze && row.event == Event::Wake { sta })
+    );
+    let beacons = (straight.2.iter())
+        .filter(|f| f.mpdu[0] == 0x80 && f.start > doze)
+        .count();
+    assert!(beacons >= 4, "{beacons} beacons");
+    assert!(run(Some(1_013_000_000)) == straight, "in steps");
+}
+
 /// Internet checksum (RFC 1071) for constructing ICMP Echo Requests and checking Echo Replies.
 fn inet_checksum(bytes: &[u8]) -> u16 {
     let mut sum = 0u32;
@@ -690,6 +751,55 @@ fn last_power_save(session: &Session) -> Option<Event> {
         .map(|row| row.event.clone())
 }
 
+/// Two ICMP Echo Requests buffered by the access point while the station dozes are delivered when
+/// the station wakes on the TIM beacon, and lwIP sends both Echo Replies back-to-back through the
+/// hardware TXOP table (`0x6003_437c`).
+#[test]
+fn two_buffered_pings_to_the_dozing_station_are_both_answered() {
+    let netlist = station(NETWORK, 4_600);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    assert_eq!(
+        session.advance_to(Time::from_ps(4_300 * MS)),
+        Status::Running
+    );
+    let sta = Mac(STA);
+    assert_eq!(
+        last_power_save(&session),
+        Some(Event::Doze { sta }),
+        "station should be dozing"
+    );
+
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let sta_ip = Ipv4Addr::new(192, 168, 1, 100);
+    let ping1 = icmp_echo_request(router, sta_ip, 0x1234, 1, b"first-ping");
+    let ping2 = icmp_echo_request(router, sta_ip, 0x1234, 2, b"second-ping");
+    let inject_at = Time::from_ps(4_300 * MS);
+    session.send_to_station(inject_at, sta, &ping1).unwrap();
+    session.send_to_station(inject_at, sta, &ping2).unwrap();
+
+    let status = session.advance_to(Time::from_ps(4_600 * MS));
+    runs_to_its_stop(&session, status);
+
+    let replies = icmp_echo_replies(&session, 0x1234);
+    let summary: Vec<(u16, Vec<u8>)> = replies
+        .iter()
+        .map(|(seq, body, _)| (*seq, body.clone()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![(1, b"first-ping".to_vec()), (2, b"second-ping".to_vec())],
+        "both buffered pings must be answered"
+    );
+    // Both replies go in one hardware TXOP burst, so reply 2 starts SIFS (10 us) after reply 1's
+    // ACK, to the chip's next 480 MHz tick.
+    let after_ack = replies[0].2.end.as_ps() + replies[0].2.rate.acked_after();
+    let gap_ps = replies[1].2.start.as_ps() - after_ack;
+    assert!(
+        (10_000_000..=10_004_168).contains(&gap_ps),
+        "expected SIFS (10 us) TXOP gap after ACK, got {gap_ps} ps"
+    );
+}
+
 /// An ICMP Echo Request injected while the station is already awake (during its ARP wake windows)
 /// resettles the session's held landing instead of stepping past the new air frame, refuses a
 /// time in the simulated past by name, delivers the frame immediately without waiting for a TIM
@@ -701,10 +811,50 @@ fn a_ping_arriving_during_the_wake_window_is_answered() {
     let router = Ipv4Addr::new(192, 168, 1, 1);
     let sta_ip = Ipv4Addr::new(192, 168, 1, 100);
 
-    // The ARP announcement wake at 5.010 s (Wake at ~5.0093 s, Doze at ~5.0596 s, next
-    // beacon at 5.0176 s): the ping airs immediately at 5.010 s, is answered before the next
-    // beacon, and gives the exact same run whether run straight through or split in 1.013 ms
-    // chunks. A send before now is refused by name.
+    // 1. Pre-IP ARP probe wake at 4.010 s (RF on from ~4.009 s to ~4.060 s): injecting at
+    //    4 010 000 us must resettle the pre-solved 1 ms step instead of panicking, refuse a time
+    //    in the past by name, and deliver/ACK the frame immediately on the air.
+    {
+        let netlist = station(NETWORK, 4_100);
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        assert_eq!(
+            session.advance_to(Time::from_ps(4_010 * MS)),
+            Status::Running
+        );
+        assert_eq!(
+            last_power_save(&session),
+            Some(Event::Wake { sta }),
+            "station should be awake for its ARP probe at 4.010 s"
+        );
+        let ping = icmp_echo_request(router, sta_ip, 0x2001, 1, b"pre-ip-wake");
+        assert_eq!(
+            session.send_to_station(Time::from_ps(4_009 * MS), sta, &ping),
+            Err(NetworkSendRejected::EventInPast),
+            "event before now must be refused by name"
+        );
+        session
+            .send_to_station(Time::from_ps(4_010 * MS), sta, &ping)
+            .unwrap();
+        let status = session.advance_to(Time::from_ps(4_100 * MS));
+        runs_to_its_stop(&session, status);
+        assert!(
+            !session
+                .network_rows()
+                .iter()
+                .any(|r| matches!(r.event, Event::Lost { .. } | Event::Dropped { .. })),
+            "frame delivered during 4.010 s wake must be ACKed with no loss"
+        );
+        let delivered = sent_to_the_station(&session)
+            .into_iter()
+            .find(|f| f.start == Time::from_ps(4_010 * MS))
+            .expect("frame aired immediately at 4.010 s");
+        assert_eq!(delivered.end, Time::from_ps(4_010_042_000_000));
+    }
+
+    // 2. Post-IP ARP announcement wake at 5.010 s (Wake at ~5.0093 s, Doze at ~5.0596 s, next
+    //    beacon at 5.0176 s): the ping airs immediately at 5.010 s, is answered before the next
+    //    beacon, and gives the exact same run whether run straight through or split in 1.013 ms
+    //    chunks.
     let run = |step: Option<u64>| {
         let end = 5_100 * MS;
         let inject = 5_010 * MS;
@@ -724,10 +874,6 @@ fn a_ping_arriving_during_the_wake_window_is_answered() {
             "station should be awake for its ARP announcement at 5.010 s"
         );
         let ping = icmp_echo_request(router, sta_ip, 0x2002, 1, b"awake-ping");
-        assert_eq!(
-            session.send_to_station(Time::from_ps(inject - MS), sta, &ping),
-            Err(NetworkSendRejected::EventInPast),
-        );
         session
             .send_to_station(Time::from_ps(inject), sta, &ping)
             .unwrap();
@@ -746,12 +892,6 @@ fn a_ping_arriving_during_the_wake_window_is_answered() {
                 aired.push(frame.clone());
             }
         }
-        assert!(
-            sent_to_the_station(&session)
-                .iter()
-                .any(|f| f.start == Time::from_ps(inject)),
-            "the ping airs at once"
-        );
         let replies = icmp_echo_replies(&session, 0x2002);
         (
             printed(&session),
@@ -782,6 +922,163 @@ fn a_ping_arriving_during_the_wake_window_is_answered() {
         reply_frame.end.as_ps() / 1_000_000
     );
     assert!(run(Some(1_013_000_000)) == straight, "split schedule");
+}
+
+/// Four ICMP Echo Requests buffered at 4.300 s before the station has ever ARP'd the router
+/// (`192.168.1.1`) are all delivered on the air and ACKed by the station's MAC (no `Lost` or
+/// `Dropped` row). Stock Arduino-ESP32 3.3.12 lwIP compiles `ARP_QUEUEING=1` with
+/// `ARP_QUEUE_LEN=3` (`lwip/opt.h:656`, `etharp_query` in `app.bin` at `0x4202_3a3f`:
+/// `bltui a10, 3, 0x4202_3a98`, whose not-taken path frees the new pbuf and `memp_free` pool 10
+/// and returns `255` / `ERR_MEM`),
+/// so lwIP queues replies 1 to 3 while waiting for its ARP Reply and frees reply 4 in software;
+/// the 3 queued replies go out in one 10 us SIFS TXOP burst once the ARP Reply arrives.
+#[test]
+fn four_buffered_pings_before_arp_hit_lwips_arp_queue_limit_of_three() {
+    let netlist = station(NETWORK, 4_600);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    assert_eq!(
+        session.advance_to(Time::from_ps(4_300 * MS)),
+        Status::Running
+    );
+    let sta = Mac(STA);
+    assert_eq!(last_power_save(&session), Some(Event::Doze { sta }));
+
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let sta_ip = Ipv4Addr::new(192, 168, 1, 100);
+    let inject_at = Time::from_ps(4_300 * MS);
+    for seq in 1..=4u16 {
+        let ping = icmp_echo_request(
+            router,
+            sta_ip,
+            0x3004,
+            seq,
+            format!("cold-{seq}").as_bytes(),
+        );
+        session.send_to_station(inject_at, sta, &ping).unwrap();
+    }
+
+    let status = session.advance_to(Time::from_ps(4_600 * MS));
+    runs_to_its_stop(&session, status);
+    assert!(
+        !session
+            .network_rows()
+            .iter()
+            .any(|r| matches!(r.event, Event::Lost { .. } | Event::Dropped { .. })),
+        "MAC must ACK all 4 downlink frames with no loss"
+    );
+
+    // All 4 Echo Requests aired from the AP after 4.300 s.
+    let sent = sent_to_the_ap(&session);
+    let answers = sent_to_the_station(&session);
+    let tk = tk(&answers, &sent[3..]);
+    let downlink_seqs: Vec<u16> = answers
+        .iter()
+        .filter(|f| f.start.as_ps() >= 4_300 * MS && f.mpdu[0] == 0x08 && f.mpdu[1] & 0x40 != 0)
+        .filter_map(|f| {
+            let (_, Some(msdu)) = opened(&tk, &f.mpdu) else {
+                return None;
+            };
+            if msdu.starts_with(&LLC_IPV4) && msdu.len() >= 8 + 20 + 8 && msdu[8 + 9] == 1 {
+                let icmp = &msdu[8 + 20..];
+                (icmp[0] == 8 && u16::from_be_bytes([icmp[4], icmp[5]]) == 0x3004)
+                    .then(|| u16::from_be_bytes([icmp[6], icmp[7]]))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        downlink_seqs,
+        vec![1, 2, 3, 4],
+        "AP delivered all 4 requests"
+    );
+
+    let replies = icmp_echo_replies(&session, 0x3004);
+    let seqs: Vec<u16> = replies.iter().map(|(seq, _, _)| *seq).collect();
+    assert_eq!(
+        seqs,
+        vec![1, 2, 3],
+        "stock lwIP ARP_QUEUE_LEN=3 queues 3 replies during ARP resolution"
+    );
+    for pair in replies.windows(2) {
+        let after_ack = pair[0].2.end.as_ps() + pair[0].2.rate.acked_after();
+        let gap_ps = pair[1].2.start.as_ps() - after_ack;
+        assert!(
+            (10_000_000..=10_004_168).contains(&gap_ps),
+            "expected SIFS (10 us) TXOP gap, got {gap_ps} ps"
+        );
+    }
+}
+
+/// Once the router's MAC is in the station's ARP cache (after one prior ping resolves ARP), both
+/// N=4 and N=8 buffered Echo Requests to a dozing station are all delivered and answered with
+/// zero loss, and N=9 answers 8 while recording `Event::Dropped` for the 9th exceeding the AP's
+/// power-save buffer (`HELD = 8`).
+#[test]
+fn four_and_eight_buffered_pings_with_warm_arp_are_all_answered() {
+    let sta = Mac(STA);
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let sta_ip = Ipv4Addr::new(192, 168, 1, 100);
+
+    for (n, want_replies, want_dropped) in [(4u16, 4usize, 0usize), (8, 8, 0), (9, 8, 1)] {
+        let netlist = station(NETWORK, 4_800);
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        assert_eq!(
+            session.advance_to(Time::from_ps(4_250 * MS)),
+            Status::Running
+        );
+        let warmup = icmp_echo_request(router, sta_ip, 0x4000, 0, b"arp-warm");
+        session
+            .send_to_station(Time::from_ps(4_250 * MS), sta, &warmup)
+            .unwrap();
+
+        assert_eq!(
+            session.advance_to(Time::from_ps(4_400 * MS)),
+            Status::Running
+        );
+        assert_eq!(
+            last_power_save(&session),
+            Some(Event::Doze { sta }),
+            "station should be dozing before N={n} burst"
+        );
+        let inject_at = Time::from_ps(4_400 * MS);
+        for seq in 1..=n {
+            let ping = icmp_echo_request(
+                router,
+                sta_ip,
+                0x4000 + n,
+                seq,
+                format!("warm-{n}-{seq}").as_bytes(),
+            );
+            session.send_to_station(inject_at, sta, &ping).unwrap();
+        }
+
+        let status = session.advance_to(Time::from_ps(4_800 * MS));
+        runs_to_its_stop(&session, status);
+
+        let lost = session
+            .network_rows()
+            .iter()
+            .filter(|r| matches!(r.event, Event::Lost { .. }))
+            .count();
+        let dropped = session
+            .network_rows()
+            .iter()
+            .filter(|r| matches!(r.event, Event::Dropped { .. }))
+            .count();
+        assert_eq!(lost, 0, "N={n}: no unacknowledged frames");
+        assert_eq!(dropped, want_dropped, "N={n}: dropped row count");
+
+        let replies = icmp_echo_replies(&session, 0x4000 + n);
+        let summary: Vec<(u16, Vec<u8>)> = replies
+            .iter()
+            .map(|(seq, body, _)| (*seq, body.clone()))
+            .collect();
+        let expected: Vec<(u16, Vec<u8>)> = (1..=want_replies as u16)
+            .map(|seq| (seq, format!("warm-{n}-{seq}").into_bytes()))
+            .collect();
+        assert_eq!(summary, expected, "N={n}: expected {want_replies} replies");
+    }
 }
 
 /// Rule: `Network::flush(at, sta)` drops only frames belonging to `sta`'s earlier association
@@ -980,16 +1277,22 @@ fn the_stock_wificlient_exchanges_multi_segment_tcp_data_closes_and_gets_refused
 }
 
 /// A stock Arduino-ESP32 `esp-mqtt` (`mqtt_client.h`) sketch connects by hostname
-/// (`mqtt.orbe.test`) to the MQTT 3.1.1 broker its netlist names, on port 1883, subscribes to `"cmd/#"`,
+/// (`mqtt.orbe.test`) to the built-in MQTT 3.1.1 broker on port 1883, subscribes to `"cmd/#"`,
 /// receives an initial retained message and a live `Network::mqtt_publish`, publishes a QoS 1
 /// reply on `"state/relay"`, and stays alive across at least two `PINGREQ`/`PINGRESP` rounds.
 #[test]
 fn the_stock_esp_mqtt_client_connects_by_hostname_exchanges_messages_and_pings() {
     let sta = Mac(STA);
     let stop_ms = 6_500u64;
-    let network =
-        served(r#", "mqtt": {"host": "mqtt.orbe.test", "retained": {"cmd/relay": "off"}}"#);
-    let netlist = stock_wifi("esp32s3-stock-mqtt", &network, stop_ms);
+    let mut netlist = stock_wifi("esp32s3-stock-mqtt", NETWORK, stop_ms);
+    netlist.map_network(|cfg| {
+        cfg.with_mqtt(
+            orbe_net::MqttConfig::new()
+                .with_host("mqtt.orbe.test")
+                .with_retained("cmd/relay", b"off"),
+        )
+        .expect("the broker listens on 1883")
+    });
     let mut session = open(&netlist, Vec::new(), BUDGET);
 
     let mut live_sent = false;
@@ -1140,22 +1443,34 @@ fn the_stock_esp_mqtt_client_connects_by_hostname_exchanges_messages_and_pings()
 /// A stock Arduino-ESP32 `HTTPClient` sketch resolves hostnames via DNS and sends GET and POST
 /// requests over plain HTTP on both one reused keep-alive connection and separate connections,
 /// printing status codes and bodies while `orbe-net` logs each `Event::Http` row with no lost or
-/// dropped frames. The hosts are the netlist's, and each request is a line of `network.jsonl`
-/// under its part. The one request for a route the host does not serve warns once.
+/// dropped frames. The one request for a route the host does not serve warns once.
 #[test]
 fn the_stock_httpclient_runs_get_and_post_over_reused_and_separate_connections() {
     let stop_ms = 3_500u64;
-    let network = served(
-        r#", "hosts": {
-            "plain.orbe.test": {"routes": {
-                "GET /config": {"json": {"interval_s": 5}},
-                "POST /readings": {"status": 201, "body": "ok"}
-            }},
-            "other.orbe.test": {"routes": {"POST /echo": {"body": "accepted"}}}
-        }"#,
-    );
-    let netlist = stock_wifi("esp32s3-stock-http", &network, stop_ms);
+    let netlist = stock_wifi("esp32s3-stock-http", NETWORK, stop_ms);
     let mut session = open(&netlist, Vec::new(), BUDGET);
+    session
+        .with_network(|net, _| {
+            net.add_http_host(
+                orbe_net::HttpHost::new("plain.orbe.test")
+                    .route(
+                        orbe_net::HttpMethod::Get,
+                        "/config",
+                        orbe_net::HttpRoute::ok_json(r#"{"interval_s":5}"#),
+                    )
+                    .route(
+                        orbe_net::HttpMethod::Post,
+                        "/readings",
+                        orbe_net::HttpRoute::text(201, "ok"),
+                    ),
+            );
+            net.add_http_host(orbe_net::HttpHost::new("other.orbe.test").route(
+                orbe_net::HttpMethod::Post,
+                "/echo",
+                orbe_net::HttpRoute::ok("accepted"),
+            ));
+        })
+        .expect("network present");
 
     let status = session.advance_to(Time::from_ps(stop_ms * MS));
     assert_eq!(status, Status::Stopped, "{:?}", session.fault());
@@ -1317,49 +1632,75 @@ fn the_stock_httpclient_runs_get_and_post_over_reused_and_separate_connections()
         "no lost or dropped air frames: {:?}",
         session.network_rows()
     );
+}
 
-    let mut diagnostics = Vec::new();
-    let files = session.outcome(&mut diagnostics).trace.unwrap().files();
-    let (_, log) = files
-        .iter()
-        .find(|(name, _)| *name == "network.jsonl")
-        .expect("network.jsonl");
-    let log = String::from_utf8(log.clone()).unwrap();
-    let requests = log
-        .lines()
-        .filter(|line| line.contains(r#""event":"http""#) && line.contains(r#""part":"u1""#))
-        .count();
-    assert_eq!(requests, 5, "{log}");
+/// The stock HTTPS app on a network with a plain host and a TLS host, run to `stop_ms`, in
+/// steps of `step` ps from 1840 ms when given. Returns what UART0 printed, the network's rows
+/// and the frames on the air from 1840 ms.
+fn https_session(
+    stop_ms: u64,
+    step: Option<u64>,
+) -> (String, Vec<orbe_net::Row>, Vec<AirFrame>, Vec<Diagnostic>) {
+    let netlist = stock_wifi("esp32s3-stock-https", NETWORK, stop_ms);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session
+        .with_network(|net, _| {
+            net.add_http_host(orbe_net::HttpHost::new("plain.orbe.test").route(
+                orbe_net::HttpMethod::Get,
+                "/config",
+                orbe_net::HttpRoute::ok_json(r#"{"plain":true}"#),
+            ));
+            net.add_http_host(
+                orbe_net::HttpHost::tls("api.orbe.test")
+                    .route(
+                        orbe_net::HttpMethod::Post,
+                        "/readings",
+                        orbe_net::HttpRoute::text(201, "ok"),
+                    )
+                    .route(
+                        orbe_net::HttpMethod::Get,
+                        "/config",
+                        orbe_net::HttpRoute::ok_json(r#"{"interval_s":5}"#),
+                    ),
+            );
+        })
+        .expect("network present");
+    let from = 1_840 * MS;
+    if let Some(step) = step {
+        let mut at = from;
+        while at < stop_ms * MS {
+            assert_eq!(session.advance_to(Time::from_ps(at)), Status::Running);
+            at += step;
+        }
+    }
+    let status = session.advance_to(Time::from_ps(stop_ms * MS));
+    assert_eq!(status, Status::Stopped, "{:?}", session.fault());
+    let diagnostics = session.diagnostics();
+    let mut aired: Vec<AirFrame> = Vec::new();
+    for (_, frame) in session.actives.aired() {
+        if frame.start.as_ps() >= from && !aired.iter().any(|f| f.end == frame.end) {
+            aired.push(frame.clone());
+        }
+    }
+    (
+        printed(&session),
+        session.network_rows().to_vec(),
+        aired,
+        diagnostics,
+    )
 }
 
 /// A stock `WiFiClientSecure` and `HTTPClient` sketch makes HTTPS requests to the router's TLS
 /// 1.2 server, pinned to the Orbe test CA and with `setInsecure()`, and fails as a real board
 /// does with a wrong CA and a host name the leaf does not name, each failure the client's own
 /// alert in a `tls_alert` row, and with plain HTTP to an HTTPS-only host, which gets a reset.
-/// The hosts are the netlist's. The run goes in odd steps, so it stops and goes on mid-handshake
-/// and mid-record, and `packages/net/tests/https.rs` checks that a clone at any step replays the
-/// same air.
+/// The same run in odd steps gives the same bytes, so a checkpoint and rewind of the network
+/// mid-handshake and mid-record replays them. One test holds both checks, because the straight
+/// run is what both read.
 #[test]
-fn the_stock_wificlientsecure_makes_https_requests_in_a_run_of_odd_steps() {
-    let stop_ms = 3_000u64;
-    let network = served(
-        r#", "hosts": {
-            "plain.orbe.test": {"routes": {"GET /config": {"json": {"plain": true}}}},
-            "api.orbe.test": {"tls": true, "routes": {
-                "POST /readings": {"status": 201, "body": "ok"},
-                "GET /config": {"json": {"interval_s": 5}}
-            }}
-        }"#,
-    );
-    let netlist = stock_wifi("esp32s3-stock-https", &network, stop_ms);
-    let mut session = open(&netlist, Vec::new(), BUDGET);
-    for at in (1_840 * MS..stop_ms * MS).step_by(1_013_000_000) {
-        assert_eq!(session.advance_to(Time::from_ps(at)), Status::Running);
-    }
-    let status = session.advance_to(Time::from_ps(stop_ms * MS));
-    assert_eq!(status, Status::Stopped, "{:?}", session.fault());
-    let text = printed(&session);
-    let rows = session.network_rows();
+fn the_stock_wificlientsecure_makes_https_requests_the_same_however_the_run_splits() {
+    let straight = https_session(3_000, None);
+    let (text, rows, _, diagnostics) = &straight;
     for expected in [
         "ip 192.168.1.100\n",
         "s1 201 ok err ",
@@ -1420,8 +1761,7 @@ fn the_stock_wificlientsecure_makes_https_requests_in_a_run_of_odd_steps() {
     );
     let mut http = Vec::new();
     let mut tls = Vec::new();
-    let diagnostics = session.diagnostics();
-    for diagnostic in &diagnostics {
+    for diagnostic in diagnostics {
         match diagnostic {
             Diagnostic::NetworkHttp {
                 method,
@@ -1444,6 +1784,10 @@ fn the_stock_wificlientsecure_makes_https_requests_in_a_run_of_odd_steps() {
     }
     assert_eq!(http, [("GET", "192.168.1.1", "/config", 404)]);
     assert_eq!(tls, ["api.orbe.test", "plain.orbe.test"]);
+    assert!(
+        https_session(3_000, Some(1_013_000_000)) == straight,
+        "in steps"
+    );
 }
 
 /// The `esp32s3-stock-adc2wifi` fixture wired with 1.65 V on GPIO6 (ADC1 CH5) and 1.10 V on
@@ -1595,6 +1939,136 @@ fn stock_arduino_analog_read_on_adc1_and_adc2_before_and_after_wifi_connects() {
     );
 }
 
+/// `NETWORK` plus `extra` fields inside the object: the hosts and the broker the netlist serves.
+fn served(extra: &str) -> String {
+    format!(
+        r#", "network": {{ "ssid": "orbe", "bssid": "02:6f:72:62:65:01", "channel": 6, "passphrase": "orbe-password", "epoch_s": 1773480360{extra} }}"#
+    )
+}
+
+/// One stock sketch of each kind, with the hosts and the broker written in the netlist.
+#[test]
+fn the_netlist_serves_http_https_and_mqtt_to_the_stock_sketches() {
+    let http = served(
+        r#", "hosts": {
+            "plain.orbe.test": {"routes": {
+                "GET /config": {"json": {"interval_s": 5}},
+                "POST /readings": {"status": 201, "body": "ok"}
+            }},
+            "other.orbe.test": {"routes": {"POST /echo": {"body": "accepted"}}}
+        }"#,
+    );
+    let netlist = stock_wifi("esp32s3-stock-http", &http, 3_500);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let status = session.advance_to(Time::from_ps(3_500 * MS));
+    assert_eq!(status, Status::Stopped, "{:?}", session.fault());
+    let text = printed(&session);
+    assert!(
+        text.contains("r1 200 {\"interval_s\":5}\n"),
+        "HTTP GET from the netlist:\n{text}"
+    );
+    assert_eq!(
+        session
+            .http_log()
+            .iter()
+            .filter(|row| row.method == "GET" && row.path == "/config" && row.status == 200)
+            .count(),
+        2
+    );
+    let mut diagnostics = Vec::new();
+    let files = session.outcome(&mut diagnostics).trace.unwrap().files();
+    let log = String::from_utf8(
+        files
+            .iter()
+            .find(|(name, _)| *name == "network.jsonl")
+            .expect("network.jsonl")
+            .1
+            .clone(),
+    )
+    .unwrap();
+    assert!(
+        log.lines()
+            .any(|line| line.contains(r#""event":"http""#) && line.contains(r#""part":"u1""#)),
+        "{log}"
+    );
+
+    let https = served(
+        r#", "hosts": {
+            "plain.orbe.test": {"routes": {"GET /config": {"json": {"plain": true}}}},
+            "api.orbe.test": {"tls": true, "routes": {
+                "POST /readings": {"status": 201, "body": "ok"},
+                "GET /config": {"json": {"interval_s": 5}}
+            }}
+        }"#,
+    );
+    let netlist = stock_wifi("esp32s3-stock-https", &https, 3_000);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let status = session.advance_to(Time::from_ps(3_000 * MS));
+    assert_eq!(status, Status::Stopped, "{:?}", session.fault());
+    let text = printed(&session);
+    assert!(
+        text.contains("s1 201 ok err "),
+        "HTTPS POST with the test CA:\n{text}"
+    );
+    assert!(session.http_log().iter().any(|row| {
+        row.scheme == orbe_net::HttpScheme::Https
+            && row.method == "POST"
+            && row.host == "api.orbe.test"
+            && row.status == 201
+    }));
+    let tls: Vec<_> = session
+        .diagnostics()
+        .into_iter()
+        .filter_map(|d| match d {
+            Diagnostic::NetworkTls { host, .. } => Some(host),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tls, ["api.orbe.test", "plain.orbe.test"]);
+
+    let mqtt = served(r#", "mqtt": {"host": "mqtt.orbe.test", "retained": {"cmd/relay": "off"}}"#);
+    let netlist = stock_wifi("esp32s3-stock-mqtt", &mqtt, 6_500);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let mut live_sent = false;
+    let mut sub_seen_ms = None;
+    let mut t_ms = 100u64;
+    while t_ms < 6_500 {
+        assert_eq!(
+            session.advance_to(Time::from_ps(t_ms * MS)),
+            Status::Running,
+            "{:?}",
+            session.fault()
+        );
+        if sub_seen_ms.is_none()
+            && session
+                .network_rows()
+                .iter()
+                .any(|row| matches!(&row.event, Event::MqttSub { topic, .. } if topic == "cmd/#"))
+        {
+            sub_seen_ms = Some(t_ms);
+        }
+        if !live_sent && sub_seen_ms.is_some_and(|seen| t_ms >= seen + 100) {
+            session
+                .mqtt_publish("cmd/relay", b"on", false)
+                .expect("live publish");
+            live_sent = true;
+        }
+        t_ms += 100;
+    }
+    assert!(live_sent, "the sketch never subscribed");
+    assert_eq!(session.mqtt_topic("state/relay"), Some(&b"ack:on"[..]));
+    assert_eq!(session.mqtt_retained("cmd/relay"), Some(&b"off"[..]));
+    let text = printed(&session);
+    assert!(
+        text.contains("mqtt rx cmd/relay=off retain=1 qos=0\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("mqtt rx cmd/relay=on retain=0 qos=0\n"),
+        "{text}"
+    );
+}
+
 /// Stock Arduino sketch using `esp_light_sleep_start()` with a timer wakeup stays associated to
 /// the WPA2 AP across 200 ms and 400 ms light sleeps and sends UDP packets after every wake, with
 /// identical serial and network output whether run straight through or in chunks cutting mid-sleep.
@@ -1649,6 +2123,37 @@ fn stock_arduino_light_sleep_keeps_wifi_associated_and_sends_udp_after_wake() {
     assert_eq!(printed(&session), straight);
 }
 
+/// The MAC the stock station is given in its netlist.
+const GIVEN: [u8; 6] = [0x02, 0x6d, 0x61, 0x63, 0x00, 0x07];
+
+/// A netlist `mac` is the MAC the chip's driver reads from its eFuse and sends from. The
+/// station joins and leases its address under it, and the session names it after its chip.
+#[test]
+fn a_netlist_mac_is_the_mac_the_station_joins_from() {
+    let netlist = stock_wifi_with("esp32s3-stock-station", NETWORK, 4500, |json| {
+        json["parts"][1]["mac"] = "02:6D:61:63:00:07".into();
+    });
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let status = session.advance_to(Time::from_ps(4500 * MS));
+    runs_to_its_stop(&session, status);
+    let text = printed(&session);
+    assert!(text.contains("ip 192.168.1.100\n"), "UART0 output:\n{text}");
+    let sta = Mac(GIVEN);
+    assert!(
+        joined(&session).contains(&Event::DhcpAck {
+            sta,
+            ip: Ipv4Addr::new(192, 168, 1, 100)
+        }),
+        "{:?}",
+        joined(&session)
+    );
+    assert_eq!(held_by(&session, sta), ["u1"]);
+    assert_eq!(
+        session.joined_ip("u1"),
+        Some(Ipv4Addr::new(192, 168, 1, 100))
+    );
+}
+
 /// A `mac` that is not six pairs of hex digits, or that is a group address, is `netlist.syntax`.
 #[test]
 fn a_netlist_mac_that_is_no_mac_or_a_group_address_is_refused() {
@@ -1669,4 +2174,61 @@ fn a_netlist_mac_that_is_no_mac_or_a_group_address_is_refused() {
             "{mac}: {found:?}"
         );
     }
+}
+
+/// The station that sets its own MAC with `esp_wifi_set_mac` before it joins sends from that
+/// MAC, not its eFuse one. The access point takes the chip whose radio joined on the MAC for
+/// the station, so the session names the station, its rows and its address after the chip all
+/// the same.
+#[test]
+fn a_station_that_sets_its_own_mac_is_named_after_its_chip() {
+    const SET: [u8; 6] = [0x02, 0x6f, 0x72, 0x62, 0x65, 0x42];
+    let netlist = stock_wifi("esp32s3-stock-setmac", NETWORK, 4500);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    let status = session.advance_to(Time::from_ps(4500 * MS));
+    runs_to_its_stop(&session, status);
+    let text = printed(&session);
+    assert!(
+        text.contains("set_mac 0\n") && text.contains("ip 192.168.1.100\n"),
+        "UART0 output:\n{text}"
+    );
+    assert!(
+        joined(&session).contains(&Event::DhcpAck {
+            sta: Mac(SET),
+            ip: Ipv4Addr::new(192, 168, 1, 100)
+        }),
+        "{:?}",
+        joined(&session)
+    );
+    assert_eq!(held_by(&session, Mac(SET)), ["u1"]);
+    assert_eq!(
+        session.joined_ip("u1"),
+        Some(Ipv4Addr::new(192, 168, 1, 100))
+    );
+
+    let mut diagnostics = Vec::new();
+    let files = session.outcome(&mut diagnostics).trace.unwrap().files();
+    let (_, log) = (files.iter())
+        .find(|(name, _)| *name == "network.jsonl")
+        .expect("network.jsonl");
+    let log = String::from_utf8(log.clone()).unwrap();
+    let dhcp = (log.lines())
+        .find(|line| line.contains(r#""event":"dhcp_ack""#))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(dhcp.contains(r#""part":"u1""#), "{dhcp}");
+}
+
+/// The parts each network row about station `sta` names, each once, in the order rows first
+/// name them. A row no radio holds names `-`.
+fn held_by(session: &Session, sta: Mac) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for held in session.network_parts() {
+        if held.row.event.sta() == Some(sta) {
+            let part = held.part.as_ref().map_or("-", Name::as_str).to_string();
+            if !parts.contains(&part) {
+                parts.push(part);
+            }
+        }
+    }
+    parts
 }

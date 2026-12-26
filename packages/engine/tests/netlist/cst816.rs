@@ -1,7 +1,7 @@
 //! A `cst816` touch schedule: each point is after t = 0, at least 2000 ps after the previous
 //! one, and each coordinate is from 0 to 4095.
 
-use orbe_engine::netlist::{self};
+use orbe_engine::netlist::{self, Chip, Model};
 
 use orbe_engine::diagnostic::{Diagnostic, ScheduleRule, ValueRule};
 
@@ -31,6 +31,24 @@ fn chip(touches: &str) -> String {
 
 fn rejected(touches: &str) -> Vec<Diagnostic> {
     netlist::parse(chip(touches).as_bytes()).unwrap_err()
+}
+
+#[test]
+fn a_point_after_t_0_is_kept() {
+    let netlist =
+        netlist::parse(chip(r#"[{ "t_ps": 2000, "x": 291, "y": 69, "down": true }]"#).as_bytes())
+            .unwrap();
+    let Model::Chip(Chip::Cst816(dev)) = &netlist.parts().next().unwrap().1.model else {
+        panic!("u2 is a cst816");
+    };
+    let [touch] = dev.events.all() else {
+        panic!("one touch");
+    };
+    assert_eq!(touch.at.as_ps(), 2000);
+    assert_eq!(touch.to.name(), "touch");
+    assert_eq!(touch.to.fields().int("x"), Some(291));
+    assert_eq!(touch.to.fields().int("y"), Some(69));
+    assert_eq!(touch.to.fields().bool("down"), Some(true));
 }
 
 #[test]

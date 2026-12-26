@@ -15,7 +15,7 @@ use crate::common;
 use std::fs;
 
 use orbe_engine::RunStats;
-use orbe_engine::diagnostic::Severity;
+use orbe_engine::diagnostic::{Diagnostic, Severity};
 use orbe_engine::run_folder::Results;
 use orbe_scene::Files;
 
@@ -56,6 +56,11 @@ fn mosfet(gate: &str, ohms: &str) -> String {
     format!(
         r#"{{ "format": 1, "ground": "jack.sleeve", "parts": {{ "jack": {{ "type": "barrel-jack-dc21", "voltage": 10 }}, "m1": {{ "type": "pmos-irf9540n-to220" }}, "rl": {{ "type": "resistor-axial", "resistance": "{ohms}" }} }}, "wires": [ ["jack.center", "m1.source"], ["m1.drain", "rl.a"], ["rl.b", "jack.sleeve"], {gate_wire} ], "nets": {{ "source": "m1.source", "drain": "m1.drain" }} }}"#
     )
+}
+
+/// D9 stays high, so the 2N2222 holds the gate near ground and the channel is on.
+fn nano_high_side() -> String {
+    r#"{ "format": 4, "parts": { "nano": { "type": "nano-board", "firmware": "build/gate_hold.hex" }, "usb": { "type": "usb-cable-mini-b" }, "jack": { "type": "barrel-jack-dc21", "voltage": 10 }, "m1": { "type": "pmos-irf9540n-to220" }, "q1": { "type": "npn-2n2222-to92" }, "rpu": { "type": "resistor-axial", "resistance": "10k" }, "rb": { "type": "resistor-axial", "resistance": "1k" }, "rl": { "type": "resistor-axial", "resistance": "470" } }, "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }, "wires": [ ["jack.center", "m1.source"], ["jack.sleeve", "nano.GND"], ["m1.drain", "rl.a"], ["rl.b", "nano.GND"], ["rpu.a", "m1.source"], ["rpu.b", "m1.gate"], ["q1.collector", "m1.gate"], ["q1.emitter", "nano.GND"], ["nano.D9", "rb.a"], ["rb.b", "q1.base"] ], "nets": { "GND": "nano.GND", "source": "m1.source", "drain": "m1.drain", "gate": "m1.gate" } }"#.to_string()
 }
 
 fn run(scene: &str) -> (Results, RunStats) {
@@ -273,4 +278,57 @@ fn irf9540n_on_resistance_matches_the_datasheet_and_it_turns_off() {
     let vd = last(&results, "#net.drain");
     assert!(id.abs() < 1e-8, "off current {id} A");
     assert!(vd.abs() < 1e-4, "off drain {vd} V");
+}
+
+#[test]
+fn irf9540n_high_side_from_a_nano_pin() {
+    let (results, _) = run(&nano_high_side());
+    assert_eq!(
+        results.count(Severity::Error),
+        0,
+        "{:?}",
+        results.diagnostics()
+    );
+    let (vs, vd, vg, id) = (
+        last(&results, "#net.source"),
+        last(&results, "#net.drain"),
+        last(&results, "#net.gate"),
+        last(&results, "#m1.id"),
+    );
+    let vgs = vs - vg;
+    let vds = vs - vd;
+    let law = square_law(vgs, vds);
+    assert!(
+        vgs > 9.0,
+        "gate should be pulled down, |Vgs| is {vgs} V (gate {vg} V, source {vs} V)"
+    );
+    assert!(
+        (id + law).abs() <= 1e-4 * law.abs().max(1e-6),
+        "id {id} A, law {law} A"
+    );
+    let rds = vds / -id;
+    assert!(
+        (0.10..=0.12).contains(&rds),
+        "RDS {rds} ohm with the gate driven low"
+    );
+    assert!(-id > 0.02, "load current {} A", -id);
+    let power = last(&results, "#m1.p");
+    assert!(power < 2.42, "settled power {power} W");
+    assert!(!warns(&results, "rating.current", "#m1.id"));
+    // The gate edge moves the drain in a few nanoseconds. That sample's capacitive current
+    // can clear the power rating, and the part is back under it for the rest of the run.
+    for diagnostic in results.diagnostics() {
+        let Diagnostic::RatingPower(excursion) = diagnostic else {
+            continue;
+        };
+        if excursion.quantity.to_string() != "#m1.p" {
+            continue;
+        }
+        let over = excursion.over_ps.unwrap_or(u64::MAX);
+        assert!(
+            over < 1_000_000,
+            "power stays over the rating for {over} ps, peak {} W",
+            excursion.peak
+        );
+    }
 }

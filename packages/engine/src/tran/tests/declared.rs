@@ -296,3 +296,25 @@ fn a_withdrawn_declaration_leaves_the_run_as_it_was() {
     let netlist = plain.circuit.netlist.clone();
     assert_same_folder(DECLARED, &netlist, &finish(withdrawn), &finish(plain));
 }
+
+/// A step held at a declared time reads, before the input lands, as the batch run's row there.
+#[test]
+fn a_probe_at_a_held_step_is_its_row() {
+    let at = crossed(JUMP_PS);
+    let planned = contact("sw1", at, Contact::Closed);
+    let mut session = recorded(DECLARED, Rows::Grid, BUDGET);
+    session.declare(std::slice::from_ref(&planned));
+    session.advance_to(Time::from_ps(at));
+    let State::Running {
+        accepted,
+        now,
+        next,
+    } = &session.state
+    else {
+        panic!("the session ended");
+    };
+    assert!(accepted.at.as_ps() < at && now.as_ps() == at && next.at.as_ps() == at);
+    let row = next.row.clone();
+    let probe = session.probe().unwrap();
+    assert_eq!((probe.at(), probe.values()), (Time::from_ps(at), &row[..]));
+}

@@ -102,7 +102,16 @@ fn the_value_cap_binds_before_the_row_cap() {
         json.push_str("]}");
         crate::netlist::parse(json.as_bytes()).unwrap()
     };
+    let at_limit = netlist(limit);
     let mut diagnostics = Vec::new();
+    let outcome = run(
+        &at_limit,
+        &transient(&at_limit),
+        Rows::Grid,
+        &mut diagnostics,
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(outcome.trace.unwrap().rows(), limit);
     let over = netlist(limit + 1);
     let outcome = run(&over, &transient(&over), Rows::Grid, &mut diagnostics);
     assert!(outcome.trace.is_none());
@@ -201,6 +210,37 @@ fn dense_pulse() -> Netlist {
         }"#,
     )
     .unwrap()
+}
+
+#[test]
+fn a_dense_pulse_stops_at_the_step_limit_and_keeps_what_it_reached() {
+    let netlist = dense_pulse();
+    let mut diagnostics = Vec::new();
+    let outcome = run_with(
+        &netlist,
+        &transient(&netlist),
+        Vec::new(),
+        Budget {
+            steps: 30,
+            ..BUDGET
+        },
+        Rows::Grid,
+        &mut diagnostics,
+    );
+    let end = reached(&outcome);
+    assert!(end > Time::ZERO);
+    assert!(end < transient(&netlist).stop);
+    let [failed] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    let text = serde_json::to_string(failed).unwrap();
+    assert_eq!(
+        text,
+        format!(
+            r#"{{"code":"solver.step_limit","severity":"error","refs":[],"t_ps":{},"message":"the run accepted 30 steps, its limit; dense switch or source schedules cost steps, not rows","data":{{"limit":30}}}}"#,
+            end.as_ps()
+        )
+    );
 }
 
 /// With no work to spend past its first try, a step whose first try is refused ends the run

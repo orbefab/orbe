@@ -217,6 +217,25 @@ fn the_three_commands_stock_libraries_send_pass_quietly_and_change_nothing() {
     assert!(bus.broke.is_empty(), "{:?}", bus.broke);
 }
 
+/// `21h`, `22h` and every other command the table does not list still warn, and the bytes an
+/// SSD1306 takes as their parameters run as commands: `21h 00h 7Fh` sets the start line to 63,
+/// `22h 00h 07h` the column to 7, and `A3h 00h 40h`, an SSD1306's scroll area, sets the start
+/// line back to 0.
+#[test]
+fn an_ssd1306_command_with_parameters_runs_its_parameters_as_commands() {
+    let mut bus = Bus::new();
+    bus.init();
+    bus.send(&[0x00, 0x21, 0x00, 0x7f]);
+    bus.send(&[0x00, 0x22, 0x00, 0x07]);
+    assert_eq!(bus.broke, ["command"; 2]);
+    let r = bus.registers();
+    assert_eq!(r.start_line, 63);
+    assert_eq!((r.column, r.page), (7, 0));
+    bus.send(&[0x00, 0xa3, 0x00, 0x40]);
+    assert_eq!(bus.broke, ["command"; 3]);
+    assert_eq!(bus.registers().start_line, 0);
+}
+
 /// The whole `begin()` and first frame of Adafruit SH110X 2.1.15 and of U8g2's
 /// `sh1106_128x64_noname` run with no warning and fill the glass. U8g2 sends each page as
 /// `40h`, the column from its x offset of 2, then `B0h` plus the page

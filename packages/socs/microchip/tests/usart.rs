@@ -5,7 +5,7 @@
 
 use crate::common;
 use common::Instructions;
-use common::{UCSR0B, UDR0, ldi, lds, out, read_reg, sts};
+use common::{UCSR0B, UDR0, ldi, lds, out, read_reg, sbrs, sts};
 
 use orbe_microchip::{Channel, Cpu, Level, Port, SerialFrame, SupplyChannel};
 
@@ -213,6 +213,56 @@ fn arm_baud(cpu: &mut Cpu, ubrr: u16, u2x: bool, ucsrc: u8) {
     cpu.poke(UCSR0C, ucsrc);
 }
 
+#[test]
+fn image_transmits_a_line() {
+    // UBRR resets to 0 and U2X to 0, so a bit is 16 clocks and an 8N1 frame
+    // is 160 (Table 20-1, §20.4). The first STS ends at cycle 6.
+    let mut program = Vec::new();
+    program.push(ldi(16, 0x08));
+    program.extend(sts(16, UCSR0B));
+    program.push(ldi(17, 0x41));
+    program.push(ldi(18, 0x42));
+    program.extend(lds(16, UCSR0A));
+    program.push(sbrs(16, 5));
+    program.push(0xCFFC);
+    program.extend(sts(17, UDR0));
+    program.extend(lds(16, UCSR0A));
+    program.push(sbrs(16, 5));
+    program.push(0xCFFC);
+    program.extend(sts(18, UDR0));
+
+    let mut cpu = Cpu::new();
+    cpu.load_words(&program);
+    cpu.run_until(400);
+    let (first, at_a) = cpu.take(Channel::Usart0).unwrap();
+    let (second, at_b) = cpu.take(Channel::Usart0).unwrap();
+    assert_eq!(first, 0x41);
+    assert_eq!(second, 0x42);
+    assert_eq!(cpu.take(Channel::Usart0), None);
+    assert_eq!(at_b - at_a, 160, "back-to-back 8N1 frames at UBRR 0");
+}
+
+#[test]
+fn image_accepts_a_supplied_byte_after_rxen() {
+    let mut enable = vec![ldi(16, 0x10)];
+    enable.extend(sts(16, UCSR0B));
+    let mut cpu = Cpu::new();
+    cpu.load_words(&enable);
+    cpu.insns(2);
+    let edge = cpu.cycles();
+    cpu.supply(SupplyChannel::Usart0, &[0x55]);
+
+    let mut program = Vec::new();
+    program.extend(lds(16, UCSR0A));
+    program.push(sbrs(16, 7));
+    program.push(0xCFFC);
+    program.extend(lds(17, UDR0));
+    cpu.load_words(&program);
+    cpu.run_until(edge + 400);
+    assert_eq!(cpu.reg(17), 0x55);
+    assert_eq!(cpu.peek(UCSR0A) & RXC, 0);
+}
+
 /// §20.7.1. The received byte moves into the buffer when the first stop bit
 /// is received. The receiver decides that bit on its last vote, sample 10
 /// of 16, or sample 6 of 8 when `U2X` is set (§20.8.2). `RXC` is first set
@@ -375,6 +425,29 @@ fn ubrrh_store_moves_a_bit_in_the_frame_being_sent() {
         edges.contains(&(Level::High, bit2)),
         "bit 2 rises at {bit2}, got {edges:?}"
     );
+}
+
+/// A poke of `UBRR0H` follows the same next-zero rule as a store.
+#[test]
+fn ubrrh_poke_waits_for_the_old_count_s_next_zero() {
+    let (edge, vote) = ubrrh_vote(103, 1, 5003, false);
+    assert_eq!((edge, vote), (6536, 61616));
+
+    let mut cpu = Cpu::new();
+    arm_baud(&mut cpu, 103, false, 0x06);
+    cpu.poke(UCSR0B, RXEN);
+    let mut words = vec![0u16; 5003];
+    words.push(ldi(16, 1));
+    words.push(out(16, SMCR_IO));
+    words.push(0x9588);
+    cpu.load_words(&words);
+    cpu.run_until(5003);
+    assert_eq!(cpu.cycles(), 5003);
+    cpu.poke(UBRR0H, 1);
+    assert_eq!(cpu.peek(UBRR0H), 1);
+    let period = baud_period(0x167);
+    let got = rxc_after_supply(&mut cpu, edge, vote, period, "poke UBRR0H at 5003");
+    assert_eq!(got, vote);
 }
 
 /// Two stores of `UBRR0H`, with `UBRR0` 103 from cycle 0. The first retires
@@ -913,6 +986,17 @@ fn ucsr0c_starts_at_reset_value_and_a_store_sticks() {
     assert_eq!(cpu.pc(), 5);
     assert_eq!(cpu.reg(17), 0x46);
     assert_eq!(cpu.peek(UCSR0C), 0x46);
+}
+
+#[test]
+fn write_without_transmitter_is_ignored() {
+    let mut program = Vec::new();
+    program.push(ldi(16, 0x41));
+    program.extend(sts(16, UDR0));
+    let mut cpu = Cpu::new();
+    cpu.load_words(&program);
+    cpu.run_until(400);
+    assert_eq!(cpu.take(Channel::Usart0), None);
 }
 
 /// Table 20-1, and the 16 MHz / 9600 row of Table 20-7.
@@ -1512,6 +1596,33 @@ fn hear(ubrr: u16, u2x: bool, hb: u64, phase: u64, byte: u8, follow: bool) -> (b
     (rxc, data, fe)
 }
 
+/// §20.7. `drive_pin` is the same RXD wire `supply` modulates.
+#[test]
+fn drive_pin_and_supply_are_the_same_rxd_wire() {
+    let mut cpu = Cpu::new();
+    arm_baud(&mut cpu, 0, false, 0x06);
+    cpu.poke(UCSR0B, RXEN);
+    cpu.supply(SupplyChannel::Usart0, &[0xA5]);
+    cpu.run_until(200);
+    assert_eq!(read_reg(&mut cpu, UDR0), 0xA5);
+
+    // Idle high, then the same 0xA5 by driving the pad. Bit time 16.
+    cpu.drive_pin(PD0, Level::High);
+    cpu.run_until(cpu.cycles() + 20);
+    cpu.drive_pin(PD0, Level::Low);
+    let edge = cpu.cycles();
+    let byte = 0xA5u8;
+    for bit in 0..8u8 {
+        cpu.run_until(edge + 16 * (1 + u64::from(bit)));
+        let high = (byte >> bit) & 1 == 1;
+        cpu.drive_pin(PD0, if high { Level::High } else { Level::Low });
+    }
+    cpu.run_until(edge + 160);
+    cpu.drive_pin(PD0, Level::High);
+    cpu.run_until(edge + 200);
+    assert_eq!(read_reg(&mut cpu, UDR0), 0xA5);
+}
+
 /// Figure 20-2. `UBRRL` reloads the down-counter and does not clear the divider.
 #[test]
 fn ubrrl_write_reloads_the_counter_and_keeps_the_divider() {
@@ -1631,6 +1742,41 @@ fn rjmp_to(from: u16, to: u16) -> u16 {
     0xC000 | k
 }
 
+/// A jump to the next bit and a NOP per cycle see the same wire.
+/// The stamp is the datasheet frame length, not merely the other path.
+#[test]
+fn sleep_jump_matches_stepped_nops_and_the_datasheet_stamp() {
+    let stepped = frame_trace(false);
+    let jumped = frame_trace(true);
+    assert_eq!(stepped.0, jumped.0, "pin edges");
+    assert_eq!(stepped.1, jumped.1, "byte stamp");
+    let (byte, at) = stepped.1;
+    assert_eq!(byte, 0x55);
+    // UBRR 1 reloaded at cycle 0 (phase 0). STS ends at cycle 6. The next
+    // txclk is baud tick 16 at cycle 32, and the stop bit ends 10 bits later.
+    assert_eq!(at, 32 + 32 * 10);
+}
+
+fn frame_trace(sleep: bool) -> (Vec<(Level, u64)>, (u8, u64)) {
+    let mut cpu = Cpu::new();
+    arm_baud(&mut cpu, 1, false, 0x06);
+    let mut words = vec![ldi(16, u16::from(TXEN))];
+    words.extend(sts(16, UCSR0B));
+    words.push(ldi(17, 0x55));
+    words.extend(sts(17, UDR0));
+    if sleep {
+        words.push(0x9588);
+    } else {
+        words.push(0xCFFF);
+    }
+    cpu.load_words(&words);
+    // Commit at cycle 6, txclk at 32, frame ends at 352.
+    cpu.run_until(32 + 32 * 10 + 5);
+    let edges = tx_edges(&mut cpu);
+    let byte = cpu.take(Channel::Usart0).unwrap();
+    (edges, byte)
+}
+
 /// §20.11.4. Synchronous `UMSEL` does not shift an async frame.
 /// `UBRRHn` bits 7:4 read back as zero.
 #[test]
@@ -1736,6 +1882,44 @@ fn commit_program(commit: u64, byte: u8) -> Vec<u16> {
     words.extend(sts(17, UDR0));
     words.push(0xCFFF);
     words
+}
+
+/// Figure 20-2. The write moves the next baud tick by at most `UBRR + 1`.
+#[test]
+fn ubrrl_write_moves_the_next_baud_tick_by_at_most_one_period() {
+    // U2X from the store at cycle 3, UBRR still 0, so a baud tick is a clock
+    // and txclk is every 8th (cycles 8, 16, …). UBRRL = 4 retires at cycle 9.
+    // The pending tick was cycle 10. The reload makes the next one 9+5 = 14.
+    // |14 − 10| = 4, and UBRR + 1 = 5.
+    let mut cpu = Cpu::new();
+    let mut words = vec![ldi(16, u16::from(U2X))];
+    words.extend(sts(16, UCSR0A));
+    words.extend([0u16, 0, 0]);
+    words.push(ldi(17, 4));
+    words.extend(sts(17, UBRR0L));
+    words.push(ldi(18, u16::from(TXEN)));
+    words.extend(sts(18, UCSR0B));
+    words.push(ldi(19, 0x01));
+    words.extend(sts(19, UDR0));
+    words.push(0xCFFF);
+    cpu.load_words(&words);
+    cpu.run_until(15);
+    assert_eq!(cpu.cycles(), 15, "the byte is committed at cycle 15");
+    let old_tick = 10u64;
+    let new_tick = 9u64 + 5;
+    assert!(new_tick.abs_diff(old_tick) <= 4 + 1);
+    assert_eq!(new_tick - 9, 5, "the next zero is one loaded period later");
+    // Tick index 9 is kept, so txclk is index 16: 9 + 7×5 = 44. Resetting
+    // the divider would put it at 9 + 8×5 = 49. Data bit 0 of 0x01 then
+    // rises one txclk later, index 24, at 9 + 15×5 = 84.
+    cpu.run_until(100);
+    let edges = tx_edges(&mut cpu);
+    assert!(
+        edges.contains(&(Level::Low, 44)),
+        "start bit at the kept divider, got {edges:?}"
+    );
+    assert!(edges.contains(&(Level::High, 84)), "{edges:?}");
+    assert!(!edges.iter().any(|(_, at)| *at == 49));
 }
 
 /// A power-on reset drops the shifter, the host waveform, the queues, and the divider. An in-run
@@ -1876,4 +2060,17 @@ fn txc_clears_when_that_bit_is_written() {
     cpu.insns(3);
     assert_eq!(cpu.reg(20) & (TXC | (1 << 5)), 1 << 5);
     assert_eq!(cpu.take(Channel::Usart0).map(|(byte, _)| byte), Some(0x41));
+}
+
+#[test]
+fn poke_of_usart_does_not_move_a_byte() {
+    let mut cpu = Cpu::new();
+    cpu.supply(SupplyChannel::Usart0, &[0x55]);
+    cpu.poke(UCSR0B, 0x10);
+    assert_eq!(cpu.peek(UCSR0A) & RXC, 0);
+    cpu.poke(UCSR0B, 0x08);
+    cpu.poke(UDR0, 0x41);
+    assert_eq!(cpu.peek(UDR0), 0, "poke does not plant a data byte");
+    assert_eq!(cpu.peek(UCSR0A) & TXC, 0);
+    assert_eq!(cpu.take(Channel::Usart0).map(|(byte, _)| byte), None);
 }

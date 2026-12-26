@@ -116,6 +116,34 @@ impl Rng {
 mod tests {
     use super::*;
 
+    /// Shifts `n` pairs into `start`, one step at a time.
+    fn shifted(start: u32, from: u64, n: u64) -> u32 {
+        let mut word = start;
+        for index in from..from + n {
+            word = (word << 2) | pair(index);
+        }
+        word
+    }
+
+    #[test]
+    fn the_closed_form_matches_shifting_one_cycle_at_a_time() {
+        assert_eq!(word_at(0), RESET_WORD);
+        assert_ne!(RESET_WORD, 0);
+        for n in 0..64 {
+            let expect = if n < 16 {
+                shifted(RESET_WORD, 0, n)
+            } else {
+                shifted(0, n - 16, 16)
+            };
+            assert_eq!(word_at(n), expect, "cycle {n}");
+            assert_ne!(word_at(n), 0, "cycle {n}");
+        }
+        for n in [64, 100, 1778, 1 << 20] {
+            assert_eq!(word_at(n), shifted(0, n - 16, 16), "cycle {n}");
+            assert_ne!(word_at(n), 0, "cycle {n}");
+        }
+    }
+
     #[test]
     fn two_reads_in_one_apb_cycle_match_and_sixteen_cycles_replace_the_word() {
         let mut rng = Rng::new(12);

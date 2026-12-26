@@ -1696,3 +1696,23 @@ fn a_pause_lists_supply_low_episodes_play_crossed() {
     );
     assert_eq!(listed_over(&listed), [vec![ps(4, 0)], vec![ps(6, 0)]]);
 }
+
+/// A clean power-up or power-down never lists, in one step, across steps, or across a pause.
+#[test]
+fn clean_power_cycles_never_list_supply_low() {
+    for (name, wave) in [
+        ("up", rail(0.0, &[(4, 2.0), (8, 5.0)])),
+        ("down", rail(5.0, &[(4, 2.0), (8, 0.0)])),
+    ] {
+        for lines in [
+            &["step 9ms", "step 5ms"][..],
+            &["play", "tick 3", "tick 3", "tick 3", "pause", "step 5ms"],
+        ] {
+            let (opened, listed) = episodes(name, wave.clone(), lines);
+            assert!(opened.is_empty());
+            for l in listed {
+                assert!(l.lines.is_empty() && l.snap.is_empty(), "{name} {lines:?}");
+            }
+        }
+    }
+}

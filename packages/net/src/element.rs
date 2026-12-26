@@ -158,6 +158,13 @@ mod tests {
         out
     }
 
+    // Wireshark's wpa-Induction.pcap, frame 1: a beacon of SSID "Coherer" whose TIM is DTIM
+    // Count 0, DTIM Period 1, Bitmap Control 0 and one bitmap octet of 0.
+    #[test]
+    fn a_tim_with_no_traffic_is_one_octet_of_zero() {
+        assert_eq!(tim_of(0, 1, &[]), [0x05, 0x04, 0x00, 0x01, 0x00, 0x00]);
+    }
+
     // 9.4.2.5: N1 is the largest even octet number with every bit before it 0, and Bitmap
     // Control holds N1 / 2 above its group bit.
     #[test]

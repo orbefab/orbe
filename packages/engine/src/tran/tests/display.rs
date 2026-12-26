@@ -6,6 +6,7 @@ use orbe_model::Drive;
 use crate::netlist::{Contact, Netlist};
 
 use crate::diagnostic::{Diagnostic, Feature, ProtocolRule};
+use crate::display::Brightness;
 use crate::name::Name;
 
 use crate::run_folder::{self, RunFolder};
@@ -315,6 +316,29 @@ fn an_unpowered_panel_takes_nothing_on_its_bus() {
     assert_eq!(found, [("rating.supply_low", "#lcd1.pin.VCC".to_string())]);
 }
 
+/// A script on BLK's net sets a duty, and the panel reports it as its brightness.
+#[test]
+fn blk_takes_a_duty_record_as_the_brightness() {
+    let netlist = panel_netlist(&[], "d1", US);
+    let sender = script::sender(
+        scripted(&netlist, "blk", "x", &[(3 * US, Op::Duty(700))], None),
+        "zeta",
+        bus(&netlist),
+    );
+    let mut session = open(&netlist, vec![sender], BUDGET);
+    session.advance_to(Time::from_ps(3 * US - 1));
+    assert_eq!(session.display(&lcd1()).unwrap().panel().brightness, None);
+    session.advance_to(Time::from_ps(STOP));
+    assert_eq!(
+        session.display(&lcd1()).unwrap().panel().brightness,
+        Some(Brightness {
+            duty: 700,
+            steps: 1024,
+            hz: 5000,
+        })
+    );
+}
+
 /// A replay whose D1 sits on another net than the panel's sends COLMOD on D0 alone, then a
 /// pixel write on four lanes. The panel runs COLMOD, drops the pixel write, and warns
 /// `chip.link_miswired` once.
@@ -398,6 +422,15 @@ fn each_broken_rule_warns_once_at_its_first_time() {
         ]
     );
     assert_eq!(image(&session)[..4], [5, 6, 0, 0]);
+}
+
+/// A chip that is no display part has no display.
+#[test]
+fn a_part_that_is_no_display_reads_none() {
+    let netlist = panel_netlist(&[], "d1", US);
+    let session = open(&netlist, Vec::new(), BUDGET);
+    assert!(session.display(&Name::new("rp1").unwrap()).is_none());
+    assert!(session.display(&lcd1()).is_some());
 }
 
 /// A panel and a replay declare no event, so an event setting on either is not settable, as on

@@ -51,6 +51,18 @@ fn divider_matches_the_closed_form_and_the_sign_rule() {
     );
 }
 
+#[test]
+fn two_renders_of_the_divider_are_the_same_bytes() {
+    let bytes = read_example();
+    let netlist = orbe_engine::netlist::parse(&bytes).unwrap();
+    let at = Timestamp::from_unix_seconds(1_609_459_200);
+    let first = orbe_engine::simulate(&netlist);
+    let second = orbe_engine::simulate(&netlist);
+    let left = run_folder::render(&bytes, Some(&netlist), &first, at);
+    let right = run_folder::render(&bytes, Some(&netlist), &second, at);
+    assert_eq!(left, right);
+}
+
 const SHUFFLED_DIVIDER: &[u8] = br#"{
   "version": 1,
   "seed": 7,
@@ -82,18 +94,6 @@ const SHUFFLED_DIVIDER: &[u8] = br#"{
 }"#;
 
 #[test]
-fn two_renders_of_the_divider_are_the_same_bytes() {
-    let bytes = read_example();
-    let netlist = orbe_engine::netlist::parse(&bytes).unwrap();
-    let at = Timestamp::from_unix_seconds(1_609_459_200);
-    let first = orbe_engine::simulate(&netlist);
-    let second = orbe_engine::simulate(&netlist);
-    let left = run_folder::render(&bytes, Some(&netlist), &first, at);
-    let right = run_folder::render(&bytes, Some(&netlist), &second, at);
-    assert_eq!(left, right);
-}
-
-#[test]
 fn reordering_parts_and_nets_keeps_observations_and_diagnostics() {
     let original = simulate_bytes(&read_example());
     let shuffled = simulate_bytes(SHUFFLED_DIVIDER);
@@ -110,6 +110,43 @@ fn reordering_parts_and_nets_keeps_observations_and_diagnostics() {
         left.file("diagnostics.json"),
         right.file("diagnostics.json")
     );
+}
+
+#[test]
+fn a_resistor_onto_an_otherwise_untouched_net_is_not_floating() {
+    let results = simulate_bytes(
+        br#"{
+      "version": 1,
+      "seed": 0,
+      "analysis": { "op": {} },
+      "ground": "gnd",
+      "nets": ["gnd", "vin", "lonely"],
+      "parts": [
+        {
+          "name": "v1",
+          "kind": "voltage_source",
+          "pins": { "p": "vin", "n": "gnd" },
+          "voltage": { "value": 5.0, "unit": "V" }
+        },
+        {
+          "name": "r1",
+          "kind": "resistor",
+          "pins": { "a": "vin", "b": "lonely" },
+          "resistance": { "value": 1000.0, "unit": "ohm" },
+          "ratings": { "power": null }
+        }
+      ]
+    }"#,
+    );
+    assert!(
+        results
+            .diagnostics()
+            .iter()
+            .all(|d| d.code() != "net.floating"),
+        "{:?}",
+        results.diagnostics()
+    );
+    assert!(results.observations().op().is_some());
 }
 
 #[test]
@@ -153,4 +190,40 @@ fn a_net_with_no_dc_path_to_ground_is_floating() {
     );
     assert!(results.observations().op().is_some());
     assert!((value(&results, "#net.vin") - 5.0).abs() <= 1e-8 * 5.0);
+}
+
+#[test]
+fn parallel_voltage_sources_are_singular_at_the_second_source() {
+    let results = simulate_bytes(
+        br#"{
+      "version": 1,
+      "seed": 0,
+      "analysis": { "op": {} },
+      "ground": "gnd",
+      "nets": ["gnd", "vin"],
+      "parts": [
+        {
+          "name": "v1",
+          "kind": "voltage_source",
+          "pins": { "p": "vin", "n": "gnd" },
+          "voltage": { "value": 5.0, "unit": "V" }
+        },
+        {
+          "name": "v2",
+          "kind": "voltage_source",
+          "pins": { "p": "vin", "n": "gnd" },
+          "voltage": { "value": 3.0, "unit": "V" }
+        }
+      ]
+    }"#,
+    );
+    assert!(results.observations().op().is_none());
+    let singular: Vec<_> = results
+        .diagnostics()
+        .iter()
+        .filter(|d| d.code() == "solver.singular")
+        .collect();
+    assert_eq!(singular.len(), 1, "{:?}", results.diagnostics());
+    assert_eq!(singular[0].refs(), vec!["#v2".parse().unwrap()]);
+    assert_eq!(singular[0].severity(), Severity::Error);
 }

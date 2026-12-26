@@ -98,6 +98,23 @@ impl Bus {
 }
 
 #[test]
+fn the_adafruit_init_leaves_the_registers_it_sends() {
+    let mut bus = Bus::new();
+    bus.init();
+    let r = *bus.dev.registers();
+    assert!(r.display_on);
+    assert_eq!(r.multiplex, 63, "a parameter in a transfer of its own");
+    assert_eq!(r.charge_pump, 0x14);
+    assert_eq!(r.addressing, Addressing::Horizontal);
+    assert!(r.segment_remap && r.com_scan);
+    assert_eq!((r.com_pins, r.contrast), (0x12, 0xcf));
+    assert_eq!((r.columns, r.pages), ((0, 127), (0, 7)));
+    assert_eq!(r.stored, 0b111);
+    assert!(bus.broke.is_empty(), "{:?}", bus.broke);
+    assert!(bus.drawn.is_empty());
+}
+
+#[test]
 fn a_frame_in_31_byte_transfers_fills_the_ram_and_draws_one_row_each() {
     let mut bus = Bus::new();
     bus.init();

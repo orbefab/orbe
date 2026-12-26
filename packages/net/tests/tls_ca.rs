@@ -1,11 +1,15 @@
 //! Pure-Rust verification of `orbe-net`'s fixed local test CA and X.509 v3 DER leaf builder.
 
+use std::sync::Arc;
+
 use orbe_crypto::sha256::sha256;
+use orbe_model::air::Channel;
 use orbe_net::tls::ca::{
     PUBLIC_EXPONENT, TEST_CA_CN, TEST_CA_DER, TEST_CA_MODULUS, TEST_CA_PEM, TEST_LEAF_MODULUS,
     VALID_NOT_AFTER, VALID_NOT_BEFORE, ca_public_key, encode_cert_pem, leaf_cert_der,
     leaf_cert_pem, leaf_private_key, leaf_public_key,
 };
+use orbe_net::{Config, Mac, Network, Security};
 
 /// One parsed DER TLV element, borrowing its full encoded slice (`raw`) and value slice (`val`).
 struct Tlv<'a> {
@@ -290,4 +294,30 @@ fn leaf_cert_fields_match_spec_and_verify_against_ca() {
     let transcript = b"tls-1.2-server-key-exchange-transcript";
     let ke_sig = leaf_private_key().sign_pkcs1v15_sha256(transcript);
     assert!(leaf_public_key().verify_pkcs1v15_sha256(transcript, &ke_sig));
+}
+
+#[test]
+fn network_caches_leaf_certs_behind_arc_across_clones() {
+    let config = Config::new(
+        b"orbe-lab",
+        Mac([0x02, 0x6f, 0x72, 0x62, 0x65, 0x01]),
+        Channel::new(6).unwrap(),
+        Security::Open,
+    )
+    .unwrap()
+    .with_tls_hosts(["api.orbe.test", "API.ORBE.TEST", "sensor.orbe.test"]);
+
+    assert_eq!(config.tls_certs().len(), 2);
+
+    let net1 = Network::new(config);
+    let net2 = net1.clone();
+
+    let cert1 = net1.tls_certs().get("API.orbe.test").expect("cached cert");
+    let cert2 = net2.tls_certs().get("api.orbe.test").expect("cached cert");
+    assert!(
+        Arc::ptr_eq(cert1, cert2),
+        "cloned Network must share cached leaf cert Arc"
+    );
+    assert_eq!(cert1.as_ref(), leaf_cert_der("api.orbe.test").as_slice());
+    assert!(net1.tls_certs().get("unknown.orbe.test").is_none());
 }

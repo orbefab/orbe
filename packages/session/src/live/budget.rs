@@ -372,9 +372,60 @@ mod tests {
     }
 
     #[test]
+    fn a_step_ran_and_play_played() {
+        let mut reply = Reply {
+            session: "a".into(),
+            t_ps: 0,
+            state: State::Paused,
+            data: Data::None,
+            error: None,
+            previous_crash: None,
+            pace: None,
+        };
+        assert_eq!(speed_note(&reply), None);
+        reply.pace = Some(0.054);
+        assert_eq!(speed_note(&reply).unwrap(), "ran at 0.054x real time");
+        reply.data = Data::Paced {
+            playing: false,
+            played: None,
+        };
+        assert_eq!(speed_note(&reply).unwrap(), "played at 0.054x real time");
+    }
+
+    #[test]
     fn default_budgets_are_30s_for_sessions_and_120s_for_tests() {
         assert_eq!(STEP_BUDGET, Duration::from_secs(30));
         assert_eq!(TEST_STEP_BUDGET, Duration::from_secs(120));
+    }
+
+    #[test]
+    fn test_timeout_hint_names_step_timeout_flag() {
+        let mut reply = Reply {
+            session: "tests/slow.test".into(),
+            t_ps: 25_000_000_000,
+            state: State::Paused,
+            data: Data::None,
+            error: Some(Error::new(Code::Cancelled, "cancelled", "")),
+            previous_crash: None,
+            pace: None,
+        };
+        let step = Step::For(SimDuration::from_ms(3_000));
+        say_step_timeout(
+            &mut reply,
+            &step,
+            0,
+            3_000_000_000_000,
+            TEST_STEP_BUDGET,
+            TEST_STEP_BUDGET,
+            StepTimeoutHint::Test,
+        );
+        let error = reply.error.unwrap();
+        assert_eq!(error.code, Code::StepTimeout);
+        assert_eq!(
+            error.message,
+            "step stopped at t=25ms (asked for 3s) after the 120s wall-time limit (4800x slower than real time)"
+        );
+        assert!(error.hint.contains("--step-timeout"), "{}", error.hint);
     }
 
     #[test]

@@ -195,6 +195,44 @@ mod tests {
     }
 
     #[test]
+    fn build_output_is_not_a_published_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let lamp = dir.path().join("lamp");
+        fs::create_dir(&lamp).unwrap();
+        fs::write(lamp.join("part.jsonc"), "{}\n").unwrap();
+        fs::write(lamp.join("notes.txt"), b"kept\n").unwrap();
+        fs::write(lamp.join("model.py"), b"print('lamp')\n").unwrap();
+        fs::write(lamp.join("asset.json"), b"{}\n").unwrap();
+        fs::write(lamp.join("a.pyc"), b"bytecode").unwrap();
+        fs::create_dir(lamp.join("__pycache__")).unwrap();
+        fs::write(
+            lamp.join("__pycache__").join("part.cpython-312.pyc"),
+            b"cached",
+        )
+        .unwrap();
+        fs::create_dir(lamp.join(".pytest_cache")).unwrap();
+        fs::write(lamp.join(".pytest_cache").join("v"), b"cache").unwrap();
+        fs::create_dir(lamp.join(".venv")).unwrap();
+        fs::write(lamp.join(".venv").join("pyvenv.cfg"), b"home = /tmp\n").unwrap();
+        let rels: Vec<String> = crate::published::published_paths(dir.path())
+            .unwrap()
+            .iter()
+            .map(|path| {
+                path.strip_prefix(dir.path())
+                    .unwrap()
+                    .components()
+                    .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .collect();
+        assert_eq!(
+            rels,
+            vec!["lamp/notes.txt".to_string(), "lamp/part.jsonc".to_string()]
+        );
+    }
+
+    #[test]
     fn every_part_uses_the_parts_it_is_built_from() {
         let ids = part_ids();
         let known: BTreeSet<&str> = ids.iter().map(String::as_str).collect();

@@ -1881,6 +1881,26 @@ mod tests {
         reset: Reset::System,
     };
 
+    /// Enables GPIO21, raises it, reads `GPIO_PCPU_NMI_INT`, sends `hi` and spins.
+    fn blink() -> Program {
+        let mut program = Program::new(&[GPIO, GPIO21, USB_SERIAL_JTAG]);
+        program
+            .l32r(2, 0)
+            .l32r(3, 1)
+            .l32r(5, 2)
+            .rri8(6, 3, 2, 0x24)
+            .rri8(6, 3, 2, 0x08)
+            .rri8(2, 4, 2, 0x60)
+            .movi(6, b'h')
+            .rri8(6, 6, 5, 0x00)
+            .movi(6, b'i')
+            .rri8(6, 6, 5, 0x00)
+            .movi(6, 1)
+            .rri8(6, 6, 5, 0x04)
+            .raw(&LOOP);
+        program
+    }
+
     /// Each halt and the drive of GPIO21 after it, through `through`, taking limits from
     /// `step`.
     fn halts(chip: &mut Esp32s3, through: u64, step: u64) -> Vec<(Halt, PadDrive)> {
@@ -1937,6 +1957,28 @@ mod tests {
     mod rmt;
     mod tsens;
 
+    #[test]
+    fn a_drive_change_halts_at_its_store_however_the_run_splits() {
+        let mut whole = blink().chip();
+        assert_eq!(whole.drive(21), PadDrive::Off);
+        let seen = halts(&mut whole, 1000, 1000);
+        let drives: Vec<PadDrive> = seen.iter().map(|&(_, drive)| drive).collect();
+        assert_eq!(drives, [PadDrive::Low, PadDrive::High]);
+        assert!(seen.iter().all(|(halt, _)| matches!(
+            halt,
+            Halt::Change {
+                image: true,
+                record: false,
+                ..
+            }
+        )));
+        for step in [1, 2, 3, 7] {
+            let mut split = blink().chip();
+            assert_eq!(halts(&mut split, 1000, step), seen, "limits {step} apart");
+            assert_eq!(split.tick(), whole.tick());
+        }
+    }
+
     /// An app image may hold an empty segment, and one that starts where internal SRAM ends
     /// copies nothing. The boot skips it, as the bootloader does, where it once looked for RAM at
     /// that address and panicked.
@@ -1972,6 +2014,68 @@ mod tests {
         );
         chip.run_until(c(100));
         assert_eq!(chip.pro_pc(), pro(0x4037_5000));
+    }
+
+    /// Routes GPIO21 to UART0, sends 0x55 at 1 Mbaud from the APB clock, and checks the edges
+    /// and the logged byte against a run whose limits fall inside the byte.
+    fn uart_byte() -> Program {
+        let mut program = Program::new(&[
+            IO_MUX + 0x58,
+            1 << 12,
+            GPIO + 0x5a8,
+            12,
+            0x6000_0078,
+            (1 << 20) | (1 << 22) | (1 << 24) | (1 << 25),
+            0x6000_0014,
+            80,
+            0x6000_0048,
+            256,
+            0x6000_0000,
+            0x55,
+        ]);
+        program
+            .l32r(2, 0)
+            .l32r(3, 1)
+            .rri8(6, 3, 2, 0)
+            .l32r(2, 2)
+            .l32r(3, 3)
+            .rri8(6, 3, 2, 0)
+            .l32r(2, 4)
+            .l32r(3, 5)
+            .rri8(6, 3, 2, 0)
+            .l32r(2, 6)
+            .l32r(3, 7)
+            .rri8(6, 3, 2, 0)
+            .l32r(2, 8)
+            .l32r(3, 9)
+            .rri8(6, 3, 2, 0)
+            .l32r(2, 10)
+            .l32r(3, 11)
+            .rri8(6, 3, 2, 0)
+            .raw(&LOOP);
+        program
+    }
+
+    #[test]
+    fn a_uart_byte_lands_on_the_same_edges_however_the_run_splits() {
+        let bytes = |chip: &mut Esp32s3| {
+            std::iter::from_fn(|| chip.take_uart(Tick(u64::MAX)))
+                .map(|sent| (sent.port, sent.byte, sent.start, sent.end))
+                .collect::<Vec<_>>()
+        };
+        let mut whole = uart_byte().chip();
+        let seen = halts(&mut whole, 4000, 4000);
+        let sent = bytes(&mut whole);
+        assert_eq!(sent.len(), 1, "{seen:?}");
+        assert_eq!(sent[0].0, 0);
+        assert_eq!(sent[0].1, 0x55);
+        assert!(seen.len() > 2, "{seen:?}");
+        for step in [1, 3, 7, 40] {
+            let mut split = uart_byte().chip();
+            assert_eq!(halts(&mut split, 4000, step), seen, "limits {step} apart");
+            assert_eq!(bytes(&mut split), sent, "limits {step} apart");
+            assert_eq!(split.tick(), whole.tick(), "limits {step} apart");
+        }
     }
 
     /// Two 0x00 bytes written back to back with `tx_idle_num` 0. GPIO21 must fall and rise
@@ -2289,6 +2393,28 @@ mod tests {
                     "hold {hold}, limits {step} apart"
                 );
             }
+        }
+    }
+
+    /// The core stops at the watchdog's deadline, so a store after it never reaches the bus.
+    #[test]
+    fn the_core_runs_no_store_after_the_watchdog_runs_out() {
+        let mut program = Program::new(&[TIMG0, 3, 0x6000_0000]);
+        program
+            .l32r(2, 0)
+            .l32r(3, 1)
+            .rri8(6, 3, 2, 0x50)
+            .l32r(4, 2)
+            .rri8(6, 3, 4, 0)
+            .raw(&LOOP);
+        for step in [1, 1000] {
+            let mut chip = program.chip();
+            assert_eq!(
+                halts(&mut chip, 1000, step),
+                [(Halt::Fault(c(3), TIMG0_FLASHBOOT), PadDrive::Off)],
+                "limits {step} apart"
+            );
+            assert_eq!(chip.unmodeled().count(), 0, "limits {step} apart");
         }
     }
 
@@ -3053,6 +3179,24 @@ mod tests {
     }
 
     #[test]
+    fn the_console_sends_at_wr_done_and_an_unmodeled_read_is_listed_with_its_pc() {
+        let program = blink();
+        let mut chip = program.chip();
+        halts(&mut chip, 3000, 3000);
+        let (first, h) = chip.take_sent(c(3000)).expect("h");
+        assert_eq!(h, b'h');
+        assert_eq!(chip.take_sent(c(3000)), Some((first, b'i')));
+        assert_eq!(chip.take_sent(Tick(u64::MAX)), None);
+        let touched: Vec<(u32, Touch)> = chip.unmodeled().collect();
+        assert_eq!(touched.len(), 1);
+        let (address, touch) = touched[0];
+        assert_eq!(Touch::register(address), "GPIO+0x60");
+        assert!(!touch.write);
+        assert_eq!(touch.pc, pro(program.entry() + 5 * 3));
+        assert!(touch.at < first);
+    }
+
+    #[test]
     fn a_watchdog_left_running_ends_the_run_at_its_first_stage() {
         let mut program = Program::new(&[]);
         program.raw(&WAITI).raw(&LOOP);
@@ -3077,6 +3221,18 @@ mod tests {
             .rri8(6, 3, 2, offset)
             .raw(&LOOP);
         program
+    }
+
+    #[test]
+    fn a_drive_change_lands_on_the_cycle_the_store_reaches_the_bus() {
+        let mut chip = store_after_two_loads(GPIO, GPIO21, 0x24).chip();
+        let image = chip.run_until(c(1000));
+        assert_eq!(chip.drive(21), PadDrive::Low);
+
+        let mut probe = store_after_two_loads(0x6000_8400, 0, 0).chip();
+        assert_eq!(probe.run_until(c(1000)), None);
+        let (_, touch) = probe.unmodeled().next().expect("the store touched RTCIO");
+        assert_eq!(image, Some(image_at(touch.at)));
     }
 
     #[test]
@@ -3266,6 +3422,41 @@ mod tests {
         for step in [1, 2, 3, 7] {
             assert_eq!(run(step), seen, "limits {step} apart");
         }
+    }
+
+    #[test]
+    fn a_transfer_with_a_setting_the_model_does_not_run_ends_the_run_at_its_store() {
+        let program = transfer(1 << 31 | 1 << 29, None);
+        let mut chip = program.chip_on(&[]);
+        let Some(Halt::Fault(_, fault)) = chip.run_until(c(1000)) else {
+            panic!("the store faults");
+        };
+        assert_eq!(
+            fault,
+            Fault::Setting("SPI2", Setting::Dummy, pro(program.entry() + 14 * 3))
+        );
+        assert_eq!(chip.run_until(c(2000)), None, "ended");
+        assert_eq!(chip.take_transfers().count(), 0);
+    }
+
+    /// SPI2's reset bit while a transfer runs ends the run at its store, and leaves the gates as
+    /// they were.
+    #[test]
+    fn a_reset_of_spi2_while_it_sends_ends_the_run() {
+        let program = transfer(1 << 31, Some((SYSTEM + 0x20, 1 << 6)));
+        let mut chip = program.chip_on(&[]);
+        let sending = Refused::Register("SPI2", "reset_while_sending");
+        assert_eq!(
+            chip.run_until(c(1000)),
+            Some(Halt::Fault(
+                c(17),
+                Fault::Refused(sending, pro(program.entry() + 17 * 3))
+            ))
+        );
+        assert_eq!(
+            chip.soc.bus().load(Cycle(0), SYSTEM + 0x20, Width::Word),
+            Ok(0)
+        );
     }
 
     /// A turn of SPI2's clock off while it sends ends the run at its store. A GDMA reset bit
@@ -3598,6 +3789,17 @@ mod tests {
         assert_eq!(
             chip.run_until(c(10)),
             Some(Halt::Fault(c(0), Fault::UnmappedFetch(pro(0x6c61_5674))))
+        );
+    }
+
+    /// The code window is instruction RAM, all of it on the instruction bus.
+    #[test]
+    fn the_code_window_is_on_the_instruction_bus() {
+        let [code, data] = RAM;
+        assert!(code.code && !data.code);
+        assert_eq!(
+            [code.start - 1, code.start, code.end - 1, code.end].map(Soc::on_instruction_bus),
+            [false, true, true, false]
         );
     }
 
@@ -4058,6 +4260,27 @@ mod tests {
                     if pc == pro(0x4000_0300) && at == c(121)
             ),
             "{whole:?}"
+        );
+    }
+
+    #[test]
+    fn a_divider_change_while_the_timer_runs_ends_the_run_at_its_store() {
+        let first = (1 << 31) | (1 << 30) | (2 << 13);
+        let second = (1 << 31) | (1 << 30) | (80 << 13);
+        let program = stores(&[(TIMG0, first), (TIMG0, second)]);
+        let mut chip = program.chip();
+        let why = Refused::Register("TIMG0", "divider");
+        assert_eq!(
+            chip.run_until(c(1000)),
+            Some(Halt::Fault(
+                c(5),
+                Fault::Refused(why, store_pc(&program, 1))
+            ))
+        );
+        assert_eq!(
+            chip.soc.bus().load(Cycle(0), TIMG0, Width::Word),
+            Ok(first),
+            "the refused store leaves the divider"
         );
     }
 
@@ -4743,6 +4966,37 @@ mod tests {
             }
         }
         seen
+    }
+
+    #[test]
+    fn a_chip_that_follows_its_load_halts_where_it_sleeps_and_wakes() {
+        let program = light_sleep_program(1000, (20 << 14) | (5 << 6), 2 << 8, 0);
+        let mut chip = program.chip_on(&[4, 5]);
+        chip.soc.watchdogs.write_timg(Tick(0), 0, 0x48, 0).unwrap();
+        let mut plain = chip.clone();
+        chip.follow_load();
+        let one = Load::Cpu {
+            clock: Speed::Mhz40,
+            running: 1,
+        };
+        assert_eq!(chip.load(), one);
+        let mut chunked = chip.clone();
+
+        let limit = Tick(4_800_000);
+        let seen = loads(&mut chip, limit, limit.0);
+        let entered = seen
+            .iter()
+            .position(|&(_, load)| load == Load::LightSleep)
+            .expect("a halt where it sleeps");
+        assert_eq!(seen[entered - 1].1, one, "{seen:?}");
+        assert_eq!(seen[entered + 1].1, one, "{seen:?}");
+        assert!(seen[entered + 1].0.at() > c(1000), "{seen:?}");
+        assert_eq!(loads(&mut chunked, limit, 240_000), seen);
+
+        // Without following its load it halts only where the pins move.
+        let plain = loads(&mut plain, limit, limit.0);
+        assert_eq!(plain.len(), 3, "{plain:?}");
+        assert!(plain.iter().all(|&(_, load)| load == one));
     }
 
     /// The core waits from its second step on, so the chip draws for no running core from

@@ -539,4 +539,64 @@ fn name_block(id: &str, found: Vec<Diagnostic>) -> Vec<Diagnostic> {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use super::{SCENE, place_part, within};
+    use std::path::{Path, PathBuf};
+
+    /// The catalog's ESP32-S3 parts, read as the build reads them. They ship no ROM, which
+    /// orbe carries, and no app: `app` and `partitions` name files under `unbuilt/`, which are
+    /// not there, and that is the only finding.
+    #[test]
+    fn the_esp32s3_parts_read_with_no_app() {
+        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let parts = crate::folders(&repo, "parts").unwrap();
+        let cards = orbe_scene::cards(&parts).unwrap();
+        for id in [
+            "esp32s3-qfn56",
+            "esp32s3-wroom-1-n16r8",
+            "esp32s3-devkitc-1",
+        ] {
+            let card = cards.iter().find(|card| card.name == id).unwrap();
+            let placed = orbe_scene::read_paths(
+                &place_part(&parts, &cards, card).unwrap(),
+                Path::new(SCENE),
+            );
+            assert!(
+                placed.findings.iter().all(super::unbuilt),
+                "{id}: {:?}",
+                placed.findings
+            );
+            let read: Vec<(String, String, String)> = placed
+                .file_paths
+                .iter()
+                .map(|p| (p.file.clone(), p.site.clone(), p.path.clone()))
+                .collect();
+            let expect = [
+                (
+                    "scene.jsonc".to_string(),
+                    "r1.app".to_string(),
+                    "unbuilt/app.bin".to_string(),
+                ),
+                (
+                    "scene.jsonc".to_string(),
+                    "r1.partitions".to_string(),
+                    "unbuilt/partitions.bin".to_string(),
+                ),
+            ];
+            assert_eq!(read, expect, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_path_stays_within_its_folder_only_while_every_walk_does() {
+        let lamp = Path::new("parts/lamp");
+        assert!(within(Path::new("parts/lamp/fw.hex"), lamp));
+        assert!(within(Path::new("parts/lamp/./sub/../fw.hex"), lamp));
+        assert!(!within(Path::new("parts/lamp/../other/fw.hex"), lamp));
+        assert!(!within(Path::new("parts/lamp/../../fw.hex"), lamp));
+        assert!(!within(Path::new("/home/fw.hex"), lamp));
+        assert!(within(Path::new("fw.hex"), Path::new("")));
+        assert!(!within(Path::new("../fw.hex"), Path::new("")));
+        assert!(!within(Path::new("sketch/../../fw.hex"), Path::new("")));
+    }
+}

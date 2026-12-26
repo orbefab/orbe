@@ -748,6 +748,17 @@ mod tests {
     }
 
     #[test]
+    fn a_wire_under_another_is_told_of_with_the_one_over_it() {
+        let drawn = three_wires();
+        let scene = Scene { drawn };
+        let shown = scene.shoot(&shot(&[(0, 1.0), (1, 1.0), (2, 1.0)]));
+        assert_eq!(shown.hidden.len(), 1, "{:?}", shown.hidden);
+        assert_eq!(shown.hidden[0].wire, 0);
+        assert_eq!(shown.hidden[0].by, Over::Wire(1));
+        assert!(shown.hidden[0].share > 0.9);
+    }
+
+    #[test]
     fn a_wire_left_out_hides_nothing() {
         let scene = Scene {
             drawn: three_wires(),

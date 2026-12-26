@@ -115,6 +115,20 @@ fn a_read_long_after_the_last_drive_change_warns_at_that_read() {
     );
 }
 
+#[test]
+fn the_pins_own_pull_up_keeps_it_quiet() {
+    assert!(floating(&netlist(true, "open", None)).is_empty());
+}
+
+#[test]
+fn a_resistor_to_ground_or_to_the_supply_keeps_it_quiet() {
+    for rail in ["gnd", "vcc"] {
+        let mut netlist = netlist(false, "open", None);
+        resistor(&mut netlist, "pd2", rail);
+        assert!(floating(&netlist).is_empty(), "a resistor to {rail}");
+    }
+}
+
 /// `button.S` drives PB5 low from cycle 6, so a resistor from PD2 to PB5 pulls PD2 down.
 #[test]
 fn a_resistor_to_a_pin_the_chip_drives_keeps_it_quiet() {

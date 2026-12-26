@@ -107,3 +107,34 @@ pub struct Stop {
     /// stop for its sake.
     pub record: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_drive_reads_back_from_its_output() {
+        let all = [
+            Drive::High,
+            Drive::Low,
+            Drive::PullUp,
+            Drive::Off,
+            Drive::Low,
+        ];
+        let drives = Drives::new(all);
+        for (k, drive) in all.into_iter().enumerate() {
+            assert_eq!(drives.get(k), drive, "output {k}");
+        }
+        assert_eq!(drives.get(Drives::MAX - 1), Drive::Off);
+        assert_eq!(Drives::OFF.get(0), Drive::Off);
+    }
+
+    #[test]
+    fn each_level_reads_back_from_its_watch() {
+        let levels = Levels::from_slice(&[true, false, false, true]);
+        assert_eq!(
+            [0, 1, 2, 3, 63].map(|k| levels.high(k)),
+            [true, false, false, true, false]
+        );
+    }
+}

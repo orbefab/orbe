@@ -538,6 +538,20 @@ mod tests {
     }
 
     #[test]
+    fn the_env_header_is_five_closed_values() {
+        let env = Env {
+            os: "linux",
+            arch: "x86_64",
+            ci: true,
+            agent: "claude",
+        };
+        assert_eq!(
+            env.header("add"),
+            "os=linux arch=x86_64 cmd=add ci=1 agent=claude"
+        );
+    }
+
+    #[test]
     fn ci_is_the_presence_of_a_ci_variable_never_its_value() {
         assert!(!in_ci(&vars(&[])));
         for key in CI_VARS {
@@ -599,6 +613,13 @@ mod tests {
     }
 
     #[test]
+    fn ci_and_agent_reach_the_header() {
+        let env = facts(&[("GITHUB_ACTIONS", "true"), ("AI_AGENT", "claude-code")]).unwrap();
+        assert!(env.ci);
+        assert_eq!(env.agent, "claude");
+    }
+
+    #[test]
     fn days_read_and_write_back() {
         assert_eq!(day("1970-01-01"), 0);
         assert_eq!(day_text(day("2026-12-17")), "2026-12-17");
@@ -614,6 +635,17 @@ mod tests {
         ] {
             assert_eq!(parse_day(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn weeks_start_on_monday() {
+        // 2026-12-14 is a Monday and 2026-12-20 a Sunday.
+        assert_eq!(week(day("2026-12-14")), week(day("2026-12-20")));
+        assert_eq!(week(day("2026-12-20")) + 1, week(day("2026-12-21")));
+        assert_eq!(day_text(monday(day("2026-12-17"))), "2026-12-14");
+        assert_eq!(day_text(monday(day("2026-12-14"))), "2026-12-14");
+        assert_eq!(day_text(monday(day("2027-01-03"))), "2026-12-28");
+        assert_eq!(day_text(monday(day("1970-01-01"))), "1969-12-29");
     }
 
     #[test]
@@ -637,6 +669,28 @@ mod tests {
         }
         // A clock set back before the first run counts as the first week.
         assert_eq!(bucket(day("2027-01-01"), day("2026-12-17")), 1);
+    }
+
+    #[test]
+    fn the_first_run_counts_and_starts_the_file_with_the_notice() {
+        let today = day("2026-12-17");
+        let want = State {
+            first: today,
+            counted: day("2026-12-14"),
+        };
+        assert_eq!(
+            plan(Read::Missing, today),
+            Plan {
+                write: Some(want),
+                bucket: Some(1),
+                notice: true,
+            }
+        );
+        assert_eq!(
+            state_text(want),
+            "first-run 2026-12-17\ncounted-week 2026-12-14\n"
+        );
+        assert_eq!(parse_state(&state_text(want)), Some(want));
     }
 
     #[test]
@@ -792,5 +846,14 @@ mod tests {
         assert_eq!(at(&[("HOME", "/home/me")]), Some(PathBuf::from(home)));
         assert_eq!(at(&[("HOME", "")]), None);
         assert_eq!(at(&[]), None);
+    }
+
+    #[test]
+    fn the_notice_is_one_short_line_that_names_the_switches() {
+        assert!(!NOTICE.contains('\n'));
+        assert!(NOTICE.len() < 160, "{}", NOTICE.len());
+        assert!(NOTICE.contains("DO_NOT_TRACK=1"));
+        assert!(NOTICE.contains("ORBE_NO_COUNT=1"));
+        assert!(NOTICE.ends_with(" https://orbefab.com/orbe/#privacy"));
     }
 }

@@ -12,6 +12,14 @@ fn measure_us(osr_t: u32, osr_p: u32) -> u64 {
 }
 
 #[test]
+fn the_example_raw_temperature_compensates_to_25_08_c() {
+    let (temp, t_fine) = compensate_temperature(519_888);
+    assert_eq!(temp, 2508, "t_fine {t_fine}");
+    let pressure = compensate_pressure(t_fine, 415_148);
+    assert_eq!(pressure, 25_767_233);
+}
+
+#[test]
 fn table_13_typicals_are_the_measurement_time() {
     let rows = [
         (1, 1, 5_500),

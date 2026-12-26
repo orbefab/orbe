@@ -1,19 +1,19 @@
 use orbe_model::Time;
 
-use orbe_engine::netlist::{self, Analysis, Model, Netlist};
+use orbe_engine::netlist::{self, Analysis, Appended, Model, Netlist};
 
 use crate::common;
 
 use std::fs;
 
-use common::{held_capacitor, resistor, source_on, transient};
+use common::{held_capacitor, resistor, source_on, trace, transient};
 use orbe_engine::blob::Blobs;
 use orbe_engine::diagnostic::{Diagnostic, Severity};
 use orbe_engine::finite::Finite;
 use orbe_engine::name::{Name, Ref};
 
 use orbe_engine::timestamp::Timestamp;
-use orbe_engine::{EdgeCursor, Input, SerialCursor, Session, Setting, Status};
+use orbe_engine::{EdgeCursor, Input, Refused, SerialCursor, Session, Setting, Status};
 
 /// A seeded xorshift, so a failing run of calls replays.
 struct Rng(u64);
@@ -255,8 +255,106 @@ fn opened(json: &str) -> Session {
 
 #[ignore = "full tier"]
 #[test]
+fn the_session_outlives_the_callers_netlist() {
+    let json = transient(
+        1_000,
+        1_000,
+        r#""gnd","vin""#,
+        &[
+            &source_on("v1", "vin", 5.0),
+            &resistor("r1", "vin", "gnd", 1000.0),
+        ],
+    );
+    let mut session = opened(&json);
+    assert_eq!(session.advance_to(Time::from_ps(1_000)), Status::Stopped);
+    assert_eq!(session.now(), Time::from_ps(1_000));
+    let vin = "#net.vin".parse().unwrap();
+    assert_eq!(session.probe().unwrap().get(&vin).unwrap().get(), 5.0);
+}
+
+#[ignore = "full tier"]
+#[test]
 fn atmega_analog_serial_reads_are_the_batch() {
     reads_are_the_batch("atmega-analog-serial", 10_000_000_000, 0x5eed_1001);
+}
+
+#[ignore = "full tier"]
+#[test]
+fn ne555_led_reads_are_the_batch() {
+    reads_are_the_batch("ne555-led", u64::MAX, 0x5eed_1002);
+}
+
+/// The diagnostic `open` refuses `json` with, which is the one `simulate` reports.
+fn refused(json: &str) -> Diagnostic {
+    let netlist = netlist::parse(json.as_bytes()).unwrap();
+    let Err(Refused::Failed(diagnostic)) = Session::open(netlist.clone()) else {
+        panic!("a session opens");
+    };
+    assert_eq!(
+        orbe_engine::simulate(&netlist).diagnostics(),
+        std::slice::from_ref(&*diagnostic)
+    );
+    *diagnostic
+}
+
+#[ignore = "full tier"]
+#[test]
+fn an_op_analysis_opens_no_session() {
+    let netlist = netlist::parse(&std::fs::read(example_path("divider")).unwrap()).unwrap();
+    assert!(matches!(Session::open(netlist), Err(Refused::Op)));
+}
+
+#[ignore = "full tier"]
+#[test]
+fn a_chain_one_past_the_solver_limit_opens_no_session() {
+    let nets: Vec<String> = (0..4097).map(|k| format!(r#""n{k}""#)).collect();
+    let parts: Vec<String> = (0..4097)
+        .map(|k| {
+            let from = if k == 0 {
+                "gnd".to_string()
+            } else {
+                format!("n{}", k - 1)
+            };
+            resistor(&format!("r{k}"), &from, &format!("n{k}"), 1000.0)
+        })
+        .collect();
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let json = transient(
+        1_000,
+        1_000,
+        &format!(r#""gnd",{}"#, nets.join(",")),
+        &parts,
+    );
+    assert_eq!(refused(&json).code(), "solver.too_large");
+}
+
+/// 1e200 V across `ohm`, from t = 0 to 1 ns.
+fn huge_voltage_across(ohm: f64) -> String {
+    transient(
+        1_000,
+        1_000,
+        r#""gnd","vin""#,
+        &[
+            &source_on("v1", "vin", 1e200),
+            &resistor("r1", "vin", "gnd", ohm),
+        ],
+    )
+}
+
+#[ignore = "full tier"]
+#[test]
+fn an_operating_point_that_does_not_settle_opens_no_session() {
+    let diagnostic = refused(&huge_voltage_across(1e-300));
+    assert_eq!(diagnostic.code(), "solver.nonfinite");
+    assert_eq!(diagnostic.refs(), ["#net.vin".parse().unwrap()]);
+}
+
+#[ignore = "full tier"]
+#[test]
+fn an_operating_point_with_a_quantity_that_is_not_finite_opens_no_session() {
+    let diagnostic = refused(&huge_voltage_across(1.0));
+    assert_eq!(diagnostic.code(), "solver.nonfinite");
+    assert_eq!(diagnostic.refs(), ["#r1".parse().unwrap()]);
 }
 
 /// A grid with more rows than a trace holds refuses `simulate`, and a session keeps no trace.
@@ -281,6 +379,24 @@ fn a_grid_past_the_row_limit_still_opens_a_session() {
     let probe = session.probe().unwrap();
     assert_eq!(probe.at(), at);
     assert_eq!(probe.get(&"#net.vin".parse().unwrap()).unwrap().get(), 5.0);
+}
+
+/// `open_json` refuses bytes that are not a netlist with what parse found, and opens the netlist
+/// bytes that are.
+#[ignore = "full tier"]
+#[test]
+fn open_json_refuses_bytes_that_are_not_a_netlist() {
+    let Err(Refused::Invalid(found)) = Session::open_json(b"{}", &Blobs::new()) else {
+        panic!("a session opens");
+    };
+    assert_eq!(
+        found,
+        netlist::parse(b"{}").unwrap_err(),
+        "the diagnostics parse gives"
+    );
+    let json = std::fs::read(example_path("rc-switch")).unwrap();
+    let session = Session::open_json(&json, &Blobs::new()).unwrap();
+    assert_eq!(session.status(), Status::Running);
 }
 
 /// A cursor is the count of bytes read, so a count read back resumes the log there.
@@ -535,6 +651,12 @@ fn integrals_match_across_splits_of_atmega_fade() {
     integrals_match_across_splits("atmega-fade", 50_000_000_000);
 }
 
+#[ignore = "full tier"]
+#[test]
+fn integrals_match_across_splits_of_rc_switch() {
+    integrals_match_across_splits("rc-switch", 50_000_000_000);
+}
+
 /// `name` cut to `stop_ps`, advanced to each landing `next_at` names, stands on that accepted
 /// step, and its probe reads the step's row of a run that keeps a row at every step, bit for
 /// bit. Half way to a landing it stands between steps, and the calls there move no step.
@@ -591,6 +713,147 @@ fn a_session_on_each_landing_of_a_switch_reads_that_steps_row() {
 #[test]
 fn a_session_on_each_landing_of_a_chip_reads_that_steps_row() {
     on_each_landing_reads_that_steps_row("atmega-fade", 200_000_000_000);
+}
+
+fn advance_at(session: &mut Session, times: &[u64]) {
+    for &ps in times {
+        session.advance_to(Time::from_ps(ps));
+        assert_eq!(session.now().as_ps(), ps);
+    }
+}
+
+/// `open` on one chip netlist, advanced in splits around a position input, returns the
+/// `edges_since(0)` a batch run of the netlist with that position appended at its landing holds
+/// in `logic.vcd`.
+#[ignore = "full tier"]
+#[test]
+fn an_open_edge_log_matches_a_batch_run_with_the_input() {
+    let bytes = std::fs::read(example_path("atmega-analog-serial")).unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let stop = document["analysis"]["transient"]["stop_ps"]
+        .as_u64()
+        .unwrap();
+    let input_at = 1_000_000_000;
+    let netlist = netlist::parse(&bytes).unwrap();
+    let mut opened = Session::open(netlist.clone()).unwrap();
+    advance_at(&mut opened, &[400_000_000, input_at]);
+    let input = Input {
+        part: Name::new("rv1").unwrap(),
+        at: Time::from_ps(input_at),
+        setting: Setting::Level {
+            field: "position".to_string(),
+            value: Finite::new(0.2).unwrap(),
+        },
+    };
+    let open_landed = opened.apply(&input).unwrap().at;
+    advance_at(&mut opened, &[3_000_000_000, 9_000_000_000, stop]);
+    assert_eq!(opened.status(), Status::Stopped);
+    let mut landed = netlist;
+    let rv1 = landed.part_id(&input.part).unwrap();
+    landed.append(
+        rv1,
+        open_landed,
+        Appended::Level {
+            field: "position".to_string(),
+            value: Finite::new(0.2).unwrap(),
+        },
+    );
+    let results = orbe_engine::simulate(&landed);
+    let batch_edges = results.trace().unwrap().logic().unwrap().changes();
+    let opened_edges = edge_list(&opened);
+    assert_eq!(opened_edges, batch_edges);
+    assert!(opened_edges.len() >= 3);
+    assert!(
+        opened_edges.iter().any(|change| change.at >= open_landed),
+        "an edge after the input"
+    );
+}
+
+fn edges_floor(session: &mut Session, which: &str) {
+    let all = edge_list(session);
+    let end = all.len() as u64;
+    assert!(all.len() >= 3, "{which}");
+    let floor = 1u64;
+    session.forget_edges(EdgeCursor::from(floor));
+    let (tail, cursor) = session
+        .edges_since(EdgeCursor::from(floor))
+        .expect("floor held");
+    assert_eq!(tail, &all[floor as usize..], "{which} edges from {floor}");
+    assert_eq!(u64::from(cursor), end, "{which}");
+    let between = floor + 1;
+    let (tail, cursor) = session
+        .edges_since(EdgeCursor::from(between))
+        .expect("cursor between the floor and the end");
+    assert_eq!(
+        tail,
+        &all[between as usize..],
+        "{which} edges from {between}"
+    );
+    assert_eq!(u64::from(cursor), end, "{which}");
+    let past = end + 1;
+    session.forget_edges(EdgeCursor::from(past));
+    let (tail, cursor) = session
+        .edges_since(EdgeCursor::from(past))
+        .expect("cursor past the end");
+    assert!(tail.is_empty(), "{which}");
+    assert_eq!(u64::from(cursor), past, "{which}");
+    let (tail, cursor) = session
+        .edges_since(EdgeCursor::from(end))
+        .expect("cursor at the end");
+    assert!(tail.is_empty(), "{which}");
+    assert_eq!(u64::from(cursor), end, "{which}");
+    assert_eq!(u64::from(session.edge_cursor()), end, "{which}");
+}
+
+fn serial_floor(session: &mut Session, which: &str) {
+    let (all, end_cursor) = session
+        .serial_since(SerialCursor::default())
+        .expect("cursor still held");
+    let all = all.to_vec();
+    let end = u64::from(end_cursor);
+    assert!(all.len() >= 3, "{which}");
+    assert_eq!(end, all.len() as u64, "{which}");
+    let floor = 1u64;
+    session.forget_serial(SerialCursor::from(floor));
+    let (tail, cursor) = session
+        .serial_since(SerialCursor::from(floor))
+        .expect("floor held");
+    assert_eq!(tail, &all[floor as usize..], "{which} serial from {floor}");
+    assert_eq!(u64::from(cursor), end, "{which}");
+    let between = floor + 1;
+    let (tail, cursor) = session
+        .serial_since(SerialCursor::from(between))
+        .expect("cursor between the floor and the end");
+    assert_eq!(
+        tail,
+        &all[between as usize..],
+        "{which} serial from {between}"
+    );
+    assert_eq!(u64::from(cursor), end, "{which}");
+    let past = end + 1;
+    session.forget_serial(SerialCursor::from(past));
+    let (tail, cursor) = session
+        .serial_since(SerialCursor::from(past))
+        .expect("cursor past the end");
+    assert!(tail.is_empty(), "{which}");
+    assert_eq!(u64::from(cursor), past, "{which}");
+    let (tail, cursor) = session
+        .serial_since(SerialCursor::from(end))
+        .expect("cursor at the end");
+    assert!(tail.is_empty(), "{which}");
+    assert_eq!(u64::from(cursor), end, "{which}");
+}
+
+/// `forget_edges(f)` and `forget_serial(f)` leave `[f..]` readable, a cursor between `f` and the
+/// end reads that tail, and a forget past the end reads nothing and keeps the cursor.
+#[ignore = "full tier"]
+#[test]
+fn a_forget_reads_the_tail_through_the_floor() {
+    let bytes = std::fs::read(example_path("atmega-analog-serial")).unwrap();
+    let mut session = Session::open(netlist::parse(&bytes).unwrap()).unwrap();
+    assert_eq!(session.advance_to(Time::from_ps(u64::MAX)), Status::Stopped);
+    edges_floor(&mut session, "open");
+    serial_floor(&mut session, "open");
 }
 
 /// Two readers, a forget, and `levels` as the fold of the changes before `edge_cursor`.
@@ -666,6 +929,89 @@ fn column_integral(session: &Session, reference: &str) -> f64 {
 
 fn relative(got: f64, expect: f64) -> f64 {
     (got - expect).abs() / expect.abs()
+}
+
+#[ignore = "full tier"]
+#[test]
+fn a_divider_integrates_its_voltage() {
+    let stop = 1_000_000_000u64;
+    let json = transient(
+        stop,
+        stop,
+        r#""gnd","vin","mid""#,
+        &[
+            &source_on("v1", "vin", 5.0),
+            &resistor("r1", "vin", "mid", 1000.0),
+            &resistor("r2", "mid", "gnd", 1000.0),
+        ],
+    );
+    let mut session = opened(&json);
+    assert_eq!(session.advance_to(Time::from_ps(stop)), Status::Stopped);
+    let vin = column_integral(&session, "#net.vin");
+    let vin_expect = 5.0 * stop as f64;
+    let vin_error = relative(vin, vin_expect);
+    assert!(
+        vin_error <= 1e-12,
+        "{vin} vs {vin_expect}, relative {vin_error}"
+    );
+    let mid_v = session
+        .probe()
+        .unwrap()
+        .get(&"#net.mid".parse().unwrap())
+        .unwrap()
+        .get();
+    let mid = column_integral(&session, "#net.mid");
+    let mid_expect = mid_v * stop as f64;
+    let mid_error = relative(mid, mid_expect);
+    assert!(
+        mid_error <= 1e-12,
+        "{mid} vs {mid_expect}, relative {mid_error}"
+    );
+}
+
+/// Accepted steps only. A reading between steps can be larger than the integral at the next one.
+#[ignore = "full tier"]
+#[test]
+fn a_non_negative_divider_integral_never_falls_on_accepted_steps() {
+    let stop = 10_000_000u64;
+    let json = transient(
+        stop,
+        1_000_000,
+        r#""gnd","vin","mid""#,
+        &[
+            &source_on("v1", "vin", 5.0),
+            &resistor("r1", "vin", "mid", 1000.0),
+            &resistor("r2", "mid", "gnd", 1000.0),
+        ],
+    );
+    let steps = common::simulate_steps(&json);
+    let times = trace(&steps).time();
+    assert!(times.len() >= 3, "{} accepted steps", times.len());
+    let mut session = opened(&json);
+    let vin_ref = "#net.vin".parse().unwrap();
+    let mut previous = 0.0;
+    for &at in times {
+        let status = session.advance_to(at);
+        assert_eq!(session.now(), at);
+        assert_eq!(
+            status,
+            if at.as_ps() == stop {
+                Status::Stopped
+            } else {
+                Status::Running
+            }
+        );
+        let vin = session.probe().unwrap().get(&vin_ref).unwrap().get();
+        assert!(vin >= 0.0, "{vin} at {}", at.as_ps());
+        let integral = column_integral(&session, "#net.vin");
+        assert!(
+            integral >= previous,
+            "{integral} < {previous} at {}",
+            at.as_ps()
+        );
+        previous = integral;
+    }
+    assert!(previous > 0.0);
 }
 
 fn closing_switch(edge: u64, ohm: f64) -> String {
@@ -1039,8 +1385,97 @@ fn nine_volt_led_transient() -> Vec<u8> {
     serde_json::to_vec(&json).unwrap()
 }
 
+fn notes_reporting(name: &str, found: &[Diagnostic], reporting: &mut Vec<String>) {
+    if found
+        .iter()
+        .any(|d| d.code() == "net.floating" || d.code().starts_with("rating."))
+    {
+        let codes: Vec<_> = found.iter().map(Diagnostic::code).collect();
+        eprintln!("reports {name}: {}", codes.join(" "));
+        reporting.push(name.to_string());
+    }
+}
+
+/// An example's name, the diagnostics it reports, and whether it is a transient: a transient's
+/// at its stop, which must match its folder's, and an operating point's from one run.
+fn example_diagnostics(example: &std::path::Path) -> (String, Vec<Diagnostic>, bool) {
+    let name = example.file_name().unwrap().to_string_lossy().into_owned();
+    let bytes = fs::read(example.join("netlist.json")).unwrap();
+    let blobs = common::examples::blobs(example);
+    let netlist = netlist::parse_with(&bytes, &blobs).unwrap();
+    match netlist.analysis() {
+        Analysis::Op => {
+            assert!(
+                matches!(Session::open_json(&bytes, &blobs), Err(Refused::Op)),
+                "{name}"
+            );
+            let results = orbe_engine::simulate(&netlist);
+            let found = results.diagnostics().to_vec();
+            (name, found, false)
+        }
+        Analysis::Transient(transient) => {
+            let stop = transient.stop;
+            drop(netlist);
+            let found = folder_warnings(&name, &bytes, &blobs, stop);
+            (name, found, true)
+        }
+    }
+}
+
+#[ignore = "full tier"]
 #[test]
 fn diagnostics_at_the_stop_match_the_folder() {
+    let mut reporting = Vec::new();
+    let mut transient_rating = false;
+    let mut transient_floating = false;
+    let mut mark_transient = |found: &[Diagnostic]| {
+        for diagnostic in found {
+            if diagnostic.code().starts_with("rating.") {
+                transient_rating = true;
+            }
+            if diagnostic.code() == "net.floating" {
+                transient_floating = true;
+            }
+        }
+    };
+    // Each example's diagnostics, and whether it is a transient. The examples run side by side,
+    // and their findings are noted in the examples' order.
+    let examples = common::examples::examples();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let mut found_by_example: Vec<(usize, String, Vec<Diagnostic>, bool)> =
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..threads)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut done = Vec::new();
+                        loop {
+                            let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(example) = examples.get(at) else {
+                                return done;
+                            };
+                            let (name, found, transient) = example_diagnostics(example);
+                            done.push((at, name, found, transient));
+                        }
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| {
+                    worker
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        });
+    found_by_example.sort_by_key(|(at, ..)| *at);
+    for (_, name, found, transient) in found_by_example {
+        if transient {
+            mark_transient(&found);
+        }
+        notes_reporting(&name, &found, &mut reporting);
+    }
     let press = 1_000_000u64;
     let fixtures = [
         ("button-22", diagnostic_fixture("button-22")),
@@ -1056,6 +1491,8 @@ fn diagnostics_at_the_stop_match_the_folder() {
         let stop = transient.stop;
         drop(netlist);
         let found = folder_warnings(name, &bytes, &Blobs::new(), stop);
+        mark_transient(&found);
+        notes_reporting(name, &found, &mut reporting);
         match name {
             "button-22" => assert_eq!(
                 rating_at(&found, "rating.current"),
@@ -1073,4 +1510,39 @@ fn diagnostics_at_the_stop_match_the_folder() {
             _ => {}
         }
     }
+    assert!(
+        reporting.iter().any(|name| name == "led-9v"),
+        "reporting examples: {reporting:?}"
+    );
+    assert!(
+        transient_rating,
+        "no transient reported a rating: {reporting:?}"
+    );
+    assert!(
+        transient_floating,
+        "no transient reported net.floating: {reporting:?}"
+    );
+}
+
+#[ignore = "full tier"]
+#[test]
+fn a_nine_volt_led_transient_matches_its_folder() {
+    let bytes = nine_volt_led_transient();
+    let found = folder_warnings(
+        "led-9v-transient",
+        &bytes,
+        &Blobs::new(),
+        Time::from_ps(1_000_000),
+    );
+    let codes: Vec<_> = found.iter().map(Diagnostic::code).collect();
+    assert!(codes.contains(&"rating.current"), "{codes:?}");
+    // 1 us fills little of a power window, so each power rating is listed over now.
+    let over_now: Vec<_> = found
+        .iter()
+        .filter(|d| d.code() == "rating.power" && d.over_now())
+        .map(|d| d.refs()[0].to_string())
+        .collect();
+    assert_eq!(over_now, ["#led1.p", "#r1.p"], "{codes:?}");
+    assert!(found.iter().all(|d| d.code() != "trace.row_interpolated"));
+    assert!(found.iter().all(|d| d.severity() == Severity::Warning));
 }

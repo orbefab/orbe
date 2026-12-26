@@ -56,6 +56,42 @@ fn message(edit: impl FnOnce(&mut serde_json::Value)) -> String {
 }
 
 #[test]
+fn an_atmega328p_parses_with_its_pins_in_dip_order_and_its_flash_from_the_hex() {
+    let netlist = chip(|_| {}).unwrap();
+    let chip = values(&netlist);
+    let nets: Vec<_> = chip
+        .pins
+        .iter()
+        .map(|&id| netlist.net_name(id).as_str())
+        .collect();
+    assert_eq!(
+        nets[..10],
+        [
+            "pc6", "pd0", "pd1", "pd2", "pd3", "pd4", "vcc", "gnd", "xtal1", "xtal2"
+        ]
+    );
+    assert_eq!(nets[21], "gnd");
+    assert_eq!(nets[27], "pc5");
+    assert_eq!(
+        chip.firmware.flash(),
+        [
+            0x25, 0x9A, 0x1D, 0x9A, 0x0F, 0xE1, 0x0A, 0x95, 0xF1, 0xF7, 0, 0, 0, 0, 0, 0, 0xF8,
+            0xCF
+        ]
+    );
+    assert_eq!(chip.clock_hz.value, 16_000_000);
+    assert_eq!(
+        (chip.fuses.low(), chip.fuses.high(), chip.fuses.extended()),
+        (0xFF, 0xD9, 0xFD)
+    );
+    assert!(chip.fuses.has_reset());
+    assert_eq!(chip.leakage_resistance.si.get(), 5.5e6);
+    assert_eq!(chip.input_threshold.high.si.get(), 0.52);
+    let (_, part) = netlist.parts().next().unwrap();
+    assert!(part.model.ratings().is_empty());
+}
+
+#[test]
 fn a_gap_in_the_hex_is_erased_flash() {
     let hex = ":020004000C945A\n:00000001FF";
     let netlist = chip(|part| part["firmware"] = hex.into()).unwrap();
@@ -131,6 +167,13 @@ fn the_factory_internal_rc_fuses_are_unsupported() {
         message(|part| part["fuses"]["low"] = 0x62.into()),
         "#u1 fuses.low is 0x62; the model does not run that mode"
     );
+}
+
+#[test]
+fn records_that_meet_without_overlapping_are_one_image() {
+    let hex = ":0400000001020304F2\n:020004000506EF\n:00000001FF";
+    let netlist = chip(|part| part["firmware"] = hex.into()).unwrap();
+    assert_eq!(values(&netlist).firmware.flash(), [1, 2, 3, 4, 5, 6]);
 }
 
 #[test]

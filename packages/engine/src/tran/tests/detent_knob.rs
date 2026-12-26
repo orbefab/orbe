@@ -111,6 +111,16 @@ fn a_session_pulls_a_low_each_detent_clockwise_and_b_counterclockwise() {
 }
 
 #[test]
+fn a_closed_contact_holds_its_line_near_ground() {
+    let mut session = Session::open(netlist(40 * US, 10_000.0, "")).unwrap();
+    session.apply(&turn(US, 1.0)).unwrap();
+    assert_eq!(session.advance_to(Time::from_ps(10 * US)), Status::Running);
+    // 5 V over 10 kohm into 0.1 ohm is 50 uV.
+    assert!(volts(&session, "a") < 1e-4, "{}", volts(&session, "a"));
+    assert!(volts(&session, "b") > 4.99);
+}
+
+#[test]
 fn a_split_and_rewound_session_writes_the_batch_folder() {
     let base = netlist(150 * US, 10_000.0, "");
     let crate::netlist::Analysis::Transient(transient) = *base.analysis() else {
@@ -146,7 +156,6 @@ fn a_split_and_rewound_session_writes_the_batch_folder() {
 }
 
 #[test]
-
 fn a_contact_past_its_current_rating_warns() {
     // A peak basis, since one 8 us close is too short to lift a sustained average past it.
     let ratings = r#", "ratings": { "current": { "value": 0.01, "unit": "A", "basis": "peak" },

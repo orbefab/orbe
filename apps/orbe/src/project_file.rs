@@ -148,4 +148,23 @@ mod tests {
             "{written}"
         );
     }
+
+    #[test]
+    fn a_copy_hash_is_the_registry_folder_hash_and_sees_every_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("part.jsonc"), "{}\n").unwrap();
+        fs::create_dir_all(dir.path().join("parts/led")).unwrap();
+        fs::write(dir.path().join("parts/led/part.jsonc"), "{ }\n").unwrap();
+        let hash = copy_hash(dir.path()).unwrap();
+        let want = orbe_scene::hash_files(
+            [
+                ("part.jsonc", b"{}\n".as_slice()),
+                ("parts/led/part.jsonc", b"{ }\n".as_slice()),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(hash, want);
+        fs::write(dir.path().join("parts/led/part.jsonc"), "{}\n").unwrap();
+        assert_ne!(copy_hash(dir.path()).unwrap(), hash, "a nested edit shows");
+    }
 }

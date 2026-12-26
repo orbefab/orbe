@@ -156,6 +156,14 @@ impl Netlist {
         self.link
     }
 
+    /// Rewrites the netlist's `network` configuration before opening a test session.
+    #[cfg(test)]
+    pub(crate) fn map_network(&mut self, f: impl FnOnce(orbe_net::Config) -> orbe_net::Config) {
+        if let Some(config) = self.network.take() {
+            self.network = Some(f(config));
+        }
+    }
+
     /// Inserts a test-only part in canonical name order.
     #[cfg(test)]
     pub(crate) fn add_part(&mut self, part: Part) -> PartId {

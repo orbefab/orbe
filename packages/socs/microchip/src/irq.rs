@@ -55,7 +55,7 @@ pub(crate) fn select(lines: u64, count: usize) -> Option<(u8, u16)> {
 
 #[cfg(test)]
 mod tests {
-    use super::select;
+    use super::{select, vector_word};
     use crate::Cpu;
     use crate::chip::VECTORS;
 
@@ -66,6 +66,14 @@ mod tests {
             }
             cpu.step();
         }
+    }
+
+    #[test]
+    fn vector_word_is_two_bytes_per_number() {
+        assert_eq!(vector_word(1), 0);
+        assert_eq!(vector_word(2), 0x0002);
+        assert_eq!(vector_word(17), 0x0020);
+        assert_eq!(vector_word(43), 0x0054);
     }
 
     /// DS40002198 CALL: post-decrement. `[SP+1]` is PCH and `[SP+2]` is PCL.
@@ -113,6 +121,79 @@ mod tests {
             select(1 << 1, VECTORS.len()).is_none(),
             "RESET is not a request"
         );
+    }
+
+    #[test]
+    fn i_flag_clear_masks_pending_requests() {
+        let mut cpu = Cpu::new();
+        cpu.load_words(&[0x0000, 0x0000, 0x0000]);
+        cpu.raise_irq_at(2, 0);
+        insns(&mut cpu, 3);
+        assert_eq!(cpu.pc(), 3);
+        assert_eq!(cpu.cycles(), 3);
+        assert_eq!(cpu.sreg() & 0x80, 0);
+        assert!(!cpu.irq_acked(2));
+    }
+
+    #[test]
+    fn entry_takes_four_cycles_on_atmega328p() {
+        let mut cpu = Cpu::new();
+        cpu.load_words(&[0x0000]);
+        arm(&mut cpu, 2);
+        cpu.step();
+        assert_eq!(cpu.cycles(), 5);
+        assert_eq!(cpu.pc(), 0x0002);
+        assert_eq!(cpu.peripheral_cycles(), 5);
+    }
+
+    #[test]
+    fn entry_pushes_the_return_pc() {
+        let mut cpu = Cpu::new();
+        cpu.load_words(&[0x0000, 0x0000]);
+        arm(&mut cpu, 2);
+        cpu.step();
+        assert_eq!(return_pc(&cpu), 1);
+        // DS40002198 CALL: SP ends at RAMEND − 2, [SP+1] = PCH, [SP+2] = PCL.
+        assert_eq!(cpu.peek(0x005D), 0xFD);
+        assert_eq!(cpu.peek(0x005E), 0x08);
+        assert_eq!(cpu.peek(0x08FE), 0x00, "PCH");
+        assert_eq!(cpu.peek(0x08FF), 0x01, "PCL");
+    }
+
+    #[test]
+    fn skip_of_a_two_word_instruction_pushes_the_address_after_it() {
+        // SBRS r0, 0 skips the JMP at words 1 and 2. The return PC is word 3.
+        let mut cpu = Cpu::new();
+        cpu.load_words(&[0xFE00, 0x940C, 0x0000, 0x0000]);
+        cpu.set_reg(0, 1);
+        arm(&mut cpu, 2);
+        cpu.step();
+        assert_eq!(return_pc(&cpu), 3);
+        assert_eq!(cpu.pc(), 2);
+    }
+
+    #[test]
+    fn entry_acks_the_vector() {
+        let mut cpu = Cpu::new();
+        cpu.load_words(&[0x0000]);
+        arm(&mut cpu, 17);
+        cpu.step();
+        assert_eq!(cpu.pc(), 0x0020);
+        assert!(cpu.irq_acked(17));
+        assert!(!cpu.irq_acked(2));
+    }
+
+    #[test]
+    fn a_cleared_line_is_not_served() {
+        let mut cpu = Cpu::new();
+        cpu.load_words(&[0x0000]);
+        cpu.set_sreg(0x80);
+        cpu.raise_irq_at(2, 0);
+        cpu.clear_irq(2);
+        cpu.step();
+        assert_eq!(cpu.pc(), 1);
+        assert_eq!(cpu.cycles(), 1);
+        assert!(!cpu.irq_acked(2));
     }
 
     #[test]
@@ -199,5 +280,66 @@ mod tests {
         assert_eq!(cpu.cycles(), 8);
         assert_eq!(cpu.reg(16), 0);
         assert_eq!(cpu.peripheral_cycles(), 8);
+    }
+
+    #[test]
+    fn a_request_raised_while_asleep_wakes_on_the_next_run() {
+        let mut cpu = Cpu::new();
+        cpu.load_words(&[0x9588]);
+        cpu.poke(0x0053, 0x01);
+        cpu.set_sreg(0x80);
+        cpu.step();
+        assert!(cpu.is_sleeping());
+        assert_eq!(cpu.cycles(), 1);
+        cpu.raise_irq_at(2, 0);
+        cpu.run_cycles(1);
+        assert!(!cpu.is_sleeping());
+        assert_eq!(cpu.pc(), 2);
+        assert_eq!(cpu.cycles(), 1 + 4 + 4);
+        assert_eq!(return_pc(&cpu), 1);
+    }
+
+    #[test]
+    fn sei_inside_a_handler_nests_after_one_instruction() {
+        // Vector 3 is word 4. Vector 2 arrives while that handler runs.
+        let mut cpu = Cpu::new();
+        cpu.load_words(&[0x0000, 0x0000, 0x0000, 0x0000, 0x9478, 0x9503, 0x0000]);
+        arm(&mut cpu, 3);
+        cpu.raise_irq_at(2, 6);
+        insns(&mut cpu, 3);
+        assert_eq!(cpu.reg(16), 1, "the instruction after SEI ran");
+        assert_eq!(cpu.pc(), 2);
+        assert_eq!(return_pc(&cpu), 6);
+        assert!(cpu.irq_acked(3));
+        assert!(cpu.irq_acked(2));
+        assert_eq!(cpu.sreg() & 0x80, 0);
+        // The outer frame was pushed first. Its PCL is at RAMEND.
+        assert_eq!(cpu.peek(0x08FF), 1, "outer PCL");
+        assert_eq!(cpu.peek(0x08FE), 0, "outer PCH");
+    }
+
+    #[test]
+    fn ivsel_stays_a_byte_and_vectors_stay_put() {
+        let mut cpu = Cpu::new();
+        // OUT r16, MCUCR. IVSEL is bit 1. Data address 0x55, I/O address 0x35.
+        cpu.set_reg(16, 0x02);
+        cpu.load_words(&[0xBF05]);
+        cpu.set_sreg(0x80);
+        cpu.raise_irq_at(2, 1);
+        cpu.step();
+        assert_eq!(cpu.peek(0x0055), 0x02);
+        assert_eq!(cpu.pc(), 2, "IVSEL did not move the vector");
+    }
+
+    #[test]
+    fn peripherals_advance_by_the_cycles_just_spent() {
+        let mut cpu = Cpu::new();
+        cpu.load_words(&[0x9600, 0x0000]);
+        cpu.step();
+        assert_eq!(cpu.cycles(), 2);
+        assert_eq!(cpu.peripheral_cycles(), 2);
+        cpu.step();
+        assert_eq!(cpu.cycles(), 3);
+        assert_eq!(cpu.peripheral_cycles(), 3);
     }
 }

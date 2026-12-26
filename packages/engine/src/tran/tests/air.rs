@@ -176,6 +176,79 @@ fn two_stations_share_the_access_point_and_its_leases() {
     }
 }
 
+/// What a run leaves: each station's log and the network's rows.
+fn outcome(session: &Session, stations: usize) -> (Vec<Vec<Log>>, Vec<String>) {
+    let logs = (0..stations).map(|k| log(session, k)).collect();
+    (logs, rows(session))
+}
+
+/// A run in one call, one in seeded chunks, and one that stops at every landing, so every
+/// core is kept, and copied over its last commit, at each one mid-exchange, are the same run.
+#[test]
+fn a_run_split_anywhere_or_kept_at_every_landing_is_the_same_run() {
+    let netlist = netlist();
+    let chips = || vec![station(&netlist, "o1", 2, 3), station(&netlist, "o2", 1, 1)];
+    let mut whole = open(&netlist, chips(), BUDGET);
+    whole.advance_to(Time::from_ps(STOP));
+    let want = outcome(&whole, 2);
+
+    for seed in [1, 7, 42, 1234] {
+        let mut rng = Rng(seed);
+        let mut session = open(&netlist, chips(), BUDGET);
+        while let State::Running { now, next, .. } = &session.state {
+            let (now, landing) = (now.as_ps(), next.at.as_ps());
+            let to = match rng.below(5) {
+                0 => landing,
+                1 => landing - 1,
+                2 => landing + 1,
+                3 => now + 1 + rng.below(1_000_000),
+                _ => now + 1 + rng.below(STOP / 20),
+            };
+            session.advance_to(Time::from_ps(to));
+        }
+        assert_eq!(outcome(&session, 2), want, "seed {seed}");
+    }
+
+    let mut session = open(&netlist, chips(), BUDGET);
+    while let State::Running { next, .. } = &session.state {
+        let landing = next.at;
+        session.advance_to(landing);
+    }
+    assert_eq!(outcome(&session, 2), want, "kept at every landing");
+}
+
+/// A driver flips `x`, which the station watches, every 157 us, so the station is run again
+/// from its last commit over and over, and the network is put back at each frame's landing.
+/// Each frame still lands once and the run is the one without the flips.
+#[test]
+fn a_station_run_again_after_rewinds_joins_the_same_way() {
+    let netlist = netlist();
+    let mut whole = open(&netlist, vec![station(&netlist, "o1", 1, 1)], BUDGET);
+    whole.advance_to(Time::from_ps(STOP));
+    let flips: Vec<(u64, Op)> = (1..STOP / 157_000_000)
+        .zip([Drive::High, Drive::Low].iter().cycle())
+        .map(|(k, &drive)| (k * 157_000_000, Op::Drive(drive)))
+        .collect();
+    let driver = scripted(&netlist, "x", "o2", &flips, None);
+    let chips = vec![station(&netlist, "o1", 1, 1), driver];
+    let mut session = open(&netlist, chips, BUDGET);
+    while let State::Running { next, .. } = &session.state {
+        let landing = next.at;
+        session.advance_to(landing);
+    }
+    assert_eq!(outcome(&session, 1), outcome(&whole, 1));
+}
+
+/// A netlist without `network` builds no air, and a frame of a station there goes nowhere.
+#[test]
+fn a_netlist_without_a_network_builds_no_air() {
+    let netlist = crate::netlist::parse(network_json("").as_bytes()).unwrap();
+    let mut session = open(&netlist, vec![station(&netlist, "o1", 1, 1)], BUDGET);
+    session.advance_to(Time::from_ps(STOP));
+    assert!(session.network_rows().is_empty());
+    assert_eq!(session.actives.cores().len(), 1);
+}
+
 #[test]
 fn a_network_field_out_of_range_is_a_syntax_error() {
     for network in [

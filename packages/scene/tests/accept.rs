@@ -283,6 +283,13 @@ fn the_old_accept_key_takes_its_published_shape() {
 }
 
 #[test]
+fn the_old_accept_key_refuses_warning_for_code() {
+    assert_old_key_refused(
+        r#"{ "warning": "rating.supply_low", "pin": "led.VDD", "why": "The board's 3.3 V LDO." }"#,
+    );
+}
+
+#[test]
 fn the_old_accept_key_refuses_up_to() {
     assert_old_key_refused(
         r#"{ "code": "rating.voltage", "pin": "led.VDD", "why": "The vendor rates it.", "up_to": "5V" }"#,
@@ -290,8 +297,57 @@ fn the_old_accept_key_refuses_up_to() {
 }
 
 #[test]
+fn the_old_accept_key_refuses_both_code_and_warning() {
+    assert_old_key_refused(
+        r#"{ "code": "rating.supply_low", "warning": "rating.supply_low", "pin": "led.VDD", "why": "The board's 3.3 V LDO." }"#,
+    );
+}
+
+#[test]
+fn the_old_accept_key_refuses_an_entry_with_no_why() {
+    assert_old_key_refused(r#"{ "code": "rating.supply_low", "pin": "led.VDD" }"#);
+}
+
+#[test]
 fn the_old_accept_key_refuses_an_empty_list() {
     assert_old_key_refused("");
+}
+
+/// The repo writes `accept`: in parts, Blocks and their scenes, the registry and every test input.
+/// Only a card a release already published keeps the old key.
+#[test]
+fn no_repo_file_writes_the_old_accept_key() {
+    let root = repo().canonicalize().unwrap();
+    let published = root.join("packages/scene/tests/fixtures/published-0.13.0");
+    let mut files = Vec::new();
+    json_files(&root, &published, &mut files);
+    assert!(files.iter().any(|path| path.ends_with("registry.jsonc")));
+    assert!(files.iter().any(|path| path.ends_with("scene.jsonc")));
+    for path in files {
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("accepted_warnings"),
+            "{} writes `accepted_warnings`; write `accept` with `warning`",
+            path.strip_prefix(&root).unwrap().display()
+        );
+    }
+}
+
+/// Every `.json` and `.jsonc` file under `dir`, past build output, installed packages, hidden
+/// folders and the published cards in `skip`.
+fn json_files(dir: &Path, skip: &Path, files: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy();
+        if path.is_dir() {
+            if !name.starts_with('.') && name != "target" && name != "node_modules" && path != skip
+            {
+                json_files(&path, skip, files);
+            }
+        } else if name.ends_with(".json") || name.ends_with(".jsonc") {
+            files.push(path);
+        }
+    }
 }
 
 /// A scene's part accepts a warning on one of its pins, a child part or a quantity, with an
@@ -521,6 +577,38 @@ fn a_rating_is_named_by_the_pin_or_the_quantity_it_warns_on() {
     let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
     let refs: Vec<&String> = netlist.refs.accepts[0].refs.iter().collect();
     assert_eq!(refs, ["#led2.v"]);
+}
+
+/// `net.floating` names the pin's net, and a part's warning names the part behind a pin of
+/// a leaf part.
+#[test]
+fn a_net_or_a_leaf_part_is_named_by_its_pin() {
+    let dir = nano_scene(
+        "nano.VIN",
+        "",
+        r#""r_float": { "type": "resistor-axial", "resistance": "10k", "accept": [{ "warning": "net.floating", "pin": "a", "why": "x" }] },"#,
+        "",
+    );
+    let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let refs: Vec<&String> = netlist.refs.accepts[0].refs.iter().collect();
+    assert_eq!(refs.len(), 1, "{refs:#?}");
+    assert!(refs[0].starts_with("#net."), "{refs:#?}");
+
+    let dir = nano_scene(
+        "nano.VIN",
+        "",
+        r#""u1": { "type": "atmega328p-dip28", "firmware": "build/button.ino.hex", "accept": [{ "warning": "scene.no_supply", "pin": "VCC", "why": "x" }] },"#,
+        "",
+    );
+    let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let refs: Vec<&String> = netlist.refs.accepts[0].refs.iter().collect();
+    assert_eq!(refs, ["#u1"]);
+    let warning = netlist
+        .warnings
+        .iter()
+        .find(|w| w.code.as_str() == "scene.no_supply")
+        .expect("u1 has no supply");
+    assert!(netlist.accept_of(warning).is_some(), "{warning:#?}");
 }
 
 /// A warning and a name it can never be about are refused, as is a code that refuses the

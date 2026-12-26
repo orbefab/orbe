@@ -242,3 +242,12 @@ fn a_page_sees_the_knob_and_turns_it_like_set() {
     assert!(text.contains(" led1 lit"), "{text}");
     assert_eq!(ok(&mut live, "get @pot1.position"), "pot1.position 0.8");
 }
+
+#[test]
+fn a_paused_page_shows_a_set_before_it_lands() {
+    let mut live = opened();
+    ok(&mut live, "set @pot1.position 0.6");
+    let frame = Feed::default().now(&live, None);
+    assert_eq!(frame[0]["params"], json!([0.6]));
+    assert_eq!(ok(&mut live, "get @pot1.position"), "pot1.position 0.2");
+}
