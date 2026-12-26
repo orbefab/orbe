@@ -603,8 +603,8 @@ fn an_inconsistent_supply_reports_unsettled_rather_than_contradicting() {
     }
 }
 
-/// An HD44780 on 2.8 V through 50 ohm with a 10 mA device draw and no output load. Powered, VDD
-/// sits near 2.3 V (below the 2.4 V release); released, near 2.8 V (above the 2.7 V minimum).
+/// An HD44780 on 2.8 V through 50 ohm with a 10 mA device draw and no output load. The draw holds
+/// VDD near 2.3 V, under the 2.4 V release, whether the controller runs or not.
 fn hd44780_draw_netlist(
     wave: serde_json::Value,
     cv: Option<(f64, Option<f64>)>,
@@ -653,73 +653,50 @@ fn hd44780_draw_netlist(
     })
 }
 
-/// Local strict maxima and minima of a trace, excluding the endpoints.
-fn extrema(values: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let mut peaks = Vec::new();
-    let mut troughs = Vec::new();
-    for k in 1..values.len().saturating_sub(1) {
-        let (prev, curr, next) = (values[k - 1], values[k], values[k + 1]);
-        if curr > prev && curr > next {
-            peaks.push(curr);
-        } else if curr < prev && curr < next {
-            troughs.push(curr);
-        }
-    }
-    (peaks, troughs)
+/// `net` never reaches `min`, which powers its chip up, and ends at `end`, with nothing to report.
+fn settles_below_the_gate(label: &str, res: &Results, net: &str, min: f64, end: f64) {
+    assert!(
+        res.diagnostics().is_empty(),
+        "{label}: {:?}",
+        res.diagnostics()
+    );
+    let volts = column(res, net);
+    let most = volts.iter().copied().fold(0.0, f64::max);
+    assert!(most < min, "{label}: rises to {most} V");
+    let last = volts.last().unwrap();
+    assert!((last - end).abs() < 0.01, "{label}: ends at {last} V");
 }
 
-/// The same HD44780 circuit with 1 uF on VDD oscillates cleanly between 2.40 V and the
-/// 2.695 V it starts at, where three digits first round to its 2.70 V minimum.
+/// The same HD44780 circuit settles under 2.695 V, where three digits first round to its 2.70 V
+/// minimum, bare and with 1 uF on VDD.
 #[test]
-fn hd44780_device_draw_with_cap_oscillates_at_band_thresholds() {
-    for (label, wave, initial) in [
-        ("dc with initial 0 V", val(2.8, "V"), Some(0.0)),
+fn hd44780_device_draw_too_heavy_for_its_supply_settles_below_the_gate() {
+    for (label, wave, cap) in [
+        ("bare", val(2.8, "V"), None),
+        (
+            "dc with initial 0 V",
+            val(2.8, "V"),
+            Some((1e-6, Some(0.0))),
+        ),
         (
             "stepped 0 to 2.8 V",
             serde_json::json!({
                 "kind": "step", "initial": val(0.0, "V"), "final": val(2.8, "V"), "at_ps": MS / 10,
             }),
-            None,
+            Some((1e-6, None)),
         ),
     ] {
-        let doc = hd44780_draw_netlist(wave, Some((1e-6, initial)), 2 * MS, 50_000_000);
+        let doc = hd44780_draw_netlist(wave, cap, 2 * MS, 50_000_000);
         let netlist = netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
         let results = orbe_engine::simulate_steps(&netlist);
-        let errors: Vec<_> = results
-            .diagnostics()
-            .iter()
-            .filter(|d| d.severity() == orbe_engine::diagnostic::Severity::Error)
-            .collect();
-        assert!(errors.is_empty(), "{label}: {errors:?}");
-        let vdd = column(&results, "#net.vdd");
-        let (peaks, troughs) = extrema(&vdd);
-        assert!(
-            peaks.len() >= 5 && troughs.len() >= 5,
-            "{label}: expected clean oscillation, got {} peaks and {} troughs",
-            peaks.len(),
-            troughs.len()
-        );
-        for &p in &peaks {
-            assert!(
-                (p - 2.695).abs() < 1e-3,
-                "{label}: peak {p} V not near 2.695 V"
-            );
-        }
-        for &t in &troughs {
-            assert!(
-                (t - 2.40).abs() < 1e-3,
-                "{label}: trough {t} V not near 2.40 V"
-            );
-        }
+        settles_below_the_gate(label, &results, "#net.vdd", 2.695, 2.327);
     }
 }
 
-/// MAX7219 with a post-reset shutdown draw that pulls VCC below 1.8 V while releasing lets it
-/// rise above 1.995 V, where three digits first round to its 2.00 V minimum: reports
-/// `chip.unsettled` promptly without a capacitor, and oscillates cleanly between 1.80 V and
-/// 1.995 V with 1 uF on VCC.
+/// A MAX7219 whose shutdown draw is too heavy for its supply settles under 1.995 V, where three
+/// digits first round to its 2.00 V minimum, bare and with 1 uF on VCC.
 #[test]
-fn max7219_device_draw_unsettled_without_cap_and_oscillates_with_cap() {
+fn max7219_device_draw_too_heavy_for_its_supply_settles_below_the_gate() {
     let make = |wave: serde_json::Value, cv: Option<(f64, Option<f64>)>, stop_ps: u64| {
         let mut parts = vec![
             source("vs", "vs", wave),
@@ -758,47 +735,11 @@ fn max7219_device_draw_unsettled_without_cap_and_oscillates_with_cap() {
         })
     };
 
-    let no_cap = make(val(2.1, "V"), None, 10 * MS);
-    let (res, stats) = orbe_engine::simulate_stats(
-        &netlist::parse(&serde_json::to_vec(&no_cap).unwrap()).unwrap(),
-    );
-    let codes: Vec<_> = res.diagnostics().iter().map(|d| d.code()).collect();
-    assert_eq!(codes, ["chip.unsettled"], "max7219 draw without cap");
-    says_the_supply_is_weak(&res.diagnostics()[0], "vcc");
-    assert_eq!(
-        stats.landings, 0,
-        "max7219 inconsistent draw must fail at t = 0"
-    );
-
-    let with_cap = make(val(2.1, "V"), Some((1e-6, Some(0.0))), 2 * MS);
-    let results = orbe_engine::simulate_steps(
-        &netlist::parse(&serde_json::to_vec(&with_cap).unwrap()).unwrap(),
-    );
-    let errors: Vec<_> = results
-        .diagnostics()
-        .iter()
-        .filter(|d| d.severity() == orbe_engine::diagnostic::Severity::Error)
-        .collect();
-    assert!(errors.is_empty(), "max7219 draw with cap: {errors:?}");
-    let vcc = column(&results, "#net.vcc");
-    let (peaks, troughs) = extrema(&vcc);
-    assert!(
-        peaks.len() >= 5 && troughs.len() >= 5,
-        "max7219 expected clean oscillation, got {} peaks and {} troughs",
-        peaks.len(),
-        troughs.len()
-    );
-    for &p in &peaks {
-        assert!(
-            (p - 1.995).abs() < 1e-3,
-            "max7219 peak {p} V not near 1.995 V"
-        );
-    }
-    for &t in &troughs {
-        assert!(
-            (t - 1.80).abs() < 1e-3,
-            "max7219 trough {t} V not near 1.80 V"
-        );
+    for (label, cap) in [("bare", None), ("1 uF", Some((1e-6, Some(0.0))))] {
+        let doc = make(val(2.1, "V"), cap, 2 * MS);
+        let netlist = netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let results = orbe_engine::simulate_steps(&netlist);
+        settles_below_the_gate(label, &results, "#net.vcc", 1.995, 1.643);
     }
 }
 

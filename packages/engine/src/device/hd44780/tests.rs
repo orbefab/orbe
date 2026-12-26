@@ -193,14 +193,13 @@ fn line0(text: &str) -> String {
 }
 
 #[test]
-fn unpowered_part_does_nothing_and_draws_nothing() {
+fn unpowered_part_does_nothing_and_loads_its_supply() {
     let mut bench = Bench::new();
     bench.bus(false, 0x30);
     bench.pulse();
     bench.bus(true, b'A');
     bench.pulse();
-    assert_eq!(bench.dev.released_draw().amps, 0.0);
-    assert!((bench.dev.draw().amps - 350e-6).abs() < 1e-12);
+    assert!((bench.dev.released_draw().amps - 350e-6).abs() < 1e-12);
     assert!(!text_visible(&bench.panel()));
     assert_eq!(bench.dev.ddram()[0], 0x20);
     assert_eq!(bench.broke, Vec::<&str>::new());

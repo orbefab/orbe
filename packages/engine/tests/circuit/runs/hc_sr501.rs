@@ -143,7 +143,7 @@ fn out_follows_warm_up_motion_delay_and_block_at_the_module_s_levels() {
 #[test]
 fn slow_ramps_up_and_down_stay_silent_and_the_warm_up_counts_from_power_up() {
     for max_step_ps in [2 * MS, 100 * MS] {
-        // 0 V to 5 V at 1 s through 10 kohm onto 10 uF, a 100 ms time constant, and back at 6 s.
+        // 0 V to 5 V at 1 s through 1 kohm onto 100 uF, a 100 ms time constant, and back at 6 s.
         let supply = vec![
             json!({
                 "name": "vsrc", "kind": "voltage_source", "pins": { "p": "src", "n": "gnd" },
@@ -154,11 +154,11 @@ fn slow_ramps_up_and_down_stay_silent_and_the_warm_up_counts_from_power_up() {
             }),
             json!({
                 "name": "r_rc", "kind": "resistor", "pins": { "a": "src", "b": "vcc" },
-                "resistance": { "value": 10_000.0, "unit": "ohm" }, "ratings": { "power": null }
+                "resistance": { "value": 1_000.0, "unit": "ohm" }, "ratings": { "power": null }
             }),
             json!({
                 "name": "c_rc", "kind": "capacitor", "pins": { "a": "vcc", "b": "gnd" },
-                "capacitance": { "value": 10e-6, "unit": "F" }, "initial": { "value": 0.0, "unit": "V" }
+                "capacitance": { "value": 100e-6, "unit": "F" }, "initial": { "value": 0.0, "unit": "V" }
             }),
         ];
         let mut json = netlist(

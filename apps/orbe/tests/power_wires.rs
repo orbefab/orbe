@@ -384,12 +384,15 @@ fn a_hint_never_joins_two_supplies() {
     }
 }
 
-/// The missing ground stops the engine at the start, and the test still names it, first.
+/// A relay whose closed contact feeds its own coil stops the engine at the start, and the test
+/// still names the wire a sensor lacks, first.
 #[test]
 fn a_run_that_cannot_start_names_the_wire_left_out() {
-    let dir = block(
-        "nano-ultrasonic",
-        &[(r##"["bb.j27", "bb.Z27", { "color": "#161616" }],"##, "")],
+    let dir = bench(
+        r#""v1": { "type": "./supply", "voltage": 5 }, "k": { "type": "relay-srd-05vdc-sl-c" }, "us": { "type": "hc-sr04" }"#,
+        r#"["v1.pos", "k.COM"], ["k.NC", "k.coil_a"], ["k.coil_b", "v1.neg"], ["v1.pos", "us.VCC"]"#,
+        "v1.neg",
+        &[],
     );
     let run = orbe(dir.path(), &["test"]);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
