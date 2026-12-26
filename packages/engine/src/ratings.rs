@@ -24,6 +24,7 @@ use crate::finite::Finite;
 use crate::name::{Name, Quantity, Ref};
 use crate::near::{Approach, Limit, Near, Reading};
 use crate::passive::DRIVE_REST_PS;
+use crate::passive::voltage_source::supply_load;
 
 use crate::observe::Columns;
 use crate::topology::scene_part;
@@ -301,8 +302,8 @@ struct Watch {
     limit_rounded: f64,
     basis: Basis,
     characterized: bool,
-    /// A voltage source's with a `current_limit`.
-    limited: bool,
+    /// The `current_limit` of a voltage source that has one.
+    source_limit: Option<f64>,
     /// `Some` for a sustained rating.
     heat: Option<Heat>,
     /// Whether the last reading was over.
@@ -1112,7 +1113,7 @@ impl Ratings {
                 );
                 if let Model::VoltageSource(source) = &part.model {
                     for watch in &mut watches[first..] {
-                        watch.limited = source.current_limit.is_some();
+                        watch.source_limit = source.current_limit.as_ref().map(|a| a.si.get());
                     }
                 }
             }
@@ -2128,7 +2129,7 @@ impl Ratings {
                 sample: watch.last,
                 held_ps: NonZeroU64::new(held.max(1)),
                 characterized: watch.characterized,
-                limited: watch.limited,
+                supply: None,
             };
             Some(match watch.kind {
                 RatingKind::Current => Diagnostic::RatingCurrent(Box::new(excursion)),
@@ -2560,8 +2561,12 @@ impl Rated for Watch {
                     sample,
                     held_ps: None,
                     characterized: self.characterized,
-                    limited: self.limited,
+                    supply,
                 });
+        let supply = match (self.source_limit, self.read) {
+            (Some(limit), Read::Column(column)) => Some(supply_load(limit, row[column].get())),
+            _ => None,
+        };
             }
             Some(excursion) if reading > excursion.peak => {
                 excursion.peak = reading;
@@ -2585,6 +2590,7 @@ impl Rated for Watch {
             return false;
         }
         let reading = self.read(step, row);
+                excursion.supply = supply;
         let early = self.heat.as_ref().is_some_and(|heat| heat.recent.is_some());
         !reading.over && !(early && reading.sample_over)
     }
@@ -3444,7 +3450,7 @@ impl Watch {
             limit_rounded: significant(limit),
             basis,
             characterized,
-            limited: false,
+            source_limit: None,
             heat: match basis {
                 Basis::Peak => None,
                 Basis::Sustained { tau_ps, average } => Some(Heat {
@@ -4334,7 +4340,7 @@ mod tests {
                 sample: 0.05,
                 held_ps: None,
                 characterized: false,
-                limited: false,
+                supply: None,
             }))]
         );
     }

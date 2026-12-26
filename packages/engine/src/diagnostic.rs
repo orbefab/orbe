@@ -2552,7 +2552,9 @@ pub enum Diagnostic {
     /// basis says, which can also be [over now](#over-now). When the rating sets `"characterized":
     /// true`, the warning names the load its sheet characterizes rather than a rating, and `data`
     /// includes `"characterized": true`. For a voltage source with a `current_limit` the warning
-    /// says how to feed the circuit, and `data` includes `"limited": true`.
+    /// says what the current means for the supply, and `data.supply` is `"at_limit"` when the
+    /// source gives all it can and its voltage falls, `"holds"` when it still holds its voltage,
+    /// and `"pushed_back"` when another supply drives the current into it.
     ///
     /// `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample`
     /// and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the
@@ -3304,9 +3306,50 @@ pub struct Excursion {
     /// True when the sheet states no absolute maximum and `limit` is the largest load the sheet
     /// characterizes (such as a primary alkaline battery's plotted test drains).
     pub characterized: bool,
-    /// True for the current of a `voltage_source` with a `current_limit`, a supply such as a USB
-    /// port that holds its current and not its voltage. The message then says what to do.
-    pub limited: bool,
+    /// What the peak does to a `voltage_source` with a `current_limit`, such as a USB port. The
+    /// message then says it. `None` for any other quantity.
+    pub supply: Option<SupplyLoad>,
+}
+
+/// What a current over its rating does to the supply it is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupplyLoad {
+    /// It gives all it can, and its voltage falls.
+    AtLimit,
+    /// It still holds its voltage.
+    Holds,
+    /// Another supply drives the current into it.
+    PushedBack,
+}
+
+impl SupplyLoad {
+    const ALL: [SupplyLoad; 3] = [Self::AtLimit, Self::Holds, Self::PushedBack];
+
+    /// Its text in `data.supply`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AtLimit => "at_limit",
+            Self::Holds => "holds",
+            Self::PushedBack => "pushed_back",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<SupplyLoad> {
+        Self::ALL.into_iter().find(|load| load.as_str() == text)
+    }
+
+    /// What a rating message ends with.
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::AtLimit => {
+                "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds"
+            }
+            Self::Holds => "; this port still holds its voltage, but others may switch off",
+            Self::PushedBack => {
+                "; another supply pushes this current back into the port. Use one supply at a time"
+            }
+        }
+    }
 }
 
 /// One pin outside its rated voltage window, merged over the whole run. Volts are over the
@@ -5642,10 +5685,8 @@ impl Diagnostic {
                 {
                     map.insert("characterized".into(), serde_json::json!(true));
                 }
-                if excursion.limited
-                    && let Some(map) = data.as_object_mut()
-                {
-                    map.insert("limited".into(), serde_json::json!(true));
+                if let Some(supply) = excursion.supply {
+                    data["supply"] = serde_json::json!(supply.as_str());
                 }
                 data
             }
@@ -5803,9 +5844,6 @@ pub(crate) fn number_text(value: f64) -> String {
     }
 }
 
-/// What a rating message of a [`limited`](Excursion::limited) supply ends with.
-pub const LIMITED_SUPPLY: &str = "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds";
-
 fn over_rating(
     excursion: &Excursion,
     unit: &str,
@@ -5821,7 +5859,7 @@ fn over_rating(
         sample,
         held_ps,
         characterized,
-        limited,
+        supply,
         ..
     } = excursion;
     let quantity = namer(quantity);
@@ -5831,7 +5869,7 @@ fn over_rating(
     } else {
         format!("over its {} rating", value(*limit))
     };
-    let advice = if *limited { LIMITED_SUPPLY } else { "" };
+    let advice = supply.map_or("", SupplyLoad::advice);
     let rating = format!("{bound}{}{advice}", for_time(time, *over_ps));
     match (basis, held_ps) {
         (_, Some(held)) => format!(

@@ -4,7 +4,7 @@ use orbe_model::Time;
 use serde::Deserialize;
 
 use crate::chip::{sigmoid, softplus};
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, SupplyLoad};
 use crate::element::{Observed, OwnedCapacitor, OwnedInductor, TWO_PIN, Update};
 use crate::mna::{Probe, Stamp, Unknowns};
 use crate::name::Quantity;
@@ -65,6 +65,18 @@ impl VoltageSource {
             rs * i - slope * knee * softplus(over),
             rs + slope * sigmoid(over),
         )
+    }
+}
+
+/// What the current `i` into `p` does to a source with `limit`. Three knees under the limit its
+/// voltage has fallen by 0.5% of 5 V, and from there it falls fast.
+pub(crate) fn supply_load(limit: f64, i: f64) -> SupplyLoad {
+    if i > 0.0 {
+        SupplyLoad::PushedBack
+    } else if -i < limit * (1.0 - 3.0 * LIMIT_KNEE) {
+        SupplyLoad::Holds
+    } else {
+        SupplyLoad::AtLimit
     }
 }
 

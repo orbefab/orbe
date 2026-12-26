@@ -53,6 +53,20 @@ fn nano(usb: bool, parts: &str, wires: &str) -> TempDir {
     dir
 }
 
+/// The build of [`nano`] with an Uno in the Nano's place.
+fn uno(usb: bool, parts: &str, wires: &str) -> TempDir {
+    let dir = nano(usb, parts, wires);
+    for file in ["scene.jsonc", "tests/a.test"] {
+        let path = dir.path().join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        let text = text
+            .replace("cable-mini-b", "cable-b")
+            .replace("nano", "uno");
+        fs::write(&path, text).unwrap();
+    }
+    dir
+}
+
 /// Each problem `orbe test` lists, by its code and message.
 fn problems(dir: &TempDir) -> Vec<String> {
     let run = orbe(dir.path(), &["test"]);
@@ -538,6 +552,37 @@ fn an_overloaded_usb_port_says_how_to_feed_the_load() {
         .unwrap_or_else(|| panic!("{found:#?}"));
     let advice = "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds";
     assert!(port.ends_with(advice), "{port}");
+}
+
+/// At 650 mA the port still holds its voltage. 9 V on an Uno's 5V pushes current back into it.
+#[test]
+fn a_usb_port_says_what_the_current_over_its_rating_does() {
+    let load = nano(
+        true,
+        r#", "r": { "type": "resistor-axial", "resistance": "7.5" }"#,
+        r#"["nano.5V", "r.a"], ["r.b", "nano.GND"]"#,
+    );
+    let jack = uno(
+        true,
+        r#", "jack": { "type": "barrel-jack-dc21", "voltage": 9 }"#,
+        r#"["jack.center", "nano.5V"], ["jack.sleeve", "nano.GND"]"#,
+    );
+    for (dir, advice) in [
+        (
+            load,
+            "; this port still holds its voltage, but others may switch off",
+        ),
+        (
+            jack,
+            "; another supply pushes this current back into the port. Use one supply at a time",
+        ),
+    ] {
+        let found = problems(&dir);
+        let port = (found.iter())
+            .find(|line| line.starts_with("rating.current: usb.host.i"))
+            .unwrap_or_else(|| panic!("{found:#?}"));
+        assert!(port.ends_with(advice), "{port}");
+    }
 }
 
 /// An op-amp's unused half with its inputs open is said, and the circuit still runs.
