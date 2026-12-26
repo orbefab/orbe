@@ -6,7 +6,6 @@
 use super::Core;
 use super::decode::Op;
 use super::execute::{C, H, I, N, Ptr, S, T, Update, V, Z};
-use crate::bus::Bus;
 
 /// How many instructions it looks ahead. `digitalRead` masks in the next one, and a library that
 /// loads two ports before it masks either in the next dozen.
@@ -15,19 +14,15 @@ const LOOK_AHEAD: usize = 64;
 /// Every bit, the answer where the look ahead does not settle it.
 const ALL: u8 = 0xFF;
 
-/// The data addresses of the stack pointer and `SREG`, I/O addresses `0x3D` to `0x3F` in the
-/// instruction set.
-const SPL: u16 = 0x005D;
-const SPH: u16 = 0x005E;
+/// The data address of `SREG`, I/O address `0x3F` in the instruction set.
 const SREG: u16 = 0x005F;
 
 impl Core {
     /// The bits of `byte`, which the instruction at the program counter loads from `addr`, that
     /// the ones after it test or mask out of it. None when that instruction does not load `addr`.
     /// Every bit when an instruction uses the byte whole or stores it, when the byte lasts past
-    /// the look ahead, when its mask is not known, and when nothing uses it. A byte a function
-    /// leaves in a register at its return is followed into the caller, until that writes over it.
-    /// `memory` gives a byte of RAM, and `None` for an address whose byte can move with time.
+    /// the look ahead, when its mask is not known, and when nothing uses it. `memory` gives a byte
+    /// of RAM, and `None` for an address whose byte can move with time.
     pub fn keeps(&self, addr: u16, byte: u8, memory: impl Fn(u16) -> Option<u8>) -> u8 {
         let mut core = self.clone();
         let (d, update) = match self.op(self.pc) {
@@ -49,23 +44,18 @@ impl Core {
         // The registers and flags that depend on a byte the look ahead does not know.
         let (mut unknown, mut unknown_flags) = (0, 0);
         let mut kept = None;
-        let mut ahead = Ahead {
-            memory,
-            written: Vec::new(),
-            blind: false,
-            flags_held: false,
-            lost: false,
-        };
         for _ in 0..LOOK_AHEAD {
             if held == 0 && held_flags == 0 {
                 break;
             }
             let pc = core.pc;
             let op = core.op(pc);
+            // Compiled code passes no flag through a store, a call or a return, so those end the
+            // look ahead too.
             let Some(uses) = op.uses() else { break };
             let has = |d: u8| held & bit(d) != 0;
-            let blind = uses.reads & unknown != 0 || uses.tests & unknown_flags != 0;
-            // An op that goes on at, loads from or stores at a place its operands give.
+            let mut blind = uses.reads & unknown != 0 || uses.tests & unknown_flags != 0;
+            // An op that goes on at, or loads from, a place its operands give.
             let steers = matches!(
                 op,
                 Op::Brbs { .. }
@@ -76,11 +66,8 @@ impl Core {
                     | Op::Sbrc { .. }
                     | Op::Sbrs { .. }
                     | Op::Ijmp
-                    | Op::Icall
                     | Op::Ld { .. }
                     | Op::Ldd { .. }
-                    | Op::St { .. }
-                    | Op::Std { .. }
             );
             if uses.tests & held_flags != 0 || blind && steers {
                 return ALL;
@@ -107,25 +94,42 @@ impl Core {
             if let Some(bits) = keeps {
                 kept = Some(kept.unwrap_or(0) | bits);
             }
-            (ahead.blind, ahead.flags_held) = (blind, held_flags != 0);
-            core.execute_op(&mut ahead, pc, op);
-            // A return to an address it does not know.
-            if ahead.lost || ahead.blind && matches!(op, Op::Ret) {
-                return ALL;
+            let from = match op {
+                Op::In { d, addr } | Op::Lds { d, addr } => Some((d, addr, None)),
+                Op::Ldd { d, ptr, q } => Some((d, core.ptr_val(ptr).wrapping_add(q.into()), None)),
+                Op::Ld { d, ptr, update } => {
+                    let addr = core.ptr_addr(ptr, update);
+                    Some((d, addr, (update == Update::Post).then_some(ptr)))
+                }
+                _ => None,
+            };
+            match (from, op) {
+                (Some((d, addr, post)), _) => {
+                    let byte = match addr {
+                        0..=0x1F if has(addr as u8) => return ALL,
+                        0..=0x1F if unknown & bit(addr as u8) != 0 => None,
+                        0..=0x1F => Some(core.at(addr as u8)),
+                        SREG if held_flags != 0 => return ALL,
+                        _ => memory(addr),
+                    };
+                    blind = byte.is_none();
+                    core.take(d, byte.unwrap_or(0), post);
+                }
+                (None, Op::Sei) => {
+                    core.sreg |= I;
+                    core.finish(pc.wrapping_add(1), 1);
+                }
+                (None, _) => core.execute_free(pc, op),
             }
             held = held & !uses.writes | copy;
             unknown &= !uses.writes;
             unknown_flags &= !uses.sets;
-            if ahead.blind {
+            if blind {
                 unknown |= uses.writes;
                 unknown_flags |= uses.sets;
             }
         }
-        if held == 0 && held_flags == 0 {
-            kept.unwrap_or(ALL)
-        } else {
-            ALL
-        }
+        if held == 0 { kept.unwrap_or(ALL) } else { ALL }
     }
 
     /// Ends the load at the program counter with `byte` in `d`, and moves `post` one on.
@@ -136,79 +140,6 @@ impl Core {
             self.set_ptr(ptr, self.ptr_val(ptr).wrapping_add(1));
         }
         self.finish(self.pc.wrapping_add(words.into()), 0);
-    }
-}
-
-/// The data space the look ahead runs on: RAM with what the ops ahead wrote over it.
-struct Ahead<M> {
-    memory: M,
-    /// Each byte of RAM an op wrote, oldest first, `None` where it is not known.
-    written: Vec<(u16, Option<u8>)>,
-    /// The op takes a byte that is not known.
-    blind: bool,
-    /// A flag depends on the byte the look ahead follows.
-    flags_held: bool,
-    /// The op did something the look ahead does not follow.
-    lost: bool,
-}
-
-impl<M: Fn(u16) -> Option<u8>> Bus for Ahead<M> {
-    fn load(&mut self, core: &Core, addr: u16) -> u8 {
-        let byte = match addr {
-            SPL => Some(core.sp as u8),
-            SPH => Some((core.sp >> 8) as u8),
-            _ => (self.memory)(addr).and_then(|byte| {
-                let written = self.written.iter().rev().find(|(at, _)| *at == addr);
-                written.map_or(Some(byte), |&(_, byte)| byte)
-            }),
-        };
-        // The register file has addresses too.
-        self.lost |= addr < 0x20 || addr == SREG && self.flags_held;
-        self.blind |= byte.is_none();
-        byte.unwrap_or(0)
-    }
-
-    fn store(&mut self, core: &mut Core, addr: u16, value: u8, _: u64) {
-        match addr {
-            0..=0x1F => self.lost = true,
-            SPL | SPH if self.blind => self.lost = true,
-            SPL => core.set_sp_lo(value),
-            SPH => core.set_sp_hi(value),
-            SREG => core.sreg = value,
-            _ if (self.memory)(addr).is_some() => {
-                self.written.push((addr, (!self.blind).then_some(value)));
-            }
-            _ => {}
-        }
-    }
-
-    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
-        self.lost |= addr <= SREG;
-        self.store(core, addr, value, cycles);
-    }
-
-    fn peek(&self, _: &Core, _: u16) -> u8 {
-        0
-    }
-
-    fn steady(&self, _: u16) -> bool {
-        false
-    }
-
-    fn store_idle(&self, _: &Core, _: u16, _: u8) -> bool {
-        false
-    }
-
-    fn write_bit(&mut self, _: &mut Core, _: u16, _: u8, _: bool) {}
-
-    fn sleep(&mut self) -> bool {
-        false
-    }
-
-    fn watchdog_reset_timer(&mut self) {}
-
-    fn take_stall(&mut self) -> u8 {
-        0
     }
 }
 
@@ -233,8 +164,8 @@ struct Uses {
 }
 
 impl Op {
-    /// `None` for an op the look ahead does not follow: a return from an interrupt, a skip on an
-    /// I/O bit and the ones that act on the whole core.
+    /// `None` for an op the look ahead does not follow: a store, a call, a return and the ones
+    /// that act on the whole core.
     fn uses(self) -> Option<Uses> {
         const LOGIC: u8 = S | V | N | Z;
         const SHIFT: u8 = LOGIC | C;
@@ -243,27 +174,14 @@ impl Op {
         let two = |d: u8, r: u8| one(d) | one(r);
         let pair = |lo: u8| 3u32 << (lo & 31);
         let (reads, writes, tests, sets) = match self {
-            Op::Nop
-            | Op::Rjmp(_)
-            | Op::Jmp(_)
-            | Op::Rcall(_)
-            | Op::Call(_)
-            | Op::SpinCall { .. }
-            | Op::Ret
-            | Op::Sbi { .. }
-            | Op::Cbi { .. } => (0, 0, 0, 0),
+            Op::Nop | Op::Rjmp(_) | Op::Jmp(_) => (0, 0, 0, 0),
             Op::Brbs { s, .. } | Op::Brbc { s, .. } => (0, 0, 1 << s, 0),
             Op::Countdown(_) => (0, 0, Z, 0),
             Op::IdleLoop(idle) => (0, 0, 1 << idle.s, 0),
             Op::Bset(s) | Op::Bclr(s) => (0, 0, 0, 1 << s),
             Op::Sei => (0, 0, 0, I),
-            Op::Ijmp | Op::Icall => (Ptr::Z.bits(), 0, 0, 0),
-            Op::Out { r, addr } | Op::Sts { r, addr } => {
-                (one(r), 0, 0, if addr == SREG { ALL } else { 0 })
-            }
-            Op::Push(r) => (one(r), 0, 0, 0),
-            Op::St { r, ptr, .. } | Op::Std { r, ptr, .. } => (one(r) | ptr.bits(), 0, 0, 0),
-            Op::Ldi(d, _) | Op::In { d, .. } | Op::Lds { d, .. } | Op::Pop(d) => (0, one(d), 0, 0),
+            Op::Ijmp => (Ptr::Z.bits(), 0, 0, 0),
+            Op::Ldi(d, _) | Op::In { d, .. } | Op::Lds { d, .. } => (0, one(d), 0, 0),
             Op::Ld { d, ptr, .. } | Op::Ldd { d, ptr, .. } => (ptr.bits(), one(d), 0, 0),
             Op::Lpm { d, .. } => (Ptr::Z.bits(), one(d), 0, 0),
             Op::Mov(d, r) => (one(r), one(d), 0, 0),
