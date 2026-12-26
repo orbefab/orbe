@@ -1215,10 +1215,15 @@ fn pin_ref(netlist: &Netlist, part: PartId, pin: usize) -> Ref {
     )
 }
 
-/// Indexed by `NetId::index()`. True for ground, DC voltage-source pins, and linear regulator
-/// output and ground pins, the rails a line's resistors cannot move.
+/// Ohm, the most series resistance between a steady source and a rail it still sets, such as an
+/// Uno's 5V behind its USB fuse and switch, 0.28 ohm.
+const FEED_OHMS: f64 = 1.0;
+
+/// Indexed by `NetId::index()`. True for ground, DC voltage-source pins, linear regulator
+/// output and ground pins, and a net a grounded source feeds through at most [`FEED_OHMS`], the
+/// rails a line's resistors cannot move.
 fn fixed_rails(netlist: &Netlist) -> Vec<bool> {
-    let mut fixed_rails = vec![false; netlist.nets().len()];
+    let mut fixed_rails: Vec<bool> = fed(netlist).iter().map(Option::is_some).collect();
     fixed_rails[NetId::GROUND.index()] = true;
     for (_, part) in netlist.parts() {
         match &part.model {
@@ -1237,6 +1242,49 @@ fn fixed_rails(netlist: &Netlist) -> Vec<bool> {
         }
     }
     fixed_rails
+}
+
+/// Indexed by `NetId::index()`. The volts and the series ohms of each net a steady grounded
+/// voltage source holds, itself or through resistors that add up to at most [`FEED_OHMS`].
+fn fed(netlist: &Netlist) -> Vec<Option<(f64, f64)>> {
+    let mut fed = vec![None; netlist.nets().len()];
+    for (_, part) in netlist.parts() {
+        if let Model::VoltageSource(source) = &part.model
+            && source.pins[1] == NetId::GROUND
+            && source.series_resistance.is_none()
+            && let Some(steps) = source.voltage.as_steps()
+            && steps.events().is_empty()
+        {
+            fed[source.pins[0].index()] = Some((steps.initial().si.get(), 0.0));
+        }
+    }
+    // Each pass reaches one resistor further, so it ends once no net's path gets shorter.
+    loop {
+        let mut moved = false;
+        for (_, part) in netlist.parts() {
+            let Model::Resistor(resistor) = &part.model else {
+                continue;
+            };
+            let Some(ohms) = resistor.resistance.fixed() else {
+                continue;
+            };
+            let [a, b] = resistor.pins;
+            for (from, to) in [(a, b), (b, a)] {
+                let Some((volts, before)) = fed[from.index()] else {
+                    continue;
+                };
+                let total = before + ohms.si.get();
+                let nearer = fed[to.index()].is_none_or(|(_, now)| total < now);
+                if to != NetId::GROUND && total <= FEED_OHMS && nearer {
+                    fed[to.index()] = Some((volts, total));
+                    moved = true;
+                }
+            }
+        }
+        if !moved {
+            return fed;
+        }
+    }
 }
 
 /// Ohm, the most a resistor may have and still carry a supply, such as a battery's 1.7 ohm. A
@@ -1291,6 +1339,7 @@ fn supplied(netlist: &Netlist) -> Vec<bool> {
 /// chip that decides before the run whether its records reach their takers.
 pub(crate) struct NetLines {
     fixed_rails: Vec<bool>,
+    fed: Vec<Option<(f64, f64)>>,
     supplied: Vec<bool>,
     line_of: Vec<usize>,
     lines: Vec<Vec<NetId>>,
@@ -1302,6 +1351,7 @@ impl NetLines {
         let (line_of, lines) = lines(netlist, &fixed_rails);
         NetLines {
             fixed_rails,
+            fed: fed(netlist),
             supplied: supplied(netlist),
             line_of,
             lines,
@@ -1311,6 +1361,11 @@ impl NetLines {
     /// Whether `net` is a rail a line's resistors cannot move.
     pub(crate) fn fixed(&self, net: NetId) -> bool {
         self.fixed_rails[net.index()]
+    }
+
+    /// Volt, the set voltage of the source that feeds `net` through at most [`FEED_OHMS`].
+    pub(crate) fn fed_volts(&self, net: NetId) -> Option<f64> {
+        self.fed[net.index()].map(|(volts, _)| volts)
     }
 
     /// Whether a steady source supplies `net`, as [`supplied`] says.

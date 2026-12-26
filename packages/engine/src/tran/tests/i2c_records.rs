@@ -126,6 +126,21 @@ fn pull_ups_past_or_near_a_pins_ceiling_keep_the_bus_on_its_edges() {
     assert!(!on(5.0));
 }
 
+/// An Uno's 5 V rail sits behind its USB fuse and switch, 0.28 ohm from the host's source. The
+/// source sets it, so its pull-ups arm the bus as a Nano's do. One behind 10 ohm keeps its edges.
+#[test]
+fn a_rail_behind_a_fuse_and_a_switch_arms_the_bus() {
+    let behind = |fuse: f64, switch: f64| {
+        let feed = [
+            resistor("fuse", "vcc", "vp", fuse),
+            resistor("switch", "vp", "v33", switch),
+        ];
+        armed(&bus_on("v33", "v33", 2200.0, &feed, TWI_ON))
+    };
+    assert!(behind(0.15, 0.1286));
+    assert!(!behind(0.15, 10.0));
+}
+
 /// A module's pull-ups go to its own 3.3 V regulator. They arm the bus where a source feeds the
 /// regulator, also through a diode or a battery's 1.7 ohm. With its supply pin open, or behind a
 /// button, the pull-ups alone hold the module up and each low pulls it down, so the bus keeps
