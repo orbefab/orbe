@@ -366,7 +366,7 @@ impl Device {
             Device::ExtInt(ext) => ext.write(reg, value, mux, ctx, cycle),
             Device::Timer(timer) => timer.write(reg, value, ctx, mux, at, clock),
             Device::Usart(usart) => usart.write(reg, value, mux, ctx, cycle),
-            Device::Spi(spi) => spi.write(reg, value, mux, ctx, cycle),
+            Device::Spi(spi) => spi.write(reg, value, ctx, cycle),
             Device::Twi(twi) => twi.write(reg, value, mux, ctx, cycle),
             Device::Adc(adc) => adc.write(reg, value, mux, ctx, cycle),
             Device::Acmp(acmp) => acmp.write(reg, value, mux, ctx, cycle),
