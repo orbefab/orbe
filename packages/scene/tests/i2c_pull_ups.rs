@@ -246,3 +246,49 @@ fn an_esp32s3_keeps_its_edges_where_nothing_is_wired_to_the_modules_supply() {
     let scene = scene.replace(wire, button).replace(r#""parts": {"#, part);
     assert!(runs_as_records(scene));
 }
+
+/// The `nano-oled` Block with an Uno in the Nano's place. Its 5 V sits behind its USB fuse and
+/// switch, and its bus runs as records as the Nano's does. The display comes up with its `VCC`
+/// wired and stays off with the wire missing or an open button in it.
+#[test]
+fn an_uno_runs_its_bus_as_records_and_an_unfed_module_stays_off() {
+    let path = common::repo().join("blocks/nano-oled/scene.jsonc");
+    let mut uno = std::fs::read_to_string(&path).unwrap();
+    for (nano, uno_has) in [
+        ("nano-board", "uno-board"),
+        ("usb-cable-mini-b", "usb-cable-b"),
+        (
+            r#"{ "on": { "D13": "bb.d1" } }"#,
+            r#"{ "at": [-110, 0, 0] }"#,
+        ),
+        (r#""bb.b14""#, r#""nano.GND""#),
+        (r#""bb.b12""#, r#""nano.5V""#),
+        (r#""bb.b9""#, r#""nano.A5""#),
+        (r#""bb.b8""#, r#""nano.A4""#),
+    ] {
+        assert!(uno.contains(nano), "{nano}");
+        uno = uno.replace(nano, uno_has);
+    }
+    let wire = r#"["nano.5V", "bb.b21"],"#;
+    let button = uno
+        .replace(wire, r#"["nano.5V", "k.a"], ["k.b", "bb.b21"],"#)
+        .replacen(
+            r#""parts": {"#,
+            r#""parts": { "k": { "type": "tactile-switch-6mm" },"#,
+            1,
+        );
+    for (scene, comes_up) in [
+        (uno.clone(), true),
+        (uno.replace(wire, ""), false),
+        (button, false),
+    ] {
+        let files = Files::over_disk([(&path, scene.into_bytes().into())]);
+        let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
+        let netlist = parse_with(read.json.as_bytes(), &read.blobs).unwrap();
+        assert!(armed(&netlist));
+        let mut session = Session::open(netlist).unwrap_or_else(|e| panic!("{e:?}"));
+        session.advance_to(Time::from_ps(290_000_000_000));
+        let (volts, lit) = shows(&session);
+        assert_eq!((volts > 3.0, lit), (comes_up, comes_up), "{volts} V");
+    }
+}

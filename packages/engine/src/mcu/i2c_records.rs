@@ -347,7 +347,7 @@ fn bus_qualifies(
         // each output's own pull-up to its chip's supply, such as the ATmega328P's that
         // `Wire.begin()` turns on.
         let to_rail = siemens;
-        let mut amps = rail_volts(netlist, rail?)? * siemens;
+        let mut amps = rail_volts(netlist, lines, rail?)? * siemens;
         let mut on: Vec<(&Output, f64)> = Vec::new();
         // Each output on the line, the master's one pad and the targets' own.
         let mut mine = 0;
@@ -363,7 +363,7 @@ fn bus_qualifies(
                     (weak, strong) => weak.or(strong),
                 };
                 if let Some(ohms) = strongest {
-                    amps += rail_volts(netlist, output.vcc)? / ohms;
+                    amps += rail_volts(netlist, lines, output.vcc)? / ohms;
                     siemens += 1.0 / ohms;
                 }
                 on.push((output, other.core.weakest(output.low.resistance)));
@@ -400,7 +400,7 @@ fn bus_qualifies(
                     None => continue,
                     Some(Ceiling::Fixed(limit)) => limit * (1.0 - NEAR),
                     Some(Ceiling::OverSupply(margin)) => {
-                        rail_volts(netlist, ratings.vcc.1)? + margin * (1.0 - NEAR)
+                        rail_volts(netlist, lines, ratings.vcc.1)? + margin * (1.0 - NEAR)
                     }
                 };
                 if volts > ceiling {
@@ -413,9 +413,10 @@ fn bus_qualifies(
 }
 
 /// Volt, the set voltage of fixed rail `net` over ground, a steady voltage source's or a
-/// linear regulator's output. `None` for any other rail.
-fn rail_volts(netlist: &Netlist, net: NetId) -> Option<f64> {
-    netlist.parts().find_map(|(_, part)| match &part.model {
+/// linear regulator's output, or a net such a source feeds through a board's fuse and switch.
+/// `None` for any other rail.
+fn rail_volts(netlist: &Netlist, lines: &NetLines, net: NetId) -> Option<f64> {
+    let own = netlist.parts().find_map(|(_, part)| match &part.model {
         Model::VoltageSource(source)
             if source.pins == [net, NetId::GROUND]
                 && source
@@ -431,5 +432,6 @@ fn rail_volts(netlist: &Netlist, net: NetId) -> Option<f64> {
             Some(regulator.output_voltage.si.get())
         }
         _ => None,
-    })
+    });
+    own.or_else(|| lines.fed_volts(net))
 }

@@ -121,6 +121,18 @@ fn pull_ups_past_or_near_a_pins_ceiling_keep_the_bus_on_its_edges() {
     assert!(!on(5.0));
 }
 
+/// An Uno's 5 V rail sits behind its USB fuse and switch, 0.28 ohm from the host's source. The
+/// source sets it, so its pull-ups arm the bus as a Nano's do. One behind 10 ohm keeps its edges.
+#[test]
+fn a_rail_a_source_feeds_through_little_resistance_arms_the_bus() {
+    let behind = |ohms: f64| {
+        let feed = [resistor("feed", "vcc", "v33", ohms)];
+        armed(&bus_on("v33", "v33", 2200.0, &feed, TWI_ON))
+    };
+    assert!(behind(0.28));
+    assert!(!behind(10.0));
+}
+
 /// The coverage list names a bus the build armed, while a reading's note and a wait for a level
 /// follow whether the TWI drives the pins now: a sketch that leaves the TWI off uses `PC4` and
 /// `PC5` as plain pins, which move as ever, and `PC4` toggles as an output.
