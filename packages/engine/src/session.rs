@@ -590,6 +590,11 @@ impl Probe<'_> {
         self.interpolated
     }
 
+    /// The integral of the column [`Self::get`] reads. `None` where `get` is.
+    pub fn integral(&self, column: &Ref) -> Option<f64> {
+        self.columns.index(column).map(|k| self.integrals[k])
+    }
+
     /// The integral of each column from t = 0 to `at`, in the column's unit times picoseconds,
     /// in `refs` order.
     pub fn integrals(&self) -> &[f64] {
