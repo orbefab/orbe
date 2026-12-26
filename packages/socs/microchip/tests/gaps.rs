@@ -623,6 +623,143 @@ fn a_stack_full_to_the_last_byte_of_ram_is_not_noted() {
     assert_eq!((cpu.stack_overflow(), cpu.reg(17)), (None, 1));
 }
 
+/// avr-libc's start-up code for a sketch whose variables end at `end`, then `main` at word
+/// [`SKETCH_MAIN`]: the stack pointer to RAMEND, the loop that clears `.bss`, and the call.
+fn sketch(end: u16, main: &[u16]) -> Vec<u16> {
+    let [lo, hi] = end.to_le_bytes().map(u16::from);
+    let mut words = vec![
+        0x940C, // jmp 2
+        2,
+        ldi(28, 0xFF),
+        ldi(29, 0x08),
+        out(29, SPH_IO),
+        out(28, SPL_IO),
+        ldi(18, hi),
+        ldi(26, 0x00),
+        ldi(27, 0x01),
+        0xC001, // rjmp to the compare
+        0x921D, // st X+, r1
+        imm(0x3000, 26, lo),
+        0x07B2, // cpc r27, r18
+        0xF7E1, // brne to the store
+        0x940E, // call main
+        SKETCH_MAIN,
+        0x940C, // jmp to itself
+        16,
+    ];
+    assert_eq!(words.len(), usize::from(SKETCH_MAIN));
+    words.extend(main);
+    words
+}
+
+const SKETCH_MAIN: u16 = 18;
+
+/// A `main` with a frame of `bytes` bytes as avr-gcc opens one, and a push under it. `main`
+/// runs with the stack pointer at `0x08FD`, so the push stores at `0x08FD - bytes`.
+fn framed(bytes: u16) -> Vec<u16> {
+    let [lo, hi] = bytes.to_le_bytes().map(u16::from);
+    vec![
+        in_io(28, SPL_IO),
+        in_io(29, SPH_IO),
+        imm(0x5000, 28, lo),
+        imm(0x4000, 29, hi),
+        in_io(0, SREG_IO),
+        CLI,
+        out(29, SPH_IO),
+        out(0, SREG_IO),
+        out(28, SPL_IO),
+        push(16),
+        ldi(17, 1),
+        spin(),
+    ]
+}
+
+/// The first store the stack makes over the sketch's variables, in a run as in a stepped core.
+fn overwritten(words: &[u16]) -> Option<StackOverflow> {
+    let mut run = watched(&|cpu| cpu.load_words(words));
+    let mut stepped = watched(&|cpu| cpu.load_words(words));
+    run.run_until(20_000);
+    step_until(&mut stepped, 20_000);
+    assert_eq!(run.data_overwritten(), stepped.data_overwritten());
+    assert_eq!(seen(&mut run), seen(&mut stepped));
+    assert_eq!((run.stack_overflow(), run.reg(17)), (None, 1));
+    run.data_overwritten()
+}
+
+/// The sketch's variables end at `0x0300`. A push at `0x02FF` overwrites the last one, and a
+/// push at `0x0300` is as close as a stack comes without a word.
+#[test]
+fn a_push_over_the_sketchs_variables_is_noted_and_one_beside_them_is_not() {
+    let noted = overwritten(&sketch(0x0300, &framed(0x08FD - 0x02FF))).unwrap();
+    assert_eq!((noted.pc, noted.sp), (SKETCH_MAIN + 9, 0x02FF));
+    assert_eq!(overwritten(&sketch(0x0300, &framed(0x08FD - 0x0300))), None);
+}
+
+/// A program that loads its stack pointer from memory, as an RTOS does to switch tasks, may
+/// keep a stack in a variable, so its pushes there overwrite nothing.
+#[test]
+fn a_stack_a_program_keeps_in_a_variable_is_not_noted() {
+    let mut main = vec![ldi(16, 0x80)];
+    main.extend(sts(16, 0x0100));
+    main.push(ldi(16, 0x02));
+    main.extend(sts(16, 0x0101));
+    main.extend([
+        ldi(26, 0x00),
+        ldi(27, 0x01),
+        0x91CD, // ld r28, X+
+        out(28, SPL_IO),
+        0x91DD, // ld r29, X+
+        out(29, SPH_IO),
+        push(16),
+        ldi(17, 1),
+        spin(),
+    ]);
+    assert_eq!(overwritten(&sketch(0x0300, &main)), None);
+}
+
+/// A stack that runs over the variables and on under SRAM is one fault, told as that alone.
+#[test]
+fn a_stack_that_goes_on_under_sram_is_told_once() {
+    let words = |bytes| {
+        let mut main = framed(bytes);
+        // A push over the variables, then a loop of pushes that ends under `0x0100`.
+        main.truncate(10);
+        main.extend([ldi(17, 0x60), push(16), 0x951A, 0xF7E9, spin()]);
+        sketch(0x0300, &main)
+    };
+    let told = |bytes| {
+        let image: Vec<u8> = (words(bytes).iter())
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        let fuses = FuseBytes {
+            low: 0xFF,
+            high: 0xDE,
+            extended: 0xFD,
+        };
+        let mut bridge = Bridge::new(16_000_000, fuses, Bootloader::None, &image);
+        bridge.power_on();
+        let limit = Time::from_ps(100_000_000_000);
+        while bridge.run_until(limit).is_some() {}
+        bridge.notes(limit)
+    };
+    let over_data = told(0x08FD - 0x02F0);
+    assert!(
+        matches!(
+            over_data[..],
+            [(_, Note::DataOverwritten { sp: 0x02F0, .. })]
+        ),
+        "{over_data:?}"
+    );
+    let under_sram = told(0x08FD - 0x0130);
+    assert!(
+        matches!(
+            under_sram[..],
+            [(_, Note::StackOverflow { sp: 0x00FF, .. })]
+        ),
+        "{under_sram:?}"
+    );
+}
+
 /// §8.3: data memory ends at RAMEND, `0x08FF`. A load or store past it reaches no memory the
 /// datasheet names, so the chip stops there rather than read a quiet 0.
 #[test]

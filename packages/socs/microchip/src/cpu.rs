@@ -425,6 +425,7 @@ fn merged_status(kind: ResetKind, old: u8) -> u8 {
 impl Cpu {
     pub fn load_words(&mut self, words: &[u16]) {
         self.core.load_words(words);
+        self.watch_loaded();
     }
 
     /// Little-endian program image. A trailing odd byte is padded with zero.
@@ -434,6 +435,14 @@ impl Cpu {
             .map(|pair| u16::from_le_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]))
             .collect();
         self.core.set_flash(words);
+        self.watch_loaded();
+    }
+
+    /// The checks a host turned on before it loaded the program watch this one's variables.
+    fn watch_loaded(&mut self) {
+        if self.bus.gaps().on {
+            self.watch_gaps();
+        }
     }
 
     pub fn reg(&self, index: u8) -> u8 {
@@ -482,7 +491,7 @@ impl Cpu {
     /// instruction or setting, which [`Self::refusal`] gives, and lists in [`Self::noted`] the
     /// registers it keeps without running. A reset keeps it on.
     pub fn watch_gaps(&mut self) {
-        self.bus.watch_gaps();
+        self.bus.watch_gaps(self.core.data_end());
     }
 
     /// What stopped the chip: an instruction or a setting the model does not run. A run ends
@@ -495,7 +504,12 @@ impl Cpu {
 
     /// The first store with the stack run out of SRAM, which an in-run reset keeps.
     pub fn stack_overflow(&self) -> Option<StackOverflow> {
-        self.bus.gaps().stack_overflow
+        self.bus.gaps().stack.sram
+    }
+
+    /// The first store the stack made over the sketch's variables, which an in-run reset keeps.
+    pub fn data_overwritten(&self) -> Option<StackOverflow> {
+        self.bus.gaps().stack.data
     }
 
     /// The registers the firmware reached that the model keeps without running, each once, in

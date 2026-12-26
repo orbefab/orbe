@@ -231,5 +231,12 @@ pub(crate) fn note(
             pc: pc.pc,
             symbol: symbol(pc.pc),
         },
+        Note::DataOverwritten { sp, pc } => Diagnostic::ChipDataOverwritten {
+            part,
+            at,
+            sp,
+            pc: pc.pc,
+            symbol: symbol(pc.pc),
+        },
     }
 }

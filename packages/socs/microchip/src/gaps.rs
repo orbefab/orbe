@@ -93,9 +93,9 @@ pub struct Noted {
     pub write: bool,
 }
 
-/// The first push, or store through a pointer, into a stack under SRAM, in the registers and
-/// I/O space below `0x0100`. The stack ran out of RAM, which the sketch's build leaves to the
-/// maker. The chip runs on, as it does, and the pushes overwrite the I/O registers.
+/// The first push, or store through a pointer, into a stack that ran out of RAM, which the
+/// sketch's build leaves to the maker. It is over the sketch's own variables, or under SRAM, in
+/// the registers and I/O space below `0x0100`. The chip runs on, as it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StackOverflow {
     /// The oscillator cycle from power-on.
@@ -106,6 +106,18 @@ pub struct StackOverflow {
     pub sp: u16,
 }
 
+/// What the stack has run into so far: the sketch's variables, then the registers under SRAM.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct StackRoom {
+    /// A push, or a store through a pointer into the stack, under this address is one to note.
+    /// It is 0 with nothing left to note.
+    pub floor: u16,
+    /// The first such store over the sketch's variables.
+    pub data: Option<StackOverflow>,
+    /// The first such store under SRAM.
+    pub sram: Option<StackOverflow>,
+}
+
 /// What a run noted and the refusal that stopped it, which an in-run reset keeps, and the
 /// state a check needs from one access to the next, which it does not.
 #[derive(Clone, Debug, Default)]
@@ -114,7 +126,7 @@ pub(crate) struct Gaps {
     pub on: bool,
     pub noted: Vec<Noted>,
     seen: u8,
-    pub stack_overflow: Option<StackOverflow>,
+    pub stack: StackRoom,
     pub refusal: Option<Refusal>,
     /// A load of `ACSR` while the comparator was on, at this CPU cycle, that no later access
     /// has yet shown to be a use or a read-modify-write that turns it off, and its refusal.
@@ -152,7 +164,7 @@ impl Gaps {
             on: self.on,
             noted: std::mem::take(&mut self.noted),
             seen: self.seen,
-            stack_overflow: self.stack_overflow,
+            stack: self.stack,
             refusal: self.refusal,
             acsr_read: None,
             twar_set: false,

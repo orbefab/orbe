@@ -190,7 +190,7 @@ impl orbe_avr::Bus for Bus {
     #[inline(always)]
     fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
         if self.stack_watched(core, addr) {
-            self.stack_store(core);
+            self.stack_store(core, addr);
         }
         self.store(core, addr, value, cycles);
     }

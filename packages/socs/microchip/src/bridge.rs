@@ -699,7 +699,8 @@ impl Mcu for Bridge {
     }
 
     /// Each register the firmware reached by `through` that the model keeps without running
-    /// what it does, once per run, and the first store with the stack run out of RAM.
+    /// what it does, once per run, and the first store with the stack run out of RAM. A stack
+    /// that went on under RAM is told as that alone.
     fn notes(&self, through: Time) -> Vec<(Time, Note)> {
         let pc = |pc: u16| Pc {
             pc: u32::from(pc) * 2,
@@ -715,22 +716,33 @@ impl Mcu for Bridge {
             };
             (noted.at, note)
         });
-        let stack = self.cpu().stack_overflow().map(|overflow| {
+        let shown =
+            |at: u64| self.time(at) <= through && self.cpu().refusal().is_none_or(|r| at <= r.at);
+        let sram = self.cpu().stack_overflow().filter(|store| shown(store.at));
+        let data = self.cpu().data_overwritten().filter(|_| sram.is_none());
+        let stack = sram.map(|store| {
             let note = Note::StackOverflow {
-                sp: u32::from(overflow.sp),
-                pc: pc(overflow.pc),
+                sp: u32::from(store.sp),
+                pc: pc(store.pc),
             };
-            (overflow.at, note)
+            (store.at, note)
+        });
+        let data = data.map(|store| {
+            let note = Note::DataOverwritten {
+                sp: u32::from(store.sp),
+                pc: pc(store.pc),
+            };
+            (store.at, note)
         });
         let mut notes: Vec<(u64, Note)> = registers
             .chain(stack)
-            .filter(|(at, _)| self.cpu().refusal().is_none_or(|r| *at <= r.at))
+            .chain(data)
+            .filter(|(at, _)| shown(*at))
             .collect();
         notes.sort_by_key(|(at, _)| *at);
         notes
             .into_iter()
             .map(|(at, note)| (self.time(at), note))
-            .filter(|&(at, _)| at <= through)
             .collect()
     }
 }
