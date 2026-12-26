@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use orbe_model::Time;
 
 use crate::netlist::{Contact, Model, NetId, Netlist, PartId, Schedule, Waveform};
+use crate::semiconductor::transistor::{Nmos, Pmos};
 
 use crate::diagnostic::Diagnostic;
 use crate::logic::Level;
@@ -49,6 +50,8 @@ pub(crate) struct Circuit {
     pub(crate) linear: bool,
     /// The supply and ground nets of each part whose own diode holds them, each pair once.
     supply_diodes: Vec<[NetId; 2]>,
+    /// The cathode and anode nets of each MOSFET's body diode, which its own model leaves out.
+    body_diodes: Vec<[NetId; 2]>,
 }
 
 /// The drop of the diode a chip has from its ground to its supply, part of its protection. It
@@ -58,10 +61,29 @@ pub(crate) const SUPPLY_DIODE_V: f64 = 0.6;
 /// The slope of that diode past its drop, 1 ohm.
 pub(crate) const SUPPLY_DIODE_S: f64 = 1.0;
 
-/// Whether the diode of the supply `pair` conducts at `x`.
+/// The drop of a MOSFET's body diode, with the slope of [`SUPPLY_DIODE_S`] past it.
+const BODY_DIODE_DROP_V: f64 = 0.7;
+
+/// Whether a diode of `drop` from the second net of `pair` to the first conducts at `x`.
 #[inline]
-fn supply_conducts([supply, ground]: [NetId; 2], x: &Solution) -> bool {
-    x.voltage(ground) - x.voltage(supply) > SUPPLY_DIODE_V
+fn conducts([cathode, anode]: [NetId; 2], drop: f64, x: &Solution) -> bool {
+    x.voltage(anode) - x.voltage(cathode) > drop
+}
+
+impl Circuit {
+    /// The diodes the parts' own models leave out, each with its drop.
+    #[inline]
+    fn hidden_diodes(&self) -> impl Iterator<Item = ([NetId; 2], f64)> + '_ {
+        let supply = self
+            .supply_diodes
+            .iter()
+            .map(|&pair| (pair, SUPPLY_DIODE_V));
+        let body = self
+            .body_diodes
+            .iter()
+            .map(|&pair| (pair, BODY_DIODE_DROP_V));
+        supply.chain(body)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +162,14 @@ impl Circuit {
             })
             .collect();
         let linear = nonlinear_parts.is_empty() && draw_actives.is_empty();
+        let body_diodes: Vec<[NetId; 2]> = (netlist.parts())
+            .filter_map(|(_, part)| match &part.model {
+                Model::Nmos(Nmos(fet)) => Some([fet.pins[0], fet.pins[2]]),
+                Model::Pmos(Pmos(fet)) => Some([fet.pins[2], fet.pins[0]]),
+                _ => None,
+            })
+            .filter(|[cathode, anode]| cathode != anode)
+            .collect();
         let supply_diodes: Vec<[NetId; 2]> = (netlist.parts())
             .filter(|(_, part)| {
                 !matches!(&part.model, Model::Chip(chip) if chip::blocks_reversed_supply(chip))
@@ -178,6 +208,7 @@ impl Circuit {
             draw_actives,
             linear,
             supply_diodes,
+            body_diodes,
         };
         let watches = circuit
             .chips()
@@ -687,8 +718,8 @@ fn solve(
         let settled = worst_junction.is_none()
             && row_ratio > 1.0
             && iteration < budget
-            && circuit.supply_diodes.iter().all(|&pair| {
-                supply_conducts(pair, &before.solution) == supply_conducts(pair, &iterate.solution)
+            && circuit.hidden_diodes().all(|(pair, drop)| {
+                conducts(pair, drop, &before.solution) == conducts(pair, drop, &iterate.solution)
             })
             && (circuit.linear
                 || nonlinear_settled(
@@ -917,11 +948,11 @@ fn rounded(
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.
 fn stamp(circuit: &Circuit, system: &mut System, conditions: &Conditions, iterate: &Iterate) {
     stamp_parts(circuit, system, conditions, iterate);
-    for &pair in &circuit.supply_diodes {
-        if supply_conducts(pair, &iterate.solution) {
-            let [supply, ground] = pair;
-            system.conductance(ground, supply, SUPPLY_DIODE_S);
-            system.current(supply, ground, SUPPLY_DIODE_S * SUPPLY_DIODE_V);
+    for (pair, drop) in circuit.hidden_diodes() {
+        if conducts(pair, drop, &iterate.solution) {
+            let [cathode, anode] = pair;
+            system.conductance(anode, cathode, SUPPLY_DIODE_S);
+            system.current(cathode, anode, SUPPLY_DIODE_S * drop);
         }
     }
     for (k, chip) in circuit.actives.iter().enumerate() {

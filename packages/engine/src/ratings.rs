@@ -2746,7 +2746,11 @@ impl Rated for Window {
         self.over = over;
         if let Role::Reversed { blocked, .. } = self.role {
             let past = -reading.v - SUPPLY_DIODE_V;
-            let amps = if past > 0.0 { past * SUPPLY_DIODE_S } else { 0.0 };
+            let amps = if past > 0.0 {
+                past * SUPPLY_DIODE_S
+            } else {
+                0.0
+            };
             let ps = step.last.map_or(0, |last| step.at.as_ps() - last.as_ps());
             let coulombs = (self.diode[0] + amps) / 2.0 * ps as f64 / 1e12;
             self.diode = [amps, if over { self.diode[1] + coulombs } else { 0.0 }];
