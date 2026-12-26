@@ -3,9 +3,9 @@
 import { Canvas, IDENTITY, placed, quaternion, readGlb, times } from "./draw.js";
 
 const VIEWS = {
-  arm: { at: [35, 20, 95], turn: 28, up: 16, far: 620 },
-  lid: { at: [75, 15, 45], turn: 30, up: 24, far: 560 },
-  cart: { at: [40, 0, 35], turn: 32, up: 20, far: 620, follow: "chassis" },
+  arm: { at: [25, 10, 100], turn: 26, up: 14, far: 540 },
+  lid: { at: [60, 10, 55], turn: 28, up: 22, far: 500 },
+  cart: { at: [60, 0, 40], turn: 16, up: 9, far: 640, follow: "chassis" },
 };
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const back = (m) => {

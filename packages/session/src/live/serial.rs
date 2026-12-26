@@ -569,6 +569,7 @@ mod tests {
             switches: vec![],
             pixels: vec![],
             horns: vec![],
+            pieces: vec![],
             screens: vec![],
             world: vec![],
             params: vec![],
