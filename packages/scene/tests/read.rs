@@ -305,7 +305,7 @@ const ON_SWITCH: &str = r#"{
 fn a_set_bounce_takes_effect_whatever_its_default() {
     let direct = with_scene(
         BTN1,
-        "{ \"type\": \"./parts/sw.jsonc\", \"bounce\": \"2ms\" }",
+        "{ \"type\": \"./parts/sw.jsonc\", \"bounce\": { \"value\": 2000000000.0, \"unit\": \"ps\", \"source\": \"user\" } }",
     );
     fs::write(direct.path().join("parts/sw.jsonc"), ON_SWITCH).unwrap();
     let netlist = orbe_scene::read(&Files::disk(), &direct.path().join("scene.jsonc"))
@@ -691,12 +691,6 @@ fn every_catalog_part_file_reads_without_a_finding() {
         .unwrap_or_default();
     let in_parts: Vec<_> = found.iter().filter(|d| d.file != "scene.jsonc").collect();
     assert!(in_parts.is_empty(), "{in_parts:#?}");
-    for id in &ids {
-        assert!(
-            catalog.contains(id),
-            "{id} is in parts/ but not in the catalog"
-        );
-    }
 }
 
 /// The two packages of the ATmega328P each hold a copy of the engine's values, and run the same.

@@ -233,7 +233,8 @@ fn a_wait_on_a_74hc595_the_spi_hardware_drives_reaches_its_level() {
 #[test]
 fn the_records_note_is_on_clock_and_data_and_not_on_chip_select() {
     for block in ["nano-lcd-st7789", "devkitc-lcd-st7789"] {
-        let (mut live, _) = open(block, |text| text);
+        let (mut live, opened) = open(block, |text| text);
+        assert!(opened.contains("once a bus runs as records"), "{opened}");
         assert!(run(&mut live, "step 300ms").ok());
         let note = "takes SPI as whole records";
         for pin in ["@lcd.CLK", "@lcd.DIN"] {

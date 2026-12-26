@@ -2463,6 +2463,7 @@ mod tests {
                 &["--json"],
             ),
             ("set", "network.mqtt.publish -- val --json", &["--json"]),
+            ("set", "network.mqtt.retain t --json", &[]),
             ("set", "network.mqtt.publish t1 -- --json", &["--json"]),
             (
                 "set",
