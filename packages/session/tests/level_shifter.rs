@@ -2,7 +2,7 @@
 //! The Nano's 5V feeds the shifter's HV and the module's VCC, its 3V3 the shifter's LV. A4 and
 //! A5 are HV1 and HV2, and LV1 and LV2 are the module's SDA and SCL. The LV side then has the
 //! shifter's 10 kohm and the module's own 4.7 kohm pull-ups, to two 3.3 V rails, and the FETs'
-//! gates are on the CH340G's V3 with its 0.1 uF.
+//! gates are on the CH340G's V3 with its 0.1 uF. An Uno's are on its 3.3 V regulator with 0.1 uF.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,16 +40,16 @@ const SCENE: &str = r#"{
 }
 "#;
 
-/// The scene in a Block folder beside the Block's card and firmware, in memory, with the
+/// `scene` in a Block folder beside the Block's card and firmware, in memory, with the
 /// repo's parts as the catalog a Block reads.
-fn files() -> Files {
+fn files(scene: &str) -> Files {
     let block = repo().join("blocks/nano-oled");
     let read = |path: &str| fs::read(block.join(path)).unwrap();
     let files = vec![
         (PathBuf::from("shifter/block.jsonc"), read("block.jsonc")),
         (
             PathBuf::from("shifter/scene.jsonc"),
-            SCENE.as_bytes().to_vec(),
+            scene.as_bytes().to_vec(),
         ),
         (
             PathBuf::from("shifter/build/hello.ino.hex"),
@@ -62,10 +62,10 @@ fn files() -> Files {
     Files::memory(files).with_catalog(catalog)
 }
 
-/// Each line of `text` played on the scene, as text, and whether every line passed.
-fn play(text: &str) -> (bool, Vec<String>) {
+/// Each line of `text` played on `scene`, as text, and whether every line passed.
+fn play(scene: &str, text: &str) -> (bool, Vec<String>) {
     let report = test::run(
-        files(),
+        files(scene),
         Path::new("shifter/tests/shifter.test"),
         text,
         Path::new("shifter"),
@@ -85,14 +85,20 @@ fn play(text: &str) -> (bool, Vec<String>) {
 /// to the display on by 191 ms, with no diagnostic. Before the CH340G's V3 capacitor the gates'
 /// rail was the V3 regulator alone, and an SCL fall early in `begin` pulled every FET node with it,
 /// A4 to -1.95 V. Before the solver weighed each pivot against its row, the CH340G's idle DTR
-/// current, about 5 pA beside the module's 1 uF on 5V, kept Newton from converging there.
+/// current, about 5 pA beside the module's 1 uF on 5V, kept Newton from converging there. Without
+/// the Uno's 3.3 V capacitor its A4 went to 6.5 V.
 #[test]
 fn begin_through_a_level_shifter_turns_the_display_on() {
-    let (passed, lines) =
-        play("open\nstep 191ms\nget @oled.display.screen\nexpect no diagnostics\n");
-    assert!(passed, "{lines:#?}");
-    let screen = lines.iter().find(|line| line.starts_with("get ")).unwrap();
-    assert!(screen.contains(r#""on":true"#), "{screen}");
+    let uno = (SCENE.replace("nano-board", "uno-board")).replace("usb-cable-mini-b", "usb-cable-b");
+    for scene in [SCENE, &uno] {
+        let (passed, lines) = play(
+            scene,
+            "open\nstep 191ms\nget @oled.display.screen\nexpect no diagnostics\n",
+        );
+        assert!(passed, "{lines:#?}");
+        let screen = lines.iter().find(|line| line.starts_with("get ")).unwrap();
+        assert!(screen.contains(r#""on":true"#), "{screen}");
+    }
 }
 
 fn walk(base: &Path, path: &Path, out: &mut Vec<(String, Vec<u8>)>) {

@@ -99,6 +99,32 @@ fn an_uno_simulates_about_as_fast_as_a_nano() {
     );
 }
 
+/// A button that puts 5V on a debounce capacitor. The board's own capacitors share their charge
+/// with it, so the chip keeps running and the sketch lights D13 at once.
+#[test]
+fn a_button_onto_a_debounce_capacitor_does_not_restart_an_uno() {
+    let dir = project(
+        "open\nstep 100ms\npress @b1\nstep 30ms\nexpect @uno.D13 high\nexpect warning rating.current @usb.host.i\n",
+    );
+    fs::write(
+        dir.path().join("scene.jsonc"),
+        r#"{ "format": 4,
+  "parts": {
+    "uno": { "type": "uno-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-b" },
+    "b1": { "type": "tactile-switch-6mm" }, "r1": { "type": "resistor-axial", "resistance": "10k" },
+    "c1": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }
+  },
+  "layout": { "uno": { "at": [0, 0, 0] }, "usb": { "mate": "uno.usb" } },
+  "wires": [
+    ["uno.5V", "b1.a"], ["b1.b", "uno.D2"], ["uno.D2", "r1.a"], ["r1.b", "uno.GND"],
+    ["uno.D2", "c1.a"], ["c1.b", "uno.GND"]
+  ] }"#,
+    )
+    .unwrap();
+    let run = orbe(dir.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
 /// AREF tied to a rail is a common external reference.
 #[test]
 fn an_uno_with_aref_on_either_rail_raises_no_diagnostic() {
