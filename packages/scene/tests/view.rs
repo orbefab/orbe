@@ -50,16 +50,16 @@ fn instances_carry_their_parsed_params_and_placements() {
     );
 
     let nano = &instance(instances, "nano")["children"];
-    assert_eq!(nano.as_array().unwrap().len(), 29);
+    assert_eq!(nano.as_array().unwrap().len(), 28);
     assert_eq!(
         instance(nano, "j1")["placement"],
         json!({ "at": [0.0, 7.62, 0.0], "rotate": [0.0, 0.0, 180.0] })
     );
-    let r_rx = instance(nano, "r_rx");
-    assert_eq!(r_rx["params"], json!({ "resistance": 1000.0 }));
+    let r_tx = instance(nano, "r_tx");
+    assert_eq!(r_tx["params"], json!({ "resistance": 1000.0 }));
     assert_eq!(
-        r_rx["not_simulated"],
-        "It feeds the RX LED, which the simulation leaves out."
+        r_tx["not_simulated"],
+        "It feeds the TX LED, which blinks with USB serial traffic on the real board."
     );
     assert_eq!(
         instance(nano, "led_l")["params"],

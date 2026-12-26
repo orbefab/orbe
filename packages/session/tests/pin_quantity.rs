@@ -162,7 +162,7 @@ fn a_word_after_a_pin_is_a_quantity_a_pin_word_or_a_part_pointer() {
     assert_eq!(current.message, quantity_message("@nano.D9.i"));
     assert_eq!(
         current.hint,
-        "`r1` reports i, v and p; `led1` reports i, v and p; `nano.c_usb_a` reports i, v and p; `nano.diode` reports i, v and p; `nano.led_l` reports i, v and p; and 8 more"
+        "`r1` reports i, v and p; `led1` reports i, v and p; `nano.c_usb_a` reports i, v and p; `nano.diode` reports i, v and p; `nano.led_l` reports i, v and p; and 7 more"
     );
     assert_never_unread(&current);
 
@@ -183,11 +183,11 @@ fn a_word_after_a_pin_is_a_quantity_a_pin_word_or_a_part_pointer() {
         ("iout", "`nano.regulator` reports iin, iout and p"),
         (
             "p",
-            "`r1` reports i, v and p; `led1` reports i, v and p; `nano.c_usb_a` reports i, v and p; `nano.diode` reports i, v and p; `nano.led_l` reports i, v and p; and 9 more",
+            "`r1` reports i, v and p; `led1` reports i, v and p; `nano.c_usb_a` reports i, v and p; `nano.diode` reports i, v and p; `nano.led_l` reports i, v and p; and 8 more",
         ),
         (
             "v",
-            "`r1` reports i, v and p; `led1` reports i, v and p; `nano.c_usb_a` reports i, v and p; `nano.diode` reports i, v and p; `nano.led_l` reports i, v and p; and 8 more",
+            "`r1` reports i, v and p; `led1` reports i, v and p; `nano.c_usb_a` reports i, v and p; `nano.diode` reports i, v and p; `nano.led_l` reports i, v and p; and 7 more",
         ),
     ];
     for (word, hint) in hints {

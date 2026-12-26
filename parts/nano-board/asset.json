@@ -37,10 +37,10 @@
       "primitives_out": 2
     },
     "composition": {
-      "children": 29,
+      "children": 28,
       "lowest_node": "usb_serial/(unnamed)",
       "z_mm": 0.68,
-      "draw_calls": 134
+      "draw_calls": 132
     }
   }
 }

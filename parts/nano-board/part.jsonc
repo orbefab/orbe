@@ -2,7 +2,7 @@
 // The plastic is 2.54 mm, so the board's underside is at z = 2.54 and its top at z = 4.14.
 // Child values with a schematic source are the engine's board example values by role, from
 // packages/engine/tests/circuits/atmega-board-button/netlist.json.
-// Its 15 leaf parts, 29 children in all, join by traces. The viewer draws the board from its
+// Its 14 leaf parts, 28 children in all, join by traces. The viewer draws the board from its
 // children's 3D models, with no merged model, and the header children's plastic sits under the
 // board so it seats on a breadboard.
 {
@@ -10,7 +10,7 @@
   "part": "nano-board",
   "version": "0.3.6",
   "title": "Nano (CH340 clone)",
-  "summary": "Nano clone: ATmega328P, 16 MHz. CH340G holds D0 high, the TX LED pulls D1 up. 3V3: 30 mA max. D13 drives led_l, so its pull-up reads low. sw_reset grounds RESET.",
+  "summary": "Nano clone: ATmega328P at 16 MHz. Its CH340G holds D0 high through 1k and feeds 3V3, 30 mA max. D13 drives led_l, so its pull-up reads low. sw_reset grounds RESET.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "arduino", "nano"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -30,7 +30,7 @@
     "ams1117-sot223": "0.2.5", "atmega328p-tqfp32": "0.2.7", "capacitor-0603": "0.2.0",
     "capacitor-tantalum-3216": "0.2.5", "ch340g": "0.2.7", "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2", "led-0603": "0.2.4", "pin-header-1x15": "0.2.1", "pin-header-2x3": "0.2.1",
-    "resistor-0603": "0.2.0", "resonator-cstce": "0.2.3", "tactile-switch-smd": "0.2.2", "tx-led-hold": "0.1.0", "usb-mini-b": "0.3.2",
+    "resistor-0603": "0.2.0", "resonator-cstce": "0.2.3", "tactile-switch-smd": "0.2.2", "usb-mini-b": "0.3.2",
   },
   "params": {
     "firmware": {}, // the scene must set it, as `"firmware": "build/button.ino.hex"`
@@ -49,13 +49,12 @@
     "resonator": { "type": "resonator-cstce" },
     "r_l": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "RN2A, 1K", "basis": "nominal" } } } },
     "r_pwr": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "development board schematic, revision 3", "at": "RN4D, 1K", "basis": "nominal" } } } },
-    "r_tx": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "It feeds the TX LED, and tx_hold stands in for the two." },
-    "r_rx": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "It feeds the RX LED, which the simulation leaves out." },
+    "r_tx": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "It feeds the TX LED, which blinks with USB serial traffic on the real board." },
+    "r_rx": { "type": "resistor-0603", "resistance": "1k", "not_simulated": "It feeds the RX LED, which blinks with USB serial traffic on the real board." },
     "led_l": { "type": "led-0603", "color": "yellow" },
     "led_pwr": { "type": "led-0603", "color": "red" },
-    "led_tx": { "type": "led-0603", "color": "green", "not_simulated": "It blinks as the sketch prints. tx_hold stands in for its pull on D1." },
-    "tx_hold": { "type": "tx-led-hold" }, // the TX LED and r_tx, drawn inside r_tx's outline
-    "led_rx": { "type": "led-0603", "color": "red", "not_simulated": "It lights while D0 is low, as when the PC sends, and the simulated CH340G holds D0 high." },
+    "led_tx": { "type": "led-0603", "color": "green", "not_simulated": "The real CH340G blinks it with USB serial traffic, and the simulated CH340G drives only TXD and DTR." },
+    "led_rx": { "type": "led-0603", "color": "red", "not_simulated": "The real CH340G blinks it with USB serial traffic, and the simulated CH340G drives only TXD and DTR." },
     "crystal": { "type": "crystal-3215" },
     "diode": { "type": "diode-sod123" }, // D1, MBR0520 in Arduino Nano schematic revision 3.0, "+5V AUTO SELECTOR"
     // The CH340G's V3 decoupling capacitor, which the sheet asks for at a 5 V supply.
@@ -107,9 +106,6 @@
     ["mcu.PD1", "j1.1", { "kind": "trace" }],
     ["mcu.PD1", "r_rxd.a", { "kind": "trace" }],
     ["r_rxd.b", "usb_serial.RXD", { "kind": "trace" }],
-    // The TX LED and its resistor from 5V to D1, which hold an open D1 high
-    ["diode.cathode", "tx_hold.anode", { "kind": "trace" }],
-    ["mcu.PD1", "tx_hold.cathode", { "kind": "trace" }],
     // D13 and the L LED, PWR LED
     ["mcu.PB5", "j2.1", { "kind": "trace" }],
     ["mcu.PB5", "r_l.a", { "kind": "trace" }],
@@ -160,7 +156,7 @@
     "sw_reset": { "at": [4.76, 0, 4.14] },
     "resonator": { "at": [0.32, -4.76, 4.14] },
     "r_l": { "at": [8.5, -3.3, 4.14] }, "r_pwr": { "at": [8.5, -1.1, 4.14] },
-    "r_tx": { "at": [8.5, 1.1, 4.14] }, "tx_hold": { "at": [8.5, 1.1, 4.14] }, "r_rx": { "at": [8.5, 3.3, 4.14] },
+    "r_tx": { "at": [8.5, 1.1, 4.14] }, "r_rx": { "at": [8.5, 3.3, 4.14] },
     "led_l": { "at": [11.3, -3.3, 4.14] }, "led_pwr": { "at": [11.3, -1.1, 4.14] },
     "led_tx": { "at": [11.3, 1.1, 4.14] }, "led_rx": { "at": [11.3, 3.3, 4.14] },
     // Underside: a half turn about X hangs each child from the board's underside.
@@ -199,6 +195,6 @@
     { "what": "hardware I2C edges", "pins": ["A4", "A5"], "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run." },
     { "what": "hardware I2C pin reads", "pins": ["A4", "A5"], "why": "While the bus runs as records, a sketch or interrupt that reads A4 or A5 during a transfer sees the line idle high, where the real pins move with each bit." },
     { "what": "upload auto-reset", "why": "On the real board the CH340G's DTR resets the chip through a capacitor for an upload, and the simulated board runs no upload." },
-    { "what": "the TX and RX LEDs", "pins": ["D0", "D1"], "why": "Real ones light while D1 or D0 is low. tx_hold simulates only the TX LED's pull on D1." },
+    { "what": "the TX and RX LEDs", "why": "The real CH340G blinks the TX and RX LEDs with USB serial traffic, and the simulated board leaves them out." },
   ],
 }

@@ -386,7 +386,6 @@ const HIDDEN: &[&str] = &[
     "tactile-switch-smd",
     "tactile-switch-ts42",
     "tlv62569-sot23-5",
-    "tx-led-hold",
     "usb-host-5v",
     "usb-micro-b",
     "usb-mini-b",

@@ -97,7 +97,7 @@ This is the core example on a breadboard.
 $ orbe add breadboard-400
 ...
 $ orbe check breadboard.jsonc
-breadboard.jsonc: ok, 7 scene parts, expanding to 24 engine parts, 36 nets, ground GND
+breadboard.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, ground GND
 ...
 ```
 
