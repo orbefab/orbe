@@ -17,10 +17,16 @@ use crate::newton::{Circuit, Side};
 pub(crate) struct Columns {
     refs: Vec<Ref>,
     /// The nets in the order of their columns.
-    nets: Vec<NetId>,
+    pub(crate) nets: Vec<NetId>,
 }
 
 impl Columns {
+    /// Each net's voltage in `x`, which is the first part of a [`row`].
+    pub(crate) fn voltages(&self, x: &Solution) -> impl Iterator<Item = Finite> {
+        (self.nets.iter())
+            .map(|&net| Finite::new(x.voltage(net)).expect("solution components are finite"))
+    }
+
     pub(crate) fn new(netlist: &Netlist) -> Columns {
         // Ground comes first in the netlist, but `Ref` order sorts every net by name.
         let mut nets: Vec<_> = netlist.nets().collect();
@@ -81,9 +87,7 @@ pub(crate) fn row(
     side: Side,
 ) -> Result<Vec<Finite>, Ref> {
     let mut row = Vec::with_capacity(columns.refs.len());
-    for &net in &columns.nets {
-        row.push(Finite::new(x.voltage(net)).expect("solution components are finite"));
-    }
+    row.extend(columns.voltages(x));
     for (id, part) in circuit.netlist.parts() {
         let probe = Probe {
             layout: &circuit.layout,

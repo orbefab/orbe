@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use orbe_model::Time;
 
-use crate::netlist::{Contact, Model, Netlist, PartId, Schedule, Waveform};
+use crate::netlist::{Contact, Model, NetId, Netlist, PartId, Schedule, Waveform};
 
 use crate::diagnostic::Diagnostic;
 use crate::logic::Level;
@@ -393,10 +393,16 @@ pub(crate) struct Conditions<'h> {
     pub(crate) chips: &'h [chip::State],
     /// Each active chip's core in force, by active slot.
     pub(crate) cores: &'h [active::Core],
-    /// Whether a transistor's own capacitances take part. A solve without them leaves out the
-    /// charge its switching pushes into the nets around it.
-    pub(crate) transistor_charge: bool,
+    /// Each transistor is the resistances that pass the currents it has at the iterate, and its
+    /// own capacitances pass none. A solve at a converged iterate then moves only by the charge
+    /// those capacitances pushed.
+    pub(crate) transistors_held: bool,
+    /// The volts [`CLAMP_SIEMENS`] hold the first net at over the second.
+    pub(crate) clamp: Option<([NetId; 2], f64)>,
 }
+
+/// About the slope of a chip's diode at the currents that harm it.
+pub(crate) const CLAMP_SIEMENS: f64 = 10.0;
 
 impl Conditions<'_> {
     pub(crate) fn side(&self) -> Side {
@@ -450,7 +456,8 @@ impl Conditions<'static> {
         history: History::Start,
         chips: &[],
         cores: &[],
-        transistor_charge: true,
+        transistors_held: false,
+        clamp: None,
     };
 }
 
@@ -902,6 +909,10 @@ fn rounded(
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.
 fn stamp(circuit: &Circuit, system: &mut System, conditions: &Conditions, iterate: &Iterate) {
     stamp_parts(circuit, system, conditions, iterate);
+    if let Some(([pin, ground], volts)) = conditions.clamp {
+        system.conductance(pin, ground, CLAMP_SIEMENS);
+        system.current(ground, pin, CLAMP_SIEMENS * volts);
+    }
     for (k, chip) in circuit.actives.iter().enumerate() {
         active::stamp(
             chip,

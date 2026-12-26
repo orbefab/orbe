@@ -2969,12 +2969,19 @@ pub enum Diagnostic {
     /// [`rating.voltage`](#ratingvoltage) checks a pin. A supply between the floor and 0.1 V is
     /// off, and does not warn. A part whose supply and ground share a net has no supply here.
     ///
-    /// A transistor that switches a supply pushes a little charge through its own capacitances. On a part
-    /// with no supply that charge alone can take the rail under its ground, for as long as the transistor
-    /// takes to switch. Such a dip does not warn, on the supply or on the part's other pins, because a
-    /// chip's own diode to ground takes that charge without harm. The dip counts once the circuit holds
-    /// the supply under its floor with the transistors' capacitances left out, as swapped wires and a
-    /// coil's kick do.
+    /// A transistor that switches a supply pushes a little charge through its own capacitances,
+    /// about a nanocoulomb. On a part with no supply that charge alone can take the rail under its
+    /// ground, for as long as the transistor takes to switch. Such a dip does not warn, on the
+    /// supply or on the part's other pins, because a chip's own diode to ground takes that charge
+    /// without harm. Two things make a dip count. Either the circuit holds the supply under its
+    /// floor with each transistor conducting as it does and its capacitances passing no current, as
+    /// swapped wires and a coil's kick do. Or the supply is more than 0.5 V past its floor, and a
+    /// diode that holds it 0.3 V past takes more than 10 nC, 100 pF at 100 V, the least static
+    /// charge that common handling rules (ANSI/ESD S20.20) expect a part to withstand. A static
+    /// test covers a short push of charge, not a current that lasts. So what the transistor
+    /// conducts is never left out, also while only the charge on its gate keeps it on. A coil's
+    /// kick that reaches the supply only through the capacitances of a transistor that is off
+    /// counts by that charge, each dip on its own.
     ///
     /// A chip whose two supply wires are swapped has every signal under its ground pin, so this one
     /// warning stands for the rest. It covers the other supply pins of the same chip and of the chips

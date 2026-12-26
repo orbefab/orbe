@@ -558,7 +558,7 @@ const FEEDS: [&str; 4] = [
 ];
 
 /// As a transistor switches a module's supply, its own capacitances push the module's floating
-/// rail under its ground by some picocoulombs. No supply is reversed. A capacitor on the gate
+/// rail under its ground by a nanocoulomb or so. No supply is reversed. A capacitor on the gate
 /// makes that last milliseconds, and a pin with a pull-up goes under the ground with the rail.
 #[test]
 fn a_transistor_that_switches_a_supply_does_not_reverse_it() {
@@ -588,6 +588,13 @@ fn a_transistor_that_switches_a_supply_does_not_reverse_it() {
         let dir = switched("N-MOSFET in the ground wire", 5.0, module, pins, more);
         cases.push((format!("{module}, a capacitor on the gate"), dir));
     }
+    // A capacitor on the rail holds the charge from step to step.
+    let rail = [
+        r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "10p" }"#,
+        r#", ["HI", "c.a"], ["LO", "c.b"]"#,
+    ];
+    let dir = switched("P-MOSFET", 5.0, "dht22", ["VDD", "GND"], rail);
+    cases.push(("dht22, a capacitor on the rail".into(), dir));
     for (name, dir) in cases {
         let found = problems(&dir);
         assert!(found.is_empty(), "{name}: {found:?}");
@@ -618,6 +625,73 @@ fn a_reversed_module_or_a_coil_behind_a_transistor_is_a_problem() {
         ];
         let dir = switched(feed, 5.0, "dht22", ["VDD", "GND"], coil);
         reversed(format!("a coil, {feed}"), dir);
+    }
+}
+
+/// A MOSFET in a DHT22's supply that its own gate charge keeps on, or that only the dip shuts off,
+/// carries a real reversal to the module. The supply turns round for 1 ms, or a relay's coil with
+/// no diode pulls it under ground as the button opens.
+#[test]
+fn a_mosfet_its_gate_charge_keeps_on_hides_no_reversal() {
+    let turns = |volts: f64| steps(volts, &[(3, -volts), (4, volts)]);
+    let kick = "open\nstep 5ms\npress @k\nstep 30ms\nrelease @k\nstep 5ms\nexpect @s.neg < 1V\n";
+    let button =
+        r#", "k": { "type": "tactile-switch-6mm" }, "l": { "type": "relay-srd-05vdc-sl-c" }"#;
+    let coil = r#"["s.pos", "k.a"], ["k.b", "l.coil_a"], ["l.coil_b", "s.neg"], ["l.coil_a", "q.drain"], ["l.coil_a", "g.b"], ["q.source", "m.VDD"], ["m.GND", "s.neg"]"#;
+    for (name, supply, transistor, gate, wires, more, test) in [
+        (
+            "P-channel reverse protection",
+            turns(5.0),
+            "pmos-irf9540n-to220",
+            "10k",
+            r#"["s.pos", "q.drain"], ["q.source", "m.VDD"], ["g.b", "s.neg"], ["m.GND", "s.neg"]"#,
+            "",
+            None,
+        ),
+        (
+            "N-channel in the ground wire",
+            turns(5.0),
+            "nmos-irlz44n-to220",
+            "100k",
+            r#"["s.neg", "q.source"], ["q.drain", "m.GND"], ["g.b", "s.pos"], ["m.VDD", "s.pos"]"#,
+            "",
+            None,
+        ),
+        (
+            "only the dip shuts it off",
+            turns(3.0),
+            "nmos-irf520-to220",
+            "10k",
+            r#"["s.pos", "q.drain"], ["q.source", "m.VDD"], ["g.b", "s.pos"], ["m.GND", "s.neg"]"#,
+            "",
+            None,
+        ),
+        (
+            "a relay's kick",
+            steps(5.0, &[]),
+            "nmos-irlz44n-to220",
+            "10k",
+            coil,
+            button,
+            Some(kick),
+        ),
+    ] {
+        let dir = bench(
+            &format!(
+                r#""s": {{ "type": "./turns" }}, "q": {{ "type": "{transistor}" }}, "g": {{ "type": "resistor-axial", "resistance": "{gate}" }}, "m": {{ "type": "dht22" }}, "load": {{ "type": "resistor-axial", "resistance": "10k" }}{more}"#
+            ),
+            &format!(r#"{wires}, ["q.gate", "g.a"], ["m.VDD", "load.a"], ["m.GND", "load.b"]"#),
+            "s.neg",
+            &[("turns", &supply)],
+        );
+        if let Some(test) = test {
+            fs::write(dir.path().join("tests/a.test"), test).unwrap();
+        }
+        let found = problems(&dir);
+        assert!(
+            (found.iter()).any(|line| line.starts_with("rating.supply_reversed: m.VDD")),
+            "{name}: {found:?}"
+        );
     }
 }
 

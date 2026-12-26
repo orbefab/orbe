@@ -6,9 +6,12 @@
 //! the run's solver, the way a trace's grid rows are solved, so the run's own steps do not move.
 //! The time it finds is the same whatever steps the solver took around it.
 
+use std::sync::Arc;
+
 use orbe_model::Time;
 
 use crate::finite::Finite;
+use crate::mna::Solution;
 
 /// The crossings one rating locates by solving rows. A rating that keeps flipping past them,
 /// such as a pin under PWM, takes the secant between its step's ends with no solve, so a long
@@ -24,15 +27,22 @@ pub(crate) trait StepRows {
     fn start_row(&self) -> &[Finite];
     /// The row at `at`, strictly inside the step, or `None` when its solve fails.
     fn row(&mut self, at: Time) -> Option<&[Finite]>;
-    /// Where the circuit pulls each net at `at`, inside the step or at its end, with every
-    /// transistor's own capacitances left out. Newton often does not converge next to a
-    /// transistor that barely conducts into a net nothing else holds. One linear solve from the
-    /// step's solution then says which way the net goes, not how far. `None` when neither
-    /// solves.
-    fn without_transistor_charge(&mut self, _at: Time) -> Option<&[Finite]> {
+    /// The net columns at `at`, inside the step or at its end, solved in one step from `since`,
+    /// which starts as this step's start. With a `clamp` that holds one column at volts over
+    /// another. Without, as [`crate::newton::Conditions::transistors_held`] has it. `None` when
+    /// it does not solve.
+    fn row_since(
+        &mut self,
+        _since: &mut Option<Arc<Since>>,
+        _at: Time,
+        _clamp: Option<([usize; 2], f64)>,
+    ) -> Option<Vec<Finite>> {
         None
     }
 }
+
+/// An accepted time and its solution.
+pub(crate) type Since = (Time, Solution);
 
 /// `rows` reborrowed for one call.
 pub(crate) fn again<'s>(rows: &'s mut Option<&mut dyn StepRows>) -> Option<&'s mut dyn StepRows> {
