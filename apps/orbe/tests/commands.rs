@@ -30,13 +30,11 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
         .map(|l| l.split_whitespace().next().unwrap())
         .collect();
     let mut want = vec![
-        "check", "add", "draw", "facts", "pack", "sheet", "part", "search", "blocks", "outdated",
-        "update",
+        "check", "add", "draw", "facts", "pack", "sheet", "part", "search", "update",
     ];
-    want.extend(orbe_session::COMMANDS.iter().map(|s| s.name));
-    want.extend([
-        "render", "show", "test", "skills", "registry", "log", "help",
-    ]);
+    let live = orbe_session::COMMANDS.iter().map(|s| s.name);
+    want.extend(live.filter(|name| *name != "snapshot"));
+    want.extend(["render", "test", "skills", "registry", "log", "help"]);
     assert_eq!(listed, want);
     for name in &want {
         for flag in ["--help", "-h"] {
@@ -439,7 +437,7 @@ fn the_session_name_comes_from_the_project_folder() {
     fs::write(project.join("scene.jsonc"), "{}").unwrap();
     let runtime = Runtime::new();
     let name = |dir: &Path| {
-        let json = runtime.orbe(dir, &["snapshot", "--json"]).json();
+        let json = runtime.orbe(dir, &["get", "--json"]).json();
         assert_eq!(json["error"]["code"], "no_session");
         json["session"].as_str().unwrap().to_string()
     };
@@ -792,7 +790,7 @@ fn a_command_sent_while_a_step_runs_waits_for_it() {
     runtime.orbe(dir, &["open"]).ok();
     let stepping = runtime.spawn(dir, &["step", "600s", "--json"]);
     std::thread::sleep(Duration::from_millis(300));
-    let mut reading = runtime.spawn(dir, &["snapshot", "--json"]);
+    let mut reading = runtime.spawn(dir, &["get", "--json"]);
     std::thread::sleep(Duration::from_millis(300));
     assert!(
         reading.try_wait().unwrap().is_none(),
@@ -820,7 +818,7 @@ fn snapshot_joins_the_last_serial_lines_with_a_newline_and_a_println_in_loop_rep
     runtime.orbe(dir, &["open"]).ok();
     // The sketch starts 66 ms after power-on.
     runtime.orbe(dir, &["step", "116ms"]).ok();
-    let snapshot = runtime.orbe(dir, &["snapshot", "--json"]).ok().json();
+    let snapshot = runtime.orbe(dir, &["get", "--json"]).ok().json();
     let serial = snapshot["data"]["serial"][0]["text"].as_str().unwrap();
     assert_eq!(serial.split('\n').count(), 10, "{serial:?}");
     assert!(!serial.contains('\r'), "{serial:?}");
@@ -893,10 +891,10 @@ fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
     let supply = found(&open, "usb.host.i ").unwrap_or_else(|| panic!("{open}"));
     assert!(found(&open, "nano.diode.i ").is_none(), "{open}");
     orbe(&["step", "17ms"]).ok();
-    let early = orbe(&["snapshot", "--json"]).ok().json();
+    let early = orbe(&["get", "--json"]).ok().json();
     assert!(found(&early, "nano.diode.i ").is_none(), "{early}");
     orbe(&["step", "2ms"]).ok();
-    let held = orbe(&["snapshot", "--json"]).ok().json();
+    let held = orbe(&["get", "--json"]).ok().json();
     let diode = found(&held, "nano.diode.i ").unwrap_or_else(|| panic!("{held}"));
     orbe(&["close"]).ok();
     assert_eq!(supply["data"]["now"], false, "{supply}");
@@ -1137,7 +1135,7 @@ fn orbe_test_leaves_an_open_session_alone_and_none_to_close() {
         flagged.stderr
     );
     let kept = runtime
-        .orbe(dir, &[&["snapshot", "--json"][..], &live].concat())
+        .orbe(dir, &[&["get", "--json"][..], &live].concat())
         .ok()
         .json();
     assert_eq!(

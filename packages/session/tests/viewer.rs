@@ -964,7 +964,7 @@ fn a_faulted_session_s_frame_carries_the_fault() {
     // The hint is the one the terminal prints for a command the fault refuses.
     assert_eq!(
         hint,
-        "run `orbe snapshot` to see the diagnostics, fix the scene or firmware, then run `orbe open` again"
+        "run `orbe get` to see the diagnostics, fix the scene or firmware, then run `orbe open` again"
     );
 
     let running = Feed::default()

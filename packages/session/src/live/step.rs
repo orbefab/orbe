@@ -741,7 +741,7 @@ impl Open {
                         Code::UntilTimeout,
                         format!("the condition did not hold within {timeout}"),
                         steady.unwrap_or_else(|| {
-                            "step longer with `--timeout`, or check the circuit with `snapshot`"
+                            "step longer with `--timeout`, or check the circuit with `get`"
                                 .to_string()
                         }),
                     )

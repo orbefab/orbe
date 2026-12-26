@@ -16,7 +16,7 @@
 #
 # Usage: scripts/check-release.sh <orbe-or-archive>
 #
-# `show --no-browser` prints the page URL and opens no browser. The script
+# `open` prints the page URL and opens no browser. The script
 # fetches that page and the script it names. The token in the URL's fragment
 # is the session: the viewer opens ws://<host>/session?t=<token>, then loads
 # each part model from /parts/<id>/<id>.glb. The script checks that upgrade,
@@ -548,12 +548,8 @@ case $opened in
   opened\ *) ;;
   *) fail "orbe open did not open the scene: $opened" ;;
 esac
-# Prints the page URL once the listener is bound. It does not wait for a browser.
-capture_in 15 "$orbe_bin" show --no-browser
-shown=$cmd_out
-printf '%s\n' "$shown"
-url=$(printf '%s\n' "$shown" | awk 'match($0, /http:\/\/127\.0\.0\.1:[0-9]+\/#t=[0-9a-f]+/) { print substr($0, RSTART, RLENGTH); exit }')
-[[ -n $url ]] || fail "orbe show --no-browser printed no page URL: $shown"
+url=$(printf '%s\n' "$opened" | awk 'match($0, /http:\/\/127\.0\.0\.1:[0-9]+\/#t=[0-9a-f]+/) { print substr($0, RSTART, RLENGTH); exit }')
+[[ -n $url ]] || fail "orbe open printed no page URL: $opened"
 origin=${url%%#*}
 origin=${origin%/}
 page=$origin/

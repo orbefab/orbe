@@ -4,7 +4,7 @@
 //! names, and `orbe pack` puts a page and its pictures in one file. `orbe sheet`
 //! prints a build sheet from the scene. `orbe add`
 //! downloads a part or a Block from the registry and writes it into the project. `orbe part`
-//! prints one part or one Block, `orbe search` finds either, and `orbe blocks` lists the Blocks.
+//! prints one part or one Block, and `orbe search` finds either.
 //! `orbe registry build` turns a folder of parts and
 //! Blocks into a registry.
 //! `orbe test` runs each test file's live commands in a fresh in-process session. The live
@@ -175,20 +175,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Lists each part in orbe.jsonc with a newer version in the registry, each copy edited
-    /// since it was published, and each folder that is gone. Writes nothing.
-    #[command(display_order = 8)]
-    Outdated {
-        /// The project folder. The nearest folder with orbe.jsonc by default.
-        #[arg(short = 'C', value_name = "DIR", allow_hyphen_values = true)]
-        dir: Option<PathBuf>,
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
     /// Replaces each named part, or each part in orbe.jsonc with a newer version, with its
     /// newest version. A board and the parts inside it update as one unit. A copy edited since
-    /// it was published stops the command, which prints what differs.
+    /// it was published stops the command, which prints what differs. `--diff` writes nothing.
     #[command(display_order = 9)]
     Update {
         /// Part ids. Every part orbe.jsonc lists when none is named. A folder that is gone is
@@ -200,7 +189,8 @@ enum Command {
         /// Replace a copy edited since it was published, and lose those edits.
         #[arg(long)]
         force: bool,
-        /// Print what each replacement changes, and write nothing.
+        /// With no part named, list each part with a newer version, each copy edited since it was
+        /// published and each folder that is gone. With one, print what its replacement changes.
         #[arg(long)]
         diff: bool,
         /// Print one JSON envelope instead of text.
@@ -245,13 +235,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Lists the Blocks in the registry.
-    #[command(display_order = 7)]
-    Blocks {
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
     /// Runs each test file, a transcript of live commands, in a fresh session, and stops a file
     /// at its first failed line.
     #[command(display_order = 22)]
@@ -272,20 +255,6 @@ enum Command {
         /// look at its picture. Takes several.
         #[arg(long, value_name = "SCREEN", num_args = 1..)]
         accept: Vec<String>,
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Opens a viewer on a running session: a page the session's process serves on 127.0.0.1,
-    /// in the default browser. Prints the page's URL.
-    #[command(display_order = 21, after_help = SHOW_HELP)]
-    Show {
-        /// The project's session, instead of ORBE_SESSION or its default name.
-        #[arg(long, value_name = "NAME")]
-        session: Option<String>,
-        /// Print the URL, and open no browser. For a script or a remote shell.
-        #[arg(long)]
-        no_browser: bool,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -411,6 +380,7 @@ enum SkillsCommand {
 fn cli() -> clap::Command {
     let live = orbe_session::COMMANDS
         .iter()
+        .filter(|spec| instead_of(spec.name).is_none())
         .zip(10..)
         .map(|(spec, order)| live_help(spec).display_order(order));
     Cli::command().subcommands(live)
@@ -420,7 +390,7 @@ const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Cond
 
 const RENDER_HELP: &str = "The picture shows the session at its present time, as a viewer that joins now sees it: lit LEDs glow and screens show their pixels. Labels move aside so none covers another. A relative --out is from the current folder. --json adds where the camera stood.";
 const LOG_HELP: &str = "The log is off until `orbe log on`. ORBE_LOG=1 in the environment keeps one in every project. It lies in the project's .orbe/log folder, which git ignores, and deleting that folder deletes it. Wi-Fi passwords are hidden in it, but read it before you share it.";
-const SHOW_HELP: &str = "The URL holds a token that only this session's process accepts. Give the address to the user of this machine, and do not share it beyond this machine. Several viewers may watch one session. Closing the page leaves the session running, and `orbe close` ends the viewers too. A person can press buttons in the page, and `play` and `pause` there are the CLI's own. ORBE_VIEWER_DIR serves a built page's folder in place of the one built into orbe. An orbe built without the page says how to build it.";
+const PAGE_HELP: &str = "It ends with the address of a page on 127.0.0.1 that shows the session. The URL holds a token that only this session's process accepts. Give the address to the user of this machine, and do not share it beyond this machine. Several viewers may watch one session. Closing the page leaves the session running, and `orbe close` ends the viewers too. A person can press buttons in the page, and `play` and `pause` there are the CLI's own. ORBE_VIEWER_DIR serves a built page's folder in place of the one built into orbe. An orbe built without the page prints no address, and `--headed` says how to build it.";
 
 const SWITCH_HELP: &str = "The input lands at the session's time t, and reads show it after t. A switch bounces for its `bounce` after an input, and the next input lands after that. The reply gives the time.";
 
@@ -455,18 +425,18 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
     }
     if spec.name == "open" {
         command = command
-            .after_help("Give the address to the user of this machine, and do not share it beyond this machine.")
+            .after_help(PAGE_HELP)
             .arg(
                 Arg::new("headed")
                     .long("headed")
                     .action(ArgAction::SetTrue)
-                    .help("Then run `orbe show`, which opens a viewer on the session. When `show` fails, the session stays open"),
+                    .help("Then open the page in the default browser, unless one shows it already. When the page cannot be served, the command fails and the session stays open"),
             )
             .arg(
                 Arg::new("no-browser")
                     .long("no-browser")
                     .action(ArgAction::SetTrue)
-                    .help("With --headed, print the viewer's URL and open no browser. For a script or a remote shell"),
+                    .help("With --headed, open no browser. For a script or a remote shell"),
             );
     }
     if spec.name == "close" {
@@ -614,9 +584,6 @@ fn run() -> ExitCode {
                 diff,
                 json,
             } => finish(registry_client::add(dir.as_deref(), &ids, diff), json),
-            Command::Outdated { dir, json } => {
-                finish(registry_client::updates::outdated(dir.as_deref()), json)
-            }
             Command::Update {
                 ids,
                 dir,
@@ -656,7 +623,6 @@ fn run() -> ExitCode {
                 json,
             ),
             Command::Search { words, json } => search_parts(&words, json),
-            Command::Blocks { json } => list_blocks(json),
             Command::Test {
                 paths,
                 verbose,
@@ -672,11 +638,6 @@ fn run() -> ExitCode {
             Command::Registry {
                 command: RegistryCommand::Build { src, out, json },
             } => build_registry(&src, &out, json),
-            Command::Show {
-                session,
-                no_browser,
-                json,
-            } => show(session.as_deref(), json, !no_browser),
             Command::Render {
                 view,
                 focus,
@@ -901,22 +862,31 @@ fn flag_before_command(args: &[OsString]) -> Option<Vec<OsString>> {
 }
 
 /// Each command orbe had and what does its job now.
-const GONE: [(&str, &str); 2] = [
+const GONE: [(&str, &str); 6] = [
     ("lint", "`orbe check`"),
     (
         "nets",
         "`orbe check --nets`, or `orbe check --nets <net>` for one net",
     ),
+    ("blocks", "`orbe search`"),
+    ("outdated", "`orbe update --diff`"),
+    ("snapshot", "`orbe get`"),
+    ("show", "`orbe get`, which ends with the page's address"),
 ];
 
-/// The row of [`GONE`] the command in `args` has.
-fn gone(args: &[OsString]) -> Option<(&'static str, &'static str)> {
+/// What does the job of the command `name`, when it is gone. A test file still reads `snapshot`.
+fn instead_of(name: &str) -> Option<&'static str> {
+    GONE.iter().find(|row| row.0 == name).map(|row| row.1)
+}
+
+/// The command in `args` when it is gone, and what does its job.
+fn gone(args: &[OsString]) -> Option<(&str, &'static str)> {
     let mut words = args.iter().filter_map(|arg| arg.to_str());
     while let Some(word) = words.next() {
         if VALUED.contains(&word) {
             words.next();
         } else if !word.starts_with('-') && word != "help" {
-            return GONE.into_iter().find(|(name, _)| *name == word);
+            return instead_of(word).map(|instead| (word, instead));
         }
     }
     None
@@ -973,11 +943,6 @@ fn live_command(spec: &orbe_session::Spec, args: &[String]) -> ExitCode {
 #[cfg(unix)]
 fn daemon(session: &str) -> ExitCode {
     live::daemon(session)
-}
-
-#[cfg(unix)]
-fn show(session: Option<&str>, json: bool, browser: bool) -> ExitCode {
-    live::show(session, json, browser)
 }
 
 #[cfg(unix)]
@@ -1064,12 +1029,6 @@ fn install_panic_hook() {
         log::said(true, &format!("{shown}\n"));
         default(info);
     }));
-}
-
-#[cfg(not(unix))]
-fn show(_session: Option<&str>, _json: bool, _browser: bool) -> ExitCode {
-    eprintln!("error[usage]: `orbe show` needs Unix for now");
-    ExitCode::from(USAGE)
 }
 
 /// Whether `path` ends in a separator or in `/.`, which the names of a path drop.
@@ -1493,7 +1452,7 @@ fn run_tests(
             .and_then(|line| line.reply.error.as_mut())
             .filter(|error| error.code == orbe_session::Code::Stopped)
         {
-            error.hint = error.hint.replacen("`snapshot`", "`orbe snapshot`", 1);
+            error.hint = error.hint.replacen("`get`", "`orbe get`", 1);
         }
         (report, orbe_session::below_real_time(sim_ps, wall))
     };
@@ -2279,11 +2238,7 @@ fn search_parts(words: &[String], json: bool) -> ExitCode {
     finish(registry_client::search(words), json)
 }
 
-fn list_blocks(json: bool) -> ExitCode {
-    finish(registry_client::blocks(), json)
-}
-
-/// Prints what `orbe add`, `part`, `search` or `blocks` did, through [`out`] as all output is.
+/// Prints what `orbe add`, `part`, `search` or `update` did, through [`out`] as all output is.
 fn finish(outcome: registry_client::Outcome, json: bool) -> ExitCode {
     match outcome {
         registry_client::Outcome::Done(done) => {

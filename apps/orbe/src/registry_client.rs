@@ -1,4 +1,4 @@
-//! `orbe add`, `orbe search`, `orbe part` and `orbe blocks`. They read the registry at
+//! `orbe add`, `orbe search` and `orbe part`. They read the registry at
 //! `https://orbefab.com/orbe/r/{name}.json`. `ORBE_REGISTRY` replaces that template, which
 //! is how a test points at a registry built from the same tree. `{name}` is replaced with
 //! `index` and with nothing else. Every other URL is resolved against the document that holds it.
@@ -10,8 +10,8 @@
 //!
 //! The copy written into the project is the copy orbe reads. The part reader runs on each
 //! fetched part before anything is written, and a part this binary cannot read is not written.
-//! Nothing here compares a written copy with the registry again. `check`, `open`, `test` and
-//! `show` do not use this module. A request to the official registry carries the facts
+//! Nothing here compares a written copy with the registry again. `check`, `open` and `test` do
+//! not use this module. A request to the official registry carries the facts
 //! [`count`] adds.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -284,44 +284,6 @@ pub fn search(words: &[String]) -> Outcome {
         Ok(done) => Outcome::Done(done),
         Err(fail) => Outcome::Fail(fail),
     }
-}
-
-pub fn blocks() -> Outcome {
-    count::command(Cmd::Blocks);
-    let mut client = Client::new();
-    let index = match client.index() {
-        Ok(index) => index,
-        Err(fail) => return Outcome::Fail(fail),
-    };
-    let catalog = Catalog::new(&index);
-    let mut listed: Vec<&Row> = catalog
-        .best
-        .values()
-        .filter(|row| row.kind == Kind::Block)
-        .copied()
-        .collect();
-    listed.sort_by(|a, b| a.name.cmp(&b.name));
-    let text_rows: Vec<(String, String, Option<String>)> = listed
-        .iter()
-        .map(|row| (row.name.clone(), row.title.clone(), row.description.clone()))
-        .collect();
-    let json_rows: Vec<Value> = listed.iter().map(|row| row_json(row)).collect();
-    let unreadable = Unreadable::new(
-        catalog
-            .newer
-            .values()
-            .filter(|row| row.kind == Kind::Block)
-            .count(),
-        ("Block", "Blocks"),
-        !listed.is_empty(),
-    );
-    let text = unreadable.text(part::blocks_text(&text_rows));
-    let mut data = json!({ "blocks": json_rows });
-    unreadable.add_json(&mut data);
-    Outcome::Done(Done {
-        text: text.into(),
-        json: json!({ "ok": true, "data": data }),
-    })
 }
 
 /// A part or Block id `orbe add` names, and the version `<id>@<version>` pins.
@@ -872,7 +834,7 @@ fn record(
         fail(
             "io_error",
             format!(
-                "the parts were written, and {shown} was not: {error}. it does not list them, so `orbe outdated` and `orbe update` skip them"
+                "the parts were written, and {shown} was not: {error}. it does not list them, so `orbe update` skips them"
             ),
             "",
             IO,
@@ -1631,7 +1593,7 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
             .map(|(category, items)| {
                 json!({
                     "category": category,
-                    "items": items.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
+                    "items": items.iter().map(|(id, _)| hit(rows[id])).collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -1664,21 +1626,14 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
         .filter(|(_, row)| row.kind == Kind::Block)
         .map(|(_, row)| *row)
         .collect();
-    let pairs = |rows: &[&Row]| -> Vec<(String, String)> {
+    let kinds = |rows: &[&Row], kind: &str| -> Vec<Value> {
         rows.iter()
-            .map(|row| (row.name.clone(), row.title.clone()))
+            .map(|row| {
+                let mut hit = hit(row);
+                hit["kind"] = json!(kind);
+                hit
+            })
             .collect()
-    };
-    // Each hit's id, title and kind. `orbe part <id>` gives the rest.
-    let hit = |row: &&Row| {
-        json!({
-            "id": row.name,
-            "title": row.title,
-            "kind": match row.kind {
-                Kind::Part => "part",
-                Kind::Block => "block",
-            },
-        })
     };
     let unreadable = Unreadable::new(
         catalog
@@ -1689,10 +1644,10 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
         ("part or Block that matches", "parts and Blocks that match"),
         !ranked.is_empty(),
     );
-    let text = unreadable.text(part::search_text(&pairs(&parts), &pairs(&blocks), words));
+    let text = unreadable.text(part::search_text(&parts, &blocks, words));
     let mut data = json!({
-        "parts": parts.iter().map(hit).collect::<Vec<_>>(),
-        "blocks": blocks.iter().map(hit).collect::<Vec<_>>(),
+        "parts": kinds(&parts, "part"),
+        "blocks": kinds(&blocks, "block"),
     });
     if parts.is_empty() && blocks.is_empty() {
         data["hint"] = json!(part::MAKE_ONE);
@@ -1702,6 +1657,18 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
         text: text.into(),
         json: json!({ "ok": true, "data": data }),
     })
+}
+
+/// What `orbe search --json` says of a row: its id and title, and for a Block its version,
+/// description and tags too. `orbe part <id>` gives the rest.
+fn hit(row: &Row) -> Value {
+    let mut hit = json!({ "id": row.name, "title": row.title });
+    if row.kind == Kind::Block {
+        hit["version"] = json!(row.version);
+        hit["description"] = json!(row.description);
+        hit["categories"] = json!(row.categories);
+    }
+    hit
 }
 
 fn rank_row(row: &Row, words: &[String], joined: &str) -> Option<u8> {
@@ -1805,32 +1772,6 @@ fn pairs_of(words: &[String]) -> Vec<String> {
         .windows(2)
         .map(|pair| format!("{}{}", pair[0], pair[1]))
         .collect()
-}
-
-fn row_json(row: &Row) -> Value {
-    let mut value = json!({
-        "id": row.name,
-        "version": row.version,
-        "title": row.title,
-        "type": match row.kind {
-            Kind::Part => "part",
-            Kind::Block => "block",
-        },
-    });
-    let object = value.as_object_mut().expect("a row is an object");
-    if let Some(description) = &row.description {
-        object.insert("description".into(), json!(description));
-    }
-    if let Some(categories) = &row.categories {
-        object.insert("categories".into(), json!(categories));
-    }
-    if let Some(maker) = &row.maker {
-        object.insert("maker".into(), json!(maker));
-    }
-    if let Some(number) = &row.number {
-        object.insert("number".into(), json!(number));
-    }
-    value
 }
 
 fn listed_names(rows: &BTreeMap<String, &Row>) -> Vec<String> {

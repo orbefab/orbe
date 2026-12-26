@@ -16,7 +16,7 @@ orbe runs your firmware on a simulated board with the rest of the circuit. It co
 curl -fsSL https://orbefab.com/orbe/install.sh | sh
 ```
 
-It installs `orbe` with the 3D viewer into `~/.local/bin`, on Linux x86_64 and arm64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later) and macOS arm64. `orbe add`, `orbe search`, `orbe part`, `orbe blocks`, `orbe outdated` and `orbe update` need curl.
+It installs `orbe` with the 3D viewer into `~/.local/bin`, on Linux x86_64 and arm64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later) and macOS arm64. `orbe add`, `orbe search`, `orbe part` and `orbe update` need curl.
 
 orbe counts installs anonymously, with no ID and no IP, on the requests it already makes to the registry. `DO_NOT_TRACK=1` or `ORBE_NO_COUNT=1` turns it off, and [Privacy](https://orbefab.com/orbe/#privacy) lists every value it sends.
 
@@ -39,7 +39,7 @@ orbe close
 | `orbe sheet` | Prints the parts to buy, the wiring, the power and what to check on the bench |
 | `orbe facts`, `orbe draw`, `orbe pack` | Give your agent the facts and pictures for build instructions, and pack them into one file |
 | `orbe render` | Saves a 3D picture of the running circuit as a PNG |
-| `orbe outdated` | Lists parts with a newer version, and copies you edited |
+| `orbe update --diff` | Lists parts with a newer version, and copies you edited |
 | `orbe update` | Updates the parts you did not edit |
 | `orbe part copy <id> <new-name>` | Copies a part so you can change it. See [Parts of your own](docs/parts.md). |
 

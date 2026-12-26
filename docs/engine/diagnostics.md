@@ -1112,7 +1112,7 @@ The world's temperature left a part's operating temperature range.
 
 Refs is the part, `#<part>`. `t_ps` is when the world's temperature first left the part's operating range, 0 when it starts outside it.
 
-`data` holds `high`, `low`, `over_ps`, `peak` and `peak_ps`, unrounded. `low` and `high` are the part's `ratings.temperature`. `peak` is the level farthest outside the range, and `peak_ps` when the world reached it. `over_ps` is `null` for an operating point and sums the time outside through the last accepted step, every visit merged into one warning per part. `over_ratings` sums it through its probe, so a live session's `snapshot` counts the time up to `now`.
+`data` holds `high`, `low`, `over_ps`, `peak` and `peak_ps`, unrounded. `low` and `high` are the part's `ratings.temperature`. `peak` is the level farthest outside the range, and `peak_ps` when the world reached it. `over_ps` is `null` for an operating point and sums the time outside through the last accepted step, every visit merged into one warning per part. `over_ratings` sums it through its probe, so a live session's `get` counts the time up to `now`.
 
 The world's temperature is a schedule of levels, so the check reads the schedule, not a row: the level at t = 0 holds from 0, each change holds from its time, and a change at or after the last accepted step is not reached. A level is outside when, rounded to 3 significant digits, it sits below the rounded `min` or above the rounded `max`. An end is inside. The part keeps running, and reads what its model reads there.
 

@@ -155,6 +155,10 @@ fn a_command_that_is_gone_names_the_one_to_run() {
             "nets",
             "`orbe check --nets`, or `orbe check --nets <net>` for one net",
         ),
+        ("blocks", "`orbe search`"),
+        ("outdated", "`orbe update --diff`"),
+        ("snapshot", "`orbe get`"),
+        ("show", "`orbe get`, which ends with the page's address"),
     ] {
         let said = format!("`orbe {name}` is gone, run {instead}");
         for args in [

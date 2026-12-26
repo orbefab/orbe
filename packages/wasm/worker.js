@@ -1,7 +1,7 @@
 // The Worker that runs one Block for a viewer, in a browser as a module Worker and in node as a
 // `worker_threads` Worker. The page first posts `{ type: "open", name, files }`, where `files` is
 // an array of `[path, Uint8Array]` in the layout `Block.add` reads, then each command as the JSON
-// text a viewer sends on `orbe show`'s WebSocket. The Worker posts back the JSON text of each
+// text a viewer sends on a live session's WebSocket. The Worker posts back the JSON text of each
 // message that WebSocket sends: `scene`, `frame` and `reply`, and `closed` when the Block does not
 // open. In a browser it first posts `{"type":"loading"}` for each piece of the engine that
 // arrives, so a page can tell a slow line from a dead one. While `play` runs it ticks every
