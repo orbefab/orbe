@@ -604,6 +604,17 @@ fn a_rail_goes_by_its_regulator() {
     );
 }
 
+/// A knob's own left leg lies to the right when the knob is turned round, so no label says left.
+#[test]
+fn a_turned_knobs_label_names_no_side() {
+    let dir = folder(TURNED);
+    let args = ["draw", "--json", "--out", "a.png", "--show", "knob"];
+    let data: Value = serde_json::from_str(&orbe(dir.path(), &args).stdout).unwrap();
+    let mut labels = texts(&data["data"]);
+    labels.sort_unstable();
+    assert_eq!(labels, ["a26", "a28 middle", "a30"]);
+}
+
 /// Only a full-size board with each rail in one strip may have a cut the scene does not show.
 #[test]
 fn only_a_full_size_rail_in_one_piece_is_used_on_both_halves() {
