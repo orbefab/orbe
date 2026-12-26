@@ -31,6 +31,9 @@ const CLK_CONF: u32 = 0x54;
 const COMD0: u32 = 0x58;
 const SCL_SP_CONF: u32 = 0x80;
 
+/// `SCL_RST_SLV_NUM` 9 and `SCL_RST_SLV_EN`, IDF's `I2C_LL_RESET_SLV_SCL_PULSE_NUM_DEFAULT`.
+const NINE_PULSES: u32 = 9 << 1 | 1;
+
 const SDA_FORCE_OUT: u32 = 1;
 const SCL_FORCE_OUT: u32 = 1 << 1;
 const MS_MODE: u32 = 1 << 4;
@@ -44,6 +47,7 @@ const FILTER: u32 = 7 | 7 << 4 | 1 << 8 | 1 << 9;
 const TRANS_COMPLETE: u32 = 1 << 7;
 const TIME_OUT: u32 = 1 << 8;
 const NACK: u32 = 1 << 10;
+const SCL_ST_TO: u32 = 1 << 13;
 const BUS_BUSY: u32 = 1 << 4;
 const CMD_DONE: u32 = 1 << 31;
 
@@ -1192,7 +1196,30 @@ fn each_refusal_names_its_setting() {
     );
     plain(0x408b | 1 << 10, FIFO_CONF as u8, "nonfifo", ready);
     plain(GO | 1 << 10, CTR as u8, "fsm_reset", ready);
-    plain(1, SCL_SP_CONF as u8, "clear_bus", ready);
+    // Only an idle master sends the pulses of a bus clear.
+    plain(
+        MODE & !MS_MODE | CONF_UPGATE,
+        CTR as u8,
+        "slave_mode",
+        |chip| {
+            ready(chip);
+            poke(chip, SCL_SP_CONF, NINE_PULSES);
+        },
+    );
+    plain(MODE | CONF_UPGATE, CTR as u8, "clear_bus", |chip| {
+        ready(chip);
+        poke(chip, COMD0 + 4, end_cmd());
+        poke(chip, CTR, GO);
+        chip.soc.settle_i2c(Tick(0));
+        while chip.soc.i2c[0].runs() {
+            chip.soc.settle_i2c(Tick(u64::MAX));
+            if let Some((at, ..)) = chip.soc.i2c[0].moved() {
+                let (signal, level) = chip.soc.i2c[0].land(at).unwrap();
+                chip.soc.gpio.set_signal(signal, level);
+            }
+        }
+        poke(chip, SCL_SP_CONF, NINE_PULSES);
+    });
     plain(1 << 6, SCL_SP_CONF as u8, "power_down", ready);
     plain(1, INT_ENA as u8, "int_ena", ready);
 
@@ -1232,21 +1259,18 @@ fn each_refusal_names_its_setting() {
         poke(chip, CTR, MODE | CONF_UPGATE);
     });
 
-    // A gate store while the command list runs.
-    for (value, offset, setting) in [
-        (0u32, 0x18u8, "reset_while_sending"),
-        (1 << 7, 0x20, "reset_while_sending"),
-    ] {
-        let mut program = Program::new(&[I2C0, GO, SYSTEM, value]);
+    // The clock gate closes while the command list runs.
+    {
+        let mut program = Program::new(&[I2C0, GO, SYSTEM, 0]);
         program
             .l32r(2, 0)
             .l32r(3, 1)
             .rri8(6, 3, 2, CTR as u8)
             .l32r(4, 2)
             .l32r(5, 3)
-            .rri8(6, 5, 4, offset)
+            .rri8(6, 5, 4, 0x18)
             .raw(&LOOP);
-        case(program, setting, ready);
+        case(program, "reset_while_sending", ready);
     }
 
     {
@@ -2023,15 +2047,15 @@ fn i2c1_runs_write_read_interrupt_and_refusals() {
     arm_i2c1(&mut chip);
     assert_eq!(run_refusal(&mut chip), ("I2C1", "slave_mode"));
 
-    let mut rst = Program::new(&[I2C1, GO, SYSTEM, 1 << 18]);
-    rst.l32r(2, 0)
+    let mut gate = Program::new(&[I2C1, GO, SYSTEM, 0]);
+    gate.l32r(2, 0)
         .l32r(3, 1)
         .rri8(6, 3, 2, CTR as u8)
         .l32r(4, 2)
         .l32r(5, 3)
-        .rri8(6, 5, 4, 0x20)
+        .rri8(6, 5, 4, 0x18)
         .raw(&LOOP);
-    let mut chip = rst.chip_on(&[SCL1_PAD, SDA1_PAD]);
+    let mut chip = gate.chip_on(&[SCL1_PAD, SDA1_PAD]);
     arm_i2c1(&mut chip);
     poke_port(&mut chip, 1, DATA, 0xa5);
     poke_port(&mut chip, 1, COMD0, rstart());
@@ -2176,4 +2200,231 @@ fn an_armed_pair_is_driven_only_while_both_signals_are_routed_to_it() {
         .write(0x554 + 4 * u32::from(SDA_PAD), 256)
         .unwrap();
     assert_eq!(chip.i2c_driven(), []);
+}
+
+/// A program that makes `stores` in order and spins.
+fn storing(stores: &[(u32, u32)]) -> Program {
+    let literals: Vec<u32> = (stores.iter())
+        .flat_map(|&(offset, value)| [I2C0 + offset, value])
+        .collect();
+    let mut program = Program::new(&literals);
+    for k in 0..stores.len() {
+        program.l32r(5, 2 * k).l32r(6, 2 * k + 1).rri8(6, 6, 5, 0);
+    }
+    program.raw(&LOOP);
+    program
+}
+
+/// The stores of IDF's `s_i2c_master_clear_bus`, its second `CONF_UPGATE` included.
+const CLEAR_BUS: [(u32, u32); 4] = [
+    (SCL_SP_CONF, NINE_PULSES - 1),
+    (SCL_SP_CONF, NINE_PULSES),
+    (CTR, MODE | CONF_UPGATE),
+    (CTR, MODE | CONF_UPGATE),
+];
+
+/// The SCL edges of `n` pulses, from the first fall.
+fn pulse_edges(n: u64) -> Vec<(u64, bool)> {
+    (0..n)
+        .flat_map(|k| {
+            let fall = k * (LOW + HIGH_SIDE);
+            [(cycles(fall), false), (cycles(fall + LOW), true)]
+        })
+        .collect()
+}
+
+/// TRM v1.8, 27.4.4: the master sends `SCL_RST_SLV_NUM` pulses and clears `SCL_RST_SLV_EN`. A
+/// target that holds SDA in the middle of a byte runs out of bits and lets go, and the transfer
+/// the driver started while the pulses ran follows them.
+#[test]
+fn a_bus_clear_frees_a_target_held_in_a_byte_before_the_next_transfer() {
+    let make = |start: bool| {
+        let mut stores = CLEAR_BUS.to_vec();
+        if start {
+            stores.push((CTR, GO));
+        }
+        let mut chip = storing(&stores).chip_on(&[SCL_PAD, SDA_PAD]);
+        one_byte(&mut chip);
+        chip
+    };
+    // The target has five bits of a zero byte to send, and then releases SDA for the ACK.
+    let mut chip = make(false);
+    chip.input(Tick(0), [(SDA_PAD, false)]);
+    let through = c(20_000).0;
+    let edges = play(&mut chip, through, through, |rises| rises < 5).unwrap();
+    assert_eq!(scl_edges(&edges), pulse_edges(9));
+    let sda: Vec<_> = edges.iter().filter(|e| e.1 == SDA_PAD).collect();
+    let freed = edges
+        .iter()
+        .filter(|e| e.1 == SCL_PAD && e.2)
+        .nth(4)
+        .unwrap();
+    assert!(
+        matches!(sda[..], [_, &(at, _, true)] if at == freed.0),
+        "{sda:?}"
+    );
+    assert_eq!(word(&mut chip, SCL_SP_CONF), NINE_PULSES - 1);
+    assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
+    assert_eq!(word(&mut chip, INT_RAW), 0);
+
+    let run = |step| {
+        let mut chip = make(true);
+        // The ACK of the byte is the 18th rise.
+        let edges = play(&mut chip, through, step, |rises| rises < 5 || rises == 18).unwrap();
+        assert_eq!(word(&mut chip, INT_RAW), TRANS_COMPLETE);
+        edges
+    };
+    let edges = run(through);
+    let pulses = (edges
+        .iter()
+        .rposition(|e| e.1 == SCL_PAD && e.0 < edges[0].0 + cycles(901)))
+    .expect("the pulses");
+    assert_eq!(deltas(&edges[pulses + 1..]), write_byte_edges());
+    let end = edges[pulses].0 + cycles(HIGH_SIDE);
+    assert_eq!(
+        edges[pulses + 1].0,
+        end + cycles(1),
+        "the list starts at their end"
+    );
+    for step in [1, 7] {
+        assert_eq!(run(step), edges, "steps of {step} ticks");
+    }
+}
+
+/// TRM v1.8, 27.4.8: an SCL that never reads high leaves `SCL_FSM` still for `2^16` cycles, its
+/// reset value, which ends the pulses. The list that waited then runs, and times out on its own.
+#[test]
+fn a_bus_clear_on_a_dead_scl_ends_and_a_reset_cuts_it_short() {
+    let mut chip = storing(&[CLEAR_BUS[1], CLEAR_BUS[2]]).chip_on(&[SCL_PAD, SDA_PAD]);
+    one_byte(&mut chip);
+    poke(&mut chip, TO, 0);
+    chip.input(Tick(0), [(SCL_PAD, false), (SDA_PAD, false)]);
+    let step = |chip: &mut Esp32s3, through: Tick| loop {
+        match chip.run_until(through) {
+            Some(Halt::Moved(at)) => break Some(at),
+            Some(Halt::Change { .. }) => {}
+            None => break None,
+            other => panic!("{other:?}"),
+        }
+    };
+    let fall = step(&mut chip, c(4000)).expect("the first fall");
+    let release = step(&mut chip, c(4000)).expect("its release");
+    assert_eq!(release.0 - fall.0, cycles(LOW));
+    let mut cut = chip.clone();
+
+    let deadline = Tick(release.0 + cycles(1 << 16));
+    assert_eq!(step(&mut chip, Tick(deadline.0 - 1)), None);
+    assert_eq!(word(&mut chip, SCL_SP_CONF), NINE_PULSES);
+    assert_eq!(step(&mut chip, Tick(deadline.0 + c(1).0)), None);
+    assert_eq!(word(&mut chip, SCL_SP_CONF), NINE_PULSES - 1);
+    assert_eq!(word(&mut chip, INT_RAW), SCL_ST_TO);
+
+    // A `CONF_UPGATE` that takes the bit clear ends them too.
+    let mut stopped = cut.clone();
+    poke(&mut stopped, SCL_SP_CONF, NINE_PULSES - 1);
+    poke(&mut stopped, CTR, MODE | CONF_UPGATE);
+    assert!(!stopped.soc.i2c[0].runs());
+
+    // IDF resets the port before the pulses of the call before end.
+    let now = Tick(release.0 + cycles(3));
+    let (port, gpio) = (&mut cut.soc.i2c[0], &mut cut.soc.gpio);
+    port.settle(now, gpio);
+    port.reset(now, 0);
+    assert!(!port.runs());
+    assert_eq!(word(&mut cut, SCL_SP_CONF), 0);
+}
+
+/// What a bus of records sends its targets when the port's reset cuts a list `after` cycles past
+/// its first store and a bus clear follows, each `read` byte answered with 0.
+fn records_of_a_cut(after: u64, read: bool) -> Vec<orbe_mcu::I2cOp> {
+    let hold = orbe_mcu::I2cHold {
+        min_low_ps: 300_001,
+        target_hold_ps: 300_000,
+    };
+    let armed = crate::s3::i2c::Armed {
+        pads: vec![(SCL_PAD, SDA_PAD)],
+        hold,
+    };
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    arm(&mut chip);
+    let (port, gpio) = (&mut chip.soc.i2c[0], &mut chip.soc.gpio);
+    let mut ops = Vec::new();
+    let mut run = |port: &mut crate::s3::i2c::I2c, gpio: &mut _, through: Tick| {
+        loop {
+            port.settle(through, gpio);
+            let Some(end) = port.unreported_end() else {
+                break;
+            };
+            port.report(end);
+            for out in port.take_records() {
+                ops.extend(out.ops);
+                if out.reads {
+                    port.answered(0);
+                }
+            }
+        }
+    };
+    let timing: Vec<(u32, u32)> = [SCL_LOW, SDA_HOLD, SDA_SAMPLE, SCL_HIGH]
+        .map(|offset| (offset, port.read(Tick(0), offset, gpio).unwrap()))
+        .to_vec();
+    let last = if read {
+        read_cmd(1, true)
+    } else {
+        write_cmd(1)
+    };
+    for (offset, value) in [
+        (DATA, 0x50 | u32::from(read)),
+        (DATA, 0x00),
+        (COMD0, rstart()),
+        (COMD0 + 4, write_cmd(1)),
+        (COMD0 + 8, last),
+        (COMD0 + 12, stop_cmd()),
+        (CTR, GO),
+    ] {
+        port.write(Tick(0), offset, value, gpio, Some(&armed))
+            .unwrap();
+    }
+    let cut = Tick(cycles(after));
+    run(port, gpio, cut);
+    port.reset(cut, 0);
+    run(port, gpio, cut);
+    for (offset, value) in [(CLK_CONF, SCLK_ACTIVE), (CTR, MODE)]
+        .into_iter()
+        .chain(timing)
+        .chain(CLEAR_BUS)
+    {
+        port.write(cut, offset, value, gpio, Some(&armed)).unwrap();
+    }
+    run(port, gpio, Tick(cut.0 + cycles(2000)));
+    assert!(!port.runs());
+    ops
+}
+
+/// On a bus of records the pulses reach a target as the clocks they are. One the port was
+/// reading sees the byte's last bits and a NACK, and one it was writing takes the rest as ones.
+#[test]
+fn the_pulses_of_a_bus_clear_end_a_targets_byte_on_a_bus_of_records() {
+    use orbe_mcu::I2cOp::{MasterAck, Read, Start, Stop, Write};
+    // The start takes 1 + SETUP cycles and a byte nine clocks. Then three clocks, and a cut in
+    // the high of the third or the low of the fourth.
+    let clock = LOW + HIGH_SIDE;
+    let third = 1 + SETUP + 11 * clock + LOW + 5;
+    let fourth = 1 + SETUP + 12 * clock + 5;
+    for after in [third, fourth] {
+        assert_eq!(
+            records_of_a_cut(after, true),
+            [Start, Write(0x51), Read, MasterAck(false)]
+        );
+    }
+    // The low's cut releases SCL with SDA already released by the hold's end or rising with it,
+    // so a written 0 is a STOP to the target, as it is on the pins.
+    assert_eq!(records_of_a_cut(third, false), [Start, Write(0x50), Stop]);
+    assert_eq!(records_of_a_cut(fourth, false), [Start, Write(0x50), Stop]);
+    // In the low before SDA moves off the ACK's release, the target takes a byte of ones, and
+    // the ninth pulse is the second bit of the next.
+    let ack = 1 + SETUP + 9 * clock + 5;
+    assert_eq!(
+        records_of_a_cut(ack, false),
+        [Start, Write(0x50), Write(0xff)]
+    );
 }

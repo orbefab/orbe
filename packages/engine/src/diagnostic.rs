@@ -1964,11 +1964,16 @@ pub enum Diagnostic {
     ///   `SCLK_ACTIVE` clear, or copied a timing whose SDA hold is at least the SCL low period or
     ///   whose SDA sample is at least `I2C_SCL_HIGH_PERIOD`. `I2C_CLK_EN` is kept and is not this
     ///   `clock_off`.
-    /// - `rc_fast_clock`, `fractional_divider`, `nonfifo`, `fsm_reset`, `clear_bus`, `power_down`
+    /// - `rc_fast_clock`, `fractional_divider`, `nonfifo`, `fsm_reset`, `power_down`
     ///   and `int_ena`, with `peripheral` `I2C0` or `I2C1`: the store set `SCLK_SEL`, a nonzero
-    ///   `SCLK_DIV_A` or `SCLK_DIV_B`, `NONFIFO_EN`, `FSM_RST`, `SCL_RST_SLV_EN`, `SCL_PD_EN` or
+    ///   `SCLK_DIV_A` or `SCLK_DIV_B`, `NONFIFO_EN`, `FSM_RST`, `SCL_PD_EN` or
     ///   `SDA_PD_EN`, or an `INT_ENA` bit outside the NACK, timeout, transfer-complete,
     ///   arbitration-lost and end-detect bits.
+    /// - `clear_bus`, with `peripheral` `I2C0` or `I2C1`: `I2C_CONF_UPGATE` took
+    ///   `SCL_RST_SLV_EN` while a transfer ran or an END held the bus. The pulses of a bus clear
+    ///   need an idle master, as [esp32s3.md](esp32s3.md#the-i2c-bus-clear) says. A port that
+    ///   `I2C_TRANS_START` would refuse with `slave_mode`, `push_pull`, `not_routed` or
+    ///   `clock_off` refuses them by that name.
     /// - `opcode`, with `peripheral` `I2C0` or `I2C1`: a command is op 0, 5 or 7, or a read or a
     ///   write whose byte count is 0, or the first command on a bus no END holds is neither a
     ///   repeated START nor a STOP.
@@ -1985,7 +1990,7 @@ pub enum Diagnostic {
     /// - `glitch`, with `peripheral` `I2C0` or `I2C1`: with the filter on, SCL or SDA held a level
     ///   for fewer sclk cycles than its threshold while a transfer ran.
     /// - `reset_while_sending`, with `peripheral` `I2C0` or `I2C1`: a gate store cleared that
-    ///   port's clock bit or set its reset bit while a transfer ran.
+    ///   port's clock bit while a transfer ran.
     /// - `records_clock`, with `peripheral` `TWI`, `I2C0` or `I2C1`: a transfer on a bus that runs
     ///   as records started with an `SCL` low no longer than the 300 ns a target holds `SDA` after
     ///   `SCL` falls, a clock past about 1.6 MHz, whose edges break the target's hold, as
