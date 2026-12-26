@@ -1640,10 +1640,12 @@ pub enum Diagnostic {
     ///   read while the pin drives or pulls up takes in a level the chip holds, so it does not
     ///   count, and neither does a read from before the pull-up last came and went. An ATmega328P
     ///   counts a read of a pin when an instruction loads its port's `PINx` while the pin's drive
-    ///   is off and its digital input is on, and for as long as an enabled `INTn` or pin-change
-    ///   interrupt watches it with its drive off. A pin whose digital input is off, `PC6` while it
-    ///   is `RESET` or a pin `DIDR0` turns off, is not read. A chip on the [contract](mcu.md) that
-    ///   says nothing reads no pin, so the check covers the ATmega328P alone. The engine asks the
+    ///   is off and its digital input is on and the instructions after it keep the pin's bit, and
+    ///   for as long as an enabled `INTn` or pin-change interrupt watches it with its drive off. A pin
+    ///   whose digital input is off, `PC6` while it is `RESET` or a pin `DIDR0` turns off, is not
+    ///   read. On an ESP32 or an ESP32-S3 a load of `GPIO_IN_REG` counts for every pad of its bank
+    ///   that is off, whatever the firmware keeps. A chip on the [contract](mcu.md) that says
+    ///   nothing reads no pin. The engine asks the
     ///   copy of the core it runs ahead, which has always reached the step, since a landing commits
     ///   only a core that stops there. That copy is past no change of its drive but the one at its
     ///   stop, so while the committed drive is off at the step, the copy's stretch with the drive
@@ -1654,14 +1656,14 @@ pub enum Diagnostic {
     ///   output's net to its own supply while it drives high or pulls up, and to its own ground
     ///   while it drives low or pulls down.
     ///
-    /// A load of `PINx` takes in all eight pins of the port, and the chip cannot tell which of them
-    /// the firmware keeps: `digitalRead` loads the whole byte and masks its bit in software, with a
-    /// mask it looks up at run time. So a load counts for every pin of the port whose drive is off
-    /// then, and the message says the firmware took the level in with the rest of its port rather
-    /// than that it read that pin. That level is in the byte the firmware holds, and DS40002061B
-    /// §14.2.6 asks for a defined level on every unused pin, since a floating input draws current
-    /// in every mode where the digital inputs are on. A pin `D4` with only a capacitor to ground,
-    /// on a Nano whose sketch reads only `D2`, warns once the sketch first reads `D2`.
+    /// A load of `PINx` takes in all eight pins of the port, and `digitalRead` masks its one bit in
+    /// the next instruction. So the core looks ahead from the load, through up to 64 instructions,
+    /// at which bits a mask or a bit test keeps, and only those pins are read. A pin the sketch
+    /// throws away floats harmlessly, as the idle columns of a keypad do. Where the look ahead does
+    /// not settle it, every pin of the port counts: the byte is stored, passed on or compared
+    /// whole. Its message then holds for a pin taken in with the rest of its port. A button on `D4`
+    /// of an Uno whose sketch reads only `D2` is quiet, and one that a sketch takes in with
+    /// `byte b = PIND;` warns.
     ///
     /// A static check cannot tell this: a sketch sets `INPUT` or `INPUT_PULLUP` as it runs, and a
     /// pin the sketch never reads may float harmlessly. A net that holds only the pin, with no

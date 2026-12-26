@@ -169,7 +169,7 @@ impl orbe_avr::Bus for Bus {
             return byte;
         }
         if let Some(index) = io_index(addr) {
-            self.note_read(index);
+            self.note_read(core, addr, index);
             if self.gap_watched_load(addr) {
                 self.gap_load(core, addr);
             }
@@ -195,12 +195,11 @@ impl orbe_avr::Bus for Bus {
         self.store(core, addr, value, cycles);
     }
 
-    /// The core peeks only for an instruction it runs, so a peek of `PINx` is the firmware's
-    /// read, as a load is.
+    /// A peek of `PINx` for the instruction the core runs is the firmware's read, as a load is.
     #[inline(always)]
     fn peek(&self, core: &Core, addr: u16) -> u8 {
         if let Some(index) = io_index(addr) {
-            self.note_read(index);
+            self.note_read(core, addr, index);
         }
         self.peek(core, addr)
     }
@@ -650,25 +649,34 @@ impl Bus {
         }
     }
 
-    /// Marks each pin of the port whose `PINx` sits at I/O `index` read, as
-    /// [`PinMux::note_read`] says, at the first load since a drive last turned off. A steady
-    /// load in a free run is marked at the cycle the run began on. Every load and peek passes
-    /// here, so any other load costs one bit test.
+    /// Marks each pin the firmware keeps of a load at `addr`, I/O `index`, read, as
+    /// [`PinMux::note_read`] says, when a `PINx` sits there with a pin still unread since its
+    /// drive turned off. A steady load in a free run is marked at the cycle the run began on.
+    /// Every load and peek passes here, so any other load costs one bit test.
     #[inline(always)]
-    fn note_read(&self, index: usize) {
+    fn note_read(&self, core: &Core, addr: u16, index: usize) {
         if self.mux.unread(index) {
-            self.note_port_read(index);
+            self.note_port_read(core, addr, index);
         }
     }
 
     #[cold]
     #[inline(never)]
-    fn note_port_read(&self, index: usize) {
-        self.mux.loaded(index);
+    fn note_port_read(&self, core: &Core, addr: u16, index: usize) {
         let slot = self.owners[index];
         if let Device::Port(port) = &self.devices[usize::from(slot.dev)] {
+            let port = port.port().pin_id(0);
+            if self.mux.all_read(0xFF << port) {
+                self.mux.loaded(index);
+                return;
+            }
+            let kept = core.keeps(addr, self.peek(core, addr), |addr| {
+                (SRAM_BASE..=RAMEND)
+                    .contains(&addr)
+                    .then(|| self.peek(core, addr))
+            });
             let now = self.epochs.oscillator_cycles(self.cycle);
-            self.mux.note_read(0xFF << port.port().pin_id(0), now);
+            self.mux.note_read(u64::from(kept) << port, now);
         }
     }
 

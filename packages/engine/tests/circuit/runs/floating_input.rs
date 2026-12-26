@@ -123,6 +123,20 @@ fn a_resistor_to_a_pin_the_chip_drives_keeps_it_quiet() {
     assert!(floating(&netlist).is_empty());
 }
 
+/// `in r16,PIND`, `andi r16,K`, `out PORTB,r16`, `rjmp .-8`. PD2 is read when the mask keeps
+/// its bit, and not when the sketch reads PD3 alone.
+#[test]
+fn a_pin_the_firmware_masks_out_of_its_port_is_not_read() {
+    for (hex, read) in [
+        (":0800000009B1047005B9FCCF41\n:00000001FF\n", 1),
+        (":0800000009B1087005B9FCCF3D\n:00000001FF\n", 0),
+    ] {
+        let mut netlist = netlist(false, "open", None);
+        part(&mut netlist, "u1")["firmware"] = hex.into();
+        assert_eq!(floating(&netlist).len(), read, "{hex}");
+    }
+}
+
 /// A closed button joins PD2 to ground. Once it opens the next accepted step warns.
 #[test]
 fn a_closed_button_holds_the_input_until_it_opens() {

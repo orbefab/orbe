@@ -377,12 +377,12 @@ impl Core {
 
     /// Register `d` of a decoded op, which is under 32.
     #[inline(always)]
-    fn at(&self, d: u8) -> u8 {
+    pub(super) fn at(&self, d: u8) -> u8 {
         self.r[usize::from(d & 31)]
     }
 
     #[inline(always)]
-    fn put(&mut self, d: u8, value: u8) {
+    pub(super) fn put(&mut self, d: u8, value: u8) {
         self.r[usize::from(d & 31)] = value;
     }
 
@@ -489,7 +489,7 @@ impl Core {
     }
 
     #[inline]
-    fn ptr_addr(&mut self, ptr: Ptr, update: Update) -> u16 {
+    pub(super) fn ptr_addr(&mut self, ptr: Ptr, update: Update) -> u16 {
         let current = self.ptr_val(ptr);
         if update == Update::Pre {
             let addr = current.wrapping_sub(1);
@@ -500,7 +500,7 @@ impl Core {
         }
     }
 
-    fn ptr_val(&self, ptr: Ptr) -> u16 {
+    pub(super) fn ptr_val(&self, ptr: Ptr) -> u16 {
         match ptr {
             Ptr::X => self.x(),
             Ptr::Y => self.y(),
@@ -508,7 +508,7 @@ impl Core {
         }
     }
 
-    fn set_ptr(&mut self, ptr: Ptr, value: u16) {
+    pub(super) fn set_ptr(&mut self, ptr: Ptr, value: u16) {
         let lo = match ptr {
             Ptr::X => 26,
             Ptr::Y => 28,
