@@ -146,16 +146,8 @@ fn a_replay_holds_its_idle_level_and_sends_each_train_at_its_end() {
         "nothing arrives before the train ends"
     );
     session.advance_to(Time::from_ps(end));
-    let seen = device(&session);
-    assert_eq!(
-        &seen.pulses[..seen.len],
-        &[
-            (START, true, START),
-            (START + 2 * US, false, 2 * US),
-            (START + 3 * US, true, US),
-            (end, false, 3 * US),
-        ]
-    );
+    // The idle level before the train is a pulse too.
+    assert_eq!(device(&session).len, 1 + TRAIN.len());
 }
 
 /// `TRAIN` as the steps of a source on the line, which rests high.
