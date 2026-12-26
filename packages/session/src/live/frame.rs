@@ -306,25 +306,25 @@ pub struct Sample {
 /// A screen's glass: `width` by `height` pixels of red, green, blue and alpha, a byte each, rows
 /// top to bottom and each row left to right, and how much of its full light it gives.
 ///
-/// Two glasses are equal when they are drawn from the same [`Source`] and give the same light.
-/// The pixels follow from the source, so a comparison never reads them.
+/// Two glasses are equal when they show the same pixels and give the same light. Those of one
+/// session share pixels that did not change, so a comparison never reads them.
 #[derive(Clone, Debug)]
 pub struct Glass {
     pub kind: &'static str,
     pub width: u16,
     pub height: u16,
     pub(crate) source: Source,
-    /// Shared with the samples before it while its source stays the same.
+    /// Shared with the samples before it while no pixel changes.
     pub rgba: Arc<[u8]>,
     /// From 0, dark, to 1, full, as [`orbe_engine::display::light`] gives it.
     pub light: f64,
 }
 
 impl Glass {
-    /// Whether `other` shows the same pixels: it is drawn from the same source.
+    /// Whether `other` shows the same pixels: it shares them, or is drawn from the same source.
     pub(crate) fn same_pixels(&self, other: &Glass) -> bool {
-        (self.kind, self.width, self.height, &self.source)
-            == (other.kind, other.width, other.height, &other.source)
+        (self.kind, self.width, self.height) == (other.kind, other.width, other.height)
+            && (Arc::ptr_eq(&self.rgba, &other.rgba) || self.source == other.source)
     }
 }
 
@@ -680,7 +680,8 @@ impl Open {
 
     /// What screen `k` of the channels shows now. The pixels are drawn only when the panel's
     /// state or its frame memory moved since the last glass of that screen, and are shared with
-    /// it otherwise, so a tick with no new frame copies and compares no pixels.
+    /// it otherwise, so a tick with no new frame copies and compares no pixels. A sketch that
+    /// writes the same text again moves both and changes no pixel, so those are shared too.
     fn glass(&self, k: usize, screen: &Screen) -> Glass {
         let display = self
             .engine
@@ -704,8 +705,13 @@ impl Open {
         }
         let rgba = match &drawn[k] {
             Some((before, rgba)) if *before == source => Arc::clone(rgba),
-            _ => {
-                let rgba: Arc<[u8]> = display.pixels().into();
+            last => {
+                let mut rgba: Arc<[u8]> = display.pixels().into();
+                if let Some((_, shown)) = last
+                    && *shown == rgba
+                {
+                    rgba = Arc::clone(shown);
+                }
                 drawn[k] = Some((source.clone(), Arc::clone(&rgba)));
                 rgba
             }
