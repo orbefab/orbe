@@ -7,7 +7,7 @@
   "tags": ["led", "rgb", "addressable", "ws2812"],
   "license": "MIT OR Apache-2.0",
   "docs": { "SPC / SK68XX MINI-HS Rev. 04": "https://ecksteinimg.de/Datasheet/LED/LED0009/SK68XX-MINI-HS_REV04_EN.pdf" },
-  "real": { "maker": "SPC", "number": "SK68XXMINI-HS", "datasheet": "SPC / SK68XX MINI-HS Rev. 04" },
+  "real": { "maker": "Dongguan OPSCO Optoelectronics", "number": "SK68XXMINI-HS", "datasheet": "SPC / SK68XX MINI-HS Rev. 04" },
   "pins": { "GND": [1], "DIN": [2], "VDD": [3], "DOUT": [4] },
   "model": {
     "kind": "ws2812",

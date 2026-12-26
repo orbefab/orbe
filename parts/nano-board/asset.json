@@ -2,12 +2,12 @@
   "part": "nano-board",
   "source": {
     "script": "model.py",
-    "sha256": "7d222099b58486912252382beab90d5ea5ee44711f7b05619bd9a5dec97eac5e",
+    "sha256": "da9a2bd95ae75a439de56ca0a829c974e6bb416212ee42c2bc18ea6e3659df16",
     "bytes": 2448
   },
   "files": {
     "nano-board.glb": {
-      "sha256": "6da16f2f4365c4990644e50d22ace671c220140a47d0a9abc6507eed45d86732",
+      "sha256": "9de6fef8072a91ca0b9679f9595336672e42a4cffb0717ed4528867904552bf5",
       "bytes": 59884
     }
   },

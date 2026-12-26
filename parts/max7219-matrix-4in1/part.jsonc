@@ -3,10 +3,10 @@
 // z = 2.54 mm and its top at z = 4.14 mm. The IN and OUT headers sit on the back, opposite
 // the LED faces. The Handson Technology user guide (DSP-1172) module photos show the header
 // plastic and the long pins on that face, with the LED packages on the other face.
-// Four 32 x 32 mm 8 x 8 matrices sit edge-to-edge on a 138 x 32 mm board: m0 at +48 mm
-// (right, DIN side) chained via DOUT -> DIN through m1 (+16 mm), m2 (-16 mm) and m3
-// (-48 mm, left, DOUT side). Matches MD_MAX72XX::FC16_HW and MD_Parola scrolling left to
-// right across the four modules.
+// Four 32 x 32 mm 8 x 8 matrices sit edge to edge on a 128 x 32 mm board, on socket strips
+// over the parts: m0 at +48 mm (right, DIN side) chained via DOUT -> DIN through m1 (+16 mm),
+// m2 (-16 mm) and m3 (-48 mm, left, DOUT side). Matches MD_MAX72XX::FC16_HW and MD_Parola
+// scrolling left to right across the four modules.
 {
   "format": 7,
   "part": "max7219-matrix-4in1",
@@ -111,30 +111,26 @@
   ],
   "layout": {
     // Plastic underside on z = 0, against the board underside. Lead 1 stays at -Y.
-    "hdr_in": { "at": [66.04, 0, 0], "rotate": [0, 0, 90] },
-    "hdr_out": { "at": [-66.04, 0, 0], "rotate": [0, 0, 90] },
-    "m0": { "at": [48.0, 0, 4.14] },
-    "m1": { "at": [16.0, 0, 4.14] },
-    "m2": { "at": [-16.0, 0, 4.14] },
-    "m3": { "at": [-48.0, 0, 4.14] },
-    // On the matrix face. Handson DSP-1172 pages 3 and 4 show the back with
-    // headers and traces and no SMD parts, and page 2 shows R1 and C1 beside
-    // the IN header. The four 32 mm matrices meet edge to edge, so each set
-    // sits in the end margin beside the nearer header, clear of the packages.
-    // m0 and m1 use the IN end, m2 and m3 the OUT end, one set each side of
-    // the header. Long axes run with the header.
-    "c_dec0": { "at": [64.9, 8.95, 4.14], "rotate": [0, 0, 90] },
-    "rset0": { "at": [66.15, 8.95, 4.14], "rotate": [0, 0, 90] },
-    "c_bulk0": { "at": [67.7, 8.95, 4.14], "rotate": [0, 0, 90] },
-    "c_dec1": { "at": [64.9, -8.95, 4.14], "rotate": [0, 0, 90] },
-    "rset1": { "at": [66.15, -8.95, 4.14], "rotate": [0, 0, 90] },
-    "c_bulk1": { "at": [67.7, -8.95, 4.14], "rotate": [0, 0, 90] },
-    "c_dec2": { "at": [-64.9, 8.95, 4.14], "rotate": [0, 0, 90] },
-    "rset2": { "at": [-66.15, 8.95, 4.14], "rotate": [0, 0, 90] },
-    "c_bulk2": { "at": [-67.7, 8.95, 4.14], "rotate": [0, 0, 90] },
-    "c_dec3": { "at": [-64.9, -8.95, 4.14], "rotate": [0, 0, 90] },
-    "rset3": { "at": [-66.15, -8.95, 4.14], "rotate": [0, 0, 90] },
-    "c_bulk3": { "at": [-67.7, -8.95, 4.14], "rotate": [0, 0, 90] },
+    "hdr_in": { "at": [62.65, 0, 0], "rotate": [0, 0, 90] },
+    "hdr_out": { "at": [-62.65, 0, 0], "rotate": [0, 0, 90] },
+    "m0": { "at": [48.0, 0, 7.54] },
+    "m1": { "at": [16.0, 0, 7.54] },
+    "m2": { "at": [-16.0, 0, 7.54] },
+    "m3": { "at": [-48.0, 0, 7.54] },
+    // Under each matrix, where the FC-16 has R1 and C1, between a socket strip
+    // and the MAX7219. The board has no place for c_bulk, so it sits beside them.
+    "c_dec0": { "at": [53.8, 7.5, 4.14] },
+    "rset0": { "at": [49.4, 7.5, 4.14] },
+    "c_bulk0": { "at": [44.0, 7.5, 4.14] },
+    "c_dec1": { "at": [21.8, 7.5, 4.14] },
+    "rset1": { "at": [17.4, 7.5, 4.14] },
+    "c_bulk1": { "at": [12.0, 7.5, 4.14] },
+    "c_dec2": { "at": [-10.2, 7.5, 4.14] },
+    "rset2": { "at": [-14.6, 7.5, 4.14] },
+    "c_bulk2": { "at": [-20.0, 7.5, 4.14] },
+    "c_dec3": { "at": [-42.2, 7.5, 4.14] },
+    "rset3": { "at": [-46.6, 7.5, 4.14] },
+    "c_bulk3": { "at": [-52.0, 7.5, 4.14] },
   },
   "pins": {
     "VCC": ["hdr_in.1", "hdr_out.1"],
@@ -149,6 +145,10 @@
     {
       "what": "external 5 V supply budget at full brightness",
       "why": "All 256 LEDs at full brightness draw over 1 A, more than a USB 5 V pin can give, so a full bright screen needs its own 5 V supply."
+    },
+    {
+      "what": "the header pins",
+      "why": "The real board's IN pins bend out past its end and its OUT header comes loose, so two boards do not meet edge to edge as drawn."
     },
   ],
 }

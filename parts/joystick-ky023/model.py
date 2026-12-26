@@ -4,9 +4,11 @@
 Part frame: PCB lies flat on z = 0, centred on X = 0, Y = 0. Dimensions from
 Joy-IT COM-KY023JM datasheet (34 x 39 x 26 mm overall including header pins and
 thumbstick cap): PCB 34.0 x 26.0 x 1.6 mm with four 3.0 mm corner mounting holes,
-metal gimbal housing (16 x 16 x 11.5 mm) at x = +3.0 mm, and a 1x5 right-angle
+metal gimbal housing (16 x 16 x 11.5 mm), and a 1x5 right-angle
 2.54 mm header at the -X edge pointing along -X:
 lead 1 (GND), lead 2 (VCC / +5V), lead 3 (VRX), lead 4 (VRY), lead 5 (SW).
+The holes and the stick are where the Aus Electronics Direct drawing TA0051, page 3,
+puts them: neither is centred on the board.
 """
 
 import sys
@@ -21,11 +23,10 @@ from cad.geom import box, cyl_z, fuse
 PCB_L = 34.0
 PCB_W = 26.0
 PCB_T = 1.6
-HOLE_X = 13.5
-HOLE_Y = 9.5
+HOLES = tuple((x, y) for x in (-11.9, 14.3) for y in (-9.75, 10.15))
 HOLE_R = 1.5
 
-GIMBAL_X = 3.0
+STICK = (0.1, 1.05)
 GIMBAL_W = 16.0
 GIMBAL_H = 11.5
 
@@ -64,27 +65,23 @@ def joystick_ky023_anchors():
 
 def _pcb():
     pcb = box(0, 0, PCB_T / 2.0, PCB_L, PCB_W, PCB_T)
-    for sx in (-1.0, 1.0):
-        for sy in (-1.0, 1.0):
-            pcb -= cyl_z(sx * HOLE_X, sy * HOLE_Y, -0.2, PCB_T + 0.2, HOLE_R)
+    for x, y in HOLES:
+        pcb -= cyl_z(x, y, -0.2, PCB_T + 0.2, HOLE_R)
     return pcb
 
 
 def _mounting_rings():
     rings = []
-    for sx in (-1.0, 1.0):
-        for sy in (-1.0, 1.0):
-            ring = cyl_z(sx * HOLE_X, sy * HOLE_Y, PCB_T - 0.02, PCB_T + 0.04, HOLE_R + 0.9) - cyl_z(
-                sx * HOLE_X, sy * HOLE_Y, PCB_T - 0.1, PCB_T + 0.2, HOLE_R
-            )
-            rings.append(ring)
+    for x, y in HOLES:
+        ring = cyl_z(x, y, PCB_T - 0.02, PCB_T + 0.04, HOLE_R + 0.9) - cyl_z(x, y, PCB_T - 0.1, PCB_T + 0.2, HOLE_R)
+        rings.append(ring)
     return fuse(rings).clean()
 
 
 def _gimbal():
     # Hollow metal gimbal cage sitting on the PCB top (z = PCB_T..PCB_T + GIMBAL_H).
-    outer = box(GIMBAL_X, 0, PCB_T + GIMBAL_H / 2.0, GIMBAL_W, GIMBAL_W, GIMBAL_H)
-    inner = box(GIMBAL_X, 0, PCB_T + GIMBAL_H / 2.0 + 1.0, GIMBAL_W - 2.4, GIMBAL_W - 2.4, GIMBAL_H)
+    outer = box(*STICK, PCB_T + GIMBAL_H / 2.0, GIMBAL_W, GIMBAL_W, GIMBAL_H)
+    inner = box(*STICK, PCB_T + GIMBAL_H / 2.0 + 1.0, GIMBAL_W - 2.4, GIMBAL_W - 2.4, GIMBAL_H)
     return outer - inner
 
 

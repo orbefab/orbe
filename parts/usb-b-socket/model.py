@@ -8,8 +8,9 @@ shell's two tabs, 5 at +Y. Each leg is anchored at its tip, 3.0 below the
 seat.
 
 The signal pins sit on a 2.5 × 2.0 grid at the back, and the shell tabs
-are 12.0 apart. The body, 15.75 × 12.0 × 10.9, and the opening are the
-common type-B socket (`# verify`).
+are 12.0 apart. The body, 16.0 × 12.2, and the tongue, 5.6 × 3.18, are Amphenol
+drawing 61729 Rev Y, page 1. Its 10.9 height is within that drawing's 11.0 ± 0.5. The opening's
+depth is the common type-B socket's (`# verify`).
 """
 
 import sys
@@ -21,9 +22,9 @@ from cad import glb, paint
 from cad.color import nickel, plastic, tin
 from cad.geom import box
 
-BODY = (15.75, 12.0, 10.9)  # long, wide, tall  # verify
+BODY = (16.0, 12.2, 10.9)  # long, wide, tall
 OPENING = (8.45, 7.78, 9.0)  # wide, tall, deep  # verify
-TONGUE = (3.0, 4.2, 8.0)  # wide, tall, deep  # verify
+TONGUE = (5.6, 3.18, 8.0)  # wide, tall, deep  # verify, deep
 LEGS = {  # lead: x, y, (wide along x, wide along y)
     1: (6.985, -1.25, (0.6, 0.6)),
     2: (6.985, 1.25, (0.6, 0.6)),
