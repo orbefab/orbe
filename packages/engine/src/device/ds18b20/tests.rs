@@ -353,7 +353,8 @@ fn eeprom_copy_and_recall_survive_power_loss_while_temperature_resets() {
     write_byte(&mut dev, &mut cx, &mut at, 0xCC);
     write_byte(&mut dev, &mut cx, &mut at, 0x44);
     dev.supply_released();
-    assert_eq!(dev.released_draw().amps, STANDBY_CURRENT_A);
+    assert_eq!(dev.released_draw(), Draw::NONE);
+    assert_eq!(dev.draw().amps, STANDBY_CURRENT_A);
     assert_eq!(
         dev.run_until(&mut cx, Time::from_ps(at.as_ps() + 2 * CONV_TIME_PS[3])),
         None,

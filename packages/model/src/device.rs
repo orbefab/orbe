@@ -81,13 +81,12 @@ pub trait Device: State {
         Draw::NONE
     }
     /// What it draws from its supply while its supply gate is off, when
-    /// [`min_supply_v`](Self::min_supply_v) is `Some`. By default what [`draw`](Self::draw) gives
-    /// after [`supply_released`](Self::supply_released), its draw on powering up, which fades to
-    /// none at 0 V. The same load on both sides of the gate lets a supply too weak for it, such as
-    /// the leakage of an open switch, settle below the gate. With no load while off, that supply
-    /// would rise over the gate, fall under it once the device is on, and never settle.
+    /// [`min_supply_v`](Self::min_supply_v) is `Some`. [`Draw::NONE`] by default. Once a start
+    /// failed because the supply cannot carry [`draw`](Self::draw), as behind an open switch, the
+    /// host stamps that in its place for the rest of the run. So `draw` after
+    /// [`supply_released`](Self::supply_released) is what the device draws on powering up.
     fn released_draw(&self) -> Draw {
-        self.draw()
+        Draw::NONE
     }
     /// Called as part of the supply gate switching from powered to released, when
     /// [`min_supply_v`](Self::min_supply_v) is `Some`. A device that resets on brown-out

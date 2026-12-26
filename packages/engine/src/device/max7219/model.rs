@@ -13,9 +13,8 @@
 //! (p. 6): digit SRAM keeps its data while `V+` stays above about 2 V. The chip powers up once
 //! `V+` rises to [`RETENTION_VCC_V`] (2.0 V) and powers down once it falls below [`RELEASE_VCC_V`]
 //! (1.8 V): powered down, the host releases `DOUT` and `ISET`, and the chip ignores edges, resets
-//! to power-up state, blanks the matrix and draws only its shutdown current, faded to none at 0 V.
-//! Between 2.0 V and the 4.0 V operating minimum (Electrical Characteristics p. 2), the chip keeps
-//! its registers and keeps working.
+//! to power-up state, blanks the matrix and draws nothing. Between 2.0 V and the 4.0 V operating
+//! minimum (Electrical Characteristics p. 2), the chip keeps its registers and keeps working.
 //!
 //! Chained parts, each one's `DOUT` on the next one's `DIN`, share `CLK` and `LOAD`, so the chain
 //! is one shift register 16 bits a part long (No-Op Register, p. 10). A part `chain` places

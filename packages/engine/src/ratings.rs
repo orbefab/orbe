@@ -4149,9 +4149,11 @@ impl Gauge {
     /// sources with its gate's state in `states`, and the sums through the supply and ground
     /// pins, at `at`.
     fn read(&mut self, at: Time, row: &[Finite], core: &active::Core, states: &[chip::State]) {
-        let released = self
-            .gate
-            .is_some_and(|slot| states[slot] == chip::State::Supply(active::Powered::Off));
+        let gate = self.gate.and_then(|slot| match states[slot] {
+            chip::State::Supply(gate) => Some(gate),
+            chip::State::Ne555(_) | chip::State::Relay(_) => None,
+        });
+        let released = gate.is_some_and(|gate| !gate.on);
         let drive = core.drive();
         debug_assert_eq!(drive.len(), self.outputs.len());
         let (mut supply, mut ground) = (0.0, 0.0);
@@ -4209,11 +4211,7 @@ impl Gauge {
             ground += own;
         }
         if let Some((vcc, gnd)) = self.draw {
-            let draw = if released {
-                core.released_draw()
-            } else {
-                core.draw()
-            };
+            let draw = core.gated_draw(gate);
             let (amps, _) = draw.at(row[vcc].get() - row[gnd].get());
             supply += amps;
             ground += amps;

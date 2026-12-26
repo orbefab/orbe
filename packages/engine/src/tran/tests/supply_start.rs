@@ -10,7 +10,7 @@ use jsonc_parser::{ParseOptions, parse_to_serde_value};
 use serde_json::{Value, json};
 
 use super::spi::jedec_id_program;
-use crate::active::{Actives, Powered};
+use crate::active::{Actives, SupplyGate};
 use crate::blob::Blobs;
 use crate::chip::State;
 use crate::diagnostic::Diagnostic;
@@ -241,7 +241,9 @@ fn settled(netlist: &Value, blobs: &Blobs, start: Start) -> (bool, Vec<String>) 
     let on = |watches: &[usize]| watches.iter().all(|&watch| levels[watch]);
     let started = match start {
         Start::Always => true,
-        Start::Gate(watches) => gate == Some(State::Supply(Powered::On)) && on(watches),
+        Start::Gate(watches) => {
+            matches!(gate, Some(State::Supply(SupplyGate { on: true, .. }))) && on(watches)
+        }
         Start::Watches(watches) => gate.is_none() && on(watches),
         Start::Last(count) => levels[levels.len() - count..].iter().all(|&level| level),
         Start::Sampled(floor) => {

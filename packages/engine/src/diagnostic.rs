@@ -1315,9 +1315,10 @@ pub enum Diagnostic {
     /// below drop-out. When the coil is powered later, it holds its current across each move and
     /// the contact buzzes. So is a supply-gated chip whose outputs, once powered, pull its own
     /// supply below its release supply while releasing lets it rise past its minimum, at t = 0 or
-    /// at a later edge with no capacitance on that supply. When the last two solves changed
-    /// nothing but that chip's supply gate, the message names the chip and its supply net, and
-    /// says the supply is too weak for it. At t = 0 `observations.json` is `{}`.
+    /// at a later edge with no capacitance on that supply. A chip whose own draw does so loads its
+    /// supply while off instead, and settles off. When the last two solves changed nothing but
+    /// that chip's supply gate, the message names the chip and its supply net, and says the supply
+    /// is too weak for it. At t = 0 `observations.json` is `{}`.
     ChipUnsettled {
         at: Time,
         chips: Vec<Ref>,

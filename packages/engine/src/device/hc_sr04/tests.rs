@@ -156,6 +156,7 @@ fn trigger_while_busy_is_ignored_and_mid_echo_distance_change_waits_for_next_pin
 fn unpowered_and_trig_high_at_power_on_stay_silent() {
     let mut dev = HcSr04::new(&Fields::NONE).unwrap();
     assert_eq!(dev.drive().get(0), Drive::Off);
+    assert_eq!(dev.released_draw(), Draw::NONE);
 
     // Trigger while unpowered does nothing and warns nothing
     let mut cx = cx_with_distance(0.50);
@@ -183,7 +184,8 @@ fn unpowered_and_trig_high_at_power_on_stay_silent() {
     assert_eq!(dev.drive().get(0), Drive::High);
     dev.supply_released();
     assert_eq!(dev.drive().get(0), Drive::Off);
-    assert_eq!(dev.released_draw().amps, QUIESCENT_CURRENT_A);
+    assert_eq!(dev.released_draw(), Draw::NONE);
+    assert_eq!(dev.draw().amps, QUIESCENT_CURRENT_A);
     assert_eq!(dev.run_until(&mut cx, Time::from_ps(200 * MS)), None);
 }
 
