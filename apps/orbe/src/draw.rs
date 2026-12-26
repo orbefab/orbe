@@ -623,8 +623,9 @@ impl Plan {
         for item in framed {
             match item {
                 Item::Part(part) | Item::Leg(part, _) => {
+                    // One box, so a picture at an angle has the far corners of its top too.
                     if let Some([lo, hi]) = layout.boxes.get(part) {
-                        frame.extend([about(*lo), about(*hi)]);
+                        frame.push([about(*lo)[0], about(*hi)[1]]);
                     }
                 }
                 Item::Wire(wire) => {

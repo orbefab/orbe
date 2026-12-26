@@ -399,6 +399,18 @@ fn a_wire_under_another_is_named_with_the_one_over_it() {
     assert_eq!(alone["hidden"].as_array().unwrap().len(), 0, "{alone}");
 }
 
+/// A picture at an angle has room for the whole part, the far corner of its top too.
+#[test]
+fn a_tall_part_is_whole_at_an_angle() {
+    for (block, part) in [("nano-servo-sweep", "servo"), ("nano-lcd-st7789", "lcd")] {
+        let args = ["--view", "angle", "--crop", part, "--number", part];
+        let data = drawn(block, &args);
+        // The number points at the middle of the part's top, so half the top lies over it.
+        let y = data["labels"][0]["at"][1].as_f64().unwrap();
+        assert!(y > 200.0, "{part}: {data}");
+    }
+}
+
 /// A crop puts the same two holes further apart in the picture.
 #[test]
 fn a_crop_is_a_close_picture() {
