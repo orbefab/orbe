@@ -346,8 +346,11 @@ fn impulses(rows: &[Row], answers: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
         .collect();
     for i in 0..bounded {
         wanted[i] -= along(&by_loops[i], &wanted[bounded..]);
-        for k in 0..bounded {
-            between[i][k] -= along(&by_loops[i], &between[k][bounded..]);
+        let taken: Vec<f64> = (between[..bounded].iter())
+            .map(|row| along(&by_loops[i], &row[bounded..]))
+            .collect();
+        for (left, taken) in between[i].iter_mut().zip(taken) {
+            *left -= taken;
         }
     }
     for _ in 0..MOST_SWEEPS {
@@ -387,12 +390,9 @@ fn held(between: &[Vec<f64>], bounded: usize) -> Vec<Vec<f64>> {
         .map(|row| row[bounded..].to_vec())
         .collect();
     let most = (0..block.len()).fold(0.0_f64, |most, i| most.max(block[i][i]));
-    for i in 0..block.len() {
-        block[i][i] += if block[i][i] < 1e-9 * most {
-            most
-        } else {
-            1e-10 * most
-        };
+    for (i, row) in block.iter_mut().enumerate() {
+        let small = row[i] < 1e-9 * most;
+        row[i] += if small { most } else { 1e-10 * most };
     }
     factor(block)
 }
