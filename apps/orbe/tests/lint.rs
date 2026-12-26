@@ -1575,12 +1575,47 @@ fn a_wire_or_lead_in_a_covered_breadboard_hole_warns() {
         "{}",
         run.stdout
     );
-    assert!(
-        run.stdout
-            .contains("hint: move `r2` or `dht` so `dht` does not cover `bb.d23`"),
-        "{}",
-        run.stdout
-    );
+    let hint = "hint: move `r2` so `r2.a` sits in `bb.e23`, a clear hole in the same strip, or move `dht` so it does not cover `bb.d23`";
+    assert!(run.stdout.contains(hint), "{}", run.stdout);
+}
+
+/// Two resistors in one row lie over each other's legs. The hint names the nearest hole each may
+/// move to, and with one of them there nothing warns.
+#[test]
+fn a_covered_leg_is_told_of_a_clear_hole() {
+    let scene = |hole: &str, other: &str| {
+        format!(
+            r#"{{
+  "format": 4,
+  "parts": {{
+    "bb": {{ "type": "breadboard-400" }},
+    "bat": {{ "type": "battery-9v" }},
+    "r1": {{ "type": "resistor-axial", "resistance": "330" }},
+    "r2": {{ "type": "resistor-axial", "resistance": "10k" }}
+  }},
+  "layout": {{
+    "bb": {{ "at": [0, 0, 0] }},
+    "bat": {{ "at": [-100, 0, 0] }},
+    "r1": {{ "on": {{ "a": "{hole}" }} }},
+    "r2": {{ "on": {{ "a": "bb.f20" }} }}
+  }},
+  "ground": "bat.neg",
+  "wires": [
+    ["bat.pos", "bb.j22"], ["bat.neg", "bb.j26"], ["bat.pos", "bb.{other}20"], ["bat.neg", "bb.{other}24"]
+  ]
+}}
+"#
+        )
+    };
+    let hint = |hole: &str, other: &str| {
+        let dir = project(&scene(hole, other));
+        orbe(dir.path(), &["lint", "scene.jsonc"]).stdout
+    };
+    let text = hint("bb.f22", "j");
+    let to = "hint: move `r1` so `r1.a` sits in `bb.g22`, a clear hole in the same strip, or move `r2` so it does not cover `bb.f22`";
+    assert!(text.contains(to), "{text}");
+    let text = hint("bb.g22", "j");
+    assert!(text.ends_with("scene.jsonc: no warnings\n"), "{text}");
 }
 
 /// A DevKitC-1 placed with `at: [-80, 0, 0]` sits half inside an 830-tie breadboard at the

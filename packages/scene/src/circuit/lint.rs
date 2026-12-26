@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::fit;
 use super::footprint::{Aabb, BoxCache, Mat4};
 use super::frame::Frame;
-use super::plug::Join;
+use super::plug::{Hole, Join};
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::{Code, Findings, Lint};
@@ -696,6 +696,36 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                     continue;
                 }
                 let full = format!("{board_name}.{}", hole.name);
+                // The same shift of every leg along its own strip leaves the circuit as it is.
+                let seat = |key: usize, shift: [f64; 2]| {
+                    let from = &holes[*by_key.get(&key)?];
+                    holes.iter().find(|to| {
+                        from.strip.is_some()
+                            && to.strip == from.strip
+                            && (0..2).all(|k| (to.at[k] - from.at[k] - shift[k]).abs() < 0.1)
+                            && (!held.contains(&to.key)
+                                || seated.contacts.iter().any(|own| own.hole_key == to.key))
+                            && covering(to.at, Some(id), OFFER_TOL_MM).is_none()
+                    })
+                };
+                let far = |to: &Hole| libm::hypot(to.at[0] - hole.at[0], to.at[1] - hole.at[1]);
+                let clear = (holes.iter())
+                    .filter(|to| to.strip == hole.strip)
+                    .filter(|to| {
+                        let shift = [to.at[0] - hole.at[0], to.at[1] - hole.at[1]];
+                        (seated.contacts.iter()).all(|own| seat(own.hole_key, shift).is_some())
+                    })
+                    .min_by(|a, b| far(a).total_cmp(&far(b)));
+                let name = &instance.name;
+                let hint = match clear {
+                    Some(to) => format!(
+                        "move `{name}` so `{}` sits in `{board_name}.{}`, a clear hole in the same strip, or move `{coverer}` so it does not cover `{full}`",
+                        contact.shown, to.name
+                    ),
+                    None => format!(
+                        "move `{name}` or `{coverer}` so `{coverer}` does not cover `{full}`"
+                    ),
+                };
                 out.push(
                     Code::Lint(Lint::CoveredHole),
                     instance.name_span,
@@ -703,10 +733,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                         "`{}` sits in `{full}`, which `{coverer}`'s body covers",
                         contact.shown
                     ),
-                    format!(
-                        "move `{}` or `{coverer}` so `{coverer}` does not cover `{full}`",
-                        instance.name
-                    ),
+                    hint,
                 );
             }
         }
