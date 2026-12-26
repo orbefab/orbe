@@ -417,6 +417,13 @@ impl Timeline {
             .is_some_and(|bangs| bangs.draws() && bangs.running(taken).next().is_some())
     }
 
+    /// Whether the I2C records the last halt ended leave their transfer open, before its STOP.
+    /// `None` when it ended none.
+    pub(crate) fn i2c_open(&self) -> Option<bool> {
+        let last = self.i2c_ended.last()?;
+        Some(last.ops.last() != Some(&orbe_mcu::I2cOp::Stop))
+    }
+
     /// The I2C records the last halt ended, once.
     pub fn take_i2c_records(&mut self) -> Vec<crate::periph::twi::I2cOut> {
         std::mem::take(&mut self.i2c_ended)
@@ -425,6 +432,11 @@ impl Timeline {
     /// The targets' answer to the I2C record that reads. See [`Cpu::hold_i2c`].
     pub fn i2c_answered(&mut self, byte: u8) {
         self.cpu.i2c_answered(byte);
+    }
+
+    /// See [`Cpu::mark_i2c_starts`].
+    pub(crate) fn mark_i2c_starts(&mut self) {
+        self.cpu.mark_i2c_starts();
     }
 
     /// See [`Cpu::hold_i2c`].
@@ -554,7 +566,7 @@ impl Timeline {
             sample: self.sample == Some(at),
             refused: self.refused,
             record: self.ended.is_some()
-                || !self.i2c_ended.is_empty()
+                || self.i2c_ended.iter().any(|out| !out.ops.is_empty())
                 || self.bangs.as_ref().is_some_and(|bangs| bangs.has_ended()),
         }
     }

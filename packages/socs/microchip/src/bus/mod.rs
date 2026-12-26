@@ -864,6 +864,12 @@ impl Bus {
         self.twi_mut()?.take_records_across_reset()
     }
 
+    /// See [`crate::Cpu::mark_i2c_starts`].
+    pub(crate) fn mark_i2c_starts(&mut self) {
+        let records = self.twi_mut().and_then(|twi| twi.records_mut());
+        records.expect("a TWI armed for records").marks_start = true;
+    }
+
     /// The oscillator cycle of the TWI's first record not taken.
     pub(crate) fn i2c_record_due(&self) -> Option<u64> {
         self.twi()?.record_due()

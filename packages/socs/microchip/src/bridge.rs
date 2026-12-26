@@ -140,6 +140,9 @@ pub struct Bridge {
     refused: Option<Time>,
     /// Whether [`Bridge::hold_spi`] armed its SPI master, and [`Bridge::hold_i2c`] its TWI.
     held: [bool; 2],
+    /// Whether an I2C transfer that runs as records is open at the last stop, once
+    /// [`Bridge::tell_i2c_open`] asked for it.
+    i2c_open: Option<bool>,
     /// What the sketch drove in the whole run.
     drove: Drove,
     /// What it drove since the last reset, up to the last stop.
@@ -192,6 +195,7 @@ clone_fields!(Bridge {
     phases,
     refused,
     held,
+    i2c_open,
     drove,
     since_reset,
     sketch_from
@@ -221,6 +225,7 @@ impl Bridge {
             phases: 0,
             refused: None,
             held: [false; 2],
+            i2c_open: None,
             drove: Drove::default(),
             since_reset: Drove::default(),
             sketch_from: None,
@@ -333,6 +338,14 @@ impl Bridge {
     pub fn hold_i2c(&mut self, hold: orbe_mcu::I2cHold) {
         self.timeline.hold_i2c(Some(hold));
         self.held[1] = true;
+    }
+
+    /// Has [`Mcu::load`] say 2 while a transfer of the TWI [`Bridge::hold_i2c`] armed is open,
+    /// from its START to its STOP. One cut off with no STOP stays open until the next transfer's
+    /// STOP or a reset.
+    pub fn tell_i2c_open(&mut self) {
+        self.timeline.mark_i2c_starts();
+        self.i2c_open = Some(false);
     }
 
     /// The outputs of the TWI's `SCL` and `SDA`.
@@ -486,6 +499,9 @@ impl Mcu for Bridge {
     fn run_until(&mut self, limit: Time) -> Option<Stop> {
         let halt = self.timeline.run_until(self.cycle(limit))?;
         self.refresh();
+        if let Some(open) = &mut self.i2c_open {
+            *open = !self.timeline.held() && self.timeline.i2c_open().unwrap_or(*open);
+        }
         if halt.refused {
             self.refused = Some(self.time(halt.at));
         }
@@ -502,9 +518,12 @@ impl Mcu for Bridge {
     }
 
     /// 1 while `VCC` is under `VPOT` or the brown-out window or `RESET` is low, from the cycle
-    /// the timeline stops at for it, and 0 while it runs.
+    /// the timeline stops at for it, and 0 while it runs, or 2 as [`Bridge::tell_i2c_open`] says.
     fn load(&self) -> u8 {
-        u8::from(self.timeline.held())
+        match self.i2c_open {
+            Some(true) => 2,
+            _ => u8::from(self.timeline.held()),
+        }
     }
 
     fn started(&self) -> bool {
@@ -635,7 +654,8 @@ impl Mcu for Bridge {
             sent(self.record(burst));
         }
         let [scl, sda] = Self::twi_outputs();
-        for out in self.timeline.take_i2c_records() {
+        let sends = |out: &crate::I2cOut| !out.ops.is_empty();
+        for out in (self.timeline.take_i2c_records().into_iter()).filter(sends) {
             let at = self.time(out.end);
             sent(Sent {
                 start: at,

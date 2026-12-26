@@ -1475,6 +1475,12 @@ impl Cpu {
         self.bus.set_twi_records(rec);
     }
 
+    /// Has the TWI armed by [`Cpu::hold_i2c`] send a record with no event at each START's SCL
+    /// fall, so a host sees a transfer open there.
+    pub(crate) fn mark_i2c_starts(&mut self) {
+        self.bus.mark_i2c_starts();
+    }
+
     /// Whether the SPI module drives `SCK` and `MOSI` as a master now, with `SPE` and `MSTR`
     /// set. Otherwise they are plain port pins.
     pub fn spi_drives_pins(&self) -> bool {

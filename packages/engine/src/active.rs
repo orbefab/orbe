@@ -93,9 +93,27 @@ pub(crate) struct Supply {
     /// The LED loads on the lines its core holds while they run as records, each drawn by its
     /// line's share in [`Core::held_level`]. Empty on a chip that holds none.
     pub(crate) held: Arc<[route::HeldLoad]>,
+    /// Each rail the lows of its I2C bus pull down, and by how many siemens on average, while
+    /// its load is [`I2C_OPEN`]. Its lines stay high as records, so the pull is stamped here.
+    pub(crate) lows: Vec<(NetId, f64)>,
 }
 
+/// The load of an ATmega328P with an I2C transfer open on a bus that runs as records.
+const I2C_OPEN: u8 = 2;
+
 impl Supply {
+    /// A supply from `vcc` to `gnd` that draws nothing of its own at any of an ATmega328P's loads.
+    pub(crate) fn idle(vcc: NetId, gnd: NetId) -> Supply {
+        Supply {
+            vcc,
+            gnd,
+            conductances: [0.0, 0.0].into(),
+            ramp: 0,
+            held: Arc::from([]),
+            lows: Vec::new(),
+        }
+    }
+
     /// The conductance in force for `core` at `at`, which is at or after its last stop.
     pub(crate) fn conductance(&self, core: &Core, at: Time) -> f64 {
         let g = &self.conductances;
@@ -157,7 +175,8 @@ impl Supply {
     /// the change. One that ramps starts where the conductance was.
     fn steps(&self, before: u8, after: u8) -> bool {
         self.ramp == 0
-            && self.conductances[usize::from(before)] != self.conductances[usize::from(after)]
+            && (self.conductances[usize::from(before)] != self.conductances[usize::from(after)]
+                || !self.lows.is_empty() && (before == I2C_OPEN) != (after == I2C_OPEN))
     }
 }
 
@@ -1138,6 +1157,11 @@ pub(crate) fn stamp(
         sys.conductance(supply.vcc, supply.gnd, supply.conductance(core, at));
         if !released {
             supply.stamp_held(core.held_level(), sys, x);
+            if core.load() == I2C_OPEN {
+                for &(rail, siemens) in &supply.lows {
+                    sys.conductance(rail, NetId::GROUND, siemens);
+                }
+            }
         }
     }
     if let Some((vcc, gnd)) = chip.draw {

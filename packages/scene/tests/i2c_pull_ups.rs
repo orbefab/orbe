@@ -292,3 +292,50 @@ fn an_uno_runs_its_bus_as_records_and_an_unfed_module_stays_off() {
         assert_eq!((volts > 3.0, lit), (comes_up, comes_up), "{volts} V");
     }
 }
+
+/// A GY-BMP280 on an Uno's `3V3` with a second pair of pull-ups there, wired right. The chip's
+/// own pull-ups to 5 V push into that rail, which only the sleeping sensor loads, and the lows
+/// of each transfer pull it back, so the sensor stays under its 4.25 V. It is the run's answer
+/// on its edges too, however the run is split. A bus left idle for long lets the rail rise on
+/// both.
+#[test]
+fn an_unos_transfers_hold_a_lightly_loaded_3v3_down() {
+    let block = common::repo().join("blocks/nano-oled");
+    let sketch = common::repo().join("packages/engine/tests/firmware/sketch/bmp280.hex");
+    let scene = r#"{ "format": 4, "parts": {
+        "b": { "type": "uno-board", "firmware": "build/bmp280.hex" },
+        "usb": { "type": "usb-cable-b" }, "m": { "type": "gy-bmp280" },
+        "r1": { "type": "resistor-axial", "resistance": "4.7k" },
+        "r2": { "type": "resistor-axial", "resistance": "4.7k" } },
+        "layout": { "b": { "at": [0, 0, 0] }, "usb": { "mate": "b.usb" } },
+        "nets": { "GND": "b.GND" },
+        "wires": [["b.GND", "m.GND"], ["b.3V3", "m.VCC"], ["b.A5", "m.SCL"], ["b.A4", "m.SDA"],
+            ["r1.a", "b.3V3"], ["r1.b", "b.A5"], ["r2.a", "b.3V3"], ["r2.b", "b.A4"]] }"#;
+    let path = block.join("scene.jsonc");
+    let files = Files::over_disk([
+        (&path, scene.as_bytes().to_vec().into()),
+        (
+            &block.join("build/bmp280.hex"),
+            std::fs::read(sketch).unwrap().into(),
+        ),
+    ]);
+    let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
+    let netlist = parse_with(read.json.as_bytes(), &read.blobs).unwrap();
+    assert!(armed(&netlist));
+    let run = |step_ms: u64| {
+        let mut session = Session::open(netlist.clone()).unwrap_or_else(|e| panic!("{e:?}"));
+        for ms in (step_ms..=250).step_by(step_ms as usize) {
+            session.advance_to(Time::from_ps(ms * 1_000_000_000));
+        }
+        assert!(session.sent_i2c_records());
+        (session.diagnostics().iter())
+            .map(|d| serde_json::to_string(d).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let found = run(250);
+    assert!(
+        found.iter().all(|d| !d.contains("rating.voltage")),
+        "{found:?}"
+    );
+    assert_eq!(run(1), found);
+}

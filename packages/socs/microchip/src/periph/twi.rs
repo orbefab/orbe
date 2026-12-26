@@ -35,7 +35,8 @@ use std::collections::VecDeque;
 use orbe_mcu::{I2cHold, I2cOp};
 
 /// One record of the bus events of a TWI whose bus runs as records, ending at oscillator cycle
-/// `end`, where a pin-level target acts on its last event.
+/// `end`, where a pin-level target acts on its last event. One with no event marks a transfer's
+/// START, for a host that asked for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct I2cOut {
     pub end: u64,
@@ -275,6 +276,8 @@ pub(crate) struct Records {
     due: Option<(u64, u64, bool)>,
     /// The line edges since the last record.
     edges: Vec<TwiEdge>,
+    /// Marks each transfer's START in `outbox`, ahead of the record of its address.
+    pub(crate) marks_start: bool,
 }
 
 /// What a record that reads asked for, and the oscillator cycle it ended at.
@@ -296,6 +299,7 @@ impl Records {
             target_low: false,
             due: None,
             edges: Vec::new(),
+            marks_start: false,
         }
     }
 
@@ -306,6 +310,7 @@ impl Records {
         kept.osc_hz = self.osc_hz;
         kept.outbox = self.outbox;
         kept.edges = self.edges;
+        kept.marks_start = self.marks_start;
         kept
     }
 
@@ -377,6 +382,10 @@ impl Twi {
     /// The bus runs as records.
     pub(crate) fn records(&self) -> Option<&Records> {
         self.rec.as_deref()
+    }
+
+    pub(crate) fn records_mut(&mut self) -> Option<&mut Records> {
+        self.rec.as_deref_mut()
     }
 
     /// The pads of `SCL` and `SDA`, as pin ids.
@@ -1023,6 +1032,13 @@ impl Twi {
             Step::StartScl { repeated } => {
                 self.drive(None, Some(true), mux, ctx, at);
                 self.owns = true;
+                if let Some(rec) = self.rec.as_deref_mut().filter(|rec| rec.marks_start) {
+                    rec.outbox.push_back(I2cOut {
+                        end: ctx.oscillator_cycles(at),
+                        ops: Vec::new(),
+                        edges: Vec::new(),
+                    });
+                }
                 self.finish(if repeated { 0x10 } else { 0x08 });
                 self.push(at, I2cNote::Start { repeated }, ctx);
             }
