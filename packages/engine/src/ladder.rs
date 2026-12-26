@@ -1,4 +1,5 @@
-//! The fallback ladder: plain Newton, then gmin stepping, then source stepping.
+//! The fallback ladder: plain Newton, then gmin stepping, then source stepping, then damped
+//! Newton.
 //!
 //! `next` is the whole policy. It sees one rung and whether Newton converged
 //! there, and names the next rung. Every rung that ends the ladder with
@@ -35,6 +36,9 @@ pub(crate) enum Rung {
         good: Option<f64>,
         tried: u32,
     },
+    /// Nominal conditions from the initial iterate, each net tied to where the last iteration
+    /// left it until the tie is gone. Last, so it changes no answer another rung gives.
+    Damped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,13 +62,17 @@ impl Rung {
                 source_scale: scale,
                 ..base
             },
+            Rung::Damped => Conditions {
+                damped: true,
+                ..base
+            },
         }
     }
 
     /// Whether this rung starts from the last converged iterate rather than the initial one.
     pub(crate) fn warm(self) -> bool {
         match self {
-            Rung::Plain => false,
+            Rung::Plain | Rung::Damped => false,
             Rung::Gmin { good, .. } | Rung::Source { good, .. } => good.is_some(),
         }
     }
@@ -86,6 +94,8 @@ const SOURCE_FIRST: Rung = Rung::Source {
 
 pub(crate) fn next(rung: Rung, converged: bool) -> Next {
     match rung {
+        Rung::Damped if converged => Next::Done,
+        Rung::Damped => Next::Exhausted,
         Rung::Plain if converged => Next::Done,
         Rung::Plain => Next::Try(GMIN_FIRST),
         Rung::Gmin { extra, .. } if converged && extra == 0.0 => Next::Done,
@@ -130,11 +140,11 @@ pub(crate) fn next(rung: Rung, converged: bool) -> Next {
             let (good, step) = match (converged, good) {
                 (true, None) => (scale, step),
                 (true, Some(_)) => (scale, step * 2.0),
-                (false, None) => return Next::Exhausted,
+                (false, None) => return Next::Try(Rung::Damped),
                 (false, Some(good)) => (good, step / 4.0),
             };
             if step < SOURCE_STEP_FLOOR || tried == SOURCE_RUNGS {
-                return Next::Exhausted;
+                return Next::Try(Rung::Damped);
             }
             Next::Try(Rung::Source {
                 scale: (good + step).min(1.0),
@@ -303,21 +313,25 @@ mod tests {
     }
 
     #[test]
-    fn source_stepping_is_exhausted() {
-        assert_eq!(failed(SOURCE_FIRST), Next::Exhausted);
+    fn source_stepping_gives_up_to_damped_newton() {
+        assert_eq!(failed(SOURCE_FIRST), Next::Try(Rung::Damped));
         let tiny = Rung::Source {
             scale: 0.5003,
             step: 3e-4,
             good: Some(0.5),
             tried: 20,
         };
-        assert_eq!(failed(tiny), Next::Exhausted);
+        assert_eq!(failed(tiny), Next::Try(Rung::Damped));
         let spent = Rung::Source {
             scale: 0.5,
             step: 0.1,
             good: Some(0.4),
             tried: 100,
         };
-        assert_eq!(next(spent, true), Next::Exhausted);
+        assert_eq!(next(spent, true), Next::Try(Rung::Damped));
+        assert_eq!(next(Rung::Damped, true), Next::Done);
+        assert_eq!(failed(Rung::Damped), Next::Exhausted);
+        let damped = Rung::Damped.conditions(Conditions::NOMINAL);
+        assert!(damped.damped && nominal(Rung::Damped) && !Rung::Damped.warm());
     }
 }

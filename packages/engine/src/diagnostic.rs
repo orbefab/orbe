@@ -2514,10 +2514,12 @@ pub enum Diagnostic {
     /// adds a conductance to ground from every node but a bipolar transistor's internal ones and
     /// the internal nodes of a diode, an LED or a zener, from 1e-2 S down by decades, and ends at
     /// nominal. An `nmos` or a `pmos` has no internal node, so the stepping reaches its drain, gate
-    /// and source. If that fails, source stepping scales every source from 0 up to 1. This code
-    /// means all three failed. `iterations` counts Newton iterations over all of them. `gmin` is
-    /// the smallest added conductance that converged, in S, or `null`. `source_scale` is the
-    /// largest scale that converged, or 0.
+    /// and source. If that fails, source stepping scales every source from 0 up to 1. If that fails
+    /// too, damped Newton runs at nominal conditions and ties each net to its last value through a
+    /// conductance that falls to none, which settles a part whose supply or input little but
+    /// leakage holds. This code means all four failed. `iterations` counts Newton iterations over
+    /// all of them. `gmin` is the smallest added conductance that converged, in S, or `null`.
+    /// `source_scale` is the largest scale that converged, or 0.
     ///
     /// The restart solve runs the same ladder, with every capacitor held at its voltage, every
     /// inductor held at its current, and the new contacts, source levels and chip states in force.
