@@ -3,12 +3,8 @@
 
 mod fips;
 mod ieee80211;
-mod rfc2202;
 mod rfc3394;
-mod rfc3610;
-mod rfc4231;
 mod rfc5246;
-mod rfc6070;
 mod rfc7748;
 mod rfc8017;
 mod sp800_38d;

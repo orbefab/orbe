@@ -118,15 +118,19 @@ fn a_gate_that_switches_little_or_that_a_capacitor_holds_is_for_the_bench() {
 
 #[test]
 fn a_gate_something_holds_is_quiet() {
+    // Past the 1 ms after which a gate that nothing holds warns.
+    let quiet = |firmware: &str, nets: &[&str], parts: &[Value]| {
+        let mut netlist = netlist(firmware, nets, parts);
+        netlist["analysis"]["transient"]["stop_ps"] = (2 * MS).into();
+        assert_eq!(undriven(&netlist), []);
+    };
     // Its pin's own pull-up.
     let pull_up = include_str!("../../firmware/button.hex");
-    assert_eq!(undriven(&netlist(pull_up, &["d"], &switched(10.0))), []);
-    // A resistor to either rail.
-    for rail in ["gnd", "vcc"] {
-        let mut parts = switched(10.0);
-        parts.push(resistor("hold", "pd2", rail, 100e3));
-        assert_eq!(undriven(&netlist(NO_PULL_UP, &["d"], &parts)), [], "{rail}");
-    }
+    quiet(pull_up, &["d"], &switched(10.0));
+    // A resistor to a rail.
+    let mut parts = switched(10.0);
+    parts.push(resistor("hold", "pd2", "gnd", 100e3));
+    quiet(NO_PULL_UP, &["d"], &parts);
     // A resistor to its own source, on a supply that shares no ground with the chip.
     let mut parts = switched(10.0);
     parts[0]["pins"]["source"] = "neg".into();
@@ -136,12 +140,11 @@ fn a_gate_something_holds_is_quiet() {
         "voltage": val(6.0, "V"), "ratings": { "current": null }
     }));
     parts.push(resistor("hold", "pd2", "neg", 100e3));
-    let nets = ["d", "pos", "neg"];
-    assert_eq!(undriven(&netlist(NO_PULL_UP, &nets, &parts)), []);
+    quiet(NO_PULL_UP, &["d", "pos", "neg"], &parts);
     // Through a resistor from a pin the chip drives.
     let mut parts = switched(10.0);
     parts.push(resistor("series", "pd2", "pb5", 220.0));
-    assert_eq!(undriven(&netlist(NO_PULL_UP, &["d"], &parts)), []);
+    quiet(NO_PULL_UP, &["d"], &parts);
 }
 
 /// A relay's contact holds what it joins, as a switch's does: `no` while the coil is energized

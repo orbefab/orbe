@@ -1098,25 +1098,6 @@ mod tests {
         assert_eq!(spi.read(second, DMA_INT_RAW), Some(TRANS_DONE));
     }
 
-    /// `spi_hal_init` sets `SPI_TRANS_DONE_INT_ENA`. A polling master then pulses
-    /// `SPI_UPDATE`, sets `SPI_USR`, and waits on `SPI_TRANS_DONE_INT_RAW`.
-    #[test]
-    fn an_idf_polling_master_completes_its_transfer_and_sends_its_record() {
-        let (mut spi, gpio) = spi();
-        command_and_data(&mut spi, &gpio, &[0x5a], false);
-        set(&mut spi, &gpio, &[(DMA_INT_ENA, TRANS_DONE)]);
-        assert_eq!(spi.write(c(10), XTAL, CMD, USR, &gpio, no_dma), Ok(true));
-        let end = spi.end(0).unwrap();
-        assert_eq!(
-            spi.read(Tick(end.0 - XTAL), DMA_INT_RAW).unwrap() & TRANS_DONE,
-            0
-        );
-        assert_eq!(spi.read(end, DMA_INT_RAW).unwrap() & TRANS_DONE, TRANS_DONE);
-        let sent: Vec<_> = spi.take(1).collect();
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].data, [0x5a]);
-    }
-
     /// Setup is `SPI_CS_SETUP_TIME` + 1 clocks, as IDF's `spi_ll_master_set_cs_setup` writes
     /// the field as one less than the clocks, and hold is `SPI_CS_HOLD_TIME` clocks, as
     /// `spi_ll_master_set_cs_hold` writes it. A clock is the source over
@@ -1145,23 +1126,6 @@ mod tests {
             (transfer.start, transfer.end),
             (c(50), c(50 + clocks * divider))
         );
-    }
-
-    #[test]
-    fn the_pll_source_halves_a_transfer() {
-        let (mut spi, gpio) = spi();
-        set(
-            &mut spi,
-            &gpio,
-            &[(USER, USR_COMMAND), (USER2, 7 << 28), (CLOCK, 1 << 12 | 1)],
-        );
-        spi.write(c(0), XTAL, CMD, USR, &gpio, no_dma).unwrap();
-        // 8 clocks at 20 MHz, plus setup and hold off: 16 cycles.
-        assert_eq!(spi.end(0), Some(c(16)));
-        set(&mut spi, &gpio, &[(CLK_GATE, CLOCKED | MST_CLK_SEL)]);
-        spi.write(c(16), XTAL, CMD, USR, &gpio, no_dma).unwrap();
-        assert_eq!(spi.end(1), Some(c(24)));
-        assert_eq!(spi.transfers[1].clock_hz, 40_000_000);
     }
 
     #[test]

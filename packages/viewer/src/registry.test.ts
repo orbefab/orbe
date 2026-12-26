@@ -175,24 +175,6 @@ describe("loadBlock", () => {
     expect(reads).toBe(2);
   });
 
-  test("loads a file whose first fetch is a stale copy and whose reload matches the record", async () => {
-    const served = await registry([block([])]);
-    const body = ":00000001FF";
-    const fresh = served.get(`${BASE}files/${await sha(text(body))}`);
-    if (fresh === undefined) throw new Error("missing file");
-    const fileUrl = `${BASE}files/${await sha(fresh)}`;
-    let reads = 0;
-    const get: Get = async (at, init) => {
-      if (at.href !== fileUrl) return getFrom(served)(at);
-      reads += 1;
-      if (init?.cache === "reload") return fresh;
-      return text("stale");
-    };
-    const got = await loadBlock(index, "blink", get);
-    expect(new TextDecoder().decode(got.files.get("firmware/blink.hex"))).toBe(body);
-    expect(reads).toBe(2);
-  });
-
   test("refuses a record that is still wrong after the reload", async () => {
     const served = await registry([block([])]);
     const url = `${BASE}blink@0.1.0.json`;

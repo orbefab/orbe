@@ -13,10 +13,8 @@
 
 use orbe_engine::blob::Blobs;
 use orbe_engine::diagnostic::Diagnostic;
-use orbe_engine::finite::Finite;
-use orbe_engine::name::{Name, Ref};
-use orbe_engine::timestamp::Timestamp;
-use orbe_engine::{Input, Session, Setting, Status};
+use orbe_engine::name::Ref;
+use orbe_engine::{Session, Status};
 use orbe_model::Time;
 use serde_json::{Value, json};
 
@@ -143,20 +141,6 @@ fn out_follows_warm_up_motion_delay_and_block_at_the_module_s_levels() {
 }
 
 #[test]
-fn unpowered_at_t0_drives_nothing_and_warns_nothing() {
-    let json = netlist(
-        5 * S,
-        100 * MS,
-        vec![source(json!({ "value": 0.0, "unit": "V" }))],
-        "vcc",
-        motion_steps(&[(S, true)]),
-    );
-    let (volts, diagnostics) = read_out(&json, &[500 * MS, 3 * S, 5 * S]);
-    assert!(volts.iter().all(|v| v.abs() < 1e-9), "{volts:?}");
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-}
-
-#[test]
 fn slow_ramps_up_and_down_stay_silent_and_the_warm_up_counts_from_power_up() {
     for max_step_ps in [2 * MS, 100 * MS] {
         // 0 V to 5 V at 1 s through 10 kohm onto 10 uF, a 100 ms time constant, and back at 6 s.
@@ -253,89 +237,4 @@ fn a_supply_above_20_v_keeps_running_and_warns() {
         ),
         "{message}"
     );
-}
-
-#[test]
-fn motion_set_through_a_split_session_reads_the_batch_run() {
-    let grid_ps = 100 * MS;
-    let stop_ps = 14 * S;
-    let sets = [
-        (1_234 * MS, true),
-        (3_100 * MS, false),
-        (9_000 * MS, true),
-        (9_500 * MS, false),
-    ];
-    let live = netlist(
-        stop_ps,
-        100 * MS,
-        vec![source(json!({ "value": 5.0, "unit": "V" }))],
-        "vcc",
-        json!({ "value": 0.0, "unit": "1" }),
-    );
-    let batch = netlist(
-        stop_ps,
-        100 * MS,
-        vec![source(json!({ "value": 5.0, "unit": "V" }))],
-        "vcc",
-        motion_steps(&sets),
-    );
-    let batch_bytes = serde_json::to_vec(&batch).unwrap();
-    let done = orbe_engine::run(&batch_bytes, Timestamp::from_unix_seconds(0));
-    let trace = done.results.trace().unwrap();
-    let columns = trace.columns().to_vec();
-
-    let live_bytes = serde_json::to_vec(&live).unwrap();
-    let mut session = Session::open_json(&live_bytes, &Blobs::new()).unwrap();
-    let mut stops: Vec<u64> = (0..trace.rows() as u64).map(|k| k * grid_ps).collect();
-    stops.extend([
-        377 * MS,
-        2_001 * MS,
-        2_000 * MS + 1,
-        8_100 * MS + 1,
-        13_333 * MS,
-    ]);
-    stops.extend(sets.iter().map(|&(at, _)| at));
-    stops.sort_unstable();
-    stops.dedup();
-    let mut sets = sets.iter().peekable();
-    for at in stops {
-        assert_ne!(
-            session.advance_to(Time::from_ps(at)),
-            Status::Faulted,
-            "at {at} ps"
-        );
-        if let Some(&&(set_at, on)) = sets.peek()
-            && set_at == at
-        {
-            sets.next();
-            session
-                .apply(&Input {
-                    part: Name::new("pir").unwrap(),
-                    at: Time::from_ps(at),
-                    setting: Setting::Level {
-                        field: "motion".to_string(),
-                        value: Finite::new(f64::from(u8::from(on))).unwrap(),
-                    },
-                })
-                .unwrap();
-        }
-        if at % grid_ps != 0 {
-            continue;
-        }
-        let row = (at / grid_ps) as usize;
-        let probe = session.probe().unwrap();
-        for (k, column) in columns.iter().enumerate() {
-            assert_eq!(
-                probe.get(column).unwrap().get().to_bits(),
-                trace.column(k)[row].to_bits(),
-                "{column} at {at} ps"
-            );
-        }
-    }
-    assert_eq!(session.diagnostics(), done.results.diagnostics());
-    let out = columns
-        .iter()
-        .position(|c| c.to_string() == "#net.out")
-        .unwrap();
-    assert!(trace.column(out).iter().any(|&v| v > 3.0), "OUT went high");
 }

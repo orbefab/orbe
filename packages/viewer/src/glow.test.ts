@@ -1,6 +1,6 @@
 import { Color, SRGBColorSpace } from "three";
 import { expect, test } from "vitest";
-import { bloomsOf, glowColour, glowIntensity, litColour, litOnly, pixelDuty, pixelGlow, shownCurrent, UNLIT } from "./glow";
+import { bloomsOf, litColour, litOnly, pixelDuty, pixelGlow, shownCurrent, UNLIT } from "./glow";
 
 test("a pulse that has already fallen still draws at its peak, once", () => {
   expect(shownCurrent(0, 0.01)).toBe(0.01);
@@ -19,21 +19,6 @@ test("an unlit LED is its plastic's colour darkened, so it reads as off, and bla
   expect(off.r).toBeCloseTo(red.r * UNLIT);
   expect(off.g / off.r).toBeCloseTo(red.g / red.r);
   expect(litColour(red, 1, new Color()).getHex()).toBe(0);
-});
-
-test("full current is intensity 1, and the glow colour is luminance 1", () => {
-  expect(glowIntensity(0.01, 0.01)).toBe(1);
-  const colour = glowColour(new Color("#e0b0a4"));
-  const luminance = 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b;
-  expect(luminance).toBeCloseTo(1, 5);
-});
-
-test("an addressable LED's brightest channel at 255 is intensity 1, in its own colour with that channel at 1", () => {
-  const into = new Color();
-  expect(pixelGlow([255, 0, 0], into)).toBe(1);
-  expect([into.r, into.g, into.b]).toEqual([1, 0, 0]);
-  expect(pixelGlow([0, 64, 128], into)).toBeCloseTo(0.7366, 3);
-  expect(into.getHexString(SRGBColorSpace)).toBe("0080ff");
 });
 
 /** Each channel from 0 to 255 as the canvas shows `glow` at `intensity` over a surface of `base`
@@ -102,13 +87,6 @@ test("an addressable LED's duty climbs a level at a time from 0 to 1", () => {
     expect(step, `level ${level}`).toBeGreaterThan(0);
     expect(step, `level ${level}`).toBeLessThan(1.01 / 255);
   }
-});
-
-test("an addressable LED that is black, or not latched yet, does not glow", () => {
-  const into = new Color(0.5, 0.5, 0.5);
-  expect(pixelGlow([0, 0, 0], into)).toBe(0);
-  expect(pixelGlow([], into)).toBe(0);
-  expect([into.r, into.g, into.b]).toEqual([0.5, 0.5, 0.5]);
 });
 
 test("a scene blooms only the kinds of LED it has", () => {

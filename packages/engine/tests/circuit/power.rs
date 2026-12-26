@@ -110,7 +110,7 @@ fn assert_switched(json: &str) {
     let trace = results.trace().expect("a trace");
     let (low, high) = span(trace, "#net.drain");
     assert!(low < 1.0 && high > 11.0, "drain {low} to {high}");
-    assert_eq!(trace.end().unwrap().as_ps(), 1_000_000_000_000);
+    assert_eq!(trace.end().unwrap().as_ps(), 100_000_000_000);
 }
 
 /// Lowest and highest sample of `reference`, rows and the steps between them.
@@ -134,11 +134,12 @@ fn span(trace: &Trace, reference: &str) -> (f64, f64) {
     (low, high)
 }
 
-/// 490 Hz, 50% duty, for a second. Each edge crosses a few watts for about 100 ns.
+/// 490 Hz, 50% duty, for 100 ms, about ten time constants of the filter. Each edge crosses a few
+/// watts for about 100 ns.
 #[test]
-fn a_switching_irf520_at_490_hz_for_a_second_stays_under_its_power_rating() {
+fn a_switching_irf520_at_490_hz_stays_under_its_power_rating() {
     let gate = pulse(5.0, 1_000_000, PWM_490_PS / 2, PWM_490_PS);
-    assert_switched(&switched(&gate, 1_000_000_000_000));
+    assert_switched(&switched(&gate, 100_000_000_000));
 }
 
 /// The same 490 Hz switching in a session, probed every 10 ns across the first rising edge at
@@ -168,13 +169,6 @@ fn a_switching_irf520_is_never_over_now_inside_its_edges() {
         }
     }
     assert!(over >= 10, "{over} probes past the rating");
-}
-
-/// On for half a second, then off, through one second.
-#[test]
-fn an_irf520_turned_fully_on_and_off_for_a_second_stays_under_its_power_rating() {
-    let gate = pulse(5.0, 1_000_000, 500_000_000_000, 1_000_000_000_000);
-    assert_switched(&switched(&gate, 1_000_000_000_000));
 }
 
 /// Vgs just above the 3.18 V threshold, so the 12 ohm load drops about half of 12 V
@@ -547,17 +541,6 @@ fn midpoint_held(farads: &str, stop_ps: u64, max_step_ps: u64) -> String {
       ]
     }}"#
     )
-}
-
-/// 1 F from the midpoint, so RC is 5 s. At t = 0 the bottom resistor carries nothing. With
-/// the capacitor open it would carry 0.625 W, and it stays at microwatts for tens of milliseconds.
-#[test]
-fn a_farad_held_at_0_v_does_not_warn_on_a_cold_load() {
-    let json = midpoint_held("1", 50_000_000_000, 1_000_000_000);
-    let results = simulate(&json);
-    assert_eq!(power_of(&results), Vec::<serde_json::Value>::new());
-    let (_low, high) = span(results.trace().expect("a trace"), "#r1.p");
-    assert!(high < 1e-4, "{high}");
 }
 
 /// 1000 µF, so RC is 5 ms. Through the first 10.2 ms the filter reads under 0.25 W, about

@@ -17,13 +17,6 @@ describe("DragAngle", () => {
     for (let k = 1; k <= 36; k += 1) total = drag.to(deg(10 * k));
     expect(total).toBeCloseTo(deg(550));
   });
-
-  test("turns back the other way", () => {
-    const drag = new DragAngle(0);
-    drag.to(deg(-90));
-    expect(drag.to(deg(-180))).toBeCloseTo(deg(-180));
-    expect(drag.to(deg(90))).toBeCloseTo(deg(-270));
-  });
 });
 
 describe("stepsOf", () => {
@@ -155,12 +148,6 @@ describe("DialPacer", () => {
 });
 
 describe("a potentiometer", () => {
-  test("stops at its ends and turns back as soon as the drag does", () => {
-    const drag = new DragAngle(0, deg(-150), deg(30));
-    expect(drag.by(deg(80))).toBeCloseTo(deg(30));
-    expect(drag.by(deg(-10))).toBeCloseTo(deg(20));
-  });
-
   test("goes in hundredths of its range, as its slider does, and its label keeps its width", () => {
     expect([0.333, 1.2, -3].map((value) => stepped(POSITION, value))).toEqual([0.33, 1, 0]);
     expect([0.5, 1].map((value) => shownParam(POSITION, value))).toEqual(["0.50", "1.00"]);

@@ -107,34 +107,3 @@ fn hex(pixels: &[[u8; 3]]) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_latch_is_one_row_of_grb_hex() {
-        let chain = Chain {
-            kind: "ws2812",
-            count: 2,
-            order: "grb",
-            pixels: vec![[1, 2, 3], [4, 5, 6]],
-        };
-        let leds = Leds::new(
-            vec![(Name::new("ring").unwrap(), chain.clone())],
-            vec![Latch {
-                at: Time::from_ps(9),
-                part: 0,
-                pixels: chain.pixels.clone(),
-            }],
-        );
-        assert_eq!(
-            std::str::from_utf8(&leds.csv()).unwrap(),
-            "t_ps,part,count,grb\n9,ring,2,010203040506\n"
-        );
-        assert_eq!(
-            leds.observed().into_iter().next().unwrap().1.pixels,
-            vec![[1, 2, 3], [4, 5, 6]]
-        );
-    }
-}

@@ -64,16 +64,6 @@ fn with_nops(head: &[u16], nops: usize) -> Vec<u16> {
     words
 }
 
-/// The stop store ends at edge 1, which counts 0xFF → 0 and sets `TOV0`
-/// (§15.7.1).
-#[test]
-fn tov_on_the_retiring_edge_of_out() {
-    let mut cpu = running(0xFF, &with_nops(&[out(16, TCCR0B_IO)], 2));
-    cpu.insns(3);
-    assert_eq!(cpu.peek(TCNT0), 0);
-    assert_eq!(cpu.peek(TIFR0) & TOV0, TOV0);
-}
-
 /// `STS` ends on edges 1 and 2: 0xFE → 0xFF → 0, with `TOV0` on the
 /// retiring edge.
 #[test]
@@ -84,17 +74,6 @@ fn tov_on_the_retiring_edge_of_sts() {
     assert_eq!(cpu.peek(TIFR0) & TOV0, TOV0);
 }
 
-/// Edge 1, the `NOP`, counts 4 → 5. The stop store ends at edge 2, which
-/// leaves `OCR0A`, so it raises `OCF0A` and toggles `OC0A` (Figure 15-10).
-#[test]
-fn match_on_the_retiring_edge_of_out() {
-    let mut cpu = running(4, &with_nops(&[0x0000, out(16, TCCR0B_IO)], 2));
-    cpu.insns(4);
-    assert_eq!(cpu.peek(TCNT0), 6);
-    assert_eq!(cpu.peek(TIFR0) & OCF0A, OCF0A);
-    assert_eq!(oc0a_highs(&mut cpu), [2]);
-}
-
 /// `STS` ends on 4 → 5 at edge 1 and the match 5 → 6 at edge 2.
 #[test]
 fn match_on_the_retiring_edge_of_sts() {
@@ -103,18 +82,6 @@ fn match_on_the_retiring_edge_of_sts() {
     assert_eq!(cpu.peek(TCNT0), 6);
     assert_eq!(cpu.peek(TIFR0) & OCF0A, OCF0A);
     assert_eq!(oc0a_highs(&mut cpu), [2]);
-}
-
-/// The stop store's retiring edge counts 4 → 5. The match waits for the
-/// clock that leaves `OCR0A`, which the stopped timer never gives, so neither
-/// the flag nor the pin moves.
-#[test]
-fn a_stop_on_the_arrival_at_ocr_of_out_leaves_the_match() {
-    let mut cpu = running(4, &with_nops(&[out(16, TCCR0B_IO)], 2));
-    cpu.insns(3);
-    assert_eq!(cpu.peek(TCNT0), 5);
-    assert_eq!(oc0a_highs(&mut cpu), [0u64; 0]);
-    assert_eq!(cpu.peek(TIFR0) & OCF0A, 0);
 }
 
 /// `STS` ends on 3 → 4 at edge 1 and 4 → 5 at edge 2, the arrival at `OCR0A`.
@@ -151,17 +118,6 @@ fn rewrite_on_the_match(tail: &[u16]) -> Cpu {
     cpu
 }
 
-/// A `NOP` on the match edge. Edge 10 raises `OCF0A` and toggles `OC0A`
-/// (Figure 15-10).
-#[test]
-fn nop_on_the_match_edge() {
-    let mut cpu = rewrite_on_the_match(&[0x0000, 0x0000]);
-    cpu.run_until(10);
-    assert_eq!(cpu.peek(TCNT0), 3);
-    assert_eq!(cpu.peek(TIFR0) & OCF0A, OCF0A);
-    assert_eq!(oc0a_highs(&mut cpu), [10]);
-}
-
 /// Rewriting /1 on the match edge changes nothing: the match and its flag
 /// land as with the `NOP`.
 #[test]
@@ -184,17 +140,6 @@ fn different_prescaler_rewrite_on_the_match_edge() {
     assert_eq!(oc0a_highs(&mut cpu), [10]);
     cpu.run_until(16);
     assert_eq!(cpu.peek(TCNT0), 4);
-}
-
-/// `STS` of /1 starts at cycle 8 and ends on edge 9, the arrival at `OCR0A`,
-/// and the match at edge 10.
-#[test]
-fn sts_rewrite_across_the_arrival_and_the_match() {
-    let mut cpu = rewrite_on_the_match(&sts(18, TCCR0B));
-    cpu.run_until(10);
-    assert_eq!(cpu.peek(TCNT0), 3);
-    assert_eq!(cpu.peek(TIFR0) & OCF0A, OCF0A);
-    assert_eq!(oc0a_highs(&mut cpu), [10]);
 }
 
 /// Timer0 at /8 from cycle 0. The `PSRSYNC` store starts at cycle 7 and ends

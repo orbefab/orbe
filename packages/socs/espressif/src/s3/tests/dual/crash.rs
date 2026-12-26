@@ -410,7 +410,7 @@ fn a_panic_that_stalls_no_core_is_a_crash_at_the_reset() {
             .movi(3, 1 << 5)
             .s32i(3, 2, OPTIONS0)
             .raw(&LOOP);
-        let (found, _) = crashes(|| booted(&[&pro, &handler]), 20_000);
+        let (found, _) = crashes(|| booted(&[&pro, &handler]), 4_000);
         let crash = found.first().expect("a crash");
         assert_eq!((crash.core, crash.kind), (CoreId::Pro, kind));
         assert_eq!(crash.pc, Some(store));

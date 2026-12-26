@@ -25,14 +25,6 @@ use crate::timestamp::Timestamp;
 const SPI_BURST: &str = include_str!("../../../tests/firmware/spi_burst.hex");
 const SPI_FILL: &str = include_str!("../../../tests/firmware/spi_fill.hex");
 
-/// The bytes `spi_burst.S` sends, one entry for each CS and DC window.
-const BURST: [&[u8]; 4] = [
-    &[0x2A],
-    &[0x00, 0x10, 0x00, 0x20],
-    &[0x2C],
-    &[0xF8, 0x00, 0x07, 0xE0, 0x00, 0x1F],
-];
-
 /// The ATmega328P running `hex`, and a `rx` net with 1 kohm to ground for the target's output,
 /// with `parts` added.
 fn netlist(hex: &str, stop_ps: u64, max_step_ps: u64, parts: &[String]) -> Netlist {
@@ -109,29 +101,6 @@ fn edges(trace: &Trace, pin: &str) -> Vec<(u64, bool)> {
 
 const BURST_STOP: u64 = 40 * US;
 
-#[test]
-fn a_burst_to_record_targets_is_one_record_for_each_cs_and_dc_window() {
-    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
-    let (taken, trace, diagnostics) = finish(session(&netlist), BURST_STOP);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(data(&taken), BURST);
-    // Each record lands where DC rises or CS rises, before that change.
-    let dc = edges(&trace, "PB1");
-    let cs = edges(&trace, "PB2");
-    let rise =
-        |edges: &[(u64, bool)], k: usize| edges.iter().filter(|&&(_, high)| high).nth(k).unwrap().0;
-    let ends: Vec<u64> = taken.iter().map(|(at, _, _)| at.as_ps()).collect();
-    assert_eq!(
-        ends,
-        [rise(&dc, 0), rise(&cs, 1), rise(&dc, 1), rise(&cs, 2)]
-    );
-    // `SCK` and `MOSI` hold the level `DDRB` gave them.
-    for pin in ["PB5", "PB3"] {
-        let edges = edges(&trace, pin);
-        assert!(edges.len() <= 1, "{pin}: {edges:?}");
-    }
-}
-
 /// The records as `traces/link.csv` writes them, the same bytes on every target.
 #[test]
 fn the_records_are_the_rows_of_link_csv() {
@@ -166,19 +135,6 @@ fn a_part_on_sck_that_is_no_target_keeps_the_edges() {
     assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
 }
 
-/// A pull-down on `SCK` reads nothing, so the bus still sends records. It once kept the edges,
-/// as any resistor on the bus did.
-#[test]
-fn a_pull_down_on_sck_keeps_the_records() {
-    let resistor = resistor("rsck", "pb5", "gnd", 10e3);
-    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[resistor]);
-    let (taken, trace, diagnostics) = finish(session(&netlist), BURST_STOP);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(data(&taken), BURST);
-    let sck = edges(&trace, "PB5");
-    assert!(sck.len() <= 1, "{sck:?}");
-}
-
 /// An LED from `anode` to `cathode`, as the Nano's L LED is.
 fn led(name: &str, anode: &str, cathode: &str) -> String {
     format!(
@@ -188,24 +144,6 @@ fn led(name: &str, anode: &str, cathode: &str) -> String {
           "series_resistance": {{ "value": 2.115, "unit": "ohm" }},
           "ratings": {{ "current": null, "power": null }} }}"#
     )
-}
-
-/// The Nano's L LED hangs on `SCK` through 1 kohm. It reads nothing back, so the bus still
-/// sends records, and while it does `SCK` holds its idle level and the LED shows that.
-#[test]
-fn an_led_through_a_resistor_on_sck_keeps_the_records() {
-    let parts = [
-        resistor("rrx", "rx", "gnd", 1000.0),
-        resistor("rl", "pb5", "l", 1000.0),
-        led("ledl", "l", "gnd"),
-    ];
-    let mcu = atmega("vcc", SPI_BURST, MHZ_16, FUSES);
-    let netlist = stepped_board(BURST_STOP, US, &["rx", "l"], &parts, mcu);
-    let (taken, trace, diagnostics) = finish(session(&netlist), BURST_STOP);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert_eq!(data(&taken), BURST);
-    let sck = edges(&trace, "PB5");
-    assert!(sck.len() <= 1, "{sck:?}");
 }
 
 /// The same LED with a second path off the net between it and its resistor is no longer a

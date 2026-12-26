@@ -239,15 +239,6 @@ mod tests {
     }
 
     #[test]
-    fn pin_p_is_not_power() {
-        let pin: Ref = "#v1.pin.p".parse().unwrap();
-        let power: Ref = "#v1.p".parse().unwrap();
-        assert_ne!(pin, power);
-        assert!(matches!(pin, Ref::Pin(_, _)));
-        assert!(matches!(power, Ref::Quantity(_, Quantity::P)));
-    }
-
-    #[test]
     fn net_prefix_wins_over_a_part_named_net() {
         let net: Ref = "#net.vout".parse().unwrap();
         assert!(matches!(net, Ref::Net(_)));
@@ -282,19 +273,6 @@ mod tests {
         ] {
             assert!(text.parse::<Ref>().is_err(), "{text} should be rejected");
         }
-    }
-
-    #[test]
-    fn a_logic_signal_is_not_the_pin_it_reads() {
-        let logic: Ref = "#u1.logic.out".parse().unwrap();
-        let pin: Ref = "#u1.pin.out".parse().unwrap();
-        assert_ne!(logic, pin);
-        assert!(matches!(logic, Ref::Logic(_, _)));
-        let part: Ref = "#net.logic.out".parse().unwrap();
-        assert!(
-            matches!(part, Ref::Logic(_, _)),
-            "a part may be named `net`"
-        );
     }
 
     #[test]

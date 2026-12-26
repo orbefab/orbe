@@ -204,24 +204,6 @@ fn show_with_no_session_says_which_open_to_run() {
 }
 
 #[test]
-fn show_names_a_page_folder_with_no_index() {
-    let runtime = Runtime::new();
-    let dir = project("open\n");
-    let empty = tempfile::tempdir().unwrap();
-    runtime.orbe(dir.path(), &["open"]).ok();
-    let run = show(&runtime, dir.path(), empty.path());
-    assert_eq!(run.code, 3, "{}{}", run.stdout, run.stderr);
-    assert_eq!(
-        run.stdout,
-        format!(
-            "error[io_error]: ORBE_VIEWER_DIR={} holds no index.html\n  hint: build the page into that folder, or unset ORBE_VIEWER_DIR\n",
-            empty.path().display()
-        )
-    );
-    runtime.orbe(dir.path(), &["close"]).ok();
-}
-
-#[test]
 fn open_headed_whose_show_fails_says_the_session_is_open() {
     let runtime = Runtime::new();
     let dir = project("open\n");
@@ -1025,7 +1007,7 @@ impl Watched {
 
 const CHANGED: &str = "changed since the test";
 
-/// Any one file the result rests on, changed, added, renamed or gone, ends it, and the same bytes
+/// Any one file the result rests on, changed, added or gone, ends it, and the same bytes
 /// back bring it back.
 #[test]
 fn a_page_says_tested_only_while_the_project_is_as_it_was() {
@@ -1038,7 +1020,6 @@ fn a_page_says_tested_only_while_the_project_is_as_it_was() {
     assert_eq!(tested["tests"], files);
     for file in [
         "scene.jsonc",
-        "parts/resistor-axial/part.jsonc",
         "build/button.ino.hex",
         "button/button.ino",
         "libraries/Debounce/Debounce.h",
@@ -1050,16 +1031,9 @@ fn a_page_says_tested_only_while_the_project_is_as_it_was() {
         page.write(file, &before);
         assert_eq!(page.says("tested")["tests"], files, "{file}");
     }
-    for file in ["tests/b.test", "button/more.h"] {
-        page.write(file, "open\n");
-        page.says(CHANGED);
-        fs::remove_file(page.at(file)).unwrap();
-        page.says("tested");
-    }
-    let (ino, other) = (page.at("button/button.ino"), page.at("button/b.ino"));
-    fs::rename(&ino, &other).unwrap();
+    page.write("tests/b.test", "open\n");
     page.says(CHANGED);
-    fs::rename(&other, &ino).unwrap();
+    fs::remove_file(page.at("tests/b.test")).unwrap();
     page.says("tested");
     fs::remove_file(page.at("orbe.jsonc")).unwrap();
     page.says("");

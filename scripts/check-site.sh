@@ -29,7 +29,7 @@
 # the orbe binary when this machine has not built it. `--no-playwright` stops after the file checks,
 # and runs no browser check on the install-line build either. `--keep-install <dir>` copies the
 # install-line build, apps/site/dist as that build left it, to <dir>. `--install-site <dir>` takes
-# such a copy as the install-line build and does not build it, as CI does with the one its web
+# such a copy as the install-line build and does not build it, as CI does with the one its site
 # build kept.
 # The arguments can be in any order. With none of `--servers` or `--shard`, the check runs both
 # hosts, as `scripts/check.sh web` does. An unknown argument is an error.
