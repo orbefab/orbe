@@ -1090,6 +1090,27 @@ fn a_pin_whose_bit_is_masked_out_is_not_read() {
             vec![common::sbrc(16, 6), 0, andi(16, 1)],
             at(&[0, 6]),
         ),
+        // A mask from another I/O register is not known ahead.
+        (
+            "masked by an I/O register",
+            vec![in_io(17, 0x1E), and(16, 17)],
+            PORT_D,
+        ),
+        (
+            "masked by a copy of one",
+            vec![in_io(17, 0x1E), 0x2F21, and(16, 18)],
+            PORT_D,
+        ),
+        (
+            "complement masked",
+            vec![0x9500, common::sbrs(16, 4), 0, andi(16, 1)],
+            at(&[0, 4]),
+        ),
+        (
+            "complement tested whole",
+            vec![0x9500, 0xF009, 0, andi(16, 4)],
+            PORT_D,
+        ),
         ("whole byte stored", sts(16, 0x0100).to_vec(), PORT_D),
         ("whole byte compared", vec![0x3000, andi(16, 1)], PORT_D),
         ("the byte outlives a loop", vec![0, brne_back], PORT_D),

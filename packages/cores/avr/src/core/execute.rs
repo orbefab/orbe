@@ -4,13 +4,14 @@ use super::Core;
 use super::decode::{Op, bus_op, free_op};
 use crate::bus::Bus;
 
-const C: u8 = 1 << 0;
-const N: u8 = 1 << 2;
-const V: u8 = 1 << 3;
-const S: u8 = 1 << 4;
-const H: u8 = 1 << 5;
-const T: u8 = 1 << 6;
-const I: u8 = 1 << 7;
+pub(super) const C: u8 = 1 << 0;
+pub(super) const Z: u8 = 1 << 1;
+pub(super) const N: u8 = 1 << 2;
+pub(super) const V: u8 = 1 << 3;
+pub(super) const S: u8 = 1 << 4;
+pub(super) const H: u8 = 1 << 5;
+pub(super) const T: u8 = 1 << 6;
+pub(super) const I: u8 = 1 << 7;
 
 /// How [`Core::execute_steady`](super::Core::execute_steady) finished an op.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
