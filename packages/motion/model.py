@@ -41,8 +41,13 @@ def write(build, name, title, shape, weight, mounts, color, wheel=None):
     whole = bd.Compound(children=[shape], label=name)
     assert bd.export_gltf(whole, str(folder / f"{name}.glb"), binary=True)
     part = {
-        "format": 13, "part": name, "version": "0.1.0", "title": title,
-        "license": "MIT OR Apache-2.0", "weight": weight, "mounts": mounts,
+        "format": 13,
+        "part": name,
+        "version": "0.1.0",
+        "title": title,
+        "license": "MIT OR Apache-2.0",
+        "weight": weight,
+        "mounts": mounts,
     }
     if wheel:
         part["wheel"] = wheel
@@ -54,7 +59,12 @@ PRINT = {"material": "pla", "fill": 0.5}
 STEEL = {"material": "steel"}
 UPRIGHT = [90, 0, 0]  # the axis along -Y, +Y up
 WHITE, BLUE, ORANGE, GREY, DARK = (
-    (0.86, 0.87, 0.89), (0.18, 0.44, 0.82), (0.95, 0.55, 0.11), (0.55, 0.58, 0.62), (0.16, 0.17, 0.2))
+    (0.86, 0.87, 0.89),
+    (0.18, 0.44, 0.82),
+    (0.95, 0.55, 0.11),
+    (0.55, 0.58, 0.62),
+    (0.16, 0.17, 0.2),
+)
 
 # The arm: a post holds the servo with its shaft level, and a load hangs from the arm's tip.
 post = box(-14, 0, 0, 14, 8, 150) + box(-45, -30, 0, 45, 38, 5)
@@ -69,8 +79,15 @@ for name, radius, height in (("load-100", 12, 26.6), ("load-200", 15, 34.8)):
 # The lid: the servo's crank and a rod lift it. With the hinge they close a loop of four bars.
 walls = box(0, 0, 0, 120, 84, 60) - box(3, 3, 3, 117, 81, 61)
 walls += box(18, 58, 3, 52, 82, 31)
-write("lid", "box", "Box", walls, PRINT,
-      {"hinge": {"at": [0, 42, 60], "rotate": UPRIGHT}, "servo": {"at": [30, 58, 25], "rotate": UPRIGHT}}, WHITE)
+write(
+    "lid",
+    "box",
+    "Box",
+    walls,
+    PRINT,
+    {"hinge": {"at": [0, 42, 60], "rotate": UPRIGHT}, "servo": {"at": [30, 58, 25], "rotate": UPRIGHT}},
+    WHITE,
+)
 flap = box(0, 0, -42, 120, 3, 42) + box(31, -8, 15, 39, 0, 18)
 flap -= rod(35, -4, 14, 19, 1.5)
 write("lid", "lid", "Lid", flap, PRINT, {"lug": {"at": [35, -4, 18]}}, BLUE)
@@ -85,18 +102,34 @@ for x in (-55, 55):
         plate += box(x - 6, y - 3, -14, x + 6, y + 3, 0)
 for x in (-55, 55):
     plate -= bd.Pos(x, 45, -8) * bd.Rot(90, 0, 0) * bd.Cylinder(2.6, 90, align=LOW)
-write("cart", "chassis", "Cart plate", plate, PRINT, {
-    "rear": {"at": [-55, 0, -8], "rotate": AXLE},
-    "front": {"at": [55, 0, -8], "rotate": AXLE},
-    "board": {"at": [32, 0, 4], "rotate": [0, 0, 90]},
-    "motor": {"at": [-38, 0, -26], "rotate": [0, 0, 90]},
-    "pack": {"at": [-32, 0, 4], "rotate": [0, 0, 90]},
-}, WHITE)
-write("cart", "axle", "4 mm steel axle", rod(0, 0, -52, 52, 2), STEEL,
-      {"left": {"at": [0, 0, 42]}, "right": {"at": [0, 0, -50]}}, GREY)
+write(
+    "cart",
+    "chassis",
+    "Cart plate",
+    plate,
+    PRINT,
+    {
+        "rear": {"at": [-55, 0, -8], "rotate": AXLE},
+        "front": {"at": [55, 0, -8], "rotate": AXLE},
+        "board": {"at": [32, 0, 4], "rotate": [0, 0, 90]},
+        "motor": {"at": [-38, 0, -26], "rotate": [0, 0, 90]},
+        "pack": {"at": [-32, 0, 4], "rotate": [0, 0, 90]},
+    },
+    WHITE,
+)
+write(
+    "cart",
+    "axle",
+    "4 mm steel axle",
+    rod(0, 0, -52, 52, 2),
+    STEEL,
+    {"left": {"at": [0, 0, 42]}, "right": {"at": [0, 0, -50]}},
+    GREY,
+)
 wheel = rod(0, 0, 0, 8, 25)
 for k in range(5):
     x, y, _ = (bd.Rot(0, 0, 72 * k) * bd.Pos(14, 0, 0)).position
     wheel -= rod(x, y, -1, 9, 5)
-write("cart", "wheel", "50 mm wheel", wheel - rod(0, 0, -1, 9, 2), PRINT, {}, DARK,
-      wheel={"radius": 25, "at": [0, 0, 4]})
+write(
+    "cart", "wheel", "50 mm wheel", wheel - rod(0, 0, -1, 9, 2), PRINT, {}, DARK, wheel={"radius": 25, "at": [0, 0, 4]}
+)
