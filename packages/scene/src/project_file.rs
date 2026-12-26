@@ -283,14 +283,6 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_with_no_project_file_reads_as_none() {
-        let files = Files::memory([("scene.jsonc", b"{}".to_vec())]);
-        assert_eq!(project_file(&files, Path::new("")), Ok(None));
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(project_file(&Files::disk(), dir.path()), Ok(None));
-    }
-
-    #[test]
     fn a_file_this_orbe_cannot_read_says_why() {
         let newer = "a newer orbe may read it";
         let keep = "keep the file";

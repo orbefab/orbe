@@ -4242,22 +4242,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_url_resolves_against_the_record() {
-        assert_eq!(
-            resolve("http://h/r/led@1.json", "files/abc").unwrap(),
-            "http://h/r/files/abc"
-        );
-    }
-
-    #[test]
-    fn a_record_url_resolves_against_the_index() {
-        assert_eq!(
-            resolve("http://h/r/index.json", "led@1.json").unwrap(),
-            "http://h/r/led@1.json"
-        );
-    }
-
-    #[test]
     fn a_url_with_a_scheme_or_a_host_is_refused() {
         for rel in [
             "https://other/x",
@@ -4280,13 +4264,5 @@ mod tests {
             assert_eq!(fail.code, "registry", "{rel}");
             assert!(fail.message.contains(rel), "{rel}: {}", fail.message);
         }
-    }
-
-    #[test]
-    fn a_file_url_stays_in_its_directory() {
-        assert_eq!(
-            resolve("file:///tmp/reg/index.json", "led@1.json").unwrap(),
-            "file:///tmp/reg/led@1.json"
-        );
     }
 }

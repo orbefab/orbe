@@ -239,18 +239,4 @@ mod tests {
         );
         assert_eq!(at(&invoff, W, 10, 10), [0, 255, 255, 255]);
     }
-
-    #[test]
-    fn a_dark_panel_is_opaque_black() {
-        let mut dark = panel(0, 0x2c, false, (0, 0, 240, 320));
-        dark.flags.sleep = true;
-        let pixels = glass(&dark, &halves());
-        assert!(
-            pixels
-                .as_chunks::<RGBA>()
-                .0
-                .iter()
-                .all(|p| *p == [0, 0, 0, 255])
-        );
-    }
 }

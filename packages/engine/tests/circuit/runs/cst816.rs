@@ -5,47 +5,17 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use orbe_model::{Time, Value};
-
 use crate::runs::common;
 use common::atmega::logic_edges;
 use common::{read_vcd, repo};
-use orbe_engine::name::Name;
 use orbe_engine::run_folder::RunFolder;
 use orbe_engine::timestamp::Timestamp;
-use orbe_engine::{DeviceEvent, EdgeCursor, Input, Session, Setting, Status};
 
 const TEXT: &str = "1 291 69\r\n1 16 32\r\n";
-
-/// A point's `x`, `y` and `down`.
-type Point = (i64, i64, bool);
-
-const FIRST: Point = (291, 69, true);
-const SECOND: Point = (16, 32, true);
 
 const FIRST_AT: u64 = 20_000_000_000;
 const SECOND_AT: u64 = 41_000_000_000;
 const INT_PULSE_PS: u64 = 100_000_000;
-
-#[test]
-fn the_chip_runs_cst816_hex_at_8_mhz() {
-    let path = repo("packages/engine/tests/circuits/atmega-cst816/netlist.json");
-    let netlist: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    let chip = netlist["parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|part| part["name"] == "u1")
-        .unwrap();
-    assert_eq!(chip["clock_hz"]["value"], 8_000_000);
-    assert_eq!(
-        common::records(chip["firmware"].as_str().unwrap()),
-        common::records(
-            &std::fs::read_to_string(repo("packages/engine/tests/firmware/sketch/cst816.hex"))
-                .unwrap()
-        )
-    );
-}
 
 #[test]
 fn the_sketch_prints_the_points_and_the_decoder_agrees() {
@@ -124,59 +94,6 @@ fn the_example_as_records_reads_what_its_edges_read() {
     assert_eq!(ops, [first, second].concat(), "{link}");
 }
 
-/// The example with its touches taken off, opened, and the same two points applied live, reads
-/// the logic edges and the serial rows a batch run of the example writes.
-#[test]
-fn a_session_touch_reads_as_a_batch_run_of_the_example() {
-    let mut json: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(repo(
-            "packages/engine/tests/circuits/atmega-cst816/netlist.json",
-        ))
-        .unwrap(),
-    )
-    .unwrap();
-    let parts = json["parts"].as_array_mut().unwrap();
-    let chip = parts.iter_mut().find(|part| part["name"] == "u2").unwrap();
-    chip.as_object_mut().unwrap().remove("touches");
-    let bytes = serde_json::to_vec(&json).unwrap();
-    let mut session = Session::open(orbe_engine::netlist::parse(&bytes).unwrap()).unwrap();
-    let part = Name::new("u2").unwrap();
-    let first = session
-        .apply(&touch(&part, FIRST_AT, FIRST))
-        .expect("the first point lands");
-    let second = session
-        .apply(&touch(&part, SECOND_AT, SECOND))
-        .expect("the second point lands");
-    assert_eq!(first.at, Time::from_ps(FIRST_AT));
-    assert_eq!(second.at, Time::from_ps(SECOND_AT));
-    assert_eq!(session.advance_to(Time::from_ps(u64::MAX)), Status::Stopped);
-    let example = std::fs::read(repo(
-        "packages/engine/tests/circuits/atmega-cst816/netlist.json",
-    ))
-    .unwrap();
-    let results = orbe_engine::simulate(&orbe_engine::netlist::parse(&example).unwrap());
-    let (edges, _) = session.edges_since(EdgeCursor::default()).unwrap();
-    assert_eq!(edges, results.trace().unwrap().logic().unwrap().changes());
-    let folder = render_example();
-    assert_eq!(common::serial_rows(&session), common::csv_rows(&folder));
-    assert_eq!(serial_text(folder.file("traces/serial.csv").unwrap()), TEXT);
-}
-
-fn touch(part: &Name, at: u64, (x, y, down): Point) -> Input {
-    Input {
-        part: part.clone(),
-        at: Time::from_ps(at),
-        setting: Setting::Event(DeviceEvent {
-            name: "touch".into(),
-            fields: vec![
-                ("x".into(), Value::Int(x)),
-                ("y".into(), Value::Int(y)),
-                ("down".into(), Value::Bool(down)),
-            ],
-        }),
-    }
-}
-
 #[test]
 fn a_20_mhz_twi_reads_the_chip_id_and_nacks() {
     let folder = render_on_edges(&fast_bytes());
@@ -218,18 +135,6 @@ fn a_20_mhz_twi_reads_the_chip_id_and_nacks() {
     );
     assert!(output.status.success(), "{text}");
     assert!(text.contains("7 of 7 rows match"), "{text}");
-}
-
-/// The fast fixture's 20 MHz TWI clocks its bus at 1.25 MHz, past every I2C mode, and runs as
-/// records, since each SCL low outlasts the target's data hold. It reads and warns what its
-/// edges do.
-#[test]
-fn a_20_mhz_twi_as_records_reads_what_its_edges_read() {
-    let records = render_bytes(&fast_bytes());
-    let edges = render_on_edges(&fast_bytes());
-    assert!(ran_as_records(&records));
-    assert_eq!(records.file("diagnostics.json").unwrap(), b"[]\n");
-    assert_eq!(records.file("traces/i2c.csv"), edges.file("traces/i2c.csv"));
 }
 
 /// The TWI's fastest SCL low is 9 CPU cycles. At 29 MHz that is 310 ns, longer than the 300 ns

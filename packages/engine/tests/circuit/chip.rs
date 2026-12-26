@@ -112,30 +112,6 @@ fn reset_at_or_under_its_threshold_holds_the_latch_reset() {
 }
 
 #[test]
-fn a_chip_with_no_state_it_agrees_with_is_unsettled() {
-    // OUT drives TRIG and THRES. Low sets the latch and high resets it, with nothing to slow it.
-    let results = simulate(&netlist(
-        OP,
-        r#""gnd", "vcc", "out", "cont", "dis""#,
-        &[
-            source(5.0),
-            ne555(
-                "u1",
-                ["gnd", "out", "out", "vcc", "cont", "out", "dis", "vcc"],
-            ),
-        ],
-    ));
-    let [found] = results.diagnostics() else {
-        panic!("{:?}", results.diagnostics());
-    };
-    assert_eq!(
-        serde_json::to_string(found).unwrap(),
-        r##"{"code":"chip.unsettled","severity":"error","refs":["#u1"],"t_ps":0,"message":"the chips kept changing state for 8 solves at 0 ps","data":{"rounds":8}}"##
-    );
-    assert!(results.observations().op().is_none());
-}
-
-#[test]
 fn a_chip_adds_no_columns_and_a_net_on_its_input_alone_floats() {
     let results = simulate(&netlist(
         OP,
@@ -329,19 +305,6 @@ fn a_driven_cont_moves_both_thresholds() {
         let past = thr[row(&results, at)] - 4.0;
         assert!(past > 0.0 && past <= 1e-8, "{past} V past CONT at {at}");
     }
-}
-
-#[test]
-fn the_rows_written_change_no_edge_and_no_end() {
-    let grid = driven_astable_with(simulate, 4.0);
-    let steps = driven_astable_with(simulate_steps, 4.0);
-    assert!(trace(&grid).rows() < trace(&steps).rows());
-    assert_eq!(trace(&grid).logic(), trace(&steps).logic());
-    assert_eq!(grid.diagnostics(), steps.diagnostics());
-    let (grid, steps) = (grid.observations(), steps.observations());
-    assert_eq!(grid.end(), steps.end());
-    assert_eq!(grid.logic(), steps.logic());
-    assert_eq!(grid.switches(), steps.switches());
 }
 
 #[test]

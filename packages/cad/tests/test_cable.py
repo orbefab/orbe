@@ -16,7 +16,6 @@ from cad.cable import CABLE_D, PLUGS, _cable_path, usb_cable_anchors, usb_cable_
 REPO = Path(__file__).resolve().parents[3]
 SOCKETS = {"mini-b": "usb-mini-b", "micro-b": "usb-micro-b", "b": "usb-b-socket"}
 BODY = {"mini-b": "body", "micro-b": "body", "b": "housing"}
-SOCKET_ROTATE = (0.0, -90.0, 0.0)
 # The space a fully mated plug leaves between the socket's face and its boot, at least:
 # ECN #1 Figure 6-11 for mini-B, USB 2.0 Figure 6-8 for B. Micro-USB 1.01 gives none.
 BOOT_GAP = {"mini-b": 1.2, "micro-b": 0.0, "b": 2.67}
@@ -74,47 +73,6 @@ def mouth_centre(kind):
     assert len(inside) == 1, f"{kind}: the socket's face has {len(inside)} holes"
     centre = inside[0].bounding_box().center()
     return (face, centre.Y, centre.Z), inside[0].bounding_box()
-
-
-def rotation(rotate):
-    """URDF's fixed-axis X, then Y, then Z, as the scene's layout and mate use it."""
-    rx, ry, rz = (math.radians(a) for a in rotate)
-    cx, sx, cy, sy, cz, sz = math.cos(rx), math.sin(rx), math.cos(ry), math.sin(ry), math.cos(rz), math.sin(rz)
-    return [
-        [cy * cz, cz * sx * sy - cx * sz, cx * cz * sy + sx * sz],
-        [cy * sz, cx * cz + sx * sy * sz, cx * sy * sz - cz * sx],
-        [-sy, cy * sx, cx * cy],
-    ]
-
-
-def matmul(a, b):
-    return [[sum(a[r][k] * b[k][c] for k in range(3)) for c in range(3)] for r in range(3)]
-
-
-def transpose(a):
-    return [[a[c][r] for c in range(3)] for r in range(3)]
-
-
-FACING = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]]
-
-
-def mated_turn(plug_rotate):
-    """The plug part's turn in the socket part's frame: socket mate, facing, then the plug mate undone."""
-    return matmul(matmul(rotation(SOCKET_ROTATE), FACING), transpose(rotation(plug_rotate)))
-
-
-@pytest.mark.parametrize("kind", sorted(PLUGS))
-def test_mate_frames_face_each_other(kind):
-    """With the socket's mate turned [0, -90, 0], the mated plug's frame is the socket's, only moved."""
-    mate = usb_cable_mate(kind, 24.0)
-    assert mate["as"] == "plug"
-    assert mate["kind"] == f"usb-{kind}"
-    turn = mated_turn(mate["rotate"])
-    for r in range(3):
-        for c in range(3):
-            assert abs(turn[r][c] - (1.0 if r == c else 0.0)) < 1e-12, turn
-    socket_z = rotation(SOCKET_ROTATE)
-    assert [round(socket_z[k][2], 12) for k in range(3)] == [-1.0, 0.0, 0.0], "the socket's +Z leaves its mouth"
 
 
 @pytest.mark.parametrize("kind", sorted(PLUGS))

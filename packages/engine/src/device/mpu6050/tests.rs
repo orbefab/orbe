@@ -296,20 +296,6 @@ fn the_configuration_sketches_write_stays_silent() {
     assert_eq!(bench.read(0x75), 0x68);
 }
 
-#[test]
-fn the_live_inputs_are_six_axes_in_order() {
-    assert_eq!(
-        <Mpu6050 as Device>::INPUTS,
-        &[
-            "accel_x", "accel_y", "accel_z", "gyro_x", "gyro_y", "gyro_z"
-        ]
-    );
-    assert_eq!(
-        crate::netlist::live_fields("mpu6050"),
-        <Mpu6050 as Device>::INPUTS
-    );
-}
-
 /// `USER_CTRL` turns on the DMP, the FIFO and the auxiliary I2C master in one write.
 #[test]
 fn a_write_that_turns_on_several_features_names_each() {

@@ -260,10 +260,6 @@ pub struct Declared {
 }
 
 impl Declared {
-    pub fn name(&self) -> &'static str {
-        self.spec.name
-    }
-
     pub fn fields(&self) -> Fields<'_> {
         Fields::new(&self.fields)
     }

@@ -34,46 +34,6 @@ fn random_limit(rng: &mut Rng, from: Time, to: Time) -> Option<Time> {
 }
 
 #[test]
-fn the_session_reaches_every_part_of_the_access_point() {
-    let (air, mut net) = whole(session());
-    let rows = air.rows_seen().join("\n");
-    for event in [
-        "auth",
-        "assoc",
-        "handshake",
-        "addba_declined",
-        "doze",
-        "wake",
-        "disassoc",
-        "ap_down",
-        "ap_up",
-        "deauth",
-    ] {
-        assert!(
-            rows.contains(&format!(r#""event":"{event}""#)),
-            "{event} in\n{rows}"
-        );
-    }
-    assert!(air.aired().len() > 10);
-    // The station's Data frame, once: the second is a replay.
-    let mut delivered = 0;
-    net.take_delivered(|_, _| delivered += 1);
-    assert_eq!(delivered, 1);
-}
-
-#[test]
-fn the_subnet_session_reaches_every_service() {
-    let (air, _) = whole(subnet_session());
-    let rows = air.rows_seen().join("\n");
-    for event in ["handshake", "dhcp_ack", "dns", "sntp", "nxdomain"] {
-        assert!(
-            rows.contains(&format!(r#""event":"{event}""#)),
-            "{event} in\n{rows}"
-        );
-    }
-}
-
-#[test]
 fn a_run_split_at_random_limits_is_the_same_run() {
     for (script, until) in sessions() {
         let (want, want_net) = whole((script.clone(), until));

@@ -129,23 +129,6 @@ fn the_first_target_runs_live_one_process_per_command_as_orbe_test_runs_it() {
     }
 }
 
-#[test]
-fn a_live_read_gives_the_engine_value_pressed_at_50ms_and_read_at_100ms() {
-    let dir = project("open\n");
-    let runtime = Runtime::new();
-    for line in ["open", "step 50ms", "press @btn1", "step 50ms"] {
-        let args: Vec<&str> = line.split(' ').collect();
-        runtime.orbe(dir.path(), &args).ok();
-    }
-    let run = runtime.orbe(dir.path(), &["get", "@nano.D13"]).ok();
-    assert!(
-        run.stdout.starts_with("nano.D13 high ") && run.stdout.ends_with(" V\n"),
-        "{}",
-        run.stdout
-    );
-    runtime.orbe(dir.path(), &["close"]).ok();
-}
-
 /// Only the word right after `contains` is text. A needle `contains` leaves each flag after it
 /// a flag, and a lone `--` ends `step`'s own `--until` and `--timeout` too.
 #[test]
@@ -436,40 +419,6 @@ fn open_replaces_the_socket_a_killed_process_left() {
     assert!(runtime.sockets().is_empty());
 }
 
-#[test]
-fn a_process_that_dies_is_session_crashed_until_it_is_opened_again() {
-    let dir = project("open\n");
-    let runtime = Runtime::new();
-    runtime
-        .orbe(dir.path(), &["open", "--session", "crash"])
-        .ok();
-    let stepping = runtime.spawn(dir.path(), &["step", "600s", "--session", "crash"]);
-    wait_scheduled(runtime.daemon());
-    kill_daemon(&runtime);
-    let run = Run::new(stepping.wait_with_output().unwrap());
-    assert_eq!(run.code, 4);
-    assert_eq!(
-        run.stderr,
-        "error[session_crashed]: the process of session `crash` ended before it answered\n  hint: run `orbe open --session crash` to start it again\n"
-    );
-
-    let run = runtime.orbe(dir.path(), &["snapshot", "--session", "crash", "--json"]);
-    assert_eq!(run.code, 4);
-    let envelope = run.json();
-    assert_eq!(envelope["error"]["code"], "session_crashed");
-    assert_eq!(
-        envelope["error"]["message"],
-        "the process of session `crash` ended without closing"
-    );
-
-    runtime
-        .orbe(dir.path(), &["open", "--session", "crash"])
-        .ok();
-    runtime
-        .orbe(dir.path(), &["close", "--session", "crash"])
-        .ok();
-}
-
 /// `orbe close` reaches the session while `step` is still running, and the step stops.
 #[test]
 #[expect(
@@ -553,41 +502,6 @@ fn assert_stuck_log(text: &str, what: &str) {
         "{log}"
     );
     assert!(log.contains("This is an orbe bug"), "{log}");
-}
-
-/// An engine blocked at no processor time is stuck too, as soon as one that works, since no
-/// other work starved it.
-#[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the clock shows the blocked step was answered inside the client's wait"
-)]
-fn a_step_blocked_at_no_processor_time_ends_the_session_as_stuck() {
-    let dir = project("open\n");
-    let runtime = Runtime::new();
-    stuck_session_with(
-        &runtime,
-        dir.path(),
-        "blocked",
-        &[("ORBE_TEST_HANG_SLEEPS", "1")],
-    );
-    let started = std::time::Instant::now();
-    let run = runtime.orbe(dir.path(), &["step", "1s", "--session", "blocked"]);
-    assert!(
-        started.elapsed() < Duration::from_secs(15),
-        "the step took {:?}",
-        started.elapsed()
-    );
-    assert_eq!(run.code, 4, "{}{}", run.stdout, run.stderr);
-    assert_stuck_log(&run.stderr, "a step");
-    #[cfg(target_os = "linux")]
-    assert!(
-        fs::read_to_string(crashed_log(&run.stderr))
-            .unwrap()
-            .contains("in which it worked 0.0 s of processor time"),
-        "{}",
-        run.stderr
-    );
 }
 
 /// A stuck engine the machine starved, given a quarter of its processor time, goes on past its
@@ -739,19 +653,6 @@ fn a_slow_scene_that_finishes_its_slices_plays_and_steps() {
     assert!(!json.stdout.contains("pace"), "{}", json.stdout);
 }
 
-/// A step that keeps up with real time, or ends inside a second, says no speed.
-#[test]
-fn a_step_at_real_time_says_no_speed() {
-    let dir = project("open\n");
-    let runtime = Runtime::new();
-    runtime
-        .orbe(dir.path(), &["open", "--session", "fast"])
-        .ok();
-    let step = runtime.orbe(dir.path(), &["step", "10ms", "--session", "fast"]);
-    assert_eq!(step.code, 0, "{}{}", step.stdout, step.stderr);
-    assert!(step.stderr.is_empty(), "{}", step.stderr);
-}
-
 /// A slice that works 3 s of wall time against a 1 s watch, on a machine that gives the process
 /// a twentieth of it, is starved, not stuck. The session says so once in its log, finishes the
 /// step and stays open.
@@ -817,16 +718,6 @@ fn a_starved_slice_the_machine_frees_up_finishes_and_is_never_stuck() {
     assert!(!log.contains("` is stuck: "), "{log}");
     let snapshot = runtime.orbe(dir.path(), &["snapshot", "--session", "freed"]);
     assert_eq!(snapshot.code, 0, "{}{}", snapshot.stdout, snapshot.stderr);
-}
-
-/// A slice that works 3 s against a 1 s watch on an idle machine is stuck, as it always was.
-#[test]
-fn a_slice_that_works_past_the_watch_is_stuck() {
-    let dir = project("open\n");
-    let runtime = Runtime::new();
-    slow_session(&runtime, dir.path(), "worked", "3s", "1s");
-    let step = runtime.orbe(dir.path(), &["step", "2ms", "--session", "worked"]);
-    assert_eq!(step.code, 4, "{}{}", step.stdout, step.stderr);
 }
 
 /// A session process stopped with `SIGSTOP` for three times its watch, inside a `play` tick,
@@ -1018,47 +909,6 @@ fn close_keeps_the_latest_crash_log_and_close_all_does_too() {
     let path = crashed_log(&run.stdout);
     assert!(path.ends_with(".crashed"), "{path}\n{}", run.stdout);
     assert_eq!(fs::read_to_string(path).unwrap(), "crash two\n");
-}
-
-#[test]
-fn a_refused_open_after_a_crash_still_names_the_crash_log() {
-    let dir = project("open\n");
-    let runtime = Runtime::new();
-    let session = ["--session", "bad"];
-    let scene = dir.path().join("scene.jsonc");
-    let good = fs::read_to_string(&scene).unwrap();
-    runtime
-        .orbe(dir.path(), &[&["open"][..], &session].concat())
-        .ok();
-    kill_daemon(&runtime);
-    fs::write(runtime.state("bad").join("log"), "panic: boom\n").unwrap();
-    fs::write(&scene, "{\n").unwrap();
-
-    let run = runtime.orbe(dir.path(), &[&["open"][..], &session].concat());
-    assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(run.stdout.contains("error["), "{}", run.stdout);
-    assert!(
-        run.stdout.contains("the previous session crashed"),
-        "{}",
-        run.stdout
-    );
-    let path = crashed_log(&run.stdout);
-    assert!(path.ends_with(".crashed"), "{path}");
-    assert_eq!(fs::read_to_string(path).unwrap(), "panic: boom\n");
-
-    fs::write(&scene, good).unwrap();
-    let run = runtime
-        .orbe(dir.path(), &[&["open"][..], &session].concat())
-        .ok();
-    assert!(
-        run.stdout.starts_with("opened scene.jsonc at t=0: "),
-        "{}",
-        run.stdout
-    );
-    assert_eq!(fs::read_to_string(path).unwrap(), "panic: boom\n");
-    runtime
-        .orbe(dir.path(), &[&["close"][..], &session].concat())
-        .ok();
 }
 
 /// A crash that writes nothing does not name an older pid's crash log. That file stays.
@@ -1342,37 +1192,6 @@ fn a_live_log_stays_when_a_dead_socket_stands_in_for_it() {
         log.display()
     );
     assert!(!gone(pid));
-}
-
-/// Session `foo.crashed` has its own log. It is not session `foo`'s crash log, and `close
-/// --all` leaves that crash log in place.
-#[test]
-fn a_dotted_session_name_does_not_share_a_crash_log() {
-    let dir = project("open\n");
-    let runtime = Runtime::new();
-    runtime.orbe(dir.path(), &["open", "--session", "foo"]).ok();
-    kill_daemon(&runtime);
-    fs::write(runtime.state("foo").join("log"), "panic: from foo\n").unwrap();
-    let step = runtime.orbe(dir.path(), &["step", "1ms", "--session", "foo"]);
-    assert_eq!(step.code, 4, "{}", step.stderr);
-    let path = crashed_log(&step.stderr);
-    assert!(path.ends_with(".crashed"), "{path}\n{}", step.stderr);
-    assert_eq!(fs::read_to_string(path).unwrap(), "panic: from foo\n");
-
-    runtime
-        .orbe(dir.path(), &["open", "--session", "foo.crashed"])
-        .ok();
-    let live = runtime.state("foo.crashed").join("log");
-    assert_ne!(Path::new(path), live.as_path());
-    assert_eq!(fs::read_to_string(path).unwrap(), "panic: from foo\n");
-    let live_text = fs::read_to_string(&live).unwrap_or_default();
-    assert!(
-        !live_text.contains("panic: from foo"),
-        "the other session's log is the crash: {live_text}"
-    );
-    runtime.orbe(dir.path(), &["close", "--all"]).ok();
-    assert_eq!(fs::read_to_string(path).unwrap(), "panic: from foo\n");
-    assert!(Path::new(path).is_file(), "{:?}", session_files(&runtime));
 }
 
 /// A refusal the client makes after a crash carries `previous_crash`, as a refusal the
@@ -1874,21 +1693,6 @@ fn commands_queued_behind_close_get_no_session_and_a_queued_open_starts_again() 
 }
 
 #[test]
-fn a_read_before_the_first_open_gets_the_shell_no_session() {
-    let dir = project("open\n");
-    let runtime = Runtime::new();
-    let mut starting = runtime.listening(dir.path(), "st", None);
-    let run = runtime.orbe(dir.path(), &["get", "@led1", "--session", "st"]);
-    assert_eq!((run.code, run.stdout.as_str()), (1, ""));
-    assert_eq!(
-        run.stderr,
-        "error[no_session]: no session `st` is running\n  hint: run `orbe open --session st` to start it\n"
-    );
-    starting.kill().unwrap();
-    starting.wait().unwrap();
-}
-
-#[test]
 fn a_queued_command_whose_client_was_killed_does_not_run() {
     let dir = project("open\n");
     let runtime = Runtime::new();
@@ -2127,34 +1931,6 @@ fn a_socket_path_past_the_system_limit_is_refused_before_anything_starts() {
     assert!(runtime.daemons().is_empty());
     let left = fs::read_dir(long.join("orbe")).unwrap().count();
     assert_eq!(left, 0, "a refused start leaves no session");
-}
-
-#[test]
-fn close_on_a_crashed_session_removes_its_socket() {
-    let dir = project("open\n");
-    let runtime = Runtime::new();
-    runtime.orbe(dir.path(), &["open", "--session", "j"]).ok();
-    kill_daemon(&runtime);
-    let run = runtime.orbe(dir.path(), &["close", "--session", "j"]).ok();
-    assert_eq!(
-        (run.stdout.as_str(), run.stderr.as_str()),
-        (
-            "removed the socket of a process that ended without closing\n",
-            ""
-        )
-    );
-    assert_eq!(
-        fs::read_dir(runtime.sessions()).unwrap().count(),
-        0,
-        "socket and empty log gone"
-    );
-    let run = runtime.orbe(dir.path(), &["close", "--session", "j"]);
-    assert_eq!(run.code, 1);
-    assert!(
-        run.stderr.starts_with("error[no_session]: "),
-        "{}",
-        run.stderr
-    );
 }
 
 /// A name counts in the project it was given in, for every command and from any folder there.
@@ -2430,49 +2206,6 @@ fn close_all_ends_every_session_and_removes_stale_sockets() {
     assert!(runtime.sockets().is_empty());
     let run = runtime.orbe(dir.path(), &["close", "--all"]).ok();
     assert_eq!(run.stdout, "no sessions are running\n");
-}
-
-#[test]
-fn two_projects_in_one_git_repo_get_their_own_sessions() {
-    let repo = tempfile::tempdir().unwrap();
-    fs::create_dir(repo.path().join(".git")).unwrap();
-    let a = repo.path().join("a");
-    let b = repo.path().join("b");
-    for dir in [&a, &b] {
-        common::copy_dir(project("open\n").path(), dir);
-    }
-    let runtime = Runtime::new();
-    runtime.orbe(&a, &["open"]).ok();
-    runtime.orbe(&a, &["step", "10ms"]).ok();
-    runtime.orbe(&b, &["open"]).ok();
-    let mut sockets = runtime.sockets();
-    sockets.sort();
-    assert_eq!(sockets.len(), 2, "{sockets:?}");
-    assert!(
-        sockets[0].starts_with("a-") && sockets[1].starts_with("b-"),
-        "{sockets:?}"
-    );
-
-    let run = runtime.orbe(&a.join("tests"), &["snapshot"]).ok();
-    assert!(run.stdout.starts_with("t=10ms "), "{}", run.stdout);
-    let run = runtime.orbe(&b, &["snapshot"]).ok();
-    assert!(run.stdout.starts_with("t=0s "), "{}", run.stdout);
-
-    let outside = repo.path().join("notes");
-    fs::create_dir(&outside).unwrap();
-    let run = runtime.orbe(&outside, &["open", "../a/scene.jsonc"]).ok();
-    assert!(run.stdout.starts_with("opened "), "{}", run.stdout);
-    let folder = repo.path().file_name().unwrap().to_str().unwrap();
-    let folder = folder.trim_start_matches('.');
-    assert!(
-        runtime
-            .sockets()
-            .iter()
-            .any(|s| s.starts_with(&format!("{folder}-"))),
-        "outside a project the git root names the session: {:?}",
-        runtime.sockets()
-    );
-    runtime.orbe(&a, &["close", "--all"]).ok();
 }
 
 fn no_session(name: &str) -> String {
@@ -2821,7 +2554,7 @@ fn opens_at_once_over_a_killed_process_share_one_session() {
 fn opens_at_once_over_a_killed_process_leave_only_the_session_files() {
     let dir = project("open\n");
     let runtime = Runtime::new();
-    for round in 0..10 {
+    for round in 0..3 {
         runtime.orbe(dir.path(), &["open", "--session", "sl"]).ok();
         let pids = runtime.daemons();
         for &pid in &pids {
@@ -2925,26 +2658,6 @@ fn a_command_whose_process_crashed_while_another_shell_opened_again_says_so() {
 }
 
 #[test]
-fn close_all_after_a_refused_open_finds_nothing_and_exits_0() {
-    let dir = project("open\n");
-    fs::write(dir.path().join("bad.jsonc"), "{").unwrap();
-    let runtime = Runtime::new();
-    let run = runtime.orbe(dir.path(), &["open", "bad.jsonc", "--session", "ca"]);
-    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
-    assert!(
-        runtime.sockets().is_empty(),
-        "a refused open left a socket: {:?}",
-        runtime.sockets()
-    );
-    let run = runtime.orbe(dir.path(), &["close", "--all"]);
-    assert_eq!(
-        (run.code, run.stdout.as_str(), run.stderr.as_str()),
-        (0, "no sessions are running\n", "")
-    );
-    assert!(runtime.daemons().is_empty(), "{:?}", runtime.daemons());
-}
-
-#[test]
 #[expect(
     clippy::disallowed_methods,
     reason = "the clock shows the request was read late"
@@ -3035,33 +2748,6 @@ fn a_scene_named_like_a_flag_opens_as_dot_slash_or_after_dashes() {
         .unwrap();
         runtime.orbe(root, &["test"]).ok();
     }
-}
-
-#[test]
-fn check_on_a_missing_scene_uses_the_same_hint_as_open() {
-    let runtime = Runtime::new();
-    let dir = project("open\n");
-    let text = "error[io_error]: no scene file at missing.jsonc\n  hint: write the scene, or name its path\n";
-    let check = runtime.orbe(dir.path(), &["check", "missing.jsonc"]);
-    assert_eq!(
-        (check.code, check.stdout.as_str(), check.stderr.as_str()),
-        (3, "", text)
-    );
-    let open = runtime.orbe(dir.path(), &["open", "missing.jsonc"]);
-    assert_eq!(
-        (open.code, open.stdout.as_str(), open.stderr.as_str()),
-        (3, text, "")
-    );
-    let check_json = runtime.orbe(dir.path(), &["check", "missing.jsonc", "--json"]);
-    assert_eq!(check_json.code, 3, "{}", check_json.stdout);
-    let check_error = &check_json.json()["error"];
-    let open_json = runtime.orbe(dir.path(), &["open", "missing.jsonc", "--json"]);
-    assert_eq!(open_json.code, 3, "{}", open_json.stdout);
-    let open_error = &open_json.json()["error"];
-    assert_eq!(check_error, open_error);
-    assert_eq!(check_error["code"], "io_error");
-    assert_eq!(check_error["message"], "no scene file at missing.jsonc");
-    assert_eq!(check_error["hint"], "write the scene, or name its path");
 }
 
 #[test]

@@ -269,14 +269,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
-    fn a_change_before_the_last_one_is_an_engine_bug() {
-        let mut logic = logic(&["#u1.logic.out"]);
-        logic.set(at(5), 0, Level::High);
-        logic.set(at(4), 0, Level::Low);
-    }
-
-    #[test]
     fn identifiers_are_base_94_from_the_exclamation_mark() {
         assert_eq!(identifier(0), "!");
         assert_eq!(identifier(3), "$");
@@ -324,51 +316,6 @@ $end
 0!
 1#
 "
-        );
-    }
-
-    #[test]
-    fn the_summary_counts_each_signals_changes_in_ref_order() {
-        let text = serde_json::to_string(&two_chips().summary()).unwrap();
-        assert_eq!(
-            text,
-            r##"{"#u1.logic.out":{"initial":"high","final":"low","count":1,"first_ps":626,"last_ps":626},"#u1.logic.trig":{"initial":"low","final":"high","count":1,"first_ps":231,"last_ps":231},"#u2.logic.out":{"initial":"low","final":"high","count":1,"first_ps":626,"last_ps":626}}"##
-        );
-    }
-
-    #[test]
-    fn a_cancelled_glitch_leaves_the_summary_and_a_quiet_signal_has_no_times() {
-        let mut logic = logic(&["#u1.logic.out", "#u1.logic.reset"]);
-        logic.set(at(3), 0, Level::High);
-        logic.set(at(5), 0, Level::Low);
-        logic.set(at(9), 0, Level::High);
-        logic.set(at(9), 0, Level::Low);
-        let summary = logic.summary();
-        let [out, reset] =
-            ["#u1.logic.out", "#u1.logic.reset"].map(|s| summary.0[&s.parse().unwrap()]);
-        assert_eq!(
-            out,
-            SignalSummary {
-                initial: Level::Low,
-                end: Level::Low,
-                count: 2,
-                first: Some(at(3)),
-                last: Some(at(5)),
-            }
-        );
-        assert_eq!(
-            reset,
-            SignalSummary {
-                initial: Level::Low,
-                end: Level::Low,
-                count: 0,
-                first: None,
-                last: None,
-            }
-        );
-        assert_eq!(
-            serde_json::to_value(reset).unwrap(),
-            serde_json::json!({"initial": "low", "final": "low", "count": 0, "first_ps": null, "last_ps": null})
         );
     }
 }

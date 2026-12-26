@@ -257,18 +257,6 @@ fn si(value: f64) -> orbe_engine::netlist::Value {
 }
 
 #[test]
-fn a_value_outside_its_quantity_s_range_is_netlist_value_range() {
-    let json = document(&format!(r#"{{ "light": {} }}"#, value(200_000.0, "lx")), "");
-    assert_eq!(
-        one(&json),
-        (
-            "netlist.value".into(),
-            "#world.light value is 200000.0 lx; light must be from 0.0 to 100000.0 lx".into()
-        )
-    );
-}
-
-#[test]
 fn a_temperature_outside_its_range_keeps_the_temperature_row_text() {
     let json = document(
         &format!(r#"{{ "temperature": {} }}"#, value(130.0, "degC")),

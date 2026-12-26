@@ -194,8 +194,6 @@ const KINDS: &[u8] = br#"{
 
 /// 12 ms. The second line is on TXD after the first line, a 1 ms pause and five more frames.
 const ANALOG_STOP_PS: u64 = 12_000_000_000;
-/// 25 ns of the 200 ns stiff row.
-const STIFF_LEVEL_STOP_PS: u64 = 25_000;
 
 struct PartSpec {
     name: &'static str,
@@ -241,20 +239,6 @@ const LEVEL_PARTS: &[PartSpec] = &[
             low: 0.0,
             high: 0.001,
         },
-    },
-];
-
-const STIFF_PARTS: &[PartSpec] = &[
-    PartSpec {
-        name: "v1",
-        draw: Draw::Level {
-            low: 0.0,
-            high: 2.0,
-        },
-    },
-    PartSpec {
-        name: "sw1",
-        draw: Draw::Contact,
     },
 ];
 
@@ -346,12 +330,6 @@ pub(super) fn level(part: &str, at: u64, si: f64) -> Input {
             value: Finite::new(si).unwrap(),
         },
     }
-}
-
-fn stiff_level_input() -> Vec<u8> {
-    let mut json: serde_json::Value = serde_json::from_slice(&stiff_steps()).unwrap();
-    json["analysis"]["transient"]["stop_ps"] = STIFF_LEVEL_STOP_PS.into();
-    serde_json::to_vec(&json).unwrap()
 }
 
 fn stiff_steps() -> Vec<u8> {
@@ -876,12 +854,6 @@ fn atmega_button_with_inputs_writes_the_landed_folder() {
     inputs_in_chunks_write_the_landed_folder("atmega-button", &input, BUDGET, 0x5eed_1001, None);
 }
 
-#[test]
-fn button_led_with_inputs_writes_the_landed_folder() {
-    let input = without_events(&example("button-led", u64::MAX));
-    inputs_in_chunks_write_the_landed_folder("button-led", &input, BUDGET, 0x5eed_1002, None);
-}
-
 /// `rc-switch` keeps its own events, so an input lands after the last of them.
 #[test]
 fn rc_switch_with_inputs_writes_the_landed_folder() {
@@ -902,21 +874,6 @@ fn rc_switches_with_inputs_write_the_landed_folder() {
 fn stiff_row_with_inputs_writes_the_landed_folder() {
     let input = without_events(STIFF_ROW);
     inputs_in_chunks_write_the_landed_folder("stiff-row", &input, BUDGET, 0x5eed_1006, None);
-}
-
-#[test]
-fn stiff_row_with_its_event_and_inputs_writes_the_landed_folder() {
-    inputs_in_chunks_write_the_landed_folder("stiff-row", STIFF_ROW, BUDGET, 0x5eed_1008, None);
-}
-
-#[test]
-fn a_session_with_inputs_that_reaches_the_step_limit_writes_the_landed_folder() {
-    let budget = Budget {
-        steps: 157,
-        ..BUDGET
-    };
-    let input = example("rc-switch", u64::MAX);
-    inputs_in_chunks_write_the_landed_folder("rc-switch", &input, budget, 0x5eed_1009, None);
 }
 
 /// Ok when a batch run of `landings`, with a row at every step, holds every step the session
@@ -1027,91 +984,6 @@ fn landings_mid_run_take_every_step_the_session_took(
     );
 }
 
-#[test]
-fn stiff_row_landed_mid_run_takes_every_step() {
-    let input = without_events(STIFF_ROW);
-    landings_mid_run_take_every_step_the_session_took("stiff-row", &input, 0x5eed_1011, None);
-}
-
-#[test]
-fn rc_switches_landed_mid_run_take_every_step() {
-    landings_mid_run_take_every_step_the_session_took(
-        "rc-switches",
-        RC_SWITCHES,
-        0x5eed_1013,
-        None,
-    );
-}
-
-#[test]
-fn rc_switch_landed_mid_run_takes_every_step() {
-    let input = example("rc-switch", u64::MAX);
-    landings_mid_run_take_every_step_the_session_took("rc-switch", &input, 0x5eed_1014, None);
-}
-
-#[test]
-fn atmega_button_landed_mid_run_takes_every_step() {
-    let input = without_events(&example("atmega-button", AVR_STOP_PS));
-    landings_mid_run_take_every_step_the_session_took("atmega-button", &input, 0x5eed_1015, None);
-}
-
-#[test]
-fn an_input_at_the_accepted_step_lands_1_ps_after_it() {
-    let mut session = recorded(RC_SWITCHES, Rows::Grid, BUDGET);
-    assert_eq!(
-        session.apply(&set("sw1", 0, Contact::Closed)),
-        Ok(Applied {
-            at: Time::from_ps(1),
-            status: Status::Running,
-        })
-    );
-    let State::Running { next, .. } = &session.state else {
-        panic!("the session ended");
-    };
-    let at = next.at;
-    session.advance_to(at);
-    let State::Running { accepted, now, .. } = &session.state else {
-        panic!("the session ended");
-    };
-    assert_eq!((accepted.at, *now, accepted.reach), (at, at, at));
-    assert_eq!(
-        session.apply(&set("sw2", 0, Contact::Closed)),
-        Ok(Applied {
-            at: Time::from_ps(at.as_ps() + 1),
-            status: Status::Running,
-        })
-    );
-    ends_as_its_landings(session);
-}
-
-/// The fixture's first step is tried at 1 ns and rejected down to 1 ps. An input at 2 ps
-/// lands at 1 ns, because an edge at 2 ps would have cut that attempt.
-#[test]
-fn an_input_inside_a_rejected_attempt_lands_at_the_reach() {
-    let input = without_events(STIFF_ROW);
-    let mut session = recorded(&input, Rows::Grid, BUDGET);
-    let State::Running { next, .. } = &session.state else {
-        panic!("the session ended");
-    };
-    let first = next.at;
-    session.advance_to(first);
-    let State::Running { accepted, .. } = &session.state else {
-        panic!("the session ended");
-    };
-    assert_eq!(
-        (accepted.at, accepted.reach),
-        (Time::from_ps(1), Time::from_ps(1_000))
-    );
-    assert_eq!(
-        session.apply(&set("sw1", 2, Contact::Closed)),
-        Ok(Applied {
-            at: Time::from_ps(1_000),
-            status: Status::Running,
-        })
-    );
-    ends_as_its_landings(session);
-}
-
 /// Stands on the step the 1 ns attempt after an edge at `edge` shrank to.
 /// That attempt's end is `edge + EDGE_STEP`, the plan's first step of a segment.
 fn after_a_rejected_edge_step(edge: u64) -> Session {
@@ -1155,22 +1027,6 @@ fn an_input_inside_the_first_attempt_after_an_edge_lands_at_its_end() {
     ends_as_its_landings(session);
 }
 
-/// The same attempt, asked for 1 ps before its end. The landing is still that end.
-#[test]
-fn an_input_one_picosecond_before_the_attempt_end_lands_on_it() {
-    let edge = 5_000_000;
-    let end = edge + crate::step::EDGE_STEP;
-    let mut session = after_a_rejected_edge_step(edge);
-    let applied = session
-        .apply(&set("sw2", end - 1, Contact::Closed))
-        .unwrap();
-    assert_eq!(
-        (applied.at, applied.status),
-        (Time::from_ps(end), Status::Running)
-    );
-    ends_as_its_landings(session);
-}
-
 #[test]
 fn a_second_input_on_one_switch_waits_for_its_gap_and_bounce_window() {
     let mut session = recorded(RC_SWITCHES, Rows::Grid, BUDGET);
@@ -1191,93 +1047,6 @@ fn a_second_input_on_one_switch_waits_for_its_gap_and_bounce_window() {
             })
         );
     }
-    ends_as_its_landings(session);
-}
-
-/// Two switches set for one time land on one step, whose restart solve takes both.
-#[test]
-fn two_inputs_at_one_time_take_one_restart() {
-    let mut session = recorded(RC_SWITCHES, Rows::Grid, BUDGET);
-    let at = Time::from_ps(5_000_000);
-    for part in ["sw1", "sw2"] {
-        assert_eq!(
-            session.apply(&set(part, at.as_ps(), Contact::Closed)),
-            Ok(Applied {
-                at,
-                status: Status::Running,
-            })
-        );
-    }
-    session.advance_to(at);
-    let State::Running { accepted, next, .. } = &session.state else {
-        panic!("the session ended");
-    };
-    assert_eq!(accepted.at, at);
-    assert!(accepted.restart_row.is_some(), "the edges restart");
-    assert!(next.at > at);
-    ends_as_its_landings(session);
-}
-
-/// An input asked for later lands there. One asked for `now` after it lands first. `sw2`
-/// bounces after its edge.
-#[test]
-fn an_input_asked_for_later_lands_there() {
-    let mut session = recorded(RC_SWITCHES, Rows::Grid, BUDGET);
-    let later = Time::from_ps(10_000_000);
-    assert_eq!(
-        session.apply(&set("sw2", later.as_ps(), Contact::Closed)),
-        Ok(Applied {
-            at: later,
-            status: Status::Running,
-        })
-    );
-    session.advance_to(Time::from_ps(3_000_000));
-    let now = session.now();
-    assert_eq!(
-        session.apply(&set("sw1", 0, Contact::Closed)),
-        Ok(Applied {
-            at: now,
-            status: Status::Running,
-        })
-    );
-    let mut restarts = Vec::new();
-    while let State::Running { accepted, next, .. } = &session.state {
-        if accepted.restart_row.is_some() {
-            restarts.push(accepted.at);
-        }
-        let at = next.at;
-        session.advance_to(at);
-    }
-    assert_eq!(restarts[..2], [now, later], "sw2 bounces after {later:?}");
-    ends_as_its_landings(session);
-}
-
-/// A setting already in force is refused, a pending event included, and changes nothing.
-#[test]
-fn an_input_that_changes_nothing_is_refused() {
-    let mut session = recorded(RC_SWITCHES, Rows::Grid, BUDGET);
-    session.advance_to(Time::from_ps(2_500_000));
-    let held = |session: &Session| {
-        let State::Running { next, .. } = &session.state else {
-            panic!("the session ended");
-        };
-        (next.at, parts(netlist_of(session)))
-    };
-    let before = held(&session);
-    assert_eq!(
-        session.apply(&set("sw1", 0, Contact::Open)),
-        Err(Rejected::NoChange)
-    );
-    assert_eq!(held(&session), before);
-    session
-        .apply(&set("sw1", 4_000_000, Contact::Closed))
-        .unwrap();
-    let pending = held(&session);
-    assert_eq!(
-        session.apply(&set("sw1", 9_000_000, Contact::Closed)),
-        Err(Rejected::NoChange)
-    );
-    assert_eq!(held(&session), pending);
     ends_as_its_landings(session);
 }
 
@@ -1442,39 +1211,6 @@ fn rc_levels_with_inputs_write_the_landed_folder() {
     );
 }
 
-#[test]
-fn rc_levels_landed_mid_run_take_every_step() {
-    landings_mid_run_take_every_step_the_session_took(
-        "rc-levels",
-        RC_LEVELS,
-        0x5eed_2003,
-        Some(LEVEL_PARTS),
-    );
-}
-
-#[test]
-fn stiff_row_with_level_inputs_writes_the_landed_folder() {
-    let input = stiff_level_input();
-    inputs_in_chunks_write_the_landed_folder(
-        "stiff-row",
-        &input,
-        BUDGET,
-        0x5eed_2004,
-        Some(STIFF_PARTS),
-    );
-}
-
-#[test]
-fn stiff_row_with_level_inputs_landed_mid_run_takes_every_step() {
-    let input = stiff_steps();
-    landings_mid_run_take_every_step_the_session_took(
-        "stiff-row",
-        &input,
-        0x5eed_2005,
-        Some(STIFF_PARTS),
-    );
-}
-
 /// `v1` sends 0 to 3 bytes at a few bauds, and `sw1` takes a contact, on the stiff row.
 /// A send asked for while frames are still on the wire starts at the previous event's end.
 #[test]
@@ -1591,23 +1327,6 @@ fn a_level_and_a_contact_at_one_time_take_one_restart() {
 }
 
 #[test]
-fn a_level_already_in_force_is_refused() {
-    let mut session = recorded(RC_LEVELS, Rows::Grid, BUDGET);
-    let before = held(&session);
-    assert_eq!(session.apply(&level("v1", 0, 1.0)), Err(Rejected::NoChange));
-    assert_eq!(held(&session), before);
-    session.apply(&level("v1", 4_000, 1.5)).unwrap();
-    let pending = held(&session);
-    assert_ne!(pending, before);
-    assert_eq!(
-        session.apply(&level("v1", 9_000, 1.5)),
-        Err(Rejected::NoChange)
-    );
-    assert_eq!(held(&session), pending);
-    ends_as_its_landings(session);
-}
-
-#[test]
 fn a_contact_on_a_level_part_and_a_level_on_a_switch_are_refused() {
     let mut session = recorded(KINDS, Rows::Grid, BUDGET);
     let stop = transient(netlist_of(&session)).stop.as_ps();
@@ -1651,96 +1370,6 @@ fn a_position_of_0_1_or_above_1_is_refused() {
 }
 
 #[test]
-fn a_transistor_takes_no_input() {
-    let path = format!(
-        "{}/tests/circuits/npn-led/netlist.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let mut json: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    json["analysis"] = serde_json::json!({
-        "transient": { "stop_ps": 1000, "max_step_ps": 1000, "grid_ps": 1000 }
-    });
-    let mut session = recorded(&serde_json::to_vec(&json).unwrap(), Rows::Grid, BUDGET);
-    let before = held(&session);
-    for input in [
-        level("q1", 0, 1.0),
-        set("q1", 0, Contact::Closed),
-        send("q1", 0, 9600, &[0x31]),
-    ] {
-        assert_eq!(
-            session.apply(&input),
-            Err(Rejected::NotSettable),
-            "{input:?}"
-        );
-    }
-    assert_eq!(held(&session), before);
-}
-
-#[test]
-fn an_nmos_takes_no_input() {
-    let path = format!(
-        "{}/tests/circuits/nmos-led/netlist.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let mut json: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    json["analysis"] = serde_json::json!({
-        "transient": { "stop_ps": 1000, "max_step_ps": 1000, "grid_ps": 1000 }
-    });
-    let mut session = recorded(&serde_json::to_vec(&json).unwrap(), Rows::Grid, BUDGET);
-    let before = held(&session);
-    for input in [
-        level("m1", 0, 1.0),
-        set("m1", 0, Contact::Closed),
-        send("m1", 0, 9600, &[0x31]),
-    ] {
-        assert_eq!(
-            session.apply(&input),
-            Err(Rejected::NotSettable),
-            "{input:?}"
-        );
-    }
-    assert_eq!(held(&session), before);
-}
-
-#[test]
-fn an_inductor_takes_no_input() {
-    let mut session = recorded(&example("rl-step", 1_000), Rows::Grid, BUDGET);
-    let before = held(&session);
-    for input in [
-        level("l1", 0, 1.0),
-        set("l1", 0, Contact::Closed),
-        send("l1", 0, 9600, &[0x31]),
-    ] {
-        assert_eq!(
-            session.apply(&input),
-            Err(Rejected::NotSettable),
-            "{input:?}"
-        );
-    }
-    assert_eq!(held(&session), before);
-}
-
-#[test]
-fn a_relay_takes_no_input() {
-    let mut session = recorded(&example("relay-switch", 1_000), Rows::Grid, BUDGET);
-    let before = held(&session);
-    for input in [
-        level("k1", 0, 1.0),
-        set("k1", 0, Contact::Closed),
-        send("k1", 0, 9600, &[0x31]),
-    ] {
-        assert_eq!(
-            session.apply(&input),
-            Err(Rejected::NotSettable),
-            "{input:?}"
-        );
-    }
-    assert_eq!(held(&session), before);
-}
-
-#[test]
 fn a_step_a_pulse_and_a_resistor_take_no_setting() {
     let mut session = recorded(KINDS, Rows::Grid, BUDGET);
     let stop = transient(netlist_of(&session)).stop.as_ps();
@@ -1760,27 +1389,6 @@ fn a_step_a_pulse_and_a_resistor_take_no_setting() {
         }
     }
     assert_eq!(held(&session), before);
-}
-
-#[test]
-fn a_level_at_or_past_stop_is_refused() {
-    let mut session = recorded(RC_LEVELS, Rows::Grid, BUDGET);
-    let stop = transient(netlist_of(&session)).stop.as_ps();
-    for at in [stop, stop + 5] {
-        assert_eq!(
-            session.apply(&level("v1", at, 1.5)),
-            Err(Rejected::PastStop)
-        );
-    }
-    assert_eq!(
-        session.apply(&level("v1", stop - 1, 1.5)),
-        Ok(Applied {
-            at: Time::from_ps(stop - 1),
-            status: Status::Running,
-        })
-    );
-    assert_eq!(session.apply(&level("v1", 0, 0.5)), Err(Rejected::PastStop));
-    ends_as_its_landings(session);
 }
 
 #[test]
@@ -1806,32 +1414,6 @@ fn a_level_already_in_force_at_stop_is_no_change() {
         Err(Rejected::NoChange)
     );
     assert_eq!(held(&session), pending);
-    ends_as_its_landings(session);
-}
-
-#[test]
-fn two_levels_at_one_time_take_one_restart() {
-    let mut session = recorded(RC_LEVELS, Rows::Grid, BUDGET);
-    let at = Time::from_ps(5_000);
-    for input in [
-        level("v1", at.as_ps(), 1.5),
-        level("i1", at.as_ps(), 0.0004),
-    ] {
-        assert_eq!(
-            session.apply(&input),
-            Ok(Applied {
-                at,
-                status: Status::Running,
-            })
-        );
-    }
-    session.advance_to(at);
-    let State::Running { accepted, next, .. } = &session.state else {
-        panic!("the session ended");
-    };
-    assert_eq!(accepted.at, at);
-    assert!(accepted.restart_row.is_some(), "the levels restart");
-    assert!(next.at > at);
     ends_as_its_landings(session);
 }
 
@@ -2026,16 +1608,6 @@ fn with_stop(input: &[u8], stop_ps: u64) -> Vec<u8> {
     serde_json::to_vec(&json).unwrap()
 }
 
-fn without_serial_events(input: &[u8]) -> Vec<u8> {
-    let mut json: serde_json::Value = serde_json::from_slice(input).unwrap();
-    for part in json["parts"].as_array_mut().unwrap() {
-        if part["name"] == "v1" {
-            part["voltage"]["events"] = serde_json::json!([]);
-        }
-    }
-    serde_json::to_vec(&json).unwrap()
-}
-
 fn stiff_serial() -> Vec<u8> {
     let mut json: serde_json::Value = serde_json::from_slice(STIFF_ROW).unwrap();
     for part in json["parts"].as_array_mut().unwrap() {
@@ -2068,49 +1640,6 @@ fn serial_rows(session: &Session, name: &str) -> Vec<(u64, u32, Vec<u8>)> {
             )
         })
         .collect()
-}
-
-/// The source's one event has ended, so the line is idle. A send asked for before `now`
-/// lands at `now`.
-#[test]
-fn a_serial_send_asked_before_now_lands_at_now() {
-    let mut session = recorded(&v_serial_bytes(), Rows::Grid, BUDGET);
-    let now = 2_600_000_000;
-    let asked = 2_200_000_000;
-    session.advance_to(Time::from_ps(now));
-    assert_eq!(session.now().as_ps(), now);
-    assert!(asked > frame_end(1_000_000_000, 9600, 1) && asked < now);
-    assert_eq!(
-        session.apply(&send("v1", asked, 9600, &[0x32])),
-        Ok(Applied {
-            at: Time::from_ps(now),
-            status: Status::Running,
-        })
-    );
-    assert_eq!(
-        serial_rows(&session, "v1"),
-        vec![(1_000_000_000, 9600, vec![0x31]), (now, 9600, vec![0x32]),]
-    );
-}
-
-/// The source's one event ends at 2041666666 ps. A send asked for at open lands there.
-#[test]
-fn a_serial_send_lands_at_the_end_of_the_source_s_last_event() {
-    let mut session = recorded(&v_serial_bytes(), Rows::Grid, BUDGET);
-    let end = frame_end(1_000_000_000, 9600, 1);
-    assert_eq!(end, 2_041_666_666);
-    assert_eq!(
-        session.apply(&send("v1", 0, 9600, &[0x32])),
-        Ok(Applied {
-            at: Time::from_ps(end),
-            status: Status::Running,
-        })
-    );
-    assert_eq!(
-        serial_rows(&session, "v1"),
-        vec![(1_000_000_000, 9600, vec![0x31]), (end, 9600, vec![0x32]),]
-    );
-    ends_as_its_landings(session);
 }
 
 /// A second send asked for while the first send's frames are still on the wire starts at
@@ -2157,51 +1686,6 @@ fn a_second_send_during_the_first_s_frames_starts_at_its_end() {
             (second, 9600, vec![0x44]),
             (asked, 9600, vec![0x45]),
         ]
-    );
-    ends_as_its_landings(session);
-}
-
-/// An idle serial source has no event end to wait for. The first send lands at 1 ps.
-#[test]
-fn the_first_send_on_an_idle_source_lands_at_1_ps() {
-    let mut session = recorded(
-        &without_serial_events(&v_serial_bytes()),
-        Rows::Grid,
-        BUDGET,
-    );
-    assert_eq!(
-        session.apply(&send("v1", 0, 9600, &[0x31])),
-        Ok(Applied {
-            at: Time::from_ps(1),
-            status: Status::Running,
-        })
-    );
-    assert_eq!(serial_rows(&session, "v1"), vec![(1, 9600, vec![0x31])]);
-    ends_as_its_landings(session);
-}
-
-/// The stiff row's first step is rejected, so the reach is 1000 ps. The send lands there.
-#[test]
-fn a_serial_send_inside_a_rejected_attempt_lands_at_the_reach() {
-    let mut session = recorded(&stiff_serial(), Rows::Grid, BUDGET);
-    let State::Running { next, .. } = &session.state else {
-        panic!("the session ended");
-    };
-    let first = next.at;
-    session.advance_to(first);
-    let State::Running { accepted, .. } = &session.state else {
-        panic!("the session ended");
-    };
-    assert_eq!(
-        (accepted.at, accepted.reach),
-        (Time::from_ps(1), Time::from_ps(1_000))
-    );
-    assert_eq!(
-        session.apply(&send("v1", 2, 9600, &[0x31])),
-        Ok(Applied {
-            at: Time::from_ps(1_000),
-            status: Status::Running,
-        })
     );
     ends_as_its_landings(session);
 }

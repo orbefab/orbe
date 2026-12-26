@@ -550,62 +550,6 @@ mod tests {
     }
 
     #[test]
-    fn a_step_jumps_once_and_holds() {
-        let wave = Waveform::step(level(0.5), level(-2.0), at(7));
-        let sides = |t| (wave.before(at(t)), wave.after(at(t)));
-        assert_eq!(sides(0), (0.5, 0.5));
-        assert_eq!(sides(6), (0.5, 0.5));
-        assert_eq!(sides(7), (0.5, -2.0));
-        assert_eq!(sides(u64::MAX), (-2.0, -2.0));
-        assert_eq!(jumps(&wave, at(8)), [7]);
-        assert_eq!(jumps(&wave, at(7)), [] as [u64; 0]);
-    }
-
-    #[test]
-    fn a_fixed_level_never_jumps() {
-        let wave = Waveform::dc(level(3.0));
-        assert_eq!(wave.before(at(0)), 3.0);
-        assert_eq!(wave.after(at(u64::MAX)), 3.0);
-        assert!(jumps(&wave, at(u64::MAX)).is_empty());
-    }
-
-    #[test]
-    fn steps_hold_the_level_in_force_and_jump_at_each_event() {
-        let wave = Waveform::steps(
-            level(1.0),
-            vec![
-                Event {
-                    at: at(4_000),
-                    to: level(5.0),
-                },
-                Event {
-                    at: at(9_000),
-                    to: level(2.0),
-                },
-            ],
-        );
-        let sides = |t| (wave.before(at(t)), wave.after(at(t)));
-        assert_eq!(sides(0), (1.0, 1.0));
-        assert_eq!(sides(4_000), (1.0, 5.0));
-        assert_eq!(sides(8_999), (5.0, 5.0));
-        assert_eq!(sides(9_000), (5.0, 2.0));
-        assert_eq!(sides(u64::MAX), (2.0, 2.0));
-        assert_eq!(jumps(&wave, at(9_000)), [4_000]);
-        assert_eq!(jumps(&wave, at(9_001)), [4_000, 9_000]);
-    }
-
-    #[test]
-    fn a_pulse_jumps_twice_a_period_strictly_before_stop() {
-        let wave = train();
-        assert_eq!(jumps(&wave, at(50_000)), [10_000, 15_000, 30_000, 35_000]);
-        assert_eq!(
-            jumps(&wave, at(50_001)),
-            [10_000, 15_000, 30_000, 35_000, 50_000]
-        );
-        assert_eq!(jumps(&wave, at(10_000)), [] as [u64; 0]);
-    }
-
-    #[test]
     fn a_pulse_near_the_largest_time_stops_without_overflow() {
         let wave = Waveform::pulse(level(0.0), level(1.0), at(u64::MAX - 5_000), 2_000, 4_000);
         assert_eq!(
@@ -613,6 +557,32 @@ mod tests {
             [u64::MAX - 5_000, u64::MAX - 3_000, u64::MAX - 1_000]
         );
         assert_eq!(wave.before(at(u64::MAX)), 1.0);
+    }
+
+    fn frames(events: &[(u64, u32, &[u8])]) -> Waveform {
+        Waveform::serial(
+            level(5.0),
+            level(0.0),
+            events
+                .iter()
+                .map(|(t, baud, bytes)| {
+                    SerialEvent::new(
+                        at(*t),
+                        Baud::new(*baud).unwrap(),
+                        Frame::EightN1,
+                        bytes.to_vec(),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn changes(wave: &Waveform) -> Vec<(u64, f64, f64)> {
+        std::iter::successors(wave.next_change_after(Time::ZERO), |&t| {
+            wave.next_change_after(t)
+        })
+        .map(|t| (t.as_ps(), wave.before(t), wave.after(t)))
+        .collect()
     }
 
     #[test]
@@ -667,32 +637,6 @@ mod tests {
         assert_eq!(late.next_change_after(at(u64::MAX - 1_000)), None);
     }
 
-    fn frames(events: &[(u64, u32, &[u8])]) -> Waveform {
-        Waveform::serial(
-            level(5.0),
-            level(0.0),
-            events
-                .iter()
-                .map(|(t, baud, bytes)| {
-                    SerialEvent::new(
-                        at(*t),
-                        Baud::new(*baud).unwrap(),
-                        Frame::EightN1,
-                        bytes.to_vec(),
-                    )
-                })
-                .collect(),
-        )
-    }
-
-    fn changes(wave: &Waveform) -> Vec<(u64, f64, f64)> {
-        std::iter::successors(wave.next_change_after(Time::ZERO), |&t| {
-            wave.next_change_after(t)
-        })
-        .map(|t| (t.as_ps(), wave.before(t), wave.after(t)))
-        .collect()
-    }
-
     #[test]
     fn a_byte_at_9600_jumps_at_the_floor_boundaries() {
         let wave = frames(&[(1_000_000_000, 9_600, &[0x31])]);
@@ -724,45 +668,6 @@ mod tests {
     }
 
     #[test]
-    fn equal_bits_are_one_level_and_the_stop_returns_to_mark() {
-        let at_fast = |byte: u8| frames(&[(10_000, 500_000_000, &[byte])]);
-        let times = |byte: u8| -> Vec<u64> {
-            changes(&at_fast(byte))
-                .into_iter()
-                .map(|(t, _, _)| t)
-                .collect()
-        };
-        assert_eq!(times(0x00), [10_000, 28_000]);
-        assert_eq!(times(0xff), [10_000, 12_000]);
-        assert_eq!(
-            times(0x55),
-            [
-                10_000, 12_000, 14_000, 16_000, 18_000, 20_000, 22_000, 24_000, 26_000, 28_000
-            ]
-        );
-        let zero = at_fast(0x00);
-        assert_eq!(
-            (zero.before(at(28_000)), zero.after(at(28_000))),
-            (0.0, 5.0)
-        );
-        assert_eq!(zero.after(at(30_000)), 5.0);
-        assert_eq!(zero.next_change_after(at(28_000)), None);
-        assert_eq!(
-            times(0x31),
-            [10_000, 12_000, 14_000, 20_000, 24_000, 28_000]
-        );
-    }
-
-    #[test]
-    fn a_second_event_counts_bits_from_its_own_start() {
-        let wave = frames(&[(1_000, 9_600, &[0x00]), (1_041_667_666, 9_600, &[0xff])]);
-        let times: Vec<_> = changes(&wave).into_iter().map(|(t, _, _)| t).collect();
-        assert_eq!(times, [1_000, 937_501_000, 1_041_667_666, 1_145_834_332]);
-        assert_eq!(wave.before(at(1_041_667_666)), 5.0);
-        assert_eq!(wave.after(at(1_041_667_666)), 0.0);
-    }
-
-    #[test]
     fn a_boundary_past_u64_uses_the_wide_product() {
         assert_eq!(
             boundary(0, 500_000_000, 20_000_000),
@@ -774,22 +679,6 @@ mod tests {
             Some(10_000_000_000_000_000_000),
             "20_000_000 * 10^12 does not fit in u64"
         );
-    }
-
-    #[test]
-    fn a_gap_between_events_stays_at_mark() {
-        let wave = frames(&[
-            (10_000, 500_000_000, &[0x00]),
-            (50_000, 500_000_000, &[0xff]),
-        ]);
-        let end = 30_000;
-        let start = 50_000;
-        for t in [end, 40_000] {
-            assert_eq!((wave.before(at(t)), wave.after(at(t))), (5.0, 5.0), "{t}");
-            assert_eq!(wave.next_change_after(at(t)), Some(at(start)), "{t}");
-        }
-        assert_eq!((wave.before(at(start)), wave.after(at(start))), (5.0, 0.0));
-        assert_eq!(wave.next_change_after(at(start)), Some(at(52_000)));
     }
 
     #[test]

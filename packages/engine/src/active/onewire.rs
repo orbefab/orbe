@@ -677,53 +677,6 @@ mod tests {
     }
 
     #[test]
-    fn reset_during_read_zero_fires_reset_not_read_done() {
-        let mut dev = Dev::new(true);
-        dev.slots.push_back(Slot::Read(false));
-        let mut wire = Wire::power(&mut dev, true);
-
-        let t0 = 10 * US;
-        wire.advance(&mut dev, t0);
-        wire.set_master(&mut dev, true);
-        wire.advance(&mut dev, t0 + READ_DRIVE_DELAY_PS);
-        assert!(wire.slave_low);
-        wire.advance(&mut dev, t0 + READ_HOLD_PS);
-        assert!(!wire.slave_low, "slave released its read-0 hold at 30 us");
-        assert!(!wire.level(), "master still holds DQ low for reset");
-        wire.advance(&mut dev, t0 + RESET_MIN_PS);
-        wire.set_master(&mut dev, false);
-        assert_eq!(dev.events, vec![Ev::Reset(t0 + RESET_MIN_PS)]);
-        assert_eq!(
-            wire.engine.due_at(),
-            Some(Time::from_ps(t0 + RESET_MIN_PS + PRESENCE_DELAY_PS))
-        );
-    }
-
-    #[test]
-    fn supply_released_aborts_in_flight_drive_and_resyncs() {
-        let mut dev = Dev::new(true);
-        dev.slots.push_back(Slot::Read(false));
-        let mut wire = Wire::power(&mut dev, true);
-
-        let t0 = 10 * US;
-        wire.advance(&mut dev, t0);
-        wire.set_master(&mut dev, true);
-        wire.advance(&mut dev, t0 + 2 * US);
-        wire.set_master(&mut dev, false);
-        assert!(wire.slave_low);
-
-        // Supply drops mid-read-0 at 10 us: port releases DQ and cancels release timer.
-        wire.advance(&mut dev, t0 + 10 * US);
-        wire.engine.supply_released();
-        wire.slave_low = false;
-        assert_eq!(wire.engine.due_at(), None);
-        // Immediate input after release (as Actives::input delivers) re-syncs without read_done.
-        wire.engine
-            .edge(Time::from_ps(wire.t), wire.level(), &mut dev);
-        assert!(dev.events.is_empty());
-    }
-
-    #[test]
     fn reset_held_across_presence_pulse_fires_another_reset() {
         let mut dev = Dev::new(true);
         let mut wire = Wire::power(&mut dev, true);

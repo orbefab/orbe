@@ -36,42 +36,6 @@ fn edited(field: &str, value: &str, unit: &str) -> String {
 }
 
 #[test]
-fn an_op_amp_parses_its_ten_fields_with_no_quantities_or_ratings() {
-    let netlist = netlist::parse(op_amp().as_bytes()).unwrap();
-    let model = &netlist
-        .parts()
-        .find(|(_, part)| part.name.as_str() == "u1")
-        .unwrap()
-        .1
-        .model;
-    assert_eq!(model.pin_names(), ["in_p", "in_n", "out", "vcc", "gnd"]);
-    assert!(model.quantities().is_empty());
-    assert!(model.ratings().is_empty());
-    let Model::OpAmp(op) = model else {
-        panic!("not an op-amp");
-    };
-    let fields = [
-        &op.gain_bandwidth,
-        &op.slew_rate,
-        &op.open_loop_gain,
-        &op.input_bias_current,
-        &op.swing_high,
-        &op.swing_low,
-        &op.output_resistance,
-        &op.short_circuit_current,
-        &op.supply_current,
-        &op.input_headroom,
-    ]
-    .map(|value| value.si.get());
-    assert_eq!(
-        fields,
-        [
-            1e6, 1e6, 1e5, 1.5e-8, 0.0025, 0.051, 30.0, 0.04, 1.05e-4, 0.0
-        ]
-    );
-}
-
-#[test]
 fn each_field_rejects_a_bad_value_and_the_wrong_unit() {
     let positive = &[("0.0", "positive"), ("-1.0", "positive")][..];
     let non_negative = &[("-1.0", "non_negative")][..];

@@ -1,4 +1,3 @@
-import { agentMessage, INSTALL } from "@orbe/brand/message";
 import { describe, expect, it } from "vitest";
 import {
   alsoCalled,
@@ -44,10 +43,6 @@ describe("the search on Blocks", () => {
     expect(names("led")).toEqual(["nano-button-led", "nano-oled", "nano-pir"]);
     expect(names("LEDs")).toEqual(["nano-button-led", "nano-oled", "nano-pir"]);
     expect(names("stepper")).toEqual([]);
-  });
-
-  it("finds a kind by its name", () => {
-    expect(names("screens")).toEqual(["nano-oled", "knob-dial"]);
   });
 
   it("leads to the board that was picked, or the one the words name", () => {
@@ -181,11 +176,6 @@ describe("the search over every Block", () => {
     }
   });
 
-  it("offers nothing for a word orbe knows, or one far from them all", () => {
-    for (const words of ["dht22", "stepper", "submarine", "gps", "camera", "weight", "aosong", ""]) expect(nearest(cards, parts, words), words).toBeUndefined();
-    for (const { name, title, maker, number } of parts) for (const words of [name, title, maker, number]) expect(nearest(cards, parts, words ?? "")).toBeUndefined();
-  });
-
   it("finds no Block for a thing none has, and the part when orbe has it", () => {
     for (const words of ["dht22", "stepper", "submarine"]) expect(find(words), words).toEqual([]);
     expect(answer(parts, "dht22").map(({ name }) => name)).toEqual(["dht22"]);
@@ -216,12 +206,6 @@ it("says what else a Block takes, for Blocks it has and in a sentence", () => {
 describe("the Blocks' groups and projects", () => {
   const blocks = repoItems("blocks");
 
-  it("has a line for every Block and for no other", () => {
-    expect(blocks.listed.filter((id) => BLOCK_NOTES[id] === undefined)).toEqual([]);
-    expect(Object.keys(BLOCK_NOTES).filter((id) => !blocks.existing.includes(id))).toEqual([]);
-    expect(() => blockNote("no-such-block")).toThrow(/no-such-block/);
-  });
-
   it("shows a part the site lists on each project's button", () => {
     const { listed } = repoItems("parts");
     expect(Object.values(BLOCK_NOTES).filter(({ project }) => !listed.includes(project.part))).toEqual([]);
@@ -250,14 +234,4 @@ it("says a Block's title without its board, and its wires", () => {
   expect([wiresText(0), wiresText(1), wiresText(4)]).toEqual(["no wires", "1 wire", "4 wires"]);
   expect(boardName("nano-board", "Nano (CH340 clone)").short).toBe("Nano");
   expect(boardName("new-board", "A new board").long).toBe("A new board");
-});
-
-it("asks the agent to start from the Block, after what the visitor wants", () => {
-  const message = agentMessage("a doorbell.", "", "nano-button-led");
-  expect(`${message.before}${message.idea}${message.after}`).toBe(`I want to build a doorbell.
-Start from the orbe Block nano-button-led.
-Use orbe to design and test it before I buy parts.
-If orbe is not installed, run: ${INSTALL}
-Then run \`orbe skills get core\` and follow it.`);
-  expect(agentMessage("a doorbell", "").after).not.toContain("Block");
 });

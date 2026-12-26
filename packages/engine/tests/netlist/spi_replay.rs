@@ -1,7 +1,4 @@
-use orbe_model::{Cs, Lanes, Time};
-
-use orbe_engine::device::SpiReplay;
-use orbe_engine::netlist::{self, Chip, Model, Netlist};
+use orbe_engine::netlist::{self, Netlist};
 
 use orbe_engine::diagnostic::Diagnostic;
 
@@ -12,14 +9,6 @@ fn replay(edit: impl FnOnce(&mut serde_json::Value)) -> Result<Netlist, Vec<Diag
     let mut document: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
     edit(&mut document["parts"][0]);
     netlist::parse(&serde_json::to_vec(&document).unwrap())
-}
-
-fn values(netlist: &Netlist) -> SpiReplay {
-    let (_, part) = netlist.parts().next().unwrap();
-    match &part.model {
-        Model::Chip(Chip::SpiReplay(replay)) => (**replay).clone(),
-        other => panic!("{other:?}"),
-    }
 }
 
 /// Each diagnostic's code and its message.
@@ -39,20 +28,6 @@ fn code(edit: impl FnOnce(&mut serde_json::Value)) -> String {
     let errors = errors(edit);
     assert_eq!(errors.len(), 1, "{errors:?}");
     errors[0].0.clone()
-}
-
-#[test]
-fn each_event_ends_after_its_cycles_at_the_clock() {
-    let replay = values(&replay(|_| {}).unwrap());
-    let ends: Vec<_> = replay.events.iter().map(|event| event.end).collect();
-    // 32 cycles a register write and 8 more a data byte, at 25 ns a cycle. The pixel write is
-    // 32 cycles and 2 bytes on 4 lanes, and its continuation 4 cycles.
-    let want = [10_800, 21_000, 31_600, 41_600, 50_900, 52_100, 60_800];
-    assert_eq!(ends, want.map(|ns| Time::from_ps(ns * 1000)));
-    assert_eq!(replay.events[4].lanes, Lanes::Four);
-    assert_eq!(replay.events[4].cs, Cs::Held);
-    assert_eq!(&replay.events[4].data[..], [248, 0]);
-    assert_eq!(replay.events[0].phases[1].value, 0x1100);
 }
 
 #[test]

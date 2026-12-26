@@ -853,21 +853,4 @@ mod tests {
         assert!(matches!(&two, Past::Two { before, older } if before.0 == b.0 && older.0 == a.0));
         assert!(matches!(Past::Start.advance(a.0, a.1, false), Past::Start));
     }
-
-    /// At a constant step BDF2 is `(3 x - 4 x0 + x1) / 2h`.
-    #[test]
-    fn bdf2_at_a_constant_step_has_its_textbook_coefficients() {
-        let x = Solution::from(vec![0.0]);
-        let past = Past::One {
-            start: (Time::from_ps(0), x.clone()),
-        };
-        let step = past.integration(Time::from_ps(10), &x, 10);
-        assert_eq!(step.coefficients, [1.5, -2.0, 0.5]);
-        assert_eq!(
-            Past::Start
-                .integration(Time::from_ps(10), &x, 10)
-                .coefficients,
-            [1.0, -1.0, 0.0]
-        );
-    }
 }

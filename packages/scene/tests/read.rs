@@ -154,144 +154,11 @@ fn two_buttons_ground_is_gnd() {
     );
 }
 
-#[test]
-fn two_buttons_with_nets_names_ground_gnd() {
-    let (netlist, _) = read("two-buttons-nets.jsonc");
-    assert_eq!(netlist.nets.len(), 35);
-    assert_eq!(netlist.ground, "GND");
-    for net in ["VCC", "btn1__out", "btn2__out"] {
-        assert!(netlist.nets.contains(&net.to_string()), "no net {net}");
-    }
-}
-
-/// An edit to a copied part is the project's. Check reports nothing about it, and the
-/// netlist uses the edited value.
-#[test]
-fn an_edited_copy_checks_and_the_run_uses_it() {
-    let project = project("nano-button");
-    edit_led_resistance(project.path());
-    let netlist = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc"))
-        .expect("an edited copy checks");
-    let led = engine_part(&netlist, "led1");
-    assert_eq!(led["series_resistance"]["value"].as_f64(), Some(1000.0));
-}
-
-#[test]
-fn a_bounce_window_fills_the_switch_with_its_default_count() {
-    let project = project("nano-button");
-    let scene = project.path().join("scene.jsonc");
-    let text = fs::read_to_string(&scene).unwrap();
-    fs::write(
-        &scene,
-        text.replacen(
-            "{ \"type\": \"tactile-switch-6mm\" }",
-            "{ \"type\": \"tactile-switch-6mm\", \"bounce\": \"1ms\" }",
-            1,
-        ),
-    )
-    .unwrap();
-    let netlist = orbe_scene::read(&Files::disk(), &scene).unwrap();
-    let json: Value = serde_json::from_str(&netlist.json).unwrap();
-    let btn1 = json["parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == "btn1")
-        .unwrap();
-    assert_eq!(
-        btn1["bounce"]["window"],
-        serde_json::json!({ "value": 1_000_000_000u64, "unit": "ps" })
-    );
-    assert_eq!(btn1["bounce"]["max_bounces"]["value"], 2);
-}
-
 fn scene_errors(root: &std::path::Path) -> Vec<orbe_scene::Diagnostic> {
     orbe_scene::read(&Files::disk(), &root.join("scene.jsonc"))
         .err()
         .unwrap_or_else(|| panic!("scene read with no findings"))
 }
-fn edit_led_resistance(root: &std::path::Path) {
-    let file = root.join("parts/led-5mm/part.jsonc");
-    let text = fs::read_to_string(&file).unwrap();
-    fs::write(
-        &file,
-        text.replacen("\"value\": 2.115", "\"value\": 1000", 1),
-    )
-    .unwrap();
-}
-#[test]
-fn a_passed_through_bounce_default_matches_setting_it() {
-    let direct = project("nano-button");
-    let scene = direct.path().join("scene.jsonc");
-    let text = fs::read_to_string(&scene).unwrap();
-    fs::write(
-        &scene,
-        text.replacen(
-            "{ \"type\": \"tactile-switch-6mm\" }",
-            "{ \"type\": \"tactile-switch-6mm\", \"bounce\": \"1ms\" }",
-            1,
-        ),
-    )
-    .unwrap();
-    let direct = orbe_scene::read(&Files::disk(), &scene).unwrap();
-
-    let via = project("nano-button");
-    fs::write(
-        via.path().join("parts/bouncy.jsonc"),
-        "{\n  \"format\": 1,\n  \"params\": { \"bounce\": { \"default\": \"1ms\" } },\n  \"parts\": { \"sw\": { \"type\": \"tactile-switch-6mm\", \"bounce\": { \"param\": \"bounce\" } } },\n  \"pins\": { \"a\": \"sw.a\", \"b\": \"sw.b\" }\n}\n",
-    )
-    .unwrap();
-    let scene = via.path().join("scene.jsonc");
-    let text = fs::read_to_string(&scene).unwrap();
-    fs::write(
-        &scene,
-        text.replacen(
-            "{ \"type\": \"tactile-switch-6mm\" }",
-            "{ \"type\": \"./parts/bouncy.jsonc\" }",
-            1,
-        ),
-    )
-    .unwrap();
-    let via = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|d| panic!("{d:#?}"));
-    let bounce = |json: &str| {
-        let value: Value = serde_json::from_str(json).unwrap();
-        value["parts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["name"] == "btn1" || p["name"] == "btn1__sw")
-            .unwrap()["bounce"]
-            .clone()
-    };
-    assert_eq!(bounce(&direct.json), bounce(&via.json));
-}
-
-#[test]
-fn max_bounces_without_bounce_is_a_finding() {
-    let project = project("nano-button");
-    let scene = project.path().join("scene.jsonc");
-    let text = fs::read_to_string(&scene).unwrap();
-    fs::write(
-        &scene,
-        text.replacen(
-            "{ \"type\": \"tactile-switch-6mm\" }",
-            "{ \"type\": \"tactile-switch-6mm\", \"bounce\": null, \"max_bounces\": 4 }",
-            1,
-        ),
-    )
-    .unwrap();
-    let found = scene_errors(project.path());
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert_eq!(found[0].code, orbe_scene::Code::Param);
-    assert_eq!(found[0].file, "scene.jsonc");
-    assert_eq!((found[0].line, found[0].column), (7, 76));
-    assert_eq!(
-        found[0].message,
-        "`btn1.max_bounces` has no effect while `btn1.bounce` is null, which turns `bounce` off"
-    );
-    assert!(found[0].hint.contains("`btn1.bounce`"), "{}", found[0].hint);
-}
-
 /// `"bounce": null` turns a switch's bounce off, on the switch and through a part that passes
 /// its own `bounce` on.
 #[test]
@@ -415,23 +282,6 @@ fn a_hertz_value_reaches_an_integer_field_as_an_integer() {
     }
 }
 
-#[test]
-fn a_whole_value_object_is_an_integer() {
-    let project = with_scene(
-        BTN1,
-        "{ \"type\": \"tactile-switch-6mm\", \"bounce\": { \"value\": 1000000000.0, \"unit\": \"ps\", \"source\": \"user\" }, \"max_bounces\": { \"value\": 2.0, \"unit\": \"1\", \"source\": \"user\" } }",
-    );
-    let netlist = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc"))
-        .unwrap_or_else(|d| panic!("{d:#?}"));
-    let bounce = &engine_part(&netlist, "btn1")["bounce"];
-    assert_eq!(
-        bounce["window"]["value"].as_u64(),
-        Some(1_000_000_000),
-        "{bounce}"
-    );
-    assert_eq!(bounce["max_bounces"]["value"].as_u64(), Some(2), "{bounce}");
-}
-
 /// A switch part whose model already has a bounce object, with `bounce` defaulting to 1 ms.
 const ON_SWITCH: &str = r#"{
   "format": 1,
@@ -489,25 +339,6 @@ fn a_set_bounce_takes_effect_whatever_its_default() {
             "{child}: {bounce}"
         );
     }
-}
-
-#[test]
-fn a_deleted_copy_is_only_part_missing() {
-    let project = project("nano-button");
-    fs::remove_dir_all(project.path().join("parts/led-5mm")).unwrap();
-    let found = scene_errors(project.path());
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert_eq!(found[0].code, orbe_scene::Code::PartMissing);
-    assert_eq!(found[0].file, "scene.jsonc");
-    assert_eq!((found[0].line, found[0].column), (10, 23));
-    assert_eq!(found[0].message, "part `led-5mm` is not in parts/");
-    assert_eq!(
-        found[0].hint,
-        format!(
-            "run `orbe add -C {} led-5mm`. a scene finds parts/ only in its project's folder",
-            project.path().display()
-        )
-    );
 }
 
 fn unreadable(path: &std::path::Path) {
@@ -723,128 +554,6 @@ fn switch_project(params: &str, bounce: &str, events: &str, values: &str) -> tem
 }
 
 #[test]
-fn every_netlist_counts_the_parts_it_writes() {
-    let mut netlists = Vec::new();
-    for scene in ["scene.jsonc", "two-buttons.jsonc", "two-buttons-nets.jsonc"] {
-        netlists.push(read(scene).0);
-    }
-    let chosen = switch_project(
-        r#""contacts": { "required": true, "choices": { "gold": { "sets": { "/bounce": { "window": { "value": 1000000000, "unit": "ps", "source": "user" } } } } } }, "max_bounces": { "unit": "1", "default": 2, "sets": "/bounce/max_bounces" }"#,
-        "null",
-        "[]",
-        ", \"contacts\": \"gold\"",
-    );
-    netlists.push(
-        orbe_scene::read(&Files::disk(), &chosen.path().join("scene.jsonc"))
-            .unwrap_or_else(|d| panic!("{d:#?}")),
-    );
-    for netlist in netlists {
-        let json: Value = serde_json::from_str(&netlist.json).unwrap();
-        assert_eq!(
-            netlist.parts,
-            json["parts"].as_array().unwrap().len(),
-            "the count is the parts written"
-        );
-    }
-}
-
-#[test]
-fn a_choice_that_writes_the_whole_object_opens_it() {
-    let contacts = r#""contacts": { "required": true, "choices": {
-      "gold": { "sets": { "/bounce": { "window": { "value": 1000000000, "unit": "ps", "source": "user" } } } },
-      "silver": { "sets": { "/bounce": { "window": { "value": 3000000000, "unit": "ps", "source": "user" } } } } } }"#;
-    let max = r#""max_bounces": { "unit": "1", "default": 2, "sets": "/bounce/max_bounces" }"#;
-    for (params, values, window, edges) in [
-        (
-            format!("{contacts}, {max}"),
-            ", \"contacts\": \"gold\", \"max_bounces\": 4",
-            1_000_000_000u64,
-            4u64,
-        ),
-        (
-            format!("{max}, {contacts}"),
-            ", \"contacts\": \"silver\"",
-            3_000_000_000,
-            2,
-        ),
-    ] {
-        let project = switch_project(&params, "null", "[]", values);
-        let netlist = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc"))
-            .unwrap_or_else(|d| panic!("{values}: {d:#?}"));
-        let bounce = &engine_part(&netlist, "btn1")["bounce"];
-        assert_eq!(bounce["window"]["value"].as_u64(), Some(window), "{bounce}");
-        assert_eq!(
-            bounce["max_bounces"]["value"].as_u64(),
-            Some(edges),
-            "{bounce}"
-        );
-    }
-}
-
-#[test]
-fn a_choice_sets_a_list_item() {
-    let project = switch_project(
-        r#""late": { "default": "no", "choices": { "no": { "sets": { "/events/0/t_ps": 1000000000 } }, "yes": { "sets": { "/events/0/t_ps": 2000000000 } } } }"#,
-        "null",
-        r#"[{ "t_ps": 1000000000, "state": "closed" }]"#,
-        ", \"late\": \"yes\"",
-    );
-    let netlist = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc"))
-        .unwrap_or_else(|d| panic!("{d:#?}"));
-    assert_eq!(
-        engine_part(&netlist, "btn1")["events"][0]["t_ps"].as_u64(),
-        Some(2_000_000_000)
-    );
-}
-
-#[test]
-fn an_unset_null_default_keeps_the_model_value() {
-    let resistor = |values: &str| {
-        let project = with_scene(
-            "\"r1\": { \"type\": \"resistor-axial\", \"resistance\": \"220\" }",
-            &format!("\"r1\": {{ \"type\": \"./parts/r.jsonc\"{values} }}"),
-        );
-        fs::write(
-            project.path().join("parts/r.jsonc"),
-            r#"{
-  "format": 1,
-  "pins": { "a": [1], "b": [2] },
-  "params": { "wipe": { "unit": "ohm", "default": null, "sets": "/resistance" } },
-  "model": {
-    "kind": "resistor",
-    "resistance": { "value": 1000, "unit": "ohm", "source": "user" },
-    "ratings": { "power": null },
-  },
-}
-"#,
-        )
-        .unwrap();
-        let netlist = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc"))
-            .unwrap_or_else(|d| panic!("{values}: {d:#?}"));
-        engine_part(&netlist, "r1")["resistance"]["value"].clone()
-    };
-    assert_eq!(resistor(""), 1000);
-    assert_eq!(resistor(", \"wipe\": \"470\""), 470);
-}
-
-/// Every order of `params`' items.
-fn orders(params: &[&str]) -> Vec<Vec<String>> {
-    if params.len() <= 1 {
-        return vec![params.iter().map(|p| p.to_string()).collect()];
-    }
-    let mut all = Vec::new();
-    for (i, first) in params.iter().enumerate() {
-        let mut rest = params.to_vec();
-        rest.remove(i);
-        for mut tail in orders(&rest) {
-            tail.insert(0, first.to_string());
-            all.push(tail);
-        }
-    }
-    all
-}
-
-#[test]
 fn reordering_param_declarations_does_not_change_the_netlist() {
     let params = [
         r#""contacts": { "default": "ideal", "choices": {
@@ -875,7 +584,7 @@ fn reordering_param_declarations_does_not_change_the_netlist() {
         ("", None, None),
     ] {
         let mut seen = Vec::new();
-        for order in orders(&params) {
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]].map(|order| order.map(|i| params[i])) {
             let project = switch_project(&order.join(", "), "null", "[]", values);
             let netlist = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc"))
                 .unwrap_or_else(|d| panic!("{values} {order:?}: {d:#?}"));

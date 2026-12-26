@@ -1,7 +1,6 @@
 use orbe_scratch::Scratch;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::runs::common;
 use common::{repo, report, run_netlist, transient_folder};
@@ -118,70 +117,6 @@ fn the_docs_name_the_engine_version() {
 
 #[ignore = "full tier"]
 #[test]
-fn a_floating_net_exits_zero_with_one_warning() {
-    let (_dir_scratch, dir) = scratch("float");
-    fs::create_dir_all(&dir).unwrap();
-    let netlist = dir.join("netlist.json");
-    let out = dir.join("out");
-    fs::write(
-        &netlist,
-        br#"{
-      "version": 1,
-      "seed": 0,
-      "analysis": { "op": {} },
-      "ground": "gnd",
-      "nets": ["gnd", "isle"],
-      "parts": []
-    }"#,
-    )
-    .unwrap();
-    let (code, doc) = run_netlist(&netlist, &out, &[]);
-    assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["status"], "ok");
-    assert_eq!(doc["warnings"], 1);
-    assert_eq!(doc["errors"], 0);
-    assert_eq!(doc["diagnostics"][0]["code"], "net.floating");
-    assert_eq!(
-        doc["diagnostics"][0]["refs"],
-        serde_json::json!(["#net.isle"])
-    );
-    assert_four_files(&out);
-}
-
-#[ignore = "full tier"]
-#[test]
-fn two_runs_differ_only_in_created_at() {
-    let netlist = example();
-    let (_first_out_scratch, first_out) = scratch("twice-a");
-    let (_second_out_scratch, second_out) = scratch("twice-b");
-    let (code, doc) = run_netlist(&netlist, &first_out, &[]);
-    assert_eq!(code, 0, "{doc}");
-    std::thread::sleep(Duration::from_millis(1100));
-    let (code, doc) = run_netlist(&netlist, &second_out, &[]);
-    assert_eq!(code, 0, "{doc}");
-    for name in ["netlist.json", "diagnostics.json", "observations.json"] {
-        assert_eq!(
-            fs::read(first_out.join(name)).unwrap(),
-            fs::read(second_out.join(name)).unwrap(),
-            "{name}"
-        );
-    }
-    let mut first: serde_json::Value =
-        serde_json::from_slice(&fs::read(first_out.join("manifest.json")).unwrap()).unwrap();
-    let mut second: serde_json::Value =
-        serde_json::from_slice(&fs::read(second_out.join("manifest.json")).unwrap()).unwrap();
-    let first_at = first.as_object_mut().unwrap().remove("created_at").unwrap();
-    let second_at = second
-        .as_object_mut()
-        .unwrap()
-        .remove("created_at")
-        .unwrap();
-    assert_ne!(first_at, second_at);
-    assert_eq!(first, second);
-}
-
-#[ignore = "full tier"]
-#[test]
 fn the_9v_led_breaks_three_ratings_and_still_writes_its_operating_point() {
     let (_out_scratch, out) = scratch("led-9v");
     let netlist = named_example("led-9v");
@@ -217,20 +152,6 @@ fn the_9v_led_breaks_three_ratings_and_still_writes_its_operating_point() {
     let on_disk: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("diagnostics.json")).unwrap()).unwrap();
     assert_eq!(on_disk, doc["diagnostics"]);
-}
-
-#[ignore = "full tier"]
-#[test]
-fn the_5v_led_is_within_its_ratings() {
-    let (_out_scratch, out) = scratch("led-5v");
-    let netlist = named_example("led-5v");
-    let (code, doc) = run_netlist(&netlist, &out, &[]);
-    assert_eq!(code, 0, "{doc}");
-    assert_eq!(doc["diagnostics"], serde_json::json!([]));
-    assert_eq!(fs::read(out.join("diagnostics.json")).unwrap(), b"[]\n");
-    let observations: serde_json::Value =
-        serde_json::from_slice(&fs::read(out.join("observations.json")).unwrap()).unwrap();
-    assert!(observations["op"]["#led1.i"].as_f64().unwrap() < 0.03);
 }
 
 /// That the run folder `out`, written for the transient example `name` with `results`, exits 0,

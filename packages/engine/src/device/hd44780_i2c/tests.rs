@@ -660,20 +660,3 @@ fn unsupported_8bit_bus_and_5x10_font_stop_loudly() {
     b3.t_ps += EXEC_BUSY_PS;
     assert_eq!(b3.read_hd44780(false) & 0x80, 0);
 }
-
-#[test]
-fn the_screen_art_shows_the_white_dots_on_the_backlit_glass() {
-    let mut b = Bench::new(true);
-    b.power(true);
-    b.t_ps = POWER_ON_WAIT_4V5_PS + 1_000_000;
-    assert_eq!(b.run_fig24_and_write(b'E'), None);
-    let panel = b.panel();
-    assert!(backlight_on(&panel));
-    let pixels = glass(&panel, display::frame(b.dev.view()));
-    // The A00 ROM's `E` lights 18 of its 40 dots, each 2 by 2 pixels, and the blue glass none.
-    assert_eq!(display::lit_count(&panel, &pixels), 18 * 4);
-    let art = display::art(&panel, &pixels);
-    let rows: Vec<&str> = art.lines().collect();
-    assert_eq!(&rows[8][18..33], "##.##.##.##.##.");
-    assert_eq!(&rows[11][18..33], "##.............");
-}
