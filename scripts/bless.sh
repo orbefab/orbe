@@ -42,4 +42,4 @@ bless() {
 
 bless typescript::protocol_ts_is_the_generated_one -p orbe-session --lib
 bless diagnostic::diagnostics_doc_is_the_generated_one -p orbe-engine --test netlist
-bless formats_doc_is_the_generated_one -p orbe-scene --test shape
+bless shape::formats_doc_is_the_generated_one -p orbe-scene --test suite

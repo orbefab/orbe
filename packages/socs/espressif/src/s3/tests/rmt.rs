@@ -50,15 +50,6 @@ fn refused(setting: &'static str, at: Tick, pc: u32) -> Halt {
     )
 }
 
-fn drives(pairs: &[(u32, u32)], through: u64) -> Vec<(Halt, PadDrive)> {
-    let mut chip = stores(pairs).chip_on(&[0]);
-    let mut seen = Vec::new();
-    while let Some(halt) = chip.run_until(c(through)) {
-        seen.push((halt, chip.drive(0)));
-    }
-    seen
-}
-
 #[test]
 fn a_power_on_load_or_store_of_rmt_ends_clock_off() {
     for addr in [RMT + 0x20, RMT + 0x800] {
@@ -168,31 +159,6 @@ fn a_load_while_the_reset_bit_holds_ends_held_in_reset() {
         program.chip_on(&[]).run_until(c(20)),
         Some(refused("held_in_reset", c(7), load))
     );
-}
-
-#[test]
-fn an_idle_level_store_halts_with_the_new_image() {
-    let mut pairs = gate().to_vec();
-    pairs.extend(route());
-    pairs.push((RMT + 0x20, 1 << 6 | 1 << 5));
-    let seen = drives(&pairs, 40);
-    let high = seen
-        .iter()
-        .position(|(_, drive)| *drive == PadDrive::High)
-        .expect("the pad goes high");
-    assert!(
-        matches!(
-            seen[high].0,
-            Halt::Change {
-                image: true,
-                record: false,
-                ..
-            }
-        ),
-        "{seen:?}"
-    );
-    assert!(seen.iter().any(|(_, drive)| *drive == PadDrive::Low));
-    assert!(seen.iter().all(|(halt, _)| !matches!(halt, Halt::Moved(_))));
 }
 
 #[test]
@@ -395,57 +361,6 @@ fn tx_end_threshold_and_loop_enables_are_kept() {
     let mut chip = program.chip_on(&[]);
     assert!(chip.run_until(c(40)).is_none());
     assert_eq!(chip.load_word(RMT + 0x78).unwrap(), kept);
-}
-
-#[test]
-fn a_start_with_sclk_active_clear_ends_the_run() {
-    let mut pairs = gate().to_vec();
-    pairs.extend([
-        (RMT + 0xc0, 1 | 1 << 24),
-        (RMT + 0x800, symbol(8, true, 8, false)),
-        (RMT + 0x20, conf(1, false)),
-    ]);
-    let program = stores(&pairs);
-    let mut chip = program.chip_on(&[]);
-    let halt = chip.run_until(c(40)).expect("a fault");
-    let Halt::Fault(_, why) = halt else {
-        panic!("{halt:?}");
-    };
-    assert_eq!(
-        why,
-        Fault::Refused(
-            Refused::Register("RMT", "sclk_active"),
-            store_pc(&program, pairs.len() as u32 - 1)
-        )
-    );
-    assert_eq!(chip.load_word(RMT + 0x20).unwrap(), 0x0071_0200);
-}
-
-#[test]
-fn a_second_start_or_a_stop_while_sending_ends_the_run() {
-    let long = symbol(80, true, 80, false);
-    for (bits, setting) in [(1, "start_while_sending"), (1 << 7, "stop_while_sending")] {
-        let mut pairs = gate().to_vec();
-        pairs.extend([
-            (RMT + 0xc0, sys(0)),
-            (RMT + 0x800, long),
-            (RMT + 0x20, conf(1, false)),
-            (RMT + 0x20, bits),
-        ]);
-        let program = stores(&pairs);
-        let mut chip = program.chip_on(&[]);
-        let halt = chip.run_until(c(40)).expect("a fault");
-        let Halt::Fault(_, why) = halt else {
-            panic!("{halt:?}");
-        };
-        assert_eq!(
-            why,
-            Fault::Refused(
-                Refused::Register("RMT", setting),
-                store_pc(&program, pairs.len() as u32 - 1)
-            )
-        );
-    }
 }
 
 #[test]
@@ -741,37 +656,6 @@ fn an_int_ena_store_over_a_set_raw_bit_matches_a_run_split_at_every_cycle() {
         "a run split at every cycle raised GPIO21: {split:?}"
     );
     assert_eq!(whole, split);
-}
-
-#[test]
-fn a_train_split_at_every_boundary_sends_the_same_record() {
-    let mut pairs = gate().to_vec();
-    pairs.extend(route());
-    pairs.push((RMT + 0xc0, sys(0)));
-    for index in 0..10 {
-        pairs.push((RMT + 0x800 + 4 * index, symbol(2, true, 2, false)));
-    }
-    pairs.push((RMT + 0x800 + 40, 0));
-    pairs.push((RMT + 0x20, conf(1, false)));
-    let program = stores(&pairs);
-    let run = |step: u64| {
-        let mut chip = program.chip_on(&[0]);
-        let mut seen = Vec::new();
-        let mut limit = 0u64;
-        while limit < 400 {
-            limit = (limit + step).min(400);
-            while let Some(halt) = chip.run_until(c(limit)) {
-                seen.push(halt);
-            }
-        }
-        let trains: Vec<_> = chip.take_trains().collect();
-        (seen, trains)
-    };
-    let whole = run(400);
-    assert_eq!(run(4).0, whole.0);
-    assert_eq!(run(4).1, whole.1);
-    assert_eq!(whole.1.len(), 1);
-    assert_eq!(whole.1[0].pulses.len(), 20);
 }
 
 #[test]

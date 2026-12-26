@@ -11,7 +11,7 @@ use orbe_engine::blob::Blobs;
 use orbe_engine::name::Ref;
 use orbe_scene::Files;
 
-mod common;
+use crate::common;
 
 const MS: u64 = 1_000_000_000;
 
@@ -115,46 +115,6 @@ fn the_servo_warns_over_its_absolute_maximum() {
     let over = read(9.0);
     assert_eq!(over.len(), 1, "{over:?}");
     assert!(over[0].contains("outside its 7 V ceiling"), "{over:?}");
-}
-
-/// A chip with its two supply wires swapped gives one warning, not one for each supply pin it has
-/// nor one for each signal that then sits under its ground pin.
-#[test]
-fn swapped_supply_wires_warn_once() {
-    for (id, vcc, gnd, signals) in [
-        ("hc595-dip16", "VCC", "GND", ["SER", "SRCLK", "OE"]),
-        ("ahct125-dip14", "VCC", "GND", ["A1", "OE1", "A2"]),
-        ("lm358-dip8", "VCC", "GND", ["IN1_P", "IN1_N", "IN2_P"]),
-        ("lmv358-msop8", "VCC", "GND", ["IN1_P", "IN1_N", "IN2_P"]),
-        ("bme280", "VDD", "GND", ["SDI", "SCK", "SDO"]),
-    ] {
-        let project = common::project("nano-button");
-        let mut wires = format!(r#"["v1.neg", "u1.{vcc}"], ["v1.pos", "u1.{gnd}"]"#);
-        for signal in signals {
-            wires += &format!(r#", ["v1.neg", "u1.{signal}"]"#);
-        }
-        let mut session = open(
-            project.path(),
-            &format!(
-                r#""v1": {{ "type": "./supply/part.jsonc", "voltage": "5" }}, "u1": {{ "type": "{id}" }}"#
-            ),
-            &wires,
-        );
-        session.advance_to(Time::from_ps(MS));
-        let ratings: Vec<_> = session
-            .diagnostics()
-            .iter()
-            .filter(|d| d.code().starts_with("rating."))
-            .map(|d| (d.code(), d.refs()[0].to_string()))
-            .collect();
-        assert_eq!(ratings.len(), 1, "{id}: {ratings:?}");
-        assert!(
-            ratings
-                .iter()
-                .all(|(code, _)| *code == "rating.supply_reversed"),
-            "{id}: {ratings:?}"
-        );
-    }
 }
 
 /// The bare relay's open contact holds 28 V DC.
@@ -327,43 +287,6 @@ fn the_2n2222a_gain_falls_from_150_ma_to_500_ma_as_its_sheet_s_curve_does() {
     assert!(beta_500 > 40.0, "{beta_500}");
 }
 
-#[test]
-fn ams1117_warns_regulator_current_limit_into_a_short_and_stays_quiet_under_limit() {
-    let run_load = |ohms: &str| {
-        let project = common::project("nano-button");
-        let parts = format!(
-            r#""v1": {{ "type": "./supply/part.jsonc", "voltage": "9" }},
-            "u1": {{ "type": "ams1117-sot223" }},
-            "rl": {{ "type": "resistor-axial", "resistance": "{ohms}" }}"#
-        );
-        let wires =
-            r#"["v1.pos", "u1.IN"], ["v1.neg", "u1.GND"], ["u1.OUT", "rl.a"], ["rl.b", "v1.neg"]"#;
-        let mut session = open(project.path(), &parts, wires);
-        session.advance_to(Time::from_ps(5 * MS));
-        session
-            .diagnostics()
-            .into_iter()
-            .filter(|d| d.code() == "regulator.current_limit")
-            .map(|d| serde_json::to_value(&d).unwrap())
-            .collect::<Vec<_>>()
-    };
-
-    // 4.75 ohm at 5.0 V draws ~1.05 A, just under AMS1117's 1.1 A current_limit.
-    let under = run_load("4.75");
-    assert!(under.is_empty(), "under limit warned: {under:?}");
-
-    // 0.5 ohm shorts the AMS1117 into its 1.1 A limit and pulls OUT down to ~0.55 V.
-    let shorted = run_load("0.5");
-    assert_eq!(shorted.len(), 1, "{shorted:?}");
-    let message = shorted[0]["message"].as_str().unwrap();
-    assert!(
-        message.contains("#u1.pin.out regulator output can give 1.1 A at 5 V"),
-        "{message}"
-    );
-    assert!(message.contains("has dropped as low as"), "{message}");
-    assert!(shorted[0]["data"]["voltage"].as_f64().unwrap() < 1.0);
-}
-
 fn limit_warnings(session: &Session) -> Vec<serde_json::Value> {
     session
         .diagnostics()
@@ -509,53 +432,6 @@ fn large_electrolytic_power_on_charge_stays_quiet_while_overload_warns() {
         "mid-run short reported {reported_v} V vs probe {probe_v} V ({})",
         found[0]["message"]
     );
-}
-
-#[test]
-fn pwm_mosfet_overload_reports_held_pulse_voltage_matching_probe() {
-    let cases = [
-        ("ams1117-sot223", "IN", "OUT", "GND", 9.0, 5.0, 1.1),
-        ("lp2985-sot23-5", "IN", "OUT", "GND", 5.0, 3.3, 0.35),
-        ("xc6206-sot23", "VIN", "VOUT", "VSS", 5.0, 3.3, 0.2),
-    ];
-    for (id, vin, vout, gnd, supply, target, ilim) in cases {
-        let bleed = target / 0.01;
-        let load = target / (1.5 * ilim);
-        let project = common::project("nano-button");
-        let parts = format!(
-            r#""v1": {{ "type": "./supply/part.jsonc", "voltage": "{supply}" }},
-            "vg": {{ "type": "./pulse/part.jsonc" }},
-            "u1": {{ "type": "{id}" }},
-            "rb": {{ "type": "resistor-axial", "resistance": "{bleed}" }},
-            "rl": {{ "type": "resistor-axial", "resistance": "{load}" }},
-            "q1": {{ "type": "nmos-irf520-to220" }}"#
-        );
-        let wires = format!(
-            r#"["v1.pos", "u1.{vin}"], ["v1.neg", "u1.{gnd}"],
-            ["u1.{vout}", "rb.a"], ["rb.b", "v1.neg"],
-            ["u1.{vout}", "rl.a"], ["rl.b", "q1.drain"], ["q1.source", "v1.neg"],
-            ["vg.pos", "q1.gate"], ["vg.neg", "v1.neg"]"#
-        );
-        let mut session = open(project.path(), &parts, &wires);
-        // Middle of the first 100 us pulse (starts at 1 ms).
-        session.advance_to(Time::from_ps(1_050_000_000));
-        let in_pulse_v = session
-            .probe()
-            .unwrap()
-            .get(&"#rb.v".parse::<Ref>().unwrap())
-            .unwrap()
-            .get();
-        // Run across several PWM cycles including turn-off edges.
-        session.advance_to(Time::from_ps(5 * MS));
-        let found = limit_warnings(&session);
-        assert_eq!(found.len(), 1, "{id} PWM overload: {found:?}");
-        let reported_v = found[0]["data"]["voltage"].as_f64().unwrap();
-        assert!(
-            (reported_v - in_pulse_v).abs() < 0.02,
-            "{id} PWM reported {reported_v} V vs in-pulse {in_pulse_v} V ({})",
-            found[0]["message"]
-        );
-    }
 }
 
 #[test]

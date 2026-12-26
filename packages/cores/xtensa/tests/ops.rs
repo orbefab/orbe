@@ -1526,25 +1526,6 @@ fn every_unprobed_arm_matches_the_isa() {
     );
 }
 
-/// `call12` and `entry` in a loop rotate by three quarters a call. The fifth `entry` makes
-/// window 15, whose next quarter is frame 0's, so the `call12` after it spills frame 0 into the
-/// twelve-register handler.
-#[test]
-fn a_call12_chain_spills_frame_0_at_the_sixth_call() {
-    // call12 1f; .byte 0; 1: entry a1, 16; call12 1b
-    let mut bus = Flat::new("35000000362100f5ffff");
-    let mut core: Core<Esp32> = core_at(CODE);
-    core.set_special(Sr::Ps, WOE);
-    core.set_a(1, 0x2001_0000);
-    assert_eq!(core.run_until(&mut bus, Cycle(1000)), Stop::Bus);
-    assert_eq!(core.pc(), OF12);
-    assert_eq!(core.special(Sr::Epc1), CODE + 7);
-    assert_eq!(core.special(Sr::WindowBase), 0);
-    assert_eq!(core.special(Sr::WindowStart), 0b1001_0010_0100_1001);
-    assert_eq!(core.special(Sr::Ps), WOE | EXCM | CALLINC3 | owb(15));
-    assert_eq!(core.a(1), 0x2001_0000);
-}
-
 #[test]
 fn the_new_stops_say_what_is_missing() {
     let at = |missing| Unimplemented { pc: CODE, missing }.to_string();

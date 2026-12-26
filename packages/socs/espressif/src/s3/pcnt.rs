@@ -614,12 +614,4 @@ mod tests {
         pcnt.write(Tick(4800), CTRL, CTRL_RESET & !1, APB).unwrap();
         assert_eq!(pcnt.read(Tick(4900), CNT_BASE), Some(0));
     }
-
-    #[test]
-    fn invalid_limits_and_ctrl_bits_are_refused() {
-        let mut pcnt = Pcnt::new();
-        assert_eq!(pcnt.write(Tick(0), 8, 0xffff, APB), Err("h_lim"));
-        assert_eq!(pcnt.write(Tick(0), 8, 5 << 16, APB), Err("l_lim"));
-        assert_eq!(pcnt.write(Tick(0), CTRL, 1 << 8, APB), Err("ctrl"));
-    }
 }

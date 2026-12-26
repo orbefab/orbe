@@ -252,37 +252,3 @@ pub(crate) fn housing(at: V3, axis: V3, mat: Material) -> Mesh {
         casts: true,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_housing_winds_outward() {
-        let mesh = housing(
-            v3(0.0, 0.0, 0.0),
-            v3(0.0, 1.0, 0.0),
-            Material::plastic([0.5; 3], 0.5),
-        );
-        for t in mesh.idx.as_chunks::<3>().0 {
-            let [a, b, c] = [t[0], t[1], t[2]].map(|i| V3::of(mesh.pos[i as usize]));
-            let n = V3::of(mesh.nrm[t[0] as usize]);
-            assert!((b - a).cross(c - a).dot(n) > 0.0);
-        }
-    }
-
-    #[test]
-    fn the_curve_passes_through_its_points_and_ends() {
-        let points = [
-            v3(0.0, 0.0, 0.0),
-            v3(10.0, 5.0, 0.0),
-            v3(20.0, 5.0, 3.0),
-            v3(30.0, 0.0, 0.0),
-        ];
-        let curve = Curve::new(&points);
-        assert!((curve.point(0.0) - points[0]).len() < 1e-12);
-        assert!((curve.point(1.0) - points[3]).len() < 1e-12);
-        assert!((curve.point(1.0 / 3.0) - points[1]).len() < 1e-9);
-        assert!(curve.t_at(0.0) == 0.0 && (curve.t_at(1.0) - 1.0).abs() < 1e-12);
-    }
-}

@@ -1,7 +1,6 @@
 //! `orbe nets`: each net, the pins on it, and a pin on no net.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::Path;

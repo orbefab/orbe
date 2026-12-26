@@ -4,8 +4,7 @@
 //! also stands in for other.example, a host that is not the registry, and answers a request
 //! with a redirect when a test asks it to.
 
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::registry_env;
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};

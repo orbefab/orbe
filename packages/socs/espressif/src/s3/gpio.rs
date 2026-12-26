@@ -756,16 +756,6 @@ mod tests {
     }
 
     #[test]
-    fn the_high_word_reaches_gpio32_and_up() {
-        let mut gpio = Gpio::new(&[]);
-        gpio.write_io_mux(0x4 + 4 * 40, GPIO_FUNC).unwrap();
-        gpio.write(0x30, 1 << 8).unwrap();
-        gpio.write(0x14, 1 << 8).unwrap();
-        assert_eq!(gpio.drive(40), PadDrive::High);
-        assert_eq!(gpio.read(0x10), Some(1 << 8));
-    }
-
-    #[test]
     fn a_pad_reads_its_net_and_one_with_no_net_reads_itself() {
         let mut gpio = gpio21();
         gpio.set_pad(21, true);

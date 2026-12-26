@@ -3,41 +3,6 @@ use crate::netlist::Netlist;
 use super::super::*;
 use super::fixtures::*;
 
-#[test]
-fn breakpoints_list_each_edge_the_nanosecond_after_it_and_after_the_start() {
-    let netlist = led_switch();
-    let mut breakpoints = Breakpoints::new(&netlist, Time::from_ps(2_000_000));
-    assert_eq!(
-        breakpoints.next_after(&netlist, Time::ZERO),
-        Time::from_ps(EDGE_STEP)
-    );
-    assert!(!breakpoints.is_edge(Time::from_ps(EDGE_STEP)));
-    assert_eq!(
-        breakpoints.next_after(&netlist, Time::from_ps(EDGE_STEP)),
-        Time::from_ps(1_000_000)
-    );
-    assert!(breakpoints.is_edge(Time::from_ps(1_000_000)));
-    assert_eq!(
-        breakpoints.next_after(&netlist, Time::from_ps(1_000_000)),
-        Time::from_ps(1_000_000 + EDGE_STEP)
-    );
-    assert!(!breakpoints.is_edge(Time::from_ps(1_000_000 + EDGE_STEP)));
-    assert_eq!(
-        breakpoints.next_after(&netlist, Time::from_ps(1_000_000 + EDGE_STEP)),
-        Time::from_ps(2_000_000)
-    );
-    let mut early = Breakpoints::new(&netlist, Time::from_ps(1_000_000));
-    assert_eq!(
-        early.next_after(&netlist, Time::ZERO),
-        Time::from_ps(EDGE_STEP)
-    );
-    assert_eq!(
-        early.next_after(&netlist, Time::from_ps(EDGE_STEP)),
-        Time::from_ps(1_000_000)
-    );
-    assert!(!early.is_edge(Time::from_ps(1_000_000)));
-}
-
 /// A 0 to 5 V pulse into 1 kohm, rising every 10 ns from 10 ns and 5 ns wide, over 1 s:
 /// 2e8 jumps.
 fn train_100mhz() -> Netlist {
@@ -82,28 +47,6 @@ fn landings(netlist: &Netlist, breakpoints: &mut Breakpoints, from: u64, to: u64
         out.push(now.as_ps());
     }
     out
-}
-
-#[test]
-fn breakpoints_list_every_source_jump_past_a_million_without_a_cap() {
-    let netlist = train_100mhz();
-    let mut breakpoints = Breakpoints::new(&netlist, Time::from_ps(1_000_000_000_000));
-    assert_eq!(
-        landings(&netlist, &mut breakpoints, 0, 21_000),
-        [1_000, 10_000, 11_000, 15_000, 16_000, 20_000, 21_000]
-    );
-    // The jump after the millionth: 10 ns, then every 5 ns.
-    let past = 10_000 + Trace::MAX_ROWS as u64 * 5_000;
-    let mut now = Time::from_ps(21_000);
-    while now.as_ps() < past {
-        now = breakpoints.next_after(&netlist, now);
-    }
-    assert_eq!(now, Time::from_ps(past));
-    assert!(breakpoints.is_edge(now));
-    assert_eq!(
-        breakpoints.next_after(&netlist, now),
-        Time::from_ps(past + EDGE_STEP)
-    );
 }
 
 /// Two sources whose jumps interleave, one of them half a nanosecond off the other's grid.

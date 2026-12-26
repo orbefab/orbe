@@ -10,7 +10,7 @@ The input is JSON. The folder holds `manifest.json`, `netlist.json`, `diagnostic
 | --- | --- | --- |
 | `packages/engine` | `orbe-engine` | The netlist, the diagnostics, the run folder, and the solver: the operating point, the transient, and the session. It runs a chip model for each chip part. Its `runner` feature adds `orbe-run`, the binary the checks run. |
 | `packages/engine/device-check` | `orbe-device-check` | Builds each built-in device's `model.rs` with `orbe-model` and `std` alone, so a device that names anything else fails the workspace build. |
-| `packages/model` | `orbe-model` | Unstable. The contract a device implements: `Device`, `I2cTarget`, `PulseTarget`, `SpiTarget` and `DutyTarget`, the plain data they pass, `Time`, `Drive`, `Levels`, `Stop`, the records and the air's frames, and the state containers `Pages` and `Sha256`. [model.md](model.md) says what a device implements. |
+| `packages/model` | `orbe-model` | Unstable. The contract a device implements: `Device`, `I2cTarget`, `PulseTarget`, `SpiTarget` and `DutyTarget`, the plain data they pass, `Time`, `Drive`, `Levels`, `Stop`, the records and the air's frames, and the state containers `HeapPages` and `Sha256`. [model.md](model.md) says what a device implements. |
 | `packages/mcu` | `orbe-mcu` | Unstable. The contract a microcontroller's chip crate implements: `Mcu`, the bytes and TWI phases it delivers, the records it sends, and its faults and notes. It depends on `orbe-model` alone. [mcu.md](mcu.md) says what a chip implements. |
 | `packages/crypto` | `orbe-crypto` | AES and its block modes, CCM, AES-128-GCM, AES key wrap, SHA-1, SHA-256, HMAC-SHA1, HMAC-SHA256, PBKDF2-HMAC-SHA1, the IEEE 802.11 PRF, the TLS 1.2 SHA-256 PRF, X25519, and RSA Montgomery arithmetic with RSASSA-PKCS1-v1_5 SHA-256, each checked against the known answers of its standard. `orbe-espressif` runs its AES, SHA-1 and RSA arithmetic. |
 | `packages/net` | `orbe-net` | Unstable. The network a radio chip's frames reach: an access point on the air, behind the same air calls as `Mcu`, open or WPA2-PSK, with the 4-way handshake and CCMP-128, the subnet behind it, whose router answers ARP, DHCP, ping, DNS, SNTP, server-side TCP, declarative HTTP/1.1 on port 80, and HTTPS on port 443 through a deterministic TLS 1.2 server (`TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` with X25519, the leaf the client's `server_name` asks for), and runs a built-in MQTT 3.1.1 broker, which closes a connection whose unparsed bytes pass 256 KiB and gives each `mqtt_disconn` row a `reason` of `disconnect`, `tcp_close`, `protocol_error`, `packet_too_large`, `keep_alive_timeout`, `takeover` or `persistent_session`, and a fixed local test CA that builds deterministic X.509 v3 leaf certificates. It depends on `orbe-model`, `orbe-crypto`, and `httparse`. `orbe-engine` runs it as the network of a netlist with `network`. |
@@ -95,7 +95,7 @@ The base defaults to the merge base of `origin/main` and `HEAD`, and `--base <re
 
 ```sh
 git fetch origin main
-scripts/compare-runs.sh                                  # every Block and pack case, about ten minutes
+scripts/compare-runs.sh                                  # every Block and pack case, about a minute
 scripts/compare-runs.sh nano-button-led pack/hb-20k-fast # only these
 scripts/compare-runs.sh --warnings                       # also list each run's warnings
 ```

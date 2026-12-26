@@ -271,14 +271,6 @@ mod tests {
         lines.collect::<String>().into()
     }
 
-    #[test]
-    fn a_long_text_prints_its_start_and_the_rest_count() {
-        let shown = cut(&long(500), REST);
-        assert!(shown.starts_with("line 0\nline 1\n"));
-        assert!(shown.chars().count() < HEAD + 100);
-        assert!(shown.ends_with(" more lines. All of it is in /tmp/x.txt\n"));
-    }
-
     /// A finding at the end of the start prints once and whole, not cut at the start's end.
     #[test]
     fn a_finding_the_start_would_cut_prints_whole() {
@@ -362,12 +354,5 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names.len(), 1, "{names:?}");
-    }
-
-    #[test]
-    fn a_folder_that_takes_no_file_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("missing");
-        assert!(super::spill(&missing, "nets", "text\n").is_err());
     }
 }

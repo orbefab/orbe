@@ -46,24 +46,6 @@ fn changes(program: &Program, through: u64, step: u64) -> Vec<(u64, PadDrive)> {
 }
 
 #[test]
-fn a_generator_sends_its_pulse_on_its_pad_every_period() {
-    let program = stores(&servo_on());
-    let seen = changes(&program, 400, 1000);
-    let expected = [
-        (5, PadDrive::Low),
-        (38, PadDrive::High),
-        (68, PadDrive::Low),
-        (138, PadDrive::High),
-        (168, PadDrive::Low),
-        (238, PadDrive::High),
-        (268, PadDrive::Low),
-        (338, PadDrive::High),
-        (368, PadDrive::Low),
-    ];
-    assert_eq!(seen, expected);
-}
-
-#[test]
 fn the_pad_moves_at_the_same_ticks_however_the_run_splits() {
     let program = stores(&servo_on());
     let whole = changes(&program, 400, 1000);

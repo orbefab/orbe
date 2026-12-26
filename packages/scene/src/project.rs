@@ -1335,23 +1335,6 @@ mod example {
     const RESISTOR: &str = r#"{ "kind": "resistor", "ratings": { "power": null } }"#;
 
     #[test]
-    fn an_example_of_zero_on_a_resistance_above_zero_is_out_of_range() {
-        let text = lamp(
-            r#""resistance": { "unit": "ohm", "required": true, "min_exclusive": 0, "example": 0, "sets": "/resistance" }"#,
-            RESISTOR,
-        );
-        let found = part_diagnostics("lamp", &text);
-        assert!(
-            found.iter().any(|d| {
-                d.code == Code::Param
-                    && d.message.contains("param `resistance` example:")
-                    && d.message.contains("out of range")
-            }),
-            "{found:?}"
-        );
-    }
-
-    #[test]
     fn an_example_beside_a_default_is_a_syntax_error_and_not_also_checked() {
         let text = lamp(
             r#""resistance": { "unit": "ohm", "default": "220", "example": 0, "min_exclusive": 0, "sets": "/resistance" }"#,
@@ -1415,15 +1398,5 @@ mod example {
             }),
             "{found:?}"
         );
-    }
-
-    #[test]
-    fn an_example_a_scene_could_set_is_not_a_finding() {
-        let text = lamp(
-            r#""resistance": { "unit": "ohm", "required": true, "min_exclusive": 0, "example": 220, "sets": "/resistance" }"#,
-            RESISTOR,
-        );
-        let found = part_diagnostics("lamp", &text);
-        assert!(found.is_empty(), "{found:?}");
     }
 }

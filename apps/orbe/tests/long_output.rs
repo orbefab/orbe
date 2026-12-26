@@ -3,13 +3,8 @@
 
 #![cfg(target_os = "linux")]
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
-#[allow(dead_code)]
-#[path = "session/harness.rs"]
-mod harness;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::common;
+use crate::harness;
 
 use std::fs;
 use std::path::Path;

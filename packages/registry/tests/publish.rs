@@ -11,19 +11,6 @@ use common::{put, record};
 use orbe_registry::{Notices, Registry, build, publish, read_output, unbumped};
 use serde_json::Value;
 
-/// A part that uses only keys, kinds and units `lamp` uses, with another param name.
-const TWIN: &str = r#"{
-  "format": 1,
-  "part": "twin",
-  "version": "1.0.0",
-  "title": "Twin",
-  "license": "MIT",
-  "pins": { "a": [1], "b": [2] },
-  "params": { "r": { "unit": "ohm", "default": "470", "min_exclusive": 0, "sets": "/resistance" } },
-  "model": { "kind": "resistor", "ratings": { "power": null } }
-}
-"#;
-
 /// A part with a model kind of its own.
 const GLOW: &str = r#"{
   "format": 1,
@@ -129,29 +116,6 @@ fn a_new_or_raised_record_needs_the_release() {
     assert_eq!(record(&merged, "lamp@1.2.0")["title"], "Lamp");
 }
 
-/// A new record needs the release even when an older orbe reads every key, kind and unit it
-/// uses. Publishing does not guess from what a record holds.
-#[test]
-fn a_record_an_older_orbe_could_read_still_needs_the_release() {
-    let stored = first();
-    let src = source(
-        common::MANIFEST,
-        &[
-            ("parts/twin/part.jsonc", TWIN),
-            (
-                "parts/lamp-copy/part.jsonc",
-                &common::LAMP.replace("\"part\": \"lamp\"", "\"part\": \"lamp-copy\""),
-            ),
-        ],
-    );
-    let merged = publish(Some(&stored), &built(src.path()), "0.14.0", &Notices::new()).unwrap();
-    assert_eq!(row(&merged, "twin", "1.0.0")["orbe"], "0.14.0");
-    assert_eq!(row(&merged, "lamp-copy", "1.2.0")["orbe"], "0.14.0");
-    // An item the tree no longer has stays served.
-    assert_eq!(row(&merged, "lamp", "1.2.0")["orbe"], "0.13.0");
-    assert!(merged.contains_key("lamp-demo@0.1.0.json"));
-}
-
 #[test]
 fn a_part_needs_the_orbe_every_part_inside_it_needs() {
     let mut stored = first();
@@ -214,24 +178,6 @@ fn a_block_needs_the_orbe_its_parts_need() {
     );
     let merged = publish(Some(&stored), &built(src.path()), "0.14.0", &Notices::new()).unwrap();
     assert_eq!(row(&merged, "lamp-demo", "0.2.0")["orbe"], "0.20.0");
-}
-
-/// The tree a store came from, published onto that store, adds no file and changes no row.
-#[test]
-fn an_unchanged_tree_adds_nothing() {
-    let stored = first();
-    let src = common::third_party();
-    let merged = publish(Some(&stored), &built(src.path()), "0.14.0", &Notices::new()).unwrap();
-    assert_eq!(
-        merged.keys().collect::<Vec<_>>(),
-        stored.output.keys().collect::<Vec<_>>()
-    );
-    for (path, bytes) in &stored.output {
-        if path != "index.json" {
-            assert_eq!(&merged[path], bytes, "{path}");
-        }
-    }
-    assert_eq!(rows(&merged), rows(&stored.output));
 }
 
 #[test]

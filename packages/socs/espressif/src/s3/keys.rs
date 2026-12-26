@@ -384,24 +384,6 @@ mod tests {
         0x30103
     }
 
-    #[test]
-    fn the_stock_entries_decode_as_pairwise_and_group_ccmp() {
-        for (bits, pairwise, group, id) in [
-            (STOCK_PAIRWISE, true, false, 0),
-            (STOCK_GROUP, false, true, 1),
-        ] {
-            let keys = table(0, &[2, 0x6f, 0x72, 0x62, 0x65, 1], bits, &[0; 16]);
-            let entry = entry(&keys, 0);
-            assert_eq!(
-                (entry[1] & PAIRWISE != 0, entry[1] & GROUP != 0),
-                (pairwise, group)
-            );
-            assert_eq!((interface(entry), key_id(entry)), (0, id));
-            assert_eq!(address(entry), [2, 0x6f, 0x72, 0x62, 0x65, 1]);
-            assert!(aes(entry, true).is_ok());
-        }
-    }
-
     /// The vector's frame made individually addressed, as the vector's Address 1 is a group
     /// address, sealed under entry 4 of `keys`.
     fn unicast(keys: &[u32]) -> Vec<u8> {

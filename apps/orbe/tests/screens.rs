@@ -1,8 +1,6 @@
 //! `orbe test` on a screen that changed or is not saved yet, and `--accept`.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 use std::path::Path;

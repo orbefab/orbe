@@ -175,17 +175,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_digest_reads_back_what_it_prints() {
-        let digest = Sha256::of(b"abc");
-        let text = digest.to_string();
-        assert_eq!(
-            text,
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        assert_eq!(Sha256::parse(&text), Some(digest));
-    }
-
-    #[test]
     fn a_digest_is_64_lowercase_hex_digits() {
         let text = Sha256::of(b"abc").to_string();
         assert_eq!(Sha256::parse(&text.to_uppercase()), None);

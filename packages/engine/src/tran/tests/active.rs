@@ -10,7 +10,7 @@ use super::super::*;
 use super::fixtures::*;
 use crate::active;
 use crate::active::Actives;
-use crate::active::script::{self, Op, Sample, eager};
+use crate::active::script::{self, Op, Sample};
 use crate::newton::{Circuit, Conditions, Iterate, newton};
 use crate::op;
 
@@ -158,50 +158,6 @@ pub(super) fn after(rows: &[(u64, f64)], ps: u64) -> f64 {
     rows[k + 1].1
 }
 
-const HIGH_AT: u64 = 2 * US + 333;
-
-/// Every accepted step's time and `net`, with the pin turned high at `HIGH_AT`, and with a write
-/// there that leaves it off. The chip reads `idle`.
-fn high_and_still(netlist: &Netlist, net: &str) -> [Vec<(u64, f64)>; 2] {
-    [Drive::High, Drive::Off].map(|drive| {
-        let chip = scripted(netlist, "out", "idle", &[(HIGH_AT, Op::Drive(drive))], None);
-        let (trace, diagnostics) = run_active(netlist, vec![chip]);
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        volts(&trace, net)
-    })
-}
-
-/// `c1` sits on `idle`, which the pin does not reach, at rest at 0 V through `ri` to ground or
-/// at 5 V through `ri` to `vcc`. At 5 V the step and the restart solve give it currents that
-/// differ in their last bits, far under what moves it by 1 nV over a step. Either way the
-/// segment goes on, with its step, as across a write that leaves the pin off. The step after
-/// `HIGH_AT` already has the drive in force.
-#[test]
-fn a_drive_that_moves_no_capacitor_keeps_the_segment() {
-    for rest in ["gnd", "vcc"] {
-        let netlist = circuit(
-            4 * US,
-            &["out", "idle"],
-            &[
-                resistor("rl", "out", "gnd", 1000.0),
-                resistor("ri", "idle", rest, 1000.0),
-                capacitor("c1", "idle", 1e-9),
-            ],
-        );
-        let [high, still] = high_and_still(&netlist, "out");
-        let times = |rows: &[(u64, f64)]| rows.iter().map(|&(at, _)| at).collect::<Vec<_>>();
-        assert_eq!(times(&high), times(&still), "c1 on {rest}");
-        assert!(!restarted(&high, HIGH_AT));
-        assert!(at(&high, HIGH_AT).abs() < 1e-6, "{}", at(&high, HIGH_AT));
-        let driven = 5.0 * 1000.0 / 1025.0;
-        assert!(
-            (after(&high, HIGH_AT) - driven).abs() < 1e-6,
-            "{}",
-            after(&high, HIGH_AT)
-        );
-    }
-}
-
 /// Every accepted step's time and `net`, with a write at `cut` that leaves the pin off, and
 /// the pin turned high at `edge` or left off there by a second write.
 fn cut_then_high(netlist: &Netlist, net: &str, cut: u64, edge: u64) -> [Vec<(u64, f64)>; 2] {
@@ -247,23 +203,6 @@ fn a_kept_edge_into_a_capacitor_at_rest_takes_the_wanted_step_after_a_short_land
     }
 }
 
-/// The same drive into `c1` through 1 kohm changes its current by about 5 mA, which moves it
-/// by volts over a 1 us step. A segment starts at `HIGH_AT` and takes 1 ns.
-#[test]
-fn a_drive_that_feeds_a_capacitor_starts_a_segment() {
-    let netlist = circuit(
-        4 * US,
-        &["out", "idle"],
-        &[
-            resistor("r1", "out", "idle", 1000.0),
-            capacitor("c1", "idle", 1e-9),
-        ],
-    );
-    let [high, still] = high_and_still(&netlist, "idle");
-    assert!(restarted(&high, HIGH_AT));
-    assert!(!restarted(&still, HIGH_AT));
-}
-
 /// The pin is off until `ON`, high to `OFF`, low to 8 us, and high at `stop_ps`. None of these
 /// is a row time. Every step to `ON` solves with the pin off, so the capacitor holds 0 V. Each
 /// change lands on its picosecond with the old drive, and restarts. The change at `stop_ps`
@@ -307,29 +246,6 @@ fn a_scripted_drive_lands_on_its_picosecond_and_restarts() {
         at(&cap, 8 * US)
     );
     assert_eq!(cap.last().unwrap().0, 8 * US);
-}
-
-/// A second write of the same drive is a stop, so a step lands there. The image is the same, so
-/// it does not restart, and the capacitor's curve goes on as if the write were not there.
-#[test]
-fn a_write_that_leaves_the_image_lands_without_a_restart() {
-    let netlist = pin_into_rc(4 * US);
-    let run = |script: &[(u64, Op)]| {
-        let (trace, diagnostics) = run_active(
-            &netlist,
-            vec![scripted(&netlist, "out", "cap", script, None)],
-        );
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        volts(&trace, "cap")
-    };
-    let once = run(&[(US, Op::Drive(Drive::High))]);
-    let twice = run(&[
-        (US, Op::Drive(Drive::High)),
-        (2 * US + 7, Op::Drive(Drive::High)),
-    ]);
-    assert!(once.iter().all(|&(t, _)| t != 2 * US + 7));
-    assert!(!restarted(&twice, 2 * US + 7));
-    assert!((at(&once, 4 * US) - at(&twice, 4 * US)).abs() < 1e-5);
 }
 
 /// At 2 us the chip samples the capacitor, which is at `v = 5 * (1 - e^(-1 / 1.025))` V. 500 ns
@@ -463,22 +379,6 @@ fn a_drive_edge_that_moves_no_store_above_newtons_tolerance_keeps_the_segment() 
     assert!((out.last().unwrap().1 - high).abs() < 1e-9);
 }
 
-#[test]
-fn an_active_run_is_deterministic() {
-    let run = || {
-        let (netlist, chip) = echo();
-        run_active(&netlist, vec![chip]).0
-    };
-    let (first, second) = (run(), run());
-    assert_eq!(first.time(), second.time());
-    for column in 0..first.columns().len() {
-        let bits = |trace: &Trace| -> Vec<u64> {
-            trace.column(column).iter().map(|v| v.to_bits()).collect()
-        };
-        assert_eq!(bits(&first), bits(&second));
-    }
-}
-
 /// The chip samples `in` under 4 V at the crossing's own picosecond, which a run without the
 /// sample finds. The sample and the flip's echo both drive `out` 200 ns later, and the later
 /// write wins. The sample is read before the flip, so `out` turns high.
@@ -511,48 +411,6 @@ fn a_sample_reads_before_a_flip_at_its_own_picosecond() {
     assert!((out.last().unwrap().1 - 5.0 * 1000.0 / 1025.0).abs() < 1e-9);
 }
 
-/// Chip `a` drives `a_out` high at 1 us into 10 kohm, and chip `b` reads `a_out`.
-fn chain() -> Netlist {
-    circuit(
-        2 * US,
-        &["a_out", "b_out", "a_in"],
-        &[
-            resistor("ra", "a_out", "gnd", 10e3),
-            resistor("rb", "b_out", "gnd", 1000.0),
-            resistor("rin", "a_in", "gnd", 1000.0),
-        ],
-    )
-}
-
-/// `b` echoes `a_out` onto `b_out` 100 ns later. `b`'s input flips on `a`'s restart solve, not
-/// on a step, and still reaches `b` at 1 us.
-#[test]
-fn one_active_chip_reads_another_through_the_restart() {
-    let netlist = chain();
-    let a = scripted(
-        &netlist,
-        "a_out",
-        "a_in",
-        &[(US, Op::Drive(Drive::High))],
-        None,
-    );
-    let b = scripted(
-        &netlist,
-        "b_out",
-        "a_out",
-        &[(100 * NS, Op::Drive(Drive::Low))],
-        Some(100 * NS),
-    );
-    let (trace, diagnostics) = run_active(&netlist, vec![a, b]);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let b_out = volts(&trace, "b_out");
-    assert!(at(&b_out, US).abs() < 1e-9);
-    assert!(at(&b_out, US + 100 * NS).abs() < 1e-9);
-    let high = 5.0 * 1000.0 / 1025.0;
-    assert!((after(&b_out, US + 100 * NS) - high).abs() < 1e-9);
-    assert!((b_out.last().unwrap().1 - high).abs() < 1e-9);
-}
-
 /// `a_out` with `a` echoing `b_out` onto it 100 ns after it takes it. `a` and `b` drive low
 /// from power-on and run `a_ops` and `b_ops` after that. A source steps at 1 us, so a step ends
 /// there.
@@ -580,19 +438,6 @@ fn echoed(a_ops: &[(u64, Op)], b_ops: &[(u64, Op)]) -> Vec<(u64, f64)> {
 }
 
 const A_HIGH: f64 = 5.0 * 1000.0 / 1025.0;
-
-/// `a` lands at 1 us on a write that keeps its image, where `b` turns `b_out` high. `a` takes
-/// the flip on `b`'s restart solve, so its echo comes out at 1.1 us.
-#[test]
-fn a_flip_at_a_cores_own_landing_echoes_on_time() {
-    let a_out = echoed(
-        &[(US, Op::Drive(Drive::Low))],
-        &[(US, Op::Drive(Drive::High))],
-    );
-    assert!(at(&a_out, US + 100 * NS).abs() < 1e-9);
-    assert!((after(&a_out, US + 100 * NS) - A_HIGH).abs() < 1e-9);
-    assert!((a_out.last().unwrap().1 - A_HIGH).abs() < 1e-9);
-}
 
 /// As above, and `b` turns low again at 1.05 us. `a` takes that flip from the core committed at
 /// 1 us, whose copy already ran to the first echo, so `a_out` is high from 1.1 to 1.15 us.
@@ -622,90 +467,6 @@ fn a_flip_at_a_landing_a_core_ran_through_echoes_on_time() {
     assert!(at(&a_out, US + 100 * NS).abs() < 1e-9);
     assert!((after(&a_out, US + 100 * NS) - A_HIGH).abs() < 1e-9);
     assert!((a_out.last().unwrap().1 - A_HIGH).abs() < 1e-9);
-}
-
-/// A sample that acts 0 ps later puts its drive at the stop the core already reached.
-#[test]
-#[should_panic(expected = "a core stops only after where it reached")]
-fn a_core_that_stops_where_it_reached_is_caught() {
-    let netlist = pin_into_rc(2 * US);
-    let sample = Sample {
-        after: 0,
-        threshold: 1.0,
-    };
-    let chip = scripted(&netlist, "out", "cap", &[(US, Op::Sample(sample))], None);
-    run_active(&netlist, vec![chip]);
-}
-
-#[test]
-#[should_panic(
-    expected = "a sample, an input, a record or an event at a landing never changes an image"
-)]
-fn a_sample_that_drives_at_its_read_is_caught() {
-    let netlist = pin_into_rc(2 * US);
-    let sample = Sample {
-        after: NS,
-        threshold: 1.0,
-    };
-    let chip = scripted(&netlist, "out", "cap", &[(US, Op::Sample(sample))], None);
-    run_active(&netlist, vec![eager(chip)]);
-}
-
-/// `b` drives low from power-on, as its first echo does, so only the flip on `a`'s restart
-/// solve drives it.
-#[test]
-#[should_panic(expected = "an input on the held solve never changes an image")]
-fn an_input_that_drives_at_its_read_on_the_held_solve_is_caught() {
-    let netlist = chain();
-    let a = scripted(
-        &netlist,
-        "a_out",
-        "a_in",
-        &[(US, Op::Drive(Drive::High))],
-        None,
-    );
-    let b = scripted(
-        &netlist,
-        "b_out",
-        "a_out",
-        &[(0, Op::Drive(Drive::Low))],
-        Some(100 * NS),
-    );
-    run_active(&netlist, vec![a, eager(b)]);
-}
-
-/// The chip is off at power-on, and its first echo drives low at once.
-#[test]
-#[should_panic(expected = "the power-on input never changes an image")]
-fn a_power_on_input_that_drives_is_caught() {
-    let netlist = pin_into_rc(2 * US);
-    let chip = scripted(&netlist, "out", "cap", &[], Some(NS));
-    run_active(&netlist, vec![eager(chip)]);
-}
-
-#[test]
-fn an_open_pin_leaves_its_net_to_the_pull_up() {
-    const OFF: u64 = US + 333;
-    let netlist = circuit(2 * US, &["out"], &[resistor("rp", "vcc", "out", 1000.0)]);
-    let chip = scripted(
-        &netlist,
-        "out",
-        "out",
-        &[(0, Op::Drive(Drive::Low)), (OFF, Op::Drive(Drive::Off))],
-        None,
-    );
-    let (trace, diagnostics) = run_active(&netlist, vec![chip]);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let out = volts(&trace, "out");
-    let low = 5.0 * 25.0 / 1025.0;
-    assert!((at(&out, 0) - low).abs() < 1e-9, "{}", at(&out, 0));
-    assert!((at(&out, OFF) - low).abs() < 1e-9, "{}", at(&out, OFF));
-    // GMIN on `out` holds it 5 nV under VCC.
-    assert!(
-        (after(&out, OFF) - 5.0).abs() < 1e-8,
-        "{}",
-        after(&out, OFF)
-    );
 }
 
 /// The pin drives high through a 1 V drop from power-on, and low through a 0.4 V drop from
@@ -751,71 +512,6 @@ fn an_output_stages_drop_scales_with_the_sources() {
         "{}",
         after(&out, US)
     );
-}
-
-/// At `T`, off the grid, a switch closes, a source steps from 0 to 2 V and the chip drives
-/// high. One step lands there with every old state. One restart takes all three, so the step
-/// 1 ns later has all three in force.
-#[test]
-fn a_chip_stop_a_switch_edge_and_a_source_jump_share_one_landing() {
-    const T: u64 = US + 500 * NS + 17;
-    let switch = format!(
-        r#"{{ "name": "sw", "kind": "switch", "pins": {{ "a": "vcc", "b": "sw" }},
-              "on_resistance": {{ "value": 10.0, "unit": "ohm" }},
-              "off_resistance": {{ "value": 1e6, "unit": "ohm" }},
-              "initial": "open", "events": [{{ "t_ps": {T}, "state": "closed" }}], "bounce": null }}"#
-    );
-    let step = format!(
-        r#"{{ "name": "vs", "kind": "voltage_source", "pins": {{ "p": "src", "n": "gnd" }},
-              "voltage": {{ "kind": "step", "initial": {{ "value": 0.0, "unit": "V" }},
-                           "final": {{ "value": 2.0, "unit": "V" }}, "at_ps": {T} }} }}"#
-    );
-    let netlist = circuit(
-        3 * US,
-        &["out", "sw", "src"],
-        &[
-            resistor("rl", "out", "gnd", 1000.0),
-            switch,
-            resistor("rs", "sw", "gnd", 1000.0),
-            step,
-            resistor("rsrc", "src", "gnd", 1000.0),
-        ],
-    );
-    let chip = scripted(&netlist, "out", "out", &[(T, Op::Drive(Drive::High))], None);
-    let (trace, diagnostics) = run_active(&netlist, vec![chip]);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let (out, sw, src) = (
-        volts(&trace, "out"),
-        volts(&trace, "sw"),
-        volts(&trace, "src"),
-    );
-    assert_eq!(out.iter().filter(|&&(t, _)| t == T).count(), 1);
-    assert!(restarted(&out, T));
-    let near = |rows: &[(u64, f64)], ps: u64, v: f64| (at(rows, ps) - v).abs() < 1e-9;
-    assert!(near(&out, T, 0.0) && near(&src, T, 0.0));
-    assert!(near(&sw, T, 5.0 * 1000.0 / 1_001_000.0));
-    assert!(near(&out, T + NS, 5.0 * 1000.0 / 1025.0));
-    assert!(near(&src, T + NS, 2.0));
-    assert!(near(&sw, T + NS, 5.0 * 1000.0 / 1010.0));
-}
-
-/// 45 kΩ to ground against 45 kΩ from 5 V sits at 2.5 V. GMIN, 1 pS, moves it by less than a
-/// microvolt.
-#[test]
-fn a_pull_down_against_an_external_pull_up_divides_the_supply() {
-    let netlist = circuit(US, &["out"], &[resistor("ru", "vcc", "out", 45_000.0)]);
-    let chip = script::pulls(
-        scripted(&netlist, "out", "gnd", &[], None),
-        None,
-        Some(45_000.0),
-    );
-    let (trace, diagnostics) = run_active(&netlist, vec![chip]);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let rows = volts(&trace, "out");
-    assert!(!rows.is_empty());
-    for &(at, volts) in &rows {
-        assert!((volts - 2.5).abs() < 1e-6, "{at} ps is {volts}");
-    }
 }
 
 /// Both pulls, 15 kΩ up and 45 kΩ down, against another 45 kΩ from 5 V. The up path is

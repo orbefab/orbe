@@ -6,11 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# tests/main.rs holds every integration test, so they link into one program.
+autotests = false
 
-[features]
-# Tests only: expose `orbe-engine/test-live` through `orbe` so headed viewer checks can run a
-# format-8 test fixture without wiring any production part.
-test-live = ["orbe-engine/test-live"]
+[[test]]
+name = "suite"
+path = "tests/main.rs"
 
 [dependencies]
 orbe-scene.workspace = true

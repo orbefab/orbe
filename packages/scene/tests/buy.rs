@@ -1,6 +1,6 @@
 //! Buy URLs the checker refuses.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

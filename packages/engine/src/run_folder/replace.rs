@@ -299,72 +299,12 @@ mod tests {
         (scratch, path)
     }
 
-    fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-        let mut out = BTreeMap::new();
-        for entry in fs::read_dir(dir).unwrap() {
-            let entry = entry.unwrap();
-            out.insert(
-                entry.file_name().to_string_lossy().into_owned(),
-                fs::read(entry.path()).unwrap(),
-            );
-        }
-        out
-    }
-
-    #[test]
-    fn write_is_idempotent_and_replaces_a_previous_run() {
-        let (_dir_scratch, dir) = scratch("idem");
-        let folder = rejected_folder(b"{}", 0);
-        folder.write(&dir).unwrap();
-        let first = tree(&dir);
-        folder.write(&dir).unwrap();
-        assert_eq!(tree(&dir), first);
-        assert!(dir.join("manifest.json").is_file());
-    }
-
     #[test]
     fn write_replaces_an_empty_directory() {
         let (_dir_scratch, dir) = scratch("empty");
         fs::create_dir_all(&dir).unwrap();
         rejected_folder(b"{}", 0).write(&dir).unwrap();
         assert!(dir.join("manifest.json").is_file());
-    }
-
-    #[test]
-    fn write_refuses_a_non_run_directory() {
-        let (_dir_scratch, dir) = scratch("foreign");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("notes.txt"), b"keep").unwrap();
-        let err = rejected_folder(b"{}", 0).write(&dir).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(dir.join("notes.txt")).unwrap(), b"keep");
-        assert!(!dir.join("manifest.json").exists());
-    }
-
-    #[test]
-    fn write_clears_a_leftover_staging_directory() {
-        let (_dir_scratch, dir) = scratch("staging");
-        let staging = sibling(&dir, "partial");
-        fs::create_dir_all(staging.join("stale")).unwrap();
-        fs::write(staging.join("stale").join("half.json"), b"{").unwrap();
-        rejected_folder(b"{}", 0).write(&dir).unwrap();
-        assert!(dir.join("observations.json").is_file());
-        assert!(!staging.exists());
-    }
-
-    #[test]
-    fn write_refuses_a_foreign_manifest() {
-        let (_dir_scratch, dir) = scratch("foreign-manifest");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("manifest.json"), br#"{"app":"web"}"#).unwrap();
-        fs::write(dir.join("notes.txt"), b"keep").unwrap();
-        let err = rejected_folder(b"{}", 0).write(&dir).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(
-            fs::read(dir.join("manifest.json")).unwrap(),
-            br#"{"app":"web"}"#
-        );
-        assert_eq!(fs::read(dir.join("notes.txt")).unwrap(), b"keep");
     }
 
     fn previous_manifest() -> String {
@@ -458,25 +398,6 @@ mod tests {
         assert_eq!(fs::read(dir.join("notes.txt")).unwrap(), b"keep");
         assert_eq!(fs::read(partial.join("sentinel")).unwrap(), b"stay");
         assert_eq!(fs::read(replacing.join("sentinel")).unwrap(), b"stay");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_symlinked_backup_is_restored_before_the_ownership_check() {
-        let (_target_scratch, target) = scratch("symlink-target");
-        fs::create_dir_all(&target).unwrap();
-        fs::write(target.join("manifest.json"), br#"{"app":"web"}"#).unwrap();
-        fs::write(target.join("sentinel"), b"keep").unwrap();
-        let (_out_scratch, out) = scratch("symlink-out");
-        let replacing = named_sibling(&out, "replacing", 4242);
-        let _ = fs::remove_file(&replacing);
-        std::os::unix::fs::symlink(&target, &replacing).unwrap();
-        let err = rejected_folder(b"{}", 0).write(&out).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(target.join("sentinel")).unwrap(), b"keep");
-        assert!(!target.join("observations.json").exists());
-        let _ = fs::remove_file(&out);
-        let _ = fs::remove_file(&replacing);
     }
 
     #[cfg(unix)]

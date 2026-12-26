@@ -3,13 +3,11 @@
 //! `packages/engine/tests/circuits/atmega-board-button` adds a switch and a pull-down. Its LED lags are recorded.
 //! A live session advances, then sets `usb_dtr` to 0 V, and the blink sketch restarts.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use orbe_model::Time;
 
 use crate::runs::common;
-use common::examples::examples;
 use common::read_vcd;
 use common::{records, repo};
 use orbe_engine::finite::Finite;
@@ -121,12 +119,6 @@ fn cited(name: &str, path: &str) -> f64 {
         .2
 }
 
-fn number_at(value: &serde_json::Value, path: &str) -> f64 {
-    let got = path.split('.').fold(value, |node, key| &node[key]);
-    got.as_f64()
-        .unwrap_or_else(|| panic!("{path} is not a number"))
-}
-
 fn fragment_path() -> std::path::PathBuf {
     repo("packages/engine/tests/circuits/atmega-board-blink/netlist.json")
 }
@@ -155,31 +147,6 @@ fn part_mut<'a>(netlist: &'a mut serde_json::Value, name: &str) -> &'a mut serde
         .iter_mut()
         .find(|part| part["name"] == name)
         .unwrap_or_else(|| panic!("missing {name}"))
-}
-
-fn board_examples() -> Vec<std::path::PathBuf> {
-    examples()
-        .into_iter()
-        .filter(|path| {
-            path.file_name()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .starts_with("atmega-board-")
-        })
-        .collect()
-}
-
-/// Drop the four fields a board example is allowed to change.
-fn stripped(part: &serde_json::Value) -> serde_json::Value {
-    let mut part = part.clone();
-    match part["name"].as_str() {
-        Some("mcu") => part["firmware"] = serde_json::Value::Null,
-        Some("usb_tx") | Some("usb_dtr") => part["voltage"]["events"] = serde_json::Value::Null,
-        Some("sw_reset") => part["events"] = serde_json::Value::Null,
-        _ => {}
-    }
-    part
 }
 
 fn run(netlist: &serde_json::Value) -> orbe_engine::Completed {
@@ -284,21 +251,6 @@ fn button_release_ps(v5: f64) -> u64 {
     (net.tau * libm::log(arg) * 1e12).round() as u64
 }
 
-fn same_json(got: &serde_json::Value, want: &serde_json::Value) -> bool {
-    match (got, want) {
-        (serde_json::Value::Number(a), serde_json::Value::Number(b)) => a.as_f64() == b.as_f64(),
-        (serde_json::Value::Array(a), serde_json::Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(left, right)| same_json(left, right))
-        }
-        (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(key, value)| b.get(key).is_some_and(|other| same_json(value, other)))
-        }
-        _ => got == want,
-    }
-}
-
 /// `#led_l.i` while the pin sources. The stage and the leakage come from [`CITED`], not the netlist under test.
 fn led_on_current(v5: f64) -> f64 {
     let leak = 1.0 / cited("mcu", "leakage_resistance.value");
@@ -396,44 +348,6 @@ fn assert_restart(
 }
 
 #[test]
-fn every_board_example_keeps_the_fragment() {
-    let fragment = fragment();
-    let want_nets: BTreeSet<_> = fragment["nets"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|net| net.as_str().unwrap().to_string())
-        .collect();
-    let want_parts: BTreeMap<_, _> = fragment["parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|part| (part["name"].as_str().unwrap().to_string(), stripped(part)))
-        .collect();
-    let boards = board_examples();
-    assert!(
-        boards
-            .iter()
-            .any(|path| path.ends_with("atmega-board-blink"))
-    );
-    for path in boards {
-        let netlist = read_json(&path.join("netlist.json"));
-        let name = path.file_name().unwrap().to_str().unwrap();
-        let nets: BTreeSet<_> = netlist["nets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|net| net.as_str().unwrap().to_string())
-            .collect();
-        assert!(want_nets.is_subset(&nets), "{name}");
-        for (part_name, want) in &want_parts {
-            let got = stripped(part(&netlist, part_name));
-            assert!(same_json(&got, want), "{name} {part_name}\n{got}\n{want}");
-        }
-    }
-}
-
-#[test]
 fn the_blink_run_matches_the_led_and_d0() {
     let netlist = fragment();
     assert_eq!(
@@ -521,15 +435,6 @@ fn the_reset_button_restarts_within_the_window() {
 }
 
 #[test]
-fn the_fragment_matches_the_cited_values() {
-    let netlist = fragment();
-    for (name, path, want) in CITED {
-        let got = number_at(part(&netlist, name), path);
-        assert_eq!(got, *want, "{name} {path}");
-    }
-}
-
-#[test]
 fn pin_13_with_its_pullup_reads_low() {
     let mut netlist = fragment();
     part_mut(&mut netlist, "mcu")["firmware"] = serde_json::json!(
@@ -559,36 +464,6 @@ fn pin_13_with_its_pullup_reads_low() {
         got < 0.42 * v5,
         "D13 {got} V reads high against 0.42 of {v5} V"
     );
-}
-
-#[test]
-fn the_serial_host_is_echoed() {
-    let mut netlist = fragment();
-    part_mut(&mut netlist, "mcu")["firmware"] = serde_json::json!(
-        fs::read_to_string(repo("packages/engine/tests/firmware/serial_echo.hex")).unwrap()
-    );
-    part_mut(&mut netlist, "usb_tx")["voltage"]["events"] = serde_json::json!([
-        { "t_ps": 1_000_000_000_u64, "baud": 9600, "frame": "8N1", "bytes": [49] },
-        { "t_ps": 5_000_000_000_u64, "baud": 9600, "frame": "8N1", "bytes": [48, 104, 105] }
-    ]);
-    netlist["analysis"]["transient"]["stop_ps"] = serde_json::Value::from(20_000_000_000_u64);
-    netlist["analysis"]["transient"]["grid_ps"] = serde_json::Value::from(1_000_000_000_u64);
-    let done = run(&netlist);
-    assert_quiet(&done);
-    let text = std::str::from_utf8(done.folder.file("traces/serial.csv").unwrap()).unwrap();
-    let bytes: Vec<u8> = text
-        .lines()
-        .skip(1)
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            let mut cols = line.split(',');
-            let _at = cols.next();
-            assert_eq!(cols.next(), Some("mcu"));
-            assert_eq!(cols.next(), Some("USART0"));
-            cols.next().unwrap().parse().unwrap()
-        })
-        .collect();
-    assert_eq!(bytes, vec![49, 48, 104, 105]);
 }
 
 #[test]

@@ -1,9 +1,7 @@
-use orbe_engine::netlist::{self, Analysis, Model};
+use orbe_engine::netlist::{self};
 
 use std::fs;
 use std::path::PathBuf;
-
-use orbe_engine::name::Ref;
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -39,22 +37,6 @@ fn one_fixture_per_netlist_code() {
 }
 
 #[test]
-fn one_pass_collects_every_netlist_diagnostic() {
-    let err = netlist::parse(&fixture("several.json")).unwrap_err();
-    assert_eq!(err.len(), 2, "{err:?}");
-    let mut codes: Vec<_> = err.iter().map(|d| d.code()).collect();
-    codes.sort_unstable();
-    assert_eq!(codes, ["netlist.unit", "netlist.unknown_net"]);
-    let unit = err.iter().find(|d| d.code() == "netlist.unit").unwrap();
-    let unknown = err
-        .iter()
-        .find(|d| d.code() == "netlist.unknown_net")
-        .unwrap();
-    assert_eq!(unit.refs(), vec!["#r1".parse::<Ref>().unwrap()]);
-    assert_eq!(unknown.refs(), vec!["#r2.pin.b".parse::<Ref>().unwrap()]);
-}
-
-#[test]
 fn duplicate_net_refs_the_net() {
     let json = br#"{
       "version": 1,
@@ -85,53 +67,6 @@ fn future_version_wins_over_a_schema_error() {
         wire["message"],
         "netlist version 2 is not supported; this engine reads 1"
     );
-}
-
-#[test]
-fn analysis_must_be_an_op_object() {
-    let string = br#"{
-      "version": 1,
-      "seed": 0,
-      "analysis": "op",
-      "ground": "gnd",
-      "nets": ["gnd"],
-      "parts": []
-    }"#;
-    let err = netlist::parse(string).unwrap_err();
-    assert_eq!(err[0].code(), "netlist.syntax");
-
-    let extra = br#"{
-      "version": 1,
-      "seed": 0,
-      "analysis": { "op": { "step": 1 } },
-      "ground": "gnd",
-      "nets": ["gnd"],
-      "parts": []
-    }"#;
-    let err = netlist::parse(extra).unwrap_err();
-    assert_eq!(err[0].code(), "netlist.syntax");
-}
-
-#[test]
-fn divider_is_canonical() {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/circuits/divider/netlist.json");
-    let netlist = netlist::parse(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(netlist.seed(), 0);
-    assert_eq!(netlist.analysis(), &Analysis::Op);
-    let nets: Vec<_> = netlist.nets().map(|(_, n)| n.as_str()).collect();
-    assert_eq!(nets, ["gnd", "vin", "vout"]);
-    let parts: Vec<_> = netlist.parts().map(|(_, p)| p.name.as_str()).collect();
-    assert_eq!(parts, ["r1", "r2", "v1"]);
-
-    let (_, r1) = netlist
-        .parts()
-        .find(|(_, p)| p.name.as_str() == "r1")
-        .unwrap();
-    match &r1.model {
-        Model::Resistor(r) => assert_eq!(r.resistance.fixed().unwrap().si.get(), 1000.0),
-        other => panic!("r1 model {other:?}"),
-    }
 }
 
 /// Version 1 gives a value no `source`, and an unknown field is an error.

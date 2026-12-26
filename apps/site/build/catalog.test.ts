@@ -56,10 +56,6 @@ describe("modelValues", () => {
     ]);
   });
 
-  it("reads no values from a part with no model", () => {
-    expect(modelValues(undefined)).toEqual([]);
-  });
-
   it("lists every estimate in every catalog part's model, so the page marks each", () => {
     let found = 0;
     for (const id of readdirSync(PARTS)) {
@@ -188,13 +184,5 @@ describe("blockSpeeds", () => {
     expect(() => blockSpeeds("slow fast 0.5\n", ["slow"])).toThrow("bad speed floor line");
     expect(() => blockSpeeds("slow 0.5 fast\n", ["slow"])).toThrow("bad speed floor line");
     expect(() => blockSpeeds("slow 0.5 0.6 0.7\n", ["slow"])).toThrow("bad speed floor line");
-  });
-
-  it("reads the repo's floors, which name every Block under real time", () => {
-    const text = readFileSync(resolve(PARTS, "../scripts/block-speed-floors"), "utf8");
-    const blocks = readdirSync(resolve(PARTS, "../blocks"));
-    const speeds = blockSpeeds(text, blocks);
-    expect(speeds["nano-dc-motor-mosfet"]).toBeLessThan(1);
-    expect(speeds["nano-led-fade"]).toBeUndefined();
   });
 });

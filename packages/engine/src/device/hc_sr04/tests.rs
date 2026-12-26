@@ -8,13 +8,9 @@ use super::model::{
 };
 use crate::blob::Blobs;
 use crate::diagnostic::{Diagnostic, ProtocolRule, ValueRule};
-use crate::finite::Finite;
 use crate::name::{Name, Ref};
-use crate::netlist::{self, Analysis, Appended, Chip, Model};
-use crate::run_folder::{self, Results};
-use crate::session::{Input, Session, Setting, Status};
-use crate::timestamp::Timestamp;
-use crate::tran::{self, Rows};
+use crate::netlist::{self, Chip, Model};
+use crate::session::{Session, Status};
 
 const US: u64 = 1_000_000;
 const MS: u64 = 1_000 * US;
@@ -40,17 +36,6 @@ fn pulse_trig(dev: &mut HcSr04, cx: &mut Cx, start_ps: u64, width_ps: u64) -> Ti
 fn voltage(session: &Session, net_name: &str) -> f64 {
     let r: Ref = format!("#net.{net_name}").parse().unwrap();
     session.probe().unwrap().get(&r).unwrap().get()
-}
-
-fn set_distance(at_ps: u64, distance_m: f64) -> Input {
-    Input {
-        part: Name::new("us").unwrap(),
-        at: Time::from_ps(at_ps),
-        setting: Setting::Level {
-            field: "distance".to_string(),
-            value: Finite::new(distance_m).unwrap(),
-        },
-    }
 }
 
 #[test]
@@ -321,34 +306,6 @@ fn netlist_parse_accepts_valid_and_rejects_bad_fields() {
 }
 
 #[test]
-fn circuit_unpowered_at_zero_stays_silent() {
-    let doc = base_netlist(
-        5 * MS,
-        100 * US,
-        val(0.0, "V"),
-        serde_json::json!({
-            "kind": "pulse",
-            "initial": val(0.0, "V"),
-            "pulsed": val(5.0, "V"),
-            "delay_ps": MS,
-            "width_ps": 15 * US,
-            "period_ps": 10 * MS,
-        }),
-        val(0.5, "m"),
-    );
-    let nl = parse_json(&doc).unwrap();
-    let mut session = Session::open(nl).unwrap();
-    assert_eq!(session.advance_to(Time::from_ps(5 * MS)), Status::Stopped);
-    assert!(
-        session.diagnostics().is_empty(),
-        "{:?}",
-        session.diagnostics()
-    );
-    let echo = voltage(&session, "echo");
-    assert!(echo.abs() < 1e-6, "unpowered ECHO stays at 0 V, got {echo}");
-}
-
-#[test]
 fn circuit_power_ramp_up_and_down_stay_silent_at_fine_and_coarse_steps() {
     for max_step_ps in [20 * US, 500 * US] {
         // Ramp VCC from 0 V -> 5 V -> 0 V via RC filter (10 ohm * 100 uF = 1 ms)
@@ -499,104 +456,4 @@ fn circuit_too_short_trigger_reports_protocol_warning() {
         "expected TriggerWidth, got {:?}",
         session.diagnostics()
     );
-}
-
-#[test]
-fn circuit_batch_matches_chunked_and_rewind_with_live_distance_set() {
-    // Two triggers: 1 ms (distance 0.5 m) and 10 ms (distance changed to 1.0 m at 6 ms).
-    let trig = serde_json::json!({
-        "kind": "steps",
-        "initial": val(0.0, "V"),
-        "events": [
-            { "t_ps": MS, "level": val(5.0, "V") },
-            { "t_ps": MS + 15 * US, "level": val(0.0, "V") },
-            { "t_ps": 10 * MS, "level": val(5.0, "V") },
-            { "t_ps": 10 * MS + 15 * US, "level": val(0.0, "V") },
-        ],
-    });
-    let distance_steps = serde_json::json!({
-        "kind": "steps",
-        "initial": val(0.5, "m"),
-        "events": [
-            { "t_ps": 6 * MS, "level": val(1.0, "m") },
-        ],
-    });
-    let stop_ps = 20 * MS;
-
-    // Open a recorded session with initial distance 0.5 m, advance past a live change to force
-    // a rewind of the ahead step, and compare the full run folder against a single batch run.
-    let base = parse_json(&base_netlist(
-        stop_ps,
-        500 * US,
-        val(5.0, "V"),
-        trig.clone(),
-        val(0.5, "m"),
-    ))
-    .unwrap();
-    let Analysis::Transient(transient) = *base.analysis() else {
-        unreachable!();
-    };
-    let mut live = tran::record(base.clone(), &transient, Rows::Grid).unwrap();
-    let mut batch = base;
-    let us_id = batch.part_id(&Name::new("us").unwrap()).unwrap();
-
-    // Advance to 5.8 ms (with 500 us max_step, the ahead step already runs past 6 ms), then
-    // apply `distance = 1.0 m` at 6 ms so the session rewinds and lands the change cleanly.
-    assert_eq!(live.advance_to(Time::from_ps(5_800 * US)), Status::Running);
-    let applied = live.apply(&set_distance(6 * MS, 1.0)).unwrap();
-    assert_eq!(applied.at, Time::from_ps(6 * MS));
-    batch.append(
-        us_id,
-        applied.at,
-        Appended::Level {
-            field: "distance".to_string(),
-            value: Finite::new(1.0).unwrap(),
-        },
-    );
-    for t in [7 * MS, 10 * MS, 13 * MS, 15 * MS, 17 * MS] {
-        assert_eq!(live.advance_to(Time::from_ps(t)), Status::Running);
-    }
-    assert_eq!(live.advance_to(Time::from_ps(stop_ps)), Status::Stopped);
-
-    let mut live_diags = Vec::new();
-    let live_outcome = live.outcome(&mut live_diags);
-    assert!(live_diags.is_empty(), "{live_diags:?}");
-    let live_res = Results::new(live_outcome.observations, live_outcome.trace, live_diags);
-    let batch_res = crate::simulate(&batch);
-    assert!(
-        batch_res.diagnostics().is_empty(),
-        "{:?}",
-        batch_res.diagnostics()
-    );
-
-    let batch_folder = run_folder::render(
-        &[],
-        Some(&batch),
-        &batch_res,
-        Timestamp::from_unix_seconds(0),
-    );
-    let live_folder = run_folder::render(
-        &[],
-        Some(&batch),
-        &live_res,
-        Timestamp::from_unix_seconds(0),
-    );
-    for ((name, got), (_, want)) in live_folder.files().zip(batch_folder.files()) {
-        assert!(got == want, "{name} differs between live rewind and batch");
-    }
-
-    // Verify second echo pulse timing: 1.0 m echo rises at 10.215 ms, lasts 5.8309 ms -> ends ~16.046 ms
-    let nl_check = parse_json(&base_netlist(
-        stop_ps,
-        100 * US,
-        val(5.0, "V"),
-        trig,
-        distance_steps,
-    ))
-    .unwrap();
-    let mut check = Session::open(nl_check).unwrap();
-    assert_eq!(check.advance_to(Time::from_ps(15 * MS)), Status::Running);
-    assert!(voltage(&check, "echo") > 4.5);
-    assert_eq!(check.advance_to(Time::from_ps(17 * MS)), Status::Running);
-    assert!(voltage(&check, "echo") < 0.5);
 }

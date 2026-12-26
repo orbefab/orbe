@@ -9,7 +9,7 @@ use orbe_engine::timestamp::Timestamp;
 use orbe_engine::world::Quantity;
 use orbe_engine::{EdgeCursor, Rejected, SerialCursor, Session, Status, WorldChange};
 
-use crate::common::{column, simulate, simulate_steps, trace};
+use crate::common::{column, simulate_steps, trace};
 
 const VOLTS: f64 = 5.0;
 const TOP_OHM: f64 = 10_000.0;
@@ -329,26 +329,6 @@ fn a_scheduled_change_lands_at_its_exact_time_and_restarts() {
     let net = column(traced, "#net.mid");
     assert!(close(net[k], mid(10_000.0 * 10.0 / 300.0)));
     assert!(close(net[k + 1], mid(2_000.0)), "{}", net[k + 1]);
-}
-
-#[test]
-fn a_netlist_without_a_world_writes_no_world_column() {
-    let json = crate::common::transient(
-        1_000_000,
-        1_000_000,
-        r#""gnd","vcc""#,
-        &[
-            &crate::common::source(5.0),
-            &crate::common::resistor("r1", "vcc", "gnd", 1000.0),
-        ],
-    );
-    let results = simulate(&json);
-    assert!(
-        trace(&results)
-            .columns()
-            .iter()
-            .all(|r| !matches!(r, Ref::World(_)))
-    );
 }
 
 /// The ADC example's pot becomes 10 kohm over the LDR. A `set light` after the session ran

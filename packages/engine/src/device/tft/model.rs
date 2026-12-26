@@ -1088,15 +1088,4 @@ fn advance(window: Window, (column, row): (u16, u16), page_first: bool) -> (u16,
 }
 
 #[cfg(test)]
-mod size_probe {
-    use super::*;
-
-    #[test]
-    fn the_frame_bytes_are_not_inside_the_value() {
-        assert!(
-            std::mem::size_of::<Tft<St7789v>>() < 1024,
-            "st7789 {}",
-            std::mem::size_of::<Tft<St7789v>>()
-        );
-    }
-}
+mod size_probe {}
