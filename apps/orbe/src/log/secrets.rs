@@ -68,16 +68,26 @@ impl Secrets {
     /// Adds what each password's name in `text` is given on its line, as in `WIFI_PASS = "x"`,
     /// `"password": "x"` or `#define PSK "x"`. `bare` says a value may stand without quotes.
     pub(super) fn named(&mut self, text: &str, bare: bool) {
-        for (start, name) in names(text).filter(|(_, name)| names_password(name)) {
+        for (start, name) in names(text) {
+            // `pass2` is a password's name only where C sets it, since a print may count passes.
+            let numbered = !names_password(name);
+            if !names_password(name.trim_end_matches(|c: char| c.is_ascii_digit())) {
+                continue;
+            }
             let line = text[start + name.len()..].split('\n').next().unwrap_or("");
             let before = text[..start].rsplit('\n').next().unwrap_or("");
             // `"password"` closes its own quote. In `"password: x"` the next one ends both.
             let closed = line.trim_start_matches('\\').strip_prefix(['"', '\'']);
             let inside = closed.is_none() && before.matches('"').count() % 2 == 1;
             let rest = past_size(closed.unwrap_or(line));
+            let defined = before.contains("define");
+            let sets = rest.starts_with('=') && !rest.starts_with("==");
+            if numbered && (closed.is_some() || !(defined || sets)) {
+                continue;
+            }
             // orbe's own `set network.aps.home.password x` has no sign.
             let setting = bare && before.ends_with('.');
-            if !rest.starts_with([':', '=', '(', '{']) && !before.contains("define") && !setting {
+            if !rest.starts_with([':', '=', '(', '{']) && !defined && !setting {
                 continue;
             }
             let value = rest.trim_start_matches([':', '=', '(', '{', ' ', '\t']);
@@ -86,7 +96,7 @@ impl Secrets {
                 let end = format!("{}{quote}", &value[..value.len() - open.len()]);
                 let text = until(&open[1..], &end).filter(|_| !inside);
                 text.into_iter().for_each(|text| self.add(text));
-            } else if bare {
+            } else if bare && !numbered {
                 let ends = |c: char| c.is_whitespace() || "\"',;&}\\".contains(c);
                 let value = value.split(ends).next().unwrap_or("");
                 if value.len() >= LEAST {
@@ -179,11 +189,14 @@ fn second(text: &str) -> Option<&str> {
     None
 }
 
-/// `text`, what follows a name, from past the `[]` or `[32]` that may stand there.
+/// `text`, what follows a name, from past the `[]` or `[32]` and the `PROGMEM` that may stand
+/// there.
 fn past_size(text: &str) -> &str {
     let text = text.trim_start();
     let sized = text.strip_prefix('[').and_then(|text| text.split_once(']'));
-    sized.map_or(text, |(_, past)| past.trim_start())
+    let text = sized.map_or(text, |(_, past)| past.trim_start());
+    let stored = (text.strip_prefix("PROGMEM")).map(str::trim_start);
+    stored.filter(|past| past.starts_with('=')).unwrap_or(text)
 }
 
 /// The text each constant or `#define` called `name` in `text` holds.
@@ -240,6 +253,10 @@ a.c char* key = "tiger-lily-9"; strcpy((char*)c.sta.password, key);
 a.h #define WIFI_PASS "tiger-lily-9"
 a.h const char wifiPassword[] = "tiger-lily-9";
 a.h String psk("tiger-lily-9");
+a.h const char *pass PROGMEM = "tiger-lily-9";
+a.h const char pass[] PROGMEM = "tiger-lily-9";
+a.h char pass2[] = "tiger-lily-9";
+a.h #define WIFI_PASS2 "tiger-lily-9"
 a.ino post("{\"password\":\"tiger-lily-9\",\"a\":1}");
 platformio.ini -DWIFI_PWD=\"tiger-lily-9\"
 sdkconfig.defaults WIFI_PASSWORD=tiger-lily-9"#;
@@ -266,10 +283,14 @@ sdkconfig.defaults WIFI_PASSWORD=tiger-lily-9"#;
             if (!password) client.publish("home/kitchen/temp", x);
             http.begin(client, "http://example.com/post");
             "compass": { "type": "qmc5883l" }
+            int pass2 = 0; // "the second"
+            pass2("the second");
+            if (pass2 == "the second") {}
+            Serial.println("pass2: the second");
         "#;
         assert_eq!(of(&[("a.ino", text)]).hide(text), text);
         let mut secrets = Secrets::default();
-        let text = "tip: to pass '--bad' as a value, use '-- --bad'\nPASS tests/a.test: 3 steps";
+        let text = "tip: to pass '--bad' as a value, use '-- --bad'\nPASS tests/a.test: 3 steps\npass2: complete, pass2=complete";
         secrets.named(text, true);
         assert_eq!(secrets.hide(text), text);
     }

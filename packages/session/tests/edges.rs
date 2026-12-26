@@ -291,7 +291,7 @@ fn an_i2c_bus_counts_once_its_hardware_runs() {
         open_with("nano-oled", |text| text, &[("build/hello.ino.hex", &blink)]);
     assert!(
         opened.contains(
-            "1 thing not checked in this scene once a bus runs as records; `orbe sheet --only bench` lists it"
+            "1 thing not checked in this scene once the sketch sends data over a bus; `orbe sheet --only bench` lists it"
         ),
         "{opened}"
     );

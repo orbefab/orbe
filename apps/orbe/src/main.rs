@@ -115,12 +115,12 @@ enum Command {
     },
     /// Prints each net with its scene pins, and a breadboard strip as a range. A net with no DC
     /// path to ground is floating, except a board net lint leaves quiet, and a pin on no net is
-    /// not connected. `orbe nets <net>` prints one net, named or by a pin on it.
+    /// not connected. `orbe nets <net>` prints one net, named or by a pin on it, and takes more
+    /// than one.
     #[command(display_order = 3)]
     Nets {
-        /// The scene file, such as scene.jsonc, and a net or a pin on it, such as `nano.D13`.
+        /// The scene file, such as scene.jsonc, and nets or pins on them, such as `nano.D13`.
         /// scene.jsonc when no scene is named.
-        #[arg(num_args = 0..=2)]
         words: Vec<String>,
         /// Add the pins inside boards and modules, and the nets only they share.
         #[arg(long)]
@@ -586,8 +586,8 @@ fn run() -> ExitCode {
             Command::Check { scene, json } => check(&scene_or_default(scene), json),
             Command::Lint { scene, json } => lint(&scene_or_default(scene), json),
             Command::Nets { words, all, json } => {
-                let (scene, net) = scene_and_net(words);
-                nets(&scene_or_default(scene), net.as_deref(), all, json)
+                let (scene, only) = scene_and_nets(words);
+                nets(&scene_or_default(scene), &only, all, json)
             }
             Command::Facts { scene, out, json } => {
                 facts::facts(&scene_or_default(scene), out.as_deref(), json)
@@ -1868,17 +1868,17 @@ fn check_count(netlist: &orbe_scene::Netlist) -> CheckCount {
 }
 
 /// `orbe nets`' words: a word that ends in `.jsonc` or names a file is the scene, and the
-/// other is a net.
-fn scene_and_net(words: Vec<String>) -> (Option<PathBuf>, Option<String>) {
-    let (mut scene, mut net) = (None, None);
+/// others are nets.
+fn scene_and_nets(words: Vec<String>) -> (Option<PathBuf>, Vec<String>) {
+    let (mut scene, mut nets) = (None, Vec::new());
     for word in words {
         if scene.is_none() && (word.ends_with(".jsonc") || Path::new(&word).is_file()) {
             scene = Some(PathBuf::from(word));
         } else {
-            net = Some(word);
+            nets.push(word);
         }
     }
-    (scene, net)
+    (scene, nets)
 }
 
 /// Whether `pin`, such as `nano.mcu.PB5`, sits on a part inside a board or a module.
@@ -1925,7 +1925,7 @@ fn pins_text(pins: &[String], holes: &BTreeSet<String>) -> Vec<String> {
     ranges
 }
 
-fn nets(scene: &Path, only: Option<&str>, all: bool, json: bool) -> ExitCode {
+fn nets(scene: &Path, words: &[String], all: bool, json: bool) -> ExitCode {
     if let Some(exit) = no_scene(scene, json) {
         return exit;
     }
@@ -1953,44 +1953,40 @@ fn nets(scene: &Path, only: Option<&str>, all: bool, json: bool) -> ExitCode {
             }
         }
     }
-    let only = match only {
-        None => None,
-        Some(word) => {
-            let word = word.trim_start_matches('@');
-            let found = netlist.nets.iter().find(|name| *name == word).or_else(|| {
-                pins_of
-                    .iter()
-                    .find(|(_, pins)| pins.iter().any(|pin| pin == word))
-                    .map(|(name, _)| name)
-            });
-            match found {
-                Some(name) => Some(name.clone()),
-                None => {
-                    let message = format!(
-                        "no net or pin on a net named `{word}` in {}",
-                        scene.display()
-                    );
-                    let hint = "`orbe nets` lists each net with its pins";
-                    if json {
-                        print_json(&json!({
-                            "ok": false,
-                            "error": { "code": "unknown_ref", "message": message, "hint": hint },
-                        }));
-                    } else {
-                        eprintln!("error[unknown_ref]: {message}\n  hint: {hint}");
-                    }
-                    return ExitCode::from(FAILED);
-                }
+    let mut only = BTreeSet::new();
+    for word in words {
+        let word = word.trim_start_matches('@');
+        let found = netlist.nets.iter().find(|name| *name == word).or_else(|| {
+            pins_of
+                .iter()
+                .find(|(_, pins)| pins.iter().any(|pin| pin == word))
+                .map(|(name, _)| name)
+        });
+        let Some(name) = found else {
+            let message = format!(
+                "no net or pin on a net named `{word}` in {}",
+                scene.display()
+            );
+            let hint = "`orbe nets` lists each net with its pins";
+            if json {
+                print_json(&json!({
+                    "ok": false,
+                    "error": { "code": "unknown_ref", "message": message, "hint": hint },
+                }));
+            } else {
+                eprintln!("error[unknown_ref]: {message}\n  hint: {hint}");
             }
-        }
-    };
-    // One net prints whole, the pins inside boards too.
-    let all = all || only.is_some();
+            return ExitCode::from(FAILED);
+        };
+        only.insert(name.clone());
+    }
+    // A net that is asked for prints whole, the pins inside boards too.
+    let all = all || !only.is_empty();
     let mut hidden = 0;
     let rows: Vec<_> = netlist
         .nets
         .iter()
-        .filter(|name| only.as_ref().is_none_or(|one| one == *name))
+        .filter(|name| only.is_empty() || only.contains(*name))
         .filter_map(|name| {
             let mut pins = pins_of.remove(name).unwrap_or_default();
             if !all {
@@ -2004,7 +2000,7 @@ fn nets(scene: &Path, only: Option<&str>, all: bool, json: bool) -> ExitCode {
             Some((name.clone(), pins_text(&pins, &holes), floating))
         })
         .collect();
-    if only.is_some() {
+    if !only.is_empty() {
         unconnected.clear();
     } else if !all {
         unconnected.retain(|pin| !inside(pin));

@@ -3129,11 +3129,11 @@ fn open_not_checked_line(count: usize, once_records: usize) -> Option<String> {
         (0, 0) => return None,
         (n, 0) => format!("{} not checked in this scene", things(n)),
         (0, m) => format!(
-            "{} not checked in this scene once a bus runs as records",
+            "{} not checked in this scene once the sketch sends data over a bus",
             things(m)
         ),
         (n, m) => format!(
-            "{} not checked in this scene, and {m} more once a bus runs as records",
+            "{} not checked in this scene, and {m} more once the sketch sends data over a bus",
             things(n)
         ),
     };
