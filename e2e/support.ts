@@ -220,6 +220,7 @@ export function canvasColours(page: Page, points: readonly { x: number; y: numbe
           2,
           { getState: get },
         );
+        state.invalidate();
         setTimeout(() => reject(new Error("the page drew no frame")), 10_000);
       }),
     points,
@@ -646,6 +647,7 @@ export async function renderAgainstPage(page: Page, orbe: (...args: string[]) =>
           2,
           { getState: window.orbeViewer.get },
         );
+        state.invalidate();
         setTimeout(() => reject(new Error("the page drew no frame")), 10_000);
       }),
     [png, CELL] as const,

@@ -20,6 +20,61 @@ export function wrapAngle(radians: number): number {
 /** Scratch for a turn joint's pose, so a frame allocates nothing. */
 const turned = new Quaternion();
 
+/** What a frame carries that the scene does not show: the time, what the cards read, and the LED
+ * currents and screens, which {@link changes} compares with what is drawn. */
+const UNDRAWN: ReadonlySet<string> = new Set<keyof FrameMessage>([
+  "seq",
+  "t_ps",
+  "ratio",
+  "pins",
+  "world",
+  "serial",
+  "network",
+  "diagnostics",
+  "warning",
+  "fault",
+  "led_a",
+  "screens",
+]);
+
+/** While a session plays, an LED's light must move by this share of itself, or this much of its
+ * full light when it is dark, to draw again. Either is under one of a screen's 255 levels. */
+const LIGHT_SHARE = 1 / 256;
+const LIGHT_LEAST = 1 / 1024;
+
+/** Whether two glasses show the same. A sketch that writes the same text again and again sends the
+ * same glass each time. */
+function sameGlass(a: ScreenImage, b: ScreenImage | undefined): boolean {
+  return a === b || (b !== undefined && (Object.keys(a) as (keyof ScreenImage)[]).every((key) => a[key] === b[key]));
+}
+
+/** Whether `poseFrame` with `live` would show something else than the picture, which it last posed
+ * from `drawn`. A field a frame gains counts until {@link UNDRAWN} names it. A session that stands
+ * still shows its LEDs' exact light. */
+export function changes(
+  built: DrawnScene,
+  drawn: FrameMessage | null,
+  live: FrameMessage | null,
+  peaks: readonly number[],
+  screens: readonly (ScreenImage | undefined)[]
+): boolean {
+  if (drawn !== live) {
+    if (drawn === null || live === null) return true;
+    for (const key of new Set([...Object.keys(drawn), ...Object.keys(live)]) as Set<keyof FrameMessage>) {
+      if (!UNDRAWN.has(key) && JSON.stringify(drawn[key]) !== JSON.stringify(live[key])) return true;
+    }
+  }
+  if (built.screens.some(({ channel, shown }) => screens[channel] !== undefined && !sameGlass(screens[channel], shown))) return true;
+  return built.glows.some(({ by, material }) => {
+    if (by.kind !== "current") return false;
+    const now = material.emissiveIntensity;
+    const amps = live?.led_a[by.channel] ?? 0;
+    const least = live?.state === "playing" ? Math.max(LIGHT_LEAST, now * LIGHT_SHARE) : 0;
+    // The peak holds the drawn light until the next draw, so an LED that went out counts by its own.
+    return [amps, shownCurrent(amps, peaks[by.channel] ?? 0)].some((next) => Math.abs(glowIntensity(next, by.full) - now) > least);
+  });
+}
+
 /** Poses `built` as `live` shows it, or at rest when `live` is null. `peaks` is each LED
  * channel's brightest current since the previous drawn frame, and is reset to `live`'s. `screens`
  * is each screen's last glass, per `channels.screens`. */
