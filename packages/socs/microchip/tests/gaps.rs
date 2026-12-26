@@ -296,6 +296,29 @@ fn twi_slave_is_refused_and_a_master_is_quiet() {
     quiet.extend(sts(16, TWCR));
     quiet.push(spin());
     assert_eq!(refused(&quiet), None);
+    // Wire's reset after a timeout loads TWAR, turns the TWI off and on, and stores the byte
+    // back, which stays quiet. Any other store is refused: with no load of its own, with the
+    // TWI on ever since the load or off at it, or of another address.
+    let load = lds(17, TWAR).to_vec();
+    let twcr = |value| [vec![ldi(16, value)], sts(16, TWCR).to_vec()].concat();
+    let off_on = [twcr(0x00), twcr(0x45)].concat();
+    let restore = [load.clone(), off_on.clone(), sts(17, TWAR).to_vec()].concat();
+    let begin = |address: u16| [vec![ldi(16, address << 1)], sts(16, TWAR).to_vec()].concat();
+    let after_twcr = |rest: &[Vec<u16>]| {
+        let mut words = vec![ldi(16, 0x45)];
+        words.extend(sts(16, TWCR));
+        words.extend(rest.concat());
+        words.push(spin());
+        refused(&words)
+    };
+    let slave = Some(setting("TWI", "slave"));
+    assert_eq!(after_twcr(&[restore.clone(), restore.clone()]), None);
+    assert_eq!(after_twcr(&[begin(127)]), slave);
+    assert_eq!(after_twcr(&[restore, off_on.clone(), begin(127)]), slave);
+    assert_eq!(after_twcr(&[load.clone(), off_on, begin(8)]), slave);
+    assert_eq!(after_twcr(&[load.clone(), twcr(0x45), begin(127)]), slave);
+    let off_at_load = [twcr(0x00), load, twcr(0x45)].concat();
+    assert_eq!(after_twcr(&[off_at_load, begin(127)]), slave);
     // Writing TWAR or TWAMR without TWEA | TWEN stays quiet.
     assert_eq!(refused(&store(TWAR, 0x84)), None);
     assert_eq!(refused(&store(TWAMR, 0x04)), None);

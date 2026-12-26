@@ -691,3 +691,80 @@ fn an_open_pin_that_is_no_supply_is_a_lint_alone() {
         lint.stdout
     );
 }
+
+/// Two USB cables on one 5V, in one board or in two joined there, are refused before a run, as
+/// no solve shares a load between them. What runs nothing still reads the scene. One cable runs,
+/// and so does a battery beside it, whose resistance does.
+#[test]
+fn two_usb_cables_on_one_5v_are_refused_by_name() {
+    const CABLE: &str = r#""usb2": { "type": "usb-cable-micro-b" }"#;
+    const BOARD: &str = r#"{ "type": "esp32s3-devkitc-1", "app": "build/button.ino.bin", "partitions": "build/button.ino.partitions.bin" }"#;
+    let said = "error[scene.two_supplies]: `usb` and `usb2` both power `board.5V`\n";
+    let hint = "  hint: orbe runs with one of them, so remove the other\n";
+    let cases = [
+        (String::new(), "", "", None),
+        (
+            format!(", {CABLE}"),
+            r#", "usb2": { "mate": "board.j4" }"#,
+            "",
+            Some(said),
+        ),
+        (
+            format!(r#", "board2": {BOARD}, {CABLE}"#),
+            r#", "board2": { "at": [0, 80, 0] }, "usb2": { "mate": "board2.j2" }"#,
+            r#"["board2.5V", "board.5V"], ["board2.GND", "board.GND"]"#,
+            Some(said),
+        ),
+        (
+            r#", "bat": { "type": "battery-aa-4x" }"#.to_string(),
+            "",
+            r#"["bat.pos", "board.5V"], ["bat.neg", "board.GND"]"#,
+            None,
+        ),
+    ];
+    let dir = block("devkitc-button-led", &[]);
+    fs::write(dir.path().join("tests/a.test"), "open\nstep 1ms\n").unwrap();
+    for (parts, layout, wires, refused) in cases {
+        let scene = format!(
+            r#"{{ "format": 4, "parts": {{ "board": {BOARD}, "usb": {{ "type": "usb-cable-micro-b" }}{parts} }}, "nets": {{ "GND": "board.GND" }}, "layout": {{ "board": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "board.j2" }}{layout} }}, "wires": [{wires}] }}"#
+        );
+        fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
+        let check = orbe(dir.path(), &["check", "scene.jsonc"]);
+        let test = orbe(dir.path(), &["test", "-v"]);
+        if let Some(said) = refused {
+            assert_eq!((check.code, test.code), (1, 1));
+            let whole = format!("{said}{hint}");
+            assert!(check.stdout.contains(&whole), "{}", check.stdout);
+            assert!(test.stdout.contains(said), "{}", test.stdout);
+            for command in ["lint", "facts", "sheet", "draw", "nets"] {
+                let mut args = vec![command, "scene.jsonc"];
+                if command == "draw" {
+                    args.extend(["--out", "a.png"]);
+                }
+                let read = orbe(dir.path(), &args);
+                assert_eq!(read.code, 0, "{command}: {}{}", read.stdout, read.stderr);
+            }
+        } else {
+            assert_eq!(check.code, 0, "{}", check.stdout);
+            assert!(test.stdout.contains("t=1ms (from 0s)"), "{}", test.stdout);
+        }
+    }
+
+    // Two supplies inside one part each go by their own name.
+    let supply = |name: &str| {
+        format!(
+            r#""{name}": {{ "kind": "voltage_source", "pins": {{ "p": "pos", "n": "neg" }}, "voltage": {{ "kind": "steps", "initial": {}, "events": [] }} }}"#,
+            r#"{ "value": 5.0, "unit": "V", "source": "user" }"#
+        )
+    };
+    let pair = format!(
+        r#"{{ "format": 1, "pins": {{ "pos": [1], "neg": [2] }}, "model": {{ {}, {} }} }}"#,
+        supply("main"),
+        supply("spare")
+    );
+    let files = [("pair", pair.as_str())];
+    let dir = bench(r#""a": { "type": "./pair" }"#, "", "a.neg", &files);
+    let check = orbe(dir.path(), &["check", "scene.jsonc"]);
+    let both = "error[scene.two_supplies]: `a.main` and `a.spare` both power `a.pos`\n";
+    assert!(check.stdout.contains(both), "{}", check.stdout);
+}
