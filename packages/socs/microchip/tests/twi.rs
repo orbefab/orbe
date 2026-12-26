@@ -9,6 +9,7 @@ use orbe_microchip::{Cpu, FuseBytes, I2cNote, Level, Port, ResetKind, test_hooks
 
 use crate::common;
 use crate::common::i2c::{Edge, Line, Peer, SCL, SDA};
+use crate::common::{ldi, spin, sts};
 
 const TWBR: u16 = 0x00B8;
 const TWSR: u16 = 0x00B9;
@@ -21,6 +22,7 @@ const PORTC: u16 = 0x0028;
 const MCUCR: u16 = 0x0055;
 const SMCR: u16 = 0x0053;
 const PRR: u16 = 0x0064;
+const CLKPR: u16 = 0x0061;
 const DIDR0: u16 = 0x007E;
 const PINC: u16 = 0x0026;
 
@@ -680,6 +682,33 @@ fn didr0_leaves_the_twi_on_the_bus() {
             assert_eq!(pins, 0, "PINC reads 0 with the buffer off");
         }
     }
+}
+
+/// §9.12.2. Each new `CLKPS` starts a division, and the TWI's next phase still follows the one
+/// that ended several divisions before.
+#[test]
+fn a_phase_follows_one_from_three_divisions_before() {
+    let mut cpu = bare();
+    let mut words = vec![];
+    for (addr, value) in [(PORTC, 0x30), (TWBR, 12), (TWCR, TWINT | TWSTA | TWEN)] {
+        words.push(ldi(16, u16::from(value)));
+        words.extend(sts(16, addr));
+    }
+    words.extend([0; 60]);
+    for clkps in [1, 2, 1] {
+        words.push(ldi(16, 0x80));
+        words.push(ldi(17, clkps));
+        words.extend(sts(16, CLKPR));
+        words.extend(sts(17, CLKPR));
+    }
+    for (addr, value) in [(TWDR, 8 << 1), (TWCR, TWINT | TWEN)] {
+        words.push(ldi(16, u16::from(value)));
+        words.extend(sts(16, addr));
+    }
+    words.push(spin());
+    cpu.load_words(&words);
+    cpu.run_until(1000);
+    assert_eq!(status(&cpu), 0x20);
 }
 
 const WDTCSR: u16 = 0x0060;
