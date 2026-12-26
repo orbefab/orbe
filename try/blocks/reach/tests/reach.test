@@ -1,0 +1,8 @@
+open
+step --until serial contains "99." --timeout 2s
+set @us.distance 0.15
+step --until serial contains "14.9" --timeout 1s
+set @us.distance 0.06
+step 200ms
+expect @stop lit
+expect no diagnostics

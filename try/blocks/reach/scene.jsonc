@@ -1,0 +1,52 @@
+// A distance bar on a Nano. The HC-SR04 stands in row j, turned half a turn, so it looks out over
+// the back edge: VCC in j27, TRIG in j26, ECHO in j25 and GND in j24. Two buttons straddle the
+// channel in front of it, and the knob stands in row c. The NeoPixel stick lies on the bench.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/reach.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "us": { "type": "hc-sr04", "distance": 1 },
+    "freeze": { "type": "tactile-switch-6mm" },
+    "colour": { "type": "tactile-switch-6mm" },
+    "knob": { "type": "potentiometer-wh148", "resistance": "10k", "position": 0.5 },
+    "stick": { "type": "neopixel-stick-8" },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "stop": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "us": { "on": { "VCC": "bb.j27" }, "rotate": [0, 0, 180] },
+    "freeze": { "on": { "a": "bb.f19" }, "rotate": [0, 0, 90] }, // a in column 19, b in 17
+    "colour": { "on": { "a": "bb.f23" }, "rotate": [0, 0, 90] }, // a in column 23, b in 21
+    "knob": { "on": { "a": "bb.c25" } }, // wiper in c27, b in c29
+    "r1": { "on": { "a": "bb.c16" } }, // b in c20
+    "stop": { "on": { "anode": "bb.b20" } }, // cathode in b21, the ground of `colour`
+    "stick": { "at": [-8, -48, 0] },
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
+    ["bb.W9", "bb.Y9", { "color": "#d12b2b" }], // + rail across
+    ["bb.j12", "bb.Z11", { "color": "#161616" }], // GND to the back - rail
+    ["bb.Y14", "bb.i27", { "color": "#d12b2b" }], // us.VCC
+    ["bb.Z13", "bb.i24", { "color": "#161616" }], // us.GND
+    ["bb.j4", "bb.i26", { "color": "#e07b24" }], // D9 to TRIG
+    ["bb.j3", "bb.i25", { "color": "#2563eb" }], // D10 to ECHO
+    ["bb.i11", "bb.g17", { "color": "#2e8b57" }], // D2 to freeze.b
+    ["bb.a19", "bb.X19", { "color": "#161616" }], // freeze.a
+    ["bb.i10", "bb.g23", { "color": "#8b5cf6" }], // D3 to colour.a
+    ["bb.a21", "bb.X21", { "color": "#161616" }], // colour.b and stop.cathode
+    ["bb.b1", "bb.b16", { "color": "#e07b24" }], // D13 to r1
+    ["bb.a25", "bb.X25", { "color": "#161616" }], // knob.a
+    ["bb.b4", "bb.b27", { "color": "#2e8b57" }], // A0 to the wiper
+    ["bb.a29", "bb.W29", { "color": "#d12b2b" }], // knob.b
+    ["bb.X2", "stick.GND", { "color": "#161616" }],
+    ["bb.W2", "stick.5V", { "color": "#d12b2b" }],
+    ["bb.a6", "stick.DIN", { "color": "#2563eb" }], // A2
+  ],
+}

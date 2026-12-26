@@ -1,0 +1,4 @@
+open
+set @us.distance 0.06
+step 300ms
+expect @stop lit

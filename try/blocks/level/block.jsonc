@@ -1,0 +1,11 @@
+// A build for trying the tilt by hand. It is not in the catalog.
+{
+  "format": 1,
+  "block": "level",
+  "version": "0.1.0",
+  "title": "Marble game with a tilt sensor on a Nano",
+  "summary": "A GY-521 feels which way is down and a marble on the LED matrix rolls that way.",
+  "board": "nano-board",
+  "tags": ["tilt", "mpu6050", "max7219", "game"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}
