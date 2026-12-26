@@ -73,7 +73,7 @@ import {
   unstack,
 } from "./readings";
 import { instanceAt } from "./refs";
-import { BLOCK, Room } from "./room";
+import { BLOCK, leanAngle, Room } from "./room";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
 import { useStageTheme } from "./stage-theme";
@@ -703,22 +703,28 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const trying = asked && !together;
   /** The control a hand touched last, on the board or in the bar. */
   const [touched, setTouched] = useState<Ref | null>(null);
+  /** The build is off the bench in the one view, so the camera makes room for it. */
+  const [lifted, setLifted] = useState(false);
   useEffect(
     () =>
       room.subscribe(() => {
-        const { inHand, blockHeld } = room.get();
+        const { inHand, blockHeld, lean } = room.get();
+        setLifted(together && (inHand || leanAngle(lean) > 0));
         if (inHand && room.tilts !== null) setTouched(room.tilts);
         else if (blockHeld && room.hears !== null) setTouched(room.hears.ref);
       }),
-    [room],
+    [room, together],
   );
 
   const sceneBuilt = useRef(onSceneBuilt);
   sceneBuilt.current = onSceneBuilt;
   /** Frames the build, and the bench a hand uses around it once a person tries it. */
+  const flat = useRef<{ of: DrawnScene; boxes: readonly Boxed[] } | null>(null);
   const frameBuild = useRef((_: DrawnScene) => {});
   frameBuild.current = (next) => {
-    const boxes: Boxed[] = [...drawnBoxes(next)];
+    // Measured once, flat on the bench: a hand may have the build by now.
+    if (flat.current?.of !== next) flat.current = { of: next, boxes: drawnBoxes(next) };
+    const boxes: Boxed[] = [...flat.current.boxes];
     const { hears } = room;
     if (hears !== null) {
       const [far, aside] = trying ? [230, 62] : [34 + 2 * BLOCK[2], 58 + BLOCK[0]];
@@ -727,15 +733,15 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
         boxes.push({ min: [at.x, hears.floor, at.z], max: [at.x, hears.floor + (trying ? 10 : 2 * BLOCK[1]), at.z] });
       }
     }
-    if (trying && room.tilts !== null) {
+    if ((trying || lifted) && room.tilts !== null) {
       const all = union(boxes);
       boxes.push({ min: [all.min[0] - 8, all.min[1], all.min[2] - 14], max: [all.max[0] + 8, all.max[1] + 40, all.max[2] + 8] });
     }
-    framing.set(boxes, trying ? "try" : "look");
+    framing.set(boxes, trying ? "try" : lifted ? "held" : "look");
   };
   useEffect(() => {
     if (built !== null) frameBuild.current(built);
-  }, [built, trying]);
+  }, [built, trying, lifted]);
   const onBuilt = useCallback(
     (next: DrawnScene) => {
       setPartErrors(next.errors);

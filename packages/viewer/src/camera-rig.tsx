@@ -186,6 +186,9 @@ function boardRect(camera: Camera, boxes: readonly Box[], width: number, height:
 const sameFit = (a: Fit, b: Fit) => a.scale === b.scale && a.x === b.x && a.y === b.y;
 
 /** Where the camera stands, what it looks at and its zoom. */
+/** The most the camera steps back for a build in the hand, so its screen stays readable. */
+const STEP_BACK = 1.7;
+
 interface Pose {
   readonly position: readonly [number, number, number];
   readonly target: readonly [number, number, number];
@@ -254,13 +257,25 @@ export function CameraRig({
     const last = framed.current;
     const now = poseOf(camera, controls);
     const { left, name: was } = views.current;
-    if (last !== null && !samePose(last.pose, now)) left.set(was, now);
-    else left.delete(was);
+    // A glide still under way, or a build in the hand, is no place a person chose.
+    if (glide.current === null && was !== "held") {
+      if (last !== null && !samePose(last.pose, now)) left.set(was, now);
+      else left.delete(was);
+    }
     views.current.name = name;
     const from = now;
     latestFrame.current(true);
-    const to = left.get(name) ?? poseOf(camera, controls);
+    let to = left.get(name) ?? poseOf(camera, controls);
+    if (name === "held") {
+      // The hand is dragging, so the camera only steps back along the way it looks.
+      const aim = new Vector3(...from.target);
+      const back = new Vector3(...from.position).sub(aim);
+      const fits = new Vector3(...to.position).distanceTo(new Vector3(...to.target));
+      const target = aim.clone().setY(Math.max(aim.y, to.target[1]) + 14);
+      to = { ...from, target: target.toArray(), position: back.multiplyScalar(Math.min(STEP_BACK, Math.max(1, fits / back.length()))).add(target).toArray() };
+    }
     const still = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    fit.current.snap = still;
     if (!still) glide.current = { from, to, at: null };
     else {
       camera.position.set(...to.position);
@@ -326,6 +341,8 @@ export function CameraRig({
     camera.position.set(...mix(now.from.position, now.to.position));
     controls.target.set(...mix(now.from.target, now.to.target));
     camera.lookAt(controls.target);
+    // Where the scene falls in the picture changes on the way.
+    fit.current.again = true;
     if (share === 1) glide.current = null;
   }, -3);
   // Another look may bring another lens, and a camera nobody moved takes its place at once.
