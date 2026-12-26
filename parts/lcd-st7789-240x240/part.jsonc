@@ -11,7 +11,7 @@
 {
   "format": 7,
   "part": "lcd-st7789-240x240",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "TFT display module, 1.3 inch 240 x 240, ST7789, SPI",
   "summary": "1.3 inch 240x240 ST7789 SPI TFT module. Waveshare rates it for 3.3 V or 5 V, but its panel's VDD is rated 4.6 V, so run it at 3.3 V.",
   "tags": ["tft", "lcd", "display", "screen", "colour", "st7789", "240x240", "spi", "1.3"],
@@ -32,7 +32,7 @@
   ],
   "uses": {
     "capacitor-0603": "0.2.0", "npn-l8050-sot23": "0.2.6", "pin-header-1x8": "0.1.1",
-    "resistor-0603": "0.2.0", "st7789-tft": "0.1.1", "st7789-tft-backlight": "0.1.0",
+    "resistor-0603": "0.2.0", "st7789-tft": "0.1.2", "st7789-tft-backlight": "0.1.0",
   },
   "parts": {
     "j": { "type": "pin-header-1x8" },
@@ -87,6 +87,7 @@
   },
   "pins": { "VCC": "j.1", "GND": "j.2", "DIN": "j.3", "CLK": "j.4", "CS": "j.5", "DC": "j.6", "RST": "j.7", "BL": "j.8" },
   "not_simulated": [
+    { "what": "the header", "why": "The real board comes with bare holes and a cable, and this model has the header fitted, so solder a 1x8 pin header before it goes in a breadboard.", "look": true },
     { "what": "the panel's VDD current", "pins": ["VCC"], "why": "A 350 ohm resistor stands in for the panel's VDD current, 8 mA at 2.8 V, so it scales with VCC and draws in sleep too." },
     { "what": "the PH2.0 connector", "why": "The real board also brings the same eight lines out on a PH2.0 connector, which this model leaves out." },
     { "what": "a measured glass inversion", "why": "The glass is taken as built inverted, so INVON shows true colour, from Adafruit's init for this panel and not yet from a bench." },

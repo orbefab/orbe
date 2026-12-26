@@ -2,8 +2,8 @@
   "part": "servo-sg90",
   "source": {
     "script": "model.py",
-    "sha256": "c0b573206fc33a7f36e30091094cc01ee8561b760292b12b57a8f0153547d09d",
-    "bytes": 6024
+    "sha256": "1c1749fcdd866373878c11cff7d7763e2f7f1330462ecbaab6242c8eb512ad71",
+    "bytes": 6053
   },
   "files": {
     "servo-sg90.glb": {

@@ -51,11 +51,11 @@
 # `full` and `engine-circuits` also need ngspice-42. `full` and `engine-wasm` need rustup with
 # the wasm32-wasip1 target and that wasm-bindgen CLI.
 # Outside CI, each tier runs as a build job of the shared per-user check lock
-# (`scripts/check-lock.sh`), with 4 cargo jobs and 4 nextest threads unless `CARGO_BUILD_JOBS` or
-# `NEXTEST_TEST_THREADS` is set. The steps of `lint` before scripts/core-deps.sh run
-# first in `lint`, `fast` and `full`, as a light job, so they hold no slot, and `lint --no-rust`
-# takes none. `viewer` and `web` hold no slot themselves. Each script they run takes one to build
-# and frees it before it drives a browser.
+# (`scripts/check-lock.sh`), with 4 cargo jobs and 4 nextest threads unless the computer sets
+# another number of cores there, or `CARGO_BUILD_JOBS` or `NEXTEST_TEST_THREADS` is set. The steps
+# of `lint` before scripts/core-deps.sh run first in `lint`, `fast` and `full`, as a light job, so
+# they hold no slot, and `lint --no-rust` takes none. `viewer` and `web` hold no slot themselves.
+# Each script they run takes one to build and frees it before it drives a browser.
 # Before a push, run `lint` and the tests of the crates you changed once. `fast`, `rust`, `web`
 # and `full` repeat what CI runs, so run them only to chase a CI failure or where CI cannot.
 # Run a single cargo or nextest command outside these tiers through `scripts/queue.sh`, which
@@ -239,7 +239,7 @@ rust() {
     # Again with the preview gate open: the crates whose reading it changes, and the end-to-end
     # run of each feature it opens.
     rust_tests -p orbe-scene -p orbe-registry -p orbe --features orbe/preview \
-      -E 'package(orbe-scene) | package(orbe-registry) | binary_id(orbe::preview)' "$@"
+      -E 'package(orbe-scene) | package(orbe-registry) | (package(orbe) & test(/^preview::/))' "$@"
   fi
 }
 

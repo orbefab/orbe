@@ -4,13 +4,14 @@ use super::Core;
 use super::decode::{Op, bus_op, free_op};
 use crate::bus::Bus;
 
-const C: u8 = 1 << 0;
-const N: u8 = 1 << 2;
-const V: u8 = 1 << 3;
-const S: u8 = 1 << 4;
-const H: u8 = 1 << 5;
-const T: u8 = 1 << 6;
-const I: u8 = 1 << 7;
+pub(super) const C: u8 = 1 << 0;
+pub(super) const Z: u8 = 1 << 1;
+pub(super) const N: u8 = 1 << 2;
+pub(super) const V: u8 = 1 << 3;
+pub(super) const S: u8 = 1 << 4;
+pub(super) const H: u8 = 1 << 5;
+pub(super) const T: u8 = 1 << 6;
+pub(super) const I: u8 = 1 << 7;
 
 /// How [`Core::execute_steady`](super::Core::execute_steady) finished an op.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -377,12 +378,12 @@ impl Core {
 
     /// Register `d` of a decoded op, which is under 32.
     #[inline(always)]
-    fn at(&self, d: u8) -> u8 {
+    pub(super) fn at(&self, d: u8) -> u8 {
         self.r[usize::from(d & 31)]
     }
 
     #[inline(always)]
-    fn put(&mut self, d: u8, value: u8) {
+    pub(super) fn put(&mut self, d: u8, value: u8) {
         self.r[usize::from(d & 31)] = value;
     }
 
@@ -489,7 +490,7 @@ impl Core {
     }
 
     #[inline]
-    fn ptr_addr(&mut self, ptr: Ptr, update: Update) -> u16 {
+    pub(super) fn ptr_addr(&mut self, ptr: Ptr, update: Update) -> u16 {
         let current = self.ptr_val(ptr);
         if update == Update::Pre {
             let addr = current.wrapping_sub(1);
@@ -500,7 +501,7 @@ impl Core {
         }
     }
 
-    fn ptr_val(&self, ptr: Ptr) -> u16 {
+    pub(super) fn ptr_val(&self, ptr: Ptr) -> u16 {
         match ptr {
             Ptr::X => self.x(),
             Ptr::Y => self.y(),
@@ -508,7 +509,7 @@ impl Core {
         }
     }
 
-    fn set_ptr(&mut self, ptr: Ptr, value: u16) {
+    pub(super) fn set_ptr(&mut self, ptr: Ptr, value: u16) {
         let lo = match ptr {
             Ptr::X => 26,
             Ptr::Y => 28,

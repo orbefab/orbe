@@ -196,3 +196,45 @@ fn tone_plays_440_toggles_of_440_hz_once_a_second() {
         next - first
     );
 }
+
+/// A host that asks for one pin alone skips each load of `PINx` that can tell nothing new of it,
+/// and still gets the cycle a host that asks for every pin gets, on each Block's image.
+#[test]
+fn a_pin_asked_for_alone_is_read_when_it_is_among_every_pin() {
+    const PINS: u32 = 24;
+    const STEP: u64 = 5 * MS;
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+    let images: Vec<String> = std::fs::read_dir(format!("{root}/blocks"))
+        .unwrap()
+        .filter_map(|block| std::fs::read_dir(block.unwrap().path().join("build")).ok())
+        .flatten()
+        .map(|file| file.unwrap().path().to_str().unwrap().to_owned())
+        .filter(|path| path.ends_with(".hex"))
+        .collect();
+    assert!(images.len() > 20, "{} images", images.len());
+    let mut read = 0;
+    for path in images {
+        let path = path.strip_prefix(&format!("{root}/")).unwrap();
+        let reads = |asked: u64| -> Vec<Vec<Option<u64>>> {
+            let mut cpu = load(path);
+            cpu.ask_reads(asked);
+            (1..=20)
+                .map(|n| {
+                    cpu.run_until(n * STEP);
+                    (0..PINS).map(|pin| cpu.pin_read_at(pin)).collect()
+                })
+                .collect()
+        };
+        let every = reads(u64::MAX);
+        read += every.last().unwrap().iter().flatten().count();
+        for pin in 0..PINS {
+            let alone = reads(1 << pin);
+            for (n, (every, alone)) in every.iter().zip(&alone).enumerate() {
+                let pin = pin as usize;
+                assert_eq!(alone[pin], every[pin], "{path}: pin {pin} at stop {n}");
+            }
+        }
+    }
+    // The buttons, the sensors and the encoder. Every other Block reads no pin that is off.
+    assert!(read >= 7, "the images read {read} pins");
+}

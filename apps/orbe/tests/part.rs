@@ -7,10 +7,8 @@ use std::process::Command;
 use orbe_scene::{Files, PlugPart, breadboard_line};
 use serde_json::Value;
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::common;
+use crate::registry_env;
 
 fn orbe(args: &[&str]) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_orbe"));
@@ -659,7 +657,7 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
     assert_eq!(code, 0, "{stderr}");
     let gaps = not_simulated_of(&stdout);
     assert!(
-        gaps.starts_with("  the silkscreen and the screw heads: "),
+        gaps.starts_with("  boards that switch on with IN low: "),
         "{gaps}"
     );
     assert!(
@@ -682,7 +680,7 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
             .as_array()
             .unwrap()
             .len(),
-        2,
+        3,
         "{stdout}"
     );
 

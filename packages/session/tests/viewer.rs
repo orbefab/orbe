@@ -140,6 +140,9 @@ fn the_scene_message_names_each_channel() {
         })
     );
     assert_eq!(scene["instances"][3]["name"], "btn1");
+    let parts = scene["parts"].as_object().unwrap().values();
+    let models: Vec<&str> = parts.filter_map(|part| part["model"].as_str()).collect();
+    assert_eq!(live.model_urls().collect::<Vec<_>>(), models);
     assert!(
         scene.get("world").is_none(),
         "a scene with no world omits world"
@@ -1279,6 +1282,26 @@ fn a_screen_with_no_new_frame_draws_no_pixels() {
         .frame(still, &[], &NetworkLines::default(), None)
         .unwrap();
     assert!(frame.get("screens").is_none(), "{frame}");
+}
+
+/// LiquidCrystal's HelloWorld writes the seconds in every loop, so the panel moves all the time
+/// and its glass once a second. A frame carries the glass only then.
+#[test]
+fn a_screen_written_the_same_text_again_sends_no_glass() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-lcd1602");
+    let mut live = Live::new("t", Files::disk());
+    assert!(live.run(&parse_at("open", &root)).ok());
+    assert!(live.run(&parse_at("step 400ms", &root)).ok());
+    let mut feed = Feed::default();
+    feed.join(&live);
+    let mut glasses = 0;
+    for _ in 0..100 {
+        assert!(live.run(&parse_at("step 16ms", &root)).ok());
+        let sample = live.sample().unwrap();
+        let frame = feed.frame(sample, &[], &NetworkLines::default(), None);
+        glasses += usize::from(frame.unwrap().get("screens").is_some());
+    }
+    assert_eq!(glasses, 1);
 }
 
 /// A servo's shaft angle reaches the viewer in each frame's `horn_deg`. The sweep's shaft is near

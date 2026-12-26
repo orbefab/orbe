@@ -4,7 +4,7 @@
 //! `note.txt` and the fixture's `.gitignore`. It does not read that `.gitignore`. The digest
 //! below is that set. A change to the hash function changes the digest.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 

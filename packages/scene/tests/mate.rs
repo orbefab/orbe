@@ -1,7 +1,7 @@
 //! Connectors mated with `mate`: a cable's plug placed on a socket's mate frame, facing it, and
 //! each pin joined to the socket's pin of the same name, with each refusal.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::Path;

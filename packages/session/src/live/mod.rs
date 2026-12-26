@@ -12,6 +12,7 @@
 use orbe_engine::blob::Blobs;
 use orbe_engine::netlist::Contact;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -62,8 +63,6 @@ pub(crate) use frame::WorldName;
 #[cfg(debug_assertions)]
 pub use frame::scenes_built;
 pub use frame::{Channels, FrameState, Glass, OpenWarning, Pace, Sample};
-#[cfg(test)]
-pub(crate) use frame::{FrameMemory, Source};
 pub(crate) use frame::{LiveParam, WorldQuantity};
 pub use network::NetworkLines;
 pub use step::{EDGES, EVENTS, Progress};
@@ -71,6 +70,7 @@ pub use step::{EDGES, EVENTS, Progress};
 /// The serial lines a snapshot shows of each port, from the end.
 pub const SERIAL_LINES: usize = 10;
 
+pub use bound::shows::Against;
 use serial::Ports;
 
 /// A named session that holds at most one open scene.
@@ -162,6 +162,9 @@ struct Open {
     /// Each screen channel's last glass, by what it was drawn from, so a sample draws a glass
     /// only when that moves.
     glass: frame::Drawn,
+    /// The `scene` message, once [`Live::scene`] has built it. Nothing it holds changes until the
+    /// next `open`: a live param and a world quantity stand there as they started.
+    message: OnceCell<serde_json::Value>,
     /// The warnings the reader gave before the run that a test judges, such as
     /// `scene.shorted`, from [`read_warnings`].
     judged: Vec<Diagnostic>,
@@ -209,7 +212,7 @@ pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 /// crash of a chip is its own.
 type Key = (
     &'static str,
-    Vec<String>,
+    Vec<EngineRef>,
     bool,
     bool,
     bool,
@@ -219,7 +222,7 @@ type Key = (
 fn key(d: &EngineDiagnostic) -> Key {
     (
         d.code(),
-        d.refs().iter().map(ToString::to_string).collect(),
+        d.refs(),
         d.over_now(),
         d.peak(),
         d.input_range(),
@@ -331,6 +334,13 @@ impl Live {
         if let Some(open) = self.open.as_mut() {
             open.declare(planned);
         }
+    }
+
+    /// Each of `files` against the screen `r`, the one a new screen goes to first. Empty when
+    /// one does not read. It counts as a read of the screen.
+    pub(crate) fn against(&mut self, r: &crate::target::Ref, files: &[String]) -> Vec<Against> {
+        let read = || self.open.as_mut()?.ranked(r, files).ok();
+        orbe_scene::as_command(read).unwrap_or_default()
     }
 
     /// Each input of the open scene that `lines`, which a test stopped before, would drive.
@@ -950,6 +960,7 @@ impl Open {
             exercised: exercise::Exercised::default(),
             network_names,
             glass: frame::Drawn::default(),
+            message: OnceCell::new(),
             judged: Vec::new(),
             doubts: Vec::new(),
         };

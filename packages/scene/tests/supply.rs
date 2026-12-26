@@ -1,7 +1,7 @@
 //! `scene.no_supply`: a chip that runs firmware whose supply pins reach no source is a warning,
 //! with the inputs that would feed it in the hint. The scene still reads, and the chip stays off.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::Path;

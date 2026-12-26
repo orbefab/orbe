@@ -45,11 +45,12 @@ mod log;
 mod out;
 mod pack;
 mod part;
-#[cfg(unix)]
+mod picture;
 mod png;
 mod project_file;
 mod registry_client;
 mod render;
+mod screens;
 mod sheet;
 mod side_by_side;
 mod skills;
@@ -114,12 +115,12 @@ enum Command {
     },
     /// Prints each net with its scene pins, and a breadboard strip as a range. A net with no DC
     /// path to ground is floating, except a board net lint leaves quiet, and a pin on no net is
-    /// not connected. `orbe nets <net>` prints one net, named or by a pin on it.
+    /// not connected. `orbe nets <net>` prints one net, named or by a pin on it, and takes more
+    /// than one.
     #[command(display_order = 3)]
     Nets {
-        /// The scene file, such as scene.jsonc, and a net or a pin on it, such as `nano.D13`.
+        /// The scene file, such as scene.jsonc, and nets or pins on them, such as `nano.D13`.
         /// scene.jsonc when no scene is named.
-        #[arg(num_args = 0..=2)]
         words: Vec<String>,
         /// Add the pins inside boards and modules, and the nets only they share.
         #[arg(long)]
@@ -283,6 +284,10 @@ enum Command {
         /// and 1 runs them one by one. The results are the same.
         #[arg(long, value_name = "N")]
         jobs: Option<NonZeroUsize>,
+        /// Save the new screen a test shows as this file, such as `tests/hello.screen`, after a
+        /// look at its picture. Takes several.
+        #[arg(long, value_name = "SCREEN", num_args = 1..)]
+        accept: Vec<String>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -581,8 +586,8 @@ fn run() -> ExitCode {
             Command::Check { scene, json } => check(&scene_or_default(scene), json),
             Command::Lint { scene, json } => lint(&scene_or_default(scene), json),
             Command::Nets { words, all, json } => {
-                let (scene, net) = scene_and_net(words);
-                nets(&scene_or_default(scene), net.as_deref(), all, json)
+                let (scene, only) = scene_and_nets(words);
+                nets(&scene_or_default(scene), &only, all, json)
             }
             Command::Facts { scene, out, json } => {
                 facts::facts(&scene_or_default(scene), out.as_deref(), json)
@@ -656,8 +661,12 @@ fn run() -> ExitCode {
                 verbose,
                 step_timeout,
                 jobs,
+                accept,
                 json,
-            } => run_tests(&paths, verbose, step_timeout.as_deref(), jobs, json),
+            } => {
+                let limit = step_timeout.as_deref();
+                run_tests(&paths, verbose, limit, jobs, &accept, json)
+            }
             Command::Skills { command } => print_skill(command),
             Command::Registry {
                 command: RegistryCommand::Build { src, out, json },
@@ -1335,6 +1344,7 @@ fn run_tests(
     verbose: bool,
     step_timeout: Option<&str>,
     jobs: Option<NonZeroUsize>,
+    accept: &[String],
     json: bool,
 ) -> ExitCode {
     let step_budget = match resolve_step_budget(step_timeout) {
@@ -1381,7 +1391,14 @@ fn run_tests(
         unread = Some(format!("{}: {why}", located.file.display()));
         break;
     }
-    let started = tested::Started::now(&files);
+    let accept = match screens::named(accept, &tests) {
+        Ok(accept) => accept,
+        Err(fail) => return finish(registry_client::Outcome::Fail(fail), json),
+    };
+    let accepts = accept.clone();
+    let roots: BTreeSet<&PathBuf> = files.iter().map(|file| &file.root).collect();
+    let last: Vec<_> = roots.into_iter().flat_map(|at| picture::take(at)).collect();
+    let mut started = tested::Started::now(&files);
     let at_once = side_by_side::at_once(jobs, tests.len());
     let names = tests.iter().map(|(test, _)| test.file.clone()).collect();
     let (progress_after, progress_every) = step_progress();
@@ -1401,6 +1418,7 @@ fn run_tests(
             text,
             root,
             step_budget,
+            &accept,
             &mut |update| {
                 match update.phase {
                     StepPhase::Start => {
@@ -1452,7 +1470,8 @@ fn run_tests(
         (report, orbe_session::below_real_time(sim_ps, wall))
     };
     let mut runs = side_by_side::Runs::new(names, at_once, json, std::sync::Arc::new(run));
-    let mut reports = Vec::new();
+    let mut reports: Vec<Report> = Vec::new();
+    let (mut shown, mut drawn) = (Vec::new(), BTreeSet::new());
     while let Some(ran) = runs.next() {
         let (report, speed) = match ran {
             Ran::Ended(report, speed) => (*report, speed),
@@ -1463,7 +1482,12 @@ fn run_tests(
             Ran::Panicked(panic) => std::panic::resume_unwind(panic),
         };
         if !json {
-            print_report(&report, verbose);
+            // With `--accept`, a test's result waits until all have run.
+            if accepts.is_empty() {
+                let screen = screens::shown(&files[reports.len()], &report, &mut drawn);
+                print_report(&report, screen.as_ref(), verbose);
+                shown.push(screen);
+            }
             // Wall time is not a result, so it goes to stderr.
             if let Some(speed) = speed {
                 eprintln!(
@@ -1481,33 +1505,66 @@ fn run_tests(
     if at_once > 1 && !json {
         eprintln!("Ran {at_once} test files at a time. Results are the same as one by one.");
     }
+    // A picture counts as seen, so it is drawn only when what names it is printed too.
+    for (located, report) in files.iter().zip(&reports).skip(shown.len()) {
+        shown.push(screens::shown(located, report, &mut drawn));
+    }
+    let root = &files[0].root;
+    let (saved, not_accepted) = screens::save(&accepts, root, &mut reports, &last, &mut drawn);
+    started.wrote(&saved);
+    if !json && !accepts.is_empty() {
+        for (report, screen) in reports.iter().zip(&shown) {
+            print_report(report, screen.as_ref(), verbose);
+        }
+    }
     let exit = reports.iter().map(Report::exit).max().unwrap_or(0);
     let timed_out = reports.iter().filter(|r| r.timed_out()).count();
     let stopped = reports.iter().filter(|r| r.stopped()).count();
-    let failed = reports.iter().filter(|r| !r.passed()).count() - timed_out - stopped;
-    let passed = reports.len() - failed - timed_out - stopped;
+    let new = (shown.iter().flatten()).filter(|s| s.word == "NEW").count();
+    let changed = shown.iter().flatten().count() - new;
+    let passed = reports.iter().filter(|r| r.passed()).count();
+    let failed = reports.len() - passed - timed_out - stopped - changed - new;
     let verdicts = verdict::verdicts(&reports, &started);
     if json {
+        let tests = reports.iter().zip(&shown);
         print_json(&json!({
-            "ok": failed + timed_out + stopped == 0,
+            "ok": passed == reports.len(),
             "data": {
                 "passed": passed,
                 "failed": failed,
+                "changed": changed,
+                "new": new,
+                "accepted": saved,
+                "not_accepted": not_accepted,
                 "stopped": stopped,
                 "timed_out": timed_out,
-                "tests": reports.iter().map(|r| report_json(r, verbose)).collect::<Vec<_>>(),
+                "tests": tests.map(|(r, s)| report_json(r, s.as_ref(), verbose)).collect::<Vec<_>>(),
                 "verdicts": verdicts.iter().map(|v| v.record.clone()).collect::<Vec<_>>(),
             },
         }));
     } else {
-        let mut summary = format!("{passed} passed, {failed} failed");
-        if stopped > 0 {
-            summary.push_str(&format!(", {stopped} stopped"));
+        let mut summary = format!("{passed} passed");
+        let plain = changed + new == 0 && accepts.is_empty();
+        for (count, word, always) in [
+            (failed, "failed", plain),
+            (changed, "changed", false),
+            (new, "new", false),
+            (stopped, "stopped", false),
+            (timed_out, "timed out", false),
+        ] {
+            if count > 0 || always {
+                summary.push_str(&format!(", {count} {word}"));
+            }
         }
-        if timed_out > 0 {
-            summary.push_str(&format!(", {timed_out} timed out"));
+        if !saved.is_empty() {
+            let (n, s) = (saved.len(), if saved.len() == 1 { "" } else { "s" });
+            let saved = saved.join(", ");
+            summary.push_str(&format!(". {n} new screen{s} accepted: {saved}"));
         }
         println!("{summary}");
+        for why in &not_accepted {
+            println!("  {why}");
+        }
         for verdict in &verdicts {
             for line in &verdict.lines {
                 println!("{line}");
@@ -1517,7 +1574,7 @@ fn run_tests(
     ExitCode::from(exit)
 }
 
-fn print_report(report: &Report, verbose: bool) {
+fn print_report(report: &Report, shown: Option<&screens::Shown>, verbose: bool) {
     let file = report.file.display();
     let scene = if report.scenes.is_empty() {
         String::new()
@@ -1562,12 +1619,14 @@ fn print_report(report: &Report, verbose: bool) {
     } else {
         "FAIL"
     };
-    println!(
-        "{status} {file}:{}{scene}: {}",
-        failure.number, failure.text
-    );
+    let (status, text) = match shown {
+        Some(shown) => (shown.word, &shown.text),
+        None => (status, &failure.text),
+    };
+    println!("{status} {file}:{}{scene}: {text}", failure.number);
     if !verbose {
-        for text in failure.reply.text().lines() {
+        let reply = shown.is_none().then(|| failure.reply.text());
+        for text in reply.iter().flat_map(|reply| reply.lines()) {
             println!("  {text}");
         }
         if !warnings.is_empty() {
@@ -1579,8 +1638,11 @@ fn print_report(report: &Report, verbose: bool) {
     }
 }
 
-fn report_json(report: &Report, verbose: bool) -> Value {
+fn report_json(report: &Report, shown: Option<&screens::Shown>, verbose: bool) -> Value {
     let mut entry = json!({ "file": report.file.display().to_string(), "ok": report.passed() });
+    if let Some(shown) = shown {
+        entry["screen"] = shown.json.clone();
+    }
     if report.timed_out() {
         entry["timed_out"] = json!(true);
     }
@@ -1806,17 +1868,17 @@ fn check_count(netlist: &orbe_scene::Netlist) -> CheckCount {
 }
 
 /// `orbe nets`' words: a word that ends in `.jsonc` or names a file is the scene, and the
-/// other is a net.
-fn scene_and_net(words: Vec<String>) -> (Option<PathBuf>, Option<String>) {
-    let (mut scene, mut net) = (None, None);
+/// others are nets.
+fn scene_and_nets(words: Vec<String>) -> (Option<PathBuf>, Vec<String>) {
+    let (mut scene, mut nets) = (None, Vec::new());
     for word in words {
         if scene.is_none() && (word.ends_with(".jsonc") || Path::new(&word).is_file()) {
             scene = Some(PathBuf::from(word));
         } else {
-            net = Some(word);
+            nets.push(word);
         }
     }
-    (scene, net)
+    (scene, nets)
 }
 
 /// Whether `pin`, such as `nano.mcu.PB5`, sits on a part inside a board or a module.
@@ -1863,7 +1925,7 @@ fn pins_text(pins: &[String], holes: &BTreeSet<String>) -> Vec<String> {
     ranges
 }
 
-fn nets(scene: &Path, only: Option<&str>, all: bool, json: bool) -> ExitCode {
+fn nets(scene: &Path, words: &[String], all: bool, json: bool) -> ExitCode {
     if let Some(exit) = no_scene(scene, json) {
         return exit;
     }
@@ -1891,44 +1953,40 @@ fn nets(scene: &Path, only: Option<&str>, all: bool, json: bool) -> ExitCode {
             }
         }
     }
-    let only = match only {
-        None => None,
-        Some(word) => {
-            let word = word.trim_start_matches('@');
-            let found = netlist.nets.iter().find(|name| *name == word).or_else(|| {
-                pins_of
-                    .iter()
-                    .find(|(_, pins)| pins.iter().any(|pin| pin == word))
-                    .map(|(name, _)| name)
-            });
-            match found {
-                Some(name) => Some(name.clone()),
-                None => {
-                    let message = format!(
-                        "no net or pin on a net named `{word}` in {}",
-                        scene.display()
-                    );
-                    let hint = "`orbe nets` lists each net with its pins";
-                    if json {
-                        print_json(&json!({
-                            "ok": false,
-                            "error": { "code": "unknown_ref", "message": message, "hint": hint },
-                        }));
-                    } else {
-                        eprintln!("error[unknown_ref]: {message}\n  hint: {hint}");
-                    }
-                    return ExitCode::from(FAILED);
-                }
+    let mut only = BTreeSet::new();
+    for word in words {
+        let word = word.trim_start_matches('@');
+        let found = netlist.nets.iter().find(|name| *name == word).or_else(|| {
+            pins_of
+                .iter()
+                .find(|(_, pins)| pins.iter().any(|pin| pin == word))
+                .map(|(name, _)| name)
+        });
+        let Some(name) = found else {
+            let message = format!(
+                "no net or pin on a net named `{word}` in {}",
+                scene.display()
+            );
+            let hint = "`orbe nets` lists each net with its pins";
+            if json {
+                print_json(&json!({
+                    "ok": false,
+                    "error": { "code": "unknown_ref", "message": message, "hint": hint },
+                }));
+            } else {
+                eprintln!("error[unknown_ref]: {message}\n  hint: {hint}");
             }
-        }
-    };
-    // One net prints whole, the pins inside boards too.
-    let all = all || only.is_some();
+            return ExitCode::from(FAILED);
+        };
+        only.insert(name.clone());
+    }
+    // A net that is asked for prints whole, the pins inside boards too.
+    let all = all || !only.is_empty();
     let mut hidden = 0;
     let rows: Vec<_> = netlist
         .nets
         .iter()
-        .filter(|name| only.as_ref().is_none_or(|one| one == *name))
+        .filter(|name| only.is_empty() || only.contains(*name))
         .filter_map(|name| {
             let mut pins = pins_of.remove(name).unwrap_or_default();
             if !all {
@@ -1942,7 +2000,7 @@ fn nets(scene: &Path, only: Option<&str>, all: bool, json: bool) -> ExitCode {
             Some((name.clone(), pins_text(&pins, &holes), floating))
         })
         .collect();
-    if only.is_some() {
+    if !only.is_empty() {
         unconnected.clear();
     } else if !all {
         unconnected.retain(|pin| !inside(pin));
@@ -2401,6 +2459,7 @@ mod tests {
                 &["--json"],
             ),
             ("set", "network.mqtt.publish -- val --json", &["--json"]),
+            ("set", "network.mqtt.retain t --json", &[]),
             ("set", "network.mqtt.publish t1 -- --json", &["--json"]),
             (
                 "set",

@@ -136,6 +136,10 @@ impl Circuit {
             gate_states[k] = Some(passives + g);
         }
         let drivers = crate::inputs::Drivers::new(&netlist, &actives, layout.chips());
+        for chip in &mut actives {
+            let asked = drivers.may_float(&netlist, chip);
+            chip.core.reads_asked(&asked);
+        }
         let mut circuit = Circuit {
             drivers,
             netlist,

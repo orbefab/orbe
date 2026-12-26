@@ -615,6 +615,13 @@ impl Core {
         }
     }
 
+    /// The outputs [`Self::read`] is ever asked of, before the run.
+    pub(crate) fn reads_asked(&mut self, outputs: &[usize]) {
+        if let Core::Mcu(ref mut mcu) = *self {
+            mcu.reads_asked(outputs);
+        }
+    }
+
     /// When its firmware first read output `output`'s pin as a digital input since the pin's
     /// drive last turned off, as far as it has run. Only a microcontroller says so.
     fn read(&self, output: usize) -> Option<Time> {

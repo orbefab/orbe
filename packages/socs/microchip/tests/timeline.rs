@@ -7,12 +7,17 @@ use orbe_microchip::{Channel, Cpu, Halt, Level, PinDrive, Timeline};
 const PINB: u16 = 0x03;
 const DDRB: u16 = 0x04;
 const PORTB: u16 = 0x05;
+const DDRC: u16 = 0x07;
 const PIND: u16 = 0x09;
 const DDRD: u16 = 0x0A;
 const TCCR0A: u16 = 0x24;
 const TCCR0B: u16 = 0x25;
 const OCR0A: u16 = 0x27;
 const CLKPR: u16 = 0x0061;
+const TWCR: u16 = 0x00BC;
+const TWINT: u16 = 1 << 7;
+const TWSTA: u16 = 1 << 5;
+const TWEN: u16 = 1 << 2;
 const ADCSRA: u16 = 0x007A;
 const ADMUX: u16 = 0x007C;
 const ADCL: u16 = 0x0078;
@@ -26,12 +31,18 @@ const EICRA: u16 = 0x0069;
 
 const PCICR: u16 = 0x0068;
 const PCMSK0: u16 = 0x006B;
+const SPCR: u16 = 0x2C;
+const SPDR: u16 = 0x2E;
 const EECR: u16 = 0x1F;
 const EEDR: u16 = 0x20;
 const EEARL: u16 = 0x21;
 
 const PB0: u32 = 0;
+const PB2: u32 = 2;
+const PB4: u32 = 4;
 const PB5: u32 = 5;
+const SDA: u32 = 12;
+const SCL: u32 = 13;
 const PC6: u32 = 14;
 const PD0: u32 = 16;
 const PD2: u32 = 18;
@@ -294,9 +305,11 @@ fn a_brown_out_holds_every_pin_off_until_vcc_returns() {
     while timeline.run_until(101).is_some() {}
     assert_eq!(timeline.drives()[PB5 as usize], PinDrive::High);
     timeline.set_brown_out(true);
-    assert_eq!(timeline.drives()[PB5 as usize], PinDrive::High);
-    assert_eq!(timeline.run_until(10_000).map(|halt| halt.at), Some(102));
-    assert!(timeline.held(), "held from the halt");
+    while !timeline.held() {
+        assert!(timeline.run_until(10_000).is_some(), "VCC stays low");
+    }
+    let held = timeline.run_until(101 + T_BOD + 4);
+    assert_eq!(held, None, "held within an instruction of tBOD");
     for (pin, drive) in timeline.drives().iter().enumerate() {
         let expected = if pin as u32 == PC6 {
             PinDrive::PullUp
@@ -322,6 +335,62 @@ fn a_brown_out_holds_every_pin_off_until_vcc_returns() {
     let halt = timeline.run_until(4_000_000).unwrap();
     assert!(halt.at > released.at, "after the reset time-out: {halt:?}");
     assert_eq!(timeline.drives()[PB5 as usize], PinDrive::Low);
+}
+
+/// Table 29-11's `tBOD`, 2 µs, in cycles at 16 MHz.
+const T_BOD: u64 = 32;
+
+/// `VCC` below `VBOT-` for less than `tBOD` is no brown-out (§11.5), so the run is the one
+/// without the dip. A cycle more resets the chip. A run in steps of any length is the same run.
+#[test]
+fn a_dip_resets_the_chip_only_once_it_lasts_t_bod() {
+    let run = |dip: Option<u64>, step: u64| {
+        let mut timeline = Timeline::new(cpu(&toggle()));
+        let mut halts = Vec::new();
+        let mut to = |timeline: &mut Timeline, end: u64, at: &mut u64| {
+            while *at < end {
+                *at = end.min(*at + step);
+                while let Some(halt) = timeline.run_until(*at) {
+                    halts.push((halt.at, timeline.held(), timeline.drives()[PB5 as usize]));
+                }
+            }
+        };
+        let mut at = 0;
+        to(&mut timeline, 101, &mut at);
+        if let Some(dip) = dip {
+            timeline.set_brown_out(true);
+            to(&mut timeline, 101 + dip, &mut at);
+            timeline.set_brown_out(false);
+        }
+        to(&mut timeline, 3_000, &mut at);
+        halts
+    };
+    let clean = run(None, u64::MAX / 2);
+    assert!(clean.iter().all(|&(_, held, _)| !held));
+    for step in [1, 7, T_BOD, 5_000] {
+        for dip in [1, T_BOD - 1] {
+            assert_eq!(run(Some(dip), step), clean, "a dip of {dip} by {step}");
+        }
+        let long = run(Some(T_BOD + 1), step);
+        assert!(long.iter().any(|&(_, held, _)| held), "by {step}: {long:?}");
+        assert_eq!(long, run(Some(T_BOD + 1), 5_000), "by {step}");
+    }
+}
+
+/// A dip through `VPOT` resets the chip without delay (§11.3), however short, and holds it as a
+/// brown-out until `VCC` is back over `VBOT+`.
+#[test]
+fn a_dip_through_vpot_resets_the_chip_at_once() {
+    let mut timeline = Timeline::new(cpu(&toggle()));
+    while timeline.run_until(101).is_some() {}
+    timeline.set_brown_out(true);
+    timeline.set_power_on_reset(true);
+    while timeline.run_until(103).is_some() {}
+    assert!(timeline.held());
+    timeline.set_power_on_reset(false);
+    timeline.set_brown_out(false);
+    while timeline.run_until(101 + 2 * T_BOD).is_some() {}
+    assert!(timeline.held(), "the start from reset runs");
 }
 
 #[test]
@@ -589,24 +658,24 @@ fn inputs_at_one_instant_are_taken_by_vector_whatever_order_they_land() {
     }
 }
 
-/// A brown-out in the same input as a `PD2` rise lands where it lands alone: `PB5` goes `Off`
-/// at the boundary the core sits on, 35 for a pad at 32 and 39 for 36, with no `INT0` entry
-/// before it.
+/// A brown-out on the cycle of a `PD2` rise lands where it lands alone: `PB5` goes `Off` at the
+/// boundary the core sits on, 75 for a pad at 72 and 79 for 76, with no `INT0` entry before it.
 #[test]
 fn a_brown_out_with_an_interrupt_pad_in_one_input_lands_where_it_lands_alone() {
     let mut calls = isr_toggles(0x03);
     let top = calls.len() as u16;
     calls.extend(call(top + 3));
     calls.extend([rjmp(-3), RET]);
-    for (pad, off) in [(32, 35), (36, 39)] {
+    for (pad, off) in [(72, 75), (76, 79)] {
         for with_pad in [false, true] {
             let mut timeline = Timeline::new(cpu(&calls));
             timeline.set_pad(PD2, false);
+            while timeline.run_until(pad - T_BOD).is_some() {}
+            timeline.set_brown_out(true);
             while timeline.run_until(pad).is_some() {}
             if with_pad {
                 timeline.set_pad(PD2, true);
             }
-            timeline.set_brown_out(true);
             let halt = timeline.run_until(pad + 40);
             let landed = halt.map(|halt| (halt.at, timeline.drives()[PB5 as usize]));
             assert_eq!(
@@ -939,4 +1008,63 @@ fn short_of_a_pin_write() -> Timeline {
         "PB5's drive is still ahead of the cycle the host reached"
     );
     timeline
+}
+
+/// Runs `body`, whose store starts at cycle `store`, with the host there. `pad` goes low a cycle
+/// before, and at `store` a device lets it go where `let_go` says so. Returns the halt the store
+/// shows at, and `pin`'s drive from it.
+fn store_at_the_host(
+    body: &[u16],
+    store: u64,
+    (pad, let_go): (u32, bool),
+    pin: u32,
+) -> (u64, PinDrive) {
+    let mut words = body.to_vec();
+    words.push(spin());
+    let mut timeline = Timeline::new(cpu(&words));
+    while timeline.run_until(store - 1).is_some() {}
+    timeline.set_pad(pad, false);
+    while timeline.run_until(store).is_some() {}
+    if let_go {
+        timeline.set_pad(pad, true);
+    }
+    let halt = timeline.run_until(store + 10).expect("a drive changes");
+    (halt.at, timeline.drives()[pin as usize])
+}
+
+/// `pinMode(SCL, OUTPUT)`, then `Wire.begin()`. `TWEN` releases the low `SCL` as the store
+/// retires, two cycles after the one the host had reached.
+#[test]
+fn twen_takes_an_output_pin_as_its_store_retires() {
+    let mut body = vec![ldi(16, TWEN), sbi(DDRC, 5)];
+    body.extend(sts(16, TWCR));
+    let shown = store_at_the_host(&body, 3, (SCL, false), SCL);
+    assert_eq!(shown, (5, PinDrive::Off));
+}
+
+/// Wire's reset of a stuck bus clears `TWEN` after a START, on the cycle a device lets `SCL` go.
+/// `SDA`, low from the START, is released as the store retires.
+#[test]
+fn a_bus_reset_as_a_stuck_wire_lets_go_releases_sda_as_its_store_retires() {
+    let mut body = vec![ldi(16, TWINT | TWSTA | TWEN), ldi(17, 0)];
+    body.extend(sts(16, TWCR));
+    body.extend([0; 20]);
+    body.extend(sts(17, TWCR));
+    let shown = store_at_the_host(&body, 24, (SCL, true), SDA);
+    assert_eq!(shown, (26, PinDrive::Off));
+}
+
+/// §19.2. A selected slave with `CPHA` 0 puts the first bit of the byte it stores on `MISO`.
+#[test]
+fn a_selected_slave_changes_miso_as_its_store_retires() {
+    let body = [
+        ldi(16, 0x80),
+        ldi(17, 0x40),
+        sbi(DDRB, 4),
+        out(17, SPCR),
+        0,
+        out(16, SPDR),
+    ];
+    let shown = store_at_the_host(&body, 6, (PB2, false), PB4);
+    assert_eq!(shown, (7, PinDrive::High));
 }

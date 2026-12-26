@@ -202,13 +202,17 @@ fn one_session(have: &mut Option<String>, name: &str) -> Result<(), String> {
 /// `orbe <command> [--session <name>] [--json]`.
 pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
     let json = crate::flag_words(spec.name, args).any(|arg| arg == "--json");
+    let flags = match spec.name {
+        "open" => " [--headed [--no-browser]]",
+        _ => "",
+    };
     let answer = Invocation::parse(spec, args)
         .map_err(|message| {
             refusal(
                 "",
                 Code::Usage,
                 message,
-                format!("usage: orbe {}", spec.usage),
+                format!("usage: orbe {}{flags}", spec.usage),
             )
         })
         .and_then(|invocation| {
@@ -334,7 +338,7 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
                             (b * 255 / 31) as u8,
                         ]);
                     }
-                    crate::png::rgb(u32::from(glass.width), u32::from(glass.height), &rgb)
+                    crate::png::rgb(u32::from(glass.width), u32::from(glass.height), &rgb, "")
                 }
                 "rgb565" => pixels
                     .iter()

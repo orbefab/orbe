@@ -84,7 +84,9 @@ pub(crate) fn sheet(
     let record = crate::verdict::last_record(scene).unwrap_or_default();
     // What a run of the scene simplifies, from its netlist, so the list needs no test first.
     let simplified = if only.is_none_or(|section| section == Section::Bench) {
-        orbe_scene::read(&Files::disk(), scene)
+        orbe_scene::read_unbuilt(&Files::disk(), scene)
+            .ok()
+            .and_then(Result::ok)
             .map(|netlist| orbe_session::not_checked(&netlist))
             .unwrap_or_default()
     } else {
@@ -769,7 +771,7 @@ fn bench_text(
     if sheet.network {
         let _ = writeln!(
             text,
-            "The image you flash differs from the one tested in its Wi-Fi settings. Check that the board joins the maker's network.\n"
+            "The image you flash differs from the one tested in its Wi-Fi settings. Check that the board joins your network.\n"
         );
     }
     if sheet.bench.is_empty() {

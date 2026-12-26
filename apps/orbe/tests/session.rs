@@ -3,11 +3,8 @@
 
 #![cfg(target_os = "linux")]
 
-#[path = "session/harness.rs"]
-mod harness;
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::harness;
+use crate::live;
 
 use std::ffi::OsStr;
 use std::fs;
@@ -2733,6 +2730,13 @@ fn a_scene_named_like_a_flag_opens_as_dot_slash_or_after_dashes() {
     assert_eq!(
         (run.code, run.stderr.as_str()),
         (2, format!("error[usage]: {refused}\n").as_str())
+    );
+    let run = runtime.orbe(root, &["open", "--no-browser"]);
+    let hint = "hint: usage: orbe open [<scene>] [--headed [--no-browser]]\n";
+    assert!(
+        run.code == 2 && run.stderr.ends_with(hint),
+        "{}",
+        run.stderr
     );
     let tested = runtime.orbe(root, &["test"]);
     assert_eq!(tested.code, 2, "{}", tested.stdout);

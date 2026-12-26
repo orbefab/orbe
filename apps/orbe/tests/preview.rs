@@ -3,8 +3,7 @@
 //! build, which a release ships, refuses the same scene. A feature's launch PR keeps its run
 //! here, without the `cfg`, and drops its refusal.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 #[path = "preview/esp32.rs"]
 mod esp32;
 
@@ -201,7 +200,7 @@ fn filled() -> TempDir {
     let full = format!("{}\n", "#".repeat(128)).repeat(64);
     // The sketch starts 66 ms after power-on and sends its last page before 130 ms.
     let test = "open\nstep 130ms\nexpect @oled.screen shows tests/full.screen\n\
-                expect no diagnostics\nexpect warning net.floating @mcu\nclose\n";
+                expect no diagnostics\nclose\n";
     project(&[
         ("scene.jsonc", FILLED.as_bytes()),
         ("supply/part.jsonc", SUPPLY.as_bytes()),

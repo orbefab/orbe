@@ -2,13 +2,13 @@
   "part": "usb-b-socket",
   "source": {
     "script": "model.py",
-    "sha256": "3d2197f2a6bc83849fb7ed5035675900624c8d9853cf78027f4421a9eafc6988",
-    "bytes": 2366
+    "sha256": "419b9d6a29c8e73889941bb6c72134d236428794e139bc11dece88438a662a87",
+    "bytes": 2483
   },
   "files": {
     "usb-b-socket.glb": {
-      "sha256": "dfc26d846b7711c65b059ad5890d0b14b7d0fc7047ad967a43f77ac392a296d2",
-      "bytes": 6060
+      "sha256": "41d259fc929416bbff54cc611d782e3b18d34abd20d70f7d68ebf4e63ad1ea71",
+      "bytes": 6056
     },
     "usb-b-socket.anchors.json": {
       "sha256": "6baebc5c5719136ae0c4b88a0367f0d5ecd67ea6acc11761d079025bb60c921d",
@@ -16,8 +16,8 @@
     }
   },
   "box": {
-    "min": [-7.875, -6.15, -3],
-    "max": [7.875, 6.15, 10.9]
+    "min": [-8, -6.15, -3],
+    "max": [8, 6.15, 10.9]
   },
   "kept_nodes": ["lead-1", "lead-2", "lead-3", "lead-4", "lead-5", "lead-6"],
   "draw_calls": 8,

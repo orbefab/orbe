@@ -63,7 +63,12 @@ pub(crate) enum DriveSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PadEdge {
     pub pin: u8,
+    /// What the digital input reads, low while `DIDRn` turns it off.
     pub level: Level,
+    /// The digital input changed. Clear when only `pad` did.
+    pub digital: bool,
+    /// The pad's own level, which the TWI reads (`AIO`, Table 14-7).
+    pub pad: Level,
     pub at: u64,
     pub inside: bool,
 }
@@ -238,6 +243,8 @@ pub(crate) struct PinMux {
     /// The bits of `pinx` the firmware has not loaded since a drive last turned off. A load
     /// reads through `&self`, so the set sits in a `Cell`.
     unread: Cell<[u64; 4]>,
+    /// The pins whose reads the host asks for, one bit per pin id.
+    pub(crate) asked: u64,
     /// The pins an enabled `INTn` or pin-change interrupt watches, one bit per pin id.
     watched: u64,
 }
@@ -253,6 +260,8 @@ impl PinMux {
             edges: [PadEdge {
                 pin: 0,
                 level: Level::Released,
+                digital: false,
+                pad: Level::Released,
                 at: 0,
                 inside: false,
             }; EDGE_CAP],
@@ -261,6 +270,7 @@ impl PinMux {
             off_reads: Cell::new([u64::MAX; crate::PIN_COUNT]),
             pinx: [0; 4],
             unread: Cell::new([0; 4]),
+            asked: u64::MAX,
             watched: 0,
         };
         mux.set_reset_pin(true);
@@ -628,14 +638,14 @@ impl PinMux {
         self.unread.set(pinx);
     }
 
-    /// Whether I/O `index` is a `PINx` the firmware has not loaded since a drive last turned
-    /// off. Every load and peek asks, so this is one bit test.
+    /// Whether I/O `index` is a `PINx` with a pin the firmware may not have read since its drive
+    /// turned off. Every load and peek asks, so this is one bit test.
     #[inline(always)]
     pub(crate) fn unread(&self, index: usize) -> bool {
         self.unread.get()[index >> 6] & (1 << (index & 63)) != 0
     }
 
-    /// I/O `index` was loaded.
+    /// The firmware has read each pin of the `PINx` at I/O `index` that is off and asked for.
     pub(crate) fn loaded(&self, index: usize) {
         let mut unread = self.unread.get();
         unread[index >> 6] &= !(1 << (index & 63));
@@ -647,22 +657,36 @@ impl PinMux {
     /// pin with its pull-up on or driven reads a held level, and a pin whose input buffer is
     /// off reads 0, so neither is a read of a floating pin.
     pub(crate) fn note_read(&self, pins: u64, at: u64) {
-        let pins = pins & self.sensing();
-        if pins == 0 {
-            return;
-        }
-        let mut reads = self.off_reads.get();
-        for port in [Port::B, Port::C, Port::D] {
-            for bit in 0..8u8 {
-                let pin = port.pin_id(bit);
-                let off = self.ports[port.index()].reported[usize::from(bit)].1 == PinDrive::Off;
-                let read = &mut reads[pin as usize];
-                if pins & (1 << pin) != 0 && off && *read == u64::MAX {
-                    *read = at;
-                }
+        let mut pins = pins & self.sensing();
+        while pins != 0 {
+            let pin = pins.trailing_zeros() as usize;
+            pins &= pins - 1;
+            let read = &self.off_reads.as_array_of_cells()[pin];
+            if read.get() == u64::MAX && self.is_off(pin) {
+                read.set(at);
             }
         }
-        self.off_reads.set(reads);
+    }
+
+    /// Whether each pin of `pins` the host asks for, whose drive is off and whose digital input
+    /// is on, was read since its drive turned off.
+    pub(crate) fn all_read(&self, pins: u64) -> bool {
+        let mut pins = pins & self.asked & self.sensing();
+        while pins != 0 {
+            let pin = pins.trailing_zeros() as usize;
+            pins &= pins - 1;
+            if self.off_reads.as_array_of_cells()[pin].get() == u64::MAX && self.is_off(pin) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether pin id `pin`'s drive is off.
+    fn is_off(&self, pin: usize) -> bool {
+        Port::from_pin(pin as u32).is_some_and(|(port, bit)| {
+            self.ports[port.index()].reported[usize::from(bit)].1 == PinDrive::Off
+        })
     }
 
     /// The pins an enabled interrupt watches from oscillator cycle `at` on. Each one whose
@@ -685,9 +709,7 @@ impl PinMux {
     pub(crate) fn off_reads(&self) -> [u64; crate::PIN_COUNT] {
         let mut reads = self.off_reads.get();
         for (pin, read) in reads.iter_mut().enumerate() {
-            let off = Port::from_pin(pin as u32).is_some_and(|(port, bit)| {
-                self.ports[port.index()].reported[usize::from(bit)].1 == PinDrive::Off
-            });
+            let off = self.is_off(pin);
             if !off {
                 *read = u64::MAX;
             }
@@ -700,9 +722,7 @@ impl PinMux {
     pub(crate) fn carry_off_reads(&mut self, before: [u64; crate::PIN_COUNT]) {
         let mut reads = self.off_reads.get();
         for (pin, (read, &kept)) in reads.iter_mut().zip(&before).enumerate() {
-            let off = Port::from_pin(pin as u32).is_some_and(|(port, bit)| {
-                self.ports[port.index()].reported[usize::from(bit)].1 == PinDrive::Off
-            });
+            let off = self.is_off(pin);
             if off && kept != u64::MAX {
                 *read = (*read).min(kept);
             }
@@ -756,9 +776,18 @@ impl PinMux {
         for bit in 0..8 {
             let (digital, now) = self.target(port, bit);
             let pin = port.pin_id(bit);
-            let changed = self.ports[port.index()].wires[usize::from(bit)].latch(digital, at);
-            if changed && notify {
-                self.push_edge(pin as u8, digital, at);
+            let state = &mut self.ports[port.index()];
+            let changed = state.wires[usize::from(bit)].latch(digital, at);
+            let twi = state.twi & (1 << bit) != 0 && state.reported[usize::from(bit)].0 != now.0;
+            if notify && (changed || twi) {
+                self.push_edge(PadEdge {
+                    pin: pin as u8,
+                    level: digital,
+                    digital: changed,
+                    pad: now.0,
+                    at,
+                    inside: false,
+                });
             }
             let reported = &mut self.ports[port.index()].reported[usize::from(bit)];
             if *reported == now {
@@ -776,16 +805,11 @@ impl PinMux {
         self.ports[port.index()].stale = false;
     }
 
-    fn push_edge(&mut self, pin: u8, level: Level, at: u64) {
+    fn push_edge(&mut self, edge: PadEdge) {
         if usize::from(self.edge_len) >= EDGE_CAP {
             return;
         }
-        self.edges[usize::from(self.edge_len)] = PadEdge {
-            pin,
-            level,
-            at,
-            inside: false,
-        };
+        self.edges[usize::from(self.edge_len)] = edge;
         self.edge_len += 1;
     }
 
@@ -923,6 +947,8 @@ mod tests {
             vec![PadEdge {
                 pin: 5,
                 level: Level::High,
+                digital: true,
+                pad: Level::High,
                 at: 3,
                 inside: false,
             }]

@@ -1,6 +1,6 @@
 //! A scene's `world`, as the netlist the engine reads gets it.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

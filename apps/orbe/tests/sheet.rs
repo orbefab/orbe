@@ -1,8 +1,7 @@
 //! `orbe sheet`: the build sheet from a scene, one section with `--only`, the same facts in
 //! `--json`, and a long sheet in a file.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::Command;

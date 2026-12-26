@@ -194,6 +194,7 @@ mod tests {
             .map(|c| format!("W{c}"))
             .collect();
         assert_eq!(strip_text(&rail, ""), "W1 to W5, W7 to W11");
+        assert_eq!(strip_text(&rail[..1], ""), "W1");
     }
 
     /// A half-size board: rows a to j, columns 1 to 30, and rails with a gap every sixth column.

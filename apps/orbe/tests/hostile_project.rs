@@ -2,8 +2,7 @@
 //! Each case was a crash, a hang, a raw escape on the terminal, or a file removed outside the
 //! project.
 
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::registry_env;
 
 use std::fs;
 use std::os::unix::fs::symlink;

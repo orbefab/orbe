@@ -8,7 +8,7 @@ use crate::common;
 use common::Instructions;
 use common::{PINB, TCCR0B, TCNT0, TIFR1, imm, in_io, ldi, lds, out, sbi, sts};
 
-use orbe_microchip::{Cpu, FuseBytes, Level};
+use orbe_microchip::{Cpu, FuseBytes, Level, PinDrive};
 
 const DDRD: u16 = 0x002A;
 const PORTD: u16 = 0x002B;
@@ -106,29 +106,38 @@ fn a_released_pin_with_pullup_reads_high_and_without_reads_low() {
     assert_eq!((report.pin, report.level), (0, Level::High));
 }
 
-/// §14.2.1. `MCUCR.PUD` disables every pull-up. The pin then reports released.
+/// §14.2.1, §14.4.1. `MCUCR.PUD` disables the pull-ups of all ports in one store, and each pin
+/// then reports released.
 #[test]
 fn pud_disables_pullups() {
     let mut cpu = Cpu::new();
     cpu.load_words(&[
-        ldi(16, 0x01),
+        ldi(16, 0xFF),
         out(16, 0x05),
+        out(16, 0x08),
+        out(16, 0x0B),
         ldi(16, 1 << 4),
         out(16, 0x35),
         0x0000,
         0x0000,
         in_io(17, 0x03),
     ]);
-    cpu.insns(7);
-    assert_eq!(cpu.peek(MCUCR) & (1 << 4), 1 << 4);
-    assert_eq!(cpu.reg(17) & 1, 0, "PUD wins over PORT");
-    let levels: Vec<_> = std::iter::from_fn(|| cpu.take_pin())
-        .map(|report| (report.pin, report.level))
+    cpu.insns(4);
+    let pulled: Vec<_> = std::iter::from_fn(|| cpu.take_pin())
+        .map(|report| (report.pin, report.level, report.drive))
         .collect();
-    assert!(
-        levels.contains(&(0, Level::Released)),
-        "clearing the pull-up releases the pin, got {levels:?}"
-    );
+    assert_eq!(pulled.len(), 23, "every pin id but RESET, got {pulled:?}");
+    assert!(pulled.iter().all(|pin| pin.2 == PinDrive::PullUp));
+    cpu.insns(5);
+    assert_eq!(cpu.peek(MCUCR) & (1 << 4), 1 << 4);
+    assert_eq!(cpu.reg(17), 0, "PUD wins over PORT");
+    let released: Vec<_> = std::iter::from_fn(|| cpu.take_pin())
+        .map(|report| (report.pin, report.level, report.drive))
+        .collect();
+    let want: Vec<_> = (pulled.iter())
+        .map(|&(pin, _, _)| (pin, Level::Released, PinDrive::Off))
+        .collect();
+    assert_eq!(released, want);
 }
 
 /// A host driving an output does not change `PINx`, which stays the MCU level.
@@ -286,7 +295,6 @@ fn an_output_toggle_on_int0_raises_int0() {
     cpu.load_words(&program);
     cpu.insns(3);
     assert_eq!(cpu.sreg() & 0x80, 0, "the output edge entered INT0");
-    assert_eq!(cpu.sreg() & 0x80, 0);
 }
 
 /// §13.2.4–§13.2.8. Each 328P group, and the masked-off pin does not set the flag.
@@ -1059,11 +1067,71 @@ fn a_load_of_pinx_marks_every_pin_of_its_port_read() {
     let mut cpu = Cpu::new();
     cpu.load_words(&[common::sbis(0x09, 2), 0, 0]);
     cpu.insns(1);
-    assert_eq!(read(&cpu), PORT_D);
+    assert_eq!(read(&cpu), 1 << PD2);
 
     let cpu = Cpu::new();
     let _ = cpu.peek(0x29);
     assert_eq!(read(&cpu), 0, "the host's peek is no read");
+}
+
+/// The instructions after a load of `PINx` say which of its pins the firmware reads. Each program
+/// loads `PIND` first.
+#[test]
+fn a_pin_whose_bit_is_masked_out_is_not_read() {
+    let andi = |reg: u16, k: u16| 0x7000 | (k & 0xF0) << 4 | (reg - 16) << 4 | (k & 0x0F);
+    let and = |d: u16, r: u16| 0x2000 | (r & 0x10) << 5 | (d << 4) | (r & 0x0F);
+    let brne_back = 0xF7E9;
+    let load = in_io(16, PIND_IO);
+    let at = |bits: &[u32]| bits.iter().map(|bit| 1 << (PD2 - 2 + bit)).sum::<u64>();
+    for (name, after, pins) in [
+        ("andi", vec![andi(16, 0x0C)], at(&[2, 3])),
+        ("sbrs", vec![common::sbrs(16, 4), 0, ldi(16, 0)], at(&[4])),
+        // `digitalRead` looks its mask up at run time.
+        ("and", vec![ldi(17, 0x20), and(16, 17)], at(&[5])),
+        // The Encoder library loads both ports before it masks either.
+        (
+            "two ports",
+            vec![in_io(18, 0x03), andi(16, 0x04), andi(18, 0x08)],
+            at(&[2]) | 1 << 3,
+        ),
+        (
+            "two tests",
+            vec![common::sbrc(16, 6), 0, andi(16, 1)],
+            at(&[0, 6]),
+        ),
+        // A mask from another I/O register is not known ahead.
+        (
+            "masked by an I/O register",
+            vec![in_io(17, 0x1E), and(16, 17)],
+            PORT_D,
+        ),
+        (
+            "masked by a copy of one",
+            vec![in_io(17, 0x1E), 0x2F21, and(16, 18)],
+            PORT_D,
+        ),
+        (
+            "complement masked",
+            vec![0x9500, common::sbrs(16, 4), 0, andi(16, 1)],
+            at(&[0, 4]),
+        ),
+        (
+            "complement tested whole",
+            vec![0x9500, 0xF009, 0, andi(16, 4)],
+            PORT_D,
+        ),
+        ("whole byte stored", sts(16, 0x0100).to_vec(), PORT_D),
+        ("whole byte compared", vec![0x3000, andi(16, 1)], PORT_D),
+        ("the byte outlives a loop", vec![0, brne_back], PORT_D),
+    ] {
+        let mut cpu = Cpu::new();
+        let mut program = vec![load];
+        program.extend(&after);
+        program.push(common::spin());
+        cpu.load_words(&program);
+        cpu.insns(1 + after.len() as u32);
+        assert_eq!(read(&cpu), pins, "{name}");
+    }
 }
 
 /// A free run reads a steady `PINx` without stepping, and that read counts.

@@ -354,6 +354,20 @@ struct Ink {
     h: i64,
 }
 
+/// A strip `width` pixels wide with each of `words` on it, one every `step` pixels, for the captions
+/// below a picture. Three bytes a pixel, rows top to bottom.
+pub fn captions(words: &[&str], step: usize, width: usize) -> Vec<u8> {
+    let (w, h) = (width as i64, SMALL.2 + 4);
+    let px = vec![0; width * h as usize * 4];
+    let mut ink = Ink { px, w, h };
+    ink.fill([0, 0, w, h], PAGE);
+    for (k, word) in words.iter().enumerate() {
+        ink.text((k * step) as i64 + 8, 2, word, SMALL);
+    }
+    let pixels = ink.px.as_chunks::<4>().0.iter();
+    pixels.flat_map(|&[r, g, b, _]| [r, g, b]).collect()
+}
+
 type P = (i64, i64);
 
 #[derive(Clone, Copy, PartialEq, Eq)]

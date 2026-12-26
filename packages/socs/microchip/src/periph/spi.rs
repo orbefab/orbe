@@ -257,7 +257,7 @@ pub(crate) struct Spi {
     selected: bool,
     /// Slave bit clock has started and the byte is not finished.
     slave_busy: bool,
-    /// `SPCR` pin effects wait until the store retires.
+    /// The pin effects of an `SPCR` store, or of a slave's `SPDR` store, wait until it retires.
     defer_pins: bool,
     ss_edge: Option<Level>,
     sck_edge: Option<Level>,
@@ -576,14 +576,7 @@ impl Spi {
         }
     }
 
-    pub(crate) fn write(
-        &mut self,
-        reg: u8,
-        value: u8,
-        mux: &mut PinMux,
-        ctx: &mut Ctx<'_>,
-        _cycle: u64,
-    ) -> Touch {
+    pub(crate) fn write(&mut self, reg: u8, value: u8, ctx: &mut Ctx<'_>, cycle: u64) -> Touch {
         if !self.running() {
             return Touch::default();
         }
@@ -599,7 +592,7 @@ impl Spi {
                     self.shifting = false;
                     self.phase = 0;
                     self.next = u64::MAX;
-                    self.drop_held(_cycle, ctx);
+                    self.drop_held(cycle, ctx);
                 }
                 // Pins follow the retire cycle, the same stamp `flush` gives
                 // a GPIO store and `touch.stamp` gives an `SPDR` store.
@@ -620,11 +613,13 @@ impl Spi {
                     self.shift_out = value;
                     // §19.2 / Figure 19-3. `CPHA` 0 already has the next bit
                     // on MISO, set up at the previous trailing edge. A write
-                    // while `SS` stays low replaces that bit at this store,
-                    // so the next leading edge samples it. `CPHA` 1 presents
-                    // the bit on the leading edge and needs nothing here.
+                    // while `SS` stays low replaces that bit as the store
+                    // retires, so the next leading edge samples it. `CPHA` 1
+                    // presents the bit on the leading edge and needs nothing here.
                     if self.enabled() && self.selected && !self.lat_cpha {
-                        self.present_slave_bit(0, _cycle, mux, ctx);
+                        self.miso_lv = Some(bit_high(value, 0, self.lat_lsb));
+                        self.defer_pins = true;
+                        touch.stamp = true;
                     }
                 }
             }
@@ -679,8 +674,8 @@ impl Spi {
         }
     }
 
-    /// The store has retired. §19.2 starts the generator here, and an
-    /// `SPCR` write drives its pins here.
+    /// The store has retired. §19.2 starts the generator here, and an `SPCR` write or a slave's
+    /// `SPDR` write drives its pins here.
     pub(crate) fn stamp(&mut self, cycle: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
         if self.defer_pins {
             self.defer_pins = false;
@@ -755,6 +750,7 @@ impl Spi {
             level,
             at,
             inside,
+            ..
         } = edge;
         if !self.running() || !self.enabled() {
             return Touch::default();

@@ -1,9 +1,7 @@
 //! The build verdict end to end: what an `accept` entry covers, what `orbe check` and
 //! `orbe test` count, and the test record `orbe sheet` reads.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 
@@ -323,6 +321,26 @@ fn the_test_record_holds_from_another_folder_until_a_part_folder_changes() {
         "{}",
         sheet.stdout
     );
+}
+
+/// A change to the scene moves the scene's hash and not the parts', in a project with
+/// `orbe.jsonc` too.
+#[test]
+fn a_change_to_the_scene_moves_the_scenes_hash_alone() {
+    let dir = nano_project("", "nano.VIN", "", "", SETTLE);
+    fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
+    let hashes = || {
+        let json = orbe(dir.path(), &["test", "--json"]).json();
+        json["data"]["verdicts"][0]["hashes"].clone()
+    };
+    let before = hashes();
+    let scene = dir.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(&scene, format!("// a note\n{text}")).unwrap();
+    let after = hashes();
+    assert!(before["scene"].is_string(), "{before}");
+    assert_ne!(before["scene"], after["scene"]);
+    assert_eq!(before["parts"], after["parts"]);
 }
 
 /// The verdict names the catalog with a hash of the part versions `orbe.jsonc` pins for the
