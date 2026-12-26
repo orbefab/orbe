@@ -20,7 +20,7 @@
 {
   "format": 7,
   "part": "uno-board",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "title": "Uno R3 compatible board",
   "summary": "Uno R3 compatible: ATmega328P at 16 MHz, CH340G USB-serial driving D0 through 1k. D13 drives led_l, so its pull-up reads low. SDA/SCL join A4/A5, IOREF joins 5V, sw_reset grounds RESET.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "ch340g", "arduino", "uno", "r3"],
