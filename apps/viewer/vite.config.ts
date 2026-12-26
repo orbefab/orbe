@@ -11,6 +11,7 @@ const GLB_URL = /^\/parts\/([a-z0-9-]+)\/\1\.glb$/;
  * including the page with no `block` query. docs/viewer.md builds them. */
 const FOLDERS: readonly (readonly [string, string])[] = [
   ["/registry/", resolve(REPO, ".scratch/wasm/registry")],
+  ["/registry-mid/", resolve(REPO, ".scratch/wasm/registry-mid")],
   ["/orbe-wasm/", resolve(REPO, ".scratch/wasm/pkg")],
 ];
 const TYPES: Readonly<Record<string, string>> = {

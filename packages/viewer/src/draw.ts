@@ -502,6 +502,8 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
     const ref: Ref = `@${instance.path}`;
     const group = new Group();
     group.name = ref;
+    group.userData.orbePart = instance.part;
+    if (instance.trim !== undefined) group.userData.orbeTrim = instance.trim;
     new Matrix4().fromArray(instance.matrix).decompose(group.position, group.quaternion, group.scale);
     groups.push(group);
     const model = scene.parts[instance.part]?.model ?? null;

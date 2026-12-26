@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::letters::print;
 use crate::sexpr::{Item, parse};
 use crate::{Board, Fill, Look, P, Pad, Print, Shape, Track, far};
 
@@ -177,6 +178,7 @@ pub fn read(text: &str, title: &str) -> Result<Board, String> {
         .map(points)
         .filter(|run| run.len() > 1)
         .collect();
+    let mut letters: Vec<(P, Track)> = Vec::new();
     let mut used: BTreeSet<String> = BTreeSet::new();
     for item in root
         .items()
@@ -228,6 +230,41 @@ pub fn read(text: &str, title: &str) -> Result<Board, String> {
                     net: None,
                 }));
             }
+        }
+        let printed = (item.all("property"))
+            .filter(|t| t.text(0) == Some("Reference"))
+            .chain(
+                item.all("fp_text")
+                    .filter(|t| t.text(0) == Some("reference")),
+            );
+        for text in printed {
+            let hidden =
+                text.get("hide").is_some() || text.items().iter().any(|i| i.word() == Some("hide"));
+            let on = layer(text);
+            let (Some(side), Some(place), false) =
+                (on.strip_suffix(".SilkS"), at(text.get("at")), hidden)
+            else {
+                continue;
+            };
+            let turn = text
+                .get("at")
+                .and_then(|a| a.numbers().get(2).copied())
+                .unwrap_or(0.0);
+            // KiCad keeps a text upright, so a half turn reads as none.
+            let turn = if (90.5..270.5).contains(&turn.rem_euclid(360.0)) {
+                turn - 180.0
+            } else {
+                turn
+            };
+            let size = (text.get("effects").and_then(|e| e.get("font")))
+                .and_then(|f| f.get("size"))
+                .and_then(|s| s.numbers().first().copied())
+                .unwrap_or(1.0);
+            letters.extend(
+                print(&reference, put(place), size, turn, side)
+                    .into_iter()
+                    .map(|t| (put(place), t)),
+            );
         }
         for pad in item.all("pad") {
             let Some(at) = at(pad.get("at")) else {
@@ -360,6 +397,15 @@ pub fn read(text: &str, title: &str) -> Result<Board, String> {
         up(&mut t.from);
         up(&mut t.to);
     });
+    // A letter is drawn upright about its own place, in a frame whose y already runs up.
+    silk.extend(letters.into_iter().map(|(place, mut t)| {
+        let mut to = place;
+        up(&mut to);
+        for p in [&mut t.from, &mut t.to] {
+            *p = [p[0] - place[0] + to[0], p[1] - place[1] + to[1]];
+        }
+        t
+    }));
     vias.iter_mut().for_each(|via| up(&mut via.0));
     fills.iter_mut().flat_map(|f| &mut f.edge).for_each(up);
     drills.iter_mut().for_each(|drill| up(&mut drill.0));

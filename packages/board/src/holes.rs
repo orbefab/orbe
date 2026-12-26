@@ -2,6 +2,7 @@
 //! where each row is one strip of copper. Holes are named as a breadboard's are, row `a` at the
 //! bottom and column 1 on the left, seen from the parts' side.
 
+use crate::letters::print;
 use crate::{Board, Look, P, Pad, Shape, Track};
 
 const PITCH: f64 = 2.54;
@@ -47,27 +48,20 @@ pub fn board(columns: usize, rows: usize, strips: bool) -> Result<Board, String>
         (columns as f64 + 1.0) * PITCH / 2.0,
         (rows as f64 + 1.0) * PITCH / 2.0,
     );
-    // A tick beside every fifth column and row, on both sides, to count by.
     let mut silk = Vec::new();
+    // Each fifth column's number and each row's letter, as a scene names the holes.
     for side in ["F", "B"] {
-        let mut tick = |from: P, to: P| {
-            silk.push(Track {
-                from,
-                to,
-                width: 0.3,
-                layer: side.into(),
-                net: None,
-            });
-        };
         for column in (4..columns).step_by(5) {
-            let x = at(column, 0)[0];
-            tick([x, -h + 0.3], [x, -h + 1.1]);
-            tick([x, h - 1.1], [x, h - 0.3]);
+            for y in [-h + 0.75, h - 0.75] {
+                let x = at(column, 0)[0];
+                silk.extend(print(&(column + 1).to_string(), [x, y], 1.0, 0.0, side));
+            }
         }
-        for row in (4..rows).step_by(5) {
-            let y = at(0, row)[1];
-            tick([-w + 0.3, y], [-w + 1.1, y]);
-            tick([w - 1.1, y], [w - 0.3, y]);
+        for row in 0..rows {
+            let letter = char::from(b'a' + row as u8).to_string();
+            for x in [-w + 0.75, w - 0.75] {
+                silk.extend(print(&letter, [x, at(0, row)[1]], 1.0, 0.0, side));
+            }
         }
     }
     let kind = if strips { "Stripboard" } else { "Perfboard" };

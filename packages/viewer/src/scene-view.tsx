@@ -20,6 +20,7 @@ import {
   type WebGLRenderTarget,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { type Box, union } from "./camera-frame";
 import type { OrbitControlsImpl } from "./camera-rig";
 import { type Control, controlAt, controlsOf } from "./controls";
 import { DialPacer, shownParam } from "./dial";
@@ -34,10 +35,15 @@ import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, Screen
 import { poseFrame } from "./pose";
 import { holeAt, instanceAt, refOf, stripText } from "./refs";
 import type { ScreenBinding } from "./screen";
+import { dress } from "./dress";
+import { type Look, useLook } from "./look";
+import { Relief } from "./relief";
 import { applyRoom, roomTexture, StageFloor, StageLights, StageRoom } from "./stage";
+import { Develop, LookFloor, LookLight, lookRoom } from "./stage-look";
 import type { StageTheme } from "./stage-theme";
 import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
-import { SolderMesh, WireMesh } from "./wire-mesh";
+import { seat } from "./joints";
+import { CutMesh, JointMesh, SolderMesh, WireMesh } from "./wire-mesh";
 
 /** The outline of what the pointer is over, thin and grey so the part's own colours still read. */
 const HOVER = "#8d939c";
@@ -142,7 +148,9 @@ function Effects({
   pixels,
   lit,
   shining,
+  look,
 }: {
+  look: Look;
   hover: HoverStore;
   selected: Object3D | null;
   outlines: boolean;
@@ -169,8 +177,10 @@ function Effects({
   const target = outlines && hovered?.strip === undefined && hovered?.object !== selected ? hovered?.object : undefined;
   const hoverMeshes = useMemo(() => drawn(target), [target]);
   const selectedMeshes = useMemo(() => drawn(outlines ? selected : null), [outlines, selected]);
+  const develop = useMemo(() => (look.traits.has("tone") ? new Develop() : null), [look]);
+  useEffect(() => () => develop?.dispose(), [develop]);
   return (
-    <EffectComposer autoClear={false} multisampling={0}>
+    <EffectComposer autoClear={false} key={look.traits.has("aa") ? "smooth" : "sharp"} multisampling={look.traits.has("aa") ? 4 : 0}>
       {leds ? <Bloom layer={BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       <Outline
@@ -193,8 +203,21 @@ function Effects({
         visibleEdgeColor={SELECTED}
         xRay={false}
       />
+      {develop === null ? <></> : <primitive object={develop} />}
     </EffectComposer>
   );
+}
+
+/** Keeps the relief when the page's own lights stay. */
+function ReliefOnly({ boxes, built, relief }: { boxes: readonly Box[]; built: DrawnScene; relief: Relief }) {
+  const gl = useThree((state) => state.gl);
+  const scene = useThree((state) => state.scene);
+  useLayoutEffect(() => {
+    const box = union(boxes);
+    relief.cover(box, box.min[1] - 0.5);
+  }, [boxes, relief]);
+  useFrame(() => void relief.update(gl, scene, built), 0.5);
+  return null;
 }
 
 /** A click or a tap on the scene, which selects a part or, with the probe on, pins a probe. */
@@ -274,8 +297,16 @@ const POINT = "pointer";
 const GRAB = "grab";
 const GRABBING = "grabbing";
 
+/** The scene with each board's newer model, where the page has one beside it. */
+function withBoards(scene: SceneMessage): SceneMessage {
+  const parts = Object.fromEntries(
+    Object.entries(scene.parts).map(([id, part]) => [id, id.startsWith("look-") ? { ...part, model: new URL(`boards/${id}.glb`, document.baseURI).href } : part])
+  );
+  return { ...scene, parts };
+}
+
 export function SceneView({
-  scene,
+  scene: given,
   frame,
   ledPeak,
   screens,
@@ -331,6 +362,9 @@ export function SceneView({
   /** A person has touched the board, so the marks step back. */
   used: boolean;
 }) {
+  const look = useLook();
+  const made = look.traits.has("boards");
+  const scene = useMemo(() => (made ? withBoards(given) : given), [given, made]);
   const urls = useMemo(() => modelUrls(scene), [scene]);
   const gltfs = useLoader(GLTFLoader, urls);
   const built = useMemo(() => {
@@ -347,6 +381,7 @@ export function SceneView({
     );
     return drawScene(scene, models, under);
   }, [gltfs, scene, under, urls]);
+  const joints = useMemo(() => (made ? seat(built) : []), [built, made]);
   // Before the frame that first draws it, so the camera frames that frame.
   useLayoutEffect(() => onBuilt(built), [built, onBuilt]);
   useEffect(() => () => disposeDrawn(built), [built]);
@@ -354,8 +389,15 @@ export function SceneView({
 
   const gl = useThree((state) => state.gl);
   const stage = useThree((state) => state.scene);
+  const relief = useMemo(() => new Relief(), []);
+  const plain = look.traits.size === 0;
   useLayoutEffect(() => {
-    const texture = roomTexture(gl);
+    const texture = look.traits.has("light") ? lookRoom(gl, look.id) : roomTexture(gl);
+    const glows = new Set(built.glows.map((glow) => glow.material));
+    dress(built.root, look, texture, relief, glows, 1000);
+    const wires = stage.getObjectByName("stage-wires");
+    if (wires !== undefined) dress(wires, look, texture, relief, glows, 1);
+    if (!plain) return;
     const visit = (object: Object3D) => {
       if (!(object instanceof Mesh)) return;
       object.castShadow = true;
@@ -370,7 +412,7 @@ export function SceneView({
     };
     built.root.traverse(visit);
     stage.getObjectByName("stage-wires")?.traverse(visit);
-  }, [built, gl, stage]);
+  }, [built, gl, look, plain, relief, stage]);
 
   const glowing = useMemo(() => glowMeshes(built), [built]);
   const lit = useMemo(() => new Set<number>(), []);
@@ -864,7 +906,8 @@ export function SceneView({
   return (
     <>
       <StageRoom />
-      <StageLights background={colours.background} boxes={built.boxes} />
+      {look.traits.has("light") ? <LookLight boxes={built.boxes} built={built} look={look} relief={relief} /> : <StageLights background={colours.background} boxes={built.boxes} />}
+      {!look.traits.has("light") && look.traits.has("contact") ? <ReliefOnly boxes={built.boxes} built={built} relief={relief} /> : null}
       <primitive
         object={built.root}
         onPointerDown={press}
@@ -879,16 +922,19 @@ export function SceneView({
         {built.wires.map((wire, index) => (
           <WireMesh key={index} wire={wire} />
         ))}
-        {built.solder.map((mark, index) => (
-          <SolderMesh key={index} mark={mark} />
-        ))}
+        {built.solder.map((mark, index) => {
+          if (!made || mark.points.length > 1) return <SolderMesh key={index} mark={mark} />;
+          return mark.metal ? null : <CutMesh key={index} mark={mark} up={under ? 1 : -1} />;
+        })}
+        {joints.length > 0 ? <JointMesh joints={joints} /> : null}
       </group>
-      <StageFloor boxes={built.boxes} colours={colours} />
+      {look.traits.has("floor") ? <LookFloor boxes={built.boxes} look={look} relief={relief} /> : <StageFloor boxes={built.boxes} colours={colours} />}
       {marked && !probing ? <Marks accent={colours.accent} active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
       <Effects
         hover={hover}
         leds={blooms.leds}
         lit={lit}
+        look={look}
         outlines={outlines}
         pixels={blooms.pixels}
         selected={selectedObject}

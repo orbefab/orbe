@@ -3,6 +3,9 @@
 // places. The scene moves into the room they leave through the camera's view offset, so a click
 // still lands on what it shows.
 
+import { lens } from "./camera-frame";
+import { useLook } from "./look";
+import { backOf } from "./stage-look";
 import { Canvas, type RootState, useFrame, useThree } from "@react-three/fiber";
 import {
   Component,
@@ -600,7 +603,9 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const [built, setBuilt] = useState<DrawnScene | null>(null);
   const [mode, setMode] = useState<CameraMode>("tilted");
   const [seeThrough, setSeeThrough] = useState(true);
-  const [under, setUnder] = useState(false);
+  const [under, setUnder] = useState(() => new URLSearchParams(window.location.search).has("under"));
+  const look = useLook();
+  Object.assign(lens, look.traits.has("camera") ? { fov: 22, tilt: 47, azimuth: -35 } : { fov: 30, tilt: 40, azimuth: -35 });
   const frame = useRef<FrameMessage | null>(null);
   const ledPeak = useRef<number[]>([]);
   const screens = useRef<(ScreenImage | undefined)[]>([]);
@@ -954,7 +959,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
       <ShowError>
         {/* The effect composer forces tone mapping off. Bloom reads only the LED glow meshes. */}
         <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={created}>
-          <StageBackdrop color={stage.background} />
+          <StageBackdrop color={look.traits.has("floor") ? `#${backOf(look).getHexString()}` : stage.background} />
           <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
           <ProbeMarks built={built} marks={marks} probes={probes} />
           <PartMark built={built} mark={warnedMark} of={warned} />

@@ -9,6 +9,8 @@ use crate::{Board, P, Pad, Shape, Track, far};
 struct Mesh {
     pos: Vec<[f32; 3]>,
     nrm: Vec<[f32; 3]>,
+    /// A drill's own frame, one at its wall, so a viewer can draw the wall behind its flat disc.
+    uv: Vec<[f32; 2]>,
     idx: Vec<u32>,
 }
 
@@ -24,6 +26,13 @@ impl Mesh {
             let (b, c) = if up { (b, c) } else { (c, b) };
             self.idx.extend([base + a, base + b, base + c]);
         }
+    }
+
+    fn drill(&mut self, at: P, wide: f64, z: f64, up: bool) {
+        self.face(&disc(at, wide), z, up);
+        let near = disc([0.0, 0.0], 2.0);
+        self.uv
+            .extend(near.iter().map(|p| [p[0] as f32, p[1] as f32]));
     }
 
     fn wall(&mut self, edge: &[P], low: f64, high: f64) {
@@ -111,8 +120,8 @@ fn capsule(t: &Track) -> Vec<P> {
 
 fn disc(at: P, wide: f64) -> Vec<P> {
     let half = wide / 2.0;
-    (0..12)
-        .map(|k| f64::from(k) * std::f64::consts::TAU / 12.0)
+    (0..10)
+        .map(|k| f64::from(k) * std::f64::consts::TAU / 10.0)
         .map(|a| [at[0] + half * libm::cos(a), at[1] + half * libm::sin(a)])
         .collect()
 }
@@ -134,7 +143,8 @@ fn linear(hex: &str) -> [f64; 4] {
 const LIFT: f64 = 0.04;
 
 pub fn glb(board: &Board) -> Vec<u8> {
-    let (mut body, mut copper, mut tin, mut dark, mut silk) = (
+    let (mut body, mut side_, mut copper, mut tin, mut dark, mut silk) = (
+        Mesh::default(),
         Mesh::default(),
         Mesh::default(),
         Mesh::default(),
@@ -144,7 +154,7 @@ pub fn glb(board: &Board) -> Vec<u8> {
     let top = board.thickness;
     body.face(&board.outline, top, true);
     body.face(&board.outline, 0.0, false);
-    body.wall(&board.outline, 0.0, top);
+    side_.wall(&board.outline, 0.0, top);
     let hole_board = board.prints.is_empty();
     for (side, up) in [("F", true), ("B", false)] {
         let layer = format!("{side}.Cu");
@@ -161,6 +171,7 @@ pub fn glb(board: &Board) -> Vec<u8> {
         }
         for via in &board.vias {
             copper.face(&disc(via.0, via.1), z(1.5), up);
+            dark.drill(via.0, via.1 * 0.5, z(3.0), up);
         }
         for pad in board.pads.iter().filter(|p| p.on(&layer)) {
             let onto = if hole_board { &mut copper } else { &mut tin };
@@ -171,11 +182,18 @@ pub fn glb(board: &Board) -> Vec<u8> {
         }
         let holes = board.pads.iter().filter_map(|p| Some((p.at, p.drill?)));
         for (at, wide) in holes.chain(board.drills.iter().copied()) {
-            dark.face(&disc(at, wide), z(3.0), up);
+            dark.drill(at, wide, z(3.0), up);
         }
     }
     let looks = [
         ("board", body, board.look.body, 0.0, 0.7),
+        (
+            "edge",
+            side_,
+            if hole_board { "#a9803f" } else { "#b9ab78" },
+            0.0,
+            0.8,
+        ),
         (
             "copper",
             copper,
@@ -221,10 +239,24 @@ pub fn glb(board: &Board) -> Vec<u8> {
             mesh.idx.iter().flat_map(|i| i.to_le_bytes()).collect(),
             json!({ "componentType": 5125, "count": mesh.idx.len(), "type": "SCALAR" }),
         );
+        let mut attributes = json!({ "POSITION": position, "NORMAL": normal });
+        if !mesh.uv.is_empty() {
+            let bytes = mesh
+                .uv
+                .iter()
+                .flatten()
+                .flat_map(|f| f.to_le_bytes())
+                .collect();
+            let uv = add(
+                bytes,
+                json!({ "componentType": 5126, "count": count, "type": "VEC2" }),
+            );
+            attributes["TEXCOORD_0"] = json!(uv);
+        }
         materials.push(json!({ "name": name, "pbrMetallicRoughness": {
             "baseColorFactor": linear(colour), "metallicFactor": metallic, "roughnessFactor": roughness } }));
         meshes.push(json!({ "name": name, "primitives": [{
-            "attributes": { "POSITION": position, "NORMAL": normal },
+            "attributes": attributes,
             "indices": index, "material": materials.len() - 1 }] }));
         nodes.push(json!({ "name": name, "mesh": meshes.len() - 1 }));
     }
