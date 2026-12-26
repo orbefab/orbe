@@ -4,7 +4,7 @@
 Part frame: the case stands on its underside at z = 0. The origin is on the
 output shaft, which sits at the -X end of the case, so the horn turns about
 the Z axis. The horn is drawn at mid travel, pointing +Y, and the joint
-`horn` turns it about -Z with the shaft angle.
+`horn` turns it about +Z with the shaft angle, counterclockwise from above.
 
 The lead leaves the case's -X end low down, drops to the table and ends in a
 connector whose three sockets face -X: lead 1 (GND, brown) at -Y, lead 2

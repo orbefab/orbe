@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Orbefab. SPDX-License-Identifier: MIT OR Apache-2.0
-"""SPC SK68XXMINI-HS addressable RGB LED, one pixel.
+"""OPSCO SK68XXMINI-HS addressable RGB LED, one pixel.
 
 Part frame: on its pads, centred on the origin, the lens up +Z. The 3.7 mm
 side runs along X and the 3.50 mm side along Y. From the sheet's section 6,
