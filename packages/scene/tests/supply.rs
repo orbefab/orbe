@@ -46,7 +46,9 @@ fn a_bare_chip_with_no_source_has_no_supply() {
         d.hint,
         "feed `u1.VCC` or `u1.AVCC`: wire the + of a battery or supply that suits that input to one of them, and its - to `u1.GND`"
     );
-    let lint = orbe_scene::lint(&Files::disk(), &dir.path().join("scene.jsonc")).unwrap();
+    let lint = orbe_scene::check(&Files::disk(), &dir.path().join("scene.jsonc"))
+        .unwrap()
+        .warnings;
     assert!(lint.contains(d), "lint reports it too: {lint:#?}");
 }
 

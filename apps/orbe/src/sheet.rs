@@ -28,9 +28,9 @@ const SECTIONS: [Section; 4] = [
 ];
 
 impl Section {
-    /// The section reads the warnings `orbe lint` gives the scene, which leave out those that
+    /// The section reads the warnings `orbe check` gives the scene, which leave out those that
     /// read the chips while the firmware is not built: the bench list, and the power section
-    /// of a scene with no supply of its own, which says whether lint warns of it.
+    /// of a scene with no supply of its own, which says whether it warns of it.
     fn reads_warnings(self, sheet: &Sheet) -> bool {
         match self {
             Section::Bench => true,
@@ -498,7 +498,7 @@ fn wiring_text(text: &mut Text, sheet: &Sheet) {
     text.push_str("\n");
     let _ = writeln!(
         text,
-        "A hole joins the pins seated in its strip, and \"no pin\" means none is. `orbe nets` lists every net with its pins."
+        "A hole joins the pins seated in its strip, and \"no pin\" means none is. `orbe check --nets` lists every net with its pins."
     );
 }
 
@@ -508,7 +508,7 @@ fn power_text(text: &mut Text, sheet: &Sheet, warnings: &[Diagnostic]) {
         if warnings.iter().any(|w| w.code == Code::NoSupply) {
             let _ = writeln!(
                 text,
-                "No part in the scene supplies the build, and `orbe lint` warns that a board has no supply."
+                "No part in the scene supplies the build, and `orbe check` warns that a board has no supply."
             );
         } else {
             let _ = writeln!(
@@ -759,7 +759,7 @@ fn bench_text(
     if !warnings.is_empty() {
         let _ = writeln!(
             text,
-            "`orbe lint` warns of these. Fix each one, or check it on the bench:\n"
+            "`orbe check` warns of these. Fix each one, or check it on the bench:\n"
         );
         for warning in crate::once(warnings) {
             text.push_str("- ");

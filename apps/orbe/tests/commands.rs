@@ -30,8 +30,8 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
         .map(|l| l.split_whitespace().next().unwrap())
         .collect();
     let mut want = vec![
-        "check", "lint", "nets", "add", "draw", "facts", "pack", "sheet", "part", "search",
-        "blocks", "outdated", "update",
+        "check", "add", "draw", "facts", "pack", "sheet", "part", "search", "blocks", "outdated",
+        "update",
     ];
     want.extend(orbe_session::COMMANDS.iter().map(|s| s.name));
     want.extend([
@@ -940,7 +940,7 @@ fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
     fs::write(dir.join("scene.jsonc"), bare).unwrap();
     let runtime = Runtime::new();
     let orbe = |args: &[&str]| runtime.orbe(dir, args);
-    let lint = orbe(&["lint", "scene.jsonc"]).ok().stdout;
+    let lint = orbe(&["check", "scene.jsonc"]).ok().stdout;
     let caught = "warning[scene.led_no_resistor]: nothing limits the current through `led1`";
     assert!(lint.contains(caught), "{lint}");
     let open = orbe(&["open"]).ok().stdout;
@@ -1211,11 +1211,11 @@ fn expect_no_diagnostics_failure_prints_each_diagnostic_text() {
 
 /// The worked example with every lint rule broken once: D13 straight to the LED, a part of its
 /// own with no model, a turn past 180 degrees, the resistor left over plugged into one strip of a
-/// breadboard, and a wire inside another strip. Each code `orbe lint` prints is in the scenes skill's warnings table, the table
+/// breadboard, and a wire inside another strip. Each code `orbe check` prints is in the scenes skill's warnings table, the table
 /// names no other, and `orbe open` shows `net.floating` and the reader's warnings a test judges,
 /// never a layout lint.
 #[test]
-fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_the_judged_ones() {
+fn the_warnings_table_lists_the_codes_check_prints_and_open_shows_the_judged_ones() {
     let project = wired_example();
     let dir = project.path();
     add_parts(dir, &["breadboard-400"]);
@@ -1240,7 +1240,7 @@ fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_the_judged_ones
     )
     .unwrap();
     let runtime = Runtime::new();
-    let lint = runtime.orbe(dir, &["lint", "scene.jsonc"]).ok().stdout;
+    let lint = runtime.orbe(dir, &["check", "scene.jsonc"]).ok().stdout;
     let code = |line: &str| {
         let rest = line.split_once("warning[")?.1;
         Some(rest.split(']').next()?.to_string())

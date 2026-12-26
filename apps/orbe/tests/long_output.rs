@@ -283,12 +283,12 @@ fn warnings_too_long_to_print_are_named_or_counted() {
     fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let runtime = Runtime::new();
-    let mut command = runtime.command(dir.path(), &["lint"]);
+    let mut command = runtime.command(dir.path(), &["check"]);
     let run = Run::new(command.env("TMPDIR", temp.path()).output().unwrap());
     let printed = run.stdout.matches("warning[").count();
     let more = line(&run.stdout, " warnings that do not fit here");
     let more: usize = more.split_whitespace().nth(2).unwrap().parse().unwrap();
-    let json = runtime.orbe(dir.path(), &["lint", "--json"]).json();
+    let json = runtime.orbe(dir.path(), &["check", "--json"]).json();
     let all = json["data"]["diagnostics"].as_array().unwrap().len();
     assert_eq!(printed + more, all, "{}", run.stdout);
     assert!(run.stdout.chars().count() <= MOST);

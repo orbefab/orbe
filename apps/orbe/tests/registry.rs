@@ -516,25 +516,6 @@ fn run_here(dir: &Path, args: &[&str]) -> (Option<i32>, String, String) {
     )
 }
 
-/// `orbe lint` prints the same errors as `orbe check` when the scene does not check.
-fn assert_lint_matches_check(project: &Path) {
-    for json in [false, true] {
-        let mut check_args = vec!["check", "scene.jsonc"];
-        let mut lint_args = vec!["lint", "scene.jsonc"];
-        if json {
-            check_args.insert(1, "--json");
-            lint_args.insert(1, "--json");
-        }
-        let check = run_here(project, &check_args);
-        let lint = run_here(project, &lint_args);
-        assert_eq!(
-            (lint.0, lint.1, lint.2),
-            (check.0, check.1, check.2),
-            "lint differs from check"
-        );
-    }
-}
-
 fn check_at(project: &Path, snippet: &str) -> Found {
     let (code, stdout, stderr) = run_here(project, &["check", "--json", "scene.jsonc"]);
     assert_eq!(code, Some(1), "{stdout}{stderr}");
@@ -1274,7 +1255,6 @@ fn refuse_empty_sets(part: &str, scene: &str, pointer: &str, absent: &[&str]) {
         "parts/combo/part.jsonc",
         "this name is empty",
     );
-    assert_lint_matches_check(&project);
 }
 
 /// A choice arm `sets` `/` to a whole model. The name is empty, so the arm is refused and

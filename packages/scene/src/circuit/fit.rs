@@ -3902,8 +3902,8 @@ mod tests {
 
     /// Every fit, keepout and overlap line, as `code: message`.
     fn fit_lines(files: &Files, scene: &Path) -> Vec<String> {
-        match crate::lint(files, scene) {
-            Ok(found) => found
+        match crate::check(files, scene) {
+            Ok(found) => (found.warnings)
                 .into_iter()
                 .filter(|d| {
                     matches!(
@@ -4677,7 +4677,9 @@ mod tests {
             ),
             ("proj/parts/supply/part.jsonc", SUPPLY.as_bytes().to_vec()),
         ]);
-        let found = crate::lint(&files, Path::new("proj/scene.jsonc")).expect("it reads");
+        let found = crate::check(&files, Path::new("proj/scene.jsonc"))
+            .expect("it reads")
+            .warnings;
         let no_model: Vec<_> = found
             .iter()
             .filter(|d| d.code == Code::Lint(Lint::NoModel))
@@ -4732,7 +4734,9 @@ mod tests {
                     .to_vec(),
             ),
         ]);
-        let found = crate::lint(&files, Path::new("proj/scene.jsonc")).expect("it reads");
+        let found = crate::check(&files, Path::new("proj/scene.jsonc"))
+            .expect("it reads")
+            .warnings;
         let wires: Vec<_> = found
             .iter()
             .filter(|d| d.code == Code::Lint(Lint::MovingWire))
@@ -4793,8 +4797,8 @@ mod tests {
         let path = repo().join("blocks").join(block).join(name);
         let mut files = vec![(path.clone(), Arc::<[u8]>::from(scene.into_bytes()))];
         files.extend(edits);
-        match crate::lint(&Files::over_disk(files), &path) {
-            Ok(found) => found
+        match crate::check(&Files::over_disk(files), &path) {
+            Ok(found) => (found.warnings)
                 .into_iter()
                 .map(|d| format!("{}: {}", d.code, d.message))
                 .collect(),

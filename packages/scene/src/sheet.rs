@@ -32,7 +32,7 @@ pub struct Sheet {
     pub ground: String,
     /// What orbe did not simulate, part by part, for a check on the real build.
     pub bench: Vec<BenchPart>,
-    /// The warnings `orbe lint` gives the scene.
+    /// The warnings `orbe check` gives the scene.
     pub warnings: Vec<Diagnostic>,
     /// Each file a scene part takes, such as the firmware a board runs.
     pub files: Vec<SheetFile>,

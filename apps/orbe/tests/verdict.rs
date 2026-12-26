@@ -133,23 +133,26 @@ fn a_leaf_part_warning_is_accepted_and_check_counts_it_once() {
     assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
     let all = format!("{}{}", check.stdout, check.stderr);
     assert!(all.contains("accepted warning[scene.no_supply]"), "{all}");
+    // The unpowered chip's open pin floats, which this test leaves as a problem.
     assert!(
-        all.contains("no build problem before a run, 1 accepted in the scene"),
+        all.contains("1 build problem, 1 accepted in the scene"),
         "{all}"
     );
 
     let json = orbe(dir.path(), &["check", "--json"]).json();
     let data = &json["data"];
-    assert_eq!(data["problems"], 0, "{json}");
+    assert_eq!(data["problems"], 1, "{json}");
     assert_eq!(data["orbe_limits"], 0, "{json}");
     assert_eq!(data["accepted"], 1, "{json}");
-    assert_eq!(data["diagnostics"][0]["accepted"], true, "{json}");
+    let accepted = data["diagnostics"].as_array().unwrap().iter();
+    let accepted: Vec<_> = accepted.filter(|d| d["accepted"] == true).collect();
+    assert_eq!(accepted.len(), 1, "{json}");
+    assert_eq!(accepted[0]["code"], "scene.no_supply", "{json}");
     assert!(
         data["summary"].as_str().unwrap().contains("1 accepted"),
         "{json}"
     );
 
-    // The unpowered chip's open pins float, which this test leaves as problems.
     let run = orbe(dir.path(), &["test"]);
     assert!(
         run.stdout

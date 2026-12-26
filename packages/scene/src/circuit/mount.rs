@@ -579,7 +579,9 @@ mod tests {
         assert_eq!(placed("arm").at, [-26.67, 86.0, 31.0]);
         assert_eq!(placed("arm").rotate, [0.0, 0.0, 30.0]);
         assert_eq!(placed("link").rotate, [0.0, 0.0, -15.0]);
-        let lint = crate::lint(&files(CHAIN), Path::new("proj/scene.jsonc")).expect("it reads");
+        let lint = crate::check(&files(CHAIN), Path::new("proj/scene.jsonc"))
+            .expect("it reads")
+            .warnings;
         assert!(
             !lint.iter().any(|d| d.message.contains("no position")),
             "a mounted part has a position: {lint:#?}"

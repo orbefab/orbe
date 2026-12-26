@@ -61,11 +61,11 @@ scripts/queue.sh cargo nextest run -p orbe-scene blocks::   # layout, card, imag
 scripts/queue.sh cargo build -p orbe --locked
 orbe=$PWD/target/debug/orbe repo=$PWD
 $orbe test -v blocks/<id>                                        # `1 passed, 0 failed`, then the build verdict
-$orbe lint blocks/<id>/scene.jsonc                               # ends `no warnings`
+$orbe check blocks/<id>/scene.jsonc                              # prints no warning
 rm -rf .scratch/registry && $orbe registry build . .scratch/registry
 cd "$(mktemp -d)"                                                # outside the repo, or add finds the repo
 ORBE_REGISTRY="file://$repo/.scratch/registry/{name}.json" $orbe add <id>
-$orbe check scene.jsonc && $orbe lint scene.jsonc && $orbe test
+$orbe check scene.jsonc && $orbe test
 ```
 
 `scripts/queue.sh cargo nextest run -p orbe block::` installs every Block the same way. After a firmware change, run `sketches.sh` again and check that `git status` shows no other image changed. CI plays one Block per runtime in the browser.

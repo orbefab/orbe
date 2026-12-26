@@ -206,8 +206,8 @@ fn a_rail_with_no_source_at_all_is_a_problem() {
     );
 }
 
-/// What orbe reads from the wiring alone may be wrong, so it fails no test. `orbe lint` warns,
-/// `orbe check` does not, and the verdict states it.
+/// What orbe reads from the wiring alone may be wrong, so it fails no test. `orbe check` warns
+/// and counts no build problem, and the verdict states it.
 #[test]
 fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
     let bmp = r#", "u": { "type": "gy-bmp280" }"#;
@@ -320,15 +320,15 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
             run.stdout
         );
         assert!(!run.stdout.contains("scene.unconnected"), "{}", run.stdout);
-        let lint = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
         assert!(
             lint.stdout
                 .contains(&format!("warning[scene.unconnected]: {want}\n")),
             "{want}: {}",
             lint.stdout
         );
-        let check = orbe(dir.path(), &["check", "scene.jsonc"]);
-        assert!(!check.stdout.contains("scene.unconnected"), "{want}");
+        let count = "\nno build problem before a run; ";
+        assert!(lint.stdout.contains(count), "{want}: {}", lint.stdout);
     }
 }
 
@@ -379,7 +379,7 @@ fn a_hint_never_joins_two_supplies() {
             r#"hint: take `u.GND` off the supply it is on, and wire it, as ["u.GND", "<part>.GND"]"#,
         ),
     ] {
-        let lint = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
         assert!(lint.stdout.contains(hint), "{hint}: {}", lint.stdout);
     }
 }
@@ -721,7 +721,7 @@ fn a_board_on_its_own_cable_needs_no_ground_wire_to_another() {
         r#"{ "format": 4, "parts": { "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" }, "other": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb2": { "type": "usb-cable-mini-b" } }, "nets": { "GND": "nano.GND" }, "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }, "other": { "at": [80, 0, 0] }, "usb2": { "mate": "other.usb" } }, "wires": [], "ground": "nano.GND" }"#,
     )
     .unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("scene.unconnected"), "{}", run.stdout);
 }
@@ -754,7 +754,7 @@ fn an_open_pin_that_is_no_supply_is_a_lint_alone() {
         r#"["nano.D4", "r.a"]"#,
     );
     assert!(problems(&dir).is_empty());
-    let lint = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert!(
         lint.stdout
             .contains("warning[scene.unconnected]: `r` has no wire on b"),
@@ -807,13 +807,14 @@ fn two_usb_cables_on_one_5v_are_refused_by_name() {
             let whole = format!("{said}{hint}");
             assert!(check.stdout.contains(&whole), "{}", check.stdout);
             assert!(test.stdout.contains(said), "{}", test.stdout);
-            for command in ["lint", "facts", "sheet", "draw", "nets"] {
-                let mut args = vec![command, "scene.jsonc"];
-                if command == "draw" {
-                    args.extend(["--out", "a.png"]);
-                }
-                let read = orbe(dir.path(), &args);
-                assert_eq!(read.code, 0, "{command}: {}{}", read.stdout, read.stderr);
+            for args in [
+                &["check", "--nets"][..],
+                &["facts"],
+                &["sheet"],
+                &["draw", "--out", "a.png"],
+            ] {
+                let read = orbe(dir.path(), args);
+                assert_eq!(read.code, 0, "{args:?}: {}{}", read.stdout, read.stderr);
             }
         } else {
             assert_eq!(check.code, 0, "{}", check.stdout);

@@ -1,5 +1,5 @@
-//! `orbe`, the CLI. `orbe check` type-checks a scene, and `orbe lint` checks it, then warns of
-//! what is likely wrong or unclear. `orbe nets` prints each net and the pins on it. `orbe facts`
+//! `orbe`, the CLI. `orbe check` type-checks a scene, then warns of what is likely wrong or
+//! unclear, and its `--nets` prints each net and the pins on it. `orbe facts`
 //! prints what a person needs to build the circuit, `orbe draw` one picture aimed at what it
 //! names, and `orbe pack` puts a page and its pictures in one file. `orbe sheet`
 //! prints a build sheet from the scene. `orbe add`
@@ -94,36 +94,20 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Type-checks a scene and every part file it uses, and prints each finding.
+    /// Checks a scene and every part file it uses. Prints each error, then on a scene that reads
+    /// each warning of what is likely wrong or unclear. Only an error fails it.
     #[command(display_order = 1)]
     Check {
         /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
         scene: Option<PathBuf>,
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Runs `check`, then on a scene that checks prints each warning of what is likely wrong
-    /// or unclear. Warnings never fail it.
-    #[command(display_order = 2)]
-    Lint {
-        /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
-        scene: Option<PathBuf>,
-        /// Print one JSON envelope instead of text.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Prints each net with its scene pins, and a breadboard strip as a range. A net with no DC
-    /// path to ground is floating, except a board net lint leaves quiet, and a pin on no net is
-    /// not connected. `orbe nets <net>` prints one net, named or by a pin on it, and takes more
-    /// than one.
-    #[command(display_order = 3)]
-    Nets {
-        /// The scene file, such as scene.jsonc, and nets or pins on them, such as `nano.D13`.
-        /// scene.jsonc when no scene is named.
-        words: Vec<String>,
-        /// Add the pins inside boards and modules, and the nets only they share.
-        #[arg(long)]
+        /// Print each net with its scene pins instead, or only the nets named here, each by its
+        /// name or a pin on it, such as `nano.D13`. A breadboard strip prints as a range. A net
+        /// with no DC path to ground is floating, except one a part leaves open, and a pin on
+        /// no net is not connected.
+        #[arg(long, value_name = "NET", num_args = 0..)]
+        nets: Option<Vec<String>>,
+        /// With --nets, add the pins inside boards and modules, and the nets only they share.
+        #[arg(long, requires = "nets")]
         all: bool,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
@@ -552,6 +536,12 @@ fn run() -> ExitCode {
         args.truncate(1);
         args.extend(words);
     }
+    if let Some((name, instead)) = gone(&args[1..]) {
+        return usage_exit(
+            &format!("`orbe {name}` is gone, run {instead}"),
+            asks_json(&args),
+        );
+    }
     hold_output(&args);
     if args.get(1).is_some_and(|a| a == "help") {
         let words = args.len();
@@ -585,10 +575,19 @@ fn run() -> ExitCode {
         .and_then(|matches| Cli::from_arg_matches(&matches));
     match parsed {
         Ok(cli) => match cli.command {
-            Command::Check { scene, json } => check(&scene_or_default(scene), json),
-            Command::Lint { scene, json } => lint(&scene_or_default(scene), json),
-            Command::Nets { words, all, json } => {
-                let (scene, only) = scene_and_nets(words);
+            Command::Check {
+                scene,
+                nets: None,
+                json,
+                ..
+            } => check(&scene_or_default(scene), json),
+            Command::Check {
+                scene,
+                nets: Some(words),
+                all,
+                json,
+            } => {
+                let (scene, only) = scene_and_nets(scene, words);
                 nets(&scene_or_default(scene), &only, all, json)
             }
             Command::Facts { scene, out, json } => {
@@ -901,6 +900,33 @@ fn flag_before_command(args: &[OsString]) -> Option<Vec<OsString>> {
     Some(line.into_iter().map(OsString::from).collect())
 }
 
+/// Each command orbe had and what does its job now.
+const GONE: [(&str, &str); 2] = [
+    ("lint", "`orbe check`"),
+    (
+        "nets",
+        "`orbe check --nets`, or `orbe check --nets <net>` for one net",
+    ),
+];
+
+/// The row of [`GONE`] the command in `args` has.
+fn gone(args: &[OsString]) -> Option<(&'static str, &'static str)> {
+    let mut words = args.iter().filter_map(|arg| arg.to_str());
+    while let Some(word) = words.next() {
+        if VALUED.contains(&word) {
+            words.next();
+        } else if !word.starts_with('-') && word != "help" {
+            return GONE.into_iter().find(|(name, _)| *name == word);
+        }
+    }
+    None
+}
+
+fn asks_json(args: &[OsString]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--json" || arg.as_encoded_bytes().starts_with(b"--json="))
+}
+
 /// Whether `flag`, such as `--json`, `--session=x` or `-Cdir`, is `arg`.
 fn names(arg: &Arg, flag: &str) -> bool {
     match flag.strip_prefix("--") {
@@ -916,8 +942,8 @@ fn names(arg: &Arg, flag: &str) -> bool {
 /// message that quotes an argument holding a control, format or separator character prints
 /// through [`out`], without clap's colours, so the argument cannot drive the terminal.
 fn usage(err: clap::Error) -> ExitCode {
-    let json = std::env::args_os()
-        .any(|arg| arg == "--json" || arg.as_encoded_bytes().starts_with(b"--json="));
+    let args: Vec<OsString> = std::env::args_os().collect();
+    let json = asks_json(&args);
     let text = err.to_string();
     if json && err.exit_code() == i32::from(USAGE) {
         print_json(&json!({
@@ -1754,74 +1780,93 @@ fn scene_or_default(scene: Option<PathBuf>) -> PathBuf {
     scene.unwrap_or_else(|| PathBuf::from("scene.jsonc"))
 }
 
+/// Prints each error of the scene, then each warning, those an `accept` entry covers last. Only an
+/// error fails it. With the firmware not built yet, it names the rules that wait for it.
 fn check(scene: &Path, json: bool) -> ExitCode {
     if let Some(exit) = no_scene(scene, json) {
         return exit;
     }
-    let netlist = match orbe_scene::read(&Files::disk(), scene) {
-        Ok(netlist) => netlist,
+    let found = match orbe_scene::check(&Files::disk(), scene) {
+        Ok(found) => found,
         Err(errors) => return invalid(scene, errors, json),
     };
-    // A warning, such as `scene.no_supply`, never fails the check. One an `accept` entry
-    // covers prints marked `accepted`.
-    let accepted: Vec<bool> = netlist
-        .warnings
-        .iter()
-        .map(|w| netlist.accept_of(w).is_some())
-        .collect();
-    let warnings = placed(scene, netlist.warnings.clone());
-    let count = check_count(&netlist);
+    let netlist = &found.netlist;
+    let (accepted, open): (Vec<_>, Vec<_>) =
+        (found.warnings.iter().cloned()).partition(|warning| netlist.accept_of(warning).is_some());
+    let count = check_count(netlist, &open);
+    let (open, accepted) = (placed(scene, open), placed(scene, accepted));
+    let errors = built_hints(scene, found.errors);
+    let warnings = open.len() + accepted.len();
     if json {
-        let diagnostics: Vec<Value> = warnings
-            .iter()
-            .zip(&accepted)
-            .map(|(w, &accepted)| {
-                let mut d = diagnostic_json(w);
-                if accepted {
-                    d["accepted"] = json!(true);
-                }
-                d
-            })
+        let accepted = accepted.iter().map(|warning| {
+            let mut warning = diagnostic_json(warning);
+            warning["accepted"] = json!(true);
+            warning
+        });
+        let diagnostics: Vec<Value> = (errors.iter().chain(&open))
+            .map(diagnostic_json)
+            .chain(accepted)
             .collect();
-        print_json(&json!({
-            "ok": true,
-            "data": {
-                "scene": scene.display().to_string(),
-                "parts": netlist.parts,
-                "nets": netlist.nets.len(),
-                "ground": netlist.ground,
-                "diagnostics": diagnostics,
-                "problems": count.problems,
-                "orbe_limits": count.limits,
-                "accepted": count.accepted,
-                "summary": count.text(),
-            },
-        }));
-    } else {
-        let open: Vec<&Diagnostic> = warnings
-            .iter()
-            .zip(&accepted)
-            .filter(|(_, accepted)| !**accepted)
-            .map(|(w, _)| w)
-            .collect();
-        for warning in once(open) {
-            out::line(&warning);
+        let mut envelope = json!({
+            "ok": errors.is_empty(),
+            "data": { "scene": scene.display().to_string(), "diagnostics": diagnostics },
+        });
+        let data = &mut envelope["data"];
+        if errors.is_empty() {
+            data["parts"] = json!(netlist.parts);
+            data["nets"] = json!(netlist.nets.len());
+            data["ground"] = json!(netlist.ground);
+            data["problems"] = json!(count.problems);
+            data["orbe_limits"] = json!(count.limits);
+            data["accepted"] = json!(count.accepted);
+            data["summary"] = json!(count.text());
+        } else {
+            data["skipped"] = json!(found.skipped);
+            envelope["error"] = unbuilt_error(scene, &errors);
         }
-        for (w, _) in warnings.iter().zip(&accepted).filter(|(_, a)| **a) {
+        print_json(&envelope);
+    } else {
+        for finding in once(errors.iter().chain(&open)) {
+            out::line(&finding);
+        }
+        for w in &accepted {
             let said = format!("accepted warning[{}]: {}", w.code, w.message);
             let line = format!("{}:{}:{}: {said}", w.file, w.line, w.column);
             out::line(&Text::finding(Rank::Accepted, said, line));
         }
-        println!(
-            "{}: ok, {}, {} nets, ground {}",
-            scene.display(),
-            orbe_scene::part_counts(netlist.refs.top.len(), netlist.parts),
-            netlist.nets.len(),
-            netlist.ground
-        );
-        println!("{}", count.text());
+        if let Some((last, rest)) = found.skipped.split_last() {
+            println!(
+                "`{}` and `{last}` read the chips, so they wait for the firmware",
+                rest.join("`, `"),
+            );
+        }
+        if errors.is_empty() {
+            let warnings = match warnings {
+                0 => String::new(),
+                n => format!("{}, ", counted(n, "warning")),
+            };
+            println!(
+                "{}: ok, {warnings}{}, {} nets, ground {}",
+                scene.display(),
+                orbe_scene::part_counts(netlist.refs.top.len(), netlist.parts),
+                netlist.nets.len(),
+                netlist.ground
+            );
+            println!("{}", count.text());
+        } else {
+            println!(
+                "{} and {} in {}",
+                counted(errors.len(), "error"),
+                counted(warnings, "warning"),
+                scene.display()
+            );
+        }
     }
-    ExitCode::SUCCESS
+    if errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(FAILED)
+    }
 }
 
 /// `orbe check`'s one-line count: the build problems and orbe limits a scene shows before it
@@ -1848,13 +1893,15 @@ impl CheckCount {
     }
 }
 
-fn check_count(netlist: &orbe_scene::Netlist) -> CheckCount {
+/// Counts `open`, the warnings of the scene nothing accepts. A `scene.unconnected` the wiring does
+/// not settle, one of the netlist's `doubts` or an open pin, is no build problem.
+fn check_count(netlist: &orbe_scene::Netlist, open: &[Diagnostic]) -> CheckCount {
     use orbe_session::Group;
+    let floating = orbe_scene::Code::Lint(orbe_scene::Lint::Floating);
     let open = |group: Group| {
-        netlist
-            .warnings
-            .iter()
-            .filter(|w| Group::of(w.code.as_str()) == Some(group) && netlist.accept_of(w).is_none())
+        (open.iter())
+            .filter(|w| w.code == floating || netlist.warnings.contains(w))
+            .filter(|w| Group::of(w.code.as_str()) == Some(group))
             .count()
     };
     CheckCount {
@@ -1869,10 +1916,13 @@ fn check_count(netlist: &orbe_scene::Netlist) -> CheckCount {
     }
 }
 
-/// `orbe nets`' words: a word that ends in `.jsonc` or names a file is the scene, and the
-/// others are nets.
-fn scene_and_nets(words: Vec<String>) -> (Option<PathBuf>, Vec<String>) {
-    let (mut scene, mut nets) = (None, Vec::new());
+/// `check --nets`' scene and nets. A scene may follow `--nets`, and is then its word that ends in
+/// `.jsonc` or names a file.
+fn scene_and_nets(
+    mut scene: Option<PathBuf>,
+    words: Vec<String>,
+) -> (Option<PathBuf>, Vec<String>) {
+    let mut nets = Vec::new();
     for word in words {
         if scene.is_none() && (word.ends_with(".jsonc") || Path::new(&word).is_file()) {
             scene = Some(PathBuf::from(word));
@@ -1969,7 +2019,7 @@ fn nets(scene: &Path, words: &[String], all: bool, json: bool) -> ExitCode {
                 "no net or pin on a net named `{word}` in {}",
                 scene.display()
             );
-            let hint = "`orbe nets` lists each net with its pins";
+            let hint = "`orbe check --nets` lists each net with its pins";
             if json {
                 print_json(&json!({
                     "ok": false,
@@ -2111,79 +2161,6 @@ fn hole_pins(netlist: &orbe_scene::Netlist) -> BTreeSet<String> {
         }
     }
     holes
-}
-
-fn lint(scene: &Path, json: bool) -> ExitCode {
-    if let Some(exit) = no_scene(scene, json) {
-        return exit;
-    }
-    let warnings = match orbe_scene::lint_unbuilt(&Files::disk(), scene) {
-        Ok(Ok(warnings)) => placed(scene, warnings),
-        Ok(Err(unbuilt)) => return lint_unbuilt(scene, unbuilt, json),
-        Err(errors) => return invalid(scene, errors, json),
-    };
-    if json {
-        print_json(&json!({
-            "ok": true,
-            "data": {
-                "scene": scene.display().to_string(),
-                "diagnostics": warnings.iter().map(diagnostic_json).collect::<Vec<_>>(),
-            },
-        }));
-    } else if warnings.is_empty() {
-        println!("{}: no warnings", scene.display());
-    } else {
-        for warning in once(&warnings) {
-            out::line(&warning);
-        }
-        println!(
-            "{} in {}",
-            counted(warnings.len(), "warning"),
-            scene.display()
-        );
-    }
-    ExitCode::SUCCESS
-}
-
-/// `orbe lint` on a scene whose only errors are firmware not built yet: the errors, then every
-/// warning the wiring gives, and the rules that wait for the firmware. It exits as `check` does.
-fn lint_unbuilt(scene: &Path, unbuilt: orbe_scene::Unbuilt, json: bool) -> ExitCode {
-    let errors = built_hints(scene, unbuilt.errors);
-    let warnings = placed(scene, unbuilt.warnings);
-    let waiting = unbuilt
-        .skipped
-        .iter()
-        .map(|code| format!("`{code}`"))
-        .collect::<Vec<_>>();
-    if json {
-        print_json(&json!({
-            "ok": false,
-            "error": unbuilt_error(scene, &errors),
-            "data": {
-                "scene": scene.display().to_string(),
-                "diagnostics": errors.iter().chain(&warnings).map(diagnostic_json).collect::<Vec<_>>(),
-                "skipped": unbuilt.skipped,
-            },
-        }));
-    } else {
-        for found in once(errors.iter().chain(&warnings)) {
-            out::line(&found);
-        }
-        let (last, rest) = waiting
-            .split_last()
-            .expect("a lint without firmware skips rules");
-        println!(
-            "{} and {last} read the chips, so they wait for the firmware",
-            rest.join(", "),
-        );
-        println!(
-            "{} and {} in {}",
-            counted(errors.len(), "error"),
-            counted(warnings.len(), "warning"),
-            scene.display()
-        );
-    }
-    ExitCode::from(FAILED)
 }
 
 /// The `io_error` for a scene that is not there, looked for inside its folder, the project's.

@@ -510,10 +510,8 @@ export ORBE_REGISTRY="file://${registry}/{name}.json"
 
 # Downloads the Block's part files from that registry, including each model.
 run_in 60 "$orbe_bin" add nano-button-led
-# Reads the scene and every part it names.
+# Reads the scene and every part it names, then prints its warnings.
 run_in 30 "$orbe_bin" check scene.jsonc
-# The same read, then the warning pass.
-run_in 20 "$orbe_bin" lint scene.jsonc
 # Opens a session and steps the Nano across the button press and release.
 run_in 30 "$orbe_bin" test
 
