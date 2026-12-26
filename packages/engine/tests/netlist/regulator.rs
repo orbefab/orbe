@@ -131,6 +131,18 @@ fn each_field_rejects_a_bad_value_and_the_wrong_unit() {
             "mW",
             &[("0.0", "positive"), ("-1.0", "positive")][..],
         ),
+        (
+            "ratings.input_voltage",
+            "V",
+            "mV",
+            &[("0.0", "positive"), ("-1.0", "positive")][..],
+        ),
+        (
+            "ratings.reverse_voltage",
+            "V",
+            "mV",
+            &[("0.0", "positive"), ("-1.0", "positive")][..],
+        ),
     ];
     for (field, unit, wrong, rejects) in cases {
         assert_eq!(

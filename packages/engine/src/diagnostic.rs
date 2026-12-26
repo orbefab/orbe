@@ -2889,6 +2889,11 @@ pub enum Diagnostic {
     /// A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its
     /// `low` here is that floor.
     ///
+    /// A `linear_regulator` with `ratings.reverse_voltage` checks `out` over `in`, once a source
+    /// feeds `out` past the regulator through resistors under 1 kohm. A supply on a
+    /// board's 3.3 V pin with nothing on its 5 V does. It warns after 1 ms, so a dip of the input
+    /// stays quiet.
+    ///
     /// A transistor rates each pair of its pins. A bipolar transistor has
     /// `ratings.collector_emitter_voltage`, `ratings.collector_base_voltage` and
     /// `ratings.emitter_base_voltage`, and a MOSFET `ratings.drain_source_voltage`,

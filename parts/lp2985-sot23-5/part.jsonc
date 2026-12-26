@@ -26,11 +26,9 @@
       "current": { "value": 0.15, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "TI SLVS522S", "at": "p4 section 5.3, output current maximum 150 mA", "basis": "max" } } },
       "power": { "value": 0.48685491723466406, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "closed_form": { "note": "(125 C - 25 C) / 205.4 C/W, p4 section 5.3 recommended junction and p5 section 5.4 legacy DBV RθJA, ambient 25 C" } } },
       "input_voltage": { "value": 16, "unit": "V", "source": { "datasheet": { "doc": "TI SLVS522S", "at": "p4 section 5.1 Absolute Maximum Ratings, continuous input voltage, 16 V on the legacy chip and 18 V on the new one. This takes the lower.", "basis": "absolute_max" } } },
+      "reverse_voltage": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "TI SLVS522S", "at": "p4 section 5.1 Absolute Maximum Ratings, output voltage at most VIN + 0.3 V on the new chip. Section 7.1.4 gives the same limit for the device.", "basis": "absolute_max" } } },
     },
     "pins": { "in": "IN", "out": "OUT", "gnd": "GND" },
   },
-  "not_simulated": [
-    { "what": "enable and noise bypass", "pins": ["ON_OFF", "BYPASS"], "why": "The real LP2985 uses this pin to switch off or to filter its noise, and the simulated regulator is always on and has neither pin." },
-    { "what": "damage from reverse current", "pins": ["OUT"], "why": "Current fed back into OUT can damage a real LP2985. Its sheet gives no safe amount, so orbe warns only of the heat." },
-  ],
+  "not_simulated": [{ "what": "enable and noise bypass", "pins": ["ON_OFF", "BYPASS"], "why": "The real LP2985 uses this pin to switch off or to filter its noise, and the simulated regulator is always on and has neither pin." }],
 }

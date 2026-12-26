@@ -126,3 +126,62 @@ fn the_lm1117_3v3_table_holds() {
     let ground = iin + iout;
     assert!((ground - 0.005).abs() <= 1e-6, "ground current {ground}");
 }
+
+/// An LP2985's own limits: `out` at most 0.3 V over `in`, for 1 ms or longer. A supply on `out`
+/// is past it when nothing feeds `in`. The pull-ups of a module that is off put `out` there too,
+/// and they are no supply.
+#[test]
+fn a_supply_on_the_output_past_the_input_warns_and_a_pull_up_does_not() {
+    let ms = 1_000_000_000u64;
+    let warned = |ohm: f64, steps: &[(u64, f64)]| {
+        let mut regulator = part();
+        regulator["reverse_diode"] = json!({
+            "saturation_current": { "value": 1e-13, "unit": "A" },
+            "emission_coefficient": { "value": 1.0, "unit": "1" },
+            "series_resistance": { "value": 1.8, "unit": "ohm" }
+        });
+        regulator["ratings"]["reverse_voltage"] = json!({ "value": 0.3, "unit": "V" });
+        let mut supply = source("v2", "vsup", 0.0);
+        let events: Vec<Value> = (steps.iter())
+            .map(|&(t_ps, volts)| json!({ "t_ps": t_ps, "level": { "value": volts, "unit": "V" } }))
+            .collect();
+        supply["voltage"] = json!({
+            "kind": "steps", "initial": { "value": 0.0, "unit": "V" }, "events": events
+        });
+        let resistor = |name: &str, [a, b]: [&str; 2], ohm: f64| {
+            json!({
+                "name": name, "kind": "resistor", "pins": { "a": a, "b": b },
+                "resistance": { "value": ohm, "unit": "ohm" }, "ratings": { "power": null }
+            })
+        };
+        let doc = json!({
+            "version": 1,
+            "seed": 1,
+            "analysis": { "transient": { "stop_ps": 10 * ms, "max_step_ps": ms / 10, "grid_ps": ms / 10 } },
+            "ground": "gnd",
+            "nets": ["gnd", "vin", "vout", "vsup"],
+            "parts": [
+                supply, regulator, resistor("r1", ["vsup", "vout"], ohm), resistor("r2", ["vin", "gnd"], 1e3)
+            ],
+        });
+        let netlist = netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let results = orbe_engine::simulate(&netlist);
+        (results.diagnostics().iter())
+            .filter(|d| d.code() == "rating.voltage")
+            .map(|d| {
+                serde_json::to_value(d).unwrap()["message"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    let on = [(ms, 5.0)];
+    for ohm in [0.1, 100.0] {
+        let found = warned(ohm, &on);
+        assert_eq!(found.len(), 1, "{ohm} ohm: {found:?}");
+        assert!(found[0].starts_with("#u1.pin.out reaches "), "{found:?}");
+    }
+    assert_eq!(warned(4_700.0, &on), [""; 0]);
+    assert_eq!(warned(0.1, &[(ms, 5.0), (ms + ms / 2, 0.0)]), [""; 0]);
+}

@@ -30,11 +30,11 @@
       "current": { "value": 0.2, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "Torex XC6206 ETR0305_004b", "at": "p5 3.3 V row, maximum output current 200 mA", "basis": "min" } } },
       "power": { "value": 0.25, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Torex XC6206 ETR0305_004b", "at": "p3 absolute maximum ratings, power dissipation 250 mW in SOT-23", "basis": "absolute_max" } } },
       "input_voltage": { "value": 7, "unit": "V", "source": { "datasheet": { "doc": "Torex XC6206 ETR0305_004b", "at": "p3 absolute maximum ratings, VIN 7.0 V. p4 gives an operating range of 1.8 V to 6.0 V", "basis": "absolute_max" } } },
+      "reverse_voltage": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "Torex XC6206 ETR0305_004b", "at": "p3 absolute maximum ratings, VOUT at most VIN + 0.3 V", "basis": "absolute_max" } } },
     },
     "pins": { "in": "VIN", "out": "VOUT", "gnd": "VSS" },
   },
   "not_simulated": [
     { "what": "foldback", "why": "A real XC6206 folds its current back to about 100 mA into a short, and the simulated limit stays flat at 200 mA." },
-    { "what": "damage from reverse current", "pins": ["VOUT"], "why": "The sheet allows VOUT at most 0.3 V over VIN and gives no safe reverse current, so orbe warns only of the heat of current fed back." },
   ],
 }

@@ -585,6 +585,33 @@ fn a_usb_port_says_what_the_current_over_its_rating_does() {
     }
 }
 
+/// A supply on an Uno's 3V3 with nothing on its 5V puts the 3.3 V regulator's output over its
+/// input, past the LP2985 sheet's 0.3 V. The verdict names the pin the maker wired.
+#[test]
+fn a_supply_into_an_unos_3v3_pin_is_a_problem_on_that_pin() {
+    for (supply, plus, minus) in [
+        (
+            r#""type": "barrel-jack-dc21", "voltage": 5"#,
+            "center",
+            "sleeve",
+        ),
+        (r#""type": "battery-aa-4x""#, "pos", "neg"),
+    ] {
+        let dir = uno(
+            false,
+            &format!(r#", "bat": {{ {supply} }}"#),
+            &format!(r#"["bat.{plus}", "nano.3V3"], ["bat.{minus}", "nano.GND"]"#),
+        );
+        let found = problems(&dir);
+        assert!(
+            (found.iter()).any(|line| {
+                line.starts_with("rating.voltage: uno.3V3 ") && line.contains(" over uno.5V")
+            }),
+            "{found:#?}"
+        );
+    }
+}
+
 /// An op-amp's unused half with its inputs open is said, and the circuit still runs.
 #[test]
 fn an_open_op_amp_half_is_a_problem_and_not_a_stop() {
@@ -625,21 +652,6 @@ fn a_sound_build_is_quiet_however_it_is_powered() {
                 r#"["a.neg", "nano.GND"], ["a.pos", "b.neg"], ["a.pos", "nano.VIN"], ["b.pos", "coil.1"], ["coil.2", "nano.GND"]"#,
             ),
         ),
-        ("an Uno fed 5 V through its 3V3 pin", {
-            let dir = nano(
-                false,
-                r#", "jack": { "type": "barrel-jack-dc21", "voltage": 5 }"#,
-                r#"["jack.center", "nano.3V3"], ["jack.sleeve", "nano.GND"]"#,
-            );
-            let path = dir.path().join("scene.jsonc");
-            let scene = fs::read_to_string(&path).unwrap();
-            fs::write(&path, scene.replace("nano", "uno")).unwrap();
-            let test = dir.path().join("tests/a.test");
-            // Its chip starts 65 ms after its supply comes up.
-            let longer = CLEAN.replace("nano", "uno").replace("20ms", "100ms");
-            fs::write(test, longer).unwrap();
-            dir
-        }),
         (
             "a Nano on USB with a button between two pins",
             nano(

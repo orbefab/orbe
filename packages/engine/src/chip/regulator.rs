@@ -939,6 +939,9 @@ pub struct LinearRegulator {
     /// Volt, greater than 0. `V(in) - V(gnd)` above this warns `rating.voltage`. `None` when
     /// the part rates none.
     pub max_input: Option<Value>,
+    /// Volt, greater than 0. `V(out) - V(in)` above this warns `rating.voltage` on `out` while a
+    /// supply feeds `out`. `None` when the part rates none.
+    pub reverse_voltage: Option<Value>,
 }
 
 impl LinearRegulator {
@@ -963,8 +966,7 @@ pub(crate) struct WireLinearRegulator {
     ratings: WireRegulatorRatings,
 }
 
-/// `current` and `power` are required, and `null` leaves either out. `input_voltage` is
-/// optional.
+/// `current` and `power` are required, and `null` leaves either out. The others are optional.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireRegulatorRatings {
@@ -974,6 +976,8 @@ struct WireRegulatorRatings {
     power: Option<WireRating>,
     #[serde(default)]
     input_voltage: Option<WireValue>,
+    #[serde(default)]
+    reverse_voltage: Option<WireValue>,
 }
 
 pub(crate) fn resolve_regulator(
@@ -1028,13 +1032,9 @@ pub(crate) fn resolve_regulator(
     let ratings = wire.ratings;
     let max_current = resolve_rating(part_ref, "ratings.current", "A", ratings.current, out);
     let max_power = resolve_rating(part_ref, "ratings.power", "W", ratings.power, out);
-    let max_input = resolve_limit(
-        part_ref,
-        "ratings.input_voltage",
-        "V",
-        ratings.input_voltage,
-        out,
-    );
+    let mut limit = |field, value| resolve_limit(part_ref, field, "V", value, out);
+    let max_input = limit("ratings.input_voltage", ratings.input_voltage);
+    let reverse_voltage = limit("ratings.reverse_voltage", ratings.reverse_voltage);
     Some(LinearRegulator {
         pins: pins?,
         output_voltage: output_voltage?,
@@ -1049,6 +1049,7 @@ pub(crate) fn resolve_regulator(
         max_current: max_current?,
         max_power: max_power?,
         max_input: max_input?,
+        reverse_voltage: reverse_voltage?,
     })
 }
 
