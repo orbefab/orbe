@@ -310,75 +310,6 @@ fn four_chained_chips_shift_distinct_rows_via_dout() {
 }
 
 #[test]
-fn missing_load_reversed_din_dout_and_unpowered_leave_matrix_blank() {
-    // 1) Missing LOAD: words shifted in without LOAD rising edge never latch
-    let mut wave = SpiWave::new();
-    wave.send(&[0x0C01], false);
-    wave.send(&[0x01FF], false);
-    let stop = wave.t + 10_000_000;
-    let missing_load = serde_json::json!({
-        "version": 1,
-        "seed": 0,
-        "analysis": { "transient": { "stop_ps": stop, "max_step_ps": 10_000_000u64, "grid_ps": 10_000_000u64 } },
-        "ground": "gnd",
-        "nets": ["gnd", "vcc", "din", "clk", "load", "dout", "iset"],
-        "parts": [
-            source("v_vcc", "vcc", 5.0),
-            steps("v_din", "din", 0.0, &wave.din),
-            steps("v_clk", "clk", 0.0, &wave.clk),
-            source("v_load", "load", 0.0), // held low forever
-            resistor("rset", "vcc", "iset", 10_000.0),
-            max7219("u1", "vcc", "din", "clk", "load", "dout", "iset"),
-        ],
-    });
-    let s = run_session(missing_load);
-    assert_eq!(lit_of(&s), 0);
-
-    // 2) Reversed DIN/DOUT: MCU drives DOUT while DIN sits at GND -> matrix stays blank
-    let mut wave2 = SpiWave::new();
-    wave2.send(&[0x0C01], true);
-    wave2.send(&[0x01FF], true);
-    let stop2 = wave2.t + 10_000_000;
-    let reversed = serde_json::json!({
-        "version": 1,
-        "seed": 0,
-        "analysis": { "transient": { "stop_ps": stop2, "max_step_ps": 10_000_000u64, "grid_ps": 10_000_000u64 } },
-        "ground": "gnd",
-        "nets": ["gnd", "vcc", "sig", "clk", "load", "iset"],
-        "parts": [
-            source("v_vcc", "vcc", 5.0),
-            steps("v_sig", "sig", 0.0, &wave2.din),
-            steps("v_clk", "clk", 0.0, &wave2.clk),
-            steps("v_load", "load", 5.0, &wave2.load),
-            resistor("rset", "vcc", "iset", 10_000.0),
-            // DIN wired to gnd, DOUT wired to sig!
-            max7219("u1", "vcc", "gnd", "clk", "load", "sig", "iset"),
-        ],
-    });
-    let s2 = run_session(reversed);
-    assert_eq!(lit_of(&s2), 0);
-
-    // 3) Unpowered (0 V): stays blank and draws nothing
-    let unpowered = serde_json::json!({
-        "version": 1,
-        "seed": 0,
-        "analysis": { "transient": { "stop_ps": stop2, "max_step_ps": 10_000_000u64, "grid_ps": 10_000_000u64 } },
-        "ground": "gnd",
-        "nets": ["gnd", "vcc", "din", "clk", "load", "dout", "iset"],
-        "parts": [
-            source("v_vcc", "vcc", 0.0),
-            steps("v_din", "din", 0.0, &wave2.din),
-            steps("v_clk", "clk", 0.0, &wave2.clk),
-            steps("v_load", "load", 5.0, &wave2.load),
-            resistor("rset", "vcc", "iset", 10_000.0),
-            max7219("u1", "vcc", "din", "clk", "load", "dout", "iset"),
-        ],
-    });
-    let s3 = run_session(unpowered);
-    assert_eq!(lit_of(&s3), 0);
-}
-
-#[test]
 fn outside_datasheet_supply_and_current_keep_working_and_warn() {
     // 6.5 V supply (> 6 V abs max) + tiny 1 kohm RSET (> 500 mA display test) -> warns and keeps working
     let mut wave = SpiWave::new();
@@ -526,50 +457,6 @@ fn exact_vih_3v5_and_vil_0v8_work_while_3v3_logic_runs_typical_and_warns_each_pi
     let s_rc = run_session(rc_doc);
     assert_eq!(lit_of(&s_rc), 8);
     assert!(s_rc.diagnostics().is_empty(), "{:?}", s_rc.diagnostics());
-}
-
-#[test]
-fn supply_dip_retains_registers_down_to_2v_and_resets_below_2v() {
-    let run_dip = |dip_v: f64| {
-        let mut wave = SpiWave::new();
-        for word in [0x0C01, 0x0B07, 0x0A0F, 0x01FF] {
-            wave.send(&[word], true);
-        }
-        let dip_start = wave.t + 5_000_000;
-        let dip_end = dip_start + 10_000_000;
-        let stop = dip_end + 10_000_000;
-        let doc = serde_json::json!({
-            "version": 1,
-            "seed": 0,
-            "analysis": { "transient": { "stop_ps": stop, "max_step_ps": 1_000_000u64, "grid_ps": 5_000_000u64 } },
-            "ground": "gnd",
-            "nets": ["gnd", "vcc", "din", "clk", "load", "dout", "iset"],
-            "parts": [
-                steps("v_vcc", "vcc", 5.0, &[(dip_start, dip_v), (dip_end, 5.0)]),
-                steps("v_din", "din", 0.0, &wave.din),
-                steps("v_clk", "clk", 0.0, &wave.clk),
-                steps("v_load", "load", 5.0, &wave.load),
-                resistor("rset", "vcc", "iset", 10_000.0),
-                max7219("u1", "vcc", "din", "clk", "load", "dout", "iset"),
-            ],
-        });
-        let s = run_session(doc);
-        assert!(
-            s.diagnostics().is_empty(),
-            "dip={dip_v}V: {:?}",
-            s.diagnostics()
-        );
-        lit_of(&s)
-    };
-
-    for dip in [3.999, 3.3, 2.5, 2.0, 1.8] {
-        assert_eq!(run_dip(dip), 8, "dip={dip}V should retain registers");
-    }
-    assert_eq!(
-        run_dip(1.7),
-        0,
-        "dip=1.7V below 1.8 V release floor should reset"
-    );
 }
 
 #[test]

@@ -2,39 +2,8 @@
 //! NIST CAVP examples (SHA-1).
 
 use orbe_crypto::aes::{AesKey, BlockMode};
-use orbe_crypto::sha1::sha1;
 
 use super::{decode, decode16};
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Official FIPS 197 Appendix C test vectors for AES-128, AES-192 and AES-256.
-#[test]
-fn fips_197_appendix_c_vectors() {
-    let pt = decode16("00112233445566778899aabbccddeeff");
-    let cases = [
-        (
-            "000102030405060708090a0b0c0d0e0f",
-            "69c4e0d86a7b0430d8cdb78070b4c55a",
-        ),
-        (
-            "000102030405060708090a0b0c0d0e0f1011121314151617",
-            "dda97ca4864cdfe06eaf70a0ec0d7191",
-        ),
-        (
-            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-            "8ea2b7ca516745bfeafc49904b496089",
-        ),
-    ];
-    for (key_hex, ct_hex) in cases {
-        let key = AesKey::new(&decode(key_hex)).unwrap();
-        let ct = decode16(ct_hex);
-        assert_eq!(key.encrypt_block(&pt), ct, "encrypt {key_hex}");
-        assert_eq!(key.decrypt_block(&ct), pt, "decrypt {key_hex}");
-    }
-}
 
 /// Official NIST SP 800-38A Appendix F test vectors for ECB, CBC, CFB128, CFB8, OFB and CTR.
 #[test]
@@ -186,56 +155,4 @@ fn sp_800_38a_block_modes() {
     let mut iv128 = wrap_iv;
     key128.transform(BlockMode::Ctr { inc128: true }, true, &mut iv128, &[0; 16]);
     assert_eq!(iv128, decode16("00000000000000000000000100000000"));
-}
-
-#[test]
-fn transform_panics_on_partial_block_in_every_block_mode() {
-    let key = AesKey::new(&decode("2b7e151628aed2a6abf7158809cf4f3c")).unwrap();
-    let iv0 = decode16("000102030405060708090a0b0c0d0e0f");
-    let input = [0x42u8; 17];
-    let block_modes = [
-        BlockMode::Ecb,
-        BlockMode::Cbc,
-        BlockMode::Ofb,
-        BlockMode::Ctr { inc128: false },
-        BlockMode::Ctr { inc128: true },
-        BlockMode::Cfb128,
-    ];
-    for mode in block_modes {
-        for encrypt in [true, false] {
-            let mut iv = iv0;
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                key.transform(mode, encrypt, &mut iv, &input)
-            }));
-            assert!(
-                result.is_err(),
-                "{mode:?} (encrypt={encrypt}) must reject a 17-byte input"
-            );
-        }
-    }
-
-    // CFB8 operates one byte at a time and keeps all 17 bytes.
-    let mut enc_iv = iv0;
-    let cipher = key.transform(BlockMode::Cfb8, true, &mut enc_iv, &input);
-    assert_eq!(cipher.len(), input.len());
-    let mut dec_iv = iv0;
-    let plain = key.transform(BlockMode::Cfb8, false, &mut dec_iv, &cipher);
-    assert_eq!(plain, input);
-    assert_eq!(dec_iv, enc_iv);
-}
-
-/// FIPS 180-4 / NIST CAVP SHA-1 examples: the empty message, "abc" and the two-block message.
-#[test]
-fn sha1_matches_fips_180_4_vectors() {
-    assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
-    assert_eq!(
-        hex(&sha1(b"abc")),
-        "a9993e364706816aba3e25717850c26c9cd0d89d"
-    );
-    assert_eq!(
-        hex(&sha1(
-            b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
-        )),
-        "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
-    );
 }

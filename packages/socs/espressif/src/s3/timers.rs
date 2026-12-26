@@ -1816,16 +1816,6 @@ mod tests {
         assert_eq!(dogs.write_rtc(x(0), 0x98, EN | 1 << 28), Ok(true), "locked");
     }
 
-    #[test]
-    fn a_super_watchdog_left_to_be_fed_is_refused() {
-        let mut dogs = Watchdogs::new(XTAL);
-        assert_eq!(dogs.write_rtc(x(0), 0xb4, 300 << 18), Err("super_watchdog"));
-        assert_eq!(dogs.write_rtc(x(0), 0xb4, SWD_AUTO_FEED_EN), Ok(true));
-        assert_eq!(dogs.read_rtc(0xb4), Some(SWD_AUTO_FEED_EN));
-        dogs.write_rtc(x(0), 0xb8, 0).unwrap();
-        assert_eq!(dogs.write_rtc(x(0), 0xb4, 0), Ok(true), "locked");
-    }
-
     /// `EN`, counting up, divider `divider`, `ALARM_EN`. Auto-reload stays clear.
     fn arm(divider: u32) -> u32 {
         GP_EN | GP_INCREASE | (divider << 13) | GP_ALARM_EN

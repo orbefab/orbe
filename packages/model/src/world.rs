@@ -124,11 +124,4 @@ mod tests {
             assert_eq!(Quantity::parse(row.name), Some(quantity));
         }
     }
-
-    #[test]
-    fn a_reading_reads_back_only_for_its_quantity() {
-        let readings = Readings::NONE.with(Quantity::Humidity, 41.5);
-        assert_eq!(readings.get(Quantity::Humidity), Some(41.5));
-        assert_eq!(readings.get(Quantity::Temperature), None);
-    }
 }

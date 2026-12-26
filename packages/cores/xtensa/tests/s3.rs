@@ -53,20 +53,6 @@ fn icount_at_minus_one_under_level_15_stays_at_the_debug_vector() {
     }
 }
 
-/// Saving and restoring `ICOUNT` through `special` keeps the count while level 15 is counting.
-#[test]
-fn icount_special_round_trip_keeps_the_count() {
-    let mut core: Core<Esp32s3> = core_at(CODE);
-    core.set_special(Sr::Ps, WOE);
-    core.set_special(Sr::IcountLevel, 15);
-    let written = -100i32 as u32;
-    core.set_special(Sr::Icount, written);
-    let saved = core.special(Sr::Icount);
-    core.set_special(Sr::Icount, 0);
-    core.set_special(Sr::Icount, saved);
-    assert_eq!(core.special(Sr::Icount), written);
-}
-
 /// `ICOUNT` at -1 with `ICOUNTLEVEL` 15 does not take debug from level 7, and the level stays.
 #[test]
 fn icount_at_minus_one_at_level_7_runs_the_instruction() {

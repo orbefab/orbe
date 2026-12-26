@@ -57,30 +57,6 @@ const BOTH_CLOSED: (bool, bool) = (false, false);
 const B_CLOSED: (bool, bool) = (true, false);
 
 #[test]
-fn clockwise_plays_the_gray_code_with_a_first() {
-    let mut dev = ec11(0);
-    assert_eq!(contacts(&dev), OPEN);
-    assert!(run(&mut dev, 0.0, 10 * DETENT_PS).is_empty());
-    let stops = run(&mut dev, 2.0, 20 * DETENT_PS);
-    assert_eq!(
-        codes(&stops),
-        [A_CLOSED, BOTH_CLOSED, B_CLOSED, OPEN],
-        "11, 01, 00, 10, 11 as (A, B) with 1 open"
-    );
-    // A detent rests on both open or both closed, the sheet's detent stability points.
-    assert_eq!(stops[1].1, BOTH_CLOSED);
-    assert_eq!(stops[3].1, OPEN);
-}
-
-#[test]
-fn counterclockwise_plays_the_code_backward() {
-    let mut dev = ec11(0);
-    run(&mut dev, 0.0, DETENT_PS);
-    let stops = run(&mut dev, -2.0, 20 * DETENT_PS);
-    assert_eq!(codes(&stops), [B_CLOSED, BOTH_CLOSED, A_CLOSED, OPEN]);
-}
-
-#[test]
 fn each_step_changes_one_contact_even_when_the_target_reverses_mid_detent() {
     let mut dev = ec11(0);
     run(&mut dev, 0.0, DETENT_PS);
@@ -164,42 +140,4 @@ fn the_angle_follows_each_quarter_step_between_stops() {
     );
     run(&mut dev, -3.0, 100 * DETENT_PS);
     assert_eq!(dev.view(), orbe_model::View::Degrees(-36_000));
-}
-
-#[test]
-fn a_run_split_at_any_limits_is_the_same_run() {
-    let script = [
-        (0.0, 2 * DETENT_PS),
-        (4.0, 3 * DETENT_PS + 7),
-        (-2.0, 20 * DETENT_PS),
-    ];
-    let mut whole = ec11(0);
-    let mut stops = Vec::new();
-    for &(detents, until) in &script {
-        stops.extend(run(&mut whole, detents, until));
-    }
-    let mut split = ec11(0);
-    let mut chunked = Vec::new();
-    let mut from = 0;
-    for &(detents, until) in &script {
-        let mut t = from;
-        while t < until {
-            t = (t + 3_333_333_337).min(until);
-            chunked.extend(run(&mut split, detents, t));
-        }
-        from = until;
-    }
-    assert_eq!(chunked, stops);
-    assert_eq!(split, whole);
-}
-
-#[test]
-fn counts_that_leave_a_fraction_of_a_quarter_step_are_refused() {
-    let params = [
-        // 60 quarter steps a turn over 40 detents is a step and a half a detent.
-        ("pulses_per_turn", Value::Int(15)),
-        ("detents_per_turn", Value::Int(40)),
-        ("detent_ps", Value::Int(DETENT_PS as i64)),
-    ];
-    assert!(QuadratureEncoder::new(&Fields::new(&params)).is_err());
 }

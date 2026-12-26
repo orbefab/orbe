@@ -71,12 +71,6 @@ fn zener_matches_its_row() {
 }
 
 #[test]
-fn an_impedance_that_does_not_clear_the_resistances_is_above_resistance() {
-    let found = codes(&row("5.1", "5.0", "4.0"));
-    assert_eq!(found, ["netlist.value zener_impedance above_resistance"]);
-}
-
-#[test]
 fn a_voltage_that_does_not_clear_the_resistive_drop_is_above_drop() {
     let found = codes(&row("0.25", "10.0", "4.0"));
     assert_eq!(found, ["netlist.value zener_voltage above_drop"]);

@@ -638,12 +638,6 @@ impl Bus {
     }
 
     #[cfg(test)]
-    pub(crate) fn clear_irq(&mut self, vector: u8) {
-        self.test_irq.clear(vector);
-        self.recompute_irq();
-    }
-
-    #[cfg(test)]
     pub(crate) fn irq_acked(&self, vector: u8) -> bool {
         self.test_irq.acked(vector)
     }

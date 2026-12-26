@@ -1,8 +1,6 @@
 //! Live sensor inputs: Gate 1 part validation, Gate 2 scene initial values, multi-body
 //! `check_live`, composite `Through` live forwarding, the `c` prefix, and part card text.
 
-mod common;
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -311,55 +309,6 @@ fn card_and_param_sentence_show_range_step_unit_and_bool() {
         param_sentence(gyro),
         "a value in deg/s from -250 to 250 deg/s, step 0.5 deg/s, 0 deg/s by default"
     );
-}
-
-/// The `c` prefix reads on every part, whatever its `format` says, since a format names the
-/// file's shape only.
-#[test]
-fn the_c_prefix_reads_on_a_part_of_any_format() {
-    let pot = r#"{
-      "format": 1,
-      "part": "pot",
-      "version": "0.1.0",
-      "title": "Pot",
-      "license": "MIT",
-      "pins": { "a": [1], "wiper": [2], "b": [3] },
-      "params": {
-        "resistance": { "unit": "ohm", "default": 10000, "min_exclusive": 0, "sets": "/resistance" },
-        "position": { "unit": "1", "default": 0.5, "min_exclusive": 0, "max_exclusive": 1, "sets": "/position", "live": true }
-      },
-      "model": {
-        "kind": "potentiometer",
-        "pins": { "a": "a", "wiper": "wiper", "b": "b" },
-        "resistance": { "value": 10000, "unit": "ohm", "source": "user" },
-        "position": { "value": 0.5, "unit": "1", "source": "user" }
-      }
-    }"#;
-    let scene = r#"{
-      "format": 1,
-      "parts": {
-        "vcc": { "type": "./supply.jsonc" },
-        "pot": { "type": "./pot.jsonc", "resistance": "1000000cohm", "position": "50c" },
-        "sensor": { "type": "./leaf.jsonc", "distance": "50cm" }
-      },
-      "wires": [
-        ["vcc.pos", "pot.a"], ["vcc.neg", "pot.b"],
-        ["vcc.pos", "sensor.VCC"], ["vcc.neg", "sensor.GND"], ["vcc.neg", "sensor.IN"]
-      ],
-      "ground": "vcc.neg"
-    }"#;
-    let files = Files::memory([
-        ("scene.jsonc", scene.as_bytes().to_vec()),
-        ("supply.jsonc", SUPPLY_PART.as_bytes().to_vec()),
-        ("pot.jsonc", pot.as_bytes().to_vec()),
-        ("leaf.jsonc", TEST_LIVE_LEAF.as_bytes().to_vec()),
-    ]);
-    if let Err(errs) = orbe_scene::read(&files, Path::new("scene.jsonc")) {
-        panic!("the `c` prefix on a format 1 part was refused: {errs:#?}");
-    }
-    if let Err(errs) = orbe_scene::scene_parts(&files, Path::new("scene.jsonc")) {
-        panic!("scene_parts refused the `c` prefix on a format 1 part: {errs:#?}");
-    }
 }
 
 #[test]

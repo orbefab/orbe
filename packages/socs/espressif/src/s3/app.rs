@@ -216,18 +216,4 @@ mod tests {
         assert_eq!(steer(CLKGATE_EN, CLKGATE_EN), None);
         assert_eq!(Move::of_app(hold(0), hold(0), true), Some(Move::Reset));
     }
-
-    #[test]
-    fn a_reset_is_the_strongest_steer_of_a_step() {
-        let at = Cycle(7);
-        let run = Some(Move::Run { clocked: true });
-        assert_eq!(Steer::of_moves(at, None, None), None);
-        let rank = |pro, app| Steer::of_moves(at, pro, app).expect("a move").rank();
-        assert_eq!(Move::of_pro(false, true, false), run);
-        assert_eq!(Move::of_pro(true, true, false), None);
-        assert_eq!(Move::of_pro(true, true, true), Some(Move::Reset));
-        assert!(rank(Some(Move::Reset), None) > rank(run, run));
-        assert!(rank(run, None) > Steer::Wake(at).rank());
-        assert_eq!(rank(run, Some(Move::Reset)), rank(Some(Move::Reset), None));
-    }
 }

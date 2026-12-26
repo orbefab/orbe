@@ -2,9 +2,7 @@
 //! only finds no way from a supply or ground pin, the verdict says so in a `seen` line, and a
 //! build powered in any sound way has neither.
 
-mod live;
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::live;
 
 use std::fs;
 

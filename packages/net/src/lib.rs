@@ -369,20 +369,6 @@ impl Config {
         self.mqtt.as_ref()
     }
 
-    /// Pre-builds and caches X.509 v3 DER leaf certificates for `hosts` behind `Arc`, besides
-    /// those of its TLS hosts, so cloning the [`Config`] or [`Network`] never rebuilds them.
-    pub fn with_tls_hosts<'a>(mut self, hosts: impl IntoIterator<Item = &'a str>) -> Config {
-        for host in hosts {
-            self.tls_certs.insert(host);
-        }
-        self
-    }
-
-    /// The cached TLS leaf certificates for this network configuration.
-    pub fn tls_certs(&self) -> &tls::LeafCerts {
-        &self.tls_certs
-    }
-
     /// The key counter starting at `counter`, whose first value is the first ANonce.
     #[cfg(feature = "replay")]
     pub fn with_counter(mut self, counter: [u8; 32]) -> Config {
@@ -611,50 +597,9 @@ impl Network {
         }
     }
 
-    /// Registers a declarative HTTP/HTTPS virtual host on this network, adding its hostname to
-    /// DNS and opening TCP port 80 when the host is plain HTTP, or building its leaf certificate
-    /// and opening port 443 when it is TLS. Returns whether the host was installed. `false`
-    /// when this is the first host of that scheme and the port already belongs to HTTP, HTTPS,
-    /// a TCP listener, or the MQTT broker: the network is unchanged, as with
-    /// [`Config::with_http_host`]. A second host of the same scheme shares the one listener.
-    #[cfg(feature = "test-api")]
-    pub fn add_http_host(&mut self, host: HttpHost) -> bool {
-        let tls = host.is_tls();
-        let port = if tls {
-            http::HTTPS_PORT
-        } else {
-            http::HTTP_PORT
-        };
-        let opens = if tls {
-            !self.config.http.has_tls_hosts()
-        } else {
-            !self.config.http.has_plain_hosts()
-        };
-        // `tcp_listen` opens a port on the live stack without recording it on the config, so
-        // the config check alone would let this host take that port.
-        if opens && (self.config.listener_taken(port) || self.state.subnet.tcp.is_listening(port)) {
-            return false;
-        }
-        let config = Arc::make_mut(&mut self.config);
-        if !host.hostname().is_empty() {
-            push_dns_name(&mut config.subnet.names, host.hostname());
-        }
-        if tls {
-            config.tls_certs.insert(host.hostname());
-        }
-        config.http.insert(host);
-        self.state.subnet.tcp.listen(port);
-        true
-    }
-
     /// Completed HTTP exchanges recorded by the router's HTTP responder, in chronological order.
     pub fn http_requests(&self) -> &[HttpRecord] {
         &self.state.subnet.http_log
-    }
-
-    /// The cached TLS leaf certificates shared by every clone of this network.
-    pub fn tls_certs(&self) -> &tls::LeafCerts {
-        self.config.tls_certs()
     }
 
     /// Runs from the last time it reached. Returns the first stop in `(reached, limit]`, where

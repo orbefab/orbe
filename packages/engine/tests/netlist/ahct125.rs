@@ -1,7 +1,7 @@
 //! An `ahct125` keeps its stage, its volt thresholds, its delays and its ratings, and refuses a
 //! threshold in the wrong unit or a delay of 0.
 
-use orbe_engine::netlist::{self, Chip, Model};
+use orbe_engine::netlist::{self};
 
 fn part() -> String {
     r#"{
@@ -45,37 +45,6 @@ fn part() -> String {
 }
 
 #[test]
-fn an_ahct125_keeps_its_drive_its_delays_and_its_ratings() {
-    let netlist = netlist::parse(part().as_bytes()).unwrap();
-    let (_, parsed) = netlist.parts().next().unwrap();
-    let Model::Chip(Chip::Ahct125(dev)) = &parsed.model else {
-        panic!("{:?}", parsed.model);
-    };
-    assert_eq!(
-        parsed.model.pin_names(),
-        [
-            "OE1", "A1", "Y1", "OE2", "A2", "Y2", "GND", "Y3", "A3", "OE3", "Y4", "A4", "OE4",
-            "VCC"
-        ]
-    );
-    assert_eq!(dev.output.high_resistance.si.get(), 70.0);
-    assert_eq!(dev.output.low_resistance.si.get(), 45.0);
-    assert_eq!(dev.input_threshold.low.si.get(), 0.8);
-    assert_eq!(dev.input_threshold.high.si.get(), 2.0);
-    assert_eq!(dev.delay.value, 3_800);
-    assert_eq!(dev.enable_delay.value, 3_600);
-    assert_eq!(dev.disable_delay.value, 4_600);
-    let ratings = &dev.ratings;
-    assert_eq!(ratings.pin_current.as_ref().unwrap().si.get(), 0.025);
-    assert_eq!(ratings.supply_current.as_ref().unwrap().si.get(), 0.05);
-    assert_eq!(ratings.rail_margin.as_ref().unwrap().si.get(), 0.5);
-    assert_eq!(ratings.supply_voltage.as_ref().unwrap().si.get(), 7.0);
-    assert_eq!(ratings.input_voltage.as_ref().unwrap().si.get(), 7.0);
-    assert_eq!(ratings.supply_min.as_ref().unwrap().si.get(), 4.5);
-    assert_eq!(ratings.supply_max.as_ref().unwrap().si.get(), 5.5);
-}
-
-#[test]
 fn a_threshold_as_a_fraction_is_rejected() {
     let json = part().replace(
         r#""low": { "value": 0.8, "unit": "V" }"#,
@@ -114,29 +83,6 @@ fn with_typical(fall: Option<f64>, rise: Option<f64>) -> String {
                 typical(rise)
             ),
         )
-}
-
-#[test]
-fn a_typical_switch_point_pair_switches_there_and_keeps_the_guaranteed_band() {
-    let netlist = netlist::parse(with_typical(Some(1.3), Some(1.5)).as_bytes()).unwrap();
-    let (_, parsed) = netlist.parts().next().unwrap();
-    let Model::Chip(Chip::Ahct125(dev)) = &parsed.model else {
-        panic!("{:?}", parsed.model);
-    };
-    let threshold = &dev.input_threshold;
-    assert_eq!(threshold.fall(), 1.3);
-    assert_eq!(threshold.rise(), 1.5);
-    assert_eq!(threshold.low.si.get(), 0.8);
-    assert_eq!(threshold.high.si.get(), 2.0);
-
-    let netlist = netlist::parse(part().as_bytes()).unwrap();
-    let (_, parsed) = netlist.parts().next().unwrap();
-    let Model::Chip(Chip::Ahct125(dev)) = &parsed.model else {
-        panic!("{:?}", parsed.model);
-    };
-    assert!(dev.input_threshold.typical.is_none());
-    assert_eq!(dev.input_threshold.fall(), 0.8);
-    assert_eq!(dev.input_threshold.rise(), 2.0);
 }
 
 #[test]

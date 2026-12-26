@@ -2,7 +2,7 @@
 //! Block: `Files::memory` holds the Block, and `with_catalog` holds the parts. One part defaults
 //! a text file, the AVR hex, and one defaults a blob.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::Path;

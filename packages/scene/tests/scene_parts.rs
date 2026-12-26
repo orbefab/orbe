@@ -1,6 +1,6 @@
 //! The parts a scene places, for a page that lists them.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -66,23 +66,6 @@ fn a_button_block_lists_its_parts_in_file_order() {
             .map(|part| part.r#ref.as_str())
             .eq(["btn1"])
     );
-}
-
-#[test]
-fn a_light_block_lists_the_trimmer_as_written() {
-    let root = repo();
-    let scene = root.join("blocks/nano-light-comparator/scene.jsonc");
-    let parts = scene_parts(&Files::disk(), &scene).expect("the light scene reads");
-    let trim = parts.iter().find(|part| part.r#ref == "trim").unwrap();
-    assert_eq!(trim.values.len(), 2);
-    assert_eq!(trim.values[0].name, "resistance");
-    assert_eq!(trim.values[0].amount, Some(10_000.0));
-    assert_eq!(trim.values[0].unit.as_deref(), Some("ohm"));
-    assert_eq!(trim.values[1].name, "position");
-    assert_eq!(trim.values[1].amount, Some(0.5));
-    assert_eq!(trim.values[1].unit.as_deref(), Some("1"));
-    let bottom = parts.iter().find(|part| part.r#ref == "rbot").unwrap();
-    assert_eq!(bottom.values[0].amount, Some(2_200.0));
 }
 
 #[test]

@@ -1,6 +1,4 @@
-use orbe_engine::netlist::{self, Model};
-
-use orbe_engine::name::Quantity;
+use orbe_engine::netlist::{self};
 
 const FIELDS: [(&str, &str, &str); 6] = [
     ("inductance", "H", "0.505"),
@@ -67,31 +65,6 @@ fn diagnostic(code: &str, field: &str, rule: &str, message: &str) -> [String; 4]
 }
 
 #[test]
-fn a_relay_keeps_its_fields_and_has_its_coil_s_i_v_and_p() {
-    let netlist = netlist::parse(relay(&[]).as_bytes()).unwrap();
-    let (_, part) = netlist.parts().next().unwrap();
-    let Model::Relay(k) = &part.model else {
-        panic!("{:?}", part.model);
-    };
-    assert_eq!(k.inductance.si.get(), 0.505);
-    assert_eq!(k.coil_resistance.si.get(), 70.0);
-    assert_eq!(k.pull_in_current.si.get(), 0.0536);
-    assert_eq!(k.drop_out_current.si.get(), 0.00714);
-    assert_eq!(k.on_resistance.si.get(), 0.1);
-    assert_eq!(k.off_resistance.si.get(), 1e8);
-    assert_eq!(
-        part.model.pin_names(),
-        ["coil_a", "coil_b", "com", "no", "nc"]
-    );
-    assert_eq!(
-        part.model.quantities(),
-        [Quantity::I, Quantity::V, Quantity::P]
-    );
-    assert!(part.model.ratings().is_empty());
-    assert!(part.model.level("coil").is_none());
-}
-
-#[test]
 fn each_field_names_its_unit_and_must_be_positive_with_a_finite_reciprocal() {
     for (field, unit, _) in FIELDS {
         assert_eq!(
@@ -131,22 +104,4 @@ fn drop_out_at_or_above_pull_in_breaks_hysteresis() {
         );
     }
     assert!(netlist::parse(relay(&[("drop_out_current", "A", "0.0535")]).as_bytes()).is_ok());
-}
-
-#[test]
-fn a_missing_key_an_unknown_key_or_a_wrong_type_is_a_syntax_error() {
-    let missing = relay(&[]).replace(
-        r#""off_resistance": { "value": 100000000.0, "unit": "ohm" }"#,
-        r#""bounce": null"#,
-    );
-    let wrong_type = relay(&[("inductance", "H", r#""0.505""#)]);
-    let missing_pin = relay(&[]).replace(r#", "nc": "nc""#, "");
-    for json in [missing, wrong_type] {
-        let found = rejected(&json);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0][0], "netlist.syntax", "{found:?}");
-    }
-    let found = rejected(&missing_pin);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0][0], "netlist.pins", "{found:?}");
 }

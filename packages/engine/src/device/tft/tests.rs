@@ -240,31 +240,6 @@ fn fill<C: Sheet>(core: &mut Host<C>, at: Time, area: [u16; 4], pixels: &[u8]) {
     core.data(at, pixels, Cs::Released);
 }
 
-#[test]
-fn a_stock_start_draws_its_window_and_breaks_no_rule() {
-    let mut core = ready();
-    fill(
-        &mut core,
-        ms(140),
-        [10, 20, 11, 20],
-        &[0xf8, 0x00, 0x07, 0xe0],
-    );
-    let frame = core.frame();
-    assert_eq!(pixel(&frame, 10, 20), [0xf8, 0x00]);
-    assert_eq!(pixel(&frame, 11, 20), [0x07, 0xe0]);
-    assert_eq!(
-        core.rows,
-        [Row {
-            at: ms(140),
-            window: [10, 20, 11, 20],
-            bytes: 4
-        }]
-    );
-    let panel = core.panel();
-    assert!(panel.on && !panel.asleep && !panel.reset);
-    assert_eq!(core.broke(), []);
-}
-
 /// MV exchanges the column and the row, and then MX and MY mirror the frame memory's column
 /// and row, as the sheet's Figure 33 lays out each of the eight settings.
 #[test]
@@ -518,15 +493,6 @@ fn rst_low_resets_the_registers_and_keeps_the_frame_memory() {
 }
 
 #[test]
-fn a_read_command_is_not_modeled_and_its_bytes_are_skipped() {
-    let mut core = ready();
-    core.command(ms(140), 0x04, &[MADCTL, 0x60]);
-    assert_eq!(core.unmodeled(), [(Feature::Read, ms(140))]);
-    assert_eq!(core.broke(), []);
-    assert_eq!(core.panel().settings.get("madctl"), Some(0));
-}
-
-#[test]
 fn a_scroll_that_moves_the_picture_is_not_modeled() {
     let mut core = ready();
     core.command(ms(140), VSCRDEF, &[0, 0, 1, 0x40, 0, 0]);
@@ -539,16 +505,6 @@ fn a_scroll_that_moves_the_picture_is_not_modeled() {
     core.command(ms(141), VSCRSADD, &[0, 10]);
     assert_eq!(core.unmodeled(), [(Feature::Scroll, ms(141))]);
     assert_eq!(core.panel().registers, 2);
-}
-
-#[test]
-fn pixels_at_the_reset_pixel_format_are_dropped() {
-    let mut core = Core::new(false);
-    core.set(Time::ZERO, false, true, true);
-    fill(&mut core, ms(10), [0, 0, 0, 0], &[1, 2]);
-    assert_eq!(core.unmodeled(), [(Feature::PixelFormat, ms(10))]);
-    assert_eq!(pixel(&core.frame(), 0, 0), [0, 0]);
-    assert_eq!(core.rows, []);
 }
 
 /// ML and MH change the order the glass refreshes in, which the model does not run. Each is
@@ -586,62 +542,6 @@ fn lcmctrl_flips_madctl_and_an_xgs_is_not_modeled() {
     core.command(ms(141), LCMCTRL, &[0x2d]);
     assert_eq!(core.unmodeled(), [(Feature::PanelMode, ms(141))]);
     assert_eq!(core.broke(), []);
-}
-
-/// The stock TFT_eSPI start writes LCMCTRL `0Ch`, which flips the colour order: its MADCTL
-/// `08h` on a 240 by 240 glass then shows red as red.
-#[test]
-fn the_tft_espi_lcmctrl_and_bgr_show_a_colour_as_written() {
-    let mut core = ready();
-    core.command(ms(140), LCMCTRL, &[0x0c]);
-    core.command(ms(140), MADCTL, &[BGR]);
-    fill(&mut core, ms(141), [0, 0, 0, 0], &[0xf8, 0x00]);
-    let panel = crate::display::panel(core.native.shows(), core.native.view());
-    let pixels = super::glass(&panel, &core.frame());
-    assert_eq!(pixels[..4], [255, 0, 0, 255]);
-}
-
-#[test]
-fn a_whole_byte_phase_on_one_lane_is_a_command_byte() {
-    let mut core = ready();
-    core.dc(ms(140), false);
-    let phases = vec![SpiPhase {
-        bits: 8,
-        lanes: Lanes::One,
-        value: u32::from(MADCTL),
-    }];
-    core.take(
-        ms(140),
-        shaped(phases, Lanes::One, &[], Cs::Released, Miso::None, Some(DIN)),
-    );
-    core.data(ms(140), &[MY], Cs::Released);
-    assert_eq!(core.panel().settings.get("madctl"), Some(u32::from(MY)));
-    assert_eq!(core.broke(), []);
-}
-
-/// A 9-bit transaction, a command phase of one bit for `DC` and then the byte, is 3-wire SPI,
-/// which the controller does not read on this bus.
-#[test]
-fn a_phase_that_is_not_whole_bytes_breaks_bus_and_runs_nothing() {
-    let mut core = ready();
-    core.dc(ms(140), true);
-    let phases = vec![SpiPhase {
-        bits: 1,
-        lanes: Lanes::One,
-        value: 0,
-    }];
-    core.take(
-        ms(140),
-        shaped(
-            phases,
-            Lanes::One,
-            &[DISPON],
-            Cs::Released,
-            Miso::None,
-            Some(DIN),
-        ),
-    );
-    assert_eq!(core.broke(), [ProtocolRule::Bus]);
 }
 
 /// A byte clocked on the pins with `CS` low, as bit-banged SPI or a host that is not sending

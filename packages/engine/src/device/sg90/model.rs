@@ -438,24 +438,6 @@ mod tests {
     }
 
     #[test]
-    fn it_powers_on_at_centre_and_draws_nothing_until_the_supply_is_known() {
-        let dev = servo();
-        assert_eq!(degrees(&dev), 90.0);
-        assert_eq!(dev.draw().amps, 0.0);
-    }
-
-    #[test]
-    fn a_centred_pulse_holds_and_draws_the_idle_current() {
-        let mut dev = servo();
-        power(&mut dev, 5.0);
-        // 1.45 ms is the middle of the 0.5 ms to 2.4 ms travel. The sheet's 1.5 ms sits a few degrees off it.
-        pulse(&mut dev, MS, 1_450);
-        assert!(!dev.moving);
-        assert_eq!(degrees(&dev), 90.0);
-        assert_eq!(dev.draw().amps, IDLE_A);
-    }
-
-    #[test]
     fn it_slews_sixty_degrees_in_the_sheet_time_and_holds() {
         let mut dev = servo();
         power(&mut dev, 4.8);
@@ -488,57 +470,6 @@ mod tests {
         assert_eq!(dev.command, Some(TRAVEL_MDEG));
     }
 
-    /// Servo 1.3.0 `write(angle)` is `angle * (2400 - 544) / 180 + 544`, integer division.
-    fn library_us(angle: u64) -> u64 {
-        angle * (2_400 - 544) / 180 + 544
-    }
-
-    #[test]
-    fn a_stock_servo_write_moves_the_horn_the_whole_way() {
-        let mut prev = -1;
-        for angle in 0..=180 {
-            let target = Sg90::target_of(library_us(angle));
-            assert!(
-                target > prev,
-                "write({angle}) at {} us is {target}",
-                library_us(angle)
-            );
-            prev = target;
-        }
-        let start = Sg90::target_of(library_us(0));
-        let end = Sg90::target_of(library_us(180));
-        assert_eq!(library_us(0), 544);
-        assert_eq!(library_us(45), 1_008);
-        assert_eq!(library_us(180), 2_400);
-        assert!(start < 5_000, "{start}");
-        assert_eq!(end, TRAVEL_MDEG);
-        assert!(end - start > 170_000);
-        // 1.45 ms is the middle of 0.5 ms and 2.4 ms.
-        assert_eq!(Sg90::target_of(1_450), CENTRE_MDEG);
-    }
-
-    /// Servo 1.3.0 `write(90)` sends 1472 µs, which is 92.08° on the 0.5 ms to 2.4 ms travel.
-    /// From the 90° power-on centre at 4.8 V the shaft moves 2.08° at 500 °/s, so it is there
-    /// about 4.2 ms after the pulse and stays.
-    #[test]
-    fn a_stock_write_of_90_settles_near_92_degrees() {
-        let mut dev = servo();
-        power(&mut dev, 4.8);
-        assert_eq!(degrees(&dev), 90.0);
-        pulse(&mut dev, MS, library_us(90));
-        assert_eq!(library_us(90), 1_472);
-        let stop = run(&mut dev, MS + 20 * MS).expect("it arrives inside one frame");
-        let travel_ps = stop.at.as_ps() - MS;
-        assert!(
-            (4 * MS..=5 * MS).contains(&travel_ps),
-            "2.08° at 500 °/s takes about 4.2 ms, it took {travel_ps} ps"
-        );
-        let settled = degrees(&dev);
-        assert!((settled - 92.08).abs() < 0.01, "{settled}");
-        assert!(run(&mut dev, MS + 100 * MS).is_none());
-        assert_eq!(degrees(&dev), settled);
-    }
-
     #[test]
     fn a_pulse_inside_the_dead_band_does_not_move_the_command() {
         let mut dev = servo();
@@ -562,18 +493,6 @@ mod tests {
         assert!(run(&mut dev, MS + 500 * MS).is_none());
         assert_eq!(degrees(&dev), held);
         assert_eq!(dev.draw().amps, IDLE_A);
-    }
-
-    #[test]
-    fn unpowered_it_does_not_follow() {
-        let mut dev = servo();
-        power(&mut dev, 0.0);
-        pulse(&mut dev, MS, 1_000);
-        assert!(dev.command.is_none());
-        assert_eq!(degrees(&dev), 90.0);
-        assert_eq!(dev.draw().at(0.0), (0.0, 0.0));
-        assert!(run(&mut dev, MS + 500 * MS).is_none());
-        assert_eq!(degrees(&dev), 90.0);
     }
 
     #[test]

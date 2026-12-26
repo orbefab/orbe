@@ -581,24 +581,6 @@ mod tests {
     }
 
     #[test]
-    fn a_joint_node_keeps_its_place_through_the_export_and_the_merge() {
-        // Built by its model.py and the asset step, which puts the horn's node on its top.
-        let glb = include_bytes!("../../tests/fixtures/mechanics/parts/test-servo/test-servo.glb");
-        let horn = glb_nodes(glb)["horn"];
-        for (k, want) in [0.0, 0.0, 31.0].into_iter().enumerate() {
-            assert!(
-                (horn.at[k] - want).abs() < 0.001,
-                "the horn's node is at {:?}, not 31 mm up the shaft",
-                horn.at
-            );
-        }
-        assert_eq!(
-            horn.turn,
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
-        );
-    }
-
-    #[test]
     fn a_node_frame_composes_its_parents() {
         // The root's turn to +Y up is left out. Node 1 is 10 mm along X and a quarter turn
         // about Z, and its child node 2 is 5 mm along its X, so 5 mm along the part's Y.

@@ -6,7 +6,7 @@
 //! copies blobs no fixture commits, as `common::overlaid` says. `orbe check` prints the same
 //! findings and exits 1, in the CLI's own tests.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::Path;
