@@ -39,7 +39,7 @@ pub enum Group {
     Solver,
     /// The netlist is not one this engine runs, so the run never starts.
     Input,
-    /// A layout rule only `orbe lint` reports. No verdict reads it.
+    /// A layout rule only `orbe check` reports. No verdict reads it.
     Lint,
 }
 
@@ -1232,8 +1232,8 @@ pub enum Diagnostic {
     /// `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like
     /// `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always
     /// `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws
-    /// nothing and runs none of its firmware. `orbe check` and `orbe lint` print the same condition
-    /// with the scene's names and a hint that lists the inputs that would feed the chip.
+    /// nothing and runs none of its firmware. `orbe check` prints the same condition with the
+    /// scene's names and a hint that lists the inputs that would feed the chip.
     NoSupply { part: Ref, pins: Vec<&'static str> },
     /// A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
     ///

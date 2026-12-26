@@ -114,12 +114,12 @@ fn a_chain_of_parts_deeper_than_the_stack_is_refused_without_a_crash() {
         &part(&format!("p{deep}"), &[]),
     );
     write(&root.join("scene.jsonc"), &scene(&["p0".into()]));
-    for command in ["check", "lint", "nets"] {
-        let (code, stdout, stderr) = run_within(root, &[command], Duration::from_secs(60));
-        assert_eq!(code, Some(1), "{command}: {stdout}{stderr}");
+    for args in [&["check"][..], &["check", "--nets"]] {
+        let (code, stdout, stderr) = run_within(root, args, Duration::from_secs(60));
+        assert_eq!(code, Some(1), "{args:?}: {stdout}{stderr}");
         assert!(
             stdout.contains("`p0` holds parts more than 16 levels down"),
-            "{command}: {stdout}{stderr}"
+            "{args:?}: {stdout}{stderr}"
         );
     }
 }
@@ -146,14 +146,14 @@ fn a_scene_that_places_a_large_part_many_times_is_refused_at_once() {
         &root.join("scene.jsonc"),
         &scene(&vec!["./kit/host.jsonc".into(); 1000]),
     );
-    for command in ["check", "lint", "nets"] {
-        let (code, stdout, stderr) = run_within(root, &[command], Duration::from_secs(60));
-        assert_eq!(code, Some(1), "{command}: {stdout}{stderr}");
+    for args in [&["check"][..], &["check", "--nets"]] {
+        let (code, stdout, stderr) = run_within(root, args, Duration::from_secs(60));
+        assert_eq!(code, Some(1), "{args:?}: {stdout}{stderr}");
         assert!(
             stdout.contains(
                 "the scene holds more than 10000 parts at any depth, and a scene holds at most 10000"
             ),
-            "{command}: {stdout}{stderr}"
+            "{args:?}: {stdout}{stderr}"
         );
     }
     // One of it holds 10 + 100 + 800 parts, under the limit, and is not refused for it. Every
@@ -198,10 +198,9 @@ fn no_command_prints_a_control_or_format_character_a_project_wrote() {
         &src.join("parts/a\u{1b}[31mb\u{202e}/part.jsonc"),
         &part("ab", &[]),
     );
-    let runs: [&[&str]; 9] = [
+    let runs: [&[&str]; 8] = [
         &["check"],
-        &["lint"],
-        &["nets"],
+        &["check", "--nets"],
         &["test", "tests/a.test"],
         &["test", "--verbose", "tests/a.test"],
         &["test", "tests/b.test"],
@@ -254,7 +253,7 @@ fn mkfifo(path: &Path) {
 
 /// Each file in the project's `led-5mm` part, the `nano-board`'s firmware file, or a registry
 /// source, made a pipe or a link to `/dev/zero`. A read of a pipe waited for a writer for good,
-/// so `orbe check`, `lint`, `add` and `registry build` hung, and a read of `/dev/zero` never
+/// so `orbe check`, `add` and `registry build` hung, and a read of `/dev/zero` never
 /// ended and filled the memory. Every command now reads only files, never through a link to
 /// one outside the project, and opens none in a way that waits.
 #[test]
@@ -287,7 +286,7 @@ fn no_command_waits_on_a_pipe_or_reads_a_device_a_project_holds() {
             } else {
                 symlink("/dev/zero", &at).unwrap();
             }
-            let mut runs: Vec<&[&str]> = vec![&["check"], &["lint"], &["nets"]];
+            let mut runs: Vec<&[&str]> = vec![&["check"], &["check", "--nets"]];
             if rel.starts_with(led) {
                 runs.push(&["add", "led-5mm"]);
             }
@@ -714,7 +713,7 @@ fn orbe_test_follows_no_named_path_out_of_the_project() {
     fs::set_permissions(outer.join("away/locked"), fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// `orbe check`, `lint` and `nets` looked at a `scene.jsonc` that was a link before the read
+/// `orbe check` looked at a `scene.jsonc` that was a link before the read
 /// that refused it, and said `no scene file` unless it led to a file. A scene that is a link
 /// out is now refused the same way, whatever it leads to.
 #[test]
@@ -724,7 +723,7 @@ fn a_scene_that_leads_out_tells_nothing_of_what_it_leads_to() {
     let outer = outer.path().canonicalize().unwrap();
     with_outside(&outer, "123SECRET_LEAK_TOKEN");
     let targets = targets(&outer);
-    for args in [&["check"][..], &["lint"], &["nets"], &["check", "--json"]] {
+    for args in [&["check"][..], &["check", "--nets"], &["check", "--json"]] {
         let mut seen = None;
         for target in &targets {
             let root = outer.join("projects/scene");

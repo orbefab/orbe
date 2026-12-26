@@ -54,7 +54,7 @@ The anchors file is a list with one entry a lead.
 
 orbe seats legs in holes and draws wires from this file, and never from the GLB. So a lead can look right and sit in the wrong place.
 
-`orbe lint` names what is wrong in these files.
+`orbe check` names what is wrong in these files.
 
 - The 3D model or the anchors file is not there, and `pins` gives a lead number.
 - The 3D model is there and cannot be drawn. It says so for any part, a module whose pins all name pins of the parts inside it among them.

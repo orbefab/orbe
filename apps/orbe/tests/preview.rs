@@ -113,9 +113,7 @@ fn a_part_on_a_printed_case_s_mount_checks_fits_and_runs() {
     let dir = mounted(20);
     let check = orbe(dir.path(), &["check"]);
     assert_eq!(check.code, 0, "{}", check.stdout);
-    let lint = orbe(dir.path(), &["lint"]);
-    assert_eq!(lint.code, 0, "{}", lint.stdout);
-    assert_eq!(lint.stdout, "scene.jsonc: no warnings\n");
+    assert!(!check.stdout.contains("warning["), "{}", check.stdout);
     let test = orbe(dir.path(), &["test"]);
     assert_eq!(test.code, 0, "{}", test.stdout);
     assert!(test.stdout.contains("PASS tests/a.test"), "{}", test.stdout);

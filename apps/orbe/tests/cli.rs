@@ -78,7 +78,9 @@ fn a_scene_that_reads_is_ok() {
     let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert!(
-        stdout.contains("ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
+        stdout.contains(
+            "ok, 1 warning, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND"
+        ),
         "{stdout}"
     );
 
@@ -125,32 +127,55 @@ fn a_finding_prints_its_place_code_and_hint() {
 }
 
 #[test]
-fn check_and_lint_read_scene_jsonc_when_no_scene_is_named() {
+fn check_reads_scene_jsonc_when_no_scene_is_named() {
     let (_workspace, proj) = first_target();
-    for command in ["check", "lint"] {
-        let (named, named_out, named_err) = orbe_in(&proj, &[command, "scene.jsonc"]);
-        let (bare, bare_out, bare_err) = orbe_in(&proj, &[command]);
-        assert_eq!(
-            (named.status.code(), named_out, named_err),
-            (bare.status.code(), bare_out, bare_err),
-            "{command}"
-        );
-        assert_ne!(
-            bare.status.code(),
-            Some(2),
-            "{command} treated the default as usage"
-        );
-    }
+    let (named, named_out, named_err) = orbe_in(&proj, &["check", "scene.jsonc"]);
+    let (bare, bare_out, bare_err) = orbe_in(&proj, &["check"]);
+    assert_eq!(
+        (named.status.code(), named_out, named_err),
+        (bare.status.code(), bare_out, bare_err),
+    );
+    assert_ne!(bare.status.code(), Some(2), "the default is no usage error");
     let empty = tempfile::tempdir().unwrap();
-    let (output, _, stderr) = orbe_in(empty.path(), &["lint"]);
+    let (output, _, stderr) = orbe_in(empty.path(), &["check"]);
     assert_eq!(output.status.code(), Some(3), "{stderr}");
     assert!(stderr.contains("no scene file at scene.jsonc"), "{stderr}");
     let (output, stdout) = orbe(&["check", "--help"]);
     assert!(output.status.success(), "{stdout}");
     assert!(stdout.contains("scene.jsonc when omitted"), "{stdout}");
-    let (output, stdout) = orbe(&["lint", "--help"]);
-    assert!(output.status.success(), "{stdout}");
-    assert!(stdout.contains("scene.jsonc when omitted"), "{stdout}");
+}
+
+/// A command that is gone runs nothing and names what does its job, wherever its flags stand.
+#[test]
+fn a_command_that_is_gone_names_the_one_to_run() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, instead) in [
+        ("lint", "`orbe check`"),
+        (
+            "nets",
+            "`orbe check --nets`, or `orbe check --nets <net>` for one net",
+        ),
+    ] {
+        let said = format!("`orbe {name}` is gone, run {instead}");
+        for args in [
+            &[name][..],
+            &[name, "--help"],
+            &["help", name],
+            &["--session", "s", name, "x"],
+        ] {
+            let (output, stdout, stderr) = orbe_in(dir.path(), args);
+            assert_eq!(output.status.code(), Some(2), "{args:?}");
+            assert_eq!(
+                (stdout, stderr),
+                (String::new(), format!("error[usage]: {said}\n"))
+            );
+        }
+        let (output, stdout, stderr) = orbe_in(dir.path(), &["--json", name]);
+        assert_eq!((output.status.code(), stderr), (Some(2), String::new()));
+        let reply: Value = serde_json::from_str(&stdout).unwrap();
+        let error = serde_json::json!({ "code": "usage", "message": said });
+        assert_eq!(reply, serde_json::json!({ "ok": false, "error": error }));
+    }
 }
 
 #[test]
@@ -444,7 +469,9 @@ fn adding_parts_for_the_first_target() {
     let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert!(
-        stdout.contains("ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
+        stdout.contains(
+            "ok, 1 warning, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND"
+        ),
         "{stdout}"
     );
 
@@ -481,7 +508,9 @@ fn adding_parts_for_the_first_target() {
     assert!(!stdout.contains("part_modified"), "{stdout}");
     assert!(!stdout.contains("note:"), "{stdout}");
     assert!(
-        stdout.contains("ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND"),
+        stdout.contains(
+            "ok, 1 warning, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND"
+        ),
         "{stdout}"
     );
     assert!(
@@ -691,11 +720,9 @@ fn a_scene_not_named_scene_jsonc_gets_a_hint_that_runs() {
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
     let (output, stdout, _) = orbe_in(&proj, &["check", "blinky.jsonc"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
-    assert_eq!(
-        stdout,
-        "blinky.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n\
-         no build problem before a run; `orbe test` judges the run\n"
-    );
+    let ok = "blinky.jsonc: ok, 1 warning, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n\
+         no build problem before a run; `orbe test` judges the run\n";
+    assert!(stdout.ends_with(ok), "{stdout}");
 }
 
 /// A scene file is read inside its own folder, as every file of its project is. A scene that is

@@ -22,7 +22,7 @@ orbe simulates a circuit and the firmware on its microcontroller. `orbe <command
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |
-| Scene or layout | `orbe check`, then `orbe lint`. `orbe nets` lists each net and its pins. | What the firmware does |
+| Scene or layout | `orbe check` prints each error, then each warning. `orbe check --nets` lists each net and its pins. | What the firmware does |
 | Firmware | Rebuild, then `orbe test`, or `orbe open`, `step`, `get` and `expect` in a session nobody watches | The layout, unless you can see the page, or a pin or peripheral listed as not simulated |
 
 Before hand-back, run `orbe play` and paste the address if a page is open, else `orbe close`. Leave no background loop running.
@@ -91,8 +91,6 @@ wrote parts/led-5mm 0.3.4
 $ orbe check scene.jsonc
 scene.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, ground GND
 no build problem before a run; `orbe test` judges the run
-$ orbe lint scene.jsonc
-scene.jsonc: no warnings
 $ orbe open
 opened scene.jsonc at t=0: bb, nano, usb, btn1, r2, r1, led1 (7 scene parts, expanding to 23 engine parts, 36 nets)
 $ orbe step 100ms

@@ -839,8 +839,8 @@ fn seats_as_printed(
             "scene.unplaced" | "scene.shorted" | "scene.covered_hole" | "scene.overlap"
         )
     };
-    // `orbe lint` calls `lint_unbuilt`, which is `lint` on a scene whose firmware is built.
-    let warnings = orbe_scene::as_command(|| orbe_scene::lint(&Files::disk(), &scene_path))
+    let warnings = orbe_scene::as_command(|| orbe_scene::check(&Files::disk(), &scene_path))
+        .map(|found| found.warnings)
         .map_err(|errors| format!("{id}: failed to load ({line})\n  {errors:#?}"))?;
     let bad: Vec<_> = (warnings.iter())
         .filter(|d| misplaced(d.code.as_str()))
@@ -853,7 +853,7 @@ fn seats_as_printed(
     }
 
     let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
-        .args(["lint", "scene.jsonc", "--json"])
+        .args(["check", "scene.jsonc", "--json"])
         .current_dir(project)
         .output()
         .unwrap();
@@ -863,12 +863,14 @@ fn seats_as_printed(
         .unwrap_or_else(|e| panic!("{id}: bad lint json ({e}): {lint_out}{lint_err}"));
     if envelope["ok"] != true {
         return Err(format!(
-            "{id}: `orbe lint` failed to load ({line})\n  {lint_out}"
+            "{id}: `orbe check` failed to load ({line})\n  {lint_out}"
         ));
     }
     let printed = envelope["data"]["diagnostics"].as_array().unwrap();
     if (printed.iter()).any(|d| misplaced(d["code"].as_str().unwrap())) {
-        return Err(format!("{id}: `orbe lint` warnings ({line})\n  {lint_out}"));
+        return Err(format!(
+            "{id}: `orbe check` warnings ({line})\n  {lint_out}"
+        ));
     }
     Ok(())
 }
@@ -888,8 +890,8 @@ fn plug(parts_dir: &std::path::Path, id: &str) -> Option<PlugPart> {
     })
 }
 
-/// The parts whose line is also read from what `orbe part` prints, and whose scene `orbe lint`
-/// also lints.
+/// The parts whose line is also read from what `orbe part` prints, and whose scene `orbe check`
+/// also reads.
 const PRINTED: [&str; 3] = [
     "esp32s3-devkitc-1",
     "tactile-switch-6mm",

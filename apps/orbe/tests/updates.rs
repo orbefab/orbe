@@ -584,7 +584,7 @@ fn part_copy_makes_a_part_of_the_projects_own() {
     .unwrap();
     let stdout = registry.ok(dir.path(), &["check"]);
     assert!(
-        stdout.starts_with("scene.jsonc: ok, 3 scene parts"),
+        stdout.contains("\nscene.jsonc: ok, 1 warning, 3 scene parts"),
         "{stdout}"
     );
     // On a breadboard, the copy's legs go into its holes as the catalog part's do, by the
@@ -999,8 +999,7 @@ fn every_command_refuses_a_project_file_it_cannot_read() {
         fs::write(dir.path().join("orbe.jsonc"), text).unwrap();
         for args in [
             &["check", "scene.jsonc"][..],
-            &["lint", "scene.jsonc"],
-            &["nets", "scene.jsonc"],
+            &["check", "--nets", "scene.jsonc"],
             &["facts", "scene.jsonc"],
             &["draw", "scene.jsonc", "--out", "drawn.png"],
             &["sheet", "scene.jsonc"],
