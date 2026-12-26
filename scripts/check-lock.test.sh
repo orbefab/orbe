@@ -26,20 +26,28 @@ work=$(mktemp -d)
 repo=$work/repo
 export W=$work
 pids=()
+declare -A pid_of=()
+# soon COMMAND...: tries COMMAND until it succeeds, for up to two minutes. A busy machine then makes
+# this test slower, and only something that never happens fails it.
+soon() {
+  local end=$((SECONDS + 120))
+  until "$@"; do
+    ((SECONDS < end)) || return 1
+    sleep 0.05
+  done
+}
 cleanup() {
   touch "$work/stop.all"
-  local pid _
+  local pid
   for pid in "${pids[@]}"; do
     kill -CONT "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
-  # The watchers of the last jobs write here for up to a second more.
-  for _ in $(seq 50); do
-    compgen -G "$work/check-*.queue/*" >/dev/null || break
-    sleep 0.1
-  done
+  # The watchers of the last jobs write here for a moment more.
+  soon no_records || true
   rm -rf "$work" 2>/dev/null || { sleep 1 && rm -rf "$work"; }
 }
+no_records() { ! compgen -G "$work/check-*.queue/*" >/dev/null; }
 trap cleanup EXIT
 
 fail() {
@@ -78,6 +86,7 @@ start() {
   shift
   "$repo/scripts/queue.sh" "$@" "$work/job" "$name" 2>"$work/err.$name" &
   pids+=($!)
+  pid_of[$name]=$!
 }
 
 # An older script holds .lock exclusively, as scripts/check-lock.sh did before the classes.
@@ -88,23 +97,27 @@ start_old() {
     printf "%s (old script) since now\n" "$1" >"${2%.lock}.holder"
     exec "$W/job" "$1"' _ "$name" "$lock" 2>"$work/err.$name" &
   pids+=($!)
+  pid_of[$name]=$!
 }
 
 started() { wait_for "$work/start.$1" || fail "$1 did not start"; }
+# stop NAME: ends the job and waits until its process is gone, and its lock with it.
 stop() {
   touch "$work/stop.$1"
   wait_for "$work/end.$1" || fail "$1 did not end"
+  [[ -z ${pid_of[$1]:-} ]] || wait "${pid_of[$1]}" || true
+}
+# freeze NAME WHAT: stops the process of NAME once its record says that it waits for WHAT.
+freeze() {
+  soon grep -qs $'\t'"waiting for $2"$'\t' "${lock%.lock}.queue/${pid_of[$1]}".* || fail "$1 is not in line for a $2"
+  kill -STOP "${pid_of[$1]}"
 }
 # waiting NAME [TEXT]: NAME has not started. With TEXT, once NAME printed it, which a job
 # prints as it starts to wait, and a moment after. Without, after a second and a half, longer
 # than the second a waiting job sleeps between tries.
 waiting() {
   if [[ $# -gt 1 ]]; then
-    local _
-    for _ in $(seq 200); do
-      grep -q -- "$2" "$work/err.$1" 2>/dev/null && break
-      sleep 0.05
-    done
+    soon grep -qs -- "$2" "$work/err.$1" || fail "$1 did not print '$2': $(cat "$work/err.$1")"
     sleep 0.3
   else
     sleep 1.5
@@ -112,19 +125,14 @@ waiting() {
   [[ ! -e $work/start.$1 ]] || fail "$1 started, but it should wait"
 }
 said() { grep -q -- "$2" "$work/err.$1" || fail "$1 did not print '$2': $(cat "$work/err.$1")"; }
-wait_for() {
-  local _
-  for _ in $(seq 100); do
-    [[ -e $1 ]] && return 0
-    sleep 0.1
-  done
-  return 1
-}
+wait_for() { soon test -e "$1"; }
+gone() { ! kill -0 "$1" 2>/dev/null; }
 
 turns() {
-  local a=$work/a b=$work/b stuck
-  worktree "$a" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/"
-  worktree "$b" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/"
+  local a=$work/a b=$work/b
+  # Long, so that a job that is slow to take its turn keeps it.
+  worktree "$a" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=120/"
+  worktree "$b" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=120/"
   # With nobody waiting, one worktree takes both slots.
   repo=$a start a1
   started a1
@@ -153,15 +161,16 @@ turns() {
   started b3
   # A stopped job that is first in turn holds nobody up for ever, and runs once it can.
   repo=$a start a4
-  stuck=$!
   waiting a4 "build: waiting for a free build slot"
-  kill -STOP "$stuck"
+  freeze a4 "build slot"
+  # A new file, so no job reads a half-written one.
+  sed -i "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/" "$b/scripts/check-lock.sh"
   repo=$b start b4
   waiting b4 "build: waiting for a free build slot"
   stop b2
   started b4
   said b4 "build: letting a job of another worktree"
-  kill -CONT "$stuck"
+  kill -CONT "${pid_of[a4]}"
   stop b3
   started a4
   stop a4
@@ -170,21 +179,24 @@ turns() {
   wait_for_line $'\tbuild\t'"$a"$'\t[1-9][0-9]*\t[0-9]+\tqueue.sh .*/job a3$'
 }
 
-# wait_for_line REGEX: a line of the log matches within a few seconds.
+# wait_for_line REGEX: a line of the log matches soon.
 wait_for_line() {
-  local _
-  for _ in $(seq 50); do
-    grep -Eqs -- "$1" "$log" && return 0
-    sleep 0.1
-  done
-  fail "no log line matches '$1': $(cat "$log" 2>&1)"
+  soon grep -Eqs -- "$1" "$log" || fail "no log line matches '$1': $(cat "$log" 2>&1)"
 }
 
 # watcher PID: prints the pid of the process that logs the job PID.
 watcher() { cut -f 1 "${lock%.lock}.queue/$1".* | head -n 1; }
 
+# lean PID: the watcher of the job PID holds only /dev/null and the job's record. It closes the rest
+# as it starts, which can be after the job has.
+lean() {
+  got=$(find "/proc/$(watcher "$1")/fd" -type l -printf '%l\n' | sort)
+  [[ $(uniq <<<"$got") == "$(printf '%s\n' /dev/null "$(echo "${lock%.lock}.queue/$1".*)" | sort)" &&
+    $(grep -c queue <<<"$got") == 1 ]]
+}
+
 log_lines() {
-  local a=$work/a pid code n got
+  local a=$work/a pid code n got seen
   worktree "$a"
   worktree "$work/nofd" "s|/dev/fd|$work/none|g"
   # A build job that runs unpinned says so, which the other tests read.
@@ -202,9 +214,7 @@ log_lines() {
     pid=$!
     started "k1$n"
     if [[ -d /proc/$$/fd ]]; then
-      got=$(find "/proc/$(watcher "$pid")/fd" -type l -printf '%l\n' | sort)
-      [[ $(uniq <<<"$got") == "$(printf '%s\n' /dev/null "$(echo "${lock%.lock}.queue/$pid".*)" | sort)" &&
-        $(grep -c queue <<<"$got") == 1 ]] || fail "the watcher holds: $got"
+      soon lean "$pid" || fail "the watcher holds: $got"
     fi
   done
   { kill -KILL "$pid" && wait "$pid"; } 2>/dev/null || true
@@ -213,9 +223,10 @@ log_lines() {
   repo=$a start k2
   pid=$!
   started k2
-  kill -KILL "$(watcher "$pid")"
+  seen=$(watcher "$pid")
+  kill -KILL "$seen"
   { kill -KILL "$pid" && wait "$pid"; } 2>/dev/null || true
-  sleep 0.5
+  soon gone "$seen" || fail "a killed watcher is still there"
   "$a/scripts/queue.sh" --light true
   wait_for_line $'\tbuild\t'"$a"$'\t[0-9]+\t-\tqueue.sh .*/job k2$'
   # A script keeps its own trap on EXIT, its `wait` does not wait for the watcher, and a slot it takes
@@ -235,12 +246,12 @@ wait
 check_lock_release
 check_lock script "script two" light
 # A server that lives on does not hold the line up.
-sleep 20 </dev/null >/dev/null 2>&1 4>&- 7>&- 9>&- &
+sleep 600 </dev/null >/dev/null 2>&1 4>&- 7>&- 9>&- &
 echo "$!" >"$W/server"
 exit 4
 EOS
   code=0
-  timeout 10 bash "$work/script" "$a" || code=$?
+  timeout 120 bash "$work/script" "$a" || code=$?
   [[ $code -eq 4 && -e $work/cleaned ]] || fail "a script that exits 4 exited $code: $(ls "$work")"
   wait_for_line $'\tlight\t'"$a"$'\t[0-9]+\t[0-9]+\tscript two$'
   kill "$(cat "$work/server")"
@@ -273,7 +284,7 @@ EOS
 
 browsers() {
   local a=$work/a b=$work/b code pid
-  worktree "$a" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=3/"
+  worktree "$a" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=120/"
   worktree "$b" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=3/"
   # One suite runs, at a lower priority. Builds and light jobs run beside it.
   repo=$a start s1 --browser
@@ -308,6 +319,7 @@ browsers() {
   stop l1
   repo=$b start q1 --quiet
   waiting q1 "quiet: no new job starts now"
+  waiting s2 "light: waiting for a quiet job"
   stop s1
   # The one inside the light job took its turn, and its exit code came through.
   wait "$pid" || code=$?
@@ -343,22 +355,21 @@ EOS
   # The suite that asked first goes first, before one that asks when no suite runs. A stopped one loses
   # its turn, and runs once it can.
   repo=$b start s4 --browser
-  pid=$!
   waiting s4 "light: waiting for the browser suite ahead of it"
-  kill -STOP "$pid"
+  freeze s4 browser
   stop s3
   repo=$a start s5 --browser
   waiting s5 "light: waiting for the browser suite ahead of it"
-  kill -CONT "$pid"
+  kill -CONT "${pid_of[s4]}"
   started s4
   waiting s5
-  pid=${pids[-1]}
-  kill -STOP "$pid"
+  freeze s5 browser
+  sed -i "s/^_check_lock_turn_s=.*/_check_lock_turn_s=3/" "$a/scripts/check-lock.sh"
   repo=$a start s6 --browser
   waiting s6 "light: waiting for the browser suite ahead of it"
   stop s4
   started s6
-  kill -CONT "$pid"
+  kill -CONT "${pid_of[s5]}"
   stop s6
   started s5
   stop s5
@@ -369,8 +380,8 @@ EOS
 }
 
 # ended_by COMMAND...: runs COMMAND in a process group of its own, as a terminal would, and prints
-# how it ended, `signal N` or `exit N`. Once $READY exists it sends SIGNAL to the group, or to the one
-# process with ALONE set.
+# how it ended, `signal N` or `exit N`. Once the file $READY exists, and has $SAYS in it if that is
+# set, it sends SIGNAL to the group, or to the one process with ALONE set.
 ended_by() {
   python3 - "$@" <<'EOS'
 import os, signal, subprocess, sys, time
@@ -379,14 +390,15 @@ import os, signal, subprocess, sys, time
 for name in "INT", "TERM", "HUP":
     signal.signal(signal.Signals["SIG" + name], signal.SIG_DFL)
 job = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, start_new_session=True)
-until = time.time() + 10
-while not os.path.exists(os.environ["READY"]) and time.time() < until:
+ready, says = os.environ["READY"], os.environ.get("SAYS", "")
+until = time.time() + 120
+while not (os.path.exists(ready) and says in open(ready).read()) and time.time() < until:
     time.sleep(0.02)
 time.sleep(0.3)
 send = os.kill if os.environ.get("ALONE") else os.killpg
 send(job.pid, signal.Signals["SIG" + os.environ["SIGNAL"]])
 try:
-    code = job.wait(5)
+    code = job.wait(120)
 except subprocess.TimeoutExpired:
     os.killpg(job.pid, signal.SIGKILL)
     sys.exit(print("hung"))
@@ -407,7 +419,7 @@ signals() {
   # Ctrl-C ends a loop around it, and the watcher, which is in the same group, still adds the line.
   # shellcheck disable=SC2016 # the loop expands its own variables
   got=$(SIGNAL=INT READY=$work/ready ended_by bash -c 'for i in 1 2; do
-      "$0" --light bash -c '\''echo x >>"$READY"; exec sleep 3'\''
+      "$0" --light bash -c '\''echo x >>"$READY"; exec sleep 30'\''
     done' "$q")
   [[ $got == "signal 2" && $(wc -l <"$work/ready") == 1 ]] ||
     fail "Ctrl-C in a loop around queue.sh: $got, $(wc -l <"$work/ready") runs"
@@ -419,7 +431,7 @@ signals() {
   started h1
   started h2
   for name in "INT 2" "TERM 15" "HUP 1"; do
-    got=$(SIGNAL=${name% *} READY=$work/start.h2 ALONE=1 ended_by "$q" touch "$work/ran" 2>/dev/null)
+    got=$(SIGNAL=${name% *} READY=$work/err.line SAYS="waiting for a free" ALONE=1 ended_by "$q" touch "$work/ran" 2>"$work/err.line")
     [[ $got == "signal ${name#* }" ]] || fail "a job in line that got SIG${name% *} ended by $got"
   done
   wait_for_line $'\tbuild\t'"$a"$'\t[0-9]+\t0\tqueue.sh touch '
@@ -428,7 +440,7 @@ signals() {
   repo=$a start h3 --quiet
   started h3
   for name in "INT 2" "TERM 15" "HUP 1"; do
-    got=$(SIGNAL=${name% *} READY=$work/start.h3 ALONE=1 ended_by "$q" --light touch "$work/ran" 2>/dev/null)
+    got=$(SIGNAL=${name% *} READY=$work/err.line SAYS="waiting for a job that holds" ALONE=1 ended_by "$q" --light touch "$work/ran" 2>"$work/err.line")
     [[ $got == "signal ${name#* }" ]] || fail "a job behind a quiet one that got SIG${name% *} ended by $got"
   done
   stop h3
@@ -439,7 +451,7 @@ leftovers() {
   local a=$work/a b=$work/b p=${lock%.lock} other gone stuck line n=0
   worktree "$a" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/"
   worktree "$b" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/"
-  sleep 60 &
+  sleep 600 &
   other=$!
   true &
   gone=$!
@@ -452,7 +464,7 @@ leftovers() {
   printf 'build slot 2\t1\tb: old job\n' >"$p.jobs/$other"
   printf '%s\tbuild slot 2\t1\t1\t0\tbuild\t%s\told job\n' "$gone" "$b" >"$p.queue/$other.job"
   printf '%s\twaiting for build slot\t1\t1\t0\tbuild\t%s\told wait\n' "$gone" "$b" >"$p.queue/$other.wait"
-  timeout 20 "$a/scripts/queue.sh" true 2>"$work/err.a2" || fail "a killed job's files kept a build out"
+  timeout 120 "$a/scripts/queue.sh" true 2>"$work/err.a2" || fail "a killed job's files kept a build out"
   if grep -q "letting a job" "$work/err.a2"; then
     fail "a build let a killed job go first: $(cat "$work/err.a2")"
   fi
@@ -466,7 +478,7 @@ leftovers() {
   repo=$b start b1
   stuck=$!
   waiting b1 "build: waiting for a free build slot"
-  kill -STOP "$stuck"
+  freeze b1 "build slot"
   printf '%s\twaiting for build slot\t1\t1\t0\tbuild\t%s\told wait\n' "$other" "$b" >"$p.queue/$other.wait"
   printf 'build slot 2\t1\told script\n' >"$p.jobs/$other"
   stop a3
@@ -491,11 +503,13 @@ leftovers() {
   # A server that a dead job left keeps the record locked. With the watcher killed, the next job still
   # counts the job as gone.
   # shellcheck disable=SC2016 # the command expands its own variables
-  "$a/scripts/queue.sh" bash -c 'sleep 60 </dev/null >/dev/null 2>&1 4>&- 7>&- 9>&- &
+  "$a/scripts/queue.sh" bash -c 'sleep 600 </dev/null >/dev/null 2>&1 4>&- 7>&- 9>&- &
     echo "$!" >"$W/server"
-    kill -KILL "$(cut -f 1 "$0/$$".*)"' "$p.queue" 2>/dev/null
+    cut -f 1 "$0/$$".* >"$W/watcher"
+    kill -KILL "$(cat "$W/watcher")"' "$p.queue" 2>/dev/null
+  soon gone "$(cat "$work/watcher")" || fail "a killed watcher is still there"
   "$a/scripts/queue.sh" --light true
-  wait_for_line $'\t-\tqueue.sh bash -c sleep 60 '
+  wait_for_line $'\t-\tqueue.sh bash -c sleep 600 '
   kill "$(cat "$work/server")" || fail "the server did not outlive its job"
   # A job goes on when its record's folder is removed.
   # shellcheck disable=SC2016 # the inner script expands its own variables
@@ -612,7 +626,7 @@ settings() {
   # queue.sh alone ends its command.
   # shellcheck disable=SC2016 # the loop expands its own variables
   got=$(SIGNAL=INT READY=$work/ready ended_by bash -c 'for i in 1 2; do
-      "$0" bash -c '\''echo x >>"$READY"; exec sleep 3'\''
+      "$0" bash -c '\''echo x >>"$READY"; exec sleep 30'\''
     done' "$q" 2>/dev/null)
   [[ $got == "signal 2" && $(wc -l <"$work/ready") == 1 ]] || fail "Ctrl-C in a loop under a limit: $got"
   # shellcheck disable=SC2016 # the job expands its own variables
@@ -765,6 +779,9 @@ stop q2
 start l4 --light
 started l4
 start_old o2
+if [[ -r /proc/locks ]]; then
+  soon grep -Eq -- "-> FLOCK .*:$(stat -c %i "$lock") " /proc/locks || fail "o2 does not wait for the lock"
+fi
 waiting o2
 start l5 --light
 start b7
