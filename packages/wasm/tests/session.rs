@@ -218,7 +218,7 @@ fn a_part_draws_on_its_own_with_its_children_and_no_channel() {
     let led = orbe_session::viewer::part_scene("led-5mm", catalog("")).unwrap();
     assert_eq!(led["instances"][0]["params"], serde_json::json!({}));
     // The board and each of its children draw, each built once here.
-    assert_eq!(scene["built"]["instances"].as_array().unwrap().len(), 29);
+    assert_eq!(scene["built"]["instances"].as_array().unwrap().len(), 30);
     assert!(scene["built"].get("errors").is_none(), "{}", scene["built"]);
 }
 
