@@ -334,7 +334,7 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
                             (b * 255 / 31) as u8,
                         ]);
                     }
-                    crate::png::rgb(u32::from(glass.width), u32::from(glass.height), &rgb)
+                    crate::png::rgb(u32::from(glass.width), u32::from(glass.height), &rgb, "")
                 }
                 "rgb565" => pixels
                     .iter()

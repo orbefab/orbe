@@ -10,6 +10,8 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 
 Take an expected value from what the project should do. One copied from the simulation's own output only agrees with itself.
 
+A screen that differs from its file prints `CHANGED`, or `NEW` when none is saved. Open the picture it names. A saved screen passes whatever it shows, so look first. If right, run `orbe test --accept tests/hello.screen`. Say which screens changed.
+
 `--json`, `--session`, `--help` or `-h` on a line is `usage`, except where the command reads text, as [Sessions](#sessions) says. A test refuses `play` and `pause`.
 
 ## Conditions
@@ -21,9 +23,9 @@ Take an expected value from what the project should do. One copied from the simu
 - `@relay closed`, `@relay open`, a relay contact.
 - `@disp.digit 8` on a 7-segment display, or `blank` when none of a to g glows. A dim segment counts, and the decimal point stays out. A new digit reads within 1 ms. Another pattern names the glowing segments.
 - `@led1 rgb(255,0,0)` or `off`, an addressable LED's latched colour. `#` starts a comment, so a colour is never hex. In a shell, `orbe expect @led1 'rgb(255,0,0)'`.
-- `@oled.display.screen lit` or `off`, or `@oled.display.screen shows tests/hello.screen`, which compares each row with that file. `orbe get @oled --out tests/hello.screen` saves the rows, `#` lit and `.` dark. Read the screen before you save it. A saved screen passes whatever it shows, a failed reading too.
+- `@oled.display.screen lit` or `off`, or `@oled.display.screen shows tests/hello.screen`, which compares each dot with that file. `shows one of tests/a.screen tests/b.screen` passes when any fits.
 - `@lcd.display.screen pixel 30 30 rgb(255,0,0)`, the colour of the glass pixel at column 30 and row 30, counted from 0 at the top left as the page shows it.
-- `@lcd.display.screen shows tests/hello.rgb565` compares each glass pixel with that file, two bytes a pixel in RGB565 with the high byte first, rows top to bottom, and no bytes for a pixel off a round glass. `orbe get @lcd --out tests/hello.rgb565` saves it.
+- `@lcd.display.screen shows tests/hello.rgb565` compares each pixel's colour. A `.screen` holds only lit and dark dots.
 - `@lcd.text contains "Hello"`, `@lcd.text line 0 "Hello"`, `@lcd.text blank`, or `@lcd.backlight lit`. `orbe get @lcd` prints the visible lines.
 - `@matrix lit`, `@matrix off` or `@matrix shows tests/matrix.screen` on an LED matrix. `orbe get @matrix` prints its bitmap.
 - `@led1.i > 5mA`, `@nano.D2 < 1V`, `@bz.hz > 400Hz`, `@servo.angle > 60deg` or `@motor.rpm > 3000rpm`, with `<`, `<=`, `>` or `>=`. In a shell, `orbe expect @led1.i '>' 5mA`.
