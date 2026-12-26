@@ -261,6 +261,10 @@ fn unlit_backlight_leaves_the_blue_glass_unreadable() {
     assert_eq!(bench.lines(), [line0(""), line0("")]);
     bench.set(WATCH_BACKLIGHT, true);
     assert_eq!(bench.lines()[0], line0("hi"));
+    // So does a V0 near VDD, a problem at once where no knob sets it.
+    bench.set(WATCH_CONTRAST, false);
+    assert_eq!(bench.lines()[0], line0(""));
+    assert_eq!(bench.broke, ["contrast"]);
 }
 
 #[test]

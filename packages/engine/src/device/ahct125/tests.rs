@@ -112,4 +112,5 @@ fn a_pulse_shorter_than_the_delay_never_reaches_the_output() {
     assert_eq!(host.drives(200_000 + DELAY)[0], Drive::High);
     assert_eq!(host.drives(200_000 + 2 * DELAY - 1)[0], Drive::High);
     assert_eq!(host.drives(200_000 + 2 * DELAY)[0], Drive::Low);
+    assert!(DeviceAhct125::new(&Fields::new(&fields(0, 1, 1))).is_err());
 }

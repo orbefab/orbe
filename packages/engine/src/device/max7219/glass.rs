@@ -102,5 +102,10 @@ mod tests {
         assert_eq!(lit_count(&panel(true, 4844), &bright_px), 1);
         assert!(bright_px[0] > dim_px[0]);
         assert!(art(&panel(true, 156), &dim_px).starts_with("#.......\n"));
+        // Shut down, it is dark.
+        assert_eq!(
+            glass(&panel(false, 4844), &bright),
+            glass(&panel(true, 0), &[0; FRAME_BYTES])
+        );
     }
 }

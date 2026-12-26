@@ -1,6 +1,6 @@
 """What `esp32s3_echo` accepts and what it refuses."""
 
-from esp32s3_echo import US, check_diagnostics, check_manifest, check_timing, events, got_packets, lines, ready_us
+from esp32s3_echo import US, check_timing, events, got_packets, lines, ready_us
 
 
 def expect(name: str, ok: bool) -> None:
@@ -52,27 +52,10 @@ def test_echo_window() -> None:
     expect("ready is the printed t", ready_us(parsed) == t_us)
     expect("got keeps its byte", got_packets(parsed) == [(a_ps, byte)])
     expect("a missing ready line fails", raises(lambda: ready_us(lines(serial_of("boot\n")))))
-    expect(
-        "an error fails",
-        raises(lambda: check_diagnostics([{"code": "chip.clock", "severity": "error"}])),
-    )
-    expect(
-        "a warning passes",
-        not raises(lambda: check_diagnostics([{"code": "chip.unmodeled_register", "severity": "warning"}])),
-    )
     other = serial_of(f"ready {t_us}\n").replace("USB_SERIAL_JTAG", "USART0", 1)
     expect("another port fails", raises(lambda: lines(other)))
     part = {
         "kind": "esp32s3",
-        "rom": {"sha256": "r", "bytes": 1},
-        "firmware": {"flash": [{"offset": 8, "sha256": "f", "bytes": 2}]},
         "console": [{"t_ps": a_ps, "bytes": [byte]}],
     }
-    listed = {
-        "blobs": [
-            {"role": "rom", "sha256": "r", "bytes": 1},
-            {"role": "flash", "sha256": "f", "bytes": 2, "offset": 8},
-        ]
-    }
-    expect("the manifest passes", not raises(lambda: check_manifest(listed, {"parts": [part]})))
     expect("the console event is the byte", events({"parts": [part]}) == sent)

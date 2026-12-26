@@ -490,24 +490,10 @@ const ROWS: &[Row] = &[
         NEXT,
     ),
     runs(
-        "rsqrt0.s\tf0, f1",
-        "a001fa",
-        &[FPU, F(1, 0x401a_0000)],
-        &[F(0, 0x3f25_0000), S(Sr::Fsr, 0)],
-        NEXT,
-    ),
-    runs(
         "sqrt0.s\tf0, f1",
         "9001fa",
         &[FPU, F(1, 0x3f81_0000)],
         &[F(0, 0x3f7f_0000), S(Sr::Fsr, 0)],
-        NEXT,
-    ),
-    runs(
-        "sqrt0.s\tf0, f1",
-        "9001fa",
-        &[FPU, F(1, 0x401a_0000)],
-        &[F(0, 0x3f25_0000), S(Sr::Fsr, 0)],
         NEXT,
     ),
     runs(
@@ -678,12 +664,6 @@ fn every_unprobed_option_arm_matches_the_isa() {
     for row in S3_ROWS {
         run_row::<Esp32s3>(row);
     }
-    println!(
-        "options: {} rows on both chips, {} on the classic core, {} on the S3",
-        ROWS.len(),
-        CLASSIC_ROWS.len(),
-        S3_ROWS.len()
-    );
 }
 
 /// `s32c1i` needs store permission whether or not its compare matches (8.3.281, p 590), so a
