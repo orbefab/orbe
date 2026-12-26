@@ -1557,13 +1557,18 @@ impl Soc {
     /// the last poll found, so it moves no line either. `esp_timer_get_time`, under Arduino's
     /// `millis()` and `micros()`, reads `UNIT0_OP` and the value registers on every call. A load
     /// of a SHA or SPI1 register reads what the block keeps and changes nothing. PBKDF2 reads
-    /// `SHA_H_MEM` after each block, and the flash driver polls SPI1 through each write.
+    /// `SHA_H_MEM` after each block, and the flash driver polls SPI1 through each write. A load of
+    /// the random number register shifts only its own generator, and one of SENS reads what the
+    /// ADC and the temperature sensor hold. `random()` waits on the first and `analogRead` on a
+    /// done bit in the second.
     pub(crate) fn load_moves_lines(addr: u32) -> bool {
         let word = addr & !3;
         let base = word & !(BLOCK - 1);
         let status = uart::BASES.iter().any(|&base| word == base + uart::STATUS);
         !status
             && word != USB_SERIAL_JTAG + usb::EP1_CONF
+            && word != rng::WDEV_RND_REG
+            && !(base == RTC_CNTL && word >= RTC_CNTL + sar::SENS)
             && !matches!(base, SYSTIMER | SHA | SPI1)
             && Self::access_moves_lines(addr)
     }
