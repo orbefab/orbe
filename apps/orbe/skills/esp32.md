@@ -90,7 +90,7 @@ expect @led1 off
 - GPIO0 low or GPIO12 high at reset stops the run with `chip.strap`, since a real chip does not start its sketch. Keep a pull-up, or a module that has one, off GPIO12.
 - GPIO34 to GPIO39 only read, and have no pulls.
 - ADC1 is on GPIO32 to GPIO39. ADC2 is on GPIO0, 2, 4, 12 to 15 and 25 to 27, and its `analogRead` gives 0 while Wi-Fi is on.
-- Deep sleep and light sleep run. The timer, `ext0` and `ext1` wake both, and `gpio_wakeup_enable()` a light sleep. Time asleep passes at once. After a deep sleep the sketch starts again at `setup()`, `RTC_DATA_ATTR` variables keep their values, and a pin lets go unless the sketch holds it. The Block `esp32-wifi-bme280-sleep` does this.
+- Deep sleep and light sleep run. The timer, `ext0` and `ext1` wake both, and `gpio_wakeup_enable()` a light sleep. The circuit runs on while the chip sleeps, so ten minutes asleep take about 10 s. After a deep sleep the sketch starts again at `setup()`, `RTC_DATA_ATTR` variables keep their values, and a pin lets go unless the sketch holds it. The Block `esp32-wifi-bme280-sleep` does this.
 - The DAC behind `dacWrite`, PSRAM and the temperature and Hall sensors also stop the run, with Wi-Fi on or off.
 
 ## The ESP32-S3
