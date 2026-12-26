@@ -226,6 +226,13 @@ impl Rmt {
         pending.into_iter().chain(walked).min()
     }
 
+    /// The first tick at which a settle walks on, raises a bit or ends the train.
+    pub(crate) fn moves(&self) -> Option<Tick> {
+        let pending = self.pending.map(|(at, _)| at);
+        let cursor = self.live.as_ref().map(|live| live.cursor);
+        pending.into_iter().chain(cursor).min()
+    }
+
     pub(crate) fn settle(&mut self, now: Tick) {
         if !self.busy() {
             return;
