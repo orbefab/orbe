@@ -23,6 +23,7 @@ use crate::diagnostic::{
 use crate::finite::Finite;
 use crate::name::{Name, Quantity, Ref};
 use crate::near::{Approach, Limit, Near, Reading};
+use crate::newton::CLAMP_SIEMENS;
 use crate::passive::DRIVE_REST_PS;
 
 use crate::observe::Columns;
@@ -31,8 +32,8 @@ use crate::topology::scene_part;
 pub(crate) mod locate;
 mod temperature;
 
-pub(crate) use locate::StepRows;
 use locate::{Flips, first_of, rounded_up};
+pub(crate) use locate::{Since, StepRows};
 
 /// Every rated quantity of a netlist, checked against each accepted row.
 ///
@@ -482,6 +483,18 @@ struct SupplyCeiling {
     near: Approach,
 }
 
+/// How far past its limit a chip's own diode holds a pin: 0.6 V under the ground, for a limit
+/// of 0.3 V.
+const DIODE_PAST_LIMIT_V: f64 = 0.3;
+
+/// How far past its limit a pin is moved enough by such a diode to change what a transistor
+/// beside it conducts. Most of the dips of a switched supply are shallower.
+const DEEP_PAST_LIMIT_V: f64 = 0.5;
+
+/// The charge a chip's diode takes without harm, 100 pF at 100 V on the human body model. The
+/// common rules for handling parts (ANSI/ESD S20.20) are for parts that withstand at least that.
+const DIODE_CHARGE_C: f64 = 10e-9;
+
 #[derive(Clone)]
 struct Window {
     pin: Ref,
@@ -504,6 +517,11 @@ struct Window {
     /// It was once over its ceiling and its ground, or outside while its chip had its supply,
     /// which no reversed supply causes.
     own_fault: bool,
+    /// The circuit held it outside. False while only the charge a switching transistor pushes
+    /// through its own capacitances did, which [`Window::held_outside`] tells.
+    held: bool,
+    /// The accepted step before it went outside, while [`Window::held_outside`] asks.
+    since: Option<Arc<Since>>,
     /// How long the voltage stays outside before it counts, 0 to count at once.
     hold_ps: u64,
     /// The spell outside not yet held for `hold_ps`.
@@ -2007,6 +2025,10 @@ impl Ratings {
             else {
                 return false;
             };
+            // A reversal that is not held gives no warning, so it stands for none.
+            if !reversed.held {
+                return false;
+            }
             let spell = reversed.until.as_ps() - cause.first.as_ps();
             let during = cause.over_ps.is_none_or(|over| over == spell)
                 && cause.first <= own.first
@@ -2580,6 +2602,8 @@ impl Window {
             floor_elsewhere: false,
             until: Time::ZERO,
             own_fault: false,
+            held: false,
+            since: None,
             hold_ps: 0,
             spell: None,
             near: WindowNear::default(),
@@ -2594,7 +2618,7 @@ impl Window {
     }
 
     fn finding(&self) -> Option<Diagnostic> {
-        let excursion = self.excursion.clone()?;
+        let excursion = self.excursion.clone().filter(|_| self.held)?;
         Some(match self.role {
             Role::Reversed { blocked, rated, .. } => {
                 Diagnostic::RatingSupplyReversed(ReversedExcursion {
@@ -2610,6 +2634,63 @@ impl Window {
             }
             _ => Diagnostic::RatingVoltage(Box::new(excursion)),
         })
+    }
+
+    /// Whether the circuit holds this window outside at `step`, as `reading` has it, and not only
+    /// the charge a transistor pushes through its own capacitances as it switches.
+    ///
+    /// A floor under ground guards the diode a chip has there. The model has no such diode, and
+    /// a part with no supply draws nothing, so a nanocoulomb moves its pins. A diode takes that
+    /// without harm, as [`DIODE_CHARGE_C`] says. A static test ends within a microsecond and
+    /// says nothing about a current that lasts, so what a transistor's channel conducts is never
+    /// left out, also while only its gate's charge keeps it on.
+    ///
+    /// The first question is where the pin goes from the last step inside, with each transistor
+    /// conducting as it does now and its capacitances passing nothing. A deep dip can also pull
+    /// a MOSFET's source down and shut the channel that a real chip, whose diode holds the rail
+    /// up, would leave open. So past [`DEEP_PAST_LIMIT_V`] the second question is what charge
+    /// the diode would take to hold the pin.
+    ///
+    /// An operating point, a window [`Self::asks_what_holds_it`] leaves out and a step that does
+    /// not solve count as held.
+    fn held_outside(&mut self, step: &mut Step, reading: &WindowReading) -> bool {
+        let asks = self.asks_what_holds_it();
+        let Some(inside) = step.inside.as_mut().filter(|_| asks) else {
+            return true;
+        };
+        let (bound, out) = match reading.below {
+            true => (reading.low, -1.0),
+            false => (reading.high, 1.0),
+        };
+        let mut since = self.since.take();
+        let held = (inside.rows.row_since(&mut since, step.at, None)).is_none_or(|row| {
+            let held = self.read(&row);
+            held.below && reading.below || held.above && !reading.below
+        });
+        let diode = bound.map_or(reading.v, |bound| bound + out * DIODE_PAST_LIMIT_V);
+        let held = held
+            || reading.margin() > DEEP_PAST_LIMIT_V && {
+                let clamp = Some(([self.column, self.gnd], diode));
+                let row = inside.rows.row_since(&mut since, step.at, clamp);
+                let start = since.as_ref().map_or(step.at, |since| since.0);
+                let seconds = (step.at.as_ps() - start.as_ps()) as f64 / 1e12;
+                row.is_none_or(|row| {
+                    let past = (row[self.column].get() - row[self.gnd].get() - diode) * out;
+                    past * CLAMP_SIEMENS * seconds > DIODE_CHARGE_C
+                })
+            };
+        self.since = since;
+        held
+    }
+
+    /// Whether [`Self::held_outside`] solves for this window: a supply under its ground, or a
+    /// chip's pin that went outside only with its chip's supply off.
+    fn asks_what_holds_it(&self) -> bool {
+        match self.role {
+            Role::Reversed { .. } => true,
+            Role::Rated => self.vcc != self.gnd && !self.own_fault,
+            _ => false,
+        }
     }
 
     fn sample_near(&mut self, at: Time, reading: &WindowReading) {
@@ -2727,8 +2808,12 @@ impl Rated for Window {
                 _ => reading.above,
             };
             self.own_fault |= over_ground || supply > SUPPLY_UNPOWERED_V;
+            self.held = self.held || self.held_outside(step, &reading);
         } else if was {
             self.until = change.unwrap_or(step.at);
+        }
+        if !over || self.held {
+            self.since = None;
         }
         if !over {
             self.settle(change.unwrap_or(step.at));
@@ -2777,8 +2862,12 @@ impl Rated for Window {
         self.settle(step.at);
     }
 
+    /// The row just after an edge lasts no time and cannot be asked [`Window::held_outside`], so
+    /// the step after it answers for a pin outside there.
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
+        let held = self.held || !self.asks_what_holds_it();
         self.sample(step, row);
+        self.held = held || !self.asks_what_holds_it();
     }
 
     /// A spell not yet held is not quiet: a sample that ends it may find it held long enough.

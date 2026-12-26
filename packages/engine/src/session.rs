@@ -28,11 +28,13 @@ use crate::chip;
 use crate::inputs::Inputs;
 use crate::lte::{self, Past, Ranges, Stores};
 use crate::mna::{Solution, Solver};
-use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
+use crate::newton::{
+    Circuit, Conditions, Converged, Failure, History, Iterate, Side, linearised, newton,
+};
 use crate::observe::{self, Columns};
 use crate::op;
 use crate::power_on;
-use crate::ratings::{Ratings, Sample, StepRows, SupplyMark, Timing};
+use crate::ratings::{Ratings, Sample, Since, StepRows, SupplyMark, Timing};
 use crate::step::Plan;
 use crate::tran::{Breakpoints, Outcome, Record, Rows};
 use crate::undriven::Undriven;
@@ -2642,6 +2644,10 @@ struct SpanRows<'a, 's> {
     span: &'a Span<'s>,
     /// Each row asked for, `None` where both solves failed.
     solved: Vec<(Time, Option<Vec<Finite>>)>,
+    /// The step's start, for the windows that went outside in it, and the last row
+    /// [`StepRows::row_since`] solved without a clamp, from and at its times.
+    since: Option<Arc<Since>>,
+    held: Option<(Time, Time, Option<Vec<Finite>>)>,
     /// Rows solved, and their Newton iterations.
     probes: u64,
     iterations: u64,
@@ -2652,6 +2658,8 @@ impl<'a, 's> SpanRows<'a, 's> {
         SpanRows {
             span,
             solved: Vec::new(),
+            since: None,
+            held: None,
             probes: 0,
             iterations: 0,
         }
@@ -2684,6 +2692,54 @@ impl StepRows for SpanRows<'_, '_> {
             }
         };
         self.solved[k].1.as_deref()
+    }
+
+    fn row_since(
+        &mut self,
+        since: &mut Option<Arc<Since>>,
+        at: Time,
+        clamp: Option<([usize; 2], f64)>,
+    ) -> Option<Vec<Finite>> {
+        let span = self.span;
+        let from = span.from;
+        let since = since.get_or_insert_with(|| {
+            let start = || Arc::new((from.at, from.iterate.solution.clone()));
+            Arc::clone(self.since.get_or_insert_with(start))
+        });
+        let kept = (self.held.as_ref()).filter(|held| (held.0, held.1) == (since.0, at));
+        if let (None, Some((.., row))) = (clamp, kept) {
+            return row.clone();
+        }
+        let h = at.as_ps() - since.0.as_ps();
+        let conditions = Conditions {
+            at,
+            history: History::Step(Past::Start.integration(since.0, &since.1, h)),
+            chips: &from.chips,
+            cores: span.cores,
+            transistors_held: clamp.is_none(),
+            clamp: clamp.map(|(nets, volts)| (nets.map(|k| span.columns.nets[k]), volts)),
+            ..Conditions::NOMINAL
+        };
+        let mut solver = span.solver.scratch();
+        let start = &span.to.converged.iterate;
+        let solved = match clamp {
+            None => linearised(span.circuit, &mut solver, &conditions, start, false),
+            Some(_) => newton(
+                span.circuit,
+                &mut solver,
+                &conditions,
+                start.clone(),
+                span.budget,
+            )
+            .map(|converged| converged.iterate.solution),
+        };
+        let row: Option<Vec<Finite>> = solved.ok().map(|x| span.columns.voltages(&x).collect());
+        self.probes += 1;
+        self.iterations += solver.solves.total();
+        if clamp.is_none() {
+            self.held = Some((since.0, at, row.clone()));
+        }
+        row
     }
 }
 

@@ -141,6 +141,20 @@ impl Params {
             vbc,
         }
     }
+
+    /// The conductances base to emitter, base to collector and collector to emitter that pass
+    /// the currents of `point` at its voltages.
+    fn chords(&self, point: &Point) -> [f64; 3] {
+        let &Point { vbe, vbc, .. } = point;
+        let (ibe, gbe, ..) = self.be.evaluate(vbe);
+        let (ibc, gbc, ..) = self.bc.evaluate(vbc);
+        let transport = point.ic + ibc / self.br + GMIN * vbc;
+        [
+            chord(ibe / self.bf, vbe, gbe / self.bf) + GMIN,
+            chord(ibc / self.br, vbc, gbc / self.br) + GMIN,
+            chord(transport, vbe - vbc, point.ic_be),
+        ]
+    }
 }
 
 /// `CJE` from `b'` to `e'`, then `CJC` from `b'` to `c'`, on branches 0 and 1.
@@ -164,6 +178,24 @@ pub(crate) fn charges(bjt: &Bjt) -> Vec<OwnedCapacitor> {
     capacitors(bjt).to_vec()
 }
 
+/// The resistance that passes `current` at `voltage`, as a conductance. At no voltage it is
+/// `slope`, which it tends to there.
+fn chord(current: f64, voltage: f64, slope: f64) -> f64 {
+    match voltage.abs() < 1e-9 {
+        true => slope,
+        false => (current / voltage).max(0.0),
+    }
+}
+
+/// Each of a transistor's own capacitances with no current through it.
+fn stamp_no_charge(stamp: &mut Stamp<'_>, caps: &[OwnedCapacitor]) {
+    for cap in caps {
+        let [a, b] = cap.ends.map(|end| end.node(stamp.layout, stamp.part));
+        stamp.branch_current(a, b, cap.k);
+        stamp.branch_row(a, b, cap.k, 1.0, 0.0, 0.0);
+    }
+}
+
 /// Each series resistance, the substrate's `GMIN`, the two junctions linearised at the voltages
 /// `point` evaluated, and the two capacitors.
 pub(crate) fn stamp(bjt: &Bjt, polarity: Polarity, stamp: &mut Stamp<'_>) {
@@ -176,6 +208,13 @@ pub(crate) fn stamp(bjt: &Bjt, polarity: Polarity, stamp: &mut Stamp<'_>) {
     let substrate = stamp.internal(polarity.substrate());
     stamp.conductance(substrate, Node::Ground, GMIN);
     let p = params.point(stamp.junction(BE), stamp.junction(BC));
+    if stamp.conditions.transistors_held {
+        let [be, bc, ce] = params.chords(&p);
+        stamp.conductance(bi, ei, be);
+        stamp.conductance(bi, ci, bc);
+        stamp.conductance(ci, ei, ce);
+        return stamp_no_charge(stamp, &capacitors(bjt));
+    }
     let s = polarity.sign();
     // The current into `c'` or `b'` is `s * k + d_be * (V(b') - V(e')) + d_bc * (V(b') - V(c'))`.
     // The slopes are the `npn` frame's, because both voltage and current change sign.
@@ -1649,6 +1688,10 @@ fn mos_stamp(mosfet: &Mosfet, channel: Channel, stamp: &mut Stamp<'_>) {
     let (vgs, vds) = (stamp.junction(VGS), stamp.junction(VDS));
     let (id, gm, gds) = model.id(vgs, vds);
     let [d, g, s] = mosfet.pins.map(Node::from);
+    if stamp.conditions.transistors_held {
+        stamp.conductance(d, s, chord(id, vds, gds));
+        return stamp_no_charge(stamp, &mos_capacitors(mosfet));
+    }
     stamp.add(d, g, gm);
     stamp.add(d, s, -gm - gds);
     stamp.add(d, d, gds);

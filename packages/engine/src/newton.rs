@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use orbe_model::Time;
 
-use crate::netlist::{Contact, Model, Netlist, PartId, Schedule, Waveform};
+use crate::netlist::{Contact, Model, NetId, Netlist, PartId, Schedule, Waveform};
 
 use crate::diagnostic::Diagnostic;
 use crate::logic::Level;
@@ -393,7 +393,16 @@ pub(crate) struct Conditions<'h> {
     pub(crate) chips: &'h [chip::State],
     /// Each active chip's core in force, by active slot.
     pub(crate) cores: &'h [active::Core],
+    /// Each transistor is the resistances that pass the currents it has at the iterate, and its
+    /// own capacitances pass none. A solve at a converged iterate then moves only by the charge
+    /// those capacitances pushed.
+    pub(crate) transistors_held: bool,
+    /// The volts [`CLAMP_SIEMENS`] hold the first net at over the second.
+    pub(crate) clamp: Option<([NetId; 2], f64)>,
 }
+
+/// About the slope of a chip's diode at the currents that harm it.
+pub(crate) const CLAMP_SIEMENS: f64 = 10.0;
 
 impl Conditions<'_> {
     pub(crate) fn side(&self) -> Side {
@@ -447,6 +456,8 @@ impl Conditions<'static> {
         history: History::Start,
         chips: &[],
         cores: &[],
+        transistors_held: false,
+        clamp: None,
     };
 }
 
@@ -597,6 +608,23 @@ pub(crate) fn newton(
     })
 }
 
+/// One solve of the circuit linearised at `iterate`, which the solver's memo keeps when
+/// `remember` is set.
+pub(crate) fn linearised(
+    circuit: &Circuit,
+    solver: &mut Solver,
+    conditions: &Conditions,
+    iterate: &Iterate,
+    remember: bool,
+) -> Result<Solution, Failure> {
+    let system = solver.reset(&circuit.layout, conditions.gmin);
+    stamp(circuit, system, conditions, iterate);
+    solver.solve(remember).map_err(|failure| match failure {
+        crate::sparse::Failure::Singular { col } => Failure::Singular { row: col },
+        crate::sparse::Failure::NonFinite { col } => Failure::NonFinite { row: col },
+    })
+}
+
 /// [`newton`], untimed.
 fn solve(
     circuit: &Circuit,
@@ -611,16 +639,9 @@ fn solve(
     // The junction voltages of the iterate before last, whose space the next ones reuse.
     let mut spare = Vec::new();
     for iteration in 1..=budget {
-        let system = solver.reset(layout, conditions.gmin);
-        stamp(circuit, system, conditions, &iterate);
         // A linear circuit's systems repeat whenever its sources, contacts, drives, step and
         // held voltages do. With a junction they seldom repeat, and a miss copies the system.
-        let solution = solver
-            .solve(circuit.linear)
-            .map_err(|failure| match failure {
-                crate::sparse::Failure::Singular { col } => Failure::Singular { row: col },
-                crate::sparse::Failure::NonFinite { col } => Failure::NonFinite { row: col },
-            })?;
+        let solution = linearised(circuit, solver, conditions, &iterate, circuit.linear)?;
 
         let mut junctions: Vec<f64> = std::mem::take(&mut spare);
         junctions.clear();
@@ -888,6 +909,10 @@ fn rounded(
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.
 fn stamp(circuit: &Circuit, system: &mut System, conditions: &Conditions, iterate: &Iterate) {
     stamp_parts(circuit, system, conditions, iterate);
+    if let Some(([pin, ground], volts)) = conditions.clamp {
+        system.conductance(pin, ground, CLAMP_SIEMENS);
+        system.current(ground, pin, CLAMP_SIEMENS * volts);
+    }
     for (k, chip) in circuit.actives.iter().enumerate() {
         active::stamp(
             chip,
