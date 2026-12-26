@@ -93,6 +93,10 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     fn angle_at(&self, _at: Time) -> Option<i32> {
         None
     }
+    /// [`orbe_model::Device::shaft_command`].
+    fn shaft_command(&self) -> Option<i32>;
+    /// [`orbe_model::Device::shaft_turned`].
+    fn shaft_turned(&mut self, env: Env<'_>, at: Time, mdeg: i32, amps: f64, stalled: bool);
     /// [`orbe_model::Device::shifted`].
     fn shifted(&self) -> Option<Shifted> {
         None
@@ -855,6 +859,17 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
 
     fn angle_at(&self, at: Time) -> Option<i32> {
         self.dev.device.angle_at(at)
+    }
+
+    fn shaft_command(&self) -> Option<i32> {
+        self.dev.device.shaft_command()
+    }
+
+    fn shaft_turned(&mut self, env: Env<'_>, at: Time, mdeg: i32, amps: f64, stalled: bool) {
+        self.dev.call(env, at, |device, cx| {
+            device.shaft_turned(cx, at, mdeg, amps, stalled);
+        });
+        self.follow_draw(at);
     }
 
     fn shifted(&self) -> Option<Shifted> {

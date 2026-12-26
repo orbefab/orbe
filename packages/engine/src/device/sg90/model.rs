@@ -116,6 +116,8 @@ pub struct Sg90 {
     moving: bool,
     /// Pending supply sample after turning the moving draw on or off.
     probe: Option<Probe>,
+    /// Trial: what it draws while the build's pieces turn its shaft. `None` for a free shaft.
+    loaded: Option<f64>,
 }
 
 impl State for Sg90 {}
@@ -151,6 +153,9 @@ impl Sg90 {
     /// The shaft angle at `at`. Between stops this is ahead of [`angle_mdeg`](Self::angle_mdeg),
     /// which is the angle at [`reached`](Self::reached).
     fn position_at(&self, at: Time) -> i32 {
+        if self.loaded.is_some() {
+            return self.angle_mdeg;
+        }
         let Some(target) = self.command else {
             return self.angle_mdeg;
         };
@@ -181,6 +186,11 @@ impl Sg90 {
     fn integrate(&mut self, until: Time) -> bool {
         let end = until.as_ps();
         if end <= self.reached.as_ps() {
+            return false;
+        }
+        if self.loaded.is_some() {
+            self.moving = false;
+            self.reached = until;
             return false;
         }
         let Some(target) = self.command else {
@@ -249,6 +259,7 @@ impl Device for Sg90 {
             origin: Time::ZERO,
             moving: false,
             probe: None,
+            loaded: None,
         })
     }
 
@@ -286,6 +297,9 @@ impl Device for Sg90 {
     fn draw(&self) -> Draw {
         let amps = match self.supply_mv {
             None => 0.0,
+            Some(mv) if let Some(amps) = self.loaded => {
+                if mv >= FLOOR_MV { amps } else { IDLE_A }
+            }
             Some(_) if self.moving => RUN_A,
             Some(_) => IDLE_A,
         };
@@ -345,6 +359,23 @@ impl Device for Sg90 {
     fn angle_at(&self, at: Time) -> Option<i32> {
         Some(self.position_at(at))
     }
+
+    fn shaft_command(&self) -> Option<i32> {
+        self.command
+    }
+
+    fn shaft_turned(&mut self, cx: &mut Cx, at: Time, mdeg: i32, amps: f64, stalled: bool) {
+        self.reached = self.reached.max(at);
+        self.angle_mdeg = mdeg;
+        self.moving = false;
+        // A change under half a milliampere is no news to the circuit.
+        if self.loaded.is_none_or(|was| (was - amps).abs() >= 5e-4) {
+            self.loaded = Some(amps);
+        }
+        if stalled {
+            cx.broke("stalled", at);
+        }
+    }
 }
 
 impl PulseTarget for Sg90 {
@@ -371,7 +402,7 @@ impl PulseTarget for Sg90 {
         self.origin = at;
         self.command_us = Some(us);
         self.command = Some(target);
-        self.moving = target != self.angle_mdeg;
+        self.moving = target != self.angle_mdeg && self.loaded.is_none();
         if !was_moving && self.moving {
             let due = at
                 .as_ps()

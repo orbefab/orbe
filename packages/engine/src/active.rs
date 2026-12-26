@@ -1882,6 +1882,34 @@ impl Actives {
         &self.leds
     }
 
+    /// Trial: the angle chip `k`'s pulses ask of its shaft, in degrees.
+    pub(crate) fn shaft_command(&self, k: usize) -> Option<f64> {
+        let Core::Device(core) = &self.committed[k] else {
+            unreachable!("a servo is a device");
+        };
+        core.shaft_command().map(|mdeg| f64::from(mdeg) / 1_000.0)
+    }
+
+    /// Trial: the build's pieces moved chip `k`'s shaft by the landing at `at`.
+    pub(crate) fn turn_shaft(
+        &mut self,
+        circuit: &Circuit,
+        k: usize,
+        at: Time,
+        deg: f64,
+        amps: f64,
+        stalled: bool,
+    ) {
+        let (committed, ahead) = (&mut self.committed[k], &mut self.ahead[k]);
+        let env = env(circuit, k);
+        ahead.rewind(env, committed, at);
+        let Core::Device(core) = &mut ahead.core else {
+            unreachable!("a servo is a device");
+        };
+        core.shaft_turned(env, at, (deg * 1_000.0).round() as i32, amps, stalled);
+        ahead.commit(committed, &mut self.staged);
+    }
+
     /// The shaft angle of horn `name`, in degrees, at `at`.
     pub(crate) fn horn_degrees(&self, name: &Name, at: Time) -> Option<f64> {
         let k = self.horns.iter().position(|horn| horn == name)?;

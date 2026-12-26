@@ -568,6 +568,8 @@ pub enum ProtocolRule {
     ConfigInNormal,
     /// The moving draw pulled an SG90's supply under 3.0 V. The shaft holds.
     SupplySag,
+    /// An SG90 drove as hard as it can for a second and its load did not move.
+    Stalled,
     /// An HD44780 operation attempted in 8-bit bus mode over a 4-bit PCF8574 backpack.
     BusWidth,
     /// A 5×10 font selection on a 5×8 character LCD.
@@ -608,7 +610,7 @@ pub enum ProtocolRule {
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 21] = [
+    pub(crate) const ALL: [ProtocolRule; 22] = [
         ProtocolRule::Command,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
@@ -616,6 +618,7 @@ impl ProtocolRule {
         ProtocolRule::Spi,
         ProtocolRule::ConfigInNormal,
         ProtocolRule::SupplySag,
+        ProtocolRule::Stalled,
         ProtocolRule::BusWidth,
         ProtocolRule::Font,
         ProtocolRule::InitWait,
@@ -647,6 +650,7 @@ impl ProtocolRule {
             ProtocolRule::Spi => "spi",
             ProtocolRule::ConfigInNormal => "config_in_normal",
             ProtocolRule::SupplySag => "supply_sag",
+            ProtocolRule::Stalled => "stalled",
             ProtocolRule::BusWidth => "bus_width",
             ProtocolRule::Font => "font",
             ProtocolRule::InitWait => "init_wait",
@@ -4440,6 +4444,18 @@ impl Diagnostic {
                     "{part} ignored a write to config (0xF5) in normal mode (BST-BMP280-DS001 §4.3.5; write sleep mode to ctrl_meas 0xF4 before config), breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::ConfigInNormal),
                     time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::Stalled,
+            } => {
+                format!(
+                    "{} has pushed as hard as it can for a second and its load has not moved, at {}, breaking rule {}, the first time. The load is too heavy for it or something blocks it. It draws its stall current, and a real one heats up",
+                    namer(part),
+                    time(at.as_ps()),
+                    rule_text(&ProtocolRule::Stalled)
                 )
             }
             Diagnostic::ChipProtocol {

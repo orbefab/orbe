@@ -88,6 +88,8 @@ pub struct DcMotor {
     /// Volt, greater than 0. `|V(a) - V(b)|` above it warns `rating.voltage`. `None` when the
     /// part states none.
     pub max_voltage: Option<Value>,
+    /// Radians per second of a shaft the build's pieces turn. `None` for a shaft of its own.
+    pub turned: Option<f64>,
 }
 
 impl DcMotor {
@@ -95,6 +97,10 @@ impl DcMotor {
 
     /// The capacitance that stands for the rotor's inertia, farad.
     pub(crate) fn inertia_farad(&self) -> f64 {
+        if self.turned.is_some() {
+            // Too little to weigh on a step, and it keeps the inertia's row in the system.
+            return 1e-18;
+        }
         self.inertia.si.get() / (self.k() * self.k())
     }
 
@@ -119,6 +125,9 @@ impl DcMotor {
 
     /// The friction and load current at back-EMF `u`, with its slope.
     fn friction(&self, u: f64) -> (f64, f64) {
+        if self.turned.is_some() {
+            return (0.0, 0.0);
+        }
         let amps = self.friction_ampere();
         let knee = self.knee_volts();
         let t = libm::tanh(u / knee);
@@ -212,6 +221,7 @@ pub(crate) fn resolve_dc_motor(ctx: ParseCtx<'_>, wire: WireDcMotor) -> Option<D
         load_torque: load_torque?,
         max_current: max_current?,
         max_voltage: max_voltage?,
+        turned: None,
     })
 }
 
@@ -266,7 +276,12 @@ impl Kind for DcMotor {
         stamp.branch_row(emf, b, SOURCE_BRANCH, 0.0, 1.0, 0.0);
         let source = Node::Row(stamp.layout.branch_row(stamp.part, SOURCE_BRANCH));
         stamp.add(source, shaft, -1.0);
-        stamp.add(shaft, source, -1.0);
+        if let Some(rad_s) = self.turned {
+            stamp.conductance(shaft, Node::Ground, 1.0);
+            stamp.current(Node::Ground, shaft, self.k() * rad_s);
+        } else {
+            stamp.add(shaft, source, -1.0);
+        }
         stamp_capacitor(
             stamp,
             0,

@@ -119,6 +119,12 @@ pub trait Device: State {
     fn angle_at(&self, _at: Time) -> Option<i32> {
         None
     }
+    /// Trial: the angle in millidegrees its input asks of a shaft that turns the build's pieces.
+    fn shaft_command(&self) -> Option<i32> {
+        None
+    }
+    /// Trial: the pieces moved its shaft to `mdeg` by `at`. It draws `amps` until the next call.
+    fn shaft_turned(&mut self, _cx: &mut Cx, _at: Time, _mdeg: i32, _amps: f64, _stalled: bool) {}
     /// What went through its serial shift register so far. `None` for a device with none.
     fn shifted(&self) -> Option<Shifted> {
         None

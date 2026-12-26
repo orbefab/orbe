@@ -1159,6 +1159,7 @@ dependencies = [
  "orbe-mcu",
  "orbe-microchip",
  "orbe-model",
+ "orbe-motion",
  "orbe-net",
  "orbe-scratch",
  "serde",

@@ -68,6 +68,9 @@ struct WireNetlist {
     /// Optional: the supply and ground pins of each scene part whose engine parts have none.
     #[serde(default)]
     modules: BTreeMap<String, WireModule>,
+    /// Optional, a trial: the pieces that move and what drives them.
+    #[serde(default)]
+    motion: Option<orbe_motion::Model>,
 }
 
 #[derive(Deserialize)]
@@ -408,6 +411,7 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         modules,
         parts,
         world,
+        motion: wire.motion,
         link: wire
             .network
             .as_ref()

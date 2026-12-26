@@ -445,6 +445,8 @@ pub struct Session {
     pub(crate) state: State,
     /// The time the last call delivered serial through. A delivery never goes back.
     delivered: Time,
+    /// Trial: the pieces that move, when the netlist has them.
+    moving: Option<crate::motion::Moving>,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -715,6 +717,7 @@ impl Session {
             .transpose()
             .map_err(fail)?;
         let breakpoints = Breakpoints::new(&circuit.netlist, transient.stop);
+        let moving = crate::motion::Moving::new(&circuit, &columns).expect("a scene checks its pieces");
         let ranges = Ranges::start(&stores, &start.iterate.solution);
         let accepted = Accepted {
             at: Time::ZERO,
@@ -789,6 +792,7 @@ impl Session {
             declared: BTreeMap::new(),
             state: State::TAKEN,
             delivered: Time::ZERO,
+            moving,
         };
         session.state = session.solved(accepted, None);
         Ok(session)
@@ -1616,6 +1620,11 @@ impl Session {
         self.actives.horn_degrees(part, self.now())
     }
 
+    /// Trial: each moving piece as it stood at the last tick.
+    pub fn pieces(&self) -> Vec<orbe_motion::Reading> {
+        (self.moving.as_ref()).map_or_else(Vec::new, |moving| moving.rig.readings())
+    }
+
     /// The LED chain `part` as it stands after the last accepted step, which is its colours at
     /// `now`. `None` when `part` is no chain.
     pub fn leds(&self, part: &Name) -> Option<Leds<'_>> {
@@ -1872,6 +1881,8 @@ impl Session {
                 .range(Time::from_ps(from.at.as_ps() + 1)..)
                 .next()
                 .map_or(breakpoint, |(&at, _)| at.min(breakpoint));
+            let declared = (self.moving.as_ref())
+                .map_or(declared, |moving| moving.next().min(declared));
             let clipped = plan.clip(from.at, declared);
             let limit = Time::from_ps(from.at.as_ps() + clipped);
             let near = std::mem::take(&mut first)
@@ -2168,6 +2179,13 @@ impl Session {
             self.actives
                 .apply_gate_switches(circuit, at, &switched_on_landing);
         }
+        if let Some(moving) = &mut self.moving
+            && moving.next() == at
+        {
+            let x = &converged.iterate.solution;
+            moving.tick(at, &mut self.circuit, &mut self.actives, x, &self.integrals);
+        }
+        let circuit = &self.circuit;
         let scheduled = self.breakpoints.is_edge(at);
         let restart = (scheduled || chips != accepted.chips || driven) && at < transient.stop;
         let ranges = accepted.ranges.with(stores, &converged.iterate.solution);

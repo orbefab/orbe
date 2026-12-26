@@ -31,6 +31,7 @@ mod ladder;
 mod lte;
 pub mod mcu;
 mod mna;
+mod motion;
 pub mod near;
 mod newton;
 mod observe;

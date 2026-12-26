@@ -13,6 +13,7 @@ orbe-espressif.workspace = true
 orbe-mcu.workspace = true
 orbe-microchip.workspace = true
 orbe-model = { workspace = true, features = ["serde"] }
+orbe-motion.workspace = true
 orbe-net.workspace = true
 serde.workspace = true
 serde_json.workspace = true

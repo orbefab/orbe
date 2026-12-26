@@ -82,6 +82,7 @@ pub struct Netlist {
     modules: std::collections::BTreeMap<Name, Module>,
     parts: Vec<Part>,
     world: World,
+    motion: Option<orbe_motion::Model>,
     /// The access point and subnet the air reaches, when the netlist has one.
     network: Option<orbe_net::Config>,
     /// Whether that access point is up at t = 0, and the signal on its links.
@@ -96,6 +97,18 @@ impl Netlist {
 
     pub fn seed(&self) -> u64 {
         self.seed
+    }
+
+    pub(crate) fn motion(&self) -> Option<&orbe_motion::Model> {
+        self.motion.as_ref()
+    }
+
+    /// Holds motor `id`'s shaft at `rad_s`, whose own inertia and friction are then the pieces'.
+    pub(crate) fn turn_motor(&mut self, id: PartId, rad_s: f64) {
+        let Model::DcMotor(motor) = &mut self.parts[id.index()].model else {
+            unreachable!("a turned part is a motor");
+        };
+        motor.turned = Some(rad_s);
     }
 
     /// Whether a part's design leaves `net` open, so `net.floating` leaves it out.
