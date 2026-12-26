@@ -498,6 +498,9 @@ impl Diagnostic {
 
     /// The code's group, which says how a test and the build verdict judge it.
     pub fn group(&self) -> Option<orbe_engine::diagnostic::Group> {
+        if self.json["data"]["operating_supply"] == true {
+            return Some(orbe_engine::diagnostic::Group::Margin);
+        }
         orbe_engine::diagnostic::Group::of_rule(&self.code, self.rule())
     }
 
@@ -544,7 +547,8 @@ impl Diagnostic {
     }
 
     /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or the kind of a
-    /// `chip.crashed`, or `input_range` of an op-amp input past its range, or nothing.
+    /// `chip.crashed`, or `input_range` of an op-amp input past its range, or
+    /// `operating_supply` of a supply over its operating maximum, or nothing.
     pub fn about(&self) -> &str {
         let data = &self.json["data"];
         let kind = (self.code == "chip.crashed").then(|| data["kind"].as_str());
@@ -552,6 +556,7 @@ impl Diagnostic {
             .or(data["feature"].as_str())
             .or(kind.flatten())
             .or((data["input_range"] == true).then_some("input_range"))
+            .or((data["operating_supply"] == true).then_some("operating_supply"))
             .unwrap_or_default()
     }
 
@@ -961,7 +966,11 @@ fn board_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
         Limit::Current | Limit::Power => {
             "Draw less from this board pin, such as by moving a load to its own supply, so the reading stays clear of the board's rating.".to_string()
         }
-        Limit::VoltageHigh | Limit::OperatingHigh => format!(
+        // A supply under its rated maximum can still be over the operating one.
+        Limit::VoltageHigh => format!(
+            "Check on the bench that the supply at this board pin stays under {at} V. If it runs higher, feed the pin from a lower supply."
+        ),
+        Limit::OperatingHigh => format!(
             "It runs in spec. Check on the bench that the supply at this board pin stays under {at} V. If it runs higher, feed the pin from a lower supply."
         ),
         Limit::VoltageLow => format!(
@@ -1033,6 +1042,19 @@ pub(crate) fn protocol_margin(rule: &orbe_engine::diagnostic::ProtocolRule) -> O
             "odds": NO_ODDS,
             "first_sign": "A lit screen with no characters.",
         })
+    })
+}
+
+/// The margin text for a supply over `max`, the top of its part's operating range in V, and
+/// under its absolute maximum.
+pub(crate) fn operating_supply_margin(max: f64) -> Value {
+    json!({
+        "fix": format!(
+            "Feed this pin from a supply that stays at or under {} V, such as a 5 V regulator. A fresh battery pack gives more than its nominal voltage.",
+            number(max)
+        ),
+        "odds": NO_ODDS,
+        "first_sign": "Resets or wrong readings that come and go, or a part that runs warm.",
     })
 }
 

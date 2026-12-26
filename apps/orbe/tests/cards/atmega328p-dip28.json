@@ -326,6 +326,11 @@
       },
       "unit": "V",
       "value": 1.8
+    },
+    {
+      "name": "supply_max",
+      "unit": "V",
+      "value": 5.5
     }
   ],
   "real": {

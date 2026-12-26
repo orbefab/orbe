@@ -17,6 +17,12 @@
     "max7219-matrix-4in1@0.1.5": "In 0.1.5 the board was 138 mm long and its holes were elsewhere. The real one is 128 x 32 mm, as 0.1.6 has it. Check a mount made from 0.1.5, and the place of two boards side by side.",
     "joystick-ky023@0.2.2": "In 0.2.2 the mounting holes were up to 1.7 mm off and the stick 3 mm off. 0.2.3 has them as on the drawing. Check a mount or a lid made from 0.2.2.",
     "uno-board@0.3.5": "In 0.3.5 the capacitor on the CH340's V3 pin was 0.01 uF. It is 0.1 uF on the datasheet, and so in 0.3.6. Nothing you wire to the board changes.",
+    "ch340g@0.2.6": "In 0.2.6 the CH340G's supply limit was 5.3 V, the top of its operating range. The datasheet's absolute maximum is 6.0 V, and so in 0.2.7. A board fed 5.3 V to 6 V now warns, and its test passes.",
+    "relay-srd-05vdc-sl-c@0.1.5": "In 0.1.5 the 3D view had the NO and NC legs of the bare relay swapped. 0.1.6 has them as on the drawing. Check a relay soldered from the 0.1.5 picture. A relay module does not change.",
+    "pmos-fdn340p-sot23@0.2.6": "In 0.2.6 a short pulse of power or current warned too early. 0.2.7 follows the datasheet's pulse curves, so charging a large capacitor passes, and a pulse over 10 A warns.",
+    "pmos-irf9540n-to220@0.2.6": "In 0.2.6 a short pulse of power warned too early. 0.2.7 follows the datasheet's pulse curves, so charging a large capacitor passes, and a pulse over 76 A warns.",
+    "display-7seg-cc@0.1.3": "In 0.1.3 a segment had no reverse voltage limit. The datasheet's is 5 V, and so in 0.1.4. A digit wired the wrong way round on more than 5 V now warns.",
+    "display-7seg-ca@0.1.3": "In 0.1.3 a segment had no reverse voltage limit. The datasheet's is 5 V, and so in 0.1.4. A digit wired the wrong way round on more than 5 V now warns.",
   },
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the
   // registry, including as the parts inside a board. A part file's `listed` field is ignored.

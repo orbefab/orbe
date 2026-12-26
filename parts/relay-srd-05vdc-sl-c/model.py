@@ -2,11 +2,12 @@
 """Songle SRD-05VDC-SL-C. The body is the sheet's outline, drawn at 19 x 15.5 x 15.3 mm.
 
 Part frame: the seating face is z = 0, the body standing on it, length along X.
-The drilling drawing, read from above: COM (lead 1) stands alone at -X. The
-coil leads are 2 mm toward +X, at +6 and -6 mm (leads 2 and 5). NO and NC are
-12.2 mm further, at +6 and -6 mm (leads 3 and 4). Lead 4 meets lead 1 with the
-coil off, so it is NC. The pins are a PCB footprint, so their anchors point up
-and the part does not seat in a breadboard.
+The sheet draws the leads from below (Songle's newer SRD sheet labels the same
+drawing a bottom view), so this frame, read from above, mirrors it. COM (lead 1)
+stands alone at -X. The coil leads are 2 mm toward +X, at -6 and +6 mm (leads 2
+and 5). NO and NC are 12.2 mm further, at -6 and +6 mm (leads 3 and 4). Lead 4
+meets lead 1 with the coil off, so it is NC. The pins are a PCB footprint, so
+their anchors point up and the part does not seat in a breadboard.
 """
 
 import sys
@@ -34,10 +35,10 @@ _COIL_X = _COM_X + 2.0
 _CONTACT_X = _COIL_X + 12.2
 _PINS = (
     (1, _COM_X, 0.0),
-    (2, _COIL_X, 6.0),
-    (3, _CONTACT_X, 6.0),
-    (4, _CONTACT_X, -6.0),
-    (5, _COIL_X, -6.0),
+    (2, _COIL_X, -6.0),
+    (3, _CONTACT_X, -6.0),
+    (4, _CONTACT_X, 6.0),
+    (5, _COIL_X, 6.0),
 )
 
 

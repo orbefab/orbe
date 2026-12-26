@@ -26,7 +26,7 @@ use crate::netlist::json::{
     resolve_some_pins, resolve_value,
 };
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
-use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow, SupplyMin};
+use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow, SupplyMax, SupplyMin};
 use crate::watch::{Signal, Watch};
 use crate::world::Param;
 use orbe_microchip::{
@@ -1005,6 +1005,13 @@ pub(crate) fn pin_ratings(mcu: &Atmega328p) -> Option<PinRatings> {
         })
         .into_iter()
         .collect();
+    let supply_max = si(&ratings.supply_max).map(|max| SupplyMax {
+        pin: Atmega328p::PINS[VCC],
+        net: mcu.pins[VCC],
+        gnd: mcu.pins[GND_8],
+        max,
+        abs_max: si(&ratings.supply_voltage),
+    });
     Some(PinRatings {
         outputs: PORT_PINS.iter().map(|&k| Atmega328p::PINS[k]).collect(),
         pin_current: ratings.pin_current.clone().map(PinCurrent::Each),
@@ -1013,7 +1020,7 @@ pub(crate) fn pin_ratings(mcu: &Atmega328p) -> Option<PinRatings> {
         gnd: (Atmega328p::PINS[GND_8], mcu.pins[GND_8]),
         windows,
         supply_mins,
-        supply_max: None,
+        supply_max,
     })
 }
 
@@ -1085,6 +1092,8 @@ pub struct Atmega328pRatings {
     pub supply_voltage: Option<Value>,
     /// Volt. The least operating `VCC` may sit above `GND_8`.
     pub supply_min: Option<Value>,
+    /// Volt. The most operating `VCC` may sit above `GND_8`.
+    pub supply_max: Option<Value>,
 }
 
 impl Atmega328p {
@@ -1230,6 +1239,8 @@ struct WireRatings {
     supply_voltage: Option<WireValue>,
     #[serde(default)]
     supply_min: Option<WireValue>,
+    #[serde(default)]
+    supply_max: Option<WireValue>,
 }
 
 #[derive(Deserialize)]
@@ -1349,6 +1360,7 @@ fn resolve_ratings(
         out,
     );
     let supply_min = resolve_limit(part, "ratings.supply_min", "V", wire.supply_min, out);
+    let supply_max = resolve_limit(part, "ratings.supply_max", "V", wire.supply_max, out);
     Some(Atmega328pRatings {
         pin_current: pin_current?,
         supply_current: supply_current?,
@@ -1356,6 +1368,7 @@ fn resolve_ratings(
         reset_voltage: reset_voltage?,
         supply_voltage: supply_voltage?,
         supply_min: supply_min?,
+        supply_max: supply_max?,
     })
 }
 

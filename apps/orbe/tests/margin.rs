@@ -554,7 +554,7 @@ fn a_board_rail_the_makers_wiring_drives_is_near() {
     let run = orbe(project.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let near =
-        "near nano.5V held 5.2 V, within 1.89% of the limit, under its rated maximum of 5.3 V";
+        "near nano.5V held 5.2 V, within 1.89% of the limit, under its operating maximum of 5.3 V";
     assert!(run.stdout.contains(near), "{}", run.stdout);
     let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
     assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
@@ -565,4 +565,68 @@ fn a_board_rail_the_makers_wiring_drives_is_near() {
         "{}",
         sheet.stdout
     );
+}
+
+/// A board's 5V pin over the CH340G's 5.3 V operating range warns once and passes, up to the 6 V
+/// absolute maximum it and the ATmega328P share. Four AA cells are over the ATmega328P's 5.5 V
+/// range too, and the one warning gives the lower limit. At 6.1 V it fails.
+#[test]
+fn a_board_rail_over_a_chips_operating_range_warns_once_and_passes() {
+    for (board, pin) in [("nano-board", "b.5V"), ("uno-board", "b.5V, b.IOREF")] {
+        let project = live::project("open\nstep 20ms\nexpect @b.5V > 5V\n");
+        let low = source(project.path(), "low", volts(5.4));
+        let psu = source(project.path(), "psu", volts(6.1));
+        fs::write(
+            project.path().join("orbe.jsonc"),
+            r#"{ "format": 1, "parts": {} }"#,
+        )
+        .unwrap();
+        let test = |supply: &str| {
+            let scene = json!({
+                "format": 4,
+                "parts": {
+                    "b": { "type": board, "firmware": "build/button.ino.hex" },
+                    "supply": { "type": supply },
+                },
+                "nets": { "GND": "b.GND" },
+                "wires": [["supply.pos", "b.5V"], ["supply.neg", "b.GND"]],
+            });
+            fs::write(
+                project.path().join("scene.jsonc"),
+                serde_json::to_string_pretty(&scene).unwrap(),
+            )
+            .unwrap();
+            orbe(project.path(), &["test", "-v"])
+        };
+
+        for (supply, volts) in [(low.as_str(), "5.4"), ("battery-aa-4x", "5.98")] {
+            let run = test(supply);
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            let bench = format!(
+                "bench        warning[rating.voltage] {pin} reaches {volts} V over the chip's ground, above its 5.3 V maximum operating supply"
+            );
+            assert!(run.stdout.contains(&bench), "{}", run.stdout);
+            // Once as it comes up and once in the verdict.
+            assert_eq!(run.stdout.matches("warning[").count(), 2, "{}", run.stdout);
+            assert!(!run.stdout.contains("5.5 V"), "{}", run.stdout);
+            let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
+            assert!(
+                sheet
+                    .stdout
+                    .contains("Fix: Feed this pin from a supply that stays at or under 5.3 V"),
+                "{}",
+                sheet.stdout
+            );
+            assert!(!sheet.stdout.contains("runs in spec"), "{}", sheet.stdout);
+        }
+
+        let run = test(&psu);
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        assert!(
+            run.stdout
+                .contains("reaches 6.1 V over the chip's ground, outside its -0.5 V to 6 V rating"),
+            "{}",
+            run.stdout
+        );
+    }
 }
