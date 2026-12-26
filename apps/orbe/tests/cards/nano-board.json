@@ -299,6 +299,11 @@
           },
           "unit": "V",
           "value": 1.8
+        },
+        {
+          "name": "supply_max",
+          "unit": "V",
+          "value": 5.5
         }
       ]
     },
@@ -479,8 +484,11 @@
       "why": "On the real board the CH340G's DTR resets the chip through a capacitor for an upload, and the simulated board runs no upload."
     },
     {
+      "pins": [
+        "D1"
+      ],
       "what": "the TX and RX LEDs",
-      "why": "The real CH340G blinks the TX and RX LEDs with USB serial traffic, and the simulated board leaves them out."
+      "why": "Left out. A real TX LED and its 1k hold an open or weakly pulled-down D1 high."
     }
   ],
   "notices": [],
@@ -674,7 +682,7 @@
   "title": "Nano (CH340 clone)",
   "uses": {
     "ams1117-sot223": "0.2.5",
-    "atmega328p-tqfp32": "0.2.7",
+    "atmega328p-tqfp32": "0.2.8",
     "capacitor-0603": "0.2.0",
     "capacitor-tantalum-3216": "0.2.5",
     "ch340g": "0.2.7",

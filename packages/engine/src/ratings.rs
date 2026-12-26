@@ -3203,7 +3203,11 @@ impl Rated for SupplyCeiling {
                         .timing
                         .over_ps()
                         .map(|_| step.at.as_ps() - first.as_ps()),
-                    limit: VoltageLimit::Operating,
+                    limit: if self.abs_max_rounded.is_some() {
+                        VoltageLimit::OperatingSupply
+                    } else {
+                        VoltageLimit::Operating
+                    },
                     over: None,
                 });
             }

@@ -2892,7 +2892,13 @@ pub enum Diagnostic {
     /// window from `ratings.pin_margin` below `GND` to `ratings.supply_voltage` above it. An
     /// `hc_sr501` checks `VCC` over `GND` against `ratings.supply_max` the same way, as
     /// `#<part>.pin.VCC`. An `ahct125` checks `VCC` over `GND` against `ratings.supply_max` the
-    /// same way, as `#<part>.pin.VCC`, up to `ratings.supply_voltage`.
+    /// same way, as `#<part>.pin.VCC`, up to `ratings.supply_voltage`, and so does an
+    /// `atmega328p`.
+    ///
+    /// A supply between `ratings.supply_max` and a `ratings.supply_voltage` the part also rates is
+    /// outside the guarantee and damages nothing, so that warning is in the `margin` group, with
+    /// `"operating_supply": true` in its `data`. Without `ratings.supply_voltage` nothing says
+    /// where damage starts, and it stays a build problem.
     ///
     /// A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its
     /// `low` here is that floor.
@@ -3347,6 +3353,8 @@ pub enum VoltageLimit {
     Rated,
     /// The part's operating window. The peak is the drive across the part, or a supply.
     Operating,
+    /// The top of a supply's operating range, under the absolute maximum the part also rates.
+    OperatingSupply,
     /// The top of an op-amp's input range, where the sheet does not define the output.
     InputRange {
         /// The other input, when the output holds while one input is in range. Both are then
@@ -3602,6 +3610,9 @@ impl Diagnostic {
 
     /// The code's group, from [`GROUPS`], or its rule's own.
     pub fn group(&self) -> Group {
+        if self.operating_supply() {
+            return Group::Margin;
+        }
         Group::of_rule(self.code(), self.rule()).expect("GROUPS names every engine code")
     }
 
@@ -3848,7 +3859,9 @@ impl Diagnostic {
                 .chain(&excursion.over)
                 .chain(match &excursion.limit {
                     VoltageLimit::InputRange { with } => with.as_ref(),
-                    VoltageLimit::Rated | VoltageLimit::Operating => None,
+                    VoltageLimit::Rated
+                    | VoltageLimit::Operating
+                    | VoltageLimit::OperatingSupply => None,
                 })
                 .cloned()
                 .collect(),
@@ -3919,6 +3932,13 @@ impl Diagnostic {
     pub fn input_range(&self) -> bool {
         matches!(self, Diagnostic::RatingVoltage(excursion)
             if matches!(excursion.limit, VoltageLimit::InputRange { .. }))
+    }
+
+    /// Whether this is a supply over its operating maximum and under the absolute maximum its
+    /// part also rates. The same pin's absolute maximum warns under the same code.
+    pub fn operating_supply(&self) -> bool {
+        matches!(self, Diagnostic::RatingVoltage(excursion)
+            if excursion.limit == VoltageLimit::OperatingSupply)
     }
 
     /// `(time, code, refs)`. `Results` sorts by this and then by JSON bytes.
@@ -5668,6 +5688,9 @@ impl Diagnostic {
                 if self.input_range() {
                     data["input_range"] = serde_json::json!(true);
                 }
+                if self.operating_supply() {
+                    data["operating_supply"] = serde_json::json!(true);
+                }
                 data
             }
             Diagnostic::RatingSupplyLow(excursion) => {
@@ -5987,7 +6010,10 @@ fn outside_window(
             ),
         };
     }
-    if *limit == VoltageLimit::Operating {
+    if matches!(
+        limit,
+        VoltageLimit::Operating | VoltageLimit::OperatingSupply
+    ) {
         return match (low, high) {
             (Some(low), Some(high)) => format!(
                 "{pin} peaks at {} V, outside its {} V to {} V operating voltage{}",

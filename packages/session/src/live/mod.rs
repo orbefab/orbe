@@ -208,11 +208,12 @@ pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
-/// on the same quantity is a third. An op-amp input's range and its rating are two. Each kind of
-/// crash of a chip is its own.
+/// on the same quantity is a third. An op-amp input's range and its rating are two, and so are a
+/// supply's operating maximum and its absolute one. Each kind of crash of a chip is its own.
 type Key = (
     &'static str,
     Vec<EngineRef>,
+    bool,
     bool,
     bool,
     bool,
@@ -226,6 +227,7 @@ fn key(d: &EngineDiagnostic) -> Key {
         d.over_now(),
         d.peak(),
         d.input_range(),
+        d.operating_supply(),
         d.crash(),
     )
 }
@@ -1156,6 +1158,9 @@ impl Open {
             EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
             EngineDiagnostic::NetUndriven(undriven) => crate::reply::undriven_margin(undriven.rule),
             EngineDiagnostic::ChipProtocol { rule, .. } => crate::reply::protocol_margin(rule),
+            EngineDiagnostic::RatingVoltage(excursion) if d.operating_supply() => {
+                excursion.high.map(crate::reply::operating_supply_margin)
+            }
             _ => None,
         });
         if !by_design && let Some(margin) = margin {
