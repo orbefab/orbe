@@ -75,6 +75,11 @@ export class Numbers {
   private thought = -Infinity;
   private next = 0;
   private looked = -Infinity;
+  /** The camera's place and lens, and how many places have been checked since it last moved. */
+  private seen = "";
+  private checked = 0;
+  /** What the last layout was thought out for. */
+  private laid = "";
   private walls: Box[] = [];
 
   constructor(
@@ -101,6 +106,8 @@ export class Numbers {
 
   /** Lays out the numbers for one frame. */
   draw(nodes: readonly (NumberNode | null)[], flows: Flows, camera: Camera, size: { readonly width: number; readonly height: number }, solids: readonly Object3D[], canvas: HTMLElement, seconds: number): void {
+    const seen = [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements].map((value) => value.toFixed(3)).join(" ");
+    if (seen !== this.seen) [this.seen, this.checked] = [seen, 0];
     this.look(camera, solids);
     const at = new Vector3();
     const px = (point: Vector3): [number, number] => {
@@ -134,14 +141,24 @@ export class Numbers {
   /** Finds out whether the next place shows. */
   private look(camera: Camera, solids: readonly Object3D[]): void {
     const now = performance.now();
-    if (now < this.looked + LOOK_MS || this.places.length === 0) return;
+    // Twice round is enough for a camera that stands still.
+    if (now < this.looked + LOOK_MS || this.checked >= this.places.length * 2) return;
     this.looked = now;
+    this.checked += 1;
     const place = this.places[this.next % this.places.length] as Place;
     this.next += 1;
     place.hidden = hiddenAt(place.at, camera, solids);
   }
 
   private think(nodes: readonly (NumberNode | null)[], flows: Flows, px: (point: Vector3) => [number, number], size: { readonly width: number; readonly height: number }, canvas: HTMLElement): void {
+    const series = seriesOf(flows, this.course.paths);
+    // Nothing moved and the same paths carry current, so the places stand and only the amounts change.
+    const laid = [this.seen, size.width, size.height, ...this.places.map(({ hidden }) => (hidden ? 1 : 0)), ...series.map(({ paths }) => paths.join(","))].join("|");
+    if (laid === this.laid) {
+      for (const each of this.shown) each.amperes = series.find(({ paths }) => paths.includes(each.place.path))?.amperes ?? each.amperes;
+      return;
+    }
+    this.laid = laid;
     const point = new Vector3();
     const flat = ({ min, max }: Bounds): Box => {
       let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -172,7 +189,7 @@ export class Numbers {
     const taken: Box[] = [];
     const before = this.shown;
     const after: Shown[] = [];
-    for (const { paths, amperes } of seriesOf(flows, this.course.paths)) {
+    for (const { paths, amperes } of series) {
       if (after.length >= most) break;
       // A second path with the same amount says nothing new.
       if (after.some((other) => sameSize(other.amperes, amperes))) continue;
