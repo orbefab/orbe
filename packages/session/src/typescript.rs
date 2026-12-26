@@ -106,7 +106,7 @@ enum Command {
     Get {
         r#ref: Ref,
     },
-    /// The session's parts, serial and diagnostics now, as `orbe snapshot --json` prints them.
+    /// The session's parts, serial and diagnostics now, as `orbe get --json` prints them.
     Snapshot,
 }
 

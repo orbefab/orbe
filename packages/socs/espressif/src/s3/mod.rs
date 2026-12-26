@@ -1568,9 +1568,7 @@ impl Esp32s3 {
     pub(crate) fn take_i2c(&mut self) -> Vec<(usize, Option<u8>, Option<u8>, i2c::Out)> {
         let mut all = Vec::new();
         for port in 0..2 {
-            let (scl, sda) = self.soc.i2c[port].signals();
-            let scl = self.soc.gpio.routed(scl);
-            let sda = self.soc.gpio.routed(sda);
+            let [scl, sda] = self.soc.i2c[port].pads();
             for out in self.soc.i2c[port].take_records() {
                 all.push((port, scl, sda, out));
             }

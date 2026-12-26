@@ -23,7 +23,7 @@ fn the_core_examples_run_from_an_empty_folder_as_shown() {
     fs::copy(common::firmware(), dir.join("build/button.ino.hex")).unwrap();
     let sessions = run_blocks(&skill("core"), dir);
     assert!(
-        sessions[0].matches("$ orbe ").count() >= 10,
+        sessions[0].matches("$ orbe ").count() >= 9,
         "the worked example"
     );
     assert!(sessions[0].contains("\n$ orbe test\n"));

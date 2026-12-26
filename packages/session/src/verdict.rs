@@ -55,7 +55,7 @@ pub struct Seen {
     /// Each board pin the sketch drove with nothing wired to it, such as `nano.D8`.
     #[serde(default)]
     pub unwired: Vec<String>,
-    /// Each supply or ground the wiring leaves in doubt, as its pin and what `orbe lint` says.
+    /// Each supply or ground the wiring leaves in doubt, as its pin and what `orbe check` says.
     #[serde(default)]
     pub doubts: Vec<(Vec<String>, String)>,
 }

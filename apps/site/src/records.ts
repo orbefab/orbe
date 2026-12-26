@@ -1,5 +1,5 @@
 // The registry records docs/registry.md describes, as the pages read them. The build reads them
-// from the registry `orbe registry build` wrote from this same commit.
+// from the registry `orbe-registry`'s tool wrote from this same commit.
 
 export interface FileEntry {
   readonly path: string;

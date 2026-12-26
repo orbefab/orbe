@@ -7,9 +7,8 @@ use orbe_engine::diagnostic::Group;
 use crate::source::{Sources, Span};
 use crate::text::{Rank, Text};
 
-/// What a finding is about. Every code is an error except [`Code::NoSupply`], a warning that
-/// `orbe check` and `orbe lint` report and that never blocks, and a [`Lint`], which only
-/// `orbe lint` reports and which never blocks.
+/// What a finding is about. Every code is an error except [`Code::NoSupply`] and a
+/// [`Lint`], which are warnings and never block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Code {
     /// The file is not the dialect, or a value has the wrong JSON shape or an unknown key.

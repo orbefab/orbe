@@ -192,6 +192,11 @@ mod tests {
     }
 
     fn check_line(line: &str) {
+        let first = line.split(' ').next().unwrap_or_default();
+        assert!(
+            crate::instead_of(first).is_none(),
+            "`orbe {line}` names a command that is gone"
+        );
         if is_usage(line) {
             let words: Vec<&str> = line.split(' ').collect();
             let name = words[0];

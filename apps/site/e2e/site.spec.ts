@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
+import { get as httpGet, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { gzipSync } from "node:zlib";
+import { brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import type { BrowserContext, Page } from "@playwright/test";
 import { FOOTER, LIMITS, MENU } from "@orbe/brand/links";
 import type { SceneMessage } from "@orbe/viewer";
@@ -280,13 +282,14 @@ async function sceneFacts(): Promise<Record<string, string>> {
 
 let cachedSummaries: ReadonlyMap<string, string | undefined> | undefined;
 
-/** Each Block's summary, from `orbe blocks --json`, which reads the registry this build wrote. */
+/** Each Block's summary, from `orbe search --json`, which reads the registry this build wrote. */
 function summaries(): ReadonlyMap<string, string | undefined> {
   if (cachedSummaries !== undefined) return cachedSummaries;
-  const envelope = orbeJson(process.env.ORBE ?? "", ["blocks"]) as {
-    data?: { blocks?: { id: string; description?: string }[] };
+  const envelope = orbeJson(process.env.ORBE ?? "", ["search"]) as {
+    data?: { groups?: { category: string; items: { id: string; description?: string }[] }[] };
   };
-  cachedSummaries = new Map((envelope.data?.blocks ?? []).map((row) => [row.id, row.description]));
+  const blocks = envelope.data?.groups?.find((group) => group.category === "blocks")?.items ?? [];
+  cachedSummaries = new Map(blocks.map((row) => [row.id, row.description]));
   return cachedSummaries;
 }
 
@@ -504,7 +507,8 @@ test.describe("docs", () => {
       "X-Orbe-Env",
       "linux, macos, windows or other",
       "x86_64, aarch64 or other",
-      "add, search, part, blocks or other",
+      "add, search, part or other",
+      "orbe 1.1.0 and older also send blocks",
       "claude, codex, gemini, cursor, copilot, opencode, other or none",
       "X-Orbe-Count",
       "It reads no IP address and keeps no ID.",
@@ -2120,6 +2124,51 @@ test.describe("cache", () => {
       hit.status === 200 && hit.etag !== null && /max-age=31536000, immutable/.test(hit.cache) && again.status === 304,
       JSON.stringify({ hit, again }),
     ).toBe(true);
+  });
+
+  // fetch asks for encodings of its own and decodes the answer, so this reads what is sent.
+  function sent(url: string, headers: Record<string, string>) {
+    return new Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+      httpGet(url, { headers }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("error", reject);
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks) }));
+      }).on("error", reject);
+    });
+  }
+
+  // wrangler dev does not encode with zstd, and it compresses an answer with no type, which
+  // Cloudflare does not. So the type is checked as well as the encoding.
+  test("a model comes compressed to a client that takes it, raw to one that does not, and with the same bytes", async ({ host }) => {
+    const index = (await (await fetch(`${host.base}/orbe/r/index.json`)).json()) as {
+      items: { name: string; version: string; url: string }[];
+    };
+    const row = newestRow(index.items, "led-5mm");
+    const record = (await (await fetch(new URL(row.url, `${host.base}/orbe/r/index.json`))).json()) as ServedRecord;
+    const sha256 = record.files.find((file) => file.path.endsWith(".glb"))?.sha256 ?? "";
+    const url = `${host.base}/orbe/r/files/${sha256}`;
+    const cases: [Record<string, string>, string | undefined, (body: Buffer) => Buffer][] = [
+      [{ "Accept-Encoding": "gzip" }, "gzip", gunzipSync],
+      [{ "Accept-Encoding": "br" }, "br", brotliDecompressSync],
+      [{ "Accept-Encoding": "identity" }, undefined, (body) => body],
+      [{}, undefined, (body) => body],
+      [{ Range: "bytes=0-99" }, undefined, (body) => body],
+    ];
+    const sizes: number[] = [];
+    for (const [headers, encoding, decode] of cases) {
+      const got = await sent(url, headers);
+      const asked = JSON.stringify(headers);
+      expect(got.status, asked).toBe(200);
+      expect(got.headers["content-encoding"], asked).toBe(encoding);
+      expect(got.headers["content-type"], asked).toBe("text/plain");
+      expect(got.headers["cache-control"], asked).toBe("public, max-age=31536000, immutable");
+      expect(got.headers["access-control-allow-origin"], asked).toBe("*");
+      expect(createHash("sha256").update(decode(got.body)).digest("hex"), asked).toBe(sha256);
+      sizes.push(got.body.length);
+    }
+    const [gzip = 0, br = 0, raw = 0] = sizes;
+    expect(gzip < raw && br < raw, JSON.stringify(sizes)).toBe(true);
   });
 
   test("a missing registry file answers 404 with no immutable cache", async ({ host }) => {

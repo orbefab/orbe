@@ -1,5 +1,5 @@
 //! A registry built from this commit, as a file URL. Tests set `ORBE_REGISTRY` to it so
-//! `orbe add`, `orbe part`, `orbe search`, `orbe blocks`, `orbe outdated` and `orbe update`
+//! `orbe add`, `orbe part`, `orbe search` and `orbe update`
 //! never call orbefab.com.
 //! Not every test binary calls every helper.
 #![allow(dead_code)]
@@ -35,20 +35,8 @@ pub fn dir() -> &'static Path {
                 fs::remove_dir_all(&dir).unwrap();
             }
             fs::create_dir_all(&dir).unwrap();
-            let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
-                .args([
-                    "registry",
-                    "build",
-                    repo.to_str().unwrap(),
-                    dir.to_str().unwrap(),
-                ])
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "registry build: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            let built = orbe_registry::build(&repo).and_then(|registry| registry.write(&dir));
+            built.unwrap();
             fs::write(&stamp_path, &stamp).unwrap();
         }
         if let Ok(entries) = fs::read_dir(&tmp) {
@@ -114,12 +102,9 @@ pub fn apply(command: &mut Command) {
 
 /// Sets `ORBE_REGISTRY` when `args` is a command that fetches.
 pub fn apply_if(command: &mut Command, args: &[&str]) {
-    let fetches = args.iter().any(|arg| {
-        matches!(
-            *arg,
-            "add" | "part" | "search" | "blocks" | "outdated" | "update"
-        )
-    });
+    let fetches = args
+        .iter()
+        .any(|arg| matches!(*arg, "add" | "part" | "search" | "update"));
     if fetches {
         apply(command);
     }

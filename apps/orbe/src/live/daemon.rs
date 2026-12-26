@@ -62,7 +62,7 @@ const FAREWELL: Duration = Duration::from_secs(1);
 
 /// How long a `step` or a `play` tick may go without finishing a 1 ms slice before the process
 /// ends as stuck. A scene that plays at a thousandth of real time still finishes a slice a
-/// second, and a client waits 30 s for the answer to `pause` or `snapshot`, so a stuck engine
+/// second, and a client waits 30 s for the answer to `pause` or `get`, so a stuck engine
 /// ends the process inside that wait and the client reads why, not a time-out. A run the machine
 /// starved goes on until it has worked this long of processor time, as [`crate::stall`] says,
 /// and the log says so once.
@@ -104,7 +104,7 @@ struct Held {
     hands: Hands,
     /// What they do, for the project's log.
     gestures: Gestures,
-    /// The page's URL, once `show` started the listener.
+    /// The page's URL, once a client asked and that started the listener.
     url: Option<String>,
     models: Models,
     /// What the last `orbe test` run says of the open scene, while a viewer watches.
