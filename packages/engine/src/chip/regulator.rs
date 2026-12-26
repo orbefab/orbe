@@ -942,6 +942,8 @@ pub struct LinearRegulator {
     /// Volt, greater than 0. `V(out) - V(in)` above this warns `rating.voltage` on `out` while a
     /// supply feeds `out`. `None` when the part rates none.
     pub reverse_voltage: Option<Value>,
+    /// Volt, greater than 0. The most operating `V(in) - V(gnd)`.
+    pub operating_input: Option<Value>,
 }
 
 impl LinearRegulator {
@@ -978,6 +980,8 @@ struct WireRegulatorRatings {
     input_voltage: Option<WireValue>,
     #[serde(default)]
     reverse_voltage: Option<WireValue>,
+    #[serde(default)]
+    input_max: Option<WireValue>,
 }
 
 pub(crate) fn resolve_regulator(
@@ -1034,6 +1038,7 @@ pub(crate) fn resolve_regulator(
     let max_power = resolve_rating(part_ref, "ratings.power", "W", ratings.power, out);
     let mut limit = |field, value| resolve_limit(part_ref, field, "V", value, out);
     let max_input = limit("ratings.input_voltage", ratings.input_voltage);
+    let operating_input = limit("ratings.input_max", ratings.input_max);
     let reverse_voltage = limit("ratings.reverse_voltage", ratings.reverse_voltage);
     Some(LinearRegulator {
         pins: pins?,
@@ -1050,6 +1055,7 @@ pub(crate) fn resolve_regulator(
         max_power: max_power?,
         max_input: max_input?,
         reverse_voltage: reverse_voltage?,
+        operating_input: operating_input?,
     })
 }
 

@@ -11,6 +11,9 @@ const SREG: u16 = 0x005F;
 /// The last data-space byte, where the stack starts.
 const RAMEND: u16 = 0x08FF;
 
+/// How many random programs the look ahead is checked on.
+const PROGRAMS: u32 = 20_000;
+
 /// Instruction words.
 mod words {
     pub const fn rr(base: u16, d: u16, r: u16) -> u16 {
@@ -631,4 +634,151 @@ fn call_leaves_pch_at_sp_plus_one_and_pcl_at_sp_plus_two() {
     assert_eq!(cpu.peek(0x005E), 0x08);
     assert_eq!(cpu.peek(0x08FE), 0x00, "PCH at SP+1");
     assert_eq!(cpu.peek(0x08FF), 0x01, "PCL at SP+2");
+}
+
+/// A load of an I/O byte and 3 to 14 random instructions after it, with no jump back. In half of
+/// the programs they are a function the first instruction calls, whose caller goes on after the
+/// return. `seed` is a xorshift's state, so a failing program replays.
+fn random_program(seed: &mut u64) -> Vec<u16> {
+    let mut below = |n: u64| {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        ((*seed >> 11) % n) as u16
+    };
+    let regs = [18, 24, 25, 30, 31];
+    let mut words = vec![in_io(24, 0x09)];
+    let called = below(2) == 0;
+    for _ in 0..3 + below(12) {
+        let (d, r) = (regs[below(5) as usize], regs[below(5) as usize]);
+        let (k, b) = (below(256), below(8));
+        // Half are the ones a mask is made of.
+        match below(22) {
+            0..=2 => words.push(imm(0x7000, d, k)),
+            3 | 4 => words.push(rr(0x2000, d, r)),
+            5 => words.push(rr(0x2C00, d, r)),
+            6 => words.push(0x9400 | d << 4),
+            7 => words.push([0xFA00, 0xF800, 0xFC00, 0xFE00][below(4) as usize] | d << 4 | b),
+            8 => words.push(imm(0xE000, d, k)),
+            // `IN` from the port again, an I/O byte that is not known, and `SREG`.
+            9 => words.push(in_io(d, [0x09, 0x1E, 0x3F][below(3) as usize])),
+            // `LDS` from the register file, I/O and RAM.
+            10 => words.extend([0x9000 | d << 4, [r, 0x6D, 0x0100 + b][below(3) as usize]]),
+            11 => words.push(ldd([0, 8][below(2) as usize], false, d, b)),
+            // `BRBS` and `BRBC` over one word.
+            12 => words.push([0xF008, 0xF408][below(2) as usize] | b),
+            13 => {
+                // CPC, SBC, ADD, CPSE, CP, SUB, ADC, EOR, OR and MUL.
+                let base = [
+                    0x0400, 0x0800, 0x0C00, 0x1000, 0x1400, 0x1800, 0x1C00, 0x2400, 0x2800, 0x9C00,
+                ];
+                words.push(rr(base[below(10) as usize], d, r));
+            }
+            // CPI, SBCI, SUBI and ORI.
+            14 => words.push(imm(0x3000 + 0x1000 * below(4), d, k)),
+            // NEG, SWAP, INC, ASR, LSR, ROR and DEC.
+            15 => words.push(0x9400 | d << 4 | [1, 2, 3, 5, 6, 7, 10][below(7) as usize]),
+            // MOVW, ADIW and SBIW.
+            16 => words.push([0x01CF, 0x01FC, 0x9601, 0x9731][below(4) as usize]),
+            // `STS` to the register file, I/O and RAM, and `STD`.
+            17 => words.extend([0x9200 | d << 4, [r, 0x6D, 0x0100 + b][below(3) as usize]]),
+            18 => words.push(ldd([0, 8][below(2) as usize], true, d, b)),
+            // `PUSH` and a `POP` of it, or of the return address.
+            19 => words.push(0x920F | d << 4),
+            20 => words.push(0x900F | d << 4),
+            // `BSET` and `BCLR`.
+            _ => words.push(0x9408 | below(2) << 7 | b << 4),
+        }
+    }
+    // Most code goes on to reuse its registers.
+    let mut after = Vec::new();
+    if below(4) != 0 {
+        after.extend(regs.map(|d| imm(0xE000, d, 7)));
+    }
+    if called {
+        // `RCALL` past the caller's code, and its `RJMP` past the function's `RET`.
+        after.push(0xC000 | (words.len() as u16 + 1));
+        after.insert(0, 0xD000 | after.len() as u16);
+        words.push(0x9508);
+        after.extend(words);
+        return after;
+    }
+    words.extend(after);
+    words
+}
+
+/// A bit [`Core::keeps`] leaves out changes nothing the program goes on to do. Each program runs
+/// again with that bit of the loaded byte turned over, and ends with the same registers and RAM.
+#[test]
+fn a_bit_the_program_does_not_keep_changes_nothing() {
+    const PIN: u16 = 0x29;
+    let mut seed = 0x1234_5678_9ABC;
+    let mut narrowed = 0;
+    for _ in 0..PROGRAMS {
+        let program = random_program(&mut seed);
+        let mut cpu = Cpu::new();
+        cpu.load_words(&program);
+        for (n, reg) in (0..32).enumerate() {
+            cpu.set_reg(reg, (seed >> n) as u8);
+        }
+        for addr in [PIN, 0x3E, 0x6D].into_iter().chain(0x0100..0x0108) {
+            cpu.poke(addr, (seed >> (addr % 41)) as u8);
+        }
+        if program[0] >> 12 == 0xD {
+            cpu.step();
+        }
+        let byte = cpu.peek(PIN);
+        let ends = |byte: u8| {
+            let mut cpu = Cpu {
+                core: cpu.core.clone(),
+                bus: Flat {
+                    ram: cpu.bus.ram.clone(),
+                },
+            };
+            let later = cpu.peek(PIN);
+            cpu.poke(PIN, byte);
+            cpu.step();
+            cpu.poke(PIN, later);
+            // A `RET` to an address a program popped or wrote can run in a circle.
+            for _ in 0..500 {
+                if usize::from(cpu.pc()) < program.len() {
+                    cpu.step();
+                }
+            }
+            let regs = (0..32).map(|reg| cpu.reg(reg)).collect::<Vec<_>>();
+            (regs, cpu.bus.ram)
+        };
+        let kept = cpu
+            .core
+            .keeps(PIN, byte, |addr| (addr >= 0x0100).then(|| cpu.peek(addr)));
+        narrowed += u32::from(kept != 0xFF);
+        for bit in (0..8).filter(|bit| kept & 1 << bit == 0) {
+            assert_eq!(
+                ends(byte),
+                ends(byte ^ 1 << bit),
+                "bit {bit}, kept {kept:#04x} of {byte:#04x}: {program:04x?}"
+            );
+        }
+    }
+    assert!(narrowed > PROGRAMS / 10, "{narrowed} programs keep a part");
+}
+
+/// A function that masks a copy of the byte in `r25` leaves the byte itself in `r24`. Its caller
+/// throws that away, or stores it.
+#[test]
+fn a_byte_a_function_leaves_behind_is_kept_only_when_its_caller_reads_it() {
+    const PIN: u16 = 0x29;
+    let sts = |r: u16| [0x9200 | r << 4, 0x0100];
+    for (caller, kept) in [([imm(0xE000, 24, 0), 0], 0x04), (sts(24), 0xFF)] {
+        let mut program = vec![0xD003, caller[0], caller[1], 0xCFFF];
+        program.extend([in_io(24, 0x09), rr(0x2C00, 25, 24), imm(0x7000, 25, 0x04)]);
+        program.extend(sts(25));
+        program.push(0x9508);
+        let mut cpu = Cpu::new();
+        cpu.load_words(&program);
+        cpu.step();
+        assert_eq!(cpu.pc(), 4, "the function");
+        let ram = |addr| (addr >= 0x0100).then(|| cpu.peek(addr));
+        assert_eq!(cpu.core.keeps(PIN, 0x14, ram), kept, "{program:04x?}");
+    }
 }

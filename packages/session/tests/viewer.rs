@@ -140,6 +140,9 @@ fn the_scene_message_names_each_channel() {
         })
     );
     assert_eq!(scene["instances"][3]["name"], "btn1");
+    let parts = scene["parts"].as_object().unwrap().values();
+    let models: Vec<&str> = parts.filter_map(|part| part["model"].as_str()).collect();
+    assert_eq!(live.model_urls().collect::<Vec<_>>(), models);
     assert!(
         scene.get("world").is_none(),
         "a scene with no world omits world"

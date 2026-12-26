@@ -340,11 +340,7 @@ fn a_reversed_supply_warns_on_every_part_with_a_supply_pin() {
     };
     let build = |part: Value, level: f64| {
         let load = resistor("r1", "out", "gnd", 1e6);
-        let mut parts = vec![supply("v1", "vcc", level), load, part];
-        if parts[2]["kind"] == "analog_temp_sensor" {
-            parts[2]["pins"]["vout"] = "out".into();
-        }
-        run(MS, parts)
+        run(MS, vec![supply("v1", "vcc", level), load, part])
     };
     let swapped = build(sensor("gnd", "vcc"), 5.0);
     assert_eq!(text(&swapped), ["rating.supply_reversed #s1.pin.vs"]);

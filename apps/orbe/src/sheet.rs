@@ -771,7 +771,7 @@ fn bench_text(
     if sheet.network {
         let _ = writeln!(
             text,
-            "The image you flash differs from the one tested in its Wi-Fi settings. Check that the board joins the maker's network.\n"
+            "The image you flash differs from the one tested in its Wi-Fi settings. Check that the board joins your network.\n"
         );
     }
     if sheet.bench.is_empty() {

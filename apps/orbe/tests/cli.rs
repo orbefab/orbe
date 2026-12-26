@@ -708,6 +708,7 @@ fn a_linked_scene_file_reads_inside_the_folder_it_is_in() {
     let cwd = workspace.path();
     let (output, stdout, _) = orbe_in(cwd, &["check", "proj/alias.jsonc"]);
     assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("a scene finds parts/ only in its project's folder"));
     let command = add_command(&stdout);
     assert_eq!(
         command,

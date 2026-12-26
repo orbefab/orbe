@@ -1040,7 +1040,7 @@ fn a_page_says_tested_only_while_the_project_is_as_it_was() {
     let mut page = Watched::new();
     page.write("libraries/Debounce/Debounce.h", "int a;\n");
     page.build();
-    let tested = page.test(&[], "tested");
+    let tested = page.test(&[], "1 test passed");
     assert_eq!(tested["state"], "tested");
     let files = json!([{ "file": "tests/a.test", "outcome": "passed" }]);
     assert_eq!(tested["tests"], files);
@@ -1055,12 +1055,12 @@ fn a_page_says_tested_only_while_the_project_is_as_it_was() {
         page.write(file, &before.replacen('\n', "\n\n", 1));
         assert_eq!(page.says(CHANGED)["state"], "unsure", "{file}");
         page.write(file, &before);
-        assert_eq!(page.says("tested")["tests"], files, "{file}");
+        assert_eq!(page.says("1 test passed")["tests"], files, "{file}");
     }
     page.write("tests/b.test", "open\n");
     page.says(CHANGED);
     fs::remove_file(page.at("tests/b.test")).unwrap();
-    page.says("tested");
+    page.says("1 test passed");
     fs::remove_file(page.at("orbe.jsonc")).unwrap();
     page.says("");
 }
@@ -1088,7 +1088,7 @@ fn a_page_says_tested_only_after_a_whole_run_that_passed() {
     page.test(&["tests/b.test"], "test not finished");
     page.test(&["tests/a.test"], "1 of 2 tests run");
     fs::remove_file(page.at("tests/b.test")).unwrap();
-    page.test(&[], "tested");
+    page.test(&[], "1 test passed");
 
     let mut run = page.start();
     run.kill().unwrap();
@@ -1096,7 +1096,7 @@ fn a_page_says_tested_only_after_a_whole_run_that_passed() {
     page.says("test not finished");
     let (mut first, mut second) = (page.start(), page.start());
     assert!(first.wait().unwrap().success() && second.wait().unwrap().success());
-    page.says("tested");
+    page.says("1 test passed");
     for (file, text) in [
         ("button/button.ino", "int a;\n"),
         ("tests/a.test", READS_ALL),
@@ -1115,7 +1115,7 @@ fn a_page_says_when_the_sketch_was_not_built() {
     page.build();
     page.write("button/pins.h", "int a;\n");
     // No test ran yet, as after `git clone`, so only the dates tell.
-    let close = page.test(&[], "tested, with notes");
+    let close = page.test(&[], "1 test passed, with notes");
     assert!(
         close["next"]
             .as_str()
@@ -1123,7 +1123,7 @@ fn a_page_says_when_the_sketch_was_not_built() {
             .starts_with("Build the sketch")
     );
     page.build();
-    page.test(&[], "tested");
+    page.test(&[], "1 test passed");
     // The program is the one of the last run, and its sketch is not.
     fs::remove_file(page.at("button/pins.h")).unwrap();
     let older = page.test(
@@ -1133,15 +1133,15 @@ fn a_page_says_when_the_sketch_was_not_built() {
     assert_eq!(older["label"], CHANGED);
     // Put back, it is the sketch the program is known to come from.
     page.write("button/pins.h", "int a;\n");
-    page.test(&[], "tested");
+    page.test(&[], "1 test passed");
     page.write("button/pins.h", "int b;\n");
     page.build();
-    page.test(&[], "tested");
+    page.test(&[], "1 test passed");
     let shared = page.dir.path().with_extension("h");
     fs::write(&shared, "int a;\n").unwrap();
     let include = format!("#include \"{}\"\n", shared.display());
     page.write("button/button.ino", &include);
     page.build();
-    page.test(&[], "tested, with notes");
+    page.test(&[], "1 test passed, with notes");
     fs::remove_file(shared).unwrap();
 }

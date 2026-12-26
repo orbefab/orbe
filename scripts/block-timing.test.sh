@@ -9,9 +9,10 @@
 # passes and a slower engine fails. Speeds have four significant digits. --floors scales each
 # table to the slowest ruler, raises a floor to 0.9 of the highest table, and takes the card speed
 # from the slowest runner's CPU, one of whose tables must time every Block with a floor. It times a stand-in
-# orbe whose steps sleep, in a small folder of two Blocks, and the same stand-in as the ruler.
-# The first case times until the timed parts add up to 1 s, as a real check does. The others
-# need only the quickest of 3 times, so TIMED_NS lowers that total to keep the test short.
+# orbe in a small folder of two Blocks, and the same stand-in as the ruler. The script reads its time
+# from a file that only the stand-in's steps move on, so a busy machine changes no result. One case
+# reads the real clock. The first case times until the timed parts add up to 1 s, as a real check
+# does. The others need fewer times, so TIMED_NS lowers that total to keep the test short.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,7 +20,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 repo=$work/repo
 mkdir -p "$repo/scripts" "$repo/blocks/a" "$repo/blocks/b"
-cp scripts/block-timing.sh "$repo/scripts/"
+cp scripts/block-timing.sh "$repo/scripts/real-clock.sh"
+sed "s|^now() .*|now() { cat '$work/clock'; }|" scripts/block-timing.sh >"$repo/scripts/block-timing.sh"
+chmod +x "$repo/scripts/block-timing.sh"
+echo 0 >"$work/clock"
 version=$(sed -n 's/^RULER_VERSION=//p' scripts/block-timing.sh)
 mkdir -p "$work/ruler/blocks/nano-button-led" "$work/ruler/blocks/devkitc-button-led"
 
@@ -28,13 +32,14 @@ fail() {
   exit 1
 }
 
-# The stand-in orbe. Each 100 ms of a session sleeps 3 ms, so a play is mostly sleep and the
-# start of its short processes, which the kernel makes quick or slow from one second to the next,
-# is a small share of it. `delays` holds `<block> <seconds>...`, how much longer each 100 ms of
-# that Block's session sleeps in its first, second and later runs, a run being one `orbe test`. A
-# Block with no line sleeps no longer, and the ruler's Blocks, which have no tests, sleep their
+grep -q "^now() { cat " "$repo/scripts/block-timing.sh" || fail "block-timing.sh has no now() to replace"
+
+# The stand-in orbe. Each 100 ms of a session takes 3 ms: a step moves `clock`, in nanoseconds, on by
+# that, and sleeps only where the file `sleeps` exists. `delays` holds `<block> <seconds>...`, how much longer each 100 ms of
+# that Block's session takes in its first, second and later runs, a run being one `orbe test`. A
+# Block with no line takes no longer, and the ruler's Blocks, which have no tests, take their
 # first. `stalls` holds
-# `<block> <open> <seconds>`, a sleep added to each step after that Block's open of that count.
+# `<block> <open> <seconds>`, a time added to each step after that Block's open of that count.
 # `broken` names Blocks whose tests fail. `errors` holds `<block> <command>` for each Block whose
 # `open` or `step` errors. `steps` logs each step as `<block> <length>`.
 cat >"$work/orbe" <<'EOF'
@@ -65,11 +70,13 @@ case $1 in
     echo "$id $2" >>"$state/steps"
     run=$(grep -cx "$id" "$state/tested")
     opens=$(grep -cx "$id" "$state/opened")
-    awk -v id="$id" -v run="$run" -v opens="$opens" -v len="$2" '
+    took=$(awk -v id="$id" -v run="$run" -v opens="$opens" -v len="$2" '
       FILENAME ~ /delays$/ && $1 == id { delay = run + 1 <= NF ? $(run + 1) : $NF; if (!run) delay = $2 }
       FILENAME ~ /stalls$/ && $1 == id && $2 == opens { stall = $3 }
-      END { printf "%.4f\n", (0.003 + delay) * (len == "2s" ? 20 : 1) + stall }' "$state/delays" "$state/stalls" |
-      xargs sleep
+      END { printf "%.4f\n", (0.003 + delay) * (len == "2s" ? 20 : 1) + stall }' "$state/delays" "$state/stalls")
+    awk -v took="$took" '{ printf "%.0f\n", $1 + took * 1e9 }' "$state/clock" >"$state/clock.new"
+    mv "$state/clock.new" "$state/clock"
+    [[ ! -e $state/sleeps ]] || sleep "$took"
     ;;
   close) rm -f "$state/open" ;;
 esac
@@ -102,9 +109,8 @@ note() { awk -F'\t' -v id="$1" '$1 == id { print $10 }' "$work/table"; }
 cell() { awk -F'\t' -v id="$1" -v n="$2" '$1 == id { print $n }' "$work/table"; }
 
 # With no delay a Block plays at about the ruler's speed, so its scaled speed is near the floors'
-# ruler of 100, far above a floor of 50. A Block whose 100 ms sleep 30 ms longer sleeps 11 times
-# as long as the ruler, so its scaled speed stays below the bar even when starting a step's
-# processes takes 300 ms.
+# ruler of 100, far above a floor of 50. A Block whose 100 ms take 30 ms longer takes 11 times as
+# long as the ruler, so its scaled speed is below the bar.
 floors="# floors\nruler $version 100\na 50 50\nb 50 50\n"
 
 unset TIMED_NS
@@ -124,11 +130,17 @@ grep -q "^# ruler $version [0-9.]*$" "$work/table" || fail "the table does not g
 grep -q 'below real time' "$work/log" && fail "a Block faster than real time was called below it"
 [[ $(awk '$1 == "a"' "$work/steps" | head -21 | uniq -c | awk '{ print $1, $3 }' | paste -sd' ' -) == "20 100ms 1 2s" ]] ||
   fail "the first time did not play twenty steps and the next one: $(awk '$1 == "a"' "$work/steps" | uniq -c)"
-(($(grep -cx a "$work/opened") >= 3)) || fail "a fast Block was timed fewer than 3 times"
-(($(grep -cx a "$work/opened") <= 30)) || fail "a fast Block was timed more than 30 times"
+# 2 s take 60 ms, so the timed parts reach 1 s in the 17th time, and the shard timed it 3 times more.
+(($(grep -cx a "$work/opened") == 20)) || fail "a fast Block was timed $(grep -cx a "$work/opened") times, not 20"
 { grep -q 'nano-button-led' "$work/opened" && grep -q 'devkitc-button-led' "$work/opened"; } ||
   fail "the ruler did not play its two Blocks: $(sort -u "$work/opened")"
 export TIMED_NS=200000000
+# The real clock counts at least the sleeps, 60 ms for 2 s.
+touch "$work/sleeps"
+ORBE=$work/orbe RULER_ORBE=$work/orbe RULER_TREE=$work/ruler "$repo/scripts/real-clock.sh" --runs 1 a \
+  >"$work/table" 2>"$work/log" || fail "a run on the real clock failed: $(cat "$work/log")"
+awk -v s="$(cell a 5)" 'BEGIN { exit !(s >= 0.06 && s < 600) }' || fail "the real clock read $(cell a 5) s"
+rm "$work/sleeps"
 
 [[ $(timing "$floors" '' '' '' '' 'b 2 0.5\n') == 0 ]] || fail "a stall in one time failed: $(cat "$work/log")"
 [[ $(row b) == "1 passed ok" ]] || fail "a stall in one time ran again: $(row b)"
@@ -224,9 +236,9 @@ grep -q "cannot fetch [0-9a-f]*, the commit of orbe $version whose Blocks the ru
 [[ ! -s $work/opened && ! -s $work/tested ]] || fail "a Block was timed after the ruler's commit failed"
 rm -rf "$repo/.scratch"
 
-# A slower machine, each step sleeping 0.01 s more in place of 0.005 s, plays the ruler and the
+# A slower machine, each 100 ms taking 0.01 s more in place of 0.005 s, plays the ruler and the
 # Block slower alike, and passes. A slower engine plays the Block alone that much slower, about
-# 0.45 of the ruler's pace with the 3 ms every step sleeps, and fails the 0.75 bar.
+# 0.45 of the ruler's pace with the 3 ms every 100 ms takes, and fails the 0.75 bar.
 scaled="# floors\nruler $version 20\na 20 20\nb 20 20\n"
 ruler='nano-button-led 0.005\ndevkitc-button-led 0.005\n'
 [[ $(timing "$scaled" "${ruler//0.005/0.01}a 0.01\nb 0.01\n" '') == 0 ]] ||

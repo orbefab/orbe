@@ -49,6 +49,64 @@ async function pointFor(path: string, headers: Record<string, string> = {}): Pro
   return points;
 }
 
+describe("a file named by its hash", () => {
+  const FILE = `/orbe/r/files/${SHA}`;
+  const MISSING = `/orbe/r/files/${"0".repeat(64)}`;
+  // Bytes that are not UTF-8, as a model's are.
+  const BYTES = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 0x00, 0xff, 0xfe, 0x80, 0x0d, 0x0a]);
+  // What the asset server answers, with the headers _headers adds. It answers a Range with the whole file.
+  const REGISTRY = { "Access-Control-Allow-Origin": "*", "X-Content-Type-Options": "nosniff" };
+  const REVALIDATE = "public, max-age=0, must-revalidate";
+  const env: Env = {
+    ASSETS: {
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname;
+        const headers = { ...REGISTRY, "Cache-Control": REVALIDATE };
+        if (path === MISSING) return new Response("<!doctype html>", { status: 404, headers: { ...headers, "Content-Type": "text/html" } });
+        if (path.endsWith(".json")) return new Response("{}", { headers: { ...headers, "Content-Type": "application/json" } });
+        const tagged = { ...headers, ETag: '"model"' };
+        if (request.headers.get("If-None-Match") === '"model"') return new Response(null, { status: 304, headers: tagged });
+        return new Response(BYTES, { headers: tagged });
+      },
+    },
+  };
+
+  test("it has a type Cloudflare compresses, the bytes it is stored with, and its cache, ETag and CORS", async () => {
+    const response = await get(FILE, { "Accept-Encoding": "gzip, br, zstd" }, env);
+    expect(response.status).toBe(200);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      "access-control-allow-origin": "*",
+      "cache-control": "public, max-age=31536000, immutable",
+      "content-type": "text/plain",
+      etag: '"model"',
+      "x-content-type-options": "nosniff",
+    });
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(BYTES);
+  });
+
+  test("a Range is answered as the asset server answers it, with the whole file", async () => {
+    const response = await get(FILE, { Range: "bytes=0-3" }, env);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Range")).toBeNull();
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(BYTES);
+  });
+
+  test("a 304, a 404 and a record keep the type and cache the asset server gave them", async () => {
+    const cases: [string, Record<string, string>, number, string | null][] = [
+      [FILE, { "If-None-Match": '"model"' }, 304, null],
+      [MISSING, {}, 404, "text/html"],
+      ["/orbe/r/led-5mm.json", {}, 200, "application/json"],
+    ];
+    for (const [path, headers, status, type] of cases) {
+      const response = await get(path, headers, env);
+      expect(response.status, path).toBe(status);
+      expect(response.headers.get("Content-Type"), path).toBe(type);
+      expect(response.headers.get("Cache-Control"), path).toBe(REVALIDATE);
+      expect(response.headers.get("Access-Control-Allow-Origin"), path).toBe("*");
+    }
+  });
+});
+
 describe("the registry count", () => {
   test("it reads only the User-Agent and orbe's two count headers, and no IP reaches the point", async () => {
     const { points, dataset } = recorder();

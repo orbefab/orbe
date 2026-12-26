@@ -92,6 +92,9 @@ pub struct Timeline {
     pending: Vec<(u64, u32, PinDrive)>,
     /// Whether a reset holds the chip at `reached`.
     held: bool,
+    /// The oscillator cycle `VCC` has been below `VBOT-` for `tBOD` on, where the brown-out
+    /// resets the chip unless `VCC` is back before it.
+    brown_out: Option<u64>,
     /// Changes of `held` past `reached`: oscillator cycle, and held or not from it. Ascending
     /// cycle, each a change from the one before.
     holds: Vec<(u64, bool)>,
@@ -131,6 +134,7 @@ clone_fields!(Timeline {
     drives,
     pending,
     held,
+    brown_out,
     holds,
     sample,
     refusal,
@@ -162,6 +166,7 @@ impl Timeline {
             drives,
             pending: Vec::new(),
             held,
+            brown_out: None,
             holds: Vec::new(),
             sample: None,
             refusal: None,
@@ -202,7 +207,11 @@ impl Timeline {
         if let Some(bangs) = &mut self.bangs {
             bangs.clear_ended();
         }
+        let end = limit;
         loop {
+            // A brown-out due by the limit lands as an input there does.
+            let brown_out = self.brown_out.filter(|&at| at <= end);
+            let limit = brown_out.unwrap_or(end);
             let edge = (self.pending.iter())
                 .find(|&&(at, pin, _)| !self.waits(at, pin))
                 .map(|&(at, _, _)| at);
@@ -235,7 +244,10 @@ impl Timeline {
                 {
                     self.reached = limit;
                     self.gather(limit);
-                    return None;
+                    // With no brown-out due, the run is at its limit.
+                    brown_out?;
+                    self.land_brown_out(true);
+                    continue;
                 }
                 _ => {}
             }
@@ -264,10 +276,14 @@ impl Timeline {
         self.held
     }
 
-    /// The ADC channel the waiting sample-and-hold is on, 0 to 7. `None` for an internal input.
-    pub(crate) fn sampling(&self) -> Option<u8> {
-        self.sample?;
-        self.cpu.sampling()
+    /// See [`Cpu::ask_reads`].
+    pub(crate) fn ask_reads(&mut self, pins: u64) {
+        self.cpu.ask_reads(pins);
+    }
+
+    /// What the waiting sample-and-hold reads: ADC0 to ADC7 from bit 0, and `AREF` in bit 9.
+    pub(crate) fn sampling(&self) -> u32 {
+        self.sample.map_or(0, |_| self.cpu.sampling())
     }
 
     /// The volts of ADC0 to ADC7, `AVCC`, and `AREF` at the halt that asked for them.
@@ -308,8 +324,22 @@ impl Timeline {
         self.collect_input();
     }
 
-    /// `VCC` below the brown-out window, from where it reached on. See [`Cpu::set_brown_out`].
+    /// `VCC` below the brown-out window, from where it reached on. It resets the chip once it
+    /// has lasted `tBOD`, 2 µs, and a shorter dip does nothing (Table 29-11, §11.5). A supply
+    /// that is low at cycle 0 did not drop there, so the chip starts held. See
+    /// [`Cpu::set_brown_out`].
     pub fn set_brown_out(&mut self, low: bool) {
+        if low && self.reached > 0 {
+            let wait = u64::from(self.cpu.clock_hz()) * crate::fuses::BOD_PULSE_US;
+            self.brown_out = Some(self.reached + wait.div_ceil(1_000_000));
+            self.cpu.note_low_vcc();
+        } else {
+            self.land_brown_out(low);
+        }
+    }
+
+    fn land_brown_out(&mut self, low: bool) {
+        self.brown_out = None;
         self.cpu.set_brown_out(low);
         self.collect_input();
     }

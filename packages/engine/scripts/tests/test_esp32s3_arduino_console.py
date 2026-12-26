@@ -2,9 +2,7 @@
 
 from esp32s3_arduino_console import (
     LAST_TICK,
-    check_diagnostics,
     check_echo,
-    check_manifest,
     check_ticks,
     echoed_phrase,
     lines,
@@ -48,27 +46,7 @@ def test_ticks_and_echoes() -> None:
     expect("the echoed bytes pass", not raises(lambda: check_echo(echoed_text, netlist)))
     missed = lines(serial_of(transcript(extra="got 65\n")))
     expect("a missing echo fails", raises(lambda: check_echo(missed, netlist)))
-    expect(
-        "an error fails",
-        raises(lambda: check_diagnostics([{"code": "chip.clock", "severity": "error"}])),
-    )
-    expect(
-        "a warning passes",
-        not raises(lambda: check_diagnostics([{"code": "chip.unmodeled_register", "severity": "warning"}])),
-    )
     foreign = serial_of(transcript()).replace("USB_SERIAL_JTAG", "USART0", 1)
     expect("another port fails", raises(lambda: lines(foreign)))
-    part = {
-        "kind": "esp32s3",
-        "rom": {"sha256": "r", "bytes": 1},
-        "firmware": {"flash": [{"offset": 8, "sha256": "f", "bytes": 2}]},
-    }
-    listed = {
-        "blobs": [
-            {"role": "rom", "sha256": "r", "bytes": 1},
-            {"role": "flash", "sha256": "f", "bytes": 2, "offset": 8},
-        ]
-    }
-    expect("the manifest passes", not raises(lambda: check_manifest(listed, {"parts": [part]})))
     expect("one byte is singular", echoed_phrase(1) == "1 byte echoed")
     expect("two bytes stay plural", echoed_phrase(2) == "2 bytes echoed")

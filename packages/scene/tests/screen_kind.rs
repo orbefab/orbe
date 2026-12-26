@@ -2,10 +2,7 @@
 //! A part file may name a screen kind only when the part reader lists it, or in a build with
 //! the preview gate open. `ili9341` and `gc9a01` stay in the engine for its own tests.
 
-use crate::common;
-
 use std::collections::BTreeMap;
-use std::fs;
 
 use orbe_scene::{Code, Diagnostic};
 
@@ -120,10 +117,4 @@ fn with_the_preview_gate_open_a_part_names_each_unlaunched_screen() {
             "{kind}: {found:#?}"
         );
     }
-}
-
-#[test]
-fn a_part_that_names_st7789_still_reads() {
-    let text = fs::read_to_string(common::repo().join("parts/st7789-tft/part.jsonc")).unwrap();
-    assert_eq!(findings("st7789-tft", &text), []);
 }

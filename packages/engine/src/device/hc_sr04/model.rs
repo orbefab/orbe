@@ -171,9 +171,6 @@ impl Device for HcSr04 {
     }
 
     fn draw(&self) -> Draw {
-        if !self.powered {
-            return Draw::NONE;
-        }
         let amps = match self.phase {
             Phase::Idle => QUIESCENT_CURRENT_A,
             Phase::Burst { .. } | Phase::Echo { .. } => WORKING_CURRENT_A,

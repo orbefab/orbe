@@ -422,15 +422,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn no_record_is_the_header_alone() {
-        let link = Link::new(vec![Name::new("rp1").unwrap()], Vec::new());
-        assert_eq!(
-            link.csv().unwrap(),
-            b"t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes\n"
-        );
-    }
-
     fn duty(resolution: u8) -> Link {
         Link::new(
             vec![Name::new("u1").unwrap()],

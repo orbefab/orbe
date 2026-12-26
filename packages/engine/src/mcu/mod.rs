@@ -419,7 +419,7 @@ impl Pads<'_> {
         Watch {
             rise: against(threshold.rise()),
             fall: against(threshold.fall()),
-            gate: Some(powered),
+            gate: Some(vec![powered]),
             guaranteed: Guaranteed::of(threshold, net, |low, high| (against(high), against(low))),
         }
     }
@@ -660,6 +660,10 @@ impl Mcu {
 
     pub(crate) fn read(&self, output: usize) -> Option<Time> {
         each!(self, host => host.mcu.read(output))
+    }
+
+    pub(crate) fn reads_asked(&mut self, outputs: &[usize]) {
+        each!(self, host => host.mcu.reads_asked(outputs))
     }
 
     /// Whether it has a radio, which makes it a station on the air.

@@ -4,7 +4,7 @@ use orbe_model::{
     Ack, Cx, Device, Dir, Drawn, Fields, I2cTarget, Levels, Time, Value as FieldValue, View,
 };
 
-use super::model::{Addressing, FRAME_BYTES, Ssd1306, WATCH_RES};
+use super::model::{Addressing, FRAME_BYTES, Ssd1306};
 use crate::display::panel;
 
 /// The init Adafruit SSD1306 2.5 sends a 128 by 64 panel with its charge pump, split into the
@@ -228,7 +228,6 @@ fn res_low_resets_the_registers_and_keeps_the_ram() {
     assert!(!r.display_on);
     assert_eq!(r.addressing, Addressing::Page);
     assert_eq!(bus.frame()[127], 0xaa);
-    let _ = WATCH_RES;
 }
 
 #[test]

@@ -32,8 +32,6 @@ pub struct Flat {
     pub rise: Option<(Cycle, u32)>,
     /// How many times the core read the lines.
     pub polls: u64,
-    /// Asks the core to return before each step.
-    pub yields: bool,
 }
 
 impl Flat {
@@ -53,7 +51,6 @@ impl Flat {
             lines: 0,
             rise: None,
             polls: 0,
-            yields: false,
         }
     }
 }
@@ -103,10 +100,6 @@ impl Bus for Flat {
 
     fn next_event(&mut self, now: Cycle) -> Option<Cycle> {
         self.rise.map(|(at, _)| at).filter(|at| now < *at)
-    }
-
-    fn yields(&self) -> bool {
-        self.yields
     }
 
     /// The code never changes, so its version never moves, and the core runs straight runs.

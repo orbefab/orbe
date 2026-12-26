@@ -333,7 +333,7 @@ pub(crate) struct ReplyMessage<'a> {
 pub struct TestedMessage {
     r#type: TestedTag,
     pub state: TestedState,
-    /// The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`.
+    /// The state in a few words, such as `3 tests passed`, `1 of 3 tests failed` or `led1 not checked`.
     pub label: String,
     /// Why there is no result that holds, or why it is less than sure.
     #[serde(skip_serializing_if = "Option::is_none")]

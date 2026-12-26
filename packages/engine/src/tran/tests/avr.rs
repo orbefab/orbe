@@ -491,8 +491,8 @@ fn an_adc_conversion_keeps_the_voltage_at_its_sample_point() {
     );
 }
 
-/// `ports.S` drives every port pin high, and 2 V is under `VBOT-`. An off pin then sits where
-/// its leakage and its load put it.
+/// `ports.S` drives every port pin high, and 2 V is under `VBOT-`, for `tBOD` at 22 us. An off
+/// pin then sits where its leakage and its load put it.
 #[test]
 fn a_brown_out_holds_every_pin_off() {
     let supply = r#"{ "name": "vd", "kind": "voltage_source", "pins": { "p": "vdd", "n": "gnd" },
@@ -510,7 +510,7 @@ fn a_brown_out_holds_every_pin_off() {
     let pb5 = volts(&trace, "pb5");
     assert!(at(&pb5, 20 * US) > 4.9, "{}", at(&pb5, 20 * US));
     let leak = 1.0 / documented("/leakage_resistance/value");
-    let fell = 20 * US + 62_500;
+    let fell = 22 * US + 62_500;
     let off = share(2.0, leak, leak + 1.0 / 10e3);
     assert!(
         at(&pb5, fell) > 1.9,
@@ -519,7 +519,7 @@ fn a_brown_out_holds_every_pin_off() {
     );
     assert!(
         (after(&pb5, fell) - off).abs() < 1e-5,
-        "off one cycle after VCC fell"
+        "off one cycle after tBOD"
     );
     let reset_up = 1.0 / documented("/reset_pull_up_resistance/value");
     for (name, pad) in pin_nets() {

@@ -26,7 +26,7 @@ use crate::netlist::json::{
     resolve_some_pins, resolve_value,
 };
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
-use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow, SupplyMin};
+use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow, SupplyMax, SupplyMin};
 use crate::watch::{Signal, Watch};
 use crate::world::Param;
 use orbe_microchip::{
@@ -42,17 +42,22 @@ const RESET: Pad = Pad::Port(Port::C, 6);
 
 const VCC: usize = 6;
 const GND_8: usize = 7;
+const AREF: usize = 20;
 const GND_22: usize = 21;
 const _: () = assert!(matches!(PACKAGE[VCC], Pad::Vcc));
 const _: () = assert!(matches!(PACKAGE[GND_8], Pad::Gnd));
+const _: () = assert!(matches!(PACKAGE[AREF], Pad::Aref));
 const _: () = assert!(matches!(PACKAGE[GND_22], Pad::Agnd));
 
 /// The pin pairs the chip joins at DC, for `net.floating`, by package index: each port pin to
-/// VCC and to `GND_8` through its leakage, which every drive state stamps. The crystal pins,
-/// `AREF`, `ADC6` and `ADC7` join nothing. Neither does `AVCC`: every stage draws from VCC, and
+/// VCC and to `GND_8` through its leakage, which every drive state stamps, and `AREF` to `GND_8`
+/// through the reference input's 32 kohm (Table 29-15, RREF). Nothing stamps that one. The sheet
+/// asks for only a capacitor there while the chip makes its own reference (§24.5.2), so an open
+/// `AREF` is no fault until a conversion uses it, which `net.undriven` names. The crystal pins,
+/// `ADC6` and `ADC7` join nothing. Neither does `AVCC`: every stage draws from VCC, and
 /// `AVCC` is read only at a sample. Parse puts `GND_22` on `GND_8`'s net.
-pub(crate) const DC_PATHS: [(usize, usize); 42] = {
-    let mut paths = [(0, 0); 42];
+pub(crate) const DC_PATHS: [(usize, usize); 43] = {
+    let mut paths = [(AREF, GND_8); 43];
     let mut k = 0;
     while k < PORT_PINS.len() {
         let pin = PORT_PINS[k];
@@ -1000,6 +1005,13 @@ pub(crate) fn pin_ratings(mcu: &Atmega328p) -> Option<PinRatings> {
         })
         .into_iter()
         .collect();
+    let supply_max = si(&ratings.supply_max).map(|max| SupplyMax {
+        pin: Atmega328p::PINS[VCC],
+        net: mcu.pins[VCC],
+        gnd: mcu.pins[GND_8],
+        max,
+        abs_max: si(&ratings.supply_voltage),
+    });
     Some(PinRatings {
         outputs: PORT_PINS.iter().map(|&k| Atmega328p::PINS[k]).collect(),
         pin_current: ratings.pin_current.clone().map(PinCurrent::Each),
@@ -1008,7 +1020,7 @@ pub(crate) fn pin_ratings(mcu: &Atmega328p) -> Option<PinRatings> {
         gnd: (Atmega328p::PINS[GND_8], mcu.pins[GND_8]),
         windows,
         supply_mins,
-        supply_max: None,
+        supply_max,
     })
 }
 
@@ -1080,6 +1092,8 @@ pub struct Atmega328pRatings {
     pub supply_voltage: Option<Value>,
     /// Volt. The least operating `VCC` may sit above `GND_8`.
     pub supply_min: Option<Value>,
+    /// Volt. The most operating `VCC` may sit above `GND_8`.
+    pub supply_max: Option<Value>,
 }
 
 impl Atmega328p {
@@ -1225,6 +1239,8 @@ struct WireRatings {
     supply_voltage: Option<WireValue>,
     #[serde(default)]
     supply_min: Option<WireValue>,
+    #[serde(default)]
+    supply_max: Option<WireValue>,
 }
 
 #[derive(Deserialize)]
@@ -1344,6 +1360,7 @@ fn resolve_ratings(
         out,
     );
     let supply_min = resolve_limit(part, "ratings.supply_min", "V", wire.supply_min, out);
+    let supply_max = resolve_limit(part, "ratings.supply_max", "V", wire.supply_max, out);
     Some(Atmega328pRatings {
         pin_current: pin_current?,
         supply_current: supply_current?,
@@ -1351,6 +1368,7 @@ fn resolve_ratings(
         reset_voltage: reset_voltage?,
         supply_voltage: supply_voltage?,
         supply_min: supply_min?,
+        supply_max: supply_max?,
     })
 }
 

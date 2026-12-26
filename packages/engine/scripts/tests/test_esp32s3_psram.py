@@ -4,8 +4,6 @@ from esp32s3_psram import (
     EXPECTED_SUM,
     PSRAM_BYTES,
     check_console,
-    check_diagnostics,
-    check_manifest,
     compare,
     lines,
 )
@@ -70,7 +68,7 @@ def test_valid_console_and_refusals() -> None:
     assert raises(lambda: check_console(console(done=False)))
 
 
-def test_board_comparison_diagnostics_manifest_and_serial() -> None:
+def test_board_comparison_and_serial() -> None:
     good = console()
     near_board = console(psram_seq=400000, psram_rand=500000, psram_wr=520000)
     assert not raises(lambda: compare(good, near_board))
@@ -79,20 +77,5 @@ def test_board_comparison_diagnostics_manifest_and_serial() -> None:
     diff_reg = console(smem_ddr=0x00003021)
     assert raises(lambda: compare(good, diff_reg))
 
-    assert raises(lambda: check_diagnostics([{"code": "chip.unsupported_setting", "severity": "error"}]))
-    assert not raises(lambda: check_diagnostics([]))
-
-    part = {
-        "kind": "esp32s3",
-        "rom": {"sha256": "r", "bytes": 1},
-        "firmware": {"flash": [{"offset": 32768, "sha256": "f", "bytes": 2}]},
-    }
-    listed = {
-        "blobs": [
-            {"role": "rom", "sha256": "r", "bytes": 1},
-            {"role": "flash", "sha256": "f", "bytes": 2, "offset": 32768},
-        ]
-    }
-    assert not raises(lambda: check_manifest(listed, {"parts": [part]}))
     assert lines("t_ps,part,usart,byte\n1,u1,UART0,65\n2,u1,USB_SERIAL_JTAG,66\n") == "B"
     assert raises(lambda: lines("t_ps,part,usart,byte\n1,u1,SPI2,66\n"))

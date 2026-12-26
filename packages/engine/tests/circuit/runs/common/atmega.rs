@@ -1,10 +1,10 @@
-//! The LED closed form, the potentiometer wiper, the fixture check, the side-by-side run,
+//! The LED closed form, the potentiometer wiper, the side-by-side run,
 //! the check that the LED follows the pin that drives it, and `assert_holds`, shared by the
 //! ATmega328P firmware examples.
 
 use std::fs;
 
-use super::{TransientFolder, records, repo, run_netlist, transient_folder};
+use super::{TransientFolder, repo, run_netlist, transient_folder};
 
 /// `k * T / q` at 298.15 K, with the exact SI values.
 const VT: f64 = 1.380649e-23 * 298.15 / 1.602176634e-19;
@@ -14,13 +14,6 @@ const GMIN: f64 = 1e-12;
 /// Within Newton's 1e-6 plus the 1 pA floor of docs/engine/reference.md.
 fn near(got: f64, want: f64) -> bool {
     (got - want).abs() <= 1e-6 * want + 1e-12
-}
-
-fn read_netlist(example: &str) -> serde_json::Value {
-    let path = repo(&format!(
-        "packages/engine/tests/circuits/{example}/netlist.json"
-    ));
-    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
 fn part<'a>(netlist: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
@@ -34,25 +27,6 @@ fn part<'a>(netlist: &'a serde_json::Value, name: &str) -> &'a serde_json::Value
 
 fn value(field: &serde_json::Value) -> f64 {
     field["value"].as_f64().unwrap()
-}
-
-pub fn chip_matches_fixture(example: &str, hex: &str) {
-    let netlist = read_netlist(example);
-    let mut chip = part(&netlist, "u1").clone();
-    let mut fixture: serde_json::Value = serde_json::from_slice(
-        &fs::read(repo(
-            "packages/engine/tests/netlist/fixtures/atmega328p.json",
-        ))
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        records(chip["firmware"].as_str().unwrap()),
-        records(&fs::read_to_string(repo(hex)).unwrap())
-    );
-    chip["firmware"] = serde_json::Value::Null;
-    fixture["firmware"] = serde_json::Value::Null;
-    assert_eq!(chip, fixture);
 }
 
 pub fn cycle_ps(netlist: &serde_json::Value) -> u64 {

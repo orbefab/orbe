@@ -246,7 +246,6 @@ expect @u2.AVCC < 0.01V
 expect @u2.PC6 < 0.01V
 expect no diagnostics
 expect warning scene.no_supply @u2
-expect warning net.floating @u1
 expect warning net.floating @u2
 ";
 
@@ -390,8 +389,6 @@ get @r_led.a
 get @led_bat.anode
 expect @led_bat lit
 expect no diagnostics
-expect warning net.floating @u1
-expect warning net.floating @u2
 ";
     let powered = two_chip_project(true, powered_test);
 
@@ -420,10 +417,8 @@ expect warning net.floating @u2
         .as_array()
         .unwrap();
     assert!(
-        powered_open_diags
-            .iter()
-            .all(|d| d["severity"] == "warning" && d["code"] == "net.floating"),
-        "open reports no scene.no_supply or error once u2 is powered: {}",
+        powered_open_diags.is_empty(),
+        "open reports nothing once u2 is powered: {}",
         powered_replies[0]
     );
     assert_battery_led_ohms_law(

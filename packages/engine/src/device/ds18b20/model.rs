@@ -398,9 +398,6 @@ impl Device for Ds18b20 {
     }
 
     fn draw(&self) -> Draw {
-        if !self.powered {
-            return Draw::NONE;
-        }
         let amps = if self.conv_end.is_some() || self.copy_end.is_some() {
             ACTIVE_CURRENT_A
         } else {

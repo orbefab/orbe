@@ -1403,6 +1403,7 @@ fn a_write_past_the_fifo_runs_on_across_an_end() {
         TRANS_COMPLETE
     );
     assert_eq!(word(&mut chip, SR) & BUS_BUSY, 0);
+    assert!(word(&mut chip, COMD0) & CMD_DONE != 0);
     assert!(word(&mut chip, COMD0 + 4) & CMD_DONE != 0);
 }
 

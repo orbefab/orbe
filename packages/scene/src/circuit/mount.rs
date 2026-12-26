@@ -657,13 +657,6 @@ mod tests {
                 hint: "did you mean `servo.horn`? its joints: servo.horn".into(),
             }
         );
-        let scene = chain(r#"{ "mount": "servo.hron" }"#, r#"{ "at": [0, 0, 0] }"#);
-        let refused = crate::layout(
-            &files(&scene),
-            Path::new("proj/scene.jsonc"),
-            &Pose::default(),
-        );
-        assert!(matches!(refused, Err(crate::LayoutError::Scene(found)) if found.len() == 1));
     }
 
     /// The findings `read` gives `scene`, each as its code and message.

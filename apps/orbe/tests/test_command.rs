@@ -7,14 +7,19 @@ use std::fs;
 
 use live::{common, failed, orbe, project, ps, replies, replies_in};
 
-/// Every Block's tests pass where it sits in the repo, reading the `parts/` beside `blocks/`.
+/// Every Block's tests pass in a folder like the repo, reading the `parts/` beside `blocks/`. The
+/// Block there is a copy, so the picture of a changed screen that a failed or killed test leaves in
+/// `.orbe/` never sits in the repo's `blocks/`, where no registry builds with it.
 ///
 /// This checks verdicts, not speed, so a step gets longer than the default 120 s on a busy
 /// machine. The CI profile kills a test at 300 s, so a step that hangs still ends as `orbe`'s own
 /// timeout, with the line it stopped at.
 fn block_passes(id: &str) {
     let block = format!("blocks/{id}");
-    let run = orbe(&common::repo(), &["test", "--step-timeout", "200s", &block]);
+    let dir = tempfile::tempdir().unwrap();
+    common::link_parts(dir.path());
+    common::copy_dir(&common::repo().join(&block), &dir.path().join(&block));
+    let run = orbe(dir.path(), &["test", "--step-timeout", "200s", &block]);
     assert!(
         run.stdout.contains("1 passed, 0 failed\n"),
         "{id}: {}{}",
@@ -97,6 +102,31 @@ fn an_uno_simulates_about_as_fast_as_a_nano() {
         uno < nano * 5,
         "the Uno took {uno:?} where the Nano took {nano:?}"
     );
+}
+
+/// A button that puts 5V on a debounce capacitor pulls 5V down for 0.1 us, which is too short for
+/// a brown-out. So the sketch runs on and lights D13 at once.
+#[test]
+fn a_button_onto_a_debounce_capacitor_does_not_restart_a_nano() {
+    let dir = project("open\nstep 100ms\npress @b1\nstep 30ms\nexpect @nano.D13 high\n");
+    fs::write(
+        dir.path().join("scene.jsonc"),
+        r#"{ "format": 4,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" },
+    "b1": { "type": "tactile-switch-6mm" }, "r1": { "type": "resistor-axial", "resistance": "10k" },
+    "c1": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }
+  },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
+  "wires": [
+    ["nano.5V", "b1.a"], ["b1.b", "nano.D2"], ["nano.D2", "r1.a"], ["r1.b", "nano.GND"],
+    ["nano.D2", "c1.a"], ["c1.b", "nano.GND"]
+  ] }"#,
+    )
+    .unwrap();
+    let run = orbe(dir.path(), &["test", "-v"]);
+    let passed = run.stdout.contains("  passed @nano.D13 high");
+    assert!(passed, "{}{}", run.stdout, run.stderr);
 }
 
 /// AREF tied to a rail is a common external reference.

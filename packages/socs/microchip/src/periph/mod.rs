@@ -50,9 +50,6 @@ use crate::mux::{PadEdge, PinMux};
 use crate::regs::OwnedReg;
 use crate::{Level, PIN_QUEUE_CAP, PinDrive, PinOrigin, PinReport};
 
-/// GPIO edges still inside the current instruction, before they are stamped.
-pub(crate) const PENDING_PIN_CAP: usize = 8;
-
 /// Clock and `PRR` freeze shared by USART, SPI, TWI, and the ADC.
 ///
 /// Borrowed so the flags stay in the device's byte run. A stored struct pads
@@ -222,17 +219,14 @@ impl Ctx<'_> {
         origin: PinOrigin,
     ) {
         let Some(cycle) = cycle else {
-            if self.pending.len() < PENDING_PIN_CAP {
-                self.pending.push(PinReport {
-                    pin,
-                    level,
-                    drive,
-                    cycle: 0,
-                    origin,
-                });
-            } else {
-                *self.overflow = self.overflow.wrapping_add(1);
-            }
+            // Kept without a cap: the bus stamps and empties these as each instruction ends.
+            self.pending.push(PinReport {
+                pin,
+                level,
+                drive,
+                cycle: 0,
+                origin,
+            });
             return;
         };
         push_pin(
@@ -579,12 +573,17 @@ impl Device {
     /// A pad edge at `at`, before the synchronizer. The device applies its own delay.
     pub(crate) fn on_pad(&mut self, edge: PadEdge) -> Touch {
         let PadEdge { pin, level, at, .. } = edge;
+        if let Device::Twi(twi) = self {
+            return twi.on_pad(pin, edge.pad, at);
+        }
+        if !edge.digital {
+            return Touch::default();
+        }
         match self {
             Device::ExtInt(ext) => ext.on_pad(pin, level, at),
             Device::Timer(timer) => timer.on_pad(pin, level, at),
             Device::Usart(usart) => usart.on_pad(pin, level, at),
             Device::Spi(spi) => spi.on_pad(edge),
-            Device::Twi(twi) => twi.on_pad(pin, level, at),
             _ => Touch::default(),
         }
     }

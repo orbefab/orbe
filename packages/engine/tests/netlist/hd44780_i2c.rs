@@ -62,6 +62,9 @@ fn ratings_are_optional_and_validated_when_present() {
     let Model::Chip(Chip::Hd44780I2c(dev)) = &parsed.parts().next().unwrap().1.model else {
         panic!("u1 is an hd44780_i2c");
     };
+    assert!(dev.backlight_jumper);
+    assert_eq!(dev.input_threshold.low.si.get(), 0.3);
+    assert_eq!(dev.input_threshold.high.si.get(), 0.7);
     let ratings = dev.ratings.as_ref().unwrap();
     assert_eq!(ratings.rail_margin.as_ref().unwrap().si.get(), 0.5);
     assert_eq!(ratings.supply_voltage.as_ref().unwrap().si.get(), 7.0);

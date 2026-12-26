@@ -13,8 +13,8 @@
 # orbe-engine's `runner` on, a check that no Cargo.toml turns that gate on, and clippy on
 # orbe-model, orbe-scene, orbe-session and orbe-wasm for wasm32. `lint --no-rust` runs only the
 # steps before scripts/core-deps.sh: shellcheck, the main-baseline, check-lock, site-assemble,
-# next-version, release-checks, block-timing, ci-scope, check-stored-blocks, registry and ci-budget tests, the
-# wrangler lock check, the toolchain check, ruff, vulture and knip.
+# next-version, release-checks, block-timing, ci-scope, check-stored-blocks, registry and
+# ci-budget tests, the wrangler lock check, the toolchain check, ruff, vulture and knip.
 # `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
 # prints `rust=false` (including uncommitted and untracked edits), in which case it runs only
 # what `lint --no-rust` runs.
@@ -52,8 +52,10 @@
 # the wasm32-wasip1 target and that wasm-bindgen CLI.
 # Outside CI, each tier runs as a build job of the shared per-user check lock
 # (`scripts/check-lock.sh`), with 4 cargo jobs and 4 nextest threads unless the computer sets
-# another number of cores there, or `CARGO_BUILD_JOBS` or `NEXTEST_TEST_THREADS` is set. `viewer` and `web` hold no slot themselves. Each script they run
-# takes one to build and frees it before it drives a browser.
+# another number of cores there, or `CARGO_BUILD_JOBS` or `NEXTEST_TEST_THREADS` is set. The steps
+# of `lint` before scripts/core-deps.sh run first in `lint`, `fast` and `full`, as a light job, so
+# they hold no slot, and `lint --no-rust` takes none. `viewer` and `web` hold no slot themselves.
+# Each script they run takes one to build and frees it before it drives a browser.
 # Before a push, run `lint` and the tests of the crates you changed once. `fast`, `rust`, `web`
 # and `full` repeat what CI runs, so run them only to chase a CI failure or where CI cannot.
 # Run a single cargo or nextest command outside these tiers through `scripts/queue.sh`, which
@@ -80,23 +82,44 @@ rust_tests() {
   cargo nextest run --profile ci --locked "$@"
 }
 
-lint_tracked() {
-  local -a scripts py
+shellcheck_tracked() {
+  local -a scripts
   mapfile -t scripts < <(git ls-files --cached --others --exclude-standard '*.sh')
   if [[ ${#scripts[@]} -eq 0 ]]; then
     echo "scripts/check.sh: no shell script" >&2
-    exit 1
+    return 1
   fi
   shellcheck -x "${scripts[@]}"
-  scripts/main-baseline.test.sh
-  scripts/check-lock.test.sh
-  scripts/site-assemble.test.sh
-  scripts/next-version.test.sh
-  scripts/release-checks.test.sh
-  scripts/block-timing.test.sh
-  scripts/ci-scope.test.sh
-  scripts/check-stored-blocks.test.sh
-  scripts/registry.test.sh
+}
+
+# Runs shellcheck and the tests of the scripts side by side, since the tests mostly sleep. Each prints
+# its output whole, in the order below, and any failure fails the step once all have ended.
+script_checks() (
+  checks=(shellcheck_tracked)
+  for name in main-baseline check-lock site-assemble next-version release-checks block-timing \
+    ci-scope check-stored-blocks registry; do
+    checks+=("scripts/$name.test.sh")
+  done
+  logs=$(mktemp -d "${TMPDIR:-/tmp}/script-checks.XXXXXX")
+  trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$logs"' EXIT
+  for i in "${!checks[@]}"; do
+    ("${checks[$i]}" >"$logs/$i" 2>&1 && touch "$logs/$i.ok") &
+  done
+  wait
+  failed=0
+  for i in "${!checks[@]}"; do
+    cat "$logs/$i"
+    if [[ ! -e $logs/$i.ok ]]; then
+      echo "scripts/check.sh: ${checks[$i]} failed" >&2
+      failed=1
+    fi
+  done
+  exit "$failed"
+)
+
+lint_tracked() {
+  local -a py
+  script_checks
   node --test --test-reporter=dot scripts/ci-budget.test.mjs
   scripts/site-wrangler.sh check
   scripts/check-toolchains.sh
@@ -166,8 +189,7 @@ need_lint_tools() {
   [[ $missing -eq 0 ]] || exit 1
 }
 
-lint() {
-  lint_tracked
+lint_rust() {
   scripts/core-deps.sh
   cargo machete --skip-target-dir
   cargo fmt --all --check
@@ -233,14 +255,13 @@ rust_changed() {
 }
 
 fast_all() {
-  lint
+  lint_rust
   rust both
 }
 
 fast() {
   if ! rust_changed; then
     echo "scripts/check.sh: fast skipped Rust lint and tests (no change since origin/main reaches them; set ORBE_CHECK_ALL=1 to run all)"
-    lint_tracked
     return 0
   fi
   fast_all
@@ -373,7 +394,7 @@ shift
 partition=""
 crates=all
 pass=both
-lint_rust=1
+with_rust=1
 case "$cmd" in
   fast | full | web | viewer | engine-circuits | engine-wasm | engine-wasi)
     [[ $# -eq 0 ]] || usage
@@ -383,7 +404,7 @@ case "$cmd" in
       0) ;;
       1)
         [[ $1 == --no-rust ]] || usage
-        lint_rust=0
+        with_rust=0
         ;;
       *) usage ;;
     esac
@@ -431,12 +452,12 @@ take_lock() {
   [[ $pass == both ]] || label+=" --pass $pass"
   [[ $crates == all ]] || label+=" --crates $crates"
   [[ -z $partition ]] || label+=" --partition $partition"
-  [[ $lint_rust -eq 1 ]] || label+=" --no-rust"
+  [[ $with_rust -eq 1 ]] || label+=" --no-rust"
   check_lock "scripts/check.sh" "$label" build
 }
 # What is missing shows before the wait for a slot.
 case "$cmd" in
-  lint) need_lint_tools "$lint_rust" ;;
+  lint) need_lint_tools "$with_rust" ;;
   fast | full)
     if [[ $cmd == full ]] || rust_changed; then
       need_lint_tools 1 nextest
@@ -447,16 +468,23 @@ case "$cmd" in
   rust | engine-circuits) has_nextest || exit 1 ;;
   viewer | web) scripts/need-node-deps.sh scripts/check.sh ;;
 esac
-if [[ $cmd != viewer && $cmd != web ]]; then
+# The steps of lint before scripts/core-deps.sh compile nothing, so they run first, as a light job
+# that holds no build slot.
+case "$cmd" in
+  lint | fast | full)
+    check_lock "scripts/check.sh" "scripts/check.sh $cmd, the steps with no Rust" light
+    lint_tracked
+    check_lock_release
+    ;;
+esac
+if [[ $cmd != viewer && $cmd != web && $with_rust -eq 1 ]]; then
   take_lock
 fi
 
 case "$cmd" in
   lint)
-    if [[ $lint_rust -eq 1 ]]; then
-      lint
-    else
-      lint_tracked
+    if [[ $with_rust -eq 1 ]]; then
+      lint_rust
     fi
     ;;
   fast) fast ;;
