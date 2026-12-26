@@ -117,7 +117,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32, radio: bool) -> Chip {
             },
             fall: over_gnd(chip_pu, CHIP_PU_LOW_V),
             // Like a pad, it reads low while the chip has no supply.
-            gate: Some(over_gnd(vcc, SUPPLY_OFF_V)),
+            gate: Some(vec![over_gnd(vcc, SUPPLY_OFF_V)]),
             guaranteed: None,
         });
     }
