@@ -42,17 +42,22 @@ const RESET: Pad = Pad::Port(Port::C, 6);
 
 const VCC: usize = 6;
 const GND_8: usize = 7;
+const AREF: usize = 20;
 const GND_22: usize = 21;
 const _: () = assert!(matches!(PACKAGE[VCC], Pad::Vcc));
 const _: () = assert!(matches!(PACKAGE[GND_8], Pad::Gnd));
+const _: () = assert!(matches!(PACKAGE[AREF], Pad::Aref));
 const _: () = assert!(matches!(PACKAGE[GND_22], Pad::Agnd));
 
 /// The pin pairs the chip joins at DC, for `net.floating`, by package index: each port pin to
-/// VCC and to `GND_8` through its leakage, which every drive state stamps. The crystal pins,
-/// `AREF`, `ADC6` and `ADC7` join nothing. Neither does `AVCC`: every stage draws from VCC, and
+/// VCC and to `GND_8` through its leakage, which every drive state stamps, and `AREF` to `GND_8`
+/// through the reference input's 32 kohm (Table 29-15, RREF). Nothing stamps that one. The sheet
+/// asks for only a capacitor there while the chip makes its own reference (§24.5.2), so an open
+/// `AREF` is no fault until a conversion uses it, which `net.undriven` names. The crystal pins,
+/// `ADC6` and `ADC7` join nothing. Neither does `AVCC`: every stage draws from VCC, and
 /// `AVCC` is read only at a sample. Parse puts `GND_22` on `GND_8`'s net.
-pub(crate) const DC_PATHS: [(usize, usize); 42] = {
-    let mut paths = [(0, 0); 42];
+pub(crate) const DC_PATHS: [(usize, usize); 43] = {
+    let mut paths = [(AREF, GND_8); 43];
     let mut k = 0;
     while k < PORT_PINS.len() {
         let pin = PORT_PINS[k];

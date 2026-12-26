@@ -13,6 +13,7 @@
 mod check;
 mod decode;
 mod execute;
+mod keeps;
 mod pass;
 mod spin;
 

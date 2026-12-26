@@ -36,8 +36,8 @@ impl Cpu {
         self.bus.sample_due()
     }
 
-    /// The ADC channel the conversion under way is on. `None` for an internal input.
-    pub(crate) fn sampling(&self) -> Option<u8> {
+    /// What the conversion under way reads, as [`Bus::sampling`] gives it.
+    pub(crate) fn sampling(&self) -> u32 {
         self.bus.sampling()
     }
 

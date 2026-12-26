@@ -564,6 +564,13 @@ impl Cpu {
         self.bus.pin_read_at(pin)
     }
 
+    /// The pins [`Self::pin_read_at`] is asked of, one bit per pin id, every one until this says
+    /// so. A load of `PINx` that can tell nothing new of them is not looked at, so the answer for
+    /// any other pin may leave a read out.
+    pub fn ask_reads(&mut self, pins: u64) {
+        self.bus.ask_reads(pins);
+    }
+
     pub fn flash_word(&self, addr: u16) -> u16 {
         self.core.flash_word(addr)
     }
@@ -895,6 +902,7 @@ impl Cpu {
         let asks = self.bus.asks_for_samples();
         let pins = self.bus.pin_levels();
         let off_reads = self.bus.off_reads();
+        let asked = self.bus.asked_reads();
         let pads = self.bus.host_levels();
         let sent = self.bus.take_sent_across_reset();
         let i2c = self.bus.take_i2c_across_reset();
@@ -909,6 +917,7 @@ impl Cpu {
         self.bootloader = bootloader;
         self.started = started;
         self.bus.set_osc_hz(clock);
+        self.bus.ask_reads(asked);
         self.vcc_mv = vcc;
         self.bod_low = bod_low;
         self.bod_waits = bod_waits;

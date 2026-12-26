@@ -1,6 +1,6 @@
 // The model is atmega328p-tqfp32's, the engine's ATmega328P values. A test keeps the two equal.
 {
-  "format": 14, "part": "atmega328p-dip28", "version": "0.2.7", "title": "ATmega328P, PDIP-28", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "atmega328p-dip28", "version": "0.2.8", "title": "ATmega328P, PDIP-28", "license": "MIT OR Apache-2.0",
   "summary": "ATmega328P-PU in a 300 mil PDIP-28: an 8-bit AVR microcontroller with 32 KB of flash. The notch marks the lead-1 end.",
   "tags": ["microcontroller", "avr", "dip"],
   "docs": {
@@ -73,6 +73,8 @@
     },
   },
   "marks": [{ "what": "notch", "toward": [-1, 0, 0] }],
+  // A chip on its own clock leaves its crystal pins unwired.
+  "open": ["PB6", "PB7"],
   "not_simulated": [
     { "what": "output saturation", "why": "A real pin driver saturates at high current, and the simulated pin stays a 25 ohm resistance, so a shorted pin reads about twice a real pin's current." },
     { "what": "clamp diodes", "why": "A real pin's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },

@@ -662,6 +662,10 @@ impl Mcu {
         each!(self, host => host.mcu.read(output))
     }
 
+    pub(crate) fn reads_asked(&mut self, outputs: &[usize]) {
+        each!(self, host => host.mcu.reads_asked(outputs))
+    }
+
     /// Whether it has a radio, which makes it a station on the air.
     pub(crate) fn radio(&self) -> bool {
         each!(self, host => host.mcu.radio())

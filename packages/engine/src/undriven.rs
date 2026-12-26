@@ -97,9 +97,10 @@ struct Bit {
     stretch: Stretch,
 }
 
-/// An analog pin an MCU measures.
+/// An analog pin an MCU measures, or measures against.
 #[derive(Clone)]
 struct Analog {
+    rule: UndrivenRule,
     net: usize,
     active: usize,
     sample: usize,
@@ -239,6 +240,10 @@ impl Undriven {
                     };
                     if let Some(net) = watch(net, None) {
                         undriven.analog.push(Analog {
+                            rule: match model.pin_names()[k] {
+                                "AREF" => UndrivenRule::AnalogReference,
+                                _ => UndrivenRule::AnalogRead,
+                            },
                             net,
                             active,
                             sample,
@@ -344,7 +349,7 @@ impl Undriven {
             let analog = self.analog.remove(n);
             self.found
                 .push(Diagnostic::NetUndriven(Box::new(UndrivenNet {
-                    rule: UndrivenRule::AnalogRead,
+                    rule: analog.rule,
                     pin: analog.pin,
                     net: named(step.now.netlist, nets[analog.net].net),
                     at: step.now.at,

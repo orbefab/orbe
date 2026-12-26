@@ -71,7 +71,7 @@ arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/fade
 - `orbe open` starts a fresh chip with EEPROM erased to 0xFF, while a reset or power cut inside a session keeps EEPROM.
 - D0 to D13 and A0 to A5 take `INPUT`, `INPUT_PULLUP` and `OUTPUT`. ADC6 and ADC7 are analog only, as A6 and A7 on a board that brings them out.
 - These run. The 10-bit ADC, with the temperature sensor as channel 8. PWM on D3, D5, D6, D9, D10 and D11. I2C master on A4 (SDA) and A5 (SCL). SPI on D10 to D13. UART0 on D0 and D1. INT0 on D2, INT1 on D3, and a pin change interrupt on D0 to D13 and A0 to A5.
-- An undriven input keeps its last level. Once the sketch reads it floating, `step` warns `chip.floating_input` and names the pin. `digitalRead` loads the whole port, so another `INPUT` pin on that port warns too when a part is on it and nothing holds it.
+- An undriven input keeps its last level. Once the sketch reads it floating, `step` warns `chip.floating_input` and names the pin. A sketch that takes in a whole port, such as `byte b = PIND;`, reads every `INPUT` pin on it.
 - After `Serial.begin(115200)` and `Serial.println("ready")`, `expect serial contains "ready"` passes. Each byte arrives when its stop bit ends. `Serial.read()` never gets a byte.
 - A pin is rated 40 mA, and VCC and GND 200 mA, each as a 10 ms RMS. The output stage is about 25 ohm from its rail, so a pin's voltage droops past 20 mA.
 - `SPI.transfer` returns what MISO (D12) reads. GND returns 0, 5V returns 255, and MOSI (D11) returns the byte sent.
