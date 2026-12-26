@@ -355,7 +355,7 @@ impl Live {
         self.reply(Data::None, Some(error))
     }
 
-    /// A reply that carries what the session's process did for its client, such as `show`'s
+    /// A reply that carries what the session's process did for its client, such as a viewer's
     /// address, with the session's time and state.
     pub fn report(&self, data: Data) -> Reply {
         self.reply(data, None)
@@ -737,13 +737,13 @@ fn faulted(fault: Option<&EngineDiagnostic>, refs: &RefMap) -> Error {
     let hint = if radio {
         "the sketch started the radio and the scene has no `network`. for Wi-Fi, add `network` to scene.jsonc, as `orbe skills get wifi` shows. Bluetooth is not simulated"
     } else {
-        "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again"
+        "run `get` to see the diagnostics, fix the scene or firmware, then `open` again"
     };
     if !radio && fault.map(EngineDiagnostic::group) == Some(Group::OrbeLimit) {
         return Error::new(
             Code::Stopped,
             format!("the simulation stopped at {code}, which orbe cannot run"),
-            "run `snapshot` to see what orbe does not run; the build may still be right, so check that part on the bench",
+            "run `get` to see what orbe does not run; the build may still be right, so check that part on the bench",
         );
     }
     Error::new(

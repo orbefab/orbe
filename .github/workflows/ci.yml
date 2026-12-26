@@ -266,18 +266,18 @@ jobs:
         run: scripts/check-viewer.sh
 
       - name: Build orbe
-        run: cargo build -p orbe --locked
+        run: cargo build -p orbe -p orbe-registry --locked
 
       - name: Write the registries
         run: |
           pids=()
           if [[ $VIEWER == true ]]; then
-            target/debug/orbe registry build . .scratch/wasm/registry >/dev/null &
+            target/debug/registry . .scratch/wasm/registry >/dev/null &
             pids+=($!)
           fi
           if [[ $SITE == true ]]; then
             version=$(target/debug/orbe --version)
-            scripts/registry.sh --version "${version#orbe }" target/debug/orbe .scratch/site-registry &
+            scripts/registry.sh --version "${version#orbe }" .scratch/site-registry &
             pids+=($!)
           fi
           for pid in "${pids[@]}"; do wait "$pid"; done

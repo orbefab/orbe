@@ -188,7 +188,7 @@ export type Command =
   /** Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
    * --json` prints. */
   | { readonly cmd: "get"; readonly ref: Ref }
-  /** The session's parts, serial and diagnostics now, as `orbe snapshot --json` prints them. */
+  /** The session's parts, serial and diagnostics now, as `orbe get --json` prints them. */
   | { readonly cmd: "snapshot" };
 
 /** A command as the viewer sends it on a session's WebSocket. `id` is the viewer's own and comes
@@ -201,7 +201,7 @@ export type CommandMessage = Command & {
 export interface FrameMessage {
   /** How many diagnostics the session has, warnings and the fault. */
   readonly diagnostics: number;
-  /** The diagnostic that faulted the session, as `orbe snapshot` prints it, such as
+  /** The diagnostic that faulted the session, as `orbe get` prints it, such as
    * `error[solver.convergence] Newton did not converge ...`, then the `hint:` line a refused
    * command prints. Absent unless `state` is `faulted`. */
   readonly fault?: string;

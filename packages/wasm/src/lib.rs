@@ -1,5 +1,5 @@
 //! A Block's live session for a browser Worker, through `wasm-bindgen`. It runs the scene reader
-//! and the session `orbe` runs, and speaks to its viewer in the messages `orbe show`'s WebSocket
+//! and the session `orbe` runs, and speaks to its viewer in the messages a live session's WebSocket
 //! carries. It reads no clock: the Worker says how much wall time passed at each `play` tick.
 //! `docs/wasm.md` is the guide.
 

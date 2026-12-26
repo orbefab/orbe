@@ -6,6 +6,11 @@
 // bytes, and the Block page refused them. A path with @ is fetched already percent-encoded, so
 // the asset server's 307 to %40 never happens.
 const IMMUTABLE = /^\/orbe\/r\/files\/[0-9a-f]{64}$/;
+// A hash has no extension, so the asset server gives these files no type, and Cloudflare compresses
+// an answer only when its type is on a list. No type for a 3D model is on it, and this one is. Most
+// of the files are text. The rest are read as bytes by their readers, and nosniff keeps a browser
+// from guessing another type. https://developers.cloudflare.com/speed/optimization/content/compression/
+const FILE_TYPE = "text/plain";
 
 // Each /orbe/r/ request writes one data point to REGISTRY_COUNT, the Analytics Engine dataset
 // wrangler.jsonc binds. Its index is the kind. Its blobs are the path kind, the record name, the
@@ -106,6 +111,7 @@ export default {
     if (response.status !== 200 || !IMMUTABLE.test(url.pathname)) return response;
     const headers = new Headers(response.headers);
     headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    headers.set("Content-Type", FILE_TYPE);
     return new Response(response.body, { status: 200, headers });
   },
 };

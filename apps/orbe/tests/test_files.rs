@@ -549,7 +549,7 @@ fn a_utf8_byte_order_mark_on_a_scene_or_a_test_is_accepted() {
     let check = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
     assert!(
-        check.stdout.starts_with("scene.jsonc: ok"),
+        check.stdout.contains("\nscene.jsonc: ok"),
         "{}",
         check.stdout
     );

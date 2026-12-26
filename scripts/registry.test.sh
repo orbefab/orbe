@@ -2,8 +2,8 @@
 # Proves which stored catalog scripts/registry.sh builds a release on. A release from 1.0.0 on
 # starts the catalog again in place of building on one of a release before 1.0.0, whichever way the
 # catalog came, and builds on any later one. It fails on a catalog that does not tell. It runs the
-# script in a small repo, with a stand-in cargo, curl and orbe, and a stand-in publish that prints
-# what it was given. The cases run at the same time.
+# script in a small repo, with a stand-in cargo and curl, and a stand-in for the tool it builds, which
+# prints what it was given. The cases run at the same time.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset ORBE_STORED_CATALOG
@@ -38,8 +38,7 @@ else
   printf 404
 fi
 STUB
-printf '#!/usr/bin/env bash\n' >"$work/orbe"
-cat >"$work/target/debug/publish" <<'STUB'
+cat >"$work/target/debug/registry" <<'STUB'
 #!/usr/bin/env bash
 on="nothing stored"
 while [[ $# -gt 0 ]]; do
@@ -51,7 +50,7 @@ while [[ $# -gt 0 ]]; do
 done
 echo "published $version on $on"
 STUB
-chmod +x "$work/bin/cargo" "$work/bin/curl" "$work/orbe" "$work/target/debug/publish"
+chmod +x "$work/bin/cargo" "$work/bin/curl" "$work/target/debug/registry"
 
 # catalog <name> <orbe>...: a stored catalog with a row for each orbe, `-` for a row that names none.
 catalog() {
@@ -86,7 +85,7 @@ expect() {
     env+=("$1")
     shift
   done
-  out=$(env "${env[@]}" PATH="$work/bin:$PATH" "$repo/scripts/registry.sh" "$@" "$work/orbe" "$work/out" 2>&1) || code=$?
+  out=$(env "${env[@]}" PATH="$work/bin:$PATH" "$repo/scripts/registry.sh" "$@" "$work/out" 2>&1) || code=$?
   [[ $code == "$want" && $out == *"$text"* ]] || {
     echo "scripts/registry.test.sh: ${env[*]} $*: exit $code, not $want with \"$text\": $out" >&2
     return 1

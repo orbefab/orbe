@@ -39,7 +39,7 @@ pub enum Group {
     Solver,
     /// The netlist is not one this engine runs, so the run never starts.
     Input,
-    /// A layout rule only `orbe lint` reports. No verdict reads it.
+    /// A layout rule only `orbe check` reports. No verdict reads it.
     Lint,
 }
 
@@ -1232,8 +1232,8 @@ pub enum Diagnostic {
     /// `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like
     /// `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always
     /// `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws
-    /// nothing and runs none of its firmware. `orbe check` and `orbe lint` print the same condition
-    /// with the scene's names and a hint that lists the inputs that would feed the chip.
+    /// nothing and runs none of its firmware. `orbe check` prints the same condition with the
+    /// scene's names and a hint that lists the inputs that would feed the chip.
     NoSupply { part: Ref, pins: Vec<&'static str> },
     /// A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
     ///
@@ -1964,11 +1964,16 @@ pub enum Diagnostic {
     ///   `SCLK_ACTIVE` clear, or copied a timing whose SDA hold is at least the SCL low period or
     ///   whose SDA sample is at least `I2C_SCL_HIGH_PERIOD`. `I2C_CLK_EN` is kept and is not this
     ///   `clock_off`.
-    /// - `rc_fast_clock`, `fractional_divider`, `nonfifo`, `fsm_reset`, `clear_bus`, `power_down`
+    /// - `rc_fast_clock`, `fractional_divider`, `nonfifo`, `fsm_reset`, `power_down`
     ///   and `int_ena`, with `peripheral` `I2C0` or `I2C1`: the store set `SCLK_SEL`, a nonzero
-    ///   `SCLK_DIV_A` or `SCLK_DIV_B`, `NONFIFO_EN`, `FSM_RST`, `SCL_RST_SLV_EN`, `SCL_PD_EN` or
+    ///   `SCLK_DIV_A` or `SCLK_DIV_B`, `NONFIFO_EN`, `FSM_RST`, `SCL_PD_EN` or
     ///   `SDA_PD_EN`, or an `INT_ENA` bit outside the NACK, timeout, transfer-complete,
     ///   arbitration-lost and end-detect bits.
+    /// - `clear_bus`, with `peripheral` `I2C0` or `I2C1`: `I2C_CONF_UPGATE` took
+    ///   `SCL_RST_SLV_EN` while a transfer ran or an END held the bus. The pulses of a bus clear
+    ///   need an idle master, as [esp32s3.md](esp32s3.md#the-i2c-bus-clear) says. A port that
+    ///   `I2C_TRANS_START` would refuse with `slave_mode`, `push_pull`, `not_routed` or
+    ///   `clock_off` refuses them by that name.
     /// - `opcode`, with `peripheral` `I2C0` or `I2C1`: a command is op 0, 5 or 7, or a read or a
     ///   write whose byte count is 0, or the first command on a bus no END holds is neither a
     ///   repeated START nor a STOP.
@@ -1985,11 +1990,17 @@ pub enum Diagnostic {
     /// - `glitch`, with `peripheral` `I2C0` or `I2C1`: with the filter on, SCL or SDA held a level
     ///   for fewer sclk cycles than its threshold while a transfer ran.
     /// - `reset_while_sending`, with `peripheral` `I2C0` or `I2C1`: a gate store cleared that
-    ///   port's clock bit or set its reset bit while a transfer ran.
+    ///   port's clock bit while a transfer ran.
     /// - `records_clock`, with `peripheral` `TWI`, `I2C0` or `I2C1`: a transfer on a bus that runs
     ///   as records started with an `SCL` low no longer than the 300 ns a target holds `SDA` after
     ///   `SCL` falls, a clock past about 1.6 MHz, whose edges break the target's hold, as
     ///   [avr.md](avr.md#i2c-records) says.
+    /// - `records_reset`, with `peripheral` `I2C0` or `I2C1`: on a bus that runs as records, a
+    ///   store set the port's reset bit, or took `SCL_RST_SLV_EN` clear, with `SCL` low and a
+    ///   target about to move `SDA` for that low, which it does 300 ns after `SCL` falls.
+    /// - `records_pins`, with `peripheral` `I2C0` or `I2C1`: a transfer on a bus that runs as
+    ///   records was cut off with a target inside it, and a store then took a pin from the port, as
+    ///   `Wire.end()` does, while the target held `SDA` low, or drove one low by hand.
     /// - `records_pin_change`, with `peripheral` `TWI`: a transfer on a bus that runs as records
     ///   started while a pin-change interrupt watched `SCL` or `SDA`, which do not move.
     /// - `records_latch`, with `peripheral` `SPI`: a store moved a latch pin of a bus of shift
@@ -3026,7 +3037,7 @@ pub enum Diagnostic {
     /// the part's `ratings.temperature`. `peak` is the level farthest outside the range, and
     /// `peak_ps` when the world reached it. `over_ps` is `null` for an operating point and sums the
     /// time outside through the last accepted step, every visit merged into one warning per part.
-    /// `over_ratings` sums it through its probe, so a live session's `snapshot` counts the time up
+    /// `over_ratings` sums it through its probe, so a live session's `get` counts the time up
     /// to `now`.
     ///
     /// The world's temperature is a schedule of levels, so the check reads the schedule, not a row:
@@ -4900,6 +4911,12 @@ impl Diagnostic {
                     (_, Setting::Register("records_clock")) => format!(
                         "started a transfer on {peripheral} whose SCL low is no longer than the 300 ns an I2C target holds SDA after SCL falls, a clock past about 1.6 MHz,"
                     ),
+                    (_, Setting::Register("records_reset")) => format!(
+                        "cut a transfer on {peripheral} off within the 300 ns an I2C target takes to move SDA after SCL falls"
+                    ),
+                    (_, Setting::Register("records_pins")) => format!(
+                        "took the pins of {peripheral} from it while an I2C target was in the middle of a transfer that was cut off"
+                    ),
                     (_, Setting::Register("records_pin_change")) => format!(
                         "started a transfer on {peripheral} with a pin change interrupt on SCL or SDA"
                     ),
@@ -4938,6 +4955,12 @@ impl Diagnostic {
                     }
                     (_, Setting::Register("records_clock")) => {
                         "which the model does not run, since the bus runs as records and a target breaks its hold at this clock; set the bus clock to 1 MHz or slower, such as Wire.setClock(1000000)"
+                    }
+                    (_, Setting::Register("records_reset")) => {
+                        "which the model does not run, since the bus runs as records and what the target makes of SCL and SDA rising together depends on how fast each rises; give the transfer time to finish, such as with a longer Wire.setTimeOut"
+                    }
+                    (_, Setting::Register("records_pins")) => {
+                        "which the model does not run, since the bus runs as records and plain pins do not show what the target does or reach it; give the transfer time to finish, such as with a longer Wire.setTimeOut"
                     }
                     (_, Setting::Register("records_pin_change")) => {
                         "which the model does not run, since the bus runs as records and its pins do not move; clear PCINT12 and PCINT13 in PCMSK1 while the TWI runs, and watch the bus through Wire instead"

@@ -59,6 +59,8 @@ impl Runtime {
             .args(args)
             .current_dir(cwd)
             .env("XDG_RUNTIME_DIR", self.dir.path())
+            // A folder with no page, so no reply ends with an address, whatever page is built in.
+            .env("ORBE_VIEWER_DIR", self.dir.path())
             .env_remove("ORBE_SESSION")
             .env_remove("ORBE_TEST_IDLE_TIMEOUT")
             .env_remove("ORBE_TEST_LEFT_TIMEOUT")

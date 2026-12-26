@@ -10,7 +10,7 @@
 # Usage: scripts/check-speed.sh [--profile BLOCK] [PKG_DIR REGISTRY_DIR]
 #
 # With no directories it builds the package with scripts/wasm.sh and the registry with
-# `orbe registry build` under .scratch/speed, and removes them after. Directories that
+# orbe-registry's tool under .scratch/speed, and removes them after. Directories that
 # scripts/check-wasm.sh kept can be passed instead. `--profile BLOCK` instead records a CPU profile of one run
 # of BLOCK on the main thread at 4x and prints the functions with the most self time.
 #
@@ -50,10 +50,10 @@ case $# in
     (
       check_lock "scripts/check-speed.sh" "scripts/check-speed.sh build" build
       scripts/wasm.sh "$scratch/pkg" >/dev/null
-      cargo build -q -p orbe --locked
+      cargo build -q -p orbe-registry --locked
       target=$(cargo metadata --format-version 1 --no-deps |
         sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-      "$target/debug/orbe" registry build . "$scratch/registry" >/dev/null
+      "$target/debug/registry" . "$scratch/registry" >/dev/null
     )
     pkg=$scratch/pkg
     registry=$scratch/registry

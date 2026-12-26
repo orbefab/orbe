@@ -3,20 +3,19 @@
 # archive scripts/release-build.sh wrote. An archive is checked against the
 # sha256 file beside it, then unpacked. `sh scripts/install.sh --tarball`
 # installs that archive into the temp folder. The part install reads a registry
-# this script builds from this repo with that `orbe`, so the script still
-# downloads nothing from the network. A checksum
+# this script builds from this repo, so it downloads no part. A checksum
 # that does not match is refused, and the installed `orbe --version` must be
 # the version in the archive name. The commands then run on that installed
 # binary. They run in an empty temp folder, and the script stops at the first
 # one that fails. It removes that folder when it exits.
 #
 # The same script runs on Linux and on macOS. It uses mktemp with a template,
-# and sha256sum or shasum -a 256. It needs bash and curl. wget can fetch the
+# and sha256sum or shasum -a 256. It needs bash, curl and cargo. wget can fetch the
 # page when curl is absent, and the session check still needs curl.
 #
 # Usage: scripts/check-release.sh <orbe-or-archive>
 #
-# `show --no-browser` prints the page URL and opens no browser. The script
+# `open` prints the page URL and opens no browser. The script
 # fetches that page and the script it names. The token in the URL's fragment
 # is the session: the viewer opens ws://<host>/session?t=<token>, then loads
 # each part model from /parts/<id>/<id>.glb. The script checks that upgrade,
@@ -504,16 +503,14 @@ mkdir -p "$project"
 registry=$work/registry
 mkdir -p "$registry"
 repo=$(cd "$scripts_dir/.." && pwd)
-echo "scripts/check-release.sh: registry build  [$registry]" >&2
-"$orbe_bin" registry build "$repo" "$registry"
+echo "scripts/check-release.sh: build the registry  [$registry]" >&2
+cargo run -q --locked --manifest-path "$repo/Cargo.toml" -p orbe-registry --bin registry "$repo" "$registry"
 export ORBE_REGISTRY="file://${registry}/{name}.json"
 
 # Downloads the Block's part files from that registry, including each model.
 run_in 60 "$orbe_bin" add nano-button-led
-# Reads the scene and every part it names.
+# Reads the scene and every part it names, then prints its warnings.
 run_in 30 "$orbe_bin" check scene.jsonc
-# The same read, then the warning pass.
-run_in 20 "$orbe_bin" lint scene.jsonc
 # Opens a session and steps the Nano across the button press and release.
 run_in 30 "$orbe_bin" test
 
@@ -550,12 +547,8 @@ case $opened in
   opened\ *) ;;
   *) fail "orbe open did not open the scene: $opened" ;;
 esac
-# Prints the page URL once the listener is bound. It does not wait for a browser.
-capture_in 15 "$orbe_bin" show --no-browser
-shown=$cmd_out
-printf '%s\n' "$shown"
-url=$(printf '%s\n' "$shown" | awk 'match($0, /http:\/\/127\.0\.0\.1:[0-9]+\/#t=[0-9a-f]+/) { print substr($0, RSTART, RLENGTH); exit }')
-[[ -n $url ]] || fail "orbe show --no-browser printed no page URL: $shown"
+url=$(printf '%s\n' "$opened" | awk 'match($0, /http:\/\/127\.0\.0\.1:[0-9]+\/#t=[0-9a-f]+/) { print substr($0, RSTART, RLENGTH); exit }')
+[[ -n $url ]] || fail "orbe open printed no page URL: $opened"
 origin=${url%%#*}
 origin=${origin%/}
 page=$origin/

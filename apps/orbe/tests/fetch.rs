@@ -584,15 +584,7 @@ fn listings_of_a_catalog_only_a_newer_orbe_reads_say_to_update() {
     );
     assert!(text.ends_with(UPDATE_HINT), "{text}");
 
-    let text = ok(&["blocks"]);
-    assert!(text.contains(" Blocks need a newer orbe\n"), "{text}");
-    assert!(text.ends_with(UPDATE_HINT), "{text}");
-
-    for args in [
-        &["search", "--json"][..],
-        &["search", "--json", "led"],
-        &["blocks", "--json"],
-    ] {
+    for args in [&["search", "--json"][..], &["search", "--json", "led"]] {
         let json: Value = serde_json::from_str(&ok(args)).unwrap();
         let newer = &json["data"]["needs_newer_orbe"];
         assert!(newer["count"].as_u64().unwrap() > 0, "{args:?}: {json}");
@@ -632,16 +624,6 @@ fn a_listing_keeps_what_this_orbe_reads_and_counts_the_rest() {
     assert_eq!(json["data"]["needs_newer_orbe"]["count"], 1, "{json}");
     assert!(
         json["data"]["groups"].as_array().unwrap().len() > 1,
-        "{json}"
-    );
-
-    // Blocks all read, so the Block list says nothing more.
-    let (code, stdout, stderr) = run(project.path(), &["blocks", "--json"], &registry);
-    assert_eq!(code, 0, "{stdout}{stderr}");
-    let json: Value = serde_json::from_str(&stdout).unwrap();
-    assert!(json["data"].get("needs_newer_orbe").is_none(), "{json}");
-    assert!(
-        !json["data"]["blocks"].as_array().unwrap().is_empty(),
         "{json}"
     );
 }
@@ -2472,7 +2454,6 @@ fn an_index_that_writes_a_key_twice_is_refused_and_never_printed() {
             &["search", "led"][..],
             &["part", "led-5mm"],
             &["add", "led-5mm"],
-            &["blocks"],
         ] {
             let (code, stdout, stderr) = run_on(project.path(), args, &reg);
             assert_eq!(code, 1, "{args:?}: {stdout}{stderr}");

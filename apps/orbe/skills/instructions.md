@@ -1,13 +1,13 @@
 # orbe: build instructions
 
-`orbe facts` gives the facts, `orbe draw` the pictures, and `orbe pack` one file to open, print or send. You decide the steps, their order and the words. Run `orbe test` first, so the facts open with the build's verdict.
+`orbe sheet` gives the facts, `orbe draw` the pictures, and `orbe pack` one file to open, print or send. You decide the steps, their order and the words. Run `orbe test` first, so the sheet opens with the build's verdict.
 
 ## Facts
 
-Copy every hole from `orbe facts`, never from memory or from `scene.jsonc`. `orbe facts --out facts.txt` writes them whole.
+Copy every hole from `orbe sheet --only wiring`, never from memory or from `scene.jsonc`. `--out wiring.md` writes them whole.
 
 ```console
-$ orbe facts
+$ orbe sheet --only wiring
 ...
   bottom + rail: nano.5V, used at columns 11 to 20
 ...
@@ -57,4 +57,4 @@ What helps a person build it right the first time:
 - Say which metal tabs are live, and pass on each note under `Look at the real part`.
 - Keep it short. Leave out anything the reader does not need to build, test or use the project.
 
-`orbe pack` does not check your words. Compare the page with `orbe facts` once more, leg by leg and wire by wire. Then look at the packed file about 390 pixels wide, and printed to PDF.
+`orbe pack` does not check your words. Compare the page with `orbe sheet --only wiring` once more, leg by leg and wire by wire. Then look at the packed file about 390 pixels wide, and printed to PDF.

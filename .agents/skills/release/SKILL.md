@@ -155,3 +155,5 @@ curl -fsSL https://orbefab.com/orbe/install.sh | sh -s -- --dir "$dir"
 mkdir "$dir/project" && cd "$dir/project"
 "$dir/orbe" add <new Block> && "$dir/orbe" test
 ```
+
+13. Change the orbe version in [docs/ci.md](../../../docs/ci.md) to `X.Y.Z` and merge that. The guide installs a fixed version, so it can only name this one once it is published. Step 12's test run prints the version line for the guide's two samples.
