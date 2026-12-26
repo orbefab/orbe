@@ -20,8 +20,9 @@ const AWAY_PX = [30, 52, 80];
 const WAYS = 12;
 /** Anything this much nearer to the eye hides a place on a wire, in mm. */
 const HIDES_MM = 2.4;
-/** The time one frame may spend on finding out which places show, in ms. */
-const LOOK_FOR_MS = 1.5;
+/** How often one place is checked for whether it shows, in ms. A ray through every mesh is the
+ * dearest thing here. */
+const LOOK_MS = 40;
 /** Room between a number and the picture's edge, in px. */
 const EDGE_PX = 8;
 
@@ -73,6 +74,7 @@ export class Numbers {
   private shown: Shown[] = [];
   private thought = -Infinity;
   private next = 0;
+  private looked = -Infinity;
   private walls: Box[] = [];
 
   constructor(
@@ -129,15 +131,14 @@ export class Numbers {
     }
   }
 
-  /** Finds out which places show, a few each frame. */
+  /** Finds out whether the next place shows. */
   private look(camera: Camera, solids: readonly Object3D[]): void {
-    const until = performance.now() + LOOK_FOR_MS;
-    for (let k = 0; k < this.places.length; k += 1) {
-      const place = this.places[this.next % this.places.length] as Place;
-      this.next += 1;
-      place.hidden = hiddenAt(place.at, camera, solids);
-      if (performance.now() > until) return;
-    }
+    const now = performance.now();
+    if (now < this.looked + LOOK_MS || this.places.length === 0) return;
+    this.looked = now;
+    const place = this.places[this.next % this.places.length] as Place;
+    this.next += 1;
+    place.hidden = hiddenAt(place.at, camera, solids);
   }
 
   private think(nodes: readonly (NumberNode | null)[], flows: Flows, px: (point: Vector3) => [number, number], size: { readonly width: number; readonly height: number }, canvas: HTMLElement): void {

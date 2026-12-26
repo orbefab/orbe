@@ -98,12 +98,15 @@ export function CurrentLayer({
     },
     [shared],
   );
+  const still = useMemo(lessMotion, []);
+  // Light that stands still hardly says its way, so each drop then has an arrow at its front.
+  const pointed = style === "arrows" || (style === "light" && still);
   const parts = useMemo(() => {
     if (course === null || shared === null) return null;
     const { tube, dims, gap } = STYLES[style];
     const arrows = course.paths.reduce((sum, path) => sum + Math.ceil(path.length / gap) + 2, 0);
-    return { tubes: tubePasses(shared.geometry, shared.flow, tube), veil: veilOf(colour, dims), arrows: new Solids("arrow", style === "arrows" ? arrows : 0), dots: new Solids("dot", course.lines.length * 3) };
-  }, [colour, course, shared, style]);
+    return { tubes: tubePasses(shared.geometry, shared.flow, tube), veil: veilOf(colour, dims), arrows: new Solids("arrow", pointed ? arrows : 0), dots: new Solids("dot", course.lines.length * 3) };
+  }, [colour, course, pointed, shared, style]);
   useEffect(
     () => () => {
       if (parts === null) return;
@@ -121,7 +124,6 @@ export function CurrentLayer({
     const tops = scene.built.instances.filter(({ path }) => !path.includes("."));
     return new Numbers(course, flows.links, scene.built.boxes.slice(0, scene.built.boxes.length - scene.built.wires.length), new Set(tops.flatMap(({ path }, k) => (refs.has(`@${path}`) ? [k] : []))));
   }, [course, scene]);
-  const still = useMemo(lessMotion, []);
   const pointer = useMemo(() => ({ x: 0, y: 0, on: false, moved: false, finger: false, link: -1, until: 0, looked: 0 }), []);
 
   useEffect(() => {
@@ -158,8 +160,8 @@ export function CurrentLayer({
     parts.arrows.start();
     parts.dots.start();
     for (const [p, path] of course.paths.entries()) {
-      // A whole number of arrows, so a short path has one too.
-      const gap = style === "arrows" ? path.length / Math.max(1, Math.round(path.length / room)) : room;
+      // A whole number of arrows or drops, so a short path has one too.
+      const gap = style === "arrows" || style === "light" ? path.length / Math.max(1, Math.round(path.length / room)) : room;
       // The whole path is one current, so its first link that has one moves all of it.
       const lead = path.steps.find(({ link }) => ["flows", "bursts"].includes(flows.state(link)));
       const goes = lead === undefined ? 1 : (flows.mean[lead.link] as number) > 0 === lead.ahead ? 1 : -1;
@@ -187,7 +189,7 @@ export function CurrentLayer({
           }
           continue;
         }
-        if (style !== "arrows" || !flowing) continue;
+        if (!pointed || !flowing) continue;
         // `run` is how far the arrow is from where the current enters the path.
         const start = goes > 0 ? from : path.length - from - line.length;
         for (let n = Math.ceil((start - phase) / gap); n * gap + phase < start + line.length; n += 1) {
