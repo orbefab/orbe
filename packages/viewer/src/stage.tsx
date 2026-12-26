@@ -142,7 +142,7 @@ export function StageLights({ built, on, shade }: { built: Pick<DrawnScene, "box
 
 const FLOOR = {
   pars: `
-uniform vec3 uBack; uniform vec3 uMat; uniform vec3 uLine; uniform vec4 uSheet; uniform vec4 uCell; uniform vec4 uWide; uniform vec3 uFar; uniform sampler2D uPrint;
+uniform vec3 uBack; uniform vec3 uMat; uniform vec3 uLine; uniform vec4 uSheet; uniform vec4 uCell; uniform vec4 uWide; uniform vec4 uFar; uniform sampler2D uPrint;
 float line(vec2 p, float cell, float wide) {
   vec2 g = abs(fract(p / cell - 0.5) - 0.5) * cell; vec2 px = fwidth(p);
   vec2 on = (1.0 - smoothstep(vec2(wide * 0.5), vec2(wide * 0.5) + px, g)) * clamp(wide / px, 0.0, 1.0);
@@ -157,13 +157,16 @@ float wood(vec2 p) {
 vec2 at = vShadeAt.xz; vec2 from = abs(at - uSheet.xy) - uSheet.zw + uCell.z; float px = fwidth(at.x) + fwidth(at.y);
 float edge = length(max(from, 0.0)) + min(max(from.x, from.y), 0.0) - uCell.z;
 float mat_ = uCell.w * (1.0 - smoothstep(-0.5 * px, 0.5 * px, edge));
-diffuseColor.rgb *= 1.0 + uFar.z * 0.13 * wood(at);
+if (uFar.z > 0.0 && mat_ < 1.0) diffuseColor.rgb *= 1.0 + uFar.z * 0.13 * wood(at);
 diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.5 * uCell.w * smoothstep(6.0, 0.0, edge)), uMat, mat_);
-vec2 grid = at - uSheet.xy + uSheet.zw; float inner = edge + max(uCell.z * 0.5, 2.5);
+vec2 grid = at - uSheet.xy + uSheet.zw;
+if (uWide.x > 0.0) {
+float inner = edge + max(uCell.z * 0.5, 2.5);
 float lines = max(line(grid, uCell.x, uWide.x) * uWide.y, line(grid, uCell.x * uCell.y, uWide.z) * uWide.w) * mix(1.0, step(inner, 0.0), uCell.w);
 lines = max(lines, uCell.w * uWide.w * (1.0 - smoothstep(uWide.z * 0.5, uWide.z * 0.5 + px, abs(inner))));
 diffuseColor.rgb = mix(diffuseColor.rgb, uLine, lines);
-vec4 print = texture2D(uPrint, grid / (2.0 * uSheet.zw)); diffuseColor.rgb = mix(diffuseColor.rgb, print.rgb, print.a * mat_);`,
+}
+if (uFar.w > 0.0) { vec4 print = texture2D(uPrint, grid / (2.0 * uSheet.zw)); diffuseColor.rgb = mix(diffuseColor.rgb, print.rgb, print.a * mat_); }`,
   // It ends in the colour behind it, so the floor has no edge.
   last: "float away = length(at - uSheet.xy) / uFar.x; outgoingLight = mix(uBack, outgoingLight, exp(-uFar.y * away * away));",
 };
@@ -211,8 +214,8 @@ export function StageFloor({ boxes, on, shade }: { boxes: readonly Box[]; on: Ba
       /** A line's cell and how many make a bold one, the mat's corner, and 1 with a mat. */
       uCell: { value: new Vector4() },
       uWide: { value: new Vector4() },
-      /** How far the desk reaches, how soon it fades, and its grain. */
-      uFar: { value: [1, 0, 0] },
+      /** How far the desk reaches, how soon it fades, its grain, and 1 with a print on the mat. */
+      uFar: { value: [1, 0, 0, 0] },
       uPrint: { value: null as Texture | null },
     };
     shaded(material, shade, FLOOR, values);
@@ -229,7 +232,7 @@ export function StageFloor({ boxes, on, shade }: { boxes: readonly Box[]; on: Ba
     values.uSheet.value.set(x, z, wide / 2, deep / 2);
     values.uCell.value.set(lines?.cell ?? 1, lines?.bold ?? 1, mat?.corner ?? 0, mat === undefined ? 0 : 1);
     values.uWide.value.set(...(lines?.thin ?? ([0, 0] as const)), ...(lines?.thick ?? ([0, 0] as const)));
-    values.uFar.value = [far, on.fade, on.wood ?? 0];
+    values.uFar.value = [far, on.fade, on.wood ?? 0, mat?.prints === undefined ? 0 : 1];
     const print = printed(mat, wide, deep);
     values.uPrint.value = print;
     return () => print.dispose();

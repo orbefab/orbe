@@ -6,9 +6,10 @@ import {
   type Camera,
   Color,
   HalfFloatType,
-  LinearMipmapLinearFilter,
+  LinearMipmapNearestFilter,
   type Material,
   OrthographicCamera,
+  RGFormat,
   type Scene,
   ShaderMaterial,
   Vector3,
@@ -37,7 +38,7 @@ export class Shade {
   });
 
   constructor(private readonly px: number) {
-    this.target = new WebGLRenderTarget(px, px, { type: HalfFloatType, minFilter: LinearMipmapLinearFilter, generateMipmaps: true });
+    this.target = new WebGLRenderTarget(px, px, { format: RGFormat, type: HalfFloatType, minFilter: LinearMipmapNearestFilter, generateMipmaps: true });
     this.uniforms.uHeights.value = this.target.texture;
     this.camera.layers.set(SHADE_LAYER);
   }
