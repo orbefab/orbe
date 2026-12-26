@@ -1287,10 +1287,11 @@ mod tests {
     }
 
     /// `open` hands the page's models over without the viewer's `scene` message, which places
-    /// every part and reads its model, and builds it once a viewer joins.
+    /// every part, reads its model and routes the wires. It builds it once a viewer joins, keeps it
+    /// for the next one, and builds it again only for the next `open`.
     #[test]
     #[cfg(debug_assertions)]
-    fn an_open_builds_the_viewers_scene_once_a_viewer_joins() {
+    fn an_open_builds_the_viewers_scene_once_and_when_a_viewer_joins() {
         let block = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-button-led");
         let state = tempfile::tempdir().unwrap();
         let (events, _queue) = mpsc::channel();
@@ -1312,10 +1313,7 @@ mod tests {
             seams: Seams::from_env(),
             scene_file: state.path().join("scene"),
         };
-        for command in [
-            Command::Open(block.join("scene.jsonc")),
-            Command::Step(Step::For(orbe_session::Duration::from_ms(5))),
-        ] {
+        let run = |held: &mut Held, command| {
             let job = Job {
                 request: Ok(Request {
                     cwd: block.display().to_string(),
@@ -1329,12 +1327,21 @@ mod tests {
             let reply = held.run(&job);
             assert!(reply.ok(), "{}", reply.text());
             held.after(&reply);
-        }
+        };
+        let open = || Command::Open(block.join("scene.jsonc"));
+        let step = || Command::Step(Step::For(orbe_session::Duration::from_ms(5)));
+        run(&mut held, open());
+        run(&mut held, step());
         assert!(!held.models.lock().unwrap().is_empty());
         assert_eq!(orbe_session::scenes_built(), 0);
         let (out, shown) = mpsc::channel();
         held.viewer(Viewer::Joined(1, out));
         assert!(matches!(shown.try_recv(), Ok(Out::Text(scene)) if scene.contains("\"scene\"")));
+        run(&mut held, step());
+        let (out, _shown) = mpsc::channel();
+        held.viewer(Viewer::Joined(2, out));
         assert_eq!(orbe_session::scenes_built(), 1);
+        run(&mut held, open());
+        assert_eq!(orbe_session::scenes_built(), 2);
     }
 }

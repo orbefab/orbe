@@ -103,13 +103,15 @@ pub(crate) struct SceneMessage<'a> {
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     params: &'a [LiveParam],
     /// The scene as the viewer draws it, built from the view below and the parts' models.
-    built: Built,
+    built: &'a Built,
     #[serde(flatten)]
     #[cfg_attr(test, schemars(skip))]
     view: &'a View,
 }
 
-/// The `scene` message of `view` in the session `session`.
+/// The `scene` message of `view`, `built` from it with these channels and params, in the
+/// session `session`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn scene_message(
     session: &str,
     project: Option<&str>,
@@ -117,6 +119,7 @@ pub(crate) fn scene_message(
     channels: &Channels,
     world: &[WorldQuantity],
     params: &[LiveParam],
+    built: &Built,
     view: &View,
 ) -> Value {
     let message = SceneMessage {
@@ -127,7 +130,7 @@ pub(crate) fn scene_message(
         channels,
         world,
         params,
-        built: crate::built::build(view, channels, params),
+        built,
         view,
     };
     serde_json::to_value(message).expect("a scene message serializes")
@@ -654,10 +657,17 @@ pub fn part_layout(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Layout, St
     .with_catalog(parts);
     let view = orbe_scene::view(&files, Path::new("scene.jsonc"))
         .map_err(|found| orbe_scene::Diagnostic::list(&found))?;
-    Ok((
-        scene_message(id, None, None, &Channels::default(), &[], &[], &view),
-        models_of(&view),
-    ))
+    Ok(resting(id, &view))
+}
+
+/// The `scene` message of `view` at rest, with no session behind it and no channels.
+fn resting(name: &str, view: &View) -> Layout {
+    let channels = Channels::default();
+    let built = crate::built::build(view, &channels, &[]);
+    (
+        scene_message(name, None, None, &channels, &[], &[], &built, view),
+        models_of(view),
+    )
 }
 
 /// A `scene` message, with each model's bytes by its URL.
@@ -668,10 +678,7 @@ pub type Layout = (Value, BTreeMap<String, Arc<[u8]>>);
 pub fn layout_scene(files: &Files, path: &Path) -> Result<Layout, String> {
     let view =
         orbe_scene::view(files, path).map_err(|found| orbe_scene::Diagnostic::list(&found))?;
-    Ok((
-        scene_message("sheet", None, None, &Channels::default(), &[], &[], &view),
-        models_of(&view),
-    ))
+    Ok(resting("sheet", &view))
 }
 
 pub(crate) fn models_of(view: &View) -> BTreeMap<String, Arc<[u8]>> {

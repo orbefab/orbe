@@ -33,6 +33,10 @@ const DRAWN: usize = 23;
 const PIECES: usize = 48;
 const RUN: usize = 8;
 
+/// Two pieces whose boxes are this much farther apart than their gap are not measured. It is far
+/// more than rounding moves a distance, so measuring them would find no touch either.
+const CLEAR_MM: f64 = 0.01;
+
 /// The most pairs of a piece and what it may hit that one scene's search compares, so a scene
 /// of any size opens soon. Each wire still open then takes the best shape it has, the plain arch
 /// at the least. It counts work, not time, so every machine stops at the same shape.
@@ -254,8 +258,9 @@ struct Around<'b> {
 
 impl Around<'_> {
     /// What it costs `line` to come within the gap of the parts, and of the other wires and
-    /// their housings: each one it touches, and each mm it runs through it.
-    fn hits(&mut self, line: &Line) -> [f64; 2] {
+    /// their housings: each one it touches, and each mm it runs through it. Neither cost
+    /// falls on the way, so once their sum has `lost` it only counts the pairs left.
+    fn hits(&mut self, line: &Line, lost: impl Fn(f64) -> bool) -> [f64; 2] {
         let touch = |through: f64, per_mm: f64| {
             if through > 0.0 {
                 TOUCH + through * per_mm
@@ -275,6 +280,9 @@ impl Around<'_> {
             for (k, run) in line.runs.iter().enumerate() {
                 if near(area, run, PART_GAP_MM) {
                     pairs += RUN;
+                    if lost(cost[0] + touch(through, PART_PER_MM)) {
+                        continue;
+                    }
                     through += line.within(k, |piece| enters(piece, area, PART_GAP_MM));
                 }
             }
@@ -288,11 +296,20 @@ impl Around<'_> {
             }
             let mut through = 0.0;
             for (k, run) in line.runs.iter().enumerate() {
+                if !near(&other.area, run, gap) {
+                    continue;
+                }
                 for (j, other_run) in other.runs.iter().enumerate() {
                     if near(run, other_run, gap) {
                         pairs += RUN * RUN;
+                        if lost(cost[0] + (cost[1] + touch(through, WIRE_PER_MM))) {
+                            continue;
+                        }
                         let close = |piece, by| apart_squared(piece, by) < gap * gap;
-                        through += line.within(k, |piece| other.run(j).any(|by| close(piece, by)));
+                        through += line.within(k, |piece| {
+                            near(&box_around(&piece), other_run, gap + CLEAR_MM)
+                                && other.run(j).any(|by| close(piece, by))
+                        });
                     }
                 }
             }
@@ -316,7 +333,8 @@ impl Around<'_> {
             if cost >= best.0 {
                 continue;
             }
-            cost += self.hits(&Line::new(points)).iter().sum::<f64>();
+            let lost = |hits: f64| cost + hits >= best.0;
+            cost += self.hits(&Line::new(points), lost).iter().sum::<f64>();
             if cost < best.0 {
                 best = (cost, shape);
             }
@@ -355,7 +373,7 @@ pub(super) fn routes_within(wires: &[[WireEnd; 2]], parts: &[Aabb], pairs: usize
         for &k in &order {
             if let Some(line) = around.wires[k].take()
                 && again
-                && around.hits(&line)[1] == 0.0
+                && around.hits(&line, |_| false)[1] == 0.0
             {
                 around.wires[k] = Some(line);
                 continue;

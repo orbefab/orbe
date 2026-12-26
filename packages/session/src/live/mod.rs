@@ -12,6 +12,7 @@
 use orbe_engine::blob::Blobs;
 use orbe_engine::netlist::Contact;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -28,6 +29,7 @@ use orbe_engine::{
 use orbe_model::{Time, Value as FieldValue};
 use orbe_scene::{Files, MapAccept, MapParam, RefMap, View};
 
+use crate::built::Built;
 use crate::command::{Command, ParamSet, Step, Touch, WorldSet};
 use crate::condition::Unit;
 use crate::duration::{Duration, ms_text};
@@ -162,6 +164,9 @@ struct Open {
     /// Each screen channel's last glass, by what it was drawn from, so a sample draws a glass
     /// only when that moves.
     glass: frame::Drawn,
+    /// The scene as a viewer draws it, built when one first asks. It follows the view, the
+    /// channels and where the params start, and nothing changes those until the next `open`.
+    built: OnceCell<Built>,
     /// The warnings the reader gave before the run that a test judges, such as
     /// `scene.shorted`, from [`read_warnings`].
     judged: Vec<Diagnostic>,
@@ -950,6 +955,7 @@ impl Open {
             exercised: exercise::Exercised::default(),
             network_names,
             glass: frame::Drawn::default(),
+            built: OnceCell::new(),
             judged: Vec::new(),
             doubts: Vec::new(),
         };

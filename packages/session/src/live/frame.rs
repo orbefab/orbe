@@ -27,8 +27,9 @@ thread_local! {
     static SCENES: Cell<usize> = const { Cell::new(0) };
 }
 
-/// How many `scene` messages this thread has built. A test reads it to hold that a run with no
-/// viewer builds none, since each places every part and reads its model.
+/// How many scenes this thread has built for a `scene` message. A test reads it to hold that a
+/// run with no viewer builds none and an open scene is built once, since each build places every
+/// part, reads its model and routes the wires.
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub fn scenes_built() -> usize {
@@ -392,8 +393,6 @@ impl Live {
     /// The `scene` message for the open scene.
     pub fn scene(&self) -> Option<Value> {
         let open = self.open.as_ref()?;
-        #[cfg(debug_assertions)]
-        SCENES.with(|built| built.set(built.get() + 1));
         let world: Vec<WorldQuantity> = open
             .engine
             .world()
@@ -427,6 +426,11 @@ impl Live {
                 }
             })
             .collect();
+        let built = open.built.get_or_init(|| {
+            #[cfg(debug_assertions)]
+            SCENES.with(|built| built.set(built.get() + 1));
+            crate::built::build(&open.view, &open.channels.names, &params)
+        });
         Some(viewer::scene_message(
             &self.name,
             self.files.folder(Path::new(&open.scene)).as_deref(),
@@ -434,6 +438,7 @@ impl Live {
             &open.channels.names,
             &world,
             &params,
+            built,
             &open.view,
         ))
     }
