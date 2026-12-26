@@ -10,7 +10,7 @@
   "docs": { "USB 2.0 specification": "https://www.usb.org/document-library/usb-20-specification" },
   "real": { "generic": true, "maker": null, "number": null, "datasheet": "USB 2.0 specification" },
   "buy": [
-    { "seller": "Adafruit", "url": "https://www.adafruit.com/product/260", "checked": "2026-12-17" }
+    { "seller": "SparkFun", "url": "https://www.sparkfun.com/sparkfun-usb-mini-b-cable-6-foot.html", "checked": "2026-12-26" }
   ],
   "uses": { "usb-host-5v": "0.1.1" },
   "pins": { "VBUS": [1], "DM": [2], "DP": [3], "ID": [4], "GND": [5] },

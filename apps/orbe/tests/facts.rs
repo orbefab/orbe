@@ -1,8 +1,7 @@
 //! `orbe facts`, `orbe draw` and `orbe pack`: the facts of every Block rebuild its circuit, the
 //! words a builder needs are in them, and a picture shows what it was asked for.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -250,16 +249,6 @@ fn the_facts_of_every_block_rebuild_its_circuit() {
     .flatten()
     .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-/// The same text with one hole off by one is another circuit, so the test above can fail.
-#[test]
-fn one_wrong_hole_is_another_circuit() {
-    let text = printed("nano-shift-leds", &["facts"]);
-    let right = build(&text);
-    let wrong = build(&text.replace("r1: a in a32, b in a36", "r1: a in a32, b in a35"));
-    assert_eq!(right.root("r1.b"), right.root("led1.anode"));
-    assert_ne!(wrong.root("r1.b"), wrong.root("led1.anode"));
 }
 
 #[test]

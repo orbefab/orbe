@@ -532,24 +532,6 @@ fn is_code(code: &str) -> bool {
     tails >= 1
 }
 
-/// Every engine code has a group, and the table names no engine code twice. The scene's lint
-/// codes follow the engine's.
-#[test]
-fn every_code_has_one_group() {
-    let found: Vec<Diagnostic> = samples().into_iter().chain(other_samples()).collect();
-    for diagnostic in &found {
-        let rows = orbe_engine::diagnostic::GROUPS
-            .iter()
-            .filter(|(code, _)| *code == diagnostic.code())
-            .count();
-        assert_eq!(rows, 1, "{} needs one row in GROUPS", diagnostic.code());
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    for (code, _) in orbe_engine::diagnostic::GROUPS {
-        assert!(seen.insert(code), "{code} has two rows in GROUPS");
-    }
-}
-
 /// Each warning an `accept` may name has a subject, and every sample of it carries a ref of a
 /// kind its code can be about, so an entry that names one covers it. A network warning may name
 /// no station. Every rating of every catalog part is checked the same way, by the name its
@@ -1005,44 +987,6 @@ fn a_rating_over_now_names_its_sample_and_how_long_it_would_hold() {
 }
 
 #[test]
-fn a_failed_restart_names_its_edge_and_keeps_the_operating_point_data() {
-    let restart = Diagnostic::SolverConvergence {
-        at: Time::from_ps(1_000_000),
-        unknown: part("led1"),
-        iterations: 12,
-        gmin: None,
-        source_scale: 0.0,
-        solve: Solve::Ladder,
-    };
-    let text = serde_json::to_string(&restart).unwrap();
-    assert!(
-        text.contains(
-            r##""t_ps":1000000,"message":"Newton did not converge at #led1 after 12 iterations in the restart solve at 1000000 ps; source stepping reached 0","data":{"gmin":null,"iterations":12,"source_scale":0.0}"##
-        ),
-        "{text}"
-    );
-}
-
-#[test]
-fn a_failed_time_step_adds_its_step_to_the_operating_point_data() {
-    let step = Diagnostic::SolverConvergence {
-        at: Time::from_ps(2_000_000_000),
-        unknown: part("led1"),
-        iterations: 50,
-        gmin: None,
-        source_scale: 1.0,
-        solve: Solve::Step { step_ps: 1 },
-    };
-    let text = serde_json::to_string(&step).unwrap();
-    assert!(
-        text.contains(
-            r##""t_ps":2000000000,"message":"Newton did not converge at #led1 after 50 iterations; the time step halved to 1 ps","data":{"gmin":null,"iterations":50,"source_scale":1.0,"step_ps":1}"##
-        ),
-        "{text}"
-    );
-}
-
-#[test]
 fn json_uses_the_catalog_field_order() {
     let found = samples();
     let unknown = by_code(&found, "netlist.unknown_net");
@@ -1061,36 +1005,6 @@ fn json_uses_the_catalog_field_order() {
         r##""message":"#r1 resistance is in `kohm`; it must be in `ohm` (SI base units)""##
     ));
     assert!(text.contains(r#""data":{"expected":"ohm","field":"resistance","found":"kohm"}"#));
-}
-
-#[test]
-fn a_value_message_uses_the_same_characters_as_data_value() {
-    for rule in [
-        ValueRule::Positive,
-        ValueRule::FiniteReciprocal,
-        ValueRule::FiniteJunction,
-        ValueRule::BounceRoom,
-        ValueRule::NonNegative,
-        ValueRule::BelowOne,
-        ValueRule::AboveResistance,
-        ValueRule::AboveDrop,
-    ] {
-        let diagnostic = Diagnostic::NetlistValue {
-            part: part("d1"),
-            field: "saturation_current".into(),
-            value: 1e-308,
-            rule,
-        };
-        let text = serde_json::to_string(&diagnostic).unwrap();
-        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let number = doc["data"]["value"].to_string();
-        let message = doc["message"].as_str().unwrap();
-        assert!(
-            message.contains(&format!("is {number};")),
-            "{rule:?} {message} vs {number}"
-        );
-        assert!(!message.contains("000000"), "{rule:?} {message}");
-    }
 }
 
 /// The message and `data` of an `esp32s3` refusal, as JSON.

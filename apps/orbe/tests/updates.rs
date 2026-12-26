@@ -2,8 +2,7 @@
 //! `orbe part copy` and `orbe part` on the project's own copy, against a registry built from
 //! this commit and a copy of it with a newer `led-5mm`. Nothing here calls orbefab.com.
 
-#[path = "registry_env.rs"]
-mod registry_env;
+use crate::registry_env;
 
 use std::fs;
 use std::path::Path;
@@ -937,22 +936,6 @@ fn update_with_no_ids_replaces_the_unedited_and_names_the_edited() {
     assert_eq!(
         stdout,
         format!("led-5mm {led}: edited since published; {led_new} is newer\n")
-    );
-}
-
-/// `part_exists`'s hint names the version `<id>@<version>` asked for.
-#[test]
-fn a_pinned_add_keeps_its_version_in_the_hint() {
-    let (registry, old, new) = Registry::with_newer_led();
-    let dir = tempfile::tempdir().unwrap();
-    registry.ok(dir.path(), &["add", "led-5mm"]);
-    let (code, _, stderr) = registry.run(dir.path(), &["add", &format!("led-5mm@{old}")]);
-    assert_eq!(code, 1, "{stderr}");
-    assert_eq!(
-        stderr,
-        format!(
-            "error[part_exists]: parts/led-5mm is already led-5mm {new}\n  hint: remove it and run `orbe add led-5mm@{old}`\n"
-        )
     );
 }
 

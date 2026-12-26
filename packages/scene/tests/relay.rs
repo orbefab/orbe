@@ -4,7 +4,7 @@
 //! A voltage between the two leaves it. The module's input current is the base
 //! resistor, and the coil current comes from VCC.
 
-mod common;
+use crate::common;
 
 use std::fs;
 

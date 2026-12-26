@@ -2,8 +2,7 @@
 
 #![allow(dead_code)]
 
-#[path = "../../../../packages/scene/tests/common/mod.rs"]
-pub mod common;
+pub(crate) use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};

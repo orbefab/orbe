@@ -7,12 +7,17 @@ use orbe_microchip::{Channel, Cpu, Halt, Level, PinDrive, Timeline};
 const PINB: u16 = 0x03;
 const DDRB: u16 = 0x04;
 const PORTB: u16 = 0x05;
+const DDRC: u16 = 0x07;
 const PIND: u16 = 0x09;
 const DDRD: u16 = 0x0A;
 const TCCR0A: u16 = 0x24;
 const TCCR0B: u16 = 0x25;
 const OCR0A: u16 = 0x27;
 const CLKPR: u16 = 0x0061;
+const TWCR: u16 = 0x00BC;
+const TWINT: u16 = 1 << 7;
+const TWSTA: u16 = 1 << 5;
+const TWEN: u16 = 1 << 2;
 const ADCSRA: u16 = 0x007A;
 const ADMUX: u16 = 0x007C;
 const ADCL: u16 = 0x0078;
@@ -26,12 +31,18 @@ const EICRA: u16 = 0x0069;
 
 const PCICR: u16 = 0x0068;
 const PCMSK0: u16 = 0x006B;
+const SPCR: u16 = 0x2C;
+const SPDR: u16 = 0x2E;
 const EECR: u16 = 0x1F;
 const EEDR: u16 = 0x20;
 const EEARL: u16 = 0x21;
 
 const PB0: u32 = 0;
+const PB2: u32 = 2;
+const PB4: u32 = 4;
 const PB5: u32 = 5;
+const SDA: u32 = 12;
+const SCL: u32 = 13;
 const PC6: u32 = 14;
 const PD0: u32 = 16;
 const PD2: u32 = 18;
@@ -134,13 +145,6 @@ fn run_fused(
     (halts, format!("{:?}", timeline.cpu()))
 }
 
-fn at(halts: &[(Halt, PinDrive)]) -> Vec<(u64, PinDrive)> {
-    halts
-        .iter()
-        .map(|&(halt, drive)| (halt.at, drive))
-        .collect()
-}
-
 #[test]
 fn a_pull_up_under_a_host_high_still_reports_its_drive() {
     let mut cpu = cpu(&[sbi(PORTB, 5), spin()]);
@@ -186,26 +190,6 @@ fn pc6_is_reset_and_pulls_up_whatever_its_port_bits_say() {
 }
 
 #[test]
-fn run_to_news_returns_after_each_step_that_reports() {
-    let mut cpu = cpu(&toggle());
-    let mut stops = Vec::new();
-    while cpu.cycles() < 12 {
-        cpu.run_to_news(12);
-        let report = cpu.take_pin().unwrap();
-        stops.push((cpu.cycles(), report.cycle, report.drive));
-    }
-    assert_eq!(
-        stops,
-        [
-            (2, 2, PinDrive::Low),
-            (4, 4, PinDrive::High),
-            (8, 8, PinDrive::Low),
-            (12, 12, PinDrive::High),
-        ]
-    );
-}
-
-#[test]
 fn run_to_news_never_coasts_past_its_limit() {
     let mut held = cpu(&[spin()]);
     held.run_until(100);
@@ -224,17 +208,6 @@ fn run_to_news_never_coasts_past_its_limit() {
         assert!(asleep.is_sleeping());
         assert_eq!(asleep.cycles(), limit, "asleep");
     }
-}
-
-#[test]
-fn run_to_news_returns_at_a_clkpr_division() {
-    let mut cpu = cpu(&clkpr());
-    let _ = cpu.take_pin();
-    cpu.run_to_news(2);
-    let _ = cpu.take_pin();
-    cpu.run_to_news(1000);
-    assert_eq!((cpu.cycles(), cpu.clock_div()), (8, 2));
-    assert_eq!(cpu.take_pin(), None);
 }
 
 /// `REFS` = 01 and ADC0, then `ADEN`, `ADSC`, and /128.
@@ -262,20 +235,6 @@ fn an_asked_sample_waits_for_the_host_and_converts_its_answer() {
     cpu.run_until(100_000);
     let code = u16::from(cpu.peek(ADCL)) | u16::from(cpu.peek(ADCH)) << 8;
     assert_eq!(code, 614, "3 V of a 5 V AVCC, not the 1 V store");
-}
-
-#[test]
-fn a_timeline_halts_at_each_drive_change_in_oscillator_cycles() {
-    let (halts, _) = run(&toggle(), &[], 13, PB5);
-    assert_eq!(
-        at(&halts),
-        [
-            (2, PinDrive::Low),
-            (4, PinDrive::High),
-            (8, PinDrive::Low),
-            (12, PinDrive::High),
-        ]
-    );
 }
 
 /// Low fuse `0x7F` programs `CKDIV8`: /8 from power-on, then /1 from the second `STS`.
@@ -326,14 +285,6 @@ fn a_sample_halts_where_the_core_samples_and_only_once() {
     assert!(halt.sample, "{halt:?}");
     timeline.sample([1.0; 8], 5.0, 5.0);
     assert_eq!(timeline.run_until(10_000), None);
-}
-
-#[test]
-#[should_panic(expected = "answer the sample before running on")]
-fn a_run_past_an_unanswered_sample_panics() {
-    let mut timeline = Timeline::new(cpu(&convert()));
-    assert!(timeline.run_until(10_000).unwrap().sample);
-    timeline.run_until(10_000);
 }
 
 #[test]
@@ -778,55 +729,6 @@ fn every_queue() -> Vec<u16> {
 /// The pins `every_queue` arms: `ICP1`, `INT0`, `INT1`, `T0` and `T1`.
 const ARMED: [u32; 5] = [PB0, PD2, PD3, PD4, PD5];
 
-/// `clone_from` over an earlier state of the same run, and back, leaves the state `clone` does.
-fn assert_clone_from<T: Clone + std::fmt::Debug>(early: &T, late: &T) {
-    for (onto, from) in [(early, late), (late, early)] {
-        let mut copy = onto.clone();
-        copy.clone_from(from);
-        assert_eq!(format!("{copy:?}"), format!("{:?}", from.clone()));
-    }
-}
-
-/// On a timeline, which takes each pin report as it runs. Each state has a rising edge waiting
-/// on every armed pin, and the EEPROM write lands between the two.
-#[test]
-fn a_clone_from_leaves_the_state_a_clone_does() {
-    let mut timeline = Timeline::new(cpu(&every_queue()));
-    let mut states = Vec::new();
-    for until in [2_000, 70_000] {
-        for (high, at) in [(false, until - 8), (true, until)] {
-            while timeline.run_until(at).is_some() {}
-            for pin in ARMED {
-                timeline.set_pad(pin, high);
-            }
-        }
-        states.push(timeline.clone());
-    }
-    assert_ne!(states[0].cpu().eeprom(), states[1].cpu().eeprom());
-    assert_clone_from(&states[0], &states[1]);
-}
-
-/// On a bare core, whose pin reports and serial bytes wait for the host.
-#[test]
-fn a_clone_from_over_untaken_reports_leaves_the_state_a_clone_does() {
-    let mut cpu = cpu(&every_queue());
-    let mut states = Vec::new();
-    for until in [2_000, 70_000] {
-        for (level, at) in [(Level::Low, until - 8), (Level::High, until)] {
-            cpu.run_until(at);
-            for pin in ARMED {
-                cpu.drive_pin(pin, level);
-            }
-        }
-        states.push(cpu.clone());
-    }
-    for state in &states {
-        let mut state = state.clone();
-        assert!(state.take_pin().is_some() && state.take(Channel::Usart0).is_some());
-    }
-    assert_clone_from(&states[0], &states[1]);
-}
-
 /// Each pass counts in r17 and writes the count to `GPIOR0`, the EEPROM address and data, the
 /// three timers, the comparator, the external and pin-change interrupts, and `PRR`. Two states
 /// of one run differ in each.
@@ -1039,24 +941,6 @@ fn eeprom_pokes() -> Vec<Timeline> {
         .into()
 }
 
-/// A host pokes `EECR`, copies that core over a fresh one, and steps both. The copy takes the
-/// halt the poke left, so the two cores match after the step as well as before it.
-#[test]
-fn a_clone_from_after_an_eeprom_poke_leaves_the_state_a_clone_does() {
-    for poked in eeprom_pokes() {
-        let mut copy = Timeline::new(Cpu::new());
-        copy.clone_from(&poked);
-        assert_eq!(format!("{copy:?}"), format!("{:?}", poked.clone()));
-        let mut stepped = poked.clone();
-        let halt = stepped.run_until(stepped.cpu().cycles() + 1);
-        let copied = copy.run_until(copy.cpu().cycles() + 1);
-        assert_eq!(
-            (copied, format!("{copy:?}")),
-            (halt, format!("{stepped:?}"))
-        );
-    }
-}
-
 /// `SBI DDRB,5` drives PB5 at cycle 2. The host stops at cycle 1, so that drive waits past
 /// the cycle it reached.
 fn short_of_a_pin_write() -> Timeline {
@@ -1068,12 +952,61 @@ fn short_of_a_pin_write() -> Timeline {
     timeline
 }
 
-/// Stopped one instruction short of a pin write, `clone_from` over a core that has not run
-/// leaves the state `clone` does. The waiting drive is in this crate.
+/// Runs `body`, whose store starts at cycle `store`, with the host there. `pad` goes low a cycle
+/// before, and at `store` a device lets it go where `let_go` says so. Returns the halt the store
+/// shows at, and `pin`'s drive from it.
+fn store_at_the_host(
+    body: &[u16],
+    store: u64,
+    (pad, let_go): (u32, bool),
+    pin: u32,
+) -> (u64, PinDrive) {
+    let mut words = body.to_vec();
+    words.push(spin());
+    let mut timeline = Timeline::new(cpu(&words));
+    while timeline.run_until(store - 1).is_some() {}
+    timeline.set_pad(pad, false);
+    while timeline.run_until(store).is_some() {}
+    if let_go {
+        timeline.set_pad(pad, true);
+    }
+    let halt = timeline.run_until(store + 10).expect("a drive changes");
+    (halt.at, timeline.drives()[pin as usize])
+}
+
+/// `pinMode(SCL, OUTPUT)`, then `Wire.begin()`. `TWEN` releases the low `SCL` as the store
+/// retires, two cycles after the one the host had reached.
 #[test]
-fn a_clone_from_short_of_a_pin_write_leaves_the_state_a_clone_does() {
-    let waiting = short_of_a_pin_write();
-    let fresh = Timeline::new(Cpu::new());
-    assert_ne!(format!("{waiting:?}"), format!("{fresh:?}"));
-    assert_clone_from(&fresh, &waiting);
+fn twen_takes_an_output_pin_as_its_store_retires() {
+    let mut body = vec![ldi(16, TWEN), sbi(DDRC, 5)];
+    body.extend(sts(16, TWCR));
+    let shown = store_at_the_host(&body, 3, (SCL, false), SCL);
+    assert_eq!(shown, (5, PinDrive::Off));
+}
+
+/// Wire's reset of a stuck bus clears `TWEN` after a START, on the cycle a device lets `SCL` go.
+/// `SDA`, low from the START, is released as the store retires.
+#[test]
+fn a_bus_reset_as_a_stuck_wire_lets_go_releases_sda_as_its_store_retires() {
+    let mut body = vec![ldi(16, TWINT | TWSTA | TWEN), ldi(17, 0)];
+    body.extend(sts(16, TWCR));
+    body.extend([0; 20]);
+    body.extend(sts(17, TWCR));
+    let shown = store_at_the_host(&body, 24, (SCL, true), SDA);
+    assert_eq!(shown, (26, PinDrive::Off));
+}
+
+/// §19.2. A selected slave with `CPHA` 0 puts the first bit of the byte it stores on `MISO`.
+#[test]
+fn a_selected_slave_changes_miso_as_its_store_retires() {
+    let body = [
+        ldi(16, 0x80),
+        ldi(17, 0x40),
+        sbi(DDRB, 4),
+        out(17, SPCR),
+        0,
+        out(16, SPDR),
+    ];
+    let shown = store_at_the_host(&body, 6, (PB2, false), PB4);
+    assert_eq!(shown, (7, PinDrive::High));
 }

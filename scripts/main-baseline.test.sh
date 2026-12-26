@@ -55,6 +55,14 @@ echo "0000  circuits/x/manifest.json"
 echo "$("$RUNNER")"
 EOF
 chmod +x "$repo/scripts/run-hashes.sh"
+# The builds are the stub's own, so cargo has nothing to do.
+mkdir "$work/bin"
+cat >"$work/bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+echo "$PWD $*" >>"${0%/bin/cargo}/cargo"
+EOF
+chmod +x "$work/bin/cargo"
+export PATH=$work/bin:$PATH
 git -C "$repo" init -q
 git -C "$repo" add .
 commit() {
@@ -67,6 +75,10 @@ c3=$(commit three)
 c4=$(commit four)
 c5=$(commit five)
 runs() { wc -l <"$FAKE_RUNS"; }
+# The run-hashes.sh of this commit has --keep, as the real one does, and writes what it is told.
+sed -i -e '/^echo run /a # Usage: scripts/run-hashes.sh [--time | --keep <dir>]' -e '$a [[ $1 == --keep ]]\nmkdir -p "$2/orbe-test" "$2/netlists" "$2/blobs"\necho kept >"$2/orbe-test/a"\necho kept >"$2/netlists/a.json"\necho "held $ORBE_CHECK_LOCK_HELD" >"$2/blobs/0000"' "$repo/scripts/run-hashes.sh"
+git -C "$repo" add .
+c6=$(commit six)
 
 dir=$("$repo/scripts/main-baseline.sh" "$c1" 2>/dev/null)
 [[ $dir == "$base/$c1" ]] || fail "printed $dir, not $base/$c1"
@@ -78,6 +90,7 @@ grep -qx "runner $c1" "$dir/run-hashes" || fail "the manifest was not made by th
 [[ $(cat "$dir/netlists/a.json") == '{"scene": "blocks/a/scene.jsonc"}' ]] || fail "no netlist for blocks/a"
 [[ -f $dir/netlists/b.json && -f $dir/blobs/0000 ]] || fail "no netlist for blocks/b or no blobs"
 [[ $(runs) -eq 1 ]] || fail "the first call ran run-hashes $(runs) times"
+[[ $(grep -c "^$base/src build .*--release" "$work/cargo") -eq 3 ]] || fail "it did not build in its worktree: $(cat "$work/cargo")"
 
 again=$("$repo/scripts/main-baseline.sh" "$c1" 2>/dev/null)
 [[ $again == "$dir" && $(runs) -eq 1 ]] || fail "a cached commit was built again"
@@ -132,6 +145,12 @@ ORBE_BASELINE_KEEP=3 "$repo/scripts/main-baseline.sh" "$c4" >/dev/null 2>&1
 c5dir=$(RUNNER=$base/$c1/orbe-run "$repo/scripts/main-baseline.sh" "$c5" 2>/dev/null)
 grep -qx "runner $c5" "$c5dir/run-hashes" || fail "an exported RUNNER made the manifest of $c5"
 [[ $("$c5dir/orbe-run") == "runner $c5" ]] || fail "an exported RUNNER left a stale orbe-run in $c5dir"
+
+# A commit whose run-hashes.sh has --keep keeps what that run wrote and plays no Block again.
+c6dir=$("$repo/scripts/main-baseline.sh" "$c6" 2>/dev/null)
+[[ $(cat "$c6dir/orbe-test/a" "$c6dir/netlists/a.json" | uniq) == kept ]] || fail "the kept outputs of $c6 were not used"
+[[ $(cat "$c6dir/blobs/0000") == "held build" ]] || fail "run-hashes.sh was not told a slot is held"
+[[ ! -e $c6dir/orbe-test/b ]] || fail "$c6 played a Block again"
 
 # A relative ORBE_BASELINE_DIR is taken from the caller's directory.
 mkdir "$work/caller"

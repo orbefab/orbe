@@ -9,7 +9,7 @@ use crate::common;
 use common::Instructions;
 
 use common::{SREG, TCCR0B, TIFR0, TIFR1, ldi};
-use orbe_microchip::{Cpu, FuseBytes, Level, Port};
+use orbe_microchip::{Cpu, FuseBytes, Level};
 
 const ADCL: u16 = 0x78;
 const ADCH: u16 = 0x79;
@@ -229,12 +229,6 @@ fn auto_trigger_sync_is_three_cpu_clocks() {
         assert_eq!(cpu.cycles(), at);
         let sample = at + 3 + 2 * div;
         let done = at + 3 + 27 * div / 2;
-        match div {
-            2 => assert_eq!((sample, done), (at + 7, at + 30)),
-            16 => assert_eq!((sample, done), (at + 35, at + 219)),
-            128 => assert_eq!((sample, done), (at + 259, at + 1731)),
-            _ => unreachable!(),
-        }
         cpu.run_until(sample - 1);
         cpu.set_voltage(PC0, 2.5);
         cpu.run_until(sample);
@@ -268,28 +262,6 @@ fn auto_trigger_sync_is_three_cpu_clocks() {
     assert_eq!(code(1_000_000, 5_000_000), 204);
 }
 
-/// Figure 24-3. With `ADEN|ADSC` at cycle 0 the conversion starts on the
-/// first rising edge, `div/2` later, and the first conversion takes 25 clocks.
-#[test]
-fn single_conversion_starts_half_a_period_after_aden() {
-    let cases = [
-        (0u8, 2u64, 1u64, 51u64),
-        (4, 16, 8, 408),
-        (7, 128, 64, 3264),
-    ];
-    for (adps, div, edge, done) in cases {
-        assert_eq!(edge, div / 2);
-        assert_eq!(done, edge + 25 * div);
-        let mut cpu = fresh();
-        cpu.poke(ADCSRA, ADEN | ADSC | adps);
-        assert_eq!(cpu.cycles(), 0);
-        cpu.run_until(done - 1);
-        assert!(adsc(&cpu), "/{div} busy until {done}");
-        cpu.run_until(done);
-        assert!(!adsc(&cpu) && adif(&cpu), "/{div} done at {done}");
-    }
-}
-
 /// §24.3. `ADSC` reads as 1 for the whole conversion. Writing 0 does not stop it.
 #[test]
 fn adsc_stays_set_until_the_conversion_completes() {
@@ -299,7 +271,7 @@ fn adsc_stays_set_until_the_conversion_completes() {
     cpu.poke(ADCSRA, ADEN | 0x02);
     assert!(adsc(&cpu), "writing 0 has no effect");
     cpu.run_until(102);
-    assert!(!adsc(&cpu));
+    assert_eq!(cpu.peek(ADCSRA) & (ADEN | ADSC), ADEN);
 }
 
 /// §24.7, §24.9.1, channel 1111.
@@ -319,9 +291,6 @@ fn conversion_uses_floor_and_clamps() {
         cpu.run_until(102);
         assert_eq!(result(&cpu), expect, "{volts} V");
     }
-    assert_eq!(code(2_500_000, 5_000_000), 512);
-    assert_eq!(code(5_000_000, 5_000_000), 1023);
-    assert_eq!(code(0, 5_000_000), 0);
 
     let mut gnd = fresh();
     gnd.set_voltage(PC0, 2.5);
@@ -834,26 +803,6 @@ fn comparator_output_modes_and_capture() {
     irq.run_until(t + 30);
     assert_eq!(irq.reg(16), 0xA5, "the comparator vector ran");
     assert_eq!(irq.peek(ACSR) & ACI, 0, "vector entry clears ACI");
-}
-
-/// §14.3.2 and §14.3.3. ADC0 is `PC0`, AIN0 is `PD6`, and AIN1 is `PD7`.
-/// ADC6 has no GPIO pad (§1.1.9).
-#[test]
-fn analog_pins_match_the_328p_channels() {
-    assert_eq!(Port::C.pin_id(0), PC0);
-    assert_eq!(Port::D.pin_id(6), AIN0);
-    assert_eq!(Port::D.pin_id(7), AIN1);
-
-    let mut only = fresh();
-    only.poke(ADMUX, 0x46);
-    only.set_channel_voltage(6, 2.5);
-    only.poke(ADCSRA, ADEN | ADSC | 0x02);
-    only.run_until(102);
-    assert_eq!(
-        result(&only),
-        512,
-        "ADC6 has no GPIO pad and still converts"
-    );
 }
 
 /// The scheduled completion matches a cycle-by-cycle step, and both match

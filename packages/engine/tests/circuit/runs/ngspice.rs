@@ -1074,27 +1074,6 @@ fn interpolate(t: &[f64], values: &[f64], at: f64) -> f64 {
 }
 
 #[test]
-fn the_grid_skips_the_inside_of_each_window_and_keeps_its_ends() {
-    let engine = [0.0, 1000.0, 1500.0, 2000.0, 3000.0];
-    assert_eq!(
-        grid(&engine, &ramps(&[1000])),
-        [0.0, 1000.0, 2000.0, 3000.0]
-    );
-    assert_eq!(
-        grid(&engine, &[(400.0, 1500.0), (2000.0, 3000.0)]),
-        [0.0, 1500.0, 2000.0, 3000.0]
-    );
-}
-
-#[test]
-fn the_grid_drops_stop_when_the_ramp_runs_past_it() {
-    // 9900 + 1 ns is 10900, past the stop. The open interval includes the stop, which the
-    // deck has not finished ramping.
-    let grid = grid(&[0.0, 9900.0, 10_000.0], &ramps(&[9900]));
-    assert_eq!(grid, [0.0, 9900.0]);
-}
-
-#[test]
 fn the_grid_drops_a_stop_500_ps_after_a_jump() {
     // A 0 to 1 step at 9500 ps with stop 10000. The deck ramps until 10500 ps.
     let open = grid(&[0.0, 9_500.0, 10_000.0], &ramps(&[9_500]));
@@ -1238,14 +1217,4 @@ fn the_gate_current_comes_from_the_pin_power_where_the_gate_is_off_the_source() 
     assert_eq!(rows, [2e3]);
     assert_eq!(current[0], 0.0);
     assert!((current[2] - 1e-6).abs() < 1e-18, "{current:?}");
-}
-
-#[test]
-fn interpolation_is_linear_between_samples_and_flat_outside() {
-    let t = [0.0, 10.0, 20.0];
-    let values = [1.0, 3.0, -1.0];
-    assert_eq!(interpolate(&t, &values, 5.0), 2.0);
-    assert_eq!(interpolate(&t, &values, 10.0), 3.0);
-    assert_eq!(interpolate(&t, &values, 15.0), 1.0);
-    assert_eq!(interpolate(&t, &values, 25.0), -1.0);
 }

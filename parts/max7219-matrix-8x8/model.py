@@ -1,11 +1,14 @@
 # Copyright (c) 2026 Orbefab. SPDX-License-Identifier: MIT OR Apache-2.0
-"""Single MAX7219 8 x 8 LED dot matrix module: the bare PCB.
+"""Single MAX7219 8 x 8 LED dot matrix module (FC-16): the bare PCB.
 
 Part frame: z = 0 is the 1x5 header plastic's underside, so the board's
 underside is at z = PLASTIC (2.54 mm) and its top at PLASTIC + PCB_T (4.14 mm).
 The headers are child parts on that underside, opposite the LED faces.
-50.0 x 32.0 mm green PCB with four 3.0 mm mounting holes in the corners, clear
-of the 32 x 32 mm matrix in the middle and the 1x5 headers at x = +/- 20.32 mm.
+32.0 x 32.0 mm green PCB, as wide as its matrix, so modules chain edge to edge. The
+matrix plugs into two 8-way socket strips and covers the four 3.0 mm mounting holes.
+The FC-16 photo in the MD_MAX72XX library's documentation, scaled on the matrix pads (24.0 x 17.78 mm),
+gives the holes, to about 0.5 mm. Sellers give the module 13 to 15 mm of height,
+which leaves about 3.4 mm for the strips.
 """
 
 import sys
@@ -15,17 +18,28 @@ import build123d as bd
 
 from cad import glb, paint
 from cad.color import plastic
-from cad.geom import box, cyl_z
+from cad.geom import box, cyl_z, fuse
 from cad.header import PLASTIC
 
-BOARD_W = 50.0
+BOARD_W = 32.0
 BOARD_H = 32.0
 PCB_T = 1.6
 BOARD_Z = PLASTIC
 HOLE_D = 3.0
-HOLES = ((-22.0, -13.0), (-22.0, 13.0), (22.0, -13.0), (22.0, 13.0))
+MODULES = (0.0,)  # each matrix's centre in x
+HOLES = tuple((c + x, y) for c in MODULES for x in (-12.8, 12.8) for y in (-9.95, 9.95))
+STRIP = (20.32, 2.54, 3.4)  # the socket strip under each matrix row  # verify, tall
+STRIP_Y = 12.0
 
 _GREEN = plastic("#1E6B3A")
+_BLACK = plastic("#1A1A1A")
+
+
+def _strips():
+    top = BOARD_Z + PCB_T
+    long, wide, tall = STRIP
+    strips = [box(c, y, top + tall / 2.0, long, wide, tall) for c in MODULES for y in (-STRIP_Y, STRIP_Y)]
+    return paint(fuse(strips), "strips", _BLACK)
 
 
 def _board():
@@ -37,7 +51,7 @@ def _board():
 
 
 def max7219_matrix_8x8_shape():
-    return bd.Compound(children=[_board()], label="max7219_matrix_8x8")
+    return bd.Compound(children=[_board(), _strips()], label="max7219_matrix_8x8")
 
 
 if __name__ == "__main__":

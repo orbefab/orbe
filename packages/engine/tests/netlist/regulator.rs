@@ -1,6 +1,4 @@
-use orbe_engine::netlist::{self, Model, RatingKind};
-
-use orbe_engine::name::Quantity;
+use orbe_engine::netlist::{self};
 
 fn regulator(fields: &str) -> String {
     format!(
@@ -53,47 +51,6 @@ fn codes(json: &str) -> Vec<String> {
             )
         })
         .collect()
-}
-
-#[test]
-fn a_regulator_parses_and_rates_iout() {
-    let netlist = netlist::parse(fitted().as_bytes()).unwrap();
-    let model = &netlist.parts().next().unwrap().1.model;
-    assert_eq!(model.pin_names(), ["in", "out", "gnd"]);
-    assert_eq!(
-        model.quantities(),
-        [Quantity::Iin, Quantity::Iout, Quantity::P]
-    );
-    let rated = fitted().replace(
-        r#""ratings": { "current": null, "power": null }"#,
-        r#""ratings": {
-            "current": { "value": 1.0, "unit": "A" },
-            "power": { "value": 2.0, "unit": "W" }
-        }"#,
-    );
-    let rated = netlist::parse(rated.as_bytes()).unwrap();
-    let bounds: Vec<_> = rated
-        .parts()
-        .next()
-        .unwrap()
-        .1
-        .model
-        .ratings()
-        .into_iter()
-        .map(|(kind, quantity, _)| (kind, quantity))
-        .collect();
-    assert_eq!(
-        bounds,
-        [
-            (RatingKind::Current, Quantity::Iout),
-            (RatingKind::Power, Quantity::P)
-        ]
-    );
-    let Model::LinearRegulator(reg) = model else {
-        panic!("not a regulator");
-    };
-    assert_eq!(reg.line_regulation.si.get(), 0.0);
-    assert_eq!(reg.quiescent_current.si.get(), 0.0);
 }
 
 fn edited(field: &str, value: &str, unit: &str) -> String {

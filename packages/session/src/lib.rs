@@ -33,6 +33,7 @@ pub use command::{
 pub use condition::{Amount, Condition, Needle, Op, Rgb, State as Want, Unit};
 pub use duration::{Duration, ms_text, ms_value, shown as time_text};
 pub use layout::{LayoutAtError, layout_at};
+pub use live::Against;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub use live::scenes_built;

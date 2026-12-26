@@ -2062,7 +2062,8 @@ pub enum Diagnostic {
     ///   or 10, or `UPM0` 01, to `UCSR0C`.
     /// - `slave`, with `peripheral` `TWI`: a store to `TWAR`, or a store setting a nonzero bit 7:1
     ///   mask in `TWAMR`, while `TWCR` holds `TWEN` and `TWEA`, or a store to `TWCR` setting both
-    ///   after such a store since the last reset.
+    ///   after such a store since the last reset. A store that puts back the byte loaded from
+    ///   `TWAR` before `TWEN` was cleared, as Wire's reset after a timeout makes, does not count.
     /// - `sleep`, with `peripheral` `CPU`: a `SLEEP` with `SE` set in `SM` 100 or 101.
     /// - `unsimulated`, with `peripheral` `Optiboot`: either a byte reached USART0 while Optiboot
     ///   waited for an upload after a reset from `RESET`, on a part that names `"bootloader":

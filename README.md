@@ -67,6 +67,7 @@ claude plugin install orbe --marketplace orbefab/orbe
 
 ## Docs and contributing
 
+- [Run your tests on GitHub after every push](docs/ci.md)
 - [What orbe does not simulate yet](docs/limits.md)
 - [Building orbe from source, and contributing](docs/contributing.md)
 

@@ -142,12 +142,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (vars.SITE_DEPLOY == '1' && needs.catalog.outputs.found == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # The cargo settings are CI's, so this job restores the cargo cache CI's web build saves
-    # on main. This job saves no cache.
+    # The cargo settings are CI's, so this job restores the cargo cache CI's `engine-wasm
+    # package` job saves on main. This job saves no cache.
     env:
       CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
       CARGO_BUILD_JOBS: "4"
       NO_COLOR: "1"
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"

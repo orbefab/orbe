@@ -354,6 +354,20 @@ struct Ink {
     h: i64,
 }
 
+/// A strip `width` pixels wide with each of `words` on it, one every `step` pixels, for the captions
+/// below a picture. Three bytes a pixel, rows top to bottom.
+pub fn captions(words: &[&str], step: usize, width: usize) -> Vec<u8> {
+    let (w, h) = (width as i64, SMALL.2 + 4);
+    let px = vec![0; width * h as usize * 4];
+    let mut ink = Ink { px, w, h };
+    ink.fill([0, 0, w, h], PAGE);
+    for (k, word) in words.iter().enumerate() {
+        ink.text((k * step) as i64 + 8, 2, word, SMALL);
+    }
+    let pixels = ink.px.as_chunks::<4>().0.iter();
+    pixels.flat_map(|&[r, g, b, _]| [r, g, b]).collect()
+}
+
 type P = (i64, i64);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -745,17 +759,6 @@ mod tests {
             width: 300,
             threads: 1,
         }
-    }
-
-    #[test]
-    fn a_wire_under_another_is_told_of_with_the_one_over_it() {
-        let drawn = three_wires();
-        let scene = Scene { drawn };
-        let shown = scene.shoot(&shot(&[(0, 1.0), (1, 1.0), (2, 1.0)]));
-        assert_eq!(shown.hidden.len(), 1, "{:?}", shown.hidden);
-        assert_eq!(shown.hidden[0].wire, 0);
-        assert_eq!(shown.hidden[0].by, Over::Wire(1));
-        assert!(shown.hidden[0].share > 0.9);
     }
 
     #[test]

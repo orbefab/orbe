@@ -82,7 +82,7 @@ diff -u "$base/run-hashes" /tmp/hashes-branch
 Compare every Block and the hard-case pack against the merge base with the compare tool, under the same condition. It names each verdict that changed and each reading's worst move, which a hash line does not. [docs/engine/README.md](../../../docs/engine/README.md#comparing-a-branch) says how it picks the base and what it passes on.
 
 ```sh
-scripts/compare-runs.sh               # every Block and pack case, about ten minutes
+scripts/compare-runs.sh               # every Block and pack case, about a minute
 scripts/compare-runs.sh <name> ...    # only these Blocks or pack cases
 ```
 

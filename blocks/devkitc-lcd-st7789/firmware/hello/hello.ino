@@ -18,6 +18,8 @@ void setup() {
   digitalWrite(TFT_BL, HIGH);
   SPI.begin(TFT_SCK, TFT_MISO, TFT_MOSI);
   tft.init(240, 240);
+  // Upright with the module's header at the bottom.
+  tft.setRotation(2);
   // The frame memory powers on with random pixels, so clear it first.
   tft.fillScreen(ST77XX_BLACK);
   tft.fillRect(20, 20, 60, 60, ST77XX_RED);

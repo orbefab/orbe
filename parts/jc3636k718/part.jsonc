@@ -40,7 +40,7 @@
   "real": { "maker": "Guition", "number": "JC3636K718C", "datasheet": "Guition JC3636K718 Instructions" },
   "uses": {
     "capacitor-0603": "0.2.0", "cst816s-qfn20": "0.1.2", "esp32s3r8-qfn56": "0.1.3",
-    "eta6003q3q": "0.1.0", "resistor-0603": "0.2.0", "sscm110100": "0.1.1",
+    "eta6003q3q": "0.1.1", "resistor-0603": "0.2.0", "sscm110100": "0.1.1",
     "st77916-round-lcd-360": "0.1.3", "tlv62569-sot23-5": "0.1.0", "ws2812e-1313": "0.1.2",
   },
   "params": { "app": {}, "partitions": {}, "detents": { "default": 0 } },
@@ -211,7 +211,7 @@
     { "what": "the backlight switch", "why": "The real board lights the backlight through an AO3400A on GPIO21, and the simulated panel reads GPIO21 itself, lit while high as on the board." },
     { "what": "contact bounce", "why": "After each detent the real knob's other contact bounces for a few microseconds, and the simulated contacts change cleanly." },
     { "what": "detent timing", "why": "A real detent holds its contact as long as a hand takes, and the simulated one holds 80 ms and turns one detent every 130 ms, not verified as typical." },
-    { "what": "battery, charging and USB", "why": "The real base charges a cell from USB-C and VCC_OUT follows it from 3.6 V to 4.5 V, and the simulated VCC_OUT holds a full cell's 4.2 V." },
+    { "what": "battery, charging and USB", "why": "The real VCC_OUT is 3.6 V to 4.5 V on USB-C and follows the cell, also below 3.6 V, on battery. The simulated one holds a full cell's 4.2 V." },
     { "what": "USB serial", "why": "The real board's only port is the S3's own USB through the base, and the simulated console reaches the chip without a socket." },
     { "what": "haptics", "why": "The real board has a DRV2605L haptic driver at I2C 0x5A, and the simulated board leaves it out, so nothing answers at that address." },
     { "what": "microSD, audio and microphone", "why": "The real board has a microSD slot, a PCM5100A DAC with an NS4150B amplifier and a PDM microphone, and the simulated board leaves them out." },

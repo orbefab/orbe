@@ -6,7 +6,7 @@
   "summary": "Surface-mount tact switch with five pads. Leads 1-2 are one contact and leads 3-4 the other. Pressing joins the pairs. Lead 5 is the center pad.",
   "tags": ["switch", "button", "tactile", "smd"],
   "docs": { "TS42031-160R-TR-7260": null, "Arduino Uno R3 schematic": "https://docs.arduino.cc/resources/schematics/A000066-schematics.pdf" },
-  "real": { "generic": true, "maker": "Diptronics", "number": "TS42031-160R-TR-7260", "datasheet": "TS42031-160R-TR-7260" },
+  "real": { "generic": true, "maker": null, "number": "TS42031-160R-TR-7260", "datasheet": "TS42031-160R-TR-7260" },
   "pins": { "a": [1, 2], "b": [3, 4], "tab": [5] },
   "params": {
     "bounce": { "unit": "s", "default": "2ms", "sets": "/bounce/window" },

@@ -27,7 +27,7 @@
     "datasheet": "LCDWiki 1.3 inch IIC OLED module MC130GX",
   },
   "buy": [
-    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/oled-1-3-128x64-i2c-blue-display/", "checked": "2026-12-17" }
+    { "seller": "techiesms", "url": "https://techiesms.com/product/1-3-inch-oled-display-i2c-sh1106-white/", "checked": "2026-12-26" }
   ],
   "uses": {
     "capacitor-0603": "0.2.0", "pin-header-1x4": "0.1.1", "resistor-0603": "0.2.0",

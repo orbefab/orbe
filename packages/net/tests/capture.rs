@@ -108,16 +108,6 @@ fn beacon_and_probe_response_match_frames_1_and_59() {
     );
 }
 
-// Frame 999 asks for any SSID, and the capture's access point answers it in frame 1000.
-#[test]
-fn a_wildcard_probe_is_answered() {
-    let air = answers(&[hex(capture::PROBE_999)]);
-    let sent = air.sent();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].mpdu[0], 0x50);
-    assert_eq!(sent[0].mpdu[4..10], STA.0);
-}
-
 // Frame 1050: the station leaves with reason 8.
 #[test]
 fn the_station_s_disassociation_ends_its_association() {

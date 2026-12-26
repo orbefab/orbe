@@ -26,7 +26,7 @@
     "datasheet": "LCDWiki 0.96 inch OLED module MC096GX",
   },
   "buy": [
-    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/oled-0-96-128x64-i2c-blue-display/", "checked": "2026-12-17" }
+    { "seller": "Otronic", "url": "https://www.otronic.nl/en/mini-oled-display-white-0-96-inch-128x64-i2c", "checked": "2026-12-26" }
   ],
   "uses": {
     "capacitor-0603": "0.2.0", "pin-header-1x4": "0.1.1", "resistor-0603": "0.2.0",

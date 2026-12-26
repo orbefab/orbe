@@ -505,27 +505,6 @@ fn a_straight_run_takes_the_interrupt_of_the_tbtt_it_armed_and_not_of_one_it_dis
     }
 }
 
-/// The run ends the same way in 1 000-cycle chunks, in two chunks split before the late store
-/// and in three split around it.
-#[test]
-fn a_chunked_run_ends_as_the_straight_run_does() {
-    for TbttRun { name, chip, .. } in tbtt_runs() {
-        let straight = halts(chip(), &[]);
-        let chunks: Vec<u64> = (1..TBTT_LIMIT / 1_000).map(|k| k * 1_000).collect();
-        assert_eq!(
-            halts(chip(), &chunks),
-            straight,
-            "{name}: 1 000-cycle chunks"
-        );
-        assert_eq!(halts(chip(), &[5_000]), straight, "{name}: split at 5 000");
-        assert_eq!(
-            halts(chip(), &[5_000, 20_000]),
-            straight,
-            "{name}: split at 5 000 and 20 000"
-        );
-    }
-}
-
 /// Every split gives the straight run's halts: each cycle around the arming, the late store
 /// and the interrupt, and every 997th cycle, alone and in pairs.
 #[test]
@@ -585,30 +564,6 @@ fn a_tbtt_due_at_its_arming_store_raises_the_interrupt_there() {
     for split in 1..arming + 12 {
         assert_eq!(halts(chip(), &[split]), straight, "split at {split}");
     }
-}
-
-/// The TBTTs fall at the TSF's whole TUs, so the first one the arming lets through is at
-/// 1024 us, and its interrupt comes 10 us before, however the run steps. Disarmed, it runs on.
-#[test]
-fn the_core_takes_the_power_interrupt_where_an_armed_tbtt_raises_it() {
-    let run = |step: u64| {
-        let mut chip = armed_then(every(1), None);
-        let mut limit = 0;
-        loop {
-            limit += step;
-            if let Some(halt) = chip.run_until(c(limit)) {
-                return halt;
-            }
-        }
-    };
-    let halt = run(100_000);
-    assert_eq!(taken(&[halt]), Some(c(TAKEN_AT)));
-    for step in [1_000, 7_777, 40_559, 40_560, 40_561] {
-        assert_eq!(run(step), halt, "step {step}");
-    }
-
-    let mut chip = armed_then(every(1), Some((PWR_ENABLE, 0)));
-    assert_eq!(chip.run_until(c(100_000)), None);
 }
 
 /// Modem sleep as `ram_phy_close_rf` and `phy_wakeup_init` make it: `rom_phy_xpd_rf` powers

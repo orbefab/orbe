@@ -542,7 +542,13 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     let mut inputs: Vec<&str> = Vec::new();
     let mut outputs: Vec<&str> = Vec::new();
     for (_, seen) in &mine {
-        driven.extend(seen.driven.iter().map(String::as_str));
+        // A test that stopped early does drive what its later lines name.
+        driven.extend(
+            seen.driven
+                .iter()
+                .chain(&seen.not_reached)
+                .map(String::as_str),
+        );
         read.extend(seen.read.iter().map(String::as_str));
         for input in &seen.inputs {
             if !inputs.contains(&input.as_str()) {
@@ -901,8 +907,13 @@ pub(crate) fn own_folder(root: &Path, dir: &Path) -> std::io::Result<()> {
 /// Writes `text` to `path` in the project's `.orbe/`, whole, since two runs may write at once.
 pub(crate) fn write_kept(root: &Path, path: &Path, text: &str) -> std::io::Result<()> {
     own_folder(root, path.parent().unwrap_or(root))?;
+    write_whole(path, format!("{text}\n").as_bytes())
+}
+
+/// Writes `bytes` to `path` whole. A link there is replaced, not followed.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let whole = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&whole, format!("{text}\n"))?;
+    fs::write(&whole, bytes)?;
     fs::rename(&whole, path)
 }
 

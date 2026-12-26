@@ -16,8 +16,8 @@ import { pathToFileURL } from "node:url";
 // Minutes: what a full run measures, plus 25%. Main and nightly also run the Rust tests on x64
 // and the vite preview and Firefox/WebKit jobs. A change that raises one says why in its PR.
 export const BUDGETS = {
-  "pull request": { wall: 10.5, machine: 100 },
-  main: { wall: 12.5, machine: 150 },
+  "pull request": { wall: 9, machine: 95 },
+  main: { wall: 11, machine: 130 },
 };
 
 const minutes = (from, to) => (Date.parse(to) - Date.parse(from)) / 60_000;

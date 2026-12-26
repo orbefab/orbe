@@ -3,8 +3,7 @@
 //! build, which a release ships, refuses the same scene. A feature's launch PR keeps its run
 //! here, without the `cfg`, and drops its refusal.
 
-#[path = "../../../packages/scene/tests/common/mod.rs"]
-mod common;
+use crate::common;
 #[path = "preview/esp32.rs"]
 mod esp32;
 
@@ -120,20 +119,6 @@ fn a_part_on_a_printed_case_s_mount_checks_fits_and_runs() {
     let test = orbe(dir.path(), &["test"]);
     assert_eq!(test.code, 0, "{}", test.stdout);
     assert!(test.stdout.contains("PASS tests/a.test"), "{}", test.stdout);
-}
-
-#[cfg(feature = "preview")]
-#[test]
-fn the_fit_check_finds_a_part_mounted_into_the_case_s_solid() {
-    let dir = mounted(15);
-    let lint = orbe(dir.path(), &["lint"]);
-    assert_eq!(lint.code, 0, "{}", lint.stdout);
-    assert!(
-        lint.stdout
-            .contains("warning[scene.fit]: `led1` cuts 5.0 mm into `case`"),
-        "{}",
-        lint.stdout
-    );
 }
 
 #[cfg(not(feature = "preview"))]

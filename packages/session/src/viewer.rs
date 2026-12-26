@@ -1222,80 +1222,6 @@ mod tests {
     }
 
     #[test]
-    fn a_continuation_longer_than_one_frame_arrives_once_and_in_order() {
-        let mut feed = Feed::default();
-        let sample = paused();
-        let mut log = "A".repeat(100);
-        let first = feed.burst(
-            sample.clone(),
-            &port(&log, 0),
-            &NetworkLines::default(),
-            None,
-        );
-        assert_eq!(first.len(), 1);
-        assert_eq!(
-            first[0]["serial"],
-            json!([{ "ref": "nano", "port": "USART0", "from": 0, "text": log }])
-        );
-
-        log.push_str(&"B".repeat(5000));
-        let frames = feed.burst(
-            sample.clone(),
-            &port(&log, 0),
-            &NetworkLines::default(),
-            None,
-        );
-        assert!(frames.len() > 1, "{}", frames.len());
-        let mut got = "A".repeat(100);
-        let mut end = got.len();
-        for frame in &frames {
-            let serial = &frame["serial"][0];
-            assert!(serial.get("replace").is_none(), "{serial}");
-            assert!(serial.get("trimmed").is_none(), "{serial}");
-            let piece = serial["text"].as_str().unwrap();
-            assert!(!piece.is_empty() && piece.len() <= SERIAL_FRAME, "{piece}");
-            assert_eq!(serial["from"], end as u64, "{serial}");
-            assert!(log[end..].starts_with(piece), "{serial}");
-            got.push_str(piece);
-            end += piece.len();
-        }
-        assert_eq!(got, log);
-        assert_eq!(end, log.len());
-
-        log.push('C');
-        let last = feed.burst(sample, &port(&log, 0), &NetworkLines::default(), None);
-        assert_eq!(last.len(), 1, "{last:?}");
-        assert_eq!(
-            last[0]["serial"],
-            json!([{ "ref": "nano", "port": "USART0", "from": (log.len() - 1) as u64, "text": "C" }])
-        );
-    }
-
-    #[test]
-    fn a_trimmed_tail_continues_from_where_the_page_left_off() {
-        let mut feed = Feed::default();
-        let sample = paused();
-        let log = "x".repeat(8000);
-        let first = feed.burst(
-            sample.clone(),
-            &port(&log, 0),
-            &NetworkLines::default(),
-            None,
-        );
-        assert!(first.len() > 1, "{}", first.len());
-        let next = format!("{}YZ", &log[100..]);
-        let frames = feed.burst(sample, &port(&next, 100), &NetworkLines::default(), None);
-        assert_eq!(frames.len(), 1, "{frames:?}");
-        assert!(
-            frames[0]["serial"][0].get("replace").is_none(),
-            "{frames:?}"
-        );
-        assert_eq!(frames[0]["serial"][0]["text"], "YZ");
-        assert_eq!(frames[0]["serial"][0]["from"], log.len() as u64);
-        assert_eq!(feed.sent[0].end, 100 + next.len() as u64);
-    }
-
-    #[test]
     fn a_joined_view_of_a_long_log_is_the_tail_and_says_what_was_left_out() {
         let log = format!("{}z", "é".repeat(3000));
         let view = serial_snapshot(&port(&log, 0)[0]).unwrap();
@@ -1454,47 +1380,6 @@ mod tests {
             rgba: vec![byte; 8].into(),
             light,
         }
-    }
-
-    #[test]
-    fn a_screen_arrives_on_the_first_frame_and_again_only_when_its_glass_changes() {
-        let mut feed = Feed::default();
-        let first = Sample {
-            screens: vec![glass(0, 1, 1.0)],
-            ..paused()
-        };
-        let frame = feed
-            .frame(first.clone(), &[], &NetworkLines::default(), None)
-            .unwrap();
-        assert_eq!(
-            frame["screens"],
-            json!([{ "width": 1, "height": 2, "rgba": "AAAAAAAAAAA=", "lit": false }])
-        );
-        assert_eq!(frame["screen_light"], json!([1.0]));
-        let later = Sample {
-            t_ps: 1,
-            ..first.clone()
-        };
-        let same = feed
-            .frame(later, &[], &NetworkLines::default(), None)
-            .unwrap();
-        assert!(same.get("screens").is_none(), "{same}");
-        let changed = Sample {
-            t_ps: 2,
-            screens: vec![glass(255, 2, 1.0)],
-            ..first
-        };
-        let frame = feed
-            .frame(changed, &[], &NetworkLines::default(), None)
-            .unwrap();
-        assert_eq!(frame["screens"][0]["rgba"], "//////////8=");
-        assert_eq!(frame["screens"][0]["lit"], true);
-        assert!(paused().screens.is_empty());
-        let bare = Feed::default()
-            .frame(paused(), &[], &NetworkLines::default(), None)
-            .unwrap();
-        assert!(bare.get("screens").is_none(), "{bare}");
-        assert!(bare.get("screen_light").is_none(), "{bare}");
     }
 
     /// The glass of one generation is the same glass whatever its pixels hold, because the

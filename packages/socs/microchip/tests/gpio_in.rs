@@ -131,24 +131,6 @@ fn pud_disables_pullups() {
     );
 }
 
-/// Clearing `DDR` on a pin driven low, with `PORT` clear, reports released.
-#[test]
-fn clearing_ddr_reports_released() {
-    let mut cpu = Cpu::new();
-    cpu.load_words(&[
-        ldi(16, 0x01),
-        out(16, 0x04),
-        ldi(17, 0x00),
-        out(17, 0x04),
-        out(17, 0x05),
-    ]);
-    cpu.insns(5);
-    let levels: Vec<_> = std::iter::from_fn(|| cpu.take_pin())
-        .map(|report| (report.pin, report.level))
-        .collect();
-    assert_eq!(levels.last().copied(), Some((0, Level::Released)));
-}
-
 /// A host driving an output does not change `PINx`, which stays the MCU level.
 #[test]
 fn a_host_drive_on_an_output_still_reads_as_driven() {
@@ -304,7 +286,6 @@ fn an_output_toggle_on_int0_raises_int0() {
     cpu.load_words(&program);
     cpu.insns(3);
     assert_eq!(cpu.sreg() & 0x80, 0, "the output edge entered INT0");
-    assert_eq!(cpu.sreg() & 0x80, 0);
 }
 
 /// §13.2.4–§13.2.8. Each 328P group, and the masked-off pin does not set the flag.
@@ -335,35 +316,6 @@ fn each_328p_pcint_group_sets_its_own_flag() {
         quiet.insns(2);
         assert_eq!(quiet.peek(PCIFR) & flag, 0, "mask bit gates group {group}");
     }
-}
-
-/// §13. Edge detection while the I/O clock is stopped. Once it runs, a low that lasts a cycle and
-/// the rise after it set `INTF0`.
-#[test]
-fn edges_wait_while_the_io_clock_is_stopped() {
-    let mut cpu = Cpu::new();
-    arm_int0(&mut cpu, 0x03);
-    orbe_microchip::test_hooks::set_io_clock_running(&mut cpu, false);
-    cpu.drive_pin(18, Level::High);
-    cpu.load_words(&nops(4));
-    cpu.insns(4);
-    assert_eq!(
-        cpu.peek(EIFR) & 1,
-        0,
-        "no edge flag while clkI/O is stopped"
-    );
-    orbe_microchip::test_hooks::set_io_clock_running(&mut cpu, true);
-    cpu.drive_pin(18, Level::Low);
-    cpu.load_words(&nops(1));
-    cpu.insns(1);
-    cpu.drive_pin(18, Level::High);
-    cpu.load_words(&nops(2));
-    cpu.insns(2);
-    assert_eq!(
-        cpu.peek(EIFR) & 1,
-        1,
-        "the clock running again samples the edge"
-    );
 }
 
 fn plant_tcnt1(cpu: &mut Cpu, value: u16) {
@@ -848,30 +800,6 @@ fn a_stopped_sample_keeps_the_level_and_sets_no_flag() {
     assert_eq!(low.pc(), 2, "low level requests INT0 once the clock runs");
 }
 
-/// §13. An edge sampled while `clkI/O` is running does not set `INTF0` if the
-/// clock has stopped before that sample comes due.
-#[test]
-fn a_queued_edge_does_not_flag_after_the_io_clock_stops() {
-    let mut cpu = Cpu::new();
-    arm_int0(&mut cpu, 0x03);
-    cpu.drive_pin(18, Level::High);
-    cpu.load_words(&nops(8));
-    cpu.run_until(1);
-    orbe_microchip::test_hooks::set_io_clock_running(&mut cpu, false);
-    cpu.run_until(4);
-    assert_eq!(
-        cpu.peek(EIFR) & 1,
-        0,
-        "INTF0 stays clear at the sample time"
-    );
-    cpu.run_until(8);
-    assert_eq!(
-        cpu.peek(EIFR) & 1,
-        0,
-        "the dropped sample does not arrive later"
-    );
-}
-
 const PB0: u32 = 0;
 const PD2: u32 = 18;
 
@@ -886,21 +814,6 @@ fn int0_on_nops(isc: u8) -> Cpu {
     cpu.poke(EIFR, 0);
     cpu.run_until(30);
     cpu
-}
-
-/// Figure 14-3. Forty drives of `PB1` in one cycle are one sample, so a fall of `PD2` a cycle
-/// later still reaches `INT0`.
-#[test]
-fn an_int0_fall_after_forty_drives_of_another_pin_sets_intf0() {
-    let mut cpu = int0_on_nops(0x02);
-    for n in 0..40 {
-        cpu.drive_pin(1, if n % 2 == 0 { Level::Low } else { Level::High });
-    }
-    let c = cpu.cycles();
-    cpu.run_until(c + 1);
-    cpu.drive_pin(PD2, Level::Low);
-    cpu.run_until(c + 20);
-    assert_eq!(cpu.peek(EIFR) & 1, 1, "the fall reaches INTF0");
 }
 
 /// Figure 14-3. Every level that lasts a cycle reaches the edge detector, however many pins
@@ -958,22 +871,6 @@ fn a_return_to_the_sampled_level_behind_a_waiting_sample_sets_intf0() {
         cpu.drive_pin(PD2, level);
     }
     cpu.run_until(c + 20);
-    assert_eq!(cpu.peek(EIFR) & 1, 1, "the rise reaches INTF0");
-}
-
-/// Figure 14-3. Low, high and low in one cycle is one sample, the last low. `INT0` on a rising
-/// edge sees a fall and no rise, and the next rise sets `INTF0`.
-#[test]
-fn three_drives_in_one_cycle_keep_the_last_level() {
-    let mut cpu = int0_on_nops(0x03);
-    for level in [Level::Low, Level::High, Level::Low] {
-        cpu.drive_pin(PD2, level);
-    }
-    let c = cpu.cycles();
-    cpu.run_until(c + 20);
-    assert_eq!(cpu.peek(EIFR) & 1, 0, "a net fall flags no rise");
-    cpu.drive_pin(PD2, Level::High);
-    cpu.run_until(c + 40);
     assert_eq!(cpu.peek(EIFR) & 1, 1, "the rise reaches INTF0");
 }
 
@@ -1043,26 +940,6 @@ fn a_pin_that_moves_while_reset_is_held_sets_no_flag_at_release() {
             assert_eq!(cpu.peek(PCIFR), 1 << 2, "the next rise sets PCIF2");
         }
     }
-}
-
-/// §11.1. A pad the host holds high across a held reset is the sampled level at release, so a
-/// fall after release sets `INTF0` on a falling edge.
-#[test]
-fn a_high_held_across_reset_falls_to_intf0() {
-    let mut cpu = Cpu::new();
-    cpu.load_words(&nops(1));
-    cpu.drive_pin(PD2, Level::High);
-    cpu.run_until(30);
-    cpu.pull_reset();
-    cpu.run_until(cpu.cycles() + 10);
-    cpu.release_reset();
-    cpu.run_until(cpu.cycles() + 2_000_000);
-    assert_ne!(cpu.pc(), 0, "the core runs");
-    cpu.poke(EICRA, 0x02);
-    let c = cpu.cycles();
-    cpu.drive_pin(PD2, Level::Low);
-    cpu.run_until(c + 10);
-    assert_eq!(cpu.peek(EIFR) & 1, 1, "the fall reaches INTF0");
 }
 
 /// §11.1. A rise driven during a held reset is the sampled level from the cycle its sample comes

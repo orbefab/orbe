@@ -33,7 +33,7 @@ run() {
   scripts/queue.sh cargo nextest run -p orbe-session --no-fail-fast --run-ignored only "$@"
 }
 
-run --test buzzer record_tone_cases
+run --test suite buzzer::record_tone_cases
 
 missing=0
 for edges in "$dir"/*.edges; do
@@ -57,4 +57,4 @@ fi
 
 rm -f "$dir"/*.this.reads
 TONE_CASES_BUILD=this run --lib replay_tone_cases
-TONE_CASES_BUILDS=${TONE_CASES_BUILDS:-base,this} run --test buzzer judge_tone_cases --no-capture
+TONE_CASES_BUILDS=${TONE_CASES_BUILDS:-base,this} run --test suite buzzer::judge_tone_cases --no-capture

@@ -34,6 +34,8 @@ const ACD: u8 = 1 << 7;
 const ACBG: u8 = 1 << 6;
 const ACIE: u8 = 1 << 3;
 const ACIC: u8 = 1 << 2;
+/// §22.9.2 `TWCR`, the TWI's enable bit.
+const TWEN: u8 = 1 << 2;
 
 /// CPU cycles after a load of `ACSR` within which a store that sets `ACD` shows the load was
 /// the read of a read-modify-write that turns the comparator off, as `ACSR |= _BV(ACD)` is. The
@@ -83,10 +85,13 @@ impl Bus {
     }
 
     /// A load of `addr` is one [`Self::gap_load`] checks, so it never runs inside a free run:
-    /// `ACSR` while the comparator is on and nothing is refused yet.
+    /// `ACSR` while the comparator is on, and `TWAR`, each while nothing is refused yet.
     #[inline(always)]
     pub(super) fn gap_watched_load(&self, addr: u16) -> bool {
-        addr == ACSR && self.gaps.on && self.gaps.refusal.is_none() && self.comparator_on()
+        matches!(addr, ACSR | TWAR)
+            && self.gaps.on
+            && self.gaps.refusal.is_none()
+            && (addr == TWAR || self.comparator_on())
     }
 
     pub(crate) fn refusal(&self) -> Option<Refusal> {
@@ -176,8 +181,15 @@ impl Bus {
     /// comparator off. So the load waits: a store that sets `ACD` within [`ACSR_RMW_CYCLES`]
     /// clears it, and a second load, a store that leaves `ACD` clear, or the bound passing
     /// refuses it, stamped at the load.
+    ///
+    /// A load of `TWAR` is kept for [`Self::check_twi_slave`].
     #[cold]
-    pub(super) fn gap_load(&mut self, core: &Core) {
+    pub(super) fn gap_load(&mut self, core: &Core, addr: u16) {
+        if addr == TWAR {
+            let on = self.io_byte(TWCR) & TWEN != 0;
+            self.gaps.twar_read = on.then(|| (self.io_byte(TWAR), false));
+            return;
+        }
         if let Some((_, refusal)) = self.gaps.acsr_read {
             self.gaps.refuse(refusal);
             return;
@@ -368,13 +380,16 @@ impl Bus {
                 }
             }
             TWAR => {
-                self.gaps.twar_set = true;
+                self.gaps.twar_set |= self.gaps.twar_read.take() != Some((value, true));
                 self.check_twi_slave(cycle, pc);
             }
             TWAMR => {
                 self.check_twi_slave(cycle, pc);
             }
             TWCR => {
+                if let Some((_, went_off)) = &mut self.gaps.twar_read {
+                    *went_off |= value & TWEN == 0;
+                }
                 self.check_twi_slave(cycle, pc);
                 self.check_twi_hold(value, pc);
                 self.check_twi_records(value, cycle, pc);
@@ -387,10 +402,11 @@ impl Bus {
     /// address (masked by `TWAMR`), and the general call when `TWGCE` is set, as a slave. The
     /// model has no slave modes, so nothing answers. Wire's master sets both bits in `TWCR` and
     /// leaves `TWAR` at its reset value and `TWAMR` at 0, so a refusal asks for a firmware `TWAR`
-    /// store or a nonzero `TWAMR` mask too.
+    /// store or a nonzero `TWAMR` mask too. Wire's reset after a timeout, `twi_handleTimeout`,
+    /// loads `TWAR` with the TWI on, turns it off and on, and stores the same byte back, which
+    /// claims no address. Any other store is a claim, `Wire.begin(127)`'s of the reset value too.
     fn check_twi_slave(&mut self, cycle: u64, pc: u16) {
         const TWEA: u8 = 1 << 6;
-        const TWEN: u8 = 1 << 2;
         let slave_addr = self.gaps.twar_set || (self.io_byte(TWAMR) & 0xFE != 0);
         if slave_addr && self.io_byte(TWCR) & (TWEA | TWEN) == TWEA | TWEN {
             self.refuse(
@@ -410,7 +426,6 @@ impl Bus {
     /// mode is fixed when the run is built, so such a transfer has no model.
     fn check_twi_records(&mut self, value: u8, cycle: u64, pc: u16) {
         const TWINT: u8 = 1 << 7;
-        const TWEN: u8 = 1 << 2;
         if value & (TWINT | TWEN) != TWINT | TWEN {
             return;
         }

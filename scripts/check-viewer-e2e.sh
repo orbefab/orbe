@@ -7,7 +7,7 @@
 # installs no browser. It uses the Chromium Playwright expects under ~/.cache/ms-playwright,
 # or ORBE_CHROMIUM. Pass `--renders <dir>` to also save screenshots there. `--shard N/M`
 # runs that Playwright shard. `--no-build` drives the page, package and registry already
-# there, as CI's viewer jobs do with the ones its web build made. An unknown argument is an
+# there, as CI's viewer jobs do with the ones its build jobs made. An unknown argument is an
 # error. It builds in a build slot and drives the browser as a light job, one suite at a time, on
 # a free port unless ORBE_VIEWER_PORT is set. scripts/check.sh viewer runs this with no shard.
 # check-viewer.sh does not run it, so that script needs no browser.

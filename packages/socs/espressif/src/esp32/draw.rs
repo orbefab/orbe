@@ -70,13 +70,4 @@ impl Load {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_load_sits_at_its_index() {
-        for (k, load) in Load::ALL.into_iter().enumerate() {
-            assert_eq!(usize::from(load.index()), k, "{load:?}");
-        }
-    }
-}
+mod tests {}

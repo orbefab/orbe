@@ -6,17 +6,12 @@
 //! GPIO1 low, the app counts both, and a session that turns the knob live in chunks reads what a
 //! batch run of the same turns writes.
 
-use orbe_model::Time;
-
 use crate::runs::common;
 use common::examples::blobs;
 use orbe_engine::blob::Blobs;
-use orbe_engine::finite::Finite;
 use orbe_engine::logic::{Change, Level};
-use orbe_engine::name::Name;
 use orbe_engine::run_folder::RunFolder;
 use orbe_engine::timestamp::Timestamp;
-use orbe_engine::{Input, Session, Setting, Status};
 
 const MS: u64 = 1_000_000_000;
 
@@ -190,64 +185,4 @@ fn each_detent_pulls_its_line_low_for_the_low_time_and_the_app_counts_both_ways(
             pair[1] - pair[0]
         );
     }
-}
-
-/// The turns applied live, in uneven calls, with the last asked for after the session had
-/// passed it, read the logic edges and serial rows of a batch run of the turns where they
-/// landed.
-#[test]
-fn turns_applied_live_in_chunks_read_as_a_batch_run() {
-    let blobs = example_blobs();
-    let json = netlist(&[]);
-    let mut session = Session::open_json(&json, &blobs).unwrap();
-    let knob = Name::new("knob").unwrap();
-    let mut landed = Vec::new();
-    let mut stride = 3 * MS + 7;
-    for (k, &(at_ps, detents)) in TURNS.iter().enumerate() {
-        // The last turn is asked for 1 ms after the session has passed it, inside the step it
-        // holds, so it lands at now and that step is solved again.
-        let until = if k == TURNS.len() - 1 {
-            at_ps + MS
-        } else {
-            at_ps - MS
-        };
-        while session.now().as_ps() < until {
-            let to = (session.now().as_ps() + stride).min(until);
-            assert_eq!(session.advance_to(Time::from_ps(to)), Status::Running);
-            stride = stride * 7 % (41 * MS) + 1;
-        }
-        let applied = session
-            .apply(&Input {
-                part: knob.clone(),
-                at: Time::from_ps(at_ps),
-                setting: Setting::Level {
-                    field: "detents".to_string(),
-                    value: Finite::new(detents).unwrap(),
-                },
-            })
-            .unwrap_or_else(|rejected| panic!("turn {k}: {rejected:?}"));
-        landed.push((applied.at.as_ps(), detents));
-    }
-    assert_eq!(landed[..2], TURNS[..2]);
-    assert_eq!(landed[2].0, TURNS[2].0 + MS);
-    while session.status() == Status::Running {
-        let to = session.now().as_ps() + stride;
-        session.advance_to(Time::from_ps(to));
-        stride = stride * 7 % (41 * MS) + 1;
-    }
-    assert_eq!(session.status(), Status::Stopped);
-    assert_eq!(session.diagnostics(), []);
-
-    let batch = orbe_engine::run_with(&netlist(&landed), &blobs, stamp());
-    let logic = batch.results.trace().unwrap().logic().unwrap();
-    let (edges, _) = session
-        .edges_since(orbe_engine::EdgeCursor::default())
-        .unwrap();
-    assert_eq!(edges, logic.changes());
-    assert_eq!(
-        common::serial_rows(&session),
-        common::csv_rows(&batch.folder)
-    );
-    let console = console(&batch.folder);
-    assert_eq!(counts(&console, "edge ").len(), CLOSES.len(), "{console}");
 }

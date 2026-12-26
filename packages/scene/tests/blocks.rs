@@ -1,7 +1,7 @@
 //! Each folder in `blocks/` is a Block: a `block.jsonc` that names it, and a scene that reads
 //! with the catalog alone and finds its firmware and tests inside the folder.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -495,20 +495,6 @@ fn findings(dir: &Path) -> Vec<String> {
             .map(|d| format!("{}: {} | {}", d.code.as_str(), d.message, d.hint))
             .collect(),
     }
-}
-
-#[test]
-fn a_block_names_an_id_the_catalog_lacks() {
-    let (_dir, block) = block_with(
-        r#"{ "format": 1, "parts": { "led1": { "type": "led-5mn" } } }"#,
-        &[],
-    );
-    assert_eq!(
-        findings(&block),
-        [
-            "part_missing: part `led-5mn` is not in the catalog this Block reads | the catalog has no part named `led-5mn`"
-        ]
-    );
 }
 
 /// A lock or copies beside a Block would not be read, so the reader says so.

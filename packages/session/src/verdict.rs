@@ -23,6 +23,9 @@ pub struct Seen {
     /// Those a line of the test drove.
     #[serde(default)]
     pub driven: Vec<String>,
+    /// Those a line after the one the test stopped at drives.
+    #[serde(default)]
+    pub not_reached: Vec<String>,
     /// Each thing a test can read light, colour, text, motion, sound or a contact from, such as
     /// `led1`, `rgb.green` or `servo`. A catalog board's screen and addressable LEDs count once
     /// the sketch wrote to them. Its other LEDs are in `module_lights`.

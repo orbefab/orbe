@@ -39,7 +39,7 @@ test("each time past its own budget warns, and a time at the budget does not", (
     assert.ok(slow.startsWith(`This run took ${(wall + 1).toFixed(1)} min, over the ${wall} min budget for a ${kind} run. `), slow);
     assert.match(slow, /longest wait for a runner was 1\.0 min/);
     assert.deepEqual(rest, []);
-    const many = Array.from({ length: 50 }, (_, i) => job(`${i}`, 0, 0, machine / 50));
+    const many = Array.from({ length: machine }, (_, i) => job(`${i}`, 0, 0, 1));
     assert.deepEqual(warnings(many), []);
     const [heavy, ...others] = warnings([...many, job("one more", 0, 0, 1)]);
     assert.ok(heavy.startsWith(`This run used ${(machine + 1).toFixed(1)} machine minutes, over the ${machine} min budget for a ${kind} run.`), heavy);

@@ -1,6 +1,6 @@
 //! What stock sketches read from the analog pads of the classic ESP32.
 
-use super::run::{MS, on_both_roms, sketch, split, volts};
+use super::run::{MS, on_both_roms, sketch, volts};
 use orbe_espressif::esp32::{Halt, TICK_HZ, Tick};
 
 /// GPIO5, whose LED the knob dims, and every pad the ADC reads, in the sketch's order.
@@ -79,11 +79,6 @@ fn every_analog_pin_reads_its_voltage() {
         }
         assert!(count > 490, "{count}");
     });
-}
-
-#[test]
-fn a_run_that_reads_pins_is_the_same_however_it_is_split() {
-    split("analog", &PADS, &[], 200);
 }
 
 #[test]

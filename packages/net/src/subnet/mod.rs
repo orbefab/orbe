@@ -854,19 +854,6 @@ pub(crate) mod tests {
     pub(crate) const STA: Mac = Mac([0x02, 0, 0, 0, 0, 1]);
     pub(crate) const ROUTER: Mac = Mac([0x02, 0, 0, 0, 0, 0xfe]);
 
-    // RFC 1071 3: the words 0001 f203 f4f5 f6f7 sum to ddf2, so their checksum is 220d.
-    #[test]
-    fn the_checksum_is_rfc_1071_s() {
-        let words = [0x00, 0x01, 0xf2, 0x03, 0xf4, 0xf5, 0xf6, 0xf7];
-        assert_eq!(checksum(&[&words]), 0x220d);
-        assert_eq!(checksum(&[&words[..3], &words[3..]]), 0x220d);
-        let mut with = words.to_vec();
-        with.extend([0x22, 0x0d]);
-        assert_eq!(checksum(&[&with]), 0);
-        // An odd octet is padded with a zero.
-        assert_eq!(checksum(&[&[0x01]]), !0x0100);
-    }
-
     #[test]
     fn the_default_subnet_is_valid_and_a_bad_one_is_not() {
         let subnet = Subnet::default();

@@ -71,6 +71,7 @@ pub use step::{EDGES, EVENTS, Progress};
 /// The serial lines a snapshot shows of each port, from the end.
 pub const SERIAL_LINES: usize = 10;
 
+pub use bound::shows::Against;
 use serial::Ports;
 
 /// A named session that holds at most one open scene.
@@ -333,6 +334,18 @@ impl Live {
         }
     }
 
+    /// Each of `files` against the screen `r`, the one a new screen goes to first. Empty when
+    /// one does not read. It counts as a read of the screen.
+    pub(crate) fn against(&mut self, r: &crate::target::Ref, files: &[String]) -> Vec<Against> {
+        let read = || self.open.as_mut()?.ranked(r, files).ok();
+        orbe_scene::as_command(read).unwrap_or_default()
+    }
+
+    /// Each input of the open scene that `lines`, which a test stopped before, would drive.
+    pub(crate) fn aimed<'a>(&self, lines: impl Iterator<Item = &'a Command>) -> Vec<String> {
+        (self.open.as_ref()).map_or(Vec::new(), |open| open.aimed(lines))
+    }
+
     /// A reply with no command behind it, such as a test line that does not parse.
     pub fn refuse(&self, error: Error) -> Reply {
         self.reply(Data::None, Some(error))
@@ -391,6 +404,7 @@ impl Live {
                 .collect(),
             inputs,
             driven,
+            not_reached: Vec::new(),
             outputs,
             module_lights,
             read,
