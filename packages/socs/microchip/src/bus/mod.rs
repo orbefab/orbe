@@ -415,7 +415,7 @@ impl Bus {
             analog: HostAnalog::new(),
             host: HostQueues {
                 pins: VecDeque::with_capacity(PIN_QUEUE_CAP),
-                pending: Vec::with_capacity(crate::periph::PENDING_PIN_CAP),
+                pending: Vec::with_capacity(crate::PIN_COUNT),
                 pin_overflow: 0,
                 frames: 0,
             },

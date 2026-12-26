@@ -9,6 +9,7 @@ use orbe_microchip::{Cpu, FuseBytes, I2cNote, Level, Port, ResetKind, test_hooks
 
 use crate::common;
 use crate::common::i2c::{Edge, Line, Peer, SCL, SDA};
+use crate::common::{ldi, spin, sts};
 
 const TWBR: u16 = 0x00B8;
 const TWSR: u16 = 0x00B9;
@@ -21,6 +22,9 @@ const PORTC: u16 = 0x0028;
 const MCUCR: u16 = 0x0055;
 const SMCR: u16 = 0x0053;
 const PRR: u16 = 0x0064;
+const CLKPR: u16 = 0x0061;
+const DIDR0: u16 = 0x007E;
+const PINC: u16 = 0x0026;
 
 const TWINT: u8 = 1 << 7;
 const TWEA: u8 = 1 << 6;
@@ -643,6 +647,67 @@ fn the_internal_pull_ups_carry_a_transfer() {
     poke(&mut cpu, TWDR, 8 << 1);
     let sla = go(&mut cpu, TWEA);
     cpu.run_until(sla + BYTE);
+    assert_eq!(status(&cpu), 0x20);
+}
+
+/// Table 14-7: the TWI reads SCL and SDA from the pads (`AIO`), past the input buffer that `DIDR0`
+/// turns off (§24.9.5). So a transfer runs the same with `DIDR0` set before it or during its START.
+#[test]
+fn didr0_leaves_the_twi_on_the_bus() {
+    let run = |before: u8, during: u8| {
+        let mut cpu = machine();
+        poke(&mut cpu, DIDR0, before);
+        let mut peer = Peer::at(&mut cpu, 0x42);
+        let at = start_at(&mut cpu);
+        peer.run(&mut cpu, at + 5);
+        poke(&mut cpu, DIDR0, during);
+        peer.run(&mut cpu, at + T);
+        assert_eq!(status(&cpu), 0x08);
+        poke(&mut cpu, TWDR, 0x42 << 1);
+        let sla = go(&mut cpu, TWEA);
+        peer.run(&mut cpu, sla + BYTE);
+        assert_eq!(status(&cpu), 0x18);
+        let pins = cpu.peek(PINC) & 0x30;
+        (peer.edges, pull(&mut cpu), pins)
+    };
+    let (edges, notes, _) = run(0, 0);
+    for (before, during) in [(0x3F, 0x3F), (0, 0x3F), (0x3F, 0)] {
+        let (e, n, pins) = run(before, during);
+        assert_eq!(
+            (e, n),
+            (edges.clone(), notes.clone()),
+            "DIDR0 {before:#x}, {during:#x}"
+        );
+        if during != 0 {
+            assert_eq!(pins, 0, "PINC reads 0 with the buffer off");
+        }
+    }
+}
+
+/// §9.12.2. Each new `CLKPS` starts a division, and the TWI's next phase still follows the one
+/// that ended several divisions before.
+#[test]
+fn a_phase_follows_one_from_three_divisions_before() {
+    let mut cpu = bare();
+    let mut words = vec![];
+    for (addr, value) in [(PORTC, 0x30), (TWBR, 12), (TWCR, TWINT | TWSTA | TWEN)] {
+        words.push(ldi(16, u16::from(value)));
+        words.extend(sts(16, addr));
+    }
+    words.extend([0; 60]);
+    for clkps in [1, 2, 1] {
+        words.push(ldi(16, 0x80));
+        words.push(ldi(17, clkps));
+        words.extend(sts(16, CLKPR));
+        words.extend(sts(17, CLKPR));
+    }
+    for (addr, value) in [(TWDR, 8 << 1), (TWCR, TWINT | TWEN)] {
+        words.push(ldi(16, u16::from(value)));
+        words.extend(sts(16, addr));
+    }
+    words.push(spin());
+    cpu.load_words(&words);
+    cpu.run_until(1000);
     assert_eq!(status(&cpu), 0x20);
 }
 

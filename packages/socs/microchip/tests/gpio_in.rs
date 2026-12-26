@@ -8,7 +8,7 @@ use crate::common;
 use common::Instructions;
 use common::{PINB, TCCR0B, TCNT0, TIFR1, imm, in_io, ldi, lds, out, sbi, sts};
 
-use orbe_microchip::{Cpu, FuseBytes, Level};
+use orbe_microchip::{Cpu, FuseBytes, Level, PinDrive};
 
 const DDRD: u16 = 0x002A;
 const PORTD: u16 = 0x002B;
@@ -106,29 +106,38 @@ fn a_released_pin_with_pullup_reads_high_and_without_reads_low() {
     assert_eq!((report.pin, report.level), (0, Level::High));
 }
 
-/// §14.2.1. `MCUCR.PUD` disables every pull-up. The pin then reports released.
+/// §14.2.1, §14.4.1. `MCUCR.PUD` disables the pull-ups of all ports in one store, and each pin
+/// then reports released.
 #[test]
 fn pud_disables_pullups() {
     let mut cpu = Cpu::new();
     cpu.load_words(&[
-        ldi(16, 0x01),
+        ldi(16, 0xFF),
         out(16, 0x05),
+        out(16, 0x08),
+        out(16, 0x0B),
         ldi(16, 1 << 4),
         out(16, 0x35),
         0x0000,
         0x0000,
         in_io(17, 0x03),
     ]);
-    cpu.insns(7);
-    assert_eq!(cpu.peek(MCUCR) & (1 << 4), 1 << 4);
-    assert_eq!(cpu.reg(17) & 1, 0, "PUD wins over PORT");
-    let levels: Vec<_> = std::iter::from_fn(|| cpu.take_pin())
-        .map(|report| (report.pin, report.level))
+    cpu.insns(4);
+    let pulled: Vec<_> = std::iter::from_fn(|| cpu.take_pin())
+        .map(|report| (report.pin, report.level, report.drive))
         .collect();
-    assert!(
-        levels.contains(&(0, Level::Released)),
-        "clearing the pull-up releases the pin, got {levels:?}"
-    );
+    assert_eq!(pulled.len(), 23, "every pin id but RESET, got {pulled:?}");
+    assert!(pulled.iter().all(|pin| pin.2 == PinDrive::PullUp));
+    cpu.insns(5);
+    assert_eq!(cpu.peek(MCUCR) & (1 << 4), 1 << 4);
+    assert_eq!(cpu.reg(17), 0, "PUD wins over PORT");
+    let released: Vec<_> = std::iter::from_fn(|| cpu.take_pin())
+        .map(|report| (report.pin, report.level, report.drive))
+        .collect();
+    let want: Vec<_> = (pulled.iter())
+        .map(|&(pin, _, _)| (pin, Level::Released, PinDrive::Off))
+        .collect();
+    assert_eq!(released, want);
 }
 
 /// A host driving an output does not change `PINx`, which stays the MCU level.

@@ -63,7 +63,12 @@ pub(crate) enum DriveSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PadEdge {
     pub pin: u8,
+    /// What the digital input reads, low while `DIDRn` turns it off.
     pub level: Level,
+    /// The digital input changed. Clear when only `pad` did.
+    pub digital: bool,
+    /// The pad's own level, which the TWI reads (`AIO`, Table 14-7).
+    pub pad: Level,
     pub at: u64,
     pub inside: bool,
 }
@@ -253,6 +258,8 @@ impl PinMux {
             edges: [PadEdge {
                 pin: 0,
                 level: Level::Released,
+                digital: false,
+                pad: Level::Released,
                 at: 0,
                 inside: false,
             }; EDGE_CAP],
@@ -756,9 +763,18 @@ impl PinMux {
         for bit in 0..8 {
             let (digital, now) = self.target(port, bit);
             let pin = port.pin_id(bit);
-            let changed = self.ports[port.index()].wires[usize::from(bit)].latch(digital, at);
-            if changed && notify {
-                self.push_edge(pin as u8, digital, at);
+            let state = &mut self.ports[port.index()];
+            let changed = state.wires[usize::from(bit)].latch(digital, at);
+            let twi = state.twi & (1 << bit) != 0 && state.reported[usize::from(bit)].0 != now.0;
+            if notify && (changed || twi) {
+                self.push_edge(PadEdge {
+                    pin: pin as u8,
+                    level: digital,
+                    digital: changed,
+                    pad: now.0,
+                    at,
+                    inside: false,
+                });
             }
             let reported = &mut self.ports[port.index()].reported[usize::from(bit)];
             if *reported == now {
@@ -776,16 +792,11 @@ impl PinMux {
         self.ports[port.index()].stale = false;
     }
 
-    fn push_edge(&mut self, pin: u8, level: Level, at: u64) {
+    fn push_edge(&mut self, edge: PadEdge) {
         if usize::from(self.edge_len) >= EDGE_CAP {
             return;
         }
-        self.edges[usize::from(self.edge_len)] = PadEdge {
-            pin,
-            level,
-            at,
-            inside: false,
-        };
+        self.edges[usize::from(self.edge_len)] = edge;
         self.edge_len += 1;
     }
 
@@ -923,6 +934,8 @@ mod tests {
             vec![PadEdge {
                 pin: 5,
                 level: Level::High,
+                digital: true,
+                pad: Level::High,
                 at: 3,
                 inside: false,
             }]
