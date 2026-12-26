@@ -1017,7 +1017,9 @@ pub(crate) fn undriven_margin(rule: orbe_engine::diagnostic::UndrivenRule) -> Op
             "Wire the pin to what the sketch measures. Accept the warning where the sketch wants noise, such as to seed `random`.",
             "Readings that drift, and change when a hand comes near.",
         ),
-        UndrivenRule::Gate | UndrivenRule::ClockedInput => return None,
+        UndrivenRule::Gate | UndrivenRule::ClockedInput | UndrivenRule::AnalogReference => {
+            return None;
+        }
     };
     Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
 }

@@ -1192,10 +1192,10 @@ pub enum Diagnostic {
     /// closed. An NE555 joins VCC to CONT, CONT to GND, VCC to GND, OUT to VCC, OUT to GND, and
     /// DISCH to GND, in either latch state, and joins nothing to TRIG, THRES, or RESET. An
     /// ATmega328P joins each port pin, `PC6` included, to VCC and to `GND_8`, through the leakage
-    /// it stamps in every drive state. Its `GND_22` is on the net of its `GND_8`. It joins nothing
-    /// to `PB6`, `PB7`, `AREF`, or `AVCC`, as [netlist.md](netlist.md#atmega328p) explains. An SPI
-    /// replay joins `CS`, `SCLK` and `D0` to `D3` each to `VCC` and to `GND`, through the stage it
-    /// drives. A capacitor with `"initial": null` does not join its pins, because it is open at DC.
+    /// it stamps in every drive state. Its `GND_22` is on the net of its `GND_8`. It joins
+    /// `AREF` to `GND_8` too, and nothing to `PB6`, `PB7`, or `AVCC`, as
+    /// [netlist.md](netlist.md#atmega328p) explains. An SPI replay joins `CS`, `SCLK` and `D0` to
+    /// `D3` each to `VCC` and to `GND`, through the stage it drives. A capacitor with `"initial": null` does not join its pins, because it is open at DC.
     /// Neither does a current source. A capacitor with an `initial` voltage joins them, because the
     /// operating point holds it. gmin, 1e-12 S from every node to ground, is separate from that
     /// chain.
@@ -1522,6 +1522,9 @@ pub enum Diagnostic {
     ///   in. It is a build problem.
     /// - `analog_read`: an analog pin a firmware measures after nothing drove it for 1 ms. A sketch
     ///   may do so on purpose, to seed `random`. It is a margin warning.
+    /// - `analog_reference`: an ATmega328P's `AREF` as its firmware measures any input against it,
+    ///   as `analogReference(EXTERNAL)` asks, after nothing drove it for 1 ms. A capacitor does not
+    ///   drive it. It is a build problem.
     ///
     /// Once per pin and rule. A net with no DC path at all warns [`net.floating`](#netfloating)
     /// and not this.
@@ -3466,14 +3469,17 @@ pub enum UndrivenRule {
     ClockedInput,
     /// An analog pin the firmware measured.
     AnalogRead,
+    /// The `AREF` pin the firmware measured against.
+    AnalogReference,
 }
 
 impl UndrivenRule {
-    pub const ALL: [UndrivenRule; 4] = [
+    pub const ALL: [UndrivenRule; 5] = [
         UndrivenRule::Gate,
         UndrivenRule::GateLightLoad,
         UndrivenRule::ClockedInput,
         UndrivenRule::AnalogRead,
+        UndrivenRule::AnalogReference,
     ];
 
     pub fn name(self) -> &'static str {
@@ -3482,12 +3488,15 @@ impl UndrivenRule {
             UndrivenRule::GateLightLoad => "gate_light_load",
             UndrivenRule::ClockedInput => "clocked_input",
             UndrivenRule::AnalogRead => "analog_read",
+            UndrivenRule::AnalogReference => "analog_reference",
         }
     }
 
     pub fn group(self) -> Group {
         match self {
-            UndrivenRule::Gate | UndrivenRule::ClockedInput => Group::BuildProblem,
+            UndrivenRule::Gate | UndrivenRule::ClockedInput | UndrivenRule::AnalogReference => {
+                Group::BuildProblem
+            }
             UndrivenRule::GateLightLoad | UndrivenRule::AnalogRead => Group::Margin,
         }
     }
@@ -6170,6 +6179,9 @@ fn undriven_net(
         }
         UndrivenRule::AnalogRead => format!(
             "the firmware measured {pin}{on} at {at} with nothing driving it for {over} by then, and the {volts} V the run shows there is not a real level"
+        ),
+        UndrivenRule::AnalogReference => format!(
+            "the firmware measured against {pin}{on} at {at} with nothing driving it for {over} by then, so its analog readings mean nothing; wire {pin} to a reference voltage, or measure against the supply with `analogReference(DEFAULT)`"
         ),
     }
 }

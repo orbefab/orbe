@@ -143,8 +143,8 @@ fn lint_on_the_uno_block_warns_only_as_the_nano_block_does() {
 }
 
 /// A pin a part lists in `open` is left out of `net.floating` when no scene wire reaches it.
-/// A wire from AREF to an open pin still warns, and so does a wire from AREF to a hole, and a
-/// wire that joins two boards' AREF pins.
+/// A wire from A6 to an open pin still warns, and so does a wire from A6 to a hole, and a wire
+/// that joins A6 and A7.
 #[test]
 fn a_board_net_with_no_scene_wire_is_quiet_and_a_wire_to_it_still_warns() {
     let nano = r#""type": "nano-board", "firmware": "build/button.ino.hex""#;
@@ -163,13 +163,13 @@ fn a_board_net_with_no_scene_wire_is_quiet_and_a_wire_to_it_still_warns() {
     assert!(!run.stdout.contains("net.floating"), "{}", run.stdout);
 
     let wired = project(&format!(
-        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"wires\": [[\"nano.AREF\", \"r.a\"]] }}\n"
+        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"wires\": [[\"nano.A6\", \"r.a\"]] }}\n"
     ));
     let run = orbe(wired.path(), &["lint", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("warning[net.floating]: #net.nano__AREF has no DC path to ground"),
+            .contains("warning[net.floating]: #net.nano__A6 has no DC path to ground"),
         "{}",
         run.stdout
     );
@@ -181,25 +181,24 @@ fn a_board_net_with_no_scene_wire_is_quiet_and_a_wire_to_it_still_warns() {
     );
 
     let holed = project(&format!(
-        "{{ \"format\": 1, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }} }}, \"wires\": [[\"nano.AREF\", \"bb.a1\"]] }}\n"
+        "{{ \"format\": 1, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }} }}, \"wires\": [[\"nano.A6\", \"bb.a1\"]] }}\n"
     ));
     let run = orbe(holed.path(), &["lint", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("warning[net.floating]: #net.nano__AREF has no DC path to ground"),
+            .contains("warning[net.floating]: #net.nano__A6 has no DC path to ground"),
         "{}",
         run.stdout
     );
 
     let shared = project(
-        "{ \"format\": 1, \"parts\": { \"nano\": { \"type\": \"nano-board\", \"firmware\": \"build/button.ino.hex\" }, \"uno\": { \"type\": \"uno-board\", \"firmware\": \"build/button.ino.hex\" } }, \"nets\": { \"GND\": \"nano.GND\" }, \"wires\": [[\"nano.GND\", \"uno.GND\"], [\"nano.AREF\", \"uno.AREF\"]] }\n",
+        "{ \"format\": 1, \"parts\": { \"nano\": { \"type\": \"nano-board\", \"firmware\": \"build/button.ino.hex\" }, \"uno\": { \"type\": \"uno-board\", \"firmware\": \"build/button.ino.hex\" } }, \"nets\": { \"GND\": \"nano.GND\" }, \"wires\": [[\"nano.GND\", \"uno.GND\"], [\"nano.A6\", \"nano.A7\"]] }\n",
     );
     let run = orbe(shared.path(), &["lint", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout
-            .contains("warning[net.floating]: #net.nano__AREF"),
+        run.stdout.contains("warning[net.floating]: #net.nano__A6"),
         "{}",
         run.stdout
     );
@@ -682,22 +681,22 @@ fn a_hole_that_only_seats_an_open_pin_is_quiet_and_another_part_in_the_strip_war
     );
 
     let shared = project(&format!(
-        "{{ \"format\": 4, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }}, \"usb\": {{ \"type\": \"usb-cable-mini-b\" }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }}, \"nano\": {{ \"on\": {{ \"D13\": \"bb.d1\" }} }}, \"usb\": {{ \"mate\": \"nano.usb\" }}, \"r\": {{ \"on\": {{ \"a\": \"bb.b3\" }}, \"rotate\": [0, 0, -90] }} }} }}\n"
+        "{{ \"format\": 4, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }}, \"usb\": {{ \"type\": \"usb-cable-mini-b\" }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }}, \"nano\": {{ \"on\": {{ \"D13\": \"bb.d1\" }} }}, \"usb\": {{ \"mate\": \"nano.usb\" }}, \"r\": {{ \"on\": {{ \"a\": \"bb.b10\" }}, \"rotate\": [0, 0, -90] }} }} }}\n"
     ));
     let run = orbe(shared.path(), &["lint", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("warning[net.floating]: #net.nano__AREF has no DC path to ground"),
+            .contains("warning[net.floating]: #net.nano__A6 has no DC path to ground"),
         "{}",
         run.stdout
     );
 }
 
 /// A homemade board that holds a USB source and an ATmega, and leaves `AVCC` open, still warns.
-/// Listing `AREF` in `open` quiets AREF only.
+/// Listing `SPARE` in `open` quiets SPARE only.
 #[test]
-fn an_open_avcc_inside_a_board_warns_and_a_listed_aref_does_not() {
+fn an_open_avcc_inside_a_board_warns_and_a_listed_pin_does_not() {
     let dir = project(
         "{ \"format\": 1, \"parts\": { \"board\": { \"type\": \"./home.jsonc\", \"firmware\": \"build/button.ino.hex\" } }, \"nets\": { \"GND\": \"board.GND\" } }\n",
     );
@@ -709,7 +708,7 @@ fn an_open_avcc_inside_a_board_warns_and_a_listed_aref_does_not() {
         "{}",
         run.stdout
     );
-    assert!(run.stdout.contains("AREF"), "{}", run.stdout);
+    assert!(run.stdout.contains("SPARE"), "{}", run.stdout);
 
     fs::write(dir.path().join("home.jsonc"), home_part(true)).unwrap();
     let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
@@ -720,15 +719,15 @@ fn an_open_avcc_inside_a_board_warns_and_a_listed_aref_does_not() {
         run.stdout
     );
     assert!(
-        !run.stdout.contains("AREF"),
-        "AREF is listed in open: {}",
+        !run.stdout.contains("SPARE"),
+        "SPARE is listed in open: {}",
         run.stdout
     );
 }
 
-fn home_part(open_aref: bool) -> String {
-    let open = if open_aref {
-        "\n  \"open\": [\"AREF\"],"
+fn home_part(open_spare: bool) -> String {
+    let open = if open_spare {
+        "\n  \"open\": [\"SPARE\"],"
     } else {
         ""
     };
@@ -741,9 +740,11 @@ fn home_part(open_aref: bool) -> String {
     "usb": {{ "type": "usb-micro-b" }},
     "mcu": {{ "type": "atmega328p-dip28", "firmware": {{ "param": "firmware" }} }},
     "hi": {{ "type": "resistor-axial", "resistance": "10k" }},
-    "lo": {{ "type": "resistor-axial", "resistance": "10k" }}
+    "lo": {{ "type": "resistor-axial", "resistance": "10k" }},
+    "cap": {{ "type": "capacitor-ceramic-disc", "capacitance": "100nF" }}
   }},
   "wires": [
+    ["cap.b", "usb.GND"],
     ["usb.VBUS", "mcu.VCC"],
     ["usb.GND", "mcu.GND"],
     ["usb.VBUS", "hi.a"],
@@ -751,14 +752,14 @@ fn home_part(open_aref: bool) -> String {
     ["mcu.PC0", "lo.a"],
     ["lo.b", "usb.GND"]
   ],
-  "pins": {{ "GND": "usb.GND", "AREF": "mcu.AREF" }},{open}
+  "pins": {{ "GND": "usb.GND", "SPARE": "cap.a" }},{open}
 }}
 "#
     )
 }
 
 /// `orbe open` reports the same `net.floating` nets lint does: an open `AVCC` warns, a bare
-/// Nano's AREF does not, and a wire to AREF warns.
+/// Nano's A6 does not, and a wire to A6 warns.
 #[cfg(target_os = "linux")]
 #[test]
 fn open_reports_the_same_floating_nets_lint_does() {
@@ -772,11 +773,11 @@ fn open_reports_the_same_floating_nets_lint_does() {
     assert!(!text.contains("net.floating"), "{text}");
 
     let wired = project(&format!(
-        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"wires\": [[\"nano.AREF\", \"r.a\"]] }}\n"
+        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"wires\": [[\"nano.A6\", \"r.a\"]] }}\n"
     ));
     let text = opened(&runtime, wired.path());
     assert!(
-        text.contains("warning[net.floating]") && text.contains("nano.AREF"),
+        text.contains("warning[net.floating]") && text.contains("nano.A6"),
         "{text}"
     );
 
@@ -795,7 +796,7 @@ fn open_reports_the_same_floating_nets_lint_does() {
         text.contains("warning[net.floating]") && text.contains("AVCC"),
         "{text}"
     );
-    assert!(!text.contains("AREF"), "{text}");
+    assert!(!text.contains("SPARE"), "{text}");
 }
 
 #[cfg(target_os = "linux")]

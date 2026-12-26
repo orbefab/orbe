@@ -264,10 +264,9 @@ impl Timeline {
         self.held
     }
 
-    /// The ADC channel the waiting sample-and-hold is on, 0 to 7. `None` for an internal input.
-    pub(crate) fn sampling(&self) -> Option<u8> {
-        self.sample?;
-        self.cpu.sampling()
+    /// What the waiting sample-and-hold reads: ADC0 to ADC7 from bit 0, and `AREF` in bit 9.
+    pub(crate) fn sampling(&self) -> u32 {
+        self.sample.map_or(0, |_| self.cpu.sampling())
     }
 
     /// The volts of ADC0 to ADC7, `AVCC`, and `AREF` at the halt that asked for them.

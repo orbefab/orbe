@@ -204,3 +204,35 @@ fn an_analog_pin_measured_just_after_it_was_let_go_is_quiet() {
     let firmware = include_str!("../../firmware/adc.hex");
     assert_eq!(undriven(&netlist(firmware, &[], &[])), []);
 }
+
+/// `adc_late.hex` with `REFS` 00, which measures against `AREF`. A capacitor does not drive it.
+#[test]
+fn an_aref_measured_against_with_nothing_on_it_is_a_build_problem() {
+    let avcc = include_str!("../../firmware/adc_late.hex");
+    let external = avcc.replace("00E400937C0007EC9C", "00E000937C0007ECA0");
+    let held = [resistor("hold", "pc0", "gnd", 1e6)];
+    let with = |firmware: &str, more: Option<Value>| {
+        let parts: Vec<Value> = held.iter().cloned().chain(more).collect();
+        let mut netlist = netlist(firmware, &["ref"], &parts);
+        let mcu = (netlist["parts"].as_array_mut().unwrap().iter_mut())
+            .find(|part| part["name"] == "u1")
+            .unwrap();
+        mcu["pins"]["AREF"] = "ref".into();
+        undriven(&netlist)
+    };
+    let cap = json!({
+        "name": "chold", "kind": "capacitor", "pins": { "a": "ref", "b": "gnd" },
+        "capacitance": val(1e-7, "F"), "initial": val(0.0, "V")
+    });
+    assert_eq!(with(avcc, None), []);
+    for more in [None, Some(cap)] {
+        let (found, json) = only(with(&external, more));
+        assert_eq!(found.rule(), Some("analog_reference"));
+        assert_eq!(found.group(), Group::BuildProblem);
+        assert_eq!(json["refs"], json!(["#u1.pin.AREF", "#net.ref"]));
+    }
+    assert_eq!(
+        with(&external, Some(resistor("top", "vcc", "ref", 1e3))),
+        []
+    );
+}

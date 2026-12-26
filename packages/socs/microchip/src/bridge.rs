@@ -562,7 +562,7 @@ impl Mcu for Bridge {
     }
 
     fn sampling(&self) -> u32 {
-        self.timeline.sampling().map_or(0, |channel| 1 << channel)
+        self.timeline.sampling()
     }
 
     /// ADC0 to ADC7, `AVCC`, and `AREF`, each against the analog GND. The §24.8 sensor reads
