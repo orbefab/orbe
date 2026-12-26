@@ -123,6 +123,8 @@ KNOT_CAP = 100_000
 # each column's span over ngspice's own points. The largest dense reference is
 # the nmos-pulse fixture at 2745 points. docs/engine/reference.md names this number.
 POINT_CAP = 3000
+# So does one with more saved points than this for each row of the engine's grid.
+POINTS_PER_ROW = 30
 # A fixture with this file keeps the collector peak, the minimum and the release.
 # `p-relay-npn-bare` is the one that has it. The text is `ngspice.json`'s `rows_skipped`.
 ROWS_SKIPPED_FILE = "rows-skipped"
@@ -547,7 +549,7 @@ def generate(example, version):
         values[f"#net.{netlist['ground']}"] = [0.0] * count
         part_voltages(example.name, netlist, values, count)
         times, spans = vectors["time"], None
-        if store_on_engine_grid(count, bool(chips)):
+        if store_on_engine_grid(netlist, count, bool(chips)):
             spans = dense_spans(netlist, values, gate)
             times, values, gate = on_engine_grid(netlist, times, values, gate)
     reference = {
@@ -1468,9 +1470,11 @@ def jumps(wave):
         rise += period
 
 
-def store_on_engine_grid(point_count, chips):
+def store_on_engine_grid(netlist, point_count, chips):
     """A chip already linearizes in the deck. A short run keeps ngspice's points."""
-    return not chips and point_count > POINT_CAP
+    tran = netlist["analysis"]["transient"]
+    rows = tran["stop_ps"] // tran["grid_ps"] + 1
+    return not chips and point_count > min(POINT_CAP, POINTS_PER_ROW * rows)
 
 
 def on_engine_grid(netlist, times, values, gate):
