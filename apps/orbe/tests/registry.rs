@@ -1,8 +1,9 @@
-//! `orbe registry build` on this repo's `parts/` and `blocks/`.
+//! A registry build and `orbe check` refuse the same parts and Blocks.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use orbe_registry::{Error, Registry};
 use serde_json::Value;
 
 fn repo() -> PathBuf {
@@ -21,34 +22,47 @@ fn orbe(args: &[&str]) -> (Option<i32>, String, String) {
     )
 }
 
-fn build(src: &Path, out: &Path, json: bool) -> (Option<i32>, String, String) {
-    let mut args = vec![
-        "registry",
-        "build",
-        src.to_str().unwrap(),
-        out.to_str().unwrap(),
-    ];
-    if json {
-        args.push("--json");
-    }
-    orbe(&args)
+/// Builds `src` into the empty folder `out`, as the tool `registry` does.
+fn build(src: &Path, out: &Path) -> Result<Registry, Error> {
+    orbe_registry::out_exists(out)?;
+    let registry = orbe_registry::build(src)?;
+    registry.write(out)?;
+    Ok(registry)
+}
+
+/// The error of a build that writes nothing.
+fn refused(src: &Path, out: &Path) -> Error {
+    let error = build(src, out).err().expect("the build refuses it");
+    assert!(!out.exists(), "a refused build writes nothing: {error}");
+    error
 }
 
 #[test]
-fn build_writes_a_registry_and_reports_its_files_and_gaps() {
+fn a_build_reports_its_files_and_gaps_and_refuses_a_folder_that_holds_files() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
     small_source(&src);
     let out = dir.path().join("registry");
-    let (code, stdout, stderr) = build(&src, &out, false);
-    assert_eq!(code, Some(0), "{stderr}");
+    let report = build(&src, &out).unwrap().report;
     assert!(
-        stdout.starts_with(&format!("wrote {}: 2 parts and 1 Blocks: ", out.display())),
-        "{stdout}"
+        report.to_string().starts_with("2 parts and 1 Blocks: "),
+        "{report}"
     );
-    assert!(stderr.starts_with("warning: "), "{stderr}");
-    assert!(stderr.contains("lack buy"), "{stderr}");
-    assert!(out.join("index.json").is_file());
+    // The one NOTICE is stored once and listed by both parts.
+    assert_eq!(report.stored + 1, report.listed);
+    let warnings = report.warnings();
+    assert!(
+        warnings.iter().any(|w| w.contains("lack buy")),
+        "{warnings:?}"
+    );
+
+    // The folder is looked at before the source is read, so a source that does not build gives
+    // the same answer.
+    std::fs::write(src.join("parts/lamp/part.jsonc"), "{").unwrap();
+    let before = std::fs::read(out.join("index.json")).unwrap();
+    let error = build(&src, &out).err().unwrap();
+    assert_eq!(error, Error::NotEmpty(out.clone()));
+    assert_eq!(std::fs::read(out.join("index.json")).unwrap(), before);
 }
 
 /// A registry source of two parts that hold the same NOTICE, and one Block.
@@ -79,38 +93,6 @@ fn small_source(src: &Path) {
 }
 
 #[test]
-fn build_json_reports_its_files_and_gaps_and_refuses_a_folder_that_holds_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let src = dir.path().join("src");
-    small_source(&src);
-    let out = dir.path().join("registry");
-    let (code, stdout, stderr) = build(&src, &out, true);
-    assert_eq!(code, Some(0), "{stdout}{stderr}");
-    let reply: Value = serde_json::from_str(stdout.trim()).unwrap();
-    assert_eq!(reply["ok"], true);
-    let report = &reply["data"]["report"];
-    assert_eq!(report["parts"], 2);
-    assert_eq!(report["blocks"], 1);
-    // The one NOTICE is stored once and listed by both parts.
-    assert_eq!(
-        report["stored"].as_u64().unwrap() + 1,
-        report["listed"].as_u64().unwrap()
-    );
-    assert!(!reply["data"]["warnings"].as_array().unwrap().is_empty());
-
-    // The folder is looked at before the source is read, so a source that does not build gives
-    // the same answer.
-    std::fs::write(src.join("parts/lamp/part.jsonc"), "{").unwrap();
-    let before = std::fs::read(out.join("index.json")).unwrap();
-    let (code, stdout, stderr) = build(&src, &out, true);
-    assert_eq!(code, Some(1), "{stdout}");
-    assert!(stderr.is_empty(), "{stderr}");
-    let reply: Value = serde_json::from_str(stdout.trim()).unwrap();
-    assert_eq!(reply["error"]["code"], "registry_out_not_empty");
-    assert_eq!(std::fs::read(out.join("index.json")).unwrap(), before);
-}
-
-#[test]
 fn a_folder_with_no_parts_and_no_blocks_is_invalid() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -118,21 +100,14 @@ fn a_folder_with_no_parts_and_no_blocks_is_invalid() {
         r#"{ "format": 1, "name": "@acme" }"#,
     )
     .unwrap();
-    let out = dir.path().join("out");
-    let (code, _, stderr) = orbe(&[
-        "registry",
-        "build",
-        dir.path().to_str().unwrap(),
-        out.to_str().unwrap(),
-    ]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.starts_with("error[registry_invalid]: "), "{stderr}");
+    let error = refused(dir.path(), &dir.path().join("out"));
+    assert!(matches!(error, Error::Invalid(_)), "{error:?}");
+    let message = error.to_string();
     assert!(
-        stderr.contains("holds no part in parts/ and no Block in blocks/"),
-        "{stderr}"
+        message.contains("holds no part in parts/ and no Block in blocks/"),
+        "{message}"
     );
-    assert!(stderr.contains("hint: "), "{stderr}");
-    assert!(!out.exists());
+    assert!(!error.hint().is_empty());
 }
 
 #[test]
@@ -141,47 +116,33 @@ fn a_missing_manifest_or_source_folder_names_what_is_missing() {
     let src = dir.path().join("src");
     std::fs::create_dir(&src).unwrap();
     let out = dir.path().join("out");
-    let (code, stdout, stderr) = orbe(&[
-        "registry",
-        "build",
-        src.to_str().unwrap(),
-        out.to_str().unwrap(),
-    ]);
-    assert_eq!(code, Some(1), "{stdout}{stderr}");
-    assert_eq!(stdout, "");
+    let error = refused(&src, &out);
     assert_eq!(
-        stderr,
-        format!(
-            "error[registry_invalid]: {} has no registry.jsonc, which names the registry: {{ \"format\": 1, \"name\": \"@<id>\" }}\n  hint: write registry.jsonc in that folder\n",
+        error,
+        Error::Invalid(format!(
+            "{} has no registry.jsonc, which names the registry: {{ \"format\": 1, \"name\": \"@<id>\" }}",
             src.display()
-        )
+        ))
     );
-    assert!(!out.exists());
+    assert_eq!(error.hint(), "write registry.jsonc in that folder");
 
     let file = dir.path().join("a-file");
     std::fs::write(&file, "").unwrap();
     for not_a_folder in [dir.path().join("missing-src"), file] {
-        let (code, stdout, stderr) = orbe(&[
-            "registry",
-            "build",
-            not_a_folder.to_str().unwrap(),
-            out.to_str().unwrap(),
-        ]);
-        assert_eq!(code, Some(1), "{stdout}{stderr}");
-        assert_eq!(stdout, "");
+        let error = refused(&not_a_folder, &out);
         assert_eq!(
-            stderr,
-            format!(
-                "error[registry_invalid]: no folder at {}\n  hint: name the folder that holds registry.jsonc, parts/ and blocks/\n",
-                not_a_folder.display()
-            )
+            error,
+            Error::Invalid(format!("no folder at {}", not_a_folder.display()))
         );
-        assert!(!out.exists());
+        assert_eq!(
+            error.hint(),
+            "name the folder that holds registry.jsonc, parts/ and blocks/"
+        );
     }
 }
 
-/// A part file, or a Block scene, that `orbe check` refuses is not published. The build exits
-/// with the same finding and writes nothing.
+/// A part file, or a Block scene, that `orbe check` refuses is not published. The build gives
+/// the same finding and writes nothing.
 #[test]
 fn a_part_check_would_refuse_is_not_published() {
     let parts = [
@@ -320,47 +281,18 @@ fn check_finding(scene: &Path, snippet: &str) -> Found {
 }
 
 fn assert_refused(src: &Path, out: &Path, file: &str, found: &Found) {
-    let path = |p: &Path| p.to_str().unwrap().to_string();
-    let (code, stdout, stderr) = orbe(&["registry", "build", &path(src), &path(out)]);
-    let got = format!("{stdout}{stderr}");
-    assert_eq!(code, Some(1), "{got}");
-    assert!(
-        got.contains(&format!(
-            "{file}:{}:{}: error[{}]: {}",
-            found.line, found.column, found.code, found.message
-        )),
-        "{got}"
-    );
-    assert!(got.contains(&format!("hint: {}", found.hint)), "{got}");
-    assert!(!out.exists(), "a refused build writes nothing: {got}");
-
-    let (code, stdout, stderr) = orbe(&["registry", "build", "--json", &path(src), &path(out)]);
-    assert_eq!(code, Some(1), "{stdout}{stderr}");
-    assert!(stderr.is_empty(), "{stderr}");
-    let reply: Value = serde_json::from_str(stdout.trim()).unwrap();
-    assert_eq!(reply["ok"], false);
-    let diagnostics = reply["data"]["diagnostics"].as_array().unwrap();
-    // Every finding `part_missing`, or every finding `firmware_missing`, or else `scene_invalid`.
-    let shared = diagnostics
-        .iter()
-        .map(|d| d["code"].as_str().unwrap())
-        .reduce(|same, code| if same == code { same } else { "" })
-        .unwrap_or("");
-    let want = match shared {
-        "part_missing" | "firmware_missing" => shared,
-        _ => "scene_invalid",
+    let Error::Check(diagnostics) = refused(src, out) else {
+        panic!("the build gives the findings `orbe check` does");
     };
-    assert_eq!(reply["error"]["code"], want, "{stdout}");
-    let same = diagnostics.iter().find(|d| {
-        d["code"] == found.code
-            && d["message"] == found.message
-            && d["hint"] == found.hint
-            && d["line"] == found.line
-            && d["column"] == found.column
-            && d["file"] == file
+    let same = diagnostics.iter().any(|d| {
+        d.code.as_str() == found.code
+            && d.message == found.message
+            && d.hint == found.hint
+            && d.line as u64 == found.line
+            && d.column as u64 == found.column
+            && d.file == file
     });
-    assert!(same.is_some(), "{stdout}");
-    assert!(!out.exists(), "a refused build writes nothing");
+    assert!(same, "{diagnostics:?}");
 }
 
 /// A lamp `orbe check` accepts. Each refusal below changes one thing on this part, or on a
@@ -493,14 +425,8 @@ fn assert_published(src: &Path, project: &Path, expect: Checked) {
     assert_eq!(got.nets, expect.nets);
     assert_eq!(got.ground, expect.ground);
     let out = src.join("out");
-    let path = |p: &Path| p.to_str().unwrap().to_string();
-    let (code, stdout, stderr) = orbe(&["registry", "build", &path(src), &path(&out)]);
-    assert_eq!(code, Some(0), "{stdout}{stderr}");
-    assert!(
-        stdout.starts_with(&format!("wrote {}: ", out.display())),
-        "{stdout}"
-    );
-    assert!(out.join("index.json").is_file(), "{stdout}");
+    build(src, &out).unwrap();
+    assert!(out.join("index.json").is_file());
 }
 
 fn run_here(dir: &Path, args: &[&str]) -> (Option<i32>, String, String) {
@@ -664,12 +590,11 @@ fn noted_lamp(note: &str) -> String {
 /// The build refuses `src` as `registry_invalid`, naming `place` and `path`, and writes nothing.
 fn refuse_outside(src: &Path, place: &str, path: &str, folder: &str) {
     let out = src.join("out");
-    let source = src.to_str().unwrap();
-    let (code, stdout, stderr) = orbe(&["registry", "build", source, out.to_str().unwrap()]);
-    assert_eq!(code, Some(1), "{stdout}{stderr}");
-    assert!(stderr.starts_with("error[registry_invalid]: "), "{stderr}");
+    let error = refused(src, &out);
+    assert!(matches!(error, Error::Invalid(_)), "{error:?}");
+    let message = error.to_string();
     assert!(
-        stderr.contains(&format!(
+        message.contains(&format!(
             "{place}: `{}` names `{path}`, outside the folder an install copies; {folder}",
             if place.starts_with("parts/") {
                 "memo"
@@ -677,14 +602,8 @@ fn refuse_outside(src: &Path, place: &str, path: &str, folder: &str) {
                 "mcu.firmware"
             }
         )),
-        "{stderr}"
+        "{message}"
     );
-    assert!(!out.exists(), "a refused build writes nothing");
-    let (code, stdout, _) = orbe(&["registry", "build", "--json", source, out.to_str().unwrap()]);
-    assert_eq!(code, Some(1), "{stdout}");
-    let reply: Value = serde_json::from_str(stdout.trim()).unwrap();
-    assert_eq!(reply["error"]["code"], "registry_invalid", "{stdout}");
-    assert!(!out.exists(), "a refused build writes nothing");
 }
 
 /// A Block's firmware, by its absolute path.
@@ -900,22 +819,14 @@ fn a_param_whose_example_is_out_of_range_is_not_published() {
         manifest(&src);
         let text = required_part("src", pins, name, decl, model);
         let folder = put_part(&src, "src", &text);
-        let out = src.join("out");
-        let (code, stdout, stderr) = orbe(&[
-            "registry",
-            "build",
-            src.to_str().unwrap(),
-            out.to_str().unwrap(),
-        ]);
-        assert_eq!(code, Some(1), "{stdout}{stderr}");
+        let text = refused(&src, &src.join("out")).to_string();
         assert!(
-            stdout.contains("parts/src/part.jsonc:10:")
-                && stdout.contains("error[scene.param]")
-                && stdout.contains(&format!("param `{name}` example:"))
-                && stdout.contains("out of range"),
-            "{stdout}"
+            text.contains("parts/src/part.jsonc:10:")
+                && text.contains("error[scene.param]")
+                && text.contains(&format!("param `{name}` example:"))
+                && text.contains("out of range"),
+            "{text}"
         );
-        assert!(!out.exists(), "a refused build writes nothing");
 
         let pin = pins.split('"').nth(1).unwrap();
         let scene = format!(

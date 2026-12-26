@@ -36,8 +36,8 @@ orbe close
 | Command | What it does |
 | --- | --- |
 | `orbe part <id>` | Prints a part's pins, ratings and what orbe does not simulate |
-| `orbe sheet` | Prints the parts to buy, the wiring, the power and what to check on the bench |
-| `orbe facts`, `orbe draw`, `orbe pack` | Give your agent the facts and pictures for build instructions, and pack them into one file |
+| `orbe sheet` | Prints the parts to buy, which leg and wire goes in which hole, the power and what to check on the bench |
+| `orbe draw`, `orbe pack` | Give your agent pictures for build instructions, and pack them into one file |
 | `orbe render` | Saves a 3D picture of the running circuit as a PNG |
 | `orbe update --diff` | Lists parts with a newer version, and copies you edited |
 | `orbe update` | Updates the parts you did not edit |

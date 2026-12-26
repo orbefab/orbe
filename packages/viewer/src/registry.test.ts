@@ -14,7 +14,7 @@ interface Item {
   files: Record<string, string>;
 }
 
-/** A registry as `orbe registry build` writes one, by URL, with `edit` applied to each record. */
+/** A registry as `orbe-registry`'s tool writes one, by URL, with `edit` applied to each record. */
 async function registry(items: Item[], edit: (record: Record<string, unknown>) => void = () => {}): Promise<Map<string, Uint8Array>> {
   const served = new Map<string, Uint8Array>();
   const rows = [];

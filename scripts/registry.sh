@@ -19,12 +19,12 @@
 # release is the workspace version in Cargo.toml when it is newer than every tag, else the
 # minor after the newest tag.
 #
-# usage: scripts/registry.sh [--stored <dir>|none] [--version X.Y.Z] <orbe> <out>
+# usage: scripts/registry.sh [--stored <dir>|none] [--version X.Y.Z] <out>
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "usage: scripts/registry.sh [--stored <dir>|none] [--version X.Y.Z] <orbe> <out>" >&2
+  echo "usage: scripts/registry.sh [--stored <dir>|none] [--version X.Y.Z] <out>" >&2
   exit 2
 }
 
@@ -46,13 +46,8 @@ while [[ $# -gt 0 ]]; do
     *) break ;;
   esac
 done
-[[ $# -eq 2 ]] || usage
-orbe=$1
-out=$2
-if [[ ! -x $orbe ]]; then
-  echo "scripts/registry.sh: $orbe is not an orbe binary" >&2
-  exit 1
-fi
+[[ $# -eq 1 ]] || usage
+out=$1
 if [[ -n $stored && $stored != none && ! -f $stored/index.json ]]; then
   echo "scripts/registry.sh: $stored holds no index.json, so it is not a stored registry" >&2
   exit 1
@@ -135,14 +130,12 @@ if [[ $stored != none ]]; then
   stored_args=(--stored "$stored")
 fi
 
-"$orbe" registry build . "$work/tree"
-
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
 check_lock "scripts/registry.sh" "scripts/registry.sh"
-# With -p orbe, cargo turns on the features `cargo build -p orbe` does, so publish reuses
+# With -p orbe, cargo turns on the features `cargo build -p orbe` does, so the tool reuses
 # those built crates and builds only itself.
-cargo build -p orbe -p orbe-registry --bin publish --locked
+cargo build -p orbe -p orbe-registry --bin registry --locked
 target=$(cargo metadata --format-version 1 --no-deps |
   sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-"$target/debug/publish" "${stored_args[@]}" --version "$version" --source . "$work/tree" "$out"
+"$target/debug/registry" "${stored_args[@]}" --version "$version" . "$out"

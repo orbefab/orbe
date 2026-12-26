@@ -29,7 +29,7 @@ The fields of `part.jsonc` hold these.
 - `ratings` sits inside `model`. `readings`, `view`, `joints` and `params` say what a session reads and draws.
 - `parts`, `wires`, `layout` and `uses` build a part from others, such as a board. `uses` names each child's version.
 - `not_simulated` lists `{ "what", "why" }`, and `pins` when the gap is on certain pins. Add `"look": true` to a note the maker must check on the real part before wiring it, such as a header whose order differs between makers.
-- `marks` lists what the eye sees on a part that goes in one way round and whose legs look alike, such as `{ "what": "stripe", "pin": "cathode" }`, or `{ "what": "notch", "toward": [-1, 0, 0] }` for a mark that faces a way in the part's own frame. `orbe facts` turns it into the way the part faces on the board. `{ "what": "UART", "socket": "j2" }` is the name printed beside one of several sockets, by its name in `parts`. A longer leg or a lone socket needs no mark, since the model shows it. A part that hangs on its own wires takes one by each pin, such as the wire's colour. Cite where each comes from in a comment, and leave out what no source says, since `orbe facts` then says it does not know.
+- `marks` lists what the eye sees on a part that goes in one way round and whose legs look alike, such as `{ "what": "stripe", "pin": "cathode" }`, or `{ "what": "notch", "toward": [-1, 0, 0] }` for a mark that faces a way in the part's own frame. `orbe sheet` turns it into the way the part faces on the board. `{ "what": "UART", "socket": "j2" }` is the name printed beside one of several sockets, by its name in `parts`. A longer leg or a lone socket needs no mark, since the model shows it. A part that hangs on its own wires takes one by each pin, such as the wire's colour. Cite where each comes from in a comment, and leave out what no source says, since `orbe facts` then says it does not know.
 - `load` on a board says what loads its program, `fqbn` for arduino-cli, `arduino_ide` for the IDE's board menu, and `if_it_fails`.
 - A breadboard's `holes.rails` maps each rail's row to `+` or `-`.
 
@@ -43,9 +43,9 @@ Build the binary once with `scripts/queue.sh cargo build -p orbe`. `orbe` below 
 scripts/model.sh <id>                                             # after any change to model.py
 scripts/queue.sh cargo nextest run -p orbe-scene -p orbe-registry # the reader, the cards, the models, the repo registry
 orbe test blocks/<block>                                          # each Block that places the part, from the repo root
-orbe registry build . <out>
+cargo run -p orbe-registry --bin registry . <out>
 ORBE_REGISTRY=file://$PWD/<out>/{name}.json orbe part <id> --sources  # the card with each basis; the path must be absolute
-scripts/registry.sh target/debug/orbe <out2>                      # a published part changed without a new version
+scripts/registry.sh <out2>                                        # a published part changed without a new version
 ```
 
 Find the Blocks with `grep -l '"<id>"' parts/*/part.jsonc blocks/*/scene.jsonc`, then the same for each board it finds.

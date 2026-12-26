@@ -35,20 +35,8 @@ pub fn dir() -> &'static Path {
                 fs::remove_dir_all(&dir).unwrap();
             }
             fs::create_dir_all(&dir).unwrap();
-            let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
-                .args([
-                    "registry",
-                    "build",
-                    repo.to_str().unwrap(),
-                    dir.to_str().unwrap(),
-                ])
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "registry build: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            let built = orbe_registry::build(&repo).and_then(|registry| registry.write(&dir));
+            built.unwrap();
             fs::write(&stamp_path, &stamp).unwrap();
         }
         if let Ok(entries) = fs::read_dir(&tmp) {
