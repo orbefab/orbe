@@ -64,7 +64,8 @@ void main() {
   float radius = max(uWide.x + uWide.y * flow.x * flow.x, uLeast * (0.75 + 0.5 * flow.x) / vPx);
 #if STYLE == 3
   float at = fract(vRun / vGap);
-  radius *= mix(0.4, 1.0, smoothstep(0.1, 0.88, at)) * mix(1.0, 0.4, smoothstep(0.9, 1.0, at));
+  // Its thin end still covers the wire it runs over.
+  radius = mix(max(0.56, uLeast * 0.7 / vPx), radius, smoothstep(0.1, 0.88, at) * (1.0 - smoothstep(0.9, 1.0, at)));
 #endif
   // Under the surface it runs thinner.
   radius *= mix(1.0, 0.62, aInside) * uScale;

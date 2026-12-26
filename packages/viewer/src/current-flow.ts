@@ -198,7 +198,7 @@ export function pathsOf(links: readonly Link[], lines: readonly Line[]): Path[] 
 /** Two currents this near each other, as a share of the larger, are one current. */
 const SAME = 0.03;
 
-const sameSize = (one: number, other: number) => Math.abs(one - other) <= SAME * Math.max(one, other);
+export const sameSize = (one: number, other: number) => Math.abs(one - other) <= SAME * Math.max(one, other);
 
 /** Puts the paths one current runs through in a row into one group, strongest first: through a
  * part, and past a branch that takes next to none of it. So a loop has one number however many

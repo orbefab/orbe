@@ -146,7 +146,7 @@ export const STYLES: Readonly<Record<CurrentStyle, { readonly tube: TubeLook; re
   arrows: { tube: { shader: 0, wide: [0.22, 0.2], least: 0.7, glow: false, rim: 0 }, dims: 0, gap: 24 },
   light: { tube: { shader: 1, wide: [0.6, 0.55], least: 1.5, glow: true, rim: 0.8 }, dims: 0.3, gap: 30 },
   stripes: { tube: { shader: 2, wide: [0.62, 1.3], least: 1.9, glow: false, rim: 0.8 }, dims: 0, gap: 5 },
-  path: { tube: { shader: 3, wide: [0.45, 0.85], least: 1.5, glow: false, rim: 1 }, dims: 0.5, gap: 20 },
+  path: { tube: { shader: 3, wide: [0.72, 0.8], least: 1.7, glow: false, rim: 1 }, dims: 0.5, gap: 20 },
 };
 
 /** The passes of one style's tube over the shared geometry. */

@@ -92,7 +92,7 @@ export function CurrentNumbers({ nodes }: { nodes: RefObject<(NumberNode | null)
             <line stroke="#f3f2ee" strokeOpacity="0.75" strokeWidth="1.25" style={{ visibility: "hidden" }} />
             <circle fill="#f3f2ee" r="2.5" stroke="#14161b" strokeWidth="1" style={{ visibility: "hidden" }} />
           </svg>
-          <div className="absolute left-0 top-0 whitespace-nowrap rounded-full bg-orbe-panel px-2 py-0.5 font-orbe text-[13px] font-semibold tabular-nums text-orbe-fg shadow-orbe" data-number="" style={{ visibility: "hidden" }} />
+          <div className="absolute left-0 top-0 whitespace-nowrap rounded-full bg-orbe-panel px-2 py-0.5 font-orbe text-[13px] font-semibold text-orbe-fg shadow-orbe" data-number="" style={{ visibility: "hidden" }} />
         </div>
       ))}
     </div>

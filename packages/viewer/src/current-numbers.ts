@@ -1,14 +1,14 @@
-// The numbers on the board. One current has one number, however many wires it runs through, and
-// the strongest come first. They stand beside the board where they can, each with a line to a
+// The numbers on the board. Each amount shows once, however many wires carry it, and the strongest
+// come first. A pointer on any other wire reads its own. They stand beside the board where they can, each with a line to a
 // place on its wire that shows, and there are only as many as leave the board to be seen.
 
 import { type Camera, type Object3D, Raycaster, Vector2, Vector3 } from "three";
 import { along, type Course } from "./current-course";
-import { amps, type Flows, type Line, seriesOf } from "./current-flow";
+import { amps, type Flows, type Line, sameSize, seriesOf } from "./current-flow";
 import type { Bounds, Link, Vec3 } from "./protocol";
 
 /** The most numbers on the board at once. */
-export const MOST_NUMBERS = 6;
+export const MOST_NUMBERS = 5;
 /** Numbers may cover this share of what the circuit takes up in the picture. */
 const COVER = 0.06;
 /** How often the places are thought over again, in ms. */
@@ -154,7 +154,7 @@ export class Numbers {
     const room = parts.reduce((sum, { w, h }, k) => sum + (this.boards.has(k) ? w * h * 0.6 : 0), 0) || size.width * size.height * 0.25;
     const chip = nodes[0]?.chip;
     const [w, h] = [Math.max(chip?.offsetWidth ?? 0, 48), Math.max(chip?.offsetHeight ?? 0, 22)];
-    const most = Math.max(1, Math.min(MOST_NUMBERS, nodes.length, Math.floor((room * COVER) / (w * h))));
+    const most = Math.max(2, Math.min(MOST_NUMBERS, nodes.length, Math.floor((room * COVER) / (w * h))));
 
     // The page's own cards.
     const frame = canvas.getBoundingClientRect();
@@ -166,13 +166,15 @@ export class Numbers {
     const dots: [number, number][] = [];
     for (const [k, line] of this.course.lines.entries()) {
       if (this.links[k]?.kind !== "wire") continue;
-      for (let n = 0; n < line.points.length; n += 3) dots.push(px(point.fromArray(line.points[n] as Vec3 as unknown as number[])));
+      for (let n = 0; n < line.points.length; n += 2) dots.push(px(point.fromArray(line.points[n] as Vec3 as unknown as number[])));
     }
     const taken: Box[] = [];
     const before = this.shown;
     const after: Shown[] = [];
     for (const { paths, amperes } of seriesOf(flows, this.course.paths)) {
       if (after.length >= most) break;
+      // A second path with the same amount says nothing new.
+      if (after.some((other) => sameSize(other.amperes, amperes))) continue;
       const was = before.find(({ place }) => paths.includes(place.path));
       let best: { cost: number; place: Place; away: [number, number] } | undefined;
       for (const place of this.places) {
@@ -191,6 +193,8 @@ export class Numbers {
             let cost = far / 60;
             for (const [k, part] of parts.entries()) cost += (overlap(box, part) / (w * h)) * (this.boards.has(k) ? 0.9 : 2.2);
             for (const [dx, dy] of dots) if (dx > box.x && dx < box.x + w && dy > box.y && dy < box.y + h) cost += 0.5;
+            // Its line runs under no other number.
+            for (const share of [0.25, 0.5, 0.75]) if (taken.some((other) => overlap({ x: x + away[0] * share, y: y + away[1] * share, w: 1, h: 1 }, other) > 0)) cost += 1;
             if (was?.place === place && was.away[0] === away[0] && was.away[1] === away[1]) cost -= STAY;
             if (best === undefined || cost < best.cost) best = { cost, place, away };
           }
