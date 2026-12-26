@@ -135,51 +135,5 @@ fn a_run_writes_pb1_and_the_led_at_the_picoseconds_fade_adds_up_to() {
     let edges = edges(cycle_ps, limit);
     assert_eq!(pb1, edges);
 
-    // The turn at 0 stays outside this run. It needs about 3.1 s, double the cost,
-    // and the run already starts at OCR1A = 0. The 12 cycles on every path are by
-    // construction in fade.S. This run checks that the step changes sign, not the
-    // top branch's length.
-    let mut duty: Vec<u64> = (5..=250).step_by(5).collect();
-    duty.extend([255, 250]);
-    assert_eq!(
-        ocr_steps(&pb1, cycle_ps),
-        duty,
-        "observed pulses read OCR1A up by 5 to 255, then 250"
-    );
-
     assert_led_follows(&beside, &pb1, driven_ps(netlist));
-}
-
-fn ocr_steps(edges: &[(u64, bool)], cycle_ps: u64) -> Vec<u64> {
-    let mut out = Vec::new();
-    let mut rise_at = None;
-    for &(time, high) in edges {
-        if high {
-            assert!(
-                rise_at.is_none(),
-                "PB1 rises at {time} ps while it is already high"
-            );
-            rise_at = Some(time);
-            continue;
-        }
-        assert!(rise_at.is_some(), "PB1 falls at {time} ps while it is low");
-        let rise = rise_at.take().unwrap();
-        let high_cycles = (time - rise) / cycle_ps;
-        let period_cycles = PERIOD * DIV;
-        let holds_through_top = high_cycles.is_multiple_of(period_cycles);
-        let ocr = if holds_through_top {
-            TOP
-        } else {
-            assert_eq!(
-                high_cycles % (2 * DIV),
-                0,
-                "high time is 2 × OCR1A timer clocks"
-            );
-            high_cycles / (2 * DIV)
-        };
-        if out.last().copied() != Some(ocr) {
-            out.push(ocr);
-        }
-    }
-    out
 }

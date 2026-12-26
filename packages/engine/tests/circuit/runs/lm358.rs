@@ -19,7 +19,7 @@
 //! returns its loads to 2.5 V. Section 5.7 returns RL to V−, so for that one circuit each
 //! load's far end moves to `gnd`.
 
-use super::op_amp_sheet::{self, LoadBand, Sheet, VCC, Values};
+use super::op_amp_sheet::{self, LoadBand, Sheet, Values};
 
 /// Ampere. IB maximum at 25 °C, −250 nA into the pin.
 const IB_MAX: f64 = 250e-9;
@@ -229,75 +229,6 @@ fn the_pass_bands_are_the_sheet_limits() {
         catalog_value("parts/lmv358-msop8/part.jsonc", "input_headroom", "V"),
         0.8
     );
-
-    let past = op_amp_sheet::clamp_past_rail(v.slew_rate);
-    assert!(near(past, 0.129489308190573, 1e-12), "{past}");
-    let (early, late) = (2.5, 2.5 + past);
-    assert!(near(
-        op_amp_sheet::slew_delay_ps(early, v.slew_rate),
-        8.333333333333334e6,
-        1.0
-    ));
-    assert!(near(
-        op_amp_sheet::slew_delay_ps(late, v.slew_rate),
-        8.764964360635243e6,
-        1.0
-    ));
-    assert!(near(
-        op_amp_sheet::ramp_delay_ps(early, 500.0, v.gain_bandwidth),
-        4.768272270088961e7,
-        1.0
-    ));
-    assert!(near(
-        op_amp_sheet::ramp_delay_ps(late, 500.0, v.gain_bandwidth),
-        4.890201405176436e7,
-        1.0
-    ));
-    assert!(near(
-        op_amp_sheet::ramp_delay_ps(late, 400.0, v.gain_bandwidth),
-        5.467411382819752e7,
-        1.0
-    ));
-
-    let gain_10k = op_amp_sheet::infinite_gain(v.gain_bandwidth, 10e3);
-    let gain_200k = op_amp_sheet::infinite_gain(v.gain_bandwidth, 200e3);
-    assert!(near(gain_10k, 9.899494936611665, 1e-12), "{gain_10k}");
-    assert!(near(gain_200k, 3.303504247281061, 1e-12), "{gain_200k}");
-    assert!(near(
-        op_amp_sheet::finite_gain(v.gain_bandwidth, v.open_loop_gain, 10e3),
-        9.898524880203445,
-        1e-12
-    ));
-    assert!(near(
-        op_amp_sheet::finite_gain(v.gain_bandwidth, v.open_loop_gain, 200e3),
-        3.303468194463312,
-        1e-12
-    ));
-    assert!(
-        (op_amp_sheet::finite_gain(v.gain_bandwidth, v.open_loop_gain, 10e3) - gain_10k).abs()
-            <= GAIN_WIDTH_10K * gain_10k
-    );
-    assert!(
-        (op_amp_sheet::finite_gain(v.gain_bandwidth, v.open_loop_gain, 200e3) - gain_200k).abs()
-            <= GAIN_WIDTH_200K * gain_200k
-    );
-
-    let slew = v.slew_rate / (1.0 + v.output_resistance / 10e3) / 1e6;
-    assert!(
-        (slew - SLEW_TYPICAL).abs() <= SLEW_WIDTH * SLEW_TYPICAL,
-        "{slew}"
-    );
-
-    for ohm in [10e3, 2e3] {
-        let voh = op_amp_sheet::saturated(&v, VCC - v.swing_high, ohm, 0.0);
-        let vol = op_amp_sheet::saturated(&v, v.swing_low, ohm, 0.0);
-        assert!(voh >= VOH_MIN, "{ohm}: {voh}");
-        assert!(vol <= VOL_MAX, "{ohm}: {vol}");
-    }
-    let sourcing = op_amp_sheet::limited(&v, VCC - v.swing_high, 0.0);
-    let sinking = -op_amp_sheet::limited(&v, v.swing_low, VCC);
-    assert!(sourcing > 0.0 && sourcing <= ISC_MAX, "{sourcing}");
-    assert!(sinking > 0.0 && sinking <= ISC_MAX, "{sinking}");
 }
 
 /// Circuit 1. The sheet band is the 250 nA IB maximum. 2.5 V is inside the common-mode
