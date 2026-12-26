@@ -573,12 +573,17 @@ impl Device {
     /// A pad edge at `at`, before the synchronizer. The device applies its own delay.
     pub(crate) fn on_pad(&mut self, edge: PadEdge) -> Touch {
         let PadEdge { pin, level, at, .. } = edge;
+        if let Device::Twi(twi) = self {
+            return twi.on_pad(pin, edge.pad, at);
+        }
+        if !edge.digital {
+            return Touch::default();
+        }
         match self {
             Device::ExtInt(ext) => ext.on_pad(pin, level, at),
             Device::Timer(timer) => timer.on_pad(pin, level, at),
             Device::Usart(usart) => usart.on_pad(pin, level, at),
             Device::Spi(spi) => spi.on_pad(edge),
-            Device::Twi(twi) => twi.on_pad(pin, level, at),
             _ => Touch::default(),
         }
     }
