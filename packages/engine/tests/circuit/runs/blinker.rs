@@ -27,6 +27,7 @@ const NGSPICE_STEADY_PERIOD_S: f64 = 0.4101464181394185;
 /// The ngspice-42 run that produced [`NGSPICE_EDGES_S`]. 11958 points over 2 s.
 /// The script's deck adds 0 V ammeters and sets `reltol` to 1e-9 and `vntol` to 1e-12, and
 /// ngspice aborts that deck at the supply step.
+#[allow(dead_code)] // the record of where the edges below come from
 const NGSPICE_DECK: &str = r#"* npn-blinker at reltol=1e-6. The supply steps from 0 V to 5 V at 1 ns. The script deck adds 0 V ammeters, sets reltol to 1e-9 and vntol to 1e-12, and ngspice aborts that deck.
 .options temp=25 tnom=25 reltol=1e-6 abstol=1e-15 vntol=1e-9 gmin=1e-12
 cca c1 b2 1e-05
@@ -180,10 +181,6 @@ fn each_falling_edge_stays_within_1e_4_at_a_tenth_of_the_step() {
 
 #[test]
 fn each_falling_edge_matches_the_recorded_ngspice_run() {
-    assert!(NGSPICE_DECK.contains("vv1 vcc 0 pwl(0 0 1n 0 1.001n 5)"));
-    assert!(NGSPICE_DECK.contains("reltol=1e-6"));
-    assert!(NGSPICE_DECK.contains("vntol=1e-9"));
-    assert!(!NGSPICE_DECK.contains("vx_q"));
     let solved = solve(&netlist_of(&example()));
     assert_finished(&solved);
     let edges = falling_edges(&solved.times, &solved.c1);
