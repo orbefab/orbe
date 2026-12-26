@@ -476,9 +476,9 @@ fn a_unique_id_segment_prints_that_part_and_several_list_like_an_unknown_id() {
             .any(|rating| rating["name"] == "power" && rating["value"].is_null())
     );
 
-    let (code, stdout, stderr) = orbe(&["part", "switch"]);
+    let (code, stdout, stderr) = orbe(&["part", "trimmer"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.starts_with("tactile-switch-6mm  "), "{stdout}");
+    assert!(stdout.starts_with("trimmer-3362p  "), "{stdout}");
 
     let (code, stdout, stderr) = orbe(&["part", "capacitor"]);
     assert_eq!(code, 1);

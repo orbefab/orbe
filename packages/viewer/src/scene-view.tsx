@@ -691,13 +691,14 @@ export function SceneView({
   };
 
   // A click is a press and a lift of one pointer that barely moved between. A press on a
-  // button or a glass acts on it instead, and never picks. The click listens on the
+  // button or a glass acts on it instead, and never picks, and a click on a slider moves it to its
+  // other end. The click listens on the
   // canvas only until its pointer lifts or moves away.
   const clicking = useRef<(() => void) | null>(null);
   const pick = useRef(onPick);
   pick.current = onPick;
   useEffect(() => () => clicking.current?.(), []);
-  const startClick = (down: Pick & { pointerId: number }) => {
+  const startClick = (down: { pointerId: number; x: number; y: number }, clicked: () => void) => {
     clicking.current?.();
     const stop = () => {
       canvas.removeEventListener("pointermove", moved);
@@ -712,8 +713,7 @@ export function SceneView({
     const up = (native: PointerEvent) => {
       if (native.pointerId !== down.pointerId) return;
       stop();
-      const { pointerId: _, ...picked } = down;
-      pick.current(picked);
+      clicked();
     };
     canvas.addEventListener("pointermove", moved);
     canvas.addEventListener("pointerup", up);
@@ -748,7 +748,7 @@ export function SceneView({
     };
     const pickable = () => {
       const down = picked();
-      if (down !== undefined) startClick({ ...down, pointerId: event.pointerId });
+      if (down !== undefined) startClick({ pointerId: event.pointerId, x: down.x, y: down.y }, () => pick.current(down));
     };
     if (probing) {
       pickable();
@@ -764,6 +764,15 @@ export function SceneView({
     if (control?.kind === "dial" || control?.kind === "stick") {
       grab(event, control, hit.point, picked());
       if (finger && hand.gesture !== null) claim.current = true;
+      return;
+    }
+    if (control?.kind === "slider") {
+      const { slider, param } = control;
+      const { clientX: x, clientY: y } = event.nativeEvent;
+      startClick({ pointerId: event.pointerId, x, y }, () => {
+        const now = frame.current?.params?.[slider.channel] ?? slider.value;
+        void send({ cmd: "set", ref: param.ref, value: now > (slider.min + slider.max) / 2 ? slider.min : slider.max });
+      });
       return;
     }
     if (instance?.tag.instance?.pressable !== true) {

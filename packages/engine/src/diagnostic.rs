@@ -275,6 +275,8 @@ pub enum ValueRule {
     NonNegative,
     /// Not inside `(0, 1)`.
     Fraction,
+    /// A changeover switch's position is neither 1 nor 3.
+    Position,
     /// Not at least 0 and below 1. Zero is allowed. One is not.
     BelowOne,
     /// A threshold's `low` is above its `high`.
@@ -324,6 +326,7 @@ impl ValueRule {
             ValueRule::BounceRoom => "bounce_room",
             ValueRule::NonNegative => "non_negative",
             ValueRule::Fraction => "fraction",
+            ValueRule::Position => "position",
             ValueRule::BelowOne => "below_one",
             ValueRule::AboveHigh => "above_high",
             ValueRule::Hysteresis => "hysteresis",
@@ -877,7 +880,7 @@ pub enum Diagnostic {
     /// Refs is the part. `t_ps` is `null`.
     ///
     /// `rule` is `positive`, `finite_reciprocal`, `finite_junction`, `bounce_room`, `non_negative`,
-    /// `fraction`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
+    /// `fraction`, `position`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
     /// `unsupported`, `span`, `leds`, `delay`, `range`, `finite`, `distinct`, `serial`, `detents`,
     /// `no_host`, or `square`. Resistance must be positive, and its reciprocal must be finite. A
     /// value that breaks both reports `positive`. A potentiometer's `resistance` follows those
@@ -1089,9 +1092,9 @@ pub enum Diagnostic {
     ///
     /// The message names the event by its index in `field`. `field` is `events` for a switch,
     /// `voltage.events` or `current.events` for a `steps` or `serial` source, `position.events` for
-    /// a potentiometer, `events` on `#world.<quantity>` for a world quantity, `touches` for a
-    /// `cst816`, and `console` for an `esp32s3`. Only the message reads `field`. `data` holds
-    /// `event` and `rule`.
+    /// a potentiometer or a changeover switch, `events` on `#world.<quantity>` for a world
+    /// quantity, `touches` for a `cst816`, and `console` for an `esp32s3`. Only the message reads
+    /// `field`. `data` holds `event` and `rule`.
     ///
     /// A switch that is too close says, for example:
     ///
@@ -1185,8 +1188,8 @@ pub enum Diagnostic {
     /// linear regulator joins `in` to `gnd` and `out` to `gnd`. An inductor joins them through its
     /// series resistance, because its inductance is a short at DC. A relay joins `coil_a` to
     /// `coil_b` through its coil, and `com` to `no` and `com` to `nc` in either state, so a net on
-    /// a contact's open side is not floating. A potentiometer joins `a` to `wiper` and `wiper` to
-    /// `b`. An `npn` or a `pnp` joins `collector` to `base` and `base` to `emitter`, through its
+    /// a contact's open side is not floating. A changeover switch joins `com` to `a` and to `b` in
+    /// either position. A potentiometer joins `a` to `wiper` and `wiper` to `b`. An `npn` or a `pnp` joins `collector` to `base` and `base` to `emitter`, through its
     /// junctions. An `nmos` or a `pmos` joins `drain` to `source`. Its gate joins nothing, so a net
     /// reached only through gates and capacitors is `net.floating`. A switch joins its pins open or
     /// closed. An NE555 joins VCC to CONT, CONT to GND, VCC to GND, OUT to VCC, OUT to GND, and
@@ -2933,7 +2936,8 @@ pub enum Diagnostic {
     /// [`mosfet.body_diode`](#mosfetbody_diode) says so.
     ///
     /// A relay's open contact warns when it holds more than `ratings.contact_voltage` for 1 ms, on
-    /// `no` or `nc` over `com`. A shorter kick as a contact opens on a coil is an arc on a real
+    /// `no` or `nc` over `com`, and a changeover switch's when it holds more than `ratings.voltage`
+    /// for 1 ms, on `a` or `b` over `com`. A shorter kick as a contact opens on a coil is an arc on a real
     /// contact, which the model does not have.
     RatingVoltage(Box<VoltageExcursion>),
     /// A chip's supply pin dropped between unpowered and its datasheet minimum.
@@ -4062,6 +4066,9 @@ impl Diagnostic {
                     ),
                     ValueRule::Fraction => {
                         format!("{part} {field} is {value}; it must be between 0 and 1")
+                    }
+                    ValueRule::Position => {
+                        format!("{part} {field} is {value}; it must be 1 or 3")
                     }
                     ValueRule::BelowOne => {
                         format!("{part} {field} is {value}; it must be at least 0 and below 1")

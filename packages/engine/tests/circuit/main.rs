@@ -1,6 +1,7 @@
 mod common;
 
 mod atmega328p;
+mod changeover_switch;
 mod chip;
 mod contact;
 mod dc_motor;

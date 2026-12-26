@@ -298,7 +298,7 @@ impl Ways {
                     both(1, 2, ohm);
                 }
                 Model::Nmos(_) | Model::Pmos(_) => both(0, 2, 0.0),
-                Model::Relay(_) => {
+                Model::Relay(_) | Model::ChangeoverSwitch(_) => {
                     if let Conduction::Contacts(pairs) = part.model.conduction() {
                         for &(a, b) in pairs {
                             both(a, b, 0.0);

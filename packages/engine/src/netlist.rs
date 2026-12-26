@@ -268,6 +268,9 @@ impl Netlist {
             panic!("{} takes no level `{field}`", part.name.as_str());
         };
         schedule.append_level(at, level);
+        if let Model::ChangeoverSwitch(switch) = &mut part.model {
+            switch.settle_last(self.seed, &part.name);
+        }
     }
 
     fn append_serial(&mut self, id: PartId, at: Time, send: SerialSend) {

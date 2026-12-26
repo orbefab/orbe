@@ -1,9 +1,9 @@
 // What a hand can touch in a drawn scene, and where each one's mark stands: a button's cap, a
-// keypad's key, a knob, a stick's cap, or the glass of a touch panel.
+// keypad's key, a knob, a slider, a stick's cap, or the glass of a touch panel.
 
 import { type Mesh, type Object3D, Vector3 } from "three";
-import { type DialBinding, type DrawnScene, drawnBox, isPickTarget, type StickBinding, tagOf, within } from "./draw";
-import type { Ref, SceneMessage } from "./protocol";
+import { type DialBinding, type DrawnScene, drawnBox, isPickTarget, type SliderBinding, type StickBinding, tagOf, within } from "./draw";
+import type { LiveParam, Ref, SceneMessage } from "./protocol";
 import type { ScreenBinding } from "./screen";
 
 /** Where a mark lies, in the viewer's world: a flat outline square to `axis`, which points out of
@@ -34,6 +34,7 @@ interface Common {
 export type Control =
   | (Common & { readonly kind: "button"; readonly press: Ref })
   | (Common & { readonly kind: "dial"; readonly dial: DialBinding })
+  | (Common & { readonly kind: "slider"; readonly slider: SliderBinding; readonly param: LiveParam })
   | (Common & { readonly kind: "stick"; readonly stick: StickBinding })
   | (Common & { readonly kind: "glass"; readonly screen: ScreenBinding });
 
@@ -112,6 +113,19 @@ export function controlsOf(scene: SceneMessage, built: DrawnScene): readonly Con
     const own = tagOf(node)?.ref;
     add({ kind: "dial", dial, ref: own ?? `@${name}`, does: verb("Turn", press, name), press, group: undefined, place: placeOf(points(node), axis, frame, node.getWorldPosition(new Vector3())) as Place });
   }
+  for (const slider of built.sliders) {
+    const { node, body, param, rest, delta } = slider;
+    if (param === undefined) continue;
+    const frame = node.parent ?? body;
+    const name = param.ref.slice(1, param.ref.lastIndexOf("."));
+    const into = (at: Vector3) => at.applyMatrix4(frame.matrixWorld);
+    const now = into(node.position.clone());
+    // The mark goes around all the knob's way, so it stays while the knob moves.
+    const ends = [-0.5, 0.5].map((share) => into(rest.clone().addScaledVector(delta, share)).sub(now));
+    const way = points(node).flatMap((point) => ends.map((end) => point.clone().add(end)));
+    const axis = new Vector3().setFromMatrixColumn(body.matrixWorld, 2).normalize();
+    add({ kind: "slider", slider, param, ref: `@${name}`, does: `Slide ${name}`, press: undefined, group: undefined, place: placeOf(way, axis, frame) as Place });
+  }
   for (const screen of built.screens) {
     const { glass, touch } = screen;
     if (glass === undefined || touch === undefined) continue;
@@ -182,24 +196,25 @@ export function cornerOf(half: readonly [number, number], inside: readonly [numb
 }
 
 /** The control a pointer on `object` touches: the glass, a knob or a stick before the button they
- * stand on. All of a part that is nothing but a knob turns it, so a trimmer seen from its side
- * turns too. */
+ * stand on. All of a part that is nothing but a knob or a slider moves it, so a trimmer seen from its
+ * side turns too. */
 export function controlAt(controls: readonly Control[], object: Object3D): Control | undefined {
   const on = (kind: Control["kind"]) =>
     controls.find((each) => {
       if (each.kind !== kind) return false;
       if (each.kind === "glass") return within(object, each.screen.glass as Object3D);
       if (each.kind === "dial") return within(object, each.dial.node);
+      if (each.kind === "slider") return within(object, each.slider.node);
       return each.kind === "stick" && within(object, each.stick.node);
     });
-  const found = on("glass") ?? on("dial") ?? on("stick");
+  const found = on("glass") ?? on("dial") ?? on("slider") ?? on("stick");
   if (found !== undefined) return found;
   let part: Object3D | null = object;
   while (part !== null && tagOf(part) === undefined) part = part.parent;
   const tag = part === null ? undefined : tagOf(part);
   if (part === null || tag?.instance === undefined) return undefined;
   if (tag.instance.pressable) return controls.find((each) => each.press === tag.ref);
-  const own = controls.filter((each) => each.kind === "dial" && each.dial.body === part);
+  const own = controls.filter((each) => (each.kind === "dial" && each.dial.body === part) || (each.kind === "slider" && each.slider.body === part));
   return own.length === 1 && !holdsParts(part) ? own[0] : undefined;
 }
 

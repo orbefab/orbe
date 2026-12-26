@@ -9,6 +9,7 @@ use crate::near::{Approach, Limit, Near};
 use crate::netlist::{Chip, Contact, Model, NetId, Netlist, PartId, Threshold};
 use crate::newton::Side;
 use crate::observe::Columns;
+use crate::passive::ChangeoverSwitch;
 use crate::topology::{find, own_grounds, unite};
 
 /// Margin inside `VIL`/`VIH` so exact boundary voltages count as valid low/high, not indeterminate.
@@ -140,6 +141,8 @@ enum Moves {
     /// The coil of the relay in `slot` of the passive chips. The pair is closed while the relay
     /// is `when`.
     Relay { slot: usize, when: Contact },
+    /// The slider of the changeover switch. The pair is closed while its `com` meets `pin`.
+    Slider { id: PartId, pin: usize },
 }
 
 impl ContactPair {
@@ -160,6 +163,12 @@ impl ContactPair {
                     unreachable!("a relay's slot holds a relay's state");
                 };
                 state.contact == when
+            }
+            Moves::Slider { id, pin } => {
+                let Model::ChangeoverSwitch(switch) = &now.netlist.part(id).model else {
+                    unreachable!("a slider's part is a changeover switch");
+                };
+                *now.side.read(&switch.joined, now.at) == Some(pin)
             }
         }
     }
@@ -205,6 +214,15 @@ impl Drivers {
                     ends: switch.pins,
                     by: Moves::Switch(id),
                 }),
+                Model::ChangeoverSwitch(switch) => {
+                    let com = switch.pins[ChangeoverSwitch::COM];
+                    contacts.extend([ChangeoverSwitch::A, ChangeoverSwitch::B].map(|pin| {
+                        ContactPair {
+                            ends: [com, switch.pins[pin]],
+                            by: Moves::Slider { id, pin },
+                        }
+                    }));
+                }
                 // Its coil joins its ends in either state.
                 Model::Relay(relay) => {
                     let pin = |k: usize| relay.pins[k];

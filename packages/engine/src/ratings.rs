@@ -23,7 +23,7 @@ use crate::diagnostic::{
 use crate::finite::Finite;
 use crate::name::{Name, Quantity, Ref};
 use crate::near::{Approach, Limit, Near, Reading};
-use crate::passive::DRIVE_REST_PS;
+use crate::passive::{ChangeoverSwitch, DRIVE_REST_PS};
 
 use crate::observe::Columns;
 use crate::topology::scene_part;
@@ -1384,6 +1384,21 @@ impl Ratings {
                             limit,
                             CONTACT_HOLD_PS,
                         );
+                    }
+                }
+                Model::ChangeoverSwitch(switch) => {
+                    let limit = switch.max_voltage.as_ref().map(|limit| limit.si.get());
+                    for k in [ChangeoverSwitch::A, ChangeoverSwitch::B] {
+                        let ends = [k, ChangeoverSwitch::COM];
+                        if limit.is_some() {
+                            between(
+                                ends.map(|k| ChangeoverSwitch::PINS[k]),
+                                ends.map(|k| switch.pins[k]),
+                                limit,
+                                limit,
+                                CONTACT_HOLD_PS,
+                            );
+                        }
                     }
                 }
                 _ => {}

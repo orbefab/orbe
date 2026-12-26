@@ -37,6 +37,7 @@ mod screens;
 mod session;
 mod sheet;
 mod skills;
+mod slide_switch;
 mod spi_levels;
 mod stack_overflow;
 mod supply_low;

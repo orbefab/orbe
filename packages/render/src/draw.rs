@@ -516,6 +516,18 @@ pub(crate) fn draw(
             shifts.insert(key, vec3(&slide["delta"]));
         }
     }
+    for slider in built["sliders"].as_array().into_iter().flatten() {
+        let Some(key) = find(&bodies, &slider["instance"], &slider["node"]) else {
+            continue;
+        };
+        let number = |field: &str| slider[field].as_f64().unwrap_or(0.0);
+        let value = live
+            .number("params", slider["channel"].as_i64().unwrap_or(-1))
+            .unwrap_or(number("value"));
+        // The model draws the node halfway.
+        let at = (value - number("min")) / (number("max") - number("min")) - 0.5;
+        shifts.insert(key, vec3(&slider["delta"]) * at);
+    }
     for turn in built["turns"].as_array().into_iter().flatten() {
         let Some(key) = find(&bodies, &turn["instance"], &turn["node"]) else {
             continue;

@@ -262,6 +262,9 @@ function App() {
         if (!response.ok) throw new Error(`${url}: ${response.status}`);
         const built = await build((await response.json()) as SceneMessage);
         // A knob or a servo horn sits where the part page draws it before any frame.
+        for (const { node, rest, delta, min, max, value } of built.sliders) {
+          node.position.copy(rest).addScaledVector(delta, (value - min) / (max - min) - 0.5);
+        }
         for (const turn of built.turns) {
           turned.setFromAxisAngle(turn.axis, turn.angle(turn.value));
           turn.node.quaternion.copy(turned).multiply(turn.rest);
