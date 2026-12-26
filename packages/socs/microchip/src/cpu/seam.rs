@@ -94,7 +94,18 @@ impl Cpu {
             return;
         }
         self.bod_low = Some(low);
+        self.bod_waits = false;
         self.consider_bod();
+    }
+
+    /// `VCC` fell through `VBOT-` just now, which is no brown-out until it has lasted `tBOD`
+    /// (§11.5). The host then calls [`Self::set_brown_out`], or calls it once `VCC` is back.
+    pub(crate) fn note_low_vcc(&mut self) {
+        if self.bus.bod_window().is_none() {
+            return;
+        }
+        self.bod_low = Some(true);
+        self.bod_waits = true;
     }
 
     /// `VBOT-` and `VBOT+` in millivolts, from the fuses. `None` with brown-out detection off.

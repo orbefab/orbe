@@ -129,6 +129,10 @@ pub fn bod_typical_mv(level: u8) -> Option<u16> {
 /// Table 29-11. `VHYST` typical is 50 mV. §11.5: `VBOT+ = VBOT + VHYST/2`.
 pub const BOD_HYST_MV: u16 = 50;
 
+/// `tBOD`, how long `VCC` stays below `VBOT-` before the detector resets the chip (Table 29-11,
+/// §11.5), in microseconds.
+pub const BOD_PULSE_US: u64 = 2;
+
 pub fn bod_thresholds(typ_mv: u16) -> (u16, u16) {
     let half = BOD_HYST_MV / 2;
     (typ_mv.saturating_sub(half), typ_mv.saturating_add(half))
