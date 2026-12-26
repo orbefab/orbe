@@ -120,6 +120,8 @@ pub struct Cpu {
     /// The host's own reading of `VCC` against the brown-out window, from
     /// [`Self::set_brown_out`]: `true` below it. `None` reads `vcc_mv`.
     bod_low: Option<bool>,
+    /// `VCC` fell through `VBOT-` less than `tBOD` ago, as [`Self::note_low_vcc`] says.
+    bod_waits: bool,
     /// The power-on reset holds the chip: `VCC` fell through `VPOT` and has not risen through
     /// it since (§11.3).
     por_held: bool,
@@ -155,6 +157,7 @@ clone_fields!(Cpu {
     reset_held,
     bod_held,
     bod_low,
+    bod_waits,
     por_held,
     por_low,
     bootloader,
@@ -196,6 +199,7 @@ impl Cpu {
             reset_held: false,
             bod_held: false,
             bod_low: None,
+            bod_waits: false,
             por_held: false,
             por_low: None,
             bootloader: Bootloader::None,
@@ -318,6 +322,7 @@ impl Cpu {
         self.vcc_mv = (f64::from(volts) * 1000.0).round() as i32;
         self.por_low = None;
         self.bod_low = None;
+        self.bod_waits = false;
         self.consider_por();
         self.consider_bod();
     }
@@ -876,7 +881,7 @@ impl Cpu {
         let old_flags = self.bus.mcusr();
         let fuses = self.bus.fuses().bytes;
         let vcc = self.vcc_mv;
-        let bod_low = self.bod_low;
+        let (bod_low, bod_waits) = (self.bod_low, self.bod_waits);
         let reset_held = self.reset_held;
         let bod_held = self.bod_held;
         let (por_held, por_low) = (self.por_held, self.por_low);
@@ -906,6 +911,7 @@ impl Cpu {
         self.bus.set_osc_hz(clock);
         self.vcc_mv = vcc;
         self.bod_low = bod_low;
+        self.bod_waits = bod_waits;
         self.reset_held = reset_held;
         self.bod_held = bod_held;
         self.por_held = por_held;
@@ -1025,7 +1031,7 @@ impl Cpu {
             return;
         };
         match (self.bod_held, self.below_bod(window)) {
-            (false, Some(true)) => {
+            (false, Some(true)) if !self.bod_waits => {
                 self.bod_held = true;
                 self.perform_reset(ResetKind::BrownOut, ResetWhen::Hold);
             }

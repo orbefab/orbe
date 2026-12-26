@@ -10,6 +10,7 @@ use orbe_model::Time;
 use crate::runs::common;
 use common::read_vcd;
 use common::{records, repo};
+use orbe_engine::blob::Blobs;
 use orbe_engine::finite::Finite;
 use orbe_engine::logic::Level;
 use orbe_engine::name::{Name, Ref};
@@ -1024,6 +1025,49 @@ fn a_brown_out_recovery_goes_straight_to_the_sketch() {
     );
     let at = 400_000_000_000;
     assert_pb5_after(&done.folder, at, &[(sketch_start(at, cycle), true)], cycle);
+}
+
+/// A dip under `VBOT-` for 1 us, shorter than Table 29-11's 2 us, resets nothing, so the first
+/// PB5 change after it is where it is with no dip. One of 3 us resets the chip. A session in
+/// 300 ns steps over each dip ends on the row of the batch run.
+#[test]
+fn a_dip_shorter_than_2_us_is_no_brown_out() {
+    let at = 300_000_000_000;
+    let chip =
+        |events: &[(u64, f64)]| stiff(bare_uno_chip(steps(5.0, events), 0xFD, 1_500_000_000_000));
+    let steady = chip(&[]);
+    let cycle = cycle_ps(&steady);
+    let next = |folder: &RunFolder| {
+        let edges = logic(folder, "#mcu.logic.PB5");
+        edges.into_iter().find(|&(t, _)| t > at + 10_000_000)
+    };
+    let undisturbed = next(&run(&steady).folder);
+    assert!(undisturbed.is_some());
+    for (width, resets) in [(1_000_000, false), (3_000_000, true)] {
+        let netlist = chip(&[(at, 2.0), (at + width, 5.0)]);
+        let done = run(&netlist);
+        if resets {
+            let start = sketch_start(at + width, cycle);
+            assert_pb5_after(&done.folder, at + width, &[(start, true)], cycle);
+        } else {
+            assert_eq!(next(&done.folder), undisturbed);
+        }
+        let json = serde_json::to_vec(&netlist).unwrap();
+        let mut session = Session::open_json(&json, &Blobs::new()).unwrap();
+        for k in 0..20 {
+            session.advance_to(Time::from_ps(at + k * 300_000));
+        }
+        assert_eq!(session.advance_to(Time::from_ps(u64::MAX)), Status::Stopped);
+        let probe = session.probe().unwrap();
+        let trace = done.results.trace().unwrap();
+        for (j, column) in trace.columns().iter().enumerate() {
+            assert_eq!(
+                probe.get(column).unwrap().get().to_bits(),
+                trace.column(j).last().unwrap().to_bits(),
+                "{column} after a dip of {width} ps"
+            );
+        }
+    }
 }
 
 /// A dip to 0 V is a power-on reset: `RESET` reads low only while `VCC` is gone, and the
