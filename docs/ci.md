@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: arduino/setup-arduino-cli@v2
       - name: Install orbe
-        run: curl -fsSL https://orbefab.com/orbe/install.sh | sh -s -- --version 1.0.0
+        run: curl -fsSL https://orbefab.com/orbe/install.sh | sh -s -- --version 1.1.0
       - name: Build the sketch
         run: |
           arduino-cli core install arduino:avr@1.8.8
@@ -68,7 +68,7 @@ Open the Actions tab of your repo on GitHub. A green check means the sketch buil
 PASS tests/button.test (scene.jsonc)
 1 passed, 0 failed
 Build scene.jsonc: clean, 156ms simulated
-  orbe 1.0.0, catalog @orbefab 00f32be5, scene 059ee88c, parts 69f7dd4e, firmware 30eab260
+  orbe 1.1.0, catalog @orbefab 260183d4, scene 2a0a9070, parts 07ff7421, firmware 30eab260
 ```
 
 Your project may print a few more lines, such as `near` and `accepted`. They are notes, and they never fail a run.
@@ -82,7 +82,7 @@ FAIL tests/button.test:10 (scene.jsonc): expect @led1 off
     actual:   led1 lit, i=11.3 mA, brightness=11.3 mA over 20ms
 0 passed, 1 failed
 Build scene.jsonc: 1 failed test, 154ms simulated
-  orbe 1.0.0, catalog @orbefab 00f32be5, scene 059ee88c, parts 69f7dd4e, firmware 8c3c6488
+  orbe 1.1.0, catalog @orbefab 260183d4, scene 2a0a9070, parts 07ff7421, firmware 8c3c6488
 ```
 
 ## Good to know
