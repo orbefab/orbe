@@ -348,6 +348,8 @@ pub(crate) struct Conditions<'h> {
     pub(crate) chips: &'h [chip::State],
     /// Each active chip's core in force, by active slot.
     pub(crate) cores: &'h [active::Core],
+    /// Whether [`tie`] holds each net near where the last iteration left it.
+    pub(crate) damped: bool,
 }
 
 impl Conditions<'_> {
@@ -402,6 +404,7 @@ impl Conditions<'static> {
         history: History::Start,
         chips: &[],
         cores: &[],
+        damped: false,
     };
 }
 
@@ -540,6 +543,9 @@ impl Offender {
 /// within Newton's tolerance and passed its device-equation check, the second iteration would
 /// stamp the first one's system and reproduce its solution within tolerance, so the call returns
 /// after one solve with that iteration's count.
+///
+/// An answer that leaves an op-amp too little supply for its output swings is solved on from there
+/// with the output between its rails, as [`OpAmp`](chip::OpAmp) says.
 pub(crate) fn newton(
     circuit: &Circuit,
     solver: &mut Solver,
@@ -548,11 +554,48 @@ pub(crate) fn newton(
     budget: u32,
 ) -> Result<Converged, Failure> {
     crate::profile::timed(crate::profile::Part::Solve, || {
-        solve(circuit, solver, conditions, start, budget)
+        let mut converged = solve(circuit, solver, conditions, start, budget)?;
+        // A fallback rung lowers the supplies itself, so only an answer at nominal is judged.
+        let nominal = conditions.gmin == GMIN && conditions.source_scale == 1.0;
+        if !nominal || !drop_swings(circuit, &mut converged.iterate) {
+            return Ok(converged);
+        }
+        let again = |solver: &mut Solver, damped| {
+            let conditions = Conditions {
+                damped,
+                ..*conditions
+            };
+            let start = converged.iterate.clone();
+            solve(circuit, solver, &conditions, start, budget)
+        };
+        let mut unpowered = again(solver, false).or_else(|_| again(solver, true))?;
+        unpowered.iterations += converged.iterations;
+        Ok(unpowered)
     })
 }
 
-/// [`newton`], untimed.
+/// Takes each op-amp of `iterate` off its output swings when its supply has no room for them, and
+/// puts it back on them when it has. Whether that took one off.
+fn drop_swings(circuit: &Circuit, iterate: &mut Iterate) -> bool {
+    let layout = &circuit.layout;
+    let mut dropped = false;
+    for &id in &circuit.nonlinear_parts {
+        let Model::OpAmp(op) = &circuit.netlist.part(id).model else {
+            continue;
+        };
+        let room = op.has_room(&Probe {
+            layout,
+            part: id,
+            x: &iterate.solution,
+        });
+        let slot = &mut iterate.junctions[layout.junction_slots(id).start];
+        dropped |= *slot > 0.5 && !room;
+        *slot = f64::from(room);
+    }
+    dropped
+}
+
+/// One run of Newton's iterations for [`newton`], untimed.
 fn solve(
     circuit: &Circuit,
     solver: &mut Solver,
@@ -568,6 +611,14 @@ fn solve(
     for iteration in 1..=budget {
         let system = solver.reset(layout, conditions.gmin);
         stamp(circuit, system, conditions, &iterate);
+        let tie = if conditions.damped {
+            tie(iteration, budget)
+        } else {
+            0.0
+        };
+        if tie > 0.0 {
+            system.anchor(layout, tie, &iterate.solution);
+        }
         // A linear circuit's systems repeat whenever its sources, contacts, drives, step and
         // held voltages do. With a junction they seldom repeat, and a miss copies the system.
         let solution = solver
@@ -613,7 +664,8 @@ fn solve(
                 junctions,
             },
         );
-        let settled = worst_junction.is_none()
+        let settled = tie == 0.0
+            && worst_junction.is_none()
             && row_ratio > 1.0
             && iteration < budget
             && (circuit.linear
@@ -624,9 +676,9 @@ fn solve(
                     &iterate.solution,
                     &iterate.junctions,
                 ));
-        spare = before.junctions;
         offender = Some(match worst_junction {
             Some((_, part)) => Offender::Junction(part),
+            None if tie > 0.0 => Offender::Row(worst_row),
             None if row_ratio <= 1.0 => {
                 let moved = match circuit.linear {
                     true => vec![0.0; layout.size()],
@@ -654,11 +706,29 @@ fn solve(
             }
             None => Offender::Row(worst_row),
         });
+        spare = before.junctions;
     }
     Err(Failure::Stalled(Stall {
         iterations: budget,
         offender: offender.expect("budget is at least one iteration"),
     }))
+}
+
+/// The conductance that ties each net to where the last iteration left it, on `iteration` of a
+/// damped solve's `budget`: from 1e-2 S down ten decades, then none for the last three tenths.
+///
+/// A law that is flat on both sides of a narrow rise, such as a part's supply current as it
+/// powers on, sends a full step past the rise from either side. Behind an open switch or on an
+/// open input nothing else holds the net, so full steps swing over the rise for ever. Tied, a net
+/// moves the way it would charging a capacitor, in ever longer steps, and comes to rest on it. An
+/// answer counts only once the tie is gone, so it passes the same checks as any other.
+fn tie(iteration: u32, budget: u32) -> f64 {
+    let done = f64::from(iteration - 1) / (0.7 * f64::from(budget));
+    if done < 1.0 {
+        1e-2 * libm::exp10(-10.0 * done)
+    } else {
+        0.0
+    }
 }
 
 /// Tight "stamp unchanged" tolerances for skipping the confirmation solve. Tighter than

@@ -30,6 +30,8 @@ const SWING_KNEE: f64 = 1e-3;
 const LIMIT_FRACTION: f64 = 1e-3;
 /// The current limit's slope past its knee times the limit, volt.
 const LIMIT_HEADROOM: f64 = 500.0;
+/// Volt. With this much room between the two stops, their knee adds less than a rounding.
+const ROOM: f64 = 40.0 * SWING_KNEE;
 /// The output current over which the supply share moves from `gnd` to `vcc`, ampere.
 const SPLIT_A: f64 = 1e-6;
 /// The bias current turns off above `vcc` less this, volt. A constant of the law, not
@@ -121,6 +123,12 @@ impl OpAmp {
             self.pins[VCC],
             self.pins[GND],
         )
+    }
+
+    /// Whether the supply in `x` has room for both output swings.
+    pub(crate) fn has_room(&self, x: &Probe<'_>) -> bool {
+        let s = x.v(self.pins[VCC]) - x.v(self.pins[GND]);
+        s - self.swing_high.si.get() - self.swing_low.si.get() > ROOM
     }
 }
 
@@ -236,9 +244,41 @@ struct Output {
     di: f64,
 }
 
-fn output(op: &OpAmp, u: f64, s: f64, i: f64) -> Output {
-    let lo = op.swing_low.si.get();
-    let hi = s - op.swing_high.si.get();
+/// The lowest and highest output voltage at a supply `s` with room for both swings, each with its
+/// slope in `s`.
+fn swings(op: &OpAmp, s: f64) -> [(f64, f64); 2] {
+    [
+        (op.swing_low.si.get(), 0.0),
+        (s - op.swing_high.si.get(), 1.0),
+    ]
+}
+
+/// The lowest and highest output voltage at supply `s`, each with its slope in `s`.
+///
+/// A supply under the two swings together leaves no room between them. Then both stops sit at one
+/// point between the rails, where the swings share the supply, so an unpowered output rests at
+/// `gnd` and not `swing_high` below it.
+fn stops(op: &OpAmp, s: f64) -> [(f64, f64); 2] {
+    let low = op.swing_low.si.get();
+    let high = op.swing_high.si.get();
+    let k = SWING_KNEE;
+    let x = (s - high - low) / k;
+    if x * k > ROOM {
+        return swings(op, s);
+    }
+    let share = if low > 0.0 { low / (low + high) } else { 0.0 };
+    let lo = low - share * k * softplus(-x);
+    let dlo = share * sigmoid(-x);
+    [(lo, dlo), (lo + k * softplus(x), dlo + sigmoid(x))]
+}
+
+/// `swings` holds the output between the [`swings`](self::swings) at any supply, and not the
+/// [`stops`]. With room for both swings the two are the same.
+fn output(op: &OpAmp, swings: bool, u: f64, s: f64, i: f64) -> Output {
+    let [(lo, dlo), (hi, dhi)] = match swings {
+        true => self::swings(op, s),
+        false => stops(op, s),
+    };
     let k = SWING_KNEE;
     let t = lo + k * softplus((u - lo) / k) - k * softplus((u - hi) / k);
     let ro = op.output_resistance.si.get();
@@ -250,7 +290,7 @@ fn output(op: &OpAmp, u: f64, s: f64, i: f64) -> Output {
     Output {
         vo: t - ro * i - rl * d * softplus(over) + rl * d * softplus(under),
         du: sigmoid((u - lo) / k) - sigmoid((u - hi) / k),
-        ds: sigmoid((u - hi) / k),
+        ds: dlo * sigmoid((lo - u) / k) + dhi * sigmoid((u - hi) / k),
         di: -ro - rl * sigmoid(over) - rl * sigmoid(under),
     }
 }
@@ -276,7 +316,7 @@ impl Kind for OpAmp {
             internal_nodes: 1,
             bare_internal: true,
             branches: 2,
-            junctions: 0,
+            junctions: 1,
         }
     }
     fn charges(&self) -> Vec<OwnedCapacitor> {
@@ -354,7 +394,7 @@ impl Kind for OpAmp {
             &[(x, du, vx), (vcc, ds, vs), (gnd, -du - ds, vg)],
         );
 
-        let law = output(self, u, s, i_prev);
+        let law = output(self, stamp.junction(0) > 0.5, u, s, i_prev);
         let row = Node::Row(stamp.layout.branch_row(stamp.part, 1));
         stamp.branch_row(
             out,
@@ -379,15 +419,22 @@ impl Kind for OpAmp {
     fn reads_iterate(&self) -> bool {
         true
     }
-    fn initial(&self, _out: &mut [f64]) {}
+    /// The one slot is above 0.5 while the output keeps to its [`swings`] at any supply. Newton
+    /// passes 0 V on its way from a cold start to a powered answer, and there an unpowered output
+    /// does not move with the integrator, which would open a feedback loop. So a solve starts on
+    /// the swings, and [`newton`](crate::newton::newton) takes them off an answer without room.
+    fn initial(&self, out: &mut [f64]) {
+        out[0] = 1.0;
+    }
     /// The output row is a voltage, so the check uses the voltage tolerance, as the
     /// regulator's does.
-    fn update(&self, probe: &Probe<'_>, _prior: &[f64], _next: &mut [f64]) -> Update {
+    fn update(&self, probe: &Probe<'_>, prior: &[f64], next: &mut [f64]) -> Update {
         let pin = |k: usize| probe.v(self.pins[k]);
         let u = probe.internal(0) - pin(GND);
         let s = pin(VCC) - pin(GND);
         let vo = pin(OUT) - pin(GND);
-        let law = output(self, u, s, probe.branch(1));
+        next[0] = prior[0];
+        let law = output(self, prior[0] > 0.5, u, s, probe.branch(1));
         let finite = vo.is_finite() && law.vo.is_finite();
         let scale = RELTOL * vo.abs().max(law.vo.abs()) + VNTOL;
         Update {
@@ -519,6 +566,50 @@ mod tests {
             .map(|t| t.as_ps())
             .zip(trace.column(index).iter().copied())
             .collect()
+    }
+
+    /// At every supply the stops keep between the rails and in order, and their slopes match a
+    /// difference. From a supply just over the two swings up they are the swings, to the bit.
+    #[test]
+    fn the_output_stops_keep_between_the_rails() {
+        let json = r#"{
+          "version": 1, "seed": 0, "analysis": { "op": {} }, "ground": "gnd",
+          "nets": ["gnd", "vcc", "in", "out"],
+          "parts": [{ "name": "u1", "kind": "op_amp",
+            "pins": { "in_p": "in", "in_n": "out", "out": "out", "vcc": "vcc", "gnd": "gnd" },
+            "gain_bandwidth": { "value": 7e5, "unit": "Hz" },
+            "slew_rate": { "value": 3e5, "unit": "V/s" },
+            "open_loop_gain": { "value": 1e5, "unit": "1" },
+            "input_bias_current": { "value": 2e-8, "unit": "A" },
+            "swing_high": { "value": 1.21, "unit": "V" },
+            "swing_low": { "value": 0.005, "unit": "V" },
+            "output_resistance": { "value": 30.0, "unit": "ohm" },
+            "short_circuit_current": { "value": 0.04, "unit": "A" },
+            "supply_current": { "value": 3.5e-4, "unit": "A" },
+            "input_headroom": { "value": 1.5, "unit": "V" } }]
+        }"#;
+        let netlist = crate::netlist::parse(json.as_bytes()).expect("the netlist parses");
+        let (_, part) = netlist.parts().next().unwrap();
+        let crate::netlist::Model::OpAmp(op) = &part.model else {
+            panic!("not an op-amp");
+        };
+        for mv in 0..=5_000 {
+            let s = f64::from(mv) * 1e-3;
+            let [(lo, dlo), (hi, dhi)] = super::stops(op, s);
+            assert!(
+                -1e-15 <= lo && lo <= hi && hi <= s + 1e-15,
+                "{lo} to {hi} V at {s} V"
+            );
+            if s > 1.256 {
+                assert_eq!([(lo, dlo), (hi, dhi)], [(0.005, 0.0), (s - 1.21, 1.0)]);
+            }
+            let step = 1e-6;
+            let [up, down] = [s + step, s - step].map(|s| super::stops(op, s));
+            for (n, slope) in [dlo, dhi].into_iter().enumerate() {
+                let want = (up[n].0 - down[n].0) / (2.0 * step);
+                assert!((slope - want).abs() < 1e-4, "{slope} vs {want} at {s} V");
+            }
+        }
     }
 
     /// A 10 mV step is far inside the slew limit, so the follower's output closes on it as one
