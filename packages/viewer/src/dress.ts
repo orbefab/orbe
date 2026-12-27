@@ -8,7 +8,7 @@ import { type Relief, RELIEF_GLSL, RELIEF_LAYER } from "./relief";
 
 /** How a surface takes light. A model gives every plastic one roughness and every metal another,
  * so an LED, a chip and a cable all shine alike without this. */
-interface Finish {
+export interface Finish {
   readonly rough: number;
   /** A tint over the model's colour, or undefined to keep it. */
   readonly colour?: string;
@@ -18,6 +18,12 @@ interface Finish {
   /** Fibres in the board. */
   readonly fibre?: number;
   readonly metal?: number;
+}
+
+/** Gives `material` a finish of its own, for a thing that is no part. */
+export function finished<M extends MeshStandardMaterial>(material: M, finish: Finish): M {
+  material.userData.orbeFinish = finish;
+  return material;
 }
 
 /** The finish of a material, from the part it is on and the colour and metal its model gives. */
@@ -239,7 +245,7 @@ export function dress(root: Object3D, look: Look, room: Texture | null, relief: 
     material.metalness = kept.metal;
     if (!isGlow) material.color.copy(kept.colour);
     const metal = kept.metal >= 0.5;
-    const finish: Finish = has("finish") ? (isScreen ? { rough: 0.07, room: 0.7 } : finishOf(part, material.name, kept.colour, metal)) : { rough: kept.rough };
+    const finish: Finish = has("finish") ? ((material.userData.orbeFinish as Finish | undefined) ?? (isScreen ? { rough: 0.07, room: 0.7 } : finishOf(part, material.name, kept.colour, metal))) : { rough: kept.rough };
     material.roughness = finish.rough;
     if (finish.metal !== undefined) material.metalness = finish.metal;
     if (finish.colour !== undefined && !isGlow) material.color.set(finish.colour);

@@ -37,6 +37,8 @@ import { holeAt, instanceAt, refOf, stripText } from "./refs";
 import { useBackground } from "./backgrounds";
 import { useTableWay } from "./below";
 import { dress, relight, shared } from "./dress";
+import { useHandModel } from "./hands";
+import { wear } from "./props";
 import { DRAWN, type Look, useLook } from "./look";
 import { Relief } from "./relief";
 import { lightScreen, type ScreenBinding } from "./screen";
@@ -475,6 +477,22 @@ export function SceneView({
     if (wires !== undefined) relight(wires, light, on.roomLight * shared.uDay.value);
     for (const { prop } of room.reaches) relight(prop, light, on.roomLight * shared.uDay.value);
   }, [built, gl, look, on, stage, story]);
+
+  // The hand comes in the style a person picked, alone when only that changes.
+  const model = useHandModel();
+  useLayoutEffect(() => {
+    if (model === null) return;
+    const glows = new Set<MeshStandardMaterial>();
+    const light = !look.traits.has("light") ? roomTexture(gl) : look.tier === "full" ? lookRoom(gl, on.room) : null;
+    for (const { hold, prop } of room.reaches) {
+      if (hold !== "hand") continue;
+      wear(prop, model);
+      dress(prop, look, light, relief, glows, 1);
+      if (look.traits.has("light")) relight(prop, light, on.roomLight * shared.uDay.value);
+    }
+    relief.changed();
+    // The other looks and rooms reach the hand through the effects over this one.
+  }, [built, model, relief, story]);
 
   // The light on the bench is the light the sensor sees, so a lamp shows more in the dark.
   const day = useRef<{ now: number; back: Color | null; shown: Color | null }>({ now: 1, back: null, shown: null });

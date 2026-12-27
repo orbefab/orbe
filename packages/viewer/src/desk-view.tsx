@@ -6,6 +6,7 @@ import { BackgroundChoice } from "./background-choice";
 import type { CameraPad } from "./camera-rig";
 import { Badge } from "./cards";
 import { type CardId, CARDS, type Desk, type DeskAction, pressed } from "./desk";
+import { HandChoice } from "./hand-choice";
 import { menuPlace, type Size } from "./overlay";
 import { PANEL } from "./play-bar";
 
@@ -74,6 +75,8 @@ export interface ViewProps {
   readonly setSeeThrough: (on: boolean) => void;
   /** The build has a soldered side, so the view may go below the table. */
   readonly passable: boolean;
+  /** A hand goes over one of the sensors, so More offers its styles. */
+  readonly hand: boolean;
   readonly below: boolean;
   readonly setBelow: (on: boolean) => void;
 }
@@ -158,7 +161,7 @@ export function MoreMenu({
       window.removeEventListener("keydown", onKey, { capture: true });
     };
   }, [open]);
-  const { pad, desk, dispatch, printed, seeThrough, setSeeThrough, passable, below, setBelow } = view;
+  const { pad, desk, dispatch, printed, seeThrough, setSeeThrough, passable, hand, below, setBelow } = view;
   const then = (act: () => void) => () => {
     act();
     close();
@@ -183,6 +186,7 @@ export function MoreMenu({
           {printed ? <Row act={then(() => setSeeThrough(!seeThrough))} label="See through the case" on={seeThrough} testid="see-through" /> : null}
           {live ? <Row act={then(() => dispatch({ type: "sceneOnly", on: !desk.sceneOnly }))} hint={key("H")} label="Only the circuit" on={desk.sceneOnly} testid="scene-only" /> : null}
           <BackgroundChoice />
+          {hand ? <HandChoice /> : null}
         </div>
       ) : null}
     </div>

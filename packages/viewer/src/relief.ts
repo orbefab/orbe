@@ -160,6 +160,11 @@ export class Relief {
     this.lit = "";
   }
 
+  /** Something took another shape where it stands. */
+  changed(): void {
+    this.said = Number.NaN;
+  }
+
   /** Draws the heights again when a node of `built` moved, and says whether it did. */
   update(gl: WebGLRenderer, scene: Scene, built: DrawnScene): boolean {
     this.shine(gl, built);

@@ -1,8 +1,10 @@
 // What a hand holds in front of a sensor, in wood: a jointed hand, a block and a cup. Each is made
-// around the point the sensor sees: its face lies at the origin, and it stands back along +Y.
+// around the point the sensor sees: its face lies at the origin, and it stands back along +Y. The hand
+// has other styles, in hands.ts.
 
 import { CanvasTexture, CapsuleGeometry, Group, LatheGeometry, Mesh, MeshStandardMaterial, RepeatWrapping, SphereGeometry, SRGBColorSpace, Vector2, Vector3 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { ARM, FINGERS, PALM, WRIST } from "./hand-pose";
 
 export const PROPS = ["hand", "block", "cup"] as const;
 export type Prop = (typeof PROPS)[number];
@@ -47,44 +49,28 @@ function bone(a: Vector3, b: Vector3, radius: number): Mesh {
   return mesh;
 }
 
-/** A hand such as people draw from: pale pieces on darker joints. The palm lies on the origin and
- * faces -Y, and the fingers point to -Z, a little bent. */
-function hand(): Group {
+/** A hand such as people draw from: pale pieces on darker joints. */
+export function woodHand(): Group {
   const whole = new Group();
   const joint = (at: Vector3, radius: number) => {
     const ball = new Mesh(new SphereGeometry(radius, 14, 10), wood().dark);
     ball.position.copy(at);
     whole.add(ball);
   };
-  const palm = new Mesh(new RoundedBoxGeometry(27, 7.4, 27, 5, 3.4), wood().pale);
-  palm.position.set(0, 4.2, 4);
-  whole.add(palm);
-  const wrist = new Vector3(0, 4.4, 19.5);
-  joint(wrist, 5);
-  const arm = new Mesh(new RoundedBoxGeometry(17, 9, 15, 5, 4.2), wood().pale);
-  arm.position.set(0, 4.6, 28);
-  whole.add(arm);
-  const finger = (from: Vector3, side: number, down: number, lengths: readonly number[], radius: number) => {
-    let at = from.clone();
-    let bend = 0.05;
-    joint(at, radius * 0.94);
-    for (const length of lengths) {
-      const way = new Vector3(Math.sin(side) * Math.cos(bend), -Math.sin(bend), -Math.cos(side) * Math.cos(bend));
-      whole.add(bone(at.clone().addScaledVector(way, radius * 0.95), at.clone().addScaledVector(way, length - radius * 0.95), radius));
-      at = at.clone().addScaledVector(way, length);
-      if (length !== lengths.at(-1)) joint(at, radius * 0.94);
-      bend += down;
-    }
-  };
-  for (const [x, side, reach] of [
-    [-10.2, -0.1, 0.92],
-    [-3.5, -0.02, 1.04],
-    [3.3, 0.05, 0.98],
-    [9.9, 0.15, 0.78],
-  ] as const) {
-    finger(new Vector3(x, 4.2, -10.5), side, 0.13, [11.5 * reach, 9 * reach, 7.6 * reach], 3);
+  for (const { size, at, round } of [{ ...PALM, round: 3.4 }, { ...ARM, round: 4.2 }]) {
+    const piece = new Mesh(new RoundedBoxGeometry(...size, 5, round), wood().pale);
+    piece.position.copy(at);
+    whole.add(piece);
   }
-  finger(new Vector3(-13, 3.8, 8), -0.85, 0.1, [11.5, 9.5], 3.3);
+  joint(WRIST, 5);
+  for (const { at, radius } of FINGERS) {
+    for (let k = 0; k + 1 < at.length; k += 1) {
+      const [from, to] = [at[k] as Vector3, at[k + 1] as Vector3];
+      const end = to.clone().sub(from).setLength(radius * 0.95);
+      joint(from, radius * 0.94);
+      whole.add(bone(from.clone().add(end), to.clone().sub(end), radius));
+    }
+  }
   return whole;
 }
 
@@ -107,10 +93,15 @@ function cup(): Group {
   return whole;
 }
 
-const MAKE: Readonly<Record<Prop, () => Group>> = { hand, block, cup };
+/** The hand is empty until {@link wear} puts a style on it. */
+const MAKE: Readonly<Record<Prop, () => Group>> = { hand: () => new Group(), block, cup };
 
 export function propOf(kind: Prop): Group {
-  const whole = MAKE[kind]();
+  return smooth(MAKE[kind]());
+}
+
+/** Its round pieces have no sharp edge to look for. */
+export function smooth(whole: Group): Group {
   whole.traverse((each) => {
     if (!(each instanceof Mesh)) return;
     each.castShadow = true;
@@ -118,4 +109,10 @@ export function propOf(kind: Prop): Group {
     each.userData.lookSmooth = true;
   });
   return whole;
+}
+
+/** Puts a hand of some style in place of the one `prop` shows. */
+export function wear(prop: Group, model: Group): void {
+  prop.clear();
+  prop.add(model.clone());
 }

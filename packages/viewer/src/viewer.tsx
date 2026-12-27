@@ -1280,7 +1280,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   useEffect(() => {
     if (tabs.length > 0) tellTabs.current?.(tabs);
   }, [tabs]);
-  const tools: ViewProps = { pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, passable, below, setBelow };
+  const tools: ViewProps = { pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, passable, hand: room.reaches.some(({ hold }) => hold === "hand"), below, setBelow };
   const seen: Seen = { ...gave, settable: false, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
