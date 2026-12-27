@@ -9,9 +9,9 @@
     "#net.a": 5.0,
     "#net.c": 5.0,
     "#net.gnd": 0.0,
-    "#va.i": -5.000000413701855e-12,
+    "#va.i": -5e-12,
     "#va.v": 5.0,
-    "#vc.i": -5.000000000002361e-12,
+    "#vc.i": -5e-12,
     "#vc.v": 5.0
   },
   "options": "temp=25 tnom=25 reltol=1e-9 abstol=1e-15 vntol=1e-12 gmin=1e-12"
