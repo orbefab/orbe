@@ -111,6 +111,7 @@ fn a_read_input_with_its_pull_up_off_and_its_button_open_warns_once_naming_its_p
 fn a_read_long_after_the_last_drive_change_warns_at_that_read() {
     let mut netlist = netlist(true, "open", None);
     part(&mut netlist, "u1")["firmware"] = LATE_READ.into();
+    netlist["analysis"]["transient"]["stop_ps"] = (80 * MS).into();
     netlist["analysis"]["transient"]["max_step_ps"] = 1_000_000_000u64.into();
     let found = floating(&netlist);
     assert_eq!(found.len(), 1, "{found:?}");

@@ -39,7 +39,8 @@ const BAND_LONG_SHARE: f64 = 0.001;
 /// The supply a band check starts at on a chip that rates no minimum.
 const BAND_FLOOR_V: f64 = 1.0;
 
-/// How long a pin floats without a break, at most, before it warns `chip.floating_input`: 50 ms.
+/// How long a pin its firmware has read floats without a break, at most, before it warns
+/// `chip.floating_input`: 50 ms.
 /// A contact on the move leaves its net open, and that is no wiring mistake. The slowest is a
 /// slide switch under a slow hand, 100 ms over 2 mm of travel with about half of it between the
 /// contacts. A small relay's sheet allows it 10 ms.
@@ -534,10 +535,8 @@ struct Candidate {
     output: usize,
     pin: Ref,
     net: NetId,
-    /// While the pin floats, when it came to.
+    /// While the pin floats, the first step of that float where its firmware had read it.
     since: Option<Time>,
-    /// The first step of that float where its firmware had read it.
-    read: Option<Time>,
 }
 
 /// Each chip input pin a typical part switches on and `chip.input_level` watches, as its
@@ -635,7 +634,6 @@ impl Inputs {
                     pin: Ref::Pin(part.name.clone(), Name::new(name).expect("a pin name")),
                     net,
                     since: None,
-                    read: None,
                 });
             }
         }
@@ -653,9 +651,8 @@ impl Inputs {
     /// floating as it is now: a read under the pull-up, or before a pull-up came and went,
     /// does not count. A candidate floats while its drive is off, it does not pull down, and its
     /// net reaches ground through neither a closed contact nor another output's drive or
-    /// pull-down. It warns once, when it has floated longer than [`FLOAT_HOLD_PS`] without a
-    /// break and its firmware has read it, and names the first step of that float it had been
-    /// read by.
+    /// pull-down. It warns once, when it has floated on for longer than [`FLOAT_HOLD_PS`] from
+    /// the first step it had been read by, and names that step.
     ///
     /// Also checks each powered chip's driven logic inputs with a guaranteed band: an input
     /// that holds a level strictly inside `(VIL, VIH)`, within [`BAND_HOLD_SHARE`] of its
@@ -690,32 +687,25 @@ impl Inputs {
             let output = &actives[candidate.active].outputs[candidate.output];
             let pulled_down = output.pull_down.is_some() && core.pulls_down(candidate.output);
             let off = core.drive()[candidate.output] == Drive::Off && !pulled_down;
+            let read_by_now =
+                read(candidate.active, candidate.output).is_some_and(|first| first <= at);
             if !off
+                || !read_by_now
                 || state
                     .get_or_insert_with(|| drivers.state(now))
                     .reaches_ground(candidate.net.index())
             {
                 candidate.since = None;
-                candidate.read = None;
                 return true;
             }
-            // The contacts and drives of a step hold from its start.
-            let since = *candidate.since.get_or_insert(rows.start());
-            if candidate.read.is_none()
-                && read(candidate.active, candidate.output).is_some_and(|first| first <= at)
-            {
-                candidate.read = Some(at);
-            }
-            let Some(first) = candidate.read else {
-                return true;
-            };
+            let since = *candidate.since.get_or_insert(at);
             if at.as_ps() - since.as_ps() <= FLOAT_HOLD_PS {
                 return true;
             }
             found.push(Diagnostic::ChipFloatingInput {
                 pin: candidate.pin.clone(),
                 net: Ref::Net(netlist.net_name(candidate.net).clone()),
-                at: first,
+                at: since,
             });
             false
         });
