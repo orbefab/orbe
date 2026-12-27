@@ -36,7 +36,8 @@ pub(super) fn data_end(ops: &[Op]) -> Option<u16> {
     let main = startup.windows(3).position(|ops| {
         matches!(
             ops,
-            [Op::Call(_), _, Op::Jmp(_) | Op::Rjmp(_)] | [Op::Rcall(_), Op::Jmp(_) | Op::Rjmp(_), _]
+            [Op::Call(_), _, Op::Jmp(_) | Op::Rjmp(_)]
+                | [Op::Rcall(_), Op::Jmp(_) | Op::Rjmp(_), _]
         )
     })?;
     let startup = &startup[..main];
