@@ -140,6 +140,8 @@ pub struct Bridge {
     refused: Option<Time>,
     /// Whether [`Bridge::hold_spi`] armed its SPI master, and [`Bridge::hold_i2c`] its TWI.
     held: [bool; 2],
+    /// The SPI record it last handed over reads, and has no answer yet.
+    awaits_miso: bool,
     /// What the sketch drove in the whole run.
     drove: Drove,
     /// What it drove since the last reset, up to the last stop.
@@ -192,6 +194,7 @@ clone_fields!(Bridge {
     phases,
     refused,
     held,
+    awaits_miso,
     drove,
     since_reset,
     sketch_from
@@ -221,6 +224,7 @@ impl Bridge {
             phases: 0,
             refused: None,
             held: [false; 2],
+            awaits_miso: false,
             drove: Drove::default(),
             since_reset: Drove::default(),
             sketch_from: None,
@@ -249,10 +253,15 @@ impl Bridge {
     /// one of them stays low, or while none is on a bus with a tied target, to the next drive
     /// change, or to [`crate::SPI_IDLE_MS`] after its last byte when no byte follows by then,
     /// and the record ends there. A burst no pin selects names no `CS` and is never released.
+    /// `reads` holds the output of each pin of `cs` whose target answers on `MISO`. Each byte under
+    /// one is a record of its own that reads, and ends at its `SPIF`.
     /// See [`Cpu::hold_spi`] for the bytes that still go on the edges.
-    pub fn hold_spi(&mut self, cs: &[usize], tied: bool) {
+    pub fn hold_spi(&mut self, cs: &[usize], tied: bool, reads: &[usize]) {
         let pins: Vec<u32> = cs.iter().map(|&output| DIE[output]).collect();
-        self.timeline.hold_spi(&pins, tied);
+        let reads = reads
+            .iter()
+            .fold(0, |bits, &output| bits | 1 << DIE[output]);
+        self.timeline.hold_spi(&pins, tied, reads);
         self.held[0] = true;
     }
 
@@ -387,7 +396,11 @@ impl Bridge {
                     } else {
                         Cs::Held
                     },
-                    miso: Miso::None,
+                    miso: if burst.reads {
+                        Miso::Duplex
+                    } else {
+                        Miso::None
+                    },
                 },
                 pins: SpiPins {
                     cs,
@@ -657,6 +670,7 @@ impl Mcu for Bridge {
     /// ended there.
     fn take_sent(&mut self, mut sent: impl FnMut(Sent)) {
         if let Some(burst) = self.timeline.take_burst() {
+            self.awaits_miso = burst.reads;
             sent(self.record(burst));
         }
         for burst in self.timeline.take_bang_bursts() {
@@ -689,9 +703,14 @@ impl Mcu for Bridge {
         }
     }
 
-    /// The targets' answer to the TWI's record that reads, in its one byte.
+    /// The targets' answer, one byte, to the SPI master's record that reads, or to the TWI's. At a
+    /// stop with both the SPI master's comes first, as [`Mcu::take_sent`] gave it first.
     fn answered(&mut self, _at: Time, miso: &[u8]) {
-        self.timeline.i2c_answered(miso[0]);
+        if std::mem::take(&mut self.awaits_miso) {
+            self.timeline.spi_answered(miso[0]);
+        } else {
+            self.timeline.i2c_answered(miso[0]);
+        }
     }
 
     /// The instruction or setting the chip refused, from the stop that gave it. The checks

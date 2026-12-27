@@ -1,4 +1,7 @@
-import type { Command, Reply, ReplyError, ToViewer } from "./protocol";
+import type { Command, CurrentLinks, Reply, ReplyError, ToViewer } from "./protocol";
+
+/** A command's reply. The one to `currents` with `on` also gives each wire and what it carries. */
+export type Answer = Reply & { readonly currents?: CurrentLinks };
 
 /** Where the viewer's messages come from and its commands go: a WebSocket to the session
  * process, or orbe-wasm's Worker. */
@@ -10,7 +13,7 @@ export interface SessionSource {
    * delivered, bounded to 256. */
   subscribe(listener: (message: ToViewer) => void): () => void;
   /** Rejects when the command never reached the session. */
-  send(command: Command): Promise<Reply>;
+  send(command: Command): Promise<Answer>;
   /** Frees what the source holds, such as its Worker and object URLs or its socket. Listeners
    * get nothing more, and commands reject. A page calls it when it shows another session or
    * unmounts. */
@@ -34,6 +37,8 @@ export function commandLine(command: Command): string {
     case "pause":
     case "let_go":
       return command.cmd;
+    case "currents":
+      return `currents ${command.on ? "on" : "off"}`;
     case "set":
       return `set ${"ref" in command ? command.ref : command.quantity} ${command.value}`;
     case "get":

@@ -708,10 +708,12 @@ pub enum Feature {
     LowPower,
     /// An `mpu6050`'s self-test. The axes read their inputs.
     SelfTest,
+    /// A command an SD card has and the model does not run.
+    SdCommand,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 14] = [
+    pub(crate) const ALL: [Feature; 15] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -726,6 +728,7 @@ impl Feature {
         Feature::Interrupt,
         Feature::LowPower,
         Feature::SelfTest,
+        Feature::SdCommand,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -776,6 +779,9 @@ impl Feature {
             }
             Feature::SelfTest => {
                 "took a register write that turns on a self-test, so the axes read their inputs without the self-test response"
+            }
+            Feature::SdCommand => {
+                "took a command for a register or a mode of the card, so it answered that it does not know it. Blocks read, write and erase"
             }
         }
     }
@@ -1422,6 +1428,7 @@ pub enum Diagnostic {
     /// | `interrupt` | An `mpu6050` took a write that sets a bit of `INT_ENABLE`, `FSYNC_INT_EN` in `INT_PIN_CFG`, or `EXT_SYNC_SET` in `CONFIG`. `INT` stays undriven. |
     /// | `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Every axis keeps sampling. |
     /// | `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. The axes read their inputs. |
+    /// | `sd_command` | An `sd_card` took `CMD1`, `CMD6`, `CMD27`, `CMD42`, `CMD56`, `ACMD13`, `ACMD22` or `ACMD51`. It answers illegal command. |
     ChipUnmodeledFeature {
         part: Ref,
         at: Time,
@@ -1599,7 +1606,9 @@ pub enum Diagnostic {
     /// [`net.slow_edge`](#netslow_edge) says. The solver itself models no pin, input or wire
     /// capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way,
     /// and one through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and
-    /// takes nothing, as a panel wired that way stays dark on the bench. A taker whose supply is
+    /// takes nothing, as a panel wired that way stays dark on the bench. On a pulse record's line
+    /// it is the level the line reaches in the train's shortest whole pulse, so a pixel behind
+    /// 330 ohm reads its data and one behind two open solder pads reads none. A taker whose supply is
     /// under what it reads at reads nothing, so only its rating applies. What it reads at is its
     /// model's own powered state. A `ws2812` with a `min_supply` powers up at it and down only
     /// under 0.9 of it, so a pixel that powered up at 3.3 V and sagged to 2.85 V still reads with a
@@ -1627,7 +1636,8 @@ pub enum Diagnostic {
     ///
     /// `data` holds `kind` (`"spi"`, `"pulses"` or `"duty"`), `peripheral`, `level` (`"high"` or
     /// `"low"`), `volts`, the level at the taker over its ground, which against a VIH or VIL on an
-    /// SPI clock or data line is the level the line reaches by half a clock period, `limit`
+    /// SPI clock or data line is the level the line reaches by half a clock period, and on a pulse
+    /// line in the shortest whole pulse, `limit`
     /// (`"vih"`, `"vil"`, `"max"` or `"min"`), and `limit_volts`, the limit over the taker's
     /// ground, each volt value to 3 significant digits. A 10 ohm pull-down on an ESP32-S3
     /// DevKitC-1's GPIO38 holds the RMT's high near 1.25 V, under its LED's VIH of 2.31 V at 3.3 V,

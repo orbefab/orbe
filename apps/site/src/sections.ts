@@ -77,10 +77,12 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "battery-aa-4x": "Motors, sound and power",
 
   "esp32s3-devkitc-1": "Boards",
+  "esp32s3-n16r8-board": "Boards",
   jc3636k718: "Boards",
   "nano-board": "Boards",
   "pro-mini-board": "Boards",
   "uno-board": "Boards",
+  "xiao-esp32s3": "Boards",
 
   "atmega328p-dip28": "Small parts",
   "capacitor-ceramic-disc": "Small parts",
@@ -112,6 +114,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "pin-header-1x4": "Small parts",
   "pin-header-1x5": "Small parts",
   "pin-header-1x6": "Small parts",
+  "pin-header-1x7": "Small parts",
   "pin-header-1x8": "Small parts",
   "pin-header-2x3": "Small parts",
   "socket-strip-1x10": "Small parts",
@@ -119,6 +122,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "socket-strip-1x8": "Small parts",
   "usb-b-socket": "Small parts",
   "usb-cable-b": "Small parts",
+  "usb-cable-c": "Small parts",
   "usb-cable-micro-b": "Small parts",
   "usb-cable-mini-b": "Small parts",
 };

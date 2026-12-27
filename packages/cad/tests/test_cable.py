@@ -11,34 +11,38 @@ from pathlib import Path
 import build123d as bd
 import pytest
 
-from cad.cable import CABLE_D, PLUGS, _cable_path, usb_cable_anchors, usb_cable_mate, usb_cable_shape
+from cad.cable import CABLE_D, PLUGS, _cable_path, lowest_height, usb_cable_anchors, usb_cable_mate, usb_cable_shape
 
 REPO = Path(__file__).resolve().parents[3]
-SOCKETS = {"mini-b": "usb-mini-b", "micro-b": "usb-micro-b", "b": "usb-b-socket"}
-BODY = {"mini-b": "body", "micro-b": "body", "b": "housing"}
+SOCKETS = {"mini-b": "usb-mini-b", "micro-b": "usb-micro-b", "b": "usb-b-socket", "c": "usb-c-socket"}
+BODY = {"mini-b": "body", "micro-b": "body", "b": "housing", "c": "body"}
 # The space a fully mated plug leaves between the socket's face and its boot, at least:
-# ECN #1 Figure 6-11 for mini-B, USB 2.0 Figure 6-8 for B. Micro-USB 1.01 gives none.
-BOOT_GAP = {"mini-b": 1.2, "micro-b": 0.0, "b": 2.67}
+# ECN #1 Figure 6-11 for mini-B, USB 2.0 Figure 6-8 for B, and USB Type-C 2.0 Figures 3-1 and 3-11 for C.
+# Micro-USB 1.01 gives none.
+BOOT_GAP = {"mini-b": 1.2, "micro-b": 0.0, "b": 2.67, "c": 0.45}
 TOL = 1e-6
 # An Uno lying on the table holds its B socket's axis about 7 mm up; a board on a breadboard, higher.
 HEIGHTS = (7.0, 24.0)
 # Each shell's cross-section, restated from its drawing: width, height, the narrow side's
 # flat (at the bottom, or for B the top between its cut corners) and the sheet. ECN #1
 # Figure 6-15; Micro-USB 1.01 Figure 4-7, which gives no sheet; USB 2.0 Figure 6-10,
-# and Section 6.5.4.2 for the sheet.
+# and Section 6.5.4.2 for the sheet; USB Type-C 2.0 Figure 3-11, which gives no sheet.
 SECTION = {
     "mini-b": {"width": 6.8, "height": 3.0, "flat": ("bottom", 5.67), "wall": 0.3},
     "micro-b": {"width": 6.85, "height": 1.8, "flat": ("bottom", 5.3), "wall": 0.20},
     "b": {"width": 8.00, "height": 7.26, "flat": ("top", 8.00 - 2 * 1.46), "wall": 0.30},
+    "c": {"width": 8.25, "height": 2.40, "flat": ("bottom", 8.25 - 2.40), "wall": 0.15},
 }
 # Each contact's face at its tip, measured from the shell's top, and which way it faces:
 # ECN #1 Figure 6-15, 0.9 down; Micro-USB 1.01 Figure 4-8, 0.85 MIN to the top of the
 # insulator walls, which the contact's entry must not start above (Detail A), facing up;
-# USB 2.0 Figure 6-10, 3.29 apart about the centre and facing in, pins 1 and 2 on top.
+# USB 2.0 Figure 6-10, 3.29 apart about the centre and facing in, pins 1 and 2 on top;
+# USB Type-C 2.0 Figure 3-1, on the socket's 0.7 tongue in the middle, the A row facing down.
 FACES = {
     "mini-b": {n: (0.9, -1) for n in range(1, 6)},
     "micro-b": {n: (0.85, 1) for n in range(1, 6)},
     "b": {1: (3.63 - 1.645, -1), 2: (3.63 - 1.645, -1), 3: (3.63 + 1.645, 1), 4: (3.63 + 1.645, 1)},
+    "c": {n: (1.20 - 0.35, -1) for n in range(1, 8)},
 }
 
 
@@ -171,8 +175,7 @@ def test_anchors_are_contact_tips(kind):
 @pytest.mark.parametrize("kind", sorted(PLUGS))
 def test_lowest_plug_sweeps_whole(kind):
     """At the lowest height a kind takes, no bend is tighter than the cable's radius, which would pinch it."""
-    plug = PLUGS[kind]
-    height = max(plug.boot[1], CABLE_D) / 2.0
+    height = lowest_height(kind)
     path = _cable_path(kind, 0.0, height, 40.0)
     bends = [edge.radius for edge in path.edges() if edge.geom_type == bd.GeomType.CIRCLE]
     assert bends and min(bends) >= CABLE_D / 2.0, (kind, height, bends)
