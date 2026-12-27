@@ -1,7 +1,7 @@
 use orbe_model::Time;
 
 use crate::name::Quantity;
-use crate::netlist::{Analysis, Model, Netlist, PartId, Transient};
+use crate::netlist::{Analysis, Model, NetId, Netlist, PartId, Transient};
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +12,7 @@ use crate::blob::Blobs;
 use crate::diagnostic::{Diagnostic, Solve};
 use crate::display::{Displays, Panel, Rectangle};
 use crate::finite::Finite;
+use crate::flow::{self, Entering, Flow, Following};
 use crate::i2c::{I2c, I2cRow};
 use crate::leds::{Latch, Leds as LedTrace};
 use crate::link::{Link, LinkRow};
@@ -105,7 +106,7 @@ pub enum MqttPublishReject {
 /// network's passphrase.
 const FOURWAY_HANDSHAKE_TIMEOUT: u16 = 15;
 
-const STEP_BUDGET: u32 = 50;
+pub(crate) const STEP_BUDGET: u32 = 50;
 
 /// The multiply-adds the linear solves toward one step may take: every try, retry and probe
 /// between two accepted steps. About a second of solving on one core. A circuit too large or
@@ -443,6 +444,10 @@ pub struct Session {
     /// landing there.
     declared: BTreeMap<Time, u32>,
     pub(crate) state: State,
+    /// The currents a reader follows. `None` until one asks.
+    flow: Option<Flow>,
+    /// Each net a record named so far whose pins held still while it passed.
+    passed: BTreeSet<NetId>,
     /// The time the last call delivered serial through. A delivery never goes back.
     delivered: Time,
 }
@@ -793,6 +798,8 @@ impl Session {
             predictor,
             declared: BTreeMap::new(),
             state: State::TAKEN,
+            flow: None,
+            passed: BTreeSet::new(),
             delivered: Time::ZERO,
         };
         session.state = session.solved(accepted, None);
@@ -1002,7 +1009,9 @@ impl Session {
 
     /// Accepts every step that lands at or before `to`, and `stop` caps `to`. A step that lands
     /// at `to` itself waits while an input [`Self::declare`] declared there has not landed, so
-    /// that input lands at `to`. A running session
+    /// that input lands at `to`. A step where a frame ends on the air never waits: what the frame
+    /// brings happens before a call at `to` can change the network, and the input then lands 1 ps
+    /// later, as one never declared does. A running session
     /// then stands at `to`, and a time at or before `now` does nothing. A fault ends the session
     /// at its last accepted step. Then the log holds every byte whose stop bit ended by the last
     /// accepted step, and a byte whose stop bit ends at `to` when the call waits there for a
@@ -1013,7 +1022,10 @@ impl Session {
         loop {
             state = match state {
                 State::Running { accepted, next, .. }
-                    if next.at < to || next.at == to && !self.declared.contains_key(&to) =>
+                    if next.at < to
+                        || next.at == to
+                            && (!self.declared.contains_key(&to)
+                                || self.actives.frame_ends(to)) =>
                 {
                     self.accept(accepted, next, to)
                 }
@@ -1052,9 +1064,25 @@ impl Session {
                     &self.circuit.actives,
                     self.actives.cores(),
                 );
+                if let (Some(flow), State::Running { accepted, .. }) = (&mut self.flow, &self.state)
+                {
+                    let x = &accepted.iterate.solution;
+                    flow.hear(&self.circuit, [*scl, *sda], &edges, x);
+                }
             }
         }
+        if let (Some(flow), State::Running { accepted, .. }) = (&mut self.flow, &self.state) {
+            let conditions = Conditions {
+                // Past any change at the accepted step, which its solution is after.
+                at: Time::from_ps(accepted.at.as_ps() + 1),
+                chips: &accepted.chips,
+                cores: self.actives.cores(),
+                ..Conditions::NOMINAL
+            };
+            flow.count_lows(&self.circuit, &conditions, &accepted.iterate);
+        }
         for row in &records {
+            self.passed.extend(row.record.kind.still());
             match &row.record.kind {
                 crate::link::RecordKind::Spi { bang, .. } => {
                     self.spi_sent |= bang.is_none();
@@ -1177,9 +1205,8 @@ impl Session {
         let accepted = self.accepted();
         let world = self.circuit.netlist.world();
         self.actives
-            .with_network_twin(world, accepted, |net| net.set_up(now, up))
+            .with_network_twin(world, accepted, now, |net| net.set_up(now, up))
             .ok_or(NetworkReject::NoNetwork)?;
-        self.actives.stage_network_rows_already_due();
         Ok(self.resettle(now))
     }
 
@@ -1283,13 +1310,14 @@ impl Session {
             State::Ended { .. } => return Err(MqttPublishReject::Ended),
         };
         let world = self.circuit.netlist.world();
-        let published = self.actives.with_network_twin(world, accepted_at, |net| {
-            net.mqtt_publish(now, topic, payload, retain)
-        });
+        let published = self
+            .actives
+            .with_network_twin(world, accepted_at, now, |net| {
+                net.mqtt_publish(now, topic, payload, retain)
+            });
         let Some(published) = published else {
             return Err(MqttPublishReject::NoNetwork);
         };
-        self.actives.stage_network_rows_already_due();
         let applied = self.resettle(now);
         published.map_err(MqttPublishReject::Broker)?;
         Ok(applied)
@@ -1418,6 +1446,45 @@ impl Session {
             interpolated,
             integrals,
         })
+    }
+
+    /// Follows `sums` of the currents that enter parts, from the last accepted step on, in place
+    /// of any followed before. `false`, and nothing followed, when one names a part or a net the
+    /// circuit lacks, or when the session has ended. It changes no step.
+    pub fn follow(&mut self, sums: &[Vec<Entering>]) -> bool {
+        self.flow = None;
+        let State::Running { accepted, next, .. } = &self.state else {
+            return false;
+        };
+        let Some(mut flow) = Flow::new(&self.circuit, accepted.at, sums) else {
+            return false;
+        };
+        // The accepted row does not keep what it was solved from, so the sums start where the
+        // step after it ends.
+        let conditions = step_conditions(accepted, next, self.actives.cores());
+        let now = flow.read(&self.circuit, &conditions, &next.converged.iterate);
+        flow.stands(now);
+        self.flow = Some(flow);
+        true
+    }
+
+    /// What enters `part` at each of its pins, by the engine's pin name, as a sum
+    /// [`Self::follow`] takes. `None` at a pin that shares its net with another pin of the part,
+    /// where only what enters at the two together is known. Empty for a part the circuit lacks.
+    pub fn at_pins(&self, part: &Name) -> Vec<(&'static str, Option<Vec<Entering>>)> {
+        (self.circuit.netlist.part_id(part))
+            .map_or_else(Vec::new, |id| flow::at_pins(&self.circuit, id))
+    }
+
+    pub fn unfollow(&mut self) {
+        self.flow = None;
+    }
+
+    /// The sums [`Self::follow`] named, through the last accepted step. `None` when it follows
+    /// nothing.
+    pub fn followed(&self) -> Option<Following> {
+        let flow = self.flow.as_ref()?;
+        Some(flow.following(&self.circuit.netlist, &self.passed))
     }
 
     /// Each chip signal, a `Ref::Logic`, chips in part order.
@@ -2140,6 +2207,11 @@ impl Session {
             (accepted.at, left),
             (landing.at, &landing.row),
         );
+        if let Some(flow) = &mut self.flow {
+            let conditions = step_conditions(&accepted, &landing, self.actives.cores());
+            let landed = flow.read(&self.circuit, &conditions, &landing.converged.iterate);
+            flow.step(landing.at, landed);
+        }
         for (column, range) in &mut self.lamp_volts {
             for volts in [left[*column].get(), landing.row[*column].get()] {
                 *range = [range[0].min(volts), range[1].max(volts)];
@@ -2424,6 +2496,19 @@ impl Session {
             if let Some(record) = &mut self.record {
                 record.restarted(at, &restart_row);
             }
+        }
+        if let Some(flow) = &mut self.flow {
+            let conditions = Conditions {
+                at,
+                history: History::Restart {
+                    previous: &converged.iterate.solution,
+                },
+                chips: &held.chips,
+                cores: self.actives.cores(),
+                ..Conditions::NOMINAL
+            };
+            let after = flow.read(circuit, &conditions, &held.iterate);
+            flow.stands(after);
         }
         self.actives
             .input(circuit, at, &levels, &held.levels, &held.switched);
@@ -2849,15 +2934,35 @@ pub(crate) fn attempt(
     euler: bool,
     budget: u32,
 ) -> Result<Converged, Failure> {
+    let conditions = conditions_of(from, cores, h, euler);
+    newton(circuit, solver, &conditions, start.clone(), budget)
+}
+
+/// What [`attempt`] solves the step of `h` from `from` with.
+#[inline(always)]
+fn conditions_of<'a>(
+    from: &'a Accepted,
+    cores: &'a [active::Core],
+    h: u64,
+    euler: bool,
+) -> Conditions<'a> {
     let past = if euler { &Past::Start } else { &from.past };
-    let conditions = Conditions {
+    Conditions {
         at: Time::from_ps(from.at.as_ps() + h),
         history: History::Step(past.integration(from.at, &from.iterate.solution, h)),
         chips: &from.chips,
         cores,
         ..Conditions::NOMINAL
-    };
-    newton(circuit, solver, &conditions, start.clone(), budget)
+    }
+}
+
+/// What `to` was solved from `from` with. `cores` are the ones in force until it lands.
+fn step_conditions<'a>(
+    from: &'a Accepted,
+    to: &Landing,
+    cores: &'a [active::Core],
+) -> Conditions<'a> {
+    conditions_of(from, cores, to.at.as_ps() - from.at.as_ps(), to.euler)
 }
 
 /// The solve after a switch edge, a source jump or a chip drive change at `at`: every capacitor

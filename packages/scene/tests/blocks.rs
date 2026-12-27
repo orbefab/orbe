@@ -276,10 +276,19 @@ fn each_block_notice_names_the_runtime_sketches_sh_pins_and_where_the_site_serve
             .unwrap()
             .to_string();
         // An ESP32-S3 board's image links the Arduino-ESP32 core, not the AVR runtime.
-        if matches!(board.as_str(), "esp32s3-devkitc-1" | "jc3636k718") {
+        if matches!(
+            board.as_str(),
+            "esp32s3-devkitc-1" | "esp32s3-n16r8-board" | "jc3636k718" | "xiao-esp32s3"
+        ) {
+            let name = if board == "xiao-esp32s3" {
+                "XIAO_ESP32S3"
+            } else {
+                "esp32s3"
+            };
             assert!(
-                notice.contains("esp32:esp32 3.3.12") && notice.contains("esp32:esp32:esp32s3"),
-                "{} notice does not name the esp32:esp32 core and an esp32s3 fqbn",
+                notice.contains("esp32:esp32 3.3.12")
+                    && notice.contains(&format!("esp32:esp32:{name}")),
+                "{} notice does not name the esp32:esp32 core and an {name} fqbn",
                 dir.display()
             );
             continue;
@@ -340,6 +349,7 @@ fn license_file_spdx(name: &str) -> Option<&'static str> {
         | "LICENSE-lvgl"
         | "LICENSE-onewire"
         | "LICENSE-printf"
+        | "LICENSE-pubsubclient"
         | "LICENSE-st7735"
         | "LICENSE-xtensa" => Some("MIT"),
         "LICENSE-montserrat" | "LICENSE-fontawesome" => Some("OFL-1.1"),

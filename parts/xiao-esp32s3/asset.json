@@ -1,0 +1,46 @@
+{
+  "part": "xiao-esp32s3",
+  "source": {
+    "script": "model.py",
+    "sha256": "6c29f259709214494f756f98d9c0ca612b7410fad95b3dd7c26403126cff4dce",
+    "bytes": 2829
+  },
+  "files": {
+    "xiao-esp32s3.glb": {
+      "sha256": "a02efec2a1c67c2513627487eaf71770888adaefacbdd2211d6d730a597f5c75",
+      "bytes": 54464
+    }
+  },
+  "box": {
+    "min": [-8.89, -10.5675, 2.54],
+    "max": [8.89, 10.5675, 5.74]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 9,
+      "primitives_out": 4
+    },
+    "composition": {
+      "children": 19,
+      "lowest_node": "pcb",
+      "z_mm": 2.54,
+      "draw_calls": 76
+    }
+  }
+}

@@ -13,6 +13,7 @@ pub(crate) enum Shape {
     Str,
     Num,
     Bool,
+    Null,
     OrNull(&'static Shape),
     /// One of these strings.
     Word(&'static [&'static str]),
@@ -51,6 +52,7 @@ const CHOICE: Shape = Shape::Obj(
     "a choice",
     &[
         ("sets", Shape::Map(&Shape::Any)),
+        ("model", Shape::Null),
         ("tint", Shape::Str),
         ("real", REAL),
     ],
@@ -379,7 +381,7 @@ pub(crate) fn check(node: &Node, shape: &Shape, key: Option<&str>, out: &mut Fin
         | (Shape::Str, Json::Str(_))
         | (Shape::Num, Json::Num(_))
         | (Shape::Bool, Json::Bool(_))
-        | (Shape::OrNull(_), Json::Null) => {}
+        | (Shape::Null | Shape::OrNull(_), Json::Null) => {}
         (Shape::OrNull(inner), _) if inner.allows_type(node) => check(node, inner, key, out),
         (Shape::Word(words), Json::Str(word)) if !words.contains(&word.as_str()) => out.push(
             Code::Syntax,
@@ -434,6 +436,7 @@ impl Shape {
                 | (Shape::Str | Shape::Word(_), Json::Str(_))
                 | (Shape::Num, Json::Num(_))
                 | (Shape::Bool, Json::Bool(_))
+                | (Shape::Null, Json::Null)
                 | (Shape::List(_), Json::Arr(_))
                 | (Shape::Map(_) | Shape::Obj(..), Json::Obj(_))
                 | (Shape::Source, Json::Str(_) | Json::Obj(_))
@@ -446,6 +449,7 @@ impl Shape {
             Shape::Str => "a string".into(),
             Shape::Num => "a number".into(),
             Shape::Bool => "true or false".into(),
+            Shape::Null => "null".into(),
             Shape::OrNull(inner) => format!("{} or null", inner.expected()),
             Shape::Word(words) => quoted(words),
             Shape::List(_) => "a list".into(),

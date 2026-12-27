@@ -28,18 +28,24 @@ pub(crate) struct PackageDiode {
     ground: NetId,
 }
 
-/// The diodes of `netlist`'s parts, one for each pair of nets. A part whose module has a diode in
-/// series with its supply pin has none here, because a reversed supply does not reach its chip.
+/// The diodes of `netlist`'s parts, one for each pair of nets.
 pub(crate) fn of(netlist: &Netlist) -> Vec<PackageDiode> {
     let diodes: BTreeSet<PackageDiode> = (netlist.parts())
-        .filter(|(_, part)| {
-            !matches!(&part.model, Model::Chip(chip) if chip::blocks_reversed_supply(chip))
-        })
-        .filter_map(|(_, part)| crate::ratings::power_pins(&part.model))
-        .flat_map(|power| power.supplies)
-        .map(|(_, supply, ground)| PackageDiode { supply, ground })
+        .flat_map(|(_, part)| on(&part.model))
         .collect();
     diodes.into_iter().collect()
+}
+
+/// The diodes one part has. A part whose module has a diode in series with its supply pin has
+/// none here, because a reversed supply does not reach its chip.
+pub(crate) fn on(model: &Model) -> BTreeSet<PackageDiode> {
+    let blocked = matches!(model, Model::Chip(chip) if chip::blocks_reversed_supply(chip));
+    let power = (!blocked)
+        .then_some(model)
+        .and_then(crate::ratings::power_pins);
+    (power.into_iter().flat_map(|power| power.supplies))
+        .map(|(_, supply, ground)| PackageDiode { supply, ground })
+        .collect()
 }
 
 /// The amperes the diode carries with its supply `volts` over its ground.
@@ -48,9 +54,14 @@ pub(crate) fn amps(volts: f64) -> f64 {
 }
 
 impl PackageDiode {
+    /// What enters its chip at `net` of each ampere it carries.
+    pub(crate) fn enters(&self, net: NetId) -> f64 {
+        f64::from(u8::from(net == self.ground)) - f64::from(u8::from(net == self.supply))
+    }
+
     /// The volts of its supply over its ground at `x`.
     #[inline]
-    fn volts(&self, x: &Solution) -> f64 {
+    pub(crate) fn volts(&self, x: &Solution) -> f64 {
         x.voltage(self.supply) - x.voltage(self.ground)
     }
 

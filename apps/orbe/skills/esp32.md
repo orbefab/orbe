@@ -1,6 +1,6 @@
 # orbe: esp32
 
-Load this to build `esp32s3-devkitc-1` or `jc3636k718` firmware, or for a chip error. orbe never compiles. Build with arduino-cli and name the app and its partition table in the scene.
+Load this to build firmware for an ESP32-S3 board, `esp32s3-devkitc-1`, `esp32s3-n16r8-board`, `xiao-esp32s3` or `jc3636k718`, or for a chip error. orbe never compiles. Build with arduino-cli and name the app and its partition table in the scene.
 
 ## Install
 
@@ -37,7 +37,7 @@ void loop() {
 arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build blink
 ```
 
-For `jc3636k718`, build with `--fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB`. Its 3 MB app partition fits an app with Wi-Fi and LVGL, which the default 1.25 MB one does not.
+For `jc3636k718`, build with `--fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB`. Its 3 MB app partition fits an app with Wi-Fi and LVGL, which the default 1.25 MB one does not. For `xiao-esp32s3`, build with `--fqbn esp32:esp32:XIAO_ESP32S3`.
 
 `build/blink.ino.bin` is the app, and `build/blink.ino.partitions.bin` is the partition table. orbe starts the chip where the bootloader leaves the app, so it needs neither the bootloader nor the merged image.
 
@@ -63,7 +63,7 @@ expect @led1 off
 
 ## The boards
 
-`orbe part esp32s3-devkitc-1` and `orbe part jc3636k718` print each board's summary, pins, ratings and what it leaves out. `orbe search devkitc` lists the Blocks for the DevKitC-1, and `orbe search knob` those for the JC3636K718.
+`orbe part <board>` prints a board's summary, pins, ratings and what it leaves out. `orbe search devkitc` lists the Blocks for the DevKitC-1, `orbe search n16r8` those for the clone with two USB-C sockets, `orbe search xiao` those for the XIAO, and `orbe search knob` those for the JC3636K718.
 
 ## The chip
 
