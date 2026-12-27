@@ -1632,12 +1632,20 @@ pub enum Diagnostic {
     ChipLinkLevels(Box<LinkLevels>),
     /// `pin` floats at `at`: it is an input with its pull-up off, no DC path joins `net` to a
     /// supply or to ground but the chip's own leakage, and its firmware has taken in its level
-    /// since it last became such an input, alone or with the rest of its port. Once per pin.
+    /// since it last became such an input, alone or with the rest of its port. Once per pin, and
+    /// only once the pin has floated for more than 50 ms without a break.
     ///
     /// Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first accepted
-    /// step that found it.
+    /// step of that float where all three below hold, not the later step where the 50 ms are up.
     ///
-    /// The run reports each pin once, at the first accepted step where all three hold:
+    /// A contact that changes over leaves its net open while it moves, and that is no mistake in
+    /// the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel,
+    /// about half of it between the contacts. The time counts from when the net came loose, read
+    /// or not, runs on while the chip sleeps, and starts over whenever something holds the net.
+    ///
+    /// A pin read only in floats of 50 ms or less, or in a run that ends sooner, stays unnamed.
+    ///
+    /// All three hold on a step where the pin floats:
     ///
     /// - The pin's drive is off: an input with its pull-up off, and with no pull-down.
     /// - Its firmware has read the pin at or before that step, since its drive last turned off. A
@@ -1673,11 +1681,10 @@ pub enum Diagnostic {
     ///
     /// A static check cannot tell this: a sketch sets `INPUT` or `INPUT_PULLUP` as it runs, and a
     /// pin the sketch never reads may float harmlessly. A net that holds only the pin, with no
-    /// other part, is not checked. A button from the pin to 5V with no pull-down warns at the first
-    /// read while the button is open. With a pull-down, an external pull-up, `INPUT_PULLUP`, or a
+    /// other part, is not checked. A button from the pin to 5V with no pull-down warns once the
+    /// button has been open that long. With a pull-down, an external pull-up, `INPUT_PULLUP`, or a
     /// pin the firmware never reads, it does not. A sketch that calls `digitalRead` under
-    /// `INPUT_PULLUP` and then sets `INPUT` without reading again does not warn. One that reads
-    /// first and sets `INPUT_PULLUP` after warns at the step where the pull-up comes on.
+    /// `INPUT_PULLUP` and then sets `INPUT` without reading again does not warn.
     ChipFloatingInput { pin: Ref, net: Ref, at: Time },
     /// A chip's core reached `op` at `pc`, which the model does not run there. `reason` says
     /// what is missing. It ends the run.
