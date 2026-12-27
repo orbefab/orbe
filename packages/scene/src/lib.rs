@@ -52,8 +52,8 @@ pub use catalog::Version;
 pub use circuit::{
     Amount, Controls, EnginePart, FilePath, Full, Hand, Instance, Joint, JointBy, Layout,
     LayoutJoint, LayoutKeepout, LayoutMount, LayoutPart, MadeUp, MapAccept, MapParam, MapPart,
-    Model, MountedOn, Netlist, PartData, PinWhy, Placement, Pose, Press, Reading, Readings, RefMap,
-    View, Wire,
+    Model, MountedOn, Netlist, OwnGround, PartData, PinWhy, Placement, Pose, Press, Reading,
+    Readings, RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
 pub use facts::{
