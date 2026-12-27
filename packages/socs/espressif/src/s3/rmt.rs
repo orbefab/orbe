@@ -236,6 +236,17 @@ impl Rmt {
         pending.into_iter().chain(walked).min()
     }
 
+    /// The first tick at which a settle walks on, raises a bit or ends a train.
+    pub(crate) fn moves(&self) -> Option<Tick> {
+        let pending = self.pending.map(|(at, _)| at);
+        let live = self.live.as_ref();
+        // The last pulse can open a train of its own, and it starts before the cursor.
+        let split = live.filter(|live| live.splits);
+        let split = split.and_then(|live| live.starts.last().copied());
+        let cursor = live.map(|live| live.cursor);
+        pending.into_iter().chain(split).chain(cursor).min()
+    }
+
     /// Brings the channel to `now`. Every store to a peripheral asks, mostly with nothing sending.
     #[inline]
     pub(crate) fn settle(&mut self, now: Tick) {
@@ -839,6 +850,45 @@ mod tests {
         let colours = [entry(1, true, 2, false), entry(2, true, 1_000, false), 0];
         let levels = vec![(true, 1), (false, 2), (true, 2), (false, 1_000)];
         assert_eq!(run(&colours), [(0, 1_005, false, levels)]);
+    }
+
+    /// A poll leaves the channel out until [`Rmt::moves`]. One settled only then ends the same
+    /// trains at the same ticks, and raises the same bits, as one settled at each microsecond.
+    #[test]
+    fn a_channel_settled_only_when_it_moves_ends_each_train_on_time() {
+        const PERIOD: u64 = 80 * APB; // 1 us
+        let servo = entry(1_500, true, 18_500, false);
+        let low_first = entry(1_000, false, 2_000, true);
+        let halves = entry(300, true, 300, true);
+        let colour = entry(1, true, 2, false);
+        let trains: [&[u32]; 5] = [
+            &[servo, halves, entry(700, false, 900, true), 0],
+            &[low_first, entry(1_000, false, 0, false)],
+            &[colour, low_first, colour, entry(2, true, 0, false)],
+            &[colour, colour, entry(2, true, 1_000, false), 0],
+            &[halves, halves, entry(500, false, 500, true), 0],
+        ];
+        for (words, idle) in trains
+            .iter()
+            .flat_map(|&words| [(words, false), (words, true)])
+        {
+            let mut each = arm(80, 0, 2, idle, words);
+            let mut due = each.clone();
+            for us in 0..25_000 {
+                let now = Tick(us * PERIOD);
+                each.settle(now);
+                if due.moves().is_some_and(|at| at <= now) {
+                    due.settle(now);
+                }
+                assert_eq!(
+                    due.drain(),
+                    each.drain(),
+                    "{words:x?}, idle {idle}, {us} us"
+                );
+                assert_eq!(due.words, each.words, "{words:x?}, idle {idle}, {us} us");
+            }
+            assert!(each.quiet() && due.quiet());
+        }
     }
 
     /// Forty-eight words with no end word run round until something stops them. Once nothing
