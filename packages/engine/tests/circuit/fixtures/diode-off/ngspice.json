@@ -4,14 +4,14 @@
   "netlist_sha256": "7b413587daa96bd21d9d5af72785ffe3c7f0b360e44ce69efbfe2cc035fec856",
   "ngspice": "ngspice-42",
   "op": {
-    "#d1.i": -3.009999991553166e-12,
+    "#d1.i": -3.01e-12,
     "#d1.v": -3.0,
     "#net.a": 5.0,
     "#net.c": 8.0,
     "#net.gnd": 0.0,
-    "#va.i": -1.991296016967681e-12,
+    "#va.i": -1.991296e-12,
     "#va.v": 5.0,
-    "#vc.i": -1.100999999155317e-11,
+    "#vc.i": -1.101e-11,
     "#vc.v": 8.0
   },
   "options": "temp=25 tnom=25 reltol=1e-9 abstol=1e-15 vntol=1e-12 gmin=1e-12"
