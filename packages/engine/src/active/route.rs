@@ -23,7 +23,7 @@
 //! the one the line reaches half a clock period after the other level, into the capacitance of
 //! the chip pins on the taker's net and of its wiring, as the edge check counts them in
 //! `crate::edges`, since the line must settle inside that half period for the taker to read it.
-//! On a pulse line it is the one the line reaches in the train's shortest pulse.
+//! On a pulse line it is the one the line reaches in the train's shortest whole pulse.
 //! A level that fails warns `chip.link_levels`, which names the net, the level and the limit,
 //! and the run goes on. A taker that would not read a level as sent, past its
 //! VIH or VIL, does not take the record, as the part ignores data it cannot read. Nor does a
@@ -386,11 +386,9 @@ impl Routing {
     ) -> Option<Diagnostic> {
         let settle = match &record.kind {
             RecordKind::Spi { spi, .. } => Some(0.5 / f64::from(spi.clock_hz)),
-            RecordKind::Pulses { pulses, .. } => (pulses.pulses.iter())
-                .map(|&(_, ps)| ps)
-                .filter(|&ps| ps > 0)
-                .min()
-                .map(|ps| ps as f64 * 1e-12),
+            RecordKind::Pulses { pulses, .. } => {
+                shortest_pulse(&pulses.pulses).map(|ps| ps as f64 * 1e-12)
+            }
             RecordKind::Duty { .. } | RecordKind::I2c { .. } => None,
         };
         let mut lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
@@ -1178,7 +1176,7 @@ struct Sent {
     high: bool,
     low: bool,
     /// Seconds each level has to settle: half the clock's period on an SPI record's clock and
-    /// data lines, and the shortest pulse on a pulse record's.
+    /// data lines, and the shortest whole pulse on a pulse record's.
     settle: Option<f64>,
 }
 
@@ -1197,6 +1195,20 @@ impl Sent {
             Line::Duty => LinkKind::Duty,
         }
     }
+}
+
+/// The picoseconds of the shortest pulse `train` holds whole, if any. Its first and last pulses
+/// may be parts of longer ones, which the records before and after it or the end of the run cut.
+fn shortest_pulse(train: &[(bool, u64)]) -> Option<u64> {
+    let mut whole: Vec<(bool, u64)> = Vec::with_capacity(train.len());
+    for &(level, ps) in train.iter().filter(|&&(_, ps)| ps > 0) {
+        match whole.last_mut() {
+            Some(last) if last.0 == level => last.1 += ps,
+            _ => whole.push((level, ps)),
+        }
+    }
+    let inner = whole.get(1..whole.len().saturating_sub(1))?;
+    inner.iter().map(|&(_, ps)| ps).min()
 }
 
 /// The highest minimum supply netlist part `part` rates on `input`'s `VCC` over its `GND`.
