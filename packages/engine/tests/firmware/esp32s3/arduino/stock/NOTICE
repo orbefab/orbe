@@ -165,6 +165,8 @@ crypto       packages/scene/tests/fixtures/esp32s3-stock-crypto
              app 348032 c9a6baf6b2b6f595be5dfb7392f47ce48ad33d9ef45ec0efcd8be61dbce66010
 wire1        packages/scene/tests/fixtures/esp32s3-stock-wire1
              app 338480 0431bf3adb8761ff30b28887e4e4b7e3ce74a6b137b84c41909fa62bc28c8e7b
+sd           packages/scene/tests/fixtures/esp32s3-stock-sd
+             app 357008 b6414ff14ff0f6d20a276948cb75e28781b6039446a53599d9d4f653c3ac3cf7
 hspi         packages/scene/tests/fixtures/esp32s3-stock-hspi
              app 283120 0c098c9779dbabd8af6484d2a46ea39e5556cf2626b18078d2f77ec0a3303d64
 station      packages/scene/tests/fixtures/esp32s3-stock-station
