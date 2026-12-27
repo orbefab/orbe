@@ -346,6 +346,65 @@ fn pins_of_one_net_do_not_share_one_number() {
     near(shown.mean("@q1.emitter", "@q1"), -through);
 }
 
+/// Two modules whose supply is the wrong way round behind one resistor, and a MOSFET that is off
+/// with its source above its drain.
+const BACKWARDS: &str = r#"{
+  "format": 4,
+  "parts": {
+    "v1": { "type": "barrel-jack-dc21", "voltage": 5 },
+    "r1": { "type": "resistor-axial", "resistance": "470" },
+    "m1": { "type": "gy-bmp280" },
+    "m2": { "type": "gy-bmp280" },
+    "r2": { "type": "resistor-axial", "resistance": "1k" },
+    "q1": { "type": "nmos-irlz44n-to220" },
+    "r3": { "type": "resistor-axial", "resistance": "10k" }
+  },
+  "layout": {
+    "v1": { "at": [0, 0, 0] },
+    "r1": { "at": [40, 0, 0] },
+    "m1": { "at": [80, 0, 0] },
+    "m2": { "at": [120, 0, 0] },
+    "r2": { "at": [160, 0, 0] },
+    "q1": { "at": [200, 0, 0] },
+    "r3": { "at": [240, 0, 0] }
+  },
+  "ground": "v1.sleeve",
+  "wires": [
+    ["v1.center", "r1.a"], ["r1.b", "m1.GND"], ["m1.GND", "m2.GND"],
+    ["m1.VCC", "v1.sleeve"], ["m2.VCC", "v1.sleeve"],
+    ["v1.center", "r2.a"], ["r2.b", "q1.source"], ["q1.source", "r3.a"],
+    ["r3.b", "q1.gate"], ["q1.drain", "v1.sleeve"]
+  ]
+}"#;
+
+/// The diode in a chip and the one in a MOSFET each carry their current in at one pin and out at
+/// the other.
+#[test]
+fn a_diode_inside_a_part_carries_its_current_through_its_pins() {
+    let mut shown = Shown::scene(BACKWARDS);
+    shown.run("step 20ms");
+    shown.run("step 5ms");
+    let through = (5.0 - shown.volts("@m1.GND")) / 470.0;
+    assert!((0.005..0.0100).contains(&through), "{through}");
+    near(shown.mean("@r1.b", "@m1.GND"), through);
+    near(shown.mean("@m1.GND", "@m2.GND"), through / 2.0);
+    for module in ["m1", "m2"] {
+        let part = format!("@{module}");
+        near(shown.mean(&format!("{part}.GND"), &part), through / 2.0);
+        near(shown.mean(&format!("{part}.VCC"), &part), -through / 2.0);
+        near(
+            shown.mean(&format!("{part}.VCC"), "@v1.sleeve"),
+            through / 2.0,
+        );
+    }
+    let body = (5.0 - shown.volts("@q1.source")) / 1000.0;
+    assert!((0.003..0.0045).contains(&body), "{body}");
+    near(shown.mean("@r2.b", "@q1.source"), body);
+    near(shown.mean("@q1.source", "@q1"), body);
+    near(shown.mean("@q1.drain", "@q1"), -body);
+    near(shown.mean("@v1.sleeve", "@v1"), through + body);
+}
+
 #[test]
 fn a_relay_module_s_supply_and_contact_each_have_their_own_current() {
     let devkitc = [

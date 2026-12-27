@@ -2,13 +2,14 @@
 //!
 //! A solve balances the currents that every part's stamp takes from each net. So one part's own
 //! stamp, evaluated at the solution, is the current that enters it from each net. That holds for
-//! every kind, a chip's outputs included, and needs nothing from the kind. A reader names sums of
+//! every kind, a chip's outputs included, and needs nothing from the kind. A chip's own diode from
+//! its ground to its supply is the circuit's, so a chip's share of it is added. A reader names sums of
 //! those currents, and each accepted step adds to their integrals. It only reads what the run
 //! solved, and a session that follows nothing does none of it.
 
 mod lows;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orbe_model::Time;
 
@@ -19,6 +20,7 @@ use crate::mna::{Node, Parallel, Probe, Solution, Stamp, System};
 use crate::name::Name;
 use crate::netlist::{Conduction, Model, NetId, Netlist, PartId};
 use crate::newton::{Circuit, Conditions, Iterate};
+use crate::package_diode::{self, PackageDiode};
 
 use lows::{Extra, Lows};
 
@@ -61,6 +63,9 @@ struct Read {
     part: PartId,
     /// The active chip the part is, by slot.
     active: Option<usize>,
+    /// The diodes from its ground to its supply, each with the share of its current that is this
+    /// chip's. No part's stamp has them.
+    diodes: Vec<(PackageDiode, f64)>,
     nets: Vec<NetId>,
     start: usize,
 }
@@ -130,11 +135,12 @@ pub(crate) fn at_pins(circuit: &Circuit, id: PartId) -> Vec<(&'static str, Optio
     };
     let at = |k: usize| -> Option<Vec<Entering>> {
         let meets = |j: usize| takes[j] && nets[j] == nets[k];
+        let alone_there = others(k).all(|j| nets[j] != nets[k]);
+        if alone_there || takes[k] && !others(k).any(meets) {
+            return Some(vec![entering(nets[k], 1.0)]);
+        }
         if !takes[k] {
             return Some(Vec::new());
-        }
-        if !others(k).any(meets) {
-            return Some(vec![entering(nets[k], 1.0)]);
         }
         let ours = |j: usize| takes[j] && group[j] == group[k];
         let rest: BTreeSet<NetId> = others(k).filter(|&j| ours(j)).map(|j| nets[j]).collect();
@@ -184,6 +190,11 @@ impl Flow {
                 None => wanted.push((part, vec![net])),
             }
         }
+        // The circuit has one diode for the chips on one supply and ground, and they are alike.
+        let mut chips: BTreeMap<PackageDiode, u32> = BTreeMap::new();
+        for diode in (netlist.parts()).flat_map(|(_, part)| package_diode::on(&part.model)) {
+            *chips.entry(diode).or_default() += 1;
+        }
         let mut start = 0;
         let reads: Vec<Read> = wanted
             .into_iter()
@@ -194,6 +205,9 @@ impl Flow {
                         .actives
                         .iter()
                         .position(|chip| chip.part == Some(part)),
+                    diodes: (package_diode::on(&netlist.part(part).model).into_iter())
+                        .map(|diode| (diode, 1.0 / f64::from(chips[&diode])))
+                        .collect(),
                     start,
                     nets,
                 };
@@ -285,6 +299,12 @@ impl Flow {
                     let (enters, leaves) = (extra.a == *net, extra.b == *net);
                     let sign = f64::from(u8::from(enters)) - f64::from(u8::from(leaves));
                     self.values[read.start + k] += sign * extra.current(x);
+                }
+            }
+            for &(diode, share) in &read.diodes {
+                let amps = share * diode.current(&iterate.solution, x);
+                for (k, net) in read.nets.iter().enumerate() {
+                    self.values[read.start + k] += amps * diode.enters(*net);
                 }
             }
             if let Some(Parallel { farad, .. }) = layout.parallel(read.part) {
