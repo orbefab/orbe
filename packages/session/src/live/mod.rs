@@ -214,10 +214,12 @@ pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
 /// on the same quantity is a third. An op-amp input's range and its rating are two, and so are a
-/// supply's operating maximum and its absolute one. Each kind of crash of a chip is its own.
+/// supply's operating maximum and its absolute one, and a rail that pull-ups lift and one that
+/// something else then does. Each kind of crash of a chip is its own.
 type Key = (
     &'static str,
     Vec<EngineRef>,
+    bool,
     bool,
     bool,
     bool,
@@ -233,6 +235,7 @@ fn key(d: &EngineDiagnostic) -> Key {
         d.peak(),
         d.input_range(),
         d.operating_supply(),
+        d.pulled_up(),
         d.crash(),
     )
 }
@@ -366,13 +369,15 @@ impl Live {
         self.reply(data, None)
     }
 
-    /// What the open scene showed so far, for the build verdict, with each warning an
-    /// `expect warning` line asked for marked `expected`. `None` when no scene is open.
-    pub fn seen(&self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
-        let open = self.open.as_ref()?;
+    /// What the open scene showed in all, for the build verdict, with each warning an
+    /// `expect warning` line asked for marked `expected`. The scene goes no further, so a
+    /// message still on its way counts up to here. `None` when no scene is open.
+    pub fn seen(&mut self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
+        let open = self.open.as_mut()?;
+        let missed = open.engine.stop_here();
         let (inputs, driven) = open.inputs();
         let (outputs, module_lights, read) = open.outputs();
-        let found = match read_probe(&open.engine, &open.refs) {
+        let mut found = match read_probe(&open.engine, &open.refs) {
             Ok(probe) => open.findings(&probe),
             Err(_) => {
                 let mut found = open.engine.diagnostics();
@@ -380,6 +385,7 @@ impl Live {
                 found
             }
         };
+        found.extend(missed);
         let warnings = open
             .shown(&found)
             .into_iter()
@@ -1184,6 +1190,9 @@ impl Open {
             EngineDiagnostic::ChipProtocol { rule, .. } => crate::reply::protocol_margin(rule),
             EngineDiagnostic::RatingVoltage(excursion) if d.operating_supply() => {
                 excursion.high.map(crate::reply::operating_supply_margin)
+            }
+            EngineDiagnostic::RatingVoltage(_) if d.pulled_up() => {
+                Some(crate::reply::pulled_up_margin())
             }
             _ => None,
         });

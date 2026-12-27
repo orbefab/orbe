@@ -104,6 +104,10 @@ pub(crate) fn files_of(scene: &str) -> Files {
             PathBuf::from("proj/build/mpu6050.ino.hex"),
             std::fs::read(root.join("blocks/nano-mpu6050/build/mpu6050.ino.hex")).unwrap(),
         ),
+        (
+            PathBuf::from("proj/build/rainbow.ino.hex"),
+            std::fs::read(root.join("blocks/nano-neopixel-stick/build/rainbow.ino.hex")).unwrap(),
+        ),
     ])
     .with_catalog(catalog)
 }

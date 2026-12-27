@@ -629,7 +629,76 @@ fn a_wire_in_a_loop_and_a_bus_that_passes_whole_bytes_have_no_number() {
         assert_eq!(unknown.len(), lines, "{block}: {unknown:?}");
         assert!(unknown.iter().all(|link| link.get("splits").is_none()));
     }
+
+    // Colours go from pixel to pixel whole, through resistors in series too, so no wire between
+    // two pixels has a number, before the first frame or after.
+    let mut shown =
+        Shown::scene(&PIXELS.replace("LAST", r#"["r1.b", "r2.a"], ["r2.b", "p3.DIN"]"#));
+    for step in ["step 1ms", "step 100ms", "step 20ms"] {
+        shown.run(step);
+        for (from, to) in [
+            ("@p1.DOUT", "@p2.DIN"),
+            ("@p2.DOUT", "@r1.a"),
+            ("@r1.b", "@r2.a"),
+            ("@r2.b", "@p3.DIN"),
+        ] {
+            assert_eq!(shown.mean(from, to), None, "{from} to {to} after {step}");
+        }
+    }
+    assert!(shown.mean("@nano.D6", "@p1.DIN").is_some());
+    for pixel in ["@p1.VDD", "@p2.VDD", "@p3.VDD"] {
+        assert!(shown.mean("@nano.5V", pixel).unwrap() > 5e-3);
+    }
+
+    // A resistor from the last line to ground or to 5 V keeps the lines on their edges, so each
+    // wire has its number. The first frame comes in the second step.
+    for (end, taken) in [("nano.GND", 1e-6..1e-3), ("nano.5V", -5e-4..-4e-4)] {
+        let last = r#"["r1.b", "p3.DIN"], ["p3.DIN", "r2.a"], ["r2.b", "END"]"#;
+        let mut shown = Shown::scene(&PIXELS.replace("LAST", &last.replace("END", end)));
+        shown.run("step 60ms");
+        shown.run("step 20ms");
+        assert_eq!(shown.mean("@p1.DOUT", "@p2.DIN"), Some(0.0));
+        for (from, to) in [
+            ("@p2.DOUT", "@r1.a"),
+            ("@r1.b", "@p3.DIN"),
+            ("@p3.DIN", "@r2.a"),
+            ("@r2.b", &format!("@{end}")),
+        ] {
+            let mean = shown.mean(from, to).expect("a known current");
+            assert!(taken.contains(&mean), "{from} to {to}: {mean}");
+        }
+    }
 }
+
+/// Three pixels on a Nano, the last behind 470 ohm, with 10 kohm wired as `LAST` says.
+const PIXELS: &str = r#"{
+  "format": 4,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/rainbow.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "p1": { "type": "ws2812b-5050" },
+    "p2": { "type": "ws2812b-5050" },
+    "p3": { "type": "ws2812b-5050" },
+    "r1": { "type": "resistor-axial", "resistance": "470" },
+    "r2": { "type": "resistor-axial", "resistance": "10k" }
+  },
+  "layout": {
+    "nano": { "at": [0, 0, 0] },
+    "usb": { "mate": "nano.usb" },
+    "p1": { "at": [90, 0, 0] },
+    "p2": { "at": [110, 0, 0] },
+    "p3": { "at": [130, 0, 0] },
+    "r1": { "at": [150, 0, 0] },
+    "r2": { "at": [180, 0, 0] }
+  },
+  "ground": "nano.GND",
+  "wires": [
+    ["nano.5V", "p1.VDD"], ["nano.5V", "p2.VDD"], ["nano.5V", "p3.VDD"],
+    ["nano.GND", "p1.VSS"], ["nano.GND", "p2.VSS"], ["nano.GND", "p3.VSS"],
+    ["nano.D6", "p1.DIN"], ["p1.DOUT", "p2.DIN"],
+    ["p2.DOUT", "r1.a"], LAST
+  ]
+}"#;
 
 /// An Uno's bus on its 3V3 pin, whose regulator nothing loads until a line goes low.
 const UNLOADED: &str = r#"{

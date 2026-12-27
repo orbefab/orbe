@@ -102,11 +102,19 @@ struct Case {
 
 const PIXELS: &str =
     "20,0,200 20,16,199 20,32,198 20,48,197 20,64,196 20,80,195 20,96,194 20,112,193";
+const SIXTEEN: &str = "20,0,200 20,16,199 20,32,198 20,48,197 20,64,196 20,80,195 20,96,194 20,112,193 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0";
+const FOUR: &str = "20,0,200 20,16,199 20,32,198 20,48,197";
 
 #[rustfmt::skip]
 const CASES: &[Case] = &[
     Case { name: "neopixels", choice: 0, parts: "m=neopixel-stick-8", wires: "b.P1-m.DIN b.5V-m.5V b.GND-m.GND", line: "m__px1.logic.DIN", way: "messages", want: PIXELS, warns: "" },
     Case { name: "neopixels behind a level shifter", choice: 0, parts: "m=neopixel-stick-8 s=ahct125-dip14", wires: "b.P1-s.A1 s.Y1-m.DIN b.5V-m.5V b.GND-m.GND b.5V-s.VCC b.GND-s.GND b.GND-s.OE1 b.GND-s.OE2 b.GND-s.OE3 b.GND-s.OE4 b.GND-s.A2 b.GND-s.A3 b.GND-s.A4", line: "m__px1.logic.DIN", way: "edges", want: PIXELS, warns: "" },
+    Case { name: "single neopixels in a row", choice: 0, parts: "m1=sk68xxmini-hs m2=sk68xxmini-hs m3=sk68xxmini-hs m4=sk68xxmini-hs", wires: "b.P1-m1.DIN b.5V-m1.VDD b.GND-m1.GND m1.DOUT-m2.DIN b.5V-m2.VDD b.GND-m2.GND m2.DOUT-m3.DIN b.5V-m3.VDD b.GND-m3.GND m3.DOUT-m4.DIN b.5V-m4.VDD b.GND-m4.GND", line: "m4.logic.DIN", way: "messages", want: FOUR, warns: "" },
+    Case { name: "single neopixels with a resistor between two", choice: 0, parts: "m1=sk68xxmini-hs m2=sk68xxmini-hs m3=sk68xxmini-hs m4=sk68xxmini-hs r=resistor-axial/resistance/470", wires: "b.P1-m1.DIN b.5V-m1.VDD b.GND-m1.GND m1.DOUT-m2.DIN b.5V-m2.VDD b.GND-m2.GND b.5V-m3.VDD b.GND-m3.GND m3.DOUT-m4.DIN b.5V-m4.VDD b.GND-m4.GND m2.DOUT-r.a r.b-m3.DIN", line: "m3.logic.DIN", way: "messages", want: FOUR, warns: "" },
+    Case { name: "single neopixels with a level shifter between two", choice: 0, parts: "m1=sk68xxmini-hs m2=sk68xxmini-hs m3=sk68xxmini-hs m4=sk68xxmini-hs s=ahct125-dip14", wires: "b.P1-m1.DIN b.5V-m1.VDD b.GND-m1.GND m1.DOUT-m2.DIN b.5V-m2.VDD b.GND-m2.GND b.5V-m3.VDD b.GND-m3.GND m3.DOUT-m4.DIN b.5V-m4.VDD b.GND-m4.GND m2.DOUT-s.A1 s.Y1-m3.DIN b.5V-s.VCC b.GND-s.GND b.GND-s.OE1 b.GND-s.OE2 b.GND-s.OE3 b.GND-s.OE4 b.GND-s.A2 b.GND-s.A3 b.GND-s.A4", line: "m3.logic.DIN", way: "edges", want: FOUR, warns: "" },
+    Case { name: "single neopixels on two supplies", choice: 0, parts: "m1=sk68xxmini-hs m2=sk68xxmini-hs m3=sk68xxmini-hs m4=sk68xxmini-hs hub=usb-host-5v", wires: "b.P1-m1.DIN b.5V-m1.VDD b.GND-m1.GND m1.DOUT-m2.DIN b.5V-m2.VDD b.GND-m2.GND m2.DOUT-m3.DIN hub.VBUS-m3.VDD b.GND-m3.GND m3.DOUT-m4.DIN hub.VBUS-m4.VDD b.GND-m4.GND hub.GND-b.GND", line: "m3.logic.DIN", way: "messages", want: FOUR, warns: "" },
+    Case { name: "single neopixels, one without its ground", choice: 0, parts: "m1=sk68xxmini-hs m2=sk68xxmini-hs m3=sk68xxmini-hs m4=sk68xxmini-hs", wires: "b.P1-m1.DIN b.5V-m1.VDD b.GND-m1.GND m1.DOUT-m2.DIN b.5V-m2.VDD b.GND-m2.GND m2.DOUT-m3.DIN b.5V-m3.VDD m3.DOUT-m4.DIN b.5V-m4.VDD b.GND-m4.GND", line: "m3.logic.DIN", way: "messages", want: "20,0,200 20,16,199 0,0,0 0,0,0", warns: "rating.voltage@m3.pin.DIN" },
+    Case { name: "more neopixels than the sketch sends", choice: 0, parts: "m=neopixel-ring-16", wires: "b.P1-m.DIN b.5V-m.5V b.GND-m.GND", line: "m__px8.logic.DIN", way: "messages", want: SIXTEEN, warns: "" },
     Case { name: "i2c motion sensor", choice: 1, parts: "m=gy-521", wires: "b.SDA-m.SDA b.SCL-m.SCL b.5V-m.VCC b.GND-m.GND", line: "m__u.logic.SCL", way: "messages", want: "3C silent, 68 answers 68, 76 silent", warns: "" },
     Case { name: "i2c motion sensor without power", choice: 1, parts: "m=gy-521", wires: "b.SDA-m.SDA b.SCL-m.SCL b.GND-m.GND", line: "", way: "", want: "3C silent, 68 silent, 76 silent", warns: "rating.supply_low@m__u.pin.VDD rating.supply_low@m__u.pin.VLOGIC" },
     Case { name: "i2c pressure sensor", choice: 1, parts: "m=gy-bmp280", wires: "b.SDA-m.SDA b.SCL-m.SCL b.3V3-m.VCC b.GND-m.GND", line: "m__u__sensor.logic.SCK", way: "messages", want: "3C silent, 68 silent, 76 answers 58", warns: "" },
@@ -146,19 +154,21 @@ const FALSE_NOTE: &str = "notes messages it does not send";
 #[rustfmt::skip]
 const DIFFERENCES: &[Difference] = &[
     (&["neopixels"], &[DEVKIT, N16R8], &["warns chip.input_level@m__px1.pin.DIN"], Real("its 3.3 V high is under the 3.5 V a pixel on 5 V guarantees to read")),
+    (&["single neopixels in a row", "single neopixels with a resistor between two", "single neopixels on two supplies", "single neopixels, one without its ground"], &[DEVKIT, N16R8], &["warns chip.input_level@m1.pin.DIN"], Real("its 3.3 V high is under the 3.5 V a pixel on 5 V guarantees to read")),
     (&["spi max7219", "shiftOut max7219"], &[DEVKIT, N16R8], &["warns chip.input_level@m__matrix.pin.CLK", "warns chip.input_level@m__matrix.pin.DIN", "warns chip.input_level@m__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
     (&["pulse of an hc-sr04"], &[DEVKIT, N16R8], &["warns rating.voltage@b__mod__u1.pin.GPIO5"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
     (&["i2c pressure sensor"], &[NANO, UNO], &["warns rating.voltage@m__u__sensor.pin.SCK", "warns rating.voltage@m__u__sensor.pin.SDI"], Real("the ATmega328P's pull-ups lift the bus over the 3.3 V sensor's supply")),
-    (&["i2c pressure sensor"], &[NANO, UNO], &["runs as edges"], Real("a bus over a pin's limit stays on its edges, so the warning counts the time it is over")),
+    (&["i2c pressure sensor"], &[UNO], &["runs as edges"], Real("nothing on the Uno loads its 3.3 V rail, so a bus over a pin's limit stays on its edges there")),
+    (&["i2c pressure sensor"], &[NANO], &["runs as edges"], Real("the case's strap from D2 to ground could draw 0.2 A from the Nano's 5 V, which brings the lines too close to the limit for whole messages to tell")),
     (&["i2c pressure sensor"], &[PRO_MINI], &["has no 3.3 V pin"], Real("the board makes 5 V alone")),
     (&["i2c pressure sensor"], &[UNO], &["warns rating.voltage@m__u__sensor.pin.VDD"], Real("nothing on the Uno loads its 3.3 V rail, which the bus then lifts, and the Nano's USB chip does")),
     (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SCL"], Real("the ATmega328P's 5 V lifts the bus just past the unpowered sensor's limit, and 3.3 V does not")),
-    (&["i2c motion sensor without power"], &[UNO], &["warns rating.voltage@m__u.pin.SDA"], Real("its 5 V is 0.2 V over the Nano's, which comes through a diode, and lifts this line too")),
+    (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SDA"], Real("after a wire timeout the chip holds SCL low while SDA is free, which takes the unpowered sensor's limit under SDA")),
     (&["spi display", "spi display with 22 pF on its clock"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
 
-    (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends pixels no message, and the note says it does")),
-    (&["neopixels behind a level shifter"], &[NANO, UNO, PRO_MINI], &[FALSE_NOTE], Fault("the note does not look at what ran")),
-    (&["neopixels behind a level shifter"], &[DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends pixels as messages alone")),
+    (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends the first pixel no message, and the note says it does")),
+    (&["neopixels behind a level shifter", "single neopixels with a level shifter between two"], &[NANO, UNO, PRO_MINI], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["neopixels behind a level shifter", "single neopixels with a level shifter between two"], &[DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends pixels as messages alone")),
     (&["servo"], &[NANO, UNO, PRO_MINI, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
     (&["spi 74hc595"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
     (&["spi 74hc595"], &[DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends SPI as messages alone, and a 74HC595 takes none from it")),

@@ -192,6 +192,15 @@ impl Open {
     fn runs_as_records(&self, pin: &str, signal: usize, from: Option<u64>) -> Option<Error> {
         let bus = self.engine.runs_as_records(signal)?;
         let since = from.map_or(String::new(), |at| format!(" by t={}", t(at)));
+        if bus == "NeoPixel" {
+            return Some(Error::new(
+                Code::NoReading,
+                format!(
+                    "`{pin}` takes whole messages from the pixel before it, so its edges are not simulated"
+                ),
+                "wait for the first pixel's data pin or read a pixel's colour instead, or step for a time",
+            ));
+        }
         Some(Error::new(
             Code::NoReading,
             format!(
