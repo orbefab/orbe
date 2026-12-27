@@ -1,10 +1,14 @@
 # The classic ESP32
 
-`esp32::Esp32` in `packages/socs/espressif` is the classic ESP32: two LX6 cores from `orbe-xtensa`, their memories, and the peripherals a stock Arduino sketch uses. `esp32::Bridge` puts it on the [Mcu](mcu.md) contract, and [netlist.md](netlist.md#esp32) says what a netlist gives it. It waits behind the preview gate in `packages/scene/src/preview.rs`, so no part in a release names it.
+`esp32::Esp32` in `packages/socs/espressif` is the classic ESP32: two LX6 cores from `orbe-xtensa`, their memories, and the peripherals a stock Arduino sketch uses. `esp32::Bridge` puts it on the [Mcu](mcu.md) contract, and [netlist.md](netlist.md#esp32) says what a netlist gives it.
 
-It starts as the real one does. Its PRO CPU leaves reset in the mask ROM, the ROM loads the bootloader from flash, and the bootloader starts the app. A sketch's `setup()` begins about 99 ms after power-on.
+It starts as the real one does. Its PRO CPU leaves reset in the mask ROM, the ROM loads the bootloader from flash, and the bootloader starts the app. A stock sketch's `setup()` begins about 105 ms after each power-on or reset, or 240 ms for an app of 1 MB, as one with Wi-Fi is, since the bootloader checks the whole image. After a deep sleep's wake it is about 40 ms. A scene gives the bootloader, the partition table and the app. orbe adds the record that says which app starts, as an Arduino upload does with `boot_app0.bin`: `packages/scene/src/boot_record.rs` puts the same bytes where the table has `otadata`. A sketch that updates itself writes its own record there, which lasts through a restart and a power cycle until the run ends. After a deep sleep the bootloader starts the app without checking its image again.
 
 A register no model keeps, or a setting the model does not run, ends the run with `chip.unsupported_setting`, which names the part of the chip and what the sketch asked of it.
+
+The Wi-Fi library reads the chip's temperature sensor and its supply for the radio's own calibration, and the model answers those reads. A sketch's own read of either, such as `temperatureRead()`, ends the run, whether the radio is on or off.
+
+Reading flash costs no time. A real core waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on a board.
 
 ## Power and reset
 
@@ -22,7 +26,7 @@ Its brown-out detector works while the program has it on, as ESP-IDF's start doe
 
 ## Sleep
 
-`esp_deep_sleep_start()`, `esp_light_sleep_start()` and the calls around them put the chip to sleep, and the timer, `ext0`, either mode of `ext1` and, in a light sleep, `gpio_wakeup_enable()` wake it. IDF rejects a light sleep whose GPIO is up already. Time asleep costs nothing to simulate, so an hour of it passes at once. A wake by touch, the ULP coprocessor, a UART, SDIO, Wi-Fi or Bluetooth ends the run with `chip.unsupported_setting`, which names it.
+`esp_deep_sleep_start()`, `esp_light_sleep_start()` and the calls around them put the chip to sleep, and the timer, `ext0`, either mode of `ext1` and, in a light sleep, `gpio_wakeup_enable()` wake it. IDF rejects a light sleep whose GPIO is up already. The chip costs nothing to simulate asleep, and the circuit around it still runs, so ten minutes of sleep take about 10 s in the Block `esp32-wifi-bme280-sleep`. A wake by touch, the ULP coprocessor, a UART, SDIO, Wi-Fi or Bluetooth ends the run with `chip.unsupported_setting`, which names it.
 
 - **Deep sleep.** The digital core loses its power, so its registers and its memory go. RTC memory stays, unless the sketch has its power taken away, and the RTC's clock goes on, so `RTC_DATA_ATTR` variables and `time()` do too. The wake runs the ROM, which checks RTC fast memory and calls the wake stub there, and then the bootloader and the app. `esp_reset_reason()`, `esp_sleep_get_wakeup_cause()` and `esp_sleep_get_ext1_wakeup_status()` give the cause. The RTC clock is exact, but IDF times a sleep by a short calibration of it, which reads 0.025% short, so an hour ends 0.9 s late.
 - **Its pins in a deep sleep.** A digital pin lets go. `gpio_hold_en()` with `gpio_deep_sleep_hold_en()` keeps it as it is, through the restart too, until `gpio_hold_dis()`. An RTC pin does what `rtc_gpio` set, with its pull, while the RTC pins keep their power, which IDF takes away unless `ext0` or `esp_sleep_pd_config()` needs it. `gpio_hold_en()` or `rtc_gpio_hold_en()` alone holds an RTC pin.
@@ -36,7 +40,7 @@ A bus gives the parts on it [records](engine.md#records), one for each transfer,
 
 - **SPI.** A display's clock, data and `CS` run as `Spi` records. A sketch that moves a pad of the bus or `DC` in the middle of a transfer, or reads one of its pads, gets what the wires held at that moment, since the record ends there and the rest is another one. A shift register or a MAX7219 takes the edges. A display takes records alone, so another part on its clock or data line ends the run with `chip.link_unsupported`.
 - **I2C.** A bus that [`i2c_records.rs`](../../packages/engine/src/mcu/i2c_records.rs) finds fit for it runs as `I2c` records. Its pads do not move, and `GPIO_IN` still reads the levels the wires would have. A bus whose pull-ups go to two rails, as with a module that has its own regulator, moves its pads.
-- **RMT.** A transmission into an addressable LED is one `Pulses` record a pad, when nothing but the LED's `DIN` and resistors sits on the line. A transmission to a servo, one that repeats, and one a sketch changes on its way go on as edges.
+- **RMT.** A transmission into an addressable LED is one `Pulses` record a pad, when nothing but the LED's `DIN` and resistors sits on the line, and on each line the LED passes the colours on to. Otherwise it goes out as edges. A transmission to a servo, one that repeats, and one a sketch changes on its way go on as edges.
 - **PWM.** LEDC and MCPWM move their pads.
 
 ## Its supply draw
@@ -64,3 +68,15 @@ The classic ESP32's MAC is one design with the ESP32-S3's, and [`s3/wifi.rs`](..
 - **ADC2.** ESP-IDF's driver holds ADC2 from the start of Wi-Fi to its end, so a read of it fails with `ESP_ERR_TIMEOUT`, Arduino's `analogRead` gives 0 and `analogReadMilliVolts` prints ESP-IDF's error. ADC1 reads as ever. A program that reads ADC2 through its registers while the radio holds it ends the run by name.
 
 A register of the radio that a station does not touch ends the run by name, and so does any mode of it the model does not run.
+
+## Differential check against QEMU
+
+`scripts/diff-qemu.sh --chip esp32` boots the sketches both sides can run in Espressif's QEMU (`qemu-system-xtensa -machine esp32`) and in `orbe-run`, and compares what they print on UART0. It is a by-hand check on Linux, before a release. [esp32s3.md](esp32s3.md#differential-check-against-qemu) says how the script fetches QEMU and what fails a run. `--list` prints each sketch, with the reason for each one left out. `--image APP.bin` compares any app built with `esp32:esp32:esp32:FlashMode=dio`.
+
+- **The whole log is compared**, from the ROM's `rst:` line on, since orbe runs the ROM and the bootloader on this chip.
+- **The chip is the same on both sides.** The script hands QEMU the eFuses of the chip orbe models and the boot pins' levels. Without them QEMU's chip is a revision 0 ESP32-D0WDQ6.
+- **Sketches built for DIO.** That QEMU reads flash one byte late in the quad mode that Arduino's default build uses at 80 MHz, so an app that reads its own flash goes wrong there. The sketches of [`esp32-dio`](../../packages/socs/espressif/tests/fixtures/esp32-dio/) are built with `FlashMode=dio` for this reason. They cover arithmetic and floating point, the two cores and FreeRTOS, the crypto blocks, NVS, LittleFS and an OTA update, the crash texts and the chip's own description.
+- **Four texts are evened out.** They are the time in a log line, the window bits of `PS` and an undefined `LCOUNT` in a register dump, and IDF's complaint about a core dump read one byte late.
+- **What it cannot tell.** That QEMU has no pin levels, ADC, touch, DAC, RMT, pulse counter, MCPWM, LEDC timing, sleep, RTC watchdog, brown-out detector or Wi-Fi radio. Its time is the host's, so no duration is compared, and a busy machine can move an interrupt and change a leftover register in a dump. Run the check with nothing else going. Its interrupt watchdog often resets the chip before IDF prints the panic.
+
+A test in [`tests/esp32.rs`](../../packages/socs/espressif/tests/esp32.rs) holds orbe to what QEMU printed for three of those sketches, so CI needs no QEMU.

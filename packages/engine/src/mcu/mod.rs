@@ -13,6 +13,7 @@ pub(crate) mod esp32s3;
 pub(crate) mod espressif;
 pub(crate) mod i2c_records;
 mod report;
+mod steady_rail;
 
 use std::sync::Arc;
 
@@ -32,6 +33,18 @@ pub use esp32::{Esp32, Esp32Firmware};
 pub use esp32s3::{Esp32s3, Esp32s3Firmware};
 pub(crate) use espressif::delayed_reset;
 pub(crate) use report::{fault, note, symbolize};
+
+/// The chip `image` was built for and the chip a part of `kind` has, when they are two. An ESP-IDF
+/// image names its chip in its header, and any other file says nothing.
+pub fn other_chip(kind: &str, image: &[u8]) -> Option<(&'static str, &'static str)> {
+    let has = match kind {
+        "esp32" => "ESP32",
+        "esp32s3" => "ESP32-S3",
+        _ => return None,
+    };
+    let built_for = orbe_espressif::built_for(image)?;
+    (built_for != has).then_some((built_for, has))
+}
 
 /// A chip, and the net of each of its outputs, the records it sent that it still holds and the
 /// frame it put on the air that ended at its last stop.
@@ -97,6 +110,18 @@ pub(crate) struct LoadChange {
     pub(crate) at: Time,
     pub(crate) from: u8,
     pub(crate) to: u8,
+}
+
+/// When a line of an I2C bus of records would be low on its edges, as
+/// [`orbe_mcu::Mcu::i2c_low_spans`] gives it.
+pub(crate) type LowSpans = Vec<(Time, Time)>;
+
+/// How many ps from `from` to `to` a line that is low in `spans` is low.
+pub(crate) fn low_ps(spans: &[(Time, Time)], from: Time, to: Time) -> u64 {
+    let within = |&(start, end): &(Time, Time)| {
+        (end.min(to).as_ps()).saturating_sub(start.max(from).as_ps())
+    };
+    spans.iter().map(within).sum()
 }
 
 impl<M: Clone> Clone for Host<M> {
@@ -629,8 +654,16 @@ impl Mcu {
         each!(self, host => host.mcu.i2c_open())
     }
 
+    /// See [`orbe_mcu::Mcu::i2c_low_spans`].
+    pub(crate) fn i2c_low_spans(&self, from: Time, to: Time) -> [LowSpans; 2] {
+        each!(self, host => host.mcu.i2c_low_spans(from, to))
+    }
+
+    /// The share of the time from `from` to `to`, a later one, that `SCL` and `SDA` of its I2C bus
+    /// of records would be low on their edges.
     pub(crate) fn i2c_lows(&self, from: Time, to: Time) -> [f64; 2] {
-        each!(self, host => host.mcu.i2c_lows(from, to))
+        let whole = (to.as_ps() - from.as_ps()) as f64;
+        (self.i2c_low_spans(from, to)).map(|spans| low_ps(&spans, from, to) as f64 / whole)
     }
 
     /// Ramps its supply's conductance over `ps` picoseconds at each change of its load from
@@ -692,6 +725,12 @@ impl Mcu {
         each!(self, host => host.mcu.reads_asked(outputs))
     }
 
+    /// Whether its ROM and its bootloader run for longer than a pin may float before
+    /// `chip.floating_input` names it. An ESP32 starts its program about 105 ms after a reset.
+    pub(crate) fn boots_long(&self) -> bool {
+        matches!(self, Mcu::Esp32(_))
+    }
+
     /// Whether it has a radio, which makes it a station on the air.
     pub(crate) fn radio(&self) -> bool {
         each!(self, host => host.mcu.radio())
@@ -699,6 +738,11 @@ impl Mcu {
 
     pub(crate) fn tuned(&self) -> Option<Channel> {
         each!(self, host => host.mcu.tuned())
+    }
+
+    /// Whether it can use a network its radio joined.
+    pub(crate) fn linked(&self) -> bool {
+        each!(self, host => host.mcu.linked())
     }
 
     /// The frame it put on the air that ended at its stop, until the landing there.

@@ -16,7 +16,7 @@ The by-hand checks follow what changed, not the kind of release. `scripts/releas
 
 | Line | Check |
 | --- | --- |
-| `esp32s3-diff` | the ESP32-S3 differential check in step 4 |
+| `qemu-diff` | the ESP32 and ESP32-S3 differential check in step 4 |
 | `replay` | the WPA2-PSK replay test in step 3 |
 
 Run both before step 6.
@@ -57,10 +57,10 @@ packages/engine/scripts/blobs.sh --induction >/dev/null
 scripts/queue.sh cargo nextest run -p orbe-net --test induction
 ```
 
-4. When `esp32s3-diff` is `yes`, run the ESP32-S3 differential check on Linux.
+4. When `qemu-diff` is `yes`, run the differential check of both ESP32 chips on Linux.
 
 ```sh
-scripts/diff-esp32s3.sh
+scripts/diff-qemu.sh
 ```
 
 5. Draw the card pictures from main and merge them before the tag, so the pictures match the catalog this release serves. `scripts/site.sh` builds the working tree at this commit's orbe version, on the catalog of the newest published release. For 1.0.0 that release is a 0.x one, so `scripts/registry.sh` starts the catalog again from the tree.

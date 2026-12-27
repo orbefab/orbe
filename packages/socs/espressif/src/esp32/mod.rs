@@ -33,6 +33,7 @@ mod rmt;
 mod rom;
 mod rsa;
 mod rtc;
+mod sensors;
 mod sha;
 mod soc;
 mod spi;
@@ -224,6 +225,11 @@ impl Esp32 {
     /// The channel the radio is tuned to, 1 to 14.
     pub fn tuned(&self) -> Option<u8> {
         self.soc.radio().and_then(Radio::tuned)
+    }
+
+    /// Whether the station can use a network it joined, as [`Radio::linked`] says.
+    pub(crate) fn linked(&self) -> bool {
+        self.soc.radio().is_some_and(Radio::linked)
     }
 
     /// The frame whose end the last [`Halt::Aired`] told of, once.

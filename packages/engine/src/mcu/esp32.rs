@@ -14,7 +14,7 @@ use super::espressif::{
     chip_pu, draw_from, find, gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw,
     resolve_ratings, resolve_tx_draw,
 };
-use crate::active::route::NetLines;
+use crate::active::route::{NetLines, passes_on_edges};
 use crate::active::{Chip, Core};
 use crate::blob::{Blob, Blobs, Role};
 use crate::diagnostic::{Diagnostic, FirmwareRule};
@@ -168,7 +168,8 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32, radio: bool) -> Chip {
 ///   another part on its clock or data line ends the run with `chip.link_unsupported`. A display's
 ///   `CS` and `RST` stay plain levels, and each move of one starts its next byte anew.
 /// - The levels of an RMT send to a line that holds only LED strips' `DIN` and resistors. Any
-///   other part on the line reads its edges, and so do the strips then.
+///   other part on the line reads its edges, and so do the strips then. A line after a strip that
+///   needs edges, such as one through a level shifter, needs them from the start.
 pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
     let host = |chip: &Chip| matches!(chip.core, Core::Mcu(super::Mcu::Esp32(_)));
     if !actives.iter().any(host) {
@@ -178,7 +179,8 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
     let mut clocks = Vec::new();
     let mut frames = Vec::new();
     let mut strips = Vec::new();
-    for chip in actives.iter() {
+    let on_edges = passes_on_edges(netlist, actives);
+    for (slot, chip) in actives.iter().enumerate() {
         let Some(part) = chip.part else {
             continue;
         };
@@ -195,7 +197,8 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
         }
         // A part that samples its supply, such as a servo, acts while a level lasts, so it takes
         // the edges.
-        if let Some(din) = chip.takes.pulses_pin.filter(|_| !chip.core.tracks_supply()) {
+        let whole = !chip.core.tracks_supply() && !on_edges.contains(&slot);
+        if let Some(din) = chip.takes.pulses_pin.filter(|_| whole) {
             strips.push((part, din));
         }
     }

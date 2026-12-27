@@ -591,6 +591,12 @@ impl Junction {
         self.law
     }
 
+    /// Volt, anode over cathode, at `amps` forward.
+    pub(crate) fn drop_at(&self, amps: f64) -> f64 {
+        let is = self.saturation_current.si.get();
+        self.law.nvt * libm::log1p(amps / is) + amps * self.series_resistance.si.get()
+    }
+
     /// The current through Rs, entering the anode.
     pub(crate) fn current(&self, probe: &Probe<'_>) -> f64 {
         (probe.v(self.pins[0]) - probe.internal(0)) / self.series_resistance.si.get()

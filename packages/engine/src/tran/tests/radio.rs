@@ -1612,6 +1612,7 @@ fn stock_arduino_light_sleep_keeps_wifi_associated_and_sends_udp_after_wake() {
     // Step through the same run in 113 ms chunks (cutting straight through multiple light sleeps)
     // and verify the serial output and network events match the straight run bit-for-bit.
     let mut session = open(&netlist, Vec::new(), BUDGET);
+    let mut links = Vec::new();
     let mut t_ms = 0u64;
     while t_ms < 3_500 {
         t_ms = (t_ms + 113).min(3_500);
@@ -1621,6 +1622,10 @@ fn stock_arduino_light_sleep_keeps_wifi_associated_and_sends_udp_after_wake() {
             "at {t_ms} ms: {status:?} {:?}",
             session.fault()
         );
+        let linked = session.joined_ip("u1").is_some();
+        if links.last() != Some(&linked) {
+            links.push(linked);
+        }
     }
     assert!(
         session.diagnostics().is_empty(),
@@ -1628,6 +1633,9 @@ fn stock_arduino_light_sleep_keeps_wifi_associated_and_sends_udp_after_wake() {
         session.diagnostics()
     );
     assert_eq!(printed(&session), straight);
+    // It is off the network while it sleeps, and back on it after. It is awake for a few tens of
+    // milliseconds between its two sleeps, and no step ends there.
+    assert_eq!(links, [false, true, false, true]);
 }
 
 /// A `mac` that is not six pairs of hex digits, or that is a group address, is `netlist.syntax`.

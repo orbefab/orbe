@@ -29,8 +29,9 @@ pub enum Group {
     /// The scene or the firmware can fix it. It fails a test unless the scene accepts it or the
     /// test expects it.
     BuildProblem,
-    /// A reading outside the part's guaranteed range and inside its absolute maximum. It passes,
-    /// and the verdict lists it to check on the bench.
+    /// A reading outside the part's guaranteed range and inside its absolute maximum, or a
+    /// module's own supply that only pull-up resistors lift past its maximum. It passes, and the
+    /// verdict lists it to check on the bench.
     Margin,
     /// Something orbe does not model or support. It never fails a test, and the verdict reads
     /// not fully checked. A run it ends reads `STOPPED (orbe cannot run this)`.
@@ -1235,17 +1236,17 @@ pub enum Diagnostic {
     /// Refs is the chip's part. `t_ps` is `null`.
     ///
     /// `data` holds `pins`, the chip's supply pins as its kind names them: `["VCC", "AVCC"]` on an
-    /// ATmega328P and `["VCC"]` on an ESP32-S3.
+    /// ATmega328P and `["VCC"]` on an ESP32 or an ESP32-S3.
     ///
-    /// A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage source or
-    /// current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in
-    /// `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like
-    /// `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always
-    /// `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws
-    /// nothing and runs none of its firmware. A supply can still come in a way the walk does not
-    /// cross, such as back through a regulator's diode, so the warning goes once the chip has
-    /// started its program. `orbe check` prints the same condition with the scene's names and a
-    /// hint that lists the inputs that would feed the chip.
+    /// A chip that runs firmware, an ATmega328P, an ESP32 or an ESP32-S3, gets it when no voltage
+    /// source or current source reaches its supply pins through the netlist's parts.
+    /// `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk and says which parts
+    /// it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its
+    /// `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it
+    /// drives nothing, draws nothing and runs none of its firmware. A supply can still come in a
+    /// way the walk does not cross, such as back through a regulator's diode, so the warning goes
+    /// once the chip has started its program. `orbe check` prints the same condition with the
+    /// scene's names and a hint that lists the inputs that would feed the chip.
     NoSupply { part: Ref, pins: Vec<&'static str> },
     /// A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
     ///
@@ -1654,7 +1655,9 @@ pub enum Diagnostic {
     /// A contact that changes over leaves its net open while it moves, and that is no mistake in
     /// the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel,
     /// about half of it between the contacts. The time counts from when the net came loose, read
-    /// or not, runs on while the chip sleeps, and starts over whenever something holds the net.
+    /// or not, runs on while the chip sleeps, and starts over whenever something holds the net. An
+    /// ESP32 boots for about 105 ms, in which no sketch can hold a pin, so there it counts from
+    /// the firmware's first read at the earliest.
     ///
     /// A pin read only in floats of 50 ms or less, or in a run that ends sooner, stays unnamed.
     ///
@@ -1698,7 +1701,15 @@ pub enum Diagnostic {
     /// button has been open that long. With a pull-down, an external pull-up, `INPUT_PULLUP`, or a
     /// pin the firmware never reads, it does not. A sketch that calls `digitalRead` under
     /// `INPUT_PULLUP` and then sets `INPUT` without reading again does not warn.
-    ChipFloatingInput { pin: Ref, net: Ref, at: Time },
+    ///
+    /// The message says to add a resistor or to turn the pin's pull-up on. On a pin with no
+    /// pull-up of its own, it asks for the resistor alone.
+    ChipFloatingInput {
+        pin: Ref,
+        net: Ref,
+        at: Time,
+        pull_up: bool,
+    },
     /// A chip's core reached `op` at `pc`, which the model does not run there. `reason` says
     /// what is missing. It ends the run.
     ///
@@ -2633,10 +2644,10 @@ pub enum Diagnostic {
     /// and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the
     /// quantity, or the largest reading of a sustained rating's filter. `peak_ps` is when it
     /// peaked. `sample` is the quantity's own magnitude at `peak_ps`, which is `peak` for a peak
-    /// rating. `over_ps` is `null` for an operating point, which has no duration. `average` is
-    /// `"rms"` or `"mean"` and `tau_ps` the time constant for a sustained rating, and both are
-    /// `null` for a peak rating. `now` is `false` and `held_ps` is `null`, except for a rating over
-    /// now.
+    /// rating, and for a sustained one whose quantity was falling when the reading peaked.
+    /// `over_ps` is `null` for an operating point, which has no duration. `average` is `"rms"` or
+    /// `"mean"` and `tau_ps` the time constant for a sustained rating, and both are `null` for a
+    /// peak rating. `now` is `false` and `held_ps` is `null`, except for a rating over now.
     ///
     /// A transient checks every accepted step, not only the rows. A quantity that goes over its
     /// rating on a step, or back under, crossed inside that step. The run solves rows inside the
@@ -2645,14 +2656,14 @@ pub enum Diagnostic {
     /// step. Those rows move no step. `t_ps` is when the quantity went over, and `over_ps` the time
     /// from each crossing over to the crossing back under, through the last accepted step. So the
     /// two depend on the circuit and not on the steps the solver took: a change that moves only the
-    /// steps, such as a faster solve, writes the same times. `peak_ps` is still an accepted step,
-    /// and either can fall between rows. At a switch edge the solve at the edge holds the old
-    /// contact, so a change after an edge is found from a row solved 1 ps after it, and a change
-    /// that row already reads is at the edge itself. With 22 ohm in place of 220 ohm in
-    /// `packages/engine/tests/circuits/button-led`, `#led1.i` is first over at the press, and
-    /// `over_ps` is exactly the time the contact was closed. A rating that keeps crossing, such as
-    /// a pin under PWM, finds its first 64 crossings this way and each after them on the straight
-    /// line between its step's ends, with no solve.
+    /// steps, such as a faster solve, writes the same times. The `peak_ps` of a peak rating is
+    /// still an accepted step, and each of these times can fall between rows. At a switch edge the
+    /// solve at the edge holds the old contact, so a change after an edge is found from a row
+    /// solved 1 ps after it, and a change that row already reads is at the edge itself. With 22 ohm
+    /// in place of 220 ohm in `packages/engine/tests/circuits/button-led`, `#led1.i` is first over
+    /// at the press, and `over_ps` is exactly the time the contact was closed. A rating that keeps
+    /// crossing, such as a pin under PWM, finds its first 64 crossings this way and each after them
+    /// on the straight line between its step's ends, with no solve.
     ///
     /// The operating point at t = 0 is not a sample. It holds each capacitor at its `initial`
     /// voltage, and a capacitor held against a source there draws what the hold takes, 1e9 A per
@@ -2662,13 +2673,13 @@ pub enum Diagnostic {
     /// It lasts no time, so only a rating judged on one instant samples it. That is a peak current
     /// or power, and a voltage window, on a pin, on a resistor's drive or at a supply's operating
     /// ceiling. A peak there counts, and a quantity over there went over at the edge, so a spike
-    /// that has decayed by the first step after the edge still warns. A rating judged on a span
-    /// takes nothing from it. That is a sustained rating's filter, a supply's low episode and a
-    /// regulator's current limit. The next step's value holds back to the
-    /// edge in the filter, since the step's own row holds the state before the edge. A restart at a
+    /// that has decayed by the first step after the edge still warns. A sustained rating's filter
+    /// starts from it, since the step's own row holds the state before the edge. A supply's low
+    /// episode and a regulator's current limit take nothing from it. A restart at a
     /// jump of a voltage source with no `series_resistance`, whose pins capacitances and other such
     /// sources join, is not a sample. That jump moves a capacitance's voltage at once, and the hold
-    /// carries the charge in 1 fs, as at t = 0. The next step's value still holds back to the edge.
+    /// carries the charge in 1 fs, as at t = 0. There the next step's value holds back to the edge
+    /// in the filter.
     ///
     /// A quantity is over when its magnitude, rounded to 3 significant digits, is above the rating
     /// rounded the same way. Equal is not over. `peak` is the largest magnitude. For an operating
@@ -2682,18 +2693,21 @@ pub enum Diagnostic {
     /// rating, with a time constant `tau` and an average, RMS or mean, bounds the heat a held value
     /// makes. A transient checks it against a first-order filter of the samples, which starts at 0
     /// as a cold part does: of their squares, read back as the root, for RMS, and of their
-    /// magnitudes for mean. Each step's value holds until the next, as above. A value `x` held from
-    /// cold reads `x * sqrt(1 - exp(-t / tau))` through an RMS filter and `x * (1 - exp(-t / tau))`
-    /// through a mean one. So a load at `k` times the rating crosses after `tau * ln(k^2 / (k^2 -
-    /// 1))` for RMS and `tau * ln(k / (k - 1))` for mean, and is [over now](#over-now) before that
-    /// unless the rating has a peak limit. A sustained rating's `peak` is a second check on the
-    /// same quantity: a sample over it warns at once as a peak rating, while the filter bounds the
-    /// heat. A pulse much shorter than `tau` counts by its share of it. An operating point has no
-    /// duration, so its value fills the filter: one over its rating warns at once, and the reading
-    /// is its value. Between two samples the filter moves in closed form, so `t_ps` is the
-    /// picosecond its reading crossed the rating, with no solve. `peak` is the largest reading,
-    /// `sample` the value at the step where it peaked, and `over_ps` the time the reading was over,
-    /// each crossing back under found the same way.
+    /// magnitudes for mean. The filter's input runs straight from each step's value to the next, so
+    /// how long the steps are moves the reading only by how far the input bends inside one. A value
+    /// `x` held from cold reads `x * sqrt(1 - exp(-t / tau))` through an RMS filter and `x * (1 -
+    /// exp(-t / tau))` through a mean one. So a load at `k` times the rating crosses after `tau *
+    /// ln(k^2 / (k^2 - 1))` for RMS and `tau * ln(k / (k - 1))` for mean, and is [over
+    /// now](#over-now) before that unless the rating has a peak limit. A sustained rating's `peak`
+    /// is a second check on the same quantity: a sample over it warns at once as a peak rating,
+    /// while the filter bounds the heat. A pulse much shorter than `tau` counts by its share of it.
+    /// An operating point has no duration, so its value fills the filter: one over its rating warns
+    /// at once, and the reading is its value. Between two samples the filter moves in closed form,
+    /// so `t_ps` is the picosecond its reading crossed the rating, with no solve. `peak` is the
+    /// largest reading, also between two samples. A load that decays has fallen to the reading when
+    /// the reading peaks, so there `sample` is `peak` and the message gives one value. When an edge
+    /// ends the load, `sample` is the value just before the edge. `over_ps` is the time the reading
+    /// was over, each crossing back under found the same way.
     ///
     /// A rating that names no basis takes its kind's. A power rating is a mean with a 10.2 ms time
     /// constant. A voltage source's `current` and an `atmega328p`'s `pin_current` and
@@ -2966,6 +2980,15 @@ pub enum Diagnostic {
     /// where damage starts, and it stays a build problem. A `linear_regulator`'s `ratings.input_max`
     /// and `ratings.input_voltage` are the same two limits on `#<part>.pin.in`.
     ///
+    /// A module's own supply is the output of a regulator inside it, which takes no current back.
+    /// Pull-up resistors to a higher voltage, such as an Uno's own on a sleeping 3.3 V display, can
+    /// lift it past its maximum. While nothing else feeds it, the warning is in the `margin` group,
+    /// with `"pulled_up": true` in its `data`, and so is one on a pin that only that supply feeds. A
+    /// pull-up is a chip's own or a resistor of 1 kohm or more to a supply. A supply or a pin that
+    /// drives high on the same line, a smaller resistor, a part that is no resistor, such as an LED,
+    /// a diode, a transistor or a switch, and a pin that something else feeds keep it a build
+    /// problem.
+    ///
     /// A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its
     /// `low` here is that floor.
     ///
@@ -3009,7 +3032,10 @@ pub enum Diagnostic {
     /// continuously for at least 1 us most recently while strictly above the unpowered floor and
     /// below the minimum (for an operating point or when no warning episode lasted 1 us, the
     /// operating-point sample or the episode's upper bound), so nanosecond single-clock dips inside
-    /// a longer low-supply episode do not replace the voltage the rail held. `over_ps` is `null`
+    /// a longer low-supply episode do not replace the voltage the rail held. The rail runs straight
+    /// between two accepted steps, and from and to the voltage it had where it crossed into and out
+    /// of the band, so `voltage` and `peak_ps` can fall between steps and do not depend on them.
+    /// `over_ps` is `null`
     /// for an operating point, and sums the time spent below the minimum across warning episodes in
     /// the run.
     ///
@@ -3451,6 +3477,9 @@ pub enum VoltageLimit {
     Operating,
     /// The top of a supply's operating range, under the absolute maximum the part also rates.
     OperatingSupply,
+    /// An absolute maximum on a module's own supply, or on a pin that follows it, that only
+    /// pull-up resistors lift the pin past.
+    PulledUp,
     /// The top of an op-amp's input range, where the sheet does not define the output.
     InputRange {
         /// The other input, when the output holds while one input is in range. Both are then
@@ -3606,6 +3635,12 @@ pub struct UndrivenNet {
 }
 
 impl Diagnostic {
+    /// Whether it says a message's level is past what an input's rating takes.
+    pub(crate) fn is_past_a_link_rating(&self) -> bool {
+        matches!(self, Diagnostic::ChipLinkLevels(levels)
+            if matches!(levels.limit, LinkLimit::Max | LinkLimit::Min))
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Diagnostic::NetlistSyntax { .. } => "netlist.syntax",
@@ -3684,7 +3719,7 @@ impl Diagnostic {
 
     /// The code's group, from [`GROUPS`], or its rule's own.
     pub fn group(&self) -> Group {
-        if self.operating_supply() {
+        if self.operating_supply() || self.pulled_up() {
             return Group::Margin;
         }
         Group::of_rule(self.code(), self.rule()).expect("GROUPS names every engine code")
@@ -3936,7 +3971,8 @@ impl Diagnostic {
                     VoltageLimit::InputRange { with } => with.as_ref(),
                     VoltageLimit::Rated
                     | VoltageLimit::Operating
-                    | VoltageLimit::OperatingSupply => None,
+                    | VoltageLimit::OperatingSupply
+                    | VoltageLimit::PulledUp => None,
                 })
                 .cloned()
                 .collect(),
@@ -4013,6 +4049,13 @@ impl Diagnostic {
     pub fn operating_supply(&self) -> bool {
         matches!(self, Diagnostic::RatingVoltage(excursion)
             if excursion.limit == VoltageLimit::OperatingSupply)
+    }
+
+    /// Whether this is a module's own supply past its maximum, or a pin that follows it, that only
+    /// pull-up resistors lift.
+    pub fn pulled_up(&self) -> bool {
+        matches!(self, Diagnostic::RatingVoltage(excursion)
+            if excursion.limit == VoltageLimit::PulledUp)
     }
 
     /// `(time, code, refs)`. `Results` sorts by this and then by JSON bytes.
@@ -4779,7 +4822,12 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
-            Diagnostic::ChipFloatingInput { pin, net, at } => {
+            Diagnostic::ChipFloatingInput {
+                pin,
+                net,
+                at,
+                pull_up,
+            } => {
                 let pin = namer(pin);
                 let net = namer(net);
                 // A board pin and its net often share a scene name.
@@ -4788,8 +4836,13 @@ impl Diagnostic {
                 } else {
                     format!(" on {net}")
                 };
+                let (off, or_pull_up) = if *pull_up {
+                    (" with its pull-up off", ", or turn the pin's pull-up on")
+                } else {
+                    ("", ", since this pin has no pull-up of its own")
+                };
                 format!(
-                    "{pin} floats{on} at {}, and the firmware has taken in its level since the pin last became an input with its pull-up off, alone or with the rest of its port: there is no DC path to a supply or to ground, and a capacitor does not hold the pin's level, so the level is whatever leakage and noise leave; add a pull-up or a pull-down resistor, or turn the pin's pull-up on",
+                    "{pin} floats{on} at {}, and the firmware has taken in its level since the pin last became an input{off}, alone or with the rest of its port: there is no DC path to a supply or to ground, and a capacitor does not hold the pin's level, so the level is whatever leakage and noise leave; add a pull-up or a pull-down resistor{or_pull_up}",
                     time(at.as_ps())
                 )
             }
@@ -4812,7 +4865,7 @@ impl Diagnostic {
                 let other = namer(other);
                 match kind {
                     LinkKind::Spi => format!(
-                        "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output as records rather than pin edges and runs hardware SPI only into parts that take SPI directly, so use shiftOut or bit-banged SPI instead",
+                        "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output as records rather than pin edges and runs hardware SPI only into parts that take SPI directly; this is orbe's limit, not a fault it found in the build; shiftOut or bit-banged SPI runs there, but ask the maker before you change the sketch",
                         time(at.as_ps())
                     ),
                     LinkKind::Pulses => format!(
@@ -5790,6 +5843,9 @@ impl Diagnostic {
                 if self.operating_supply() {
                     data["operating_supply"] = serde_json::json!(true);
                 }
+                if self.pulled_up() {
+                    data["pulled_up"] = serde_json::json!(true);
+                }
                 data
             }
             Diagnostic::RatingSupplyLow(excursion) => {
@@ -6123,6 +6179,14 @@ fn outside_window(
             (_, None) => unreachable!("an operating voltage below a floor is rating.supply_low"),
         };
     }
+    if let (VoltageLimit::PulledUp, Some(high)) = (limit, high) {
+        return format!(
+            "{pin} reaches {} V over the chip's ground, above its {} V rating{}, because pull-up resistors to a higher voltage lift the module's own supply",
+            significant_text(*peak),
+            significant_text(*high),
+            for_time(time, *over_ps)
+        );
+    }
     let window = match (low, high) {
         (Some(low), Some(high)) => format!(
             "its {} V to {} V rating",
@@ -6197,10 +6261,9 @@ fn supply_low(
     let at_clock = clock_hz
         .map(|hz| format!(" at {}", frequency_text(hz)))
         .unwrap_or_default();
+    let (voltage, min) = apart(*voltage, *min);
     format!(
-        "{pin} supply drops to {} V over the chip's ground, below its {} V minimum{at_clock}{}",
-        significant_text(*voltage),
-        significant_text(*min),
+        "{pin} supply drops to {voltage} V over the chip's ground, below its {min} V minimum{at_clock}{}",
         for_time(time, *over_ps)
     )
 }
@@ -6426,6 +6489,24 @@ mod tests {
         assert_eq!(
             zero_floor.message(),
             "#c1.pin.a reaches -0.00123 V over the chip's ground, outside its 0 V floor"
+        );
+    }
+
+    /// A dip too short to hold a level reports the band's own edge, a hair under the minimum.
+    #[test]
+    fn a_supply_never_drops_to_its_own_minimum() {
+        let low = Diagnostic::RatingSupplyLow(SupplyExcursion {
+            pin: "#amp.pin.vcc".parse().unwrap(),
+            min: 3.0,
+            clock_hz: None,
+            voltage: 2.99501,
+            peak_at: Time::from_ps(9_500),
+            first: Time::from_ps(8_500),
+            over_ps: Some(1_000),
+        });
+        assert_eq!(
+            low.message(),
+            "#amp.pin.vcc supply drops to 2.995 V over the chip's ground, below its 3 V minimum for 1000 ps"
         );
     }
 

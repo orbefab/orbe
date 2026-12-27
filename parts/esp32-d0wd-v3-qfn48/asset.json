@@ -1,0 +1,44 @@
+{
+  "part": "esp32-d0wd-v3-qfn48",
+  "source": {
+    "script": "model.py",
+    "sha256": "49c6a1ea516d1c0ea505072510e34b0e883bedff1723e676d144db3f29081c1a",
+    "bytes": 2472
+  },
+  "files": {
+    "esp32-d0wd-v3-qfn48.glb": {
+      "sha256": "a6287f7605679b336cd23d90d7339b635d8568cd1cf9b1f572310ff7baecbd75",
+      "bytes": 35312
+    },
+    "esp32-d0wd-v3-qfn48.anchors.json": {
+      "sha256": "4d34490b2265fee3a6eed95a373adc587142985d08361b3eeb6d521286a30374",
+      "bytes": 5831
+    }
+  },
+  "box": {
+    "min": [-2.5, -2.5, 0],
+    "max": [2.5, 2.5, 0.89]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 49,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.05
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 51,
+      "primitives_out": 3
+    }
+  }
+}

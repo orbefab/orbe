@@ -10,6 +10,7 @@
 //!
 //! [`Files`] says where those files are read from.
 
+mod boot_record;
 mod breadboard;
 mod built_in;
 mod buy;

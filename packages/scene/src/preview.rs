@@ -10,7 +10,6 @@
 //!   battery power.
 //! - the screen kinds the engine draws that `SCREEN_KINDS` in `model.rs` does not list yet,
 //!   `ili9341` and `gc9a01`. Milestone "Release 3. The classic ESP32".
-//! - the engine kind `esp32`, the classic ESP32. The same milestone.
 //! - the engine kind `sd_card`, an SD card on SPI. Milestone "Release 2. Engine round".
 //!
 //! A launch PR reads its keys in every build, or takes its kind out of `waits_for_launch` in
