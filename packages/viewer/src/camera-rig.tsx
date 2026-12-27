@@ -15,6 +15,7 @@ import {
   TOP_VIEW_ZOOM,
   tiltedOffset,
   union,
+  type Viewport,
 } from "./camera-frame";
 import { bestFit, easeFit, type Fit, NO_FIT, type Rect, viewOffset } from "./view-fit";
 
@@ -218,19 +219,22 @@ const TOP_UP = [0, 0, -1] as const;
  * start framed on `framing`'s boxes. A later scene keeps the camera where the person left it,
  * unless its bounds moved past `REFRAME_MM`, such as when a part is added or moved away. A canvas
  * that changes size frames them again for its new shape, unless the person has moved the camera
- * since it was framed. With
+ * since it was framed. With `refits`, it then keeps the turn and the pan and scales the distance, so
+ * the board fills as much of the new shape. With
  * `pageScroll`, one finger scrolls the page and two fingers orbit and zoom (or pan and zoom, in
  * the top view). */
 export function CameraRig({
   mode,
   framing,
   pageScroll = false,
+  refits = false,
   pad,
   free,
 }: {
   mode: CameraMode;
   framing: FramingStore;
   pageScroll?: boolean;
+  refits?: boolean;
   pad?: ReturnType<typeof createCameraPad>;
   /** The room the cards leave, in canvas px, or null for the whole canvas. The scene moves into
    * it, and shrinks to fit it when it must, through the camera's view offset. */
@@ -276,6 +280,21 @@ export function CameraRig({
     fit.current.again = true;
     fit.current.snap = true;
     invalidate();
+  };
+  /** Scales the view a person left from one canvas size to another, by what framing would. */
+  const refit = (from: Viewport, to: Viewport) => {
+    if (controls === null || boxes === null) return;
+    const was = frameView(mode, boxes, from);
+    const view = frameView(mode, boxes, to);
+    endDrag(controls);
+    if (was.mode === "top" && view.mode === "top") {
+      (camera as OrthoImpl).zoom *= view.zoom / was.zoom;
+      camera.updateProjectionMatrix();
+    } else if (was.mode === "tilted" && view.mode === "tilted") {
+      controls.maxDistance = view.distance * 4;
+      camera.position.sub(controls.target).multiplyScalar(view.distance / was.distance).add(controls.target);
+    }
+    endDrag(controls);
   };
   const latestFrame = useRef(frame);
   latestFrame.current = frame;
@@ -351,8 +370,9 @@ export function CameraRig({
         // A window that changes size frames the board afresh for its new shape, as a page
         // loaded at that size does, unless the person has moved the camera since it was framed.
         const last = framed.current;
-        if (now.width > 0 && width > 0 && height > 0 && last !== null && last.camera === camera && controls !== null && samePose(last.pose, poseOf(camera, controls))) {
-          latestFrame.current(true);
+        if (now.width > 0 && width > 0 && height > 0 && last !== null && last.camera === camera && controls !== null) {
+          if (samePose(last.pose, poseOf(camera, controls))) latestFrame.current(true);
+          else if (refits) refit(now, state.size);
         }
       }
       now.again = false;
