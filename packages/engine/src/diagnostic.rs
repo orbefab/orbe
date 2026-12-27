@@ -3617,6 +3617,12 @@ pub struct UndrivenNet {
 }
 
 impl Diagnostic {
+    /// Whether it says a message's level is past what an input's rating takes.
+    pub(crate) fn is_past_a_link_rating(&self) -> bool {
+        matches!(self, Diagnostic::ChipLinkLevels(levels)
+            if matches!(levels.limit, LinkLimit::Max | LinkLimit::Min))
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Diagnostic::NetlistSyntax { .. } => "netlist.syntax",
