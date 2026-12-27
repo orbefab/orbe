@@ -11,6 +11,8 @@
 
 #ifdef __AVR__
 const uint8_t CHOICE[] = { 2, 3, 4, 5 }, P1 = 6, P2 = 7, P3 = 9, SPARE = 8, AN = A0, CS = 10, MO = 11, CK = 13;
+#elif CONFIG_IDF_TARGET_ESP32
+const uint8_t CHOICE[] = { 13, 16, 17, 32 }, P1 = 4, P2 = 18, P3 = 19, SPARE = 25, AN = 34, CS = 26, MO = 23, CK = 27, SD = 21, SC = 22;
 #else
 const uint8_t CHOICE[] = { 15, 16, 17, 18 }, P1 = 4, P2 = 5, P3 = 7, SPARE = 6, AN = 1, CS = 10, MO = 11, CK = 12, SD = 8, SC = 9;
 #endif

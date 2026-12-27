@@ -704,6 +704,12 @@ impl Mcu {
         each!(self, host => host.mcu.reads_asked(outputs))
     }
 
+    /// Whether its ROM and its bootloader run for longer than a pin may float before
+    /// `chip.floating_input` names it. An ESP32 starts its program about 99 ms after power-on.
+    pub(crate) fn boots_long(&self) -> bool {
+        matches!(self, Mcu::Esp32(_))
+    }
+
     /// Whether it has a radio, which makes it a station on the air.
     pub(crate) fn radio(&self) -> bool {
         each!(self, host => host.mcu.radio())
