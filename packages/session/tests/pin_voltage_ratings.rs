@@ -277,6 +277,12 @@ fn an_oled_on_a_5v_i2c_bus_warns_and_keeps_drawing() {
         pins.contains(&"oled.SCL".to_string()) && pins.contains(&"oled.SDA".to_string()),
         "{snap_text}\n{diagnostics:#?}"
     );
+    // The rail the pull-ups lift while the display sleeps says what every margin warning says.
+    let lifted = diagnostics.iter().find(|d| d["data"]["pulled_up"] == true);
+    let lifted = lifted.unwrap_or_else(|| panic!("no lifted rail: {diagnostics:#?}"));
+    for part in ["fix", "odds", "first_sign"] {
+        assert!(lifted["margin"][part].is_string(), "{part}: {lifted:#?}");
+    }
     for pin in ["oled.SCL", "oled.SDA"] {
         let d = diagnostics
             .iter()

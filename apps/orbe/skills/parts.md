@@ -2,7 +2,9 @@
 
 Load this to make a part orbe does not have, or to change one. Tell the user first which behaviour of it orbe will check and which it will not.
 
-## Pick the smallest kind of part
+## Pick the kind that shows what the project depends on
+
+A behaviour the part leaves out is one no test can check.
 
 1. The same kind of part with other values. Run `orbe part copy <closest id> <name>` and edit the copy.
 2. A module. Its `parts` are catalog parts, its `wires` join them, and its `pins` name their pins, as below.
@@ -62,7 +64,7 @@ A pin with a lead number needs both files, named by the file's `part`. A part wh
 - `<name>.glb` is in metres. It has one root node with no mesh and only `"rotation": [-0.7071068, 0, 0, 0.7071068]`. Every shape sits under that root, with Z up and the bottom of the body at z = 0. Leads go below it. A piece that moves is a node of its own.
 - `<name>.anchors.json` is `{ "anchors": [{ "lead": 1, "at": [0, 0, -3], "axis": [0, 0, -1], "kind": "leg" }] }`, in mm, with one entry a lead. `at` is the lead's tip, `axis` points out of the part along it, and `kind` is `leg`, `pad` or `socket`. Wires and holes use this file, not the GLB.
 
-Copy both from a catalog part in the same package. If there is none, make boxes and cylinders at the sheet's sizes, or convert the maker's STEP file.
+Aim for a model the user recognises as the part in their hand. Copy both files from a catalog part in the same package. If there is none, convert the maker's 3D file, if its licence allows it. Else look at photos of the real part and draw what you see, at the sheet's sizes. Print the pin names the real part shows, on the side they are on, since a person wires by them.
 
 ## Prove it
 
