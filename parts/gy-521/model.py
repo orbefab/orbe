@@ -27,7 +27,7 @@ from cad import glb, header, ic, mark, paint
 from cad.chip import chip
 from cad.color import plastic, tin
 from cad.geom import box, cyl_z
-from cad.header import PLASTIC, PITCH
+from cad.header import PITCH, PLASTIC
 
 BOARD_W = 21.0  # ProtoSupplies listing, 21 x 16 mm
 BOARD_H = 16.0
@@ -79,7 +79,8 @@ def _pad(x, y, z):
         [bd.Vector(x + d / 2.0 * math.cos(t), y + d / 2.0 * math.sin(t), z) for t in turns]
         for d in (PAD_OD, PIN_HOLE_D)
     )
-    return [bd.Face(bd.Wire.make_polygon([outer[k - 1], outer[k], inner[k], inner[k - 1]], close=True)) for k in range(12)]
+    quads = ([outer[k - 1], outer[k], inner[k], inner[k - 1]] for k in range(12))
+    return [bd.Face(bd.Wire.make_polygon(quad, close=True)) for quad in quads]
 
 
 def _pin_x(lead):
