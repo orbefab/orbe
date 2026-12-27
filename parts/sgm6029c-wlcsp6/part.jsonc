@@ -30,7 +30,7 @@
       "power": null, // the stand-in's heat is not the buck's
       "input_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022", "at": "Absolute Maximum Ratings, VIN voltage -0.3 V to 6 V", "basis": "absolute_max" } } },
       "input_max": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022", "at": "Recommended Operating Conditions, input voltage range 1.95 V to 5.5 V", "basis": "max" } } },
-      "reverse_voltage": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022", "at": "Absolute Maximum Ratings, SW voltage -0.3 V to VIN + 0.3 V, and the inductor holds the output at SW", "basis": "absolute_max" } } },
+      "reverse_voltage": null, // the sheet gives no most for the output over the input: its VIN + 0.3 V is for SW, where the diode above holds it, and the output's own pin takes 5 V
     },
     "pins": { "in": "IN", "out": "OUT", "gnd": "GND" },
   },

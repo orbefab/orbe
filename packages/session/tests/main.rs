@@ -38,6 +38,7 @@ mod touch;
 mod two_boards;
 mod undriven_gate;
 mod viewer;
+mod xiao_supply;
 
 /// A file with no `mod` line above would never run.
 #[test]
