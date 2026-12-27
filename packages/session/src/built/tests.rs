@@ -915,6 +915,54 @@ fn a_press_slides_its_node_by_the_joint_s_range_while_its_switch_is_closed() {
 }
 
 #[test]
+fn a_joint_that_slides_by_a_param_carries_its_whole_way_and_the_live_channel() {
+    let slid = |min: f64, max: f64| {
+        let mut switch = part("button.glb");
+        switch.joints.insert(
+            "knob".into(),
+            Joint {
+                slide: Some([1.0, 0.0, 0.0]),
+                turn: None,
+                ..turn("plunger", [0.0; 3], 2.0, "position", min, max)
+            },
+        );
+        Scene::new(vec![
+            inst("sw1", "sw", json!({ "position": 1 })),
+            inst("sw2", "sw", json!({ "position": 3 })),
+        ])
+        .part("sw", switch)
+        .model("button.glb", body(&["plunger"]))
+        .param("@sw2.position", 3.0, None)
+        .build()
+    };
+    let built = slid(1.0, 3.0);
+    assert!(built.errors.is_empty(), "{:?}", built.errors);
+    assert!(built.turns.is_empty() && built.slides.is_empty());
+    let at: Vec<_> = (built.sliders.iter())
+        .map(|s| {
+            (
+                s.instance,
+                s.node.as_str(),
+                s.channel,
+                s.value,
+                s.min,
+                s.max,
+            )
+        })
+        .collect();
+    assert_eq!(
+        at,
+        [
+            (0, "plunger", -1, 1.0, 1.0, 3.0),
+            (1, "plunger", 0, 3.0, 1.0, 3.0)
+        ]
+    );
+    // In the body's frame, which is in m.
+    close(built.sliders[1].delta, [0.002, 0.0, 0.0], 1e-12);
+    assert!(slid(1.0, 1.0).sliders.is_empty());
+}
+
+#[test]
 fn a_press_on_a_joint_that_does_not_slide_is_an_error_on_that_part() {
     let mut pot = part("pot.glb");
     pot.joints.insert(

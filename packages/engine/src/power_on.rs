@@ -55,7 +55,12 @@ fn held(cap: &Capacitor, solution: &Solution) -> f64 {
 fn blocks(netlist: &Netlist) -> bool {
     netlist.parts().any(|(_, part)| match &part.model {
         Model::Switch(switch) => *switch.schedule.before(Time::ZERO) == Contact::Open,
-        Model::Npn(_) | Model::Pnp(_) | Model::Nmos(_) | Model::Pmos(_) | Model::Relay(_) => true,
+        Model::Npn(_)
+        | Model::Pnp(_)
+        | Model::Nmos(_)
+        | Model::Pmos(_)
+        | Model::Relay(_)
+        | Model::ChangeoverSwitch(_) => true,
         _ => false,
     })
 }

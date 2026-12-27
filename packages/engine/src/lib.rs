@@ -36,6 +36,7 @@ mod newton;
 mod observe;
 mod op;
 mod output_stage;
+mod package_diode;
 pub mod passive;
 mod power_on;
 pub mod profile;
@@ -61,7 +62,7 @@ use crate::tran::Rows;
 
 pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;
-pub use inputs::{banded_pins, output_pins};
+pub use inputs::{FLOAT_HOLD_PS, banded_pins, output_pins};
 pub use ratings::{power_refs, rated, rated_quantities};
 pub use session::{
     Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, MqttPublishReject, NetworkReject,

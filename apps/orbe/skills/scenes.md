@@ -128,7 +128,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | `scene.overlap` | Two placed parts overlap. Move one so their bodies clear. |
 | `scene.part_file` | A part's files do not agree. Fix what it names. |
 
-A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `rating.supply_reversed` is a supply pin below ground. Swap its wires. `chip.input_level` is a driven input held between its guaranteed low and high. The part switches at the typical points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
+A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `rating.supply_reversed` is a supply pin below ground. Swap its wires. `chip.input_level` is a driven input held between its guaranteed low and high. The part switches at the typical points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
 
 ## Not simulated
 

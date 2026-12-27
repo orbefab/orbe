@@ -1,0 +1,8 @@
+{
+  "part": "pin-header-1x2",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "pin-1", "also": ["housing-1"], "at": [-1.27, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"},
+    {"lead": 2, "node": "pin-2", "also": ["housing-2"], "at": [1.27, 0.0, -8.0], "axis": [0.0, 0.0, -1.0], "kind": "leg"}
+  ]
+}

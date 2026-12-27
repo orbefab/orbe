@@ -166,6 +166,34 @@ fn a_milky_band_mixes_the_leds_behind_it() {
     golden("milky-band-off", &off);
 }
 
+/// A slide switch's knob stands at the end its param names, and at its own value before a frame.
+/// Its model draws it halfway.
+#[test]
+fn a_slide_switchs_knob_stands_where_its_param_says() {
+    let switch = "slide-switch-ss12d00";
+    let glb = std::fs::read(repo().join(format!("parts/{switch}/{switch}.glb"))).unwrap();
+    let still = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    let drawn = |value: f64, frame: Value| {
+        let ran = Ran {
+            scene: json!({
+                "parts": { "switch": { "model": "switch.glb" } },
+                "built": {
+                    "instances": [{ "path": "sw1", "part": "switch", "matrix": still }],
+                    "sliders": [{ "instance": 0, "node": "knob", "delta": [0.002, 0.0, 0.0], "min": 1, "max": 3, "channel": 0, "value": value }],
+                    "boxes": [{ "min": [-4.25, -3.7, -1.85], "max": [4.25, 6.5, 1.85] }],
+                },
+            }),
+            frame,
+            models: BTreeMap::from([("switch.glb".to_string(), Arc::from(glb.clone()))]),
+        };
+        picture(&ran, &options(View::Front, Labels::None))
+    };
+    let [one, three] = [1.0, 3.0].map(|to| drawn(1.0, json!({ "params": [to] })));
+    let halfway = drawn(2.0, Value::Null);
+    assert!(one != three && one != halfway && three != halfway);
+    assert!(drawn(1.0, Value::Null) == one && drawn(3.0, Value::Null) == three);
+}
+
 #[test]
 fn a_card_is_clear_around_the_part() {
     let ran = run("nano-button-led", &[]);

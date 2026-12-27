@@ -6,7 +6,7 @@
 # blocks/<id>/build/<name>.ino.hex, the path arduino-cli compile --output-dir build writes
 # for that sketch. The clock is 16 MHz unless the sketch directory contains `f_cpu`, one integer of hertz.
 # The runtime's core is compiled into an archive and linked with each sketch, and main() comes
-# from the core. A Block whose board is not nano-board or uno-board is skipped. The runtime's
+# from the core. A Block whose board has no ATmega328P is skipped. The runtime's
 # Wire library is compiled into a second archive, which a sketch that includes Wire.h also links.
 # A sketch that includes EEPROM.h compiles against the runtime's EEPROM library, which is a header.
 # A sketch that includes Servo.h also links the Arduino Servo library, pinned below. A sketch that
@@ -209,9 +209,9 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
     continue
   fi
   firmware=$(dirname "$dir")
-  # A Block on a board other than the Nano or the Uno is not an ATmega328P sketch.
+  # A Block on any other board is not an ATmega328P sketch.
   card=$(dirname "$firmware")/block.jsonc
-  if [[ -f $card ]] && ! grep -Eq '"board": "(nano|uno)-board"' "$card"; then
+  if [[ -f $card ]] && ! grep -Eq '"board": "(nano|pro-mini|uno)-board"' "$card"; then
     continue
   fi
   library=()

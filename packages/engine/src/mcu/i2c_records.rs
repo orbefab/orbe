@@ -28,9 +28,17 @@
 //! while the rail its regulator's input can give, as solved now, puts the line over the master's
 //! own threshold. An ATmega328P and an ESP32 read the line high only then, and an ATmega328P that
 //! waits for `SCL` holds `SDA` as it does on its edges. A target reads its supply as solved, as
-//! ever. An ESP32-S3 takes no such form, so on its records bus the pull-ups alone still power a
-//! module whose switch is open. Its bus keeps its edges where nothing is wired to the regulator's
-//! input, since no run can feed that module.
+//! ever.
+//!
+//! An ESP32-S3 gets each bus's form as a watch of its own. While it is at or below 0 the port
+//! moves that bus's pads, as a bus on its edges does, so its lows load the rail and it reads the
+//! line that is left. A transfer that began with a supply does so from its next `SCL` fall. Its
+//! last record says where in its byte it is, and a target still up takes the rest on its pins. One
+//! that began without stays on the pads up to its STOP. The form reads the regulator's input,
+//! since the rail behind it can't tell. No low loads the rail while the bus runs as records, so a
+//! capacitor there would never run down. The ESP32-S3 also reads each target's supplies and
+//! address pin, since a target that loses its own supply forgets the byte it was in and lets go of
+//! `SDA`.
 //!
 //! A regulator gives current and takes none back, so its rail is fixed only while something draws
 //! what the lines push into it. An ATmega328P's own pull-ups to 5 V push into a 3.3 V module's
@@ -56,6 +64,7 @@
 //! the pads. Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only
 //! while its hardware runs it.
 
+use orbe_espressif::s3::{I2cTargetWatches, I2cWatches};
 use orbe_mcu::I2cHold;
 
 use super::Mcu;
@@ -65,7 +74,7 @@ use crate::active::{Chip, Core, I2cTake, Output, Supply};
 use crate::mna::Node;
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
-use crate::watch::Signal;
+use crate::watch::{Signal, Watch};
 
 /// The hold every bus that runs as records takes: an SCL low longer than a target's data hold.
 pub(crate) const HOLD: I2cHold = I2cHold {
@@ -138,28 +147,57 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             _ => continue,
         };
         let s3 = matches!(chip.core, Core::Mcu(Mcu::Esp32s3(_)));
+        let first = chip.watches.len();
+        let mut added = Vec::new();
+        let mut watches = Vec::new();
         let mut armed = Vec::new();
-        let mut feeds = Vec::new();
+        let mut gates = Vec::new();
         let mut lows = [None; 2];
         for (scl, sda) in buses {
             let Some(lanes) = bus_qualifies(netlist, &lines, actives, k, [scl, sda]) else {
                 continue;
             };
+            armed.push((scl, sda));
             lows = [lanes[0].low, lanes[1].low];
-            let mut fed = lanes.into_iter().filter_map(|lane| lane.feed);
+            let mut fed = (lanes.iter())
+                .filter_map(|lane| lane.feed.as_ref())
+                .filter_map(|feed| feed.lifts(chip));
             if !s3 {
-                feeds.extend(fed);
-            } else if fed.any(|feed| unwired(netlist, feed.input)) {
+                gates.extend(fed);
                 continue;
             }
-            armed.push((scl, sda));
+            // An ESP32-S3 reads what it needs of each bus after its own watches.
+            let mut add = |watch: Watch| {
+                added.push(watch);
+                first + added.len() - 1
+            };
+            let nets = [scl, sda].map(|o| chip.outputs[o].pin);
+            watches.push(I2cWatches {
+                fed: fed.next().map(|(_, form)| {
+                    let gate = Some(fed.map(|(_, form)| form).collect());
+                    let form = Watch::comparator(form);
+                    add(Watch { gate, ..form })
+                }),
+                targets: (actives.iter())
+                    .filter(|t| (t.takes.i2c).is_some_and(|take| [take.scl, take.sda] == nets))
+                    .filter_map(|target| Some((target, target.core.i2c_bus()?)))
+                    .map(|(target, bus)| {
+                        let mut add = |&watch: &usize| add(target.watches[watch].clone());
+                        I2cTargetWatches {
+                            address: bus.address,
+                            address_high: bus.address_high.as_ref().map(&mut add),
+                            power: bus.power.iter().map(add).collect(),
+                        }
+                    })
+                    .collect(),
+            });
         }
         if armed.is_empty() {
             continue;
         }
         let chip = &mut actives[k];
-        let fed: Vec<(usize, Signal)> = feeds.iter().filter_map(|f| f.lifts(chip)).collect();
-        for (watch, signal) in fed {
+        chip.watches.append(&mut added);
+        for (watch, signal) in gates {
             (chip.watches[watch].gate.get_or_insert_default()).push(signal);
         }
         match &mut chip.core {
@@ -173,7 +211,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                 }
             }
             Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD),
-            Core::Mcu(Mcu::Esp32s3(host)) => host.mcu.hold_i2c(&armed, HOLD),
+            Core::Mcu(Mcu::Esp32s3(host)) => host.mcu.hold_i2c(&armed, HOLD, first, watches),
             _ => unreachable!("only a master has an I2C bus"),
         }
         chip.sends = true;
@@ -240,8 +278,9 @@ struct Feed {
 impl Feed {
     /// `chip`'s watch of the line, and a form that is above 0 while the line would rise past the
     /// watch's threshold with its rail at what the regulator's input gives, however high the
-    /// pull-ups alone hold it. A regulator passes no current back, so its input tells what feeds
-    /// it.
+    /// pull-ups alone hold it. Its input tells what feeds it. Back through the regulator's own
+    /// diode the rail lifts an unfed input too, but only to a diode drop under itself, and
+    /// `drop` comes off that again.
     fn lifts(&self, chip: &Chip) -> Option<(usize, Signal)> {
         let line = Node::from(self.line);
         let on = |&(node, _): &(Node, f64)| node == line;
@@ -283,17 +322,6 @@ fn sole_feed(netlist: &Netlist, actives: &[Chip], rail: NetId) -> Option<(NetId,
         }
     }
     feed
-}
-
-/// Whether nothing but regulators' inputs and capacitors sit on `net`, so no run can feed it.
-fn unwired(netlist: &Netlist, net: NetId) -> bool {
-    (netlist.parts())
-        .filter(|(_, part)| part.model.pins().contains(&net))
-        .all(|(_, part)| match &part.model {
-            Model::LinearRegulator(reg) => reg.pins[1] != net,
-            Model::Capacitor(_) => true,
-            _ => false,
-        })
 }
 
 /// Whether master `actives[k]`'s bus on its outputs `[scl, sda]` qualifies to run as records.

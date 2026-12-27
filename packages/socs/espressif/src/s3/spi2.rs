@@ -640,10 +640,15 @@ impl Spi {
         self.reg(DMA_INT_RAW) & self.reg(DMA_INT_ENA) != 0
     }
 
+    /// The end of the transfer that runs, which latches its interrupt enabled or not.
+    pub(crate) fn done(&self) -> Option<Tick> {
+        self.done_at
+    }
+
     /// The tick the interrupt line rises with no access, when a running transfer's end will
     /// raise it.
     pub(crate) fn next_event(&self) -> Option<Tick> {
-        self.done_at
+        self.done()
             .filter(|_| self.reg(DMA_INT_ENA) & TRANS_DONE != 0)
     }
 

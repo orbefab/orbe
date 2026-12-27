@@ -100,21 +100,6 @@ pub(crate) fn react(levels: &[bool]) -> State {
     State { contact }
 }
 
-/// Ampere from `com` into `no` and into `nc`, whose contact sits `volts` under `com`, as
-/// [`stamp`] stamps each. The open one passes only its leakage.
-pub(crate) fn contact_current(relay: &Relay, state: State, pin: usize, volts: f64) -> f64 {
-    let closed = match state.contact {
-        Contact::Closed => Relay::NO,
-        Contact::Open => Relay::NC,
-    };
-    let resistance = if pin == closed {
-        &relay.on_resistance
-    } else {
-        &relay.off_resistance
-    };
-    volts / resistance.si.get()
-}
-
 pub(crate) fn levels(state: State) -> [Level; 1] {
     [Level::from_bool(state.contact == Contact::Closed)]
 }

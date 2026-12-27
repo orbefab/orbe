@@ -60,6 +60,8 @@ pub struct Bridge {
     strong_pull_up: Vec<bool>,
     /// The levels it last took, in watch order. Empty before the power-on input.
     levels: Vec<bool>,
+    /// The watches the host added for each armed I2C bus, from this index on.
+    i2c_watches: (usize, Vec<I2cWatches>),
     /// Completed serial frames from before a `CHIP_PU` reset that `deliver` has not drained yet.
     archived_frames: VecDeque<Frame>,
     /// Notes recorded before a `CHIP_PU` reset.
@@ -92,6 +94,32 @@ pub struct Bridge {
 /// tick about 9 ms after the reset.
 const START_UP: u64 = 20_000_000_000;
 
+/// The watches the host adds after the chip's own for one I2C bus it armed, by their index.
+#[derive(Clone, Debug, Default)]
+pub struct I2cWatches {
+    /// High while something feeds the regulator that feeds the bus's pull-ups, when one does.
+    pub fed: Option<usize>,
+    pub targets: Vec<I2cTargetWatches>,
+}
+
+/// The watches of one target on an armed bus.
+#[derive(Clone, Debug)]
+pub struct I2cTargetWatches {
+    /// Its address, and the watch of the pin that adds 1 to it while high.
+    pub address: u8,
+    pub address_high: Option<usize>,
+    /// Its supplies, all high while it is on.
+    pub power: Vec<usize>,
+}
+
+impl I2cTargetWatches {
+    /// The address it answers on `levels`, while it is on.
+    fn answers(&self, levels: &[bool]) -> Option<u8> {
+        let on = self.power.iter().all(|&watch| levels[watch]);
+        on.then(|| self.address + u8::from(self.address_high.is_some_and(|watch| levels[watch])))
+    }
+}
+
 impl Clone for Bridge {
     fn clone(&self) -> Self {
         Bridge {
@@ -103,6 +131,7 @@ impl Clone for Bridge {
             pulled_down: self.pulled_down.clone(),
             strong_pull_up: self.strong_pull_up.clone(),
             levels: self.levels.clone(),
+            i2c_watches: self.i2c_watches.clone(),
             archived_frames: self.archived_frames.clone(),
             archived_notes: self.archived_notes.clone(),
             fault: self.fault,
@@ -129,6 +158,7 @@ impl Clone for Bridge {
             pulled_down,
             strong_pull_up,
             levels,
+            i2c_watches,
             archived_frames,
             archived_notes,
             fault,
@@ -151,6 +181,7 @@ impl Clone for Bridge {
         pulled_down.clone_from(&source.pulled_down);
         strong_pull_up.clone_from(&source.strong_pull_up);
         levels.clone_from(&source.levels);
+        i2c_watches.clone_from(&source.i2c_watches);
         archived_frames.clone_from(&source.archived_frames);
         archived_notes.clone_from(&source.archived_notes);
         *fault = source.fault;
@@ -239,6 +270,7 @@ impl Bridge {
             strong_pull_up: vec![false; gpios.len()],
             gpios,
             levels: Vec::new(),
+            i2c_watches: (usize::MAX, Vec::new()),
             archived_frames: VecDeque::new(),
             archived_notes: Vec::new(),
             fault: None,
@@ -537,13 +569,21 @@ impl Bridge {
     }
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
-    /// as records, held to `hold`, as [`Esp32s3::hold_i2c`] says.
-    pub fn hold_i2c(&mut self, buses: &[(usize, usize)], hold: mcu::I2cHold) {
+    /// as records, held to `hold`, as [`Esp32s3::hold_i2c`] says, with the watches of each in
+    /// `watches`, from index `first` on.
+    pub fn hold_i2c(
+        &mut self,
+        buses: &[(usize, usize)],
+        hold: mcu::I2cHold,
+        first: usize,
+        watches: Vec<I2cWatches>,
+    ) {
         let pads = buses
             .iter()
             .map(|&(scl, sda)| (self.gpios[scl], self.gpios[sda]))
             .collect();
         self.chip.hold_i2c(pads, hold);
+        self.i2c_watches = (first, watches);
     }
 
     /// The `SCL` and `SDA` outputs of each bus [`Bridge::hold_i2c`] armed.
@@ -836,14 +876,16 @@ impl Mcu for Bridge {
     /// Its GPIOs' levels, in watch order, followed by the optional supply watch (high once
     /// `VCC - GND` reaches [`OPERATING_SUPPLY_MIN_V`](super::OPERATING_SUPPLY_MIN_V), low at or
     /// below [`MIN_SUPPLY_V`](super::MIN_SUPPLY_V)) and optional `CHIP_PU` watch (high above
-    /// `0.75 * VDD`, low below `0.25 * VDD`).
+    /// `0.75 * VDD`, low below `0.25 * VDD`), then the [`I2cWatches`].
     fn input(&mut self, at: Time, levels: &[bool]) {
+        let own = levels.len().min(self.i2c_watches.0);
         debug_assert!(
-            levels.len() >= self.gpios.len() && levels.len() <= self.gpios.len() + 2,
+            own >= self.gpios.len() && own <= self.gpios.len() + 2,
             "expected one watch per GPIO plus optional supply and CHIP_PU watches"
         );
-        let powered = levels.get(self.gpios.len()).copied().unwrap_or(true);
-        let chip_pu = levels.get(self.gpios.len() + 1).copied().unwrap_or(true);
+        let own = &levels[..own];
+        let powered = own.get(self.gpios.len()).copied().unwrap_or(true);
+        let chip_pu = own.get(self.gpios.len() + 1).copied().unwrap_or(true);
         let gpio_levels = &levels[..self.gpios.len()];
         match (self.power, powered, chip_pu) {
             (Power::Init, true, true) => {
@@ -972,6 +1014,21 @@ impl Mcu for Bridge {
             (Power::Restarted { .. }, _, _) => {}
         }
         self.hold_load(at);
+        for (k, watches) in self.i2c_watches.1.iter().enumerate() {
+            let pads = self.chip.i2c_armed()[k];
+            (self.chip).feed_i2c(pads, watches.fed.is_none_or(|watch| levels[watch]));
+            if self.levels.is_empty() || !matches!(self.power, Power::On { .. }) {
+                continue;
+            }
+            for target in &watches.targets {
+                if let Some(address) = target.answers(&self.levels)
+                    && target.answers(levels).is_none()
+                    && !(watches.targets.iter()).any(|t| t.answers(levels) == Some(address))
+                {
+                    (self.chip).lose_i2c_target(self.to_tick(at), pads, address);
+                }
+            }
+        }
         self.levels = levels.to_vec();
     }
 

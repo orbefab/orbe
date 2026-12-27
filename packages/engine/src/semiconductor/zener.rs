@@ -459,8 +459,8 @@ impl Kind for Zener {
         Unknowns {
             internal_nodes: 2,
             bare_internal: true,
-            branches: 0,
             junctions: 2,
+            ..Unknowns::default()
         }
     }
     fn charges(&self) -> Vec<OwnedCapacitor> {

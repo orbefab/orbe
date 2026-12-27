@@ -1,4 +1,4 @@
-import { Color, MeshStandardMaterial } from "three";
+import { Color, MeshStandardMaterial, Object3D, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import type { DrawnScene } from "./draw";
 import { changes, poseFrame } from "./pose";
@@ -13,6 +13,7 @@ function scene(): DrawnScene {
     glows: [{ by: { kind: "current", channel: 0, full: FULL_A }, material, base: new Color(1, 0, 0) }],
     screens: [{ materials: [], channel: 0, shown: undefined, texture: undefined }],
     slides: [],
+    sliders: [],
     turns: [],
     diffused: [],
   } as unknown as DrawnScene;
@@ -115,5 +116,23 @@ describe("changes", () => {
       }
     }
     expect(built.glows[0]?.material.emissiveIntensity).toBe(0);
+  });
+});
+
+describe("poseFrame", () => {
+  it("puts a slide switch's knob at the end its param names, and a move asks for a draw", () => {
+    const node = new Object3D();
+    const knob = { node, rest: new Vector3(5, 0, 0), delta: new Vector3(2, 0, 0), channel: 0, min: 1, max: 3, value: 1 };
+    const built = { ...scene(), sliders: [knob] } as unknown as DrawnScene;
+    const x = (live: FrameMessage | null) => {
+      poseFrame(built, live, [], []);
+      return node.position.x;
+    };
+    expect(x(null)).toBe(4);
+    const one = { ...FRAME, params: [1] };
+    const three = { ...FRAME, params: [3] };
+    expect(x(one)).toBe(4);
+    expect(changes(built, one, three, [0.005], [])).toBe(true);
+    expect(x(three)).toBe(6);
   });
 });

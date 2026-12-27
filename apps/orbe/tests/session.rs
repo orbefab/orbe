@@ -2201,6 +2201,49 @@ fn no_session(name: &str) -> String {
     )
 }
 
+/// A refused `open` names the scene the next command still reaches, once, and says nothing when
+/// none is open.
+#[test]
+fn a_failed_open_names_the_scene_still_open() {
+    let dir = project("open\n");
+    let scene = fs::read_to_string(dir.path().join("scene.jsonc")).unwrap();
+    let broken = scene.replace("\"led-5mm\"", "\"led-9mm\"");
+    assert_ne!(scene, broken);
+    fs::write(dir.path().join("b.jsonc"), &broken).unwrap();
+    let runtime = Runtime::new();
+    let refused = |args: &[&str]| {
+        let run = runtime.orbe(dir.path(), args);
+        assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        run
+    };
+    let said = "still open";
+
+    let run = refused(&["open", "b.jsonc"]);
+    assert!(!run.stdout.contains(said), "{}", run.stdout);
+
+    runtime.orbe(dir.path(), &["open"]).ok();
+    let note = "`scene.jsonc` is still open as before";
+    let run = refused(&["open", "b.jsonc"]);
+    assert_eq!(run.stdout.lines().last(), Some(note), "{}", run.stdout);
+    assert_eq!(run.stdout.matches(said).count(), 1, "{}", run.stdout);
+    let run = refused(&["open", "b.jsonc", "--json"]);
+    let hint = run.json()["error"]["hint"].as_str().unwrap().to_string();
+    assert!(hint.ends_with(&format!("; {note}")), "{hint}");
+    assert_eq!(run.stdout.matches(said).count(), 1, "{}", run.stdout);
+    // A scene that is not there, and the open scene itself once an edit breaks it.
+    let run = refused(&["open", "gone.jsonc"]);
+    assert_eq!(run.stdout.lines().last(), Some(note), "{}", run.stdout);
+    fs::write(dir.path().join("scene.jsonc"), &broken).unwrap();
+    let run = refused(&["open"]);
+    assert_eq!(run.stdout.lines().last(), Some(note), "{}", run.stdout);
+
+    let run = runtime.orbe(dir.path(), &["step", "1ms"]).ok();
+    assert!(!run.stdout.contains(said), "{}", run.stdout);
+    runtime.orbe(dir.path(), &["close"]).ok();
+    let run = refused(&["open"]);
+    assert!(!run.stdout.contains(said), "{}", run.stdout);
+}
+
 #[test]
 fn a_failed_open_leaves_no_socket_for_the_next_command() {
     let dir = project("open\n");

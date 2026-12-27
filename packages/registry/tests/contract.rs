@@ -364,6 +364,7 @@ const HIDDEN: &[&str] = &[
     "lesd5d5-sod523",
     "lmv358-msop8",
     "lp2985-sot23-5",
+    "mic5205-sot23-5",
     "mpu6050",
     "max7219-8x8",
     "npn-l8050-sot23",
@@ -742,7 +743,7 @@ fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build(regis
         .collect();
     for direct in [
         "nano-board@0.3.6",
-        "usb-cable-mini-b@0.1.2",
+        "usb-cable-mini-b@0.1.3",
         "tactile-switch-6mm@0.2.3",
         "resistor-axial@0.2.3",
         "led-5mm@0.3.4",
