@@ -305,6 +305,7 @@ impl Kind for OpAmp {
             bare_internal: true,
             branches: 2,
             junctions: 2,
+            ..Unknowns::default()
         }
     }
     fn charges(&self) -> Vec<OwnedCapacitor> {

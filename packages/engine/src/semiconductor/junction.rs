@@ -766,8 +766,8 @@ impl Kind for Junction {
         Unknowns {
             internal_nodes: 1,
             bare_internal: true,
-            branches: 0,
             junctions: 1,
+            ..Unknowns::default()
         }
     }
     fn charges(&self) -> Vec<OwnedCapacitor> {

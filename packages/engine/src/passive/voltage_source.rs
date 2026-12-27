@@ -16,7 +16,7 @@ use crate::netlist::json::{
 use crate::netlist::{
     Conduction, Kind, LevelField, NetId, Schedule, Serial, SerialField, Value, Waveform,
 };
-use crate::newton::{Side, current_settled};
+use crate::newton::{RELTOL, Side, VNTOL, current_settled};
 
 use super::Capacitor;
 use super::capacitor::stamp_capacitor;
@@ -50,14 +50,14 @@ pub struct VoltageSource {
 impl VoltageSource {
     pub const PINS: [&'static str; 2] = ["p", "n"];
 
-    /// The source's own branch, after its capacitors'. It carries all of `i`.
-    fn branch(&self) -> usize {
+    /// The branch whose current the limit holds, after the capacitors'.
+    fn limit_branch(&self) -> usize {
         usize::from(self.output_capacitor.is_some()) + usize::from(self.limit_capacitance.is_some())
     }
 
-    /// The branch whose current the limit holds, beside `limit_capacitance` if there is one.
-    fn limit_branch(&self) -> usize {
-        self.branch() + usize::from(self.limit_capacitance.is_some())
+    /// The branch that carries all of `i`: the limit's and what `limit_capacitance` takes.
+    fn branch(&self) -> usize {
+        self.limit_branch() + usize::from(self.limit_capacitance.is_some())
     }
 
     /// `limit_capacitance`, from the node between the source and its limit to `n`. It reads 0 V
@@ -223,8 +223,9 @@ impl Kind for VoltageSource {
     }
     fn unknowns(&self) -> Unknowns {
         Unknowns {
-            internal_nodes: self.branch(),
-            branches: 1 + self.limit_branch(),
+            internal_nodes: self.limit_branch(),
+            branches: 1 + self.branch(),
+            shared: usize::from(self.limit_capacitance.is_some()),
             ..Unknowns::default()
         }
     }
@@ -269,10 +270,19 @@ impl Kind for VoltageSource {
         self.current_limit.is_some()
     }
     fn initial(&self, _out: &mut [f64]) {}
-    /// A step whose current crossed the limit's knee left the line it was solved on, and the check
-    /// of how far the current moved sees that.
-    fn update(&self, _probe: &Probe<'_>, _prior: &[f64], _next: &mut [f64]) -> Update {
-        Update::default()
+    /// A step whose current crossed the limit's knee left the line it was solved on. The check of
+    /// how far the current moved sees that, but for a current shared with `limit_capacitance`,
+    /// whose law is checked here.
+    fn update(&self, probe: &Probe<'_>, _prior: &[f64], _next: &mut [f64]) -> Update {
+        let Some(lag) = self.lag() else {
+            return Update::default();
+        };
+        let volts = probe.internal(lag.k) - probe.v(self.pins[1]);
+        let (rise, _) = self.rise(probe.branch(self.limit_branch()));
+        Update {
+            limited: false,
+            mismatch: (volts - rise).abs() / (RELTOL * volts.abs().max(rise.abs()) + VNTOL),
+        }
     }
     fn stamp_settled(
         &self,
