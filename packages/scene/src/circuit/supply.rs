@@ -47,10 +47,12 @@ impl Circuit<'_> {
             .collect();
         let pin_root: Vec<usize> = (0..self.pins.len()).map(|key| self.find(key)).collect();
         let root_of = |net| roots.get(engine.net_name(net).as_str()).copied();
-        let ground_root = engine
-            .nets()
-            .find(|(id, _)| id.is_ground())
-            .and_then(|(id, _)| root_of(id));
+        // Each circuit's ground, all on one net of the engine's.
+        let ground = (engine.nets()).find_map(|(id, name)| id.is_ground().then(|| name.as_str()));
+        let grounds: Vec<usize> = (nets.iter())
+            .filter(|(_, name)| Some(name.as_str()) == ground)
+            .map(|(root, _)| *root)
+            .collect();
         // The pins of `owner` on the net `root`, by name.
         let pins_on = |owner: usize, root: usize| -> Vec<&str> {
             let mut names: Vec<&str> = (0..self.pins.len())
@@ -114,7 +116,7 @@ impl Circuit<'_> {
             }
 
             // A supply pin shorted to ground is no place for the battery's -.
-            let ground = ground_root.and_then(|root| {
+            let ground = grounds.iter().find_map(|&root| {
                 let on = pins_on(top, root);
                 on.iter()
                     .find(|pin| !chip.pins.contains(pin))
