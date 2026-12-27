@@ -928,9 +928,9 @@ mod tests {
     fn ctx<'a>(
         pins: &'a mut VecDeque<crate::PinReport>,
         pending: &'a mut Vec<crate::PinReport>,
-        overflow: &'a mut u64,
+        [overflow, frames]: &'a mut [u64; 2],
     ) -> Ctx<'a> {
-        Ctx::new(pins, pending, overflow, &Epochs::START)
+        Ctx::new(pins, pending, overflow, frames, &Epochs::START)
     }
 
     #[test]
@@ -938,7 +938,7 @@ mod tests {
         let mut mux = PinMux::new();
         let mut pins = VecDeque::new();
         let mut pending = Vec::new();
-        let mut overflow = 0u64;
+        let mut overflow = [0; 2];
         let mut ctx = ctx(&mut pins, &mut pending, &mut overflow);
         mux.drive(5, Level::High, &mut ctx, 3, false);
         let edges = mux.take_edges();
