@@ -59,6 +59,48 @@ A pin on two or more legs goes in by its lowest lead, and `orbe part` lists each
 
 A lead in the channel, off the board, between holes or in a taken hole is an error. A hole holds one lead or one wire end. The hint names a fit, or the free holes in that strip. Two pins of one part in one strip warn `scene.shorted`.
 
+This is the core example on a breadboard.
+
+```jsonc breadboard.jsonc
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "btn1": { "type": "tactile-switch-6mm" },
+    "r2": { "type": "resistor-axial", "resistance": "10k" },
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } }, // D2 lands in j11, 5V in a12, GND in a14
+    "usb": { "mate": "nano.usb" },
+    "btn1": { "on": { "a": "bb.f22" }, "rotate": [0, 0, 90] }, // a's lead 1 in f22, its lead 2 in e22; b in f20 and e20
+    "r2": { "on": { "a": "bb.b22" }, "rotate": [0, 0, -90] }, // b lands in X22, the - rail
+    "r1": { "on": { "a": "bb.d25" } }, // b lands in d29
+    "led1": { "on": { "anode": "bb.c29" } }, // cathode lands in c30
+  },
+  "wires": [
+    ["bb.a12", "bb.W11"], // 5V to the + rail
+    ["bb.a14", "bb.X14"], // GND to the - rail
+    ["bb.a20", "bb.W20"], // btn1.b to 5V
+    ["bb.j11", "bb.j22"], // D2 to btn1.a
+    ["bb.c1", "bb.c25"], // D13 to r1.a
+    ["bb.a30", "bb.X29"], // led1.cathode to GND
+  ],
+}
+```
+
+```console
+$ orbe add breadboard-400
+...
+$ orbe check breadboard.jsonc
+breadboard.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, ground GND
+...
+```
+
 ## Ratings
 
 `orbe part <id>` prints each rating and whether it is a peak or a filtered mean or RMS, and `orbe part <id> --sources` adds what each rests on. A peak warns on any sample over it. A sustained rating warns when its RMS or mean filter passes it. A load switched on far over a sustained rating is listed at once as over now, with how long it may hold. Over now uses a 2 ms average, so a PWM load under the rating on average stays quiet. `--json` marks it `data.now`. A lasting warning ends with how long it lasted. `expect no diagnostics` fails on any of them.
@@ -71,10 +113,23 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 
 ## Warnings
 
-`orbe check` prints each `warning[<code>]` with a `hint:`, after the errors. Warnings never fail it. `scene.no_supply` is a chip that runs firmware and has no supply. The chip stays off. `scene.shorted`, `scene.led_no_resistor` and an open supply or ground pin's `scene.unconnected` fail a test as build problems, and `scene.no_model` is an orbe limit. `orbe open` and `orbe get` list these with `net.floating` and `scene.no_supply`, and `expect warning` finds them. A part with no wire, a small part's open pin, and a supply or ground pin orbe finds no way from warn `scene.unconnected` too, and fail no test.
+`orbe check` prints each `warning[<code>]` with a `hint:`, after the errors. Warnings never fail it. `scene.no_supply` is a chip that runs firmware and has no supply. The chip stays off. `scene.shorted`, `scene.led_no_resistor` and an open supply or ground pin's `scene.unconnected` fail a test as build problems, and `scene.no_model` is an orbe limit. `orbe open` and `orbe get` list these with `net.floating` and `scene.no_supply`, and `expect warning` finds them.
+
+| Code | What it means, and what to do |
+| --- | --- |
+| `scene.led_no_resistor` | An LED joins two driven nets with no series resistor. Put one in series. |
+| `scene.no_model` | A part has no engine model and no `"joins_only": true`. Use one with a model, or tell the user. |
+| `scene.unconnected` | A part's supply or ground pin has no wire, or its rail no source, or one signal joins two circuits with no ground wire. Wire it. When a test does not fail on it, orbe found no way to one, a part has no wire, or a small part an open pin. |
+| `net.floating` | A net has no DC path to ground. Fix it when a part reads that net. |
+| `scene.unplaced` | A part has no `layout`, or `at` puts a leg in a hole it does not join. Seat it with `on`. |
+| `scene.shorted` | Two pins of one part share a strip. Turn the part a quarter turn. |
+| `scene.covered_hole` | A body covers the hole of a wire end or lead, or a wire names a leg in its hole. Use a free hole in that strip. |
+| `scene.idle_wire` | A wire joins what a strip already joins. Leave it out. |
+| `scene.overlap` | Two placed parts overlap. Move one so their bodies clear. |
+| `scene.part_file` | A part's files do not agree. Fix what it names. |
 
 A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `rating.supply_reversed` is a supply pin below ground. Swap its wires. `chip.input_level` is a driven input held between its guaranteed low and high. The part switches at the typical points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
 
 ## Not simulated
 
-`orbe part <id>` lists what a part leaves out, and for a module or a board also what each part inside it leaves out, under that part's ref, such as `mod.u1` for a chip inside a module. A wire to a pin the engine does not simulate is `error[not_simulated]`, and the message says why. When the real board keeps that pin for itself, as for its memory, wire another. Otherwise it is orbe's limit, not a fault it found in the build, so ask before you move the wire. orbe also leaves out USB, serial into the chip, the chip's clamp diodes, a switch's force and travel, and part tolerances.
+`orbe part <id>` lists what a part leaves out, and for a module or a board also what each part inside it leaves out, under that part's ref, such as `mod.u1` for a chip inside a module. A wire to a pin the engine does not simulate is `error[not_simulated]`, and the message says why. Wire another pin. orbe also leaves out USB, serial into the chip, the chip's clamp diodes, a switch's force and travel, and part tolerances.
