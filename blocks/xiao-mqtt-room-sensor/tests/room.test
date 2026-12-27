@@ -1,0 +1,25 @@
+# The XIAO joins the Wi-Fi, reports the room once it reaches the broker, and again every 5 s.
+open
+step --until network.mqtt room/pressure 1013.2 --timeout 15s
+expect network contains "mqtt xiao connected as xiao-room-sensor"
+expect serial contains "room/temperature 21.5"
+expect serial contains "room/humidity 45.0"
+expect @xiao.3V3 > 3.2V
+expect @env.VCC > 3.2V
+# The yellow LED blinks with each report.
+step 30ms
+expect @xiao.led dim
+step 100ms
+expect @xiao.led off
+# Someone opens a window.
+set temperature 12
+set humidity 70
+step --until network.mqtt room/temperature 12.0 --timeout 6s
+step --until network.mqtt room/humidity 70.0 --timeout 1s
+# The access point goes away and comes back, and the reports go on by themselves.
+set network.aps.home.up false
+step 2s
+set network.aps.home.up true
+set temperature 18
+step --until network.mqtt room/temperature 18.0 --timeout 30s
+expect no diagnostics

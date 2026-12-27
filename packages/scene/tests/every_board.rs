@@ -56,10 +56,16 @@ const BOARDS: &[Board] = &[
 ];
 
 /// Boards of the catalog this test leaves out, with why.
-const LEFT_OUT: &[(&str, &str)] = &[(
-    "jc3636k718",
-    "its own screen, touch panel and knob hold the pins these parts need",
-)];
+const LEFT_OUT: &[(&str, &str)] = &[
+    (
+        "jc3636k718",
+        "its own screen, touch panel and knob hold the pins these parts need",
+    ),
+    (
+        "xiao-esp32s3",
+        "it brings out 11 pins, and none of the GPIO10 to GPIO18 the sketch uses",
+    ),
+];
 
 fn atmega328p() -> Vec<(&'static str, Vec<u8>)> {
     let hex = common::repo().join("packages/engine/tests/firmware/sketch/every_board.hex");

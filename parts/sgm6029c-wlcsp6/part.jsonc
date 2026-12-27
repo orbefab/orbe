@@ -1,0 +1,37 @@
+// The values are SG Micro's SGM6029 sheet, NOVEMBER 2022, REV. A.1, for the SGM6029C set to 3.3 V.
+// A buck converter switches its input into an inductor. A linear regulator with the buck's output,
+// current limit and input range stands in for it, so OUT is the 3.3 V after the inductor, and the
+// sheet's VOS pin, which senses that point, is on the same net.
+{
+  "format": 14, "part": "sgm6029c-wlcsp6", "version": "0.1.0", "title": "SGM6029C buck converter at 3.3 V, WLCSP-6", "license": "MIT OR Apache-2.0",
+  "summary": "SG Micro SGM6029C step-down converter set to 3.3 V, for loads up to 1 A from 2.3 V to 5.5 V in. A linear regulator stands in for its switching.",
+  "tags": ["regulator", "buck", "step-down", "converter", "power", "3.3v"],
+  "docs": { "SG Micro SGM6029, REV. A.1, NOVEMBER 2022": "https://www.sg-micro.com/rect/assets/3323f5dc-718f-4b81-b820-398ddb702989/SGM6029.pdf" },
+  "real": { "maker": "SG Micro", "number": "SGM6029CYG/TR", "datasheet": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022" },
+  // Leads 1 to 6 are A1, B1, C1, A2, B2 and C2.
+  "pins": { "GND": [1], "IN": [2], "MODE": [3], "OUT": [4], "SW": [5], "EN": [6] },
+  "model": {
+    "kind": "linear_regulator",
+    "output_voltage": { "value": 3.3, "unit": "V", "source": { "datasheet": { "doc": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022", "at": "output voltage table, SGM6029C, VSEL step 16, 249 kohm or larger, 3.3 V", "basis": "nominal" } } },
+    "line_regulation": { "value": 0.0, "unit": "1", "source": { "estimate": { "note": "The sheet gives no line regulation, so the output holds its set voltage while the input is above it." } } },
+    "output_resistance": { "value": 0.01, "unit": "ohm", "source": { "estimate": { "note": "The sheet gives no load regulation. 10 mohm moves the output 10 mV at 1 A, inside its 2 % accuracy." } } },
+    "dropout_voltage": { "value": 0.001, "unit": "V", "source": { "estimate": { "note": "In 100 % duty the high-side switch joins the input to the inductor, so the drop is its resistance. 1 mV keeps the model's knee." } } },
+    "dropout_resistance": { "value": 0.185, "unit": "ohm", "source": { "datasheet": { "doc": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022", "at": "Electrical Characteristics, high-side MOSFET on-resistance, 185 mohm typical at 100 mA", "basis": "typical" } } },
+    "current_limit": { "value": 1.78, "unit": "A", "source": { "datasheet": { "doc": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022", "at": "Electrical Characteristics, high-side MOSFET switch current limit, 1.78 A typical", "basis": "typical" } } },
+    "quiescent_current": { "value": 2.3e-06, "unit": "A", "source": { "datasheet": { "doc": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022", "at": "features, quiescent current 2.3 uA typical, in power-save mode", "basis": "typical" } } },
+    "ground_current_ratio": { "value": 0.0, "unit": "1", "source": { "estimate": { "note": "A buck returns no load current through its ground pin." } } },
+    "ratings": {
+      "current": { "value": 1.0, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022", "at": "Recommended Operating Conditions, output current of the SGM6029C at VIN of 2.3 V or more, 1 A", "basis": "max" } } },
+      "power": null, // the stand-in's heat is not the buck's
+      "input_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022", "at": "Absolute Maximum Ratings, VIN voltage -0.3 V to 6 V", "basis": "absolute_max" } } },
+      "input_max": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "SG Micro SGM6029, REV. A.1, NOVEMBER 2022", "at": "Recommended Operating Conditions, input voltage range 1.95 V to 5.5 V", "basis": "max" } } },
+    },
+    "pins": { "in": "IN", "out": "OUT", "gnd": "GND" },
+  },
+  "not_simulated": [
+    { "what": "input current", "pins": ["IN"], "why": "A real buck draws about four fifths of its output current from 5 V, and the simulated one draws all of it, so a 5 V supply's rating warns early." },
+    { "what": "switching", "pins": ["SW"], "why": "The real SW pin switches at 4 MHz into an inductor and leaves a small ripple on the output. The simulated output is smooth and SW does nothing." },
+    { "what": "enable and the set voltage", "pins": ["EN", "MODE"], "why": "The real chip switches off with EN low and reads its output voltage from a resistor on MODE, and the simulated one is always on at 3.3 V." },
+    { "what": "heat", "why": "A real SGM6029 loses little power and shuts down when it gets too hot, and the simulated one checks its current only." },
+  ],
+}

@@ -80,6 +80,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   jc3636k718: "Boards",
   "nano-board": "Boards",
   "uno-board": "Boards",
+  "xiao-esp32s3": "Boards",
 
   "atmega328p-dip28": "Small parts",
   "capacitor-ceramic-disc": "Small parts",
@@ -109,6 +110,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "pin-header-1x4": "Small parts",
   "pin-header-1x5": "Small parts",
   "pin-header-1x6": "Small parts",
+  "pin-header-1x7": "Small parts",
   "pin-header-1x8": "Small parts",
   "pin-header-2x3": "Small parts",
   "socket-strip-1x10": "Small parts",

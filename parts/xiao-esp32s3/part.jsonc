@@ -1,0 +1,153 @@
+// Seeed Studio's XIAO ESP32S3. Seated frame: z = 0 is the plastic's underside of the two header
+// rows, 2.54 mm tall, so the board's underside is at z = 2.54 and its top at z = 4.14. The USB-C
+// socket is at +Y. Connections and values are Seeed's schematic v1.4, and the places of the parts
+// outside the metal can are its board file's. Seeed sells the board with its headers loose.
+//
+// A PMOS and the SGM40567 charger join a cell on the BAT pads to the board. The board here has
+// neither, nor the red charge LED, so it runs from USB or from VUSB. An MBR0520 stands in for the
+// LMBR4010 in the USB 5 V line. R3 and R4, 22 ohm in the USB data lines, R1 and R2 on the socket's
+// CC contacts, C28, 10 pF on GPIO0, and the radio's and the crystal's parts are not placed.
+// The 8 MB flash is the chip model's own.
+{
+  "format": 14,
+  "part": "xiao-esp32s3",
+  "version": "0.1.0",
+  "title": "Seeed Studio XIAO ESP32S3",
+  "summary": "A 21 x 17.8 mm ESP32-S3 board with 8 MB PSRAM, Wi-Fi and USB-C. SDA is D4, SCL is D5. The yellow LED is on GPIO21, lit while low.",
+  "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "xiao", "seeed", "seeeduino", "seeed studio", "usb-c", "psram", "wifi", "small", "tiny"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "XIAO ESP32S3 schematic, v1.4": "https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32S3/new-res/202003751_XIAO%20ESP32S3_v1.4_SCH_260226.pdf.pdf",
+    "Seeed Studio wiki, XIAO ESP32S3": "https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/",
+  },
+  "real": { "maker": "Seeed Studio", "number": "113991114", "datasheet": "XIAO ESP32S3 schematic, v1.4" },
+  "buy": [
+    { "seller": "Core Electronics", "url": "https://core-electronics.com.au/seeed-studio-xiao-esp32s3.html", "checked": "2026-12-26" }
+  ],
+  "uses": {
+    "capacitor-0603": "0.2.0", "diode-sod123": "0.2.2", "esp32s3r8-qfn56": "0.1.3", "led-0603": "0.2.4", "pin-header-1x7": "0.1.0",
+    "resistor-0603": "0.2.0", "sgm6029c-wlcsp6": "0.1.0", "tactile-switch-skta": "0.1.0", "usb-c-socket": "0.1.0",
+  },
+  "params": { "app": {}, "partitions": {} },
+  "ground": "mcu.GND",
+  "parts": {
+    "mcu": { "type": "esp32s3r8-qfn56", "app": { "param": "app" }, "partitions": { "param": "partitions" } },
+    "usb": { "type": "usb-c-socket" },
+    "d_usb": { "type": "diode-sod123" },
+    "buck": { "type": "sgm6029c-wlcsp6" },
+    "sw_reset": { "type": "tactile-switch-skta" },
+    "sw_boot": { "type": "tactile-switch-skta" },
+    "led": { "type": "led-0603", "color": "yellow" },
+    "left": { "type": "pin-header-1x7" }, // D0 to D6
+    "right": { "type": "pin-header-1x7" }, // VUSB, GND, 3V3, D10 to D7
+    "r_led": { "type": "resistor-0603", "resistance": { "value": 1500, "unit": "ohm", "source": { "datasheet": { "doc": "XIAO ESP32S3 schematic, v1.4", "at": "R15, 1.5K, VCC_3V3 to the yellow LED on IO21", "basis": "nominal" } } } },
+    "r_en": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "XIAO ESP32S3 schematic, v1.4", "at": "R8, 10K, VCC_3V3 to EN", "basis": "nominal" } } } },
+    "r_boot": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "XIAO ESP32S3 schematic, v1.4", "at": "R7, 10K, VCC_3V3 to GPIO0", "basis": "nominal" } } } },
+    "r_tx": { "type": "resistor-0603", "resistance": { "value": 499, "unit": "ohm", "source": { "datasheet": { "doc": "XIAO ESP32S3 schematic, v1.4", "at": "R6, 499R, U0TXD to D6", "basis": "nominal" } } } },
+    "r_vbus": { "type": "resistor-0603", "resistance": { "value": 100000, "unit": "ohm", "source": { "datasheet": { "doc": "XIAO ESP32S3 schematic, v1.4", "at": "R9, 100K, VBUS to GND", "basis": "nominal" } } } },
+    "c_en": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "XIAO ESP32S3 schematic, v1.4", "at": "C21, 1uF, EN to GND", "basis": "nominal" } } } },
+    "c_vbus": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "XIAO ESP32S3 schematic, v1.4", "at": "C10, 1uF, VBUS to GND", "basis": "nominal" } } } },
+    "c_in": { "type": "capacitor-0603", "capacitance": { "value": 4.7e-6, "unit": "F", "source": { "datasheet": { "doc": "XIAO ESP32S3 schematic, v1.4", "at": "C4, 4.7uF, VIN to GND", "basis": "nominal" } } } },
+    "c_out_a": { "type": "capacitor-0603", "capacitance": { "value": 4.7e-6, "unit": "F", "source": { "datasheet": { "doc": "XIAO ESP32S3 schematic, v1.4", "at": "C5, 4.7uF, VCC_3V3 to GND", "basis": "nominal" } } } },
+    "c_out_b": { "type": "capacitor-0603", "capacitance": { "value": 4.7e-6, "unit": "F", "source": { "datasheet": { "doc": "XIAO ESP32S3 schematic, v1.4", "at": "C6, 4.7uF, VCC_3V3 to GND", "basis": "nominal" } } } },
+  },
+  "wires": [
+    // Ground
+    ["mcu.GND", "usb.GND", { "kind": "trace" }],
+    ["mcu.GND", "buck.GND", { "kind": "trace" }],
+    ["mcu.GND", "right.2", { "kind": "trace" }],
+    ["mcu.GND", "sw_reset.b", { "kind": "trace" }],
+    ["mcu.GND", "sw_boot.b", { "kind": "trace" }],
+    ["mcu.GND", "r_vbus.b", { "kind": "trace" }],
+    ["mcu.GND", "c_en.b", { "kind": "trace" }],
+    ["mcu.GND", "c_vbus.b", { "kind": "trace" }],
+    ["mcu.GND", "c_in.b", { "kind": "trace" }],
+    ["mcu.GND", "c_out_a.b", { "kind": "trace" }],
+    ["mcu.GND", "c_out_b.b", { "kind": "trace" }],
+    // USB 5 V through the diode to the converter. VUSB is on the socket's side of the diode.
+    ["usb.VBUS", "right.1", { "kind": "trace" }],
+    ["usb.VBUS", "d_usb.anode", { "kind": "trace" }],
+    ["usb.VBUS", "r_vbus.a", { "kind": "trace" }],
+    ["usb.VBUS", "c_vbus.a", { "kind": "trace" }],
+    ["d_usb.cathode", "buck.IN", { "kind": "trace" }],
+    ["d_usb.cathode", "buck.EN", { "kind": "trace" }],
+    ["d_usb.cathode", "c_in.a", { "kind": "trace" }],
+    // 3.3 V
+    ["buck.OUT", "mcu.VCC", { "kind": "trace" }],
+    ["buck.OUT", "right.3", { "kind": "trace" }],
+    ["buck.OUT", "c_out_a.a", { "kind": "trace" }],
+    ["buck.OUT", "c_out_b.a", { "kind": "trace" }],
+    ["buck.OUT", "r_led.a", { "kind": "trace" }],
+    ["buck.OUT", "r_en.a", { "kind": "trace" }],
+    ["buck.OUT", "r_boot.a", { "kind": "trace" }],
+    // Reset, BOOT and the yellow LED
+    ["mcu.CHIP_PU", "r_en.b", { "kind": "trace" }],
+    ["mcu.CHIP_PU", "c_en.a", { "kind": "trace" }],
+    ["mcu.CHIP_PU", "sw_reset.a", { "kind": "trace" }],
+    ["mcu.GPIO0", "r_boot.b", { "kind": "trace" }],
+    ["mcu.GPIO0", "sw_boot.a", { "kind": "trace" }],
+    ["r_led.b", "led.anode", { "kind": "trace" }],
+    ["led.cathode", "mcu.GPIO21", { "kind": "trace" }],
+    // The chip's own USB
+    ["usb.DM", "mcu.GPIO19", { "kind": "trace" }],
+    ["usb.DP", "mcu.GPIO20", { "kind": "trace" }],
+    // Headers
+    ["left.1", "mcu.GPIO1", { "kind": "trace" }],
+    ["left.2", "mcu.GPIO2", { "kind": "trace" }],
+    ["left.3", "mcu.GPIO3", { "kind": "trace" }],
+    ["left.4", "mcu.GPIO4", { "kind": "trace" }],
+    ["left.5", "mcu.GPIO5", { "kind": "trace" }],
+    ["left.6", "mcu.GPIO6", { "kind": "trace" }],
+    ["mcu.GPIO43", "r_tx.a", { "kind": "trace" }],
+    ["r_tx.b", "left.7", { "kind": "trace" }],
+    ["right.4", "mcu.GPIO9", { "kind": "trace" }],
+    ["right.5", "mcu.GPIO8", { "kind": "trace" }],
+    ["right.6", "mcu.GPIO7", { "kind": "trace" }],
+    ["right.7", "mcu.GPIO44", { "kind": "trace" }],
+  ],
+  // The board is 17.78 x 21.14 mm, centred on the origin. The parts under the can are each at
+  // about its real place, and the ones drawn larger than the real 0201 parts are spread to fit.
+  "layout": {
+    "mcu": { "at": [1.52, -1.62, 4.14], "rotate": [0, 0, 90] },
+    "usb": { "at": [0, 8.5, 4.14], "rotate": [0, 0, 270] },
+    "d_usb": { "at": [-4.05, 2.3, 4.14] },
+    "buck": { "at": [-4.2, -3.6, 4.14], "rotate": [0, 0, 90] },
+    "sw_reset": { "at": [-5.84, 8.92, 4.14], "rotate": [0, 0, 90] },
+    "sw_boot": { "at": [5.84, 8.92, 4.14], "rotate": [0, 0, 270] },
+    "led": { "at": [5.89, 6.71, 4.14] },
+    "left": { "at": [-7.62, 0, 0], "rotate": [0, 0, 270] },
+    "right": { "at": [7.62, 0, 0], "rotate": [0, 0, 270] },
+    "r_led": { "at": [5.8, 5.4, 4.14] },
+    "r_boot": { "at": [5.8, 4.3, 4.14] },
+    "r_en": { "at": [-5.8, 5.4, 4.14] },
+    "c_en": { "at": [-5.8, 4.3, 4.14] },
+    "r_vbus": { "at": [-5.0, 0.7, 4.14] },
+    "c_vbus": { "at": [-3.0, 0.7, 4.14] },
+    "c_in": { "at": [-5.0, -0.6, 4.14] },
+    "c_out_a": { "at": [-3.0, -0.6, 4.14] },
+    "c_out_b": { "at": [-3.0, -1.8, 4.14] },
+    "r_tx": { "at": [-4.2, -5.6, 4.14] },
+  },
+  // The names are the ones printed on the board's underside, then the ones sketches use.
+  "pins": {
+    "D0": "left.1", "GPIO1": "left.1", "D1": "left.2", "GPIO2": "left.2", "D2": "left.3", "GPIO3": "left.3", "D3": "left.4", "GPIO4": "left.4",
+    "D4": "left.5", "GPIO5": "left.5", "D5": "left.6", "GPIO6": "left.6", "D6": "left.7", "TX": "left.7", "GPIO43": "left.7",
+    "VUSB": "right.1", "5V": "right.1", "GND": "right.2", "3V3": "right.3",
+    "D10": "right.4", "GPIO9": "right.4", "D9": "right.5", "GPIO8": "right.5", "D8": "right.6", "GPIO7": "right.6", "D7": "right.7", "RX": "right.7", "GPIO44": "right.7",
+  },
+  "marks": [{ "what": "USB", "socket": "usb" }],
+  "load": { "fqbn": "esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc", "arduino_ide": "XIAO_ESP32S3, with USB Mode \"Hardware CDC and JTAG\"", "if_it_fails": "Hold the button marked B while you plug in the USB cable, let go, and upload again. Press R once it is done." },
+  "not_simulated": [
+    { "what": "the antenna", "look": true, "why": "The real antenna comes loose in the bag. Press it onto the round connector beside D6, since Wi-Fi is weak without it." },
+    { "what": "USB Mode", "why": "The board's default sends Serial through USB OTG, which the simulation does not run. Build with USBMode=hwcdc, which works on the real board too." },
+    { "what": "a battery", "look": true, "pins": ["VUSB", "3V3"], "why": "The real board runs from a 3.7 V cell on its BAT pads and charges it from USB, and VUSB is dead then. The simulated one has no BAT pads or charge LED." },
+    { "what": "the 3.3 V converter", "pins": ["3V3", "VUSB"], "why": "A linear regulator stands in for the real board's buck and takes more USB current for the same load, so the USB rating warns early. Seeed rates 3V3 at 700 mA." },
+    { "what": "the USB diode", "pins": ["VUSB"], "why": "A 500 mA MBR0520 stands in for the board's 1 A LMBR4010, so a load of over 500 mA warns early." },
+    { "what": "the yellow LED's brightness", "why": "It runs at about 1 mA through 1.5 kohm, so it reads `dim` while on. The real one is plain to see." },
+    { "what": "the camera connector and the pads underneath", "why": "The real board has a 30-pin connector for the Sense's camera board, and pads for JTAG. The simulated one draws the connector and joins neither." },
+    { "what": "download boot", "why": "Holding B while R releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
+    { "what": "time to read flash", "why": "The real board waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
+    { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." },
+    { "what": "I2C0 and I2C1 edges", "why": "While the I2C hardware drives a bus of only pull-ups and I2C parts, each byte runs as one record; a clock past about 1.6 MHz stops the run." },
+  ],
+}

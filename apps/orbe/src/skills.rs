@@ -24,7 +24,12 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         name: "esp32",
         about: "Load for ESP32-S3 firmware on an ESP32-S3 board such as esp32s3-devkitc-1, or the chip's errors.",
-        boards: &["esp32s3-devkitc-1", "esp32s3-n16r8-board", "jc3636k718"],
+        boards: &[
+            "esp32s3-devkitc-1",
+            "esp32s3-n16r8-board",
+            "jc3636k718",
+            "xiao-esp32s3",
+        ],
         text: include_str!("../skills/esp32.md"),
     },
     Skill {
@@ -478,6 +483,7 @@ mod tests {
             "esp32s3-devkitc-1",
             "esp32s3-n16r8-board",
             "jc3636k718",
+            "xiao-esp32s3",
         ] {
             let view = drawn(id);
             let pins: Vec<_> = view
@@ -485,7 +491,7 @@ mod tests {
                 .iter()
                 .filter(|pin| pin.r#ref.chars().filter(|c| *c == '.').count() == 1)
                 .collect();
-            if id == "nano-board" || id == "jc3636k718" {
+            if ["nano-board", "jc3636k718", "xiao-esp32s3"].contains(&id) {
                 assert!(pins.is_empty(), "{id} still leaves a pin out: {pins:?}");
             } else {
                 assert!(!pins.is_empty(), "{id} reports no unsimulated pin");
