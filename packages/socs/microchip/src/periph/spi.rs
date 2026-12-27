@@ -670,11 +670,12 @@ impl Spi {
         }
         let mut pins = VecDeque::new();
         let mut pending = Vec::new();
-        let mut overflow = 0u64;
+        let (mut overflow, mut frames) = (0, 0);
         let mut ctx = Ctx::new(
             &mut pins,
             &mut pending,
             &mut overflow,
+            &mut frames,
             // Nothing on this path stamps a USART frame, so these divisions are never read.
             &Epochs::START,
         );
