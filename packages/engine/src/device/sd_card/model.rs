@@ -48,6 +48,9 @@ pub const WRITE_PS: u64 = 4 * READ_PS;
 pub const WRITE_MAX_PS: u64 = 500 * READ_PS;
 /// From the first `ACMD41` to the end of the start. SD 4.2.3 allows 1 s. This is a guess.
 const START_PS: u64 = 20 * READ_PS;
+/// When the start is over for a host that does not know a high capacity card. It stays idle until
+/// the next `CMD0`.
+const NEVER: Time = Time::from_ps(u64::MAX);
 
 /// Ampere in standby, while it reads and while it writes, typical at 3.3 V: ADTEC industrial
 /// microSD sheet V1.3, table 4. The most it allows for either is 200 mA.
@@ -216,7 +219,7 @@ struct Writing {
 enum Phase {
     /// In SD mode, as it powers up.
     Sd,
-    /// In the idle state, up to the time the start `ACMD41` asked for is over.
+    /// In the idle state. The first `ACMD41` gives the time its start is over, or [`NEVER`].
     Idle(Option<Time>),
     Ready,
 }
@@ -230,6 +233,8 @@ pub struct SdCard {
     now: Time,
     inserted: bool,
     phase: Phase,
+    /// A `CMD8` came since the last `CMD0`.
+    checked: bool,
     /// The bytes of the transaction under way it has taken, and the byte it shifts out beside
     /// the next one, once the host asked for it.
     taken: usize,
@@ -262,6 +267,7 @@ impl SdCard {
             now: Time::ZERO,
             inserted: true,
             phase: Phase::Sd,
+            checked: false,
             taken: 0,
             out: None,
             command: [0; 6],
@@ -428,18 +434,29 @@ impl SdCard {
         match (index, app) {
             (0, _) => {
                 self.phase = Phase::Idle(None);
+                self.checked = false;
                 self.checks_crc = false;
                 self.answer(0, &[]);
             }
-            (8, _) => self.answer(0, &[0, 0, command[3] & 0x0F, command[4]]),
+            (8, _) => {
+                self.checked = true;
+                self.answer(0, &[0, 0, command[3] & 0x0F, command[4]]);
+            }
             (55, _) => {
                 self.app = true;
                 self.answer(0, &[]);
             }
             (41, true) => {
-                // SD 4.2.3: a high capacity card starts only for a host that knows them.
-                if self.phase == Phase::Idle(None) && argument & 1 << 30 != 0 {
-                    self.phase = Phase::Idle(Some(Self::after(at, START_PS)));
+                // SD 4.2.3 and 7.2.1: a high capacity card starts only for a host that knows them,
+                // one that sent CMD8 and sets HCS in its first ACMD41.
+                if self.phase == Phase::Idle(None) {
+                    let known = self.checked && argument & 1 << 30 != 0;
+                    let ready = if known {
+                        Self::after(at, START_PS)
+                    } else {
+                        NEVER
+                    };
+                    self.phase = Phase::Idle(Some(ready));
                 }
                 self.answer(0, &[]);
             }
@@ -462,7 +479,11 @@ impl SdCard {
             // The block length is fixed. ACMD23 erases ahead, which changes nothing a host sees,
             // and ACMD42 is about a pull-up on CS.
             (12 | 16, _) | (23 | 42, true) => self.answer(0, &[]),
-            (17 | 18 | 24 | 25 | 32 | 33, _) if argument >= blocks => self.answer(PARAMETER, &[]),
+            // SD 4.3.5: such an address resets the erase sequence too.
+            (17 | 18 | 24 | 25 | 32 | 33, _) if argument >= blocks => {
+                self.erase = [None; 2];
+                self.answer(PARAMETER, &[]);
+            }
             (17 | 18, _) => {
                 self.answer(0, &[]);
                 self.send(argument, Self::after(at, READ_PS), index == 18);

@@ -210,6 +210,39 @@ fn an_erase_clears_the_blocks_it_names() {
     assert_eq!([0, 8, 9].map(|block| host.holds(block)), [0, 0, 0x5A]);
 }
 
+/// SD 7.2.1: a high capacity card stays idle for a host that sends no `CMD8`, or whose first
+/// `ACMD41` does not set HCS, until the next `CMD0`.
+#[test]
+fn a_host_that_does_not_know_high_capacity_cards_never_starts_one() {
+    for (sends_cmd8, first) in [(false, 1 << 30), (true, 0)] {
+        let mut host = Host::new();
+        host.command(0, 0);
+        if sends_cmd8 {
+            host.command(8, 0x1AA);
+        }
+        for argument in [first, 1 << 30, 1 << 30] {
+            host.command(55, 0);
+            assert_eq!(host.command(41, argument)[0], 1, "CMD8 {sends_cmd8}");
+            host.wait(1000 * MS);
+        }
+        host.start();
+    }
+}
+
+/// SD 4.3.5: an address past the end resets the sequence, so nothing is erased.
+#[test]
+fn an_erase_with_an_address_past_the_end_is_dropped() {
+    for index in [32, 33] {
+        let mut host = Host::started();
+        host.command(32, 0);
+        host.command(33, 1);
+        assert_eq!(host.command(index, CAPACITY_STEP)[0], 0x40);
+        assert_eq!(host.command(38, 0)[0], 0x10, "CMD{index}");
+        host.wait(WRITE_PS);
+        assert_eq!(host.holds(0), b'f');
+    }
+}
+
 /// SD 4.3.5: another command in between resets the sequence and says so, and `CMD13` does not.
 #[test]
 fn an_erase_out_of_sequence_is_refused() {
