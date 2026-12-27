@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
@@ -84,6 +84,8 @@ pub(crate) struct Ratings {
     timing: Timing,
     watches: Vec<Watch>,
     windows: Vec<Window>,
+    /// The window of each pin's rated maximum, which [`Self::passed_highs`] looks up.
+    rated: Arc<BTreeMap<Ref, usize>>,
     /// Each window a reversed supply may explain, with that supply's own.
     behind: Vec<Behind>,
     supplies: Vec<SupplyWatch>,
@@ -1958,11 +1960,16 @@ impl Ratings {
                 chips[gauge].instant = true;
             }
         }
+        let rated = (windows.iter().enumerate())
+            .filter(|(_, window)| matches!(window.role, Role::Rated) && window.above.is_some())
+            .map(|(k, window)| (window.pin.clone(), k))
+            .collect();
         Ratings {
             timing,
             watches,
             behind: behind(&windows),
             windows,
+            rated: Arc::new(rated),
             supplies,
             limits,
             drives,
@@ -2029,6 +2036,13 @@ impl Ratings {
         }
         let outside = step.outside;
         self.follow(outside);
+    }
+
+    /// The highs a record put on a pin, judged by the pin's window.
+    pub(crate) fn passed_highs(&mut self, highs: &active::PassedHighs) {
+        if let Some(&k) = self.rated.get(&highs.pin) {
+            self.windows[k].passed(highs);
+        }
     }
 
     /// Over means a magnitude above the limit, a sustained rating's filter reading above it, or
@@ -2124,6 +2138,7 @@ impl Ratings {
             chips,
             contacts,
             temperatures: _,
+            rated: _,
             last,
             restarted,
             decays,
@@ -2159,6 +2174,7 @@ impl Ratings {
             chips: _,
             contacts: _,
             temperatures: _,
+            rated: _,
             last: _,
             restarted: _,
             decays: _,
@@ -2982,6 +2998,58 @@ impl Window {
         }
     }
 
+    /// Whether a `reading` outside is this pin's own fault, with its part's supply at `supply`.
+    fn blame(&mut self, reading: &WindowReading, supply: f64) {
+        // A ceiling set over the supply falls under ground with it, which is no over-voltage.
+        let over_ground = match self.above {
+            Some(Ceiling::OverSupply(margin)) => exceeds_rounded(reading.v, margin.max(0.0)),
+            _ => reading.above,
+        };
+        self.own_fault |= over_ground || supply > SUPPLY_UNPOWERED_V;
+    }
+
+    /// The highs a record put on the pin, which no row shows, as the samples of their edges
+    /// would count them.
+    fn passed(&mut self, highs: &active::PassedHighs) {
+        let reading = self.judge(highs.volts, highs.supply, true, true);
+        self.sample_near(highs.first, &reading);
+        if !reading.above {
+            // The rows between hold the line's low, and a high inside the window ends that.
+            if self.over
+                && !reading.below
+                && let Some(over_ps) = self.excursion.as_mut().and_then(|e| e.over_ps.as_mut())
+            {
+                *over_ps = over_ps.saturating_sub(highs.width_ps);
+            }
+            return;
+        }
+        self.until = self.until.max(highs.last);
+        self.blame(&reading, highs.supply);
+        if let Some(excursion) = &mut self.excursion {
+            excursion.first = excursion.first.min(highs.first);
+            if let Some(over_ps) = &mut excursion.over_ps {
+                *over_ps += highs.width_ps;
+            }
+        }
+        let found = VoltageExcursion {
+            pin: self.pin.clone(),
+            over: None,
+            low: reading.low,
+            high: reading.high,
+            peak: reading.v,
+            peak_at: highs.first,
+            first: highs.first,
+            over_ps: Some(highs.width_ps),
+            limit: VoltageLimit::Rated,
+        };
+        merge(
+            &mut self.excursion,
+            &mut self.worst,
+            found,
+            reading.margin(),
+        );
+    }
+
     /// Follows the supply's spells under its ground, at `volts` in `row`.
     fn sample_under(&mut self, step: &mut Step, row: &[Finite], volts: f64) {
         let past = |volts: f64| -SUPPLY_UNPOWERED_V - volts;
@@ -3118,12 +3186,7 @@ impl Rated for Window {
         if over {
             self.until = step.at;
             let supply = row[self.vcc].get() - row[self.gnd].get();
-            // A ceiling set over the supply falls under ground with it, which is no over-voltage.
-            let over_ground = match self.above {
-                Some(Ceiling::OverSupply(margin)) => exceeds_rounded(reading.v, margin.max(0.0)),
-                _ => reading.above,
-            };
-            self.own_fault |= over_ground || supply > SUPPLY_UNPOWERED_V;
+            self.blame(&reading, supply);
         } else if was {
             self.until = change.unwrap_or(step.at);
         }
@@ -3986,7 +4049,6 @@ impl Window {
         {
             v = v.min(row[other].get() - ground);
         }
-        let low = self.below.map(|margin| -margin);
         // A regulator's output has no ceiling over its input while nothing else feeds it.
         let fed = match &self.role {
             Role::Between {
@@ -3994,14 +4056,21 @@ impl Window {
             } => v > 0.0 && feed.on(row, contacts),
             _ => true,
         };
-        let high = self.above.filter(|_| fed).map(|ceiling| match ceiling {
-            Ceiling::OverSupply(margin) => row[self.vcc].get() - ground + margin,
-            Ceiling::Fixed(volts) => volts,
-        });
         let real = match &self.role {
             Role::InputRange { powered, .. } => row[self.vcc].get() - ground >= *powered,
             _ => true,
         };
+        self.judge(v, row[self.vcc].get() - ground, real, fed)
+    }
+
+    /// `v` against the window of a part whose supply is `supply`, both over its ground. Not
+    /// `real` where the part has nothing to go wrong, and with no ceiling where it is not `fed`.
+    fn judge(&self, v: f64, supply: f64, real: bool, fed: bool) -> WindowReading {
+        let low = self.below.map(|margin| -margin);
+        let high = self.above.filter(|_| fed).map(|ceiling| match ceiling {
+            Ceiling::OverSupply(margin) => supply + margin,
+            Ceiling::Fixed(volts) => volts,
+        });
         let below = real
             && !self.floor_elsewhere
             && low.is_some_and(|low| v < low && exceeds_rounded(-v, -significant(low)));
