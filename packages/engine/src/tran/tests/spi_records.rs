@@ -49,6 +49,7 @@ fn target(netlist: &Netlist) -> active::Chip {
             sclk: net(netlist, "pb5"),
             pins: None,
             shifts: None,
+            answers: false,
         },
     )
 }

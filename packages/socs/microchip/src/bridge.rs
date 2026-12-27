@@ -250,9 +250,12 @@ impl Bridge {
     /// change, or to [`crate::SPI_IDLE_MS`] after its last byte when no byte follows by then,
     /// and the record ends there. A burst no pin selects names no `CS` and is never released.
     /// See [`Cpu::hold_spi`] for the bytes that still go on the edges.
-    pub fn hold_spi(&mut self, cs: &[usize], tied: bool) {
+    /// `reads` holds the output of each pin whose target answers on `MISO`. Each byte under one is
+    /// a record of its own that reads, and the host hands back the answer at its end.
+    pub fn hold_spi(&mut self, cs: &[usize], tied: bool, reads: &[usize]) {
         let pins: Vec<u32> = cs.iter().map(|&output| DIE[output]).collect();
-        self.timeline.hold_spi(&pins, tied);
+        let reads = (reads.iter()).fold(0, |bits, &output| bits | 1 << DIE[output]);
+        self.timeline.hold_spi(&pins, tied, reads);
         self.held[0] = true;
     }
 
@@ -387,7 +390,11 @@ impl Bridge {
                     } else {
                         Cs::Held
                     },
-                    miso: Miso::None,
+                    miso: if burst.bang.is_none() && self.timeline.spi_reads(burst.cs) {
+                        Miso::Duplex
+                    } else {
+                        Miso::None
+                    },
                 },
                 pins: SpiPins {
                     cs,
@@ -691,7 +698,17 @@ impl Mcu for Bridge {
 
     /// The targets' answer to the TWI's record that reads, in its one byte.
     fn answered(&mut self, _at: Time, miso: &[u8]) {
-        self.timeline.i2c_answered(miso[0]);
+        // A trial shortcut: a record of each bus that ends on one cycle is not told apart.
+        if self
+            .timeline
+            .i2c_records()
+            .iter()
+            .any(|out| !out.ops.is_empty())
+        {
+            self.timeline.i2c_answered(miso[0]);
+        } else {
+            self.timeline.spi_answered(miso[0]);
+        }
     }
 
     /// The instruction or setting the chip refused, from the stop that gave it. The checks

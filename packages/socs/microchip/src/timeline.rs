@@ -113,6 +113,8 @@ pub struct Timeline {
     ended: Option<SpiBurst>,
     /// The bus has a target whose `CS` is tied, so a held byte no `CS` pin selected reaches it.
     tied: bool,
+    /// A bit for the id of each `CS` pin whose target answers. Each byte it selects ends its burst.
+    reads: u64,
     /// The I2C records the last halt ended.
     i2c_ended: Vec<crate::periph::twi::I2cOut>,
     /// The id of the SPI module's `MOSI` on a bus of shift registers, whose change alone ends
@@ -143,6 +145,7 @@ clone_fields!(Timeline {
     burst,
     ended,
     tied,
+    reads,
     i2c_ended,
     shift_mosi,
     shares,
@@ -175,6 +178,7 @@ impl Timeline {
             burst: None,
             ended: None,
             tied: false,
+            reads: 0,
             i2c_ended: Vec::new(),
             shift_mosi: None,
             shares: [0.0; 2],
@@ -225,6 +229,7 @@ impl Timeline {
                 .chain(sent)
                 .chain(i2c))
             .chain(self.idle_end())
+            .chain(self.read_end())
             .chain(self.bang_idle_end());
             match next.chain(self.refusal).min() {
                 Some(at) if at <= limit => {
@@ -435,6 +440,22 @@ impl Timeline {
         self.cpu.i2c_answered(byte);
     }
 
+    /// The targets' answer to the SPI byte the last halt ended.
+    pub fn spi_answered(&mut self, byte: u8) {
+        self.cpu.spi_answered(byte);
+    }
+
+    /// Whether a burst on `cs` is one byte whose target answers.
+    pub fn spi_reads(&self, cs: Option<u32>) -> bool {
+        cs.is_some_and(|cs| self.reads >> cs & 1 != 0)
+    }
+
+    /// The `SPIF` of the first byte held on a bus that reads.
+    fn read_end(&self) -> Option<u64> {
+        let first = self.spi.iter().find(|byte| byte.reads(self.reads))?;
+        Some(first.end.max(self.reached + 1))
+    }
+
     /// See [`Cpu::mark_i2c_starts`].
     pub(crate) fn mark_i2c_starts(&mut self) {
         self.cpu.mark_i2c_starts();
@@ -446,9 +467,10 @@ impl Timeline {
     }
 
     /// See [`Cpu::hold_spi`]. A burst under way ends at the next drive change as before.
-    pub fn hold_spi(&mut self, cs: &[u32], tied: bool) {
+    pub fn hold_spi(&mut self, cs: &[u32], tied: bool, reads: u64) {
         self.tied = tied;
-        self.cpu.hold_spi(cs, tied);
+        self.reads = reads;
+        self.cpu.hold_spi(cs, tied, reads);
     }
 
     /// See [`Cpu::hold_shift_spi`]. A byte no latch pin selects reaches the targets too, as a
@@ -544,7 +566,11 @@ impl Timeline {
                 self.refusal = Some(at);
             }
         }
-        let idle = self.idle_end() == Some(at);
+        let read = self
+            .burst
+            .as_ref()
+            .is_some_and(|burst| self.spi_reads(burst.cs));
+        let idle = self.idle_end() == Some(at) || read;
         if (moved || idle)
             && let Some(mut burst) = self.burst.take()
         {

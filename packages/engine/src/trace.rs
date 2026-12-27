@@ -60,6 +60,7 @@ pub struct Trace {
     i2c: Option<I2c>,
     link: Option<Link>,
     displays: Option<Displays>,
+    cards: Vec<(String, Vec<u8>)>,
     leds: Option<Leds>,
     /// `traces/network.jsonl` when the netlist has a `network`, including when it did nothing.
     network: Option<Vec<u8>>,
@@ -126,6 +127,7 @@ impl Trace {
             i2c: None,
             link: None,
             displays: None,
+            cards: Vec::new(),
             leds: None,
             network: None,
             #[cfg(any(test, feature = "step-rows"))]
@@ -162,6 +164,12 @@ impl Trace {
     pub fn attach_link(&mut self, link: Link) {
         assert!(self.link.is_none(), "link is attached once");
         self.link = Some(link);
+    }
+
+    /// What each SD card holds at the run's end.
+    pub(crate) fn attach_cards(&mut self, cards: Vec<(crate::name::Name, Vec<u8>)>) {
+        let file = |name: crate::name::Name| format!("card-{}.img", name.as_str());
+        self.cards = (cards.into_iter().map(|(name, bytes)| (file(name), bytes))).collect();
     }
 
     /// What the display parts showed over the run, attached once at its end, after an error
@@ -330,7 +338,8 @@ impl Trace {
     /// Each pixel panel's frame memory file and glass under `traces/`, with their bytes. Their names come
     /// from part names, so they are not in `files`.
     pub(crate) fn images(&self) -> impl Iterator<Item = (String, Vec<u8>)> + '_ {
-        self.displays.iter().flat_map(Displays::images)
+        let shown = self.displays.iter().flat_map(Displays::images);
+        shown.chain(self.cards.iter().cloned())
     }
 
     fn index(&self) -> Index<'_> {

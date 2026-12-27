@@ -139,6 +139,13 @@ pub struct HeldByte {
     pub end: u64,
 }
 
+impl HeldByte {
+    /// Whether its chip select is one of the pins `reads` has a bit for.
+    pub(crate) fn reads(&self, reads: u64) -> bool {
+        self.cs.is_some_and(|cs| reads >> cs & 1 != 0)
+    }
+}
+
 /// The bus a host told the master it may hold its pins on, and the bytes it held.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Hold {
@@ -147,6 +154,9 @@ pub(crate) struct Hold {
     /// The targets shift on every clock whatever their `CS` reads, and a `CS` pin is a latch
     /// whose rise takes what they hold, as a MAX7219's `LOAD` is.
     latches: bool,
+    /// A bit for the id of each chip-select pin whose target answers on `MISO`. The host takes
+    /// each byte held under one at its `SPIF`, and hands back what the target shifted out.
+    pub(crate) reads: u64,
     /// The byte under way is held: the chip-select pin driven low at its start, and the
     /// oscillator cycle it started at.
     current: Option<(Option<u32>, u64)>,
@@ -337,6 +347,25 @@ impl Spi {
     /// The oldest held byte the host has not taken.
     pub(crate) fn take_held(&mut self) -> Option<HeldByte> {
         self.hold.as_deref_mut()?.done.pop_front()
+    }
+
+    /// The oldest held byte the host has not taken ended at `SPIF`, on a bus that reads.
+    pub(crate) fn read_due(&self) -> bool {
+        (self.hold.as_deref())
+            .is_some_and(|hold| hold.done.iter().any(|byte| byte.reads(hold.reads)))
+    }
+
+    /// What the targets shifted out beside the byte that just finished, most significant bit
+    /// first.
+    pub(crate) fn answered(&mut self, byte: u8) {
+        debug_assert!(self.taken_done, "an answer for a finished byte");
+        self.rx = if self.lat_lsb {
+            byte.reverse_bits()
+        } else {
+            byte
+        };
+        // No sample of `MISO` changes the byte after this.
+        self.taken_n = 0;
     }
 
     /// The oscillator cycle the held byte under way started at, if one is.

@@ -47,6 +47,7 @@ fn bus(netlist: &Netlist) -> SpiTarget {
         sclk: net(netlist, "sclk"),
         pins: None,
         shifts: None,
+        answers: false,
     }
 }
 

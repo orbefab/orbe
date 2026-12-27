@@ -1391,8 +1391,14 @@ impl Cpu {
     /// tied, so it takes the bytes no pin selects too. A byte holds only as the SPI module says.
     /// Empty `cs` with `tied` false disarms it. Every reset keeps the arming and the held bytes
     /// not yet taken.
-    pub fn hold_spi(&mut self, cs: &[u32], tied: bool) {
-        let hold = (!cs.is_empty() || tied).then(|| Box::new(Hold::new(cs)));
+    /// `reads` has a bit for the id of each pin whose target answers on `MISO`, and the host hands
+    /// back what it shifted out beside each byte at that byte's end.
+    pub fn hold_spi(&mut self, cs: &[u32], tied: bool, reads: u64) {
+        let hold = (!cs.is_empty() || tied).then(|| {
+            let mut hold = Hold::new(cs);
+            hold.reads = reads;
+            Box::new(hold)
+        });
         self.bus.set_spi_hold(hold);
     }
 
@@ -1425,6 +1431,11 @@ impl Cpu {
     /// each spend high on their edges than at the level they hold, from -1 to 1.
     pub(crate) fn take_spi_share(&mut self) -> Option<(u64, [f64; 2])> {
         self.bus.take_spi_share()
+    }
+
+    /// What the targets shifted out beside the held byte that just ended.
+    pub(crate) fn spi_answered(&mut self, byte: u8) {
+        self.bus.spi_answered(byte);
     }
 
     /// The pin id of the SPI module's `MOSI`.

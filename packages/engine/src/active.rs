@@ -22,7 +22,6 @@ pub(crate) mod route;
 #[cfg(test)]
 pub(crate) mod script;
 pub(crate) mod spi;
-#[cfg(test)]
 pub(crate) mod spi_pins;
 
 use crate::device::{
@@ -224,6 +223,8 @@ pub(crate) struct SpiTarget {
     /// on the next one's `D0`, and 0 for the chain's head. It takes every record on its `SCLK`
     /// line, and its `CS` pin is a latch. `None` for a target its `CS` frames.
     pub(crate) shifts: Option<u8>,
+    /// It answers on `D1`, so an ATmega328P sends it each byte as a record that reads.
+    pub(crate) answers: bool,
 }
 
 /// The record pins of a chip: its SPI target's, and the pin that takes `Duty` records. A chip
@@ -923,6 +924,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Ili9341(panel) => tft::chip::<tft::model::Ili9341>(part, panel),
         Active::Gc9a01(panel) => tft::chip::<tft::model::Gc9a01>(part, panel),
         Active::St77916(panel) => st77916::chip(part, panel),
+        Active::SdCard(card) => crate::device::sd_card::chip(part, card, false),
         Active::Ssd1306(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Ssd1306),
         Active::Sh1106(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Sh1106),
         Active::Hd44780I2c(panel) => hd44780_i2c::chip(part, panel),
@@ -2006,6 +2008,16 @@ impl Actives {
         for ahead in &mut self.ahead {
             ahead.core.keep_shown();
         }
+    }
+
+    /// The name of each SD card and what it holds, in part order.
+    pub(crate) fn cards(&self, circuit: &Circuit) -> Vec<(Name, Vec<u8>)> {
+        (circuit.actives.iter().zip(&self.committed))
+            .filter_map(|(chip, core)| {
+                let disk = crate::device::sd_card::disk(core)?;
+                Some((name(circuit, chip), disk.bytes()))
+            })
+            .collect()
     }
 
     /// Each display part's committed core, in `displays` order.

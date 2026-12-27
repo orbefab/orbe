@@ -1,7 +1,7 @@
 //! An SPI target on the pins, for a controller that clocks SPI on its pads, as the ATmega328P's
 //! SPI does. It watches CS, SCLK and MOSI and drives MISO, in the mode and bit order it is
-//! given, and calls the device through [`SpiTarget`] as the record engine does. No part hosts it
-//! yet. The ATmega328P read-back tests do.
+//! given, and calls the device through [`SpiTarget`] as the record engine does. An SD card on a
+//! bus that keeps its edges hosts it.
 
 use std::sync::Arc;
 

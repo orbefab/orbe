@@ -272,6 +272,30 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
             }
         }
         let held = held_loads(netlist, &actives[k], &slots);
+        if !matches!(actives[k].core, Core::Mcu(super::Mcu::Atmega328p(_))) {
+            continue;
+        }
+        let clock = actives[k].outputs[sck].pin;
+        let reads: Vec<usize> = (0..PORT_PINS.len())
+            .filter(|&output| {
+                let net = actives[k].outputs[output].pin;
+                framed.as_ref().is_some_and(|(cs, _)| cs.contains(&output))
+                    && (actives.iter()).any(|other| {
+                        (other.takes.spi).is_some_and(|t| t.answers && lines.same(t.cs, net))
+                    })
+            })
+            .collect();
+        if framed.is_none() {
+            for chip in actives.iter_mut() {
+                if chip
+                    .takes
+                    .spi
+                    .is_some_and(|t| t.answers && lines.same(t.sclk, clock))
+                {
+                    crate::device::sd_card::keep_edges(netlist, chip);
+                }
+            }
+        }
         let chip = &mut actives[k];
         let Core::Mcu(super::Mcu::Atmega328p(host)) = &mut chip.core else {
             continue;
@@ -282,7 +306,9 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
                 host.mcu.hold_shift_spi(&latch, draws);
                 shift_clocks.push(chip.outputs[sck].pin);
             }
-            (None, Some((cs, tied))) => host.mcu.hold_spi(&cs, tied),
+            (None, Some((cs, tied))) => {
+                host.mcu.hold_spi(&cs, tied, &reads);
+            }
             (None, None) if bangs.is_empty() => continue,
             (None, None) => {}
         }
@@ -767,7 +793,7 @@ fn record_bus(
         if let (Some(id), Some(pins)) = (target.part, bus.pins) {
             let wired = netlist.part(id).model.pins();
             if !lines.same(wired[pins[2]], net(mosi))
-                || pins[3..].iter().any(|&d| lines.same(wired[d], net(miso)))
+                || (!bus.answers && pins[3..].iter().any(|&d| lines.same(wired[d], net(miso))))
             {
                 return None;
             }

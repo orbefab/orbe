@@ -108,6 +108,7 @@ pub(crate) enum Active<'n> {
     /// A `gc9a01`, whose part has an `st7789`'s fields.
     Gc9a01(&'n St7789),
     St77916(&'n St77916),
+    SdCard(&'n crate::device::SdCard),
     Ssd1306(&'n Ssd1306),
     /// An `sh1106`, whose part has an `ssd1306`'s fields.
     Sh1106(&'n Ssd1306),
@@ -145,6 +146,7 @@ pub(crate) fn kind(chip: &Chip) -> Kind<'_> {
         Chip::Ili9341(panel) => Kind::Active(Active::Ili9341(panel)),
         Chip::Gc9a01(panel) => Kind::Active(Active::Gc9a01(panel)),
         Chip::St77916(panel) => Kind::Active(Active::St77916(panel)),
+        Chip::SdCard(card) => Kind::Active(Active::SdCard(card)),
         Chip::Ssd1306(panel) => Kind::Active(Active::Ssd1306(panel)),
         Chip::Sh1106(panel) => Kind::Active(Active::Sh1106(panel)),
         Chip::Hd44780I2c(panel) => Kind::Active(Active::Hd44780I2c(panel)),
@@ -198,6 +200,7 @@ pub(crate) fn unknowns(chip: &Chip) -> Unknowns {
         | Chip::Ili9341(_)
         | Chip::Gc9a01(_)
         | Chip::St77916(_)
+        | Chip::SdCard(_)
         | Chip::Ssd1306(_)
         | Chip::Sh1106(_)
         | Chip::Hd44780I2c(_)
@@ -236,6 +239,7 @@ pub(crate) fn reads_iterate(chip: &Chip) -> bool {
         | Chip::Ili9341(_)
         | Chip::Gc9a01(_)
         | Chip::St77916(_)
+        | Chip::SdCard(_)
         | Chip::Ssd1306(_)
         | Chip::Sh1106(_)
         | Chip::Hd44780I2c(_)
@@ -336,6 +340,7 @@ pub(crate) fn dc_paths(chip: &Chip) -> &'static [(usize, usize)] {
         Chip::SpiReplay(_) => &crate::device::spi_replay::DC_PATHS,
         Chip::St7789(_) | Chip::Ili9341(_) | Chip::Gc9a01(_) => &crate::device::tft::DC_PATHS,
         Chip::St77916(_) => &crate::device::st77916::DC_PATHS,
+        Chip::SdCard(_) => &crate::device::sd_card::DC_PATHS,
         Chip::Ssd1306(_) | Chip::Sh1106(_) => &crate::device::ssd1306::DC_PATHS,
         Chip::Hd44780I2c(_) => &crate::device::hd44780_i2c::DC_PATHS,
         Chip::Hd44780(_) => &crate::device::hd44780::DC_PATHS,
@@ -394,6 +399,7 @@ pub(crate) fn temperature_rating(
         | Chip::Ili9341(_)
         | Chip::Gc9a01(_)
         | Chip::St77916(_)
+        | Chip::SdCard(_)
         | Chip::Ne555(_)
         | Chip::SpiReplay(_)
         | Chip::PulsesReplay(_) => None,
@@ -426,6 +432,7 @@ pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
             device::tft::input_bands(panel)
         }
         Chip::St77916(panel) => device::st77916::input_bands(panel),
+        Chip::SdCard(card) => device::sd_card::input_bands(card),
         Chip::Atmega328p(_)
         | Chip::Esp32(_)
         | Chip::Esp32s3(_)
@@ -473,6 +480,7 @@ pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
             crate::device::tft::pin_ratings(panel)
         }
         Chip::St77916(panel) => crate::device::st77916::pin_ratings(panel),
+        Chip::SdCard(_) => None,
         Chip::Ne555(chip) => ne555::pin_ratings(chip),
         Chip::SpiReplay(_) | Chip::PulsesReplay(_) => None,
         #[cfg(any(test, feature = "test-live"))]

@@ -807,6 +807,16 @@ impl Bus {
         self.spi_mut()?.take_held()
     }
 
+    /// Whether a byte on a bus that reads waits for the host. See [`crate::periph::Spi::read_due`].
+    pub(crate) fn spi_read_due(&self) -> bool {
+        self.spi().is_some_and(crate::periph::Spi::read_due)
+    }
+
+    /// See [`crate::periph::Spi::answered`].
+    pub(crate) fn spi_answered(&mut self, byte: u8) {
+        self.spi_mut().expect("an SPI module").answered(byte);
+    }
+
     /// The oldest change of the held SPI lines' shares the host has not taken.
     pub(crate) fn take_spi_share(&mut self) -> Option<(u64, [f64; 2])> {
         self.spi_mut()?.take_share()

@@ -103,6 +103,7 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
                 sclk: pins[SCLK],
                 pins: Some([CS, SCLK, DIN, DIN, DIN, DIN]),
                 shifts: None,
+                answers: false,
             }),
             i2c: None,
             duty: Some(pins[BL]),
