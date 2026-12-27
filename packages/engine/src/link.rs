@@ -268,7 +268,10 @@ impl Link {
                                 (orbe_mcu::I2cOp::MasterAck(true), _) => "A".to_string(),
                                 (orbe_mcu::I2cOp::MasterAck(false), _) => "N".to_string(),
                                 (orbe_mcu::I2cOp::Stop, _) => "P".to_string(),
-                                (orbe_mcu::I2cOp::ToPins { .. }, _) => "pins".to_string(),
+                                (
+                                    orbe_mcu::I2cOp::ToPins { .. } | orbe_mcu::I2cOp::Cut { .. },
+                                    _,
+                                ) => "pins".to_string(),
                             }
                         })
                         .collect();
