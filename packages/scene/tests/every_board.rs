@@ -138,7 +138,7 @@ const DIFFERENCES: &[Difference] = &[
     (&["spi max7219", "shiftOut max7219"], &[DEVKIT], &["warns chip.input_level@m__matrix.pin.CLK", "warns chip.input_level@m__matrix.pin.DIN", "warns chip.input_level@m__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
     (&["pulse of an hc-sr04"], &[DEVKIT], &["warns rating.voltage@b__mod__u1.pin.GPIO5"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
     (&["i2c pressure sensor"], &[NANO, UNO], &["warns rating.voltage@m__u__sensor.pin.SCK", "warns rating.voltage@m__u__sensor.pin.SDI"], Real("the ATmega328P's pull-ups lift the bus over the 3.3 V sensor's supply")),
-    (&["i2c pressure sensor"], &[NANO, UNO], &["runs as edges"], Real("a bus over a pin's limit stays on its edges, so the warning counts the time it is over")),
+    (&["i2c pressure sensor"], &[UNO], &["runs as edges"], Real("nothing on the Uno loads its 3.3 V rail, so a bus over a pin's limit stays on its edges there")),
     (&["i2c pressure sensor"], &[PRO_MINI], &["has no 3.3 V pin"], Real("the board makes 5 V alone")),
     (&["i2c pressure sensor"], &[UNO], &["warns rating.voltage@m__u__sensor.pin.VDD"], Real("nothing on the Uno loads its 3.3 V rail, which the bus then lifts, and the Nano's USB chip does")),
     (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SCL"], Real("the ATmega328P's 5 V lifts the bus just past the unpowered sensor's limit, and 3.3 V does not")),

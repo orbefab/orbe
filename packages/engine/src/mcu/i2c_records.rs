@@ -16,10 +16,12 @@
 //!   guarantees and every I2C input reads low (NXP UM10204, Rev. 7.0, Table 10). A target reads
 //!   the line's released level through its own `SCL` and `SDA` watches, and takes no record
 //!   while either reads low, as it would see no edge then.
-//! - The released level keeps every pin on the line inside its window, out of its near band. A
-//!   pin's `rating.voltage` counts how long the line sits past its ceiling, and a records line
-//!   sits high through every transfer, so a line whose level is past or near a ceiling keeps
-//!   its edges.
+//! - On an ESP32 and an ESP32-S3, the released level keeps every pin on the line inside its
+//!   window, out of its near band. A pin's `rating.voltage` counts how long the line sits past
+//!   its ceiling, and a records line sits high through every transfer. An ATmega328P tells the
+//!   share of each stretch its lines would be low, which `crate::ratings` takes off that time, so
+//!   its bus runs as records past a ceiling too, on a rail whose resistors to ground draw all the
+//!   lines push in. Any other rail climbs between the lows, and could pass a ceiling itself.
 //!
 //! A line whose pull-ups go to a rail only a regulator feeds is up while the regulator is fed, and
 //! that can change in the run, with a switch or a MOSFET in the module's supply. On its edges
@@ -153,12 +155,14 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         let mut armed = Vec::new();
         let mut gates = Vec::new();
         let mut lows = [None; 2];
+        let mut over = false;
         for (scl, sda) in buses {
             let Some(lanes) = bus_qualifies(netlist, &lines, actives, k, [scl, sda]) else {
                 continue;
             };
             armed.push((scl, sda));
             lows = [lanes[0].low, lanes[1].low];
+            over = lanes.iter().any(|lane| lane.over);
             let mut fed = (lanes.iter())
                 .filter_map(|lane| lane.feed.as_ref())
                 .filter_map(|feed| feed.lifts(chip));
@@ -203,8 +207,10 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         match &mut chip.core {
             Core::Mcu(Mcu::Atmega328p(host)) => {
                 host.mcu.hold_i2c(HOLD);
-                if lows != [None; 2] {
+                if over || lows != [None; 2] {
                     host.mcu.mark_i2c_starts();
+                }
+                if lows != [None; 2] {
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
                     let supply = (chip.supply).get_or_insert_with(|| Supply::idle(vcc, gnd));
                     supply.lows = lows;
@@ -261,6 +267,8 @@ struct Lane {
     /// Its output, the rail its lows pull down and by how many siemens, on a chip that draws it,
     /// as [`Supply::lows`] takes it.
     low: Option<(usize, NetId, f64)>,
+    /// Its released level is past a pin's ceiling, or near it.
+    over: bool,
 }
 
 /// What feeds the pull-ups of a line whose rail is a linear regulator's output.
@@ -364,7 +372,11 @@ fn bus_qualifies(
     if targets.is_empty() {
         return None;
     }
+    let tells_lows = matches!(chip.core, Core::Mcu(Mcu::Atmega328p(_)));
     let mut lanes = [Lane::default(), Lane::default()];
+    // Ampere the released lines push into their pull-ups' rails.
+    let mut pushed = 0.0;
+    let mut rails = [None; 2];
     for (lane, &net) in nets.iter().enumerate() {
         // The line holds the net alone, since every resistor on it ends on a fixed rail.
         if lines.line(net) != [net] {
@@ -440,6 +452,8 @@ fn bus_qualifies(
             lanes[lane].low = Some((outputs[lane], rail?, 1.0 / (1.0 / to_rail + low)));
         }
         let volts = amps / siemens;
+        pushed += (volts - rail_volts(netlist, lines, rail?)?) * to_rail;
+        rails[lane] = rail;
         let pull = 1.0 / siemens;
         for (output, ohms) in on {
             let low = output.low.drop + (volts - output.low.drop) * ohms / (ohms + pull);
@@ -464,12 +478,30 @@ fn bus_qualifies(
                     }
                 };
                 if volts > ceiling {
-                    return None;
+                    lanes[lane].over = true;
+                    if !tells_lows {
+                        return None;
+                    }
                 }
             }
         }
     }
-    Some(lanes)
+    let over = lanes.iter().any(|lane| lane.over);
+    let held = |&rail: &NetId| drawn(netlist, lines, rail) >= pushed;
+    (!over || rails.iter().flatten().all(held)).then_some(lanes)
+}
+
+/// Ampere the resistors from fixed rail `rail` to ground draw at its set voltage.
+fn drawn(netlist: &Netlist, lines: &NetLines, rail: NetId) -> f64 {
+    let siemens = netlist.parts().filter_map(|(_, part)| match &part.model {
+        Model::Resistor(r)
+            if r.pins == [rail, NetId::GROUND] || r.pins == [NetId::GROUND, rail] =>
+        {
+            Some(1.0 / r.resistance.fixed()?.si.get())
+        }
+        _ => None,
+    });
+    rail_volts(netlist, lines, rail).unwrap_or(0.0) * siemens.sum::<f64>()
 }
 
 /// Volt, the set voltage of fixed rail `net` over ground, a steady voltage source's or a

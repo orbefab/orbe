@@ -538,6 +538,12 @@ struct Window {
     /// The spell outside not yet held for `hold_ps`.
     spell: Option<Spell>,
     near: WindowNear,
+    /// The active chip that may run the pin's line as an I2C bus of records, and whether the line
+    /// is `SCL` or `SDA`, 0 or 1. The line then stays high in the solution.
+    line: Option<(usize, usize)>,
+    /// The line went outside in the solution while low on its edges, and was still low here, so it
+    /// is not outside yet.
+    waits: Option<Time>,
 }
 
 /// A supply's spells under its ground. One starts past the band around 0 V where a supply is off,
@@ -1255,6 +1261,12 @@ impl Ratings {
         columns: &Columns,
         timing: Timing,
     ) -> Ratings {
+        let buses: Vec<(usize, [NetId; 2])> = (actives.iter().enumerate())
+            .flat_map(|(slot, chip)| {
+                let lines = crate::mcu::i2c_records::armed_lines(chip);
+                lines.into_iter().map(move |lines| (slot, lines))
+            })
+            .collect();
         let mut watches = Vec::new();
         let mut drives = Vec::new();
         for (_, part) in netlist.parts() {
@@ -1398,12 +1410,19 @@ impl Ratings {
             let delayed = crate::mcu::delayed_reset(netlist, id);
             for window in &rated.windows {
                 let above = (window.above).filter(|_| !(delayed && window.pin == "CHIP_PU"));
-                windows.push(Window::new(
-                    pin(window.pin),
-                    [net(window.net), net(rated.vcc.1), net(rated.gnd.1)],
-                    window.below,
-                    above,
-                ));
+                let line = buses.iter().find_map(|&(slot, lines)| {
+                    let line = lines.iter().position(|&line| line == window.net)?;
+                    Some((slot, line))
+                });
+                windows.push(Window {
+                    line,
+                    ..Window::new(
+                        pin(window.pin),
+                        [net(window.net), net(rated.vcc.1), net(rated.gnd.1)],
+                        window.below,
+                        above,
+                    )
+                });
             }
         }
         // An input below `gnd` past `input_below_gnd` is a window like a chip pin below its
@@ -1953,6 +1972,7 @@ impl Ratings {
             contacts.read(states);
         }
         let (families, mut step) = self.families_mut(at, None);
+        step.cores = cores;
         for family in families {
             family.sample_restart(&mut step, row);
         }
@@ -2016,6 +2036,7 @@ impl Ratings {
             states,
         });
         let (families, mut step) = self.families_mut(at, inside);
+        step.cores = cores;
         for family in families {
             family.sample(&mut step, row);
         }
@@ -2065,6 +2086,7 @@ impl Ratings {
             chips,
             contacts,
             decays,
+            cores: &[],
             inside,
             outside: false,
         };
@@ -2402,6 +2424,7 @@ impl Ratings {
             chips: &chips,
             contacts: &contacts,
             decays: &mut Decays::default(),
+            cores: &[],
             inside: None,
             outside: false,
         };
@@ -2437,6 +2460,8 @@ struct Step<'a> {
     /// Each relay's and changeover switch's contacts at the row.
     contacts: &'a [Contacts],
     decays: &'a mut Decays,
+    /// The active chips' cores, whose I2C lines a window reads. Empty in a quiet check.
+    cores: &'a [active::Core],
     /// The rows inside the step. `None` at an operating point, in a quiet check, and for a
     /// sample with nothing to solve them on.
     inside: Option<Inside<'a>>,
@@ -2520,17 +2545,24 @@ impl<'a> Step<'a> {
         change: Option<Time>,
         over_ps: Option<&mut u64>,
     ) -> Time {
-        let change = change.unwrap_or(self.at);
-        let (from, to) = match (was, over) {
-            (true, true) => (self.last, self.at),
-            (false, true) => (Some(change), self.at),
-            (true, false) => (self.last, change),
-            (false, false) => (None, self.at),
-        };
-        if let (Some(from), Some(over_ps)) = (from, over_ps) {
+        if let (Some((from, to)), Some(over_ps)) = (self.span(was, over, change), over_ps) {
             *over_ps += to.as_ps().saturating_sub(from.as_ps());
         }
-        if over && !was { change } else { self.at }
+        match change {
+            Some(change) if over && !was => change,
+            _ => self.at,
+        }
+    }
+
+    /// From when to when it was over in this step, as [`Self::count`] says.
+    fn span(&self, was: bool, over: bool, change: Option<Time>) -> Option<(Time, Time)> {
+        let change = change.unwrap_or(self.at);
+        match (was, over) {
+            (true, true) => Some((self.last?, self.at)),
+            (false, true) => Some((change, self.at)),
+            (true, false) => Some((self.last?, change)),
+            (false, false) => None,
+        }
     }
 }
 
@@ -2829,6 +2861,8 @@ impl Window {
             hold_ps: 0,
             spell: None,
             near: WindowNear::default(),
+            line: None,
+            waits: None,
         }
     }
 
@@ -2981,8 +3015,8 @@ impl Rated for Window {
         if step.timing == Timing::Run {
             self.sample_near(step.at, &reading);
         }
-        let over = reading.over();
-        let change = if was == over {
+        let mut over = reading.over();
+        let mut change = if (was || self.waits.is_some()) == over {
             None
         } else {
             let mut flips = self.flips;
@@ -2993,16 +3027,27 @@ impl Rated for Window {
             self.flips = flips;
             change
         };
+        // A line that runs as records stays outside through its lows, which are no time over, and
+        // one that goes outside in a low does so at the next rise.
+        let cores = step.cores;
+        let lows = (self.line).and_then(|(slot, line)| Some((cores[slot].lows()?, line)));
+        let waits = self.waits.take();
+        if let Some((lows, line)) = lows.filter(|_| over && !was) {
+            let rise = lows.high_from(line, waits.or(change).unwrap_or(step.at));
+            over = rise <= step.at;
+            change = over.then_some(rise);
+            self.waits = (!over).then_some(step.at);
+        }
+        let low_ps = |from, to| lows.map_or(0, |(lows, line)| lows.low_ps(line, from, to));
         let counted = match &mut self.spell {
             Some(spell) => Some(&mut spell.excursion),
             None => self.excursion.as_mut(),
         };
-        let first = step.count(
-            was,
-            over,
-            change,
-            counted.and_then(|excursion| excursion.over_ps.as_mut()),
-        );
+        let mut over_ps = counted.and_then(|excursion| excursion.over_ps.as_mut());
+        let first = step.count(was, over, change, over_ps.as_deref_mut());
+        if let (Some(over_ps), Some((from, to))) = (over_ps, step.span(was, over, change)) {
+            *over_ps -= low_ps(from, to);
+        }
         self.over = over;
         self.ended = was && !over;
         self.volts = reading.v;
@@ -3046,7 +3091,7 @@ impl Rated for Window {
             over_ps: step
                 .timing
                 .over_ps()
-                .map(|_| step.at.as_ps() - first.as_ps()),
+                .map(|_| step.at.as_ps() - first.as_ps() - low_ps(first, step.at)),
             limit: match &self.role {
                 Role::Operating => VoltageLimit::Operating,
                 Role::InputRange { with, .. } => VoltageLimit::InputRange {
@@ -3080,7 +3125,8 @@ impl Rated for Window {
     /// A spell not yet held is not quiet: a sample that ends it may find it held long enough.
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool {
         let over = || self.read(row, step.contacts).over();
-        self.excursion.is_none() && self.spell.is_none() && !over()
+        let idle = self.excursion.is_none() && self.spell.is_none() && self.waits.is_none();
+        idle && !over()
     }
 }
 
@@ -5390,6 +5436,7 @@ mod tests {
                 chips,
                 contacts: &[],
                 decays: &mut decays,
+                cores: &[],
                 inside: None,
                 outside: false,
             };
