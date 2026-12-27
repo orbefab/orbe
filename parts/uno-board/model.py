@@ -31,9 +31,8 @@ from pathlib import Path
 import build123d as bd
 
 from cad import glb, paint
-from cad.color import plastic
+from cad.color import plastic, tin
 from cad.geom import cyl_z
-from cad.header import SOLDER
 from cad.mark import PRINT_T, lines, track
 
 UNO_L = 68.58
@@ -139,7 +138,7 @@ def _names():
 def _rings():
     ring = bd.RegularPolygon(VIA_RING_D / 2.0, VIA_SIDES).face() - bd.RegularPolygon(VIA_D / 2.0, VIA_SIDES).face()
     faces = [bd.Pos(x, y, UNO_PCB_T + PRINT_T) * ring for x, y in _vias()]
-    return paint(bd.Compound(faces), "rings", SOLDER)
+    return paint(bd.Compound(faces), "rings", tin())
 
 
 def uno_board_shape():

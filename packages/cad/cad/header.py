@@ -12,7 +12,7 @@ import math
 import build123d as bd
 
 from cad import glb, paint
-from cad.color import gold, plastic, tin
+from cad.color import Finish, gold, plastic, srgb, tin
 from cad.geom import box
 from cad.tht import socket_liner
 
@@ -28,8 +28,8 @@ STRIP_SOCKET = (1.0, 6.0)  # square opening, deep  # verify
 STRIP_WALL = 0.1
 STRIP_TAIL = (0.64, 3.0)  # square, below z = 0  # verify
 
-SOLDER = tin("#D3D6DA")
-SOLDER_CONE = (0.75, 0.42, 0.7)  # radius at the board, at the pin, height  # verify
+SOLDER = srgb("#B9BDC3", finish=Finish.METAL, roughness=0.6)  # duller than a tinned pin
+SOLDER_CONE = (0.72, 0.42, 0.45)  # radius at the board, at the pin, height  # verify
 
 _BLACK = plastic("#1A1A1A")
 _TIN = tin()

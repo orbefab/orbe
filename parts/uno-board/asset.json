@@ -2,12 +2,12 @@
   "part": "uno-board",
   "source": {
     "script": "model.py",
-    "sha256": "7d6cc978d9c431f9fa7aa1bbc4823e0be391906458b8a874c916b1ff7cc6fb2b",
-    "bytes": 5602
+    "sha256": "dc4d5a68cc74fe45600863ab1fc3333d57a7ccacfd16e040c6a767a79923744b",
+    "bytes": 5576
   },
   "files": {
     "uno-board.glb": {
-      "sha256": "87a3b21165bb0c1c7f7f2dc700456b1b0415c9e87f0e877ef9b72dca0c9fe78b",
+      "sha256": "cfe82bf78f8c276f0fe24c3c652064774c8c1bb2a5ce1159ef206a22d24f6491",
       "bytes": 176916
     }
   },

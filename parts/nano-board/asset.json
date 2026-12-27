@@ -7,13 +7,13 @@
   },
   "files": {
     "nano-board.glb": {
-      "sha256": "df1367f12e3ede9df82e6fdd31c0272feb7731d442b7eb0e879076834b9f38ce",
+      "sha256": "364791548e1fff82092663c70acd4afb98dbb0a98d398fdc2a3e6c238e3fc404",
       "bytes": 102064
     }
   },
   "box": {
     "min": [-21.600001, -9, 2.54],
-    "max": [21.600001, 9, 4.84]
+    "max": [21.600001, 9, 4.59]
   },
   "kept_nodes": [],
   "draw_calls": 3,
