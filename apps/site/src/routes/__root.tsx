@@ -12,7 +12,7 @@ const NO_SCRIPT = `[data-nojs],[data-nojs-tall]{display:block!important;height:a
 [data-nojs-tall] [data-testid=block-stage]{height:400px;flex:none}
 [data-nojs] pre{height:auto;max-height:400px}`;
 
-/** The embed is the player alone, so the home page can frame it. */
+/** The embed is the circuit alone, for a frame on any page. */
 const isEmbed = (pathname: string) => /^\/blocks\/[^/]+\/embed\/?$/.test(sitePath(pathname));
 
 export const Route = createRootRoute({
