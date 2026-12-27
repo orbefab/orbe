@@ -584,12 +584,15 @@ impl Live {
             .collect();
         open.wire_pins = wire_pins;
         open.own_grounds = netlist.own_grounds;
+        let mut diagnostics =
+            open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?);
+        diagnostics.sort_by(crate::verdict::by_cause);
         let data = Data::Opened {
             scene: shown,
             parts: open.refs.top.clone(),
             engine_parts: netlist.parts,
             nets: netlist.nets.len() + open.own_grounds.len(),
-            diagnostics: open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?),
+            diagnostics,
             made_up: netlist.made_up,
             not_checked: (open.not_checked.iter())
                 .filter(|n| !n.records())
@@ -2510,11 +2513,13 @@ impl Open {
             let lines: Vec<&str> = port.text.lines().collect();
             port.text = lines[lines.len().saturating_sub(SERIAL_LINES)..].join("\n");
         }
+        let mut diagnostics = self.diagnostics(&read_probe(&self.engine, &self.refs)?);
+        diagnostics.sort_by(crate::verdict::by_cause);
         Ok(Data::Snapshot(Snapshot {
             scene: self.scene.clone(),
             parts,
             serial,
-            diagnostics: self.diagnostics(&read_probe(&self.engine, &self.refs)?),
+            diagnostics,
             notes,
         }))
     }
@@ -3125,7 +3130,7 @@ mod tests {
             held.text(),
             "\
 t=50ms (from 50ms), @led1 off at 50ms
-  brightness led1 off 308 nA over 20ms"
+  brightness led1 off 307 nA over 20ms"
         );
 
         let unmet = step(&mut live, "--until @led1 lit");

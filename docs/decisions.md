@@ -239,7 +239,7 @@ Checking a scene and running it are separate.
 - A scene mates a part with `"usb": { "mate": "nano.usb" }`. orbe places the mated part so the origins meet, the Z axes face each other and the Y axes agree. Each pin then joins the target's pin of the same name, as a `contact` wire does. The target may sit at its `at` or on a breadboard, and the mated part follows it.
 - `orbe check` refuses a mate whose kinds differ, two plugs or two sockets, a second plug in one socket, a part with `at`, `rotate` or `on` beside `mate`, a part or a target with no `mate`, a target whose scene part has no position or is itself mated, and a pair that shares no pin name. Only a scene mates. A part's own children are placed with `at` and `rotate`.
 - A mated part has a position for lint, and its body inside the target's scene part is no overlap.
-- A board's USB socket holds no supply. USB power is a cable part mated into it, which holds the host port as an ideal 5 V source rated as USB rates a port. Each cable's card says what it leaves out.
+- A board's USB socket holds no supply. USB power is a cable part mated into it, which holds the host port as a 5 V source that gives at most 1 A, as a port's power switch does, and warns past the 500 mA USB allows. Each cable's card says what it leaves out.
 - A board with no cable has no supply unless the scene wires one, so `orbe check` warns `scene.no_supply` and the hint offers the cable.
 
 ## Supply (Dec 3 2026)
