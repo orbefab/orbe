@@ -14,7 +14,7 @@
   "format": 14,
   "part": "microsd-module-5v-shared-bus",
   "version": "0.1.0",
-  "title": "microSD module, blue, 5 V, corrected board that frees MISO",
+  "title": "microSD module, blue, 5 V, corrected, frees MISO",
   "summary": "Blue 5 V microSD module that frees MISO with CS high, so other chips can share the bus. Most blue ones don't, so test yours. VCC takes 5 V.",
   "tags": ["microsd", "micro-sd", "sd-card", "sd", "tf", "catalex", "storage", "logger", "data-logger", "file", "fat32", "spi", "5v", "module"],
   "license": "MIT OR Apache-2.0",

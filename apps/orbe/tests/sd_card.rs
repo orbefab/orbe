@@ -13,6 +13,8 @@ fn logger(test: &str) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     common::link_parts(dir.path());
     common::copy_dir(&common::repo().join("blocks/nano-sd-logger"), dir.path());
+    // A Block reads the catalog alone, and a project its own `parts/`.
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
     write(dir.path(), "tests/logger.test", test);
     dir
 }

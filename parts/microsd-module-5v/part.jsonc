@@ -14,7 +14,7 @@
   "format": 14,
   "part": "microsd-module-5v",
   "version": "0.1.0",
-  "title": "microSD module, blue, 5 V, usual board that holds MISO",
+  "title": "microSD module, blue, 5 V, the usual one, holds MISO",
   "summary": "Blue 5 V microSD module, FAT32 from a project folder. It drives MISO even with CS high, so nothing else can answer on its bus. VCC takes 5 V.",
   "tags": ["microsd", "micro-sd", "sd-card", "sd", "tf", "catalex", "storage", "logger", "data-logger", "file", "fat32", "spi", "5v", "module"],
   "license": "MIT OR Apache-2.0",

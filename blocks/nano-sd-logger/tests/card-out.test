@@ -1,8 +1,0 @@
-# With no card in the socket the sketch says so. Once a card is in, the next line is saved.
-open
-set @sd.card out
-step --until serial contains "no card" --timeout 4s
-set @sd.card in
-step --until serial contains "saved 5," --timeout 3s
-expect @sd.card file log.csv contains "5,24.8"
-expect no diagnostics

@@ -1,11 +1,13 @@
-# A line a second lands in log.csv. The readings are the TMP36's, 25 C and then 40 C, within one
-# ADC step.
+# With no card in the socket the sketch says so. Once a card is in, a line a second lands in
+# log.csv. The readings are the TMP36's, 25 C and then 40 C, within one ADC step.
 open
-step 2500ms
+set @sd.card out
+step --until serial contains "no card" --timeout 4s
+set @sd.card in
+step --until serial contains "saved 5," --timeout 3s
 expect @sd.card file log.csv contains "second,celsius"
-expect @sd.card file log.csv contains "1,24.8"
-expect @sd.card file log.csv contains "2,24.8"
+expect @sd.card file log.csv contains "5,24.8"
 set temperature 40
-step 1s
-expect @sd.card file log.csv contains "3,39.7"
+step --until serial contains "saved 6," --timeout 2s
+expect @sd.card file log.csv contains "6,39.7"
 expect no diagnostics
