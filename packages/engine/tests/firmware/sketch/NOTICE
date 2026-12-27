@@ -37,6 +37,13 @@ link OneWire 2.3.8 and (for the first two) DallasTemperature 4.0.4, both under t
 Their notices are in LICENSE-onewire and LICENSE-dallastemperature in this directory.
 `packages/engine/scripts/sketches.sh` pins both archives.
 
+`every_board.hex` also links the runtime's SPI library, from the same archive and under the same
+license, Adafruit NeoPixel 1.15.5, under the GNU Lesser General Public License, version 3 or any
+later version, whose text is in `blocks/nano-neopixel-stick/firmware/LICENSE-neopixel`, OneWire
+2.3.8, whose notice is in LICENSE-onewire, and Servo 1.3.0, under the GNU Lesser General Public
+License, version 2.1 or any later version, whose text is in LICENSE-runtime.
+`packages/engine/scripts/sketches.sh` pins those archives.
+
 The images also hold the start-up code of the toolchain's C library, version 2.0.0, under that
 library's modified BSD license, whose notice is reproduced in full in LICENSE-libc as the license
 requires, and routines of the compiler's support library, under the GCC Runtime
