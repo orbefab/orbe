@@ -164,13 +164,14 @@ pub(crate) struct Drawn {
 
 impl Drawn {
     /// Turns the scene over about its left to right line, as the viewer's `turnOver`.
-    pub(crate) fn turn_over(&mut self) {
+    /// Returns where a point goes.
+    pub(crate) fn turn_over(&mut self) -> impl Fn(V3) -> V3 + use<> {
         let mut all = Box3::EMPTY;
         for b in &self.boxes {
             all.union(b);
         }
         let (y, z) = (all.min.y + all.max.y, all.min.z + all.max.z);
-        let at = |p: V3| v3(p.x, y - p.y, z - p.z);
+        let at = move |p: V3| v3(p.x, y - p.y, z - p.z);
         let turn = |b: &mut Box3| {
             if !b.is_empty() {
                 (b.min, b.max) = (
@@ -195,6 +196,7 @@ impl Drawn {
         self.wire_boxes.iter_mut().for_each(turn);
         self.parts.iter_mut().for_each(|(_, b)| turn(b));
         self.ends.iter_mut().for_each(|end| end.0 = at(end.0));
+        at
     }
 
     /// One box per part's mesh at rest, then one per wire, which the camera frames, as the

@@ -115,7 +115,7 @@ pub fn render(input: &Input, options: &Options) -> Result<Picture, String> {
         .collect();
     let mut drawn = draw::draw(input.scene, input.frame, &models);
     if options.view == View::Under {
-        drawn.turn_over();
+        let _ = drawn.turn_over();
     }
     let focus = match &options.focus {
         None => None,

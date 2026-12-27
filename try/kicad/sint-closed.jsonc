@@ -1,0 +1,11 @@
+// The synth as one part a maker drops in, with only what they plug into it.
+{
+  "format": 4,
+  "parts": {
+    "synth": { "type": "./own/synth", "firmware": "build/s1nT.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+  },
+  "layout": { "synth": { "at": [0, 0, 5] }, "usb": { "mate": "synth.A1.usb" } },
+  "nets": { "GND": "synth.GND" },
+  "wires": [],
+}

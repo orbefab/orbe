@@ -10,6 +10,7 @@ use crate::raster::{self, Camera, Proj};
 use crate::{Input, camera, model, png};
 
 /// A label at a point of the world, in mm, +Y up.
+#[derive(Clone)]
 pub struct Tag {
     pub at: [f64; 3],
     pub text: String,
@@ -21,13 +22,22 @@ pub struct Tag {
 pub enum Side {
     /// Straight down.
     Above,
+    /// Straight down on the scene turned over front to back, to see what is soldered below.
+    Below,
     /// At an angle from the front left.
     Angle,
     /// At an angle from the far side.
     Behind,
 }
 
+impl Side {
+    fn is_flat(self) -> bool {
+        matches!(self, Side::Above | Side::Below)
+    }
+}
+
 /// What one picture shows and how.
+#[derive(Clone)]
 pub struct Shot {
     /// How strong each top-level part draws, by name. 1 is full, less fades it, and a part that
     /// is absent is left out.
@@ -157,6 +167,23 @@ impl Scene {
         let mut drawn = self.drawn;
         let names = drawn.top_names.clone();
         keep(&mut drawn, shot, &names);
+        let mut turned;
+        let shot = if shot.side == Side::Below {
+            let at = drawn.turn_over();
+            let at = |p: &mut [f64; 3]| {
+                let to = at(V3::from(*p));
+                *p = [to.x, to.y, to.z];
+            };
+            turned = shot.clone();
+            turned.frame.iter_mut().flatten().for_each(at);
+            turned.tags.iter_mut().for_each(|tag| at(&mut tag.at));
+            let ruler = turned.columns.iter_mut().chain(&mut turned.rows);
+            ruler.for_each(|(_, p)| at(p));
+            turned.rows.reverse();
+            &turned
+        } else {
+            shot
+        };
         let mut boxes: Vec<Box3> = (shot.frame.iter())
             .map(|[lo, hi]| {
                 let mut b = Box3::EMPTY;
@@ -169,9 +196,9 @@ impl Scene {
             boxes = drawn.framed();
         }
         let width = shot.width;
-        let ruled = shot.side == Side::Above && !shot.columns.is_empty() && !shot.rows.is_empty();
+        let ruled = shot.side.is_flat() && !shot.columns.is_empty() && !shot.rows.is_empty();
         let (cam, height) = match shot.side {
-            Side::Above => above(&crate::math::union(&boxes), width, ruled),
+            Side::Above | Side::Below => above(&crate::math::union(&boxes), width, ruled),
             side => camera::at_an_angle(&boxes, &drawn.extent(), side == Side::Behind, width),
         };
         let settings = raster::Settings {
@@ -196,7 +223,7 @@ impl Scene {
         let nearest = raster::nearest(&drawn.meshes, &cam, width, height);
         // Straight down, every hole lies under what sits in it, and its label still points at it.
         // A wire end's label points at the top of its housing, among its neighbours.
-        if shot.side != Side::Above {
+        if !shot.side.is_flat() {
             for tag in placed.iter_mut().filter(|tag| !tag.wire) {
                 let [x, y] = tag.at;
                 let (front, _) = nearest[y as usize * width + x as usize];
@@ -232,7 +259,8 @@ fn keep(drawn: &mut Drawn, shot: &Shot, names: &[String]) {
         let strength = match (top, mesh.wire) {
             (Some(top), _) => shot.parts.get(top),
             (None, Some(wire)) => shot.wires.get(&wire),
-            (None, None) => None,
+            // The soldering, which only a picture from below shows.
+            (None, None) => (shot.side == Side::Below).then_some(&1.0),
         };
         let Some(&strength) = strength else {
             return false;

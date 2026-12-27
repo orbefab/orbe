@@ -1,0 +1,34 @@
+// Moved from thermistor-circuit.jsonc by place.py: 0 bridges and 7 wires below, 6 cm.
+// The circuit alone: each wire joins two pins, and each part just stands somewhere on a big board.
+{
+  "format": 4,
+  "parts": {
+    "hb": { "type": "./boards/perf-24x12" },
+    "nano": { "type": "nano-board", "firmware": "build/thermistor.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "ntc": { "type": "thermistor-ntc-10k" },
+    "r1": { "type": "resistor-axial", "resistance": "10k" },
+    "r2": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "hb": { "at": [0, 0, 5] },
+    "nano": { "on": { "D13": "hb.e2" } },
+    "usb": { "mate": "nano.usb" },
+    "ntc": { "on": { "a": "hb.c11" }, "rotate": [0, 0, 180] },
+    "r1": { "on": { "a": "hb.d9" } },
+    "r2": { "on": { "a": "hb.l6" } },
+    "led1": { "on": { "anode": "hb.c15" }, "rotate": [0, 0, 180] },
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 25 },
+  "wires": [
+    ["hb.c14", "hb.d13", { "kind": "under", "color": "#161616" }], // led1.cathode to r1.b
+    ["hb.e15", "hb.d13", { "kind": "under", "color": "#161616" }], // nano.GND to r1.b
+    ["hb.c15", "hb.l10", { "kind": "under", "color": "#2563eb" }], // led1.anode to r2.b
+    ["hb.e13", "hb.c11", { "kind": "under", "color": "#d12b2b" }], // nano.5V to ntc.a
+    ["hb.c10", "hb.d9", { "kind": "under", "color": "#2e8b57" }], // ntc.b to r1.a
+    ["hb.d9", "hb.e5", { "kind": "under", "color": "#2e8b57" }], // r1.a to nano.A0
+    ["hb.l6", "hb.k5", { "kind": "under", "color": "#e0c020" }], // r2.a to nano.D9
+  ],
+}

@@ -50,7 +50,7 @@ pub(crate) struct Aim {
     /// omitted.
     #[arg(long, value_name = "ITEMS")]
     crop: Option<String>,
-    /// From straight above, at an angle, or at an angle from the far side.
+    /// From straight above, from below as a board turned over front to back shows it, at an angle, or at an angle from the far side.
     #[arg(long, value_enum, default_value = "top")]
     view: From,
     /// The picture's width in pixels. Its height follows. Labels keep their size, so a wider
@@ -65,20 +65,21 @@ pub(crate) struct Aim {
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 enum From {
     Top,
+    Below,
     Angle,
     Behind,
 }
 
 impl From {
     fn is_above(self) -> bool {
-        matches!(self, From::Top)
+        matches!(self, From::Top | From::Below)
     }
 
     /// The view that may show what this one hides.
     fn other(self) -> &'static str {
         match self {
             From::Angle => "--view behind",
-            From::Top | From::Behind => "--view angle",
+            From::Top | From::Below | From::Behind => "--view angle",
         }
     }
 }
@@ -559,6 +560,7 @@ impl Plan {
         };
         let side = match aim.view {
             From::Top => Side::Above,
+            From::Below => Side::Below,
             From::Angle => Side::Angle,
             From::Behind => Side::Behind,
         };
@@ -569,7 +571,7 @@ impl Plan {
             .filter(|board| self.parts.contains_key(*board))
             .collect();
         let (columns, rows) = match boards[..] {
-            [board] if side == Side::Above => ruler(layout, board),
+            [board] if matches!(side, Side::Above | Side::Below) => ruler(layout, board),
             _ => (Vec::new(), Vec::new()),
         };
         Shot {

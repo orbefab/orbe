@@ -1,0 +1,33 @@
+// The circuit alone: each wire joins two pins, and each part just stands somewhere on a big board.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "./boards/perf-60x20" },
+    "nano": { "type": "nano-board", "firmware": "build/thermistor.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "ntc": { "type": "thermistor-ntc-10k" },
+    "r1": { "type": "resistor-axial", "resistance": "10k" },
+    "r2": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 5] },
+    "nano": { "on": { "D13": "bb.g2" } },
+    "usb": { "mate": "nano.usb" },
+    "ntc": { "on": { "a": "bb.g25" } },
+    "r1": { "on": { "a": "bb.g32" } },
+    "r2": { "on": { "a": "bb.g40" } },
+    "led1": { "on": { "anode": "bb.g50" } },
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 25 },
+  "wires": [
+    ["nano.5V", "ntc.a", { "kind": "under" }],
+    ["ntc.b", "r1.a", { "kind": "under" }],
+    ["ntc.b", "nano.A0", { "kind": "under" }],
+    ["r1.b", "nano.GND", { "kind": "under" }],
+    ["nano.D9", "r2.a", { "kind": "under" }],
+    ["r2.b", "led1.anode", { "kind": "under" }],
+    ["led1.cathode", "nano.GND", { "kind": "under" }],
+  ],
+}

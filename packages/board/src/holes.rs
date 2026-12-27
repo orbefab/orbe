@@ -7,6 +7,10 @@ use crate::{Board, Look, P, Pad, Shape, Track};
 
 const PITCH: f64 = 2.54;
 
+/// Each side, and how far what is printed on it is turned. The letters below read upright on a board
+/// turned over front to back, as the solder list says to.
+const SIDES: [(&str, f64); 2] = [("F", 0.0), ("B", 180.0)];
+
 /// A solderable breadboard, half size: the holes, names and joins of `breadboard-400`, so a scene
 /// moves onto it by the board's type alone.
 pub fn proto() -> Board {
@@ -43,16 +47,16 @@ pub fn proto() -> Board {
         let holes = (1..=29).filter(|n| n % 6 != 0);
         strip(holes.map(|n| (format!("{name}{n}"), [column(n), y])).collect());
     }
-    for side in ["F", "B"] {
+    for (side, turned) in SIDES {
         for n in (5..=30).step_by(5) {
             for y in [-16.4, 16.4] {
-                silk.extend(print(&n.to_string(), [column(n), y], 1.0, 0.0, side));
+                silk.extend(print(&n.to_string(), [column(n), y], 1.0, turned, side));
             }
         }
         for (letters, start) in [("abcde", -13.97), ("fghij", 3.81)] {
             for (k, c) in letters.chars().enumerate() {
                 for x in [-39.0, 39.0] {
-                    silk.extend(print(&c.to_string(), [x, start + k as f64 * PITCH], 1.0, 0.0, side));
+                    silk.extend(print(&c.to_string(), [x, start + k as f64 * PITCH], 1.0, turned, side));
                 }
             }
         }
@@ -118,17 +122,17 @@ pub fn board(columns: usize, rows: usize, strips: bool) -> Result<Board, String>
     );
     let mut silk = Vec::new();
     // Each fifth column's number and each row's letter, as a scene names the holes.
-    for side in ["F", "B"] {
+    for (side, turned) in SIDES {
         for column in (4..columns).step_by(5) {
             for y in [-h + 0.75, h - 0.75] {
                 let x = at(column, 0)[0];
-                silk.extend(print(&(column + 1).to_string(), [x, y], 1.0, 0.0, side));
+                silk.extend(print(&(column + 1).to_string(), [x, y], 1.0, turned, side));
             }
         }
         for row in 0..rows {
             let letter = char::from(b'a' + row as u8).to_string();
             for x in [-w + 0.75, w - 0.75] {
-                silk.extend(print(&letter, [x, at(0, row)[1]], 1.0, 0.0, side));
+                silk.extend(print(&letter, [x, at(0, row)[1]], 1.0, turned, side));
             }
         }
     }

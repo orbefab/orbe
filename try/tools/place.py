@@ -63,6 +63,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("scene"); ap.add_argument("--board", required=True); ap.add_argument("--type", required=True)
     ap.add_argument("--out", required=True); ap.add_argument("--keep", action="store_true"); ap.add_argument("--orbe", default="orbe")
+    ap.add_argument("--circuit", action="store_true", help="the parts start anywhere on a perfboard, wired pin to pin")
     ap.add_argument("--steps", type=int, default=30000); ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
     columns, rows = map(int, a.board.split("x"))
@@ -70,12 +71,15 @@ def main():
     sheet = json.loads(orbe(a.orbe, "sheet", a.scene, "--json"))["data"]
     top = [i for i in facts["instances"] if "." not in i["path"]]
     boxes = {i["path"]: b for i, b in zip(top, facts["boxes"])}
-    boards = {b["ref"] for b in sheet["build"]["boards"]}
+    boards = {b["ref"] for b in sheet["build"]["boards"]} or {"bb"}
     where = {p["refs"][0]: p for p in sheet["wiring"]["placed"]}
     # The board's own middle, to read a box in holes.
     board = next(iter(boards))
     cx = {30: 15.5, 63: 32.0}[max(int(re.sub(r"\D", "", l["hole"])) for p in sheet["build"]["parts"] for u in p["uses"] for l in u["legs"]) > 30 and 63 or 30]
-    hole = lambda x, z: (x / 2.54 + cx, -z / 2.54 + 9.5)
+    cy = 9.5
+    if a.circuit:  # the start is a 60 by 20 perfboard, with the rows a to t one after another
+        ROWS.update({chr(97 + k): k for k in range(20)}); cx = 30.5
+    hole = lambda x, z: (x / 2.54 + cx, -z / 2.54 + cy)
     parts, loose, keepers = [], [], {}
     used = defaultdict(int)
     for part, pins in facts["nets"].items():
@@ -86,6 +90,7 @@ def main():
     for p in sheet["build"]["parts"]:
         for use in p["uses"]:
             name = use["ref"]
+            if name in boards: continue
             nets = facts["nets"][name]
             if not use["legs"]:
                 if use["sits"]["how"] != "plugs_into" and any(used[n] > 1 for n in nets.values() if n):
