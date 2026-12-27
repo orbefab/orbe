@@ -206,6 +206,9 @@ pub(crate) struct ParamDecl {
     /// The part file's own check refused `default`, so instances do not report it again.
     pub(crate) default_refused: bool,
     pub(crate) sets: Option<String>,
+    /// Each choice with `"model": null`, such as `open` of two solder pads. A part that takes it
+    /// has no model, so it joins nothing, and its pins stay for the wires that reach them.
+    pub(crate) no_model: Vec<String>,
     /// The part file's own check refused a pointer of this param, so its values never land.
     pub(crate) sets_refused: bool,
     /// The object a null turns off, such as `/bounce`, on a param whose default turns it on:
@@ -3259,6 +3262,21 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
                 hint,
             );
         }
+        let no_model = field("choices").map(no_model).unwrap_or_default();
+        if let (Some(choice), None) = (no_model.first(), &part.model) {
+            out.push(
+                Code::Param,
+                prop.key_span,
+                format!(
+                    "choice `{choice}` of `{}` has \"model\": null, and this part has no `model` to leave out",
+                    prop.key
+                ),
+                format!(
+                    "write it in the part file of the child that `{}` sets, or remove it",
+                    prop.key
+                ),
+            );
+        }
         params.push(ParamDecl {
             name: prop.key.clone(),
             span: prop.key_span,
@@ -3266,6 +3284,7 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
             default,
             default_refused,
             sets,
+            no_model,
             sets_refused: false,
             turns_off: None,
             live,
@@ -3882,6 +3901,14 @@ fn not_passable(
             "point `sets` at a field of an object in `model`, such as \"/resistance\"".into(),
         )),
     }
+}
+
+/// The names of the choices with `"model": null`.
+fn no_model(choices: &Node) -> Vec<String> {
+    (choices.props().unwrap_or_default().iter())
+        .filter(|choice| (choice.value.get("model")).is_some_and(|m| matches!(m.json, Json::Null)))
+        .map(|choice| choice.key.clone())
+        .collect()
 }
 
 fn decode_choices(node: &Node) -> Vec<(String, Vec<(String, Node)>)> {

@@ -23,8 +23,8 @@ pub const SKILLS: &[Skill] = &[
     },
     Skill {
         name: "esp32",
-        about: "Load for ESP32-S3 firmware on an esp32s3-devkitc-1 or a jc3636k718, or the chip's errors.",
-        boards: &["esp32s3-devkitc-1", "jc3636k718"],
+        about: "Load for ESP32-S3 firmware on an ESP32-S3 board such as esp32s3-devkitc-1, or the chip's errors.",
+        boards: &["esp32s3-devkitc-1", "esp32s3-n16r8-board", "jc3636k718"],
         text: include_str!("../skills/esp32.md"),
     },
     Skill {
@@ -477,6 +477,7 @@ mod tests {
             "pro-mini-board",
             "uno-board",
             "esp32s3-devkitc-1",
+            "esp32s3-n16r8-board",
             "jc3636k718",
         ] {
             let view = drawn(id);

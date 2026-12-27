@@ -2138,7 +2138,21 @@ impl Open {
     /// Why a pin on no engine net has no reading, with a pin of the same part that has a
     /// level, else a voltage.
     fn not_simulated(&self, path: &str, pin: &str) -> Error {
-        let pins = &self.refs.parts[path].pins;
+        let part = &self.refs.parts[path];
+        if let Some(net) = part.loose.get(pin) {
+            let open = (self.refs.parts.iter())
+                .filter(|(_, part)| part.loose.values().any(|on| on == net))
+                .find_map(|(name, part)| Some((name, part.open.as_ref()?)));
+            return Error::new(
+                Code::NoReading,
+                format!("`{path}.{pin}` has no voltage, because nothing on its net sets one"),
+                match open {
+                    Some((name, why)) => format!("`{name}` joins nothing, because {why}"),
+                    None => format!("wire `{path}.{pin}` to a part, or read another pin"),
+                },
+            );
+        }
+        let pins = &part.pins;
         let leveled = pins
             .iter()
             .find(|(_, net)| net.as_ref().is_some_and(|n| self.signals.contains_key(n)));

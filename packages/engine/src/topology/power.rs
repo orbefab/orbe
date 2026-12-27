@@ -46,6 +46,16 @@ pub struct OpenPower {
     /// The one scene part between a supply and `nets` that passes none on, such as a diode wired
     /// backwards, when `certain`. `None` when no part or more than one does.
     pub stopped_by: Option<String>,
+    /// The [`Gap`]s that would bring a supply to `nets` if closed, by their places in the list.
+    pub closes: Vec<usize>,
+}
+
+/// Two nets a part joins through `ohm` when a setting of it closes it, such as two solder pads.
+/// It is open, so the netlist has no part there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gap {
+    pub ends: [NetId; 2],
+    pub ohm: f64,
 }
 
 /// Two circuits that share a signal, with no way found between their grounds.
@@ -257,10 +267,14 @@ impl<'a> Parts<'a> {
 /// chip that runs firmware, which has `scene.no_supply`. A battery is a part whose sources hold a
 /// steady voltage and that has no supply of its own. It is named when exactly one of its leads is
 /// wired.
+///
+/// One of `gaps` would bring a supply when one end is on a net of the pin and the same walk from
+/// the other end meets a source. The rail of a chip that has no supply itself is no source there.
 pub fn open_power(
     netlist: &Netlist,
     pins: &BTreeMap<String, BTreeSet<NetId>>,
     unknown: &BTreeSet<NetId>,
+    gaps: &[Gap],
 ) -> Vec<OpenPower> {
     let parts = Parts::new(netlist, pins.keys().map(String::as_str));
     let ways = &parts.ways;
@@ -398,6 +412,27 @@ pub fn open_power(
 
     let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
     let mut open: BTreeSet<OpenPower> = BTreeSet::new();
+    let brings = |net: usize| {
+        let reached = Parts::walk(&ways.upstream, std::iter::once(net), |_, way| {
+            powered[way.top] && way.ohm <= FEED_OHM
+        });
+        (ways.sources.iter()).any(|&(net, top)| {
+            net != ground && reached.contains(&net) && powered[top] && !idle.contains(&top)
+        })
+    };
+    let closes = |nets: &BTreeSet<usize>| {
+        let brings = |gap: &Gap| {
+            let [a, b] = gap.ends.map(NetId::index);
+            gap.ohm <= FEED_OHM
+                && [(a, b), (b, a)]
+                    .iter()
+                    .any(|(here, there)| nets.contains(here) && brings(*there))
+        };
+        (gaps.iter().enumerate())
+            .filter(|(_, gap)| brings(gap))
+            .map(|(place, _)| place)
+            .collect()
+    };
     let mut name = |top: usize, lack: Lack, nets: BTreeSet<usize>, certain: bool| {
         open.insert(OpenPower {
             part: parts.tops[top].to_string(),
@@ -407,6 +442,10 @@ pub fn open_power(
             stopped_by: (certain && lack == Lack::Supply)
                 .then(|| stopped_by(&nets))
                 .flatten(),
+            closes: match lack {
+                Lack::Supply => closes(&nets),
+                Lack::Ground | Lack::Lead { .. } => Vec::new(),
+            },
             nets: nets.into_iter().map(|net| ids[net]).collect(),
         });
     };
