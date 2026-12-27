@@ -661,6 +661,8 @@ struct FeedStep {
     read: Option<Read>,
     /// 1 when the current read enters at `from`, and -1 when it enters at `to`.
     sign: f64,
+    /// Ohm, one closed contact of a changeover switch, whose current reads for both.
+    contact: Option<f64>,
 }
 
 /// The least current that feeds a regulator's output (1 uA). An open button leaks 50 nA at 5 V.
@@ -699,6 +701,10 @@ impl Feed {
                 to: columns.net(inlet.to),
                 read,
                 sign: if enters_first { 1.0 } else { -1.0 },
+                contact: match &part.model {
+                    Model::ChangeoverSwitch(switch) => Some(switch.on_resistance.si.get()),
+                    _ => None,
+                },
             }
         };
         Feed {
@@ -718,7 +724,13 @@ impl Feed {
                 Some(Read::Column(column)) => row[column].get(),
                 _ => return true,
             };
-            amps * step.sign > FEED_A
+            // The contact that is closed drops its resistance's share of the current. The open one
+            // holds some other voltage, either way.
+            let closed = step.contact.is_none_or(|ohms| {
+                let drop = row[step.from].get() - row[step.to].get();
+                drop > 0.0 && drop < 2.0 * ohms * amps.abs()
+            });
+            amps * step.sign > FEED_A && closed
         };
         let mut seen = vec![self.output];
         let mut next = 0;
