@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
@@ -85,6 +85,8 @@ pub(crate) struct Ratings {
     timing: Timing,
     watches: Vec<Watch>,
     windows: Vec<Window>,
+    /// The window of each pin's rated maximum, which [`Self::passed_highs`] looks up.
+    rated: Arc<BTreeMap<Ref, usize>>,
     /// Each window a reversed supply may explain, with that supply's own.
     behind: Vec<Behind>,
     /// Each module's own rail, which pull-ups may lift past its windows.
@@ -106,22 +108,51 @@ pub(crate) struct Ratings {
     decays: Decays,
 }
 
-/// Each filter's decay over a span, `exp(-span / tau)`, worked out once per span and time
-/// constant. Sustained ratings mostly share `DEFAULT_TAU_PS`, and every filter takes each
-/// sample over the same span, so one sample's filters share a few.
+/// Each filter's [`Decay`] over a span, worked out once per span and time constant. Sustained
+/// ratings mostly share `DEFAULT_TAU_PS`, and every filter takes each sample over the same span,
+/// so one sample's filters share a few.
 #[derive(Clone, Default)]
 struct Decays {
     /// The span in ps, the time constant's bits, and the decay.
-    known: Vec<(i64, u64, f64)>,
+    known: Vec<(i64, u64, Decay)>,
+}
+
+/// What a first-order filter keeps of its level over a span of `u` time constants.
+#[derive(Clone, Copy)]
+struct Decay {
+    /// `exp(-u)`.
+    kept: f64,
+    /// The average of `exp(-t)` over 0 to `u`.
+    mean: f64,
+}
+
+impl Decay {
+    fn over(u: f64) -> Decay {
+        let kept = libm::exp(-u);
+        // `1 - kept` loses its digits on a short span, so there the average is its series, which
+        // leaves out 1e-14 at most.
+        let mean = if u < 1e-3 {
+            1.0 - u / 2.0 * (1.0 - u / 3.0 * (1.0 - u / 4.0))
+        } else {
+            (1.0 - kept) / u
+        };
+        Decay { kept, mean }
+    }
+
+    /// The level at the end of the span, from `level`, of a filter whose input runs straight from
+    /// `from` to `to`.
+    fn level(self, level: f64, from: f64, to: f64) -> f64 {
+        to + (level - from) * self.kept - (to - from) * self.mean
+    }
 }
 
 impl Decays {
-    fn get(&mut self, span: i64, tau_ps: f64) -> f64 {
+    fn get(&mut self, span: i64, tau_ps: f64) -> Decay {
         let tau = tau_ps.to_bits();
         if let Some(&(_, _, decay)) = self.known.iter().find(|k| (k.0, k.1) == (span, tau)) {
             return decay;
         }
-        let decay = libm::exp(-(span as f64) / tau_ps);
+        let decay = Decay::over(span as f64 / tau_ps);
         self.known.push((span, tau, decay));
         decay
     }
@@ -345,9 +376,11 @@ fn root(average: Average, store: f64) -> f64 {
     }
 }
 
-/// A first-order filter with time constant `tau_ps`, each sample held until the next. It holds
-/// 0 before its first sample, so it starts cold. A sample `x` held for `t` moves the level `y`
-/// to `x + (y - x) * exp(-t / tau)`, exactly, so the step sizes do not change the reading.
+/// A first-order filter with time constant `tau_ps`, whose input runs straight from each sample
+/// to the next. It holds 0 before its first sample, so it starts cold. An input that runs from `x`
+/// at a slope `k` moves the level `y` over `t` to `x + k * t - k * tau + (y - x + k * tau) *
+/// exp(-t / tau)`, exactly, so a longer step moves the reading only by how far the input bends
+/// inside it.
 #[derive(Clone)]
 struct Filter {
     average: Average,
@@ -355,21 +388,60 @@ struct Filter {
     level: f64,
     /// The last sample's time and stored value.
     held: Option<(i64, f64)>,
+    /// `held` was read just after an edge, on its restart solve.
+    edge: bool,
 }
 
-/// The average over the last `length` ps, each sample held until the next, from the first
-/// sample on.
+/// A [`Filter`]'s input and level over the span to a sample.
+struct Ramp {
+    /// ps, the sample before.
+    start: i64,
+    /// ps, above 0.
+    span: u64,
+    tau_ps: f64,
+    /// The stored input at each end.
+    from: f64,
+    to: f64,
+    /// The level at `start`.
+    level: f64,
+}
+
+impl Ramp {
+    /// The level `t` ps into the span.
+    fn at(&self, t: u64) -> f64 {
+        let to = self.from + (self.to - self.from) * (t as f64 / self.span as f64);
+        Decay::over(t as f64 / self.tau_ps).level(self.level, self.from, to)
+    }
+
+    /// The highest level strictly inside the span, and its time, when the level rises from the
+    /// start and is falling at the end. The level turns where the input, on its way down, meets it.
+    fn crest(&self, end: f64) -> Option<(Time, f64)> {
+        if !(self.from > self.level && self.to < end) {
+            return None;
+        }
+        let fall = (self.from - self.to) * self.tau_ps / self.span as f64;
+        let t = self.tau_ps * libm::log1p((self.from - self.level) / fall);
+        let level = self.from - fall * (t / self.tau_ps);
+        let at = self.start as u64 + (libm::round(t) as u64).clamp(1, self.span);
+        Some((Time::from_ps(at), level.max(end)))
+    }
+}
+
+/// The average over the last `length` ps, the input straight from each sample to the next, from
+/// the first sample on.
 #[derive(Clone)]
 struct Recent {
     average: Average,
     length: i64,
-    /// Spans `(from_ps, to_ps, stored)`, oldest first, which tile the span from the first
-    /// sample on.
+    /// Spans `(from_ps, to_ps, stored)`, `stored` the span's average, oldest first, which tile the
+    /// span from the first sample on.
     spans: VecDeque<(i64, i64, f64)>,
     /// `stored * t` over the spans.
     sum: f64,
     /// The last sample's time and stored value.
     held: Option<(i64, f64)>,
+    /// `held` was read just after an edge, on its restart solve.
+    edge: bool,
     /// The first sample's time.
     origin: Option<i64>,
 }
@@ -1886,17 +1958,22 @@ impl Ratings {
                 _ => {}
             }
         }
-        for watch in watches.iter().filter(|watch| watch.heat.is_none()) {
+        for watch in &watches {
             if let Read::Gauge { gauge, .. } = watch.read {
                 chips[gauge].instant = true;
             }
         }
+        let rated = (windows.iter().enumerate())
+            .filter(|(_, window)| matches!(window.role, Role::Rated) && window.above.is_some())
+            .map(|(k, window)| (window.pin.clone(), k))
+            .collect();
         Ratings {
             timing,
             watches,
             behind: behind(&windows),
             lifted: lifted::rails(netlist, actives, gates, columns, &windows),
             windows,
+            rated: Arc::new(rated),
             supplies,
             limits,
             drives,
@@ -1923,7 +2000,8 @@ impl Ratings {
     }
 
     /// The step sampled last restarted at an edge at `at`. Its row holds the state before the edge,
-    /// so the next sample holds back to the edge in each filter. A changeover switch of `netlist`
+    /// so the next sample holds back to the edge in each filter that [`Self::sample_restart`] gives
+    /// no value just after it. A changeover switch of `netlist`
     /// moves at such an edge alone, so every row until the next one reads the contact it has now.
     pub(crate) fn restarted(&mut self, netlist: &Netlist, at: Time) {
         self.restarted = true;
@@ -1938,7 +2016,7 @@ impl Ratings {
     /// it. That is a peak current or power, and a voltage window, on a pin, on a resistor's drive
     /// or at a supply's operating ceiling. A peak there counts, and one that goes over there went
     /// over at the edge. A sustained rating's filter, a supply episode and a regulator's limit each
-    /// need a span, and leave it alone. The next sample still holds back to the edge in each filter.
+    /// need a span, so none reads it as a sample. A filter's input runs on from it.
     pub(crate) fn sample_restart(
         &mut self,
         at: Time,
@@ -1963,6 +2041,13 @@ impl Ratings {
         let outside = step.outside;
         self.follow(outside);
         self.follow_rails(row, cores, states);
+    }
+
+    /// The highs a record put on a pin, judged by the pin's window.
+    pub(crate) fn passed_highs(&mut self, highs: &active::PassedHighs) {
+        if let Some(&k) = self.rated.get(&highs.pin) {
+            self.windows[k].passed(highs);
+        }
     }
 
     /// Over means a magnitude above the limit, a sustained rating's filter reading above it, or
@@ -2067,6 +2152,7 @@ impl Ratings {
             chips,
             contacts,
             temperatures: _,
+            rated: _,
             last,
             restarted,
             decays,
@@ -2103,6 +2189,7 @@ impl Ratings {
             chips: _,
             contacts: _,
             temperatures: _,
+            rated: _,
             last: _,
             restarted: _,
             decays: _,
@@ -2617,6 +2704,8 @@ struct WatchReading {
     sample: f64,
     /// A sustained rating's filter after taking it, in a run.
     filter: Option<Filter>,
+    /// When the filter's reading peaked inside the step, and the reading there.
+    crest: Option<(Time, f64)>,
     /// What the rating checks: the filter's reading, or else the sample.
     reading: f64,
     /// `reading` is over the rating.
@@ -2628,18 +2717,21 @@ struct WatchReading {
 impl Watch {
     fn read(&self, step: &mut Step, row: &[Finite]) -> WatchReading {
         let sample = magnitude(self, step, row);
-        let filter = match (&self.heat, step.timing) {
+        let back = step.back().is_some();
+        let (filter, crest) = match (&self.heat, step.timing) {
             (Some(heat), Timing::Run) => {
                 let mut filter = heat.filter.clone();
-                filter.take_in(step.at, sample, step.back().is_some(), step.decays);
-                Some(filter)
+                filter.take_in(step.at, sample, back, step.decays);
+                let crest = heat.filter.crest(step.at, sample, back, &filter);
+                (Some(filter), crest)
             }
-            _ => None,
+            _ => (None, None),
         };
         let reading = filter.as_ref().map_or(sample, Filter::reading);
         WatchReading {
             sample,
             filter,
+            crest,
             reading,
             over: exceeds_rounded(reading, self.limit_rounded),
             sample_over: exceeds_rounded(sample, self.limit_rounded),
@@ -2683,6 +2775,7 @@ impl Rated for Watch {
         let WatchReading {
             sample,
             filter,
+            crest,
             reading,
             over,
             sample_over,
@@ -2733,7 +2826,21 @@ impl Rated for Watch {
             self.since = Some(crossed.unwrap_or(held));
         }
         self.over = over;
+        // A filter's reading peaks where the quantity, on its way down, meets it, so there the
+        // quantity's own value is the reading.
+        let (peak_at, reading, sample) = match crest {
+            Some((at, crest)) => (at, crest, crest),
+            None => (step.at, reading, sample),
+        };
         if !over {
+            if let Some(excursion) = &mut self.excursion
+                && was
+                && reading > excursion.peak
+            {
+                excursion.peak = reading;
+                excursion.peak_at = peak_at;
+                excursion.sample = sample;
+            }
             return;
         }
         let supply = match (&self.source, self.read) {
@@ -2755,7 +2862,7 @@ impl Rated for Watch {
                     quantity: self.quantity.clone(),
                     limit: self.limit,
                     peak: reading,
-                    peak_at: step.at,
+                    peak_at,
                     first,
                     over_ps: step
                         .timing
@@ -2770,7 +2877,7 @@ impl Rated for Watch {
             }
             Some(excursion) if reading > excursion.peak => {
                 excursion.peak = reading;
-                excursion.peak_at = step.at;
+                excursion.peak_at = peak_at;
                 excursion.sample = sample;
                 if excursion.supply != Some(SupplyLoad::AtLimit) {
                     excursion.supply = supply;
@@ -2780,9 +2887,19 @@ impl Rated for Watch {
         }
     }
 
+    /// A sustained rating's filter takes no time here. The row says where its input starts from
+    /// after the edge.
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
         if self.heat.is_none() {
             self.sample(step, row);
+            return;
+        }
+        let magnitude = magnitude(self, step, row);
+        if let Some(heat) = &mut self.heat {
+            heat.filter.after_edge(magnitude);
+            if let Some(recent) = &mut heat.recent {
+                recent.after_edge(magnitude);
+            }
         }
     }
 
@@ -2902,6 +3019,58 @@ impl Window {
                 .high
                 .sample(at, reading.v, high, high - reading.v, scale);
         }
+    }
+
+    /// Whether a `reading` outside is this pin's own fault, with its part's supply at `supply`.
+    fn blame(&mut self, reading: &WindowReading, supply: f64) {
+        // A ceiling set over the supply falls under ground with it, which is no over-voltage.
+        let over_ground = match self.above {
+            Some(Ceiling::OverSupply(margin)) => exceeds_rounded(reading.v, margin.max(0.0)),
+            _ => reading.above,
+        };
+        self.own_fault |= over_ground || supply > SUPPLY_UNPOWERED_V;
+    }
+
+    /// The highs a record put on the pin, which no row shows, as the samples of their edges
+    /// would count them.
+    fn passed(&mut self, highs: &active::PassedHighs) {
+        let reading = self.judge(highs.volts, highs.supply, true, true);
+        self.sample_near(highs.first, &reading);
+        if !reading.above {
+            // The rows between hold the line's low, and a high inside the window ends that.
+            if self.over
+                && !reading.below
+                && let Some(over_ps) = self.excursion.as_mut().and_then(|e| e.over_ps.as_mut())
+            {
+                *over_ps = over_ps.saturating_sub(highs.width_ps);
+            }
+            return;
+        }
+        self.until = self.until.max(highs.last);
+        self.blame(&reading, highs.supply);
+        if let Some(excursion) = &mut self.excursion {
+            excursion.first = excursion.first.min(highs.first);
+            if let Some(over_ps) = &mut excursion.over_ps {
+                *over_ps += highs.width_ps;
+            }
+        }
+        let found = VoltageExcursion {
+            pin: self.pin.clone(),
+            over: None,
+            low: reading.low,
+            high: reading.high,
+            peak: reading.v,
+            peak_at: highs.first,
+            first: highs.first,
+            over_ps: Some(highs.width_ps),
+            limit: VoltageLimit::Rated,
+        };
+        merge(
+            &mut self.excursion,
+            &mut self.worst,
+            found,
+            reading.margin(),
+        );
     }
 
     /// Follows the supply's spells under its ground, at `volts` in `row`.
@@ -3040,12 +3209,7 @@ impl Rated for Window {
         if over {
             self.until = step.at;
             let supply = row[self.vcc].get() - row[self.gnd].get();
-            // A ceiling set over the supply falls under ground with it, which is no over-voltage.
-            let over_ground = match self.above {
-                Some(Ceiling::OverSupply(margin)) => exceeds_rounded(reading.v, margin.max(0.0)),
-                _ => reading.above,
-            };
-            self.own_fault |= over_ground || supply > SUPPLY_UNPOWERED_V;
+            self.blame(&reading, supply);
         } else if was {
             self.until = change.unwrap_or(step.at);
         }
@@ -3136,15 +3300,26 @@ impl Rated for SupplyWatch {
                         Some(SupplyBand::On) => SupplyEntry::On,
                         Some(SupplyBand::Low) => unreachable!("episode is open while Low"),
                     };
-                    let start = match (step.timing, entry) {
-                        (Timing::Run, SupplyEntry::Start) if step.last.is_none() => Time::ZERO,
+                    let (start, entered) = match (step.timing, entry) {
+                        (Timing::Run, SupplyEntry::Start) if step.last.is_none() => {
+                            (Time::ZERO, None)
+                        }
                         (Timing::Run, _) => self
                             .cross_low(step, row, true)
-                            .unwrap_or(step.back().unwrap_or(step.at)),
-                        (Timing::Point, _) => step.at,
+                            .unwrap_or((step.back().unwrap_or(step.at), None)),
+                        (Timing::Point, _) => (step.at, None),
                     };
-                    self.episode =
-                        Some(SupplyEpisode::start(entry, start, step.at, v, step.timing));
+                    self.episode = Some(match entered {
+                        // The rail's own voltage where it entered the band opens the episode.
+                        Some(entered) => {
+                            let mut ep =
+                                SupplyEpisode::start(entry, start, start, entered, step.timing);
+                            ep.push(step.at, v, false);
+                            ep.over_ps = ep.over_ps.map(|_| step.at.as_ps() - start.as_ps());
+                            ep
+                        }
+                        None => SupplyEpisode::start(entry, start, step.at, v, step.timing),
+                    });
                     self.began += 1;
                 }
             }
@@ -3159,8 +3334,13 @@ impl Rated for SupplyWatch {
                         && let (Some(last), Some(over_ps)) = (step.last, &mut ep.over_ps)
                     {
                         let held = if step.restarted { last } else { step.at };
-                        let left = self.cross_low(step, row, false).unwrap_or(held);
+                        let (left, volts) =
+                            self.cross_low(step, row, false).unwrap_or((held, None));
                         *over_ps += left.as_ps() - last.as_ps();
+                        // The rail held its level up to where it left the band.
+                        if let Some(volts) = volts {
+                            ep.push(left, volts, step.restarted);
+                        }
                     }
                     if !power_cycle {
                         self.merge(ep);
@@ -3669,11 +3849,38 @@ impl Filter {
             tau_ps: tau_ps as f64,
             level: 0.0,
             held: None,
+            edge: false,
         }
     }
 
-    /// Takes `magnitude` at `at`, and returns the reading there. The sample held since the
-    /// last one fills the time up to `at`, or with `back` this one does.
+    /// The input just after the edge the last sample was at, from which the next one runs.
+    fn after_edge(&mut self, magnitude: f64) {
+        if let Some((_, held)) = &mut self.held {
+            *held = stored(self.average, magnitude);
+            self.edge = true;
+        }
+    }
+
+    /// The span from the last sample to one of `magnitude` at `at`. With `back` the input before
+    /// `at` is not known, as after an edge whose restart solve is no sample, so it is this one's.
+    fn ramp(&self, at: Time, magnitude: f64, back: bool) -> Option<Ramp> {
+        let (start, held) = self.held?;
+        let span = u64::try_from(ps(at) - start)
+            .ok()
+            .filter(|&span| span > 0)?;
+        let to = stored(self.average, magnitude);
+        Some(Ramp {
+            start,
+            span,
+            tau_ps: self.tau_ps,
+            from: if back && !self.edge { to } else { held },
+            to,
+            level: self.level,
+        })
+    }
+
+    /// Takes `magnitude` at `at`, and returns the reading there. [`Self::ramp`] says what fills
+    /// the time up to `at`.
     #[cfg(test)]
     fn take(&mut self, at: Time, magnitude: f64, back: bool) -> f64 {
         self.take_in(at, magnitude, back, &mut Decays::default())
@@ -3682,16 +3889,12 @@ impl Filter {
     /// `take`, with the decay from `decays`.
     #[inline]
     fn take_in(&mut self, at: Time, magnitude: f64, back: bool, decays: &mut Decays) -> f64 {
-        let at = ps(at);
-        let sample = stored(self.average, magnitude);
-        if let Some((last, held)) = self.held
-            && at > last
-        {
-            let x = if back { sample } else { held };
-            let decay = decays.get(at - last, self.tau_ps);
-            self.level = x + (self.level - x) * decay;
+        if let Some(ramp) = self.ramp(at, magnitude, back) {
+            let decay = decays.get(ramp.span as i64, self.tau_ps);
+            self.level = decay.level(ramp.level, ramp.from, ramp.to);
         }
-        self.held = Some((at, sample));
+        self.held = Some((ps(at), stored(self.average, magnitude)));
+        self.edge = false;
         self.reading()
     }
 
@@ -3713,28 +3916,29 @@ impl Filter {
 
     /// When the reading turns `over` against `limit`, rounded as [`significant`] rounds it,
     /// between the last sample and a sample of `magnitude` at `at` that turns it, with `back` as
-    /// [`Self::take_in`] takes it. The level moves as a closed form, `x + (y - x) * exp(-t /
-    /// tau)`, so its crossing is the first picosecond the reading there turns, searched from where
-    /// the closed form crosses the turning value, as [`Self::held_ps`] works it out.
+    /// [`Self::ramp`] takes it. The level moves as a closed form that rises and then falls, or
+    /// falls and then rises, so a reading that turned between the two ends turned once. Its
+    /// crossing is the first picosecond the reading there turns.
     fn cross(&self, at: Time, magnitude: f64, back: bool, limit: f64, over: bool) -> Option<Time> {
-        let (last, held) = self.held?;
-        let span = u64::try_from(ps(at) - last).ok().filter(|&span| span > 0)?;
-        let x = if back {
-            stored(self.average, magnitude)
-        } else {
-            held
-        };
+        let ramp = self.ramp(at, magnitude, back)?;
         // The same sum `take_in` makes, so the search turns where the sample did.
-        let reads = |t: u64| {
-            let level = x + (self.level - x) * libm::exp(-(t as f64) / self.tau_ps);
-            exceeds_rounded(root(self.average, level), limit) == over
-        };
+        let reads = |t: u64| exceeds_rounded(root(self.average, ramp.at(t)), limit) == over;
+        // The search starts where the input held at its middle would cross, as
+        // [`Self::held_ps`] works it out.
         let target = stored(self.average, rounded_up(limit));
+        let x = (ramp.from + ramp.to) / 2.0;
         let ratio = (x - self.level) / (x - target);
         let guess = (ratio > 1.0 && ratio.is_finite())
             .then(|| libm::round(self.tau_ps * libm::log(ratio)) as u64);
-        let t = first_of(span, guess, reads);
-        Some(Time::from_ps(last as u64 + t))
+        let t = first_of(ramp.span, guess, reads);
+        Some(Time::from_ps(ramp.start as u64 + t))
+    }
+
+    /// The highest reading strictly inside the span to a sample of `magnitude` at `at`, whose
+    /// reading is `end`, and its time, when the reading turned down there.
+    fn crest(&self, at: Time, magnitude: f64, back: bool, end: &Filter) -> Option<(Time, f64)> {
+        let (at, level) = self.ramp(at, magnitude, back)?.crest(end.level)?;
+        Some((at, root(self.average, level)))
     }
 }
 
@@ -3746,19 +3950,31 @@ impl Recent {
             spans: VecDeque::new(),
             sum: 0.0,
             held: None,
+            edge: false,
             origin: None,
         }
     }
 
-    /// Takes `magnitude` at `at`. The sample held since the last one fills the time up to
-    /// `at`, or with `back` this one does.
+    /// [`Filter::after_edge`].
+    fn after_edge(&mut self, magnitude: f64) {
+        if let Some((_, held)) = &mut self.held {
+            *held = stored(self.average, magnitude);
+            self.edge = true;
+        }
+    }
+
+    /// Takes `magnitude` at `at`, with the time up to `at` filled as [`Filter::ramp`] fills it.
     fn take(&mut self, at: Time, magnitude: f64, back: bool) {
         let at = ps(at);
         let sample = stored(self.average, magnitude);
         if let Some((last, held)) = self.held
             && at > last
         {
-            let held = if back { sample } else { held };
+            let held = match back && !self.edge {
+                true => sample,
+                false if held == sample => sample,
+                false => (held + sample) / 2.0,
+            };
             match self.spans.back_mut() {
                 Some((_, to, back)) if *to == last && *back == held => *to = at,
                 _ => self.spans.push_back((last, at, held)),
@@ -3784,6 +4000,7 @@ impl Recent {
         }
         self.origin.get_or_insert(at);
         self.held = Some((at, sample));
+        self.edge = false;
     }
 
     /// The average over the time since the first sample while that is shorter than the
@@ -3855,7 +4072,6 @@ impl Window {
         {
             v = v.min(row[other].get() - ground);
         }
-        let low = self.below.map(|margin| -margin);
         // A regulator's output has no ceiling over its input while nothing else feeds it.
         let fed = match &self.role {
             Role::Between {
@@ -3863,14 +4079,21 @@ impl Window {
             } => v > 0.0 && feed.on(row, contacts),
             _ => true,
         };
-        let high = self.above.filter(|_| fed).map(|ceiling| match ceiling {
-            Ceiling::OverSupply(margin) => row[self.vcc].get() - ground + margin,
-            Ceiling::Fixed(volts) => volts,
-        });
         let real = match &self.role {
             Role::InputRange { powered, .. } => row[self.vcc].get() - ground >= *powered,
             _ => true,
         };
+        self.judge(v, row[self.vcc].get() - ground, real, fed)
+    }
+
+    /// `v` against the window of a part whose supply is `supply`, both over its ground. Not
+    /// `real` where the part has nothing to go wrong, and with no ceiling where it is not `fed`.
+    fn judge(&self, v: f64, supply: f64, real: bool, fed: bool) -> WindowReading {
+        let low = self.below.map(|margin| -margin);
+        let high = self.above.filter(|_| fed).map(|ceiling| match ceiling {
+            Ceiling::OverSupply(margin) => supply + margin,
+            Ceiling::Fixed(volts) => volts,
+        });
         let below = real
             && !self.floor_elsewhere
             && low.is_some_and(|low| v < low && exceeds_rounded(-v, -significant(low)));
@@ -3995,16 +4218,20 @@ impl SupplyLevels {
 }
 
 impl SupplySpan {
+    /// The rail at `t` ps, inside the span, straight between its ends.
+    fn volts(&self, t: u64) -> f64 {
+        let dt = (self.to.as_ps() - self.from.as_ps()) as f64;
+        let rem = (self.to.as_ps() - t) as f64;
+        self.v_to - (self.v_to - self.v_from) * (rem / dt)
+    }
+
     /// Min and max samples of this span over `[from.max(cutoff), to]`, linearly interpolating at
     /// `cutoff` when the span straddles it. Ends of one voltage are the earlier row. The start is
     /// not a row when it is the cutoff or a value held back, so then they are the end.
     fn bounds_since(&self, cutoff: u64) -> (SupplySample, SupplySample) {
         let straddles = self.from.as_ps() < cutoff;
         let (left_at, v_left) = if straddles {
-            let dt = (self.to.as_ps() - self.from.as_ps()) as f64;
-            let rem = (self.to.as_ps() - cutoff) as f64;
-            let v = self.v_to - (self.v_to - self.v_from) * (rem / dt);
-            (Time::from_ps(cutoff), v)
+            (Time::from_ps(cutoff), self.volts(cutoff))
         } else {
             (self.from, self.v_from)
         };
@@ -4082,6 +4309,7 @@ impl SupplyEpisode {
     }
 
     fn record_span(&mut self, span: SupplySpan) {
+        self.turn(&span);
         let (s_lo, s_hi) = span.bounds_since(span.from.as_ps());
         self.spans.push_back(span);
         while self.min_q.back().is_some_and(|(_, back)| back.v > s_lo.v) {
@@ -4096,8 +4324,22 @@ impl SupplyEpisode {
             self.top.push(s_hi);
         }
 
-        let at = span.to;
-        let cutoff = at.as_ps().saturating_sub(SUPPLY_HOLD_PS);
+        let cutoff = span.to.as_ps().saturating_sub(SUPPLY_HOLD_PS);
+        self.open_at(cutoff);
+        if self.full(span.to.as_ps())
+            && let Some((lo, hi)) = self.window_bounds(cutoff)
+        {
+            self.hold(cutoff, lo, hi, |_, _| true);
+        }
+    }
+
+    /// The hold window ending at `at` lies inside the episode.
+    fn full(&self, at: u64) -> bool {
+        at - self.hold_since.as_ps() >= SUPPLY_HOLD_PS
+    }
+
+    /// Drops what the window that opens at `cutoff` no longer holds.
+    fn open_at(&mut self, cutoff: u64) {
         while self.spans.front().is_some_and(|s| s.to.as_ps() <= cutoff) {
             self.spans.pop_front();
         }
@@ -4105,53 +4347,113 @@ impl SupplyEpisode {
             Some(front) if front.from.as_ps() < cutoff => front.to.as_ps(),
             _ => cutoff,
         };
-        while self
-            .min_q
-            .front()
-            .is_some_and(|(to, _)| to.as_ps() <= drop_to)
-        {
-            self.min_q.pop_front();
-        }
-        while self
-            .max_q
-            .front()
-            .is_some_and(|(to, _)| to.as_ps() <= drop_to)
-        {
-            self.max_q.pop_front();
-        }
-
-        if at.as_ps() - self.hold_since.as_ps() >= SUPPLY_HOLD_PS
-            && let Some((lo, hi)) = self.window_bounds(cutoff)
-        {
-            let moved = match self.held {
-                None => Some(hi),
-                Some(cur) if hi.v < cur => Some(hi),
-                Some(cur) if lo.v > cur => Some(lo),
-                Some(_) => None,
-            };
-            if let Some(level) = moved {
-                self.held = Some(level.v);
-                self.top.clear();
-                let mut row = level;
-                // A level the window opened on partway along a span is named by that span's end
-                // row. The rail reached it between the two rows, and the later row places every
-                // mesh at or after the change.
-                if let Some(front) = self.spans.front()
-                    && front.from.as_ps() < cutoff
-                    && row.at.as_ps() == cutoff
-                {
-                    row = SupplySample {
-                        at: front.to,
-                        v: front.v_to,
-                    };
-                }
-                // The rail may have sat on this exact voltage since before the window opened.
-                if row.v == self.plateau.v && self.plateau.at < row.at {
-                    row = self.plateau;
-                }
-                self.levels.push(row);
+        for queue in [&mut self.min_q, &mut self.max_q] {
+            while queue.front().is_some_and(|(to, _)| to.as_ps() <= drop_to) {
+                queue.pop_front();
             }
         }
+    }
+
+    /// Moves the held level to the bounds of the window that opens at `cutoff`, when `moves`
+    /// says the level is far enough from the one held.
+    fn hold(
+        &mut self,
+        cutoff: u64,
+        lo: SupplySample,
+        hi: SupplySample,
+        moves: impl Fn(Option<f64>, f64) -> bool,
+    ) {
+        let moved = match self.held {
+            None => Some(hi),
+            Some(cur) if hi.v < cur => Some(hi),
+            Some(cur) if lo.v > cur => Some(lo),
+            Some(_) => None,
+        };
+        let Some(level) = moved.filter(|level| moves(self.held, level.v)) else {
+            return;
+        };
+        self.held = Some(level.v);
+        self.top.clear();
+        let mut row = level;
+        // A level the window opened on partway along a span is the rail's there. One within
+        // rounding of the span's end row is that row.
+        if let Some(front) = self.spans.front()
+            && front.from.as_ps() < cutoff
+            && row.at.as_ps() == cutoff
+            && same_voltage(row.v, front.v_to)
+        {
+            row = SupplySample {
+                at: front.to,
+                v: front.v_to,
+            };
+        }
+        // The rail may have sat on this exact voltage since before the window opened.
+        if row.v == self.plateau.v && self.plateau.at < row.at {
+            row = self.plateau;
+        }
+        self.levels.push(row);
+    }
+
+    /// Takes the hold window at each time inside `span`, the newest, where its bounds may turn:
+    /// when it first fits the episode, when a row leaves it, and where the rail passes the voltage
+    /// it had when the window opened. Between two such times each bound only rises or only falls,
+    /// so how long the steps are does not move the level.
+    fn turn(&mut self, span: &SupplySpan) {
+        let end = span.to.as_ps();
+        let mut t = span.from.as_ps();
+        while t < end {
+            let fits = self.hold_since.as_ps() + SUPPLY_HOLD_PS;
+            let opens = self.spans.front().copied().unwrap_or(*span);
+            let leaves = opens.to.as_ps() + SUPPLY_HOLD_PS;
+            let mut next = end;
+            for turn in [fits, leaves] {
+                if turn > t {
+                    next = next.min(turn);
+                }
+            }
+            if t >= fits {
+                // How far the rail sits above the voltage the window opened on.
+                let over = |t: u64| span.volts(t) - opens.volts(t - SUPPLY_HOLD_PS);
+                let (from, to) = (over(t), over(next));
+                if from * to < 0.0 {
+                    let part = libm::round((next - t) as f64 * (from / (from - to))) as u64;
+                    let meets = t + part;
+                    if t < meets && meets < next {
+                        self.hold_inside(meets, span);
+                    }
+                }
+            }
+            if next < end && next >= fits {
+                self.hold_inside(next, span);
+            }
+            // A window longer than the span before it opens inside the next one.
+            self.open_at(next.saturating_sub(SUPPLY_HOLD_PS));
+            t = next;
+        }
+    }
+
+    /// Takes the hold window that ends at `at`, inside `span`, the newest.
+    fn hold_inside(&mut self, at: u64, span: &SupplySpan) {
+        let cutoff = at - SUPPLY_HOLD_PS;
+        self.open_at(cutoff);
+        let part = SupplySpan {
+            to: Time::from_ps(at),
+            v_to: span.volts(at),
+            ..*span
+        };
+        let (mut lo, mut hi) = part.bounds_since(cutoff);
+        if let Some((past_lo, past_hi)) = self.window_bounds(cutoff) {
+            if past_lo.v <= lo.v {
+                lo = past_lo;
+            }
+            if past_hi.v >= hi.v {
+                hi = past_hi;
+            }
+        }
+        // The next row takes a level within rounding of the one held, and names it.
+        self.hold(cutoff, lo, hi, |held, level| {
+            !same_voltage(level, held.unwrap_or(span.v_to))
+        });
     }
 
     /// Min and max samples across `[at - SUPPLY_HOLD_PS, at]` (`cutoff = at - SUPPLY_HOLD_PS`).
@@ -4196,16 +4498,32 @@ fn replaces_supply_voltage(cur_held: bool, new_held: bool) -> bool {
 }
 
 impl SupplyWatch {
-    /// Where inside the step the supply turns to the low band, `want`, or out of it.
-    fn cross_low(&mut self, step: &mut Step, row: &[Finite], want: bool) -> Option<Time> {
+    /// Where inside the step the supply turns to the low band, `want`, or out of it, and its
+    /// voltage in the row solved there, when one was.
+    fn cross_low(
+        &mut self,
+        step: &mut Step,
+        row: &[Finite],
+        want: bool,
+    ) -> Option<(Time, Option<f64>)> {
         let mut flips = self.flips;
-        let change = step.cross(&mut flips, row, want, |_, row| {
+        let start = step.last;
+        let mut turned = None;
+        let change = step.cross(&mut flips, row, want, |at, row| {
             let (v, band) = self.read(row);
+            if (band == SupplyBand::Low) == want {
+                turned = Some((at, v));
+            }
             let margin = (v - SUPPLY_UNPOWERED_V).min(self.min - v);
             (band == SupplyBand::Low, margin)
         });
         self.flips = flips;
-        change
+        let change = change?;
+        // An edge that changed the band is at the step's start, whose row is from before it.
+        let volts = turned
+            .filter(|&(at, _)| at == change && Some(at) != start)
+            .map(|(_, v)| v);
+        Some((change, volts))
     }
 
     fn read(&self, row: &[Finite]) -> (f64, SupplyBand) {
@@ -4559,6 +4877,14 @@ mod tests {
         sustained_as(Average::Rms)
     }
 
+    /// An edge at `at` ps, whose step ends on `before` and whose restart solve reads `after`.
+    fn jump(ratings: &mut Ratings, at: u64, before: &[Finite], after: &[Finite]) {
+        let at = Time::from_ps(at);
+        ratings.sample(at, before, &[], &[]);
+        ratings.restarted(&netlist(), at);
+        ratings.sample_restart(at, after, &[], &[]);
+    }
+
     fn close(got: f64, want: f64) {
         assert!(
             (got - want).abs() <= 1e-9 * want.abs().max(1e-12),
@@ -4574,8 +4900,9 @@ mod tests {
         let taus = [DEFAULT_TAU_PS as f64, 1e6, DEFAULT_TAU_PS as f64];
         for span in [1, 1_000, 1_000, 7_777_777, 1] {
             for tau in taus {
-                let own = libm::exp(-(span as f64) / tau);
-                assert_eq!(decays.get(span, tau).to_bits(), own.to_bits());
+                let (shared, u) = (decays.get(span, tau), span as f64 / tau);
+                assert_eq!(shared.kept.to_bits(), libm::exp(-u).to_bits());
+                close(shared.mean, -libm::expm1(-u) / u);
             }
         }
         assert_eq!(decays.known.len(), 6);
@@ -4587,12 +4914,64 @@ mod tests {
     fn a_short_pulse_counts_by_its_share_of_the_time_constant() {
         let mut filter = Filter::new(Average::Rms, DEFAULT_TAU_PS);
         filter.take(Time::ZERO, 0.0, false);
-        filter.take(Time::from_ps(1_000), 0.2, false);
-        let rms = filter.take(Time::from_ps(5_000), 0.0, false);
+        filter.take(Time::from_ps(1_000), 0.0, false);
+        filter.after_edge(0.2);
+        let rms = filter.take(Time::from_ps(5_000), 0.2, false);
         close(rms, (0.04 * -libm::expm1(-4_000.0 / TAU)).sqrt());
         assert!((rms / (0.2 * (4_000.0 / TAU).sqrt()) - 1.0).abs() < 1e-6);
+        filter.after_edge(0.0);
         let later = filter.take(Time::from_ps(5_000 + DEFAULT_TAU_PS), 0.0, false);
         close(later, rms * libm::exp(-0.5f64));
+    }
+
+    /// A load that dies away over 1 ms, under the 10.2 ms filter. The reading peaks where the load
+    /// has fallen to it, and is the same whatever steps sample it.
+    #[test]
+    fn a_decaying_load_s_average_peaks_where_the_load_meets_it_on_any_steps() {
+        let load = |at: u64| 0.5 * libm::exp(-(at as f64) / 1e9);
+        let peak = |step: u64| {
+            let (mut ratings, columns) = sustained_as(Average::Mean);
+            jump(
+                &mut ratings,
+                0,
+                &row(&columns, 0.0),
+                &row(&columns, load(0)),
+            );
+            for k in 1..=8 * MS / step {
+                let at = k * step;
+                ratings.sample(Time::from_ps(at), &row(&columns, load(at)), &[], &[]);
+            }
+            let found = ratings.findings();
+            let [Diagnostic::RatingCurrent(excursion)] = found.as_slice() else {
+                panic!("not one current finding: {found:?}");
+            };
+            assert_eq!(excursion.sample.to_bits(), excursion.peak.to_bits());
+            (
+                excursion.peak,
+                excursion.peak_at.as_ps(),
+                excursion.first.as_ps(),
+            )
+        };
+        // Both exponentials, `exp(-t / 1 ms)` and `exp(-t / 10.2 ms)`, fall alike at the peak.
+        let ratio = TAU / 1e9;
+        let at = TAU * libm::log(ratio) / (ratio - 1.0);
+        let want = load(at as u64);
+        for step in [MS / 1_000, MS / 100, MS / 40] {
+            let (got, got_at, first) = peak(step);
+            assert!(
+                (got / want - 1.0).abs() < 1e-3,
+                "{step}: {got} against {want}"
+            );
+            assert!(
+                (got_at as f64 / at - 1.0).abs() < 1e-2,
+                "{step}: {got_at} against {at}"
+            );
+            let fine = peak(MS / 10_000).2;
+            assert!(
+                first.abs_diff(fine) < fine / 1_000,
+                "{step}: {first} against {fine}"
+            );
+        }
     }
 
     /// A steady 69 mA from 0 crosses 30 mA RMS at `tau * ln(x^2 / (x^2 - L^2))`. The rating
@@ -4672,8 +5051,9 @@ mod tests {
             at += step;
         }
         let level = 0.02 * -libm::expm1(-((start - 1) as f64) / TAU);
+        jump(&mut ratings, start, &values(0.02), &values(0.05));
         // Once the last 2.04 ms average is over too, 1 ms on, the rating is over now.
-        for k in 0..=100 {
+        for k in 1..=100 {
             ratings.sample(Time::from_ps(start + k * step), &values(0.05), &[], &[]);
         }
         assert!(ratings.findings().is_empty());
@@ -4711,8 +5091,8 @@ mod tests {
         ratings.sample(Time::ZERO, &values(0.0), &[], &[]);
         let mut start = 1;
         while start + period <= stop {
-            ratings.sample(Time::from_ps(start), &values(peak), &[], &[]);
-            ratings.sample(Time::from_ps(start + high), &values(0.0), &[], &[]);
+            jump(&mut ratings, start, &values(0.0), &values(peak));
+            jump(&mut ratings, start + high, &values(peak), &values(0.0));
             start += period;
         }
         ratings.sample(Time::from_ps(start), &values(0.0), &[], &[]);
@@ -4797,7 +5177,8 @@ mod tests {
             ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
         }
         let start = 50 * MS;
-        for k in 0..=20 {
+        jump(&mut ratings, start, &values(0.0), &values(0.989));
+        for k in 1..=20 {
             ratings.sample(Time::from_ps(start + k * MS / 10), &values(0.989), &[], &[]);
         }
         assert!(ratings.findings().is_empty());
@@ -4845,7 +5226,7 @@ mod tests {
         ratings.sample(Time::ZERO, &values(0.0), &[], &[]);
         let mut start = DEFAULT_TAU_PS;
         for _ in 0..20 {
-            ratings.sample(Time::from_ps(start), &values(0.05), &[], &[]);
+            jump(&mut ratings, start, &values(0.0), &values(0.05));
             for k in 1..=10 {
                 ratings.sample(
                     Time::from_ps(start + k * high / 10),
@@ -4855,7 +5236,7 @@ mod tests {
                 );
                 assert!(over_now(&ratings).is_empty(), "at {start} + {k}");
             }
-            ratings.sample(Time::from_ps(start + high), &values(0.0), &[], &[]);
+            jump(&mut ratings, start + high, &values(0.05), &values(0.0));
             start += PWM_490_PS;
         }
         assert_eq!(ratings.findings(), []);
@@ -4863,8 +5244,8 @@ mod tests {
 
     /// A load switched on at an edge, 50 ms in. The step's row holds the state before the edge,
     /// 0 W, the restart's row the 0.989 W after it, and the next step, 1 ms later, reads 0.989 W
-    /// too. The filter takes nothing from the restart and that sample holds back to the edge, so
-    /// the filter holds 1 ms of it and the rating is over now from the edge.
+    /// too. The restart moves no filter, and the filter's input runs on from it, so the filter
+    /// holds 1 ms of the load and the rating is over now from the edge.
     #[test]
     fn after_an_edge_the_next_sample_holds_back_to_it() {
         let (mut ratings, columns) = power_ratings(0.25);
@@ -4950,15 +5331,16 @@ mod tests {
         let tenth = MS / 10;
         for period in 1..=30 {
             let start = period * MS;
-            ratings.sample(Time::from_ps(start), &values(0.16), &[], &[]);
+            jump(&mut ratings, start, &values(0.0), &values(0.16));
             ratings.sample(Time::from_ps(start + tenth / 2), &values(0.16), &[], &[]);
             assert!(over_now(&ratings).is_empty(), "period {period}");
-            ratings.sample(Time::from_ps(start + tenth), &values(0.0), &[], &[]);
+            jump(&mut ratings, start + tenth, &values(0.16), &values(0.0));
         }
         assert_eq!(ratings.findings(), []);
         let (mut ratings, columns) = with_peak();
         let values = |current| row(&columns, current);
         ratings.sample(Time::ZERO, &values(0.0), &[], &[]);
+        jump(&mut ratings, MS, &values(0.0), &values(0.1));
         for k in 1..=20 {
             ratings.sample(Time::from_ps(MS + k * tenth), &values(0.1), &[], &[]);
             assert!(over_now(&ratings).is_empty(), "at {k}");
@@ -4972,7 +5354,7 @@ mod tests {
         let (mut ratings, columns) = with_peak();
         let values = |current| row(&columns, current);
         ratings.sample(Time::ZERO, &values(0.0), &[], &[]);
-        ratings.sample(Time::from_ps(MS), &values(0.2), &[], &[]);
+        jump(&mut ratings, MS, &values(0.0), &values(0.2));
         let found = ratings.findings();
         let [Diagnostic::RatingCurrent(peak)] = found.as_slice() else {
             panic!("not one current finding: {found:?}");
@@ -4985,7 +5367,8 @@ mod tests {
         let values = |current| row(&columns, current);
         ratings.sample(Time::ZERO, &values(0.0), &[], &[]);
         let step = MS / 100;
-        for k in 0..=300 {
+        jump(&mut ratings, MS, &values(0.0), &values(0.05));
+        for k in 1..=300 {
             ratings.sample(Time::from_ps(MS + k * step), &values(0.05), &[], &[]);
             assert!(over_now(&ratings).is_empty(), "at {k}");
         }
@@ -5067,7 +5450,7 @@ mod tests {
         let (mut ratings, columns) = diode_power();
         let values = |current, power| row_at(&columns, current, power);
         ratings.sample(Time::ZERO, &values(0.0, 0.0), &[], &[]);
-        ratings.sample(Time::from_ps(MS), &values(4.0, 16.1), &[], &[]);
+        jump(&mut ratings, MS, &values(0.0, 0.0), &values(4.0, 16.1));
         ratings.sample(Time::from_ps(MS + 50_000_000), &values(4.0, 16.1), &[], &[]);
         assert!(over_now(&ratings).is_empty(), "{:?}", over_now(&ratings));
         assert!(ratings.findings().is_empty());
@@ -5075,7 +5458,7 @@ mod tests {
         let (mut ratings, columns) = diode_power();
         let values = |current, power| row_at(&columns, current, power);
         ratings.sample(Time::ZERO, &values(0.0, 0.0), &[], &[]);
-        ratings.sample(Time::from_ps(MS), &values(5.0, 20.0), &[], &[]);
+        jump(&mut ratings, MS, &values(0.0, 0.0), &values(5.0, 20.0));
         // 100 us later the recent average is over and the 10.2 ms filter has not crossed.
         // The current peak has already warned, so power is still not over now.
         ratings.sample(
@@ -5101,7 +5484,8 @@ mod tests {
         let values = |current, power| row_at(&columns, current, power);
         ratings.sample(Time::ZERO, &values(0.0, 0.0), &[], &[]);
         let step = MS / 10;
-        for k in 0..=200 {
+        jump(&mut ratings, MS, &values(0.0, 0.0), &values(0.5, 0.664));
+        for k in 1..=200 {
             ratings.sample(Time::from_ps(MS + k * step), &values(0.5, 0.664), &[], &[]);
             assert!(
                 over_now(&ratings)
@@ -5736,6 +6120,20 @@ mod tests {
             (600_000, 2.95),
         ]);
         assert_eq!((dipped, dipped_v.to_bits()), (0, volts.to_bits()));
+    }
+
+    /// A dip's level is the lowest the rail stayed under for 1 us, wherever the samples land. On a
+    /// fall and a rise at 0.5 V/us it is a quarter volt over the bottom.
+    #[test]
+    fn a_supply_dip_reads_one_level_on_every_step_mesh() {
+        let dip = |t: u64| 3.0 - (t.min(4_000_000 - t) as f64) / 2e6;
+        for mesh in [&[10_000][..], &[70_000], &[130_000, 40_000], &[400_000]] {
+            let (at, volts) = supply_reading(&on_steps(mesh, 2_900_000, &dip));
+            assert!(
+                (volts - 2.25).abs() < 1e-6,
+                "{mesh:?}: {volts} V at {at} ps"
+            );
+        }
     }
 
     /// The hold window's min and max are the extremes of the rows inside it and of the rail where

@@ -75,8 +75,6 @@ export interface Desk {
   readonly order: readonly CardId[];
   /** The cards that are not closed, from the one raised longest ago to the latest. */
   readonly raised: readonly CardId[];
-  /** The camera's own buttons show. */
-  readonly pad: boolean;
   /** Serial opens by itself when the sketch first prints, until the person opens, folds, moves or
    * closes it. */
   readonly serialWaits: boolean;
@@ -99,21 +97,19 @@ export type DeskAction =
   | { readonly type: "move"; readonly card: CardId; readonly rail: Rail; readonly before: CardId | null }
   /** Moves a card to the other rail. */
   | { readonly type: "swap"; readonly card: CardId }
-  | { readonly type: "pad"; readonly open: boolean }
   | { readonly type: "sceneOnly"; readonly on: boolean }
   /** The sketch printed. Opens Serial under the cards already raised while it waits for that. */
   | { readonly type: "printed" }
   /** Selects a part and raises the Part card, or with null closes it. */
   | { readonly type: "select"; readonly part: Ref | null };
 
-/** Every card closed and the pad folded. On the CLI page Serial waits for the sketch to print. */
+/** Every card closed. On the CLI page Serial waits for the sketch to print. */
 export function defaultDesk(surface: Surface): Desk {
   return {
     cards: record(() => "closed"),
     rail: record((card) => CARDS[card].rail),
     order: CARD_IDS,
     raised: [],
-    pad: false,
     serialWaits: surface === "cli",
     sceneOnly: false,
     selected: null,
@@ -160,7 +156,6 @@ export function readDesk(text: string | null, surface: Surface): Desk {
     order: [...order, ...CARD_IDS.filter((card) => !order.includes(card))],
     // A card that is open but was never raised counts as raised longest ago.
     raised: [...CARD_IDS.filter((card) => cards[card] !== "closed" && !raised.includes(card)), ...raised],
-    pad: value.pad === true,
     serialWaits,
     sceneOnly: value.sceneOnly === true,
     selected,
@@ -205,8 +200,6 @@ function reduced(desk: Desk, action: DeskAction): Desk {
     }
     case "swap":
       return raise({ ...desk, rail: { ...desk.rail, [action.card]: desk.rail[action.card] === "left" ? "right" : "left" } }, action.card);
-    case "pad":
-      return desk.pad === action.open ? desk : { ...desk, pad: action.open };
     case "sceneOnly":
       return desk.sceneOnly === action.on ? desk : { ...desk, sceneOnly: action.on };
     case "printed":

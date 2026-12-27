@@ -369,13 +369,15 @@ impl Live {
         self.reply(data, None)
     }
 
-    /// What the open scene showed so far, for the build verdict, with each warning an
-    /// `expect warning` line asked for marked `expected`. `None` when no scene is open.
-    pub fn seen(&self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
-        let open = self.open.as_ref()?;
+    /// What the open scene showed in all, for the build verdict, with each warning an
+    /// `expect warning` line asked for marked `expected`. The scene goes no further, so a
+    /// message still on its way counts up to here. `None` when no scene is open.
+    pub fn seen(&mut self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
+        let open = self.open.as_mut()?;
+        let missed = open.engine.stop_here();
         let (inputs, driven) = open.inputs();
         let (outputs, module_lights, read) = open.outputs();
-        let found = match read_probe(&open.engine, &open.refs) {
+        let mut found = match read_probe(&open.engine, &open.refs) {
             Ok(probe) => open.findings(&probe),
             Err(_) => {
                 let mut found = open.engine.diagnostics();
@@ -383,6 +385,7 @@ impl Live {
                 found
             }
         };
+        found.extend(missed);
         let warnings = open
             .shown(&found)
             .into_iter()

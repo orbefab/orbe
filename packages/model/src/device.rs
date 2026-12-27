@@ -507,8 +507,8 @@ impl Default for Inputs {
 /// first call of `broke` and of `supply_low` wins, and each feature `unmodeled` names is kept.
 /// [`show`](Cx::show) says what an LED chain shows changed.
 /// [`drew`](Cx::drew) is a pixel write a screen closed. [`pulses`](Cx::pulses) queues a train
-/// on an open-drain line. [`replayed`](Cx::replayed) says the call replays a record, and
-/// [`pass`](Cx::pass) hands a replayed edge on to the device's output.
+/// on an open-drain line. [`passes`](Cx::passes) says the device's output runs as messages in
+/// this call, and [`pass`](Cx::pass) hands an edge on to it.
 #[derive(Clone, Debug, Default)]
 pub struct Cx {
     world: Readings,
@@ -521,7 +521,7 @@ pub struct Cx {
     shown: bool,
     drawn: Option<Drawn>,
     queued: Option<(Time, Pulses)>,
-    replay: bool,
+    passes: bool,
     passed: Option<(Time, bool)>,
 }
 
@@ -540,18 +540,19 @@ impl Cx {
         self
     }
 
-    /// This call, marked as one that replays a level a `Pulses` record carried. The host marks
-    /// each [`PulseTarget`] call it makes from a record.
-    pub fn replaying(mut self) -> Cx {
-        self.replay = true;
+    /// This call, marked as one whose output edges go on as messages. The host marks each
+    /// [`PulseTarget`] call it makes from a record, and each call on a device whose output's
+    /// line holds nothing but parts that take messages.
+    pub fn passing(mut self) -> Cx {
+        self.passes = true;
         self
     }
 
-    /// Whether this call replays a level a `Pulses` record carried. A record lands at its end,
-    /// so the call's time is at or before the device's own: anything the device would start
-    /// from it on a pin of its own would start in the past.
-    pub fn replayed(&self) -> bool {
-        self.replay
+    /// Whether the device hands its output's edges on with [`pass`](Self::pass) in this call,
+    /// and drives no pin. A record lands at its end, so the call's time may be before the
+    /// device's own, and an edge it started on a pin would start in the past.
+    pub fn passes(&self) -> bool {
+        self.passes
     }
 
     /// The value of `quantity`, in its unit, at the call's time: after every change strictly
@@ -632,13 +633,13 @@ impl Cx {
         self.queued = Some((start, train));
     }
 
-    /// The device's output goes to `level` at `at`, an edge a replayed level makes there. `at`
-    /// may be before the call's time, since a record lands at its end. The host sends the edges
-    /// one record passed as a `Pulses` record of the device's own, on its output's net, so a
-    /// part on that net takes them as it takes the first. Only a call that
-    /// [`replayed`](Self::replayed) passes an edge, and a call passes at most one.
+    /// The device's output goes to `level` at `at`. `at` may be before the time the run has
+    /// reached, since a record lands at its end. The host gathers these edges and sends them as
+    /// a `Pulses` record of the device's own, on its output's net, so a part on that net takes
+    /// them as it takes a chip's. Only a call that [`passes`](Self::passes) hands an edge on,
+    /// and at most one.
     pub fn pass(&mut self, at: Time, level: bool) {
-        assert!(self.replay, "only a replayed level passes an edge");
+        assert!(self.passes, "only a call that passes hands an edge on");
         assert!(self.passed.is_none(), "a call passes at most one edge");
         self.passed = Some((at, level));
     }
