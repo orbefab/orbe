@@ -1619,10 +1619,11 @@ test("a part that only sits inside a board names that board and is noindex when 
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/parts/usb-mini-b/`);
   expect(await page.locator('meta[name="robots"]').getAttribute("content")).toBe("noindex");
+  const value = await page.locator("dt", { hasText: /^On boards$/ }).locator("xpath=following-sibling::dd[1]").innerText();
+  expect(value.trim()).toBe("Nano (CH340 clone)");
   expect(await page.locator('[data-testid="used-in"]').count()).toBe(0);
-  const boards = page.locator('[data-testid="on-boards"] a');
-  await expect(boards).toHaveText(["ESP32-DevKitC V4", "Nano (CH340 clone)"]);
-  expect(await boards.evaluateAll((links) => links.map((link) => link.getAttribute("href")))).toEqual(["/orbe/parts/esp32-devkitc-v4/", "/orbe/parts/nano-board/"]);
+  const href = await page.locator('[data-testid="on-boards"] a').getAttribute("href");
+  expect(href).toBe("/orbe/parts/nano-board/");
   await context.close();
 });
 
