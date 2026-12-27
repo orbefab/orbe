@@ -14,7 +14,7 @@ import { at, ORIGIN } from "../src/paths.ts";
 import type { SiteData } from "../src/records.ts";
 import { blockPack } from "./pack.ts";
 import { blockScenes, blockSheets, blockSpeeds, type Catalog, partTexts, partViews, readCatalog, siteData } from "./catalog.ts";
-import { blockPicture, embedPicture, linkPicture, listedBlocks, listedParts, pictureFile, rowPicture } from "./pictures.ts";
+import { blockPicture, linkPicture, listedBlocks, listedParts, pictureFile, readScenes, rowPicture, scenePicture, THEMES } from "./pictures.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 const INPUT = join(REPO, ".scratch/site");
@@ -176,14 +176,20 @@ async function assemble(install: boolean): Promise<SiteData> {
     parts: listedParts(catalog).filter((id) => existsSync(pictureFile(id))),
     blocks: listedBlocks(catalog).filter((id) => existsSync(pictureFile(blockPicture(id)))),
     rows: listedBlocks(catalog).filter((id) => existsSync(pictureFile(rowPicture(id)))),
-    embeds: listedBlocks(catalog).filter((id) => existsSync(pictureFile(embedPicture(id)))),
     links: listedBlocks(catalog).filter((id) => existsSync(pictureFile(linkPicture(id)))),
   };
+  const drawn = readScenes();
+  const scenePictures = Object.fromEntries(
+    listedBlocks(catalog).flatMap((id) => {
+      const board = drawn[id];
+      return board !== undefined && THEMES.every((theme) => existsSync(pictureFile(scenePicture(id, theme)))) ? [[id, board] as const] : [];
+    }),
+  );
   for (const id of pictures.parts) cpSync(pictureFile(id), join(PUBLIC, "parts", id, "picture.webp"));
   for (const id of catalog.blocks.map(({ record }) => record.name)) mkdirSync(join(PUBLIC, "blocks", id), { recursive: true });
   for (const id of pictures.blocks) cpSync(pictureFile(blockPicture(id)), join(PUBLIC, "blocks", id, "picture.webp"));
   for (const id of pictures.rows) cpSync(pictureFile(rowPicture(id)), join(PUBLIC, "blocks", id, "small.webp"));
-  for (const id of pictures.embeds) cpSync(pictureFile(embedPicture(id)), join(PUBLIC, "blocks", id, "embed.webp"));
+  for (const id of Object.keys(scenePictures)) for (const theme of THEMES) cpSync(pictureFile(scenePicture(id, theme)), join(PUBLIC, "blocks", id, `scene-${theme}.webp`));
   for (const id of pictures.links) cpSync(pictureFile(linkPicture(id)), join(PUBLIC, "blocks", id, "link.jpg"));
   const packs: Record<string, string> = {};
   mkdirSync(join(PUBLIC, "assets"), { recursive: true });
@@ -210,7 +216,7 @@ async function assemble(install: boolean): Promise<SiteData> {
     floors,
     catalog.blocks.map(({ record }) => record.name),
   );
-  const site = siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, sheets, described, pictures, speeds, packs);
+  const site = siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, sheets, described, pictures, scenePictures, speeds, packs);
   const title = (id: string) => catalog.parts.find(({ record }) => record.name === id)?.record.title ?? id;
   for (const { record } of catalog.blocks) {
     const text = blockMarkdown({ record, sheet: sheets[record.name] ?? { parts: [], jumpers: [] }, wires: site.wireCounts[record.name] ?? 0, title, install });

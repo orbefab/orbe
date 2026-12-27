@@ -9,6 +9,7 @@ import { brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import type { BrowserContext, CDPSession, Frame, Page } from "@playwright/test";
 import { FOOTER, LIMITS, MENU } from "@orbe/brand/links";
 import type { SceneMessage } from "@orbe/viewer";
+import { usable } from "@orbe/viewer/camera-frame";
 import { drawScene, fromGltf } from "@orbe/viewer/draw";
 import { type Group, Mesh } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -30,6 +31,7 @@ import {
 } from "../../../e2e/support";
 
 import worker from "../redirect.js";
+import { readScenes } from "../build/pictures";
 import { alsoNeeds, BLOCK_GROUPS, BLOCK_NOTES, boardName, CHOSEN_BLOCKS, sameBlock, shortTitle, wiresText } from "../src/blocks";
 import { embedLine } from "../src/embed";
 import { blockLicenseSummary } from "../src/format";
@@ -569,6 +571,28 @@ test.describe("docs", () => {
   });
 });
 
+/** The names of a Block's pictures of the live view a page asks for, as they come. */
+function scenePictures(page: Page): string[] {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const name = /\/scene-(?:dark|light)\.webp$/.exec(request.url());
+    if (name !== null) asked.push(name[0].slice(1));
+  });
+  return asked;
+}
+
+/** The circuit in the picture is as large as the live view's camera frames it in the same box. */
+async function pictureFits(page: Page, id: string): Promise<void> {
+  const { width, height, size } = await page.getByTestId("block-stage").getByRole("img").evaluate((node) => ({
+    width: node.clientWidth,
+    height: node.clientHeight,
+    size: Number.parseFloat(getComputedStyle(node).backgroundSize),
+  }));
+  const [wide = 0, high = 0] = readScenes()[id] ?? [];
+  const room = usable({ width, height });
+  expect(size).toBeCloseTo(Math.min(room.width / wide, room.height / high), 0);
+}
+
 /** Says the tab is hidden, or shown again, as the browser does when another tab covers it. */
 function setHidden(page: Page, hidden: boolean): Promise<void> {
   return page.evaluate((hidden) => {
@@ -597,9 +621,12 @@ test("a Block's picture covers it while it loads, and a file that never comes en
     };
   });
   await page.clock.install();
+  const asked = scenePictures(page);
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
   const player = page.getByTestId("live-circuit");
   const stage = page.getByTestId("block-stage");
+  await pictureFits(page, "nano-button-led");
+  expect(asked).toEqual(["scene-light.webp"]);
   await expect(player).toHaveAttribute("data-player", "loading");
   await expect(stage.getByTestId("viewer")).toBeAttached();
   await expect(stage.locator("button").first()).toBeAttached();
@@ -635,6 +662,25 @@ test("a Block's picture covers it while it loads, and a file that never comes en
   await context.unrouteAll({ behavior: "ignoreErrors" });
   await player.getByRole("button", { name: "Try again" }).click();
   await expect(player).toHaveAttribute("data-player", /loading|live/);
+  await context.close();
+});
+
+test("a circuit starts where its picture shows it, then moves clear of a bar in two rows", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: { width: 416, height: 900 } });
+  const page = await context.newPage();
+  const moved = () => window.orbeViewer?.get().camera.view?.enabled === true;
+  // The page's own first moment with the circuit running, which a check from here would miss.
+  await page.addInitScript(() => {
+    new MutationObserver((_, observer) => {
+      if (document.querySelector("[data-player=live]") === null) return;
+      observer.disconnect();
+      document.documentElement.dataset.startsMoved = String(window.orbeViewer?.get().camera.view?.enabled === true);
+    }).observe(document, { attributeFilter: ["data-player"], childList: true, subtree: true });
+  });
+  await page.goto(`${host.base}/orbe/blocks/nano-keypad/`);
+  await expect(page.locator("html")).toHaveAttribute("data-starts-moved", "false", { timeout: 60_000 });
+  // With no graphics card the first full frame can take a minute.
+  await page.waitForFunction(moved, null, { timeout: 120_000 });
   await context.close();
 });
 
@@ -2212,6 +2258,7 @@ test("a view starts light or dark as its page is, and every page keeps the backg
   test.setTimeout(180_000);
   const context = await browser.newContext({ viewport: VIEW, colorScheme: "light" });
   const page = await context.newPage();
+  const asked = scenePictures(page);
   const back = (hex: string) =>
     page.waitForFunction((hex) => window.orbeViewer?.get().scene.background?.getHexString() === hex.slice(1), hex, { timeout: 60_000 });
 
@@ -2220,9 +2267,12 @@ test("a view starts light or dark as its page is, and every page keeps the backg
   await page.getByRole("button", { name: "Switch between light and dark" }).click();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await back(BACKS.dark);
+  asked.length = 0;
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/embed/`);
   await page.getByRole("button", { name: "Play the circuit" }).click();
   await back(BACKS.dark);
+  // The device is light and the page dark, and only the dark picture loads.
+  expect(asked).toEqual(["scene-dark.webp"]);
 
   await page.getByTestId("more").click();
   await page.getByTestId("background-plain").click();
@@ -2250,6 +2300,7 @@ test("an embed is a picture until a press, then the circuit, and does not overfl
   await expect(page.locator("header")).toHaveCount(0);
   await expect(page.locator("footer")).toHaveCount(0);
   await expect(page.getByTestId("block-embed").getByRole("img")).toBeVisible();
+  await pictureFits(page, "nano-button-led");
   await expect(page.getByTestId("embed-strip")).toHaveAttribute("href", "/orbe/blocks/nano-button-led/");
   await page.waitForLoadState("networkidle");
   expect(urls.filter((path) => /wasm|\.txt$/.test(path))).toEqual([]);

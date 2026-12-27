@@ -31,11 +31,11 @@ export const Route = createFileRoute("/blocks/$id_/embed")({
 
 /** The circuit, and under it one line with its name and orbe's mark, a link to the Block's page. */
 function EmbedPage() {
-  const { name, title, short, description, picture, pack } = Route.useLoaderData();
+  const { name, title, short, description, picture, scene, pack } = Route.useLoaderData();
   return (
     <div className="scheme-dark flex h-dvh min-w-0 flex-col bg-screen text-screen-foreground" data-testid="block-embed">
       <div className="min-h-0 flex-1">
-        <LiveCircuit alt={description ?? title} name={name} onPress pack={pack} picture={picture} registry={at.registry} wasm={at.wasm} />
+        <LiveCircuit alt={description ?? title} name={name} onPress pack={pack} picture={picture} registry={at.registry} scene={scene} wasm={at.wasm} />
       </div>
       <a
         aria-label={`${short} on orbe`}

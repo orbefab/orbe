@@ -29,6 +29,7 @@ export function BlockView({
   registry,
   pack,
   wasm,
+  covered,
   onArrived,
   onLive,
   onClosed,
@@ -38,6 +39,8 @@ export function BlockView({
   /** The address of the Block's pack. */
   pack: string;
   wasm: string;
+  /** The page's picture still covers the view. */
+  covered: boolean;
   /** Called each time a file, a piece of the simulator or a message of its session arrives. */
   onArrived?: () => void;
   /** Called once the Block is drawn and its first frame is in. */
@@ -108,7 +111,7 @@ export function BlockView({
       opened.close();
     };
   }, [id, pack, registry, wasm]);
-  return source === null ? null : <Viewer onCreated={expose} onSceneBuilt={() => setDrawn(true)} page={at.block(id)} pageScroll source={source} />;
+  return source === null ? null : <Viewer covered={covered} onCreated={expose} onSceneBuilt={() => setDrawn(true)} page={at.block(id)} pageScroll source={source} />;
 }
 
 /** A source that shows one scene and runs nothing. */

@@ -7,6 +7,7 @@ import type { BlockCircuit } from "../circuit";
 import { CircuitStage } from "../components/circuit-stage";
 import { EmbedButton } from "../components/embed-button";
 import { LiveCircuit } from "../components/live-circuit";
+import type { Scene } from "../components/stage";
 import { type ShownNeed, WhatYouNeed } from "../components/what-you-need";
 import type { Linked } from "../data";
 import { blockLicenseSummary, realTimeText } from "../format";
@@ -32,6 +33,8 @@ export interface BlockView {
   readonly checked: string | null;
   /** The Block's picture, or null when it has none. */
   readonly picture: string | null;
+  /** Its pictures of the live view, or null when it has none. */
+  readonly scene: Scene | null;
   /** The address of its pack. */
   readonly pack: string;
   /** The project that starts from it, then the Block as it is. */
@@ -172,6 +175,7 @@ export function BlockPage({ block }: { block: BlockView }) {
             pack={block.pack}
             picture={block.picture}
             registry={at.registry}
+            scene={block.scene}
             wasm={at.wasm}
           />
         </CircuitStage>

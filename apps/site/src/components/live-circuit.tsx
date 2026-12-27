@@ -1,7 +1,7 @@
 import { cn } from "@orbe/brand/classes";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import type { BlockView } from "./live";
-import { GROUND, hasWebgl, StagePicture } from "./stage";
+import { GROUND, hasWebgl, type Scene, ScenePicture, StagePicture } from "./stage";
 import { useHidden } from "./use-hidden";
 
 /** How long nothing may arrive before the circuit counts as not loading, in ms. Each file, each
@@ -27,6 +27,8 @@ export interface LiveCircuitProps {
   readonly name: string;
   /** The Block's picture, or null when the build has none. */
   readonly picture: string | null;
+  /** The Block's pictures of the live view, which stand in for `picture` once they are drawn. */
+  readonly scene: Scene | null;
   readonly alt: string;
   readonly registry: string;
   readonly pack: string;
@@ -71,7 +73,7 @@ function StartButton({ busy, onStart }: { busy: boolean; onStart: () => void }) 
 /** A Block's circuit, filling the box it is in. The page's HTML holds its picture, so a browser with
  * no script or no WebGL still shows the circuit. The picture covers the 3D view and its controls until
  * the Block runs, and comes back when it does not load, so nothing on the page moves. */
-export function LiveCircuit({ name, picture, alt, registry, pack, wasm, onPress = false }: LiveCircuitProps) {
+export function LiveCircuit({ name, picture, scene, alt, registry, pack, wasm, onPress = false }: LiveCircuitProps) {
   const [step, setStep] = useState<"start" | "no-webgl" | "loading" | "live" | "failed">("start");
   const [View, setView] = useState<typeof BlockView | null>(null);
   const hidden = useHidden();
@@ -124,6 +126,7 @@ export function LiveCircuit({ name, picture, alt, registry, pack, wasm, onPress 
           <div className="absolute inset-0 isolate" inert={!live}>
             <Guard onFail={fail}>
               <View
+                covered={!live}
                 id={name}
                 onArrived={() => arrived.current()}
                 onClosed={fail}
@@ -137,7 +140,7 @@ export function LiveCircuit({ name, picture, alt, registry, pack, wasm, onPress 
         ) : null}
         {live ? null : (
           <div className={cn("absolute inset-0", GROUND)}>
-            {picture === null ? null : <StagePicture alt={alt} src={picture} />}
+            {scene !== null ? <ScenePicture alt={alt} of={scene} /> : picture === null ? null : <StagePicture alt={alt} src={picture} />}
             {onPress && (step === "start" || loading) ? <StartButton busy={loading} onStart={start} /> : null}
             <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 text-center text-[15px]">
               <p role="status">{says}</p>

@@ -2,6 +2,7 @@
 // functions in data.ts call these, so none of it reaches the browser.
 import data from "virtual:orbe-site";
 import { alsoCalled, alsoNeeds, type BlockCard, type BlockOn, blockNote, BLOCK_NOTES, boardName, partWords, sameBlock, shortTitle } from "./blocks";
+import type { Scene } from "./components/stage";
 import { type BlockCircuit, type PartUse, readCatalogUse, whereLine } from "./circuit";
 import { at } from "./paths";
 import { checkedLine, needs } from "./needs";
@@ -59,6 +60,12 @@ function linked(names: readonly string[]): Record<string, Linked> {
 
 const blockPictures = new Set(data.pictures.blocks);
 const rowPictures = new Set(data.pictures.rows);
+
+/** A Block's pictures of the live view, which its page and its embed show until the circuit is live. */
+const sceneOf = (id: string): Scene | null => {
+  const board = data.scenePictures[id];
+  return board === undefined ? null : { dark: at.blockScenePicture(id, "dark"), light: at.blockScenePicture(id, "light"), board };
+};
 
 /** A Block on its board, with the words a search reads: its own, then its board's and its parts'. */
 const blockOn = ({ record }: Item<BlockRecord>): BlockOn => {
@@ -153,7 +160,8 @@ export function blockPlayer(id: string) {
     title: item.record.title,
     short: shortTitle(item.record.title),
     description: item.record.description,
-    picture: data.pictures.embeds.includes(id) ? at.blockEmbedPicture(id) : blockPictures.has(id) ? at.blockPicture(id) : null,
+    picture: blockPictures.has(id) ? at.blockPicture(id) : null,
+    scene: sceneOf(id),
     pack: packOf(id),
   };
 }
@@ -186,6 +194,7 @@ export function block(id: string) {
     /** When its shop links were last looked at. */
     checked: checkedLine(sheet),
     picture,
+    scene: sceneOf(id),
     pack: packOf(id),
     /** The picture an app shows for a link to the page, or null when it has none. */
     link: data.pictures.links.includes(id) ? at.blockLink(id) : null,

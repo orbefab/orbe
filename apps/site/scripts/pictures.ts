@@ -2,7 +2,8 @@
 // ahead of time from the part's own 3D model, and two per Block, drawn from its scene as it runs
 // about a second in: one for its page and a large card, and a smaller one for a row of the list. Each
 // Block has a third one, a 1200 x 630 JPEG with its name, which an app shows for a link to its page, and
-// a fourth, drawn before it runs, which an embed shows until a press. They are kept in apps/site/pictures with manifest.json, which keys each
+// a dark and a light one of the live view's own scene, drawn before it runs, which its page and an embed
+// show until the circuit is live. scenes.json says how large the circuit is in those. They are kept in apps/site/pictures with manifest.json, which keys each
 // picture to what it was drawn from (build/pictures.ts says how).
 //
 // The release runs it on main before the tag, after scripts/site.sh, so the pictures match the
@@ -11,7 +12,7 @@
 //   scripts/site.sh
 //   pnpm --filter @orbe/site pictures            # draws each missing or stale picture
 //   pnpm --filter @orbe/site pictures -- --all   # draws every picture again
-//   pnpm --filter @orbe/site pictures -- --all embeds   # draws every picture of a kind again: blocks, rows, embeds or links
+//   pnpm --filter @orbe/site pictures -- --all scenes   # draws every picture of a kind again: blocks, rows, scenes or links
 //
 // It reads the registry and each part's view.json the build wrote under .scratch/site, draws each
 // part in headless Chromium (found as the browser checks find it), and drops the picture of a
@@ -27,8 +28,6 @@ import { readCatalog } from "../build/catalog.ts";
 import { PUBLIC } from "../build/inputs.ts";
 import {
   CARD_WIDTH,
-  EMBED_BYTES,
-  EMBED_WIDTH,
   MANIFEST,
   manifestText,
   PICTURES,
@@ -36,7 +35,12 @@ import {
   pictureProblems,
   readManifest,
   RENDER_COMMAND,
+  readScenes,
   ROW_WIDTH,
+  SCENE_BYTES,
+  SCENES,
+  THEMES,
+  scenePicture,
   type Wanted,
   wantedPictures,
   withoutProfile,
@@ -50,8 +54,7 @@ const LAUNCH_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
 const BLOCK_LIMIT_MS = 300_000;
 
 /** The folders in apps/site/pictures, one for each kind of a Block's picture. */
-const FOLDERS = ["blocks", "rows", "embeds", "links"];
-const WIDTH = { block: CARD_WIDTH, row: ROW_WIDTH, embed: EMBED_WIDTH, link: CARD_WIDTH };
+const FOLDERS = ["blocks", "rows", "scenes", "links"];
 
 /** How many pictures one browser draws. A new one for each batch gives back the memory of the last. */
 const BATCH = 6;
@@ -59,8 +62,10 @@ const BATCH = 6;
 /** What picture-page.tsx puts on `window`. */
 interface PicturePage {
   drawPart(viewUrl: string): Promise<string>;
-  drawBlock(id: string, atMs: number, press: string | null, limitMs: number, width: number, maxBytes: number, title: string | null): Promise<{ picture: string; t_ps: number }>;
+  drawBlock(id: string, atMs: number, press: string | null, limitMs: number, look: object): Promise<{ picture: string; t_ps: number; board: readonly [number, number] | null }>;
 }
+
+const round = (share: number) => Math.round(share * 1e4) / 1e4;
 
 function fail(message: string): never {
   console.error(`pictures: ${message}`);
@@ -85,6 +90,7 @@ function check(): void {
 async function render(all: boolean, folder?: string): Promise<void> {
   const wanted = wantedPictures(catalog());
   const manifest = readManifest();
+  const scenes = readScenes();
   const names = new Set(wanted.map((each) => each.name));
   for (const name of Object.keys(manifest)) {
     if (names.has(name)) continue;
@@ -92,6 +98,12 @@ async function render(all: boolean, folder?: string): Promise<void> {
     rmSync(pictureFile(name), { force: true });
     console.log(`pictures: dropped ${name}, which the site no longer lists`);
   }
+  const save = () => {
+    const text = manifestText(manifest);
+    if (!existsSync(MANIFEST) || text !== manifestText(readManifest())) writeFileSync(MANIFEST, text);
+    for (const id of Object.keys(scenes)) if (!THEMES.some((theme) => names.has(scenePicture(id, theme)))) delete scenes[id];
+    writeFileSync(SCENES, manifestText(scenes));
+  };
   const again = (name: string) => all && (folder === undefined || name.startsWith(`${folder}/`));
   const todo = wanted.filter((each) => again(each.name) || manifest[each.name] !== each.key || !existsSync(pictureFile(each.name)));
   for (const each of todo) {
@@ -148,13 +160,20 @@ async function render(all: boolean, folder?: string): Promise<void> {
           } else {
             const started = Date.now();
             const { atMs, press } = each.moment;
+            const look =
+              each.kind === "link"
+                ? { kind: "link", title: each.title }
+                : each.kind === "scene"
+                  ? { kind: "scene", theme: each.theme, maxBytes: SCENE_BYTES }
+                  : { kind: "card", width: each.kind === "row" ? ROW_WIDTH : CARD_WIDTH };
             const drawn = await tab
               .evaluate(
-                ([id, at, held, limit, width, most, title]) => (window as unknown as PicturePage).drawBlock(id, at, held, limit, width, most, title),
-                [each.id, atMs, press, BLOCK_LIMIT_MS, WIDTH[each.kind], each.kind === "embed" ? EMBED_BYTES : Infinity, each.kind === "link" ? each.title : null] as const,
+                ([id, at, held, limit, look]) => (window as unknown as PicturePage).drawBlock(id, at, held, limit, look),
+                [each.id, atMs, press, BLOCK_LIMIT_MS, look] as const,
               )
               .catch((error: unknown) => fail(`Block ${each.id}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`));
             data = drawn.picture;
+            if (drawn.board !== null) scenes[each.id] = [round(drawn.board[0]), round(drawn.board[1])];
             const held = press === null ? "" : `, holding ${press}`;
             shown = ` at t = ${(drawn.t_ps / 1e12).toFixed(3)} s${held}, after ${((Date.now() - started) / 1000).toFixed(1)} s of wall time`;
           }
@@ -170,6 +189,8 @@ async function render(all: boolean, folder?: string): Promise<void> {
       } finally {
         await browser.close();
       }
+      // A run that stops goes on from here.
+      save();
     };
     try {
       for (let from = 0; from < todo.length; from += BATCH) await drawBatch(todo.slice(from, from + BATCH));
@@ -177,8 +198,7 @@ async function render(all: boolean, folder?: string): Promise<void> {
       await server.close();
     }
   }
-  const text = manifestText(manifest);
-  if (!existsSync(MANIFEST) || text !== manifestText(readManifest())) writeFileSync(MANIFEST, text);
+  save();
   console.log(`pictures: ${todo.length} drawn, ${wanted.length - todo.length} already current`);
 }
 
@@ -186,6 +206,6 @@ const [command, all, folder, ...rest] = process.argv.slice(2).filter((arg) => ar
 if (command === "check" && all === undefined) check();
 else if (command === "render" && (all === undefined || all === "--all") && (folder === undefined || FOLDERS.includes(folder)) && rest.length === 0) await render(all === "--all", folder);
 else {
-  console.error("usage: node apps/site/scripts/pictures.ts render [--all [blocks | rows | embeds | links]] | check");
+  console.error("usage: node apps/site/scripts/pictures.ts render [--all [blocks | rows | scenes | links]] | check");
   process.exit(2);
 }

@@ -20,7 +20,7 @@ export const at = {
   blockEmbed: (id: string) => `${BASE}blocks/${id}/embed/`,
   blockPicture: (id: string) => `${BASE}blocks/${id}/picture.webp`,
   blockSmallPicture: (id: string) => `${BASE}blocks/${id}/small.webp`,
-  blockEmbedPicture: (id: string) => `${BASE}blocks/${id}/embed.webp`,
+  blockScenePicture: (id: string, theme: "dark" | "light") => `${BASE}blocks/${id}/scene-${theme}.webp`,
   blockLink: (id: string) => `${BASE}blocks/${id}/link.jpg`,
   registry: `${BASE}r/`,
   index: `${BASE}r/index.json`,
