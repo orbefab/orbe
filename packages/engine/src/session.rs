@@ -873,6 +873,7 @@ impl Session {
 
     /// The warnings found so far. Once the session ends they are the ones `diagnostics.json`
     /// lists. While it runs, a `Pulses` record in flight is not yet counted, as with `leds`.
+    /// [`Self::stop_here`] counts it.
     ///
     /// Static warnings come first in that file's order, each with `t_ps` null. One
     /// `rating.current` or `rating.power` follows for each rated quantity that has gone
@@ -1920,9 +1921,7 @@ impl Session {
     /// takes the session no further. A warning about it is then among [`Self::diagnostics`].
     /// Returns the fault of a record whose line would miss it.
     pub fn stop_here(&mut self) -> Option<Diagnostic> {
-        if self.next_at().is_none() {
-            return None;
-        }
+        self.next_at()?;
         let fault = self.actives.cut(&self.circuit, self.accepted());
         self.judge_passed_highs();
         fault
