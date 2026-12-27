@@ -1400,7 +1400,7 @@ pub enum Diagnostic {
     /// | `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. |
     /// | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
-    /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it. |
+    /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than 9 us and ignored it. Its sheet asks for at least 10 us. |
     ChipProtocol {
         part: Ref,
         at: Time,
@@ -4752,7 +4752,7 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} ignored a TRIG pulse shorter than 10 us, breaking rule {} at {}, the first time",
+                    "{part} ignored a TRIG pulse shorter than 9 us, where its datasheet asks for at least 10 us, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::TriggerWidth),
                     time(at.as_ps())
                 )
