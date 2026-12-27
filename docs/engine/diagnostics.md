@@ -443,6 +443,7 @@ Refs are the part. `t_ps` is the first time the firmware used that feature. The 
 | `interrupt` | An `mpu6050` took a write that sets a bit of `INT_ENABLE`, `FSYNC_INT_EN` in `INT_PIN_CFG`, or `EXT_SYNC_SET` in `CONFIG`. `INT` stays undriven. |
 | `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Every axis keeps sampling. |
 | `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. The axes read their inputs. |
+| `sd_command` | An `sd_card` took `CMD1`, `CMD6`, `CMD27`, `CMD42`, `CMD56`, `ACMD13`, `ACMD22` or `ACMD51`. It answers illegal command. |
 
 ## chip.supply_low
 

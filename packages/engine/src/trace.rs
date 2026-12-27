@@ -14,6 +14,7 @@
 //!   display.csv   when the netlist has a display part, see `display`
 //!   display-<part>.<format>
 //!   display-<part>.png
+//!   card-<part>.blocks  when the netlist has an sd_card part
 //!   leds.csv      when the netlist has a ws2812 part, see `leds`
 //!   network.jsonl when the netlist has a network, see `network`
 //! ```
@@ -24,13 +25,14 @@ use crate::netlist::Transient;
 
 use serde::Serialize;
 
+use crate::device::sd_card::Disk;
 use crate::display::Displays;
 use crate::finite::Finite;
 use crate::i2c::I2c;
 use crate::leds::Leds;
 use crate::link::Link;
 use crate::logic::Logic;
-use crate::name::{Quantity, Ref};
+use crate::name::{Name, Quantity, Ref};
 
 use crate::serial::Serial;
 
@@ -60,6 +62,7 @@ pub struct Trace {
     i2c: Option<I2c>,
     link: Option<Link>,
     displays: Option<Displays>,
+    cards: Vec<(Name, Disk)>,
     leds: Option<Leds>,
     /// `traces/network.jsonl` when the netlist has a `network`, including when it did nothing.
     network: Option<Vec<u8>>,
@@ -126,6 +129,7 @@ impl Trace {
             i2c: None,
             link: None,
             displays: None,
+            cards: Vec::new(),
             leds: None,
             network: None,
             #[cfg(any(test, feature = "step-rows"))]
@@ -162,6 +166,11 @@ impl Trace {
     pub fn attach_link(&mut self, link: Link) {
         assert!(self.link.is_none(), "link is attached once");
         self.link = Some(link);
+    }
+
+    /// What each SD card holds at the run's end. Its file has the blocks the run changed.
+    pub(crate) fn attach_cards(&mut self, cards: Vec<(Name, Disk)>) {
+        self.cards = cards;
     }
 
     /// What the display parts showed over the run, attached once at its end, after an error
@@ -330,7 +339,11 @@ impl Trace {
     /// Each pixel panel's frame memory file and glass under `traces/`, with their bytes. Their names come
     /// from part names, so they are not in `files`.
     pub(crate) fn images(&self) -> impl Iterator<Item = (String, Vec<u8>)> + '_ {
-        self.displays.iter().flat_map(Displays::images)
+        let shown = self.displays.iter().flat_map(Displays::images);
+        let card = |(name, disk): &(Name, Disk)| {
+            (format!("card-{}.blocks", name.as_str()), disk.changes())
+        };
+        shown.chain(self.cards.iter().map(card))
     }
 
     fn index(&self) -> Index<'_> {

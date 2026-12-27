@@ -18,6 +18,7 @@ mod parts;
 mod potentiometer;
 mod regulator;
 mod relay;
+mod sd_card;
 mod sources;
 mod spi_replay;
 mod ssd1306;
