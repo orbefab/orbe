@@ -2,8 +2,8 @@
   "part": "microsd-module-5v-shared-bus",
   "source": {
     "script": "model.py",
-    "sha256": "e35c15d09766aedc7d4b45ef39d3ead11903205233994fca0222bcdeac7f62a0",
-    "bytes": 558
+    "sha256": "dc51a7b0f53ef67b60c163f62bab95c08dbebda073ebcd79a695f536b638fe92",
+    "bytes": 576
   },
   "files": {
     "microsd-module-5v-shared-bus.glb": {

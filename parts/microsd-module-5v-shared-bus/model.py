@@ -10,4 +10,5 @@ from cad.microsd import blue_board_anchors, blue_board_shape
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit(f"usage: {Path(__file__).name} <output-folder>")
-    glb.write(blue_board_shape("microsd_module_5v_shared_bus"), "microsd-module-5v-shared-bus", blue_board_anchors(), Path(sys.argv[1]))
+    shape = blue_board_shape("microsd_module_5v_shared_bus")
+    glb.write(shape, "microsd-module-5v-shared-bus", blue_board_anchors(), Path(sys.argv[1]))
