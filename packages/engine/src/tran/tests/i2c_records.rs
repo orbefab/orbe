@@ -44,9 +44,14 @@ fn bus_on(rail: &str, vdd: &str, ohms: f64, parts: &[String], hex: &str) -> Netl
         "supply_min": { "value": 1.8, "unit": "V" },
         "supply_voltage": { "value": 6, "unit": "V" },
     });
+    let names = |net: &str| {
+        parts
+            .iter()
+            .any(|part| part.contains(&format!("\"{net}\"")))
+    };
     let nets: Vec<&str> = ["v33", "vp"]
         .into_iter()
-        .filter(|net| [rail, vdd].contains(net))
+        .filter(|net| [rail, vdd].contains(net) || names(net))
         .collect();
     board(3_000_000_000, &nets, &all, mcu.to_string())
 }
@@ -108,17 +113,15 @@ fn a_part_that_is_no_target_or_pull_up_keeps_the_bus_on_its_edges() {
 }
 
 /// The ATmega328P on 3.3 V takes 3.8 V on a pin, its 0.5 V rail margin over its supply, and is
-/// near from 3.75 V. Pull-ups to a rail past that would keep the line over the pin's window for
-/// longer as records, since the line no longer falls, so that bus keeps its edges.
+/// near from 3.75 V. Near and past it the bus runs as records only on a board that holds nothing
+/// but what `mcu::steady_rail` lists, and a second supply or a touch controller isn't there.
 #[test]
-fn pull_ups_past_or_near_a_pins_ceiling_keep_the_bus_on_its_edges() {
-    let on = |volts: f64| {
+fn pull_ups_near_a_pins_ceiling_keep_the_bus_on_its_edges() {
+    for (volts, records) in [(3.7, true), (3.798, false), (5.0, false)] {
         let rails = [source("v2", "v33", 3.3), source("v3", "vp", volts)];
-        armed(&bus_on("vp", "v33", 2200.0, &rails, TOGGLE))
-    };
-    assert!(on(3.7));
-    assert!(!on(3.8));
-    assert!(!on(5.0));
+        let netlist = bus_on("vp", "v33", 2200.0, &rails, TOGGLE);
+        assert_eq!(armed(&netlist), records, "{volts}");
+    }
 }
 
 /// An Uno's 5 V rail sits behind its USB fuse and switch, 0.28 ohm from the host's source. The

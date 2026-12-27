@@ -89,7 +89,9 @@ impl I2cSent {
 /// is the byte. `MasterAck` ends at the SCL rise of the master's ACK after a byte it read, `true`
 /// for an ACK that asks for another byte. `Stop` ends at SDA's rise. `ToPins` ends at an SCL fall,
 /// from which the master goes on on its pins. The byte under way has had `clocks` clocks, 9 with its
-/// ACK, and the first 8 carried `bits`.
+/// ACK, and the first 8 carried `bits`. `Cut` ends where the master lets both lines go inside a
+/// transfer, as a reset does, and the bus goes on on its pins too. The master held `sda` until
+/// then, the targets held SDA low if `low`, and SCL had been low since `fell`, or was high.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum I2cOp {
     Start,
@@ -97,7 +99,17 @@ pub enum I2cOp {
     Read,
     MasterAck(bool),
     Stop,
-    ToPins { clocks: u8, bits: u8 },
+    ToPins {
+        clocks: u8,
+        bits: u8,
+    },
+    Cut {
+        clocks: u8,
+        bits: u8,
+        sda: bool,
+        low: bool,
+        fell: Option<Time>,
+    },
 }
 
 /// What an I2C bus that runs as records holds each transfer to, and when a target's SDA change
