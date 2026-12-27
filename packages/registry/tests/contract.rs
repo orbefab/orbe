@@ -376,6 +376,7 @@ const HIDDEN: &[&str] = &[
     "resonator-cstce",
     "screw-terminal-3p-5mm",
     "sgm2212-sot223",
+    "sgm6029c-wlcsp6",
     "sh1106-oled-132x64",
     "sscm110100",
     "ssd1306-oled-128x64",
@@ -385,6 +386,7 @@ const HIDDEN: &[&str] = &[
     "sk68xxmini-hs",
     "solder-jumper",
     "tactile-switch-ntc013",
+    "tactile-switch-skta",
     "tactile-switch-smd",
     "tactile-switch-ts42",
     "tlv62569-sot23-5",
@@ -825,6 +827,7 @@ fn the_catalog_esp32s3_parts_build_with_no_rom_and_no_app(registry: &Registry) {
         "esp32s3-devkitc-1",
         "esp32s3-n16r8-board",
         "jc3636k718",
+        "xiao-esp32s3",
     ] {
         let version = common::newest(&registry.output, id);
         let item = record(&registry.output, &format!("{id}@{version}"));
