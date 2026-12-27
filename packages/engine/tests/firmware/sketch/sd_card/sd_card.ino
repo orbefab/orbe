@@ -29,6 +29,7 @@ bool start(uint8_t pin) {
   for (int k = 0; k < 4; k++) SPI.transfer(0xFF);
   unsigned long since = millis();
   while (ok) {
+    delay(5);
     command(55, 0);
     if (command(41, 1UL << 30) == 0) break;
     ok = millis() - since < 100;
@@ -39,11 +40,11 @@ bool start(uint8_t pin) {
 
 uint8_t pattern(uint8_t pin, uint32_t block, int k) { return k * pin + block; }
 
-// Waits up to 100 ms for a byte other than `rest`.
+// Waits up to 100 ms for a byte other than `rest`, with a look each 50 us.
 uint8_t wait(uint8_t rest) {
   unsigned long since = millis();
   uint8_t r;
-  while ((r = SPI.transfer(0xFF)) == rest && millis() - since < 100) {}
+  while ((r = SPI.transfer(0xFF)) == rest && millis() - since < 100) delayMicroseconds(50);
   return r;
 }
 
