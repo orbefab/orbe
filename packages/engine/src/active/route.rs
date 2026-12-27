@@ -971,6 +971,21 @@ impl LedLoad {
     pub(crate) fn on(&self, net: NetId, rails: [NetId; 2]) -> bool {
         self.from == net && rails.contains(&self.to)
     }
+
+    /// Ampere, the most it carries with `volts` across it, by the LED's own law with nothing but
+    /// `ohm`, its resistor's resistance, and the LED's series resistance to hold it.
+    pub(crate) fn most_current(&self, netlist: &Netlist, ohm: f64, volts: f64) -> f64 {
+        let Model::Led(led) = &netlist.part(self.led).model else {
+            unreachable!("an LED load is an LED");
+        };
+        let branch = LedBranch {
+            law: led.law(),
+            ohm: ohm + led.series_resistance.si.get(),
+            forward: true,
+            rail: 0.0,
+        };
+        branch.draw(volts).0
+    }
 }
 
 /// Every [`LedLoad`] in `netlist`.
