@@ -250,16 +250,15 @@ test.describe("live session", () => {
   });
 
   test("`orbe render` stands where the page's camera stands and draws what the page draws", async () => {
-    await stageTheme(page, "dark");
     await viewSettled(page);
     const compared = await renderAgainstPage(page, orbe, join(REPO, ".scratch/headed/render.png"));
     expect(compared.camera).toBeLessThan(0.01);
-    // Measured on SwiftShader: a mean of 1.8 levels, and 0.8% of pixels more than 48 apart,
-    // along edges the two anti-alias apart.
+    // Measured on SwiftShader: a mean of 3.5 levels, most of it the soft shade on the white board,
+    // which the two blur apart, and 0.6% of pixels more than 48 apart, along edges.
     expect(compared.mean, JSON.stringify(compared)).toBeLessThan(4);
     expect(compared.far, JSON.stringify(compared)).toBeLessThan(0.02);
-    // The worst cell measured 60 levels, on the metal USB socket, whose reflections the two
-    // draw apart. A missing wire measured 218, a wire green and not purple 109, a missing
+    // The worst cell measured 40 levels, on the shade in the board's holes. On the earlier black
+    // floor a missing wire measured 218, a wire green and not purple 109, a missing
     // header 196 and the button one column over 181, which the two bars above all let pass.
     expect(compared.worst[0]!.by, JSON.stringify(compared)).toBeLessThan(WORST_CELL);
     await shot(page, "headed-render-compare");
@@ -507,8 +506,8 @@ test.describe("live session", () => {
       timeout: 30_000,
     });
     const compared = await renderAgainstPage(page, orbe, join(REPO, ".scratch/headed/render-dial.png"));
-    // Measured on SwiftShader: a mean of 1.5 levels, 0.05% of pixels more than 48 apart, and a
-    // worst cell of 37 levels.
+    // Measured on SwiftShader: a mean of 2.4 levels, 0.04% of pixels more than 48 apart, and a
+    // worst cell of 33 levels.
     expect(compared.camera).toBeLessThan(0.01);
     expect(compared.mean, JSON.stringify(compared)).toBeLessThan(4);
     expect(compared.far, JSON.stringify(compared)).toBeLessThan(0.02);
