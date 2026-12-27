@@ -33,6 +33,7 @@ use crate::passive::{ChangeoverSwitch, DRIVE_REST_PS};
 use crate::observe::Columns;
 use crate::topology::{Inflow, Inlet, scene_part};
 
+mod lifted;
 pub(crate) mod locate;
 mod temperature;
 
@@ -88,6 +89,8 @@ pub(crate) struct Ratings {
     rated: Arc<BTreeMap<Ref, usize>>,
     /// Each window a reversed supply may explain, with that supply's own.
     behind: Vec<Behind>,
+    /// Each module's own rail, which pull-ups may lift past its windows.
+    lifted: Vec<lifted::Lifted>,
     supplies: Vec<SupplyWatch>,
     limits: Vec<RegulatorLimit>,
     /// A resistor's operating voltage, checked on the peak of a drive that leaves zero.
@@ -1993,6 +1996,7 @@ impl Ratings {
             timing,
             watches,
             behind: behind(&windows),
+            lifted: lifted::rails(netlist, actives, gates, columns, &windows),
             windows,
             rated: Arc::new(rated),
             supplies,
@@ -2063,6 +2067,7 @@ impl Ratings {
         }
         let outside = step.outside;
         self.follow(outside);
+        self.follow_rails(row, cores, states);
     }
 
     /// The highs a record put on a pin, judged by the pin's window.
@@ -2136,6 +2141,7 @@ impl Ratings {
         }
         let outside = step.outside;
         self.follow(outside);
+        self.follow_rails(row, cores, states);
         self.last = Some(at);
         self.restarted = false;
     }
@@ -2146,6 +2152,13 @@ impl Ratings {
             for behind in &mut self.behind {
                 behind.follow(&self.windows);
             }
+        }
+    }
+
+    /// Follows each module's own rail, which pull-ups may lift.
+    fn follow_rails(&mut self, row: &[Finite], cores: &[active::Core], states: &[chip::State]) {
+        for lifted in &mut self.lifted {
+            lifted.follow(row, cores, states, &self.windows);
         }
     }
 
@@ -2161,6 +2174,7 @@ impl Ratings {
             watches,
             windows,
             behind: _,
+            lifted: _,
             supplies,
             limits,
             drives,
@@ -2197,6 +2211,7 @@ impl Ratings {
             watches,
             windows,
             behind: _,
+            lifted: _,
             supplies,
             limits,
             drives,
@@ -2244,7 +2259,15 @@ impl Ratings {
                     && !self.behind_reversal(k)
                     && !self.said_by_another_supply_pin(k)
             })
-            .filter_map(|(_, window)| window.finding());
+            .filter_map(|(k, window)| {
+                let mut found = window.finding()?;
+                if let Diagnostic::RatingVoltage(excursion) = &mut found
+                    && self.lifted.iter().any(|rail| rail.explains(k))
+                {
+                    excursion.limit = VoltageLimit::PulledUp;
+                }
+                Some(found)
+            });
         let supplies = self
             .supplies
             .iter()
