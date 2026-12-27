@@ -2,8 +2,8 @@
   "part": "gy-bmp280",
   "source": {
     "script": "model.py",
-    "sha256": "d66c0f19ae94614d90ad532f861a41c1c15b57739fa4858e34c66b9bcd64906e",
-    "bytes": 7674
+    "sha256": "602cbea0a6806c1f6167b6984558a91bbf6ca6b148a2a69bbed4a9f40ea12fe9",
+    "bytes": 7688
   },
   "files": {
     "gy-bmp280.glb": {

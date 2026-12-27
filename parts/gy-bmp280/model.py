@@ -132,7 +132,9 @@ def _solder():
     x, y = C_VDD
     pads += [box(x + side * 0.72, y, TOP + 0.03, 0.5, 0.95, 0.06) for side in (-1, 1)]
     x, y = SENSOR
-    pads += [box(x + (k - 1.5) * 0.65, y + side * 1.12, TOP + 0.03, 0.32, 0.35, 0.06) for k in range(4) for side in (-1, 1)]
+    pads += [
+        box(x + (k - 1.5) * 0.65, y + side * 1.12, TOP + 0.03, 0.32, 0.35, 0.06) for k in range(4) for side in (-1, 1)
+    ]
     return joints, pads
 
 
