@@ -1167,17 +1167,9 @@ pub(crate) fn stamp(
         sys.conductance(supply.vcc, supply.gnd, supply.conductance(core, at));
         if !released {
             supply.stamp_held(core.held_level(), sys, x);
-            for (low, share) in supply.lows.iter().zip(core.lows()) {
-                // A pad that pulls its line low itself draws as the circuit has it.
-                if let &Some((k, rail, siemens)) = low
-                    && drive[k] != Drive::Low
-                {
-                    sys.conductance(rail, NetId::GROUND, share * siemens);
-                    // Through a low line the chip's own pull-up pushes nothing into the rail.
-                    if let (Drive::PullUp, Some(ohm)) = (drive[k], chip.outputs[k].pull_up) {
-                        let push = 1.0 / (ohm + 1.0 / siemens);
-                        sys.conductance(rail, chip.outputs[k].vcc, -share * push);
-                    }
+            for (lane, share) in core.lows().into_iter().enumerate() {
+                for (a, b, siemens) in held_low(chip, core, lane) {
+                    sys.conductance(a, b, share * siemens);
                 }
             }
         }
@@ -1234,6 +1226,28 @@ pub(crate) fn stamp(
             Drive::Off => {}
         }
     }
+}
+
+/// What `chip`'s supply draws while line `lane` of its I2C bus of records is low, as
+/// [`Supply::lows`] says: each conductance, in siemens, and the nets it runs between.
+#[inline(always)]
+pub(crate) fn held_low(
+    chip: &Chip,
+    core: &Core,
+    lane: usize,
+) -> impl Iterator<Item = (NetId, NetId, f64)> + use<> {
+    let low = chip.supply.as_ref().and_then(|supply| supply.lows[lane]);
+    // A pad that pulls its line low itself draws as the circuit has it.
+    let low = low.filter(|&(k, _, _)| core.drive()[k] != Drive::Low);
+    let push = low.and_then(|(k, rail, siemens)| {
+        // Through a low line the chip's own pull-up pushes nothing into the rail.
+        let own = chip.outputs[k]
+            .pull_up
+            .filter(|_| core.drive()[k] == Drive::PullUp)?;
+        Some((rail, chip.outputs[k].vcc, -(1.0 / (own + 1.0 / siemens))))
+    });
+    let pull = low.map(|(_, rail, siemens)| (rail, NetId::GROUND, siemens));
+    pull.into_iter().chain(push)
 }
 
 /// `ohms`, the resistance of a stage, with its strength halved `times` times.

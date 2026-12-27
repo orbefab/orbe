@@ -274,6 +274,109 @@ fn the_current_passes_the_feet_of_a_bypassed_led() {
     assert_eq!(legs, 2);
 }
 
+/// Parts whose pins share a net, each on 5 V with a wire of its own to each pin.
+const SHARED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "v1": { "type": "barrel-jack-dc21", "voltage": 5 },
+    "relay": { "type": "relay-srd-05vdc-sl-c" },
+    "r1": { "type": "resistor-axial", "resistance": "1k" },
+    "shift": { "type": "hc595-dip16" },
+    "r2": { "type": "resistor-axial", "resistance": "1k" },
+    "pot": { "type": "potentiometer-wh148", "resistance": "10k", "position": 0.4 },
+    "q1": { "type": "npn-2n2222-to92" },
+    "r3": { "type": "resistor-axial", "resistance": "1k" }
+  },
+  "layout": {
+    "v1": { "at": [0, 0, 0] },
+    "relay": { "at": [40, 0, 0] },
+    "r1": { "at": [80, 0, 0] },
+    "shift": { "at": [120, 0, 0] },
+    "r2": { "at": [160, 0, 0] },
+    "pot": { "at": [200, 0, 0] },
+    "q1": { "at": [240, 0, 0] },
+    "r3": { "at": [280, 0, 0] }
+  },
+  "ground": "v1.sleeve",
+  "wires": [
+    ["v1.center", "relay.coil_a"], ["v1.center", "relay.COM"], ["relay.coil_b", "v1.sleeve"],
+    ["relay.NO", "r1.a"], ["r1.b", "v1.sleeve"],
+    ["v1.center", "shift.VCC"], ["v1.center", "shift.SRCLR"], ["v1.center", "r2.a"],
+    ["r2.b", "shift.QA"], ["shift.GND", "v1.sleeve"], ["shift.OE", "v1.sleeve"],
+    ["shift.SER", "v1.sleeve"], ["shift.SRCLK", "v1.sleeve"], ["shift.RCLK", "v1.sleeve"],
+    ["v1.center", "pot.a"], ["pot.a", "pot.wiper"], ["pot.b", "v1.sleeve"],
+    ["v1.center", "r3.a"], ["r3.b", "q1.base"], ["r3.b", "q1.collector"],
+    ["q1.emitter", "v1.sleeve"]
+  ]
+}"#;
+
+/// Each pin of one net has a current of its own where the part's paths tell them apart, and none
+/// where they do not.
+#[test]
+fn pins_of_one_net_do_not_share_one_number() {
+    let mut shown = Shown::scene(SHARED);
+    shown.run("step 30ms");
+    shown.run("step 5ms");
+    // The relay's coil is 70 ohm and its contact 0.1 ohm.
+    let (coil, load) = (5.0 / 70.0, 5.0 / 1000.1);
+    for (pin, amps) in [("@relay.coil_a", coil), ("@relay.COM", load)] {
+        near(shown.mean("@v1.center", pin), amps);
+        near(shown.mean(pin, "@relay"), amps);
+    }
+    // QA rests low, so its 5 V through r2 leaves at GND alone.
+    let sunk = (5.0 - shown.volts("@shift.QA")) / 1000.0;
+    assert!(sunk > 4.5e-3, "{sunk}");
+    near(shown.mean("@shift.QA", "@shift"), sunk);
+    near(shown.mean("@shift.GND", "@shift"), -sunk);
+    for pin in ["SRCLR", "OE", "SER", "SRCLK", "RCLK"] {
+        let pin = format!("@shift.{pin}");
+        assert_eq!(shown.mean(&pin, "@shift"), Some(0.0), "{pin}");
+    }
+    // The wire over the pot's first 4 kohm carries it all.
+    let turned = 5.0 / 6000.0;
+    near(shown.mean("@pot.a", "@pot.wiper"), turned);
+    near(shown.mean("@pot.wiper", "@pot"), turned);
+    assert_eq!(shown.mean("@pot.a", "@pot"), Some(0.0));
+    // A transistor's base and collector on one net: only the two together are known.
+    for pin in ["@q1.base", "@q1.collector"] {
+        assert_eq!(shown.mean("@r3.b", pin), None);
+        assert_eq!(shown.mean(pin, "@q1"), None);
+    }
+    let through = (5.0 - shown.volts("@q1.base")) / 1000.0;
+    near(shown.mean("@q1.emitter", "@q1"), -through);
+}
+
+#[test]
+fn a_relay_module_s_supply_and_contact_each_have_their_own_current() {
+    let devkitc = [
+        "step --until network.mqtt state/relay off --timeout 10s",
+        "set network.mqtt.publish cmd/relay on",
+        "step --until network.mqtt state/relay on --timeout 1s",
+        "step 50ms",
+    ];
+    for (block, lines) in [
+        ("nano-relay-led", &["step 350ms"][..]),
+        ("devkitc-wifi-mqtt-relay", &devkitc),
+    ] {
+        let mut shown = Shown::block(block);
+        for line in lines {
+            shown.run(line);
+        }
+        shown.run("step 50ms");
+        let at = |pin: &str| shown.mean(&format!("@relay.{pin}"), "@relay").unwrap();
+        let [vcc, com, no, input, gnd] = ["VCC", "COM", "NO", "IN", "GND"].map(at);
+        // The closed contact lights an LED, and the coil's 70 ohm is behind VCC.
+        assert!((0.010..0.016).contains(&com), "{block}: COM {com}");
+        assert!((0.065..0.080).contains(&vcc), "{block}: VCC {vcc}");
+        // Each number has four digits.
+        assert!((com + no).abs() < 2e-5, "{block}: {com} and {no}");
+        assert!(
+            (vcc + input + gnd).abs() < 2e-5,
+            "{block}: {vcc}, {input} and {gnd}"
+        );
+    }
+}
+
 #[test]
 fn a_motor_s_current_goes_round_through_its_diode_when_the_switch_opens() {
     let mut shown = Shown::scene(MOTOR);

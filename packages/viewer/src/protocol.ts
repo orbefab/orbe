@@ -238,8 +238,8 @@ export interface CurrentLink {
    * world. A line inside a part joins its legs, and is not the path the current takes there.
    * Absent for a wire, and for what is not drawn. */
   readonly points?: readonly Vec3[];
-  /** It is one of several ways round a loop of its net, so how much of the current takes it is
-   * not known. */
+  /** It is one of several ways to one place, such as round a loop of its net, so how much of the
+   * current takes it is not known. */
   readonly splits?: boolean;
   /** The one of `built.wires` that draws it. Absent for what is no wire, and for a wire that is
    * not drawn. */

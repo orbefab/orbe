@@ -633,8 +633,8 @@ impl Solver {
     /// pivoting, and those factors replace them. Any other system is factored on a fresh order,
     /// and its factors are kept in place of the oldest.
     ///
-    /// Its one caller, Newton's loop, inlines it wherever the crate's code units split.
-    #[inline]
+    /// Newton's loop inlines it wherever the crate's code units split, and whoever else calls it.
+    #[inline(always)]
     pub(crate) fn solve(&mut self, remember: bool) -> Result<Solution, Failure> {
         self.system.widen();
         if let Some(row) = self.system.nonfinite() {

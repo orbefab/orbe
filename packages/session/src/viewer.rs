@@ -279,8 +279,8 @@ pub(crate) struct CurrentLink {
     /// Pin refs. A leg and a pin end at the part itself, such as `@led1`.
     #[cfg_attr(test, schemars(with = "[crate::Ref; 2]"))]
     ends: [String; 2],
-    /// It is one of several ways round a loop of its net, so how much of the current takes it is
-    /// not known.
+    /// It is one of several ways to one place, such as round a loop of its net, so how much of
+    /// the current takes it is not known.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     splits: bool,
     /// The one of `built.wires` that draws it. Absent for what is no wire, and for a wire that

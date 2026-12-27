@@ -12,7 +12,7 @@ use crate::blob::Blobs;
 use crate::diagnostic::{Diagnostic, Solve};
 use crate::display::{Displays, Panel, Rectangle};
 use crate::finite::Finite;
-use crate::flow::{Entering, Flow, Following};
+use crate::flow::{self, Entering, Flow, Following};
 use crate::i2c::{I2c, I2cRow};
 use crate::leds::{Latch, Leds as LedTrace};
 use crate::link::{Link, LinkRow};
@@ -1047,7 +1047,22 @@ impl Session {
                     &self.circuit.actives,
                     self.actives.cores(),
                 );
+                if let (Some(flow), State::Running { accepted, .. }) = (&mut self.flow, &self.state)
+                {
+                    let x = &accepted.iterate.solution;
+                    flow.hear(&self.circuit, [*scl, *sda], &edges, x);
+                }
             }
+        }
+        if let (Some(flow), State::Running { accepted, .. }) = (&mut self.flow, &self.state) {
+            let conditions = Conditions {
+                // Past any change at the accepted step, which its solution is after.
+                at: Time::from_ps(accepted.at.as_ps() + 1),
+                chips: &accepted.chips,
+                cores: self.actives.cores(),
+                ..Conditions::NOMINAL
+            };
+            flow.count_lows(&self.circuit, &conditions, &accepted.iterate);
         }
         for row in &records {
             self.passed.extend(row.record.kind.still());
@@ -1434,6 +1449,14 @@ impl Session {
         flow.stands(now);
         self.flow = Some(flow);
         true
+    }
+
+    /// What enters `part` at each of its pins, by the engine's pin name, as a sum
+    /// [`Self::follow`] takes. `None` at a pin that shares its net with another pin of the part,
+    /// where only what enters at the two together is known. Empty for a part the circuit lacks.
+    pub fn at_pins(&self, part: &Name) -> Vec<(&'static str, Option<Vec<Entering>>)> {
+        (self.circuit.netlist.part_id(part))
+            .map_or_else(Vec::new, |id| flow::at_pins(&self.circuit, id))
     }
 
     pub fn unfollow(&mut self) {
