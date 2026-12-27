@@ -53,6 +53,20 @@ fn nano(usb: bool, parts: &str, wires: &str) -> TempDir {
     dir
 }
 
+/// The build of [`nano`] with an Uno in the Nano's place.
+fn uno(usb: bool, parts: &str, wires: &str) -> TempDir {
+    let dir = nano(usb, parts, wires);
+    for file in ["scene.jsonc", "tests/a.test"] {
+        let path = dir.path().join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        let text = text
+            .replace("cable-mini-b", "cable-b")
+            .replace("nano", "uno");
+        fs::write(&path, text).unwrap();
+    }
+    dir
+}
+
 /// Each problem `orbe test` lists, by its code and message.
 fn problems(dir: &TempDir) -> Vec<String> {
     let run = orbe(dir.path(), &["test"]);
@@ -189,6 +203,17 @@ fn a_missing_supply_or_ground_wire_is_a_problem() {
     assert!(found.iter().any(|line| line == want), "{found:?}");
 }
 
+/// A module on its two signal wires alone gets its missing wires named, also as the sketch calls it.
+#[test]
+fn a_module_on_its_signal_wires_alone_misses_its_power() {
+    let vcc = r##"["bb.b12", "bb.b27", { "color": "#d12b2b" }],"##;
+    let gnd = r##"["bb.b14", "bb.b26", { "color": "#161616" }],"##;
+    let dir = block("nano-mpu6050", &[(vcc, ""), (gnd, "")]);
+    fs::write(dir.path().join("tests/a.test"), CLEAN.replace("20ms", "1s")).unwrap();
+    let want = ["GND", "VCC"].map(|pin| format!("scene.unconnected: `imu` has no wire on {pin}"));
+    assert_eq!(problems(&dir), want);
+}
+
 /// The parts of a rail that nothing joins to a source, not even a signal, are problems too.
 #[test]
 fn a_rail_with_no_source_at_all_is_a_problem() {
@@ -206,6 +231,309 @@ fn a_rail_with_no_source_at_all_is_a_problem() {
     );
 }
 
+/// Modules on a supply wire that nothing feeds are no supply to each other. Each says so before
+/// anything else, however many there are, and whatever else is on the wire.
+#[test]
+fn modules_whose_joined_supply_nothing_feeds_are_a_problem() {
+    let bus = |module: &str| {
+        format!(
+            r#"["nano.A4", "{module}.SDA"], ["nano.A5", "{module}.SCL"], ["nano.GND", "{module}.GND"]"#
+        )
+    };
+    let two = r#", "m": { "type": "oled-ssd1306-128x64" }, "n": { "type": "gy-521" }"#;
+    let joined = format!(r#"{}, {}, ["m.VCC", "n.VCC"]"#, bus("m"), bus("n"));
+    let on = |parts: &str, wires: &str| {
+        nano(
+            true,
+            &format!("{two}{parts}"),
+            &format!("{joined}, {wires}"),
+        )
+    };
+    let button = nano(
+        true,
+        &format!(r#"{two}, "k": {{ "type": "tactile-switch-6mm" }}"#),
+        &format!(
+            r#"{}, {}, ["m.VCC", "k.a"], ["k.b", "n.VCC"]"#,
+            bus("m"),
+            bus("n")
+        ),
+    );
+    let relay = block(
+        "nano-relay-led",
+        &[(r##"["bb.W20", "bb.Y20", { "color": "#d12b2b" }],"##, "")],
+    );
+    let cases = [
+        (nano(true, two, &joined), &["m.VCC", "n.VCC"][..]),
+        (uno(true, two, &joined), &["m.VCC", "n.VCC"]),
+        (
+            on(
+                r#", "o": { "type": "gy-bmp280" }"#,
+                &format!(r#"{}, ["n.VCC", "o.VCC"]"#, bus("o")),
+            ),
+            &["m.VCC", "n.VCC", "o.VCC"],
+        ),
+        (
+            on(
+                r#", "u": { "type": "tmp36" }"#,
+                r#"["u.VS", "m.VCC"], ["u.GND", "nano.GND"], ["u.VOUT", "nano.A0"]"#,
+            ),
+            &["m.VCC", "n.VCC", "u.VS"],
+        ),
+        (
+            on(
+                r#", "c": { "type": "capacitor-electrolytic-radial", "capacitance": "10u" }"#,
+                r#"["c.pos", "m.VCC"], ["c.neg", "nano.GND"]"#,
+            ),
+            &["m.VCC", "n.VCC"],
+        ),
+        (button, &["m.VCC", "n.VCC"]),
+        (relay, &["relay.VCC"]),
+    ];
+    for (dir, pins) in cases {
+        let found = problems(&dir);
+        for (line, pin) in found.iter().zip(pins) {
+            let want =
+                format!("scene.unconnected: `{pin}` is wired, and no supply reaches that wire");
+            assert_eq!(*line, want, "{found:#?}");
+        }
+        assert!(found.len() >= pins.len(), "{found:#?}");
+    }
+    // One wire from 5V, and nothing is missing.
+    let fed = on("", r#"["nano.5V", "m.VCC"]"#);
+    assert!(problems(&fed).is_empty());
+}
+
+/// A servo on the Nano's D9 and its ground, with `parts` and `wires` for its supply.
+fn servo(parts: &str, wires: &str) -> TempDir {
+    nano(
+        true,
+        &format!(r#", "s": {{ "type": "servo-sg90" }}{parts}"#),
+        &format!(r#"["nano.D9", "s.SIGNAL"], ["s.GND", "nano.GND"], {wires}"#),
+    )
+}
+
+/// A diode wired backwards, a capacitor, a relay's coil and a regulator from its output to its
+/// input pass no supply on. `orbe check` and `orbe test` each say so once.
+#[test]
+fn a_supply_that_a_part_does_not_pass_on_is_a_problem() {
+    let raw = nano(
+        false,
+        r#", "s": { "type": "servo-sg90" }, "jack": { "type": "barrel-jack-dc21", "voltage": 5 }"#,
+        r#"["jack.center", "nano.VCC"], ["jack.sleeve", "nano.GND"], ["nano.D9", "s.SIGNAL"], ["s.GND", "nano.GND"], ["nano.RAW", "s.VCC"]"#,
+    );
+    let scene = raw.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(&scene, text.replace("nano-board", "pro-mini-board")).unwrap();
+    let cases = [
+        (
+            servo(
+                r#", "d": { "type": "diode-1n4007" }"#,
+                r#"["nano.5V", "d.cathode"], ["d.anode", "s.VCC"]"#,
+            ),
+            Some("d"),
+        ),
+        (
+            servo(
+                r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }"#,
+                r#"["nano.5V", "c.a"], ["c.b", "s.VCC"]"#,
+            ),
+            Some("c"),
+        ),
+        (
+            servo(
+                r#", "relay": { "type": "relay-module-1ch" }"#,
+                r#"["nano.5V", "relay.VCC"], ["relay.GND", "nano.GND"], ["nano.D2", "relay.IN"], ["relay.NO", "s.VCC"]"#,
+            ),
+            None,
+        ),
+        (raw, Some("nano")),
+    ];
+    for (dir, by) in cases {
+        let want = match by {
+            Some(by) => format!("`s.VCC` is wired, and `{by}` passes no supply on to it"),
+            None => "`s.VCC` is wired, and no supply reaches that wire".to_string(),
+        };
+        assert_eq!(problems(&dir), [format!("scene.unconnected: {want}")]);
+        let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
+        let said = lint.stdout.matches("warning[scene.unconnected]").count();
+        assert_eq!(said, 1, "{}", lint.stdout);
+        assert!(lint.stdout.contains(&want), "{}", lint.stdout);
+        assert!(
+            lint.stdout.contains("\n1 build problem;"),
+            "{}",
+            lint.stdout
+        );
+    }
+}
+
+/// A supply on the other side of ground is no supply, whatever else is wired to ground.
+#[test]
+fn no_supply_comes_through_ground() {
+    let resistors = bench(
+        r#""v5": { "type": "./supply", "voltage": 5 }, "load": { "type": "resistor-axial", "resistance": "1k" }, "down": { "type": "resistor-axial", "resistance": "1k" }, "u": { "type": "tmp36" }"#,
+        r#"["v5.pos", "load.a"], ["load.b", "v5.neg"], ["u.VS", "down.a"], ["down.b", "v5.neg"], ["u.GND", "v5.neg"]"#,
+        "v5.neg",
+        &[],
+    );
+    let screen = nano(
+        true,
+        r#", "u": { "type": "lcd-st7789-240x240" }, "d": { "type": "diode-1n4007" }"#,
+        r#"["nano.3V3", "d.cathode"], ["d.anode", "u.VCC"], ["u.GND", "nano.GND"], ["u.DIN", "nano.GND"], ["u.CLK", "nano.GND"], ["u.CS", "nano.GND"], ["u.DC", "nano.GND"], ["u.RST", "nano.GND"], ["u.BL", "nano.GND"]"#,
+    );
+    for (dir, want) in [
+        (
+            resistors,
+            "`u.VS` is wired, and no supply reaches that wire",
+        ),
+        (
+            screen,
+            "`u.VCC` is wired, and `d` passes no supply on to it",
+        ),
+    ] {
+        assert_eq!(problems(&dir)[0], format!("scene.unconnected: {want}"));
+    }
+}
+
+/// The part that stops a supply is named, not one that only sits on the same wire with a gate or
+/// a contact, though its name comes first. Of two that stop it, neither is.
+#[test]
+fn only_the_one_part_that_stops_a_supply_is_named() {
+    let relay = (
+        r#""a": { "type": "relay-module-1ch" }"#,
+        r#"["v5.pos", "a.VCC"], ["v5.neg", "a.GND"], ["v5.neg", "a.IN"], ["u.VS", "a.COM"], ["a.NO", "v5.neg"]"#,
+    );
+    let gate = (
+        r#""a": { "type": "nmos-irf520-to220" }, "up": { "type": "resistor-axial", "resistance": "10k" }"#,
+        r#"["u.VS", "a.gate"], ["v5.pos", "up.a"], ["up.b", "a.drain"], ["a.source", "v5.neg"]"#,
+    );
+    let capacitor = (
+        r#""a": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }"#,
+        r#"["v5.pos", "a.a"], ["a.b", "u.VS"]"#,
+    );
+    for ((parts, wires), want) in [
+        (relay, "`d` passes no supply on to it"),
+        (gate, "`d` passes no supply on to it"),
+        (capacitor, "no supply reaches that wire"),
+    ] {
+        let dir = bench(
+            &format!(
+                r#""v5": {{ "type": "./supply", "voltage": 5 }}, {parts}, "d": {{ "type": "diode-1n4007" }}, "u": {{ "type": "tmp36" }}"#
+            ),
+            &format!(
+                r#"["v5.pos", "d.cathode"], ["d.anode", "u.VS"], ["u.GND", "v5.neg"], {wires}"#
+            ),
+            "v5.neg",
+            &[],
+        );
+        let want = format!("scene.unconnected: `u.VS` is wired, and {want}");
+        assert_eq!(problems(&dir)[0], want, "{parts}");
+    }
+}
+
+/// A transistor with its base tied to its own collector leads nowhere, so a capacitor on that wire
+/// is no charge pump.
+#[test]
+fn a_transistor_tied_to_itself_makes_no_charge_pump() {
+    let dir = bench(
+        r#""v5": { "type": "./supply", "voltage": 5 }, "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }, "q": { "type": "npn-2n2222-to92" }, "u": { "type": "tmp36" }"#,
+        r#"["v5.pos", "c.a"], ["c.b", "u.VS"], ["q.base", "u.VS"], ["q.collector", "u.VS"], ["q.emitter", "v5.neg"], ["u.GND", "v5.neg"]"#,
+        "v5.neg",
+        &[],
+    );
+    let want = "scene.unconnected: `u.VS` is wired, and `c` passes no supply on to it";
+    assert_eq!(problems(&dir)[0], want);
+}
+
+/// A supply that a contact may still switch on is no problem in a test that ends before it does,
+/// nor is one that comes in a way orbe does not follow, as through a charge pump or back through
+/// a regulator's diode.
+#[test]
+fn a_supply_that_may_still_come_is_no_problem() {
+    let cases: Cases = vec![
+        (
+            "a relay the test never closes",
+            servo(
+                r#", "relay": { "type": "relay-module-1ch" }"#,
+                r#"["nano.5V", "relay.VCC"], ["relay.GND", "nano.GND"], ["relay.IN", "nano.GND"], ["nano.5V", "relay.COM"], ["relay.NO", "s.VCC"]"#,
+            ),
+        ),
+        (
+            "a slide switch that is off",
+            servo(
+                r#", "k": { "type": "slide-switch-ss12d00" }"#,
+                r#"["nano.5V", "k.3"], ["k.2", "s.VCC"]"#,
+            ),
+        ),
+        (
+            "a charge pump on a pin",
+            servo(
+                r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "1u" }, "d": { "type": "diode-1n4007" }, "e": { "type": "diode-1n4007" }"#,
+                r#"["nano.D3", "c.a"], ["c.b", "d.cathode"], ["d.anode", "nano.GND"], ["c.b", "e.anode"], ["e.cathode", "s.VCC"]"#,
+            ),
+        ),
+        ("a Nano's VIN on USB", servo("", r#"["nano.VIN", "s.VCC"]"#)),
+        // No supply comes this way, but the wiring reads as a charge pump's.
+        (
+            "a capacitor before a transistor that switches",
+            servo(
+                r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }, "q": { "type": "pmos-irf9540n-to220" }"#,
+                r#"["nano.5V", "c.a"], ["c.b", "q.source"], ["q.drain", "s.VCC"], ["nano.D3", "q.gate"]"#,
+            ),
+        ),
+    ];
+    for (what, dir) in cases {
+        assert_eq!(problems(&dir), [""; 0], "{what}");
+    }
+}
+
+/// A charge pump feeds a part through anything that rectifies, not only a diode.
+#[test]
+fn a_charge_pump_on_any_rectifier_is_a_supply() {
+    let pulse = r#"{ "format": 1, "pins": { "pos": [1], "neg": [2] }, "model": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" }, "voltage": { "kind": "pulse", "initial": { "value": 0, "unit": "V", "source": "user" }, "pulsed": { "value": 5, "unit": "V", "source": "user" }, "delay_ps": 100000000, "width_ps": 200000000, "period_ps": 400000000 } } }"#;
+    for (rectifier, wires) in [
+        (
+            "pnp-2n3906-to92",
+            r#"["c.b", "q.emitter"], ["q.base", "q.collector"], ["q.collector", "u.VS"]"#,
+        ),
+        (
+            "npn-2n2222-to92",
+            r#"["c.b", "q.collector"], ["q.base", "q.collector"], ["q.emitter", "u.VS"]"#,
+        ),
+        (
+            "pmos-irf9540n-to220",
+            r#"["c.b", "q.drain"], ["q.gate", "q.source"], ["q.source", "u.VS"]"#,
+        ),
+        (
+            "zener-1n4733a",
+            r#"["c.b", "q.anode"], ["q.cathode", "u.VS"]"#,
+        ),
+    ] {
+        let dir = bench(
+            &format!(
+                r#""p1": {{ "type": "./pulse" }}, "r": {{ "type": "resistor-axial", "resistance": "10" }}, "c": {{ "type": "capacitor-ceramic-disc", "capacitance": "10u" }}, "d": {{ "type": "diode-1n4007" }}, "q": {{ "type": "{rectifier}" }}, "cl": {{ "type": "capacitor-ceramic-disc", "capacitance": "1u" }}, "u": {{ "type": "tmp36" }}"#
+            ),
+            &format!(
+                r#"["p1.pos", "r.a"], ["r.b", "c.a"], ["c.b", "d.cathode"], ["d.anode", "p1.neg"], {wires}, ["cl.a", "u.VS"], ["cl.b", "p1.neg"], ["u.GND", "p1.neg"]"#
+            ),
+            "p1.neg",
+            &[("pulse", pulse)],
+        );
+        let test = "open\nstep 20ms\nexpect @u.VS > 3V\n";
+        fs::write(dir.path().join("tests/a.test"), test).unwrap();
+        assert_eq!(problems(&dir), [""; 0], "{rectifier}");
+    }
+    // One that pumps below ground, with the part's plus side on ground through a resistor.
+    let below = bench(
+        r#""p1": { "type": "./pulse" }, "r": { "type": "resistor-axial", "resistance": "10" }, "c": { "type": "capacitor-ceramic-disc", "capacitance": "10u" }, "d": { "type": "diode-1n4007" }, "e": { "type": "diode-1n4007" }, "f": { "type": "resistor-axial", "resistance": "10" }, "cl": { "type": "capacitor-ceramic-disc", "capacitance": "1u" }, "u": { "type": "tmp36" }"#,
+        r#"["p1.pos", "r.a"], ["r.b", "c.a"], ["c.b", "d.anode"], ["d.cathode", "p1.neg"], ["c.b", "e.cathode"], ["e.anode", "u.GND"], ["p1.neg", "f.a"], ["f.b", "u.VS"], ["cl.a", "u.VS"], ["cl.b", "u.GND"]"#,
+        "p1.neg",
+        &[("pulse", pulse)],
+    );
+    let test = "open\nstep 20ms\nexpect @u.GND < -3V\n";
+    fs::write(below.path().join("tests/a.test"), test).unwrap();
+    assert_eq!(problems(&below), [""; 0]);
+}
+
 /// What orbe reads from the wiring alone may be wrong, so it fails no test. `orbe check` warns
 /// and counts no build problem, and the verdict states it.
 #[test]
@@ -213,14 +541,6 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
     let bmp = r#", "u": { "type": "gy-bmp280" }"#;
     let i2c = r#"["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#;
     let cases = [
-        // The rail both modules share has no wire to the board.
-        (
-            block(
-                "nano-relay-led",
-                &[(r##"["bb.W20", "bb.Y20", { "color": "#d12b2b" }],"##, "")],
-            ),
-            "orbe finds no supply within 1 kohm of `relay.VCC`",
-        ),
         // The pull-up from the sensors' supply to their data line feeds nothing.
         (
             block(
@@ -469,6 +789,67 @@ fn a_module_behind_a_transistor_or_a_diode_starts_as_it_did() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
 }
 
+/// Each switch-off dips a module's supply under its ground for a moment, and a signal pin with a
+/// pull-up to that supply goes with it. A module switched often is as sound as one switched once.
+#[test]
+fn a_module_switched_often_is_quiet() {
+    for (transistor, [from, gate, to]) in [
+        ("pnp-2n3906-to92", ["emitter", "base", "collector"]),
+        ("pmos-irf9540n-to220", ["source", "gate", "drain"]),
+    ] {
+        let dir = bench(
+            &r#""v1": { "type": "./supply", "voltage": 5 }, "u": { "type": "ds18b20" }, "pull": { "type": "resistor-axial", "resistance": "4.7k" }, "q": { "type": "{transistor}" }, "k": { "type": "tactile-switch-6mm" }, "rg": { "type": "resistor-axial", "resistance": "1k" }, "up": { "type": "resistor-axial", "resistance": "10k" }"#
+                .replace("{transistor}", transistor),
+            &format!(
+                r#"["v1.pos", "q.{from}"], ["q.{to}", "u.VDD"], ["v1.neg", "u.GND"], ["u.VDD", "pull.a"], ["pull.b", "u.DQ"], ["v1.pos", "up.a"], ["up.b", "q.{gate}"], ["q.{gate}", "rg.a"], ["rg.b", "k.a"], ["k.b", "v1.neg"]"#
+            ),
+            "v1.neg",
+            &[],
+        );
+        for times in [1, 2, 3, 20] {
+            let presses = "press @k\nstep 10ms\nrelease @k\nstep 10ms\n".repeat(times);
+            let test = format!("open\nstep 10ms\n{presses}expect @v1.neg < 1V\n");
+            fs::write(dir.path().join("tests/a.test"), test).unwrap();
+            assert_eq!(problems(&dir), [""; 0], "{transistor}, {times} times");
+        }
+    }
+}
+
+/// A transistor that switches a sensor's ground dips its supply too. The leakage of the
+/// microcontroller on the signal pin holds that pin a millivolt past the supply, which is no fault.
+#[test]
+fn a_switched_ground_is_quiet_with_its_signals_on_a_microcontroller() {
+    for (module, wires) in [
+        (
+            r#""u": { "type": "ds18b20" }, "pull": { "type": "resistor-axial", "resistance": "4.7k" }"#,
+            r#"["nano.5V", "u.VDD"], ["u.VDD", "pull.a"], ["pull.b", "u.DQ"], ["u.DQ", "nano.D4"]"#,
+        ),
+        (
+            r#""u": { "type": "lcd1602-i2c" }"#,
+            r#"["nano.5V", "u.VCC"], ["u.SDA", "nano.A4"], ["u.SCL", "nano.A5"]"#,
+        ),
+    ] {
+        for (transistor, [from, gate, to]) in [
+            ("npn-2n2222-to92", ["emitter", "base", "collector"]),
+            ("nmos-irlz44n-to220", ["source", "gate", "drain"]),
+        ] {
+            let dir = nano(
+                true,
+                &format!(
+                    r#", {module}, "q": {{ "type": "{transistor}" }}, "k": {{ "type": "tactile-switch-6mm" }}, "rg": {{ "type": "resistor-axial", "resistance": "1k" }}, "down": {{ "type": "resistor-axial", "resistance": "10k" }}"#
+                ),
+                &format!(
+                    r#"{wires}, ["u.GND", "q.{to}"], ["q.{from}", "nano.GND"], ["nano.GND", "down.a"], ["down.b", "q.{gate}"], ["q.{gate}", "rg.a"], ["rg.b", "k.a"], ["k.b", "nano.5V"]"#
+                ),
+            );
+            let presses = "press @k\nstep 10ms\nrelease @k\nstep 10ms\n".repeat(2);
+            let test = format!("open\nstep 10ms\n{presses}expect @nano.GND < 1V\n");
+            fs::write(dir.path().join("tests/a.test"), test).unwrap();
+            assert_eq!(problems(&dir), [""; 0], "{transistor}: {module}");
+        }
+    }
+}
+
 /// A relay whose closed contact feeds its own coil stops the engine at the start, and the test
 /// still names the wire a sensor lacks, first.
 #[test]
@@ -563,9 +944,10 @@ fn a_reversed_supply_hides_no_fault_it_did_not_cause() {
     }
 }
 
-/// Every warning names the module's own pin the maker swapped, once, and no signal pin.
+/// The reversal names the module's own pin the maker swapped, once, and no warning names a signal
+/// pin. The module's own diode then loads the supply, so what feeds it may be named as overloaded.
 #[test]
-fn a_reversed_module_is_one_problem_on_the_pin_the_maker_wired() {
+fn a_reversed_module_is_named_once_on_the_pin_the_maker_wired() {
     let on = |ty: &str, wires: &str| nano(true, &format!(r#", "u": {{ "type": "{ty}" }}"#), wires);
     let i2c = r#"["nano.5V", "u.GND"], ["nano.GND", "u.VCC"], ["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#;
     let pixels = r#"["nano.5V", "u.GND"], ["nano.GND", "u.5V"], ["nano.D6", "u.DIN"]"#;
@@ -578,21 +960,208 @@ fn a_reversed_module_is_one_problem_on_the_pin_the_maker_wired() {
         (on("lcd1602-i2c", i2c), "u.VCC"),
         (on("neopixel-ring-16", pixels), "u.5V"),
         (on("neopixel-stick-8", pixels), "u.5V"),
-        (
-            nano(
-                true,
-                r#", "bat": { "type": "barrel-jack-dc21", "voltage": 9 }"#,
-                r#"["bat.center", "nano.GND"], ["bat.sleeve", "nano.VIN"]"#,
+    ] {
+        let found = problems(&dir);
+        let (overloads, reversed): (Vec<_>, Vec<_>) = found
+            .iter()
+            .partition(|p| p.starts_with("rating.current: ") || p.starts_with("rating.power: "));
+        assert_eq!(reversed.len(), 1, "{pin}: {found:?}");
+        assert!(
+            reversed[0].starts_with(&format!("rating.supply_reversed: {pin} supply is reversed")),
+            "{pin}: {found:?}"
+        );
+        assert!(
+            overloads.iter().all(|p| !p.contains(": u.")),
+            "{pin}: {found:?}"
+        );
+    }
+}
+
+/// A module wired backwards overloads what feeds it. `open`, the `FAIL` list and the verdict each
+/// name the reversal first, as the cause, and the overloads after it.
+#[test]
+fn a_reversed_module_leads_the_overloads_it_causes() {
+    let oled = r#", "u": { "type": "oled-ssd1306-128x64" }"#;
+    let swapped = |board: &str| {
+        format!(
+            r#"["{board}.5V", "u.GND"], ["{board}.GND", "u.VCC"], ["{board}.A4", "u.SDA"], ["{board}.A5", "u.SCL"]"#
+        )
+    };
+    let led = r#""led1": { "type": "led-5mm" },"#;
+    let uno = block(
+        "uno-button-led",
+        &[
+            (led, &format!("{led} {},", &oled[2..])),
+            (
+                r#""wires": ["#,
+                &format!(r#""wires": [{},"#, swapped("uno")),
             ),
-            "nano.VIN",
+        ],
+    );
+    let s3 = |supply: &str| {
+        block(
+            "devkitc-oled-sh1106",
+            &[
+                (
+                    r#"["bb.j2", "bb.h29","#,
+                    &format!(r#"["{supply}", "bb.h30","#),
+                ),
+                (r#"["bb.j1", "bb.h30","#, r#"["bb.j1", "bb.h29","#),
+            ],
+        )
+    };
+    for (dir, board, pin) in [
+        (nano(true, oled, &swapped("nano")), "nano", "u.VCC"),
+        (uno, "uno", "u.VCC"),
+        (s3("board.5V"), "board", "oled.VCC"),
+        (s3("board.3V3"), "board", "oled.VCC"),
+    ] {
+        let test = format!("open\nstep 20ms\nexpect @{board}.GND < 1V\n");
+        fs::write(dir.path().join("tests/a.test"), test).unwrap();
+        let run = orbe(dir.path(), &["test", "-v"]);
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        let after = |start: &str, line: &str| -> Vec<String> {
+            (run.stdout
+                .lines()
+                .skip_while(|text| !text.starts_with(start)))
+            .skip(1)
+            .take_while(|text| text.starts_with("  "))
+            .filter_map(|text| text.trim().strip_prefix(line))
+            .map(|text| text.trim().to_string())
+            .collect()
+        };
+        for list in [
+            after("tests/a.test:1> open", "warning["),
+            after("FAIL tests/a.test", "warning["),
+            after("Build scene.jsonc", "problem      warning["),
+        ] {
+            let want = format!("rating.supply_reversed] {pin} supply is reversed");
+            assert!(list[0].starts_with(&want), "{board}: {}", run.stdout);
+            let overload = list[1..].iter().any(|l| l.starts_with("rating.current] "));
+            assert!(overload, "{board}: {}", run.stdout);
+        }
+    }
+}
+
+/// `orbe get` lists a reversed module before the overloads it causes, as `open` does.
+#[cfg(target_os = "linux")]
+#[test]
+fn get_names_a_reversed_module_before_the_overloads_it_causes() {
+    let dir = nano(
+        true,
+        r#", "u": { "type": "oled-ssd1306-128x64" }"#,
+        r#"["nano.5V", "u.GND"], ["nano.GND", "u.VCC"], ["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#,
+    );
+    let runtime = crate::harness::Runtime::new();
+    runtime.orbe(dir.path(), &["open"]).ok();
+    runtime.orbe(dir.path(), &["step", "20ms"]).ok();
+    let got = runtime.orbe(dir.path(), &["get", "--json"]).ok().json();
+    let listed: Vec<&str> = (got["data"]["diagnostics"].as_array().unwrap().iter())
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed[0], "rating.supply_reversed", "{listed:?}");
+    assert!(listed.contains(&"rating.current"), "{listed:?}");
+}
+
+/// With the board on USB too, the battery's own pin leads the verdict.
+#[test]
+fn a_battery_wired_backwards_is_named_first() {
+    let dir = nano(
+        true,
+        r#", "bat": { "type": "battery-9v" }"#,
+        r#"["bat.neg", "nano.VIN"], ["bat.pos", "nano.GND"]"#,
+    );
+    let found = problems(&dir);
+    let want = "rating.supply_reversed: nano.VIN ";
+    assert!(found[0].starts_with(want), "{found:#?}");
+}
+
+/// A USB port holds 1 A and lets its 5 V sag, and the verdict says what to do.
+#[test]
+fn an_overloaded_usb_port_says_how_to_feed_the_load() {
+    let dir = nano(
+        true,
+        r#", "r": { "type": "resistor-axial", "resistance": "2.2" }"#,
+        r#"["nano.5V", "r.a"], ["r.b", "nano.GND"]"#,
+    );
+    let found = problems(&dir);
+    let port = (found.iter())
+        .find(|line| line.starts_with("rating.current: usb.host.i peaks at 1 A, over its 500 mA"))
+        .unwrap_or_else(|| panic!("{found:#?}"));
+    let advice = "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds";
+    assert!(port.ends_with(advice), "{port}");
+}
+
+/// At 650 mA the port still holds its voltage. 9 V on an Uno's 5V pushes current back into it.
+#[test]
+fn a_usb_port_says_what_the_current_over_its_rating_does() {
+    let load = nano(
+        true,
+        r#", "r": { "type": "resistor-axial", "resistance": "7.5" }"#,
+        r#"["nano.5V", "r.a"], ["r.b", "nano.GND"]"#,
+    );
+    let jack = uno(
+        true,
+        r#", "jack": { "type": "barrel-jack-dc21", "voltage": 9 }"#,
+        r#"["jack.center", "nano.5V"], ["jack.sleeve", "nano.GND"]"#,
+    );
+    for (dir, advice) in [
+        (
+            load,
+            "; this port still holds its voltage, but others may switch off",
+        ),
+        (
+            jack,
+            "; another supply pushes this current back into the port. Use one supply at a time",
         ),
     ] {
         let found = problems(&dir);
-        assert_eq!(found.len(), 1, "{pin}: {found:?}");
-        assert!(
-            found[0].starts_with(&format!("rating.supply_reversed: {pin} supply is reversed")),
-            "{pin}: {found:?}"
+        let port = (found.iter())
+            .find(|line| line.starts_with("rating.current: usb.host.i"))
+            .unwrap_or_else(|| panic!("{found:#?}"));
+        assert!(port.ends_with(advice), "{port}");
+    }
+}
+
+/// A supply on an Uno's 3V3 with nothing on its 5V puts the 3.3 V regulator's output over its
+/// input, past the LP2985 sheet's 0.3 V. The verdict names the pin the maker wired.
+#[test]
+fn a_supply_into_an_unos_3v3_pin_is_a_problem_on_that_pin() {
+    for (supply, plus, minus) in [
+        (
+            r#""type": "barrel-jack-dc21", "voltage": 5"#,
+            "center",
+            "sleeve",
+        ),
+        (r#""type": "battery-aa-4x""#, "pos", "neg"),
+    ] {
+        let dir = uno(
+            false,
+            &format!(r#", "bat": {{ {supply} }}"#),
+            &format!(r#"["bat.{plus}", "nano.3V3"], ["bat.{minus}", "nano.GND"]"#),
         );
+        let found = problems(&dir);
+        assert!(
+            (found.iter()).any(|line| {
+                line.starts_with("rating.voltage: uno.3V3 ") && line.contains(" over uno.5V")
+            }),
+            "{found:#?}"
+        );
+    }
+}
+
+/// An op-amp's unused half with its inputs open is said, and the circuit still runs.
+#[test]
+fn an_open_op_amp_half_is_a_problem_and_not_a_stop() {
+    let dir = nano(
+        true,
+        r#", "u": { "type": "lm358-dip8" }"#,
+        r#"["nano.5V", "u.VCC"], ["u.GND", "nano.GND"], ["nano.D3", "u.IN1_P"], ["u.OUT1", "u.IN1_N"]"#,
+    );
+    let found = problems(&dir);
+    assert!(!found.is_empty());
+    for line in found {
+        assert!(line.contains("u.IN2_"), "{line}");
     }
 }
 
@@ -611,6 +1180,14 @@ fn a_sound_build_is_quiet_however_it_is_powered() {
                 false,
                 jack,
                 r#"["jack.center", "nano.VIN"], ["jack.sleeve", "nano.GND"]"#,
+            ),
+        ),
+        (
+            "a Nano on the tap of two packs whose far end feeds a coil",
+            nano(
+                false,
+                r#", "a": { "type": "battery-aa-4x" }, "b": { "type": "battery-aa-4x" }, "coil": { "type": "inductor-0805", "inductance": "10u", "series_resistance": "120" }"#,
+                r#"["a.neg", "nano.GND"], ["a.pos", "b.neg"], ["a.pos", "nano.VIN"], ["b.pos", "coil.1"], ["coil.2", "nano.GND"]"#,
             ),
         ),
         (

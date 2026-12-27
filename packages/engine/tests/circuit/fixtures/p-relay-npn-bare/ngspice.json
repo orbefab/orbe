@@ -2,19 +2,19 @@
   "collector": "#net.k",
   "deck_sha256": "4f0d5edc4ed8d28e9da8b54176a04820909750ff476d402a050922c89b1c423d",
   "format": 0,
-  "minimum": -10.22129921450732,
+  "minimum": -10.2213,
   "netlist_sha256": "b8b72862e0e50d002b29c40ee8b0a2a46af637c0b226f9bbc04d09881d83f1f9",
   "ngspice": "ngspice-42",
   "options": "temp=25 tnom=25 reltol=1e-5 abstol=1e-15 vntol=1e-12 gmin=1e-12",
-  "peak": 3384.041225390629,
+  "peak": 3384.041,
   "release": {
     "coil": "#k1.i",
     "i": [
-      0.01041058231947246,
-      0.006877074114825975
+      0.01041058,
+      0.006877074
     ],
     "ref": "#k1.logic.contact",
-    "span": 0.07515176667522583,
+    "span": 0.07515177,
     "t_ps": 30017287835,
     "t_s": [
       0.03001677043193246,

@@ -239,6 +239,12 @@ Each leg must be positive, and its reciprocal must be finite, the same check as 
 
 `series_resistance` is optional. When present, it is a value in `ohm` that follows the resistance rules (greater than 0, finite reciprocal). The source then sets `V(p) - V(n) = voltage + series_resistance * i`, where `i` is the branch current entering `p` and leaving `n` (so sourcing current out of `p` drops the terminal voltage by `series_resistance * |i|`). A value of 0 or below is `netlist.value` with rule `positive` on `series_resistance`, and a wrong unit is `netlist.unit` on that field.
 
+`current_limit` is optional, a value in `A` greater than 0. It is the most the source gives out of `p`, as a USB port's power switch does. Under a heavier load it holds that current and its voltage falls. With `L` the limit and `sp` as in [Linear regulator](#linear-regulator), `V(p) - V(n)` is `0.5 V * sp((-i - L) / (1e-3 * L))` under the voltage above, so a short across 5 V draws about 1% more than `L`. Current into `p` has no limit. A source without the field gives any current.
+
+`limit_capacitance` is optional, a value in `F` greater than 0. It is the time a real limit takes to act, in which the source gives any current. The current past `L` charges this capacitance, and `V(p) - V(n)` falls by the charge over the capacitance until the law above holds it. So a limit takes about `C * V / (I - L)` to take a voltage `V` away at a load `I`, and the voltage comes back at the same pace once the load falls. `i`, `p` and `ratings.current` count all of the current. A source without the field limits at once.
+
+`output_capacitor` is optional, the capacitor a supply holds across its own output. It is an object with `capacitance` in `F` and `series_resistance` in `ohm`, both greater than 0, with the law of a [capacitor](#capacitor) whose `initial` is `null`. It carries what a load draws past `current_limit` for as long as its charge lasts. Its current is its own, so `i`, `p` and `ratings.current` leave it out.
+
 `p` and `n` must be on two nets. A source with both on one net is `net.short`, an error, because no solve can hold one net apart from itself.
 
 `ratings` is optional. When present it holds `current`, the most the supply delivers, which bounds `|i|`. A netlist without the object leaves the source unrated, as one written before sources had ratings does. See [Ratings](#ratings).
@@ -456,6 +462,31 @@ The contact on the interval that ends at time `t` is the state after every edge 
 
 A detent knob whose two lines each pull low on their own is two switches. On a round display board's knob, each detent pulled exactly one of its two lines low and then released it, and the two lines were never low at the same time. So that knob is not a quadrature encoder, which is its own kind, [Quadrature encoder](#quadrature-encoder). Over two captures sampled about every 100 us, line A was low for 51.2 ms to 130.4 ms over 13 detents and line B for 29.4 ms to 331.7 ms over 18, and the idle time from one release to the next press was 41.7 ms to 9185.6 ms, each to 0.1 ms. Those times are board observations, and they follow how fast a hand turned the knob. Model each line as a `switch` from its pin to `gnd`, beside a 10 kohm pull-up from the pin to the supply. The 10 kohm is read from the board's schematic, R52 and R53, not measured. A detent is one switch's `closed` event and its `open` event the low time later, with `bounce` `null`. Those captures did not record which way the knob turned, so the lines are A and B. A later measurement on the board, a Guition JC3636K718, showed a clockwise detent pulling EC1_B on GPIO1 low and a counter-clockwise one EC1_A on GPIO2, one long low a detent while the other line bounced for only microseconds. Swapping them is swapping the two switches' pins. In a session a detent is two contact inputs on one switch, closed at its time and open at its time plus the low time. An input may ask for a time after now, so both can go in before the detent starts. `packages/engine/tests/circuits/atmega-board-knob` is this model. The [Detent knob](#detent-knob) kind models the same knob as one part that a session turns by detents, with one fixed low time a detent.
 
+### Changeover switch
+
+`kind` is `changeover_switch`. Pins are `a`, `com` and `b`, the legs of a slide or toggle switch in their order along the row. `com` meets one of the other two and stays there until it is moved.
+
+```json
+{
+  "name": "sw1",
+  "kind": "changeover_switch",
+  "pins": { "a": "off", "com": "bat", "b": "vin" },
+  "on_resistance": { "value": 0.03, "unit": "ohm" },
+  "off_resistance": { "value": 100000000.0, "unit": "ohm" },
+  "position": { "value": 1, "unit": "1" },
+  "open_time": { "value": 1000000000, "unit": "ps" },
+  "bounce": { "window": { "value": 2000000000, "unit": "ps" }, "max_bounces": { "value": 2, "unit": "1" } }
+}
+```
+
+`position` is the leg that `com`, leg 2, meets: 1 for `a` or 3 for `b`. It is a value in `1` or a `steps` waveform in `1`, as a potentiometer's is, and a session's input moves it. Any other value is `netlist.value` with rule `position`.
+
+It opens before it closes, so `a` and `b` never meet. A move opens the old contact at once. The new one closes `open_time` later, a positive integer in `ps`, with the [switch](#switch)'s bounce from there. The next move starts after `open_time` and `bounce.window` have passed, and an earlier `steps` event is `netlist.schedule` with rule `too_close`. Each contact is `on_resistance` closed and `off_resistance` open, by the switch's rules.
+
+Its one quantity is `i`, the current into `com`. `ratings` is optional. When present it holds `current`, a rating in `A` or `null` on `i`, and `voltage`, a value in `V` or `null` on the voltage either way across an open contact, held for 1 ms or more, which warns on `a` or `b` over `com`. It is a DC path from `com` to `a` and to `b` in either position.
+
+It has no ngspice deck. `packages/engine/tests/circuit/changeover_switch.rs` holds it to two `switch` parts with the same times, which `rc-switch` holds to ngspice.
+
 ### DC motor
 
 `kind` is `dc_motor`, a brushed DC motor and its shaft. Pins are `a` and `b`. Current into `a` turns the shaft forward.
@@ -545,16 +576,17 @@ The part is one branch. `i` is the pass current from `in` to `out`. `vi` is `V(i
 vset = Vout + k * (vi - Vout)
 a    = vset - Ro * i
 raw  = vi - Vdo - Rdo * i
-b    = -Rf * i + s * sp((raw + Rf * i) / s)
+f    = -s * un(-vi / s) - Rf * i
+b    = f + s * sp((raw - f) / s)
 vo   = smin(a, b) - Rlim * d * sp((i - Ilim) / d) + Rblk * db * sp(-i / db)
 ig   = (Iq + r * i) * h(vi / Vdo) + Iq * (vi / Vdo) * h(-vi / Vdo)
 ```
 
-`sp(x)` is `ln(1 + e^x)`, written as `x + ln(1 + e^-x)` when `x` is positive, so the exponential's argument stays at or below 0. `smin(a, b)` is `a - s * sp((a - b) / s)`. `b` is that same smooth maximum of `raw` and `-Rf * i`. `h(x)` is 0 at and below 0, `3x^2 - 2x^3` from 0 to 1, and 1 at and above 1. `ln` and `exp` come from `libm`. The second term of `ig` is 0 for `vi` at least 0, derivative included, so a circuit whose input stays up is unchanged. Below 0 it loads the input. It is `-Iq` at `vi` = `-Vdo`, and `Iq * vi / Vdo` further below. That current leaves pin `in`, so a series diode's leakage holds a reversed input near 0 V instead of letting the leak set the pin to the source.
+`sp(x)` is `ln(1 + e^x)`, written as `x + ln(1 + e^-x)` when `x` is positive, so the exponential's argument stays at or below 0. `smin(a, b)` is `a - s * sp((a - b) / s)`. `b` is that same smooth maximum of `raw` and `f`. `un(x)` is 0 at and below 0, `x^3 - x^4 / 2` from 0 to 1, and `x - 1/2` above that, so the output's floor is the ground pin, or the input where that is lower. The pass element only takes current from `in`, so nothing holds `out` over an input that sits below ground. `h(x)` is 0 at and below 0, `3x^2 - 2x^3` from 0 to 1, and 1 at and above 1. `ln` and `exp` come from `libm`. The second term of `ig` is 0 for `vi` at least 0, derivative included, so a circuit whose input stays up is unchanged. Below 0 it loads the input. It is `-Iq` at `vi` = `-Vdo`, and `Iq * vi / Vdo` further below. That current leaves pin `in`, so a series diode's leakage holds a reversed input near 0 V instead of letting the leak set the pin to the source.
 
-`s` is 1e-3 V, the width of the smooth maximum and of the dropout knee. `Rf` is 0.25 ohm. `db/di` stays between `-Rf` and `-Rdo`, and `db/dvi` stays between 0 and 1. Below the ground pin the softplus of `raw` alone underflows to 0, and the floor keeps a slope of `-Rf`. With the input at the ground pin and no load, `b` is 0. A load that draws pass current `i` then sits near `-Rf * i`, which is below the pin. A current source of 0.5 A from `out` to `gnd`, with the input held at 0 V, solves at -0.12499999999996891 V. A 10 us trapezoidal run of `packages/engine/tests/circuits/regulator-load-step` stops when the floor is 0.15 ohm, at 1.21482e-09 s on `vx_u1#branch`, and finishes when the floor is 0.2 ohm. A floor of 0.25 ohm finishes that run, the same deck with 100 uF on the output, the same deck stepping the input to 4 V, and the same deck with a 1 ohm dropout resistance. `d` is `1e-3 * Ilim`. `Rlim` is `100 * Vout / Ilim`, so a short sits about 1% above `Ilim`. `Rblk` is 1e9 ohm and `db` is 1e-12 A, so a reverse current stays under a nanoamp per volt. These numbers are constants of the law. They are not fields.
+`s` is 1e-3 V, the width of the smooth maximum and of the dropout knee. `Rf` is 0.25 ohm. `db/di` stays between `-Rf` and `-Rdo`, and `db/dvi` stays between 0 and 1. Below the floor the softplus of `raw` alone underflows to 0, and the floor keeps a slope of `-Rf`. With the input at the ground pin and no load, `b` is 0. A load that draws pass current `i` then sits near `-Rf * i`, which is below the pin. A current source of 0.5 A from `out` to `gnd`, with the input held at 0 V, solves at -0.12499999999996891 V. A 10 us trapezoidal run of `packages/engine/tests/circuits/regulator-load-step` stops when the floor is 0.15 ohm, at 1.21482e-09 s on `vx_u1#branch`, and finishes when the floor is 0.2 ohm. A floor of 0.25 ohm finishes that run, the same deck with 100 uF on the output, the same deck stepping the input to 4 V, and the same deck with a 1 ohm dropout resistance. `d` is `1e-3 * Ilim`. `Rlim` is `100 * Vout / Ilim`, so a short sits about 1% above `Ilim`. `Rblk` is 1e9 ohm and `db` is 1e-12 A, so a reverse current stays under a nanoamp per volt. These numbers are constants of the law. They are not fields.
 
-`iin` is `i + ig`, the current entering `in`. `iout` is `-i`, the current entering `out`. The ground pin takes `-ig`. `p` is `vi * iin + vo * iout`.
+`iin` is `i + ig - id`, the current entering `in`. `iout` is `id - i`, the current entering `out`. `id` is the current of `reverse_diode`, 0 for a part without one. The ground pin takes `-ig`. `p` is `vi * iin + vo * iout`.
 
 The stamp reads the last solution, because the row is the law linearised at that current and that `vi`. The first linearisation, from a zero start, is not the operating point, and the solve iterates on it. The part has no junction, so it takes no `pnjlim` and no limiting. Convergence compares the solved `vo` with the law at the solved `i` and `vi`.
 
@@ -570,12 +602,15 @@ The stamp reads the last solution, because the row is the law linearised at that
 | `current_limit` | `Ilim` | `A` |
 | `quiescent_current` | `Iq` | `A` |
 | `ground_current_ratio` | `r` | `1` |
+| `reverse_diode` | | optional, an object |
+
+`reverse_diode` is the diode many real regulators have from `out` to `in`, such as the pass transistor's own. It holds `saturation_current`, `emission_coefficient` and `series_resistance`, with the units, rules and law of a [diode](#diode-and-led) whose anode is `out` and whose cathode is `in`. Its current `id` adds to `iout` and leaves `iin`, so `p` holds its heat. Where a rail feeds `out` and nothing feeds `in`, the input sits one diode drop under the output and carries `ig` and whatever the input feeds. A part leaves it out when its sheet shows no such path, and the input then takes no current from the output. The catalog's AMS1117, LM7805, LP2985 and XC6206 have it. The SGM2212's sheet draws two diodes back to back, which block both ways.
 
 `output_voltage`, `output_resistance`, `dropout_voltage`, `dropout_resistance` and `current_limit` must be greater than 0, and each reciprocal must be finite. `line_regulation` must be at least 0 and below 1. A value outside that is `netlist.value` with rule `below_one`. `quiescent_current` and `ground_current_ratio` must be at least 0. A negative value is `netlist.value` with rule `non_negative`.
 
-`ratings` holds `current` and `power`, and may hold `input_voltage` and `input_max`, in `V`. `current` bounds `|iout|`. `input_voltage` is the most `V(in) - V(gnd)` may be. Past it, pin `in` warns [`rating.voltage`](diagnostics.md#ratingvoltage). It must be greater than 0, else `netlist.value` with rule `positive` on `ratings.input_voltage`. An absent key or `null` rates no ceiling. `input_max` is the top of the input's operating range, and an input between it and `input_voltage` warns `rating.voltage` as a margin case. The catalog's regulators carry their sheets' absolute maxima: LM7805 35 V, AMS1117 15 V, SGM2212 22 V and LP2985 16 V.
+`ratings` holds `current` and `power`, and may hold `input_voltage`, `input_max` and `reverse_voltage`, in `V`. `current` bounds the current the output gives. `power` judges current back in by its heat. `reverse_voltage` is the most `V(out) - V(in)` may be, 0.3 V on the LP2985 and XC6206 sheets. Past it for 1 ms, pin `out` warns [`rating.voltage`](diagnostics.md#ratingvoltage), but only while a source's current, more than 1 uA of it, reaches `out` by a way that does not pass `in` and crosses only resistors under 1 kohm. So a supply behind an open contact, or a transistor that is off, does not count until it is on. A module that is off sits past the limit too, at 0.5 V, when its pull-ups push a harmless fraction of a milliamp back, and it stays quiet. `input_voltage` is the most `V(in) - V(gnd)` may be. Past it, pin `in` warns [`rating.voltage`](diagnostics.md#ratingvoltage). It must be greater than 0, else `netlist.value` with rule `positive` on `ratings.input_voltage`. An absent key or `null` rates no ceiling. `input_max` is the top of the input's operating range, and an input between it and `input_voltage` warns `rating.voltage` as a margin case. The catalog's regulators carry their sheets' absolute maxima: LM7805 35 V, AMS1117 15 V, SGM2212 22 V and LP2985 16 V.
 
-The law is the DC table. It has no internal pole and no output inductance. It has no enable pin. Pin `in` warns [`rating.supply_reversed`](diagnostics.md#ratingsupply_reversed) below -0.3 V over `gnd`. LP2985, TI SLVS522, states that floor. The AMS1117 sheet this repo cites states a 15 V maximum and no negative floor, and the SGM2212 sheet states 22 V and no negative floor, so -0.3 V is the model's floor for every `linear_regulator`, the margin a chip pin uses below its ground. A pin exactly on -0.3 V is inside. Pin `out` warns [`regulator.current_limit`](diagnostics.md#regulatorcurrent_limit) when a load holds the pass current at `current_limit` and pulls the output below its regulation target, outside brief power-on capacitor charging. It has no diode from `out` to `in`. A circuit that needs that diode adds a `diode` part. The current limit is flat. There is no thermal shutdown, and a `power` rating warns instead. `ig` follows `h` while `vi` is positive and the reverse term while `vi` is negative, and it does not add a further rise in dropout. There is no minimum load. Ripple from the input reaches the output through the static `k`.
+The law is the DC table. It has no internal pole and no output inductance. It has no enable pin. Pin `in` warns [`rating.supply_reversed`](diagnostics.md#ratingsupply_reversed) below -0.3 V over `gnd`. LP2985, TI SLVS522, states that floor. The AMS1117 sheet this repo cites states a 15 V maximum and no negative floor, and the SGM2212 sheet states 22 V and no negative floor, so -0.3 V is the model's floor for every `linear_regulator`, the margin a chip pin uses below its ground. A pin exactly on -0.3 V is inside. Pin `out` warns [`regulator.current_limit`](diagnostics.md#regulatorcurrent_limit) when a load holds the pass current at `current_limit` and pulls the output below its regulation target, outside brief power-on capacitor charging. Current flows from `out` back to `in` only through `reverse_diode`. The current limit is flat. There is no thermal shutdown, and a `power` rating warns instead. `ig` follows `h` while `vi` is positive and the reverse term while `vi` is negative, and it does not add a further rise in dropout. There is no minimum load. Ripple from the input reaches the output through the static `k`.
 
 `packages/engine/scripts/fit_regulator.py` fits the LM1117-3.3 row of TI LM1117, SNOS412Q. `output_voltage` is 3.3 V, the p5 typical at 10 mA and VIN 5 V. `line_regulation` is `0.001 / 10.25` = 9.75609756097561e-05, the p5 typical of 1 mV from 4.75 V to 15 V at 0 mA. `output_resistance` is `0.001 / 0.8` = 0.00125 ohm, the p5 typical of 1 mV from 0 to 800 mA at VIN 4.75 V. `dropout_resistance` is `0.1 / 0.7` = 0.14285714285714288 ohm and `dropout_voltage` is 1.0857142857142859 V, the line through the p6 typicals of 1.10 V at 100 mA and 1.20 V at 800 mA. `current_limit` is 1.2 A, the p6 typical at a 5 V differential. `quiescent_current` is 0.005 A, the p6 LM1117-3.3 typical. The maximum on that row is 10 mA, at VIN of at most 15 V, and the model uses the typical. `ground_current_ratio` is 0. The p6 table gives no load term, and the model holds the ground current at 5 mA wherever `h` is 1. `ratings.current` is 0.8 A, the p1 output current, which is also the top of the p5 load-regulation range from 0 to 800 mA. `ratings.power` is `(125 - 25) / 61.6` = 1.6233766233766234 W. Section 7.3's recommended junction limit is 125 C and section 7.4's SOT-223 RθJA is 61.6 C/W. The ambient in that figure is 25 C. Section 7.1's absolute junction limit is 150 C, which would be 2.029220779220779 W. The rating uses 125 C.
 
@@ -593,7 +628,7 @@ The board fragment uses a second fit of the same law, the legacy standard-grade 
 
 At 0.001 A and 4.3 V the law gives 3.299898785234899 V, inside 3.2504999999999997 V to 3.3494999999999995 V. Unloaded line regulation from 4.3 V to 16.0 V is 0.002702604015081711 V, against 0.0027026999999999997 V. Load regulation from 0.001 A to 0.15 A at 4.3 V is 0.0495000000000001 V. Dropout by note 1 on page 7 is 0.007000000000000117 V at 0.001 A and 0.28000000000000025 V at 0.15 A. The points the line does not use are 0.004474638054340119 V at 0 A against 0.001 V, 0.023489932885906395 V at 0.01 A against 0.04 V, and 0.09677852348993321 V at 0.05 A against 0.12 V. A short at 5 V draws 0.3533758822109669 A. The page 7 legacy short typical is 0.4 A, and the law's headroom cannot match it. Ground current at 5 V is 6.5e-05 A at 0 A and 0.00085 A at 0.15 A. It is 7.023333333333332e-05 A at 0.001 A against 7.5e-05 A, 0.00011733333333333333 A at 0.01 A against 0.00012 A, and 0.00032666666666666673 A at 0.05 A against 0.00035 A. An open output at 5 V sits at 3.3004289040043036 V. An open output at 0 V sits at 0.0006984790072844244 V.
 
-The law cannot match the page 7 legacy ripple rejection of 45 dB at 1000 Hz, the output noise of 30 uVrms, or the shutdown ground current of 0.01 uA. The ON/OFF high typical is 1.4 V. The board ties that pin to the input, and the model has no enable. The legacy minimum output capacitor is 2.2 uF. The schematic's C3 is 1 uF. The law has no stability condition. Section 7.1.4 on page 21 allows the output 0.3 V above the input. Reverse current in the body diode is not limited, and the law blocks it. The ground-current ramp reaches its full value at `dropout_voltage`, 0.0051677852348993285 V. The legacy chip is specified from 2.2 V. The new chip's UVLO, 2.2 V typical and 2.4 V maximum rising, is not modelled, and the legacy column has none.
+The law cannot match the page 7 legacy ripple rejection of 45 dB at 1000 Hz, the output noise of 30 uVrms, or the shutdown ground current of 0.01 uA. The ON/OFF high typical is 1.4 V. The board ties that pin to the input, and the model has no enable. The legacy minimum output capacitor is 2.2 uF. The schematic's C3 is 1 uF. The law has no stability condition. Section 7.1.4 on page 21 allows the output 0.3 V above the input, which `ratings.reverse_voltage` holds it to. Reverse current in the body diode is not limited, and the catalog's part passes it through `reverse_diode`. The ground-current ramp reaches its full value at `dropout_voltage`, 0.0051677852348993285 V. The legacy chip is specified from 2.2 V. The new chip's UVLO, 2.2 V typical and 2.4 V maximum rising, is not modelled, and the legacy column has none.
 
 ### Analog temperature sensor
 
@@ -628,7 +663,7 @@ The integrator slews at `SR` while `|vd|` is large, and its unity-gain frequency
 
 The output current is drawn from `vcc` when the part sources and returned to `gnd` when it sinks: `vcc` gives `i * sg(i / 1 uA)` and `gnd` gives the rest. A bias current of `Ib * sg((V(vcc) - 0.8 - V(input)) / 0.05)` leaves each input, drawn from `vcc`, so it turns off as the input comes within 0.8 V of `vcc`. That 0.8 V is a constant of the law. It is the LMV358's typical point where the bias current turns off, and it is not `input_headroom`. A conductance of `Icc / 5 V` joins `vcc` to `gnd`, so the supply current is `Icc` at a 5 V supply and scales with it. Every current enters and leaves at a pin. These numbers are constants of the law. They are not fields.
 
-The stamp reads the last solution, as the regulator's does. Convergence compares the solved `vo` with the law at the solved `u`, `s` and `i`. The internal node takes no node gmin.
+The stamp reads the last solution, as the regulator's does. Each input's bias current is linearised at a limited headroom, as a junction is, because it falls by `e` each 0.05 V. Convergence compares the solved `vo` with the law at the solved `u`, `s` and `i`. The internal node takes no node gmin.
 
 `out` joins `vcc` and `gnd`, and `vcc` joins `gnd`. These are DC paths. An input is not: a net reached only through an input is `net.floating`.
 
@@ -644,6 +679,8 @@ The stamp reads the last solution, as the regulator's does. Convergence compares
 | `short_circuit_current` | `Isc` | `A` |
 | `supply_current` | `Icc` | `A` |
 | `input_headroom` | none | `V` |
+
+`differential_resistance` and `common_mode_resistance` are optional, in `ohm` and greater than 0. The first joins `in_p` and `in_n`, and the second joins each of them to `gnd`. They hold an input that nothing drives, whose bias current would otherwise carry it. They are not DC paths, so such an input is still `net.floating`. A part whose sheet gives none leaves them out.
 
 `gain_bandwidth`, `slew_rate`, `open_loop_gain`, `output_resistance` and `short_circuit_current` must be greater than 0, and each reciprocal must be finite. Zero or a negative value is `netlist.value` with rule `positive`. At exactly 0 ohm the output row has no current slope below the limit, so Newton's matrix is singular when another source fixes the output. Any positive resistance gives that row a slope. `input_bias_current`, `swing_high`, `swing_low`, `supply_current` and `input_headroom` must be at least 0. A negative value is `netlist.value` with rule `non_negative`.
 
@@ -698,7 +735,7 @@ The model leaves out these effects.
 - There is no reverse Early voltage. Only reverse-active operation sees it.
 - The capacitances do not depend on voltage, and there is no transit time. So a saturated switch has no storage time and turns off early, by up to 200 ns for the 2N3904 row of 2N3903/D and 225 ns for 2N3906/D. At MCU and relay timescales that does not show.
 - The device is at 25 C, as the diode is.
-- A junction does not break down. A b-e junction reversed past `VEBO`, 6 V for the 2N3904 and 5 V for the 2N3906, conducts nothing more, and neither does a collector past `VCEO`. The limits between two pins under `ratings` are checked, and a voltage past one warns `rating.voltage`.
+- A collector does not break down. Past `VCEO` it conducts nothing more. A b-e junction breaks down 1 V past `ratings.emitter_base_voltage` through 1 ohm, both assumed, and never when the part rates none. The limits between two pins under `ratings` are checked, and a voltage past one warns `rating.voltage`.
 
 The engine's 1e-12 S from every net to ground is not on `c'`, `b'` and `e'`. As in ngspice-42, whose default substrate junction is vertical for an `npn` and lateral for a `pnp`, `GMIN` runs from ground to `c'` in an `npn` and to `b'` in a `pnp`. With the junction `GMIN`, an off NPN with 5 V on its collector takes 10 pA into the collector, as ngspice's does, and an off PNP draws what ngspice's does from its emitter supply.
 
@@ -740,7 +777,7 @@ The NPN is the 2N3904 row of 2N3903/D Rev. 8, and the PNP is 2N3906/D Rev. 4. `N
 
 `kind` is `nmos`. Pins are `drain`, `gate` and `source`. The bulk is the source pin.
 
-The part is ngspice's level 1 MOSFET with the bulk on the source, no body diode, and `W/L` folded into `KP`. `vgs` is `V(gate) - V(source)` and `vds` is `V(drain) - V(source)`. For `vds >= 0`:
+The part is ngspice's level 1 MOSFET with the bulk on the source, `W/L` folded into `KP`, and a body diode. `vgs` is `V(gate) - V(source)` and `vds` is `V(drain) - V(source)`. For `vds >= 0`:
 
 ```text
 cutoff     vgs - VTO <= 0     id = 0
@@ -748,7 +785,7 @@ saturation vds >= vgs - VTO   id = KP/2 * (vgs - VTO)^2 * (1 + LAMBDA*vds)
 linear     otherwise          id = KP * vds * (vgs - VTO - vds/2) * (1 + LAMBDA*vds)
 ```
 
-For `vds < 0` the drain and source swap roles, so `id = -f(vgs - vds, -vds)`, where `f` is the table above. `GMIN * vds` is then added to `id`. `GMIN` is 1e-12 S. The gate draws no DC current.
+For `vds < 0` the drain and source swap roles, so `id = -f(vgs - vds, -vds)`, where `f` is the table above. Below `vds = -VSD` the body diode adds `(vds + VSD) / 0.1 ohm` to `id`, with a parabola over the first 0.05 V. The 0.1 ohm is assumed. The sheets of the catalog's power parts put it between 0.03 and 0.12 ohm. `VSD` is 1 V when the part states none. `GMIN * vds` is then added to `id`. `GMIN` is 1e-12 S. The gate draws no DC current.
 
 `CGS`, `CGD` and `CDS` are constant capacitances from gate to source, gate to drain, and drain to source. The step's error control holds each one as it holds a capacitor part. The part has no internal node.
 
@@ -768,7 +805,7 @@ For `vds < 0` the drain and source swap roles, so `id = -f(vgs - vds, -vds)`, wh
 
 The model leaves out these effects.
 
-- The body diode. A discrete MOSFET conducts from source to drain when the drain goes below the source. This part does not. When `body_diode_forward_voltage` is set, reverse bias past it held for at least 1 us (or at an operating point) warns [`mosfet.body_diode`](diagnostics.md#mosfetbody_diode). A circuit that needs that path adds a `diode` from source to drain.
+- The body diode's recovery. It stops conducting at once.
 - Body effect. The bulk is the source pin.
 - Series resistance at the drain and the source. The fit folds it into `KP`.
 - Subthreshold conduction. Below `VTO` the current is `GMIN * vds`.
@@ -1475,11 +1512,36 @@ Every timing is the HC-SR501 product description's, the makers' sheet with no re
 
 A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` with the same field. `parts/hc-sr501` carries the sheet's 3.3 V output, R14's 1 kohm from the schematic (p. 2), a 60 s warm-up, the shortest 5 s delay and the retriggering jumper. Its `warmup` and `delay` params set the last two.
 
-An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
+An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. The module has a diode in series with `VCC`, so a supply under its ground warns [`rating.supply_reversed`](diagnostics.md#ratingsupply_reversed) only past -2 V, a figure orbe assumes. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
+
+### SD card
+
+`kind` is `sd_card`, a high capacity SD card (SDHC) on SPI. "SD" below is the SD Physical Layer Simplified Specification, version 3.01. A part file names the kind only in a build with the preview gate open, as [contributing.md](../contributing.md#unlaunched-features) says. It is an active chip with no clock of its own. Pins are `VCC`, `GND`, `CS`, `SCLK`, `DI` and `DO`. Every pin is required.
+
+`CS`, `SCLK` and `DI` read through `input_threshold`, fractions of `VCC`. Where the sender's bus runs as [records](engine.md#records), each record carries the card's answer, so `DO` stays off and its level is not checked. On a bus that keeps its edges `DO` drives through `output` while `CS` is low. There the card picks each byte it shifts out as the byte before it ends, as a mode 0 target does.
+
+`inserted` is a live input: whether the card is in its socket, `0` or `1` in unit `1`, a value or a `steps` waveform as an [HC-SR501](#hc-sr501)'s `motion` is. It is `1` when left out.
+
+The card powers up in SD mode, where it answers nothing, until a `CMD0` with `CS` low (SD 7.2.1). It takes the block reads and writes, single and of many, the erase commands `CMD32`, `CMD33` and `CMD38`, the CRC switch `CMD59`, and the CSD, CID, OCR and status. A command for another register or mode is [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) with feature `sd_command`, and answers illegal command. The card is ready 20 ms after the first `ACMD41`, where the specification allows 1 s. As a real high capacity card, it stays idle for a host that sent no `CMD8`, or that leaves HCS out of its first `ACMD41`. It reads a block in 1 ms, the `TAAC` of its CSD. After each block it takes, after the end of a write of many and after an erase it is busy for `write_time`. The specification gives an erase only a longest time, so an erase that takes one block's is a guess.
+
+A block holds its new bytes once the card is no longer busy with it. A card pulled, or with its supply lost, before then keeps the old ones. It then starts again in SD mode. The specification has no state for a full card. The file system on it runs out of clusters.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `output.*` | `V`, `ohm` | the ATmega328P's |
+| `input_threshold.low`, `input_threshold.high` | `1` | the ATmega328P's |
+| `image` | a blob | optional, the card's first bytes, by the [Blobs](#blobs) rules. Every other byte is 0 |
+| `blocks` | count | blocks of 512 bytes, a multiple of 1024 from 1024 to 67108864 (32 GB) that holds `image`, else rule `range` |
+| `write_time` | `ps` | optional, 4 ms when left out, a whole number from 1 to 500 ms, else rule `range`. 4 ms is the typical time by the CSD, and 500 ms the longest (SD 4.6.2.2) |
+| `inserted` | `1` | optional, 0 or 1, else rule `range` |
+
+An `sd_card`'s `ratings` object is optional, with optional `rail_margin`, `supply_voltage` and `supply_min`. `VCC` takes from `-rail_margin` to `supply_voltage` over `GND`, and each input from `-rail_margin` to `VCC + rail_margin`.
+
+`VCC` draws 0.3 mA idle, 65 mA while it reads and 76 mA while it is busy, an industrial card's typicals at 3.3 V. The card runs once `VCC` reaches 2.7 V (SD 2) and is off below 2.43 V, a band the specification does not give, so it is a guess. An `sd_card` has no `i`, `v`, or `p`. Its logic signals are `CS`, `DI` and `SCLK`.
 
 ### BMP280
 
-`kind` is `bmp280`, a Bosch BMP280 temperature and pressure sensor, BST-BMP280-DS001-26. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `CSB`, `SDI`, `SCK` and `SDO`. Every pin is required. `SDI` is open drain into `GND` behind `low_resistance`. `SCK`, `CSB` and `SDO` are inputs. The part reads those four through `input_threshold`, fractions of `VDDIO`. It does not hold `SCK`. `SDO` low selects address 0x76 and `SDO` high selects 0x77. `CSB` low is SPI mode, where the part does not answer on I2C. A sketch that sends it its I2C address then gets `chip.protocol` rule `spi`, and one that clocks it over SPI gets `chip.unmodeled_feature` with feature `spi`. A part nothing talked to gets neither. A `1` written to `spi3w_en` is `chip.unmodeled_feature` with feature `spi3w`. 3-wire SPI and every SPI transfer are not modelled.
+`kind` is `bmp280`, a Bosch BMP280 temperature and pressure sensor, BST-BMP280-DS001-26. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `CSB`, `SDI`, `SCK` and `SDO`. Every pin is required. `SDI` is open drain into `GND` behind `low_resistance`. `SCK`, `CSB` and `SDO` are inputs. The part reads those four through `input_threshold`, fractions of `VDDIO`. It does not hold `SCK`. `SDO` low selects address 0x76 and `SDO` high selects 0x77. A write sends pairs of a register address and its data, and does not step to the next register after a byte (§5.2.1, Figure 7). A read steps to the next register after each byte (§5.2.2). `CSB` low is SPI mode, where the part does not answer on I2C. A sketch that sends it its I2C address then gets `chip.protocol` rule `spi`, and one that clocks it over SPI gets `chip.unmodeled_feature` with feature `spi`. A part nothing talked to gets neither. A `1` written to `spi3w_en` is `chip.unmodeled_feature` with feature `spi3w`. 3-wire SPI and every SPI transfer are not modelled.
 
 It reads the netlist's `temperature` and `pressure`, which the netlist's `world` must declare. Register `0xD0` reads `0x58`. The trimming words at `0x88` to `0x9F` are the compensation example's, and a measurement stores the raw sample that §3.11.3's integer formulas compensate back to the world. Temperature is clamped to -40 to 85 °C and pressure to 30000 to 110000 Pa. The typical measurement time is Table 13, `1.5 ms + 2.0 ms * osr_t + 2.0 ms * osr_p`. Normal mode then waits the `t_sb` of Table 11. Forced mode measures once and returns to sleep. A mode write during a conversion waits until it ends, and a second write before then is ignored. A write to `config` (0xF5) in normal mode is ignored (§4.3.5); the first write that would change `config` is `chip.protocol` rule `config_in_normal`, while a write that leaves `config` unchanged is silent. Write sleep mode to `ctrl_meas` (0xF4) before `config`; writes in sleep or forced mode are silent and take effect. Writing `filter` clears the IIR, and the next sample passes through (§3.3.3). Writing `0xB6` to `0xE0` is the power-on reset. The NVM copy that sets `im_update` takes no time, so that bit stays 0.
 
@@ -1665,7 +1727,7 @@ A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` wi
 
 `OUT` drives `idle` for the whole run. High is `output.high_drop` under `VCC` behind `output.high_resistance`, and low is `output.low_drop` over `GND` behind `output.low_resistance`. The drops are sources, so source stepping scales them. The bits are in the record. No trace that reads the pin shows them.
 
-Each event is one train from `t_ps`. `pulses` is a list of `{ "level", "ps" }`. The levels run in order, each for `ps` picoseconds, and the event ends at `t_ps` plus those durations. The event is sent as a `Pulses` record at its end, on the part's `OUT` net, with `idle` as the record's idle level. An event that starts exactly when the previous one ends is legal.
+Each event is one train from `t_ps`. `pulses` is a list of `{ "level", "ps" }`. The levels run in order, each for `ps` picoseconds, and the event ends at `t_ps` plus those durations. The event is sent as a `Pulses` record at its end, on the part's `OUT` net, with `idle` as the record's idle level. An event with a level of 400 us or more is several records, cut where [engine.md](engine.md#records) says. An event that starts exactly when the previous one ends is legal.
 
 | Field | Unit | Rule |
 | --- | --- | --- |
@@ -1810,7 +1872,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050`, `ahct125` and `atmega328p`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050`, `ahct125` and `atmega328p`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer`, `switch` and `changeover_switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1820,7 +1882,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `dc_motor` | `current`, `voltage`, optional | `#<part>.i`, and `#<part>.v` (`V(a) - V(b)` across the terminals) |
 | `diode`, `led` | `current`, `power`, optional `reverse_voltage` | `#<part>.i`, `#<part>.p`, and `#<part>.v` (reverse floor) |
 | `zener` | `current`, `power` | `#<part>.i`, `#<part>.p` |
-| `linear_regulator` | `current`, `power`, optional `input_voltage`, `input_max` | `#<part>.iout`, `#<part>.p`, and `in` over `gnd` |
+| `linear_regulator` | `current`, `power`, optional `input_voltage`, `input_max`, `reverse_voltage` | `#<part>.iout`, `#<part>.p`, `in` over `gnd`, and `out` over `in` |
 | `npn`, `pnp` | `current`, `power`, optional `collector_emitter_voltage`, `collector_base_voltage`, `emitter_base_voltage` | `#<part>.ic`, `#<part>.p`, and the first pin's voltage over the second, named `#<part>.pin.<pin>` |
 | `nmos`, `pmos` | `current`, `power`, optional `drain_source_voltage`, `gate_source_voltage`, `drain_gate_voltage` | `#<part>.id`, `#<part>.p`, and the first pin's voltage over the second, named `#<part>.pin.<pin>` |
 | `voltage_source` | `current` | `#<part>.i` |
@@ -1843,8 +1905,10 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `ds18b20` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `temperature` | `VDD` and `DQ` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `hc_sr04` | optional `supply_min`, `supply_max` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
+| `sd_card` | optional `rail_margin`, `supply_voltage`, `supply_min` | `VCC`, `CS`, `SCLK` and `DI` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `sg90` | optional `supply_min`, `supply_max`, `supply_voltage` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `relay` | optional `current`, `power`, `contact_current`, `contact_voltage` | `#<part>.i`, `#<part>.p`, and the current through and the voltage across `no` and `nc` over `com`, each named `#<part>.pin.<pin>` |
+| `changeover_switch` | `current`, `voltage` | `#<part>.i`, and the voltage across `a` and `b` over `com`, each named `#<part>.pin.<pin>` |
 | `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `quadrature_encoder`, `detent_knob` | optional `current`, `voltage` | each closed contact's current, and `A` and `B` over `C`, each named `#<part>.pin.<pin>` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |

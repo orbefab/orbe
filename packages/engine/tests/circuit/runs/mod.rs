@@ -35,6 +35,7 @@ mod pixel_chain;
 mod regulator;
 mod relay;
 pub(crate) mod run;
+mod sd_card;
 mod serial_echo;
 mod session;
 mod sh1106;

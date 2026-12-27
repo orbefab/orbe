@@ -684,7 +684,6 @@ impl<D: Device, P: Port<D>> Native<D, P> {
         native
     }
 
-    #[cfg(test)]
     pub(crate) fn device(&self) -> &D {
         &self.dev.device
     }

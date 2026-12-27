@@ -62,9 +62,11 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-tmp36": note("sensors", "Color thermometer", "a night light that shows the room’s temperature as a color", "led-5mm-rgb-cc"),
   "nano-ultrasonic": note("sensors", "Parking helper", "a parking helper that beeps when I get close to the wall", "buzzer-12mm"),
   "nano-pir": note("sensors", "Hallway light", "a hallway light that turns on when I walk by", "neopixel-stick-8"),
+  "promini-cupboard-light": note("sensors", "Stair light", "a stair light on batteries that turns on when I walk by", "ldr-5mm"),
   "nano-mpu6050": note("sensors", "Level", "a level that shows when my shelf is straight", "oled-ssd1306-128x64"),
   "nano-ds18b20": ds18b20,
   "devkitc-ds18b20": ds18b20,
+  "n16r8-rgb-thermometer": note("sensors", "Bath light", "a light that turns green when the bath water is right", "ds18b20"),
   "nano-thermistor": note("sensors", "Cabinet fan", "a fan that starts when my cabinet gets warm", "dc-motor-rf300fa"),
   "nano-light-comparator": note("sensors", "Night light", "a night light that turns on in the dark", "led-5mm-white"),
   "devkitc-gy-bmp280": note("sensors", "Barometer", "a barometer that tells me when the weather is about to change", "oled-ssd1306-128x64"),
@@ -118,10 +120,12 @@ const ALSO: Readonly<Record<string, readonly string[]>> = {
   "nano-servo-sweep": ["robot"],
   "devkitc-wifi-ntp-clock": ["time"],
   "nano-light-comparator": ["light sensor", "dark", "night"],
+  "promini-cupboard-light": ["lamp", "wardrobe", "door"],
   "nano-lcd-st7789": ["color"],
   "devkitc-lcd-st7789": ["color"],
   "knob-dial": ["touchscreen"],
   "devkitc-gy-bmp280": ["weather"],
+  "n16r8-rgb-thermometer": ["color", "light"],
 };
 
 export const alsoCalled = (id: string): readonly string[] => ALSO[id] ?? [];
@@ -130,6 +134,7 @@ export const alsoCalled = (id: string): readonly string[] => ALSO[id] ?? [];
 const ALSO_TAKES: Readonly<Record<string, string>> = {
   "nano-9v-regulator": "a snap connector with wires for the battery, and a USB cable with a mini-B plug to load the sketch",
   "nano-aa-pack": "four AA cells for the holder",
+  "promini-cupboard-light": "four AA cells for the holder, a 5 V USB serial adapter to load the sketch, and a soldering iron to put the pins on the Pro Mini",
   "nano-dc-motor-mosfet": "four AA cells for the holder, and a soldering iron to put the two wires on the motor",
   "nano-neopixel-stick": "a soldering iron and a 3 pin header, to put a pin on the stick’s GND, 5V and DIN pads",
   "nano-neopixel-ring": "a soldering iron and a 3 pin header, to put a pin on the ring’s GND, 5V and DIN pads",
@@ -141,6 +146,7 @@ const ALSO_TAKES: Readonly<Record<string, string>> = {
   "devkitc-bme280": "a soldering iron, to put on the pins that come with the sensor",
   "devkitc-gy-bmp280": "a soldering iron, to put on the pins that come with the sensor",
   "devkitc-wifi-bmp280-poster": "a soldering iron, to put on the pins that come with the sensor",
+  "n16r8-rgb-thermometer": "a soldering iron, to join the two pads marked RGB unless yours are joined already",
   "knob-dial": "a USB-C cable to load the sketch",
 };
 
@@ -170,8 +176,10 @@ export interface BoardName {
 /** A board by the name people use. */
 const BOARDS: Readonly<Record<string, BoardName>> = {
   "nano-board": { short: "Nano", long: "Arduino Nano", kind: "arduino" },
+  "pro-mini-board": { short: "Pro Mini", long: "Arduino Pro Mini", kind: "arduino" },
   "uno-board": { short: "Uno", long: "Arduino Uno", kind: "arduino" },
   "esp32s3-devkitc-1": { short: "ESP32-S3", long: "ESP32-S3 board", kind: "esp32-s3" },
+  "esp32s3-n16r8-board": { short: "ESP32-S3", long: "ESP32-S3 N16R8 board", kind: "esp32-s3" },
   jc3636k718: { short: "ESP32-S3", long: "ESP32-S3 device", kind: "esp32-s3", device: true },
 };
 

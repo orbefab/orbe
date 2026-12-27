@@ -578,12 +578,15 @@ impl Live {
             .map(|w| (scene_refs(&w.refs), w.message))
             .collect();
         open.wire_pins = wire_pins;
+        let mut diagnostics =
+            open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?);
+        diagnostics.sort_by(crate::verdict::by_cause);
         let data = Data::Opened {
             scene: shown,
             parts: open.refs.top.clone(),
             engine_parts: netlist.parts,
             nets: netlist.nets.len() + netlist.own_grounds.len(),
-            diagnostics: open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?),
+            diagnostics,
             made_up: netlist.made_up,
             not_checked: (open.not_checked.iter())
                 .filter(|n| !n.records())
@@ -2135,7 +2138,21 @@ impl Open {
     /// Why a pin on no engine net has no reading, with a pin of the same part that has a
     /// level, else a voltage.
     fn not_simulated(&self, path: &str, pin: &str) -> Error {
-        let pins = &self.refs.parts[path].pins;
+        let part = &self.refs.parts[path];
+        if let Some(net) = part.loose.get(pin) {
+            let open = (self.refs.parts.iter())
+                .filter(|(_, part)| part.loose.values().any(|on| on == net))
+                .find_map(|(name, part)| Some((name, part.open.as_ref()?)));
+            return Error::new(
+                Code::NoReading,
+                format!("`{path}.{pin}` has no voltage, because nothing on its net sets one"),
+                match open {
+                    Some((name, why)) => format!("`{name}` joins nothing, because {why}"),
+                    None => format!("wire `{path}.{pin}` to a part, or read another pin"),
+                },
+            );
+        }
+        let pins = &part.pins;
         let leveled = pins
             .iter()
             .find(|(_, net)| net.as_ref().is_some_and(|n| self.signals.contains_key(n)));
@@ -2502,11 +2519,13 @@ impl Open {
             let lines: Vec<&str> = port.text.lines().collect();
             port.text = lines[lines.len().saturating_sub(SERIAL_LINES)..].join("\n");
         }
+        let mut diagnostics = self.diagnostics(&read_probe(&self.engine, &self.refs)?);
+        diagnostics.sort_by(crate::verdict::by_cause);
         Ok(Data::Snapshot(Snapshot {
             scene: self.scene.clone(),
             parts,
             serial,
-            diagnostics: self.diagnostics(&read_probe(&self.engine, &self.refs)?),
+            diagnostics,
             notes,
         }))
     }
@@ -3117,7 +3136,7 @@ mod tests {
             held.text(),
             "\
 t=50ms (from 50ms), @led1 off at 50ms
-  brightness led1 off 308 nA over 20ms"
+  brightness led1 off 307 nA over 20ms"
         );
 
         let unmet = step(&mut live, "--until @led1 lit");

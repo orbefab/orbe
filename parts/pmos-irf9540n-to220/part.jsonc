@@ -124,10 +124,6 @@
   "marks": [{ "what": "printed face", "toward": [0, -1, 0] }],
   "not_simulated": [
     {
-      "what": "body diode",
-      "why": "A real IRF9540N has a body diode from drain to source, and the simulated one has none, so add a diode if a circuit needs that path."
-    },
-    {
       "what": "drain and source resistance",
       "why": "A real IRF9540N's on-resistance varies from part to part up to 0.117 ohm, and the simulated one sits at that maximum near 11 A."
     },

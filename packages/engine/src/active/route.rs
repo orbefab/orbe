@@ -23,6 +23,7 @@
 //! the one the line reaches half a clock period after the other level, into the capacitance of
 //! the chip pins on the taker's net and of its wiring, as the edge check counts them in
 //! `crate::edges`, since the line must settle inside that half period for the taker to read it.
+//! On a pulse line it is the one the line reaches in the train's shortest whole pulse.
 //! A level that fails warns `chip.link_levels`, which names the net, the level and the limit,
 //! and the run goes on. A taker that would not read a level as sent, past its
 //! VIH or VIL, does not take the record, as the part ignores data it cannot read. Nor does a
@@ -284,7 +285,7 @@ impl Routing {
                     at,
                     high: duty.duty > 0,
                     low: u64::from(duty.duty) < 1 << duty.resolution,
-                    clock_hz: None,
+                    settle: None,
                 };
                 let nets = &self.lines[self.line(*net)][..];
                 self.check_levels(netlist, &sent, nets, landed, &mut checked);
@@ -357,7 +358,7 @@ impl Routing {
                     at,
                     high: false,
                     low: true,
-                    clock_hz: None,
+                    settle: None,
                 };
                 let diagnostic = Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
                     pin: sent.pin_ref(netlist),
@@ -388,9 +389,12 @@ impl Routing {
         landed: Option<Landed<'_>>,
         checked: &mut Checked,
     ) -> Option<Diagnostic> {
-        let clock_hz = match &record.kind {
-            RecordKind::Spi { spi, .. } => Some(spi.clock_hz),
-            RecordKind::Pulses { .. } | RecordKind::Duty { .. } | RecordKind::I2c { .. } => None,
+        let settle = match &record.kind {
+            RecordKind::Spi { spi, .. } => Some(0.5 / f64::from(spi.clock_hz)),
+            RecordKind::Pulses { pulses, .. } => {
+                shortest_pulse(&pulses.pulses).map(|ps| ps as f64 * 1e-12)
+            }
+            RecordKind::Duty { .. } | RecordKind::I2c { .. } => None,
         };
         // A level the line already stood at when the record began was read when it came.
         let (high, low) = match &record.kind {
@@ -415,7 +419,7 @@ impl Routing {
                     at,
                     high,
                     low,
-                    clock_hz: clock_hz.filter(|_| matches!(line, Line::SpiSclk | Line::SpiData)),
+                    settle: settle.filter(|_| !matches!(line, Line::SpiCs)),
                 },
                 through,
                 landed,
@@ -686,14 +690,13 @@ impl Routing {
                     pins + netlist.wiring(net)
                 };
                 let (dc_high, dc_low) = (high.volts[k] - gnd, low.volts[k] - gnd);
-                // What the line reaches half a clock period after the other level, through the
+                // What the line reaches in the time it has after the other level, through the
                 // stage that drives it.
                 let settle = |solved: &Solved| {
-                    let (Some(hz), Some(&ohm)) = (sent.clock_hz, solved.ohms.get(k)) else {
+                    let (Some(time), Some(&ohm)) = (sent.settle, solved.ohms.get(k)) else {
                         return 1.0;
                     };
-                    let half = 0.5 / f64::from(hz);
-                    1.0 - libm::exp(-half / (ohm * farads))
+                    1.0 - libm::exp(-time / (ohm * farads))
                 };
                 let (rise, fall) = (settle(high), settle(low));
                 let seen_high = if rise < 1.0 {
@@ -797,7 +800,7 @@ impl Routing {
     /// The voltage of each of the line's `nets` while the sender's pin drives `drive`: a nodal
     /// solve of the line's resistors, with each resistor's far end on a fixed rail held where
     /// `x` has it, and on an SPI line each LED load `output` feeds, with its junction's own law
-    /// and series resistance. Takers draw no current. On a line whose record has a clock, each
+    /// and series resistance. Takers draw no current. On a line whose levels have a time to settle in, each
     /// net's resistance to the sources too, with each LED load left out, which only raises it.
     fn solve(
         &self,
@@ -845,7 +848,7 @@ impl Routing {
                 }
             }
         }
-        let ohms = if sent.clock_hz.is_some() {
+        let ohms = if sent.settle.is_some() {
             (0..n)
                 .map(|k| {
                     let mut g = g.clone();
@@ -1004,6 +1007,21 @@ impl LedLoad {
     /// Whether it hangs from `net` and returns its current to one of `rails`.
     pub(crate) fn on(&self, net: NetId, rails: [NetId; 2]) -> bool {
         self.from == net && rails.contains(&self.to)
+    }
+
+    /// Ampere, the most it carries with `volts` across it, by the LED's own law with nothing but
+    /// `ohm`, its resistor's resistance, and the LED's series resistance to hold it.
+    pub(crate) fn most_current(&self, netlist: &Netlist, ohm: f64, volts: f64) -> f64 {
+        let Model::Led(led) = &netlist.part(self.led).model else {
+            unreachable!("an LED load is an LED");
+        };
+        let branch = LedBranch {
+            law: led.law(),
+            ohm: ohm + led.series_resistance.si.get(),
+            forward: true,
+            rail: 0.0,
+        };
+        branch.draw(volts).0
     }
 }
 
@@ -1206,9 +1224,9 @@ struct Sent {
     /// duty no low.
     high: bool,
     low: bool,
-    /// Hertz of an SPI record's clock on its clock and data lines, whose levels must settle
-    /// inside half its period.
-    clock_hz: Option<u32>,
+    /// Seconds each level has to settle: half the clock's period on an SPI record's clock and
+    /// data lines, and the shortest whole pulse on a pulse record's.
+    settle: Option<f64>,
 }
 
 impl Sent {
@@ -1226,6 +1244,20 @@ impl Sent {
             Line::Duty => LinkKind::Duty,
         }
     }
+}
+
+/// The picoseconds of the shortest pulse `train` holds whole, if any. Its first and last pulses
+/// may be parts of longer ones, which the records before and after it or the end of the run cut.
+fn shortest_pulse(train: &[(bool, u64)]) -> Option<u64> {
+    let mut whole: Vec<(bool, u64)> = Vec::with_capacity(train.len());
+    for &(level, ps) in train.iter().filter(|&&(_, ps)| ps > 0) {
+        match whole.last_mut() {
+            Some(last) if last.0 == level => last.1 += ps,
+            _ => whole.push((level, ps)),
+        }
+    }
+    let inner = whole.get(1..whole.len().saturating_sub(1))?;
+    inner.iter().map(|&(_, ps)| ps).min()
 }
 
 /// The highest minimum supply netlist part `part` rates on `input`'s `VCC` over its `GND`.

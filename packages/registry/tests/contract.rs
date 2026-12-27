@@ -364,6 +364,7 @@ const HIDDEN: &[&str] = &[
     "lesd5d5-sod523",
     "lmv358-msop8",
     "lp2985-sot23-5",
+    "mic5205-sot23-5",
     "mpu6050",
     "max7219-8x8",
     "npn-l8050-sot23",
@@ -382,10 +383,12 @@ const HIDDEN: &[&str] = &[
     "st7789-tft",
     "st7789-tft-backlight",
     "sk68xxmini-hs",
+    "solder-jumper",
     "tactile-switch-ntc013",
     "tactile-switch-smd",
     "tactile-switch-ts42",
     "tlv62569-sot23-5",
+    "usb-c-socket",
     "usb-host-5v",
     "usb-micro-b",
     "usb-mini-b",
@@ -742,7 +745,7 @@ fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build(regis
         .collect();
     for direct in [
         "nano-board@0.3.6",
-        "usb-cable-mini-b@0.1.2",
+        "usb-cable-mini-b@0.1.3",
         "tactile-switch-6mm@0.2.3",
         "resistor-axial@0.2.3",
         "led-5mm@0.3.4",
@@ -820,6 +823,7 @@ fn the_catalog_esp32s3_parts_build_with_no_rom_and_no_app(registry: &Registry) {
         "esp32s3r8-qfn56",
         "esp32s3-wroom-1-n16r8",
         "esp32s3-devkitc-1",
+        "esp32s3-n16r8-board",
         "jc3636k718",
     ] {
         let version = common::newest(&registry.output, id);

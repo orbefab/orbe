@@ -38,11 +38,24 @@ pub struct OpenPower {
     pub lack: Lack,
     /// The nets of its own pins that would do, any one of them.
     pub nets: BTreeSet<NetId>,
-    /// Nothing outside the part is on `nets`, or nothing at all joins them to a source. Otherwise
-    /// a walk found no way in, which may be wrong.
+    /// Nothing outside the part is on `nets`, or nothing joins them to a source but parts that lack
+    /// a supply themselves. Otherwise a walk found no way in, which may be wrong.
     pub certain: bool,
     /// Its ground pin sits on a net that feeds a part.
     pub on_supply: bool,
+    /// The one scene part between a supply and `nets` that passes none on, such as a diode wired
+    /// backwards, when `certain`. `None` when no part or more than one does.
+    pub stopped_by: Option<String>,
+    /// The [`Gap`]s that would bring a supply to `nets` if closed, by their places in the list.
+    pub closes: Vec<usize>,
+}
+
+/// Two nets a part joins through `ohm` when a setting of it closes it, such as two solder pads.
+/// It is open, so the netlist has no part there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gap {
+    pub ends: [NetId; 2],
+    pub ohm: f64,
 }
 
 /// Two circuits that share a signal, with no way found between their grounds.
@@ -254,10 +267,14 @@ impl<'a> Parts<'a> {
 /// chip that runs firmware, which has `scene.no_supply`. A battery is a part whose sources hold a
 /// steady voltage and that has no supply of its own. It is named when exactly one of its leads is
 /// wired.
+///
+/// One of `gaps` would bring a supply when one end is on a net of the pin and the same walk from
+/// the other end meets a source. The rail of a chip that has no supply itself is no source there.
 pub fn open_power(
     netlist: &Netlist,
     pins: &BTreeMap<String, BTreeSet<NetId>>,
     unknown: &BTreeSet<NetId>,
+    gaps: &[Gap],
 ) -> Vec<OpenPower> {
     let parts = Parts::new(netlist, pins.keys().map(String::as_str));
     let ways = &parts.ways;
@@ -275,16 +292,9 @@ pub fn open_power(
             on[net.index()].insert(top);
         }
     }
-    // The nets that anything at all joins, but for ground.
-    let mut joined: Vec<usize> = (0..count).collect();
     for (_, part) in netlist.parts() {
-        let nets: Vec<usize> = part.model.pins().iter().map(|net| net.index()).collect();
-        for &net in &nets {
-            on[net].insert(parts.number(scene_part(&part.name)));
-        }
-        let nets: Vec<usize> = nets.into_iter().filter(|&net| net != ground).collect();
-        for pair in nets.windows(2) {
-            unite(&mut joined, pair[0], pair[1]);
+        for net in part.model.pins() {
+            on[net.index()].insert(parts.number(scene_part(&part.name)));
         }
     }
     let shared = |top: usize, nets: &BTreeSet<usize>| {
@@ -301,13 +311,6 @@ pub fn open_power(
     for supply in (parts.supplies.iter()).filter(|supply| idle.contains(&supply.top)) {
         sources.extend(supply.nets.iter().map(|&net| (net, supply.top)));
     }
-    let live: BTreeSet<usize> = (sources.iter().chain(&ways.returns).map(|&(net, _)| net))
-        .chain(unknown.iter().copied())
-        .filter(|&net| net != ground)
-        .map(|net| find(&mut joined, net))
-        .collect();
-    let mut dead = |net: usize| !live.contains(&find(&mut joined, net));
-
     let ends = |ends: &[(usize, usize)], net: usize| ends.iter().any(|&(end, _)| end == net);
     // A supply pin on the far end of a source, which `rating.supply_reversed` judges.
     let swapped = |supply: &Supply| {
@@ -339,6 +342,52 @@ pub fn open_power(
         parts.supplies_of(top).all(|supply| fed(supply, powered))
     });
 
+    // Every way a supply could come to a net at all, but for ground. A part with no supply of its
+    // own is no supply to another, so its pull-ups and its chips' pins bring nothing. What only
+    // passes a supply on inside it, such as a contact or a regulator, does.
+    let whole = (netlist.parts())
+        .filter(|(_, part)| powered[parts.number(scene_part(&part.name))])
+        .flat_map(|(_, part)| {
+            let through = Through::of(&part.model);
+            (inlets_of(&part.model).into_iter()).map(move |(from, to)| (from, to, through))
+        });
+    let near = (ways.upstream.iter().enumerate())
+        .flat_map(|(net, up)| up.iter().map(move |way| (net, way)))
+        .filter(|(_, way)| way.ohm <= FEED_OHM)
+        .map(|(net, way)| (way.to, net, Through::of(&netlist.part(way.part).model)));
+    let mut inlets: Vec<Vec<(usize, Through)>> = vec![Vec::new(); count];
+    let mut beside_ground: BTreeSet<usize> = BTreeSet::new();
+    for (from, to, through) in whole.chain(near).filter(|&(from, to, _)| from != to) {
+        if from == ground {
+            beside_ground.insert(to);
+        } else if to != ground {
+            inlets[to].push((from, through));
+        }
+    }
+    let live: BTreeSet<usize> = (sources.iter().chain(&ways.returns).map(|&(net, _)| net))
+        .chain(unknown.iter().copied())
+        .filter(|&net| net != ground)
+        .collect();
+    let dead = |net: usize| supply_side(&inlets, net).is_disjoint(&live);
+    // The one part that would feed one of `nets` if it passed a supply on both ways. One that
+    // lacks a supply itself is not to blame.
+    let stopped_by = |nets: &BTreeSet<usize>| {
+        let reached: BTreeSet<usize> = (nets.iter())
+            .flat_map(|&net| supply_side(&inlets, net))
+            .collect();
+        let whole =
+            (netlist.parts()).filter(|(_, part)| powered[parts.number(scene_part(&part.name))]);
+        let stops = whole.filter(|(_, part)| {
+            stopping_path(&part.model).is_some_and(|[a, b]| {
+                let between = |near, far| reached.contains(&near) && !dead(far);
+                between(a, b) || between(b, a)
+            })
+        });
+        let names: BTreeSet<&str> = stops.map(|(_, part)| scene_part(&part.name)).collect();
+        let one = names.first().filter(|_| names.len() == 1);
+        one.map(|name| name.to_string())
+    };
+
     let grounds: Vec<BTreeSet<usize>> = (parts.grounds.iter().zip(&own))
         .map(|(grounds, own)| grounds & own)
         .collect();
@@ -363,18 +412,52 @@ pub fn open_power(
 
     let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
     let mut open: BTreeSet<OpenPower> = BTreeSet::new();
+    let brings = |net: usize| {
+        let reached = Parts::walk(&ways.upstream, std::iter::once(net), |_, way| {
+            powered[way.top] && way.ohm <= FEED_OHM
+        });
+        (ways.sources.iter()).any(|&(net, top)| {
+            net != ground && reached.contains(&net) && powered[top] && !idle.contains(&top)
+        })
+    };
+    let closes = |nets: &BTreeSet<usize>| {
+        let brings = |gap: &Gap| {
+            let [a, b] = gap.ends.map(NetId::index);
+            gap.ohm <= FEED_OHM
+                && [(a, b), (b, a)]
+                    .iter()
+                    .any(|(here, there)| nets.contains(here) && brings(*there))
+        };
+        (gaps.iter().enumerate())
+            .filter(|(_, gap)| brings(gap))
+            .map(|(place, _)| place)
+            .collect()
+    };
     let mut name = |top: usize, lack: Lack, nets: BTreeSet<usize>, certain: bool| {
         open.insert(OpenPower {
             part: parts.tops[top].to_string(),
             lack,
             certain,
             on_supply: lack == Lack::Ground && nets.iter().any(|&net| parts.rail[net]),
+            stopped_by: (certain && lack == Lack::Supply)
+                .then(|| stopped_by(&nets))
+                .flatten(),
+            closes: match lack {
+                Lack::Supply => closes(&nets),
+                Lack::Ground | Lack::Lead { .. } => Vec::new(),
+            },
             nets: nets.into_iter().map(|net| ids[net]).collect(),
         });
     };
     for supply in (parts.supplies.iter()).filter(|s| !powered[s.top] && !fed(s, &powered)) {
         let alone = !shared(supply.top, &inputs(supply, FEED_OHM));
-        let certain = alone || supply.nets.iter().all(|&net| dead(net));
+        // Ground is the plus side of a part whose own ground pin sits on a negative supply.
+        let on_ground = grounds[supply.top].contains(&ground);
+        let certain = alone
+            || supply.nets.iter().all(|&net| {
+                let side = supply_side(&inlets, net);
+                side.is_disjoint(&live) && (on_ground || side.is_disjoint(&beside_ground))
+            });
         name(supply.top, Lack::Supply, inputs(supply, INPUT_OHM), certain);
     }
     for top in (0..parts.tops.len()).filter(|&top| !grounded[top]) {
@@ -409,6 +492,76 @@ pub fn open_power(
         }
     }
     open.into_iter().collect()
+}
+
+/// How a supply comes through a part.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Through {
+    Steady,
+    /// Through a junction, which can also turn pulses into a supply.
+    Rectifier,
+    /// Through a capacitor, which passes pulses and no steady current. With a rectifier after it,
+    /// it is a charge pump, which does feed a part.
+    Capacitor,
+}
+
+impl Through {
+    fn of(model: &Model) -> Through {
+        match model {
+            Model::Capacitor(_) => Through::Capacitor,
+            Model::Diode(_) | Model::Led(_) | Model::Zener(_) => Through::Rectifier,
+            Model::Npn(_) | Model::Pnp(_) | Model::Nmos(_) | Model::Pmos(_) => Through::Rectifier,
+            _ => Through::Steady,
+        }
+    }
+}
+
+/// The ways a supply could come through a part, each from one net to another. It is any pin to
+/// any other, but for a part known to pass none between two of its pins.
+fn inlets_of(model: &Model) -> Vec<(usize, usize)> {
+    let nets: Vec<usize> = model.pins().iter().map(|net| net.index()).collect();
+    match model {
+        // Anode, cathode.
+        Model::Diode(_) | Model::Led(_) => vec![(nets[0], nets[1])],
+        // Drain, gate, source.
+        Model::Nmos(_) | Model::Pmos(_) => vec![(nets[0], nets[2]), (nets[2], nets[0])],
+        // In, out, gnd.
+        Model::LinearRegulator(reg) if reg.reverse_diode.is_none() => vec![(nets[0], nets[1])],
+        _ => (isolated_sides(model).into_iter())
+            .flat_map(|side| {
+                side.iter()
+                    .flat_map(move |a| side.iter().map(move |b| (a, b)))
+            })
+            .map(|(from, to)| (from.index(), to.index()))
+            .collect(),
+    }
+}
+
+/// The ends of the path through a part that a maker puts in a supply's way and that may pass none
+/// on. A coil or a gate beside a contact or a channel is on no such path.
+fn stopping_path(model: &Model) -> Option<[usize; 2]> {
+    match model {
+        // A regulator's pins are in, out and gnd.
+        Model::Diode(_) | Model::Capacitor(_) | Model::LinearRegulator(_) => {
+            let nets = model.pins();
+            Some([nets[0].index(), nets[1].index()])
+        }
+        _ => None,
+    }
+}
+
+/// The nets a supply could come to `net` from, itself among them.
+fn supply_side(inlets: &[Vec<(usize, Through)>], net: usize) -> BTreeSet<usize> {
+    // Each net with whether a rectifier lies between it and `net`.
+    let mut seen = BTreeSet::from([(net, false)]);
+    let mut stack = vec![(net, false)];
+    while let Some((net, rectified)) = stack.pop() {
+        let ways = inlets[net].iter();
+        let ways = ways.filter(|(_, through)| rectified || *through != Through::Capacitor);
+        let next = ways.map(|&(from, through)| (from, rectified || through == Through::Rectifier));
+        stack.extend(next.filter(|&at| seen.insert(at)));
+    }
+    seen.into_iter().map(|(net, _)| net).collect()
 }
 
 /// Sets each `false` of `known` that `holds`, given those set so far, until none is left to set.

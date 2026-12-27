@@ -127,9 +127,10 @@ fn a_test_reads_each_part_that_lights_shows_moves_or_sounds() {
 /// Each light on a catalog board or module that says it has power or repeats a pin, so no test
 /// has to read it. A light that is what its module is for belongs in [`SHOWN`], and
 /// `find_outputs` in `src/live/exercise.rs` has to tell it apart first.
-const MODULE_LIGHTS: [&str; 4] = [
+const MODULE_LIGHTS: [&str; 5] = [
     "gy-521: x.led",
     "nano-board: x.led_l x.led_pwr",
+    "pro-mini-board: x.led_13 x.led_pwr",
     "relay-module-1ch: x.led",
     "uno-board: x.led_l x.led_on",
 ];
@@ -215,12 +216,14 @@ fn a_part_with_no_model_only_joins_wires_or_is_never_quiet() {
 }
 
 /// Boards, sockets, headers and terminals.
-const JOINS: [&str; 19] = [
+const JOINS: [&str; 22] = [
     "breadboard-400",
     "breadboard-830",
     "dip-socket-28",
+    "pin-header-1x12",
     "pin-header-1x15",
     "pin-header-1x16",
+    "pin-header-1x2",
     "pin-header-1x22",
     "pin-header-1x3",
     "pin-header-1x4",
@@ -233,6 +236,7 @@ const JOINS: [&str; 19] = [
     "socket-strip-1x6",
     "socket-strip-1x8",
     "usb-b-socket",
+    "usb-c-socket",
     "usb-micro-b",
     "usb-mini-b",
 ];

@@ -1,0 +1,44 @@
+{
+  "part": "usb-c-socket",
+  "source": {
+    "script": "model.py",
+    "sha256": "e2fae7f1e27c34372411448cdb95461c0cef6bcf0db443d0da9be9a32191a3f9",
+    "bytes": 3439
+  },
+  "files": {
+    "usb-c-socket.glb": {
+      "sha256": "5d3ad5552a5591a2eb95454b4451a0d9c314d08a9b3238c67fb0576f0eaf1a70",
+      "bytes": 24308
+    },
+    "usb-c-socket.anchors.json": {
+      "sha256": "dca0debb3ec64c676d9c9c8034a73ddb91bab2742f1d1dc64b9b81ca8893c581",
+      "bytes": 1917
+    }
+  },
+  "box": {
+    "min": [-3.675, -4.47, -0.95],
+    "max": [4.055, 4.47, 3.31]
+  },
+  "kept_nodes": ["lead-13", "lead-14", "lead-15", "lead-16"],
+  "draw_calls": 6,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 16,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "insulator",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 19,
+      "primitives_out": 6
+    }
+  }
+}

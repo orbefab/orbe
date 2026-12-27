@@ -1,0 +1,21 @@
+{
+  "format": 10, "part": "usb-c-socket", "version": "0.1.0", "title": "USB-C socket, 16 pins", "license": "MIT OR Apache-2.0",
+  "summary": "Right-angle USB-C receptacle for USB 2.0, 16 contacts on 12 pads and four shell stakes. The shell is GND.",
+  "tags": ["usb", "usb-c", "type-c", "connector", "socket", "surface-mount"],
+  "docs": {
+    "GCT USB4105 drawing, revision B4": "https://gct.co/files/drawings/usb4105.pdf",
+    "USB Type-C Cable and Connector Specification, release 2.0": "https://www.usb.org/sites/default/files/USB%20Type-C%20Spec%20R2.0%20-%20August%202019.pdf"
+  },
+  "real": { "generic": true, "maker": "GCT", "number": "USB4105", "datasheet": "GCT USB4105 drawing, revision B4" },
+  // Pads 1 to 12 are A1/B12, A4/B9, B8, A5, B7, A6, A7, B6, A8, B5, B4/A9 and B1/A12. A socket keeps
+  // A6 apart from B6 and A7 from B7, and a USB 2.0 board joins each pair, so each pair is one pin here.
+  "pins": { "VBUS": [2, 11], "DM": [5, 7], "DP": [6, 8], "CC1": [4], "CC2": [10], "SBU1": [9], "SBU2": [3], "GND": [1, 12, 13, 14, 15, 16] },
+  // The mate frame sits at the centre of the mouth, its +Z out of it. The socket holds no supply:
+  // a usb-cable-c mated into it brings the host's 5 V.
+  "mate": { "kind": "usb-c", "as": "socket", "at": [-3.675, 0, 1.73], "rotate": [0, -90, 0], "plug": "usb-cable-c" },
+  "joins_only": true,
+  "not_simulated": [
+    { "what": "USB data", "pins": ["DM", "DP"], "why": "The real socket carries USB data, and the simulation joins this pin to a mated cable's and carries no data." },
+    { "what": "the CC and SBU contacts", "pins": ["CC1", "CC2", "SBU1", "SBU2"], "why": "A real USB-C charger reads the board's resistors on CC before it gives 5 V, and the simulated cable gives 5 V without them." }
+  ]
+}

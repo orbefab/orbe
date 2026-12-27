@@ -5,7 +5,8 @@ import { expect, test } from "vitest";
 import { controlAt, controlsOf, cornerOf } from "./controls";
 import { turnBy, tiltBy } from "./drag";
 import { type DrawnScene, drawScene } from "./draw";
-import type { BuiltInstance, BuiltTurn, LiveParam, SceneMessage } from "./protocol";
+import { poseFrame } from "./pose";
+import type { BuiltInstance, BuiltSlider, BuiltTurn, LiveParam, SceneMessage } from "./protocol";
 
 const deg = Math.PI / 180;
 
@@ -27,12 +28,12 @@ const live = (ref: LiveParam["ref"]): LiveParam => ({ ref, unit: "1", min: 0, ma
 const turn = (more: Partial<BuiltTurn>): BuiltTurn => ({ owner: 0, instance: 0, node: "cap", axis: [0, 0, -1], per: 300 * deg, zero: -150 * deg, channel: 0, horn: false, value: 0.5, ...more });
 const instance = (path: string, pressable = false): BuiltInstance => ({ path, part: "one", matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], pressable });
 
-function drawn(instances: BuiltInstance[], turns: BuiltTurn[], params: LiveParam[]): { message: SceneMessage; built: DrawnScene } {
+function drawn(instances: BuiltInstance[], turns: BuiltTurn[], params: LiveParam[], sliders: BuiltSlider[] = []): { message: SceneMessage; built: DrawnScene } {
   const message = {
     parts: { one: { model: "one.glb" } },
     params,
     channels: { pins: [], leds: [], switches: ["@joy.sw"], pixels: [], horns: [] },
-    built: { instances, slides: [], turns, wires: [], boxes: [] },
+    built: { instances, slides: [], sliders, turns, wires: [], boxes: [] },
   } as unknown as SceneMessage;
   const built = drawScene(message, new Map([["one.glb", model("cap")]]));
   built.root.updateMatrixWorld(true);
@@ -102,4 +103,22 @@ test("the corners of a mark stand clear of the corners of what it goes around", 
     const clear = corner - Math.SQRT2 * (corner - (half - inside));
     expect(clear).toBeGreaterThanOrEqual((half - inside) / 2 - 1e-9);
   }
+});
+
+test("a slider's knob stands where its param says, and all of its part is one control", () => {
+  const param: LiveParam = { ref: "@sw1.position", unit: "1", min: 1, max: 3, step: 2, start: 1 };
+  const slider: BuiltSlider = { instance: 0, node: "cap", delta: [2, 0, 0], min: 1, max: 3, channel: 0, value: 1 };
+  const { message, built } = drawn([instance("sw1")], [], [param], [slider]);
+  const cap = built.root.getObjectByName("cap") as Mesh;
+  const marked = () => controlsOf(message, built).map(({ kind, ref, does, place }) => [kind, ref, does, ...place.middle.toArray().map(Math.round), ...place.half]);
+  poseFrame(built, null, [], []);
+  expect(cap.position.x).toBe(-1);
+  const mark = marked();
+  // The mark goes around both ends of the way.
+  expect(mark).toEqual([["slider", "@sw1", "Slide sw1", 0, 14, 0, 6, 5]]);
+  poseFrame(built, { params: [3], led_a: [], switches: [], pixel_rgb: [] } as never, [], []);
+  expect(cap.position.x).toBe(1);
+  expect(marked()).toEqual(mark);
+  const base = built.root.getObjectByName("base") as Mesh;
+  for (const mesh of [cap, base]) expect(controlAt(controlsOf(message, built), mesh)?.ref).toBe("@sw1");
 });

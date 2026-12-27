@@ -20,6 +20,7 @@
     display.csv
     display-<part>.<format>
     display-<part>.png
+    card-<part>.blocks
     leds.csv
     network.jsonl
 ```
@@ -448,10 +449,10 @@ t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes
 ```
 
 - `t_ps` is the record's end and `start_ps` is its start, both in integer picoseconds. `part` is the sender's part name. `pin` names the link on the sender. It is `CS` for a replay's `spi` record. For an ESP32-S3 `spi` row it is the pin its SPI2 chip select is routed to, such as `GPIO12`, or `SPI2` when CS is routed to none of the part's pins. For an ATmega328P `spi` row it is the port pin of the chip select that was low at the record's end, such as `PB2`, or the clock's pin, `PB5` for its SPI hardware, with none. A bus its firmware shifts bits out on by toggling two port pins writes `spi` rows too, whose clock is the pin the firmware toggles. For an RMT `pulses` row it is the pad that carried the channel when the transmission started, such as `GPIO0`.
-- `kind` is `spi`, `pulses`, `duty` or `i2c`. At this version an `spi_replay`, an `esp32s3` and an `atmega328p` write `spi` rows, a `pulses_replay` and an `esp32s3`'s RMT write `pulses` rows, an `esp32s3` writes `duty` rows from its LEDC, and an `atmega328p`'s TWI and an `esp32s3`'s I2C0 and I2C1 write `i2c` rows. An `i2c` row's `pin` is the sender's `SCL` pin, such as `PC5` or `GPIO9`, or the port, `I2C0` or `I2C1`, when it is routed to none of the part's pins.
+- `kind` is `spi`, `pulses`, `duty` or `i2c`. At this version an `spi_replay`, an `esp32s3` and an `atmega328p` write `spi` rows, a `pulses_replay` and an `esp32s3`'s RMT write `pulses` rows, an `esp32s3` writes `duty` rows from its LEDC, and an `atmega328p`'s TWI and an `esp32s3`'s I2C0 and I2C1 write `i2c` rows. An `i2c` row's `pin` is the sender's `SCL` pin, such as `PC5` or `GPIO9`, or the port, `I2C0` or `I2C1`, when it is routed to none of the part's pins. While a bus's pull-ups have no supply an `esp32s3` moves the pins, and those transfers write no row.
 - On a `spi` row, `cs` is `held` or `released`, the chip select at the record's end. `phases` lists each phase, space-separated, as `<bits>/<lanes>:<value>`, with the value in lowercase hex, one digit for each four bits or part of four. Such a bit-banged row whose bits are not whole bytes carries the bits before its first whole byte as its one phase, such as `3/1:5` for `101`. `bytes` is the data's length, `hash` is the first 8 bytes of the data's SHA-256, in lowercase hex, and `lanes` is how many lanes the data went on, 1, 2 or 4.
 - On a `pulses` row, `phases` is `idle=0` or `idle=1`. The payload is each pulse as one level byte and its time as a little-endian `u64` of picoseconds, and `bytes` and `hash` are its length and hash.
-- On an `i2c` row, `phases` lists the bus events, space-separated, as `S` a START, `W` and two lowercase hex digits a written byte, `R` the start of a read byte, `A` or `N` the master's ACK or NACK, and `P` a STOP. The row ends where a target acts on its last event. The targets' answer to that event follows it, `+` for an ACK or `-` for a NACK after a written byte, such as `W78+`, and the byte they put on `SDA` in two lowercase hex digits after `R`, such as `R5a`. `lanes` is the sender's `SDA` pin, such as `PC4` or `GPIO8`.
+- On an `i2c` row, `phases` lists the bus events, space-separated, as `S` a START, `W` and two lowercase hex digits a written byte, `R` the start of a read byte, `A` or `N` the master's ACK or NACK, `P` a STOP, and `pins` an `SCL` fall from which the master moves its pins, since the bus lost its supply inside a transfer. The row ends where a target acts on its last event. The targets' answer to that event follows it, `+` for an ACK or `-` for a NACK after a written byte, such as `W78+`, and the byte they put on `SDA` in two lowercase hex digits after `R`, such as `R5a`. `lanes` is the sender's `SDA` pin, such as `PC4` or `GPIO8`.
 - On a `duty` row, `phases` is `<duty>/<2^resolution>@<hz>`, or `released` when the pin stopped carrying the PWM, and `bytes`, `hash` and `lanes` are empty.
 - Every other cell is empty.
 - Rows are in the order records ended, then by sender part name, then in the order each sender sent them.
@@ -491,6 +492,8 @@ An `st7789` or `ili9341` file, `display-<part>.rgb565`, is its whole frame memor
 `packages/engine/scripts/render_st77916.py` plays a replay list into a panel apart from the engine and checks a run's `display.csv`, without `t_ps`, its frame memory file, and the `displays` entry's `registers`, `flags`, `madctl` and `colmod` against it, as [reference.md](reference.md#st77916) says.
 
 `packages/engine/scripts/render_tft.py` plays an `st7789` example's replay and sources into a controller apart from the engine and checks a run's `display.csv` with `t_ps`, its frame memory file, its glass PNG, the `displays` entry and the warnings, as [reference.md](reference.md#st7789) says.
+
+Each `sd_card` adds `card-<part>.blocks`, the blocks the run changed, in order. Each is 516 bytes: the block's number, 4 bytes little-endian, then its 512 bytes. A block the card was still busy with at `end_ps` is not in it.
 
 A netlist with a `ws2812` adds `leds.csv`. The file holds every latch, one row per latch, as ASCII with `\n` line ends. `index.json` has no key for it. A latch is the chain after a low longer than the reset. `packages/engine/tests/circuits/ws2812-replay` latches once, and its file is:
 

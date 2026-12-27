@@ -339,13 +339,16 @@ impl<D: PulseTarget> Pulse<D> {
 
     /// `undo` keeps the device and the line from before this idle. A record that lands later,
     /// and that started during the rest, restores them. An idle inside a record does not: that
-    /// record is the one that made it.
+    /// record is the one that made it. Nor does an idle of a device that samples its supply,
+    /// since the samples it takes after the idle would be lost. Such a device hears a long level
+    /// begin, as [`orbe_model::Pulses::splits`] says, so the idle comes too early for short
+    /// levels alone.
     fn fire(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, undo: bool) {
         if self.idle_at != Some(at) {
             return;
         }
         debug_assert!(matches!(self.line, Line::Rest { .. }), "only a rest idles");
-        let spare = undo.then(|| {
+        let spare = (undo && !D::TRACKS_SUPPLY).then(|| {
             Box::new(Spare {
                 dev: dev.clone(),
                 line: self.line,
@@ -423,8 +426,9 @@ impl<D: PulseTarget> Pulse<D> {
 
     /// The pulses from `start` up to `until`, and a level that starts at `until`, as a landing
     /// there would feed it. A held line leaves rest at `start`, so the train's first level is
-    /// timed from the record, and a train that opens at rest comes to rest with no pulse. A rest
-    /// that passes its idle time idles there, inside the pulse.
+    /// timed from the record, and a train that opens at rest comes to rest with no pulse. A record
+    /// with no levels only says where the line goes, so [`rest`](Self::rest) moves a held line. A
+    /// rest that passes its idle time idles there, inside the pulse.
     fn walk(
         &mut self,
         dev: &mut Hosting<D>,
@@ -445,7 +449,8 @@ impl<D: PulseTarget> Pulse<D> {
         if self.line == Line::Held {
             match pulses.first() {
                 Some(&(level, _)) if level == D::IDLE.level => self.settle(start),
-                _ => self.line = Line::Away { since: start },
+                Some(_) => self.line = Line::Away { since: start },
+                None => {}
             }
         }
         self.levels(dev, env, start, pulses, start, until);

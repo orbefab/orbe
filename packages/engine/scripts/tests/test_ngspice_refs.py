@@ -314,6 +314,17 @@ def test_decks_grid_and_bounce():
         assert case["ok"], case
 
 
+def test_a_reference_keeps_seven_digits_of_what_moves():
+    times = [0.0, 0.0012345678901234, 0.0012345678901239]
+    still = [3.3333333333, 3.3333333334, 3.3333333333]
+    tran = {"t_s": times, "jumps": [123456789012]}
+    values = {"#r1.i": [-1.23456789e-5, 0.0, 1.0], "#net.b": still, "#net.c": []}
+    text = refs.reference_text({"op": {"#net.a": 3.3000000049}, "tran": tran | {"values": values}})
+    values["#r1.i"][0] = -1.234568e-5
+    assert json.loads(text) == {"op": {"#net.a": 3.3}, "tran": tran | {"values": values}}
+    assert refs.reference_text(json.loads(text)) == text
+
+
 def test_regulator_and_operating_point():
     reason = ngspice_requirement(refs)
     assert reason is None, reason
@@ -356,12 +367,16 @@ def engine_grid(refs):
         refs.on_engine_grid({"analysis": {"transient": {"stop_ps": 3, "grid_ps": 2}}, "parts": []}, times, {}, {})
     except SystemExit:
         refused = True
+    dense = {"analysis": {"transient": {"stop_ps": 100, "grid_ps": 1}}}
     ok = (
         refs.POINT_CAP == 3000
-        and not refs.store_on_engine_grid(2745, False)
-        and not refs.store_on_engine_grid(3000, False)
-        and refs.store_on_engine_grid(3001, False)
-        and not refs.store_on_engine_grid(10000, True)
+        and not refs.store_on_engine_grid(dense, 2745, False)
+        and not refs.store_on_engine_grid(dense, 3000, False)
+        and refs.store_on_engine_grid(dense, 3001, False)
+        and not refs.store_on_engine_grid(dense, 10000, True)
+        # The grid of `netlist` has three rows.
+        and not refs.store_on_engine_grid(netlist, 90, False)
+        and refs.store_on_engine_grid(netlist, 91, False)
         and t_s == [0.0, 1e-3, 2e-3]
         and rows["#r1.v"] == [0.0, 0.0, 1.0]
         and spans["#r1.v"] == 3.0

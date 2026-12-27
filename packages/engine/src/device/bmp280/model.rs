@@ -10,6 +10,10 @@
 //! model does not run either. The BME280 is the same there (BST-BME280-DS001-24 §5.4.1, §6.1,
 //! §6.2), with chip id `0x60`.
 //!
+//! A write takes pairs of a register address and its data up to the STOP, and a read steps to the
+//! next register after each byte (BST-BMP280-DS001-26 §5.2.1 with Figure 7 and §5.2.2,
+//! BST-BME280-DS001-24 §6.2.1 with Figure 9 and §6.2.2).
+//!
 //! The trimming words are the BMP280 compensation example's: `dig_T1` 27504, `dig_T2` 26435,
 //! `dig_T3` -1000, `dig_P1` 36477, `dig_P2` -10685, `dig_P3` 3024, `dig_P4` 2855, `dig_P5` 140,
 //! `dig_P6` -7, `dig_P7` 15500, `dig_P8` -14600, `dig_P9` 6000. With those, raw temperature
@@ -284,6 +288,7 @@ impl Sensor for Bme280Sensor {
 pub struct Bosch<S: Sensor> {
     mem: [u8; 256],
     pointer: u8,
+    /// The next byte written is a register address, as the first of each pair is.
     set_pointer: bool,
     /// Oversampling the conversion in progress was started with.
     started_t: u32,
@@ -626,15 +631,15 @@ impl<S: Sensor> I2cTarget for Bosch<S> {
             self.set_pointer = false;
             return Ack::Yes;
         }
-        let reg = self.pointer;
-        self.pointer = self.pointer.wrapping_add(1);
-        match usize::from(reg) {
+        self.set_pointer = true;
+        match usize::from(self.pointer) {
             REG_CTRL => self.write_ctrl(at, byte),
             REG_CONFIG => self.write_config(cx, at, byte),
             REG_CTRL_HUM if S::HUMIDITY => self.write_ctrl_hum(byte),
             // §4.3.2: the power-on-reset procedure. The supplies stay up, so the part stays awake.
             REG_RESET if byte == SOFT_RESET => {
                 *self = Bosch {
+                    set_pointer: true,
                     awake: self.awake,
                     alive: self.alive,
                     ..Bosch::power_on()

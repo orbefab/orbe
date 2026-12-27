@@ -442,8 +442,9 @@ impl Open {
         Ok(data)
     }
 
-    /// Lists, at the end of `data`'s changes, each `rating.supply_low` episode that opened or
-    /// closed since the last listing, as the snapshot shows it now. An episode lists once on the
+    /// Adds to `stepped`'s changes each `rating.supply_low` episode that opened or closed since the
+    /// last listing, as the snapshot shows it now, and puts them all in the order of their times. A
+    /// loose input is found up to 50 ms after the time it names, past changes listed by then. An episode lists once on the
     /// first listing that ends inside it and once more on the one where it closes with a warning.
     /// One that opens and closes between listings lists once. A power cycle that closes before
     /// its first listing never lists, and the snapshot leaves it out too.
@@ -474,6 +475,7 @@ impl Open {
             }
         }
         drop(probe);
+        stepped.changes.sort_by_key(Change::ps);
         self.listed_supply = marks;
         self.listed_gates.extend(gates);
         Ok(())

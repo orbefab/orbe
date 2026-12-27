@@ -50,7 +50,7 @@ fn start(kind: &str) -> Option<Start> {
             Start::Watches(&[bmp280::model::WATCH_VDD_MIN, bmp280::model::WATCH_VDDIO_MIN])
         }
         "dht22" => Start::Gate(&[dht22::model::WATCH_SUPPLY]),
-        "ds18b20" | "hc_sr04" => Start::Gate(&[]),
+        "ds18b20" | "hc_sr04" | "sd_card" => Start::Gate(&[]),
         "hc595" => Start::Gate(&[hc595::model::WATCH_SUPPLY]),
         "hc_sr501" => Start::Gate(&[hc_sr501::model::WATCH_SUPPLY]),
         "hd44780" => Start::Gate(&[hd44780::model::WATCH_VDD]),
@@ -65,9 +65,10 @@ fn start(kind: &str) -> Option<Start> {
         "st7789" | "ili9341" | "gc9a01" => Start::Watches(&[tft::model::WATCH_VCC]),
         "ws2812" => Start::Gate(&[ws2812::model::WATCH_SUPPLY]),
         "cst816" | "st77916" | "quadrature_encoder" | "detent_knob" => Start::Always,
-        "analog_temp_sensor" | "capacitor" | "contact" | "dc_motor" | "diode" | "inductor"
-        | "led" | "linear_regulator" | "nmos" | "npn" | "op_amp" | "pmos" | "pnp"
-        | "potentiometer" | "relay" | "resistor" | "switch" | "voltage_source" | "zener" => {
+        "analog_temp_sensor" | "capacitor" | "changeover_switch" | "contact" | "dc_motor"
+        | "diode" | "inductor" | "led" | "linear_regulator" | "nmos" | "npn" | "op_amp"
+        | "pmos" | "pnp" | "potentiometer" | "relay" | "resistor" | "switch" | "voltage_source"
+        | "zener" => {
             return None;
         }
         _ => panic!("say how a {kind} starts"),

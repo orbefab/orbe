@@ -109,6 +109,9 @@ MOS_CAPS = (
 # A chip deck caps ngspice's step at stop/400000 and linearizes the waveform onto stop/2000.
 CHIP_TMAX = 400_000
 CHIP_GRID = 2_000
+# The significant digits a reference keeps of a voltage, a current or a power, as `shortened` says.
+# The tests compare within 1e-3, and more digits than this only make the files bigger.
+DIGITS = 7
 # The engine's conductance from every net to ground.
 ENGINE_GMIN = 1e-12
 # k*T/q at 298.15 K, the same product as Junction::VT.
@@ -123,6 +126,8 @@ KNOT_CAP = 100_000
 # each column's span over ngspice's own points. The largest dense reference is
 # the nmos-pulse fixture at 2745 points. docs/engine/reference.md names this number.
 POINT_CAP = 3000
+# So does one with more saved points than this for each row of the engine's grid.
+POINTS_PER_ROW = 30
 # A fixture with this file keeps the collector peak, the minimum and the release.
 # `p-relay-npn-bare` is the one that has it. The text is `ngspice.json`'s `rows_skipped`.
 ROWS_SKIPPED_FILE = "rows-skipped"
@@ -181,6 +186,10 @@ class RegulatorGround:
     """The ground-current ammeter of a linear regulator, paired with `RegulatorPass`."""
 
     ref: str
+
+
+class RegulatorBack(RegulatorGround):
+    """The ammeter of a linear regulator's reverse diode, from `out` to `in`."""
 
 
 def main(argv):
@@ -486,8 +495,32 @@ def bare_files(example, netlist, netlist_bytes, version):
             "i": summary["i"],
         },
     }
-    text = json.dumps(reference, indent=2, sort_keys=True) + "\n"
-    return {"deck.cir": deck, "ngspice.json": text}
+    return {"deck.cir": deck, "ngspice.json": reference_text(reference)}
+
+
+def reference_text(reference):
+    """The text of `ngspice.json`, whose voltages, currents and powers have `DIGITS` digits."""
+    return json.dumps(shortened(reference), indent=2, sort_keys=True) + "\n"
+
+
+def shortened(value):
+    """`value` with each float to `DIGITS` significant digits, but for two kinds that keep all of
+    theirs. ngspice's own points can sit less than a picosecond apart, so a time does. The tests
+    compare a series within a share of its span, so one that hardly moves does too."""
+    if isinstance(value, float):
+        return float(f"{value:.{DIGITS}g}")
+    if isinstance(value, list):
+        return value if stands_still(value) else [shortened(item) for item in value]
+    if isinstance(value, dict):
+        return {key: item if key == "t_s" else shortened(item) for key, item in value.items()}
+    return value
+
+
+def stands_still(series):
+    """Whether `series` is numbers that move by less than a thousandth of the largest."""
+    if not series or not all(isinstance(item, float) for item in series):
+        return False
+    return max(series) - min(series) < 1e-3 * max(map(abs, series))
 
 
 def generate(example, version):
@@ -510,6 +543,7 @@ def generate(example, version):
     gate = {}
     passed = {}
     grounded = {}
+    back = {}
     for variable, column in vectors.items():
         if transient and variable == "time":
             continue
@@ -526,20 +560,23 @@ def generate(example, version):
             gate[ref.ref] = column
         elif isinstance(ref, RegulatorPass):
             passed[ref.ref] = column
+        elif isinstance(ref, RegulatorBack):
+            back[ref.ref] = column
         elif isinstance(ref, RegulatorGround):
             grounded[ref.ref] = column
         else:
             values[ref] = column
     for stem, column in passed.items():
         ground = grounded[stem]
-        values[f"{stem}.iout"] = [-value for value in column]
-        values[f"{stem}.iin"] = [p + g for p, g in zip(column, ground, strict=True)]
+        diode = back.get(stem, [0.0] * len(column))
+        values[f"{stem}.iout"] = [d - p for p, d in zip(column, diode, strict=True)]
+        values[f"{stem}.iin"] = [p + g - d for p, g, d in zip(column, ground, diode, strict=True)]
     if transient:
         count = len(vectors["time"])
         values[f"#net.{netlist['ground']}"] = [0.0] * count
         part_voltages(example.name, netlist, values, count)
         times, spans = vectors["time"], None
-        if store_on_engine_grid(count, bool(chips)):
+        if store_on_engine_grid(netlist, count, bool(chips)):
             spans = dense_spans(netlist, values, gate)
             times, values, gate = on_engine_grid(netlist, times, values, gate)
     reference = {
@@ -577,8 +614,7 @@ def generate(example, version):
             reference["tran"]["logic"] = logic
     else:
         reference["op"] = op_point(netlist, values)
-    text = json.dumps(reference, indent=2, sort_keys=True) + "\n"
-    return {"deck.cir": deck, "ngspice.json": text}
+    return {"deck.cir": deck, "ngspice.json": reference_text(reference)}
 
 
 def has_inductor(netlist):
@@ -829,9 +865,11 @@ def translate_shape(title, netlist):
     coils = transient and has_inductor(netlist)
     zeners = any(p.get("kind") == "zener" for p in parts)
     regulators = any(p.get("kind") == "linear_regulator" for p in parts)
-    junctions = any(p.get("kind") in ("diode", "led", "zener") for p in parts)
+    limits = any(p.get("current_limit") is not None for p in parts if p.get("kind") == "voltage_source")
+    junctions = any(p.get("kind") in ("diode", "led", "zener") or p.get("reverse_diode") for p in parts)
     cap_esrs = any(p.get("kind") == "capacitor" and p.get("series_resistance") is not None for p in parts)
-    vs_rs = any(p.get("kind") == "voltage_source" and p.get("series_resistance") is not None for p in parts)
+    vs_inner = ("series_resistance", "current_limit", "limit_capacitance", "output_capacitor")
+    vs_rs = any(p.get("kind") == "voltage_source" and any(p.get(k) is not None for k in vs_inner) for p in parts)
     if (transistors or has_inductor(netlist) or zeners or regulators) and any(
         n.lower().startswith("x_") for n in names
     ):
@@ -841,7 +879,7 @@ def translate_shape(title, netlist):
     if cap_esrs and any(n.lower().startswith("x_") for n in names):
         raise Skip("a capacitor with series_resistance reserves names starting with x_")
     if vs_rs and any(n.lower().startswith("x_") for n in names):
-        raise Skip("a voltage_source with series_resistance reserves names starting with x_")
+        raise Skip("a voltage_source with a part inside reserves names starting with x_")
 
     def node(net):
         return "0" if net == ground else net.lower()
@@ -851,10 +889,12 @@ def translate_shape(title, netlist):
         f"* {title}: generated by packages/engine/scripts/ngspice_refs.py from netlist.json. Do not edit.",
         f".options {deck_options(netlist)}",
     ]
+    if regulators or limits:
+        lines.append(".func sp(x) {ln(1+exp(-abs(x))) + (x>0 ? x : 0)}")
     if regulators:
         lines += [
-            ".func sp(x) {ln(1+exp(-abs(x))) + (x>0 ? x : 0)}",
             ".func smin(a,b) {a - 1e-3*sp((a-b)/1e-3)}",
+            ".func un(x) {x<=0 ? 0 : (x<1 ? x*x*x*(1-x/2) : x-0.5)}",
             ".func h(x) {x<=0 ? 0 : (x>=1 ? 1 : x*x*(3-2*x))}",
         ]
     saves = []
@@ -885,7 +925,36 @@ def translate_shape(title, netlist):
             lines.append(f"r{name}_a {a} {wiper} {position * ohms!r}")
             lines.append(f"r{name}_b {wiper} {b} {(1.0 - position) * ohms!r}")
         elif kind == "voltage_source":
-            if part.get("series_resistance") is not None:
+            if (bulk := part.get("output_capacitor")) is not None:
+                p_node, n_node = (node(net) for net in pin_list)
+                lines.append(f"rx_{name}_c {p_node} x_{name}_c {number(bulk['series_resistance'])}")
+                lines.append(f"cx_{name}_c x_{name}_c {n_node} {number(bulk['capacitance'])}")
+                mapping[f"v(x_{name}_c)"] = None
+            if (limit := part.get("current_limit")) is not None:
+                # v is an ammeter in front of the source, whose voltage falls past the limit.
+                if part.get("series_resistance") is not None or "kind" in part["voltage"]:
+                    raise Skip("a voltage_source with current_limit has a fixed voltage and no series_resistance")
+                p_node, n_node = (node(net) for net in pin_list)
+                amps = number(limit)
+                lines.append(f"v{name} {p_node} x_{name} dc 0")
+                if (lag := part.get("limit_capacitance")) is None:
+                    over = f"sp((-i(v{name})-{amps})/(1e-3*{amps}))"
+                    lines.append(f"bx_{name} x_{name} {n_node} v = {number(part['voltage'])}-0.5*{over}")
+                else:
+                    # x_u holds the volts the limit takes away, over ground, where ngspice rounds
+                    # them finely. The source's current fills the capacitor there beside the limit.
+                    over = f"sp((i(vx_{name}_l)-{amps})/(1e-3*{amps}))"
+                    lines.append(f"bx_{name} x_{name} {n_node} v = {number(part['voltage'])}-v(x_{name}_u)")
+                    lines.append(f"fx_{name}_u x_{name}_u 0 v{name} 1")
+                    # 1 uohm in series, under 2 uV here, or ngspice finds no step at a jump.
+                    lines.append(f"rx_{name}_u x_{name}_u x_{name}_u_c 1e-6")
+                    lines.append(f"cx_{name}_u x_{name}_u_c 0 {number(lag)}")
+                    lines.append(f"vx_{name}_l x_{name}_u x_{name}_l dc 0")
+                    lines.append(f"bx_{name}_l x_{name}_l 0 v = 0.5*{over}")
+                    mapping |= {f"v(x_{name}_{node})": None for node in ("u", "u_c", "l")}
+                    mapping |= {f"i(vx_{name}_l)": None, f"i(bx_{name}_l)": None}
+                mapping |= {f"v(x_{name})": None, f"i(bx_{name})": None}
+            elif part.get("series_resistance") is not None:
                 p_node, n_node = (node(net) for net in pin_list)
                 inner = f"x_{name}"
                 lines.append(f"rx_{name}_s {p_node} {inner} {number(part['series_resistance'])}")
@@ -937,6 +1006,10 @@ def translate_shape(title, netlist):
             mapping[f"i(bx_{name}_g)"] = None
             mapping[f"i(fx_{name})"] = None
             saves += [f"i(vx_{name})", f"i(vx_{name}_g)"]
+            if part.get("reverse_diode") is not None:
+                mapping[f"i(vx_{name}_r)"] = RegulatorBack(stem)
+                mapping[f"v(x_{name}_r)"] = None
+                saves.append(f"i(vx_{name}_r)")
         elif kind in ("diode", "led"):
             lines.append(f"d{name} {pins} dmod_{name}")
             params = (
@@ -1278,13 +1351,14 @@ def regulator_lines(name, part, node):
     vi = f"v({inn},{gnd})"
     regulating = f"({vnom!r}+{k!r}*({vi}-{vnom!r})-{ro!r}*{current})"
     raw = f"({vi}-{vdo!r}-{rdo!r}*{current})"
-    dropout = f"(-0.25*{current}+1e-3*sp(({raw}+0.25*{current})/1e-3))"
+    floor = f"(-1e-3*un(-({vi})/1e-3)-0.25*{current})"
+    dropout = f"({floor}+1e-3*sp(({raw}-{floor})/1e-3))"
     law = (
         f"smin({regulating}, {dropout})"
         f" - {rlim!r}*{knee!r}*sp(({current}-{ilim!r})/{knee!r})"
         f" + {1e9!r}*{1e-12!r}*sp(-{current}/{1e-12!r})"
     )
-    return [
+    lines = [
         f"bx_{name}_v x_{name} {gnd} v = {law}",
         f"vx_{name} x_{name} {out} dc 0",
         f"fx_{name} {inn} {gnd} vx_{name} 1",
@@ -1294,6 +1368,17 @@ def regulator_lines(name, part, node):
         ),
         f"vx_{name}_g {inn} x_{name}_g dc 0",
     ]
+    if (diode := part.get("reverse_diode")) is not None:
+        params = " ".join(
+            f"{key}={number(diode[field])}"
+            for key, field in (("is", "saturation_current"), ("n", "emission_coefficient"), ("rs", "series_resistance"))
+        )
+        lines += [
+            f"vx_{name}_r {out} x_{name}_r dc 0",
+            f"dx_{name}_r x_{name}_r {inn} dmodr_{name}",
+            f".model dmodr_{name} d ({params})",
+        ]
+    return lines
 
 
 def zener_breakdown(part):
@@ -1426,9 +1511,11 @@ def jumps(wave):
         rise += period
 
 
-def store_on_engine_grid(point_count, chips):
+def store_on_engine_grid(netlist, point_count, chips):
     """A chip already linearizes in the deck. A short run keeps ngspice's points."""
-    return not chips and point_count > POINT_CAP
+    tran = netlist["analysis"]["transient"]
+    rows = tran["stop_ps"] // tran["grid_ps"] + 1
+    return not chips and point_count > min(POINT_CAP, POINTS_PER_ROW * rows)
 
 
 def on_engine_grid(netlist, times, values, gate):

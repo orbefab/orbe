@@ -64,7 +64,8 @@ function dot(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-function corners(box: Box): Vec3[] {
+/** The eight corners of a box. */
+export function corners(box: Box): Vec3[] {
   const points: Vec3[] = [];
   for (const x of [box.min[0], box.max[0]]) {
     for (const y of [box.min[1], box.max[1]]) {
@@ -81,8 +82,8 @@ export function tiltedOffset(): Vec3 {
   return [horizontal * Math.sin(AZIMUTH), CAMERA_DISTANCE_MM * Math.cos(TILT), horizontal * Math.cos(AZIMUTH)];
 }
 
-/** The width and height of the picture the scene may fill. */
-function usable({ width, height }: Viewport): Viewport {
+/** The width and height of the picture the scene may fill. The site's `placed` says the same in CSS. */
+export function usable({ width, height }: Viewport): Viewport {
   return {
     width: Math.max(width - 2 * FRAME_INSET_PX, Math.min(width, PHONE_PX) * PHONE_SPAN),
     height: Math.max(height - 2 * FRAME_INSET_PX, height / 2),

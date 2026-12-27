@@ -17,14 +17,14 @@ pub const SKILLS: &[Skill] = &[
     },
     Skill {
         name: "arduino",
-        about: "Load for Nano or Uno firmware, or its chip's warnings.",
-        boards: &["nano-board", "uno-board"],
+        about: "Load for Nano, Uno or Pro Mini firmware, or its chip's warnings.",
+        boards: &["nano-board", "pro-mini-board", "uno-board"],
         text: include_str!("../skills/arduino.md"),
     },
     Skill {
         name: "esp32",
-        about: "Load for ESP32-S3 firmware on an esp32s3-devkitc-1 or a jc3636k718, or the chip's errors.",
-        boards: &["esp32s3-devkitc-1", "jc3636k718"],
+        about: "Load for ESP32-S3 firmware on an ESP32-S3 board such as esp32s3-devkitc-1, or the chip's errors.",
+        boards: &["esp32s3-devkitc-1", "esp32s3-n16r8-board", "jc3636k718"],
         text: include_str!("../skills/esp32.md"),
     },
     Skill {
@@ -472,14 +472,21 @@ mod tests {
     #[test]
     fn each_board_card_names_every_pin_its_board_leaves_unsimulated() {
         let parts = repo_parts();
-        for id in ["nano-board", "uno-board", "esp32s3-devkitc-1", "jc3636k718"] {
+        for id in [
+            "nano-board",
+            "pro-mini-board",
+            "uno-board",
+            "esp32s3-devkitc-1",
+            "esp32s3-n16r8-board",
+            "jc3636k718",
+        ] {
             let view = drawn(id);
             let pins: Vec<_> = view
                 .not_simulated
                 .iter()
                 .filter(|pin| pin.r#ref.chars().filter(|c| *c == '.').count() == 1)
                 .collect();
-            if id == "nano-board" || id == "jc3636k718" {
+            if ["nano-board", "pro-mini-board", "jc3636k718"].contains(&id) {
                 assert!(pins.is_empty(), "{id} still leaves a pin out: {pins:?}");
             } else {
                 assert!(!pins.is_empty(), "{id} reports no unsimulated pin");
