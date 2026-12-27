@@ -1,0 +1,23 @@
+// focuser
+// Written by `orbe board read` as a first draft. Check each part, add the supply and the firmware.
+{
+  "format": 4,
+  "parts": {
+    "pcb": { "type": "./boards/focuser" },
+    "A1": { "type": "nano-board", "firmware": "build/focuser.hex" }, // Arduino Nano on Arduino_Nano
+    "U1": { "type": "./own/uln2003" }, // ULN2003 on DIP-16_W7.62mm
+    "J1": { "type": "pin-header-1x5" }, // JST-XH Stepper Motor on JST_XH_B5B-XH-A_1x05_P2.50mm_Vertical
+    "usb": { "type": "usb-cable-mini-b" },
+    "C1": { "type": "capacitor-electrolytic-radial", "capacitance": "10u" }, // 10 µF on CP_Radial_D4.0mm_P2.00mm
+  },
+  "layout": {
+    "pcb": { "at": [0, 0, 5] },
+    "A1": { "on": { "D1": "pcb.A1_1", "D13": "pcb.A1_16" } },
+    "usb": { "mate": "A1.usb" },
+    "U1": { "on": "pcb.U1" },
+    "J1": { "on": "pcb.J1" },
+    "C1": { "on": "pcb.C1" },
+  },
+  "ground": "pcb.A1_4",
+  "wires": [],
+}

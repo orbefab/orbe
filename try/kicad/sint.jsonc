@@ -1,0 +1,54 @@
+// sint
+// Written by `orbe board read` as a first draft. Check each part, add the supply and the firmware.
+{
+  "format": 4,
+  "parts": {
+    "pcb": { "type": "./boards/sint" },
+    // J7: Duplicate Right on PinSocket_1x15_P2.54mm_Vertical. orbe knows no part for it.
+    // J6: MERGER on PinSocket_1x02_P2.54mm_Vertical. orbe knows no part for it.
+    // J5: SERIAL on PinSocket_1x04_P2.54mm_Vertical. orbe knows no part for it.
+    // J4: AUDIO on PinSocket_1x02_P2.54mm_Vertical. orbe knows no part for it.
+    // J3: Duplicate LEFT on PinSocket_1x15_P2.54mm_Vertical. orbe knows no part for it.
+    // J1: JOYSTICK on PinSocket_1x05_P2.54mm_Vertical. orbe knows no part for it.
+    "SW12": { "type": "tactile-switch-6mm" }, // INSTRUMENT- on SW_PUSH_6mm_H7.3mm
+    "SW11": { "type": "tactile-switch-6mm" }, // INSTRUMENT+ on SW_PUSH_6mm_H7.3mm
+    "SW10": { "type": "tactile-switch-6mm" }, // TRANSPOSE- on SW_PUSH_6mm_H7.3mm
+    "SW9": { "type": "tactile-switch-6mm" }, // TRANSPOSE+ on SW_PUSH_6mm_H7.3mm
+    "SW8": { "type": "tactile-switch-6mm" }, // KEY8 on SW_PUSH_6mm_H7.3mm
+    "SW7": { "type": "tactile-switch-6mm" }, // KEY7 on SW_PUSH_6mm_H7.3mm
+    "SW6": { "type": "tactile-switch-6mm" }, // KEY6 on SW_PUSH_6mm_H7.3mm
+    "SW5": { "type": "tactile-switch-6mm" }, // KEY5 on SW_PUSH_6mm_H7.3mm
+    "SW4": { "type": "tactile-switch-6mm" }, // KEY4 on SW_PUSH_6mm_H7.3mm
+    "SW3": { "type": "tactile-switch-6mm" }, // KEY3 on SW_PUSH_6mm_H7.3mm
+    "SW2": { "type": "tactile-switch-6mm" }, // KEY2 on SW_PUSH_6mm_H7.3mm
+    "SW1": { "type": "tactile-switch-6mm" }, // KEY1 on SW_PUSH_6mm_H7.3mm
+    "oled": { "type": "oled-ssd1306-128x64" },
+    "joy": { "type": "joystick-ky023" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "A1": { "type": "nano-board", "firmware": "build/s1nT.ino.hex" }, // NaN0 on Arduino_Nano
+  },
+  "layout": {
+    "pcb": { "at": [0, 0, 5] },
+    "SW12": { "on": { "a": "pcb.SW12_1", "b": "pcb.SW12_2" } },
+    "SW11": { "on": { "a": "pcb.SW11_1", "b": "pcb.SW11_2" } },
+    "SW10": { "on": { "a": "pcb.SW10_1", "b": "pcb.SW10_2" } },
+    "SW9": { "on": { "a": "pcb.SW9_1", "b": "pcb.SW9_2" } },
+    "SW8": { "on": { "a": "pcb.SW8_1", "b": "pcb.SW8_2" } },
+    "SW7": { "on": { "a": "pcb.SW7_1", "b": "pcb.SW7_2" } },
+    "SW6": { "on": { "a": "pcb.SW6_1", "b": "pcb.SW6_2" } },
+    "SW5": { "on": { "a": "pcb.SW5_1", "b": "pcb.SW5_2" } },
+    "SW4": { "on": { "a": "pcb.SW4_1", "b": "pcb.SW4_2" } },
+    "SW3": { "on": { "a": "pcb.SW3_1", "b": "pcb.SW3_2" } },
+    "SW2": { "on": { "a": "pcb.SW2_1", "b": "pcb.SW2_2" } },
+    "SW1": { "on": { "a": "pcb.SW1_1", "b": "pcb.SW1_2" } },
+    "oled": { "on": { "GND": "pcb.J2_4", "SDA": "pcb.J2_1" } },
+    "joy": { "at": [110, 0, 0] },
+    "usb": { "mate": "A1.usb" },
+    "A1": { "on": { "D1": "pcb.A1_1", "D13": "pcb.A1_16" } },
+  },
+  "ground": "pcb.J7_12",
+  "wires": [
+    ["joy.GND", "pcb.J1_5", { "color": "#161616" }], ["joy.VCC", "pcb.J1_4", { "color": "#d12b2b" }],
+    ["joy.VRX", "pcb.J1_3"], ["joy.VRY", "pcb.J1_2"], ["joy.SW", "pcb.J1_1"],
+  ],
+}

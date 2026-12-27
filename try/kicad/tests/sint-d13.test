@@ -1,0 +1,12 @@
+# As published, INSTRUMENT+ sits on D13. The Nano's own LED holds that pin low against the chip's
+# pull-up, so the sketch never sees the key.
+open sint.jsonc
+step 1s
+expect @A1.D13 < 1.5V
+press @SW11
+step 100ms
+release @SW11
+step 300ms
+expect serial not contains "INSTRUMENT +"
+expect warning rating.voltage @oled.display.VDD
+expect warning rating.voltage @oled.display.RES

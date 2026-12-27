@@ -1,0 +1,63 @@
+// s3dev
+// Written by `orbe board read` as a first draft. Check each part, add the supply and the firmware.
+{
+  "format": 4,
+  "parts": {
+    "pcb": { "type": "./boards/s3dev" },
+    "C5": { "type": "capacitor-0603", "capacitance": "100u" }, // 100uF on C_1206_3216Metric, drawn as a 0603
+    "D1": { "type": "led-0603", "color": "green" }, // LED on LED_0603_1608Metric
+    "C8": { "type": "capacitor-0603", "capacitance": "0.1u" }, // 0.1uF on C_1206_3216Metric, drawn as a 0603
+    "C10": { "type": "capacitor-0603", "capacitance": "0.1u" }, // 0.1uF on C_1206_3216Metric, drawn as a 0603
+    "U2": { "type": "sgm2212-sot223" }, // AMS1117-3.3 on SOT-223-3_TabPin2
+    "R5": { "type": "resistor-0603", "resistance": "5.1k" }, // 5k1 on R_0805_2012Metric, drawn and rated as a 0603
+    "C9": { "type": "capacitor-0603", "capacitance": "1u" }, // 1uF on C_1206_3216Metric, drawn as a 0603
+    "Q1": { "type": "npn-l8050-sot23" }, // MMBT2222A on SOT-23
+    // J3: Conn_01x20_Pin on PinHeader_1x20_P1.00mm_Vertical. orbe knows no part for it.
+    "Q2": { "type": "npn-l8050-sot23" }, // MMBT2222A on SOT-23
+    "C2": { "type": "capacitor-0603", "capacitance": "22u" }, // 22uF on C_1206_3216Metric, drawn as a 0603
+    // U3: SRV05-4 on SOT-23-6. orbe knows no part for it.
+    "R4": { "type": "resistor-0603", "resistance": "5.1k" }, // 5k1 on R_0805_2012Metric, drawn and rated as a 0603
+    "SW3": { "type": "tactile-switch-smd", "accept": [{ "warning": "scene.footprint", "pin": "a", "why": "a stand-in: the board takes an Alps SKRK" }] }, // SW_Push on SW_Push_SPST_NO_Alps_SKRK
+    "R8": { "type": "resistor-0603", "resistance": "10k" }, // 10k on R_0805_2012Metric, drawn and rated as a 0603
+    "U4": { "type": "./own/cp2102n-bus" }, // CP2102N-Axx-xQFN28 on QFN-28-1EP_5x5mm_P0.5mm_EP3.35x3.35mm
+    // J1: USB_C_Receptacle_USB2.0_16P on USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal. orbe knows no part for it.
+    "R10": { "type": "resistor-0603", "resistance": "1k" }, // 1K on R_0805_2012Metric, drawn and rated as a 0603
+    "R9": { "type": "resistor-0603", "resistance": "10k" }, // 10K on R_0805_2012Metric, drawn and rated as a 0603
+    // J2: Conn_01x20_Pin on PinHeader_1x20_P1.00mm_Vertical. orbe knows no part for it.
+    "pc": { "type": "usb-host-5v" }, // stands for the USB-C socket and its cable
+    "U1": { "type": "esp32s3-wroom-1-n16r8", "accept": [{ "warning": "scene.footprint", "pin": "GND", "why": "the middle of the big pad" }], "app": "build/blink.ino.bin", "partitions": "build/blink.ino.partitions.bin" }, // ESP32-S3-WROOM-1 on ESP32-S3-WROOM-1, with the firmware still to build
+    "SW2": { "type": "tactile-switch-smd", "accept": [{ "warning": "scene.footprint", "pin": "a", "why": "a stand-in: the board takes an Alps SKRK" }] }, // SW_Push on SW_Push_SPST_NO_Alps_SKRK
+    "C3": { "type": "capacitor-0603", "capacitance": "10u" }, // 10uF on C_1206_3216Metric, drawn as a 0603
+    "R3": { "type": "resistor-0603", "resistance": "100" }, // 100R on R_0805_2012Metric, drawn and rated as a 0603
+    "R7": { "type": "resistor-0603", "resistance": "10k" }, // 10k on R_0805_2012Metric, drawn and rated as a 0603
+    "R6": { "type": "resistor-0603", "resistance": "4.7k" }, // 4K7 on R_0805_2012Metric, drawn and rated as a 0603
+    "C4": { "type": "capacitor-0603", "capacitance": "22u" }, // 22uF on C_1206_3216Metric, drawn as a 0603
+    "C11": { "type": "capacitor-0603", "capacitance": "1u" }, // 1uF on C_1206_3216Metric, drawn as a 0603
+  },
+  "layout": {
+    "pcb": { "at": [0, 0, 5] },
+    "C5": { "on": "pcb.C5" },
+    "D1": { "on": { "cathode": "pcb.D1_1", "anode": "pcb.D1_2" } },
+    "C8": { "on": "pcb.C8" },
+    "C10": { "on": "pcb.C10" },
+    "R5": { "on": "pcb.R5" },
+    "C9": { "on": "pcb.C9" },
+    "C2": { "on": "pcb.C2" },
+    "R4": { "on": "pcb.R4" },
+    "R8": { "on": "pcb.R8" },
+    "R10": { "on": "pcb.R10" },
+    "R9": { "on": "pcb.R9" },
+    "U1": { "on": "pcb.U1" },
+    "C3": { "on": "pcb.C3" },
+    "R3": { "on": "pcb.R3" },
+    "R7": { "on": "pcb.R7" },
+    "R6": { "on": "pcb.R6" },
+    "C4": { "on": "pcb.C4" },
+    "C11": { "on": "pcb.C11" },
+    "pc": { "at": [-45, 0, 0] },
+    "U2": { "on": "pcb.U2" }, "U4": { "on": "pcb.U4" }, "Q1": { "on": "pcb.Q1" }, "Q2": { "on": "pcb.Q2" },
+    "SW2": { "on": { "a": "pcb.SW2_1", "b": "pcb.SW2_2" } }, "SW3": { "on": { "a": "pcb.SW3_1", "b": "pcb.SW3_2" } },
+  },
+  "ground": "pcb.C5_2",
+  "wires": [["pc.VBUS", "pcb.J1_A4"], ["pc.GND", "pcb.J1_A1"]],
+}

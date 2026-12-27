@@ -1,0 +1,22 @@
+# The synth starts, each kind of key does what its silkscreen says, and each key prints its note.
+open sint.jsonc
+step 1s
+expect @oled.display.screen lit
+expect serial contains "SEQ SIN"
+press @SW1
+step 200ms
+expect serial contains "NOTE ON"
+release @SW1
+step 100ms
+press @SW9
+step 100ms
+release @SW9
+step 300ms
+expect serial contains "TRANPOSE +"
+press @SW12
+step 100ms
+expect @A1.A0 low
+release @SW12
+step 100ms
+expect warning rating.voltage @oled.display.VDD
+expect warning rating.voltage @oled.display.RES

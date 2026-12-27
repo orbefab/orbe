@@ -1,0 +1,4 @@
+# The focuser answers and moves, with the driver chip and the motor plug left off.
+open focuser.jsonc
+step 300ms
+expect @A1.5V > 4.5V

@@ -1,0 +1,12 @@
+# The board starts from 5 V, its LED blinks and BOOT is read.
+open s3dev.jsonc
+step 700ms
+expect @U2.OUT > 3.2V
+expect @U2.OUT < 3.4V
+expect serial contains "hello"
+step --until @D1 dim --timeout 300ms
+step --until @D1 off --timeout 300ms
+press @SW2
+step 300ms
+expect @D1 dim
+expect no diagnostics
