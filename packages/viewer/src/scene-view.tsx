@@ -1120,10 +1120,20 @@ export function SceneView({
     // The things on the lines throw their shadow too, as far as a hand mostly takes them.
     return [...built.boxes, ...room.reaches.flatMap(({ from, along, rest, end }) => [from.clone().addScaledVector(along, Math.min(end, 120)), rest].map(({ x, y, z }): Box => ({ min: [x - 24, Math.max(all.min[1], y - 20), z - 24], max: [x + 24, y + 24, z + 24] })))];
   }, [built, room]);
+  /** What the lamp covers: a thing held high throws its shadow far to the side. */
+  const lampBoxes = useMemo(() => {
+    if (room.things === null || room.tilts.length > 0) return covered;
+    const floor = union(built.boxes).min[1];
+    const [x, y, z] = on.key.from;
+    return covered.map(({ min, max }): Box => {
+      const by = (max[1] - floor) / Math.max(y, 0.2);
+      return { min: [min[0] - Math.max(0, x * by), min[1], min[2] - Math.max(0, z * by)], max: [max[0] - Math.min(0, x * by), max[1], max[2] - Math.min(0, z * by)] };
+    });
+  }, [built, covered, on, room]);
   return (
     <>
       {look.tier === "full" || !look.traits.has("light") ? <StageRoom /> : null}
-      {look.traits.has("light") ? <LookLight boxes={covered} built={built} look={look} on={on} relief={relief} /> : <StageLights background={colours.background} boxes={covered} />}
+      {look.traits.has("light") ? <LookLight boxes={lampBoxes} built={built} look={look} on={on} relief={relief} /> : <StageLights background={colours.background} boxes={covered} />}
       {!look.traits.has("light") && look.traits.has("contact") ? <ReliefOnly boxes={covered} built={built} relief={relief} /> : null}
       <RoomRunner frame={frame} room={room} send={send} />
       <Daylight grab={(event) => grabThing(event, takeSun)} hovering={(event) => overThing(event, LIGHT, "Move the sun")} room={room} />

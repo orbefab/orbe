@@ -167,8 +167,10 @@ export class ThingSet {
       const is = frame[input.from]?.[input.channel];
       const value = thing.whileMoving ? Number(this.isMoving(ref, now)) : thing.value(each.want);
       if (each.touched) {
+        // What the session has already needs no word: it refuses to let go of a button nobody presses.
+        if (each.sent === undefined && is === value) each.sent = value;
         if (each.sent === value) {
-          if (held !== ref && now - each.sentAt > 400 && !(thing.whileMoving && value === 1)) each.touched = false;
+          if (held !== ref && now - each.sentAt > 400 && !(thing.whileMoving && value === 1)) Object.assign(each, { touched: false, sent: undefined });
         } else if (!each.busy && now - each.sentAt >= SEND_MS) {
           Object.assign(each, { busy: true, sent: value, sentAt: now });
           void send(input.command(value)).then((reply) => {
