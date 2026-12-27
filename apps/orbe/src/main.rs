@@ -340,7 +340,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
         ],
     ),
     ("Check it", &["check", "test", "expect"]),
-    ("Build it", &["sheet", "render", "draw", "pack"]),
+    ("Build it", &["sheet", "render", "draw", "pack", "board"]),
     ("For the agent", &["skills", "log"]),
 ];
 
