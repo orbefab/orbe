@@ -224,9 +224,9 @@ impl Kind for DcMotor {
     fn unknowns(&self) -> Unknowns {
         Unknowns {
             internal_nodes: 3,
-            bare_internal: false,
             branches: 3,
             junctions: 1,
+            ..Unknowns::default()
         }
     }
     fn charges(&self) -> Vec<OwnedCapacitor> {
