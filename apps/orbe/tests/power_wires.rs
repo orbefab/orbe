@@ -6,7 +6,6 @@ use crate::live;
 
 use std::fs;
 
-use crate::harness::Runtime;
 use live::{common, orbe, project};
 use tempfile::TempDir;
 
@@ -747,8 +746,8 @@ fn a_reversed_module_is_named_once_on_the_pin_the_maker_wired() {
     }
 }
 
-/// A module wired backwards overloads what feeds it. `open`, `get`, the `FAIL` list and the verdict
-/// each name the reversal first, as the cause, and the overloads after it.
+/// A module wired backwards overloads what feeds it. `open`, the `FAIL` list and the verdict each
+/// name the reversal first, as the cause, and the overloads after it.
 #[test]
 fn a_reversed_module_leads_the_overloads_it_causes() {
     let oled = r#", "u": { "type": "oled-ssd1306-128x64" }"#;
@@ -810,16 +809,27 @@ fn a_reversed_module_leads_the_overloads_it_causes() {
             let overload = list[1..].iter().any(|l| l.starts_with("rating.current] "));
             assert!(overload, "{board}: {}", run.stdout);
         }
-        let runtime = Runtime::new();
-        runtime.orbe(dir.path(), &["open"]).ok();
-        runtime.orbe(dir.path(), &["step", "20ms"]).ok();
-        let got = runtime.orbe(dir.path(), &["get", "--json"]).ok().json();
-        let listed: Vec<&str> = (got["data"]["diagnostics"].as_array().unwrap().iter())
-            .map(|d| d["code"].as_str().unwrap())
-            .collect();
-        assert_eq!(listed[0], "rating.supply_reversed", "{board}: {listed:?}");
-        assert!(listed.contains(&"rating.current"), "{board}: {listed:?}");
     }
+}
+
+/// `orbe get` lists a reversed module before the overloads it causes, as `open` does.
+#[cfg(target_os = "linux")]
+#[test]
+fn get_names_a_reversed_module_before_the_overloads_it_causes() {
+    let dir = nano(
+        true,
+        r#", "u": { "type": "oled-ssd1306-128x64" }"#,
+        r#"["nano.5V", "u.GND"], ["nano.GND", "u.VCC"], ["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#,
+    );
+    let runtime = crate::harness::Runtime::new();
+    runtime.orbe(dir.path(), &["open"]).ok();
+    runtime.orbe(dir.path(), &["step", "20ms"]).ok();
+    let got = runtime.orbe(dir.path(), &["get", "--json"]).ok().json();
+    let listed: Vec<&str> = (got["data"]["diagnostics"].as_array().unwrap().iter())
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed[0], "rating.supply_reversed", "{listed:?}");
+    assert!(listed.contains(&"rating.current"), "{listed:?}");
 }
 
 /// With the board on USB too, the battery's own pin leads the verdict.

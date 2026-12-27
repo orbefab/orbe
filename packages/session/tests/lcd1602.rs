@@ -587,17 +587,43 @@ fn stock_blink_alternates_the_cursor_cell_at_the_sheet_rate() {
     assert!((0..8).all(|r| (0..5).all(|c| !dot(&rows, 0, 13, r, c))));
 }
 
+/// The backlight is an LED of its own, so it lights with the controller unpowered or reversed. A
+/// controller wired straight across 5V the wrong way conducts all that the USB port gives, and the
+/// 5 V that is left is too low for the LED.
 #[test]
-fn the_backlight_reads_lit_from_its_led_with_vdd_open_or_reversed() {
+fn the_backlight_follows_its_led_with_vdd_open_or_reversed() {
     let open_vdd: &[[&str; 2]] = &[["lcd.VSS", "nano.GND"]];
-    let reversed: &[[&str; 2]] = &[["lcd.VSS", "nano.5V"], ["lcd.VDD", "nano.GND"]];
-    for supply in [open_vdd, reversed] {
-        let mut live = open_with(HELLO, &BUS4, true, supply, json!({}));
+    let behind_100_ohm: &[[&str; 2]] = &[
+        ["r2.a", "nano.5V"],
+        ["r2.b", "lcd.VSS"],
+        ["lcd.VDD", "nano.GND"],
+    ];
+    let straight: &[[&str; 2]] = &[["lcd.VSS", "nano.5V"], ["lcd.VDD", "nano.GND"]];
+    let r2 = json!({ "r2": { "type": "resistor-axial", "resistance": "100" } });
+    for (supply, extra, lit) in [
+        (open_vdd, json!({}), true),
+        (behind_100_ohm, r2, true),
+        (straight, json!({}), false),
+    ] {
+        let mut live = open_with(HELLO, &BUS4, true, supply, extra);
         ok(&mut live, "step 1500ms");
-        let amps = get(&mut live, "@r1.i");
-        let amps = amps["value"].as_f64().unwrap_or_else(|| panic!("{amps}"));
-        assert!(amps > 2e-3, "{supply:?}: the LED path carries {amps} A");
-        ok(&mut live, "expect @lcd.backlight lit");
+        let mut read = |target| {
+            let got = get(&mut live, target)["value"].clone();
+            // A pin's reading holds its volts beside its level.
+            let number = got.as_f64().or(got["v"].as_f64());
+            number.unwrap_or_else(|| panic!("{target}: {got}"))
+        };
+        let [led, port, rail] = ["@r1.i", "@usb.host.i", "@nano.5V"].map(&mut read);
+        if lit {
+            assert!(led > 2e-3, "{supply:?}: the LED path carries {led} A");
+            assert!(rail > 4.5, "{supply:?}: 5V is at {rail} V");
+            ok(&mut live, "expect @lcd.backlight lit");
+        } else {
+            assert!(led < 1e-6, "{supply:?}: the LED path carries {led} A");
+            assert!((-1.05..-1.0).contains(&port), "the port gives {port} A");
+            assert!((1.0..2.5).contains(&rail), "5V is at {rail} V");
+            ok(&mut live, "expect @lcd.backlight off");
+        }
         ok(&mut live, "expect @lcd.text line 0 \"\"");
     }
 }
