@@ -1125,7 +1125,7 @@ fn reopen(name: &Name, scene: &Path) -> String {
 }
 
 /// `to` from the folder `from`, both real paths, such as `../scene.jsonc`.
-fn relative(from: &Path, to: &Path) -> PathBuf {
+pub(super) fn relative(from: &Path, to: &Path) -> PathBuf {
     let from: Vec<Component> = from.components().collect();
     let to: Vec<Component> = to.components().collect();
     let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();

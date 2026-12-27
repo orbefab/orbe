@@ -229,11 +229,22 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             if invocation.all {
                 return client.close_all().map(Answer::All);
             }
-            let done = client.run(spec, &invocation.words, invocation.out.is_some())?;
-            let note = client.after(
-                spec.name,
-                matches!(&done, Done::Reply(reply) if reply.ok()) || done.exit() == 0,
-            );
+            let done = client
+                .run(spec, &invocation.words, invocation.out.is_some())
+                .map_err(|mut refused| {
+                    if spec.name == "open"
+                        && let Some(note) = client.still_open()
+                    {
+                        refused.error.hint = with_note(&refused.error.hint, &note);
+                    }
+                    refused
+                })?;
+            let ok = matches!(&done, Done::Reply(reply) if reply.ok()) || done.exit() == 0;
+            let note = if spec.name == "open" && !ok {
+                client.still_open()
+            } else {
+                client.after(spec.name, ok)
+            };
             if let (Some(file), Done::Reply(reply)) = (&invocation.out, &done)
                 && reply.ok()
             {
@@ -260,7 +271,12 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
     match answer {
         Ok(Answer::One(done, show, note)) => {
             if json {
-                print_json(&done.json_with(&show));
+                let mut envelope = done.json_with(&show);
+                if let (Some(note), Some(error)) = (&note, envelope.get_mut("error")) {
+                    let hint = error["hint"].as_str().unwrap_or_default();
+                    error["hint"] = with_note(hint, note).into();
+                }
+                print_json(&envelope);
             } else {
                 crate::out::line(&done.text_with(&show));
                 if let Some(note) = note {
@@ -306,6 +322,14 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             }
             ExitCode::from(refused.exit())
         }
+    }
+}
+
+/// An error's hint, then `note`.
+fn with_note(hint: &str, note: &str) -> String {
+    match hint {
+        "" => note.to_string(),
+        hint => format!("{hint}; {note}"),
     }
 }
 
@@ -386,7 +410,8 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
 
 enum Answer {
     /// The reply, and for `open` of a scene's own session beside another of the project's,
-    /// the line that names it.
+    /// the line that names it, or for an `open` that was refused, the line that names the scene
+    /// still open.
     One(Done, Show, Option<String>),
     /// `get --out`: the reply, and the file it wrote.
     Wrote(Done, String, Show),
@@ -806,6 +831,22 @@ impl Client {
             }
             _ => None,
         }
+    }
+
+    /// After an `open` that was refused, the line that names the scene the next command here
+    /// reaches, which was open before. `None` when none is.
+    fn still_open(&self) -> Option<String> {
+        let name = match &self.project {
+            Some(project) => last_opened(&self.place, project).unwrap_or_else(|| project.clone()),
+            None => self.name.clone(),
+        };
+        if !self.place.runs(&name) {
+            return None;
+        }
+        let scene = fs::read_to_string(self.place.scene(&name)).ok()?;
+        let scene = Path::new(scene.trim_end_matches('\n'));
+        let shown = daemon::relative(Path::new(&self.cwd), scene);
+        Some(format!("`{}` is still open as before", shown.display()))
     }
 
     /// Every other session of this project that runs: the project's own and each scene's.
