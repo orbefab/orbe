@@ -35,8 +35,6 @@ EXCLUSIONS = {
     "tmp36": "analog_temp_sensor uses world temperature curves, which ngspice has no model for",
     "ldr-5mm": "resistor uses a world light curve, which ngspice has no model for",
     "thermistor-ntc-10k": "resistor uses a world temperature curve, which ngspice has no model for",
-    # Open pads: the solver's own leak of 1 pS at each node is 0.2 % of the 5 nA they pass.
-    "solder-jumper": "open pads are a guessed 1 gigaohm, too little current to compare",
     # LEDs whose fitted saturation current falls below ngspice-42's 1e-28 A diode clamp.
     "led-5mm-green": "fitted saturation_current (6.776e-64 A) is below ngspice-42's 1e-28 A diode clamp",
     "led-5mm-yellow": "fitted saturation_current (1.779e-33 A) is below ngspice-42's 1e-28 A diode clamp",

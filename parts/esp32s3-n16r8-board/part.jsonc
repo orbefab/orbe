@@ -17,7 +17,7 @@
   "part": "esp32s3-n16r8-board",
   "version": "0.1.0",
   "title": "ESP32-S3 N16R8 board, 44 pins, two USB-C (YD-ESP32-S3)",
-  "summary": "ESP32-S3 N16R8 DevKitC-1 clone. RGB LED on GPIO48 once its RGB pads are soldered: set rgb_jumper. 5Vin takes power in, and gives it with IN-OUT soldered. Serial on socket com.",
+  "summary": "ESP32-S3 N16R8 DevKitC-1 clone. RGB LED on GPIO48 and 5 V out on 5Vin need solder: set rgb_jumper, in_out_jumper. Serial on socket com, or usb with CDCOnBoot=cdc.",
   "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "n16r8", "devkit", "devkitc", "clone", "yd-esp32-s3", "yd-esp32-23", "vcc-gnd", "usb-c", "44-pin", "ws2812", "ch343"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -239,9 +239,14 @@
   // GPIO46 and GPIO45 have the chip's own pulls. Nothing else on the board drives a header pin.
   "marks": [{ "what": "COM", "socket": "com" }, { "what": "USB", "socket": "usb" }], // printed on the underside
   "load": { "fqbn": "esp32:esp32:esp32s3", "arduino_ide": "ESP32S3 Dev Module", "if_it_fails": "Use the socket marked COM and its CH343 driver. Hold BOOT, press and let go of RST, then let go of BOOT and upload again." },
+  "accept": [
+    { "warning": "net.floating", "pin": "led.DIN", "why": "Boards come with the RGB pads open, so nothing drives the LED's input. Closed pads join it to GPIO48." },
+  ],
   "not_simulated": [
     { "what": "boards that differ", "look": true, "why": "Many makers sell this board. Read your pin names, and check the USB chip, the regulator and which solder pads are already joined." },
     { "what": "the RGB pads", "pins": ["GPIO48"], "look": true, "why": "Many boards come with the pads marked RGB open, so the LED stays dark. Solder them, or see that yours are joined, and set rgb_jumper to closed." },
+    { "what": "the IN-OUT pads", "pins": ["5Vin"], "look": true, "why": "Boards come with the pads marked IN-OUT open, so 5Vin takes 5 V in and gives none. Solder them, or see that yours are joined, and set in_out_jumper to closed." },
+    { "what": "a single breadboard", "look": true, "why": "The board covers every free hole beside one of its two rows of pins. Put it across two breadboards to reach both." },
     { "what": "PSRAM", "why": "The real board has 8 MB of octal PSRAM and the simulated one has none, so an app built with PSRAM=opi stops at boot with chip.flash_command." },
     { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "On the real board these pins belong to the PSRAM, so the simulation leaves them unconnected though the header brings them out." },
     { "what": "the USB chip and its driver", "why": "A CP2102N stands in for the real CH343P, or the CH340 of some boards. A computer needs the driver for the chip the real board has." },

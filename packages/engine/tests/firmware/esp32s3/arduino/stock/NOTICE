@@ -77,7 +77,7 @@ their partition tables are kept in a hard-case pack case instead, named below, i
 folder, each file named by its SHA-256. The chip starts where the bootloader
 leaves the app.
 
-The every-board fixture reads the blink fixture's partition table. Each other fixture's partitions.bin is the same file: 3072 bytes,
+The every-board and esp32s3-pin48 fixtures read the blink fixture's partition table. Each other fixture's partitions.bin is the same file: 3072 bytes,
 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.
 
 blink        packages/scene/tests/fixtures/esp32s3-stock-blink
@@ -192,3 +192,5 @@ oledframes   packages/engine/tests/pack/s3-sh1106-redraw
              app 338304 0335ed3c545bfb653fef8bd1d6183cc524b1f21859ac856ff64962c0d529b876
 every_board  packages/scene/tests/fixtures/every-board
              app 354672 f9d10fa6b04755335d301eb3ca5a2a56f6f55a6e531461e4204e99e6634008b1
+pin48        packages/scene/tests/fixtures/esp32s3-pin48
+             app 306368 ea4ebf6c797508bbc8f43ef1dd9bf2c9550c944d24bb08f85fe279029924fb1b

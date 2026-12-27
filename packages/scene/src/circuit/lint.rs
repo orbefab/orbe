@@ -1386,6 +1386,18 @@ fn pins_on<'p>(
     Some((!best.0, named.map(|(_, pin)| pin).collect()))
 }
 
+/// What a hint adds when open pads of a board touch a net `on` holds for, since on the maker's
+/// own board they may be closed.
+fn open_pads(s: &Scope, on: impl Fn(usize) -> bool) -> String {
+    let pads = s.circuit.pins.iter().zip(&s.root).find_map(|(pin, &root)| {
+        let open = s.circuit.insts[pin.inst].open.as_ref()?;
+        on(root).then_some(open)
+    });
+    pads.map_or_else(String::new, |(setting, joined)| {
+        format!(", or set `{setting}` to \"{joined}\" if it is {joined} on your board")
+    })
+}
+
 /// A part with a supply or a ground pin that nothing outside the part joins, or with no source of
 /// any kind on the way, which does nothing on a bench, and a lone signal between two circuits with
 /// no ground wire, which cannot arrive.
@@ -1470,6 +1482,10 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
                     _ => format!("wire it, as {at}"),
                 },
             )
+        };
+        let hint = match open.lack {
+            Lack::Supply => hint + &open_pads(s, on),
+            _ => hint,
         };
         out.push_about(code, instance.name_span, message, hint, s.pin_refs(id, pin));
     }

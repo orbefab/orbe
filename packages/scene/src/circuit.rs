@@ -125,6 +125,9 @@ struct Inst {
     own: bool,
     /// Why this instance or one above it is left out.
     dropped: Option<String>,
+    /// The setting that leaves this instance with no model, such as `board.in_out_jumper`, and
+    /// its first choice that has one, such as `closed`.
+    open: Option<(String, String)>,
     /// The name of the scene's instance this one sits in, for a finding about its flat name.
     top_span: Span,
     /// A board's holes, once [`Circuit::holes`] has read them.
@@ -588,6 +591,28 @@ fn takes_null(project: &Project<'_>, part: usize, name: &str) -> bool {
         .any(|(to, key)| takes_null(project, to, key))
 }
 
+/// Why `inst` of `part` joins nothing, when the choice one of its params takes has no model, and
+/// [`Inst::open`].
+fn without_model(part: &Part, inst: &Inst) -> Option<(String, (String, String))> {
+    part.params.iter().find_map(|decl| {
+        let arg = inst.args.get(&decl.name);
+        let choice = (arg.map(|arg| &arg.node).or(decl.default.as_ref()))?.str()?;
+        let ParamKind::Choice(choices) = &decl.kind else {
+            return None;
+        };
+        let open = |name: &str| decl.no_model.iter().any(|open| open == name);
+        let other = choices.iter().find(|(name, _)| !open(name))?.0.clone();
+        let site = arg.map_or_else(
+            || format!("{}.{}", inst.dotted(), decl.name),
+            |arg| arg.site.clone(),
+        );
+        open(choice).then(|| {
+            let why = format!("its `{}` is {choice}, so it joins nothing", decl.name);
+            (why, (site, other))
+        })
+    })
+}
+
 impl<'p> Circuit<'p> {
     fn new(project: &'p Project<'p>, out: &'p mut Findings) -> Circuit<'p> {
         let root = Inst {
@@ -598,6 +623,7 @@ impl<'p> Circuit<'p> {
             unset: BTreeMap::new(),
             own: false,
             dropped: None,
+            open: None,
             top_span: Span::start_of(project.scene.file),
             holes: OnceCell::new(),
         };
@@ -658,6 +684,7 @@ impl<'p> Circuit<'p> {
                 unset: BTreeMap::new(),
                 own: matches!(instance.ty, Some((crate::model::TypeRef::Path(_), _))),
                 dropped,
+                open: None,
                 top_span,
                 holes: OnceCell::new(),
             };
@@ -665,6 +692,11 @@ impl<'p> Circuit<'p> {
             if let Some(part) = part {
                 let taken = self.args(parent, owner, &dir, &inst, instance, &project.parts[part]);
                 (inst.args, inst.unset) = (taken.args, taken.unset);
+                if inst.dropped.is_none()
+                    && let Some((why, open)) = without_model(&project.parts[part], &inst)
+                {
+                    (inst.dropped, inst.open) = (Some(why), Some(open));
+                }
             }
             self.insts.push(inst);
             let id = self.insts.len() - 1;
