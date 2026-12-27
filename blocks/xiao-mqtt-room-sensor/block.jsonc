@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add xiao-mqtt-room-sensor` installs it into a project.
+{
+  "format": 1,
+  "block": "xiao-mqtt-room-sensor",
+  "version": "0.1.0",
+  "title": "Room sensor over MQTT on a XIAO ESP32S3",
+  "summary": "A XIAO ESP32S3 reads a BME280 and publishes the room's temperature, humidity and pressure to an MQTT broker every 5 s, with the PubSubClient and Adafruit BME280 libraries.",
+  "board": "xiao-esp32s3",
+  "tags": ["wifi", "mqtt", "room sensor", "bme280", "temperature", "humidity", "pressure", "home assistant", "xiao", "esp32-s3", "i2c"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

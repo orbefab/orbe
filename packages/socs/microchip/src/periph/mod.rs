@@ -187,6 +187,7 @@ pub(crate) struct Ctx<'a> {
     pins: &'a mut VecDeque<PinReport>,
     pending: &'a mut Vec<PinReport>,
     overflow: &'a mut u64,
+    frames: &'a mut u64,
     epochs: &'a Epochs,
 }
 
@@ -195,14 +196,21 @@ impl Ctx<'_> {
         pins: &'a mut VecDeque<PinReport>,
         pending: &'a mut Vec<PinReport>,
         overflow: &'a mut u64,
+        frames: &'a mut u64,
         epochs: &'a Epochs,
     ) -> Ctx<'a> {
         Ctx {
             pins,
             pending,
             overflow,
+            frames,
             epochs,
         }
+    }
+
+    /// A byte ended that the host must take before the core runs on.
+    pub(crate) fn frame_ended(&mut self) {
+        *self.frames += 1;
     }
 
     /// The oscillator cycle of `cpu_cycle`, the cycle a device is handling now.

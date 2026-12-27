@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "params": { "start": { "default": "up", "choices": { "up": { "model": null }, "down": { "sets": {} } } } },
+  "parts": { "sw": { "type": "./pads.jsonc", "start": { "param": "start" } } },
+  "pins": { "a": "sw.a", "b": "sw.b" },
+}

@@ -23,6 +23,10 @@ import {
 import { X } from "lucide-react";
 import { useBackground } from "./backgrounds";
 import { ClosedCard } from "./closed";
+import { Flows } from "./current-flow";
+import { CurrentLayer, type CurrentRead } from "./current-layer";
+import { CurrentNote, CurrentNumbers, CurrentWords } from "./current-note";
+import type { NumberNode } from "./current-numbers";
 import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import { CameraRig, createFramingStore } from "./camera-rig";
@@ -75,11 +79,11 @@ import {
 import { Redraw } from "./redraw";
 import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
-import { commandLine, errorText, type SessionSource } from "./session";
+import { type Answer, commandLine, errorText, type SessionSource } from "./session";
 import { stored } from "./stored";
 import { TestBody, TestedStatus, TestedWord } from "./tested";
 import { useCloser, useTurnKeys } from "./turn/hands";
-import { TurnMarker } from "./turn/marker";
+import { TurnMarker, useCube } from "./turn/marker";
 import { createTurn, type Turn } from "./turn/turn";
 import type { Rect } from "./view-fit";
 
@@ -159,8 +163,16 @@ function ReadLine({ scene, source, refName }: { scene: SceneMessage | null; sour
 
 /** The tip for what is under the pointer. Over a pinned probe, whose label already names it and
  * reads it, the tip keeps only what that label does not say, and is gone when that is nothing. */
-function HoverLabel({ hover, box, scene, source, probing, probes }: { hover: HoverStore; box: HTMLElement | null; scene: SceneMessage | null; source: SessionSource; probing: boolean; probes: readonly Probe[] }) {
+function HoverLabel({ hover, box, scene, source, probing, probes, flows, read }: { flows: Flows | null; read: CurrentRead | null; hover: HoverStore; box: HTMLElement | null; scene: SceneMessage | null; source: SessionSource; probing: boolean; probes: readonly Probe[] }) {
   const hovered = useSyncExternalStore(hover.subscribe, hover.get);
+  // A wire's current stands in for the hole or the part behind it.
+  if (flows !== null && read !== null && hovered?.value === undefined && !probing) {
+    return (
+      <Tip box={box} over={read.finger} testid="hover-label" x={read.x} y={read.y}>
+        <CurrentWords flows={flows} link={read.link} />
+      </Tip>
+    );
+  }
   if (hovered === null) return null;
   const pinned = probes.some((probe) => probe.ref === hovered.ref);
   if (pinned && hovered.strip === undefined && hovered.does === undefined && hovered.value === undefined && hovered.why === undefined && hovered.error === undefined) return null;
@@ -430,6 +442,8 @@ interface DeskProps {
   /** The part Hold to press drives, or null for no such button. */
   hold: Hold | null;
   view: ViewProps;
+  /** The current of each link while it shows, or null. */
+  flows: Flows | null;
   turn: ReactNode;
   toast: ReactNode;
   onFree: (free: readonly Rect[] | null) => void;
@@ -437,7 +451,8 @@ interface DeskProps {
 
 /** The bar, the cards and the probe markers of a running session. It reads `get` for the Part and
  * Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, turn, toast, onFree }: DeskProps) {
+function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, flows, turn, toast, onFree }: DeskProps) {
+  const cube = useCube();
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -597,9 +612,11 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
               source={source}
               waiting={waiting}
             />
+            {flows === null || hide ? null : <CurrentNote end={() => view.setCurrent(false)} flows={flows} phone={phone} />}
             {probing ? <ProbingNote end={() => setProbing(false)} touch={touch} /> : null}
           </>
         }
+        arranged={[desk, probes, probing, view.current, cube]}
         onFree={onFree}
         onRails={setHeights}
         phone={phone}
@@ -645,12 +662,12 @@ function undone(command: Command): Command | undefined {
   return undefined;
 }
 
-const KEYS = new Set(["h", "p", "escape"]);
+const KEYS = new Set(["h", "p", "c", "escape"]);
 /** What a person types into, whose letters are its own. A slider takes none. */
 const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]";
 
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
- * back, and floats the cards over it. `H` shows the scene alone and `P` is the probe. The keys that
+ * back, and floats the cards over it. `H` shows the scene alone, `P` is the probe and `C` the current. The keys that
  * turn the view are in turn/hands.ts. */
 export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page, covered = false }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
@@ -718,6 +735,19 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
   /** The button Hold to press holds, once a press or a step chose one. */
   const [chosen, setChosen] = useState<Ref | null>(null);
   const [waiting, setWaiting] = useState<number | null>(null);
+  /** A person asked for the current. It outlasts a new scene. */
+  const [current, setCurrent] = useState(false);
+  /** What each wire carries, from the moment the session says it until the current is hidden. */
+  const [flows, setFlows] = useState<Flows | null>(null);
+  const flowsNow = useRef<Flows | null>(null);
+  const [read, setRead] = useState<CurrentRead | null>(null);
+  /** The same, for the click or tap that made it. */
+  const reads = useRef(false);
+  const onRead = useCallback((next: CurrentRead | null) => {
+    reads.current = next !== null;
+    setRead(next);
+  }, []);
+  const numbers = useRef<(NumberNode | null)[]>([]);
 
   const sceneBuilt = useRef(onSceneBuilt);
   sceneBuilt.current = onSceneBuilt;
@@ -735,7 +765,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
   /** Sends a command for `scene`, and nothing once a new scene has come: that follows an `open`,
    * which restarts the session with nothing held. */
   const send = useCallback(
-    (command: Command, reportRefusal = true): Promise<Reply | null> => {
+    (command: Command, reportRefusal = true): Promise<Answer | null> => {
       if (scene !== running.current) return Promise.resolve(null);
       const fail = (why: string) => {
         const line = `${commandLine(command)}: ${why}`;
@@ -768,6 +798,24 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
     },
     [scene, source],
   );
+
+  // The session reads the currents only while a page shows them, and each scene starts without.
+  useEffect(() => {
+    if (!current || scene === null) return;
+    let on = true;
+    const show = (next: Flows | null) => {
+      flowsNow.current = next;
+      setFlows(next);
+    };
+    void send({ cmd: "currents", on: true }).then((answer) => {
+      if (on && answer?.currents !== undefined) show(new Flows(answer.currents, performance.now()));
+    });
+    return () => {
+      on = false;
+      show(null);
+      if (scene === running.current) source.send({ cmd: "currents", on: false }).catch(() => {});
+    };
+  }, [current, scene, send, source]);
 
   /** Sends what a hand does on the board. */
   const act = useCallback(
@@ -808,6 +856,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           }
           const before = frame.current;
           frame.current = message;
+          if (message.currents !== undefined) flowsNow.current?.take(message.currents, performance.now());
           landed.current?.();
           setLive(true);
           setWarned(message.warning?.ref ?? null);
@@ -879,6 +928,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
   const onPick = useCallback(
     (pick: Pick) => {
       if (!probing) {
+        // A click or a tap on a wire asks for its current, not for the part behind it.
+        if (reads.current) return;
         dispatch({ type: "select", part: pick.part });
         return;
       }
@@ -911,6 +962,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
       if (!KEYS.has(key)) return;
       if (key === "h") dispatch({ type: "sceneOnly", on: !deskNow.current.sceneOnly });
       else if (key === "p") setProbing((on) => !on);
+      else if (key === "c") setCurrent((on) => !on);
       else if (key === "escape") {
         if (preview !== null) setPreview(null);
         else if (probing) setProbing(false);
@@ -999,12 +1051,16 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
     [onCreated],
   );
 
-  const view: ViewProps = { desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, full: touch || filled ? full : null };
+  const view: ViewProps = { desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, current, setCurrent, full: touch || filled ? full : null };
   const seen: Seen = { ...gave, settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
   const holding = known ? chosen : holds[0];
   const hold = useMemo<Hold | null>(() => (holding === undefined ? null : { ref: holding, all: holds, choose: setChosen }), [holding, holds]);
+  const layer = useMemo(
+    () => (scene === null || flows === null ? null : <CurrentLayer flows={flows} frame={frame} numbers={numbers} onRead={onRead} scene={scene} />),
+    [flows, onRead, scene],
+  );
   const marker = <TurnMarker small={phone || size.height < LOW_PX} turn={turn} />;
   const errors = [...partErrors, ...sendErrors];
   const toast = (
@@ -1032,6 +1088,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           built={built}
           chosen={known}
           claim={claim}
+          current={layer}
           on={on}
           first={holding ?? null}
           frame={frame}
@@ -1076,6 +1133,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
       {pointed === null || desk.sceneOnly ? null : (
         <div className="pointer-events-none absolute left-0 top-0 z-[4] rounded-orbe-bar border-2 border-orbe-fg" data-ref={pointed} data-testid="pointed-part" ref={pointedMark} style={{ visibility: "hidden" }} />
       )}
+      {flows === null ? null : <CurrentNumbers nodes={numbers} />}
       {closed === null ? <TestedStatus tested={tested} /> : null}
       {closed === null && box !== null && scene !== null && live ? (
         <DeskLayer
@@ -1102,6 +1160,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           touch={touch}
           turn={marker}
           source={source}
+          flows={flows}
           waiting={waiting}
           unread={unread}
           view={view}
@@ -1139,7 +1198,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           </button>
         </Tip>
       )}
-      <HoverLabel box={box} hover={hover} probes={probes} probing={probing} scene={scene} source={source} />
+      <HoverLabel box={box} flows={flows} read={read} hover={hover} probes={probes} probing={probing} scene={scene} source={source} />
     </div>
   );
 }

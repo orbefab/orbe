@@ -17,6 +17,9 @@ const WIDE_PX = 1100;
 const CARD_SHARE = 0.44;
 /** The camera keeps the board this far from the lower edge by itself, in CSS px. */
 const CLEAR_PX = 64;
+/** How long after a person's change the pieces may still take their size, in ms: a card reads its
+ * values, and a rail folds what has no room. */
+const SETTLE_MS = 600;
 /** The gap between two things that stack, in CSS px. */
 const GAP = 8;
 
@@ -64,11 +67,14 @@ export interface OverlayProps {
   /** What fades by itself, and what went wrong, over the bar. */
   readonly toast: ReactNode;
   readonly bar: ReactNode;
+  /** What a person arranged, such as the cards they opened. The board is fitted again when one of
+   * these or the view's size changes, and never because a card's own text did. */
+  readonly arranged?: readonly unknown[];
   /** The rooms the board may sit in, or null for the whole view. */
   readonly onFree: (rooms: readonly Rect[] | null) => void;
 }
 
-export function Overlay({ size, phone, head, rails = null, onRails, solo = null, turn, toast, bar, onFree }: OverlayProps) {
+export function Overlay({ size, phone, head, rails = null, onRails, solo = null, turn, toast, bar, arranged = [], onFree }: OverlayProps) {
   const root = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState<HTMLElement | null>(null);
   const [barBox, setBarBox] = useState<HTMLElement | null>(null);
@@ -94,7 +100,10 @@ export function Overlay({ size, phone, head, rails = null, onRails, solo = null,
   // The room this leaves, measured after each layout and whenever a piece changes size.
   // `data-covers` marks what the board keeps clear of, and `data-corner` what only takes a corner.
   const shown = useRef<readonly Rect[] | null>(null);
+  const settling = useRef({ for: [] as readonly unknown[], timer: 0, on: false });
+  const now = [size.width, size.height, phone, ...arranged];
   const measure = useCallback(() => {
+    if (!settling.current.on) return;
     const box = root.current?.parentElement?.getBoundingClientRect();
     if (root.current === null || box === undefined || size.width === 0) return;
     const over = root.current;
@@ -117,7 +126,14 @@ export function Overlay({ size, phone, head, rails = null, onRails, solo = null,
     shown.current = next;
     onFree(next);
   }, [barHeight, edge, onFree, phone, size, topHeight]);
-  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    const last = settling.current;
+    if (now.length !== last.for.length || now.some((each, k) => each !== last.for[k])) {
+      window.clearTimeout(last.timer);
+      settling.current = { for: now, timer: window.setTimeout(() => (settling.current.on = false), SETTLE_MS), on: true };
+    }
+    measure();
+  });
   useEffect(() => {
     const observer = new ResizeObserver(() => measure());
     for (const node of root.current?.querySelectorAll("[data-covers], [data-corner]") ?? []) observer.observe(node);

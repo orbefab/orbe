@@ -979,7 +979,9 @@ pub fn one_engine(path: &str, part: &MapPart, code: Code) -> Result<String, Erro
         [] => Err(Error::new(
             code,
             format!("`{path}` has no engine part of its own"),
-            if part.children.is_empty() {
+            if let Some(why) = &part.open {
+                format!("it joins nothing, because {why}")
+            } else if part.children.is_empty() {
                 "it is not simulated".to_string()
             } else {
                 format!("name one of its parts: {}", part.children.join(", "))

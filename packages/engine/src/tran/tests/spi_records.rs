@@ -566,3 +566,38 @@ fn a_panels_sclk_and_din_lines_are_judged_against_its_clock() {
         .collect();
     assert_eq!(slow, ["#net.pb5", "#net.pb3"], "{diagnostics:?}");
 }
+
+/// An SD card takes records where a port pin of its own selects it on a bus with nothing else.
+/// It reads its pins on every other bus of an ATmega328P: with a capacitor on `SCK`, with its
+/// `CS` tied, and on pins a sketch toggles by hand.
+#[test]
+fn an_sd_card_reads_its_pins_where_no_record_reaches_it() {
+    let card = |cs: &str, sclk: &str| {
+        format!(
+            r#"{{ "name": "sd", "kind": "sd_card",
+              "pins": {{ "VCC": "vcc", "GND": "gnd", "CS": "{cs}", "SCLK": "{sclk}",
+                        "DI": "pb3", "DO": "pb4" }},
+              "output": {{ "high_drop": {{ "value": 0.0, "unit": "V" }},
+                          "high_resistance": {{ "value": 50.0, "unit": "ohm" }},
+                          "low_drop": {{ "value": 0.0, "unit": "V" }},
+                          "low_resistance": {{ "value": 50.0, "unit": "ohm" }} }},
+              "input_threshold": {{ "low": {{ "value": 0.25, "unit": "1" }},
+                                   "high": {{ "value": 0.625, "unit": "1" }} }},
+              "blocks": 1024 }}"#
+        )
+    };
+    let load = capacitor("csck", "pb5", 100e-12);
+    for (label, parts, records) in [
+        ("its own pin", vec![card("pb2", "pb5")], true),
+        ("a capacitor", vec![card("pb2", "pb5"), load], false),
+        ("tied", vec![card("gnd", "pb5")], false),
+        ("by hand", vec![card("pb2", "pd3")], false),
+    ] {
+        let netlist = netlist(SPI_BURST, BURST_STOP, US, &parts);
+        let circuit = crate::newton::Circuit::new(netlist).unwrap();
+        let card = (circuit.actives.iter())
+            .find(|chip| matches!(chip.core, Core::Device(_)))
+            .unwrap();
+        assert_eq!(card.takes.spi.is_some(), records, "{label}");
+    }
+}

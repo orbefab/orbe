@@ -66,6 +66,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-mpu6050": note("sensors", "Level", "a level that shows when my shelf is straight", "oled-ssd1306-128x64"),
   "nano-ds18b20": ds18b20,
   "devkitc-ds18b20": ds18b20,
+  "n16r8-rgb-thermometer": note("sensors", "Bath light", "a light that turns green when the bath water is right", "ds18b20"),
   "nano-thermistor": note("sensors", "Cabinet fan", "a fan that starts when my cabinet gets warm", "dc-motor-rf300fa"),
   "nano-light-comparator": note("sensors", "Night light", "a night light that turns on in the dark", "led-5mm-white"),
   "devkitc-gy-bmp280": note("sensors", "Barometer", "a barometer that tells me when the weather is about to change", "oled-ssd1306-128x64"),
@@ -92,6 +93,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
 
   "devkitc-wifi-ntp-clock": note("wifi", "Desk clock", "a desk clock that shows the room temperature too", "ds18b20"),
   "devkitc-wifi-bmp280-poster": note("wifi", "Room sensor", "a room sensor that sends its readings to my home server", "gy-bmp280"),
+  "xiao-mqtt-room-sensor": note("wifi", "Greenhouse sensor", "a small sensor that sends my greenhouse’s humidity to my phone", "gy-bme280"),
   "devkitc-wifi-mqtt-relay": note("wifi", "Phone switch", "a lamp that I switch on from my phone", "relay-module-1ch"),
 };
 
@@ -124,6 +126,7 @@ const ALSO: Readonly<Record<string, readonly string[]>> = {
   "devkitc-lcd-st7789": ["color"],
   "knob-dial": ["touchscreen"],
   "devkitc-gy-bmp280": ["weather"],
+  "n16r8-rgb-thermometer": ["color", "light"],
 };
 
 export const alsoCalled = (id: string): readonly string[] => ALSO[id] ?? [];
@@ -144,6 +147,8 @@ const ALSO_TAKES: Readonly<Record<string, string>> = {
   "devkitc-bme280": "a soldering iron, to put on the pins that come with the sensor",
   "devkitc-gy-bmp280": "a soldering iron, to put on the pins that come with the sensor",
   "devkitc-wifi-bmp280-poster": "a soldering iron, to put on the pins that come with the sensor",
+  "n16r8-rgb-thermometer": "a soldering iron, to join the two pads marked RGB unless yours are joined already",
+  "xiao-mqtt-room-sensor": "a soldering iron, to put on the pins that come with the XIAO and with the sensor",
   "knob-dial": "a USB-C cable to load the sketch",
 };
 
@@ -176,6 +181,8 @@ const BOARDS: Readonly<Record<string, BoardName>> = {
   "pro-mini-board": { short: "Pro Mini", long: "Arduino Pro Mini", kind: "arduino" },
   "uno-board": { short: "Uno", long: "Arduino Uno", kind: "arduino" },
   "esp32s3-devkitc-1": { short: "ESP32-S3", long: "ESP32-S3 board", kind: "esp32-s3" },
+  "esp32s3-n16r8-board": { short: "ESP32-S3", long: "ESP32-S3 N16R8 board", kind: "esp32-s3" },
+  "xiao-esp32s3": { short: "XIAO", long: "XIAO ESP32S3", kind: "esp32-s3" },
   jc3636k718: { short: "ESP32-S3", long: "ESP32-S3 device", kind: "esp32-s3", device: true },
 };
 

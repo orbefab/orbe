@@ -48,7 +48,7 @@ test("each chip opens its card, reads pressed while it is open, and counts what 
 });
 
 function view(more: Partial<ViewProps> = {}): ViewProps {
-  return { desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), full: null, ...more };
+  return { desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), current: false, setCurrent: vi.fn(), full: null, ...more };
 }
 
 function menu(props: Partial<Parameters<typeof MoreMenu>[0]> = {}) {
@@ -70,7 +70,7 @@ test("More keeps open while a person tries backgrounds, and marks the one picked
 });
 
 test("More lists the controls the bar has no room for", () => {
-  expect(menu().labels()).toEqual(["Probe a pin", "View cube", "Only the circuit"]);
+  expect(menu().labels()).toEqual(["Probe a pin", "Show the current", "View cube", "Only the circuit"]);
   expect(menu({ view: view({ printed: true }) }).labels()).toContain("See through the case");
   // A part on its own runs no session, so nothing there can be probed or hidden.
   expect(menu({ live: false }).labels()).toEqual(["View cube"]);

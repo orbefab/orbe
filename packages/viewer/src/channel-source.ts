@@ -1,7 +1,7 @@
-import type { ClosedMessage, Command, FrameMessage, FromSession, Reply, SceneMessage, ScreenImage, TestedMessage, ToViewer } from "./protocol";
+import type { ClosedMessage, Command, FrameMessage, FromSession, SceneMessage, ScreenImage, TestedMessage, ToViewer } from "./protocol";
 import { applyNetwork, EMPTY_NETWORK, type NetworkView, networkReplay } from "./network";
 import { applyPorts, EMPTY_VIEWS, serialReplay, type SerialViews } from "./serial";
-import type { SessionSource } from "./session";
+import type { Answer, SessionSource } from "./session";
 
 /** What a channel to a session tells its source. */
 export interface Inbox {
@@ -69,7 +69,7 @@ function heldScreens(held: readonly (ScreenImage | null)[], frame: FrameMessage)
  * does. */
 export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource {
   const listeners = new Set<(message: ToViewer) => void>();
-  const waiting = new Map<number, { resolve: (reply: Reply) => void; reject: (error: Error) => void }>();
+  const waiting = new Map<number, { resolve: (answer: Answer) => void; reject: (error: Error) => void }>();
   let scene: SceneMessage | null = null;
   let tested: TestedMessage | null = null;
   let frame: FrameMessage | null = null;
@@ -119,7 +119,7 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
           break;
         case "reply":
           if (message.id === null) break;
-          waiting.get(message.id)?.resolve(message.reply);
+          waiting.get(message.id)?.resolve(message.currents === undefined ? message.reply : { ...message.reply, currents: message.currents });
           waiting.delete(message.id);
           break;
         case "closed":
@@ -152,7 +152,7 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
       if (closed !== null) return Promise.reject(new Error(closed.reason));
       const id = next++;
       const text = JSON.stringify({ ...command, id });
-      return new Promise<Reply>((resolve, reject) => {
+      return new Promise<Answer>((resolve, reject) => {
         waiting.set(id, { resolve, reject });
         channel.send(text);
       });
