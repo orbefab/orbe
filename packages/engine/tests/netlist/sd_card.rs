@@ -83,7 +83,7 @@ fn each_field_has_its_bounds() {
     );
 }
 
-/// The run folder's manifest names the image a card came with.
+/// The netlist and the run folder's manifest name the image a card came with.
 #[test]
 fn a_card_carries_its_image() {
     let bytes = b"first".to_vec();
@@ -91,7 +91,9 @@ fn a_card_carries_its_image() {
     let mut blobs = Blobs::new();
     blobs.insert(sha256, bytes.into());
     let image = json!({ "image": { "sha256": sha256.to_string(), "bytes": 5 } });
-    let netlist = netlist::parse_with(&document(image), &blobs).unwrap();
+    let document = document(image);
+    assert_eq!(netlist::blob_names(&document), [sha256]);
+    let netlist = netlist::parse_with(&document, &blobs).unwrap();
     let roles: Vec<Role> = netlist.blobs().map(|blob| blob.role).collect();
     assert_eq!(roles, [Role::Card]);
 }
