@@ -1475,6 +1475,17 @@ impl Cpu {
         self.bus.set_twi_records(rec);
     }
 
+    /// Has the TWI armed by [`Cpu::hold_i2c`] send a record with no event at each START's SDA
+    /// fall, and where a store clears `TWEN` with a line low, so a host sees its lows from there.
+    pub(crate) fn mark_i2c_starts(&mut self) {
+        self.bus.mark_i2c_starts();
+    }
+
+    /// The TWI.
+    pub(crate) fn twi(&self) -> &crate::periph::twi::Twi {
+        self.bus.twi().expect("a chip with a TWI")
+    }
+
     /// Whether the SPI module drives `SCK` and `MOSI` as a master now, with `SPE` and `MSTR`
     /// set. Otherwise they are plain port pins.
     pub fn spi_drives_pins(&self) -> bool {

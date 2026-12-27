@@ -194,6 +194,7 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         conductances: [running.unwrap_or(0.0), held].into(),
         ramp: 0,
         held: std::sync::Arc::from([]),
+        lows: [None; 2],
     });
     chip
 }
@@ -292,13 +293,7 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
         if !held.is_empty() {
             host.held = Some(super::Held::idle());
             let (vcc, gnd) = (chip.outputs[slots[0]].vcc, chip.outputs[slots[0]].gnd);
-            let supply = chip.supply.get_or_insert_with(|| Supply {
-                vcc,
-                gnd,
-                conductances: [0.0, 0.0].into(),
-                ramp: 0,
-                held: std::sync::Arc::from([]),
-            });
+            let supply = chip.supply.get_or_insert_with(|| Supply::idle(vcc, gnd));
             supply.held = held.into();
         }
         chip.sends = true;

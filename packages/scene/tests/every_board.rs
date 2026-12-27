@@ -144,7 +144,6 @@ const DIFFERENCES: &[Difference] = &[
     (&["neopixels behind a level shifter"], &[NANO, UNO], &[FALSE_NOTE], Fault("the note does not look at what ran")),
     (&["neopixels behind a level shifter"], &[DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends pixels as messages alone")),
     (&["servo"], &[NANO, UNO, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
-    (&["i2c motion sensor", "i2c display"], &[UNO], &["runs as edges"], Fault("its 5 V comes through a fuse and a switch, which is not taken for a steady supply")),
     (&["spi 74hc595"], &[NANO, UNO], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
     (&["spi 74hc595"], &[DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends SPI as messages alone, and a 74HC595 takes none from it")),
     (&["spi display with 22 pF on its clock"], &[NANO, UNO], &["reads 0 bytes lit", "warns chip.unmodeled_feature@m__display"], Fault("the display reads no edges, and its warning says the sketch uses no SPI hardware")),
