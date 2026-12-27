@@ -11,6 +11,7 @@
 
 #[cfg(test)]
 mod check;
+mod data_end;
 mod decode;
 mod execute;
 mod keeps;
@@ -45,6 +46,7 @@ pub struct Program {
     flash: Arc<[u16]>,
     ops: Arc<[Op]>,
     spins: Arc<[Spin]>,
+    data_end: Option<u16>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +59,8 @@ pub struct Core {
     ops: Arc<[Op]>,
     /// The `delay` spins of `ops`, which each [`Op::SpinCall`] indexes.
     spins: Arc<[Spin]>,
+    /// What [`Core::data_end`] gives of `ops`.
+    data_end: Option<u16>,
     /// Flash size in words, minus one.
     pc_mask: u16,
     /// Stack pointer. `SPL`/`SPH` on the bus read and write this word.
@@ -98,6 +102,7 @@ impl Core {
             flash: Arc::from([]),
             ops: Arc::from([]),
             spins: Arc::from([]),
+            data_end: None,
             pc_mask,
             sp,
             wdr_executions: 0,
@@ -119,6 +124,7 @@ impl Core {
     pub fn set_flash(&mut self, flash: Arc<[u16]>) {
         let mut ops = decode::table(&flash, self.pc_mask);
         let spins = spin::mark(&mut ops, self.pc_mask);
+        self.data_end = data_end::data_end(&ops);
         self.ops = Arc::from(ops);
         self.spins = Arc::from(spins);
         self.flash = flash;
@@ -130,13 +136,21 @@ impl Core {
             flash: Arc::clone(&self.flash),
             ops: Arc::clone(&self.ops),
             spins: Arc::clone(&self.spins),
+            data_end: self.data_end,
         }
+    }
+
+    /// The address past the last of the program's variables, from the start-up code avr-libc
+    /// links in. `None` without that code, or where a stack may belong among the variables.
+    pub fn data_end(&self) -> Option<u16> {
+        self.data_end
     }
 
     pub fn set_program(&mut self, program: Program) {
         self.flash = program.flash;
         self.ops = program.ops;
         self.spins = program.spins;
+        self.data_end = program.data_end;
         self.pc = 0;
     }
 
@@ -479,7 +493,7 @@ impl Core {
     /// length of the instruction that pushes.
     fn push<B: Bus>(&mut self, bus: &mut B, value: u8, cycles: u64) {
         let sp = self.sp;
-        bus.store_indirect(self, sp, value, cycles);
+        bus.store_indirect(self, sp, value, cycles, true);
         self.sp = sp.wrapping_sub(1);
     }
 
