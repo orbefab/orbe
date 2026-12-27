@@ -446,7 +446,9 @@ pub struct Session {
     pub(crate) state: State,
     /// The currents a reader follows. `None` until one asks.
     flow: Option<Flow>,
-    /// Each net a record named so far whose pins held still while it passed.
+    /// Each net a record named so far whose pins held still while it passed, each net of a
+    /// `Pulses` record's line, and from the start each net between two pixels whose edges go on
+    /// as records.
     passed: BTreeSet<NetId>,
     /// The time the last call delivered serial through. A delivery never goes back.
     delivered: Time,
@@ -802,6 +804,7 @@ impl Session {
             passed: BTreeSet::new(),
             delivered: Time::ZERO,
         };
+        session.passed.extend(session.actives.linked_nets());
         session.state = session.solved(accepted, None);
         Ok(session)
     }
@@ -1085,6 +1088,9 @@ impl Session {
         for row in &records {
             self.passed.extend(row.record.kind.still());
             match &row.record.kind {
+                crate::link::RecordKind::Pulses { net, .. } => {
+                    self.passed.extend(self.actives.line_nets(*net));
+                }
                 crate::link::RecordKind::Spi { bang, .. } => {
                     self.spi_sent |= bang.is_none();
                     self.bang_sent |= bang.is_some();
@@ -1518,7 +1524,7 @@ impl Session {
         {
             return Some("SPI");
         }
-        if self.actives.links_pulses(&self.circuit, net) {
+        if self.actives.linked_nets().any(|linked| linked == net) {
             return Some("NeoPixel");
         }
         (actives.iter().zip(self.actives.cores()))
@@ -1908,6 +1914,18 @@ impl Session {
         for highs in self.actives.passed_highs() {
             self.ratings.passed_highs(&highs);
         }
+    }
+
+    /// Hands on what each record on its way has sent, as the end of a run does, for a caller that
+    /// takes the session no further. A warning about it is then among [`Self::diagnostics`].
+    /// Returns the fault of a record whose line would miss it.
+    pub fn stop_here(&mut self) -> Option<Diagnostic> {
+        if self.next_at().is_none() {
+            return None;
+        }
+        let fault = self.actives.cut(&self.circuit, self.accepted());
+        self.judge_passed_highs();
+        fault
     }
 
     /// The run ends at `at`. A record still in flight there hands its receivers what it has

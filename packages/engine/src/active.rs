@@ -1433,8 +1433,6 @@ enum Taking {
 #[derive(Clone, Copy)]
 struct ChainPart {
     slot: usize,
-    /// Whether its line brings records alone.
-    linked: bool,
     /// Its supply watch, in the circuit's order, when it has one.
     supply: Option<usize>,
 }
@@ -2013,7 +2011,6 @@ impl Actives {
                 };
                 ChainPart {
                     slot: link.slot,
-                    linked: link.linked,
                     supply: own,
                 }
             })
@@ -2571,12 +2568,17 @@ impl Actives {
         hands.then_some(false)
     }
 
-    /// Whether only a part of the chain feeds `net`, another part's `Pulses` pin, so its edges go
-    /// on as records.
-    pub(crate) fn links_pulses(&self, circuit: &Circuit, net: NetId) -> bool {
-        self.chain
-            .iter()
-            .any(|part| part.linked && circuit.actives[part.slot].takes.pulses == Some(net))
+    /// Each net between two parts of the chain whose edges go on as records.
+    pub(crate) fn linked_nets(&self) -> impl Iterator<Item = NetId> {
+        (self.chain.iter())
+            .filter_map(|part| self.committed[part.slot].relay())
+            .filter(|relay| relay.carries())
+            .flat_map(|relay| self.line_nets(relay.net()))
+    }
+
+    /// The nets of `net`'s line, which a record on one of them runs through.
+    pub(crate) fn line_nets(&self, net: NetId) -> impl Iterator<Item = NetId> {
+        self.routing.nets_with(net).iter().copied()
     }
 
     /// Whether a supply of the chain moved since it last did. Then it counts from `x`.

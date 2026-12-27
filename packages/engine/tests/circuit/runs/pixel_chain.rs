@@ -61,8 +61,9 @@ struct Chain {
     supplies: Vec<(f64, Vec<(u64, f64)>)>,
     /// The resistor from one part to the next, when there is one.
     ohms: Option<f64>,
-    /// The part whose output 10 kohm pulls up to the steady supply, when one is.
-    pulled: Option<usize>,
+    /// The part whose output a resistor loads, its ohms and the net it goes to, when one is. One
+    /// to ground is rated for so little power that each high it takes warns.
+    load: Option<(usize, f64, &'static str)>,
     stop: u64,
 }
 
@@ -130,7 +131,8 @@ impl Chain {
                 "min_supply": volts(3.0),
                 "ratings": { "rail_margin": volts(0.5), "supply_voltage": volts(6.0) },
             });
-            if k + 1 < self.leds.len() {
+            let load = self.load.filter(|&(loaded, ..)| loaded == k);
+            if k + 1 < self.leds.len() || load.is_some() {
                 let next = format!("in{}", k + 1);
                 let out = if self.ohms.is_some() {
                     format!("out{k}")
@@ -152,11 +154,12 @@ impl Chain {
                         "pins": { "p": next, "n": "gnd" }, "current": { "value": 0.0, "unit": "A" },
                     }));
                 }
-                if self.pulled == Some(k) {
+                if let Some((_, ohms, end)) = load {
+                    let rated = (end == "gnd").then(|| json!({ "value": 1e-6, "unit": "W" }));
                     parts.push(json!({
-                        "name": "pull", "kind": "resistor", "pins": { "a": out, "b": "v5" },
-                        "resistance": { "value": 10_000.0, "unit": "ohm" },
-                        "ratings": { "power": null },
+                        "name": "load", "kind": "resistor", "pins": { "a": out, "b": end },
+                        "resistance": { "value": ohms, "unit": "ohm" },
+                        "ratings": { "power": rated },
                     }));
                 }
                 part["pins"]["DOUT"] = out.into();
@@ -351,7 +354,7 @@ fn random_chain(seed: u64) -> (Chain, Random) {
         trains,
         supplies,
         ohms,
-        pulled: None,
+        load: None,
         stop: at + 100 * US,
     };
     (chain, random)
@@ -386,13 +389,40 @@ fn a_pulled_up_line_rises_when_the_part_before_it_loses_its_power() {
             let (start, frame) = &chain.trains[1];
             let off = start + random.below(width(frame));
             chain.supplies[k] = (5.0, vec![(off, 0.0), (off + 30 * US, 5.0)]);
-            chain.pulled = Some(k);
+            chain.load = Some((k, 10_000.0, "v5"));
             let differs = chain.differs(&[Way::Records]);
             differs
                 .into_iter()
                 .map(move |line| format!("chain {seed}, {line}"))
         })
         .collect();
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// A pull-down and a buzzer take a current from a line and have ratings, which no message shows.
+/// So a chain with one on any output, the last one too, warns what it warns on edges.
+#[test]
+fn a_resistor_to_ground_takes_what_it_takes_on_edges() {
+    let mut random = Random(5);
+    let frame = train(&mut random, 96, u64::MAX);
+    let mut wrong = Vec::new();
+    for ohms in [42.0, 10_000.0] {
+        for loaded in 0..3 {
+            let chain = Chain {
+                leds: vec![1; 3],
+                trains: vec![(10 * US, frame.clone())],
+                supplies: vec![STEADY; 3],
+                ohms: None,
+                load: Some((loaded, ohms, "gnd")),
+                stop: 500 * US,
+            };
+            assert!(chain.shows(Way::Edges).contains("rating.power"));
+            let differs = chain.differs(&[Way::Records]);
+            wrong.extend(
+                (differs.into_iter()).map(|line| format!("{ohms} ohm on {loaded}, {line}")),
+            );
+        }
+    }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
@@ -404,7 +434,7 @@ fn a_supply_that_goes_as_a_line_rises_loses_no_bit() {
     let frame = train(&mut random, 96, u64::MAX);
     let start = 10 * US;
     let mut wrong = Vec::new();
-    for pulled in [None, Some(1)] {
+    for load in [None, Some((1, 10_000.0, "v5"))] {
         for bit in [50, 61, 75] {
             for lines in [1, 2] {
                 let rise = start + width(&frame[..2 * bit]) + lines * 500_000;
@@ -415,13 +445,13 @@ fn a_supply_that_goes_as_a_line_rises_loses_no_bit() {
                     trains: vec![(start, frame.clone())],
                     supplies,
                     ohms: None,
-                    pulled,
+                    load,
                     stop: 500 * US,
                 };
                 let differs = chain.differs(&[Way::Records, Way::RecordsFromTheChip]);
                 wrong.extend(
                     (differs.into_iter())
-                        .map(|line| format!("{pulled:?}, bit {bit}, line {lines}, {line}")),
+                        .map(|line| format!("{load:?}, bit {bit}, line {lines}, {line}")),
                 );
             }
         }

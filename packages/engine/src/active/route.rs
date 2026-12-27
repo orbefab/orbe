@@ -552,6 +552,11 @@ impl Routing {
         !self.levels.is_empty()
     }
 
+    /// The nets of `net`'s line, `net` among them.
+    pub(crate) fn nets_with(&self, net: NetId) -> &[NetId] {
+        &self.lines[self.line(net)]
+    }
+
     /// The index of `net`'s line, or the net's own index before the lines are built.
     fn line(&self, net: NetId) -> usize {
         self.line_of
@@ -1393,10 +1398,10 @@ impl NetLines {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PulseLink {
     pub(crate) slot: usize,
-    /// Its output's line holds nothing but that output, pins of other parts that take `Pulses`
-    /// records, and resistors that go to no supply, and so does the output's line of each of
-    /// those parts. So no part on it or past it needs an edge, which a record would bring too
-    /// late, and the line falls when the output lets go of it.
+    /// Its output's line goes to the input of one other such part, straight or through resistors
+    /// in series, or to nothing. Nothing else is on it, and the same is true of each line after
+    /// it. So no part there needs an edge, which a record would bring too late, and nothing
+    /// there has a rating or a current that a record would not show.
     pub(crate) carries: bool,
     /// Its own line is one of those, so it brings records alone.
     pub(crate) linked: bool,
@@ -1431,27 +1436,30 @@ pub(crate) fn pulse_chain(netlist: &Netlist, actives: &[Chip]) -> Vec<PulseLink>
     let slot_of: BTreeMap<(PartId, usize), usize> = (takers.iter())
         .filter_map(|&k| Some(((actives[k].part?, actives[k].takes.pulses_pin?), k)))
         .collect();
-    // The parts each output's line feeds, and whether the line holds nothing else.
+    // The parts each output's line feeds, and whether it is a line of messages.
     let mut feeds: BTreeMap<usize, (Vec<usize>, bool)> = BTreeMap::new();
     let mut feeders: BTreeMap<usize, usize> = takers.iter().map(|&k| (k, 0)).collect();
     for &k in &takers {
         let Some(out) = relay(k) else {
             continue;
         };
-        let (mut fed, mut drivers, mut plain) = (Vec::new(), 0, true);
-        for &(part, pin) in lines.line(out).iter().flat_map(|net| &pins[net.index()]) {
-            let model = &netlist.part(part).model;
+        let line = lines.line(out);
+        let (mut fed, mut others) = (Vec::new(), 0);
+        for &(part, pin) in line.iter().flat_map(|net| &pins[net.index()]) {
             if let Some(&taker) = slot_of.get(&(part, pin)) {
                 fed.push(taker);
                 *feeders.get_mut(&taker).expect("a taker") += 1;
-            } else if actives[k].part == Some(part) && model.pins()[pin] == out {
-                drivers += 1;
-            } else {
-                plain &= matches!(model, Model::Resistor(resistor) if (resistor.pins.iter())
-                    .all(|&end| end == NetId::GROUND || !lines.fixed(end)));
+            } else if !matches!(&netlist.part(part).model, Model::Resistor(resistor)
+                if !resistor.pins.iter().any(|&end| lines.fixed(end)))
+            {
+                others += 1;
             }
         }
-        feeds.insert(k, (fed, plain && drivers == 1));
+        // With at most two pins on each net and no pin but the output's own, an input's and
+        // resistors', the line runs from the output through each resistor to one input or to
+        // nothing.
+        let row = line.iter().all(|net| pins[net.index()].len() <= 2);
+        feeds.insert(k, (fed, row && others == 1));
     }
     let mut order: Vec<usize> = Vec::with_capacity(takers.len());
     let mut next: Vec<usize> = (takers.iter().rev().copied())

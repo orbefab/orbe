@@ -435,7 +435,7 @@ t_ps,part,phase,address,read,byte,ack
 
 `packages/engine/scripts/i2c_decode.py` decodes the bus from `logic.vcd` apart from the engine and checks it against this file, as [reference.md](reference.md#i2c) says.
 
-A netlist with a chip that can send records of its own adds `link.csv`. An SPI replay, a pulse replay, an ESP32-S3 and an ATmega328P whose SPI or I2C bus runs as records can. So can a `ws2812` whose `DOUT` feeds nothing but other `ws2812` parts, whichever chip drives the first, and its rows have `DOUT` as the pin. The file holds every record a chip sent, one row per record, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up, and its file is:
+A netlist with a chip that can send records of its own adds `link.csv`. An SPI replay, a pulse replay, an ESP32-S3 and an ATmega328P whose SPI or I2C bus runs as records can. So can a `ws2812` whose `DOUT` goes only to the next one's `DIN`, whichever chip drives the first, and its rows have `DOUT` as the pin. The file holds every record a chip sent, one row per record, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up, and its file is:
 
 ```text
 t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes

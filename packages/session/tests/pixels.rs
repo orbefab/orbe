@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use orbe_session::{Code, Command, Data, Files, Live, Reading};
+use orbe_session::{Code, Command, Data, Files, Live, Reading, test};
 use serde_json::json;
 
 fn repo() -> PathBuf {
@@ -53,17 +53,21 @@ fn catalog() -> Vec<(String, Vec<u8>)> {
     files
 }
 
-fn opened() -> Live {
+/// `scene` beside the sketch's firmware.
+fn files(scene: &str) -> Files {
     let hex =
         std::fs::read(repo().join("packages/engine/tests/firmware/sketch/ws2812.hex")).unwrap();
     let block = std::fs::read(repo().join("blocks/nano-button-led/block.jsonc")).unwrap();
-    let files = Files::memory([
+    Files::memory([
         ("block.jsonc".to_string(), block),
         ("firmware/ws2812.hex".to_string(), hex),
-        ("scene.jsonc".to_string(), SCENE.as_bytes().to_vec()),
+        ("scene.jsonc".to_string(), scene.as_bytes().to_vec()),
     ])
-    .with_catalog(catalog());
-    let mut live = Live::new("t", files);
+    .with_catalog(catalog())
+}
+
+fn opened() -> Live {
+    let mut live = Live::new("t", files(SCENE));
     let open = live.run(&Command::Open(PathBuf::from("scene.jsonc")));
     assert!(open.ok(), "{}", open.text());
     live
@@ -170,6 +174,70 @@ fn a_colour_is_no_state_and_a_part_without_one_says_so() {
     assert_eq!(error.message, "@rpd has no colour");
     let reply = run(&mut live, "expect @led1.color > 2mA");
     assert_eq!(reply.error.unwrap().code, Code::NoReading);
+}
+
+/// The test `text` on `SCENE` with `led3` or `led4` wired as `edit` says.
+fn tested(edit: impl Fn(String) -> String, text: &str) -> test::Report {
+    let files = files(&edit(SCENE.to_string()));
+    test::run(files, Path::new("tests/t.test"), text, Path::new(""))
+}
+
+/// A buzzer is rated for 3 V to 5 V, and its 42 ohm load the output of the pixel it sits on. The
+/// sketch sends more pixels than there are, so the last output drives one too.
+#[test]
+fn a_buzzer_on_an_output_warns_of_the_voltage_it_gets() {
+    for pixel in ["led1", "led4"] {
+        let buzzer = |scene: String| {
+            scene
+                .replace(
+                    r#""rpd": {"#,
+                    r#""buz": { "type": "buzzer-12mm" }, "rpd": {"#,
+                )
+                .replace(
+                    r#"["led3.DOUT", "led4.DIN"],"#,
+                    &format!(
+                        r#"["led3.DOUT", "led4.DIN"], ["{pixel}.DOUT", "buz.+"], ["buz.-", "nano.GND"],"#
+                    ),
+                )
+        };
+        let report = tested(
+            buzzer,
+            "open scene.jsonc\nstep 71ms\nexpect no diagnostics\n",
+        );
+        let failed = report.failure().expect("the buzzer warns").reply.text();
+        assert!(
+            failed.contains("warning[rating.voltage] buz"),
+            "{pixel}: {failed}"
+        );
+    }
+}
+
+/// A warning about a message comes as the frame ends. A test that ends before that hands on what
+/// was sent, so it still fails on the warning.
+#[test]
+fn a_test_that_ends_inside_a_frame_still_warns_of_its_line() {
+    let over = |scene: String| {
+        scene
+            .replace(
+                r#""rpd": {"#,
+                r#""v2": { "type": "barrel-jack-dc21", "voltage": 3.8 }, "rpd": {"#,
+            )
+            .replace(
+                r#"["nano.5V", "led4.VDD"]"#,
+                r#"["v2.center", "led4.VDD"], ["v2.sleeve", "nano.GND"]"#,
+            )
+    };
+    let inside =
+        "open scene.jsonc\nstep --until @led1.DIN high\nstep 0.2ms\nexpect no diagnostics\n";
+    let report = tested(over, inside);
+    assert!(report.failure().is_none(), "the frame has not ended");
+    let warnings = &report.seen[0].warnings;
+    assert!(
+        warnings.iter().any(|d| d.code == "rating.voltage"),
+        "{warnings:?}"
+    );
+    assert_ne!(report.exit(), 0);
+    assert_eq!(tested(|scene| scene, inside).exit(), 0);
 }
 
 fn stick_scene(supply_wire: Option<&str>) -> String {
