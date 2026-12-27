@@ -64,7 +64,7 @@ A pin with a lead number needs both files, named by the file's `part`. A part wh
 - `<name>.glb` is in metres. It has one root node with no mesh and only `"rotation": [-0.7071068, 0, 0, 0.7071068]`. Every shape sits under that root, with Z up and the bottom of the body at z = 0. Leads go below it. A piece that moves is a node of its own.
 - `<name>.anchors.json` is `{ "anchors": [{ "lead": 1, "at": [0, 0, -3], "axis": [0, 0, -1], "kind": "leg" }] }`, in mm, with one entry a lead. `at` is the lead's tip, `axis` points out of the part along it, and `kind` is `leg`, `pad` or `socket`. Wires and holes use this file, not the GLB.
 
-Aim for a model the user recognises as the part in their hand. Copy both files from a catalog part in the same package. If there is none, convert the maker's 3D file, if its licence allows it. Else look at photos of the real part and draw what you see, at the sheet's sizes. Put the printed pin names on it, since a person wires by them.
+Aim for a model the user recognises as the part in their hand. Copy both files from a catalog part in the same package. If there is none, convert the maker's 3D file, if its licence allows it. Else look at photos of the real part and draw what you see, at the sheet's sizes. Print the pin names the real part shows, on the side they are on, since a person wires by them.
 
 ## Prove it
 

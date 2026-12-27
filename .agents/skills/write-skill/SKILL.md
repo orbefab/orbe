@@ -54,7 +54,7 @@ Before you add a line, ask these in order and stop at the first yes.
 3. Does only some work need it? Put it in a topic skill and add one routing row.
 4. Would a capable engineer do it anyway? Leave it out.
 5. Is there no evidence a run failed without it? Leave it out.
-6. Does it name what to leave out, or the least that will do? Say the aim and the limit instead. A strong agent stops at the least a line names.
+6. Does it name what to leave out, or the least that will do? Say the aim and the limit instead. A strong agent stops at the least a line names. Name something to leave out only with the reason, such as what it costs.
 
 A line that gets six noes goes in.
 
