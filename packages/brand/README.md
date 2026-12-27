@@ -26,7 +26,7 @@ One thick ring and one orange dot. The ring alone is the icon. In the wordmark, 
 | Panel | `#e9e8e2` | `#191b21` |
 | Lines | `#dddcd6` | `#2c2f38` |
 
-Orange, `#e85d04`, is the one accent, the same in both themes. It marks what to touch or what is on. A button with white text takes the darker `#c95103`, so the text stays easy to read. orbe's commands are dark in both themes. Its window is dark or light as the background in it is. Green `#1f9d55` and red `#d12b2b` only say what a check found.
+Orange, `#e85d04`, is the one accent, the same in both themes. It marks what to touch or what is on. A button with white text takes the darker `#c95103`, so the text stays easy to read. orbe's window and its commands are dark in both themes. Green `#1f9d55` and red `#d12b2b` only say what a check found.
 
 A page opens in the visitor's own setting, light or dark, and a visitor's choice holds on every page.
 
