@@ -558,9 +558,10 @@ fn a_reversed_supply_hides_no_fault_it_did_not_cause() {
     }
 }
 
-/// Every warning names the module's own pin the maker swapped, once, and no signal pin.
+/// The reversal names the module's own pin the maker swapped, once, and no warning names a signal
+/// pin. The module's own diode then loads the supply, so what feeds it may be named as overloaded.
 #[test]
-fn a_reversed_module_is_one_problem_on_the_pin_the_maker_wired() {
+fn a_reversed_module_is_named_once_on_the_pin_the_maker_wired() {
     let on = |ty: &str, wires: &str| nano(true, &format!(r#", "u": {{ "type": "{ty}" }}"#), wires);
     let i2c = r#"["nano.5V", "u.GND"], ["nano.GND", "u.VCC"], ["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#;
     let pixels = r#"["nano.5V", "u.GND"], ["nano.GND", "u.5V"], ["nano.D6", "u.DIN"]"#;
@@ -583,9 +584,16 @@ fn a_reversed_module_is_one_problem_on_the_pin_the_maker_wired() {
         ),
     ] {
         let found = problems(&dir);
-        assert_eq!(found.len(), 1, "{pin}: {found:?}");
+        let (overloads, reversed): (Vec<_>, Vec<_>) = found
+            .iter()
+            .partition(|p| p.starts_with("rating.current: ") || p.starts_with("rating.power: "));
+        assert_eq!(reversed.len(), 1, "{pin}: {found:?}");
         assert!(
-            found[0].starts_with(&format!("rating.supply_reversed: {pin} supply is reversed")),
+            reversed[0].starts_with(&format!("rating.supply_reversed: {pin} supply is reversed")),
+            "{pin}: {found:?}"
+        );
+        assert!(
+            overloads.iter().all(|p| !p.contains(": u.")),
             "{pin}: {found:?}"
         );
     }
