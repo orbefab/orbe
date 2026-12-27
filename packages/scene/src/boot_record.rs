@@ -18,16 +18,19 @@ const ROW_MAGIC: [u8; 2] = [0xaa, 0x50];
 const OTADATA: [u8; 2] = [0x01, 0x00];
 /// The record is kept twice, each copy at the start of a sector of its own.
 const SECTOR: usize = 0x1000;
+/// The bytes of the flash the engine gives an ESP32.
+const FLASH: u64 = 4 << 20;
 
 /// Adds the record to `flash`, the regions of an ESP32's flash. A flash whose table has no
-/// `otadata`, or that already has a region there, stays as it is.
+/// `otadata` inside the flash, or that already has a region there, stays as it is.
 pub(crate) fn add(flash: &mut Vec<Value>, blobs: &mut Blobs) {
     let Some(at) = otadata(flash, blobs) else {
         return;
     };
     let record = record();
     let end = at + record.len() as u64;
-    if (flash.iter()).any(|region| span(region).is_none_or(|s| s.start < end && at < s.end)) {
+    let taken = |region: &Value| span(region).is_none_or(|s| s.start < end && at < s.end);
+    if end > FLASH || flash.iter().any(taken) {
         return;
     }
     let bytes = record.len();
@@ -135,6 +138,9 @@ mod tests {
             vec![table(&[nvs])],
             vec![table(&[row(OTADATA, 0xe000, 0x1000)])],
             vec![table(&[ota()]), (0xf000, vec![0; 32])],
+            // A table for a larger flash, or a damaged one. A real chip prints its error.
+            vec![table(&[row(OTADATA, 0x3f_f000, 0x2000)])],
+            vec![table(&[row(OTADATA, 0xffff_f000, 0x2000)])],
             // One image of the whole flash, blank at the record.
             vec![(0, [vec![0xff; 0x8000], ota(), vec![0xff; 0x8000]].concat())],
             vec![(0x1000, vec![0xe9; 32])],
