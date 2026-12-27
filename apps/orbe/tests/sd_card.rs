@@ -25,6 +25,35 @@ fn write(dir: &Path, path: &str, text: impl AsRef<[u8]>) {
     fs::write(path, text).unwrap();
 }
 
+/// An ESP32-S3 with the 3.3 V module, whose sketch reads `hello.txt` and writes `log.csv` with the
+/// chip's own `SD` library.
+fn esp32s3(test: &str) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    common::link_parts(dir.path());
+    let app = orbe_scratch::program(&common::fixture("esp32s3-stock-sd/app.bin"));
+    write(dir.path(), "build/sd.bin", app);
+    let table = common::fixture("esp32s3-stock-blink/partitions.bin");
+    write(dir.path(), "build/partitions.bin", fs::read(table).unwrap());
+    write(dir.path(), "card/hello.txt", "a card says hello");
+    let scene = r#"{
+      "format": 4,
+      "parts": {
+        "s3": { "type": "esp32s3-devkitc-1", "app": "build/sd.bin", "partitions": "build/partitions.bin" },
+        "usb": { "type": "usb-cable-micro-b" },
+        "sd": { "type": "microsd-module-3v3", "card": "card" },
+      },
+      "layout": { "s3": { "at": [0, 0, 0] }, "usb": { "mate": "s3.j2" }, "sd": { "at": [0, 60, 0] } },
+      "nets": { "GND": "s3.GND" },
+      "wires": [
+        ["sd.3V3", "s3.3V3"], ["sd.GND", "s3.GND"], ["sd.CS", "s3.GPIO10"],
+        ["sd.MOSI", "s3.GPIO11"], ["sd.CLK", "s3.GPIO12"], ["sd.MISO", "s3.GPIO13"],
+      ],
+    }"#;
+    write(dir.path(), "scene.jsonc", scene);
+    write(dir.path(), "tests/a.test", test);
+    dir
+}
+
 /// Puts `keys` on the module, such as `"card": "card"`.
 fn module(dir: &TempDir, keys: &str) {
     let usual = r#""type": "microsd-module-5v""#;
@@ -83,7 +112,7 @@ fn a_folder_that_does_not_fit_a_card_is_refused_before_the_run() {
 
 /// Shrinks the catalog's card to the smallest FAT32 one, as a part of the project's own.
 fn small_card(dir: &TempDir) {
-    for id in ["microsd-card", "microsd-module-5v"] {
+    for id in ["microsd-card", "microsd-module-3v3"] {
         let part = dir.path().join("parts").join(id);
         let text = fs::read_to_string(part.join("part.jsonc")).unwrap();
         let text = text.replace(r#""blocks": 15523840"#, r#""blocks": 67584"#);
@@ -94,28 +123,22 @@ fn small_card(dir: &TempDir) {
     }
 }
 
-/// The sketch's own error is all a full card gives, as on a bench. The files here fill the first
-/// cluster of the card's own folder too, so the log cannot even be made, and the sketch looks for
-/// room once.
+/// A full card takes the new name and none of the bytes, as on a bench.
 #[test]
 fn a_full_card_takes_no_more_and_too_many_files_are_refused() {
-    let dir = logger(
-        "open\nstep --until serial contains \"saved\" --timeout 4s\n\
-         expect serial contains \"not saved 1,\"\nexpect @sd.card file BIG.BIN contains \"x\"\n",
+    let dir = esp32s3(
+        "open\nstep --until serial contains \"log 0 bytes\" --timeout 2s\n\
+         expect @sd.card file big.bin contains \"x\"\n",
     );
     small_card(&dir);
-    module(&dir, r#""card": "card""#);
-    // Every cluster of 512 bytes but the one of the card's own folder.
-    for n in 0..15 {
-        write(dir.path(), &format!("card/{n}.TXT"), "x");
-    }
-    let mut big = vec![b'x'; (66_439 - 15) * 512 + 1];
-    write(dir.path(), "card/BIG.BIN", &big);
+    // Every cluster of 512 bytes but the one of the card's own folder and the one of `hello.txt`.
+    let mut big = vec![b'x'; 66_438 * 512 + 1];
+    write(dir.path(), "card/big.bin", &big);
     let shown = refused(&dir);
     let says = "the files in `card` need 33 MB, and the card holds 32 MB";
     assert!(shown.contains(says), "{shown}");
     big.pop();
-    write(dir.path(), "card/BIG.BIN", &big);
+    write(dir.path(), "card/big.bin", &big);
     passes(&dir);
 }
 
@@ -203,34 +226,11 @@ fn files_come_out_and_the_card_goes_out_and_in() {
     run(&["close"]).ok();
 }
 
-/// The ESP32-S3's own `SD` library, on the 3.3 V module.
 #[test]
 fn an_esp32s3_reads_and_writes_a_card_on_the_small_module() {
-    let dir = tempfile::tempdir().unwrap();
-    common::link_parts(dir.path());
-    let app = orbe_scratch::program(&common::fixture("esp32s3-stock-sd/app.bin"));
-    write(dir.path(), "build/sd.bin", app);
-    let table = common::fixture("esp32s3-stock-blink/partitions.bin");
-    write(dir.path(), "build/partitions.bin", fs::read(table).unwrap());
-    write(dir.path(), "card/hello.txt", "a card says hello");
-    let scene = r#"{
-      "format": 4,
-      "parts": {
-        "s3": { "type": "esp32s3-devkitc-1", "app": "build/sd.bin", "partitions": "build/partitions.bin" },
-        "usb": { "type": "usb-cable-micro-b" },
-        "sd": { "type": "microsd-module-3v3", "card": "card" },
-      },
-      "layout": { "s3": { "at": [0, 0, 0] }, "usb": { "mate": "s3.j2" }, "sd": { "at": [0, 60, 0] } },
-      "nets": { "GND": "s3.GND" },
-      "wires": [
-        ["sd.3V3", "s3.3V3"], ["sd.GND", "s3.GND"], ["sd.CS", "s3.GPIO10"],
-        ["sd.MOSI", "s3.GPIO11"], ["sd.CLK", "s3.GPIO12"], ["sd.MISO", "s3.GPIO13"],
-      ],
-    }"#;
-    write(dir.path(), "scene.jsonc", scene);
-    let test = "open\nstep --until serial contains \"log 572 bytes\" --timeout 2s\n\
-                expect serial contains \"a card says hello\"\n\
-                expect @sd.card file log.csv contains \"99,4\"\nexpect no diagnostics\n";
-    write(dir.path(), "tests/a.test", test);
-    passes(&dir);
+    passes(&esp32s3(
+        "open\nstep --until serial contains \"log 572 bytes\" --timeout 2s\n\
+         expect serial contains \"a card says hello\"\n\
+         expect @sd.card file log.csv contains \"99,4\"\nexpect no diagnostics\n",
+    ));
 }
