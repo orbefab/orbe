@@ -503,14 +503,16 @@ impl Held {
         }
     }
 
-    /// The part models the scene message names, each read from the open scene's folder.
+    /// The part models the scene message names, each read from the folder of the open scene's
+    /// project, which a scene in a subfolder has above it.
     fn models_from_scene(&mut self) {
         let folder = self.scene.as_ref().and_then(|(_, real)| real.parent());
+        let root = folder.map(|folder| orbe_scene::scene_root(&Files::disk(), folder));
         let mut models = self.models.lock().unwrap();
         models.clear();
-        let Some(folder) = folder else { return };
+        let Some(root) = root else { return };
         for url in self.live.model_urls() {
-            models.insert(url.to_string(), folder.to_path_buf());
+            models.insert(url.to_string(), root.clone());
         }
     }
 
@@ -1125,7 +1127,7 @@ fn reopen(name: &Name, scene: &Path) -> String {
 }
 
 /// `to` from the folder `from`, both real paths, such as `../scene.jsonc`.
-fn relative(from: &Path, to: &Path) -> PathBuf {
+pub(super) fn relative(from: &Path, to: &Path) -> PathBuf {
     let from: Vec<Component> = from.components().collect();
     let to: Vec<Component> = to.components().collect();
     let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
