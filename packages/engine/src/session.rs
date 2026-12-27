@@ -976,12 +976,24 @@ impl Session {
         let cores = self.actives.cores();
         match &self.state {
             State::Running { accepted, next, .. } if probe.at() > accepted.at => (
-                Some((probe.at(), probe.values(), cores, &accepted.chips)),
+                Some((
+                    probe.at(),
+                    probe.values(),
+                    cores,
+                    &accepted.chips,
+                    Some(&self.actives),
+                )),
                 false,
                 (probe.at() <= next.at).then(|| self.span(accepted, next)),
             ),
             State::Running { accepted, next, .. } if accepted.at == Time::ZERO => (
-                Some((next.at, &next.row, cores, &accepted.chips)),
+                Some((
+                    next.at,
+                    &next.row,
+                    cores,
+                    &accepted.chips,
+                    Some(&self.actives),
+                )),
                 true,
                 Some(self.span(accepted, next)),
             ),
@@ -2111,6 +2123,7 @@ impl Session {
                 &landing.row,
                 self.actives.cores(),
                 &accepted.chips,
+                &self.actives,
                 &mut rows,
             );
         });
@@ -2418,8 +2431,13 @@ impl Session {
         // carries.
         self.ratings.restarted(&self.circuit.netlist, at);
         if !(scheduled && self.jumps_across_capacitance(at)) {
-            self.ratings
-                .sample_restart(at, &restart_row, self.actives.cores(), &held.chips);
+            self.ratings.sample_restart(
+                at,
+                &restart_row,
+                self.actives.cores(),
+                &held.chips,
+                Some(&self.actives),
+            );
             if let Some(record) = &mut self.record {
                 record.restarted(at, &restart_row);
             }

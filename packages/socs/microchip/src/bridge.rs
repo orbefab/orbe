@@ -335,8 +335,8 @@ impl Bridge {
         self.held[1] = true;
     }
 
-    /// Has the TWI [`Bridge::hold_i2c`] armed stop where the lows [`Mcu::i2c_lows`] gives start,
-    /// at each START, and where they end with no STOP, as `TWEN` clears.
+    /// Has the TWI [`Bridge::hold_i2c`] armed stop where the lows [`Mcu::i2c_low_spans`] gives
+    /// start, at each START, and where they end with no STOP, as `TWEN` clears.
     pub fn mark_i2c_starts(&mut self) {
         self.timeline.mark_i2c_starts();
     }
@@ -517,21 +517,28 @@ impl Mcu for Bridge {
         self.timeline.cpu().twi().open()
     }
 
-    /// Walks each line's changes back from its level now, so a change outside the stretch counts
-    /// for nothing.
-    fn i2c_lows(&self, from: Time, to: Time) -> [f64; 2] {
+    fn i2c_low_spans(&self, from: Time, to: Time) -> [Vec<(Time, Time)>; 2] {
         let (levels, edges) = self.timeline.i2c_lines();
         [true, false].map(|scl| {
-            let changes = (edges.iter().rev().filter(|edge| edge.scl == scl))
-                .map(|edge| (self.time(edge.cycle).as_ps() + edge.after_ps, !edge.high));
-            let (from, to) = (from.as_ps(), to.as_ps());
-            let (mut high, mut until, mut low) = (levels[usize::from(!scl)], to, 0);
-            for (at, before) in changes.chain([(from, true)]) {
-                let at = at.clamp(from, until);
-                low += if high { 0 } else { until - at };
-                (high, until) = (before, at);
+            let on = || edges.iter().filter(|edge| edge.scl == scl);
+            // Each edge is a change, so the first one tells the level before it.
+            let mut high = (on().next()).map_or(levels[usize::from(!scl)], |edge| !edge.high);
+            let (mut since, mut spans) = (from, Vec::new());
+            for edge in on() {
+                let at = Time::from_ps(self.time(edge.cycle).as_ps() + edge.after_ps);
+                if at >= to {
+                    break;
+                }
+                let at = at.max(since);
+                if !high && at > since {
+                    spans.push((since, at));
+                }
+                (high, since) = (edge.high, at);
             }
-            low as f64 / (to - from) as f64
+            if !high {
+                spans.push((since, Time::from_ps(u64::MAX)));
+            }
+            spans
         })
     }
 

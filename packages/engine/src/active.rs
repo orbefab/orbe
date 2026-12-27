@@ -2150,6 +2150,20 @@ impl Actives {
         self.ahead.iter().map(|ahead| &ahead.core)
     }
 
+    /// When `SCL` and `SDA` of chip `k`'s I2C bus of records would be low on their edges from `from`
+    /// to `to`. The copy tells it, which has run to the end of the step under way.
+    pub(crate) fn i2c_low_spans(
+        &self,
+        k: usize,
+        from: Time,
+        to: Time,
+    ) -> [crate::mcu::LowSpans; 2] {
+        match &self.ahead[k].core {
+            Core::Mcu(mcu) => mcu.i2c_low_spans(from, to),
+            _ => Default::default(),
+        }
+    }
+
     /// The first end after `at` of a chip's supply ramp, as its committed core holds them. A
     /// step lands there, since the conductance bends there, and a try across the bend would be
     /// rejected for its error.

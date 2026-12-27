@@ -99,6 +99,18 @@ pub(crate) struct LoadChange {
     pub(crate) to: u8,
 }
 
+/// When a line of an I2C bus of records would be low on its edges, as
+/// [`orbe_mcu::Mcu::i2c_low_spans`] gives it.
+pub(crate) type LowSpans = Vec<(Time, Time)>;
+
+/// How many ps from `from` to `to` a line that is low in `spans` is low.
+pub(crate) fn low_ps(spans: &[(Time, Time)], from: Time, to: Time) -> u64 {
+    let within = |&(start, end): &(Time, Time)| {
+        (end.min(to).as_ps()).saturating_sub(start.max(from).as_ps())
+    };
+    spans.iter().map(within).sum()
+}
+
 impl<M: Clone> Clone for Host<M> {
     fn clone(&self) -> Self {
         Host {
@@ -629,8 +641,16 @@ impl Mcu {
         each!(self, host => host.mcu.i2c_open())
     }
 
+    /// See [`orbe_mcu::Mcu::i2c_low_spans`].
+    pub(crate) fn i2c_low_spans(&self, from: Time, to: Time) -> [LowSpans; 2] {
+        each!(self, host => host.mcu.i2c_low_spans(from, to))
+    }
+
+    /// The share of the time from `from` to `to`, a later one, that `SCL` and `SDA` of its I2C bus
+    /// of records would be low on their edges.
     pub(crate) fn i2c_lows(&self, from: Time, to: Time) -> [f64; 2] {
-        each!(self, host => host.mcu.i2c_lows(from, to))
+        let whole = (to.as_ps() - from.as_ps()) as f64;
+        (self.i2c_low_spans(from, to)).map(|spans| low_ps(&spans, from, to) as f64 / whole)
     }
 
     /// Ramps its supply's conductance over `ps` picoseconds at each change of its load from

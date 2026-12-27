@@ -922,7 +922,10 @@ impl Cpu {
         let i2c = self.bus.take_i2c_across_reset();
         let hold = self.bus.take_spi_hold();
         let reset_at = self.bus.oscillator_cycles(now);
-        let records = self.bus.take_twi_records();
+        let records = (self.bus).take_twi_records(
+            reset_at,
+            matches!(kind, ResetKind::PowerOn | ResetKind::BrownOut),
+        );
         *self = Self::new();
         self.bus
             .set_spi_hold(hold.map(|hold| Hold::after_reset(hold, reset_at)));

@@ -309,6 +309,7 @@ impl Records {
     pub(crate) fn after_reset(self) -> Records {
         let mut kept = Records::new(self.hold, 1);
         kept.osc_hz = self.osc_hz;
+        (kept.target_low, kept.due) = (self.target_low, self.due);
         kept.outbox = self.outbox;
         kept.edges = self.edges;
         kept.marks_start = self.marks_start;
@@ -375,8 +376,21 @@ impl Twi {
         self.rec = rec;
     }
 
-    /// The arming and the records that ended, which a reset carries over.
-    pub(crate) fn take_records_across_reset(&mut self) -> Option<Box<Records>> {
+    /// The arming and the records that ended, which a reset at oscillator cycle `at` carries over.
+    /// The reset lets both lines go. A target keeps what it holds, unless the supply was lost,
+    /// `unpowered`.
+    pub(crate) fn take_records_across_reset(
+        &mut self,
+        at: u64,
+        unpowered: bool,
+    ) -> Option<Box<Records>> {
+        self.land_target(at);
+        let before = self.lines();
+        (self.sda_low, self.scl_low) = (false, false);
+        if let Some(rec) = self.rec.as_deref_mut().filter(|_| unpowered) {
+            (rec.target_low, rec.due) = (false, None);
+        }
+        self.note_lines(before, at);
         self.rec.take().map(|rec| Box::new(rec.after_reset()))
     }
 
@@ -450,30 +464,31 @@ impl Twi {
         }
     }
 
-    /// Lands a targets' SDA change due at or before oscillator cycle `now`. A change of the
+    /// Releases SDA from the SCL fall at CPU cycle `fall` where a target still holds it from a
+    /// transfer that was cut off, as it does up to its next clock.
+    fn let_go_held(&mut self, fall: u64, ctx: &Ctx<'_>) {
+        if (self.rec.as_ref()).is_some_and(|rec| rec.target_low && rec.due.is_none()) {
+            self.target_sda(false, fall, ctx);
+        }
+    }
+
+    /// Lands a targets' SDA change due in a cycle before oscillator cycle `now`. One due in `now`
+    /// comes after its start, where this master moves its own lines. A change of the
     /// line, which this master or a target pulls low, after the phase that ended stamps the next
     /// phase's start, as a pad edge does in `on_edge`.
     fn land_target(&mut self, now: u64) {
         let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
+        let edge = self.target_edge();
         let Some(rec) = self.rec.as_deref_mut() else {
             return;
         };
-        let Some((at, fall, low)) = rec.due.filter(|&(at, _, _)| at <= now) else {
+        let Some((at, _, low)) = rec.due.filter(|&(at, _, _)| at < now) else {
             return;
         };
         rec.due = None;
-        let before = !(self.sda_low || rec.target_low);
         rec.target_low = low;
-        let after = !(self.sda_low || rec.target_low);
-        if before != after {
-            rec.edges.push(TwiEdge {
-                cycle: fall,
-                after_ps: rec.hold.target_hold_ps,
-                scl: false,
-                high: after,
-            });
-        }
-        if before != after && mine && self.ended.is_none_or(|end| at > end) {
+        rec.edges.extend(edge);
+        if edge.is_some() && mine && self.ended.is_none_or(|end| at > end) {
             self.first = Some(self.first.map_or(at, |first| first.min(at)));
         }
     }
@@ -719,15 +734,15 @@ impl Twi {
         let owns = self.owns;
         self.ctrl = value & TWCR_STORE;
         if !self.enabled() {
+            // The `STS` retires two cycles on.
+            let freed = ctx.oscillator_cycles(cycle + 2);
+            self.land_target(freed);
             if was_enabled {
                 self.abort();
             }
             let before = self.lines();
             self.apply_pads(mux, ctx, report_at, cycle);
-            let marks = self.rec.as_ref().is_some_and(|rec| rec.marks_start);
-            if marks && self.lines() != before {
-                // The `STS` retires two cycles on.
-                let freed = ctx.oscillator_cycles(cycle + 2);
+            if self.lines() != before {
                 self.note_lines(before, freed);
                 self.mark_lows(freed);
             }
@@ -805,6 +820,8 @@ impl Twi {
         let Some(action) = self.armed.take() else {
             return;
         };
+        // A target's release after the phase before belongs to no phase that starts now.
+        self.land_target(ctx.oscillator_cycles(at));
         if !self.running() || !self.enabled() {
             self.abort();
             return;
@@ -910,7 +927,8 @@ impl Twi {
     }
 
     pub(crate) fn on_pad(&mut self, pin: u8, level: Level, at: u64) -> Touch {
-        if !self.enabled() {
+        let held = self.rec.as_ref().is_some_and(|rec| rec.target_low);
+        if !self.enabled() && !held {
             return Touch::default();
         }
         let line = if u32::from(pin) == self.scl.port.pin_id(self.scl.bit) {
@@ -963,8 +981,11 @@ impl Twi {
             return;
         }
         // On a bus of records this master moves no pad, and a pad edge is only the line's
-        // released level, which the next sense reads.
+        // released level, which the next sense reads, or a clock the sketch makes on the port pin.
         if self.rec.is_some() {
+            if line == Line::Scl && !high && !self.enabled() {
+                self.let_go_held(at, ctx);
+            }
             self.sense_records(at, mux, ctx);
             return;
         }
@@ -1041,6 +1062,7 @@ impl Twi {
             }
             Step::StartScl { repeated } => {
                 self.drive(None, Some(true), mux, ctx, at);
+                self.let_go_held(at, ctx);
                 self.owns = true;
                 self.finish(if repeated { 0x10 } else { 0x08 });
                 self.push(at, I2cNote::Start { repeated }, ctx);
@@ -1314,10 +1336,30 @@ impl Twi {
         self.owns || self.sda_low || self.scl_low
     }
 
-    /// The levels of SCL and SDA on a bus of records, and their changes since the last record.
-    pub(crate) fn line_edges(&self) -> ([bool; 2], &[TwiEdge]) {
-        let edges = self.rec.as_ref().map_or(&[][..], |rec| &rec.edges);
-        (self.lines(), edges)
+    /// The levels of SCL and SDA on a bus of records, and their changes since the last record the
+    /// host took. The changes hold those of the records it has not taken, and last a target's
+    /// change of SDA that no event of this master has landed yet, such as its release after the
+    /// ACK of a byte, however late the sketch asks for the next one.
+    pub(crate) fn line_edges(&self) -> ([bool; 2], Vec<TwiEdge>) {
+        let Some(rec) = self.rec.as_deref() else {
+            return (self.lines(), Vec::new());
+        };
+        let sent = rec.outbox.iter().flat_map(|out| &out.edges);
+        let edges = sent.chain(&rec.edges).copied().chain(self.target_edge());
+        (self.lines(), edges.collect())
+    }
+
+    /// The edge on SDA that a targets' change still due makes, if it makes one.
+    fn target_edge(&self) -> Option<TwiEdge> {
+        let rec = self.rec.as_deref()?;
+        let (_, cycle, low) = rec.due?;
+        let after = !(self.sda_low || low);
+        (after == (self.sda_low || rec.target_low)).then_some(TwiEdge {
+            cycle,
+            after_ps: rec.hold.target_hold_ps,
+            scl: false,
+            high: after,
+        })
     }
 
     /// Ends a record with no event at oscillator cycle `end`, where the host asked for them.
