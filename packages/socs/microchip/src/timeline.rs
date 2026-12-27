@@ -113,7 +113,7 @@ pub struct Timeline {
     ended: Option<SpiBurst>,
     /// The bus has a target whose `CS` is tied, so a held byte no `CS` pin selected reaches it.
     tied: bool,
-    /// The I2C records the last halt ended, until the host takes them.
+    /// The I2C records the last halt ended.
     i2c_ended: Vec<crate::periph::twi::I2cOut>,
     /// The id of the SPI module's `MOSI` on a bus of shift registers, whose change alone ends
     /// no burst, since no target reads it without a clock.
@@ -417,14 +417,27 @@ impl Timeline {
             .is_some_and(|bangs| bangs.draws() && bangs.running(taken).next().is_some())
     }
 
-    /// The I2C records the last halt ended, once.
-    pub fn take_i2c_records(&mut self) -> Vec<crate::periph::twi::I2cOut> {
-        std::mem::take(&mut self.i2c_ended)
+    /// The levels of the TWI's SCL and SDA on a bus of records, and their changes since before
+    /// the last halt.
+    pub(crate) fn i2c_lines(&self) -> ([bool; 2], Vec<crate::TwiEdge>) {
+        let (levels, edges) = self.cpu.twi().line_edges();
+        let ended = self.i2c_ended.iter().flat_map(|out| &out.edges);
+        (levels, ended.chain(edges).copied().collect())
+    }
+
+    /// The I2C records the last halt ended.
+    pub fn i2c_records(&self) -> &[crate::periph::twi::I2cOut] {
+        &self.i2c_ended
     }
 
     /// The targets' answer to the I2C record that reads. See [`Cpu::hold_i2c`].
     pub fn i2c_answered(&mut self, byte: u8) {
         self.cpu.i2c_answered(byte);
+    }
+
+    /// See [`Cpu::mark_i2c_starts`].
+    pub(crate) fn mark_i2c_starts(&mut self) {
+        self.cpu.mark_i2c_starts();
     }
 
     /// See [`Cpu::hold_i2c`].
@@ -554,7 +567,7 @@ impl Timeline {
             sample: self.sample == Some(at),
             refused: self.refused,
             record: self.ended.is_some()
-                || !self.i2c_ended.is_empty()
+                || self.i2c_ended.iter().any(|out| !out.ops.is_empty())
                 || self.bangs.as_ref().is_some_and(|bangs| bangs.has_ended()),
         }
     }
