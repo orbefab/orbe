@@ -3,12 +3,13 @@
 
 `text` and `print_face` draw the bundled Liberation Sans outlines. `lines` draws a word as
 single strokes, as a board's own silk screen is, at two triangles a stroke, so a board can
-name every pin.
+name every pin. `glb.write` refuses two of its words that touch, which `touching` finds.
 """
 
 import math
+from dataclasses import dataclass
 from io import BytesIO
-from itertools import pairwise
+from itertools import combinations, pairwise
 from pathlib import Path
 
 import build123d as bd
@@ -81,6 +82,20 @@ _STROKES = {
 }
 _GAP = 1.7  # between two letters, on the same grid
 _WEIGHT = 0.15  # a stroke's width, of the letter's height
+CLEAR = 0.4  # the least gap between two words, of the smaller one's height, or they read as one
+
+
+@dataclass(frozen=True)
+class Word:
+    """A word `lines` drew, with the corners of the box round its strokes."""
+
+    text: str
+    size: float
+    box: tuple[tuple[float, float, float], ...]
+
+
+# Each word by the first of its strokes, so the finished shape says where the word ended up.
+_words: list[tuple[object, Word]] = []
 
 
 def _font_report() -> Message_Report:
@@ -166,19 +181,101 @@ def track(points, z, wide):
     return [_bar(*p, *q, z + PRINT_T, wide) for p, q in pairwise(points)]
 
 
+def strokes(x, y, z, word, size, rotation=0.0, fit=None, start=0.5):
+    """What `lines` draws, for print that isn't a board's name, such as a chip's number."""
+    return _drawn(x, y, z, word, size, rotation, fit, start)[0]
+
+
 def lines(x, y, z, word, size, rotation=0.0, fit=None, start=0.5):
     """`word` in single strokes, its capitals `size` tall, as faces lying `PRINT_T` above `z`.
 
     The word is centred on (x, y), or begins there with `start` 0 and ends there with 1. One
     wider than `fit` is drawn narrower, as a board's maker does between two pins.
     """
+    faces, box = _drawn(x, y, z, word, size, rotation, fit, start)
+    if faces:
+        _words.append((faces[0].wrapped.TShape(), Word(word, size, box)))
+    return faces
+
+
+def _drawn(x, y, z, word, size, rotation, fit, start):
     runs, wide = _runs(word)
     tall = size / 6.0
     along = tall if fit is None else min(tall, fit / max(wide, 1.0))
     c, s = (round(f(math.radians(rotation)), 9) for f in (math.cos, math.sin))
-    faces = []
+
+    def place(u, v):
+        return x + u * c - v * s, y + u * s + v * c
+
+    faces, flat = [], []
     for run in runs:
-        flat = [((u - wide * start) * along, (v - 3.0) * tall) for u, v in run]
-        at = [(x + u * c - v * s, y + u * s + v * c) for u, v in flat]
-        faces += track(at, z, size * _WEIGHT)
-    return faces
+        points = [((u - wide * start) * along, (v - 3.0) * tall) for u, v in run]
+        flat += points
+        faces += track([place(*p) for p in points], z, size * _WEIGHT)
+    if not flat:
+        return faces, ()
+    half = size * _WEIGHT / 2.0
+    (u0, u1), (v0, v1) = ((min(axis) - half, max(axis) + half) for axis in zip(*flat, strict=True))
+    return faces, tuple((*place(*p), z + PRINT_T) for p in ((u0, v0), (u1, v0), (u1, v1), (u0, v1)))
+
+
+def _placed(shape):
+    """Each word of `lines` in `shape`, its box where the shape has it."""
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+
+    drawn = {}
+    for face, word in _words:
+        drawn.setdefault(hash(face), []).append((face, word))
+    found = []
+    faces = TopExp_Explorer(shape.wrapped, TopAbs_FACE)
+    while faces.More():
+        at = faces.Current()
+        faces.Next()
+        for face, word in drawn.get(hash(at.TShape()), ()):
+            if face == at.TShape():
+                turn = at.Location().Transformation()
+                corners = (gp_Pnt(*corner).Transformed(turn) for corner in word.box)
+                found.append(Word(word.text, word.size, tuple((p.X(), p.Y(), p.Z()) for p in corners)))
+    return found
+
+
+def _gap(one, other):
+    """The least distance between two flat boxes seen along the first one's normal, or None when
+    they don't lie on one surface."""
+    a, b, _, d = (bd.Vector(*corner) for corner in one.box)
+    right, up = (b - a).normalized(), (d - a).normalized()
+    out = right.cross(up)
+    seen = [bd.Vector(*corner) - a for corner in other.box]
+    if any(abs(corner.dot(out)) > 0.1 for corner in seen):
+        return None
+    boxes = [
+        [(p.dot(right), p.dot(up)) for p in (bd.Vector(*corner) - a for corner in one.box)],
+        [(p.dot(right), p.dot(up)) for p in seen],
+    ]
+    # Two boxes are apart where a line along a side of one leaves them on its two sides. The
+    # distance is a corner's to a side of the other.
+    least, apart = math.inf, False
+    for first, second in (boxes, boxes[::-1]):
+        middle = [sum(axis) / 4.0 for axis in zip(*first, strict=True)]
+        for (px, py), (qx, qy) in pairwise([*first, first[0]]):
+            ux, uy = qx - px, qy - py
+            length = math.hypot(ux, uy)
+            side = math.copysign(1.0, ux * (middle[1] - py) - uy * (middle[0] - px))
+            if all(side * (ux * (y - py) - uy * (x - px)) <= 0.0 for x, y in second):
+                apart = True
+            for x, y in second:
+                along = min(max(((x - px) * ux + (y - py) * uy) / length**2, 0.0), 1.0)
+                least = min(least, math.hypot(x - px - along * ux, y - py - along * uy))
+    return least if apart else 0.0
+
+
+def touching(shape):
+    """Each pair of words of `lines` in `shape` with less than `CLEAR` between them, and its gap."""
+    pairs = []
+    for one, other in combinations(_placed(shape), 2):
+        gap = _gap(one, other)
+        if gap is not None and gap < CLEAR * min(one.size, other.size):
+            pairs.append((one, other, gap))
+    return pairs

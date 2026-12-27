@@ -36,7 +36,7 @@ def label(words, x, y, z, long, tall, rotation=0.0):
     faces = []
     for k, word in enumerate(words):
         up = ((len(words) - 1) / 2.0 - k) * 1.5 * size
-        faces += mark.lines(x - up * s, y + up * c, z, word, size, rotation, fit=long)
+        faces += mark.strokes(x - up * s, y + up * c, z, word, size, rotation, fit=long)
     return paint(bd.Compound(faces), "label", INK)
 
 
@@ -97,20 +97,16 @@ def gullwing(body, standoff, span, leads, lead=(0.3, 0.15), dot=True):
     return children, anchors
 
 
-def qfn(count, size, height, pitch, terminal=(0.25, 0.4), thick=0.05, exposed=None, words=()):
+def qfn(count, size, height, pitch, terminal=(0.25, 0.4), thick=0.05, exposed=None):
     """A QFN: a square body `size` on edge with `count` terminals, `count` / 4
     an edge, flush with its sides and under it on z = 0. `exposed` is the
-    side of a square exposed pad, the last lead. `words` are the lines printed on its top."""
+    side of a square exposed pad, the last lead."""
     per = count // 4
     wide, deep = terminal
     half = size / 2.0
     children = [paint(box(0, 0, thick + (height - thick) / 2.0, size, size, height - thick), "body", BLACK)]
     r = size * 0.08
-    if words:
-        children.append(dimple(-half + 2 * r, half - 2 * r, height, r * 0.7))
-        children.append(label(words, 0, 0, height, size * 0.76, size * 0.4))
-    else:
-        children.append(paint(box(-half + 2 * r, half - 2 * r, height + 0.02, r, r, 0.04), "dot", DOT))
+    children.append(paint(box(-half + 2 * r, half - 2 * r, height + 0.02, r, r, 0.04), "dot", DOT))
     anchors = []
     for n in range(1, count + 1):
         edge, k = divmod(n - 1, per)

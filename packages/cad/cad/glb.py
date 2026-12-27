@@ -16,6 +16,8 @@ Each anchor is one lead: its number, the node that draws it (and any others
 that belong to it), the lead's tip, the direction a lead is inserted, and
 its kind (`leg` goes into a hole, `socket` takes a pin, `pad` is soldered).
 A socket cut into the body, such as a breadboard's hole, has no node.
+
+It refuses a shape in which two names printed with `mark.lines` touch.
 """
 
 from __future__ import annotations
@@ -28,6 +30,8 @@ from typing import Literal
 from unittest.mock import patch
 
 import build123d as bd
+
+from cad import mark
 
 DOWN = (0.0, 0.0, -1.0)
 LINEAR_DEFLECTION = 0.01
@@ -185,11 +189,28 @@ def _stamp_factors(glb: Path, table) -> None:
     glb.write_bytes(out)
 
 
+def _refuse_touching(shape, part: str) -> None:
+    pairs = mark.touching(shape)
+    if not pairs:
+        return
+
+    def named(word):
+        x, y, _ = (sum(axis) / 4.0 for axis in zip(*word.box, strict=True))
+        return f"{word.text!r} at ({x:.1f}, {y:.1f})"
+
+    rows = "\n".join(f"  {named(a)} and {named(b)}: {gap:.2f} mm apart" for a, b, gap in pairs)
+    raise ValueError(
+        f"{part}: printed names touch, or are too close to read as two:\n{rows}\n"
+        f"Leave {mark.CLEAR} of the smaller name's height between them, with a smaller `fit` or `size`."
+    )
+
+
 def write(shape, part: str, anchors: list[Anchor] | None, folder: Path) -> None:
     """`anchors` is None for a part with no leads of its own, such as a bare board."""
     leads = sorted(a.lead for a in anchors or ())
     if leads != list(range(1, len(leads) + 1)):
         raise ValueError(f"{part}: leads must be 1 to {len(leads)}, once each: {leads}")
+    _refuse_touching(shape, part)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     glb = folder / f"{part}.glb"

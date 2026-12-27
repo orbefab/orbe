@@ -42,8 +42,10 @@ NANO_NAMES = {
 }
 NANO_NAME_IN = 1.5  # a name's centre, in from its pin
 NANO_NAME_SIZE = 0.9
+NANO_NAME_FIT = 1.95  # leaves a gap between two names of three letters
 NANO_LEDS = (("L", -3.3), ("POW", -1.1), ("TX", 1.1), ("RX", 3.3))
 NANO_LED_NAME_X = 14.0
+NANO_ICSP_1 = (19.67, -3.5)  # the 1 beside the ICSP header's pin 1, read from the board's other end
 
 _BLUE = plastic("#164E86")
 _WHITE = plastic("#F4F1E8")
@@ -68,9 +70,10 @@ def nano_board_shape():
             x, y = (k - 7) * PITCH, side * NANO_ROW_Y
             joints += solder(x, y, top)
             turn = 180.0 if side > 0 else 0.0
-            names += lines(x, y - side * NANO_NAME_IN, top, name, NANO_NAME_SIZE, turn, fit=2.1)
+            names += lines(x, y - side * NANO_NAME_IN, top, name, NANO_NAME_SIZE, turn, fit=NANO_NAME_FIT)
     for name, y in NANO_LEDS:
         names += lines(NANO_LED_NAME_X, y, top, name, NANO_NAME_SIZE)
+    names += lines(*NANO_ICSP_1, top, "1", NANO_NAME_SIZE, 90.0)
     children = [_board(), paint(bd.Compound(names), "names", _WHITE), paint(bd.Compound(joints), "solder", SOLDER)]
     return bd.Compound(children=children, label="nano_board")
 

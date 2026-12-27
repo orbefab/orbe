@@ -211,6 +211,8 @@ A part's body model is `<id>.glb`, built from `model.py` in its folder. Users ne
 - `<id>.anchors.json`, copied unchanged. A part with no leads of its own, such as `nano-board`, has none.
 - `asset.json`, with the source, the SHA-256 and size of each file written, the box in mm, the kept nodes, the draw calls and what each check measured. `source.script` is `model.py`, and `source.sha256` is that file's SHA-256.
 
+`model.py` itself stops, with no files written, when two names printed with `mark.lines` touch or have less than 0.4 of the smaller name's height between them, and `glb.write` says which two and where. A chip's own lines, which `ic.label` draws, don't count.
+
 A part that fails a check gets no files. The step prints the check and the reason, goes on to the next part, and exits 1 at the end. Files from an earlier run stay as they were. An input the step cannot read, such as an anchors file with no `also` list, fails its part the same way. The same bytes on every run are proven on Linux x86_64.
 
 ### The checks
