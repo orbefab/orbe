@@ -7,6 +7,7 @@
 //! frame, +Z up. Wires, boxes and wire ends are in the viewer's world, +Y up, where part
 //! (x, y, z) lands at world (x, z, -y).
 
+mod diffuse;
 mod glb;
 mod math;
 mod refs;
@@ -21,6 +22,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::live::{Channels, LiveParam};
+use diffuse::{BuiltDiffuse, Led};
 use glb::Model;
 pub use glb::Primitive;
 use math::{Aabb, M4, V3};
@@ -38,6 +40,9 @@ pub(crate) struct Built {
     /// Each node a param or a servo's horn turns, in the order a frame turns them, so two turns
     /// of one node compose.
     pub(crate) turns: Vec<BuiltTurn>,
+    /// Each milky body with an LED behind it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) diffuse: Vec<BuiltDiffuse>,
     /// Each jumper the viewer draws.
     pub(crate) wires: Vec<BuiltWire>,
     /// In the viewer's world, one box per top-level instance that draws anything, then one per
@@ -993,6 +998,80 @@ impl<'v> Builder<'v> {
         Ok(())
     }
 
+    /// Each `view.diffuse` body that has an LED behind it, whatever part the LED is on.
+    fn diffused(&mut self) -> Vec<BuiltDiffuse> {
+        let mut found = Vec::new();
+        for index in 0..self.groups.len() {
+            let Ok(part) = self.part(self.groups[index].instance) else {
+                continue;
+            };
+            for entry in part.view["diffuse"].as_array().into_iter().flatten() {
+                let node = entry["node"].as_str().unwrap_or("");
+                let spread = entry["spread"].as_f64().unwrap_or(0.0);
+                match self.triangles(index, part, node) {
+                    Ok(triangles) => {
+                        let leds = self.leds_from(index);
+                        found.extend(diffuse::body(index, node.into(), spread, &triangles, leds));
+                    }
+                    Err(why) => self
+                        .errors
+                        .push(format!("@{}: {why}", self.out[index].path)),
+                }
+            }
+        }
+        found
+    }
+
+    /// The triangles under `node` of group `index`'s body, in the group's frame, or none when the
+    /// body draws as its GLB loaded.
+    fn triangles(&self, index: usize, part: &PartData, node: &str) -> Result<Vec<[V3; 3]>, String> {
+        let model = self.groups[index].model;
+        let (Some(model), Some(url), None) = (model, &part.model, &self.out[index].error) else {
+            return Ok(Vec::new());
+        };
+        let found = (model.node(node))
+            .ok_or_else(|| format!("{}: the GLB has no node \"{node}\"", self.out[index].part))?;
+        let bytes = self.view.models.iter().find(|(at, _)| *at == url);
+        let bytes = bytes.map_or(&[][..], |(_, bytes)| &bytes.0);
+        let read = glb::read_geometry(file_of(url), bytes)?;
+        let mut meshes = Vec::new();
+        model.meshes(found.at, found.frame, &mut meshes);
+        let corners = |(frame, _, at): &(M4, Aabb, _)| {
+            let mesh = &read.primitives[at];
+            let point = |&k: &u32| frame.point(mesh.positions[k as usize].map(f64::from));
+            mesh.indices.iter().map(point).collect::<Vec<V3>>()
+        };
+        Ok(meshes
+            .iter()
+            .flat_map(|mesh| corners(mesh).as_chunks::<3>().0.to_vec())
+            .collect())
+    }
+
+    /// Each node that glows in the scene, in the frame of group `index`.
+    fn leds_from(&self, index: usize) -> impl Iterator<Item = Led> {
+        let into = self.frame(index).invert();
+        (self.out.iter().enumerate())
+            .flat_map(|(at, one)| one.glows.iter().map(move |glow| (at, &glow.node)))
+            .filter_map(move |(at, node)| {
+                let model = self.groups[at].model?;
+                let group = into.mul(&self.frame(at));
+                let found = model.node(node)?;
+                let mut meshes = Vec::new();
+                model.meshes(found.at, group.mul(&found.frame), &mut meshes);
+                let mut lens = Aabb::EMPTY;
+                for (frame, mesh, _) in &meshes {
+                    lens.union(&mesh.transformed(frame));
+                }
+                (!lens.is_empty()).then(|| Led {
+                    instance: at,
+                    node: node.clone(),
+                    at: math::scale(math::add(lens.min, lens.max), 0.5),
+                    axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+                        .map(|axis| group.direction(axis)),
+                })
+            })
+    }
+
     /// The frame, in the viewer's world, of the parent of the node `node` of group `instance`'s
     /// body, or of that group when the node is not found.
     fn node_parent_world(&self, world: &M4, instance: usize, node: &str) -> Option<M4> {
@@ -1036,6 +1115,7 @@ impl<'v> Builder<'v> {
         for &index in &tops {
             self.out[index].matrix = self.groups[index].matrix.0;
         }
+        let diffuse = self.diffused();
         let world = to_world();
 
         let slides = self
@@ -1124,6 +1204,7 @@ impl<'v> Builder<'v> {
             instances: self.out,
             slides,
             turns,
+            diffuse,
             wires,
             boxes,
             errors: self.errors,

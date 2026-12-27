@@ -34,7 +34,7 @@ A part needs the last two when its `pins` give lead numbers. A part whose pins a
 
 - The GLB is in metres. `part.jsonc` and the anchors are in mm.
 - The GLB's scene has one root node. That node carries glTF's -90 degree turn about X and nothing else, with no mesh, no move and no scale. As a quaternion the turn is `[-0.7071068, 0, 0, 0.7071068]`, or the same four numbers with the other sign. Everything drawn sits under it, with Z up. The bottom of the part's body is at z = 0, and its leads go below that.
-- A piece that moves, such as a knob, is a node of its own with its own name. Other nodes need no names.
+- A piece that moves, such as a knob, is a node of its own with its own name. So is a milky piece that LEDs shine through, such as a lampshade, and `"view": { "diffuse": [{ "node": "shade", "spread": 10 }] }` in `part.jsonc` makes it glow with their light, which runs about `spread` mm along it. Other nodes need no names.
 
 The anchors file is a list with one entry a lead.
 
