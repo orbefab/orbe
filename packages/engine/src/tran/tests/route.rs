@@ -645,7 +645,8 @@ fn s3_spi2_into_hc595_faults_at_the_first_record() {
     let message = session.fault().unwrap().message_with(&|r| r.to_string());
     assert!(
         message.contains("does not take SPI records there")
-            && message.contains("use shiftOut or bit-banged SPI instead"),
+            && message.contains("this is orbe's limit, not a fault it found in the build")
+            && message.contains("ask the maker before you change the sketch"),
         "{message}"
     );
 }

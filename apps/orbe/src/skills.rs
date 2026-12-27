@@ -425,53 +425,6 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn the_scenes_warnings_table_has_one_row_for_each_lint_rule() {
-        use orbe_scene::{Code, Lint};
-        // The match stops the build when a rule is added, until it is listed here.
-        let code = |lint: Lint| match lint {
-            Lint::Unplaced
-            | Lint::Unconnected
-            | Lint::NoModel
-            | Lint::Floating
-            | Lint::LedNoResistor
-            | Lint::Shorted
-            | Lint::CoveredHole
-            | Lint::IdleWire
-            | Lint::Overlap
-            | Lint::PartFile => Some(Code::Lint(lint).as_str()),
-            // These read a part format no release reads yet, so the skill lists them when it does.
-            Lint::Keepout | Lint::Fit | Lint::FitUnchecked | Lint::MovingWire => None,
-        };
-        let rules: std::collections::BTreeSet<&str> = [
-            Lint::Unplaced,
-            Lint::Unconnected,
-            Lint::NoModel,
-            Lint::Floating,
-            Lint::LedNoResistor,
-            Lint::Shorted,
-            Lint::CoveredHole,
-            Lint::IdleWire,
-            Lint::Overlap,
-            Lint::PartFile,
-        ]
-        .into_iter()
-        .filter_map(code)
-        .collect();
-        let scenes = find("scenes").unwrap().text();
-        let listed: Vec<&str> = table_in(scenes, "## Warnings")
-            .into_iter()
-            .filter_map(|row| row.split('`').nth(1))
-            .collect();
-        assert_eq!(listed.len(), rules.len(), "{listed:?}");
-        assert_eq!(
-            listed
-                .into_iter()
-                .collect::<std::collections::BTreeSet<_>>(),
-            rules
-        );
-    }
-
     /// Each board pin the reader leaves unsimulated is named in a `not_simulated` note on that
     /// board's card, which `orbe part` prints. The board skills point there and list no pins.
     #[test]

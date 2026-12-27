@@ -4824,7 +4824,7 @@ impl Diagnostic {
                 let other = namer(other);
                 match kind {
                     LinkKind::Spi => format!(
-                        "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output as records rather than pin edges and runs hardware SPI only into parts that take SPI directly, so use shiftOut or bit-banged SPI instead",
+                        "{pin} sent an SPI record from {peripheral} at {}, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output as records rather than pin edges and runs hardware SPI only into parts that take SPI directly; this is orbe's limit, not a fault it found in the build; shiftOut or bit-banged SPI runs there, but ask the maker before you change the sketch",
                         time(at.as_ps())
                     ),
                     LinkKind::Pulses => format!(
