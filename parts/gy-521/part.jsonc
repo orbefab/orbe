@@ -5,8 +5,8 @@
 // stands in for it. The schematic's capacitors are 4.7 uF on VCC, 10 uF and 100 nF on 3.3 V,
 // 100 nF on VDD and 10 nF on VLOGIC. They are drawn and left unwired. Its 100 nF on REGOUT and
 // 2.2 nF on CPOUT sit on pins the engine does not model and are left out. Pin order is the board's
-// silkscreen. The 21 x 16 mm outline is the ProtoSupplies listing. Part positions follow the board
-// photos.
+// top silkscreen. The 21 x 16 mm outline is the ProtoSupplies listing. Part positions follow its
+// photos of the board.
 {
   "format": 8,
   "part": "gy-521",
@@ -97,18 +97,18 @@
   ],
   "layout": {
     "j": { "at": [0, -6.73, 0] },
-    "u": { "at": [0, 1.0, 4.14] },
-    "reg": { "at": [-6.5, -2.0, 4.14], "rotate": [0, 0, 90] },
-    "c_in": { "at": [-9.3, -2.0, 4.14], "rotate": [0, 0, 90] },
-    "c_out": { "at": [-4.0, -3.6, 4.14] },
-    "c_3v3": { "at": [-4.0, 1.0, 4.14], "rotate": [0, 0, 90] },
-    "c_io": { "at": [-3.0, 3.2, 4.14] },
-    "c_vdd": { "at": [3.0, 3.2, 4.14] },
-    "r_scl": { "at": [2.0, -3.6, 4.14], "rotate": [0, 0, 90] },
-    "r_sda": { "at": [3.5, -3.6, 4.14], "rotate": [0, 0, 90] },
-    "r_ad0": { "at": [5.0, -3.6, 4.14], "rotate": [0, 0, 90] },
-    "led": { "at": [7.0, 0.0, 4.14], "rotate": [0, 0, 90] },
-    "r_led": { "at": [8.6, 0.0, 4.14], "rotate": [0, 0, 90] }
+    "u": { "at": [0, 0.45, 4.14], "rotate": [0, 0, 90] },
+    "reg": { "at": [-8.6, -0.38, 4.14] },
+    "c_in": { "at": [-6.53, -1.26, 4.14], "rotate": [0, 0, 90] },
+    "c_out": { "at": [0.1, 5.04, 4.14], "rotate": [0, 0, 180] },
+    "c_3v3": { "at": [-8.5, 2.54, 4.14] },
+    "c_vdd": { "at": [-5.1, 2.37, 4.14], "rotate": [0, 0, 90] },
+    "c_io": { "at": [3.71, -1.34, 4.14], "rotate": [0, 0, 90] },
+    "r_scl": { "at": [-5.07, -1.26, 4.14], "rotate": [0, 0, 90] },
+    "r_sda": { "at": [-3.77, -1.26, 4.14], "rotate": [0, 0, 90] },
+    "r_ad0": { "at": [5.24, -1.34, 4.14], "rotate": [0, 0, 90] },
+    "r_led": { "at": [5.24, 2.3, 4.14], "rotate": [0, 0, 90] },
+    "led": { "at": [6.65, -1.31, 4.14], "rotate": [0, 0, 90] }
   },
   "pins": {
     "VCC": "j.1",

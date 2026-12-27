@@ -2,21 +2,21 @@
   "part": "gy-521",
   "source": {
     "script": "model.py",
-    "sha256": "8802ff31d5cb197b01ff5e4f7c9a12aaf7594bba2de4f006b0c1bd6603301de2",
-    "bytes": 1955
+    "sha256": "6fa13e165bcb8ccf7419b7929b951da9047edef3b6fbabb36c83775d21ca298f",
+    "bytes": 8176
   },
   "files": {
     "gy-521.glb": {
-      "sha256": "c9eb0c010ed6616321fe4a25f35faf106a16d4210dd45024dbb01e2d3faa2eab",
-      "bytes": 33092
+      "sha256": "fd37d0cd4308b69cd366949d47864bda4414d225cd8abda1195fe88d026ff687",
+      "bytes": 102156
     }
   },
   "box": {
-    "min": [-10.5, -8, 2.54],
-    "max": [10.5, 8, 4.18]
+    "min": [-10.5, -8, 2.52],
+    "max": [10.5, 8, 5.76]
   },
   "kept_nodes": [],
-  "draw_calls": 2,
+  "draw_calls": 8,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "silk",
+      "z_mm": 2.52
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 2,
-      "primitives_out": 2
+      "primitives_in": 16,
+      "primitives_out": 8
     },
     "composition": {
       "children": 13,
-      "lowest_node": "pcb",
-      "z_mm": 2.54,
-      "draw_calls": 47
+      "lowest_node": "silk",
+      "z_mm": 2.52,
+      "draw_calls": 53
     }
   }
 }
