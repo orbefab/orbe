@@ -719,24 +719,16 @@ impl Mcu for Bridge {
         let shown =
             |at: u64| self.time(at) <= through && self.cpu().refusal().is_none_or(|r| at <= r.at);
         let sram = self.cpu().stack_overflow().filter(|store| shown(store.at));
-        let data = self.cpu().data_overwritten().filter(|_| sram.is_none());
-        let stack = sram.map(|store| {
-            let note = Note::StackOverflow {
-                sp: u32::from(store.sp),
-                pc: pc(store.pc),
-            };
-            (store.at, note)
-        });
-        let data = data.map(|store| {
-            let note = Note::DataOverwritten {
-                sp: u32::from(store.sp),
-                pc: pc(store.pc),
+        let stack = sram.or(self.cpu().data_overwritten()).map(|store| {
+            let (sp, pc) = (u32::from(store.sp), pc(store.pc));
+            let note = match sram {
+                Some(_) => Note::StackOverflow { sp, pc },
+                None => Note::DataOverwritten { sp, pc },
             };
             (store.at, note)
         });
         let mut notes: Vec<(u64, Note)> = registers
             .chain(stack)
-            .chain(data)
             .filter(|(at, _)| shown(*at))
             .collect();
         notes.sort_by_key(|(at, _)| *at);

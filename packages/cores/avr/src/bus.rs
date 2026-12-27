@@ -35,18 +35,13 @@ pub trait Bus {
     /// so a peripheral can stamp the edge that ends it.
     fn store(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64);
 
-    /// [`Bus::store_indirect`] at the stack pointer: `PUSH`, and the return address a call or an
-    /// interrupt pushes.
-    #[inline(always)]
-    fn push(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
-        self.store_indirect(core, addr, value, cycles);
-    }
-
-    /// [`Bus::store`] at an address the core took from `X`, `Y` or `Z`: `ST` and `STD`. `OUT`,
+    /// [`Bus::store`] at an address the core took from the stack pointer, a `push`, or from `X`,
+    /// `Y` or `Z`: `PUSH`, the return address a call or an interrupt pushes, `ST` and `STD`. `OUT`,
     /// `STS`, `SBI` and `CBI` name their address in the word and store through [`Bus::store`].
     /// A chip that watches its stack tells a push or a frame store from a register store here.
     #[inline(always)]
-    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
+    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64, push: bool) {
+        let _ = push;
         self.store(core, addr, value, cycles);
     }
 

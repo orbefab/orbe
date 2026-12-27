@@ -182,7 +182,7 @@ impl<M: Fn(u16) -> Option<u8>> Bus for Ahead<M> {
         }
     }
 
-    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
+    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64, _: bool) {
         self.lost |= addr <= SREG;
         self.store(core, addr, value, cycles);
     }

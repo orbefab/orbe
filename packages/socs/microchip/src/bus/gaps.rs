@@ -125,17 +125,17 @@ impl Bus {
         self.refuse(what, self.cycle, core.pc());
     }
 
-    /// A store through a pointer at `addr`, under SRAM and at or above the stack pointer, before
-    /// any is noted there, is a store into a frame of a stack that ran out of RAM. Over the
-    /// sketch's variables such a store can be one to a variable, so there only a push tells. A
-    /// store at an address its word names, `OUT`, `STS`, `SBI` or `CBI`, writes the register on
-    /// purpose and is not one. avr-gcc moves the stack pointer `SPH` first and restores `SREG`
-    /// before `SPL`, so that `OUT` runs while the stack pointer holds neither the old value nor
-    /// the new. A sketch whose stack is full to `0x0100` leaves the stack pointer at `0x00FF`,
-    /// and its stores to the registers under it are not pushes.
+    /// A `push` or a store through a pointer at `addr`, under SRAM and at or above the stack
+    /// pointer, before any is noted. That is a push that ran the stack out of RAM, or a store
+    /// into a frame there. Over the sketch's variables only a push tells, since the store can be
+    /// one to a variable. A store at an address its word names, `OUT`, `STS`, `SBI` or `CBI`, writes
+    /// the register on purpose and is not one. avr-gcc moves the stack pointer `SPH` first and
+    /// restores `SREG` before `SPL`, so that `OUT` runs while the stack pointer holds neither
+    /// the old value nor the new. A sketch whose stack is full to `0x0100` leaves the stack
+    /// pointer at `0x00FF`, and its stores to the registers under it are not pushes.
     #[inline(always)]
-    pub(super) fn stack_watched(&self, core: &Core, addr: u16) -> bool {
-        addr < self.gaps.stack.floor.min(SRAM_BASE) && core.sp() <= addr
+    pub(super) fn stack_watched(&self, core: &Core, addr: u16, push: bool) -> bool {
+        addr < self.gaps.stack.floor && core.sp() <= addr && (push || addr < SRAM_BASE)
     }
 
     /// A store at `addr` that can be one to note now or one push later, as the second byte of a

@@ -18,10 +18,6 @@ const SPH: u16 = 0x005E;
 /// `main`. avr-libc's takes about 50, and a sketch can add its own in `.init3`.
 const STARTUP_WORDS: usize = 128;
 
-/// How near a store to `SPH` makes a word that reads as a store to `SPL` one that moves the
-/// stack pointer, and not a word of a table in flash.
-const NEAR: usize = 8;
-
 /// The address past the last variable of the program `ops`, or `None` when its start-up code is
 /// not avr-libc's or it sets its stack pointer to a value that did not come out of it.
 pub(super) fn data_end(ops: &[Op]) -> Option<u16> {
@@ -71,18 +67,15 @@ pub(super) fn data_end(ops: &[Op]) -> Option<u16> {
             Some(u16::from_le_bytes([lo, hi]))
         })
         .max()?;
+    // With no store to `SPH` near it, a word that reads as one to `SPL` is of a table in flash.
+    let sph = |op: &Op| matches!(op, Op::Out { addr: SPH, .. });
+    let table = |i: usize| !ops[i.saturating_sub(8)..].iter().take(16).any(sph);
     let known = |i: usize| match ops[i] {
-        Op::Out { r, addr: SPL } if i != at => !near_sph(ops, i) || from_stack(&ops[..i], r),
+        Op::Out { r, addr: SPL } if i != at => table(i) || from_stack(&ops[..i], r),
         Op::Sts { addr: SPL, .. } => false,
         _ => true,
     };
     (stack >= end && (0..ops.len()).all(known)).then_some(end)
-}
-
-fn near_sph(ops: &[Op], i: usize) -> bool {
-    ops[i.saturating_sub(NEAR)..ops.len().min(i + NEAR)]
-        .iter()
-        .any(|op| matches!(op, Op::Out { addr: SPH, .. }))
 }
 
 /// Whether the last value `before` left in `lo`, for a store to `SPL`, came out of `SPL`, as it
