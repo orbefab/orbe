@@ -17,13 +17,12 @@ const FILE_TYPE = "text/plain";
 // agent, and the os, arch, cmd, ci and agent orbe sends in X-Orbe-Env. Its doubles are the status
 // and the week's count from X-Orbe-Count. A record's name is kept only when the registry holds
 // it, so a mistyped or local name is never stored. The agent is the User-Agent when it is
-// exactly `orbe/<version>`, as orbe sends it, `browser` for a browser, such as the site's own
-// Block page, and `other` for anything else. Each X-Orbe-Env value is kept only when it is on
-// its list in ENV, and is `other` otherwise, or "" when the header is missing. The count is 1 to
-// 4, and 0 when the header is missing or is anything else. The count reads no other header and
-// not request.cf, so no IP, place or network reaches it. writeDataPoint returns at once, and a
-// missing binding, a bad header or a failed write is ignored, so the count never fails or slows
-// a request.
+// exactly `orbe/<version>`, as orbe sends it, `browser` for a browser, and `other` for anything
+// else. Each X-Orbe-Env value is kept only when it is on its list in ENV, and is `other`
+// otherwise, or "" when the header is missing. The count is 1 to 4, and 0 when the header is
+// missing or is anything else. The count reads no other header and not request.cf, so no IP,
+// place or network reaches it. writeDataPoint returns at once, and a missing binding, a bad
+// header or a failed write is ignored, so the count never fails or slows a request.
 const RECORD = /^\/orbe\/r\/([a-z][a-z0-9-]{0,63})(?:(?:@|%40)[0-9A-Za-z.+-]{1,64})?\.json$/;
 const ORBE_AGENT = /^orbe\/[0-9A-Za-z.+-]{1,32}$/;
 // The values orbe's apps/orbe/src/count.rs sends, in the order the blobs keep them.

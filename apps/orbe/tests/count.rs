@@ -322,6 +322,8 @@ fn the_first_run_counts_once_and_says_so_once() {
     assert!(lines[0].starts_with("first-run 20"), "{saved}");
     assert!(lines[1].starts_with("counted-week 20"), "{saved}");
 
+    // Without its copy of the index, orbe asks for it again.
+    fs::remove_dir_all(home.path().join("cache")).unwrap();
     let second = orbe(&proxy, home.path(), &["search", "led"], &[]);
     assert!(second.ok, "{}", second.stderr);
     assert_eq!(second.stderr, "");

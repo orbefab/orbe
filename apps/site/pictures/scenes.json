@@ -1,0 +1,170 @@
+{
+  "devkitc-bme280": [
+    0.4286,
+    0.2716
+  ],
+  "devkitc-button-led": [
+    0.4601,
+    0.2715
+  ],
+  "devkitc-ds18b20": [
+    0.4543,
+    0.2715
+  ],
+  "devkitc-gy-bmp280": [
+    0.4286,
+    0.2716
+  ],
+  "devkitc-lcd-st7789": [
+    0.4364,
+    0.2718
+  ],
+  "devkitc-oled-sh1106": [
+    0.331,
+    0.2717
+  ],
+  "devkitc-rotary-encoder": [
+    0.4514,
+    0.2713
+  ],
+  "devkitc-wifi-bmp280-poster": [
+    0.4286,
+    0.2716
+  ],
+  "devkitc-wifi-mqtt-relay": [
+    0.4126,
+    0.2719
+  ],
+  "devkitc-wifi-ntp-clock": [
+    0.4784,
+    0.2715
+  ],
+  "knob-dial": [
+    0.2961,
+    0.272
+  ],
+  "nano-7seg-count": [
+    0.4586,
+    0.2718
+  ],
+  "nano-9v-regulator": [
+    0.3538,
+    0.2718
+  ],
+  "nano-aa-pack": [
+    0.3702,
+    0.2717
+  ],
+  "nano-button-led": [
+    0.4404,
+    0.2718
+  ],
+  "nano-buzzer": [
+    0.463,
+    0.2717
+  ],
+  "nano-dc-motor-mosfet": [
+    0.3934,
+    0.2715
+  ],
+  "nano-ds18b20": [
+    0.4557,
+    0.2716
+  ],
+  "nano-joystick": [
+    0.4557,
+    0.2717
+  ],
+  "nano-keypad": [
+    0.384,
+    0.2714
+  ],
+  "nano-lcd-st7789": [
+    0.4248,
+    0.2715
+  ],
+  "nano-lcd1602": [
+    0.5373,
+    0.2716
+  ],
+  "nano-lcd1602-i2c": [
+    0.4444,
+    0.2718
+  ],
+  "nano-led-fade": [
+    0.4404,
+    0.2718
+  ],
+  "nano-light-comparator": [
+    0.4514,
+    0.2713
+  ],
+  "nano-max7219-matrix": [
+    0.3702,
+    0.272
+  ],
+  "nano-max7219-scroll": [
+    0.2508,
+    0.272
+  ],
+  "nano-mpu6050": [
+    0.4645,
+    0.2714
+  ],
+  "nano-neopixel-ring": [
+    0.466,
+    0.2711
+  ],
+  "nano-neopixel-stick": [
+    0.4675,
+    0.2711
+  ],
+  "nano-oled": [
+    0.4983,
+    0.2717
+  ],
+  "nano-oled-sh1106": [
+    0.5106,
+    0.2713
+  ],
+  "nano-pir": [
+    0.4311,
+    0.2713
+  ],
+  "nano-relay-led": [
+    0.3989,
+    0.2719
+  ],
+  "nano-rgb-led": [
+    0.4514,
+    0.2715
+  ],
+  "nano-rotary-encoder": [
+    0.4324,
+    0.2715
+  ],
+  "nano-servo-sweep": [
+    0.3934,
+    0.2718
+  ],
+  "nano-shift-leds": [
+    0.4337,
+    0.2717
+  ],
+  "nano-thermistor": [
+    0.4404,
+    0.2718
+  ],
+  "nano-tmp36": [
+    0.4675,
+    0.2714
+  ],
+  "nano-ultrasonic": [
+    0.4299,
+    0.2714
+  ],
+  "uno-button-led": [
+    0.5088,
+    0.2718
+  ]
+}

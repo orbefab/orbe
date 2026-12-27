@@ -227,7 +227,7 @@ A fixture with a `rows-skipped` file stores no `tran` and no `op`. `p-relay-npn-
 
 `collector` is the coil node. `peak` and `minimum` are ngspice's own extremes of that voltage. `rows_skipped` is the text of the fixture's `rows-skipped` file, and it says why the rows are absent. `release.ref` is the contact. `release.t_ps` is the release in picoseconds. `release.t_s` and `release.i` are ngspice's two raw points around that edge, not grid rows. `release.coil` is the coil current. `release.span` is that current's maximum minus its minimum over the raw file. The file also keeps `format`, `netlist_sha256`, `deck_sha256`, `ngspice` and `options`.
 
-`op` holds every net voltage and each part's `i` and `v`, under the engine's refs and sign rules. A linear regulator's keys are `iin`, `iout` and `p`. Values come from ngspice's ASCII raw file, which has 16 significant digits. `p` is left out of a two-pin part. It is `v * i` on both sides. A linear regulator stores `p`, and `iin` and `iout` are currents, with the current floor.
+`op` holds every net voltage and each part's `i` and `v`, under the engine's refs and sign rules. A linear regulator's keys are `iin`, `iout` and `p`. Values come from ngspice's ASCII raw file, and the reference keeps 7 significant digits of each. Times keep every digit, and so does a series that moves by less than a thousandth of its largest value. `p` is left out of a two-pin part. It is `v * i` on both sides. A linear regulator stores `p`, and `iin` and `iout` are currents, with the current floor.
 
 ## The comparison
 

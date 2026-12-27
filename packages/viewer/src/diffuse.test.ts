@@ -72,7 +72,7 @@ test("a frame that changes no LED mixes nothing again", () => {
 test("a changed LED behind the body asks for a picture and lights it, and a still one asks for none", () => {
   const { binding, glow, leds } = panel();
   const glows = leds.map(({ material }, channel) => ({ by: { kind: "pixel", channel }, material, base: new Color(1, 1, 1) }));
-  const built = { glows, diffused: [binding], screens: [], slides: [], turns: [] } as unknown as DrawnScene;
+  const built = { glows, diffused: [binding], screens: [], slides: [], sliders: [], turns: [] } as unknown as DrawnScene;
   const frame = (seq: number, green: number) =>
     ({ type: "frame", seq, t_ps: seq, state: "playing", diagnostics: 0, led_a: [], pins: [], switches: [], pixel_rgb: leds.map(() => [0, green, 0]) }) as FrameMessage;
   poseFrame(built, frame(1, 0), [], []);

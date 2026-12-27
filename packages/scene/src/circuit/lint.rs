@@ -1488,8 +1488,11 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
             )
         } else if wired && certain {
             (
-                match open.lack {
-                    Lack::Supply => {
+                match (open.lack, &open.stopped_by) {
+                    (Lack::Supply, Some(by)) => {
+                        format!("`{name}.{pin}` is wired, and `{by}` passes no supply on to it")
+                    }
+                    (Lack::Supply, None) => {
                         format!("`{name}.{pin}` is wired, and no supply reaches that wire")
                     }
                     _ => format!("`{name}.{pin}` is wired, and that wire does not reach ground"),
@@ -1607,6 +1610,16 @@ fn unconnected(s: &Scope, out: &mut Findings) {
             .collect();
         let bare = alone.len() == nets.len();
         if bare && open.contains_key(name) {
+            continue;
+        }
+        // A changeover switch that turns a supply on and off leaves one of its two ends free.
+        if let ([body], [(_, pin)]) = (&part.bodies[..], &alone[..])
+            && body.kind == "changeover_switch"
+            && !body
+                .pins
+                .iter()
+                .any(|(engine, on)| *engine == "com" && on == pin)
+        {
             continue;
         }
         let alone: Vec<&str> = alone

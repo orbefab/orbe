@@ -145,7 +145,7 @@ fn a_servo_on_the_pin_of_the_open_pads_has_no_supply_and_the_hint_names_the_sett
     assert_eq!(
         hints("board.com", "open"),
         [
-            "orbe finds no supply within 1 kohm of `m.VCC` | wire it, as [\"m.VCC\", \"<a supply's pin>\"], \
+            "`m.VCC` is wired, and `board` passes no supply on to it | wire it, as [\"m.VCC\", \"<a supply's pin>\"], \
              or set `board.in_out_jumper` to \"closed\" if it is closed on your board"
         ]
     );

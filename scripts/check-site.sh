@@ -135,7 +135,11 @@ if [[ $no_build -eq 0 ]]; then
   pnpm --filter @orbe/site test
   node --test packages/asset-step/asset-step.test.mjs
 fi
-own() { grep -rlE "$1" "$dist" --exclude-dir=r --exclude-dir=orbe-wasm --exclude-dir=sources || true; }
+# A Block's pack, `assets/<id>-<hash>.txt`, holds the registry's files, so it is left out as `r/` is.
+own() {
+  grep -rlE "$1" "$dist" --exclude-dir=r --exclude-dir=orbe-wasm --exclude-dir=sources \
+    --exclude='*-????????????????.txt' || true
+}
 # The site workflow deploys what scripts/site-assemble.sh takes from a build, so a build it
 # refuses fails here, before it reaches main.
 assembles() {

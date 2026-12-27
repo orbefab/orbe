@@ -506,12 +506,13 @@ pub fn pair_limits(kind: &str) -> Vec<PairLimit> {
 }
 
 /// The fields of every part of `kind` that a session's input changes while it runs, the ones
-/// [`Model::level`] holds: a potentiometer's `position`, and any live inputs a device kind
+/// [`Model::level`] holds: a potentiometer's or a changeover switch's `position`, and any live inputs a device kind
 /// declares. A source has a settable level only on a `steps` waveform, so it has none here.
 /// Empty for a kind no input changes this way.
 pub fn live_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "potentiometer" => &[crate::passive::Potentiometer::LEVEL],
+        "changeover_switch" => &[crate::passive::ChangeoverSwitch::LEVEL],
         "hc_sr04" => <crate::device::hc_sr04::model::HcSr04 as orbe_model::Device>::INPUTS,
         "hc_sr501" => <crate::device::hc_sr501::model::HcSr501 as orbe_model::Device>::INPUTS,
         "quadrature_encoder" => {
@@ -662,6 +663,11 @@ define_kinds! {
         Switch(crate::passive::Switch), "switch",
             crate::passive::switch::WireSwitch, crate::passive::switch::resolve_switch,
             &crate::passive::Switch::PINS;
+        #[doc = "A slider that joins `com` to one of two pins. See [`ChangeoverSwitch`](crate::passive::ChangeoverSwitch)."]
+        ChangeoverSwitch(crate::passive::ChangeoverSwitch), "changeover_switch",
+            crate::passive::changeover_switch::WireChangeoverSwitch,
+            crate::passive::changeover_switch::resolve_changeover_switch,
+            &crate::passive::ChangeoverSwitch::PINS;
         #[doc = "One op-amp channel with one pole. See [`OpAmp`](crate::chip::OpAmp)."]
         OpAmp(crate::chip::OpAmp), "op_amp",
             crate::chip::op_amp::WireOpAmp, crate::chip::op_amp::resolve_op_amp,

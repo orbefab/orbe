@@ -90,6 +90,18 @@ impl Bench {
         cx.broken()
     }
 
+    /// One write transfer of `bytes`, from its START to its STOP.
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        let mut cx = self.cx();
+        let at = Time::from_ps(self.t_ps);
+        self.dev.start(&mut cx, at, Dir::Write);
+        for &byte in bytes {
+            self.dev.write(&mut cx, at, byte);
+        }
+        self.dev.stop(&mut cx, at);
+        assert_eq!(cx.broken(), None);
+    }
+
     fn read_reg(&mut self, reg: u8) -> u8 {
         let mut cx = self.cx();
         let at = Time::from_ps(self.t_ps);
@@ -205,6 +217,20 @@ fn filter_x16_and_500ms_standby_step_response_matches_table_6_and_11() {
         "sample 22 reaches >= 75%: {}",
         samples[21]
     );
+}
+
+/// BST-BMP280-DS001-26 §5.2.1 and Figure 7: a write of more than one register sends pairs of a
+/// register address and its data, "not auto-incremented".
+#[test]
+fn a_write_of_several_registers_takes_address_and_data_pairs() {
+    let mut b = Bench::new(20.0, 101_325.0);
+    b.write_bytes(&[0xF5, 0x90, 0xF4, 0x57]);
+    assert_eq!((b.read_reg(0xF5), b.read_reg(0xF4)), (0x90, 0x57));
+
+    // One address with two data bytes: the third byte is the address of a pair with no data.
+    let mut b = Bench::new(20.0, 101_325.0);
+    b.write_bytes(&[0xF4, 0x54, 0x90]);
+    assert_eq!((b.read_reg(0xF4), b.read_reg(0xF5)), (0x54, 0x00));
 }
 
 /// BST-BMP280-DS001-26 §4.3.2: writing `0xB6` to `reset` runs "the complete power-on-reset
