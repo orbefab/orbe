@@ -296,7 +296,6 @@ export function SceneView({
   probing,
   outlines,
   seeThrough,
-  under,
   onPick,
   claim,
   marked,
@@ -326,8 +325,6 @@ export function SceneView({
   outlines: boolean;
   /** Printed parts, such as a case, draw see-through, else solid. */
   seeThrough: boolean;
-  /** The board lies turned over, copper side up. */
-  under: boolean;
   onPick: (pick: Pick) => void;
   /** Set while a finger drags a part, touches a glass or holds a press, so the page does not
    * scroll under it and no gesture hint shows. */
@@ -357,8 +354,8 @@ export function SceneView({
         }
       })
     );
-    return drawScene(scene, models, under);
-  }, [gltfs, scene, under, urls]);
+    return drawScene(scene, models);
+  }, [gltfs, scene, urls]);
   // Before the frame that first draws it, so the camera frames that frame.
   useLayoutEffect(() => onBuilt(built), [built, onBuilt]);
   useEffect(() => () => disposeDrawn(built), [built]);

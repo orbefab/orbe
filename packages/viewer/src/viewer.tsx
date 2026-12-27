@@ -328,7 +328,10 @@ type SceneProps = ComponentProps<typeof SceneView>;
  * all it shows comes in as a prop, or in a ref with a frame of the session. `Viewer` renders for
  * less than that, such as a count of unread lines. */
 const Picture = memo(function Picture({
+  below,
   built,
+  onBelow,
+  passable,
   framing,
   free,
   marks,
@@ -346,6 +349,9 @@ const Picture = memo(function Picture({
   ...shown
 }: Omit<SceneProps, "scene"> & {
   scene: SceneMessage | null;
+  below: boolean;
+  onBelow: (on: boolean) => void;
+  passable: boolean;
   built: DrawnScene | null;
   framing: ReturnType<typeof createFramingStore>;
   free: readonly Rect[] | null;
@@ -365,7 +371,7 @@ const Picture = memo(function Picture({
     // The effect composer forces tone mapping off. Bloom reads only the LED glow meshes.
     <Canvas dpr={[1, 1.75]} flat frameloop="demand" gl={{ antialias: false, alpha: false }} onCreated={onCreated}>
       <StageBackdrop color={shown.on.back} />
-      <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} refits={refits} />
+      <CameraRig below={below} onBelow={onBelow} passable={passable} framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} refits={refits} />
       <ProbeMarks built={built} marks={marks} probes={probes} />
       <PartMark built={built} mark={warnedMark} of={warned} />
       <PartMark built={built} mark={pointedMark} of={pointed} />
@@ -655,7 +661,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
- * the scene and `P` the probe. */
+ * the scene, `U` looks from below and back, and `P` the probe. */
 export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page, covered = false }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const on = useBackground();
@@ -672,6 +678,14 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
   const [built, setBuilt] = useState<DrawnScene | null>(null);
   const [mode, setMode] = useState<CameraMode>("tilted");
   const [seeThrough, setSeeThrough] = useState(true);
+  const [wantsBelow, setWantsBelow] = useState(() => new URLSearchParams(window.location.search).has("below"));
+  // Only a board has something on its underside: joints, tracks and wires.
+  const passable = scene?.built.instances.some((each) => each.trim !== undefined) ?? false;
+  const below = wantsBelow && passable;
+  const setBelow = useCallback((on: boolean) => {
+    setWantsBelow(on);
+    if (on) setMode("tilted");
+  }, []);
   const frame = useRef<FrameMessage | null>(null);
   const ledPeak = useRef<number[]>([]);
   const screens = useRef<(ScreenImage | undefined)[]>([]);
@@ -914,9 +928,13 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
       if (target?.closest(TYPES) != null || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
       if (!KEYS.has(key)) return;
-      if (key === "t") setMode((current) => (current === "top" ? "tilted" : "top"));
+      if (key === "t") {
+        setWantsBelow(false);
+        setMode((current) => (current === "top" ? "tilted" : "top"));
+      }
       else if (key === "h") dispatch({ type: "sceneOnly", on: !deskNow.current.sceneOnly });
       else if (key === "f") pad.reframe();
+      else if (key === "u" && passable) setBelow(!below);
       else if (key === "p") setProbing((on) => !on);
       else if (key === "escape") {
         if (preview !== null) setPreview(null);
@@ -927,7 +945,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [box, full, pad, preview, probing]);
+  }, [below, box, full, pad, passable, preview, probing, setBelow]);
 
   // The pointer last used, so the page says tap or click.
   useEffect(() => {
@@ -998,7 +1016,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
     [onCreated],
   );
 
-  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, full: touch || filled ? full : null };
+  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, full: touch || filled ? full : null, passable, below, setBelow };
   const seen: Seen = { ...gave, settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
@@ -1028,6 +1046,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
       <ShowError>
         <Picture
           active={holds.length > 1 ? (holding ?? null) : null}
+          below={below}
           built={built}
           chosen={known}
           claim={claim}
@@ -1042,11 +1061,13 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           marked={live && !desk.sceneOnly}
           marks={marks}
           mode={mode}
+          onBelow={setWantsBelow}
           onBuilt={onBuilt}
           onCreated={created}
           onPick={onPick}
           outlines={!desk.sceneOnly}
           pad={pad}
+          passable={passable}
           pageScroll={scrolls}
           refits={page !== undefined}
           pointed={pointed}

@@ -81,21 +81,34 @@ export interface ViewProps {
   readonly setSeeThrough: (on: boolean) => void;
   /** Full screen, on a touch screen, or null for no button. */
   readonly full: Full | null;
+  /** The build has a soldered side, so the view may go below the table. */
+  readonly passable: boolean;
+  readonly below: boolean;
+  readonly setBelow: (on: boolean) => void;
 }
 
 const SEGMENT = "grid min-h-7 place-items-center rounded-full px-2.5 text-orbe-muted hover:text-orbe-fg data-[checked]:bg-orbe-lift data-[checked]:text-orbe-fg";
 
-/** 3D or Top, and a button that frames the circuit. */
-export function ViewTools({ mode, setMode, pad }: ViewProps) {
+/** 3D, Top or Below, and a button that frames the circuit. */
+export function ViewTools({ mode, setMode, pad, passable, below, setBelow }: ViewProps) {
+  const go = (to: CameraMode | "below") => {
+    setBelow(to === "below");
+    setMode(to === "top" ? "top" : "tilted");
+  };
   return (
     <div aria-label="View" className="flex shrink-0 items-center gap-0.5 text-sm" data-testid="view-bar" role="group">
-      <SegmentedControl aria-label="View from" className="flex rounded-full bg-orbe-field p-1 font-semibold" onValueChange={(value) => value !== null && setMode(value)} value={mode}>
+      <SegmentedControl aria-label="View from" className="flex rounded-full bg-orbe-field p-1 font-semibold" onValueChange={(value: CameraMode | "below" | null) => value !== null && go(value)} value={below ? "below" : mode}>
         <SegmentedControlItem className={SEGMENT} title="3D view (T)" value="tilted">
           3D
         </SegmentedControlItem>
         <SegmentedControlItem className={SEGMENT} title="Top view (T)" value="top">
           Top
         </SegmentedControlItem>
+        {passable ? (
+          <SegmentedControlItem className={SEGMENT} data-testid="below" title="From below the table (U)" value="below">
+            Below
+          </SegmentedControlItem>
+        ) : null}
       </SegmentedControl>
       <button aria-label="Frame the circuit (F)" className={TOOL} onClick={() => pad.reframe()} title="Frame the circuit (F)" type="button">
         <House aria-hidden="true" className={ICON} />
@@ -168,7 +181,7 @@ export function MoreMenu({
       window.removeEventListener("keydown", onKey, { capture: true });
     };
   }, [open]);
-  const { mode, setMode, pad, desk, dispatch, printed, seeThrough, setSeeThrough, full } = view;
+  const { mode, setMode, pad, desk, dispatch, printed, seeThrough, setSeeThrough, full, passable, below, setBelow } = view;
   const then = (act: () => void) => () => {
     act();
     close();
@@ -194,6 +207,7 @@ export function MoreMenu({
               <Row act={then(() => pad.reframe())} hint={key("F")} label="Frame the circuit" />
             </>
           ) : null}
+          {tools && passable ? <Row act={then(() => setBelow(!below))} hint={key("U")} label={below ? "Back above the table" : "Look from below"} testid="below" /> : null}
           {live ? <Row act={then(() => setProbing(!probing))} hint={key("P")} label="Probe a pin" on={probing} testid="probe" /> : null}
           <Row act={then(() => dispatch({ type: "pad", open: !desk.pad }))} label="Camera buttons" on={desk.pad} testid="pad" />
           {printed ? <Row act={then(() => setSeeThrough(!seeThrough))} label="See through the case" on={seeThrough} testid="see-through" /> : null}

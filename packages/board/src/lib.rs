@@ -7,6 +7,7 @@ pub mod copper;
 pub mod guess;
 pub mod holes;
 pub mod kicad;
+mod letters;
 mod mesh;
 pub mod part;
 pub mod sexpr;

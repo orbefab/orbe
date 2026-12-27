@@ -138,6 +138,8 @@ export function StageLights({ built, on, shade }: { built: Pick<DrawnScene, "box
     <>
       <hemisphereLight color={above} groundColor={below} intensity={strength} />
       <directionalLight castShadow intensity={on.lamp} ref={light} shadow-mapSize={[px, px]} />
+      {/* What lies under a board is lit for a camera below the table. The top never sees it. */}
+      <directionalLight intensity={on.lamp * 0.8} position={[-0.5, -1, 0.4]} />
     </>
   );
 }

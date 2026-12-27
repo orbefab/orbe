@@ -17,6 +17,7 @@ import {
   union,
   type Viewport,
 } from "./camera-frame";
+import { across, EDGE, heightOver, LOWEST, lowestFrom, SWING_S, swingAt } from "./below";
 import { bestFit, easeFit, type Fit, NO_FIT, type Rect, viewOffset } from "./view-fit";
 
 /** The controls drei's OrbitControls makes: three-stdlib's class, not three's own. They differ:
@@ -230,6 +231,9 @@ export function CameraRig({
   refits = false,
   pad,
   free,
+  below = false,
+  passable = false,
+  onBelow,
 }: {
   mode: CameraMode;
   framing: FramingStore;
@@ -239,6 +243,12 @@ export function CameraRig({
   /** The room the cards leave, in canvas px, or null for the whole canvas. The scene moves into
    * it, and shrinks to fit it when it must, through the camera's view offset. */
   free?: readonly Rect[] | null;
+  /** The camera belongs below the table. It swings there and back as this changes. */
+  below?: boolean;
+  /** The build has something to see from below, so a drag goes on through the table. */
+  passable?: boolean;
+  /** The person took the camera to the other side of the table. */
+  onBelow?: (below: boolean) => void;
 }) {
   const boxes = useSyncExternalStore(framing.subscribe, framing.get);
   const camera = useThree((state) => state.camera);
@@ -256,6 +266,11 @@ export function CameraRig({
   // The pad's moves still to make. The frame loop spends them as the controls spend a drag.
   const padMove = useRef<PadMove>({ theta: 0, phi: 0, shift: new Vector3() });
 
+  const swing = useRef<{ from: Spherical; to: Spherical; since: number; rested: boolean } | null>(null);
+  const side = useRef(false);
+  const told = useRef(onBelow);
+  told.current = onBelow;
+
   const frame = (force: boolean) => {
     if (controls === null || boxes === null) return;
     const bounds = union(boxes);
@@ -263,20 +278,29 @@ export function CameraRig({
     const same = last !== null && last.mode === mode && last.camera === camera && last.controls === controls;
     if (!force && same && sameBounds(last.bounds, bounds)) return;
     const { size } = get();
-    const view = frameView(mode, boxes, size);
+    // From below, the build is framed as from above, seen from the opposite place.
+    const over = mode === "tilted" && below;
+    const [y, z] = [bounds.min[1] + bounds.max[1], bounds.min[2] + bounds.max[2]];
+    const shownBoxes = over ? boxes.map(({ min, max }): Box => ({ min: [min[0], y - max[1], z - max[2]], max: [max[0], y - min[1], z - min[2]] })) : boxes;
+    const view = frameView(mode, shownBoxes, size);
+    swing.current = null;
     // A drag or a pad press just before leaves turn and pan to ease out over the next frames.
     // The pad's is dropped and the drag's is spent at once, so the camera lands on the framing and
     // stays there, and a later resize still finds it there.
     clearPad(padMove.current);
     endDrag(controls);
     const [px, py, pz] = cameraPosition(view);
-    camera.position.set(px, py, pz);
+    if (over) {
+      camera.position.set(px, y - py, z - pz);
+      controls.maxPolarAngle = LOWEST;
+    } else camera.position.set(px, py, pz);
     if (camera instanceof OrthoImpl && view.mode === "top") camera.zoom = view.zoom;
     camera.updateProjectionMatrix();
     if (view.mode === "tilted") controls.maxDistance = view.distance * 4;
     controls.target.set(...view.target);
     endDrag(controls);
     framed.current = { mode, camera, controls, bounds, pose: poseOf(camera, controls) };
+    side.current = over;
     fit.current.again = true;
     fit.current.snap = true;
     invalidate();
@@ -350,6 +374,63 @@ export function CameraRig({
     if (controls === null || padIdle(move)) return;
     stepPad(camera, controls, move, controls.enableDamping ? controls.dampingFactor : 1);
   }, -2);
+
+  // A hand on the view stops the swing where it is.
+  useEffect(() => {
+    const element = controls?.domElement;
+    if (controls === null || mode !== "tilted" || !(element instanceof HTMLElement)) return;
+    const down = () => {
+      if (swing.current === null) return;
+      swing.current = null;
+      told.current?.(side.current);
+    };
+    element.addEventListener("pointerdown", down, { capture: true });
+    return () => element.removeEventListener("pointerdown", down, { capture: true });
+  }, [controls, mode]);
+
+  // The control swings the camera to the other side of the table.
+  useEffect(() => {
+    if (controls === null || mode !== "tilted" || framed.current?.camera !== camera || side.current === below) return;
+    const from = new Spherical().setFromVector3(offset.copy(camera.position).sub(controls.target));
+    clearPad(padMove.current);
+    controls.maxPolarAngle = LOWEST;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    swing.current = { from, to: across(from), since: still ? Number.NEGATIVE_INFINITY : performance.now(), rested: samePose(framed.current.pose, poseOf(camera, controls)) };
+  }, [below, camera, controls, mode]);
+
+  useFrame(() => {
+    if (controls === null || mode !== "tilted" || boxes === null) return;
+    const now = swing.current;
+    if (now !== null) {
+      const t = Math.min(1, (performance.now() - now.since) / (SWING_S * 1000));
+      // The controls take the camera from where it stands, so what a drag left in them is spent.
+      const damping = controls.enableDamping;
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = damping;
+      camera.position.copy(controls.target).add(offset.setFromSpherical(swingAt(now.from, now.to, t)));
+      camera.lookAt(controls.target);
+      if (t === 1) {
+        swing.current = null;
+        fit.current.again = true;
+        // A camera nobody moved still frames the build again when the window changes size.
+        if (now.rested && framed.current !== null) framed.current.pose = poseOf(camera, controls);
+      }
+    }
+    // Only a build with something to see from below opens its table to a drag, and only where a
+    // drag does not also scroll the page. The way back up is always open.
+    const open = (passable && !pageScroll) || side.current || swing.current !== null;
+    controls.maxPolarAngle = lowestFrom(controls.getPolarAngle(), open);
+  }, -3);
+
+  // Which side the camera is on, for the control, whoever took it there.
+  useFrame(() => {
+    if (mode !== "tilted" || boxes === null || framed.current?.camera !== camera) return;
+    const under = heightOver(union(boxes), camera.position) < 0;
+    if (under === side.current) return;
+    side.current = under;
+    if (swing.current === null) told.current?.(under);
+  });
 
   useEffect(() => {
     if (!pageScroll || controls === null || !(controls.domElement instanceof HTMLElement)) return;
@@ -442,7 +523,7 @@ export function CameraRig({
         keyEvents={false}
         makeDefault
         maxAzimuthAngle={mode === "tilted" ? Number.POSITIVE_INFINITY : 0}
-        maxPolarAngle={mode === "tilted" ? Math.PI / 2.2 : Math.PI / 2}
+        maxPolarAngle={mode === "tilted" ? EDGE : Math.PI / 2}
         minAzimuthAngle={mode === "tilted" ? Number.NEGATIVE_INFINITY : 0}
         minDistance={MIN_DISTANCE_MM}
         minPolarAngle={mode === "tilted" ? 0.08 : Math.PI / 2}
