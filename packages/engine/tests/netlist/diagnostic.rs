@@ -2,9 +2,9 @@ use orbe_model::Time;
 
 use orbe_engine::blob::{Role, Sha256, Source};
 use orbe_engine::diagnostic::{
-    AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
-    Feature, FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork,
-    ProtocolRule, ReversedExcursion, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion,
+    AnalysisRule, BlobRule, CurrentLimitExcursion, Diagnostic, Excursion, Feature, FirmwareRule,
+    InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork, ProtocolRule,
+    ReversedExcursion, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion,
     TemperatureExcursion, UndrivenNet, UndrivenRule, ValueRule, VoltageExcursion, VoltageLimit,
     WaveformRule, WorldRule,
 };
@@ -109,6 +109,7 @@ fn samples() -> Vec<Diagnostic> {
             sample: 0.5,
             held_ps: None,
             characterized: false,
+            supply: None,
         })),
         Diagnostic::RatingPower(Box::new(Excursion {
             quantity: "#r1.p".parse().unwrap(),
@@ -124,6 +125,7 @@ fn samples() -> Vec<Diagnostic> {
             sample: 3.25,
             held_ps: None,
             characterized: false,
+            supply: None,
         })),
         Diagnostic::NetlistSchedule {
             part: part("sw1"),
@@ -256,15 +258,6 @@ fn samples() -> Vec<Diagnostic> {
             peak_at: Time::from_ps(9_000),
             first: Time::from_ps(8_000),
             over_ps: Some(2_000),
-        }),
-        Diagnostic::MosfetBodyDiode(BodyDiodeExcursion {
-            part: part("m1"),
-            channel: "nmos",
-            forward_voltage: 0.8,
-            peak: 3.304,
-            peak_at: Time::from_ps(10_500),
-            first: Time::from_ps(9_500),
-            over_ps: Some(2_000_000),
         }),
         Diagnostic::NetworkHttp {
             at: Time::from_ps(11_000),
@@ -752,8 +745,6 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(8_700)));
         } else if code == "regulator.current_limit" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(8_000)));
-        } else if code == "mosfet.body_diode" {
-            assert_eq!(diagnostic.at(), Some(Time::from_ps(9_500)));
         } else if let Some(i) = [
             "network.http",
             "network.tls",
@@ -903,11 +894,6 @@ fn refs_and_time_follow_the_variant() {
         reg_limit,
         r##"{"code":"regulator.current_limit","severity":"warning","refs":["#u1.pin.out"],"t_ps":8000,"message":"#u1.pin.out regulator output can give 0.03 A at 3.3 V; the circuit asks for more, so it is giving 0.03 A and has dropped as low as 3 V for 2000 ps","data":{"current":0.030007,"limit":0.03,"over_ps":2000,"peak_ps":9000,"target":3.3,"voltage":3.003}}"##
     );
-    let body_diode = serde_json::to_string(by_code(&found, "mosfet.body_diode")).unwrap();
-    assert_eq!(
-        body_diode,
-        r##"{"code":"mosfet.body_diode","severity":"warning","refs":["#m1"],"t_ps":9500,"message":"#m1 source sits 3.3 V above drain, past its 0.8 V body diode forward voltage; the body diode is not simulated, so a real part would conduct from source to drain for 2000000 ps","data":{"channel":"nmos","forward_voltage":0.8,"over_ps":2000000,"peak":3.304,"peak_ps":10500}}"##
-    );
     let dns = serde_json::to_string(by_code(&found, "network.dns")).unwrap();
     assert_eq!(
         dns,
@@ -954,6 +940,7 @@ fn a_rating_over_now_names_its_sample_and_how_long_it_would_hold() {
         sample: 0.9894505454260112,
         held_ps: std::num::NonZeroU64::new(578_337_123),
         characterized: false,
+        supply: None,
     }));
     assert!(now.over_now());
     assert_eq!(

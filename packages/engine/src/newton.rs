@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use orbe_model::Time;
 
 use crate::netlist::{Contact, Model, Netlist, PartId, Schedule, Waveform};
+use crate::package_diode::PackageDiode;
 
 use crate::diagnostic::Diagnostic;
 use crate::logic::Level;
@@ -47,6 +48,8 @@ pub(crate) struct Circuit {
     ///
     /// [`Draw`]: orbe_model::Draw
     pub(crate) linear: bool,
+    /// Each chip's own diode from its ground to its supply.
+    package_diodes: Vec<PackageDiode>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +143,7 @@ impl Circuit {
             let asked = drivers.may_float(&netlist, chip);
             chip.core.reads_asked(&asked);
         }
+        let package_diodes = crate::package_diode::of(&netlist);
         let mut circuit = Circuit {
             drivers,
             netlist,
@@ -152,6 +156,7 @@ impl Circuit {
             nonlinear_parts,
             draw_actives,
             linear,
+            package_diodes,
         };
         let watches = circuit
             .chips()
@@ -580,9 +585,11 @@ impl Offender {
 /// Newton with junction limiting, at most `budget` solves, each on `solver`. On a linear
 /// circuit the solver's memo answers a system it kept.
 ///
-/// Converged means three checks pass in one iteration: no unknown moved more
-/// than its tolerance, every junction's current check passed, and no junction
-/// was limited. A capacitor's current is not one of those unknowns, as `worst_row` says.
+/// Converged means four checks pass in one iteration: no unknown moved more
+/// than its tolerance, every junction's current check passed, no junction
+/// was limited, and every chip's own diode held. A capacitor's current is not one of those
+/// unknowns, as `worst_row` says. The last solve of the budget also takes an answer that only
+/// rounding still moves.
 ///
 /// On a linear circuit, or on a step whose every nonlinear device's linearisation point stayed
 /// within Newton's tolerance and passed its device-equation check, the second iteration would
@@ -669,10 +676,13 @@ fn solve(
                 junctions,
             },
         );
+        let diodes_settled = (circuit.package_diodes.iter())
+            .all(|diode| diode.settled(&before.solution, &iterate.solution));
         let settled = tie == 0.0
             && worst_junction.is_none()
             && row_ratio > 1.0
             && iteration < budget
+            && diodes_settled
             && (circuit.linear
                 || nonlinear_settled(
                     circuit,
@@ -681,11 +691,14 @@ fn solve(
                     &iterate.solution,
                     &iterate.junctions,
                 ));
-        spare = before.junctions;
         offender = Some(match worst_junction {
             Some((_, part)) => Offender::Junction(part),
             None if tie > 0.0 => Offender::Row(worst_row),
-            None if row_ratio <= 1.0 => {
+            None if diodes_settled
+                && (row_ratio <= 1.0
+                    || iteration == budget
+                        && only_rounding(circuit, solver, conditions, &before, &iterate)) =>
+            {
                 let moved = match circuit.linear {
                     true => vec![0.0; layout.size()],
                     false => (before.solution.components().iter())
@@ -712,6 +725,7 @@ fn solve(
             }
             None => Offender::Row(worst_row),
         });
+        spare = before.junctions;
     }
     Err(Failure::Stalled(Stall {
         iterations: budget,
@@ -860,6 +874,24 @@ pub(crate) fn debug_check_settled(
     }
 }
 
+/// Whether each unknown that moved more than its tolerance from `before` to `after` did so by
+/// rounding alone, as next to a MOSFET whose gate a coil kicks hundreds of volts past its source.
+fn only_rounding(
+    circuit: &Circuit,
+    solver: &Solver,
+    conditions: &Conditions,
+    before: &Iterate,
+    after: &Iterate,
+) -> bool {
+    let rounded = rounded(circuit, solver, conditions, before, &after.solution);
+    row_ratios(
+        &circuit.layout,
+        before.solution.components(),
+        &after.solution,
+    )
+    .all(|(row, ratio)| ratio <= 1.0 || rounded[row])
+}
+
 /// Whether rounding alone can move each unknown from `settled` to `solution`, the next solve.
 ///
 /// A double holds each current that meets at a net to 1 part in 2^53 of its size, and a solve
@@ -871,7 +903,6 @@ pub(crate) fn debug_check_settled(
 ///
 /// Such a board moves as one. So the move may push no more through what meets at a net than a
 /// tolerance at each of its ends does, and a net that is wrong inside its board pushes more.
-#[cfg(debug_assertions)]
 fn rounded(
     circuit: &Circuit,
     solver: &Solver,
@@ -902,11 +933,12 @@ fn rounded(
     system.set_rhs(left.clone());
     #[cfg(test)]
     let saved_solves = crate::mna::SOLVES.with(std::cell::Cell::get);
-    let reach = check
-        .solve(false)
-        .expect("debug check: settled linear step must solve cleanly");
+    let reach = check.solve(false);
     #[cfg(test)]
     crate::mna::SOLVES.with(|solves| solves.set(saved_solves));
+    let Ok(reach) = reach else {
+        return vec![false; layout.size()];
+    };
     (0..layout.size())
         .map(|row| {
             moved[row].abs() <= reach.get(row).abs()
@@ -925,6 +957,9 @@ pub(crate) fn stamp(
     iterate: &Iterate,
 ) {
     stamp_parts(circuit, system, conditions, iterate);
+    for diode in &circuit.package_diodes {
+        diode.stamp(system, &iterate.solution);
+    }
     for (k, chip) in circuit.actives.iter().enumerate() {
         active::stamp(
             chip,
