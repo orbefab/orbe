@@ -142,44 +142,43 @@ export function StageLights({ built, on, shade }: { built: Pick<DrawnScene, "box
   );
 }
 
+/** How wide orbe's ring is on every background. */
+const RING_MM = 10;
+
 const FLOOR = {
   pars: `
-uniform vec3 uBack; uniform vec3 uMat; uniform vec3 uLine; uniform vec3 uInk; uniform vec3 uFar; uniform vec4 uSheet; uniform vec4 uField; uniform vec4 uCell; uniform vec4 uWide; uniform vec4 uEdge; uniform sampler2D uPrint;
+uniform vec3 uBack; uniform vec3 uMat; uniform vec3 uLine; uniform vec3 uInk; uniform vec3 uFar; uniform vec4 uSheet; uniform vec4 uField; uniform vec4 uCell; uniform vec4 uWide; uniform vec4 uRing; uniform vec3 uEdge; uniform sampler2D uPrint;
 float line(vec2 p, float cell, float wide) {
   vec2 g = abs(fract(p / cell - 0.5) - 0.5) * cell; vec2 px = fwidth(p);
   vec2 on = (1.0 - smoothstep(vec2(wide * 0.5), vec2(wide * 0.5) + px, g)) * clamp(wide / px, 0.0, 1.0);
   return max(on.x, on.y);
 }
-float spot(vec2 p, float wide, float px) { return (1.0 - smoothstep(wide * 0.5, wide * 0.5 + px, length(p))) * clamp(wide / px, 0.0, 1.0); }
 float slab(vec2 p, vec4 box, float corner) { vec2 q = abs(p - box.xy) - box.zw + corner; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner; }
 float wood(vec2 p) {
   p.y += 2.2 * sin(p.x * 0.021 + p.y * 0.05); float sum = 0.0;
   for (float k = 1.0; k < 7.0; k++) sum += sin(p.y * k * k * 0.13 + 1.7 * sin(p.x * 0.013 * k + k) + k * 2.4) / (1.0 + 0.4 * k);
   return sum;
 }
-// How strong the lines are at p from the zero, over the field and none past its edge at off.
+// How strong the lines are at p from their zero. A mat's end at its field, whose edge is at off.
 float lines(vec2 p, float off, float edge, float px) {
-  float bold = uCell.x * uCell.y;
-  if (uCell.w > 1.5) {
-    float far = length(p);
-    float ring = max(line(vec2(far), uCell.x, uWide.x) * uWide.y, line(vec2(far), bold, uWide.z) * uWide.w);
-    // A bold ring carries a dot where orbe's ring has its own.
-    ring = max(ring, spot(p - vec2(0.616, -0.788) * bold * max(1.0, floor(far / bold + 0.5)), 2.6, px) * uWide.w);
-    return ring * step(uCell.x * 0.5, far) * (1.0 - smoothstep(0.0, px, max(edge, max(-p.x, p.y))));
+  float bold = uCell.x * uCell.y; vec2 q = uCell.w > 1.5 ? vec2(length(p)) : p;
+  float thin = line(q, uCell.x, uWide.x) * uWide.y; float thick = line(q, bold, uWide.z) * uWide.w;
+  if (uCell.w > 0.5 && uCell.w < 1.5) {
+    vec2 dot_ = (fract(p / uCell.x - 0.5) - 0.5) * uCell.x; vec2 arm = abs(fract(p / bold - 0.5) - 0.5) * bold;
+    thin = (1.0 - smoothstep(uWide.x * 0.5, uWide.x * 0.5 + px, length(dot_))) * clamp(uWide.x / px, 0.0, 1.0) * uWide.y;
+    thick *= step(max(arm.x, arm.y), 2.0) * step(5.0, min(p.x, -p.y));
   }
-  float inside = mix(1.0, 1.0 - smoothstep(0.0, px, off - 3.0 * uCell.w), uCell.z);
-  if (uCell.w < 0.5) return inside * max(line(p, uCell.x, uWide.x) * uWide.y, line(p, bold, uWide.z) * uWide.w);
-  vec2 dot_ = (fract(p / uCell.x - 0.5) - 0.5) * uCell.x; vec2 arm = abs(fract(p / bold - 0.5) - 0.5) * bold;
-  return inside * max(spot(dot_, uWide.x, px) * uWide.y, line(p, bold, uWide.z) * uWide.w * step(max(arm.x, arm.y), 2.0) * step(5.0, min(p.x, -p.y)));
+  float end = uCell.w > 1.5 ? max(edge, max(p.x, -p.y)) : off - 3.0 * uCell.w;
+  return max(thin, thick) * mix(1.0, 1.0 - smoothstep(0.0, px, end), uCell.z);
 }`,
   colour: `
 vec2 at = vShadeAt.xz; float px = max(fwidth(at.x), fwidth(at.y)); float edge = slab(at, uSheet, uEdge.x); float off = slab(at, uField, 0.0);
 float mat_ = uCell.z * (1.0 - smoothstep(-px, px, edge));
 if (uFar.z > 0.0 && mat_ < 1.0) diffuseColor.rgb *= 1.0 + uFar.z * 0.13 * wood(at);
 diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.5 * uCell.z * smoothstep(6.0, 0.0, edge)), uMat, mat_);
-if (uCell.x > 0.0 && (uCell.z < 1.0 || edge < px)) diffuseColor.rgb = mix(diffuseColor.rgb, uLine, lines(at - uField.xy + uField.zw * vec2(1.0, -1.0), off, edge, px));
+if (uCell.x > 0.0 && (uCell.z < 1.0 || edge < px)) diffuseColor.rgb = mix(diffuseColor.rgb, uLine, lines(at - uRing.zw, off, edge, px) * smoothstep(${RING_MM * 0.57}, ${RING_MM * 0.57} + px, length(at - uRing.xy)));
 if (uEdge.y > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, uLine, uEdge.z * (1.0 - smoothstep(uEdge.y * 0.5, uEdge.y * 0.5 + px, abs(off))));
-if (uEdge.w > 0.0 && edge < 0.0) { vec2 print = texture2D(uPrint, (at - uSheet.xy) / (2.0 * uSheet.zw) + 0.5).rg; diffuseColor.rgb = mix(mix(diffuseColor.rgb, uInk, print.r), vec3(${new Color("#e85d04").toArray()}), print.g); }`,
+if (edge < 0.0) { vec2 print = texture2D(uPrint, (at - uSheet.xy) / (2.0 * uSheet.zw) + 0.5).rg; diffuseColor.rgb = mix(mix(diffuseColor.rgb, uInk, print.r), vec3(${new Color("#e85d04").toArray()}), print.g); }`,
   // It ends in the colour behind it, so the floor has no edge.
   last: "float away = length(at - uSheet.xy) / uFar.x; outgoingLight = mix(uBack, outgoingLight, exp(-uFar.y * away * away));",
 };
@@ -189,19 +188,18 @@ type Slab = readonly [x: number, z: number, wide: number, deep: number];
 
 const CLEAR_MM = 20;
 
-/** Where the lines and the mat lie under a build that fills `box`. The field of the lines is a whole
- * number of cm, and its zero is at the front left, as far from the build each way as the clear strip
- * is wide, so the edges of the build lie on lines. */
-export function matUnder({ min, max }: Box, rim: Background["rim"] = [6, 6, 6]): { sheet: Slab; field: Slab } {
+/** Where things lie under a build that fills `box`: the sheet that a mat covers, the field of the
+ * lines, and the middle of orbe's ring. The field is a whole number of cm and starts as far from the
+ * build as the clear strip is wide, so the edges of the build lie on lines. */
+export function under({ min, max }: Box, { rim: [side, front, back], ring: [left, up] }: Pick<Print, "rim" | "ring">): { sheet: Slab; field: Slab; ring: readonly [x: number, z: number] } {
   const half = (axis: 0 | 2) => Math.ceil((max[axis] - min[axis] + 2 * CLEAR_MM) / 10) * 5;
   const [wide, deep] = [half(0), half(2)];
   const [x, z] = [min[0] - CLEAR_MM + wide, max[2] + CLEAR_MM - deep];
-  const [side, front, back] = rim;
-  return { sheet: [x, z + (front - back) / 2, wide + side, deep + (front + back) / 2], field: [x, z, wide, deep] };
+  return { sheet: [x, z + (front - back) / 2, wide + side, deep + (front + back) / 2], field: [x, z, wide, deep], ring: [x + wide - left, z - deep - up] };
 }
 
 /** Draws a print on `canvas`, which covers the sheet: the ink in red and the orange dot in green. */
-function draw(canvas: HTMLCanvasElement, { ticks, numbers, angles, mark }: Print, { sheet, field }: ReturnType<typeof matUnder>): void {
+function draw(canvas: HTMLCanvasElement, { ticks, numbers, angles }: Print, { sheet, field, ring }: ReturnType<typeof under>): void {
   const scale = Math.min(12, 4096 / Math.max(sheet[2], sheet[3]));
   Object.assign(canvas, { width: sheet[2] * 2 * scale, height: sheet[3] * 2 * scale });
   const pen = canvas.getContext("2d");
@@ -221,53 +219,51 @@ function draw(canvas: HTMLCanvasElement, { ticks, numbers, angles, mark }: Print
     pen.font = `400 ${high / 0.703}px "Schibsted Grotesk", sans-serif`;
     pen.fillText(String(n), x, z + high / 2);
   };
-  // Each side's length, and the point `n` mm along it and `off` mm out.
-  const sides: readonly (readonly [number, (n: number, off: number) => [number, number]])[] = [
-    [right - left, (n, off) => [left + n, front + off]],
-    [front - back, (n, off) => [left - off, front - n]],
-    [right - left, (n, off) => [left + n, back - off]],
-    [front - back, (n, off) => [right + off, front - n]],
-  ];
-  const start = mark?.in === "zero" ? mark.high * 0.55 : 0;
-  for (const [long, point] of numbers?.around === true ? sides : sides.slice(0, 2)) {
+  const [wide, deep] = [right - left, front - back];
+  // A side's length, and the point `n` mm along it and `off` mm out.
+  type Side = readonly [long: number, point: (n: number, off: number) => [number, number]];
+  const sides: readonly Side[] =
+    numbers?.from === "ring"
+      ? [[wide, (n, off) => [right - n, back - off]], [deep, (n, off) => [right + off, back + n]]]
+      : [[wide, (n, off) => [left + n, front + off]], [deep, (n, off) => [left - off, front - n]]];
+  for (const [long, point] of sides) {
     if (ticks !== undefined)
-      stroke(0.13, ticks, () => {
-        for (let n = Math.ceil(start); n <= long; n += 1) {
+      stroke(0.17, ticks, () => {
+        for (let n = 0; n <= long; n += 1) {
           pen.moveTo(...point(n, 0));
           pen.lineTo(...point(n, n % 10 === 0 ? 2.6 : n % 5 === 0 ? 1.9 : 1.2));
         }
       });
     if (numbers === undefined) continue;
-    const { high, every = 1 } = numbers;
-    for (let n = 0; n * 10 <= long; n += every) if (n * 10 >= start) write(n, high, ...point(n * 10, (ticks === undefined ? 1.6 : 3.4) + high * 0.6));
+    const { high, every = 1, from } = numbers;
+    for (let n = from === "ring" ? every : 0; n * 10 <= long; n += every) write(n, high, ...point(n * 10, (ticks === undefined ? 1.6 : 3.4) + high * 0.6));
   }
   if (angles !== undefined) {
+    const [radius, strength] = angles;
     const way = (turn: number, far: number): [number, number] => [left + Math.cos((turn * Math.PI) / 180) * far, back + Math.sin((turn * Math.PI) / 180) * far];
-    stroke(0.16, 0.7, () => {
-      pen.arc(left, back, angles, 0, Math.PI / 2);
+    stroke(0.16, strength, () => {
+      pen.arc(left, back, radius, 0, Math.PI / 2);
       for (let turn = 1; turn < 90; turn += 1) {
-        pen.moveTo(...way(turn, turn % 15 === 0 ? 10 : angles - (turn % 5 === 0 ? 2.2 : 1.2)));
-        pen.lineTo(...way(turn, angles));
+        pen.moveTo(...way(turn, turn % 15 === 0 ? 10 : radius - (turn % 5 === 0 ? 2.2 : 1.2)));
+        pen.lineTo(...way(turn, radius));
       }
     });
-    for (let turn = 15; turn < 90; turn += 15) write(turn, 2, ...way(turn, angles + 3.6));
+    pen.globalAlpha = strength;
+    for (let turn = 15; turn < 90; turn += 15) write(turn, 2, ...way(turn, radius + 3.6));
   }
-  if (mark !== undefined) {
-    // In the mark's own drawing the ring is 232 wide.
-    const unit = mark.high / 232;
-    const [x, z] = mark.in === "zero" ? [left, front] : [right - mark.high / 2, sheet[1] - sheet[3] + mark.in];
-    stroke(32 * unit, 1, () => pen.arc(x, z, 100 * unit, 0, 2 * Math.PI));
-    pen.fillStyle = "#0f0";
-    pen.beginPath();
-    pen.arc(x + 61.6 * unit, z - 78.8 * unit, 32 * unit, 0, 2 * Math.PI);
-    pen.fill();
-  }
+  // In the ring's own drawing it is 232 wide.
+  const unit = RING_MM / 232;
+  stroke(32 * unit, 1, () => pen.arc(...ring, 100 * unit, 0, 2 * Math.PI));
+  pen.fillStyle = "#0f0";
+  pen.beginPath();
+  pen.arc(ring[0] + 61.6 * unit, ring[1] - 78.8 * unit, 32 * unit, 0, 2 * Math.PI);
+  pen.fill();
 }
 
 /** The floor in one plane. Its values are uniforms, so another background compiles nothing. */
 export function StageFloor({ boxes, on, shade }: { boxes: readonly Box[]; on: Background; shade: Shade }) {
   const box = useMemo(() => union(boxes), [boxes]);
-  const lies = useMemo(() => matUnder(box, on.rim), [box, on]);
+  const lies = useMemo(() => under(box, on.print), [box, on]);
   const { material, values } = useMemo(() => {
     const material = new MeshLambertMaterial({ dithering: true });
     const values = {
@@ -282,15 +278,17 @@ export function StageFloor({ boxes, on, shade }: { boxes: readonly Box[]; on: Ba
       /** A line's cell, how many make a bold one, 1 with a mat, and 1 for crosses or 2 for rings. */
       uCell: { value: new Vector4() },
       uWide: { value: new Vector4() },
-      /** The mat's corner, the line around the field and how strong it is, and 1 with a print. */
-      uEdge: { value: new Vector4() },
+      /** The middle of orbe's ring, and the zero of the lines. */
+      uRing: { value: new Vector4() },
+      /** The mat's corner, and how wide and strong the line around the field is. */
+      uEdge: { value: new Vector3() },
       uPrint: { value: null as Texture | null },
     };
     shaded(material, shade, FLOOR, values);
     return { material, values };
   }, [shade]);
   useEffect(() => () => material.dispose(), [material]);
-  const { sheet, field } = lies;
+  const { sheet, field, ring } = lies;
   const far = Math.max(150, 2 * Math.hypot(sheet[2], sheet[3]));
   useLayoutEffect(() => {
     const { mat, lines, print, desk } = on;
@@ -298,18 +296,18 @@ export function StageFloor({ boxes, on, shade }: { boxes: readonly Box[]; on: Ba
     values.uBack.value.set(on.back);
     values.uMat.value.set(mat?.colour ?? desk);
     values.uLine.value.set(lines?.colour ?? desk);
-    values.uInk.value.set(print?.ink ?? desk);
+    values.uInk.value.set(print.ink);
     values.uFar.value.set(far, on.fade, on.wood ?? 0);
     values.uSheet.value.set(...sheet);
     values.uField.value.set(...field);
+    values.uRing.value.set(...ring, ...(lines?.as === "rings" ? ring : ([field[0] - field[2], field[1] + field[3]] as const)));
     values.uCell.value.set(lines?.cell ?? 0, lines?.bold ?? 1, mat === undefined ? 0 : 1, ["lines", "crosses", "rings"].indexOf(lines?.as ?? "lines"));
     values.uWide.value.set(...(lines?.thin ?? ([0, 0] as const)), ...(lines?.thick ?? ([0, 0] as const)));
-    values.uEdge.value.set(mat?.corner ?? 0, ...(mat?.border ?? ([0, 0] as const)), print === undefined ? 0 : 1);
-  }, [far, field, material, on, sheet, values]);
+    values.uEdge.value.set(mat?.corner ?? 0, ...(mat?.border ?? ([0, 0] as const)));
+  }, [far, field, material, on, ring, sheet, values]);
   const invalidate = useThree((state) => state.invalidate);
   const { print } = on;
   useLayoutEffect(() => {
-    if (print === undefined) return;
     const canvas = document.createElement("canvas");
     const picture = new CanvasTexture(canvas);
     Object.assign(picture, { format: RGFormat, flipY: false, anisotropy: 8 });

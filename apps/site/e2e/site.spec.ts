@@ -2051,9 +2051,12 @@ test("a view starts light or dark as its page is, and every page keeps the backg
   await circuitLive(page);
   await page.getByTestId("more").click();
   await page.getByTestId("background-plain").click();
-  await back("#dfdedb");
+  await back("#141519");
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await page.goto(`${host.base}/orbe/parts/resistor-axial/`);
+  await back("#141519");
+  // The background picked is light on a light page.
+  await page.getByRole("button", { name: "Switch between light and dark" }).click();
   await back("#dfdedb");
   await context.close();
 });

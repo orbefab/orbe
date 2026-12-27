@@ -13,13 +13,13 @@ function Small({ of: { back, desk, mat, lines, print, theme } }: { of: Backgroun
         {lines === undefined ? null : (
           <g fill="none" stroke={lines.colour} strokeOpacity="0.55" strokeWidth="0.7">
             {lines.as === "rings" ? (
-              [10, 20, 30, 40].map((r) => <path d={`M-23 ${21 - r}A${r} ${r} 0 0 1 ${r - 23} 21`} key={r} />)
+              [10, 20, 30, 40].map((r) => <path d={`M${21 - r} -19A${r} ${r} 0 0 0 21 ${r - 19}`} key={r} />)
             ) : (
               <path d={marks.map((at) => `M${at} ${-reach}V${reach}M${-reach} ${at}H${reach}`).join("")} strokeDasharray={lines.as === "crosses" ? "1.4 8.6" : undefined} strokeDashoffset={0.7 - (reach % 10)} />
             )}
           </g>
         )}
-        {print?.mark === undefined ? null : <circle cx={print.mark.in === "zero" ? -23 : 22} cy={print.mark.in === "zero" ? 21 : -20} fill="none" r="2.2" stroke={print.ink} />}
+        <circle cx="21" cy="-19" fill="none" r="2.2" stroke={print.ink} />
         <rect fill="#000" fillOpacity={theme === "dark" ? 0.5 : 0.3} height="19" rx="1" width="31" x="-13" y="-7" />
         <rect fill="#efeeea" height="19" rx="1" width="31" x="-15.5" y="-10.5" />
         <rect fill="#1f5fa8" height="6" rx="0.6" width="15" x="-12" y="-4" />

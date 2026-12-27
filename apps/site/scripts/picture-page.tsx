@@ -36,7 +36,7 @@ const ORANGE = "#e85d04";
 const FILL = 0.88;
 const QUALITY = 0.86;
 /** The background whose light falls on every picture. The background itself is not drawn. */
-const LIGHT = BACKGROUNDS.find((each) => each.id === "plain") as Background;
+const LIGHT = BACKGROUNDS.find((each) => each.id === "plain")?.light as Background;
 
 interface Drawn {
   readonly built: DrawnScene;
