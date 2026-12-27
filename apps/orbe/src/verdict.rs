@@ -252,7 +252,9 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
             let from = folder.join(&found.file);
             let path = from.parent().unwrap_or(folder).join(&found.path);
             let bytes = orbe_scene::read_file(&path).unwrap_or_default();
-            if !found.file.starts_with("parts/") || found.path.contains("..") {
+            // A folder that goes on an SD card is no program. Its bytes are the card's blob.
+            let own = !found.file.starts_with("parts/") || found.path.contains("..");
+            if own && !path.is_dir() {
                 let part = found.site.rsplit_once('.').map_or("", |(part, _)| part);
                 programs.push((part.to_string(), path));
             }

@@ -336,6 +336,26 @@ impl Display<'_> {
     }
 }
 
+/// The blocks an SD card holds at one moment.
+#[derive(Clone, Debug)]
+pub struct Card(crate::device::sd_card::Disk);
+
+impl Card {
+    /// How many blocks of 512 bytes it has.
+    pub fn blocks(&self) -> u32 {
+        self.0.blocks()
+    }
+
+    pub fn read(&self, block: u32) -> std::sync::Arc<[u8; 512]> {
+        self.0.read(block)
+    }
+
+    /// Whether the run wrote or erased a block.
+    pub fn written(&self) -> bool {
+        self.0.is_written()
+    }
+}
+
 /// A transient run held between calls. `advance_to` accepts every step that lands by its time.
 /// The step after the last one it accepted is solved and waits. A call never cuts that step
 /// and never accepts it early, so a session advanced in any chunks takes the steps of one
@@ -827,6 +847,13 @@ impl Session {
     /// The world's schedules, with each change `set` appended.
     pub fn world(&self) -> &crate::world::World {
         self.circuit.netlist.world()
+    }
+
+    /// What the SD card `part` holds now. `None` when no part of that name is one.
+    pub fn card(&self, part: &crate::name::Name) -> Option<Card> {
+        let cards = self.actives.cards(&self.circuit);
+        let (_, disk) = cards.into_iter().find(|(name, _)| name == part)?;
+        Some(Card(disk))
     }
 
     /// The settable level `field` of part `part`, such as a potentiometer's `position`, with each

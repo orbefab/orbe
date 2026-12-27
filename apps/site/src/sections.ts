@@ -6,6 +6,7 @@ export const PART_SECTIONS = [
   "Buttons, knobs and keys",
   "Sensors",
   "Screens",
+  "Memory cards",
   "Motors, sound and power",
   "Boards",
   "Small parts",
@@ -65,6 +66,10 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "oled-sh1106-128x64": "Screens",
   "oled-ssd1306-128x64": "Screens",
   "ssd1306-oled-128x64": "Screens",
+
+  "microsd-module-3v3": "Memory cards",
+  "microsd-module-5v": "Memory cards",
+  "microsd-module-5v-shared-bus": "Memory cards",
 
   "buzzer-12mm": "Motors, sound and power",
   "dc-motor-rf300fa": "Motors, sound and power",

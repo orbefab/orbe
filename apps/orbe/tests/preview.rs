@@ -6,8 +6,6 @@
 use crate::common;
 #[path = "preview/esp32.rs"]
 mod esp32;
-#[path = "preview/sd_card.rs"]
-mod sd_card;
 
 use std::fs;
 use std::path::Path;

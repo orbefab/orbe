@@ -167,6 +167,9 @@ pub(crate) enum FileAs {
     Text,
     /// Bytes, written into the model as `{ "sha256", "bytes" }` and kept for the engine.
     Blob,
+    /// A folder, written as the first bytes of a FAT32 card of the model's `blocks` that holds
+    /// its files, as a blob is. Null is a card with no files.
+    Fat32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -3000,6 +3003,7 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
             ParamShape::File => match field("as").map(|n| (n, n.str())) {
                 Some((_, Some("text"))) => ParamKind::File(FileAs::Text),
                 Some((_, Some("blob"))) => ParamKind::File(FileAs::Blob),
+                Some((_, Some("fat32"))) => ParamKind::File(FileAs::Fat32),
                 Some(_) => continue,
                 None => {
                     out.push(
@@ -3946,11 +3950,11 @@ fn kinds_near(word: &str) -> Vec<&'static str> {
     kinds.into_iter().map(|(_, kind)| kind).collect()
 }
 
-/// Whether `kind` has not launched, a screen `SCREEN_KINDS` lacks, the classic ESP32 or an SD card,
-/// which only a preview build takes.
+/// Whether `kind` has not launched, a screen `SCREEN_KINDS` lacks or the classic ESP32, which only
+/// a preview build takes.
 fn waits_for_launch(kind: &str) -> bool {
     let screen = orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind);
-    !preview::OPEN && (screen || matches!(kind, "esp32" | "sd_card"))
+    !preview::OPEN && (screen || kind == "esp32")
 }
 
 fn refuse_test_kinds(model: &Node, out: &mut Findings) {

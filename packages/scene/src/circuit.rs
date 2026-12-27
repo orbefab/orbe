@@ -2533,7 +2533,9 @@ impl<'p> Circuit<'p> {
                 (false, false, false) => Rank::Default,
             };
             let home = self.project.home(&arg.dir);
-            match convert(self.project.files, decl, &arg, &home, &mut self.blobs) {
+            let blocks = model_node.get("blocks").and_then(Node::number);
+            let card = blocks.map(|blocks| blocks as u32);
+            match convert(self.project.files, decl, &arg, &home, card, &mut self.blobs) {
                 Ok(sets) => {
                     let setter = Setter::new(decl, &arg);
                     let opens = decl.opens() && !arg.node.is_null();

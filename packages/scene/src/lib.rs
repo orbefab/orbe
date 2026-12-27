@@ -13,10 +13,12 @@
 mod breadboard;
 mod built_in;
 mod buy;
+mod card;
 mod catalog;
 mod circuit;
 mod diagnostic;
 mod facts;
+pub mod fat32;
 mod files;
 mod glb;
 mod holes;

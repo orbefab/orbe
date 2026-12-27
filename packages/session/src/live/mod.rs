@@ -45,6 +45,7 @@ use crate::target::{
 
 mod bound;
 mod budget;
+mod card;
 mod exercise;
 mod frame;
 mod light;
@@ -303,6 +304,9 @@ impl Live {
             (Command::SetParam(set), Some(open)) => open.set_param(set),
             (Command::Get(r), Some(open)) => open.get(r).map(Data::Got).map_err(fail),
             (Command::GetPixels(r), Some(open)) => open.get_pixels(r).map(Data::Got).map_err(fail),
+            (Command::GetFile { target, file }, Some(open)) => {
+                open.get_file(target, file).map_err(fail)
+            }
             (Command::GetSerial(r), Some(open)) => open
                 .serial_ports(r.as_ref())
                 .map(|on| Data::Serial(open.serial.texts(&on)))
@@ -1647,6 +1651,7 @@ impl Open {
     /// moves the field in place, so the next step solves with it.
     /// The input `set` makes at `at`, and the param it turns.
     fn param_input(&self, set: &ParamSet, at: Time) -> Result<(ParamInput, Input), Error> {
+        let set = &*self.card_moved(set);
         let (label, engine, spec) = self.live_param(&set.target, Code::NotSettable)?;
         let value = self.param_value(set, &label, &spec)?;
         let field = spec.field.expect("a live param names its field");
@@ -1871,6 +1876,9 @@ impl Open {
         let mut got = self.get(r)?;
         if let Reading::Screen(screen) = &mut got.value {
             screen.pixels = Some(self.glass565(r)?);
+        }
+        if let Reading::Card(card) = &mut got.value {
+            self.fill_card(&got.target, card)?;
         }
         Ok(got)
     }
@@ -2391,6 +2399,9 @@ impl Open {
         let screens = self.ordered_screen_engines(path);
         if !screens.is_empty() {
             return Ok(Some(Reading::Screen(self.screens(&screens))));
+        }
+        if let Some(engine) = card::engine(part) {
+            return Ok(Some(Reading::Card(self.card_files(engine))));
         }
         let contact = self.contact_closed(path);
         let engine = one_engine(path, part, Code::NoReading).ok();

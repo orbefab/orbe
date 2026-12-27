@@ -36,6 +36,7 @@
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the
   // registry, including as the parts inside a board. A part file's `listed` field is ignored.
   "unlisted": [
+    "ams1117-3v3-sot223",
     "ams1117-sot223",
     "atmega16u2-qfn32",
     "atmega328p-tqfp32",
@@ -75,6 +76,7 @@
     "mic5205-sot23-5",
     "mpu6050",
     "max7219-8x8",
+    "microsd-card",
     "npn-l8050-sot23",
     "nmos-bss138-sot23",
     "pmos-fdn340p-sot23",

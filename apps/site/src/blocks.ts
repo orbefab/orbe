@@ -60,6 +60,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-keypad": note("controls", "Secret box", "a box that opens with my secret code", "servo-sg90"),
 
   "nano-tmp36": note("sensors", "Color thermometer", "a night light that shows the room’s temperature as a color", "led-5mm-rgb-cc"),
+  "nano-sd-logger": note("sensors", "Attic log", "a box that writes down how warm my attic gets all week", "battery-aa-4x"),
   "nano-ultrasonic": note("sensors", "Parking helper", "a parking helper that beeps when I get close to the wall", "buzzer-12mm"),
   "nano-pir": note("sensors", "Hallway light", "a hallway light that turns on when I walk by", "neopixel-stick-8"),
   "promini-cupboard-light": note("sensors", "Stair light", "a stair light on batteries that turns on when I walk by", "ldr-5mm"),
@@ -119,6 +120,7 @@ const ALSO: Readonly<Record<string, readonly string[]>> = {
   "nano-buzzer": ["sound", "music", "speaker", "beep", "alarm"],
   "nano-dc-motor-mosfet": ["fan"],
   "nano-servo-sweep": ["robot"],
+  "nano-sd-logger": ["data logger", "memory card", "sd"],
   "devkitc-wifi-ntp-clock": ["time"],
   "nano-light-comparator": ["light sensor", "dark", "night"],
   "promini-cupboard-light": ["lamp", "wardrobe", "door"],

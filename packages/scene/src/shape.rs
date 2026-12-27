@@ -63,7 +63,7 @@ const PARAM_KEYS: &[(&str, Shape)] = &[
     ("bool", Shape::Bool),
     ("choices", Shape::Map(&CHOICE)),
     ("file", Shape::Str),
-    ("as", Shape::Word(&["text", "blob"])),
+    ("as", Shape::Word(&["text", "blob", "fat32"])),
     ("default", Shape::Any),
     ("example", Shape::Any),
     ("required", Shape::Bool),

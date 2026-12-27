@@ -47,11 +47,14 @@ use std::borrow::Cow;
 use orbe_model::{Miso, Time};
 
 use crate::active::{Floor, InputLevels, Output, Takes};
-use crate::diagnostic::{Diagnostic, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit};
+use crate::device::sd_card;
+use crate::diagnostic::{
+    Diagnostic, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule,
+};
 use crate::link::{Record, RecordKind};
 use crate::mna::Solution;
 use crate::name::{Name, Ref};
-use crate::netlist::{Model, NetId, Netlist, PartId};
+use crate::netlist::{Chip, Model, NetId, Netlist, PartId};
 use crate::newton::{Circuit, Side};
 use crate::ratings::Ceiling;
 use crate::semiconductor::junction::Shockley;
@@ -136,6 +139,8 @@ pub(crate) struct Checked {
     /// The takers that would not read a level as sent, and the SPI targets framed by their
     /// own `CS` that it does not select. They do not take the record.
     pub(crate) refused: Vec<PartId>,
+    /// A target its `CS` does not select holds the record's MISO low.
+    pub(crate) miso_held: bool,
 }
 
 impl Checked {
@@ -172,6 +177,8 @@ pub(crate) struct Routing {
     /// The SPI targets that shift on every clock whatever their `CS` reads, which no `CS`
     /// frames.
     shifters: Vec<PartId>,
+    /// The SD cards that hold `DO` on a net another chip answers on.
+    holders: Vec<PartId>,
     /// Netlist parts that take `Pulses` records, with their `Pulses` input package pin index.
     pulses_targets: Vec<(PartId, usize)>,
     /// What each netlist part that takes records reads on its record inputs.
@@ -200,6 +207,7 @@ impl Routing {
         let (line_of, lines) = lines(&circuit.netlist, &fixed_rails);
         let mut spi_targets = Vec::new();
         let mut shifters = Vec::new();
+        let mut holders = Vec::new();
         let mut pulses_targets = Vec::new();
         let mut levels = Vec::new();
         let mut duty_targets = Vec::new();
@@ -214,6 +222,12 @@ impl Routing {
                 spi_targets.push((part, pins));
                 if target.shifts.is_some() {
                     shifters.push(part);
+                }
+                if let Some((_, card)) = sd_card::card(&circuit.netlist, chip)
+                    && card.holds_output
+                    && sd_card::shares_do(&circuit.actives, part, card)
+                {
+                    holders.push(part);
                 }
             }
             if let Some(pin) = chip.takes.pulses_pin {
@@ -242,6 +256,7 @@ impl Routing {
             lines,
             spi_targets,
             shifters,
+            holders,
             pulses_targets,
             levels,
             duty_targets,
@@ -305,7 +320,7 @@ impl Routing {
     /// Refuses each SPI target on `record`'s `SCLK` line whose `CS` is off the record's own
     /// `CS` line, such as one a GPIO drives while the host drives no `CS` of its own, unless
     /// its `CS` reads low at `landed`, as a target on the bench takes the clocks only while
-    /// selected. A `CS` that reads neither low nor high also warns `chip.link_levels`. A shift
+    /// selected. An SD card part that holds `DO` all the time holds the record's MISO then. A `CS` that reads neither low nor high also warns `chip.link_levels`. A shift
     /// register takes the clocks whatever its `CS` reads, so none frames it.
     fn frame_by_cs(
         &self,
@@ -343,6 +358,21 @@ impl Routing {
                 continue;
             }
             checked.refuse(part);
+            if let Model::Chip(Chip::SdCard(card)) = &netlist.part(part).model
+                && nets.data[1].is_some_and(|miso| sd_card::holds(card, miso))
+                && taker.reads(landed)
+            {
+                checked.miso_held = true;
+                if self.holders.contains(&part) {
+                    let held = Diagnostic::ChipProtocol {
+                        part: Ref::Part(netlist.part(part).name.clone()),
+                        at,
+                        rule: ProtocolRule::MisoHeld,
+                    };
+                    let input = (cs, LinkLevel::High, part, target[0]);
+                    checked.levels.push((input, held));
+                }
+            }
             if volts <= input.high_at(span) {
                 let sent = Sent {
                     sender,

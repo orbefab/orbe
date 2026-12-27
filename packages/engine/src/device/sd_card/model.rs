@@ -100,6 +100,14 @@ impl Disk {
         }
     }
 
+    pub fn blocks(&self) -> u32 {
+        self.blocks
+    }
+
+    pub fn is_written(&self) -> bool {
+        !self.written.is_empty()
+    }
+
     pub fn read(&self, block: u32) -> Block {
         if let Some(bytes) = self.written.get(&block) {
             return Arc::clone(bytes);
@@ -229,6 +237,8 @@ pub struct SdCard {
     disk: Disk,
     /// How long it is busy with a block.
     write_ps: u64,
+    /// The part drives `DO` low where the card itself drives nothing.
+    held_low: bool,
     /// The time it reached.
     now: Time,
     inserted: bool,
@@ -264,6 +274,7 @@ impl SdCard {
         SdCard {
             disk,
             write_ps,
+            held_low: false,
             now: Time::ZERO,
             inserted: true,
             phase: Phase::Sd,
@@ -285,6 +296,11 @@ impl SdCard {
         }
     }
 
+    /// The same, whose part drives `DO` low where the card drives nothing, with `held_low`.
+    pub fn held_low(self, held_low: bool) -> SdCard {
+        SdCard { held_low, ..self }
+    }
+
     pub fn disk(&self) -> &Disk {
         &self.disk
     }
@@ -293,6 +309,7 @@ impl SdCard {
     fn power_off(&mut self) {
         *self = SdCard {
             now: self.now,
+            held_low: self.held_low,
             inserted: self.inserted,
             ..SdCard::holding(self.disk.clone(), self.write_ps)
         };
@@ -690,7 +707,7 @@ impl SpiTarget for SdCard {
         index: usize,
     ) -> Option<u8> {
         if !self.inserted {
-            return None;
+            return self.held_low.then_some(0);
         }
         self.take_to(cx, at, phases, data, phase_bytes(phases) + index);
         let byte = match self.out {

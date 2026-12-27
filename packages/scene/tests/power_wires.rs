@@ -64,6 +64,7 @@ const VCC: &[&str] = &["VCC"];
 
 const CASES: &[Case] = &[
     case("ahct125-dip14", 5.0, VCC, GND),
+    case("ams1117-3v3-sot223", 5.0, &["IN"], GND),
     case("ams1117-sot223", 5.0, &["IN"], GND),
     case("bme280", 3.3, &["VDD", "VDDIO"], GND),
     case("bmp280", 3.3, &["VDD", "VDDIO"], GND),
@@ -94,6 +95,10 @@ const CASES: &[Case] = &[
     case("mic5205-sot23-5", 7.0, &["IN"], GND),
     case("max7219-matrix-4in1", 5.0, VCC, GND),
     case("max7219-matrix-8x8", 5.0, VCC, GND),
+    case("microsd-card", 3.3, VCC, GND),
+    case("microsd-module-3v3", 3.3, &["3V3"], GND),
+    case("microsd-module-5v", 5.0, VCC, GND),
+    case("microsd-module-5v-shared-bus", 5.0, VCC, GND),
     case("mpu6050", 3.3, &["VDD", "VLOGIC"], GND),
     case("neopixel-ring-16", 5.0, &["5V"], GND),
     case("neopixel-stick-8", 5.0, &["5V"], GND),

@@ -21,7 +21,8 @@
 # Adafruit BusIO, Adafruit Unified Sensor and the runtime's SPI library. A sketch that includes
 # LiquidCrystal.h or LiquidCrystal_I2C.h also links that library, pinned below. A sketch that
 # includes OneWire.h also links OneWire, and one that includes DallasTemperature.h also links
-# DallasTemperature, both pinned below. A sketch that includes SPI.h with none of the libraries
+# DallasTemperature, both pinned below. A sketch that includes SD.h also links the Arduino SD
+# library, pinned below, and the runtime's SPI library. A sketch that includes SPI.h with none of the libraries
 # above that link it links the runtime's SPI library.
 # A clock other than 16 MHz gets its own core and Wire archives.
 # A build of the engine reads only the committed hex.
@@ -71,6 +72,8 @@ onewire_url=https://github.com/PaulStoffregen/OneWire/archive/refs/tags/v2.3.8.t
 onewire_sha256=dda972de499ac5bf738c92096c3e6180d38c1692a2e08673d0ac2c4ecc08af5b
 dallas_url=https://github.com/milesburton/Arduino-Temperature-Control-Library/archive/refs/tags/v4.0.4.tar.gz
 dallas_sha256=2f567e9857f220b3232f08c335663264e9a68b002f3b84e622811484e45a1adb
+sd_url=https://github.com/arduino-libraries/SD/archive/refs/tags/1.3.0.tar.gz
+sd_sha256=03f2573d0fddb36ddcdfc6fcf97147a9b9a246af5389be3e2b2ddebf28c6e12b
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
   echo "usage: $0 TOOLS_DIR [DOWNLOAD_DIR]" >&2
@@ -84,7 +87,8 @@ repo=$(cd "$(dirname "$0")/../../.." && pwd)
 
 unpack() {
   local dir=$1 url=$2 sha256=$3
-  local archive=$downloads/${url##*/}
+  # Two libraries can share a tag, so the name says which one it is.
+  local archive=$downloads/$dir-${url##*/}
   [[ -d $tools/$dir ]] && return
   if [[ -f $archive ]]; then
     echo "$sha256  $archive" | sha256sum --check --quiet
@@ -124,6 +128,7 @@ unpack md-parola-3.7.7 "$md_parola_url" "$md_parola_sha256"
 unpack arduino-liquidcrystal-1.0.7 "$liquidcrystal_url" "$liquidcrystal_sha256"
 unpack onewire-2.3.8 "$onewire_url" "$onewire_sha256"
 unpack dallastemperature-4.0.4 "$dallas_url" "$dallas_sha256"
+unpack arduino-sd-1.3.0 "$sd_url" "$sd_sha256"
 
 bin=$tools/avr-gcc-7.3.0/avr/bin
 runtime=$tools/avr-runtime-1.8.6/avr-1.8.6
@@ -145,6 +150,7 @@ md_parola=$tools/md-parola-3.7.7/MD_Parola-3.7.7/src
 liquidcrystal=$tools/arduino-liquidcrystal-1.0.7/LiquidCrystal-1.0.7/src
 onewire=$tools/onewire-2.3.8/OneWire-2.3.8
 dallas=$tools/dallastemperature-4.0.4/Arduino-Temperature-Control-Library-4.0.4
+sd=$tools/arduino-sd-1.3.0/SD-1.3.0/src
 core=$runtime/cores/arduino
 target=(-mmcu=atmega328p -DF_CPU=16000000L -I"$core" -I"$runtime/variants/standard")
 c_flags=(-c -g -Os -w -std=gnu11 -ffunction-sections -fdata-sections -flto -fno-fat-lto-objects)
@@ -357,6 +363,16 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
       "$onewire/OneWire.cpp" -o "$work/$name-onewire.o"
     library+=(-DARDUINO=10806 -I"$onewire")
     archives+=("$work/$name-onewire.o")
+  fi
+  if grep -q '^#include <SD.h>' "$dir/$name.ino"; then
+    sd_flags=(-DARDUINO=10806 -I"$sd" -I"$spi")
+    for src in "$sd/File.cpp" "$sd/SD.cpp" "$sd/utility/Sd2Card.cpp" "$sd/utility/SdFile.cpp" \
+      "$sd/utility/SdVolume.cpp"; do
+      obj=$work/$name-sd-$(basename "$src").o
+      "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" "${sd_flags[@]}" "$src" -o "$obj"
+      archives+=("$obj")
+    done
+    library+=("${sd_flags[@]}")
   fi
   if grep -q '^#include <SPI.h>' "$dir/$name.ino" && [[ ! -f $work/$name-spi.o ]]; then
     "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -I"$spi" "$spi/SPI.cpp" \

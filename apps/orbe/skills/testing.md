@@ -28,6 +28,7 @@ A screen that differs from its file prints `CHANGED`, or `NEW` when none is save
 - `@lcd.display.screen shows tests/hello.rgb565` compares each pixel's colour. A `.screen` holds only lit and dark dots.
 - `@lcd.text contains "Hello"`, `@lcd.text line 0 "Hello"`, `@lcd.text blank`, or `@lcd.backlight lit`. `orbe get @lcd` prints the visible lines.
 - `@matrix lit`, `@matrix off` or `@matrix shows tests/matrix.screen` on an LED matrix. `orbe get @matrix` prints its bitmap.
+- `@sd.card file log.csv contains "3,9"`, a file on an SD card, by its path there. `orbe get @sd.card` lists the files, `orbe get @sd.card log.csv --out log.csv` takes one out, and `orbe get @sd.card --out saved/` all of them. `orbe set @sd.card out` pulls the card, and `in` puts it back.
 - `@led1.i > 5mA`, `@nano.D2 < 1V`, `@bz.hz > 400Hz`, `@servo.angle > 60deg` or `@motor.rpm > 3000rpm`, with `<`, `<=`, `>` or `>=`. In a shell, `orbe expect @led1.i '>' 5mA`.
 - `serial contains "text"`, in the last 64 KiB one port sent. `serial not contains "text"` holds while no port sent it. `@left.serial contains "text"` and `orbe get @left.serial` read one board.
 - `@board.wifi connected`, `network contains "sntp board"`, `network not contains "text"` and the other Wi-Fi conditions. Load `orbe skills get wifi`.

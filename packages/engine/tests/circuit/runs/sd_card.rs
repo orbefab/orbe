@@ -2,7 +2,7 @@
 //! `packages/engine/tests/firmware/sketch/sd_card/sd_card.ino` writes a block to each in turn,
 //! reads it back and prints how that went.
 
-use orbe_engine::diagnostic::Diagnostic;
+use orbe_engine::diagnostic::{Diagnostic, ProtocolRule};
 use orbe_engine::finite::Finite;
 use orbe_engine::name::Name;
 use orbe_engine::netlist;
@@ -35,6 +35,12 @@ fn card(pin: u8, supply: &str) -> Value {
         "blocks": 1024,
         "ratings": { "supply_min": volts(2.7) }
     })
+}
+
+/// Keeps the edges on the bus.
+fn capacitor_on_sck() -> Value {
+    json!({ "name": "csck", "kind": "capacitor", "pins": { "a": "pb5", "b": "gnd" },
+            "capacitance": { "value": 1e-13, "unit": "F" }, "initial": null })
 }
 
 fn source(name: &str, net: &str, voltage: Value) -> Value {
@@ -140,9 +146,7 @@ fn records_and_edges_leave_the_same_card() {
     let [records, edges] = [false, true].map(|loaded| {
         let mut parts = vec![card(10, "v33")];
         if loaded {
-            parts.push(json!({ "name": "csck", "kind": "capacitor",
-                "pins": { "a": "pb5", "b": "gnd" },
-                "capacitance": { "value": 1e-13, "unit": "F" }, "initial": null }));
+            parts.push(capacitor_on_sck());
         }
         let (folder, diagnostics) = run(&board(33, parts));
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -153,6 +157,52 @@ fn records_and_edges_leave_the_same_card() {
     assert_eq!(records.0[0], "start 10 ok");
     assert_eq!(records.1, [3]);
     assert_eq!(records, edges);
+}
+
+/// A module that drives `DO` with its `CS` high keeps the other card from the sketch, on records
+/// and on edges, and says so. Its own card works.
+#[test]
+fn a_module_that_holds_miso_keeps_the_other_card_from_answering() {
+    for loaded in [false, true] {
+        let mut holds = card(10, "v33");
+        holds["holds_output"] = true.into();
+        let mut parts = vec![holds, card(9, "v33")];
+        if loaded {
+            parts.push(capacitor_on_sck());
+        }
+        let (folder, diagnostics) = run(&board(40, parts));
+        let said = lines(&folder);
+        assert_eq!(said[0], "start 10 ok");
+        assert!(
+            said[1..].iter().all(|line| !line.starts_with("start 9 ok")),
+            "{said:?}"
+        );
+        let rules: Vec<_> = (diagnostics.iter())
+            .map(|found| match found {
+                Diagnostic::ChipProtocol { part, rule, .. } => (part.to_string(), *rule),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            rules,
+            [("sd10".to_string(), ProtocolRule::MisoHeld)],
+            "{loaded}"
+        );
+    }
+}
+
+/// Alone on its bus, such a module reads and writes as any other.
+#[test]
+fn a_module_that_holds_miso_works_alone() {
+    let [frees, holds] = [false, true].map(|held| {
+        let mut one = card(10, "v33");
+        one["holds_output"] = held.into();
+        let (folder, diagnostics) = run(&board(33, vec![one]));
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        (lines(&folder)[0].clone(), written(&folder, 10))
+    });
+    assert_eq!(frees, ("start 10 ok".to_string(), vec![3]));
+    assert_eq!(holds, frees);
 }
 
 /// A card whose supply sags while it is busy keeps what the block held, warns, and says nothing

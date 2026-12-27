@@ -13,7 +13,7 @@ use crate::active::spi::{Bus, Engine};
 use crate::active::spi_pins::{Lines, Mode, Pins};
 use crate::active::{Chip, Core, Floor, InputLevels, Output, SpiTarget, Stage, Takes};
 use crate::blob::{Blob, Role, Sha256};
-use crate::diagnostic::{Bounds, Diagnostic, ValueRule};
+use crate::diagnostic::{Bounds, Diagnostic, ProtocolRule, ValueRule};
 use crate::link::{Answers, LinkRow};
 use crate::mcu::espressif::{WireBlob, find};
 use crate::mna::Node;
@@ -59,7 +59,19 @@ const _: () = ROW.check_inputs(model::SdCard::INPUTS);
 #[derive(Clone, Debug)]
 pub(crate) enum Port {
     Records(Engine),
-    Edges(Pins),
+    Edges(Edges),
+}
+
+/// The card's pins, with what a part that holds `DO` does while its `CS` is high.
+#[derive(Clone, Debug)]
+pub(crate) struct Edges {
+    pins: Pins,
+    holds: bool,
+    /// Whether another chip answers on the line it holds.
+    shared: bool,
+    sclk: bool,
+    /// The first clock another part was to answer, with `DO` held.
+    held: Option<Time>,
 }
 
 type Dev = Hosting<model::SdCard>;
@@ -70,27 +82,43 @@ impl HostPort<model::SdCard> for Port {
     fn drive(&self, image: &mut [Drive]) {
         match self {
             Port::Records(_) => image[0] = Drive::Off,
-            Port::Edges(pins) => HostPort::<model::SdCard>::drive(pins, image),
+            Port::Edges(edges) => {
+                HostPort::<model::SdCard>::drive(&edges.pins, image);
+                if edges.holds && image[0] == Drive::Off {
+                    image[0] = Drive::Low;
+                }
+            }
         }
     }
 
     fn due_at(&self) -> Option<Time> {
         match self {
             Port::Records(_) => None,
-            Port::Edges(pins) => HostPort::<model::SdCard>::due_at(pins),
+            Port::Edges(edges) => HostPort::<model::SdCard>::due_at(&edges.pins),
         }
     }
 
     fn take_due(&mut self, dev: &mut Dev, env: Env<'_>, at: Time) -> bool {
         match self {
             Port::Records(engine) => engine.take_due(dev, env, at),
-            Port::Edges(pins) => pins.take_due(dev, env, at),
+            Port::Edges(edges) => edges.pins.take_due(dev, env, at),
         }
     }
 
     fn input(&mut self, dev: &mut Dev, env: Env<'_>, at: Time, levels: &[bool]) {
-        if let Port::Edges(pins) = self {
-            pins.input(dev, env, at, levels);
+        if let Port::Edges(edges) = self {
+            let sclk = levels[model::WATCH_SCLK];
+            if edges.shared && levels[model::WATCH_CS] && sclk && !edges.sclk {
+                edges.held.get_or_insert(at);
+            }
+            edges.sclk = sclk;
+            edges.pins.input(dev, env, at, levels);
+        }
+    }
+
+    fn broke(&self, found: &mut Vec<(ProtocolRule, Time)>) {
+        if let Port::Edges(Edges { held: Some(at), .. }) = self {
+            found.push((ProtocolRule::MisoHeld, *at));
         }
     }
 
@@ -115,8 +143,26 @@ impl HostPort<model::SdCard> for Port {
     }
 }
 
-/// The card, which takes `Spi` records, or with `edges` reads its pins.
-pub(crate) fn chip(part: PartId, card: &SdCard, edges: bool) -> Chip {
+/// How a card meets its bus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum On {
+    /// It takes `Spi` records.
+    Records,
+    /// It reads its pins. `shared` when another chip answers on the line of its `DO`.
+    Edges { shared: bool },
+}
+
+/// Whether a chip in `actives` other than a microcontroller and `part` answers on the net of
+/// `card`'s `DO`, which a card that holds it keeps from the host.
+pub(crate) fn shares_do(actives: &[Chip], part: PartId, card: &SdCard) -> bool {
+    actives.iter().any(|chip| {
+        chip.part != Some(part)
+            && !matches!(chip.core, Core::Mcu(_))
+            && (chip.outputs.iter()).any(|output| output.pin == card.pins[DO])
+    })
+}
+
+pub(crate) fn chip(part: PartId, card: &SdCard, on: On) -> Chip {
     let pins = card.pins;
     let threshold = &card.input_threshold;
     let against = |pin: usize, fraction: f64| Signal {
@@ -142,7 +188,10 @@ pub(crate) fn chip(part: PartId, card: &SdCard, edges: bool) -> Chip {
     let margin = (card.ratings.as_ref())
         .and_then(|ratings| ratings.rail_margin.as_ref())
         .map(|margin| margin.si.get());
-    let (port, takes) = if edges {
+    let most = (card.ratings.as_ref())
+        .and_then(|ratings| ratings.input_voltage.as_ref())
+        .map(|most| Ceiling::Fixed(most.si.get()));
+    let (port, takes) = if let On::Edges { shared } = on {
         let lines = Lines {
             cs: model::WATCH_CS,
             sclk: model::WATCH_SCLK,
@@ -153,7 +202,14 @@ pub(crate) fn chip(part: PartId, card: &SdCard, edges: bool) -> Chip {
             cpha: false,
             lsb_first: false,
         };
-        (Port::Edges(Pins::new(lines, mode)), Takes::default())
+        let edges = Edges {
+            pins: Pins::new(lines, mode),
+            holds: card.holds_output,
+            shared: card.holds_output && shared,
+            sclk: false,
+            held: None,
+        };
+        (Port::Edges(edges), Takes::default())
     } else {
         let bus = Bus {
             data: [pins[DI], pins[DO], pins[DI], pins[DI]],
@@ -175,7 +231,7 @@ pub(crate) fn chip(part: PartId, card: &SdCard, edges: bool) -> Chip {
                 band: threshold.guaranteed(),
                 volts: false,
                 below: margin,
-                above: margin.map(Ceiling::OverSupply),
+                above: most.or(margin.map(Ceiling::OverSupply)),
                 floor: Floor::Volts(model::VDD_MIN_V),
             }),
             ..Takes::default()
@@ -183,7 +239,8 @@ pub(crate) fn chip(part: PartId, card: &SdCard, edges: bool) -> Chip {
         (Port::Records(Engine::new(bus)), takes)
     };
     let image = (card.image.as_ref()).map_or_else(|| [].into(), |image| image.bytes.clone());
-    let device = model::SdCard::holding(Disk::new(image, card.blocks), card.write_time_ps);
+    let device = model::SdCard::holding(Disk::new(image, card.blocks), card.write_time_ps)
+        .held_low(card.holds_output);
     Chip {
         part: Some(part),
         outputs: vec![Output {
@@ -212,6 +269,11 @@ pub(crate) fn chip(part: PartId, card: &SdCard, edges: bool) -> Chip {
         takes,
         core: Core::Device(Box::new(Native::new(device, port, 0))),
     }
+}
+
+/// Whether `card` holds `net`, its `DO`, while its `CS` is high.
+pub(crate) fn holds(card: &SdCard, net: NetId) -> bool {
+    card.holds_output && card.pins[DO] == net
 }
 
 /// The card `chip` is, when it is one.
@@ -243,7 +305,8 @@ pub(crate) fn input_bands(card: &SdCard) -> Vec<crate::inputs::Band> {
 }
 
 /// The card's voltage ratings, `None` when it has no `ratings` object. `VCC` takes `-rail_margin`
-/// to `supply_voltage` over `GND`, and each input `-rail_margin` to `VCC + rail_margin`.
+/// to `supply_voltage` over `GND`, and each input `-rail_margin` to `VCC + rail_margin`, or to
+/// `input_voltage` when the part gives it.
 pub(crate) fn pin_ratings(card: &SdCard) -> Option<PinRatings> {
     let ratings = card.ratings.as_ref()?;
     let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
@@ -257,7 +320,8 @@ pub(crate) fn pin_ratings(card: &SdCard) -> Option<PinRatings> {
         })
     };
     let supply = window(VCC, si(&ratings.supply_voltage).map(Ceiling::Fixed));
-    let inputs = [CS, SCLK, DI].map(|pin| window(pin, below.map(Ceiling::OverSupply)));
+    let most = (si(&ratings.input_voltage).map(Ceiling::Fixed)).or(below.map(Ceiling::OverSupply));
+    let inputs = [CS, SCLK, DI].map(|pin| window(pin, most));
     let supply_min = si(&ratings.supply_min).map(|min| SupplyMin {
         pin: SdCard::PINS[VCC],
         net: card.pins[VCC],
@@ -292,6 +356,8 @@ pub struct SdCard {
     pub blocks: u32,
     /// Picoseconds the card is busy after each block it takes.
     pub write_time_ps: u64,
+    /// Drives `DO` while its `CS` is high too, as a module whose buffer is always on does.
+    pub holds_output: bool,
     pub inputs: LiveInputs,
     pub ratings: Option<SdCardRatings>,
 }
@@ -301,6 +367,9 @@ pub struct SdCard {
 pub struct SdCardRatings {
     /// Volt. How far `VCC` and the inputs may sit below `GND`, and the inputs above `VCC`.
     pub rail_margin: Option<Value>,
+    /// Volt. The most an input may sit above `GND` whatever `VCC` is, as a buffer in front of
+    /// the card takes. It replaces the inputs' ceiling of `rail_margin`.
+    pub input_voltage: Option<Value>,
     /// Volt. The most `VCC` may sit above `GND`.
     pub supply_voltage: Option<Value>,
     /// Volt. The least operating `VCC` may sit above `GND`.
@@ -324,6 +393,8 @@ pub(crate) struct WireSdCard {
     #[serde(default)]
     write_time: Option<WireValue>,
     #[serde(default)]
+    holds_output: bool,
+    #[serde(default)]
     inserted: Option<WirePosition>,
     #[serde(default)]
     ratings: Option<WireRatings>,
@@ -334,6 +405,8 @@ pub(crate) struct WireSdCard {
 struct WireRatings {
     #[serde(default)]
     rail_margin: Option<WireValue>,
+    #[serde(default)]
+    input_voltage: Option<WireValue>,
     #[serde(default)]
     supply_voltage: Option<WireValue>,
     #[serde(default)]
@@ -412,10 +485,12 @@ pub(crate) fn resolve_sd_card(ctx: ParseCtx<'_>, wire: WireSdCard) -> Option<SdC
     let ratings = wire.ratings.map(|wire| {
         let mut limit = |field, value| resolve_limit(part, field, "V", value, out);
         let rail_margin = limit("ratings.rail_margin", wire.rail_margin);
+        let input_voltage = limit("ratings.input_voltage", wire.input_voltage);
         let supply_voltage = limit("ratings.supply_voltage", wire.supply_voltage);
         let supply_min = limit("ratings.supply_min", wire.supply_min);
         Some(SdCardRatings {
             rail_margin: rail_margin?,
+            input_voltage: input_voltage?,
             supply_voltage: supply_voltage?,
             supply_min: supply_min?,
         })
@@ -431,6 +506,7 @@ pub(crate) fn resolve_sd_card(ctx: ParseCtx<'_>, wire: WireSdCard) -> Option<SdC
         image: image?,
         blocks: fits.then_some(blocks)?,
         write_time_ps: write_time_ps?,
+        holds_output: wire.holds_output,
         inputs: LiveInputs::new(vec![inserted?]),
         ratings,
     })
