@@ -106,6 +106,7 @@ BOTTOM_TRACES = (
     ((-3.9, 1.6), (-3.9, -0.2), (-5.0, -1.0), (-5.0, -3.7)),
     ((4.5, -0.0), (5.0, -0.6), (5.0, -3.7)),
 )
+# fmt: off
 TOP_VIAS = (
     (-9.0, -5.2), (-10.0, 1.2), (-6.9, -3.6), (-7.4, 0.3), (-6.4, 1.5), (-4.6, 0.1),
     (-4.6, 4.9), (-4.6, 6.4), (-2.9, 4.9), (-2.1, -2.3), (-0.2, -5.6), (1.0, 4.9),
@@ -119,6 +120,7 @@ BOTTOM_VIAS = (
     (4.5, -0.0), (5.0, -3.7), (3.0, 4.1), (3.8, 4.1), (5.0, -0.7), (7.0, 3.0),
     (7.4, 0.5), (9.1, 2.8),
 )
+# fmt: on
 # The X and Y axis arrows, each a shaft, its head, an arc round it and the arc's head.
 AXES = (
     ((8.47, -2.43), (8.47, 0.38)),
@@ -143,8 +145,7 @@ def _ngon(x, y, z, radius, sides, hole=0.0):
         return [bd.Face(bd.Wire.make_polygon(ring(radius), close=True))]
     out, inner = ring(radius), ring(hole)
     return [
-        bd.Face(bd.Wire.make_polygon([inner[k - 1], out[k - 1], out[k], inner[k]], close=True))
-        for k in range(sides)
+        bd.Face(bd.Wire.make_polygon([inner[k - 1], out[k - 1], out[k], inner[k]], close=True)) for k in range(sides)
     ]
 
 
@@ -214,7 +215,8 @@ def _codes():
 def _underside():
     """The print and copper under the board, drawn facing +Z and turned over about Y."""
     z = -BOARD_Z
-    gaps, copper, holes = _copper([[(-x, y) for x, y in t] for t in BOTTOM_TRACES], [(-x, y) for x, y in BOTTOM_VIAS], z)
+    traces = [[(-x, y) for x, y in points] for points in BOTTOM_TRACES]
+    gaps, copper, holes = _copper(traces, [(-x, y) for x, y in BOTTOM_VIAS], z)
     words = []
     for x, name in zip(PIN_XS, NAMES, strict=True):
         words += mark.lines(-x, UNDER_NAME_Y, z + _SILK - mark.PRINT_T, name, NAME_SIZE, 270.0, fit=NAME_FIT, start=1.0)
