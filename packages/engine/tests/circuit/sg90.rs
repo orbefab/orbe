@@ -276,14 +276,14 @@ fn replay_pulses(width_us: u64, count: u64) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    replay_trains(&events)
+    replay_trains(false, &events)
 }
 
-fn replay_trains(events: &str) -> String {
+fn replay_trains(idle: bool, events: &str) -> String {
     format!(
         r#"{{ "name": "drv", "kind": "pulses_replay",
               "pins": {{ "VCC": "v5", "GND": "gnd", "OUT": "sig" }},
-              "idle": false,
+              "idle": {idle},
               "output": {{
                 "high_drop": {{ "value": 0.0, "unit": "V" }},
                 "high_resistance": {{ "value": 25.0, "unit": "ohm" }},
@@ -422,15 +422,23 @@ fn trains(highs: &[u64], low_us: u64, period_us: u64) -> Trains {
         .collect()
 }
 
-/// The servo on `supply`, driven by `trains` as a chip sends them, or by the same levels as the
-/// edges of a source.
-fn open_trains(supply: &str, trains: &Trains, as_edges: bool, stop: u64, step: u64) -> Session {
+/// The servo on `supply`, driven by `trains` on a line at `idle` as a chip sends them, or by the
+/// same levels as the edges of a source.
+fn open_trains(
+    supply: &str,
+    idle: bool,
+    trains: &Trains,
+    as_edges: bool,
+    stop: u64,
+    step: u64,
+) -> Session {
     let (mut edges, mut events) = (Vec::new(), Vec::new());
-    let mut high = false;
+    let mut high = idle;
     for (start, levels) in trains {
         let mut at = *start;
         let mut pulses = Vec::new();
-        for &(level, us) in levels {
+        // The line goes back to `idle` after the last level.
+        for &(level, us) in levels.iter().chain([&(idle, 0)]) {
             if level != high {
                 let volts = if level { 5.0 } else { 0.0 };
                 edges.push(format!(
@@ -438,7 +446,9 @@ fn open_trains(supply: &str, trains: &Trains, as_edges: bool, stop: u64, step: u
                 ));
                 high = level;
             }
-            pulses.push(format!(r#"{{ "level": {level}, "ps": {} }}"#, us * US));
+            if us > 0 {
+                pulses.push(format!(r#"{{ "level": {level}, "ps": {} }}"#, us * US));
+            }
             at += us * US;
         }
         events.push(format!(
@@ -449,12 +459,13 @@ fn open_trains(supply: &str, trains: &Trains, as_edges: bool, stop: u64, step: u
     let driver = if as_edges {
         format!(
             r#"{{ "name": "drv", "kind": "voltage_source", "pins": {{ "p": "sig", "n": "gnd" }},
-                 "voltage": {{ "kind": "steps", "initial": {{ "value": 0.0, "unit": "V" }},
+                 "voltage": {{ "kind": "steps", "initial": {{ "value": {}, "unit": "V" }},
                                "events": [{}] }} }}"#,
+            if idle { 5.0 } else { 0.0 },
             edges.join(", ")
         )
     } else {
-        replay_trains(&events.join(", "))
+        replay_trains(idle, &events.join(", "))
     };
     let json = format!(
         r#"{{ "version": 1, "seed": 0,
@@ -471,11 +482,11 @@ fn open_trains(supply: &str, trains: &Trains, as_edges: bool, stop: u64, step: u
 }
 
 /// Reads the shaft each millisecond with the pulses as trains and as edges, which agree.
-fn trains_turn_as_edges(name: &str, trains: &Trains, last_ms: u64) {
+fn trains_turn_as_edges(name: &str, idle: bool, trains: &Trains, last_ms: u64) {
     let supply = &stiff(5.0);
     let stop = (last_ms + 1) * MS;
-    let mut sent = open_trains(supply, trains, false, stop, MS);
-    let mut edges = open_trains(supply, trains, true, stop, MS);
+    let mut sent = open_trains(supply, idle, trains, false, stop, MS);
+    let mut edges = open_trains(supply, idle, trains, true, stop, MS);
     for ms in 1..=last_ms {
         let at = Time::from_ps(ms * MS);
         assert_eq!(sent.advance_to(at), Status::Running);
@@ -505,15 +516,17 @@ fn a_train_turns_the_shaft_as_its_edges_do() {
     ] {
         let name = format!("a low of {low_us} us every {period_us} us");
         for highs in [&turns[..], &stops] {
-            trains_turn_as_edges(&name, &trains(highs, low_us, period_us), 330);
+            trains_turn_as_edges(&name, false, &trains(highs, low_us, period_us), 330);
         }
     }
     let frames = [2_400, 600, 1_200, 2_000].map(|high| [(true, high), (false, 18_000)]);
     let one = vec![(20 * MS, frames.concat())];
-    trains_turn_as_edges("four pulses a train", &one, 150);
+    trains_turn_as_edges("four pulses a train", false, &one, 150);
     let split = [(true, 600), (true, 600), (false, 300), (false, 17_000)];
     let short = vec![(20 * MS, [&[(false, 100)][..], &split, &split].concat())];
-    trains_turn_as_edges("levels in halves", &short, 100);
+    trains_turn_as_edges("levels in halves", false, &short, 100);
+    let falls = vec![(20 * MS, vec![(false, 1_000), (true, 2_000), (false, 1_000)])];
+    trains_turn_as_edges("a high line that falls for 1 ms", true, &falls, 60);
 }
 
 /// The servo's supply goes away for 3 ms, at each millisecond of a 20 ms frame in turn, as when
@@ -532,7 +545,7 @@ fn a_servo_whose_supply_comes_back_follows_the_next_train() {
         .filter_map(|ms| {
             let off = ms * MS + MS / 4;
             let supply = steps_supply(5.0, &[(off, 0.0), (off + 3 * MS, 5.0)]);
-            let mut session = open_trains(&supply, &frames, false, stop, step);
+            let mut session = open_trains(&supply, false, &frames, false, stop, step);
             assert_eq!(session.advance_to(Time::from_ps(stop)), Status::Stopped);
             // (2000 - 500) / 1900 of 180 degrees.
             let last = angle(&session);

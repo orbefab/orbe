@@ -72,6 +72,9 @@ pub(crate) struct Relay {
     net: NetId,
     /// The edges the record being walked has passed so far, in time order.
     edges: Vec<(Time, bool)>,
+    /// The edge the last record ended on, when it left rest there. That record has no width for
+    /// the level the edge began, so the next one starts with it.
+    left: Option<Time>,
     /// The records made from landed records that have not ended yet, in order of end.
     due: VecDeque<Record>,
     /// The records that ended at a stop and have not been drained, in order of end.
@@ -87,6 +90,7 @@ impl Relay {
             pin,
             net,
             edges: Vec::new(),
+            left: None,
             due: VecDeque::new(),
             sent: Vec::new(),
             seq: 0,
@@ -95,11 +99,16 @@ impl Relay {
 
     /// The edges passed so far as a record that ends at `end`, or at the last edge when that is
     /// later. The record starts at the first edge, holds each level to the next edge, and rests
-    /// at the last level. `None` when no edge was passed.
-    fn record(&mut self, end: Time) -> Option<Record> {
-        let &(start, _) = self.edges.first()?;
+    /// at the last level. `None` when no edge was passed. `rest` is the level the line rests at.
+    fn record(&mut self, end: Time, rest: bool) -> Option<Record> {
+        let &(mut start, first) = self.edges.first()?;
         let &(last, idle) = self.edges.last()?;
+        if let Some(left) = self.left.take().filter(|_| first == rest) {
+            self.edges.insert(0, (left, !rest));
+            start = left;
+        }
         let end = end.max(last);
+        self.left = (last == end && idle != rest).then_some(last);
         let pulses: Vec<(bool, u64)> = self
             .edges
             .iter()
@@ -123,6 +132,13 @@ impl Relay {
             },
         };
         Some(record)
+    }
+
+    /// Drops every edge and record that has not ended, as the supply goes.
+    fn clear(&mut self) {
+        self.edges.clear();
+        self.left = None;
+        self.due.clear();
     }
 }
 
@@ -223,7 +239,7 @@ impl<D: PulseTarget> Pulse<D> {
         let Some(relay) = &mut self.relay else {
             return;
         };
-        if let Some(record) = relay.record(end) {
+        if let Some(record) = relay.record(end, D::IDLE.level) {
             debug_assert!(
                 relay.due.back().is_none_or(|last| last.end < record.end),
                 "a relay's records end in order"
@@ -339,8 +355,9 @@ impl<D: PulseTarget> Pulse<D> {
 
     /// The pulses from `start` up to `until`, and a level that starts at `until`, as a landing
     /// there would feed it. A held line leaves rest at `start`, so the train's first level is
-    /// timed from the record, and a train that opens at rest comes to rest with no pulse. A rest
-    /// that passes its idle time idles there, inside the pulse.
+    /// timed from the record, and a train that opens at rest comes to rest with no pulse. A record
+    /// with no levels only says where the line goes, so [`rest`](Self::rest) moves a held line. A
+    /// rest that passes its idle time idles there, inside the pulse.
     fn walk(
         &mut self,
         dev: &mut Hosting<D>,
@@ -357,7 +374,8 @@ impl<D: PulseTarget> Pulse<D> {
         if self.line == Line::Held {
             match pulses.first() {
                 Some(&(level, _)) if level == D::IDLE.level => self.settle(start),
-                _ => self.line = Line::Away { since: start },
+                Some(_) => self.line = Line::Away { since: start },
+                None => {}
             }
         }
         let until_ps = until.as_ps();
@@ -460,8 +478,7 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
                 self.low = false;
                 dev.clear_latched();
                 if let Some(relay) = &mut self.relay {
-                    relay.edges.clear();
-                    relay.due.clear();
+                    relay.clear();
                 }
                 return;
             }
@@ -487,8 +504,7 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
         self.low = false;
         dev.clear_latched();
         if let Some(relay) = &mut self.relay {
-            relay.edges.clear();
-            relay.due.clear();
+            relay.clear();
         }
     }
 
@@ -559,7 +575,9 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
         self.walk(dev, env, record.start, pulses.idle, &pulses.pulses, at);
         let end = Time::from_ps(at.as_ps() + 1);
         let relay = self.relay.as_mut()?;
-        relay.record(end).filter(|passed| passed.start <= at)
+        relay
+            .record(end, D::IDLE.level)
+            .filter(|passed| passed.start <= at)
     }
 
     fn records(&self) -> &[Record] {
