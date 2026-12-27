@@ -45,7 +45,7 @@ const DEVICE_SHARE: f64 = 3e-6;
 /// moves a few millivolts with each load a chip switches, and at [`SHARE`] of so small a range the
 /// rail took about 50 steps to settle after every edge.
 ///
-/// The errors of the steps after an edge add up, so this is far under the microvolt that
+/// The errors of the steps after an edge add up, so this is far under the 5 uV that
 /// `docs/engine/bars.md` keeps a supply an ADC measures against to. With a 100 mA load that a Nano's
 /// pin switches at 31 kHz, its 5 V stays within 0.9 uV of a run at 0.5 us steps. At 30 nV it leaves
 /// it by 1.2 uV, and at 0.2 uV by 5.2 uV, which moved 2 of 15000 codes by one.

@@ -6203,10 +6203,9 @@ fn supply_low(
     let at_clock = clock_hz
         .map(|hz| format!(" at {}", frequency_text(hz)))
         .unwrap_or_default();
+    let (voltage, min) = apart(*voltage, *min);
     format!(
-        "{pin} supply drops to {} V over the chip's ground, below its {} V minimum{at_clock}{}",
-        significant_text(*voltage),
-        significant_text(*min),
+        "{pin} supply drops to {voltage} V over the chip's ground, below its {min} V minimum{at_clock}{}",
         for_time(time, *over_ps)
     )
 }
@@ -6432,6 +6431,24 @@ mod tests {
         assert_eq!(
             zero_floor.message(),
             "#c1.pin.a reaches -0.00123 V over the chip's ground, outside its 0 V floor"
+        );
+    }
+
+    /// A dip too short to hold a level reports the band's own edge, a hair under the minimum.
+    #[test]
+    fn a_supply_never_drops_to_its_own_minimum() {
+        let low = Diagnostic::RatingSupplyLow(SupplyExcursion {
+            pin: "#amp.pin.vcc".parse().unwrap(),
+            min: 3.0,
+            clock_hz: None,
+            voltage: 2.99501,
+            peak_at: Time::from_ps(9_500),
+            first: Time::from_ps(8_500),
+            over_ps: Some(1_000),
+        });
+        assert_eq!(
+            low.message(),
+            "#amp.pin.vcc supply drops to 2.995 V over the chip's ground, below its 3 V minimum for 1000 ps"
         );
     }
 
