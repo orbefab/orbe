@@ -155,8 +155,9 @@ fn an_uno_with_aref_on_either_rail_raises_no_diagnostic() {
     }
 }
 
-/// A 9 V adapter on VIN the wrong way warns. A series 1N4007 keeps it out, and VIN sits a diode
-/// drop under 5V, which feeds it back through the regulator.
+/// A 9 V adapter on VIN the wrong way warns, and heats the regulator: current goes from ground
+/// through the ATmega to 5V, and on through the regulator's diode to VIN. A series 1N4007 keeps the
+/// adapter out, and VIN sits a diode drop under 5V, which feeds it back through the regulator.
 /// Wired the right way, VIN stays 9 V and 5V stays 5 V.
 #[test]
 fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
@@ -185,7 +186,7 @@ fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
             "",
             r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"]"#,
         ),
-        "open\nstep 20ms\nsnapshot\nget @nano.VIN\nexpect @nano.VIN < 0V\nexpect warning rating.supply_reversed @nano.VIN\nexpect warning rating.current @usb.host.i\nexpect warning rating.voltage @nano.led_pwr.v\n",
+        "open\nstep 20ms\nsnapshot\nget @nano.VIN\nexpect @nano.VIN < 0V\nexpect warning rating.supply_reversed @nano.VIN\nexpect warning rating.current @usb.host.i\nexpect warning rating.power @nano.regulator.p\nexpect warning rating.voltage @nano.led_pwr.v\n",
     );
     assert_eq!(bare.code, 0, "{}{}", bare.stdout, bare.stderr);
     assert!(bare.stdout.contains("nano.VIN -9"), "{}", bare.stdout);
@@ -409,7 +410,8 @@ fn tantalum_voltage_warnings(stdout: &str) -> Vec<&str> {
 }
 
 /// USB alone holds VIN near 4.1 V through the regulator's diode, and so does USB beside a
-/// reversed adapter that a series 1N4007 keeps out. A tantalum taken to about -3 V warns.
+/// reversed adapter that a series 1N4007 keeps out. A tantalum taken to about -3 V warns, beside
+/// the regulator that the reversed supply heats.
 #[test]
 fn a_tantalum_on_nano_vin_charges_from_usb_and_warns_when_reversed() {
     let scene = |extra: &str, wires: &str| {
@@ -471,7 +473,7 @@ fn a_tantalum_on_nano_vin_charges_from_usb_and_warns_when_reversed() {
             r#", "jack": { "type": "barrel-jack-dc21", "voltage": 3 }"#,
             r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"], ["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#,
         ),
-        "expect warning rating.voltage @c1.pos\nexpect warning rating.supply_reversed @nano.VIN\nexpect warning rating.current @usb.host.i\n",
+        "expect warning rating.voltage @c1.pos\nexpect warning rating.supply_reversed @nano.VIN\nexpect warning rating.current @usb.host.i\nexpect warning rating.power @nano.regulator.p\n",
     );
     assert_eq!(reversed.code, 0, "{}{}", reversed.stdout, reversed.stderr);
     let vin = labeled(&reversed.stdout, "nano.VIN");

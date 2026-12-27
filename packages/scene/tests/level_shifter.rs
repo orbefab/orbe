@@ -255,9 +255,10 @@ const MOST_REJECTIONS_AN_EDGE: u64 = 38;
 /// The picoseconds from the Nano reading SCL high, or low, on the HV side to the touch
 /// controller reading it on the LV side, at 70% and 30% of 3.3 V. A rise on the LV side
 /// follows its 10 kohm pull-up once the BSS138 turns off, so the delay moves with the rise
-/// time, and both ends are located to the picosecond.
+/// time, and both ends are located to the picosecond. On a fall the BSS138's body diode pulls the LV
+/// side down first, until its channel turns on.
 const SCL_RISE_DELAY_PS: f64 = 14_230.0;
-const SCL_FALL_DELAY_PS: f64 = 795.0;
+const SCL_FALL_DELAY_PS: f64 = 787.0;
 
 /// The Nano reads both touches at the 100 kHz it asked for. Each SCL edge through the module takes
 /// a few hundred steps, and the levels and the rise on the LV side are what they were at 1 nV.

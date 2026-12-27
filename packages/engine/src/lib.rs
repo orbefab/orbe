@@ -36,6 +36,7 @@ mod newton;
 mod observe;
 mod op;
 mod output_stage;
+mod package_diode;
 pub mod passive;
 mod power_on;
 pub mod profile;
