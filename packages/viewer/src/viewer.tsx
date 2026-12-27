@@ -25,8 +25,7 @@ import { useBackground } from "./backgrounds";
 import { ClosedCard } from "./closed";
 import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
-import type { CameraMode } from "./camera-frame";
-import { CameraRig, createCameraPad, createFramingStore } from "./camera-rig";
+import { CameraRig, createFramingStore } from "./camera-rig";
 import { Card, NetworkBody, PartBody, ProbesBody, SerialBody, useProbeRead, WarningsBody } from "./cards";
 import {
   type CardId,
@@ -48,7 +47,7 @@ import {
   titleAction,
   without,
 } from "./desk";
-import { Bar, CameraPadView, ChipRow, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
+import { Bar, ChipRow, MoreMenu, Rule, type ViewProps } from "./desk-view";
 import { Figures } from "./figures";
 import { FULL_BOX, useFull } from "./full";
 import { useSize, useTraced } from "./hooks";
@@ -79,6 +78,9 @@ import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
 import { stored } from "./stored";
 import { TestBody, TestedStatus, TestedWord } from "./tested";
+import { useCloser, useTurnKeys } from "./turn/hands";
+import { TurnMarker } from "./turn/marker";
+import { createTurn, type Turn } from "./turn/turn";
 import type { Rect } from "./view-fit";
 
 class ShowError extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -332,15 +334,14 @@ const Picture = memo(function Picture({
   framing,
   free,
   marks,
-  mode,
   onCreated,
-  pad,
   pageScroll,
   refits,
   pointed,
   pointedMark,
   probes,
   scene,
+  turn,
   warned,
   warnedMark,
   ...shown
@@ -350,14 +351,13 @@ const Picture = memo(function Picture({
   framing: ReturnType<typeof createFramingStore>;
   free: readonly Rect[] | null;
   marks: ProbeLabels;
-  mode: CameraMode;
   onCreated: (state: RootState) => void;
-  pad: ReturnType<typeof createCameraPad>;
   pageScroll: boolean;
   refits: boolean;
   pointed: Ref | null;
   pointedMark: { readonly current: HTMLElement | null };
   probes: readonly Probe[];
+  turn: Turn;
   warned: Ref | null;
   warnedMark: { readonly current: HTMLElement | null };
 }) {
@@ -365,7 +365,7 @@ const Picture = memo(function Picture({
     // The effect composer forces tone mapping off. Bloom reads only the LED glow meshes.
     <Canvas dpr={[1, 1.75]} flat frameloop="demand" gl={{ antialias: false, alpha: false }} onCreated={onCreated}>
       <StageBackdrop color={shown.on.back} />
-      <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} refits={refits} />
+      <CameraRig framing={framing} free={free} pageScroll={pageScroll} refits={refits} turn={turn} />
       <ProbeMarks built={built} marks={marks} probes={probes} />
       <PartMark built={built} mark={warnedMark} of={warned} />
       <PartMark built={built} mark={pointedMark} of={pointed} />
@@ -430,14 +430,14 @@ interface DeskProps {
   /** The part Hold to press drives, or null for no such button. */
   hold: Hold | null;
   view: ViewProps;
-  pad: ReactNode;
+  turn: ReactNode;
   toast: ReactNode;
   onFree: (free: readonly Rect[] | null) => void;
 }
 
 /** The bar, the cards and the probe markers of a running session. It reads `get` for the Part and
  * Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree }: DeskProps) {
+function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, turn, toast, onFree }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -573,13 +573,7 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
                 <ChipRow cards={open} desk={desk} dispatch={dispatch} folds={folds} phone={phone} unread={unread} />
               </>
             )}
-            {roomy ? (
-              <>
-                {hide ? null : <Rule />}
-                <ViewTools {...view} />
-              </>
-            ) : null}
-            <MoreMenu live probing={probing} size={size} setProbing={setProbing} tools={!roomy} touch={touch} view={view} />
+            <MoreMenu live probing={probing} size={size} setProbing={setProbing} touch={touch} view={view} />
           </Bar>
         }
         head={
@@ -608,12 +602,12 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
         }
         onFree={onFree}
         onRails={setHeights}
-        pad={pad}
         phone={phone}
         rails={hide || phone ? null : { left: railCards(desk, "left").map(card), right: railCards(desk, "right").map(card) }}
         size={size}
         solo={hide || solo === null ? null : card(solo)}
         toast={toast}
+        turn={turn}
       />
     </>
   );
@@ -636,6 +630,8 @@ export interface ViewerProps {
 }
 
 const HINT_MS = 1600;
+/** A view lower than this, in CSS px, has a small cube. */
+const LOW_PX = 480;
 
 /** What lets go of what `command` pressed or moved, or undefined when it holds nothing. */
 function undone(command: Command): Command | undefined {
@@ -644,13 +640,13 @@ function undone(command: Command): Command | undefined {
   return undefined;
 }
 
-const KEYS = new Set(["t", "h", "f", "p", "escape"]);
+const KEYS = new Set(["h", "p", "escape"]);
 /** What a person types into, whose letters are its own. A slider takes none. */
 const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]";
 
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
- * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
- * the scene and `P` the probe. */
+ * back, and floats the cards over it. `H` shows the scene alone and `P` is the probe. The keys that
+ * turn the view are in turn/hands.ts. */
 export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const on = useBackground();
@@ -665,7 +661,6 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
   const [scene, setScene] = useState<SceneMessage | null>(null);
   const [live, setLive] = useState(false);
   const [built, setBuilt] = useState<DrawnScene | null>(null);
-  const [mode, setMode] = useState<CameraMode>("tilted");
   const [seeThrough, setSeeThrough] = useState(true);
   const frame = useRef<FrameMessage | null>(null);
   const ledPeak = useRef<number[]>([]);
@@ -676,7 +671,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
   const [sendErrors, setSendErrors] = useState<readonly string[]>([]);
   const [closed, setClosed] = useState<string | null>(null);
   const framing = useMemo(createFramingStore, []);
-  const pad = useMemo(createCameraPad, []);
+  const turn = useMemo(createTurn, []);
   const claim = useMemo(() => ({ current: false }), []);
   const marks = useMemo<ProbeLabels>(() => ({ nodes: new Map(), place: () => {} }), []);
   const [free, setFree] = useState<readonly Rect[] | null>(null);
@@ -909,9 +904,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
       if (target?.closest(TYPES) != null || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
       if (!KEYS.has(key)) return;
-      if (key === "t") setMode((current) => (current === "top" ? "tilted" : "top"));
-      else if (key === "h") dispatch({ type: "sceneOnly", on: !deskNow.current.sceneOnly });
-      else if (key === "f") pad.reframe();
+      if (key === "h") dispatch({ type: "sceneOnly", on: !deskNow.current.sceneOnly });
       else if (key === "p") setProbing((on) => !on);
       else if (key === "escape") {
         if (preview !== null) setPreview(null);
@@ -922,7 +915,15 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [box, full, pad, preview, probing]);
+  }, [box, full, preview, probing]);
+  useTurnKeys(turn, box, scrolls);
+  // A part that answers a press keeps its second one, and a tap that chose a part takes that back.
+  useCloser(
+    turn,
+    box,
+    () => probing || claim.current || !["", "auto"].includes(box?.querySelector("canvas")?.style.cursor ?? ""),
+    () => dispatch({ type: "select", part: null }),
+  );
 
   // The pointer last used, so the page says tap or click.
   useEffect(() => {
@@ -962,7 +963,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
       const dy = event.clientY - finger.y;
       if (dx * dx + dy * dy < 64) return;
       finger = null;
-      show("Use two fingers to move the view");
+      show("Use two fingers to turn the view");
     };
     const onPointerEnd = (event: PointerEvent) => {
       if (finger?.id === event.pointerId) finger = null;
@@ -993,13 +994,13 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
     [onCreated],
   );
 
-  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, full: touch || filled ? full : null };
+  const view: ViewProps = { desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, full: touch || filled ? full : null };
   const seen: Seen = { ...gave, settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
   const holding = known ? chosen : holds[0];
   const hold = useMemo<Hold | null>(() => (holding === undefined ? null : { ref: holding, all: holds, choose: setChosen }), [holding, holds]);
-  const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
+  const marker = <TurnMarker small={phone || size.height < LOW_PX} turn={turn} />;
   const errors = [...partErrors, ...sendErrors];
   const toast = (
     <>
@@ -1036,12 +1037,10 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           ledPeak={ledPeak}
           marked={live && !desk.sceneOnly}
           marks={marks}
-          mode={mode}
           onBuilt={onBuilt}
           onCreated={created}
           onPick={onPick}
           outlines={!desk.sceneOnly}
-          pad={pad}
           pageScroll={scrolls}
           refits={page !== undefined}
           pointed={pointed}
@@ -1053,6 +1052,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           seeThrough={seeThrough}
           selected={desk.selected}
           send={act}
+          turn={turn}
           used={used}
           warned={warned}
           warnedMark={warnedMark}
@@ -1078,7 +1078,6 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           dispatch={dispatch}
           marks={marks}
           onFree={setFree}
-          pad={padView}
           phone={phone}
           probes={probes}
           probing={probing}
@@ -1096,6 +1095,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           surface={surface}
           toast={toast}
           touch={touch}
+          turn={marker}
           source={source}
           waiting={waiting}
           unread={unread}
@@ -1105,15 +1105,14 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
         <Overlay
           bar={
             <Bar>
-              <ViewTools {...view} />
-              <MoreMenu live={false} probing={probing} size={size} setProbing={setProbing} tools={false} touch={touch} view={view} />
+              <MoreMenu live={false} probing={probing} size={size} setProbing={setProbing} touch={touch} view={view} />
             </Bar>
           }
           onFree={setFree}
-          pad={padView}
           phone={phone}
           size={size}
           toast={toast}
+          turn={marker}
         />
       ) : null}
       {closed === null ? null : (

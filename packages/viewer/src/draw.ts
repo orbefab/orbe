@@ -198,18 +198,22 @@ export function drawnBox(object: Object3D): Box3 {
 }
 
 /** One box per drawn mesh, plus one per wire, in the viewer's world. A part's own box has empty
- * corners, and those would push a camera framed on it back. */
+ * corners, and those would push a camera framed on it back. A USB cable has none, so it may run out
+ * of the picture and the build fills it. */
 export function drawnBoxes(drawn: DrawnScene): readonly Box[] {
   const boxes: Box[] = [];
   const box = new Box3();
   drawn.root.updateMatrixWorld(true);
-  drawn.root.traverse((object) => {
+  const add = (object: Object3D) => {
+    if (drawn.cables.has(object)) return;
+    for (const child of object.children) add(child);
     if (!(object instanceof Mesh) || !object.visible) return;
     object.geometry.boundingBox ?? object.geometry.computeBoundingBox();
     if (object.geometry.boundingBox === null) return;
     box.copy(object.geometry.boundingBox).applyMatrix4(object.matrixWorld);
     boxes.push({ min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] });
-  });
+  };
+  add(drawn.root);
   if (boxes.length === 0) return drawn.boxes;
   return [...boxes, ...drawn.boxes.slice(drawn.boxes.length - drawn.wires.length)];
 }
@@ -291,6 +295,8 @@ export interface DrawnWire {
 export interface DrawnScene {
   /** In the viewer's world. */
   readonly root: Group;
+  /** Each USB cable, which the camera does not frame. */
+  readonly cables: ReadonlySet<Object3D>;
   readonly glows: readonly GlowBinding[];
   /** Each milky body that shows the light of the LEDs behind it. */
   readonly diffused: readonly DiffuseBinding[];
@@ -611,6 +617,7 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
   if (errors.length > 0) console.error(`the viewer could not draw all of the scene:\n${errors.join("\n")}`);
   return {
     root,
+    cables: new Set(groups.filter((_, index) => built.instances[index]?.part.startsWith("usb-cable-"))),
     glows: drawing.glows,
     diffused,
     screens: drawing.screens,

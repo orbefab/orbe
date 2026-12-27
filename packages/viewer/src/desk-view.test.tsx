@@ -3,10 +3,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
-import { createCameraPad } from "./camera-rig";
 import { type CardId, defaultDesk, type DeskAction } from "./desk";
 import { background } from "./backgrounds";
-import { ChipRow, MoreMenu, type ViewProps, ViewTools } from "./desk-view";
+import { ChipRow, MoreMenu, type ViewProps } from "./desk-view";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -49,11 +48,11 @@ test("each chip opens its card, reads pressed while it is open, and counts what 
 });
 
 function view(more: Partial<ViewProps> = {}): ViewProps {
-  return { mode: "tilted", setMode: vi.fn(), pad: createCameraPad(), desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), full: null, ...more };
+  return { desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), full: null, ...more };
 }
 
 function menu(props: Partial<Parameters<typeof MoreMenu>[0]> = {}) {
-  const host = render(<MoreMenu live probing={false} size={{ width: 700, height: 400 }} setProbing={() => {}} tools={false} touch={false} view={view()} {...props} />);
+  const host = render(<MoreMenu live probing={false} size={{ width: 700, height: 400 }} setProbing={() => {}} touch={false} view={view()} {...props} />);
   const more = host.querySelector<HTMLElement>("[data-testid=more]");
   act(() => more?.click());
   const open = () => host.querySelector("[data-testid=more-menu]");
@@ -71,11 +70,10 @@ test("More keeps open while a person tries backgrounds, and marks the one picked
 });
 
 test("More lists the controls the bar has no room for", () => {
-  expect(menu().labels()).toEqual(["Probe a pin", "Camera buttons", "Only the circuit"]);
-  expect(menu({ tools: true }).labels()).toEqual(["View from the top", "Frame the circuit", "Probe a pin", "Camera buttons", "Only the circuit"]);
+  expect(menu().labels()).toEqual(["Probe a pin", "View cube", "Only the circuit"]);
   expect(menu({ view: view({ printed: true }) }).labels()).toContain("See through the case");
   // A part on its own runs no session, so nothing there can be probed or hidden.
-  expect(menu({ live: false }).labels()).toEqual(["Camera buttons"]);
+  expect(menu({ live: false }).labels()).toEqual(["View cube"]);
 });
 
 test("a row names its key for a mouse and none for a finger", () => {
@@ -104,16 +102,4 @@ test("Escape closes More and reaches nothing else, and a press outside closes it
   expect(open()).not.toBeNull();
   act(() => void document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
   expect(open()).toBeNull();
-});
-
-test("3D or Top says which one shows, and picks the other", () => {
-  const setMode = vi.fn();
-  const host = render(<ViewTools {...view({ setMode })} />);
-  const items = [...host.querySelectorAll<HTMLElement>("[role=radio]")];
-  expect(items.map((item) => [item.textContent, item.getAttribute("aria-checked")])).toEqual([
-    ["3D", "true"],
-    ["Top", "false"],
-  ]);
-  act(() => items[1]?.click());
-  expect(setMode).toHaveBeenCalledWith("top");
 });

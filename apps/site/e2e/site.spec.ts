@@ -1700,7 +1700,7 @@ test("a touch drag on empty stage space does not press the button", async ({ bro
   ).toBe(true);
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { hintSeen?: string }).hintSeen))
-    .toBe("Use two fingers to move the view");
+    .toBe("Use two fingers to turn the view");
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   const hold = page.getByTestId("hold-to-press");
   await hold.scrollIntoViewIfNeeded();

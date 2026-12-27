@@ -102,7 +102,7 @@ function frame(camera: PerspectiveCamera, root: Object3D, size: { width: number;
   const all = points(root);
   const box = new Box3().setFromPoints(all);
   const target = box.getCenter(new Vector3());
-  const back = new Vector3(...cameraPosition({ mode: "tilted", target: [0, 0, 0], distance: 1 })).normalize();
+  const back = new Vector3(...cameraPosition({ target: [0, 0, 0], distance: 1 })).normalize();
   const span = box.getSize(new Vector3()).length() || 1;
   let distance = span * 3;
   const tanV = Math.tan((CAMERA_FOV_DEG * Math.PI) / 360);
