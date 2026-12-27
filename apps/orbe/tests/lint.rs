@@ -310,7 +310,7 @@ fn a_ground_pointed_at_a_hole_or_a_lead_is_named_gnd() {
             r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }} }}, "wires": [["nano.GND", "bb.a5"]], "ground": "bb.a5" }}"#
         ),
         format!(
-            r#"{{ "format": 1, "parts": {{ "nano": {{ {nano} }}, "r1": {{ "type": "resistor-axial", "resistance": "10k" }} }}, "ground": "r1.b" }}"#
+            r#"{{ "format": 1, "parts": {{ "nano": {{ {nano} }}, "r1": {{ "type": "resistor-axial", "resistance": "10k" }} }}, "wires": [["nano.GND", "r1.b"]], "ground": "r1.b" }}"#
         ),
         format!(
             r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }} }}, "wires": [["nano.GND", "bb.X1"]], "ground": "bb.X1" }}"#

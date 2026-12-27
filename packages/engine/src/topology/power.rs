@@ -5,12 +5,15 @@
 //! What the wiring alone proves is [`OpenPower::certain`]. The rest is what a walk through the
 //! wiring did not find, and a sound build may bring its power in a way the walk does not know.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::netlist::{Model, NetId, Netlist};
 use crate::ratings::power_pins;
 
-use super::{INPUT_OHM, Way, Ways, find, firmware_supply, scene_part, unite, unsupplied_chips};
+use super::{
+    INPUT_OHM, Way, Ways, find, firmware_supply, isolated_sides, scene_part, unite,
+    unsupplied_chips,
+};
 
 /// Ohm. A resistance up to this outside a part feeds or grounds it, as a shunt or a filter does.
 /// One above it is a pull-up, a divider or a load.
@@ -55,6 +58,11 @@ pub struct SplitGround {
     pub source: String,
     /// The net that source returns to.
     pub back: NetId,
+    /// The other circuit's part with a chip that the signal goes to, when it goes to one.
+    pub to: Option<String>,
+    /// Every way between the two circuits goes through one net, so no current comes back and the
+    /// signal cannot arrive. Otherwise what goes out on one signal may come back on another.
+    pub certain: bool,
 }
 
 /// One supply of a part.
@@ -421,8 +429,8 @@ fn settle(known: &mut [bool], holds: impl Fn(usize, &[bool]) -> bool) {
 /// Each pair of supplies whose circuits share a signal and no ground, as a servo on its own
 /// battery that a board on USB drives. The signal's current has no way back.
 ///
-/// A chip's signal pin reaches the other circuit when a chip there has a signal pin on its net,
-/// or when it ends at one of that circuit's rails through resistors, junctions or a gate. Two
+/// A chip's signal pin reaches the other circuit when it ends at a signal pin of a chip there or
+/// at one of that circuit's rails, straight or through resistors, junctions or a gate. Two
 /// circuits are one when a wire, a resistance up to [`FEED_OHM`] outside a part with a chip, a
 /// diode, a transistor or a source joins them, or when a GPIO sinks a part's ground. So a relay's
 /// contacts, or two boards that talk by radio, share nothing. `unknown` holds the nets a part
@@ -494,21 +502,23 @@ pub fn split_grounds(netlist: &Netlist, unknown: &BTreeSet<NetId>) -> Vec<SplitG
         if !sources.contains_key(&home) {
             continue;
         }
-        let mut away: BTreeSet<usize> = (order.iter())
-            .filter(|&&(net, of)| net == signal && of != top)
-            .filter_map(|&(_, of)| parts.grounds[of].iter().next())
-            .map(|&ground| circuit[ground])
-            .collect();
+        // Each circuit the signal reaches, with the part whose chip it goes to there.
+        let mut away: BTreeMap<usize, Option<usize>> = BTreeMap::new();
         let mut seen = BTreeSet::from([signal]);
         let mut stack = vec![signal];
         while let Some(net) = stack.pop() {
+            for &(_, of) in (order.iter()).filter(|&&(on, of)| on == net && of != top) {
+                if let Some(&ground) = parts.grounds[of].iter().next() {
+                    away.entry(circuit[ground]).or_default().get_or_insert(of);
+                }
+            }
             if sources.contains_key(&circuit[net]) {
-                away.insert(circuit[net]);
+                away.entry(circuit[net]).or_default();
                 continue;
             }
             stack.extend(through[net].iter().filter(|&&next| seen.insert(next)));
         }
-        for other in away {
+        for (other, to) in away {
             let Some(&(source, back)) = sources.get(&other).filter(|_| other != home) else {
                 continue;
             };
@@ -519,9 +529,43 @@ pub fn split_grounds(netlist: &Netlist, unknown: &BTreeSet<NetId>) -> Vec<SplitG
                     signal: ids[signal],
                     source: parts.tops[source].to_string(),
                     back: ids[back],
+                    to: to.map(|to| parts.tops[to].to_string()),
+                    certain: meet_at_one_net(netlist, unknown, ground, back),
                 });
             }
         }
     }
     split
+}
+
+/// Whether every way from net `a` to net `b`, through any part, goes through one net between
+/// them. A relay's coil passes nothing to its contacts. `unknown` holds nets that anything may
+/// join.
+fn meet_at_one_net(netlist: &Netlist, unknown: &BTreeSet<NetId>, a: usize, b: usize) -> bool {
+    let mut joins: Vec<Vec<usize>> = vec![unknown.iter().map(|net| net.index()).collect()];
+    for (_, part) in netlist.parts() {
+        let [side, other] = isolated_sides(&part.model);
+        joins.extend([side, other].map(|side| side.iter().map(|net| net.index()).collect()));
+    }
+    let mut on: Vec<Vec<usize>> = vec![Vec::new(); netlist.nets().len()];
+    for (join, nets) in joins.iter().enumerate() {
+        nets.iter().for_each(|&net| on[net].push(join));
+    }
+    // The nets between `a` and `b` on a shortest way that stays off `without`.
+    let way = |without: Option<usize>| -> Option<Vec<usize>> {
+        let mut from: BTreeMap<usize, usize> = BTreeMap::from([(a, a)]);
+        let mut queue = VecDeque::from([a]);
+        while let Some(net) = queue.pop_front() {
+            for &next in on[net].iter().flat_map(|&join| &joins[join]) {
+                if Some(next) != without && !from.contains_key(&next) {
+                    from.insert(next, net);
+                    queue.push_back(next);
+                }
+            }
+        }
+        let back = std::iter::successors(from.get(&b).copied(), |net| from.get(net).copied());
+        from.contains_key(&b)
+            .then(|| back.take_while(|&net| net != a).collect())
+    };
+    way(None).is_some_and(|between| between.iter().any(|&net| way(Some(net)).is_none()))
 }
