@@ -578,7 +578,7 @@ impl<R: Fn(u32) -> Arc<[u8; BLOCK]>> Volume<R> {
             at = self.next(cluster).map_err(broken)?;
         }
         let mut long = Long::default();
-        for row in rows.chunks_exact(ENTRY) {
+        for row in rows.as_chunks::<ENTRY>().0 {
             match row[0] {
                 0 => break,
                 0xE5 => {
@@ -801,7 +801,7 @@ mod tests {
         };
         assert_eq!(read(&good).unwrap()[0].len(), 70_000);
         assert_eq!(read(&[]), Err(Unread::NoVolume));
-        let mut damaged = |cluster: usize, next: u32| {
+        let damaged = |cluster: usize, next: u32| {
             let mut image = good.clone();
             put32(&mut image[fat + cluster * 4..], next);
             read(&image)

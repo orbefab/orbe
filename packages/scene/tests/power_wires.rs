@@ -7,7 +7,6 @@ use std::fs;
 use std::path::Path;
 
 use orbe_engine::Session;
-use orbe_engine::blob::Blobs;
 use orbe_model::Time;
 use orbe_scene::Files;
 
@@ -308,7 +307,7 @@ fn unconnected(scene: &Path) -> Vec<String> {
 fn voltages(scene: &Path) -> Vec<String> {
     let netlist =
         orbe_scene::read(&Files::disk(), scene).unwrap_or_else(|found| panic!("{found:#?}"));
-    let mut session = Session::open_json(netlist.json.as_bytes(), &Blobs::new()).unwrap();
+    let mut session = Session::open_json(netlist.json.as_bytes(), &netlist.blobs).unwrap();
     session.advance_to(Time::from_ps(2_000_000_000));
     session
         .diagnostics()

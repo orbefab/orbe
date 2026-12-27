@@ -328,6 +328,7 @@ fn record_to_card(record: &Value) -> Value {
 
 /// Part ids `registry.jsonc` leaves out of search: the parts a jumper wire cannot land on.
 const HIDDEN: &[&str] = &[
+    "ams1117-3v3-sot223",
     "ams1117-sot223",
     "atmega16u2-qfn32",
     "atmega328p-tqfp32",
@@ -367,6 +368,7 @@ const HIDDEN: &[&str] = &[
     "mic5205-sot23-5",
     "mpu6050",
     "max7219-8x8",
+    "microsd-card",
     "npn-l8050-sot23",
     "nmos-bss138-sot23",
     "pmos-fdn340p-sot23",
