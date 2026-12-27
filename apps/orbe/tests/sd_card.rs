@@ -154,7 +154,7 @@ fn the_usual_blue_module_keeps_a_second_card_from_answering_and_the_corrected_on
             write(
                 dir.path(),
                 "tests/logger.test",
-                format!("open\nstep 2500ms\nexpect serial contains \"no card\"\n{holds}"),
+                format!("open\nstep --until serial contains \"no card\" --timeout 4s\n{holds}"),
             );
             passes(&dir);
         }

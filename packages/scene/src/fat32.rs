@@ -25,16 +25,12 @@ pub const LEAST_BLOCKS: u32 = 66 * 1024;
 const ENTRY: usize = 32;
 const DIRECTORY: u8 = 0x10;
 const ARCHIVE: u8 = 0x20;
-const VOLUME: u8 = 0x08;
 const LONG: u8 = 0x0F;
 /// 1980-01-01.
 const DATE: u16 = 1 << 5 | 1;
 const END: u32 = 0x0FFF_FFFF;
 /// The most bytes [`Volume::bytes`] reads of one file.
 pub const MOST_FILE_BYTES: u32 = 256 * 1024 * 1024;
-/// The most files and folders [`Volume::files`] lists, and how deep it goes.
-const MOST_ENTRIES: usize = 100_000;
-const DEEPEST: usize = 64;
 
 /// A file or a folder to put on a card.
 #[derive(Clone, Debug)]
@@ -469,41 +465,32 @@ fn get32(bytes: &[u8], at: usize) -> u32 {
 }
 
 impl<R: Fn(u32) -> Arc<[u8; BLOCK]>> Volume<R> {
-    /// The volume of a card of `blocks` blocks: its first partition's, or one with no partition
-    /// table around it.
+    /// The volume of a card of `blocks` blocks, its first partition.
     pub fn open(blocks: u32, read: R) -> Result<Volume<R>, Unread> {
-        let first = read(0);
-        let table = get32(&first[..], 446 + 8);
-        for start in [0, table] {
-            if start >= blocks || (start == 0 && !matches!(first[0], 0xEB | 0xE9)) {
-                continue;
-            }
-            let boot = read(start);
-            let per_cluster = u32::from(boot[13]);
-            let (reserved, fats) = (get16(&boot[..], 14), u32::from(boot[16]));
-            let (size, fat_sectors) = (get32(&boot[..], 32), get32(&boot[..], 36));
-            let fat32 = boot[510..] == [0x55, 0xAA]
-                && get16(&boot[..], 11) == BLOCK as u32
-                && per_cluster.is_power_of_two()
-                && fat_sectors != 0
-                && get16(&boot[..], 22) == 0
-                && size <= blocks - start;
-            let before =
-                (fats.checked_mul(fat_sectors)).and_then(|fats| fats.checked_add(reserved));
-            if let (true, Some(before)) = (fat32, before)
-                && before < size
-            {
-                return Ok(Volume {
-                    read,
-                    fat: start + reserved,
-                    data: start + before,
-                    per_cluster,
-                    clusters: ((size - before) / per_cluster).min(fat_sectors.saturating_mul(128)),
-                    root: get32(&boot[..], 44),
-                });
-            }
+        let start = get32(&read(0)[..], 446 + 8);
+        if start >= blocks {
+            return Err(Unread::NoVolume);
         }
-        Err(Unread::NoVolume)
+        let boot = read(start);
+        let per_cluster = u32::from(boot[13]);
+        let (reserved, fats) = (get16(&boot[..], 14), u32::from(boot[16]));
+        let (size, fat_sectors) = (get32(&boot[..], 32), get32(&boot[..], 36));
+        let before = fats.saturating_mul(fat_sectors).saturating_add(reserved);
+        let fat32 = boot[510..] == [0x55, 0xAA]
+            && per_cluster.is_power_of_two()
+            && before < size
+            && size <= blocks - start;
+        if !fat32 {
+            return Err(Unread::NoVolume);
+        }
+        Ok(Volume {
+            read,
+            fat: start + reserved,
+            data: start + before,
+            per_cluster,
+            clusters: ((size - before) / per_cluster).min(fat_sectors.saturating_mul(128)),
+            root: get32(&boot[..], 44),
+        })
     }
 
     /// The cluster after `cluster` in its file, `Ok(None)` past the last, and `Err` where the
@@ -592,13 +579,10 @@ impl<R: Fn(u32) -> Arc<[u8; BLOCK]>> Volume<R> {
                 continue;
             }
             let name = std::mem::take(&mut long).name(row);
-            if row[11] & VOLUME != 0 || row[0] == b'.' {
+            if row[0] == b'.' {
                 continue;
             }
             let at = format!("{path}{name}");
-            if found.len() == MOST_ENTRIES {
-                return Err(Unread::Broken(at));
-            }
             let folder = row[11] & DIRECTORY != 0;
             let first = get16(row, 26) | get16(row, 20) << 16;
             found.push(Found {
@@ -608,7 +592,7 @@ impl<R: Fn(u32) -> Arc<[u8; BLOCK]>> Volume<R> {
                 first,
             });
             if folder {
-                if around.contains(&first) || around.len() == DEEPEST {
+                if around.contains(&first) {
                     return Err(Unread::Broken(at));
                 }
                 around.push(first);
@@ -640,7 +624,7 @@ impl Long {
     }
 
     /// The name of the short entry `row`: this one when it is of that entry, or else its own,
-    /// with the case bits Windows NT added.
+    /// with the case bits `SdFat` writes.
     fn name(self, row: &[u8]) -> String {
         let short: &[u8; 11] = row[..11].try_into().expect("a short name");
         if !self.units.is_empty() && self.sum == checksum(short) {
@@ -648,10 +632,8 @@ impl Long {
             return String::from_utf16_lossy(&self.units[..end]);
         }
         let part = |bytes: &[u8], lower: bool| -> String {
-            (bytes.iter().enumerate())
-                // The first byte E5h marks an erased entry, so FAT writes that character as 05h.
-                .map(|(k, &byte)| if k == 0 && byte == 0x05 { 0xE5 } else { byte })
-                .map(char::from)
+            (bytes.iter())
+                .map(|&byte| char::from(byte))
                 .map(|c| if lower { c.to_ascii_lowercase() } else { c })
                 .collect::<String>()
                 .trim_end()
