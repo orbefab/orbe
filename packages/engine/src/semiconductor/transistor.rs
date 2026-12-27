@@ -1620,6 +1620,7 @@ macro_rules! bjt_kind {
                     bare_internal: true,
                     branches: 2,
                     junctions: 2,
+                    ..Unknowns::default()
                 }
             }
             fn charges(&self) -> Vec<OwnedCapacitor> {
@@ -1718,10 +1719,9 @@ macro_rules! mos_kind {
             }
             fn unknowns(&self) -> Unknowns {
                 Unknowns {
-                    internal_nodes: 0,
-                    bare_internal: false,
                     branches: 3,
                     junctions: 2,
+                    ..Unknowns::default()
                 }
             }
             fn charges(&self) -> Vec<OwnedCapacitor> {

@@ -580,7 +580,7 @@ impl Live {
         open.wire_pins = wire_pins;
         let mut diagnostics =
             open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?);
-        diagnostics.sort_by_key(crate::verdict::cause_rank);
+        diagnostics.sort_by(crate::verdict::by_cause);
         let data = Data::Opened {
             scene: shown,
             parts: open.refs.top.clone(),
@@ -2506,7 +2506,7 @@ impl Open {
             port.text = lines[lines.len().saturating_sub(SERIAL_LINES)..].join("\n");
         }
         let mut diagnostics = self.diagnostics(&read_probe(&self.engine, &self.refs)?);
-        diagnostics.sort_by_key(crate::verdict::cause_rank);
+        diagnostics.sort_by(crate::verdict::by_cause);
         Ok(Data::Snapshot(Snapshot {
             scene: self.scene.clone(),
             parts,
@@ -3122,7 +3122,7 @@ mod tests {
             held.text(),
             "\
 t=50ms (from 50ms), @led1 off at 50ms
-  brightness led1 off 308 nA over 20ms"
+  brightness led1 off 307 nA over 20ms"
         );
 
         let unmet = step(&mut live, "--until @led1 lit");

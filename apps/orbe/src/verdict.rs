@@ -484,7 +484,9 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
             }
         }
     }
-    filed.sort_by_key(|f| (f.kind, judge::cause_rank(f.diagnostic)));
+    filed.sort_by(|a, b| {
+        (a.kind.cmp(&b.kind)).then_with(|| judge::by_cause(a.diagnostic, b.diagnostic))
+    });
     let mut accepts: Vec<&Accept> = Vec::new();
     for (_, seen) in &mine {
         for accept in &seen.accepts {
