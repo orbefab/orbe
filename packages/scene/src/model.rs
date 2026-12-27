@@ -3925,9 +3925,11 @@ fn kinds_near(word: &str) -> Vec<&'static str> {
     kinds.into_iter().map(|(_, kind)| kind).collect()
 }
 
-/// Whether `kind` has not launched, a screen `SCREEN_KINDS` lacks, which only a preview build takes.
+/// Whether `kind` has not launched, a screen `SCREEN_KINDS` lacks or an SD card, which only a
+/// preview build takes.
 fn waits_for_launch(kind: &str) -> bool {
-    !preview::OPEN && orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind)
+    let screen = orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind);
+    !preview::OPEN && (screen || kind == "sd_card")
 }
 
 fn refuse_test_kinds(model: &Node, out: &mut Findings) {

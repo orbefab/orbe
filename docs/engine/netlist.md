@@ -1514,9 +1514,34 @@ A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` wi
 
 An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. The module has a diode in series with `VCC`, so a supply under its ground warns [`rating.supply_reversed`](diagnostics.md#ratingsupply_reversed) only past -2 V, a figure orbe assumes. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
 
+### SD card
+
+`kind` is `sd_card`, a high capacity SD card (SDHC) on SPI. "SD" below is the SD Physical Layer Simplified Specification, version 3.01. A part file names the kind only in a build with the preview gate open, as [contributing.md](../contributing.md#unlaunched-features) says. It is an active chip with no clock of its own. Pins are `VCC`, `GND`, `CS`, `SCLK`, `DI` and `DO`. Every pin is required.
+
+`CS`, `SCLK` and `DI` read through `input_threshold`, fractions of `VCC`. Where the sender's bus runs as [records](engine.md#records), each record carries the card's answer, so `DO` stays off and its level is not checked. On a bus that keeps its edges `DO` drives through `output` while `CS` is low. There the card picks each byte it shifts out as the byte before it ends, as a mode 0 target does.
+
+`inserted` is a live input: whether the card is in its socket, `0` or `1` in unit `1`, a value or a `steps` waveform as an [HC-SR501](#hc-sr501)'s `motion` is. It is `1` when left out.
+
+The card powers up in SD mode, where it answers nothing, until a `CMD0` with `CS` low (SD 7.2.1). It takes the block reads and writes, single and of many, the erase commands `CMD32`, `CMD33` and `CMD38`, the CRC switch `CMD59`, and the CSD, CID, OCR and status. A command for another register or mode is [`chip.unmodeled_feature`](diagnostics.md#chipunmodeled_feature) with feature `sd_command`, and answers illegal command. The card is ready 20 ms after the first `ACMD41`, where the specification allows 1 s. As a real high capacity card, it stays idle for a host that sent no `CMD8`, or that leaves HCS out of its first `ACMD41`. It reads a block in 1 ms, the `TAAC` of its CSD. After each block it takes, after the end of a write of many and after an erase it is busy for `write_time`. The specification gives an erase only a longest time, so an erase that takes one block's is a guess.
+
+A block holds its new bytes once the card is no longer busy with it. A card pulled, or with its supply lost, before then keeps the old ones. It then starts again in SD mode. The specification has no state for a full card. The file system on it runs out of clusters.
+
+| Field | Unit | Rule |
+| --- | --- | --- |
+| `output.*` | `V`, `ohm` | the ATmega328P's |
+| `input_threshold.low`, `input_threshold.high` | `1` | the ATmega328P's |
+| `image` | a blob | optional, the card's first bytes, by the [Blobs](#blobs) rules. Every other byte is 0 |
+| `blocks` | count | blocks of 512 bytes, a multiple of 1024 from 1024 to 67108864 (32 GB) that holds `image`, else rule `range` |
+| `write_time` | `ps` | optional, 4 ms when left out, a whole number from 1 to 500 ms, else rule `range`. 4 ms is the typical time by the CSD, and 500 ms the longest (SD 4.6.2.2) |
+| `inserted` | `1` | optional, 0 or 1, else rule `range` |
+
+An `sd_card`'s `ratings` object is optional, with optional `rail_margin`, `supply_voltage` and `supply_min`. `VCC` takes from `-rail_margin` to `supply_voltage` over `GND`, and each input from `-rail_margin` to `VCC + rail_margin`.
+
+`VCC` draws 0.3 mA idle, 65 mA while it reads and 76 mA while it is busy, an industrial card's typicals at 3.3 V. The card runs once `VCC` reaches 2.7 V (SD 2) and is off below 2.43 V, a band the specification does not give, so it is a guess. An `sd_card` has no `i`, `v`, or `p`. Its logic signals are `CS`, `DI` and `SCLK`.
+
 ### BMP280
 
-`kind` is `bmp280`, a Bosch BMP280 temperature and pressure sensor, BST-BMP280-DS001-26. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `CSB`, `SDI`, `SCK` and `SDO`. Every pin is required. `SDI` is open drain into `GND` behind `low_resistance`. `SCK`, `CSB` and `SDO` are inputs. The part reads those four through `input_threshold`, fractions of `VDDIO`. It does not hold `SCK`. `SDO` low selects address 0x76 and `SDO` high selects 0x77. `CSB` low is SPI mode, where the part does not answer on I2C. A sketch that sends it its I2C address then gets `chip.protocol` rule `spi`, and one that clocks it over SPI gets `chip.unmodeled_feature` with feature `spi`. A part nothing talked to gets neither. A `1` written to `spi3w_en` is `chip.unmodeled_feature` with feature `spi3w`. 3-wire SPI and every SPI transfer are not modelled.
+`kind` is `bmp280`, a Bosch BMP280 temperature and pressure sensor, BST-BMP280-DS001-26. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `CSB`, `SDI`, `SCK` and `SDO`. Every pin is required. `SDI` is open drain into `GND` behind `low_resistance`. `SCK`, `CSB` and `SDO` are inputs. The part reads those four through `input_threshold`, fractions of `VDDIO`. It does not hold `SCK`. `SDO` low selects address 0x76 and `SDO` high selects 0x77. A write sends pairs of a register address and its data, and does not step to the next register after a byte (§5.2.1, Figure 7). A read steps to the next register after each byte (§5.2.2). `CSB` low is SPI mode, where the part does not answer on I2C. A sketch that sends it its I2C address then gets `chip.protocol` rule `spi`, and one that clocks it over SPI gets `chip.unmodeled_feature` with feature `spi`. A part nothing talked to gets neither. A `1` written to `spi3w_en` is `chip.unmodeled_feature` with feature `spi3w`. 3-wire SPI and every SPI transfer are not modelled.
 
 It reads the netlist's `temperature` and `pressure`, which the netlist's `world` must declare. Register `0xD0` reads `0x58`. The trimming words at `0x88` to `0x9F` are the compensation example's, and a measurement stores the raw sample that §3.11.3's integer formulas compensate back to the world. Temperature is clamped to -40 to 85 °C and pressure to 30000 to 110000 Pa. The typical measurement time is Table 13, `1.5 ms + 2.0 ms * osr_t + 2.0 ms * osr_p`. Normal mode then waits the `t_sb` of Table 11. Forced mode measures once and returns to sleep. A mode write during a conversion waits until it ends, and a second write before then is ignored. A write to `config` (0xF5) in normal mode is ignored (§4.3.5); the first write that would change `config` is `chip.protocol` rule `config_in_normal`, while a write that leaves `config` unchanged is silent. Write sleep mode to `ctrl_meas` (0xF4) before `config`; writes in sleep or forced mode are silent and take effect. Writing `filter` clears the IIR, and the next sample passes through (§3.3.3). Writing `0xB6` to `0xE0` is the power-on reset. The NVM copy that sets `im_update` takes no time, so that bit stays 0.
 
@@ -1880,6 +1905,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `ds18b20` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `temperature` | `VDD` and `DQ` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `hc_sr04` | optional `supply_min`, `supply_max` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
+| `sd_card` | optional `rail_margin`, `supply_voltage`, `supply_min` | `VCC`, `CS`, `SCLK` and `DI` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `sg90` | optional `supply_min`, `supply_max`, `supply_voltage` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `relay` | optional `current`, `power`, `contact_current`, `contact_voltage` | `#<part>.i`, `#<part>.p`, and the current through and the voltage across `no` and `nc` over `com`, each named `#<part>.pin.<pin>` |
 | `changeover_switch` | `current`, `voltage` | `#<part>.i`, and the voltage across `a` and `b` over `com`, each named `#<part>.pin.<pin>` |

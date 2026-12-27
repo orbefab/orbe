@@ -52,7 +52,7 @@ fn start(kind: &str) -> Option<Start> {
             Start::Watches(&[bmp280::model::WATCH_VDD_MIN, bmp280::model::WATCH_VDDIO_MIN])
         }
         "dht22" => Start::Gate(&[dht22::model::WATCH_SUPPLY]),
-        "ds18b20" | "hc_sr04" => Start::Gate(&[]),
+        "ds18b20" | "hc_sr04" | "sd_card" => Start::Gate(&[]),
         "hc595" => Start::Gate(&[hc595::model::WATCH_SUPPLY]),
         "hc_sr501" => Start::Gate(&[hc_sr501::model::WATCH_SUPPLY]),
         "hd44780" => Start::Gate(&[hd44780::model::WATCH_VDD]),

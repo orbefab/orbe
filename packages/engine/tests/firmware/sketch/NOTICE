@@ -44,6 +44,9 @@ later version, whose text is in `blocks/nano-neopixel-stick/firmware/LICENSE-neo
 License, version 2.1 or any later version, whose text is in LICENSE-runtime.
 `packages/engine/scripts/sketches.sh` pins those archives.
 
+`sd_card.hex` also links the runtime's SPI library, from the same archive and under the same
+license.
+
 The images also hold the start-up code of the toolchain's C library, version 2.0.0, under that
 library's modified BSD license, whose notice is reproduced in full in LICENSE-libc as the license
 requires, and routines of the compiler's support library, under the GCC Runtime

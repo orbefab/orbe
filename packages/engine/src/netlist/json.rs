@@ -214,6 +214,7 @@ pub(crate) fn blob_names(json: &[u8]) -> Vec<Sha256> {
         .flat_map(|part| match part {
             WirePart::Esp32(chip) => chip.blob_names(),
             WirePart::Esp32s3(chip) => chip.blob_names(),
+            WirePart::SdCard(card) => card.blob_names(),
             WirePart::Resistor(_)
             | WirePart::Potentiometer(_)
             | WirePart::VoltageSource(_)

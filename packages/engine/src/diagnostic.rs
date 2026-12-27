@@ -708,10 +708,12 @@ pub enum Feature {
     LowPower,
     /// An `mpu6050`'s self-test. The axes read their inputs.
     SelfTest,
+    /// A command an SD card has and the model does not run.
+    SdCommand,
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 14] = [
+    pub(crate) const ALL: [Feature; 15] = [
         Feature::PixelFormat,
         Feature::Spi3w,
         Feature::Spi,
@@ -726,6 +728,7 @@ impl Feature {
         Feature::Interrupt,
         Feature::LowPower,
         Feature::SelfTest,
+        Feature::SdCommand,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -776,6 +779,9 @@ impl Feature {
             }
             Feature::SelfTest => {
                 "took a register write that turns on a self-test, so the axes read their inputs without the self-test response"
+            }
+            Feature::SdCommand => {
+                "took a command for a register or a mode of the card, so it answered that it does not know it. Blocks read, write and erase"
             }
         }
     }
@@ -1422,6 +1428,7 @@ pub enum Diagnostic {
     /// | `interrupt` | An `mpu6050` took a write that sets a bit of `INT_ENABLE`, `FSYNC_INT_EN` in `INT_PIN_CFG`, or `EXT_SYNC_SET` in `CONFIG`. `INT` stays undriven. |
     /// | `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Every axis keeps sampling. |
     /// | `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. The axes read their inputs. |
+    /// | `sd_command` | An `sd_card` took `CMD1`, `CMD6`, `CMD27`, `CMD42`, `CMD56`, `ACMD13`, `ACMD22` or `ACMD51`. It answers illegal command. |
     ChipUnmodeledFeature {
         part: Ref,
         at: Time,
