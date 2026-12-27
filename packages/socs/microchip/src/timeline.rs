@@ -228,8 +228,7 @@ impl Timeline {
                 .chain(self.sample)
                 .chain(sent)
                 .chain(i2c))
-            .chain(self.idle_end())
-            .chain(self.read_end())
+            .chain(self.read_end().or_else(|| self.idle_end()))
             .chain(self.bang_idle_end());
             match next.chain(self.refusal).min() {
                 Some(at) if at <= limit => {
@@ -445,8 +444,8 @@ impl Timeline {
         self.cpu.spi_answered(byte);
     }
 
-    /// The `SPIF` of a held byte that reads, where its burst ends. A `CS` change ends the burst
-    /// of any byte before it first, so only the oldest byte counts.
+    /// The `SPIF` of a held byte that reads, where its burst ends. A `CS` change ended the burst
+    /// of any byte before it, so only the oldest byte counts, and no idle bus ends one sooner.
     fn read_end(&self) -> Option<u64> {
         let first = self.spi.front().filter(|byte| byte.reads)?;
         Some(first.end)
