@@ -1148,6 +1148,9 @@ pub(crate) fn supply_watch(chip: &Chip) -> Option<Watch> {
 /// The drops are sources, so they scale. A device's draw is linearised at `x`, the iterate:
 /// its current there, and its slope as a conductance. A chip whose supply `gate` is off stamps
 /// no output stage: its [`Core::drive`] image stays, and the pins are released.
+// Newton stamps every chip on every iteration, and its second caller, a reader of currents, would
+// keep it out of line there.
+#[inline(always)]
 pub(crate) fn stamp(
     chip: &Chip,
     core: &Core,

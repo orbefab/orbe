@@ -2898,6 +2898,7 @@ pub(crate) fn attempt(
 }
 
 /// What [`attempt`] solves the step of `h` from `from` with.
+#[inline(always)]
 fn conditions_of<'a>(
     from: &'a Accepted,
     cores: &'a [active::Core],

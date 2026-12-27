@@ -160,7 +160,10 @@ impl Flow {
         })
     }
 
-    /// Each sum at `iterate`, a solve of `circuit` under `conditions`.
+    /// Each sum at `iterate`, a solve of `circuit` under `conditions`. Out of line, so a session
+    /// that follows nothing steps as fast as one that could not.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn read(
         &mut self,
         circuit: &Circuit,
