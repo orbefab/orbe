@@ -411,6 +411,58 @@ fn pins_with_no_number_do_not_take_what_a_known_one_beside_them_does() {
     assert_eq!(shown.mean("@bb.b1", "@relay.coil_a"), None);
 }
 
+/// A slide switch puts its load on 5 V or on 5 V behind a resistor. A second one has its middle
+/// leg and leg 1 on one net.
+const SLIDES: &str = r#"{
+  "format": 4,
+  "parts": {
+    "v1": { "type": "barrel-jack-dc21", "voltage": 5 },
+    "sw1": { "type": "slide-switch-ss12d00" },
+    "r1": { "type": "resistor-axial", "resistance": "1k" },
+    "r2": { "type": "resistor-axial", "resistance": "1k" },
+    "sw2": { "type": "slide-switch-ss12d00" },
+    "r3": { "type": "resistor-axial", "resistance": "1k" }
+  },
+  "layout": {
+    "v1": { "at": [0, 0, 0] },
+    "sw1": { "at": [40, 0, 0] },
+    "r1": { "at": [80, 0, 0] },
+    "r2": { "at": [120, 0, 0] },
+    "sw2": { "at": [160, 0, 0] },
+    "r3": { "at": [200, 0, 0] }
+  },
+  "ground": "v1.sleeve",
+  "wires": [
+    ["v1.center", "sw1.1"], ["v1.center", "r1.a"], ["r1.b", "sw1.3"],
+    ["sw1.2", "r2.a"], ["r2.b", "v1.sleeve"],
+    ["v1.center", "sw2.1"], ["v1.center", "sw2.2"], ["sw2.3", "r3.a"], ["r3.b", "v1.sleeve"]
+  ]
+}"#;
+
+#[test]
+fn a_slide_switch_carries_its_current_through_the_leg_it_joins() {
+    let mut shown = Shown::scene(SLIDES);
+    for (position, first, last) in [(1, 5e-3, 0.0), (3, 0.0, 2.5e-3), (1, 5e-3, 0.0)] {
+        shown.run(&format!("set @sw1.position {position}"));
+        shown.run(&format!("set @sw2.position {position}"));
+        // Past the move and its bounce.
+        shown.run("step 10ms");
+        shown.run("step 5ms");
+        // An open contact leaks through 100 Mohm.
+        let at = |pin: &str, want: f64| {
+            let part = pin.split('.').next().unwrap();
+            let got = shown.mean(pin, part).unwrap_or_else(|| panic!("{pin}"));
+            assert!((got - want).abs() < 5e-6, "{pin} on {position}: {got}");
+            got
+        };
+        let one = at("@sw1.1", first) + at("@sw1.3", last) + at("@sw1.2", -first - last);
+        let through = if position == 3 { 5e-3 } else { 0.0 };
+        let two = at("@sw2.1", 0.0) + at("@sw2.2", through) + at("@sw2.3", -through);
+        // Each number has four digits.
+        assert!(one.abs() < 3e-6 && two.abs() < 3e-6, "{one} and {two}");
+    }
+}
+
 /// Two modules whose supply is the wrong way round behind one resistor, and a MOSFET that is off
 /// with its source above its drain.
 const BACKWARDS: &str = r#"{

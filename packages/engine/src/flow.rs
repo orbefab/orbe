@@ -104,7 +104,9 @@ pub(crate) fn at_pins(circuit: &Circuit, id: PartId) -> Vec<(&'static str, Optio
         _ => &[],
     };
     // Between two pins on one net a contact or a resistor passes nothing.
-    let idle = |&(a, b): &(usize, usize)| nets[a] == nets[b] && contacts.contains(&(a, b));
+    let idle = |&(a, b): &(usize, usize)| {
+        nets[a] == nets[b] && [(a, b), (b, a)].iter().any(|pair| contacts.contains(pair))
+    };
     let paths: Vec<(usize, usize)> = (model.dc_paths().iter().copied())
         .filter(|path| !idle(path))
         .collect();
