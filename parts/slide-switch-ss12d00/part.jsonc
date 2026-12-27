@@ -8,9 +8,6 @@
   "license": "MIT OR Apache-2.0",
   "docs": { "Gangyuan SS-12D00": "https://dfsimg1.hqewimg.com/group5/M00/02/E2/wKhk3WLrcyCAHMg4ABTuzkx53Bo795.pdf" },
   "real": { "maker": "Gangyuan", "number": "SS12D00-G3", "datasheet": "Gangyuan SS-12D00" },
-  "buy": [
-    { "seller": "LCSC (SOFNG's version)", "url": "https://www.lcsc.com/product-detail/C22355741.html", "checked": "2026-12-26" },
-  ],
   "pins": { "1": [1], "2": [2], "3": [3] },
   // The sheet's drawing: legs 1, 2 and 3 from left to right. Its circuit joins 1 and 2 with the knob at the left.
   "marks": [
