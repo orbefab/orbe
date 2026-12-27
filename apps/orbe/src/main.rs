@@ -2021,6 +2021,14 @@ fn nets(scene: &Path, words: &[String], all: bool, json: bool) -> ExitCode {
                 "unconnected": unconnected,
             },
         });
+        if !netlist.own_grounds.is_empty() {
+            let own = netlist.own_grounds.iter().map(|own| &own.name);
+            envelope["data"]["own_grounds"] = own.map(String::as_str).collect();
+            let nets = envelope["data"]["nets"].as_array_mut();
+            for (net, (name, ..)) in nets.into_iter().flatten().zip(&rows) {
+                net["ground"] = json!(netlist.ground_of(name));
+            }
+        }
         if hidden > 0 {
             envelope["data"]["inside_boards"] = json!(hidden);
         }

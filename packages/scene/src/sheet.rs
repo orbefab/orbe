@@ -204,6 +204,9 @@ pub struct Supply {
 pub struct Feed {
     pub pin: String,
     pub net: String,
+    /// The ground the net reads against, in a scene with separate grounds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ground: Option<String>,
     pub pins: Vec<String>,
     /// The socket the supply plugs into, when the pin feeds only pins inside that part.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -811,6 +814,8 @@ fn supplies(project: &Project<'_>, netlist: &Netlist) -> Vec<Supply> {
             feeds.push(Feed {
                 pin: format!("{top}.{pin}"),
                 net: net.clone(),
+                ground: (!netlist.own_grounds.is_empty())
+                    .then(|| netlist.ground_of(net).to_string()),
                 // The pins it feeds are inside the part it plugs into.
                 into: mated.clone().filter(|_| pins.is_empty()),
                 pins,

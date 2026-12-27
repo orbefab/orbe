@@ -294,6 +294,8 @@ pub struct OwnGround {
     pub name: String,
     /// Its pins, such as `lamp_b.GND`.
     pins: BTreeSet<String>,
+    /// The nets of its circuit, by name, this one too.
+    nets: BTreeSet<String>,
 }
 
 /// What the reader made of a scene that reads.
@@ -360,6 +362,12 @@ impl Netlist {
         Some(own.map_or(net, |own| &own.name))
     }
 
+    /// The ground the net `name` reads against, by its name in the scene.
+    pub fn ground_of(&self, name: &str) -> &str {
+        let own = self.own_grounds.iter().find(|own| own.nets.contains(name));
+        own.map_or(&self.ground, |own| &own.name)
+    }
+
     /// The `accept` entry that covers `warning`, one the reader gives before a run: an entry
     /// with its code that names one of the refs it is about.
     pub fn accept_of(&self, warning: &crate::Diagnostic) -> Option<&map::MapAccept> {
@@ -418,8 +426,10 @@ pub(crate) fn compile(
     circuit.check_flat_names();
     circuit.report_long();
     let ground = circuit.ground(scene, &mut nets);
+    let named = nets.clone();
     let own_grounds = circuit.own_grounds(ground.as_deref(), &mut nets);
-    let mut netlist = circuit.write(scene, &nets, ground)?;
+    let apart = (!own_grounds.is_empty()).then_some(&named);
+    let (mut netlist, apart) = circuit.write(scene, &nets, ground, apart)?;
     netlist.own_grounds = own_grounds;
     // Only a scene with no other finding, since a part or a wire that failed may be its supply.
     let supply = circuit.out.is_empty();
@@ -431,7 +441,8 @@ pub(crate) fn compile(
             circuit.check_supply(&nets, &engine, warnings);
         }
         let mut doubts = Findings::default();
-        circuit.judged_lint(&nets, &engine, warnings, &mut doubts);
+        let apart = apart.as_ref().map(|engine| (&named, engine));
+        circuit.judged_lint(&nets, &engine, apart, warnings, &mut doubts);
         if let Some(lint) = lint {
             circuit.lint(&nets, &engine, lint);
             lint.extend_from(&doubts.copied_since(0));
@@ -1856,6 +1867,8 @@ impl<'p> Circuit<'p> {
         // Each source's part, plus and minus nets, and what joins two nets inside a part.
         let mut sources: Vec<(&str, [usize; 2])> = Vec::new();
         let mut passives: Vec<(&str, [usize; 2])> = Vec::new();
+        // The nets each side of an engine part sits on, but for a source's.
+        let mut sides: Vec<Vec<usize>> = Vec::new();
         for (id, inst) in self.insts.iter().enumerate().skip(1) {
             let Some(part) = self.part(id) else {
                 continue;
@@ -1878,6 +1891,9 @@ impl<'p> Circuit<'p> {
                     if let ([a, b], true) = (&side[..], body.kind != "voltage_source") {
                         passives.push((top, [*a, *b]));
                     }
+                    if body.kind != "voltage_source" {
+                        sides.push(side);
+                    }
                 }
                 let end = |name: &str| body.pins.iter().find(|(pin, _)| *pin == name);
                 if let ("voltage_source", Some((_, p)), Some((_, n))) =
@@ -1896,10 +1912,22 @@ impl<'p> Circuit<'p> {
                 tops_on.entry(root).or_default().insert(top);
             }
         }
-        // A battery with one lead loose has no circuit to be the ground of.
-        sources.retain(|(top, _)| {
+        // A battery with one lead loose has no circuit to be the ground of, unless its own part
+        // closes one.
+        let mut closed = root.clone();
+        for pair in sides.iter().flat_map(|side| side.windows(2)) {
+            lint::unite(&mut closed, pair[0], pair[1]);
+        }
+        let all = sources.clone();
+        sources.retain(|(top, ends)| {
             let wired = |on: &&BTreeSet<&str>| on.len() > 1 && on.contains(top);
-            tops_on.values().filter(wired).count() > 1
+            tops_on.values().filter(wired).count() > 1 || {
+                let mut closed = closed.clone();
+                for (_, [p, n]) in all.iter().filter(|(_, other)| other != ends) {
+                    lint::unite(&mut closed, *p, *n);
+                }
+                lint::find(&mut closed, ends[0]) == lint::find(&mut closed, ends[1])
+            }
         });
         // The nets each source holds up, through what is inside its part, such as a cell's own
         // resistance. The minus side of a battery stacked on another is one of them.
@@ -1926,14 +1954,24 @@ impl<'p> Circuit<'p> {
             if !done.insert(lint::find(&mut linked, net)) {
                 continue;
             }
-            let Some(name) = nets.insert(net, ground.to_string()) else {
+            let Some(name) = nets.get(&net).cloned() else {
                 continue;
             };
+            let circuit = lint::find(&mut linked, net);
+            let of = (nets.iter())
+                .filter(|&(&root, _)| lint::find(&mut linked, root) == circuit)
+                .map(|(_, name)| name.clone())
+                .collect();
+            nets.insert(net, ground.to_string());
             let pins = (self.pins.iter().zip(&root))
                 .filter(|&(_, &on)| on == net)
                 .map(|(pin, _)| format!("{}.{}", self.insts[pin.inst].dotted(), pin.name))
                 .collect();
-            own.push(OwnGround { name, pins });
+            own.push(OwnGround {
+                name,
+                pins,
+                nets: of,
+            });
         }
         own
     }
@@ -1987,13 +2025,15 @@ impl<'p> Circuit<'p> {
 
     /// Writes netlist v1 and has the engine check it, even when the reader has findings, so
     /// one run reports both. A part the engine's schema refuses is left out with the finding
-    /// that says why, and the rest are checked again.
+    /// that says why, and the rest are checked again. With `apart`, the engine also reads the
+    /// netlist by the net names it gives.
     fn write(
         &mut self,
         scene: &Scene,
         nets: &BTreeMap<usize, String>,
         ground: Option<String>,
-    ) -> Option<Netlist> {
+        apart: Option<&BTreeMap<usize, String>>,
+    ) -> Option<(Netlist, Option<orbe_engine::netlist::Netlist>)> {
         let mut parts = Vec::new();
         let mut pin_capacitance: BTreeMap<String, f64> = BTreeMap::new();
         for inst in 1..self.insts.len() {
@@ -2029,13 +2069,7 @@ impl<'p> Circuit<'p> {
                     fields = model.clone();
                     set_here.clone_from(&set_by);
                 }
-                let mut pins = Map::new();
-                for (engine_pin, part_pin) in &body.pins {
-                    let key = self.keys.get(&(inst, part_pin.clone())).copied();
-                    if let Some(net) = key.map(|k| self.find(k)).and_then(|root| nets.get(&root)) {
-                        pins.insert(engine_pin.to_string(), Value::String(net.clone()));
-                    }
-                }
+                let pins = self.body_pins(inst, body, nets);
                 let mut object = match fields {
                     Value::Object(map) => map,
                     _ => Map::new(),
@@ -2229,12 +2263,32 @@ impl<'p> Circuit<'p> {
                 hole: contact.hole.clone(),
             })
             .collect();
+        let count = parts.len() - left_out.len();
+        // The same netlist with each circuit's own ground on a net of its own, by `apart`.
+        let apart = apart.map(|nets| {
+            let mut head = head.0;
+            let mut all: BTreeSet<&String> = nets.values().collect();
+            all.remove(&ground_name);
+            head["nets"] = std::iter::once(&ground_name).chain(all).cloned().collect();
+            for part in &mut parts {
+                let bodies = &self.part(part.inst).expect("a written part").bodies;
+                let body = bodies.iter().find(|body| body.name == part.body);
+                let body = body.expect("a written body");
+                part.fields["pins"] = Value::Object(self.body_pins(part.inst, body, nets));
+            }
+            head["modules"] = Value::Object(self.modules(nets, &parts));
+            let kept = (0..parts.len()).filter(|i| !left_out.contains_key(i));
+            let fields: Vec<&Value> = kept.map(|i| &parts[i].fields).collect();
+            let text = Head(head).keeping(&fields).text(&fields, false);
+            orbe_engine::netlist::parse_with(text.as_bytes(), &self.blobs)
+                .expect("the engine read it with these grounds on one net")
+        });
         let mut refs = self.map(nets);
         refs.accepts = accepts;
         refs.network = scene.network.as_ref().map(crate::network::Network::map);
-        Some(Netlist {
+        let netlist = Netlist {
             json: text,
-            parts: parts.len() - left_out.len(),
+            parts: count,
             nets: names,
             ground: ground_name,
             own_grounds: Vec::new(),
@@ -2255,7 +2309,25 @@ impl<'p> Circuit<'p> {
                     .map(|file| (file.display.clone(), file.text.clone()))
                     .collect()
             },
-        })
+        };
+        Some((netlist, apart))
+    }
+
+    /// The net in `nets` that each engine pin of `body` in `inst` sits on.
+    fn body_pins(
+        &mut self,
+        inst: usize,
+        body: &crate::model::Body,
+        nets: &BTreeMap<usize, String>,
+    ) -> Map<String, Value> {
+        let mut pins = Map::new();
+        for (engine_pin, part_pin) in &body.pins {
+            let key = self.keys.get(&(inst, part_pin.clone())).copied();
+            if let Some(net) = key.map(|k| self.find(k)).and_then(|root| nets.get(&root)) {
+                pins.insert(engine_pin.to_string(), Value::String(net.clone()));
+            }
+        }
+        pins
     }
 
     /// Each quantity the scene does not set that a written part reads, with the scene's own

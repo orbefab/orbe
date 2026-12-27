@@ -779,7 +779,13 @@ fn section_json(
             };
             json!({ "placed": sheet.placed, "wires": list(wires), "touching": list(touching) })
         }
-        Section::Power => json!({ "ground": sheet.ground, "supplies": sheet.supplies }),
+        Section::Power => {
+            let mut power = json!({ "ground": sheet.ground, "supplies": sheet.supplies });
+            if !sheet.own_grounds.is_empty() {
+                power["own_grounds"] = json!(sheet.own_grounds);
+            }
+            power
+        }
         Section::Bench => json!({
             "warnings": warnings.iter().map(crate::diagnostic_json).collect::<Vec<_>>(),
             "parts": sheet.bench,

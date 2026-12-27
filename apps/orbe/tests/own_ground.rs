@@ -6,6 +6,7 @@ use crate::live;
 use std::fs;
 
 use live::{orbe, project};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 /// Nanos `a` and `b`, each on its own USB cable, with `parts` and `wires`, and `test` as the test.
@@ -45,6 +46,63 @@ fn two_boards_with_no_wire_between_them_run_each_on_its_own_ground() {
         sheet.contains("  ground: a.GND, usb_a.GND\n  separate ground, which no wire joins to another: b.GND, usb_b.GND\n"),
         "{sheet}"
     );
+}
+
+/// The JSON says which ground each net and each supply reads against.
+#[test]
+fn json_says_which_ground_each_net_reads_against() {
+    let dir = two("", "", "open\n");
+    let data = |args: &[&str]| -> Value {
+        let run = orbe(dir.path(), args);
+        serde_json::from_str::<Value>(&run.stdout).unwrap()["data"].take()
+    };
+    let nets = data(&[
+        "check", "--json", "--nets", "a.5V", "b.5V", "a.GND", "b.GND",
+    ]);
+    assert_eq!(nets["own_grounds"], json!(["b__GND"]));
+    let mut told = Vec::new();
+    for net in nets["nets"].as_array().unwrap() {
+        let board = net["pins"][0].as_str().unwrap().split('.').next().unwrap();
+        told.push((board, net["ground"].as_str().unwrap()));
+    }
+    told.sort_unstable();
+    let want = [("a", "GND"), ("a", "GND"), ("b", "b__GND"), ("b", "b__GND")];
+    assert_eq!(told, want);
+    let power = &data(&["sheet", "--only", "power", "--json"])["power"];
+    assert_eq!(power["own_grounds"], json!(["b__GND"]));
+    for (supply, ground) in [("usb_a", "GND"), ("usb_b", "b__GND")] {
+        let mut all = power["supplies"].as_array().unwrap().iter();
+        let found = all.find(|row| row["refs"] == json!([supply])).unwrap();
+        assert_eq!(found["feeds"][0]["ground"], ground, "{power}");
+    }
+
+    // One ground needs no word.
+    let one = two("", r#"["a.GND", "b.GND"]"#, "open\n");
+    for args in [
+        ["check", "--nets", "--json"],
+        ["sheet", "--only=power", "--json"],
+    ] {
+        let text = orbe(one.path(), &args).stdout;
+        assert!(!text.contains("own_grounds"), "{text}");
+    }
+}
+
+/// A battery and its load closed inside one part of the scene's own read against its minus side.
+#[test]
+fn a_circuit_inside_one_part_reads_against_its_own_ground() {
+    let dir = two(
+        r#", "gad": { "type": "./gad/part.jsonc" }"#,
+        r#"["a.GND", "b.GND"]"#,
+        "open\nstep 20ms\nexpect @gad.OUT > 5.9V\nexpect @gad.OUT < 6.1V\nexpect @gad.LOW < 1mV\n",
+    );
+    fs::create_dir(dir.path().join("gad")).unwrap();
+    let part = r#"{ "format": 1,
+      "parts": { "b": { "type": "battery-aa-4x" }, "r": { "type": "resistor-axial", "resistance": "300" } },
+      "wires": [["b.pos", "r.a"], ["r.b", "b.neg"], ["OUT", "r.a"], ["LOW", "b.neg"]],
+      "pins": { "OUT": [1], "LOW": [2] } }"#;
+    fs::write(dir.path().join("gad/part.jsonc"), part).unwrap();
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
 }
 
 /// The motor's battery reads against its own minus side, and a pack stacked on another against the
@@ -118,6 +176,64 @@ fn one_signal_between_two_circuits_with_no_ground_wire_is_a_problem() {
         let hint = format!(r#"join their grounds, as ["a.GND", "{join}"]"#);
         let check = orbe(dir.path(), &["check"]).stdout;
         assert!(check.contains(&hint), "{wires}: {check}");
+    }
+}
+
+/// With a third circuit in the scene, the hint names the two the signal is between, and the line it
+/// gives settles the problem.
+#[test]
+fn the_hint_names_the_two_circuits_of_the_signal() {
+    let third = r#", "c": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb_c": { "type": "usb-cable-mini-b" }"#;
+    let resistor = r#", "r": { "type": "resistor-axial", "resistance": "1k" }"#;
+    let build = |parts: &str, wires: &str| {
+        let dir = two(
+            &format!("{third}{parts}"),
+            wires,
+            "open\nstep 5ms\nexpect @a.GND < 1V\n",
+        );
+        let path = dir.path().join("scene.jsonc");
+        let scene = fs::read_to_string(&path).unwrap();
+        let layout = r#""layout": { "c": { "at": [160, 0, 0] }, "usb_c": { "mate": "c.usb" },"#;
+        fs::write(&path, scene.replacen(r#""layout": {"#, layout, 1)).unwrap();
+        dir
+    };
+    for (parts, wires, says) in [
+        (
+            "",
+            r#"["b.D13", "c.D2"]"#,
+            "`b.D13` goes to `c`, which has its own power",
+        ),
+        (
+            resistor,
+            r#"["c.D13", "r.a"], ["r.b", "b.5V"]"#,
+            "`c.D13` goes to a circuit that `usb_b` powers",
+        ),
+        (
+            "",
+            r#"["b.A4", "c.A4"], ["b.A5", "c.A5"]"#,
+            "is wired to a circuit that `usb_c` powers",
+        ),
+    ] {
+        let check = orbe(build(parts, wires).path(), &["check"]).stdout;
+        assert!(check.contains(says), "{wires}: {check}");
+        let hint = check
+            .lines()
+            .find(|line| line.contains("join their grounds"))
+            .unwrap();
+        assert!(!hint.contains("a.GND") && !hint.contains("usb_a"), "{hint}");
+        let lines: Vec<&str> = (hint.split(" as ").skip(1))
+            .map(|rest| &rest[..=rest.find(']').unwrap()])
+            .collect();
+        assert_eq!(lines.len(), 2, "{hint}");
+        for part in ["usb_b.GND", "usb_c.GND", "contact"] {
+            assert!(lines[1].contains(part), "{hint}");
+        }
+        for line in lines {
+            let dir = build(parts, &format!("{wires}, {line}"));
+            let check = orbe(dir.path(), &["check"]).stdout;
+            assert!(!check.contains("join their grounds"), "{line}: {check}");
+            assert_eq!(orbe(dir.path(), &["test"]).code, 0, "{line}");
+        }
     }
 }
 
