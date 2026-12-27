@@ -900,7 +900,24 @@ test.describe("viewer page", () => {
     const { context, page } = await open(browser, host.base);
     try {
       const before = await rested(page);
-      await goTop(page, true);
+      // The first frame comes at the moment of the press, so it moves nothing, and the swing goes on.
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            const at = performance.now();
+            performance.now = () => at;
+            window.dispatchEvent(new KeyboardEvent("keydown", { key: "t" }));
+            let frames = 0;
+            const look = () => {
+              frames += 1;
+              if (frames < 4) return requestAnimationFrame(look);
+              delete (performance as { now?: () => number }).now;
+              resolve();
+            };
+            requestAnimationFrame(look);
+          }),
+      );
+      expect(above(await rested(page)), "straight over the build").toBeGreaterThan(0.999);
       await shot(page, "top");
       const axes = await page.evaluate(() => {
         const { camera } = window.orbeViewer.get();

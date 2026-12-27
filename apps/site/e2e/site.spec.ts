@@ -1847,18 +1847,24 @@ async function restingPose(page: Page) {
     const box = document.querySelector("[data-testid=viewer]")!.getBoundingClientRect();
     return Math.abs(size.width - box.width) < 1 && Math.abs(size.height - box.height) < 1;
   });
-  let last = await viewPose(page);
-  let still = 0;
-  // One still reading may only be a slow frame of a drag that eases out, which takes some 60 frames.
-  await expect
-    .poll(async () => {
-      const now = await viewPose(page);
-      still = apart(now.position, last.position) + apart(now.target, last.target) === 0 ? still + 1 : 0;
-      last = now;
-      return still;
-    }, { intervals: [150], timeout: 30_000 })
-    .toBeGreaterThanOrEqual(3);
-  return last;
+  // A drag eases out by a step in each of some 60 frames, however slow, so frames tell rest and time does not.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let last = "";
+        let still = 0;
+        const look = () => {
+          const { camera, controls } = window.orbeViewer.get();
+          const now = JSON.stringify([camera.position.toArray(), controls.target.toArray()]);
+          still = now === last ? still + 1 : 0;
+          last = now;
+          if (still >= 3) resolve();
+          else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+  );
+  return viewPose(page);
 }
 
 /** Moves each finger from its first point to its second, in ten steps. */

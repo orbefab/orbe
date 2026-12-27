@@ -198,6 +198,7 @@ export function useTurn({
   }, [ask, boxes, camera, controls, get, invalidate, turn]);
 
   // Before the controls' own update, which then clamps the camera and eases any drag as well.
+  // After redraw.tsx, which takes a next frame asked for before it as its own repeat and drops it.
   useFrame(() => {
     if (camera === null || controls === null || boxes === null) return;
     const now = swing.current;
@@ -229,7 +230,7 @@ export function useTurn({
     ask.shift.multiplyScalar(1 - share);
     if (share === 1) clear(ask);
     invalidate();
-  }, -3);
+  }, -2);
 
   // After it: the lens for this height, further away or nearer for the same picture.
   useFrame(() => {
