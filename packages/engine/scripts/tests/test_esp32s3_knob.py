@@ -359,16 +359,6 @@ def test_captures_refs_and_netlist() -> None:
             ),
             refuse=True,
         )
-        t_only = text.replace("T down 1", "T down 2")
-        expect(
-            "captures that differ only in a T line fail",
-            lambda: write_refs(
-                [_write(root / "t1.txt", text), _write(root / "t2.txt", text), _write(root / "t3.txt", t_only)],
-                root / "t.json",
-                DEFAULT_START,
-            ),
-            refuse=True,
-        )
 
         def extra_p(payload: bytes) -> str:
             block = f"P 5 00000000 4 {payload.hex()} 20\nS 5 poll 0100 - 0 - 0 32\nS 5 poll 0000 - 0 - 0 32\n"

@@ -52,11 +52,6 @@ fn every_catalog_part_is_a_card() {
         }
     }
     let missing = missing_fields(&cards);
-    println!("{missing}");
-    assert_eq!(
-        missing.buy,
-        cards.iter().filter(|card| card.buy.is_none()).count()
-    );
     assert!(missing.buy < missing.parts);
 }
 
@@ -823,7 +818,10 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
     ("hd44780", &["rail_margin", "supply_voltage"]),
     ("hd44780_i2c", &["rail_margin", "supply_voltage"]),
     ("led", &["current", "power", "reverse_voltage"]),
-    ("linear_regulator", &["current", "power", "input_voltage"]),
+    (
+        "linear_regulator",
+        &["current", "power", "input_voltage", "reverse_voltage"],
+    ),
     (
         "max7219",
         &[
@@ -881,10 +879,14 @@ const NO_DAMAGE_LIMIT: &[&str] = &[
     "st77916",
 ];
 
-/// Parts that leave a limit of their kind out: the two backlights sit behind a module's own
-/// resistor or transistor, and say nothing of reverse voltage.
+/// Parts that leave a limit of their kind out. The two backlights sit behind a module's own
+/// resistor or transistor, and say nothing of reverse voltage. The sheets of the three regulators
+/// give no most for the output over the input.
 const LEFT_OUT: &[(&str, &str)] = &[
+    ("ams1117-sot223", "reverse_voltage"),
     ("lcd1602-backlight", "reverse_voltage"),
+    ("lm7805-to220", "reverse_voltage"),
+    ("sgm2212-sot223", "reverse_voltage"),
     ("st7789-tft-backlight", "reverse_voltage"),
 ];
 

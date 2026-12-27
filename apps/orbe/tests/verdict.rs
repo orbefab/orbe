@@ -133,23 +133,26 @@ fn a_leaf_part_warning_is_accepted_and_check_counts_it_once() {
     assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
     let all = format!("{}{}", check.stdout, check.stderr);
     assert!(all.contains("accepted warning[scene.no_supply]"), "{all}");
+    // The unpowered chip's open pin floats, which this test leaves as a problem.
     assert!(
-        all.contains("no build problem before a run, 1 accepted in the scene"),
+        all.contains("1 build problem, 1 accepted in the scene"),
         "{all}"
     );
 
     let json = orbe(dir.path(), &["check", "--json"]).json();
     let data = &json["data"];
-    assert_eq!(data["problems"], 0, "{json}");
+    assert_eq!(data["problems"], 1, "{json}");
     assert_eq!(data["orbe_limits"], 0, "{json}");
     assert_eq!(data["accepted"], 1, "{json}");
-    assert_eq!(data["diagnostics"][0]["accepted"], true, "{json}");
+    let accepted = data["diagnostics"].as_array().unwrap().iter();
+    let accepted: Vec<_> = accepted.filter(|d| d["accepted"] == true).collect();
+    assert_eq!(accepted.len(), 1, "{json}");
+    assert_eq!(accepted[0]["code"], "scene.no_supply", "{json}");
     assert!(
         data["summary"].as_str().unwrap().contains("1 accepted"),
         "{json}"
     );
 
-    // The unpowered chip's open pins float, which this test leaves as problems.
     let run = orbe(dir.path(), &["test"]);
     assert!(
         run.stdout
@@ -323,6 +326,26 @@ fn the_test_record_holds_from_another_folder_until_a_part_folder_changes() {
     );
 }
 
+/// A change to the scene moves the scene's hash and not the parts', in a project with
+/// `orbe.jsonc` too.
+#[test]
+fn a_change_to_the_scene_moves_the_scenes_hash_alone() {
+    let dir = nano_project("", "nano.VIN", "", "", SETTLE);
+    fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
+    let hashes = || {
+        let json = orbe(dir.path(), &["test", "--json"]).json();
+        json["data"]["verdicts"][0]["hashes"].clone()
+    };
+    let before = hashes();
+    let scene = dir.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(&scene, format!("// a note\n{text}")).unwrap();
+    let after = hashes();
+    assert!(before["scene"].is_string(), "{before}");
+    assert_ne!(before["scene"], after["scene"]);
+    assert_eq!(before["parts"], after["parts"]);
+}
+
 /// The verdict names the catalog with a hash of the part versions `orbe.jsonc` pins for the
 /// parts the scene read, and its record lists those versions, so the run can be repeated on
 /// the same catalog records.
@@ -333,7 +356,7 @@ fn the_verdict_names_the_catalog_versions_it_judged() {
         format!(
             r#"{{ "format": 1, "orbe": "0.1.0", "parts": {{
   "barrel-jack-dc21": {{ "version": "{jack}", "hash": "sha256:{zero}" }},
-  "nano-board": {{ "version": "0.3.5", "hash": "sha256:{zero}" }},
+  "nano-board": {{ "version": "0.3.6", "hash": "sha256:{zero}" }},
   "led-5mm": {{ "version": "0.3.4", "hash": "sha256:{zero}" }}
 }} }}
 "#,
@@ -361,7 +384,7 @@ fn the_verdict_names_the_catalog_versions_it_judged() {
     // The scene reads no `led-5mm`, so its pin is no part of what was judged.
     assert_eq!(
         catalog["parts"],
-        serde_json::json!({ "barrel-jack-dc21": "0.1.2", "nano-board": "0.3.5" }),
+        serde_json::json!({ "barrel-jack-dc21": "0.1.2", "nano-board": "0.3.6" }),
         "{record}"
     );
     let hash = catalog["hash"].as_str().unwrap();
@@ -374,7 +397,7 @@ fn the_verdict_names_the_catalog_versions_it_judged() {
     assert_ne!(line(&orbe(dir.path(), &["test"])), first);
 }
 
-/// A run that stops at something orbe cannot run names the whole `orbe snapshot` command.
+/// A run that stops at something orbe cannot run names the whole `orbe get` command.
 #[test]
 fn a_stopped_run_hints_the_whole_snapshot_command() {
     let dir = nano_project(
@@ -391,7 +414,7 @@ fn a_stopped_run_hints_the_whole_snapshot_command() {
     .unwrap();
     let run = orbe(dir.path(), &["test"]);
     assert!(
-        run.stdout.contains("hint: run `orbe snapshot` to see"),
+        run.stdout.contains("hint: run `orbe get` to see"),
         "{}{}",
         run.stdout,
         run.stderr

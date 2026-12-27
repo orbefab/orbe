@@ -31,7 +31,7 @@ function render(node: React.ReactNode): HTMLElement {
 }
 
 const scene = { type: "scene", parts: { p: {} }, instances: [{ name: "led1", part: "p", children: [] }, { name: "nano", part: "p", children: [] }] } as unknown as SceneMessage;
-const message = (more: Partial<TestedMessage>): TestedMessage => ({ type: "tested", state: "tested", label: "tested", ...more });
+const message = (more: Partial<TestedMessage>): TestedMessage => ({ type: "tested", state: "tested", label: "2 tests passed", ...more });
 
 function card(tested: TestedMessage, pointed: Ref | null = null) {
   const point = vi.fn<(ref: Ref | null) => void>();
@@ -43,7 +43,7 @@ test("the word is a button that says the state, red only when something is wrong
   const press = vi.fn<() => void>();
   const word = (tested: TestedMessage) => render(<TestedWord onPress={press} open={false} tested={tested} />).querySelector("button") as HTMLButtonElement;
   const clean = word(message({}));
-  expect(clean.textContent).toBe("Last test: tested");
+  expect(clean.textContent).toBe("Last test: 2 tests passed");
   expect(clean.getAttribute("aria-expanded")).toBe("false");
   act(() => clean.click());
   expect(press).toHaveBeenCalledTimes(1);
@@ -53,7 +53,7 @@ test("the word is a button that says the state, red only when something is wrong
     expect(said.querySelector("svg") !== null, state).toBe(state === "tested");
   }
   const says = (tested: TestedMessage | null) => render(<TestedStatus tested={tested} />).querySelector("[role=status]")?.textContent;
-  expect(says(message({}))).toBe("Last test: tested");
+  expect(says(message({}))).toBe("Last test: 2 tests passed");
   expect(says(null)).toBe("");
 });
 

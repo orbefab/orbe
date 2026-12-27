@@ -215,9 +215,9 @@
   // (19.4, 3.66233). The catalog micro-B marks its sizes "verify", and its
   // pad row does not sit on this connector's five signal lands (y = 4.967,
   // pitch 0.65). The mouth points off the board.
-  // bridge is the 3.25 exposed pad at (13.589, 20.1422). The DXF does not
-  // number those leads. Leaving it unturned puts the model's pin 1 at the
-  // +Y end of the -X edge.
+  // bridge is the 3.25 exposed pad at (13.589, 20.1422). The PCB
+  // layout PDF, page 1, numbers its pads: 1 to 7 run along the +Y edge from
+  // +X to -X, so it is turned 270 degrees.
   // ldo: three 2.0 by 1.5 lands at x = 10.3378 on a 2.3 pitch, the middle
   // one at y = 36.3728. A half turn points the tab toward the 2.0 by 3.8
   // land at x = 16.638. That land's centre is not the model's tab centre.
@@ -227,8 +227,8 @@
   // Q2's collector is (12.573, 30.23311). The pair lands are 1.9 apart.
   // The part's e is 0.95.
   // led is the centre of the four 1.0 by 1.5 lands, (7.493, 29.083). The
-  // longer pitch runs along Y, so the 3.7 mm side turns to Y. The copper
-  // does not mark pin 1. The land pitch is 1.8 by 3.3. The part's pad
+  // longer pitch runs along Y, so the 3.7 mm side turns to Y. The PCB
+  // layout PDF, page 1, puts pad 1 at -X, -Y. The land pitch is 1.8 by 3.3. The part's pad
   // centres are 2.78 by 1.78.
   // sw_boot and sw_reset are the centres of the four 1.05 by 0.65 lands,
   // (7.5254, 13.9586) and (17.9054, 13.9586). The X pitch is 4.15, which
@@ -251,12 +251,12 @@
     "j3": { "at": [11.43, 3.1975, 0], "rotate": [0, 0, 270] },
     "j2": { "at": [-6.7, -27.7702, 4.14], "rotate": [0, 0, 90] },
     "j4": { "at": [6.7, -27.7702, 4.14], "rotate": [0, 0, 90] },
-    "bridge": { "at": [0.889, -11.2903, 4.14] },
+    "bridge": { "at": [0.889, -11.2903, 4.14], "rotate": [0, 0, 270] },
     "ldo": { "at": [-0.2372, 4.9403, 4.14], "rotate": [0, 0, 180] },
     "q1": { "at": [5.08, -2.3495, 4.14] },
     "q2": { "at": [-0.127, -2.3495, 4.14] },
     "hold": { "at": [-0.127, -2.3495, 4.24] },
-    "led": { "at": [-5.207, -2.3495, 4.14], "rotate": [0, 0, 90] },
+    "led": { "at": [-5.207, -2.3495, 4.14], "rotate": [0, 0, 270] },
     "sw_boot": { "at": [-5.1746, -17.4739, 4.14] },
     "sw_reset": { "at": [5.2054, -17.4739, 4.14] },
     "d2": { "at": [-8.11, -22.4325, 4.14], "rotate": [0, 0, 90] },

@@ -1,4 +1,4 @@
-//! An `hd44780_i2c`: its pins, address 0x20..=0x27, backlight jumper, and SDA's open-drain stage.
+//! An `hd44780_i2c`: its pins, its addresses, backlight jumper, and SDA's open-drain stage.
 
 use orbe_engine::diagnostic::{Diagnostic, ValueRule};
 use orbe_engine::netlist::{self, Chip, Model};
@@ -29,11 +29,11 @@ fn chip(address: u32, backlight_jumper: bool, low_drop: f64) -> String {
 }
 
 #[test]
-fn addresses_outside_pcf8574_range_are_unsupported() {
-    for addr in 0x20..=0x27 {
+fn addresses_outside_the_pcf8574_and_pcf8574a_ranges_are_unsupported() {
+    for addr in (0x20..=0x27).chain(0x38..=0x3f) {
         assert!(netlist::parse(chip(addr, false, 0.0).as_bytes()).is_ok());
     }
-    for bad in [0x1f, 0x28, 0x3c] {
+    for bad in [0x1f, 0x28, 0x37, 0x40] {
         let err = netlist::parse(chip(bad, true, 0.0).as_bytes()).unwrap_err();
         assert!(err.iter().any(|d| matches!(
             d,
@@ -62,6 +62,9 @@ fn ratings_are_optional_and_validated_when_present() {
     let Model::Chip(Chip::Hd44780I2c(dev)) = &parsed.parts().next().unwrap().1.model else {
         panic!("u1 is an hd44780_i2c");
     };
+    assert!(dev.backlight_jumper);
+    assert_eq!(dev.input_threshold.low.si.get(), 0.3);
+    assert_eq!(dev.input_threshold.high.si.get(), 0.7);
     let ratings = dev.ratings.as_ref().unwrap();
     assert_eq!(ratings.rail_margin.as_ref().unwrap().si.get(), 0.5);
     assert_eq!(ratings.supply_voltage.as_ref().unwrap().si.get(), 7.0);

@@ -228,6 +228,13 @@ const VIEW: Shape = Shape::Obj(
             )),
         ),
         ("screen", Shape::List(&NODE_BY)),
+        (
+            "diffuse",
+            Shape::List(&Shape::Obj(
+                "a diffuse entry",
+                &[("node", Shape::Str), ("spread", Shape::Num)],
+            )),
+        ),
     ],
 );
 

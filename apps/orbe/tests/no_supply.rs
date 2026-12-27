@@ -1,4 +1,4 @@
-//! Unpowered microcontrollers: `orbe check` and `orbe lint` warn `scene.no_supply`, and a run
+//! Unpowered microcontrollers: `orbe check` warns `scene.no_supply`, and a run
 //! goes on to its end with the unpowered chip off while any powered chip and independent circuit
 //! keep running.
 
@@ -27,7 +27,7 @@ fn unpowered(test: &str) -> TempDir {
 const MESSAGE: &str = "`nano.mcu` has no supply: no source reaches its `VCC` or `AVCC`, so it stays off and its firmware will not run";
 
 #[test]
-fn check_and_lint_warn_and_pass() {
+fn check_warns_and_passes() {
     let dir = unpowered("open\n");
 
     let check = orbe(dir.path(), &["check", "scene.jsonc"]);
@@ -48,19 +48,8 @@ fn check_and_lint_warn_and_pass() {
     let check = orbe(dir.path(), &["check", "scene.jsonc", "--json"]).json();
     assert_eq!(check["ok"], true, "{check}");
     let found = check["data"]["diagnostics"].as_array().unwrap();
-    assert_eq!(found.len(), 1, "{check}");
-    assert_eq!(found[0]["code"], "scene.no_supply");
-    assert_eq!(found[0]["message"], MESSAGE);
-
-    let lint = orbe(dir.path(), &["lint", "scene.jsonc", "--json"]).json();
-    assert_eq!(lint["ok"], true, "{lint}");
-    let codes: Vec<&str> = lint["data"]["diagnostics"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|d| d["code"].as_str().unwrap())
-        .collect();
-    assert!(codes.contains(&"scene.no_supply"), "{lint}");
+    let said = (found.iter()).any(|d| d["code"] == "scene.no_supply" && d["message"] == MESSAGE);
+    assert!(said, "{check}");
 }
 
 /// The run reaches 10 ms. The chip stays off, so the LED it would light stays off. `open`
@@ -246,7 +235,6 @@ expect @u2.AVCC < 0.01V
 expect @u2.PC6 < 0.01V
 expect no diagnostics
 expect warning scene.no_supply @u2
-expect warning net.floating @u1
 expect warning net.floating @u2
 ";
 
@@ -268,7 +256,7 @@ expect warning net.floating @u2
         check_text.stdout
     );
     assert!(
-        !check_text.stdout.contains("`u1`"),
+        !check_text.stdout.contains("`u1` has no supply"),
         "warning should not name the powered chip u1:\n{}",
         check_text.stdout
     );
@@ -281,9 +269,11 @@ expect warning net.floating @u2
     let check_json = orbe(dir.path(), &["check", "scene.jsonc", "--json"]).json();
     assert_eq!(check_json["ok"], true, "{check_json}");
     let diags = check_json["data"]["diagnostics"].as_array().unwrap();
-    assert_eq!(diags.len(), 1, "{check_json}");
-    assert_eq!(diags[0]["code"], "scene.no_supply", "{check_json}");
-    assert_eq!(diags[0]["message"], expected_msg, "{check_json}");
+    let unpowered: Vec<_> = (diags.iter())
+        .filter(|d| d["code"] == "scene.no_supply")
+        .map(|d| &d["message"])
+        .collect();
+    assert_eq!(unpowered, [expected_msg], "{check_json}");
 
     // 1, 2, 3, 4. Full >1 s simulation run.
     let run = orbe(dir.path(), &["test", "--json", "-v"]);
@@ -390,16 +380,14 @@ get @r_led.a
 get @led_bat.anode
 expect @led_bat lit
 expect no diagnostics
-expect warning net.floating @u1
-expect warning net.floating @u2
 ";
     let powered = two_chip_project(true, powered_test);
 
     let check_powered = orbe(powered.path(), &["check", "scene.jsonc", "--json"]).json();
     assert_eq!(check_powered["ok"], true, "{check_powered}");
-    assert_eq!(
-        check_powered["data"]["diagnostics"],
-        json!([]),
+    let left = check_powered["data"]["diagnostics"].as_array().unwrap();
+    assert!(
+        left.iter().all(|d| d["code"] != "scene.no_supply"),
         "powering u2 removes scene.no_supply: {check_powered}"
     );
 
@@ -420,10 +408,8 @@ expect warning net.floating @u2
         .as_array()
         .unwrap();
     assert!(
-        powered_open_diags
-            .iter()
-            .all(|d| d["severity"] == "warning" && d["code"] == "net.floating"),
-        "open reports no scene.no_supply or error once u2 is powered: {}",
+        powered_open_diags.is_empty(),
+        "open reports nothing once u2 is powered: {}",
         powered_replies[0]
     );
     assert_battery_led_ohms_law(

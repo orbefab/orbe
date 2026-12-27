@@ -1,6 +1,6 @@
 //! What a hand needs to build a scene, each fact by the name the scene gives it: which hole
 //! each leg goes in and how to tell the legs apart, each wire with both ends and its colour,
-//! the rails, the power, and what loads the program. `orbe facts` prints them. It orders no
+//! the rails, the power, and what loads the program. `orbe sheet` prints them. It orders no
 //! step. Every fact comes from the scene, the part files and the parts' anchors.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +22,7 @@ const JUMPERS: [&str; 6] = [
 ];
 
 /// The colour a scene's jumper number `index`, from 0, is drawn in when the scene sets none.
-/// The viewer, the pictures and `orbe facts` all take it from here.
+/// The viewer, the pictures and `orbe sheet` all take it from here.
 pub fn jumper_colour(index: usize) -> &'static str {
     JUMPERS[index % JUMPERS.len()]
 }
@@ -111,6 +111,9 @@ pub struct Facts {
     pub supplies: Vec<SupplyFact>,
     /// The ground net and each pin on it.
     pub ground: Net,
+    /// The ground of each circuit that shares nothing with it, which no wire joins to it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub own_grounds: Vec<Net>,
     pub tabs: Vec<Tab>,
     pub programs: Vec<Program>,
     /// Parts whose pins share no net with another part.
@@ -532,16 +535,18 @@ impl<'a> Reader<'a> {
             .map(|row| self.row(row))
             .collect();
         let (wires, touching) = self.wires();
+        let net = |net: &String| Net {
+            net: net.clone(),
+            pins: self.pins_on(net),
+        };
         Facts {
             boards,
             parts,
             wires,
             touching,
             supplies: self.supplies(),
-            ground: Net {
-                net: self.sheet.ground.clone(),
-                pins: self.pins_on(&self.sheet.ground),
-            },
+            ground: net(&self.sheet.ground),
+            own_grounds: self.sheet.own_grounds.iter().map(net).collect(),
             tabs: self.tabs(),
             programs: self.programs(),
             wired_to_nothing: self.wired_to_nothing(),
@@ -563,7 +568,7 @@ impl<'a> Reader<'a> {
 
     /// The net `pin` of a scene part is on.
     fn net_of(&self, part: &str, pin: &str) -> Option<&'a str> {
-        (self.netlist.refs.parts.get(part)?.pins.get(pin)?).as_deref()
+        self.netlist.net_of(part, pin)
     }
 
     /// Each pin of a scene part on `net`. A board's holes are no pins of a part.
@@ -575,9 +580,9 @@ impl<'a> Reader<'a> {
                 Some((instance, &part.pins))
             })
             .flat_map(|(instance, pins)| {
-                (pins.iter())
-                    .filter(|(_, on)| on.as_deref() == Some(net))
-                    .map(|(pin, _)| format!("{}.{pin}", instance.name))
+                (pins.keys())
+                    .filter(|pin| self.net_of(&instance.name, pin) == Some(net))
+                    .map(|pin| format!("{}.{pin}", instance.name))
             })
             .collect()
     }
@@ -668,9 +673,26 @@ impl<'a> Reader<'a> {
         rails
     }
 
-    /// What `net` carries: ground, a supply's volts, or else the pin a reader knows it by, the
-    /// board's that runs a program first.
+    /// Each scene part with a regulator that feeds `net`.
+    fn regulators(&self, net: &str) -> Vec<&str> {
+        (self.netlist.refs.parts.iter())
+            .filter(|(_, part)| {
+                (part.engine.iter())
+                    .filter(|engine| engine.kind == "linear_regulator")
+                    .any(|engine| engine.pins.get("out").is_some_and(|out| out == net))
+            })
+            .map(|(path, _)| path.split('.').next().unwrap_or(path))
+            .collect()
+    }
+
+    /// What `net` carries: ground, and whose when a circuit has its own, a supply's volts, or else the pin a reader knows it by. That
+    /// is a regulator's that feeds it, then the pin of a board that runs a program, and of two
+    /// regulators such a board's own.
     fn carries(&self, net: &str) -> String {
+        let own_ground = self.sheet.own_grounds.iter().any(|own| own == net);
+        if own_ground && let Some(pin) = self.pins_on(net).first() {
+            return format!("the separate ground of {pin}");
+        }
         if net == self.sheet.ground {
             return "ground".into();
         }
@@ -685,9 +707,14 @@ impl<'a> Reader<'a> {
             }
         }
         let pins = self.pins_on(net);
-        (self.sheet.files.iter())
-            .find_map(|file| {
-                let own = format!("{}.", file.r#ref);
+        let programs: Vec<&str> = (self.sheet.files.iter())
+            .map(|file| file.r#ref.as_str())
+            .collect();
+        let mut feeds = self.regulators(net);
+        feeds.sort_by_key(|part| !programs.contains(part));
+        (feeds.iter().chain(&programs))
+            .find_map(|part| {
+                let own = format!("{part}.");
                 pins.iter().find(|pin| pin.starts_with(&own))
             })
             .or_else(|| pins.first())

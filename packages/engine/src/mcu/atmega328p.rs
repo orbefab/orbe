@@ -26,7 +26,7 @@ use crate::netlist::json::{
     resolve_some_pins, resolve_value,
 };
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
-use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow, SupplyMin};
+use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow, SupplyMax, SupplyMin};
 use crate::watch::{Signal, Watch};
 use crate::world::Param;
 use orbe_microchip::{
@@ -42,17 +42,22 @@ const RESET: Pad = Pad::Port(Port::C, 6);
 
 const VCC: usize = 6;
 const GND_8: usize = 7;
+const AREF: usize = 20;
 const GND_22: usize = 21;
 const _: () = assert!(matches!(PACKAGE[VCC], Pad::Vcc));
 const _: () = assert!(matches!(PACKAGE[GND_8], Pad::Gnd));
+const _: () = assert!(matches!(PACKAGE[AREF], Pad::Aref));
 const _: () = assert!(matches!(PACKAGE[GND_22], Pad::Agnd));
 
 /// The pin pairs the chip joins at DC, for `net.floating`, by package index: each port pin to
-/// VCC and to `GND_8` through its leakage, which every drive state stamps. The crystal pins,
-/// `AREF`, `ADC6` and `ADC7` join nothing. Neither does `AVCC`: every stage draws from VCC, and
+/// VCC and to `GND_8` through its leakage, which every drive state stamps, and `AREF` to `GND_8`
+/// through the reference input's 32 kohm (Table 29-15, RREF). Nothing stamps that one. The sheet
+/// asks for only a capacitor there while the chip makes its own reference (§24.5.2), so an open
+/// `AREF` is no fault until a conversion uses it, which `net.undriven` names. The crystal pins,
+/// `ADC6` and `ADC7` join nothing. Neither does `AVCC`: every stage draws from VCC, and
 /// `AVCC` is read only at a sample. Parse puts `GND_22` on `GND_8`'s net.
-pub(crate) const DC_PATHS: [(usize, usize); 42] = {
-    let mut paths = [(0, 0); 42];
+pub(crate) const DC_PATHS: [(usize, usize); 43] = {
+    let mut paths = [(AREF, GND_8); 43];
     let mut k = 0;
     while k < PORT_PINS.len() {
         let pin = PORT_PINS[k];
@@ -189,6 +194,7 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         conductances: [running.unwrap_or(0.0), held].into(),
         ramp: 0,
         held: std::sync::Arc::from([]),
+        lows: [None; 2],
     });
     chip
 }
@@ -287,13 +293,7 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
         if !held.is_empty() {
             host.held = Some(super::Held::idle());
             let (vcc, gnd) = (chip.outputs[slots[0]].vcc, chip.outputs[slots[0]].gnd);
-            let supply = chip.supply.get_or_insert_with(|| Supply {
-                vcc,
-                gnd,
-                conductances: [0.0, 0.0].into(),
-                ramp: 0,
-                held: std::sync::Arc::from([]),
-            });
+            let supply = chip.supply.get_or_insert_with(|| Supply::idle(vcc, gnd));
             supply.held = held.into();
         }
         chip.sends = true;
@@ -816,8 +816,8 @@ fn record_bus(
 /// there and checks no rating on it, as it does for each edge. Every net of a line of
 /// resistors sits between the levels of its sources, so with the pin's supply and each rail
 /// at most `volts`, the chip's rated supply, a resistor carries at most `volts` across it, an
-/// LED load at most `volts` over its resistor and its LED's series resistance, and the pin at
-/// most `volts` over its weaker stage and the line's resistance to its rails with each LED
+/// LED load at most what its LED's own law lets through with `volts` over the two, and the pin
+/// at most `volts` over its weaker stage and the line's resistance to its rails with each LED
 /// load shorted. When one of those bounds passes a resistor's power or voltage rating, an
 /// LED's current or power rating, or its reverse voltage where the pin can reverse it, or the
 /// pin's current rating, or a world quantity drives a resistor on the line, or a resistor is a
@@ -841,7 +841,7 @@ fn within_ratings(
     };
     let v = volts.unwrap_or(f64::INFINITY);
     let across = |rating: Option<&Value>| rating.is_none_or(|max| v <= max.si.get());
-    for (_, part) in netlist.parts() {
+    for (id, part) in netlist.parts() {
         let Model::Resistor(resistor) = &part.model else {
             continue;
         };
@@ -853,7 +853,14 @@ fn within_ratings(
             return false;
         };
         let ohm = value.si.get();
-        if !under(v * v / ohm, resistor.max_power.as_ref())
+        // The LED of a load is in series with its resistor and takes its share of `volts`.
+        let load = (loads.iter())
+            .find(|load| load.resistor == id && load.on(output.pin, [output.vcc, output.gnd]));
+        let current = match (load, volts) {
+            (Some(load), Some(volts)) => load.most_current(netlist, ohm, volts),
+            _ => v / ohm,
+        };
+        if !under(current * current * ohm, resistor.max_power.as_ref())
             || !across(resistor.max_voltage.as_ref())
             || resistor.operating.is_some()
         {
@@ -884,13 +891,14 @@ fn within_ratings(
             return false;
         };
         let series = led.series_resistance.si.get();
-        let current = v / (value.si.get() + series);
+        let ohm = value.si.get();
+        let current = volts.map_or(v, |volts| load.most_current(netlist, ohm, volts));
         // The pin can hold it reversed only when it conducts toward the rail the pin rises
         // to, or away from the one it falls to.
         let forward = led.pins[1] == load.to;
         let reversed = (forward && load.to == output.vcc) || (!forward && load.to == output.gnd);
         if !under(current, led.max_current.as_ref())
-            || !under(current * v, led.max_power.as_ref())
+            || !under(current * (v - current * ohm), led.max_power.as_ref())
             || (reversed && !across(led.reverse_voltage.as_ref()))
         {
             return false;
@@ -1000,6 +1008,13 @@ pub(crate) fn pin_ratings(mcu: &Atmega328p) -> Option<PinRatings> {
         })
         .into_iter()
         .collect();
+    let supply_max = si(&ratings.supply_max).map(|max| SupplyMax {
+        pin: Atmega328p::PINS[VCC],
+        net: mcu.pins[VCC],
+        gnd: mcu.pins[GND_8],
+        max,
+        abs_max: si(&ratings.supply_voltage),
+    });
     Some(PinRatings {
         outputs: PORT_PINS.iter().map(|&k| Atmega328p::PINS[k]).collect(),
         pin_current: ratings.pin_current.clone().map(PinCurrent::Each),
@@ -1008,7 +1023,7 @@ pub(crate) fn pin_ratings(mcu: &Atmega328p) -> Option<PinRatings> {
         gnd: (Atmega328p::PINS[GND_8], mcu.pins[GND_8]),
         windows,
         supply_mins,
-        supply_max: None,
+        supply_max,
     })
 }
 
@@ -1080,6 +1095,8 @@ pub struct Atmega328pRatings {
     pub supply_voltage: Option<Value>,
     /// Volt. The least operating `VCC` may sit above `GND_8`.
     pub supply_min: Option<Value>,
+    /// Volt. The most operating `VCC` may sit above `GND_8`.
+    pub supply_max: Option<Value>,
 }
 
 impl Atmega328p {
@@ -1225,6 +1242,8 @@ struct WireRatings {
     supply_voltage: Option<WireValue>,
     #[serde(default)]
     supply_min: Option<WireValue>,
+    #[serde(default)]
+    supply_max: Option<WireValue>,
 }
 
 #[derive(Deserialize)]
@@ -1344,6 +1363,7 @@ fn resolve_ratings(
         out,
     );
     let supply_min = resolve_limit(part, "ratings.supply_min", "V", wire.supply_min, out);
+    let supply_max = resolve_limit(part, "ratings.supply_max", "V", wire.supply_max, out);
     Some(Atmega328pRatings {
         pin_current: pin_current?,
         supply_current: supply_current?,
@@ -1351,6 +1371,7 @@ fn resolve_ratings(
         reset_voltage: reset_voltage?,
         supply_voltage: supply_voltage?,
         supply_min: supply_min?,
+        supply_max: supply_max?,
     })
 }
 

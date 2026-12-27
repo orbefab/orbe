@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use orbe_engine::diagnostic::{
-    Group, significant, significant_ps, significant_text, sustained_text, while_it_is,
+    Group, SupplyLoad, significant, significant_ps, significant_text, sustained_text, while_it_is,
 };
 use orbe_engine::netlist::Average;
 use orbe_engine::world::Quantity;
@@ -269,7 +269,7 @@ pub enum Data {
         playing: bool,
         played: Option<Stepped>,
     },
-    /// A viewer's address, which `show` gives. `viewers` is how many were already connected,
+    /// A viewer's address. `viewers` is how many were already connected,
     /// so `open --headed` does not count the browser it is about to open.
     Viewer {
         url: String,
@@ -498,6 +498,9 @@ impl Diagnostic {
 
     /// The code's group, which says how a test and the build verdict judge it.
     pub fn group(&self) -> Option<orbe_engine::diagnostic::Group> {
+        if self.json["data"]["operating_supply"] == true {
+            return Some(orbe_engine::diagnostic::Group::Margin);
+        }
         orbe_engine::diagnostic::Group::of_rule(&self.code, self.rule())
     }
 
@@ -532,19 +535,22 @@ impl Diagnostic {
     }
 
     /// This warning among `later` ones of its scene. Its rule can have changed by then, as when
-    /// a MOSFET that nothing drives starts to carry a real load.
+    /// a MOSFET that nothing drives starts to carry a real load. A stack that ran over the
+    /// sketch's data can have gone on under the RAM, which `chip.stack_overflow` tells.
     pub(crate) fn latest<'a>(&self, later: &'a [Diagnostic]) -> Option<&'a Diagnostic> {
         let (code, _, source, notice, sustained) = self.key();
         (later.iter().find(|d| d.key() == self.key())).or_else(|| {
             later.iter().find(|d| {
                 let (c, _, s, n, u) = d.key();
                 (c, s, n, u) == (code, source, notice, sustained)
+                    || (code == DATA_OVERWRITTEN && (c, s) == ("chip.stack_overflow", source))
             })
         })
     }
 
     /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or the kind of a
-    /// `chip.crashed`, or `input_range` of an op-amp input past its range, or nothing.
+    /// `chip.crashed`, or `input_range` of an op-amp input past its range, or
+    /// `operating_supply` of a supply over its operating maximum, or nothing.
     pub fn about(&self) -> &str {
         let data = &self.json["data"];
         let kind = (self.code == "chip.crashed").then(|| data["kind"].as_str());
@@ -552,6 +558,7 @@ impl Diagnostic {
             .or(data["feature"].as_str())
             .or(kind.flatten())
             .or((data["input_range"] == true).then_some("input_range"))
+            .or((data["operating_supply"] == true).then_some("operating_supply"))
             .unwrap_or_default()
     }
 
@@ -949,6 +956,11 @@ const MARGIN_DEFAULTS: &[(&str, &str, &str)] = &[
         "Power the part from a supply that stays at or above the minimum its sheet gives while it works.",
         "A move that stalls or falls short, or a bus cycle the part drops, often only while the supply sags under load.",
     ),
+    (
+        DATA_OVERWRITTEN,
+        "Use less RAM, such as smaller arrays, or fixed text in flash with `F(\"...\")`.",
+        "Garbled text, wrong values, or a sketch that hangs or starts over.",
+    ),
 ];
 
 /// What a maker does about a reading close to `limit` on a part inside a board, whose value
@@ -961,7 +973,11 @@ fn board_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
         Limit::Current | Limit::Power => {
             "Draw less from this board pin, such as by moving a load to its own supply, so the reading stays clear of the board's rating.".to_string()
         }
-        Limit::VoltageHigh | Limit::OperatingHigh => format!(
+        // A supply under its rated maximum can still be over the operating one.
+        Limit::VoltageHigh => format!(
+            "Check on the bench that the supply at this board pin stays under {at} V. If it runs higher, feed the pin from a lower supply."
+        ),
+        Limit::OperatingHigh => format!(
             "It runs in spec. Check on the bench that the supply at this board pin stays under {at} V. If it runs higher, feed the pin from a lower supply."
         ),
         Limit::VoltageLow => format!(
@@ -975,6 +991,10 @@ fn board_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
         }
     }
 }
+
+/// The code of a sketch that overwrote its own data. It has happened by the time it warns, so it
+/// has no odds.
+const DATA_OVERWRITTEN: &str = "chip.data_overwritten";
 
 /// What the warning says when no source gives odds.
 pub const NO_ODDS: &str = "orbe has no data on how often this fails";
@@ -1001,7 +1021,11 @@ pub fn margin_json(code: &str, card: Option<&orbe_scene::Margin>) -> Option<Valu
         return Some(value);
     }
     let (_, fix, first_sign) = MARGIN_DEFAULTS.iter().find(|(c, ..)| *c == code)?;
-    Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
+    let mut margin = json!({ "fix": fix, "first_sign": first_sign });
+    if code != DATA_OVERWRITTEN {
+        margin["odds"] = NO_ODDS.into();
+    }
+    Some(margin)
 }
 
 /// The margin text for a `net.undriven` that broke `rule`. `None` for a rule that is a build
@@ -1017,7 +1041,9 @@ pub(crate) fn undriven_margin(rule: orbe_engine::diagnostic::UndrivenRule) -> Op
             "Wire the pin to what the sketch measures. Accept the warning where the sketch wants noise, such as to seed `random`.",
             "Readings that drift, and change when a hand comes near.",
         ),
-        UndrivenRule::Gate | UndrivenRule::ClockedInput => return None,
+        UndrivenRule::Gate | UndrivenRule::ClockedInput | UndrivenRule::AnalogReference => {
+            return None;
+        }
     };
     Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
 }
@@ -1031,6 +1057,19 @@ pub(crate) fn protocol_margin(rule: &orbe_engine::diagnostic::ProtocolRule) -> O
             "odds": NO_ODDS,
             "first_sign": "A lit screen with no characters.",
         })
+    })
+}
+
+/// The margin text for a supply over `max`, the top of its part's operating range in V, and
+/// under its absolute maximum.
+pub(crate) fn operating_supply_margin(max: f64) -> Value {
+    json!({
+        "fix": format!(
+            "Feed this pin from a supply that stays at or under {} V, such as a 5 V regulator. A fresh battery pack gives more than its nominal voltage.",
+            number(max)
+        ),
+        "odds": NO_ODDS,
+        "first_sign": "Resets or wrong readings that come and go, or a part that runs warm.",
     })
 }
 
@@ -2097,7 +2136,9 @@ fn rating_message(code: &str, message: &str, json: &Value) -> Option<String> {
     } else {
         format!("over its {} rating", value(limit))
     };
-    let rating = format!("{bound}{duration}");
+    let supply = data["supply"].as_str().and_then(SupplyLoad::parse);
+    let advice = supply.map_or("", SupplyLoad::advice);
+    let rating = format!("{bound}{duration}{advice}");
     let head = [" is ", " averages ", " carries ", " peaks at "]
         .iter()
         .filter_map(|verb| message.find(verb))
@@ -2991,7 +3032,7 @@ impl Reply {
         self.json_with(&Show::default())
     }
 
-    /// The envelope, with what `show` asks for beyond the default.
+    /// The envelope, with what a flag asks for beyond the default.
     pub fn json_with(&self, show: &Show) -> Value {
         let mut value = serde_json::to_value(self.envelope(show)).expect("an envelope serializes");
         if let Some(note) = &self.previous_crash {
@@ -3034,7 +3075,7 @@ impl Reply {
         self.text_with(&Show::default()).as_str().to_string()
     }
 
-    /// The text, with what `show` asks for beyond the default.
+    /// The text, with what a flag asks for beyond the default.
     pub fn text_with(&self, show: &Show) -> Text {
         let Some(error) = &self.error else {
             return self.with_crash(self.data.text(self.t_ps, show));
@@ -3127,11 +3168,11 @@ fn open_not_checked_line(count: usize, once_records: usize) -> Option<String> {
         (0, 0) => return None,
         (n, 0) => format!("{} not checked in this scene", things(n)),
         (0, m) => format!(
-            "{} not checked in this scene once a bus runs as records",
+            "{} not checked in this scene once the sketch sends data over a bus",
             things(m)
         ),
         (n, m) => format!(
-            "{} not checked in this scene, and {m} more once a bus runs as records",
+            "{} not checked in this scene, and {m} more once the sketch sends data over a bus",
             things(n)
         ),
     };

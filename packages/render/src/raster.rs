@@ -1,11 +1,12 @@
-//! A CPU rasterizer with a visibility buffer, deferred shading with the viewer's lights, room
-//! image and finishes, a shadow map, the viewer's floor grid and its bloom. It draws the image a
+//! A CPU rasterizer with a visibility buffer, deferred shading with the viewer's lamp, room
+//! image and finishes, a shadow map, the shade where things touch, the viewer's Grid background
+//! and its bloom. It draws the image a
 //! strip of rows at a time, so a strip's buffers are all it holds beyond the output. Each pixel
 //! is worked out from fixed inputs alone and every transcendental goes through `libm`, so the
 //! same scene gives the same bytes on every machine and thread count.
 
 use crate::draw::{Bloom, Drawn, Mesh};
-use crate::math::{M4, V3, hex_linear, linear_to_srgb, luminance, srgb_to_linear, union, v3};
+use crate::math::{Box3, M4, V3, hex_linear, linear_to_srgb, luminance, srgb_to_linear, union, v3};
 
 pub(crate) enum Proj {
     Persp {
@@ -129,38 +130,47 @@ pub(crate) fn look_at(eye: V3, target: V3, up: V3) -> M4 {
 /// The paper of a picture for a page.
 pub(crate) const PAPER: &str = "#f4f4f5";
 
-/// The viewer's dark stage: the page, the floor and its grid lines.
-pub(crate) struct Stage {
-    background: [f32; 3],
-    mat: [f32; 3],
-    line: [f32; 3],
-    major: [f32; 3],
-    /// The scene casts its shadow on the floor.
-    shadow: bool,
+/// What lies under the scene.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Stage {
+    /// The viewer's Grid background, as a dark page shows it.
+    Grid,
+    /// One flat paper white, for a picture on a page that is read or printed.
+    Paper,
 }
 
-impl Stage {
-    /// One flat paper white, for a picture on a page that is read or printed.
-    pub(crate) fn paper() -> Stage {
-        let paper = hex_linear(PAPER);
-        Stage {
-            background: paper,
-            mat: paper,
-            line: paper,
-            major: paper,
-            shadow: false,
+/// A background's lamp, and its light from all around, from above and from below.
+struct Light {
+    lamp: f32,
+    above: [f32; 3],
+    below: [f32; 3],
+}
+
+impl Light {
+    /// The viewer's light on a desk with no mat: on a dark page for the Grid, else on a light one.
+    fn on(stage: Option<Stage>) -> Light {
+        let (lamp, above, below, strength) = if stage == Some(Stage::Grid) {
+            (2.0, "#f2f5fa", "#3a3c42", 1.25)
+        } else {
+            (1.7, "#ffffff", "#b4b4b4", 1.7)
+        };
+        let of = |hex| hex_linear(hex).map(|c| c * strength);
+        Light {
+            lamp,
+            above: of(above),
+            below: of(below),
         }
     }
 
-    pub(crate) fn dark() -> Stage {
-        let line = hex_linear("#262931");
-        Stage {
-            background: hex_linear("#111216"),
-            mat: hex_linear("#16181d"),
-            line,
-            major: line.map(|c| c + (1.0 - c) * 0.025),
-            shadow: true,
-        }
+    /// What reaches a matt surface facing `n`, times pi, where `lit` of the lamp and `open` of
+    /// the light around it do.
+    fn matt(&self, n: V3, lit: f32, open: f32) -> [f32; 3] {
+        let lamp = self.lamp * (n.dot(lamp_direction()) as f32).max(0.0) * lit;
+        let up = 0.5 * n.y as f32 + 0.5;
+        std::array::from_fn(|c| {
+            let around = self.below[c] + (self.above[c] - self.below[c]) * up;
+            lamp * (0.4 * open + 0.6) + around * open
+        })
     }
 }
 
@@ -209,6 +219,8 @@ const BAND: usize = 16;
 /// bloom input.
 const STRIP: usize = 8;
 const SHADOW_SIZE: usize = 2048;
+/// How far the floor lies under the lowest thing, in mm.
+const FLOOR: f64 = 0.5;
 
 fn opaque(mesh: &Mesh) -> bool {
     mesh.mat.opacity >= 1.0
@@ -223,7 +235,7 @@ pub(crate) fn nearest(
     h: usize,
 ) -> Vec<(f32, Option<u32>)> {
     let mut seen = vec![(f32::INFINITY, None); w * h];
-    for tri in setup(meshes, cam, w, h, opaque) {
+    for tri in setup(meshes, cam, w, h, false, opaque) {
         raster_tri(&tri, w, 0, h, |x, y, z, _, _| {
             let at = &mut seen[y * w + x];
             if z < at.0 {
@@ -237,7 +249,7 @@ pub(crate) fn nearest(
 /// The pixels of a picture `w` by `h` that `mesh` would cover with nothing before it.
 pub(crate) fn covered(mesh: &Mesh, cam: &Camera, w: usize, h: usize) -> Vec<usize> {
     let mut pixels = Vec::new();
-    for tri in setup(std::slice::from_ref(mesh), cam, w, h, opaque) {
+    for tri in setup(std::slice::from_ref(mesh), cam, w, h, false, opaque) {
         raster_tri(&tri, w, 0, h, |x, y, _, _, _| pixels.push(y * w + x));
     }
     pixels.sort_unstable();
@@ -245,12 +257,14 @@ pub(crate) fn covered(mesh: &Mesh, cam: &Camera, w: usize, h: usize) -> Vec<usiz
     pixels
 }
 
-/// The triangles in screen space, cut at the near plane, of the meshes `keep` takes.
+/// The triangles in screen space, cut at the near plane, of the meshes `keep` takes: those that
+/// face the camera, or with `away` those that face away from it.
 fn setup(
     meshes: &[Mesh],
     cam: &Camera,
     w: usize,
     h: usize,
+    away: bool,
     keep: impl Fn(&Mesh) -> bool,
 ) -> Vec<Tri> {
     let mut out = Vec::new();
@@ -316,7 +330,7 @@ fn setup(
                 let area = (ndc[1][0] - ndc[0][0]) * (ndc[2][1] - ndc[0][1])
                     - (ndc[2][0] - ndc[0][0]) * (ndc[1][1] - ndc[0][1]);
                 tri.back = area < 0.0;
-                if tri.back && !mesh.mat.double_sided {
+                if tri.back != away && (away || !mesh.mat.double_sided) {
                     continue;
                 }
                 out.push(tri);
@@ -434,59 +448,67 @@ fn raster_tri(
 struct ShadowMap {
     cam: Camera,
     depth: Vec<f32>,
+    /// Where the lamp is looked for around a point, in pixels of the map: a disk.
+    disk: [(f64, f64); 24],
 }
 
 impl ShadowMap {
-    /// 1 where the key light reaches `p`, 0 in full shadow, a 5x5 box of compares between.
-    fn lit(&self, p: V3) -> f32 {
-        let c = self.cam.clip(p.f32());
-        let (x, y, z) = (c[0] / c[3], c[1] / c[3], c[2] / c[3]);
-        let size = SHADOW_SIZE as isize;
-        let fx = libm::round((x * 0.5 + 0.5) * SHADOW_SIZE as f64 - 0.5) as isize;
-        let fy = libm::round((0.5 - y * 0.5) * SHADOW_SIZE as f64 - 0.5) as isize;
+    /// How much of the lamp reaches a surface at `p` that faces `n`, 0 in full shadow.
+    fn lit(&self, p: V3, n: V3) -> f32 {
+        let c = self.cam.clip((p + n * 0.05).f32());
+        let at = |v: f64| (v * 0.5 + 0.5) * SHADOW_SIZE as f64 - 0.5;
+        let z = (c[2] - 0.0012) as f32;
+        let reaches = |x: isize, y: isize| {
+            let size = SHADOW_SIZE as isize;
+            let inside = x >= 0 && y >= 0 && x < size && y < size;
+            !inside || z <= self.depth[y as usize * SHADOW_SIZE + x as usize]
+        };
         let mut sum = 0.0;
-        for dy in -2..=2 {
-            for dx in -2..=2 {
-                let (sx, sy) = (fx + dx, fy + dy);
-                if sx < 0 || sy < 0 || sx >= size || sy >= size {
-                    sum += 1.0;
-                    continue;
+        for (dx, dy) in self.disk {
+            let (x, y) = (at(c[0]) + dx, at(-c[1]) + dy);
+            let (x0, y0) = (libm::floor(x), libm::floor(y));
+            for (ox, wx) in [(0, 1.0 - (x - x0)), (1, x - x0)] {
+                for (oy, wy) in [(0, 1.0 - (y - y0)), (1, y - y0)] {
+                    if reaches(x0 as isize + ox, y0 as isize + oy) {
+                        sum += wx * wy;
+                    }
                 }
-                let d = self.depth[sy as usize * SHADOW_SIZE + sx as usize];
-                sum += if (z - 0.0008) as f32 <= d { 1.0 } else { 0.0 };
             }
         }
-        sum / 25.0
+        sum as f32 / self.disk.len() as f32
     }
 }
 
-/// The key light's direction, as the viewer's `ShadowKey` sets it.
-fn key_direction() -> V3 {
-    v3(-0.64, 1.0, 0.08).norm()
+/// The way to the lamp, as the viewer's `LAMP`.
+fn lamp_direction() -> V3 {
+    v3(-0.8, 1.0, -0.1).norm()
 }
 
 fn shadow_map(drawn: &Drawn, threads: usize) -> ShadowMap {
     let bx = union(&drawn.boxes);
-    let centre = v3(
-        (bx.min.x + bx.max.x) / 2.0,
-        bx.min.y,
-        (bx.min.z + bx.max.z) / 2.0,
-    );
-    let reach = (bx.max.x - bx.min.x).max(bx.max.z - bx.min.z).max(60.0) * 0.75;
-    let distance = reach * 3.0;
-    let eye = centre + key_direction() * distance;
+    let mut centre = bx.centre();
+    centre.y = bx.min.y;
+    let size = bx.max - bx.min;
+    let half = (libm::hypot(size.x, size.z) / 2.0 + 6.0).max(30.0);
     let cam = Camera::new(
-        eye,
+        centre + lamp_direction() * (half * 3.0),
         centre,
         v3(0.0, 1.0, 0.0),
         Proj::Ortho {
-            half_w: reach,
-            half_h: reach,
-            near: distance * 0.2,
-            far: distance * 2.0,
+            half_w: half,
+            half_h: half,
+            near: half * 0.6,
+            far: half * 6.0,
         },
     );
-    let tris = setup(&drawn.meshes, &cam, SHADOW_SIZE, SHADOW_SIZE, |m| {
+    // The blur is a length on the floor, so a small board and a large one cast the same soft edge.
+    let blur = (0.45 * SHADOW_SIZE as f64 / half).min(9.0);
+    let disk = std::array::from_fn(|k| {
+        let (r, turn) = (libm::sqrt((k as f64 + 0.5) / 24.0) * blur, k as f64 * 2.4);
+        (r * libm::cos(turn), r * libm::sin(turn))
+    });
+    // The far faces cast, so a face the lamp reaches never lies in its own shadow.
+    let tris = setup(&drawn.meshes, &cam, SHADOW_SIZE, SHADOW_SIZE, true, |m| {
         opaque(m) && m.casts
     });
     let bins = bins(&tris, SHADOW_SIZE);
@@ -508,7 +530,104 @@ fn shadow_map(drawn: &Drawn, threads: usize) -> ShadowMap {
             );
         }
     });
-    ShadowMap { cam, depth }
+    ShadowMap { cam, depth, disk }
+}
+
+const SHADE_SIZE: usize = 512;
+
+/// The shade where things touch, as the viewer's `shade.ts`: the heights of the scene from
+/// straight above, whose spread around a point says how much of its sky the things there hide.
+struct Shade {
+    /// The least x and z of the picture, and how wide it is.
+    x: f64,
+    z: f64,
+    wide: f64,
+    floor: f64,
+    /// Each pixel's mean height over the floor in mm, and its mean square, near it and around it.
+    near: Vec<[f32; 2]>,
+    around: Vec<[f32; 2]>,
+}
+
+impl Shade {
+    fn new(drawn: &Drawn) -> Shade {
+        let bx = union(&drawn.boxes);
+        let (at, size, floor) = (bx.centre(), bx.max - bx.min, bx.min.y - FLOOR);
+        let wide = size.x.max(size.z) + 60.0;
+        let (half, near, far) = (wide / 2.0, 1.0, 2000.0);
+        let eye = v3(at.x, 1000.0, at.z);
+        let proj = Proj::Ortho {
+            half_w: half,
+            half_h: half,
+            near,
+            far,
+        };
+        let cam = Camera::new(eye, v3(at.x, 0.0, at.z), v3(0.0, 0.0, -1.0), proj);
+        let heights: Vec<[f32; 2]> = nearest(&drawn.meshes, &cam, SHADE_SIZE, SHADE_SIZE)
+            .into_iter()
+            .map(|(z, _)| {
+                let down = (f64::from(z.min(1.0)) * (far - near) + far + near) / 2.0;
+                let h = (eye.y - down - floor).max(0.0) as f32;
+                [h, h * h]
+            })
+            .collect();
+        let px = SHADE_SIZE as f64 / wide;
+        Shade {
+            x: at.x - half,
+            z: at.z - half,
+            wide,
+            floor,
+            near: blurred(&heights, 0.9 * px),
+            around: blurred(&heights, 4.8 * px),
+        }
+    }
+
+    /// How much of the light around reaches a surface at `p` that faces `n`.
+    fn open(&self, p: V3, n: V3) -> f32 {
+        let hidden = |from: &[[f32; 2]], mm: f64| {
+            let to = |v: f64| {
+                let v = v / self.wide * SHADE_SIZE as f64 - 0.5;
+                let v = v.clamp(0.0, SHADE_SIZE as f64 - 1.001);
+                (v as usize, (v - libm::floor(v)) as f32)
+            };
+            let (x, tx) = to(p.x + n.x * mm * 0.6 - self.x);
+            let (z, tz) = to(p.z + n.z * mm * 0.6 - self.z);
+            let k = z * SHADE_SIZE + x;
+            let m: [f32; 2] = std::array::from_fn(|c| {
+                let row = |k: usize| from[k][c] + (from[k + 1][c] - from[k][c]) * tx;
+                row(k) + (row(k + SHADE_SIZE) - row(k)) * tz
+            });
+            let above = m[0] - (p.y - self.floor) as f32;
+            let s = libm::sqrtf((m[1] - m[0] * m[0]).max(1e-4));
+            let z = above / s;
+            let over = s * 0.3989 * libm::expf(-0.5 * z * z) + above / (1.0 + libm::expf(-1.7 * z));
+            over / (over + mm as f32 * 0.9)
+        };
+        (1.0 - 0.75 * hidden(&self.near, 1.6)) * (1.0 - 0.7 * hidden(&self.around, 9.0))
+    }
+}
+
+/// `from`, a square picture, blurred by a bell `sigma` pixels wide.
+fn blurred(from: &[[f32; 2]], sigma: f64) -> Vec<[f32; 2]> {
+    let size = SHADE_SIZE as isize;
+    let reach = libm::ceil(sigma * 3.0) as isize;
+    let bell: Vec<f32> = (-reach..=reach)
+        .map(|d| libm::exp(-((d * d) as f64) / (2.0 * sigma * sigma)) as f32)
+        .collect();
+    let all: f32 = bell.iter().sum();
+    // Each pass blurs along the rows and turns the picture on its diagonal.
+    let pass = |from: &[[f32; 2]]| -> Vec<[f32; 2]> {
+        let at = |k: isize| {
+            let (x, y) = (k / size, k % size);
+            let mut sum = [0.0; 2];
+            for (d, weight) in (-reach..=reach).zip(&bell) {
+                let near = from[(y * size + (x + d).clamp(0, size - 1)) as usize];
+                sum = std::array::from_fn(|c| sum[c] + near[c] * weight / all);
+            }
+            sum
+        };
+        (0..size * size).map(at).collect()
+    };
+    pass(&pass(from))
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -559,17 +678,16 @@ fn room_irradiance(n: V3, panels: &[(V3, f32); 6]) -> f32 {
     l * 0.5
 }
 
+/// The room's strength on a metal finish. Other finishes mirror none of it.
+const METAL_ROOM: f32 = 0.6;
+
+/// What lights the scene.
 struct Lights {
-    key: V3,
-    fill: V3,
-    sky: [f32; 3],
-    ground: [f32; 3],
+    light: Light,
+    shadow: ShadowMap,
+    shade: Shade,
     panels: [(V3, f32); 6],
 }
-
-const KEY: f32 = 1.9;
-const FILL: f32 = 0.55;
-const HEMISPHERE: f32 = 0.55;
 
 fn ggx(n: V3, v: V3, l: V3, f0: [f32; 3], rough: f32) -> [f32; 3] {
     let h = (l + v).norm();
@@ -595,7 +713,6 @@ fn shade(
     l2: f32,
     cam: &Camera,
     lights: &Lights,
-    sm: &ShadowMap,
 ) -> ([f32; 3], f32) {
     let mesh = &drawn.meshes[tri.mesh as usize];
     let l0 = 1.0 - l1 - l2;
@@ -639,46 +756,50 @@ fn shade(
     };
     let rough = m.roughness.clamp(0.0525, 1.0);
     let metal = m.metallic;
-    let diffuse = m.base.map(|c| c * (1.0 - metal));
-    let f0 = m.base.map(|c| 0.04 * (1.0 - metal) + c * metal);
+    // The room's light on a milky body fades as its own grows, as on an LED's lens.
+    let (base, emissive) = match &m.milky {
+        Some(milky) => {
+            let glow = milky.body(p);
+            let left = 1.0 - glow.iter().fold(0.0f32, |a, &b| a.max(b)).min(1.0);
+            (m.base.map(|c| c * left), glow)
+        }
+        None => (m.base, m.emissive),
+    };
+    let diffuse = base.map(|c| c * (1.0 - metal));
+    let f0 = base.map(|c| 0.04 * (1.0 - metal) + c * metal);
     let mut out = [0.0f32; 3];
     let inv_pi = 1.0 / std::f32::consts::PI;
-    let lit_key = sm.lit(p + n * 0.02);
-    for (l, power, shadow) in [(lights.key, KEY, lit_key), (lights.fill, FILL, 1.0)] {
-        let nl = (n.dot(l) as f32).max(0.0);
-        if nl <= 0.0 {
-            continue;
-        }
-        let irr = nl * power * shadow;
-        let spec = ggx(n, v, l, f0, rough);
+    let lit = lights.shadow.lit(p, n);
+    let matt = lights.light.matt(n, lit, lights.shade.open(p, n));
+    let to_lamp = lamp_direction();
+    let shine = lights.light.lamp * (n.dot(to_lamp) as f32).max(0.0) * lit;
+    let spec = ggx(n, v, to_lamp, f0, rough);
+    for c in 0..3 {
+        out[c] += matt[c] * diffuse[c] * inv_pi + shine * spec[c] + emissive[c];
+    }
+    if metal >= 0.5 {
+        // The room image, turned as the viewer turns it, with three's split-sum terms for a
+        // finish's roughness.
+        let (sin, cos) = (libm::sin(0.7), libm::cos(0.7));
+        let turned = |d: V3| v3(d.x, d.y * cos + d.z * sin, d.z * cos - d.y * sin);
+        let nv = (n.dot(v) as f32).abs().clamp(0.0, 1.0);
+        let r = n * (2.0 * n.dot(v)) - v;
+        let c0 = [-1.0, -0.0275, -0.572, 0.022];
+        let c1 = [1.0, 0.0425, 1.04, -0.04];
+        let rr: [f32; 4] = std::array::from_fn(|i| rough * c0[i] + c1[i]);
+        let a004 = (rr[0] * rr[0]).min(libm::exp2f(-9.28 * nv)) * rr[0] + rr[1];
+        let fab = [-1.04 * a004 + rr[2], 1.04 * a004 + rr[3]];
+        let env_irr = room_irradiance(turned(n), &lights.panels) * METAL_ROOM;
+        let env_rad = room(turned(r), rough, &lights.panels) * METAL_ROOM;
         for c in 0..3 {
-            out[c] += irr * (diffuse[c] * inv_pi + spec[c]);
+            let ss = f0[c] * fab[0] + fab[1];
+            let ess = fab[0] + fab[1];
+            let ems = 1.0 - ess;
+            let favg = f0[c] + (1.0 - f0[c]) * 0.047_619;
+            let fms = ss * favg / (1.0 - ems * favg);
+            let ms = fms * ems;
+            out[c] += env_rad * ss + ms * env_irr + diffuse[c] * (1.0 - (ss + ms)) * env_irr;
         }
-    }
-    let hw = 0.5 * n.y as f32 + 0.5;
-    for c in 0..3 {
-        let irr = (lights.ground[c] + (lights.sky[c] - lights.ground[c]) * hw) * HEMISPHERE;
-        out[c] += irr * diffuse[c] * inv_pi;
-    }
-    // The room image, with three's split-sum terms for a finish's roughness.
-    let nv = (n.dot(v) as f32).abs().clamp(0.0, 1.0);
-    let r = n * (2.0 * n.dot(v)) - v;
-    let c0 = [-1.0, -0.0275, -0.572, 0.022];
-    let c1 = [1.0, 0.0425, 1.04, -0.04];
-    let rr: [f32; 4] = std::array::from_fn(|i| rough * c0[i] + c1[i]);
-    let a004 = (rr[0] * rr[0]).min(libm::exp2f(-9.28 * nv)) * rr[0] + rr[1];
-    let fab = [-1.04 * a004 + rr[2], 1.04 * a004 + rr[3]];
-    let env_irr = room_irradiance(n, &lights.panels) * m.env;
-    let env_rad = room(r, rough, &lights.panels) * m.env;
-    for c in 0..3 {
-        let ss = f0[c] * fab[0] + fab[1];
-        let ess = fab[0] + fab[1];
-        let ems = 1.0 - ess;
-        let favg = f0[c] + (1.0 - f0[c]) * 0.047_619;
-        let fms = ss * favg / (1.0 - ems * favg);
-        let ms = fms * ems;
-        out[c] += env_rad * ss + ms * env_irr + diffuse[c] * (1.0 - (ss + ms)) * env_irr;
-        out[c] += m.emissive[c];
     }
     if let Some((img, light)) = &m.screen
         && !mesh.uv.is_empty()
@@ -706,33 +827,82 @@ struct Px {
     glow: [f32; 3],
 }
 
-/// The floor under the scene, as the viewer's `StageFloor` lays it.
-struct Floor {
+/// The viewer's Grid background, as its `StageFloor` lays it under the scene: lines each cm and a
+/// bold one each five, and orbe's ring in the cell past the back right corner of the field.
+struct Grid {
     y: f64,
-    cx: f64,
-    cz: f64,
-    rx: f64,
-    rz: f64,
+    /// The front left corner of the field, where the lines start, and the middle of the ring.
+    zero: V3,
+    ring: V3,
+    /// The middle of what is drawn on, and how far the floor reaches.
+    middle: V3,
+    far: f64,
+    desk: [f32; 3],
+    line: [f32; 3],
+    ink: [f32; 3],
+    dot: [f32; 3],
+    back: [f32; 3],
+}
+
+impl Grid {
+    fn new(b: Box3) -> Grid {
+        let half = |span: f64| libm::ceil((span + 40.0) / 10.0) * 5.0;
+        let (wide, deep) = (half(b.max.x - b.min.x), half(b.max.z - b.min.z));
+        let (y, zero) = (b.min.y - FLOOR, v3(b.min.x - 20.0, 0.0, b.max.z + 20.0));
+        Grid {
+            y,
+            zero,
+            ring: zero + v3(2.0 * wide - 5.0, 0.0, -2.0 * deep - 5.0),
+            middle: zero + v3(wide, 0.0, -deep - 5.0),
+            far: (2.0 * libm::hypot(wide, deep + 5.0)).max(150.0),
+            desk: hex_linear("#2a2d35"),
+            line: hex_linear("#555a67"),
+            ink: hex_linear("#7a8092"),
+            dot: hex_linear("#e85d04"),
+            back: hex_linear("#0f1013"),
+        }
+    }
+
+    /// What is drawn at `p`, where a pixel is `wx` by `wz` mm.
+    fn drawn(&self, p: V3, wx: f64, wz: f64) -> [f32; 3] {
+        let soft = |a: f64, px: f64, v: f64| 1.0 - smoothstep(a as f32, (a + px) as f32, v as f32);
+        let line = |cell: f64, wide: f64| {
+            let along = |v: f64, px: f64| {
+                let off = ((v / cell - 0.5).rem_euclid(1.0) - 0.5).abs() * cell;
+                soft(wide * 0.5, px, off) * (wide / px).min(1.0) as f32
+            };
+            along(p.x - self.zero.x, wx).max(along(p.z - self.zero.z, wz))
+        };
+        let px = wx.max(wz);
+        let from = |at: V3| libm::hypot(p.x - at.x, p.z - at.z);
+        // In the ring's own drawing it is 232 wide, and here it is 10 mm.
+        let unit = 10.0 / 232.0;
+        let off = from(self.ring);
+        let ring = soft(16.0 * unit, px, (off - 100.0 * unit).abs());
+        let dot = from(self.ring + v3(61.6 * unit, 0.0, -78.8 * unit));
+        let lines = (line(10.0, 0.22) * 0.5).max(line(50.0, 0.34) * 0.95);
+        let mut c = mix(self.desk, self.line, lines * (1.0 - soft(5.7, px, off)));
+        c = mix(c, self.ink, ring);
+        mix(c, self.dot, soft(32.0 * unit, px, dot))
+    }
+}
+
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t)
 }
 
 /// Draws the scene. Returns 8-bit RGBA, sRGB colour with straight alpha, rows top to bottom.
 pub(crate) fn render(drawn: &Drawn, cam: &Camera, s: &Settings) -> Vec<u8> {
     let (w, h) = (s.width * s.ss, s.height * s.ss);
-    let sm = shadow_map(drawn, s.threads);
     let lights = Lights {
-        key: key_direction(),
-        fill: v3(70.0, 50.0, -10.0).norm(),
-        sky: hex_linear("#f2f5fa"),
-        ground: hex_linear(if s.stage.is_some() {
-            "#1c1d20"
-        } else {
-            "#9a9ca3"
-        }),
+        light: Light::on(s.stage),
+        shadow: shadow_map(drawn, s.threads),
+        shade: Shade::new(drawn),
         panels: panels(),
     };
-    let tris = setup(&drawn.meshes, cam, w, h, opaque);
+    let tris = setup(&drawn.meshes, cam, w, h, false, opaque);
     let tbins = bins(&tris, h);
-    let mut glass = setup(&drawn.meshes, cam, w, h, |m| !opaque(m));
+    let mut glass = setup(&drawn.meshes, cam, w, h, false, |m| !opaque(m));
     // Far to near, so each see-through face lands over those behind it.
     glass.sort_by(|a, b| {
         let za = a.z[0] + a.z[1] + a.z[2];
@@ -741,66 +911,37 @@ pub(crate) fn render(drawn: &Drawn, cam: &Camera, s: &Settings) -> Vec<u8> {
     });
     let gbins = bins(&glass, h);
 
-    let all = union(&drawn.boxes);
-    let floor = Floor {
-        y: all.min.y - 0.5,
-        cx: (all.min.x + all.max.x) / 2.0,
-        cz: (all.min.z + all.max.z) / 2.0,
-        rx: ((all.max.x - all.min.x) * 1.6).max(140.0),
-        rz: ((all.max.z - all.min.z) * 1.6).max(110.0),
-    };
+    let grid = Grid::new(union(&drawn.boxes));
     let floor_hit = |px: f64, py: f64| -> Option<V3> {
         let (o, d) = cam.ray(px / w as f64 * 2.0 - 1.0, 1.0 - py / h as f64 * 2.0);
-        if d.y.abs() < 1e-9 {
-            return None;
-        }
-        let t = (floor.y - o.y) / d.y;
-        if t <= 0.0 {
-            return None;
-        }
-        let p = o + d * t;
-        ((p.x - floor.cx).abs() <= floor.rx * 1.1 && (p.z - floor.cz).abs() <= floor.rz * 1.1)
-            .then_some(p)
+        let t = (grid.y - o.y) / d.y;
+        (d.y.abs() > 1e-9 && t > 0.0).then(|| o + d * t)
     };
     // One sample's colour, at sample-space point (sx, sy).
     let sample = |sx: f64, sy: f64, v: Vis| -> Px {
         if v.id == NONE {
-            let Some(stage) = &s.stage else {
-                return Px::default();
+            let mut c = match s.stage {
+                None => return Px::default(),
+                Some(Stage::Paper) => hex_linear(PAPER),
+                Some(Stage::Grid) => grid.back,
             };
-            let mut c = stage.background;
-            if let Some(p) = floor_hit(sx, sy) {
-                let q = |p: V3| (p.x / 10.0, p.z / 10.0);
-                let (gx, gz) = q(p);
-                let near = |dx: f64, dy: f64| floor_hit(sx + dx, sy + dy).map_or((gx, gz), q);
-                let (ax, az) = near(1.0, 0.0);
-                let (bx, bz) = near(0.0, 1.0);
-                let wx = ((ax - gx).abs() + (bx - gx).abs()).max(1e-6) * s.ss as f64;
-                let wz = ((az - gz).abs() + (bz - gz).abs()).max(1e-6) * s.ss as f64;
-                let line = |p: f64, fw: f64, width: f64| {
-                    ((p - 0.5).rem_euclid(1.0) - 0.5).abs() / (fw * width)
-                };
-                let minor = 1.0 - line(gx, wx, 1.0).min(line(gz, wz, 1.0)).min(1.0);
-                let big = 1.0
-                    - line(gx / 5.0, wx / 5.0, 1.4)
-                        .min(line(gz / 5.0, wz / 5.0, 1.4))
-                        .min(1.0);
-                let d = {
-                    let (u, v) = ((p.x - floor.cx) / floor.rx, (p.z - floor.cz) / floor.rz);
-                    libm::sqrt(u * u + v * v)
-                } as f32;
-                let fade = smoothstep(0.45, 1.0, d);
-                let shadow = if stage.shadow && fade < 1.0 {
-                    1.0 - sm.lit(v3(p.x, floor.y + 0.3, p.z))
-                } else {
-                    0.0
-                };
-                for i in 0..3 {
-                    let a = stage.mat[i] + (stage.line[i] - stage.mat[i]) * minor as f32;
-                    let grid = a + (stage.major[i] - a) * big as f32;
-                    let g = grid + (stage.background[i] - grid) * fade;
-                    c[i] = g * (1.0 - 0.55 * shadow);
-                }
+            if s.stage == Some(Stage::Grid)
+                && let Some(p) = floor_hit(sx, sy)
+            {
+                let near = |dx: f64, dy: f64| floor_hit(sx + dx, sy + dy).unwrap_or(p) - p;
+                let (a, b) = (near(1.0, 0.0), near(0.0, 1.0));
+                let wide = |a: f64, b: f64| ((a.abs() + b.abs()) * s.ss as f64).max(1e-6);
+                let drawn_at = grid.drawn(p, wide(a.x, b.x), wide(a.z, b.z));
+                let up = v3(0.0, 1.0, 0.0);
+                let light = &lights.light;
+                let matt = light.matt(up, lights.shadow.lit(p, up), lights.shade.open(p, up));
+                let away = (p - grid.middle) * (1.0 / grid.far);
+                let left = libm::exp(-1.5 * (away.x * away.x + away.z * away.z)) as f32;
+                let glow = drawn.milky.iter().map(|milky| milky.table(p));
+                let glow = glow.fold([0.0; 3], |a, b| std::array::from_fn(|c| a[c] + b[c]));
+                let lit =
+                    std::array::from_fn(|c| drawn_at[c] * matt[c] / std::f32::consts::PI + glow[c]);
+                c = mix(grid.back, lit, left);
             }
             return Px {
                 c,
@@ -809,7 +950,7 @@ pub(crate) fn render(drawn: &Drawn, cam: &Camera, s: &Settings) -> Vec<u8> {
             };
         }
         let tri = &tris[v.id as usize];
-        let (c, _) = shade(drawn, tri, v.l1, v.l2, cam, &lights, &sm);
+        let (c, _) = shade(drawn, tri, v.l1, v.l2, cam, &lights);
         let mut px = Px {
             c,
             a: 1.0,
@@ -912,7 +1053,7 @@ pub(crate) fn render(drawn: &Drawn, cam: &Camera, s: &Settings) -> Vec<u8> {
                 if z >= vis[y * w + x].z {
                     return;
                 }
-                let (c, a) = shade(drawn, tri, l1, l2, cam, &lights, &sm);
+                let (c, a) = shade(drawn, tri, l1, l2, cam, &lights);
                 let px = &mut hdr[y * w + x];
                 for i in 0..3 {
                     px.c[i] = px.c[i] * px.a * (1.0 - a) + c[i] * a;

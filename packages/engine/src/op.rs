@@ -110,6 +110,11 @@ pub(crate) struct Settled {
 /// settle round) re-runs `supply_powered` if its watch levels change in a later round, and
 /// triggers another round if its drives or draw change.
 ///
+/// A gated chip still turning on and off after [`SETTLE_ROUNDS`] failed to start: its supply
+/// carries it with no load and not with the chip on. From here on it loads its supply while off,
+/// and the rounds start over. Then the supply settles below the minimum, and the chip starts
+/// when something feeds it better, as a pressed button does.
+///
 /// A `guess` starts the first solve instead of `start`, Newton alone with
 /// [`GUESS_BUDGET`](crate::session::predict::GUESS_BUDGET). When that does not converge the
 /// first solve is the climb from `start`, as without a guess.
@@ -144,7 +149,15 @@ pub(crate) fn settle(
             active::GateSwitch::Released => None,
         })
         .collect();
-    for _ in 0..SETTLE_ROUNDS {
+    let (mut rounds, mut switched_before) = (0, 0);
+    loop {
+        if rounds == SETTLE_ROUNDS {
+            if !circuit.load_failed_starts(&mut chips, &switched[switched_before..]) {
+                break;
+            }
+            (rounds, switched_before) = (0, switched.len());
+        }
+        rounds += 1;
         let conditions = Conditions {
             chips: &chips,
             cores: settled_cores.as_deref().unwrap_or(cores),
@@ -375,7 +388,7 @@ mod tests {
             let circuit = Circuit::new(netlist.clone()).unwrap();
             let plain = climb_op(&circuit, |_| OP_BUDGET).unwrap();
             let stepped = climb_op(&circuit, |rung| match rung {
-                Rung::Plain | Rung::Source { .. } => 1,
+                Rung::Plain | Rung::Source { .. } | Rung::Damped => 1,
                 Rung::Gmin { .. } => OP_BUDGET,
             })
             .unwrap();
@@ -391,11 +404,25 @@ mod tests {
             let circuit = Circuit::new(netlist.clone()).unwrap();
             let plain = climb_op(&circuit, |_| OP_BUDGET).unwrap();
             let stepped = climb_op(&circuit, |rung| match rung {
-                Rung::Plain | Rung::Gmin { .. } => 1,
+                Rung::Plain | Rung::Gmin { .. } | Rung::Damped => 1,
                 Rung::Source { .. } => OP_BUDGET,
             })
             .unwrap();
             assert_same_point(&plain, &stepped);
+        }
+    }
+
+    #[test]
+    fn damped_newton_reaches_the_plain_newton_point() {
+        for name in ["led-5v", "led-9v"] {
+            let circuit = Circuit::new(parse(&example(name))).unwrap();
+            let plain = climb_op(&circuit, |_| OP_BUDGET).unwrap();
+            let damped = climb_op(&circuit, |rung| match rung {
+                Rung::Damped => OP_BUDGET,
+                _ => 1,
+            })
+            .unwrap();
+            assert_same_point(&plain, &damped);
         }
     }
 
@@ -407,7 +434,7 @@ mod tests {
         let text = serde_json::to_string(&failed).unwrap();
         assert_eq!(
             text,
-            r##"{"code":"solver.convergence","severity":"error","refs":["#led1"],"t_ps":0,"message":"Newton did not converge at #led1 after 3 iterations; source stepping reached 0","data":{"gmin":null,"iterations":3,"source_scale":0.0}}"##
+            r##"{"code":"solver.convergence","severity":"error","refs":["#led1"],"t_ps":0,"message":"Newton did not converge at #led1 after 4 iterations; source stepping reached 0","data":{"gmin":null,"iterations":4,"source_scale":0.0}}"##
         );
     }
 

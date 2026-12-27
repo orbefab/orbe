@@ -1,0 +1,44 @@
+{
+  "part": "mic5205-sot23-5",
+  "source": {
+    "script": "model.py",
+    "sha256": "4a1bb03b5c1337e93df4182b679c570af5f8764b99c1f8f356ab0d827bf8da77",
+    "bytes": 1432
+  },
+  "files": {
+    "mic5205-sot23-5.glb": {
+      "sha256": "eb2f51f893fa1dcb87641721b2efbe1bf14bf14e41e9e4781b74f4fd1b5d6200",
+      "bytes": 11792
+    },
+    "mic5205-sot23-5.anchors.json": {
+      "sha256": "c2dc658220b7addb5ad57f8d9784968abf94610b1ce9b2ced1e329b350f3aa99",
+      "bytes": 632
+    }
+  },
+  "box": {
+    "min": [-1.45, -1.4, 0],
+    "max": [1.45, 1.4, 1.24]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 5,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.1
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 7,
+      "primitives_out": 3
+    }
+  }
+}

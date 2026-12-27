@@ -7,9 +7,8 @@ use orbe_engine::diagnostic::Group;
 use crate::source::{Sources, Span};
 use crate::text::{Rank, Text};
 
-/// What a finding is about. Every code is an error except [`Code::NoSupply`], a warning that
-/// `orbe check` and `orbe lint` report and that never blocks, and a [`Lint`], which only
-/// `orbe lint` reports and which never blocks.
+/// What a finding is about. Every code is an error except [`Code::NoSupply`] and a
+/// [`Lint`], which are warnings and never block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Code {
     /// The file is not the dialect, or a value has the wrong JSON shape or an unknown key.
@@ -30,6 +29,8 @@ pub enum Code {
     Wires,
     NotSimulated,
     Ground,
+    /// Two supplies with no resistance hold the same two nets, which no solve can share out.
+    TwoSupplies,
     /// A chip that runs firmware whose supply pins reach no source, so it stays off. A warning.
     NoSupply,
     /// A part reaches itself, nests more than [`crate::DEEPEST`] levels, or holds more than
@@ -102,6 +103,7 @@ impl Code {
             Code::Wires => "scene.wires",
             Code::NotSimulated => "not_simulated",
             Code::Ground => "scene.ground",
+            Code::TwoSupplies => "scene.two_supplies",
             Code::NoSupply => "scene.no_supply",
             Code::Cycle => "scene.cycle",
             Code::NameTooLong => "scene.name_too_long",

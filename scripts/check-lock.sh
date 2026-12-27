@@ -3,10 +3,11 @@
 # one user:
 #
 #   build  Compiles and test suites. Two run at once, each in its own slot. Each slot owns a
-#          block of four cores, and its job and every process the job starts run only on them,
-#          so a job that starts more work than that cannot take the machine. Slot 1 runs on the
-#          first four CPUs the job may use and slot 2 on the next four, and the rest stay free.
-#          Each job gets CARGO_BUILD_JOBS=4 and NEXTEST_TEST_THREADS=4 unless the caller set
+#          block of cores, four unless set below, and its job and every process the job starts
+#          run only on them, so a job that starts more work than that cannot take the machine.
+#          Slot 1 runs on the first block of the CPUs the job may use and slot 2 on the next, and
+#          the rest stay free.
+#          Each job gets CARGO_BUILD_JOBS and NEXTEST_TEST_THREADS of as many unless the caller set
 #          them, and ORBE_VIEWER_PORT 4174 in slot 1 or 4184 in slot 2 unless the caller set it,
 #          so two viewer suites can serve at once. It waits only for a slot and for quiet jobs.
 #          Where taskset(1) is not installed, or the job may use fewer CPUs than the slots
@@ -18,6 +19,17 @@
 #          for the running ones to finish, then runs alone, with every core.
 #
 # Board and hardware sessions and read-only commands take no lock.
+#
+# A computer sets two things for its build jobs in ${XDG_CONFIG_HOME:-~/.config}/orbe/queue.conf,
+# one NAME=value a line. The same name in the environment goes first, and an empty one there means
+# the default:
+#
+#   ORBE_CHECK_SLOT_CORES=6    Cores a build slot owns, 4 by default. All jobs of one computer must
+#                              read the same number, or their slots overlap.
+#   ORBE_CHECK_SLOT_MEMORY=5G  Memory a build job of scripts/queue.sh may use, no limit by default.
+#                              Past it, that whole job ends, and queue.sh says so and exits 137. It
+#                              needs systemd 254, and without systemd-run(1) there is no limit. A
+#                              check script has the limit only when queue.sh runs it.
 #
 # A browser suite is a light job, because Chromium's software drawing threads choose their own
 # CPUs and leave a slot's. They would fill every core, so one suite drives a browser at a time
@@ -242,6 +254,48 @@ check_lock_browser() {
   export ORBE_CHECK_BROWSER_HELD=1
 }
 
+# check_lock_limited <script> <command>...: runs the command under this computer's memory limit and
+# exits with its code. It returns when this script holds no build slot or there is no limit to set.
+check_lock_limited() {
+  local script=$1 limit unit state="" err _ code=0
+  local -a run
+  shift
+  limit=$(_check_lock_setting ORBE_CHECK_SLOT_MEMORY)
+  if [[ -z $limit || -z ${_check_lock_slot:-} ]] || ! command -v systemd-run >/dev/null 2>&1; then
+    return 0
+  fi
+  # The limit ends every process in the scope, so this one stays outside to say so. A signal that
+  # ends this one alone reaches the command through --pdeathsig.
+  run=(setpriv --pdeathsig TERM systemd-run --user --scope --quiet --expand-environment=no
+    -p "MemoryMax=$limit" -p MemorySwapMax=0 -p OOMPolicy=kill)
+  # A scope lands outside the caller's slice, and the slice's own limits, unless it inherits it. A
+  # login session is in no slice of the user's systemd.
+  [[ $(cat /proc/self/cgroup) == */session-*.scope* ]] || run+=(--slice-inherit)
+  if ! "${run[@]}" true >/dev/null 2>&1; then
+    echo "${script}: this build job runs without its memory limit, since systemd-run could not set ${limit}" >&2
+    return 0
+  fi
+  unit=orbe-build-$$-$RANDOM.scope
+  # Bash would add a line of its own about a killed command.
+  exec {err}>&2 2>/dev/null
+  # The inner bash exits as this script would for a command that is not there.
+  # shellcheck disable=SC2016
+  "${run[@]}" --unit="$unit" bash -c 'exec -- "$@"' "$script" "$@" 2>&"$err" {err}>&- || code=$?
+  if [[ $code -eq 137 ]]; then
+    # systemd can take a moment to notice.
+    for _ in {1..30}; do
+      state=$(systemctl --user show -p ActiveState,Result "$unit") || true
+      [[ $state == *=active* || $state == *=deactivating* ]] || break
+      sleep 0.1
+    done
+    if [[ $state == *Result=oom-kill* ]]; then
+      echo "${script}: the memory limit of ${limit} stopped this build job" >&"$err"
+      systemctl --user reset-failed "$unit" || true
+    fi
+  fi
+  exit "$code"
+}
+
 _check_lock_browser_done() {
   if [[ -n ${_check_lock_browser:-} ]]; then
     exec 4>&-
@@ -375,6 +429,22 @@ _check_lock_slots() {
     echo "check_lock: ORBE_CHECK_BUILD_SLOTS must be a whole number of at least 1 (got ${_check_lock_nslots})" >&2
     return 1
   fi
+  _check_lock_slot_cores=$(_check_lock_setting ORBE_CHECK_SLOT_CORES)
+  _check_lock_slot_cores=${_check_lock_slot_cores:-4}
+  if ! [[ $_check_lock_slot_cores =~ ^[1-9][0-9]*$ ]]; then
+    echo "check_lock: ORBE_CHECK_SLOT_CORES must be a whole number of at least 1 (got ${_check_lock_slot_cores})" >&2
+    return 1
+  fi
+}
+
+# Prints the setting $1 from the environment, or else from this computer's file.
+_check_lock_setting() {
+  local file=${XDG_CONFIG_HOME:-${HOME:-}/.config}/orbe/queue.conf
+  if [[ -n ${!1+set} ]]; then
+    printf '%s\n' "${!1}"
+  elif [[ -r $file ]]; then
+    sed -n "s/^$1=//p" "$file" | tail -n 1
+  fi
 }
 
 # Waits for the lock that flock's arguments name, a second at a time, so that a trap of the caller
@@ -480,9 +550,6 @@ _check_lock_take_slot() {
   done
   return 1
 }
-
-# The cores each build slot owns, and its default compiler jobs and test threads.
-_check_lock_slot_cores=4
 
 _check_lock_build_env() {
   export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$_check_lock_slot_cores}

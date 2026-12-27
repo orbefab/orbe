@@ -3902,8 +3902,8 @@ mod tests {
 
     /// Every fit, keepout and overlap line, as `code: message`.
     fn fit_lines(files: &Files, scene: &Path) -> Vec<String> {
-        match crate::lint(files, scene) {
-            Ok(found) => found
+        match crate::check(files, scene) {
+            Ok(found) => (found.warnings)
                 .into_iter()
                 .filter(|d| {
                     matches!(
@@ -4677,7 +4677,9 @@ mod tests {
             ),
             ("proj/parts/supply/part.jsonc", SUPPLY.as_bytes().to_vec()),
         ]);
-        let found = crate::lint(&files, Path::new("proj/scene.jsonc")).expect("it reads");
+        let found = crate::check(&files, Path::new("proj/scene.jsonc"))
+            .expect("it reads")
+            .warnings;
         let no_model: Vec<_> = found
             .iter()
             .filter(|d| d.code == Code::Lint(Lint::NoModel))
@@ -4732,7 +4734,9 @@ mod tests {
                     .to_vec(),
             ),
         ]);
-        let found = crate::lint(&files, Path::new("proj/scene.jsonc")).expect("it reads");
+        let found = crate::check(&files, Path::new("proj/scene.jsonc"))
+            .expect("it reads")
+            .warnings;
         let wires: Vec<_> = found
             .iter()
             .filter(|d| d.code == Code::Lint(Lint::MovingWire))
@@ -4793,8 +4797,8 @@ mod tests {
         let path = repo().join("blocks").join(block).join(name);
         let mut files = vec![(path.clone(), Arc::<[u8]>::from(scene.into_bytes()))];
         files.extend(edits);
-        match crate::lint(&Files::over_disk(files), &path) {
-            Ok(found) => found
+        match crate::check(&Files::over_disk(files), &path) {
+            Ok(found) => (found.warnings)
                 .into_iter()
                 .map(|d| format!("{}: {}", d.code, d.message))
                 .collect(),
@@ -4899,7 +4903,7 @@ mod tests {
         // all of it, and the rest of the module is out.
         assert_eq!(catalog_fit("max7219-8x8", up, &lid(7.8)), cut("0.2"));
         assert_eq!(
-            catalog_fit("max7219-matrix-4in1", up, &lid(11.94)),
+            catalog_fit("max7219-matrix-4in1", up, &lid(15.34)),
             vec!["scene.fit: `it.m3` cuts 0.2 mm into `case`".to_string()]
         );
     }
@@ -4946,15 +4950,15 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     const MATRIX: &str = r#""format": 13,
       "mounts": {
-        "h1": { "at": [-66.0, -13.0, 4.14], "hole": 3.0 },
-        "h2": { "at": [-66.0, 13.0, 4.14], "hole": 3.0 },
-        "h3": { "at": [66.0, -13.0, 4.14], "hole": 3.0 },
-        "h4": { "at": [66.0, 13.0, 4.14], "hole": 3.0 }
+        "h1": { "at": [-60.8, -9.95, 4.14], "hole": 3.0 },
+        "h2": { "at": [-60.8, 9.95, 4.14], "hole": 3.0 },
+        "h3": { "at": [60.8, -9.95, 4.14], "hole": 3.0 },
+        "h4": { "at": [60.8, 9.95, 4.14], "hole": 3.0 }
       },
       "keepouts": {
-        "hdr_in_plug": { "box": [[64.77, -6.35, -18.0], [67.31, 6.35, 0.0]] },
-        "hdr_out_plug": { "box": [[-67.31, -6.35, -18.0], [-64.77, 6.35, 0.0]] },
-        "window": { "box": [[-64.0, -16.0, 12.14], [64.0, 16.0, 52.14]] }
+        "hdr_in_plug": { "box": [[61.38, -6.35, -18.0], [63.92, 6.35, 0.0]] },
+        "hdr_out_plug": { "box": [[-63.92, -6.35, -18.0], [-61.38, 6.35, 0.0]] },
+        "window": { "box": [[-64.0, -16.0, 15.54], [64.0, 16.0, 55.54]] }
       },"#;
 
     /// The Dupont housings under both of the DevKitC-1's headers.
@@ -4971,7 +4975,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     const USB: &str = r#""format": 13, "keepouts": { "plug": { "box": [[-19.6, -4.6, 10.59], [-2.4, 4.6, 17.79]] } },"#;
 
-    /// Every lint line of the clock: the matrix on standoffs behind the window, the board behind
+    /// Every lint line of the clock: the matrix behind the window, the board behind
     /// the matrix's Dupont housings with the cable in its UART socket, and the case at `glb_name`.
     #[cfg(not(target_arch = "wasm32"))]
     fn clock(glb_name: &str, board_at: [f64; 3]) -> Vec<String> {
@@ -4996,7 +5000,7 @@ mod tests {
                 "case": {{ "type": "case" }}
               }},
               "layout": {{
-                "matrix": {{ "at": [0, 0, 14.64], "rotate": [180, 0, 0] }},
+                "matrix": {{ "at": [0, 0, 18.04], "rotate": [180, 0, 0] }},
                 "board": {{ "at": [{x}, {y}, {z}], "rotate": [180, 0, 90] }},
                 "usb": {{ "mate": "board.j2" }},
                 "case": {{ "at": [0, 0, 0] }}

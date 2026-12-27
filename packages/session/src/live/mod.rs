@@ -12,6 +12,7 @@
 use orbe_engine::blob::Blobs;
 use orbe_engine::netlist::Contact;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -62,8 +63,6 @@ pub(crate) use frame::WorldName;
 #[cfg(debug_assertions)]
 pub use frame::scenes_built;
 pub use frame::{Channels, FrameState, Glass, OpenWarning, Pace, Sample};
-#[cfg(test)]
-pub(crate) use frame::{FrameMemory, Source};
 pub(crate) use frame::{LiveParam, WorldQuantity};
 pub use network::NetworkLines;
 pub use step::{EDGES, EVENTS, Progress};
@@ -71,6 +70,7 @@ pub use step::{EDGES, EVENTS, Progress};
 /// The serial lines a snapshot shows of each port, from the end.
 pub const SERIAL_LINES: usize = 10;
 
+pub use bound::shows::Against;
 use serial::Ports;
 
 /// A named session that holds at most one open scene.
@@ -162,6 +162,9 @@ struct Open {
     /// Each screen channel's last glass, by what it was drawn from, so a sample draws a glass
     /// only when that moves.
     glass: frame::Drawn,
+    /// The `scene` message, once [`Live::scene`] has built it. Nothing it holds changes until the
+    /// next `open`: a live param and a world quantity stand there as they started.
+    message: OnceCell<serde_json::Value>,
     /// The warnings the reader gave before the run that a test judges, such as
     /// `scene.shorted`, from [`read_warnings`].
     judged: Vec<Diagnostic>,
@@ -205,11 +208,12 @@ pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
-/// on the same quantity is a third. An op-amp input's range and its rating are two. Each kind of
-/// crash of a chip is its own.
+/// on the same quantity is a third. An op-amp input's range and its rating are two, and so are a
+/// supply's operating maximum and its absolute one. Each kind of crash of a chip is its own.
 type Key = (
     &'static str,
-    Vec<String>,
+    Vec<EngineRef>,
+    bool,
     bool,
     bool,
     bool,
@@ -219,10 +223,11 @@ type Key = (
 fn key(d: &EngineDiagnostic) -> Key {
     (
         d.code(),
-        d.refs().iter().map(ToString::to_string).collect(),
+        d.refs(),
         d.over_now(),
         d.peak(),
         d.input_range(),
+        d.operating_supply(),
         d.crash(),
     )
 }
@@ -333,6 +338,13 @@ impl Live {
         }
     }
 
+    /// Each of `files` against the screen `r`, the one a new screen goes to first. Empty when
+    /// one does not read. It counts as a read of the screen.
+    pub(crate) fn against(&mut self, r: &crate::target::Ref, files: &[String]) -> Vec<Against> {
+        let read = || self.open.as_mut()?.ranked(r, files).ok();
+        orbe_scene::as_command(read).unwrap_or_default()
+    }
+
     /// Each input of the open scene that `lines`, which a test stopped before, would drive.
     pub(crate) fn aimed<'a>(&self, lines: impl Iterator<Item = &'a Command>) -> Vec<String> {
         (self.open.as_ref()).map_or(Vec::new(), |open| open.aimed(lines))
@@ -343,7 +355,7 @@ impl Live {
         self.reply(Data::None, Some(error))
     }
 
-    /// A reply that carries what the session's process did for its client, such as `show`'s
+    /// A reply that carries what the session's process did for its client, such as a viewer's
     /// address, with the session's time and state.
     pub fn report(&self, data: Data) -> Reply {
         self.reply(data, None)
@@ -566,12 +578,15 @@ impl Live {
             .map(|w| (scene_refs(&w.refs), w.message))
             .collect();
         open.wire_pins = wire_pins;
+        let mut diagnostics =
+            open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?);
+        diagnostics.sort_by(crate::verdict::by_cause);
         let data = Data::Opened {
             scene: shown,
             parts: open.refs.top.clone(),
             engine_parts: netlist.parts,
-            nets: netlist.nets.len(),
-            diagnostics: open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?),
+            nets: netlist.nets.len() + netlist.own_grounds.len(),
+            diagnostics,
             made_up: netlist.made_up,
             not_checked: (open.not_checked.iter())
                 .filter(|n| !n.records())
@@ -725,13 +740,13 @@ fn faulted(fault: Option<&EngineDiagnostic>, refs: &RefMap) -> Error {
     let hint = if radio {
         "the sketch started the radio and the scene has no `network`. for Wi-Fi, add `network` to scene.jsonc, as `orbe skills get wifi` shows. Bluetooth is not simulated"
     } else {
-        "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again"
+        "run `get` to see the diagnostics, fix the scene or firmware, then `open` again"
     };
     if !radio && fault.map(EngineDiagnostic::group) == Some(Group::OrbeLimit) {
         return Error::new(
             Code::Stopped,
             format!("the simulation stopped at {code}, which orbe cannot run"),
-            "run `snapshot` to see what orbe does not run; the build may still be right, so check that part on the bench",
+            "run `get` to see what orbe does not run; the build may still be right, so check that part on the bench",
         );
     }
     Error::new(
@@ -950,6 +965,7 @@ impl Open {
             exercised: exercise::Exercised::default(),
             network_names,
             glass: frame::Drawn::default(),
+            message: OnceCell::new(),
             judged: Vec::new(),
             doubts: Vec::new(),
         };
@@ -1111,7 +1127,20 @@ impl Open {
         found.extend(over);
         found.extend(self.engine.fault().cloned());
         orbe_engine::run_folder::sort_diagnostics(&mut found);
+        let passed: Vec<_> = found.iter().filter_map(|d| self.passed_top(d)).collect();
+        found.retain(|d| self.passed_top(d).is_none_or(|top| lowest(&passed, &top)));
         found
+    }
+
+    /// The scene pin of a supply over its operating maximum, and that maximum. Two chips on one
+    /// board pin each have one, and only the lowest is said.
+    fn passed_top(&self, d: &EngineDiagnostic) -> Option<(String, f64)> {
+        match d {
+            EngineDiagnostic::RatingVoltage(over) if d.operating_supply() => {
+                Some((scene_name(&self.pin_names, &over.pin), over.high?))
+            }
+            _ => None,
+        }
     }
 
     /// What the session saw through `probe`, as `open`, `snapshot`, `expect warning` and the
@@ -1145,6 +1174,9 @@ impl Open {
             EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
             EngineDiagnostic::NetUndriven(undriven) => crate::reply::undriven_margin(undriven.rule),
             EngineDiagnostic::ChipProtocol { rule, .. } => crate::reply::protocol_margin(rule),
+            EngineDiagnostic::RatingVoltage(excursion) if d.operating_supply() => {
+                excursion.high.map(crate::reply::operating_supply_margin)
+            }
             _ => None,
         });
         if !by_design && let Some(margin) = margin {
@@ -1182,10 +1214,18 @@ impl Open {
                         (leds.iter()).any(|led| led.name == lamp.path && !led.forward)
                     })
         };
-        self.engine
-            .near()
+        let found = self.engine.near();
+        let top = |near: &orbe_engine::near::Near| {
+            (near.limit == Limit::OperatingHigh)
+                .then(|| (scene_name(names, &near.subject), near.value))
+        };
+        let mut tops: Vec<_> = found.iter().filter_map(top).collect();
+        let warned = self.engine.diagnostics();
+        tops.extend(warned.iter().filter_map(|d| self.passed_top(d)));
+        found
             .iter()
             .filter(|near| !backwards(near))
+            .filter(|near| top(near).is_none_or(|top| lowest(&tops, &top)))
             .map(|near| {
                 let part = match &near.subject {
                     Ref::Pin(part, _)
@@ -1233,16 +1273,28 @@ impl Open {
                     matches!(near.limit, Limit::Current | Limit::Power) && net.is_some_and(wired);
                 // A board's own reading that a supply the maker wired sets, such as an external
                 // feed into its 5V pin, is the maker's too.
+                // A battery feeds it through its own internal resistance.
                 let fed = net.is_some_and(|net| {
                     self.refs.parts.iter().any(|(path, other)| {
-                        Some(path.split('.').next().unwrap_or(path)) != top
+                        let feeder = path.split('.').next().unwrap_or(path);
+                        let behind = |from: &String| {
+                            self.refs.parts.iter().any(|(path, inner)| {
+                                path.split('.').next() == Some(feeder)
+                                    && inner.engine.iter().any(|r| {
+                                        r.kind == "resistor"
+                                            && r.pins.values().any(|on| on == from)
+                                            && r.pins.values().any(|on| on == net)
+                                    })
+                            })
+                        };
+                        Some(feeder) != top
                             && other.engine.iter().any(|e| {
                                 let out = match e.kind.as_str() {
                                     "voltage_source" => "p",
                                     "linear_regulator" => "out",
                                     _ => return false,
                                 };
-                                e.pins.get(out) == Some(net)
+                                (e.pins.get(out)).is_some_and(|from| from == net || behind(from))
                             })
                     })
                 });
@@ -2453,11 +2505,13 @@ impl Open {
             let lines: Vec<&str> = port.text.lines().collect();
             port.text = lines[lines.len().saturating_sub(SERIAL_LINES)..].join("\n");
         }
+        let mut diagnostics = self.diagnostics(&read_probe(&self.engine, &self.refs)?);
+        diagnostics.sort_by(crate::verdict::by_cause);
         Ok(Data::Snapshot(Snapshot {
             scene: self.scene.clone(),
             parts,
             serial,
-            diagnostics: self.diagnostics(&read_probe(&self.engine, &self.refs)?),
+            diagnostics,
             notes,
         }))
     }
@@ -2594,6 +2648,11 @@ impl NotChecked {
     fn records(&self) -> bool {
         self.i2c || self.spi || self.bang
     }
+}
+
+/// Whether no operating maximum in `tops` on the same scene pin is under `top`'s.
+fn lowest(tops: &[(String, f64)], top: &(String, f64)) -> bool {
+    !tops.iter().any(|(pin, max)| *pin == top.0 && *max < top.1)
 }
 
 /// An engine ref by its scene name: a pin as [`pin_names`] names it, or as its scene part's
@@ -3063,7 +3122,7 @@ mod tests {
             held.text(),
             "\
 t=50ms (from 50ms), @led1 off at 50ms
-  brightness led1 off 308 nA over 20ms"
+  brightness led1 off 307 nA over 20ms"
         );
 
         let unmet = step(&mut live, "--until @led1 lit");

@@ -4,7 +4,6 @@ import { EffectComposer, Outline } from "@react-three/postprocessing";
 import { BlendFunction, type OutlineEffect, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
-  BackSide,
   Color,
   type Group,
   type Intersection,
@@ -24,18 +23,19 @@ import type { OrbitControlsImpl } from "./camera-rig";
 import { type Control, controlAt, controlsOf } from "./controls";
 import { DialPacer, shownParam } from "./dial";
 import { CLICK_PX, tiltBy, turnBy } from "./drag";
-import { type DrawnScene, disposeDrawn, drawScene, fromGltf, hitOn, showPrinted, type Tag, tagOf } from "./draw";
+import { type DrawnScene, disposeDrawn, drawScene, fromGltf, type GlowBinding, hitOn, showPrinted, type Tag, tagOf } from "./draw";
 import { bloomsOf, litOnly } from "./glow";
 import { Hand } from "./hand";
 import { PixelBloomEffect, type Shining } from "./pixel-bloom";
 import type { Hovered, HoverStore } from "./hover";
 import { Marks } from "./marks";
 import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
-import { poseFrame } from "./pose";
+import { changes, poseFrame } from "./pose";
 import { holeAt, instanceAt, refOf, stripText } from "./refs";
 import type { ScreenBinding } from "./screen";
-import { applyRoom, roomTexture, StageFloor, StageLights, StageRoom } from "./stage";
-import type { StageTheme } from "./stage-theme";
+import type { Background } from "./backgrounds";
+import { Shade } from "./shade";
+import { dress, hasCard, StageFloor, StageLights } from "./stage";
 import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
 import { WireMesh } from "./wire-mesh";
 
@@ -55,10 +55,16 @@ const BLOOM_LAYER = 11;
  * not the frame, so a dim LED blooms in proportion and a highlight never does. */
 const PIXEL_BLOOM_LAYER = 12;
 
-/** Each mesh the scene glows, with its glow material and the layer its bloom reads. */
+/** The LEDs that bloom, which leaves out one behind a milky body that shows its light. */
+function blooming({ glows, diffused }: DrawnScene): GlowBinding[] {
+  const behind = new Set(diffused.flatMap((body) => body.lamps));
+  return glows.filter((glow) => !behind.has(glow.material));
+}
+
+/** Each mesh that blooms, with its glow material and the layer its bloom reads. */
 function glowMeshes(built: DrawnScene): { mesh: Mesh; material: MeshStandardMaterial; layer: number }[] {
   const layers = new Map<MeshStandardMaterial, number>(
-    built.glows.map((glow) => [glow.material, glow.by.kind === "pixel" ? PIXEL_BLOOM_LAYER : BLOOM_LAYER])
+    blooming(built).map((glow) => [glow.material, glow.by.kind === "pixel" ? PIXEL_BLOOM_LAYER : BLOOM_LAYER])
   );
   const meshes: { mesh: Mesh; material: MeshStandardMaterial; layer: number }[] = [];
   built.root.traverse((object) => {
@@ -169,8 +175,10 @@ function Effects({
   const target = outlines && hovered?.strip === undefined && hovered?.object !== selected ? hovered?.object : undefined;
   const hoverMeshes = useMemo(() => drawn(target), [target]);
   const selectedMeshes = useMemo(() => drawn(outlines ? selected : null), [outlines, selected]);
+  // Without a graphics card, four samples a pixel cost more than the whole picture.
+  const samples = hasCard(useThree((state) => state.gl)) ? 4 : 0;
   return (
-    <EffectComposer autoClear={false} multisampling={0}>
+    <EffectComposer autoClear={false} multisampling={samples}>
       {leds ? <Bloom layer={BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       <Outline
@@ -277,12 +285,13 @@ const GRABBING = "grabbing";
 export function SceneView({
   scene,
   frame,
+  landed,
   ledPeak,
   screens,
   send,
   hover,
   onBuilt,
-  colours,
+  on,
   selected,
   probing,
   outlines,
@@ -297,6 +306,9 @@ export function SceneView({
 }: {
   scene: SceneMessage;
   frame: RefObject<FrameMessage | null>;
+  /** What the scene does with each session frame, called once `frame`, `ledPeak` and `screens` hold
+   * it. */
+  landed: RefObject<(() => void) | null>;
   /** Brightest LED current since the previous drawn frame, one entry per channel. */
   ledPeak: RefObject<number[]>;
   /** Each screen's last glass, per `channels.screens`. */
@@ -304,8 +316,8 @@ export function SceneView({
   send: (command: Command) => Promise<Reply | null>;
   hover: HoverStore;
   onBuilt: (built: DrawnScene) => void;
-  /** Background, floor fill and grid line, from the page theme. */
-  colours: StageTheme;
+  /** What the build stands on, and its light. */
+  on: Background;
   /** The part outlined as selected. */
   selected: Ref | null;
   /** A press picks a probe instead of pressing, dragging or touching. */
@@ -351,27 +363,23 @@ export function SceneView({
 
   const gl = useThree((state) => state.gl);
   const stage = useThree((state) => state.scene);
+  const shade = useMemo(() => new Shade(hasCard(gl) ? 512 : 256), [gl]);
+  useEffect(() => () => shade.dispose(), [shade]);
   useLayoutEffect(() => {
-    const texture = roomTexture(gl);
-    const visit = (object: Object3D) => {
-      if (!(object instanceof Mesh)) return;
-      object.castShadow = true;
-      object.receiveShadow = true;
-      const materials = Array.isArray(object.material) ? object.material : [object.material];
-      for (const material of materials) {
-        if (!(material instanceof MeshStandardMaterial)) continue;
-        // A pin or a shell is open. The back faces cast, so the shadow keeps the part's shape.
-        material.shadowSide = BackSide;
-        applyRoom(material, texture);
-      }
-    };
-    built.root.traverse(visit);
-    stage.getObjectByName("stage-wires")?.traverse(visit);
-  }, [built, gl, stage]);
+    dress(built.root, gl, shade);
+    const wires = stage.getObjectByName("stage-wires");
+    if (wires !== undefined) dress(wires, gl, shade);
+  }, [built, gl, shade, stage]);
 
   const glowing = useMemo(() => glowMeshes(built), [built]);
   const lit = useMemo(() => new Set<number>(), []);
   const shining = useMemo<Shining[]>(() => [], []);
+  const invalidate = useThree((state) => state.invalidate);
+  const drawn = useRef<FrameMessage | null>(null);
+  const redraw = () => {
+    if (changes(built, drawn.current, frame.current, ledPeak.current, screens.current)) invalidate();
+  };
+  // Before the marks, which lie on what this poses.
   useFrame(() => {
     poseFrame(built, frame.current, ledPeak.current, screens.current);
     // An LED lit by its current is on its bloom layer only from intensity 1 up, its full
@@ -388,7 +396,10 @@ export function SceneView({
         if (layer === PIXEL_BLOOM_LAYER) shining.push({ mesh, material });
       } else mesh.layers.disable(layer);
     }
-  });
+    drawn.current = frame.current;
+    // An LED drawn at a peak it has already fallen from draws again as it is.
+    redraw();
+  }, -1);
 
   const canvas = useThree((state) => state.gl.domElement);
   const hand = useMemo(() => new Hand(), []);
@@ -429,7 +440,7 @@ export function SceneView({
 
   // A finger on a screen's glass that a touch controller covers. The pointer's place on the
   // glass is a pixel of the panel. Each touch controller's commands go through its own pacer,
-  // which a tick also pumps, so a move held back for the report period goes once time runs.
+  // which a session frame also pumps, so a move held back for the report period goes once time runs.
   const camera = useThree((state) => state.camera);
   const orbit = useThree((state) => state.controls) as OrbitControlsImpl | null;
   /** Keeps the camera still while a pointer acts on a part, and returns how to give it back. A
@@ -464,9 +475,6 @@ export function SceneView({
     },
     [frame, send]
   );
-  useFrame(() => {
-    for (const pacer of pacers.values()) pump(pacer);
-  });
   const glassAt = useCallback(
     (screen: ScreenBinding, clientX: number, clientY: number): Finger => {
       const rgba = screen.texture?.image.data as Uint8Array | undefined;
@@ -553,7 +561,10 @@ export function SceneView({
   );
   /** Says again what a drag has reached, once something else, such as `orbe set`, moved its param. */
   const sayAgain = useRef<(() => void) | null>(null);
-  useFrame(() => {
+  // None of this waits for a draw, which a frame that shows nothing new does not ask for.
+  const onFrame = () => {
+    redraw();
+    for (const pacer of pacers.values()) pump(pacer);
     const now = frame.current;
     if (now === null) return;
     let moved = false;
@@ -562,6 +573,12 @@ export function SceneView({
       if (value !== undefined && pacer.shows(value, now)) moved = true;
     }
     if (moved) sayAgain.current?.();
+  };
+  useLayoutEffect(() => {
+    landed.current = onFrame;
+    return () => {
+      landed.current = null;
+    };
   });
   /** A pointer lands on a knob or a stick. A drag moves it. A pointer that rests on it holds the
    * switch under it, and a tap presses that switch or, where there is none, selects the part. */
@@ -857,11 +874,10 @@ export function SceneView({
     return found;
   }, [built, selected]);
 
-  const blooms = useMemo(() => bloomsOf(built.glows), [built]);
+  const blooms = useMemo(() => bloomsOf(blooming(built)), [built]);
   return (
     <>
-      <StageRoom />
-      <StageLights background={colours.background} boxes={built.boxes} />
+      <StageLights built={built} on={on} shade={shade} />
       <primitive
         object={built.root}
         onPointerDown={press}
@@ -872,13 +888,16 @@ export function SceneView({
           canvas.style.cursor = probing ? "crosshair" : "";
         }}
       />
+      {built.diffused.map(({ sheet }) => (
+        <primitive key={sheet.uuid} object={sheet} />
+      ))}
       <group name="stage-wires">
         {built.wires.map((wire, index) => (
           <WireMesh key={index} wire={wire} />
         ))}
       </group>
-      <StageFloor boxes={built.boxes} colours={colours} />
-      {marked && !probing ? <Marks accent={colours.accent} active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
+      <StageFloor boxes={built.boxes} on={on} shade={shade} />
+      {marked && !probing ? <Marks active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
       <Effects
         hover={hover}
         leds={blooms.leds}

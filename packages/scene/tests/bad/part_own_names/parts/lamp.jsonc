@@ -42,6 +42,7 @@
     "glow": [{ "node": "body", "by": "brightnes" }],
     "tint": [{ "node": "body", "by": "colour" }],
     "recolour": [{ "nodes": ["body"], "by": "color", "rule": "none" }, { "nodes": ["body"], "by": "size", "rule": "none" }],
+    "diffuse": [{ "node": "body", "spread": 6 }, { "node": "body", "spread": 0 }, { "node": "body" }],
   },
   "not_simulated": [
     { "what": "light", "why": "The engine reports current. Brightness is the current over 10 mA, clipped to 1." },

@@ -256,12 +256,7 @@ impl Log {
     pub(super) fn note(&mut self, probe: &Probe, now_ps: u64) {
         for meter in &mut self.meters {
             let volts = probe.get(&meter.column).expect("a checked column").get();
-            let slot = probe
-                .refs()
-                .iter()
-                .position(|r| *r == meter.column)
-                .expect("a checked column");
-            let integral = probe.integrals()[slot];
+            let integral = probe.integral(&meter.column).expect("a checked column");
             let mean = match meter.area {
                 Some((at, before)) if at < now_ps => (integral - before) / (now_ps - at) as f64,
                 _ => volts,

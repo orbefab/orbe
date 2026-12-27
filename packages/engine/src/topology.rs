@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use crate::netlist::{Chip, Conduction, Model, NetId, Netlist, PartId};
 
+use crate::chip::Relay;
 use crate::diagnostic::Diagnostic;
 use crate::element;
 use crate::mna::{Layout, Node};
@@ -12,26 +13,94 @@ mod power;
 pub use power::{Lack, OpenPower, SplitGround, open_power, split_grounds};
 
 /// A `net.floating` warning for each net with no DC path to ground, found from the netlist
-/// alone, before any solve. A net the netlist's `open` lists is left out.
+/// alone, before any solve. A net the netlist's `open` lists is left out, and so is each net of
+/// a circuit that [`own_grounds`] gives its own ground.
 pub fn floating_nets(netlist: &Netlist) -> Vec<Diagnostic> {
-    let count = netlist.nets().len();
-    let mut parent: Vec<usize> = (0..count).collect();
-    for (_, part) in netlist.parts() {
-        let pins = part.model.pins();
-        for &(left, right) in part.model.dc_paths() {
-            unite(&mut parent, pins[left].index(), pins[right].index());
-        }
+    let mut joined = dc_joined(netlist, None);
+    for net in own_grounds(netlist) {
+        unite(&mut joined, 0, net.index());
     }
-    let ground = find(&mut parent, 0);
+    let ground = find(&mut joined, 0);
     let mut out = Vec::new();
     for (id, name) in netlist.nets() {
-        if find(&mut parent, id.index()) != ground && !netlist.is_open(id) {
+        if find(&mut joined, id.index()) != ground && !netlist.is_open(id) {
             out.push(Diagnostic::NetFloating {
                 net: Ref::Net(name.clone()),
             });
         }
     }
     out
+}
+
+/// The nets that DC paths join, without those of `skip`, as a union-find.
+fn dc_joined(netlist: &Netlist, skip: Option<PartId>) -> Vec<usize> {
+    let mut joined: Vec<usize> = (0..netlist.nets().len()).collect();
+    for (_, part) in netlist.parts().filter(|&(id, _)| Some(id) != skip) {
+        let pins = part.model.pins();
+        for &(left, right) in part.model.dc_paths() {
+            unite(&mut joined, pins[left].index(), pins[right].index());
+        }
+    }
+    joined
+}
+
+/// The nets of a part's pins, a relay's coil apart from its contacts, since it passes nothing to
+/// them.
+fn isolated_sides(model: &Model) -> [&[NetId]; 2] {
+    let pins = model.pins();
+    match model {
+        Model::Relay(_) => pins.split_at(Relay::COM).into(),
+        _ => [pins, &[]],
+    }
+}
+
+/// The net each complete circuit apart from the scene's ground returns to, which stands for its
+/// ground, such as the minus side of a battery whose load a relay switches.
+///
+/// It is complete when its DC paths lead from a voltage source's one end to its other without
+/// that source. It is apart when no part joins it to ground or to another source's circuit, in
+/// any way, such as a gate, a capacitor or a chip's input. A relay's contacts are no such join
+/// with its coil. A servo on its own battery with its signal on a board is not apart, and lacks
+/// a wire between the grounds.
+pub(crate) fn own_grounds(netlist: &Netlist) -> Vec<NetId> {
+    let mut joined = dc_joined(netlist, None);
+    let ground = find(&mut joined, 0);
+    let sources: Vec<(PartId, [NetId; 2])> = (netlist.parts())
+        .filter_map(|(id, part)| match &part.model {
+            Model::VoltageSource(source) => Some((id, source.pins)),
+            _ => None,
+        })
+        .filter(|(_, [_, n])| find(&mut joined, n.index()) != ground)
+        .collect();
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    let mut linked: Vec<usize> = (0..netlist.nets().len()).collect();
+    for (_, part) in netlist.parts() {
+        for side in isolated_sides(&part.model) {
+            for pair in side.windows(2) {
+                unite(&mut linked, pair[0].index(), pair[1].index());
+            }
+        }
+    }
+    let mut own: Vec<NetId> = Vec::new();
+    for &(id, [p, n]) in &sources {
+        let group = find(&mut linked, n.index());
+        let circuit = find(&mut joined, n.index());
+        let apart = group != find(&mut linked, 0)
+            && sources.iter().all(|(_, [_, other])| {
+                find(&mut linked, other.index()) != group
+                    || find(&mut joined, other.index()) == circuit
+            });
+        let told = own
+            .iter()
+            .any(|net| find(&mut joined, net.index()) == circuit);
+        let mut without = dc_joined(netlist, Some(id));
+        if apart && !told && find(&mut without, p.index()) == find(&mut without, n.index()) {
+            own.push(n);
+        }
+    }
+    own
 }
 
 /// The warnings a netlist gets before any solve: `net.floating` for each net with no DC path
@@ -52,6 +121,8 @@ pub(crate) fn static_warnings(netlist: &Netlist) -> Vec<Diagnostic> {
 /// Ohm. A resistor above this is a pull-up or a load, not the way a supply comes in, so a
 /// chip's list of inputs stops there. A fuse, at a fraction of an ohm, stays on the way.
 const INPUT_OHM: f64 = 10.0;
+/// The smallest resistor a signal is pulled up through. A pull-up is no supply.
+const PULL_UP_OHM: f64 = 1e3;
 
 /// A part whose supply pins no source reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,6 +249,10 @@ struct Way {
     passive: bool,
     /// The scene part it is in.
     top: usize,
+    /// The engine part, and its pins by their place, that the supply's current enters and leaves
+    /// it at.
+    part: PartId,
+    pins: [usize; 2],
 }
 
 impl Ways {
@@ -189,7 +264,7 @@ impl Ways {
             sources: Vec::new(),
             returns: Vec::new(),
         };
-        for (_, part) in netlist.parts() {
+        for (id, part) in netlist.parts() {
             let top = top_of(scene_part(&part.name));
             let nets: Vec<usize> = part.model.pins().iter().map(|net| net.index()).collect();
             let Ways {
@@ -202,11 +277,13 @@ impl Ways {
                 Model::Resistor(_) | Model::Inductor(_) | Model::Diode(_)
             );
             let mut one = |from: usize, to: usize, ohm: f64| {
-                let way = |to| Way {
-                    to,
+                let way = |net| Way {
+                    to: net,
                     ohm,
                     passive,
                     top,
+                    part: id,
+                    pins: [to, from],
                 };
                 let [from, to] = [from, to].map(|pin| nets[pin]);
                 upstream[from].push(way(to));
@@ -299,6 +376,57 @@ pub(crate) fn loops_under(netlist: &Netlist, [from, to]: [NetId; 2], ohm: f64) -
         }
     }
     false
+}
+
+/// The ways a source's current may come to a net by.
+pub(crate) struct Inflow {
+    /// The nets a source feeds.
+    pub(crate) sources: Vec<NetId>,
+    pub(crate) steps: Vec<Inlet>,
+}
+
+/// One part on such a way, on or off, and its pins that the current enters and leaves it at.
+pub(crate) struct Inlet {
+    pub(crate) from: NetId,
+    pub(crate) to: NetId,
+    pub(crate) part: PartId,
+    pub(crate) pins: [usize; 2],
+}
+
+/// The ways a source may feed `output` that do not pass `input`, through resistors under
+/// [`PULL_UP_OHM`], as a supply on a regulator's output does. A chip's pin feeds nothing. `None`
+/// when no source is on them.
+pub(crate) fn feeds_past(netlist: &Netlist, input: NetId, output: NetId) -> Option<Inflow> {
+    let ways = Ways::new(netlist, |_| 0);
+    let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
+    let mut seen = vec![output.index()];
+    let mut inflow = Inflow {
+        sources: Vec::new(),
+        steps: Vec::new(),
+    };
+    let mut next = 0;
+    while let Some(&net) = seen.get(next) {
+        if ways.sources.iter().any(|&(fed, _)| fed == net) {
+            inflow.sources.push(ids[net]);
+        }
+        for way in &ways.upstream[net] {
+            let stop = way.to == input.index() || way.to == NetId::GROUND.index();
+            if way.ohm >= PULL_UP_OHM || stop {
+                continue;
+            }
+            inflow.steps.push(Inlet {
+                from: ids[way.to],
+                to: ids[net],
+                part: way.part,
+                pins: way.pins,
+            });
+            if !seen.contains(&way.to) {
+                seen.push(way.to);
+            }
+        }
+        next += 1;
+    }
+    (!inflow.sources.is_empty()).then_some(inflow)
 }
 
 /// Gives the nets that a net feeds inside a scene part, by the part's name, itself the first.

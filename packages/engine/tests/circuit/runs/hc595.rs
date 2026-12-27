@@ -7,6 +7,7 @@ use orbe_engine::Session;
 use orbe_engine::blob::Blobs;
 use orbe_engine::diagnostic::Diagnostic;
 use orbe_engine::name::Ref;
+use orbe_engine::netlist::{self, Chip, Model};
 use orbe_model::Time;
 
 fn val(value: f64, unit: &str) -> serde_json::Value {
@@ -467,12 +468,18 @@ fn operating_point_and_first_sample_drive_outputs_low_without_nonlinear_parts() 
     });
 
     // Operating-point-only analysis.
+    let json = pullup_hc595_netlist(serde_json::json!({ "op": {} }), false).to_string();
+    // The inputs switch at the part's own limits.
+    let netlist = netlist::parse(json.as_bytes()).unwrap();
+    let limits = netlist.parts().find_map(|(_, part)| match &part.model {
+        Model::Chip(Chip::Hc595(dev)) => Some(&dev.input_threshold),
+        _ => None,
+    });
+    let limits = limits.map(|limits| [&limits.low, &limits.high].map(|v| v.si.get()));
+    assert_eq!(limits, Some([0.3, 0.7]));
+
     let op_run = orbe_engine::run(
-        &serde_json::to_vec(&pullup_hc595_netlist(
-            serde_json::json!({ "op": {} }),
-            false,
-        ))
-        .unwrap(),
+        json.as_bytes(),
         orbe_engine::timestamp::Timestamp::from_unix_seconds(0),
     );
     let op_only: serde_json::Value =

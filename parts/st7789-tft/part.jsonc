@@ -6,7 +6,7 @@
 {
   "format": 12,
   "part": "st7789-tft",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "TFT panel, 1.3 inch 240 x 240, ST7789",
   "summary": "1.3 inch 240 x 240 IPS TFT panel with an ST7789V on 4-wire SPI. Its glass shows rows 0 to 239 of the 240 x 320 frame memory. BL high lights it.",
   "tags": ["tft", "lcd", "display", "screen", "st7789", "240x240", "spi", "1.3"],
@@ -31,10 +31,11 @@
     },
     // Adafruit ST7789 1.12.0 (Adafruit_ST7789.cpp, init and setRotation) gives a 240 x 240
     // panel a row start of 320 - 240 and rotation 0 MX and MY, and rotation 2 neither, so both
-    // write rows 0 to 239 of the frame memory, and rotation 0 puts the sketch's (0, 0) at
-    // column 239, row 239. Rotation 0 is upright on the module, so the glass scans from that
-    // corner.
-    "glass": { "x": 0, "y": 0, "width": 240, "height": 240, "flip_x": true, "flip_y": true },
+    // write rows 0 to 239 of the frame memory. Column 0, row 0 is the glass's top left corner
+    // with the tail at the bottom. On the Waveshare module the tail is on the header's side, so
+    // rotation 2 is upright with the header at the bottom and rotation 0 with it at the top. The
+    // photo of that module in github.com/Rahix/pavu-mixer, beside its driver, shows it.
+    "glass": { "x": 0, "y": 0, "width": 240, "height": 240, "flip_x": false, "flip_y": false },
     "ratings": {
       "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.1, Table 1 Absolute Operation Range, p. 37: VIN -0.3 to VDDI + 0.5 V. The one margin is the lower 0.3 V, so an input warns from VDDI + 0.3 V", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 4.6, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.1, Table 1 Absolute Operation Range, p. 37: VDD and VDDI -0.3 to +4.6 V", "basis": "absolute_max" } } },

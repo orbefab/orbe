@@ -20,7 +20,7 @@
 {
   "format": 7,
   "part": "uno-board",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "title": "Uno R3 compatible board",
   "summary": "Uno R3 compatible: ATmega328P at 16 MHz, CH340G USB-serial driving D0 through 1k. D13 drives led_l, so its pull-up reads low. SDA/SCL join A4/A5, IOREF joins 5V, sw_reset grounds RESET.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "ch340g", "arduino", "uno", "r3"],
@@ -38,13 +38,13 @@
   // dimensions, is the representative for the circuit and the interface.
   "real": { "generic": true, "maker": "RobotDyn", "number": "UNO R3 CH340G", "datasheet": "RobotDyn UNO R3 CH340G schematic" },
   "buy": [
-    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/uno-r3-smd/", "checked": "2026-12-17" }
+    { "seller": "Otronic", "url": "https://www.otronic.nl/en/arduino-uno-r3-dip-compatible-removable-chip-incl-usb-cable", "checked": "2026-12-26" }
   ],
   "uses": {
-    "ams1117-sot223": "0.2.5", "atmega328p-dip28": "0.2.7", "barrel-jack-dc21": "0.2.6", "capacitor-0603": "0.2.0",
-    "capacitor-electrolytic-smd": "0.2.4", "ch340g": "0.2.6", "crystal-hc49us": "0.2.2", "diode-cd1206": "0.2.2",
-    "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.1", "led-0805": "0.2.4", "lp2985-sot23-5": "0.2.4",
-    "pin-header-2x3": "0.2.1", "pmos-fdn340p-sot23": "0.2.6", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
+    "ams1117-sot223": "0.2.6", "atmega328p-dip28": "0.2.8", "barrel-jack-dc21": "0.2.6", "capacitor-0603": "0.2.0",
+    "capacitor-electrolytic-smd": "0.2.4", "ch340g": "0.2.7", "crystal-hc49us": "0.2.2", "diode-cd1206": "0.2.2",
+    "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.1", "led-0805": "0.2.4", "lp2985-sot23-5": "0.2.5",
+    "pin-header-2x3": "0.2.1", "pmos-fdn340p-sot23": "0.2.7", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
     "socket-strip-1x10": "0.2.1", "socket-strip-1x6": "0.2.1", "socket-strip-1x8": "0.2.2",
     "tactile-switch-ts42": "0.2.4", "usb-b-socket": "0.3.3",
   },
@@ -103,17 +103,17 @@
     "r_x2": { "type": "resistor-0603", "resistance": "1M", "not_simulated": "It sits across the CH340G's crystal, and that crystal is not simulated." },
     "c_xi": {
       "type": "capacitor-0603",
-      "capacitance": { "value": 2.2e-11, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Application, C6 and C7 22pF", "basis": "nominal" } } },
+      "capacitance": { "value": 2.2e-11, "unit": "F", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "C20 and C21, 22p, on the CH340G's 12 MHz crystal", "basis": "nominal" } } },
       "not_simulated": "It loads the CH340G's crystal, and that crystal is not simulated.",
     },
     "c_xo": {
       "type": "capacitor-0603",
-      "capacitance": { "value": 2.2e-11, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Application, C6 and C7 22pF", "basis": "nominal" } } },
+      "capacitance": { "value": 2.2e-11, "unit": "F", "source": { "datasheet": { "doc": "CH340 clone schematic, mischianti.org", "at": "C20 and C21, 22p, on the CH340G's 12 MHz crystal", "basis": "nominal" } } },
       "not_simulated": "It loads the CH340G's crystal, and that crystal is not simulated.",
     },
     "c_v3": {
       "type": "capacitor-0603",
-      "capacitance": { "value": 1e-08, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Pins, V3: 0.01uF decoupling at 5 V", "basis": "nominal" } } },
+      "capacitance": { "value": 1e-07, "unit": "F", "source": { "datasheet": { "doc": "WCH CH340 datasheet", "at": "Pins, V3: an external 0.1uF at a 5 V supply", "basis": "nominal" } } },
       "not_simulated": "It smooths the CH340G's V3 pin on the real board, and the simulation leaves this board's 5 V, 3.3 V and V3 rail capacitors out.",
     },
     "c_usb_serial": {
@@ -382,10 +382,12 @@
   "open": ["AREF"],
   "load": { "fqbn": "arduino:avr:uno", "arduino_ide": "Arduino Uno" },
   "not_simulated": [
-    { "what": "VIN", "pins": ["VIN"], "why": "The real Uno feeds VIN and its 5 V regulator from the barrel jack, and the simulated board runs from USB, so this pin is unpowered." },
+    { "what": "VIN", "pins": ["VIN"], "why": "The real Uno feeds VIN from its barrel jack, or from USB through the 5 V regulator's own diode, and the simulated VIN is unpowered." },
     { "what": "Q1", "why": "A 0.1286 ohm resistor stands in for Q1, the always-on USB switch, so Q1's own current, power and gate voltage are not read." },
     { "what": "Q1's ratings", "why": "Q1's 2 A and 0.5 W ratings never warn, though the USB host's 500 mA rating still warns first on an overload." },
     { "what": "Q1 beyond ratings", "pins": ["5V"], "why": "Beyond USB's rated 4.75 to 5.25 V and 500 mA, Q1's drop would change while its stand-in keeps 0.1286 ohm, so 5V can read high." },
+    { "what": "the 5 V rail's capacitors", "pins": ["5V"], "why": "Without them a button that puts 5V on a small capacitor dips 5V further than on the real board and draws a higher USB peak." },
+    { "what": "the 3.3 V rail's capacitor", "pins": ["3V3"], "why": "Without it a level shifter between 5V and 3V3 gets false voltage and current problems, and A4 and A5 read up to 6.5 V for some microseconds." },
     { "what": "the L LED during hardware SPI", "pins": ["D13"], "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK." },
     { "what": "hardware SPI edges to a display", "pins": ["D11", "D13"], "why": "A display on wires or resistors alone takes each burst as one record, its levels settled through the resistors into 10 pF a pin plus the scene's wiring." },
     { "what": "hardware I2C edges", "pins": ["A4", "A5", "SDA", "SCL"], "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run." },

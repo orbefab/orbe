@@ -61,22 +61,19 @@ impl Live {
             say_step_timeout(&mut reply, step, from_ps, end_ps, budget, elapsed, hint);
         }
         if hint == StepTimeoutHint::Test {
-            drop_snapshot_hint(&mut reply);
+            drop_get_hint(&mut reply);
         }
         reply
     }
 }
 
-/// A test prints no `snapshot`, so an unmet `--until` in a test file says to check the circuit
-/// and not to run one.
-fn drop_snapshot_hint(reply: &mut Reply) {
+/// Nobody reads a test file's session with `get`, so an unmet `--until` there says to check the
+/// circuit and names no command.
+fn drop_get_hint(reply: &mut Reply) {
     if let Some(error) = &mut reply.error
         && error.code == Code::UntilTimeout
     {
-        error.hint = error
-            .hint
-            .replace(" with `snapshot`", "")
-            .replace(" with snapshot.", ".");
+        error.hint = error.hint.replace(" with `get`", "");
     }
 }
 
@@ -372,13 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn default_budgets_are_30s_for_sessions_and_120s_for_tests() {
-        assert_eq!(STEP_BUDGET, Duration::from_secs(30));
-        assert_eq!(TEST_STEP_BUDGET, Duration::from_secs(120));
-    }
-
-    #[test]
-    fn an_unmet_until_in_a_test_names_no_snapshot() {
+    fn an_unmet_until_in_a_test_names_no_get() {
         let until = |hint: &str| Reply {
             session: "tests/slow.test".into(),
             t_ps: 5_000_000_000,
@@ -390,24 +381,21 @@ mod tests {
         };
         for (hint, left) in [
             (
-                "step longer with `--timeout`, or check the circuit with `snapshot`; a note",
+                "step longer with `--timeout`, or check the circuit with `get`; a note",
                 "step longer with `--timeout`, or check the circuit; a note",
             ),
             (
-                "`@led1` carries 1mA. It needs 2mA. Check the circuit with snapshot.",
+                "`@led1` carries 1mA. It needs 2mA. Check the circuit with `get`.",
                 "`@led1` carries 1mA. It needs 2mA. Check the circuit.",
             ),
         ] {
             let mut reply = until(hint);
-            drop_snapshot_hint(&mut reply);
+            drop_get_hint(&mut reply);
             assert_eq!(reply.error.unwrap().hint, left);
         }
-        let mut other = until("check the circuit with `snapshot`");
+        let mut other = until("check the circuit with `get`");
         other.error.as_mut().unwrap().code = Code::ExpectFailed;
-        drop_snapshot_hint(&mut other);
-        assert_eq!(
-            other.error.unwrap().hint,
-            "check the circuit with `snapshot`"
-        );
+        drop_get_hint(&mut other);
+        assert_eq!(other.error.unwrap().hint, "check the circuit with `get`");
     }
 }

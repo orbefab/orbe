@@ -6,6 +6,9 @@
 import { Canvas, type RootState, useFrame, useThree } from "@react-three/fiber";
 import {
   Component,
+  type ComponentProps,
+  type CSSProperties,
+  memo,
   type ReactNode,
   Suspense,
   useCallback,
@@ -18,6 +21,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { X } from "lucide-react";
+import { useBackground } from "./backgrounds";
 import { ClosedCard } from "./closed";
 import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
@@ -46,6 +50,7 @@ import {
 } from "./desk";
 import { Bar, CameraPadView, ChipRow, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
 import { Figures } from "./figures";
+import { FULL_BOX, useFull } from "./full";
 import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
@@ -68,10 +73,11 @@ import {
   repinProbe,
   unstack,
 } from "./readings";
+import { Redraw } from "./redraw";
 import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
-import { useStageTheme } from "./stage-theme";
+import { stored } from "./stored";
 import { TestBody, TestedStatus, TestedWord } from "./tested";
 import type { Rect } from "./view-fit";
 
@@ -89,24 +95,6 @@ class ShowError extends Component<{ children: ReactNode }, { error: Error | null
     );
   }
 }
-
-/** Reads and writes one key of the page's storage, and shrugs off a page that has none. */
-const stored = {
-  get(key: string): string | null {
-    try {
-      return window.localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  set(key: string, value: string) {
-    try {
-      window.localStorage.setItem(key, value);
-    } catch {
-      // A private window or a sandboxed frame keeps nothing, and the viewer works the same.
-    }
-  },
-};
 
 /** How often the cards read `get` while the session plays, in ms of wall time. */
 const READ_MS = 100;
@@ -206,7 +194,7 @@ function Errors({ errors }: { errors: readonly string[] }) {
   );
 }
 
-/** Paints the canvas clear colour and the scene background from the page theme. */
+/** Paints the canvas clear colour and the scene background. */
 function StageBackdrop({ color }: { color: string }) {
   const gl = useThree((state) => state.gl);
   const scene = useThree((state) => state.scene);
@@ -238,10 +226,16 @@ const point = new Vector3();
 const LABEL_LEFT = 14;
 const LABEL_TOP = -4;
 
+/** Each probe's marker, and what places them all where the last draw left the camera. */
+interface ProbeLabels {
+  readonly nodes: Map<Ref, HTMLElement>;
+  place: () => void;
+}
+
 /** Moves each probe's marker to where it was pinned, or to its part's middle, each frame. A
  * marker past the edge stays on the edge, and its label turns to the side with room. A label
  * that would cover another moves down below it. */
-function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built: DrawnScene | null; marks: Map<Ref, HTMLElement> }) {
+function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built: DrawnScene | null; marks: ProbeLabels }) {
   const places = useMemo(
     () =>
       probes.map((probe) => {
@@ -251,10 +245,12 @@ function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built:
       }),
     [probes, built],
   );
-  useFrame(({ camera, size }) => {
+  const get = useThree((state) => state.get);
+  const place = () => {
+    const { camera, size } = get();
     const labels: { label: HTMLElement; box: Box }[] = [];
     probes.forEach((probe, k) => {
-      const node = marks.get(probe.ref);
+      const node = marks.nodes.get(probe.ref);
       const place = places[k];
       if (node === undefined) return;
       if (place === null || place === undefined) {
@@ -280,6 +276,10 @@ function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built:
     labels.forEach(({ label }, k) => {
       label.style.top = `${LABEL_TOP + (down[k] ?? 0)}px`;
     });
+  };
+  useFrame(place);
+  useLayoutEffect(() => {
+    marks.place = place;
   });
   return null;
 }
@@ -322,6 +322,63 @@ function PartMark({ of, built, mark }: { of: Ref | null; built: DrawnScene | nul
   return null;
 }
 
+type SceneProps = ComponentProps<typeof SceneView>;
+
+/** The canvas. It draws only when something asks, and it asks itself whenever a prop changes, so
+ * all it shows comes in as a prop, or in a ref with a frame of the session. `Viewer` renders for
+ * less than that, such as a count of unread lines. */
+const Picture = memo(function Picture({
+  built,
+  framing,
+  free,
+  marks,
+  mode,
+  onCreated,
+  pad,
+  pageScroll,
+  refits,
+  pointed,
+  pointedMark,
+  probes,
+  scene,
+  warned,
+  warnedMark,
+  ...shown
+}: Omit<SceneProps, "scene"> & {
+  scene: SceneMessage | null;
+  built: DrawnScene | null;
+  framing: ReturnType<typeof createFramingStore>;
+  free: readonly Rect[] | null;
+  marks: ProbeLabels;
+  mode: CameraMode;
+  onCreated: (state: RootState) => void;
+  pad: ReturnType<typeof createCameraPad>;
+  pageScroll: boolean;
+  refits: boolean;
+  pointed: Ref | null;
+  pointedMark: { readonly current: HTMLElement | null };
+  probes: readonly Probe[];
+  warned: Ref | null;
+  warnedMark: { readonly current: HTMLElement | null };
+}) {
+  return (
+    // The effect composer forces tone mapping off. Bloom reads only the LED glow meshes.
+    <Canvas dpr={[1, 1.75]} flat frameloop="demand" gl={{ antialias: false, alpha: false }} onCreated={onCreated}>
+      <StageBackdrop color={shown.on.back} />
+      <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} refits={refits} />
+      <ProbeMarks built={built} marks={marks} probes={probes} />
+      <PartMark built={built} mark={warnedMark} of={warned} />
+      <PartMark built={built} mark={pointedMark} of={pointed} />
+      {scene === null ? null : (
+        <Suspense fallback={null}>
+          <SceneView {...shown} scene={scene} />
+        </Suspense>
+      )}
+      <Redraw />
+    </Canvas>
+  );
+});
+
 /** What the probe tool does, said for the pointer in use, and a button that ends it. */
 function ProbingNote({ touch, end }: { touch: boolean; end: () => void }) {
   return (
@@ -359,7 +416,7 @@ interface DeskProps {
   setProbing: (on: boolean) => void;
   /** The last pointer was a finger or a pen, so the page says tap rather than click. */
   touch: boolean;
-  marks: Map<Ref, HTMLElement>;
+  marks: ProbeLabels;
   unread: Readonly<Partial<Record<CardId, number>>>;
   /** What the circuit has given the cards so far. */
   seen: Seen;
@@ -399,6 +456,9 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
     return list;
   }, [partOpen, part, pins, probes]);
   const reads = useTraced(source, refs, [...PART_FIELDS.map(({ field }) => field)], READ_MS);
+
+  // A new reading can change a label's width, and the board draws nothing for it.
+  useLayoutEffect(() => marks.place());
 
   const [heights, setHeights] = useState<Readonly<Record<Rail, number>>>({ left: 0, right: 0 });
   const folds = useMemo(() => {
@@ -480,8 +540,8 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
             data-testid="probe-mark"
             key={ref}
             ref={(node) => {
-              if (node === null) marks.delete(ref);
-              else marks.set(ref, node);
+              if (node === null) marks.nodes.delete(ref);
+              else marks.nodes.set(ref, node);
             }}
             style={{ visibility: "hidden" }}
           >
@@ -570,6 +630,9 @@ export interface ViewerProps {
    * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
    * with every card closed. The viewer's own page leaves this off. */
   readonly pageScroll?: boolean;
+  /** The Block's own page. With it, a touch screen gets a button that shows the view full screen,
+   * where one finger turns it and two pan and zoom. A frame that may not do that opens this page. */
+  readonly page?: string;
 }
 
 const HINT_MS = 1600;
@@ -588,12 +651,16 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
-  const stage = useStageTheme();
+  const on = useBackground();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const size = useSize(box);
   const phone = size.width > 0 && size.width < PHONE_PX;
+  const full = useFull(box, page);
+  const filled = full?.on === true;
+  /** One finger and the wheel are the page's, but not in full screen. */
+  const scrolls = pageScroll && !filled;
   const [hint, setHint] = useState<string | null>(null);
   const [scene, setScene] = useState<SceneMessage | null>(null);
   const [live, setLive] = useState(false);
@@ -603,6 +670,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const frame = useRef<FrameMessage | null>(null);
   const ledPeak = useRef<number[]>([]);
   const screens = useRef<(ScreenImage | undefined)[]>([]);
+  const landed = useRef<(() => void) | null>(null);
   const hover = useMemo(createHoverStore, []);
   const [partErrors, setPartErrors] = useState<readonly string[]>([]);
   const [sendErrors, setSendErrors] = useState<readonly string[]>([]);
@@ -610,7 +678,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   const framing = useMemo(createFramingStore, []);
   const pad = useMemo(createCameraPad, []);
   const claim = useMemo(() => ({ current: false }), []);
-  const marks = useMemo(() => new Map<Ref, HTMLElement>(), []);
+  const marks = useMemo<ProbeLabels>(() => ({ nodes: new Map(), place: () => {} }), []);
   const [free, setFree] = useState<readonly Rect[] | null>(null);
 
   const deskKey = `orbe-viewer-desk-${surface}`;
@@ -740,6 +808,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           }
           const before = frame.current;
           frame.current = message;
+          landed.current?.();
           setLive(true);
           setWarned(message.warning?.ref ?? null);
           const printed = (message.serial ?? []).filter((port) => port.text !== "");
@@ -848,11 +917,12 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
         if (preview !== null) setPreview(null);
         else if (probing) setProbing(false);
         else if (deskNow.current.selected !== null) dispatch({ type: "select", part: null });
+        else if (full?.on === true) full.toggle();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [box, pad, preview, probing]);
+  }, [box, full, pad, preview, probing]);
 
   // The pointer last used, so the page says tap or click.
   useEffect(() => {
@@ -863,7 +933,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   }, [box]);
 
   useEffect(() => {
-    if (!pageScroll || box === null) return;
+    if (!scrolls || box === null) return;
     let timer = 0;
     const show = (text: string) => {
       setHint(text);
@@ -904,25 +974,26 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     box.addEventListener("pointercancel", onPointerEnd, { capture: true });
     return () => {
       window.clearTimeout(timer);
+      setHint(null);
       box.removeEventListener("wheel", onWheel, { capture: true });
       box.removeEventListener("pointerdown", onPointerDown, { capture: true });
       box.removeEventListener("pointermove", onPointerMove, { capture: true });
       box.removeEventListener("pointerup", onPointerEnd, { capture: true });
       box.removeEventListener("pointercancel", onPointerEnd, { capture: true });
     };
-  }, [box, claim, pageScroll]);
+  }, [box, claim, scrolls]);
 
   const created = useCallback(
     (state: RootState) => {
-      // The first frame is the stage's colour, never the renderer's black.
-      state.gl.setClearColor(new Color(stage.background));
+      // The first frame is the background's colour, never the renderer's black.
+      state.gl.setClearColor(new Color(on.back));
       onCreated?.(state);
     },
     // The backdrop keeps the colour after this.
     [onCreated],
   );
 
-  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough };
+  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, full: touch || filled ? full : null };
   const seen: Seen = { ...gave, settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
@@ -942,46 +1013,50 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   );
   return (
     <div
-      className="orbe-viewer relative h-full w-full overflow-hidden"
+      className={`orbe-viewer overflow-hidden ${filled ? FULL_BOX : "relative h-full w-full"}`}
       data-testid="viewer"
       data-surface={surface}
+      data-theme={on.theme}
       ref={setBox}
-      style={{ touchAction: pageScroll ? "pan-y" : "none", background: stage.background }}
+      style={{ touchAction: scrolls ? "pan-y" : "none", background: "var(--stage)", "--stage": on.back } as CSSProperties}
     >
       <ShowError>
-        {/* The effect composer forces tone mapping off. Bloom reads only the LED glow meshes. */}
-        <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={created}>
-          <StageBackdrop color={stage.background} />
-          <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
-          <ProbeMarks built={built} marks={marks} probes={probes} />
-          <PartMark built={built} mark={warnedMark} of={warned} />
-          <PartMark built={built} mark={pointedMark} of={pointed} />
-          {scene === null ? null : (
-            <Suspense fallback={null}>
-              <SceneView
-                active={holds.length > 1 ? (holding ?? null) : null}
-                chosen={known}
-                claim={claim}
-                colours={stage}
-                first={holding ?? null}
-                frame={frame}
-                hover={hover}
-                ledPeak={ledPeak}
-                marked={live && !desk.sceneOnly}
-                onBuilt={onBuilt}
-                onPick={onPick}
-                outlines={!desk.sceneOnly}
-                probing={probing}
-                scene={scene}
-                screens={screens}
-                seeThrough={seeThrough}
-                selected={desk.selected}
-                send={act}
-                used={used}
-              />
-            </Suspense>
-          )}
-        </Canvas>
+        <Picture
+          active={holds.length > 1 ? (holding ?? null) : null}
+          built={built}
+          chosen={known}
+          claim={claim}
+          on={on}
+          first={holding ?? null}
+          frame={frame}
+          framing={framing}
+          free={free}
+          hover={hover}
+          landed={landed}
+          ledPeak={ledPeak}
+          marked={live && !desk.sceneOnly}
+          marks={marks}
+          mode={mode}
+          onBuilt={onBuilt}
+          onCreated={created}
+          onPick={onPick}
+          outlines={!desk.sceneOnly}
+          pad={pad}
+          pageScroll={scrolls}
+          refits={page !== undefined}
+          pointed={pointed}
+          pointedMark={pointedMark}
+          probes={probes}
+          probing={probing}
+          scene={scene}
+          screens={screens}
+          seeThrough={seeThrough}
+          selected={desk.selected}
+          send={act}
+          used={used}
+          warned={warned}
+          warnedMark={warnedMark}
+        />
       </ShowError>
       {built === null && closed === null ? (
         <div className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center font-orbe text-sm text-orbe-muted" data-testid="loading">

@@ -7,8 +7,8 @@ numbered as on the Same Sky PJ-102AH drawing, page 2: 1 at the back is the
 centre pin, 2 in front of it the sleeve, and 3 at the -Y side the sleeve's
 switch. Each leg is anchored at its tip, 3.0 below the seat.
 
-The body, 13.5 × 9.0 from the footprint's outline and 11.0 tall, and the
-6.3 opening with its 2.1 pin are the common 2.1 × 5.5 jack (`# verify`).
+The body, 14.4 × 9.0 × 11.0, the 6.5 opening, 9.5 deep, and its 2.0 pin are
+that drawing's too.
 """
 
 import sys
@@ -20,9 +20,10 @@ from cad import glb, paint
 from cad.color import plastic, tin
 from cad.geom import box
 
-BODY = (13.5, 9.0, 11.0)  # long, wide, tall  # verify, tall
-OPENING = (6.3, 9.0, 6.5)  # diameter, deep, axis height  # verify
-PIN = 2.1
+BODY = (14.4, 9.0, 11.0)  # long, wide, tall
+OPENING = (6.5, 9.5, 6.5)  # diameter, deep, axis height  # verify, axis height
+PIN = 2.0
+FRONT = -6.955  # 13.70 in front of lead 1
 LEGS = {1: (6.745, 0.509), 2: (0.751, 0.509), 3: (3.748, -4.495)}  # lead: x, y
 LEG = (0.6, 2.4)  # thick, wide (blades across X)  # verify
 BELOW = 3.0
@@ -38,8 +39,8 @@ def _along_x(x, y, z, r, length):
 def barrel_jack_dc21_shape():
     length, width, height = BODY
     diameter, deep, axis_z = OPENING
-    x0 = -length / 2.0
-    body = box(0, 0, height / 2.0, length, width, height) - _along_x(
+    x0 = FRONT
+    body = box(x0 + length / 2.0, 0, height / 2.0, length, width, height) - _along_x(
         x0 + deep / 2.0 - 0.05, 0, axis_z, diameter / 2.0, deep + 0.1
     )
     pin = _along_x(x0 + deep / 2.0 + 1.0, 0, axis_z, PIN / 2.0, deep - 2.0)

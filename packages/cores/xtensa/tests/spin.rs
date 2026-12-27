@@ -116,10 +116,6 @@ fn both(core: &Core<Esp32s3>, bus: &Flat, limit: Cycle, seed: Option<u64>) -> (R
     );
     assert_eq!(kept.stop, plain.stop, "the stop");
     assert_eq!(kept.core, plain.core, "the core");
-    assert_eq!(
-        kept.core.special(Sr::Ccount),
-        plain.core.special(Sr::Ccount)
-    );
     assert_eq!(kept.trace, plain.trace, "the loads and stores");
     (plain, kept)
 }

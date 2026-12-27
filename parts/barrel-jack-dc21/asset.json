@@ -2,13 +2,13 @@
   "part": "barrel-jack-dc21",
   "source": {
     "script": "model.py",
-    "sha256": "a33b5a4d0daa6534d5a47ea301fc641512a673f9f3d678353ec15d59295e4204",
-    "bytes": 2265
+    "sha256": "53f4eabc2c5c6a13c2d269fd05b75296746f628da784bd3675cc195632605414",
+    "bytes": 2263
   },
   "files": {
     "barrel-jack-dc21.glb": {
-      "sha256": "4f92b818f3506baa4aa3b4af8fd4ae2a425ec321b3fe1a71ffc8715b8a4dd668",
-      "bytes": 14216
+      "sha256": "84bedf5614e4435c6adb420cdf9a9c2e95c8b373a19e64c1e2178d71658d1fb6",
+      "bytes": 14228
     },
     "barrel-jack-dc21.anchors.json": {
       "sha256": "3ee58b677beb37df4a3030a6997b7db191859b813501162c91beef78e20910c0",
@@ -16,8 +16,8 @@
     }
   },
   "box": {
-    "min": [-6.75, -5.695, -3],
-    "max": [7.045, 4.5, 11]
+    "min": [-6.955, -5.695, -3],
+    "max": [7.445, 4.5, 11]
   },
   "kept_nodes": ["lead-1", "lead-2", "lead-3"],
   "draw_calls": 5,

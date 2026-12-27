@@ -56,7 +56,7 @@ void loop() {
     last_count = count;
     last_btn = btn;
     Serial.print("count=");
-    Serial.print(count);
+    Serial.print(count); // count / 2 on a board that gives two counts a click
     Serial.print(" btn=");
     Serial.println(btn);
   }

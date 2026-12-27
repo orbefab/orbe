@@ -282,6 +282,14 @@ fn alarm_flags_and_alarm_search_select_only_flagged_sensor() {
     assert!(matches!(dev_a.next_slot(), Slot::Read(_)));
     assert_eq!(dev_b.next_slot(), Slot::Ignore);
 
+    // Match ROM [55h] of dev_a's address: dev_b leaves at the first bit of the serial.
+    assert!(dev_b.reset(&mut cx, at));
+    at = Time::from_ps(at.as_ps() + 500 * US);
+    write_byte(&mut dev_b, &mut cx, &mut at, 0x55);
+    write_byte(&mut dev_b, &mut cx, &mut at, 0x28);
+    dev_b.write_bit(&mut cx, at, true);
+    assert_eq!(dev_b.next_slot(), Slot::Ignore);
+
     // Negative low-alarm check: TL = -5 C (0xFB), world = -10.5 C -> temp_int = -11 <= -5.
     let mut cx_cold = world_temp(-10.5);
     write_scratchpad(&mut dev_b, &mut cx_cold, &mut at, 40, (-5i8) as u8, 0x1F);
@@ -353,7 +361,8 @@ fn eeprom_copy_and_recall_survive_power_loss_while_temperature_resets() {
     write_byte(&mut dev, &mut cx, &mut at, 0xCC);
     write_byte(&mut dev, &mut cx, &mut at, 0x44);
     dev.supply_released();
-    assert_eq!(dev.draw(), Draw::NONE);
+    assert_eq!(dev.released_draw(), Draw::NONE);
+    assert_eq!(dev.draw().amps, STANDBY_CURRENT_A);
     assert_eq!(
         dev.run_until(&mut cx, Time::from_ps(at.as_ps() + 2 * CONV_TIME_PS[3])),
         None,

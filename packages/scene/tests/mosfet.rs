@@ -137,14 +137,6 @@ fn switches_on(drive: Drive, load: Load) {
         results.diagnostics()
     );
     assert!(
-        results
-            .diagnostics()
-            .iter()
-            .all(|d| d.code() != "mosfet.body_diode"),
-        "{label}: unexpected body diode warning: {:?}",
-        results.diagnostics()
-    );
-    assert!(
         stats.landings <= MOST_STEPS,
         "{label}: {} steps, bound {MOST_STEPS}",
         stats.landings
@@ -163,7 +155,8 @@ fn switches_on(drive: Drive, load: Load) {
         Load::Led => (0.0125, 0.0130),
         Load::Ohms("100") => (0.0465, 0.0475),
         Load::Ohms("10") => (0.43, 0.445),
-        Load::Ohms(_) => (1.1, 1.25),
+        // The USB port holds 1 A, and the board takes the rest.
+        Load::Ohms(_) => (0.95, 0.98),
     };
     assert!(
         (wanted.0..=wanted.1).contains(&id),
@@ -180,14 +173,22 @@ fn every_gate_drive_switches_every_load_within_the_step_bound() {
     }
 }
 
-/// Every catalog MOSFET carries its datasheet `body_diode_forward_voltage`: reverse-biasing an off
-/// device warns `mosfet.body_diode` with its threshold, while a normally wired P-channel high-side
-/// switch (`pmos-irf9540n-to220`) stays quiet.
+/// Every catalog MOSFET conducts backwards through its body diode at its datasheet's forward
+/// voltage while it is off, and a normally wired P-channel high-side switch
+/// (`pmos-irf9540n-to220`) stays quiet.
 #[test]
-fn catalog_mosfets_warn_when_reverse_biased_and_stay_quiet_in_normal_switching() {
+fn catalog_mosfets_conduct_through_their_body_diodes_and_stay_quiet_in_normal_switching() {
     let cases = [
         ("nmos-bss138-sot23", "nmos", "S", "G", "D", 0.8),
         ("nmos-irf520-to220", "nmos", "source", "gate", "drain", 0.67),
+        (
+            "nmos-irlz44n-to220",
+            "nmos",
+            "source",
+            "gate",
+            "drain",
+            0.86,
+        ),
         ("pmos-fdn340p-sot23", "pmos", "D", "G", "S", 0.7),
         (
             "pmos-irf9540n-to220",
@@ -200,7 +201,7 @@ fn catalog_mosfets_warn_when_reverse_biased_and_stay_quiet_in_normal_switching()
     ];
     for (part_id, channel, high_pin, gate_pin, low_pin, vf) in cases {
         let off_gate_net = if channel == "nmos" {
-            "psu.center"
+            "r1.b"
         } else {
             "psu.sleeve"
         };
@@ -209,10 +210,12 @@ fn catalog_mosfets_warn_when_reverse_biased_and_stay_quiet_in_normal_switching()
               "format": 1,
               "parts": {{
                 "psu": {{ "type": "barrel-jack-dc21", "voltage": "5" }},
-                "m1": {{ "type": "{part_id}" }}
+                "m1": {{ "type": "{part_id}" }},
+                "r1": {{ "type": "resistor-axial", "resistance": "1k" }}
               }},
               "wires": [
-                ["psu.center", "m1.{high_pin}"],
+                ["psu.center", "r1.a"],
+                ["r1.b", "m1.{high_pin}"],
                 ["psu.sleeve", "m1.{low_pin}"],
                 ["{off_gate_net}", "m1.{gate_pin}"]
               ],
@@ -227,16 +230,11 @@ fn catalog_mosfets_warn_when_reverse_biased_and_stay_quiet_in_normal_switching()
         json["analysis"] = serde_json::json!({ "op": {} });
         let parsed = orbe_engine::netlist::parse(json.to_string().as_bytes()).unwrap();
         let results = orbe_engine::simulate(&parsed);
-        let found: Vec<_> = results
-            .diagnostics()
-            .iter()
-            .filter(|d| d.code() == "mosfet.body_diode")
-            .collect();
-        assert_eq!(found.len(), 1, "{part_id}: {:?}", results.diagnostics());
-        let doc = serde_json::to_value(found[0]).unwrap();
-        assert_eq!(doc["refs"], serde_json::json!(["#m1"]));
-        assert_eq!(doc["data"]["channel"], channel);
-        assert_eq!(doc["data"]["forward_voltage"], vf);
+        assert_eq!(results.diagnostics(), [], "{part_id}");
+        let op = results.observations().op().unwrap();
+        let read = |key: &str| op.values[&key.parse().unwrap()].get();
+        let across = 5.0 - read("#r1.v").abs();
+        assert!((across - vf).abs() < 0.01, "{part_id}: {across} V");
     }
 
     // Normal high-side PMOS switch (IRF9540N: source at 12 V, gate at 0 V, drain through 1k to GND).
@@ -268,4 +266,43 @@ fn catalog_mosfets_warn_when_reverse_biased_and_stay_quiet_in_normal_switching()
         [],
         "normal IRF9540N switch must stay quiet"
     );
+}
+
+/// A high-side switch whose gate falls through 47k and 100 nF charges 1000 uF within 10 ms. The
+/// pulse is over the P-channel part's continuous power, and inside the pulse curves of its sheet.
+#[test]
+fn a_soft_start_into_a_large_capacitor_is_inside_the_sheets_pulse_curves() {
+    for (id, volts, source, gate, drain) in [
+        ("pmos-fdn340p-sot23", "5", "S", "G", "D"),
+        ("pmos-irf9540n-to220", "12", "source", "gate", "drain"),
+    ] {
+        let scene = format!(
+            r#"{{
+              "format": 1,
+              "parts": {{
+                "psu": {{ "type": "barrel-jack-dc21", "voltage": "{volts}" }},
+                "m1": {{ "type": "{id}" }},
+                "rg": {{ "type": "resistor-axial", "resistance": "47k" }},
+                "cg": {{ "type": "capacitor-ceramic-disc", "capacitance": "100n", "initial": "0V" }},
+                "c1": {{ "type": "capacitor-electrolytic-radial", "capacitance": "1000u", "initial": "0V" }},
+                "rl": {{ "type": "resistor-axial", "resistance": "1k" }}
+              }},
+              "wires": [
+                ["psu.center", "m1.{source}"], ["psu.center", "cg.a"],
+                ["cg.b", "m1.{gate}"], ["m1.{gate}", "rg.a"], ["rg.b", "psu.sleeve"],
+                ["m1.{drain}", "c1.pos"], ["c1.pos", "rl.a"],
+                ["rl.b", "psu.sleeve"], ["c1.neg", "psu.sleeve"]
+              ],
+              "ground": "psu.sleeve"
+            }}"#
+        );
+        let project = common::project("nano-button");
+        let path = project.path().join("soft.jsonc");
+        fs::write(&path, scene).unwrap();
+        let netlist = orbe_scene::read(&Files::disk(), &path).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&netlist.json).unwrap();
+        json["analysis"]["transient"]["stop_ps"] = 50_000_000_000u64.into();
+        let parsed = orbe_engine::netlist::parse(json.to_string().as_bytes()).unwrap();
+        assert_eq!(orbe_engine::simulate(&parsed).diagnostics(), [], "{id}");
+    }
 }

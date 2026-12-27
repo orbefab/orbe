@@ -222,7 +222,7 @@ function enginesSuite(): PlaywrightTestConfig {
     [resolve("apps/viewer/dist/index.html"), "pnpm --filter @orbe/viewer-page build"],
     [resolve("apps/site/dist/client/index.html"), "scripts/site.sh"],
     [resolve(".scratch/wasm/pkg/worker.js"), "scripts/wasm.sh .scratch/wasm/pkg"],
-    [resolve(".scratch/wasm/registry/index.json"), "orbe registry build . .scratch/wasm/registry"],
+    [resolve(".scratch/wasm/registry/index.json"), "cargo run -p orbe-registry --bin registry . .scratch/wasm/registry"],
   ] as const) {
     if (!existsSync(path)) {
       console.error(`No ${path}. Run \`${how}\` first.`);
@@ -280,7 +280,7 @@ if (suite === "viewer" || suite === "block") {
   for (const [path, how] of [
     [resolve("apps/viewer/dist/index.html"), "pnpm --filter @orbe/viewer-page build"],
     [resolve(".scratch/wasm/pkg/worker.js"), "scripts/wasm.sh .scratch/wasm/pkg"],
-    [resolve(".scratch/wasm/registry/index.json"), "orbe registry build . .scratch/wasm/registry"],
+    [resolve(".scratch/wasm/registry/index.json"), "cargo run -p orbe-registry --bin registry . .scratch/wasm/registry"],
   ] as const) {
     if (!existsSync(path)) {
       const script = suite === "viewer" ? "scripts/check-viewer-e2e.sh" : "scripts/check-block.sh";

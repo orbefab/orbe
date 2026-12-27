@@ -19,7 +19,7 @@
 //!   counter even while busy; `RS = 1` returns the byte at the current DDRAM or CGRAM address and
 //!   advances the address counter when the read ends, on the second `E` falling edge in 4-bit
 //!   mode and on the first in 8-bit mode.
-//! - With `DB0..DB3` not wired, as on a PCF8574 backpack, any operation in 8-bit mode other than
+//! - With `DB0..DB3` not wired, as on a PCF8574 backpack, any write in 8-bit mode other than
 //!   Function Set warns `bus_width` and is dropped. Requesting one line of the 5×10 font (`N = 0`,
 //!   `F = 1`) warns `font` and keeps 5×8. With two lines `F` is don't care (Table 8, p. 29).
 //! - With `B = 1` the character at the cursor switches between all its dots and itself every
@@ -274,12 +274,8 @@ impl Controller {
     }
 
     /// `E` rose at `at` with `R/W` high: a read starts, or its second nibble does.
-    pub fn read_rise(&mut self, cx: &mut Cx, at: Time, rs: bool) {
-        if !self.four_bit && !self.low_lines {
-            cx.broke(BUS_WIDTH, at);
-            self.read_cycle = None;
-            return;
-        }
+    /// In 8-bit mode the whole byte is on the bus at once, and a backpack reads its high half.
+    pub fn read_rise(&mut self, at: Time, rs: bool) {
         if self.four_bit
             && let Some(cycle) = self.read_cycle
             && cycle.low_nibble
@@ -326,7 +322,6 @@ impl Controller {
     /// `E` fell at `at`, with `RS`, `R/W` and `DB7..DB0` as they stood before it.
     pub fn e_fall(&mut self, cx: &mut Cx, at: Time, rs: bool, rw: bool, bus: u8) {
         if rw {
-            // A read in 8-bit mode on a backpack already reported `bus_width` on `E` rising.
             // Clearing the PCF8574's power-on 0xFF latch (`RW = 1`, `E = 1`) on the first I2C
             // write has no active read cycle and is not a bus operation.
             if let Some(mut cycle) = self.read_cycle {

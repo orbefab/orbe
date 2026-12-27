@@ -58,6 +58,9 @@ pub(crate) struct Host<M> {
     /// What its supply draws for the lines it holds as records, as [`Host::settle_held`] set
     /// it. `None` on a chip that draws for no held line.
     held: Option<Held>,
+    /// The share of the time up to the chip's next stop that `SCL` and `SDA` of its I2C bus of
+    /// records would be low on their edges, as [`crate::active::Actives::land`] set it.
+    lows: [f64; 2],
     /// A spare copy of the chip, which [`Host::settle_held`] runs ahead, kept so each look reuses
     /// its buffers. It holds nothing of the run, so a copy of the host does not copy it.
     peek: Option<Box<M>>,
@@ -109,6 +112,7 @@ impl<M: Clone> Clone for Host<M> {
             load: self.load,
             changes: self.changes.clone(),
             held: self.held,
+            lows: self.lows,
             peek: None,
         }
     }
@@ -128,6 +132,7 @@ impl<M: Clone> Clone for Host<M> {
         self.load = source.load;
         self.changes.clone_from(&source.changes);
         self.held = source.held;
+        self.lows = source.lows;
     }
 }
 
@@ -148,9 +153,12 @@ impl<M: orbe_mcu::Mcu> Host<M> {
                 load,
                 changes,
                 held,
+                lows,
                 peek: _,
             } = host;
-            orbe_mcu::digest(&(nets, pins, records, made, aired, ramp, load, changes, held))
+            orbe_mcu::digest(&(
+                nets, pins, records, made, aired, ramp, load, changes, held, lows,
+            ))
         };
         self.mcu.same_run(&other.mcu) && rest(self) == rest(other)
     }
@@ -419,7 +427,7 @@ impl Pads<'_> {
         Watch {
             rise: against(threshold.rise()),
             fall: against(threshold.fall()),
-            gate: Some(powered),
+            gate: Some(vec![powered]),
             guaranteed: Guaranteed::of(threshold, net, |low, high| (against(high), against(low))),
         }
     }
@@ -453,6 +461,7 @@ where
         load,
         changes: Vec::new(),
         held: None,
+        lows: [0.0; 2],
         peek: None,
     };
     Chip {
@@ -607,6 +616,23 @@ impl Mcu {
         each!(self, host => host.settle_held(at, until))
     }
 
+    #[inline]
+    pub(crate) fn lows(&self) -> [f64; 2] {
+        each!(self, host => host.lows)
+    }
+
+    pub(crate) fn set_lows(&mut self, lows: [f64; 2]) {
+        each!(self, host => host.lows = lows)
+    }
+
+    pub(crate) fn i2c_open(&self) -> bool {
+        each!(self, host => host.mcu.i2c_open())
+    }
+
+    pub(crate) fn i2c_lows(&self, from: Time, to: Time) -> [f64; 2] {
+        each!(self, host => host.mcu.i2c_lows(from, to))
+    }
+
     /// Ramps its supply's conductance over `ps` picoseconds at each change of its load from
     /// now on. Set once, when its chip is built.
     pub(crate) fn ramp_load(&mut self, ps: u64) {
@@ -660,6 +686,10 @@ impl Mcu {
 
     pub(crate) fn read(&self, output: usize) -> Option<Time> {
         each!(self, host => host.mcu.read(output))
+    }
+
+    pub(crate) fn reads_asked(&mut self, outputs: &[usize]) {
+        each!(self, host => host.mcu.reads_asked(outputs))
     }
 
     /// Whether it has a radio, which makes it a station on the air.

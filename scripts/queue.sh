@@ -8,9 +8,12 @@
 #
 #   (default)  Compile, clippy, or run a test suite, such as `cargo build -p orbe` or
 #              `cargo nextest run -p orbe-scene`. Two run at once, each in a build slot with
-#              four cores of its own. The command and every process it starts run only on
-#              those cores, whatever thread counts they set. Each gets CARGO_BUILD_JOBS=4 and
-#              NEXTEST_TEST_THREADS=4 unless already set. `--build` names this class too.
+#              cores of its own, four unless this computer sets another number. The command and
+#              every process it starts run only on those cores, whatever thread counts they set.
+#              Each gets CARGO_BUILD_JOBS and NEXTEST_TEST_THREADS of as many unless already set.
+#              Where this computer sets a memory limit, a build that goes over it ends, and this
+#              script says so and exits 137. scripts/check-lock.sh says how to set both.
+#              `--build` names this class too.
 #   --light    Run something already built: `orbe run`, `orbe test`, `orbe-run` or a dev server.
 #              It runs beside builds and other light jobs, runs on every core, and gets a free
 #              ORBE_VIEWER_PORT unless one is set.
@@ -98,4 +101,7 @@ if [[ $class == light && -z ${ORBE_VIEWER_PORT:-} ]] && command -v node >/dev/nu
 fi
 cd "$caller"
 
+# Bash goes on after Ctrl-C when the command handled it, unless a trap is set.
+trap - INT
+check_lock_limited "scripts/queue.sh" "$@"
 exec -- "$@"

@@ -308,10 +308,4 @@ fn random_limit_splits_equal_one_run() {
         assert_eq!(stop, Stop::Limit, "seed {seed}");
         assert_eq!(split, whole, "seed {seed}");
     }
-    println!(
-        "split: 20 seeds equal one run to cycle {}, with {} timer and {} edge wakes",
-        end.0,
-        whole.a(9),
-        whole.a(7)
-    );
 }

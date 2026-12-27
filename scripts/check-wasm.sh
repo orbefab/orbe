@@ -2,7 +2,7 @@
 # Checks the orbe-wasm package. It builds the package with scripts/wasm.sh, builds it again with a
 # fresh target directory and requires the same bytes, checks package.json and the .d.ts surface,
 # and rejects a package that holds a host path. Then it builds this repo's registry with
-# `orbe registry build` and runs packages/wasm/tests/worker.mjs, which opens each Block in the
+# `orbe-registry`'s tool and runs packages/wasm/tests/worker.mjs, which opens each Block in the
 # package's worker.js in a node worker thread, plays it and presses it, and times one simulated
 # second of nano-button-led.
 #
@@ -288,7 +288,7 @@ echo "check-wasm: a replacement home is not a leak"
 # after another, so together they take little longer than one.
 CARGO_TARGET_DIR=$scratch/target "$repo/scripts/wasm.sh" "$scratch/again" >"$scratch/again.log" 2>&1 &
 again=$!
-cargo build -p orbe --locked >"$scratch/orbe.log" 2>&1 &
+cargo build -p orbe-registry --locked >"$scratch/orbe.log" 2>&1 &
 orbe=$!
 # A build that fails leaves no other one running, and prints its log.
 trap 'kill "$again" "$orbe" 2>/dev/null || true' EXIT
@@ -327,6 +327,6 @@ done
 
 target=$(cargo metadata --format-version 1 --no-deps |
   sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-"$target/debug/orbe" registry build . "$scratch/registry" >/dev/null
+"$target/debug/registry" . "$scratch/registry" >/dev/null
 node packages/wasm/tests/worker.mjs "$scratch/pkg" "$scratch/registry"
 [[ -n $keep ]] || rm -rf "$scratch"

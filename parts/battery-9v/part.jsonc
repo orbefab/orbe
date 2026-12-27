@@ -7,7 +7,7 @@
 {
   "format": 5,
   "part": "battery-9v",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "9 V alkaline battery, PP3 (Energizer 522)",
   "summary": "9 V PP3 alkaline battery (ANSI 1604A / 6LR61) with snap clip and 2-pin lead. Models 9.0 V EMF, 1.7 Ω 1 kHz impedance and 50 mA characterized load.",
   "tags": ["battery", "9v", "9 volt", "pp3", "6lr61", "power", "supply", "cell", "alkaline"],
@@ -24,7 +24,8 @@
     "datasheet": "Energizer 522 Product Datasheet (Form No. 522GL1019)",
   },
   "buy": [
-    { "seller": "Rapid Electronics", "url": "https://www.rapidonline.com/energizer-e300127700-638401-alkali-manganese-9v-battery-59-1125", "checked": "2026-12-17" }
+    { "seller": "Rapid Electronics (battery only)", "url": "https://www.rapidonline.com/energizer-e300127700-638401-alkali-manganese-9v-battery-59-1125", "checked": "2026-12-17" },
+    { "seller": "SparkFun (the snap clip with its lead, needed too)", "url": "https://www.sparkfun.com/9v-snap-connector.html", "checked": "2026-12-26" }
   ],
   "uses": {
     "battery-9v-cell": "0.1.0",

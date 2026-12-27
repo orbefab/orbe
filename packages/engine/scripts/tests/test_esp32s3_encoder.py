@@ -2,7 +2,7 @@
 
 import json
 
-from esp32s3_encoder import EXAMPLE, READY, US_PS, check_console, check_diagnostics, check_manifest, closings, lines
+from esp32s3_encoder import EXAMPLE, READY, US_PS, check_console, closings, lines
 
 
 def expect(name: str, ok: bool) -> None:
@@ -22,7 +22,7 @@ def serial_of(timed: list[tuple[int, str]]) -> str:
     return "t_ps,part,usart,byte\n" + rows
 
 
-def test_edges_polls_and_manifest() -> None:
+def test_edges_and_polls() -> None:
 
     def switch(name: str, closed: list[int]) -> dict:
         events = [e for t in closed for e in ({"t_ps": t, "state": "closed"}, {"t_ps": t + 9 * US_PS, "state": "open"})]
@@ -90,23 +90,7 @@ def test_edges_polls_and_manifest() -> None:
             )
         ),
     )
-    expect("an error fails", raises(lambda: check_diagnostics([{"code": "chip.clock", "severity": "error"}])))
-    expect(
-        "a warning passes",
-        not raises(lambda: check_diagnostics([{"code": "chip.unmodeled_register", "severity": "warning"}])),
-    )
     other = serial_of(timed).replace("USB_SERIAL_JTAG", "USART0", 1)
     expect("another port fails", raises(lambda: lines(other)))
-    part = {
-        "kind": "esp32s3",
-        "rom": {"sha256": "r", "bytes": 1},
-        "firmware": {"flash": [{"offset": 8, "sha256": "f", "bytes": 2}]},
-    }
-    listed = {
-        "blobs": [{"role": "rom", "sha256": "r", "bytes": 1}, {"role": "flash", "sha256": "f", "bytes": 2, "offset": 8}]
-    }
-    expect("the manifest passes", not raises(lambda: check_manifest(listed, {"parts": [part]})))
-    unplaced = {"blobs": [listed["blobs"][0], {**listed["blobs"][1], "offset": None}]}
-    expect("a region without its offset fails", raises(lambda: check_manifest(unplaced, {"parts": [part]})))
     committed = closings(json.loads((EXAMPLE / "netlist.json").read_text()))
     expect("the committed contacts close seven times", len(committed) == 7)

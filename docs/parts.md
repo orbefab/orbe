@@ -14,7 +14,7 @@ A file for a newer orbe may hold a key or an engine model yours does not know. o
 
 Three things can still change what a test says about your part in a 1.x. A fix to an engine model that was wrong against the datasheet can move a reading. A new check can warn about something no check saw before. A catalog part can get a corrected value, which reaches you only when you update that part. A new major version may change anything (see [decisions.md](decisions.md#catalog-versions-dec-16-2026)).
 
-A version whose value was wrong gets a notice, one sentence that says what was wrong. `orbe add`, `orbe outdated`, `orbe update` and `orbe part` print it for the parts in `parts/` and the parts inside those. A copy you made with `orbe part copy` is yours, so orbe never updates it and prints no notice on it. Keep the part it came from in `parts/`, and `orbe outdated` prints the notice there. Then make the same change in your copy.
+A version whose value was wrong gets a notice, one sentence that says what was wrong. `orbe add`, `orbe update` and `orbe part` print it for the parts in `parts/` and the parts inside those. A copy you made with `orbe part copy` is yours, so orbe never updates it and prints no notice on it. Keep the part it came from in `parts/`, and `orbe update --diff` prints the notice there. Then make the same change in your copy.
 
 ## The files
 
@@ -34,7 +34,7 @@ A part needs the last two when its `pins` give lead numbers. A part whose pins a
 
 - The GLB is in metres. `part.jsonc` and the anchors are in mm.
 - The GLB's scene has one root node. That node carries glTF's -90 degree turn about X and nothing else, with no mesh, no move and no scale. As a quaternion the turn is `[-0.7071068, 0, 0, 0.7071068]`, or the same four numbers with the other sign. Everything drawn sits under it, with Z up. The bottom of the part's body is at z = 0, and its leads go below that.
-- A piece that moves, such as a knob, is a node of its own with its own name. Other nodes need no names.
+- A piece that moves, such as a knob, is a node of its own with its own name. So is a milky piece that LEDs shine through, such as a lampshade, and `"view": { "diffuse": [{ "node": "shade", "spread": 10 }] }` in `part.jsonc` makes it glow with their light, which runs about `spread` mm along it. Other nodes need no names.
 
 The anchors file is a list with one entry a lead.
 
@@ -54,7 +54,7 @@ The anchors file is a list with one entry a lead.
 
 orbe seats legs in holes and draws wires from this file, and never from the GLB. So a lead can look right and sit in the wrong place.
 
-`orbe lint` names what is wrong in these files.
+`orbe check` names what is wrong in these files.
 
 - The 3D model or the anchors file is not there, and `pins` gives a lead number.
 - The 3D model is there and cannot be drawn. It says so for any part, a module whose pins all name pins of the parts inside it among them.
