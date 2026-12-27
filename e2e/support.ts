@@ -458,6 +458,7 @@ const NETWORK_WAIT_MS = 150_000;
 
 /** A Wi-Fi Block: the sketch prints the address DHCP gave it, then what it did on the network. */
 async function showNetwork(page: Page, block: RepoBlock, shotName: string | null): Promise<void> {
+  await openCard(page, "serial");
   const strip = page.locator(SERIAL);
   await expect(strip, `${block.id} lease`).toContainText("192.168.1.100", { timeout: NETWORK_WAIT_MS });
   await expect(strip, `${block.id} network`).toContainText(NETWORK_DONE, { timeout: NETWORK_WAIT_MS });

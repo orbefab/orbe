@@ -1,5 +1,5 @@
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, headedSession, orbeJson, shot, test, twoFrames, waitState, type OrbeEnvelope } from "../../../e2e/support";
+import { collectLogs, expect, headedSession, orbeJson, shot, startCards, test, twoFrames, waitState, type OrbeEnvelope } from "../../../e2e/support";
 
 // blocks/knob-dial: a Guition JC3636K718 whose sketch moves its value by 5 each detent, from 0 to
 // 100, prints `value=<n> mode=<warm|cool>` on each change, and switches the mode on a tap. The
@@ -205,6 +205,7 @@ test.describe("dial", () => {
     delete env.ORBE_VIEWER_DIR;
     // Touch too, so one page takes both the mouse and a finger.
     context = await browser.newContext({ viewport: VIEW, hasTouch: true });
+    await startCards(context, ["serial"]);
     page = await context.newPage();
     logs = collectLogs(page, "all");
     page.on("websocket", (socket) =>

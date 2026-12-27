@@ -2,7 +2,7 @@
 // watching must not miss.
 
 import { Pause, Play } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { isBoardButton } from "./controls";
 import { Figures } from "./figures";
 import type { BuiltInstance, Command, FrameMessage, FrameState, Ref, SceneMessage } from "./protocol";
@@ -38,10 +38,11 @@ export function holdsOf(scene: SceneMessage): readonly Ref[] {
 /** `t_ps` in seconds, to the microsecond. */
 const seconds = (t_ps: number) => `${(t_ps / 1e12).toFixed(6)} s`;
 
-/** The latest frame. Each piece here reads frames itself, so a frame redraws only them. */
+/** The latest frame. Each piece here reads frames itself, so a frame redraws only them. The
+ * first one is there before the first paint, so Play never moves the bar as it comes in. */
 function useFrameNow(source: SessionSource): FrameMessage | null {
   const [frame, setFrame] = useState<FrameMessage | null>(null);
-  useEffect(
+  useLayoutEffect(
     () =>
       source.subscribe((message) => {
         if (message.type === "frame") setFrame(message);
@@ -66,7 +67,7 @@ export function Project({ name }: { name: string | undefined }) {
  * moves under the pointer. A screen reader reads the same from {@link PlayControls}. */
 export function Clock({ source }: { source: SessionSource }) {
   const [now, setNow] = useState<{ readonly state: FrameState; readonly t_ps: number; readonly speed: string | null } | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const meter = new SpeedMeter();
     return source.subscribe((message) => {
       if (message.type === "frame") setNow({ state: message.state, t_ps: message.t_ps, speed: meter.read(message.state, message.t_ps, performance.now()) });

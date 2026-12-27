@@ -248,7 +248,7 @@ test.describe("live session", () => {
     expect(await textOf(page, "time")).toBe("t = 0.000000 s");
     // Its button is all there is to change.
     await openInputs(page);
-    await expect(page.getByTestId("input")).toHaveText(["ButtonPress"]);
+    await expect(page.getByTestId("input")).toHaveText(["ButtonHold to press"]);
     await page.getByTestId("chip-inputs").click();
     await expect(page.getByTestId("input")).toHaveCount(0);
     await shot(page, "headed-opened");
