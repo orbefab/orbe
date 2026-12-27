@@ -1765,6 +1765,23 @@ fn a_stock_temp_sketch_reads_ambient_and_default_temperature_across_ranges() {
     run(&mut live, dir.path(), "expect no diagnostics");
 }
 
+/// `delayMicroseconds(10)` waits for ten counts of the core's 1 MHz clock and so can end under 10 us.
+/// The sensor answers each such trigger, and still ignores one of 2 us and says so.
+#[test]
+fn an_hc_sr04_answers_the_usual_trigger_and_not_one_of_2_us() {
+    play(
+        "esp32s3-stock-sonar",
+        &[
+            r#"step --until serial contains " of 20" --timeout 500ms"#,
+            r#"expect serial contains "10 us: 20 of 20""#,
+            "expect no diagnostics",
+            r#"step --until serial contains " cm" --timeout 200ms"#,
+            r#"expect serial contains "2 us: 0.0 cm""#,
+            "expect warning chip.protocol trigger_width @us",
+        ],
+    );
+}
+
 /// Replaces the 5 V host source of the DevKitC-1's USB cable in a temporary test project with a
 /// step waveform that drops 5 V to 0 V at `drop_ps` and restores it to 5 V at `restore_ps`.
 fn schedule_devkit_usb_brownout(project_dir: &Path, drop_ps: u64, restore_ps: u64) {
