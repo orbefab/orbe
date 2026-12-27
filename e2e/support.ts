@@ -227,18 +227,22 @@ export function canvasColours(page: Page, points: readonly { x: number; y: numbe
   );
 }
 
-/** Hides the floor, and gives points of the canvas where no mesh is, only the colour the floor
- * fades into, from a grid over its top third. */
+/** Hides the floor, and gives points of the canvas that show only the colour the floor fades into,
+ * from a grid over its top third. No part is within 140 px of one, so no LED's halo reaches it. */
 export function skyPoints(page: Page): Promise<{ x: number; y: number }[]> {
   return page.evaluate(() => {
     const { scene, camera, raycaster, size } = window.orbeViewer.get();
     const floor = scene.getObjectByName("stage-mat");
     floor.visible = false;
     const sky = [];
+    const clear = (x: number, y: number) => {
+      raycaster.setFromCamera({ x: (x / size.width) * 2 - 1, y: -(y / size.height) * 2 + 1 }, camera);
+      return raycaster.intersectObjects(scene.children, true).every(({ object }) => object === floor);
+    };
+    const around = [-140, -70, 0, 70, 140];
     for (let y = 4; y < size.height / 3; y += 24) {
       for (let x = 4; x < size.width; x += 48) {
-        raycaster.setFromCamera({ x: (x / size.width) * 2 - 1, y: -(y / size.height) * 2 + 1 }, camera);
-        if (raycaster.intersectObjects(scene.children, true).every(({ object }) => object === floor)) sky.push({ x, y });
+        if (around.every((dx) => around.every((dy) => clear(x + dx, y + dy)))) sky.push({ x, y });
       }
     }
     return sky;

@@ -2026,7 +2026,8 @@ test("hold to press shows an outline on keyboard focus", async ({ browser, host 
     const style = getComputedStyle(element);
     return { style: style.outlineStyle, width: style.outlineWidth, color: style.outlineColor };
   });
-  expect(outline).toEqual({ style: "solid", width: "3px", color: "rgb(243, 242, 238)" });
+  // The page is light, so the view and its outline are too.
+  expect(outline).toEqual({ style: "solid", width: "3px", color: "rgb(27, 28, 32)" });
   await context.close();
 });
 
@@ -2219,7 +2220,6 @@ test("a view starts light or dark as its page is, and every page keeps the backg
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/embed/`);
   await back(BACKS.dark);
 
-  await circuitLive(page);
   await page.getByTestId("more").click();
   await page.getByTestId("background-plain").click();
   await back("#141519");

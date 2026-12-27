@@ -1,7 +1,8 @@
 // The shade where things touch. The build's heights, seen from straight above, say how much of the
 // sky the things around a point hide, so a part sits on its board and a board on its desk. The
-// picture of the heights is drawn once for a scene, without what moves in it, and each surface reads
-// it twice, so it is cheap without a graphics card too, where shading the whole screen is not.
+// picture of the heights is drawn and blurred once for a scene, without what moves in it, and each
+// surface reads it twice, so it is cheap without a graphics card too, where shading the whole screen
+// is not.
 import {
   type Camera,
   Color,
@@ -17,29 +18,50 @@ import {
   type WebGLRenderer,
   WebGLRenderTarget,
 } from "three";
+import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import type { Box } from "./camera-frame";
 
 /** The render layer of what casts shade. */
 export const SHADE_LAYER = 14;
 const MARGIN_MM = 30;
+/** The blurred picture is this many pixels wide. */
+const SOFT_PX = 256;
 
 export class Shade {
   /** `uShadeAt` is the least x and z of the picture, one over its size, and how many times its
    * pixels halve to be 1 mm. `uShadeRise` is the height that reads 0 and one over the mm that read
    * 1. */
-  readonly uniforms = { uHeights: { value: null as unknown }, uShadeAt: { value: new Vector4() }, uShadeRise: { value: new Vector3() } };
+  readonly uniforms = { uHeights: { value: null as unknown }, uSoft: { value: null as unknown }, uShadeAt: { value: new Vector4() }, uShadeRise: { value: new Vector3() } };
   private readonly camera = new OrthographicCamera();
   private readonly target: WebGLRenderTarget;
+  private readonly soft = new WebGLRenderTarget(SOFT_PX, SOFT_PX, { type: HalfFloatType, depthBuffer: false });
   /** Height and height squared, whose averages say how the heights spread around a point. */
   private readonly heights = new ShaderMaterial({
     uniforms: { uShadeRise: this.uniforms.uShadeRise },
     vertexShader: "varying float vY; void main() { vec4 at = modelMatrix * vec4(position, 1.0); vY = at.y; gl_Position = projectionMatrix * viewMatrix * at; }",
     fragmentShader: "uniform vec3 uShadeRise; varying float vY; void main() { float h = (vY - uShadeRise.x) * uShadeRise.y; gl_FragColor = vec4(h, h * h, 0.0, 1.0); }",
   });
+  /** Averages the heights by a smooth bell, about 9 mm around in red and green, and 1.6 mm in blue
+   * and alpha. A bell cut short, or the mipmaps alone, show their pixels as teeth in the shade. */
+  private readonly blur = new FullScreenQuad(
+    new ShaderMaterial({
+      uniforms: this.uniforms,
+      vertexShader: "varying vec2 vAt; void main() { vAt = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+      fragmentShader: `uniform sampler2D uHeights; uniform vec4 uShadeAt; varying vec2 vAt;
+vec2 bell(float mm) {
+  vec3 sum = vec3(0.0);
+  for (float x = -4.0; x < 4.5; x++) for (float y = -4.0; y < 4.5; y++)
+    sum += exp(-0.36 * (x * x + y * y)) * vec3(textureLod(uHeights, vAt + vec2(x, y) * mm * uShadeAt.z, uShadeAt.w + log2(mm)).rg, 1.0);
+  return sum.xy / sum.z;
+}
+void main() { gl_FragColor = vec4(bell(3.75), bell(0.7)); }`,
+    }),
+  );
 
   constructor(private readonly px: number) {
     this.target = new WebGLRenderTarget(px, px, { format: RGFormat, type: HalfFloatType, minFilter: LinearMipmapNearestFilter, generateMipmaps: true });
     this.uniforms.uHeights.value = this.target.texture;
+    this.uniforms.uSoft.value = this.soft.texture;
     this.camera.layers.set(SHADE_LAYER);
   }
 
@@ -64,6 +86,8 @@ export class Shade {
     gl.setRenderTarget(this.target);
     gl.clear();
     gl.render(scene, this.camera as Camera);
+    gl.setRenderTarget(this.soft);
+    this.blur.render(gl);
     gl.setRenderTarget(kept.target);
     gl.setClearColor(kept.colour, kept.alpha);
     scene.overrideMaterial = null;
@@ -72,15 +96,19 @@ export class Shade {
 
   dispose(): void {
     this.target.dispose();
+    this.soft.dispose();
     this.heights.dispose();
+    this.blur.material.dispose();
+    this.blur.dispose();
   }
 }
 
 const GLSL = `
-uniform sampler2D uHeights; uniform vec4 uShadeAt; uniform vec3 uShadeRise; varying vec3 vShadeAt;
-// How much of what lies within about mm of here stands above here, 0 to 1.
-float hidden(vec3 n, float mm) {
-  vec2 m = textureLod(uHeights, (vShadeAt.xz + n.xz * mm * 0.6 - uShadeAt.xy) * uShadeAt.z, uShadeAt.w + log2(mm)).rg;
+uniform sampler2D uSoft; uniform vec4 uShadeAt; uniform vec3 uShadeRise; varying vec3 vShadeAt;
+vec4 beside(vec3 n, float mm) { return texture2D(uSoft, (vShadeAt.xz + n.xz * mm * 0.6 - uShadeAt.xy) * uShadeAt.z); }
+// How much of what lies within about mm of here stands above here, 0 to 1. Within it, m is the mean
+// height and the mean of its square.
+float hidden(vec2 m, float mm) {
   float y = (vShadeAt.y - uShadeRise.x) * uShadeRise.y;
   float s = sqrt(max(m.y - m.x * m.x, 1e-6)); float z = (m.x - y) / s;
   float over = s * 0.3989 * exp(-0.5 * z * z) + (m.x - y) / (1.0 + exp(-1.7 * z));
@@ -108,7 +136,7 @@ export function shaded(material: Material, shade: Shade, floor = { pars: "", col
       .replace(
         "#include <aomap_fragment>",
         `vec3 up = inverseTransformDirection(normal, viewMatrix);
-        float open = (1.0 - 0.75 * hidden(up, 1.6)) * (1.0 - 0.7 * hidden(up, 9.0));
+        float open = (1.0 - 0.75 * hidden(beside(up, 1.6).ba, 1.6)) * (1.0 - 0.7 * hidden(beside(up, 9.0).rg, 9.0));
         reflectedLight.indirectDiffuse *= open; reflectedLight.directDiffuse *= mix(open, 1.0, 0.6);`,
       )
       .replace("#include <opaque_fragment>", `${floor.last}\n#include <opaque_fragment>`);
