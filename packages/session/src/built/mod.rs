@@ -286,6 +286,14 @@ fn soldering(all: &[orbe_scene::Solder]) -> Vec<BuiltSolder> {
     for mark in all {
         match mark.kind {
             "cut" => out.extend(mark.points.iter().map(|&p| dome(p, 1.25, 0.2, "#6b5230"))),
+            // One contact of a female header, on the parts' side.
+            "socket" => out.extend(mark.points.iter().map(|&p| BuiltSolder {
+                points: vec![world(p, 0.0), world(p, -8.5)],
+                radius: 1.25,
+                height: 0.0,
+                colour: "#17181a".into(),
+                metal: false,
+            })),
             "bridge" => out.push(BuiltSolder {
                 points: mark.points.iter().map(|&p| world(p, 0.4)).collect(),
                 radius: 0.75,
@@ -309,7 +317,7 @@ fn soldering(all: &[orbe_scene::Solder]) -> Vec<BuiltSolder> {
             }
             _ => {}
         }
-        if mark.kind != "cut" {
+        if !matches!(mark.kind, "cut" | "socket") {
             out.extend(mark.points.iter().map(|&p| dome(p, 1.0, 0.8, TIN)));
         }
     }

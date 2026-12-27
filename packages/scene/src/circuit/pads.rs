@@ -580,6 +580,19 @@ impl Circuit<'_> {
                 });
             }
         }
+        let mut mouths = mount::Cache::default();
+        for plug in scene.plugs.iter().filter(|plug| plug.sockets) {
+            let inst = self.insts[ROOT].children.get(&plug.name);
+            for contact in inst.and_then(|i| self.seated.get(i)).into_iter().flat_map(|s| &s.contacts) {
+                out.push(Solder {
+                    kind: "socket",
+                    points: self.placed_at(contact.hole_key, &mut mouths).first().copied().into_iter().collect(),
+                    holes: vec![self.hole_label(contact.hole_key)],
+                    ends: vec![plug.name.clone()],
+                    color: None,
+                });
+            }
+        }
         let tree = self.tree(&mut BTreeMap::new(), scene.file);
         for wire in &scene.comp.wires {
             let color = (tree["wires"].as_array().into_iter().flatten())
@@ -706,6 +719,20 @@ pub fn solder_list(netlist: &super::Netlist) -> String {
     section(
         "Cut the copper at these holes, before any part goes in",
         runs(&cuts.iter().map(String::as_str).collect::<Vec<_>>()),
+    );
+    let mut held: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for m in of("socket") {
+        held.entry(&m.ends[0]).or_default().push(bare(&m.holes[0]));
+    }
+    section(
+        "Solder female headers in these holes first, and push the part in last",
+        (held.iter())
+            .map(|(part, holes)| {
+                let mut holes: Vec<&str> = holes.iter().map(String::as_str).collect();
+                holes.sort_by_key(|h| row_column(h).map(|(r, c)| (r.to_string(), c)));
+                format!("{part}: {}", runs(&holes).join(", "))
+            })
+            .collect(),
     );
     let mut parts = Vec::new();
     for instance in &view.instances {

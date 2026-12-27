@@ -445,6 +445,8 @@ pub(crate) struct Plug {
     pub(crate) hole: Ref,
     /// The turn about Z, in degrees.
     pub(crate) turn: f64,
+    /// Its legs go into female headers soldered in those holes, so it comes out again.
+    pub(crate) sockets: bool,
     /// How the part meets a footprint's pads. `None` when `on` names one hole.
     pub(crate) pads: Option<Pads>,
 }
@@ -1261,8 +1263,8 @@ fn decode_layout(
         return (plugs, mates, mounts);
     };
     let keys: &[&str] = match (scene, preview::OPEN) {
-        (true, true) => &["at", "rotate", "on", "mate", "mount"],
-        (true, false) => &["at", "rotate", "on", "mate"],
+        (true, true) => &["at", "rotate", "on", "sockets", "mate", "mount"],
+        (true, false) => &["at", "rotate", "on", "sockets", "mate"],
         (false, _) => &["at", "rotate"],
     };
     for prop in props {
@@ -1342,6 +1344,7 @@ fn decode_layout(
                     "write [rx, ry, rz]".into(),
                 ),
                 // `mate` or `mount` reports a part that also has `on`.
+                ("sockets", true) => {}
                 ("on", true) if mated || mounted => {}
                 ("on", true) => {
                     if let Some(plug) = decode_on(&prop.key, &prop.value, field, out) {
@@ -1596,6 +1599,7 @@ fn decode_on(name: &str, placement: &Node, on: &Prop, out: &mut Findings) -> Opt
             pin_span: on.value.span,
             hole,
             turn: turn_about_z(),
+            sockets: false,
             pads: Some(Pads::Numbers),
         });
     }
@@ -1613,6 +1617,7 @@ fn decode_on(name: &str, placement: &Node, on: &Prop, out: &mut Findings) -> Opt
             pin_span,
             hole,
             turn: turn_about_z(),
+            sockets: false,
             pads: Some(Pads::Named(named)),
         });
     }
@@ -1664,6 +1669,7 @@ fn decode_on(name: &str, placement: &Node, on: &Prop, out: &mut Findings) -> Opt
         pin_span: entry.key_span,
         hole,
         turn,
+        sockets: placement.get("sockets").is_some_and(|n| n.to_value() == true),
         pads: None,
     })
 }

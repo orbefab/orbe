@@ -129,6 +129,10 @@ def main():
     rnd = random.Random(a.seed)
     anchor = max((p for p in parts if p.pin), key=lambda p: len(p.legs))
     place = dict(keepers)
+    if not a.keep:  # the biggest part stays put, moved onto a small board
+        x, y, _ = keepers[anchor.name]
+        ys = [dy for _, (_, dy), _ in anchor.legs]
+        place[anchor.name] = (x, y - max(0, y + max(ys) - rows + 2), 0)
     for p in parts:
         if p.name not in place:
             spots = [(x, y, 0) for y in (0, 1, 2, 9, 10, rows - 2) for x in range(1, columns - len(p.legs) + 2)]
@@ -198,5 +202,6 @@ def main():
     head = f"// Moved from {a.scene} by place.py: {bridges} bridges and {unders} wires below, {total / 10:.0f} cm.\n"
     open(a.out, "w").write(head + text)
     print(f"{a.out}: {bridges} bridges, {unders} wires below, {total / 10:.0f} cm, trouble {end[1]:.1f}")
+    if end[1] >= 5: sys.exit("it does not fit: two parts share a place, or a leg is off the board")
 
 main()

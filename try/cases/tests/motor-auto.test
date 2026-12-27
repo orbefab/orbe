@@ -1,0 +1,9 @@
+# The switch cuts the pack, and closed again the motor starts.
+open motor-auto.jsonc
+step 200ms
+expect @motor.rpm > 3000rpm
+expect @motor.i < 800mA
+set @sw.position 3
+step 100ms
+expect @motor.i < 1mA
+expect no diagnostics

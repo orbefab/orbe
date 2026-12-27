@@ -1,0 +1,1 @@
+{"part": "term-3p", "units": "mm", "anchors": [{"lead": 1, "node": "clamp-1", "also": [], "at": [-5.0, 0.0, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"}, {"lead": 2, "node": "clamp-2", "also": [], "at": [0.0, 0.0, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"}, {"lead": 3, "node": "clamp-3", "also": [], "at": [5.0, 0.0, -3.5], "axis": [0.0, 0.0, -1.0], "kind": "leg"}]}

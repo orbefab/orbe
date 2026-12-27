@@ -121,6 +121,9 @@ fn half_turns(angle: f64) -> f64 {
     }
 }
 
+/// How high a female header stands off its board.
+const SOCKET_MM: f64 = 8.5;
+
 /// The turns about Z a hint tries, as a layout writes them.
 const QUARTERS: [f64; 4] = [0.0, 90.0, 180.0, -90.0];
 /// How far from the named hole a hint looks for another: four pitches.
@@ -623,7 +626,7 @@ impl Circuit<'_> {
         let through = holes.solder;
         let deepest = legs.iter().map(|l| -l.tip[2]).fold(0.0, f64::max);
         let rise = if through {
-            0.0
+            if plug.sockets { SOCKET_MM } else { 0.0 }
         } else {
             (deepest - holes.depth).max(0.0)
         };

@@ -1,0 +1,37 @@
+// Two DS18B20 thermometers on one line: one on the board, one on a metre of cable at a screw
+// terminal. The Nano sits in female headers, so it comes out again.
+{
+  "format": 4,
+  "parts": {
+    "hb": { "type": "./boards/perf-24x18" },
+    "nano": { "type": "nano-board", "firmware": "build/ds18b20.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "s1": { "type": "ds18b20" },
+    "s2": { "type": "ds18b20" },
+    "r1": { "type": "resistor-axial", "resistance": "4.7k" },
+    "term": { "type": "./own/term-3p" },
+  },
+  "layout": {
+    "hb": { "at": [0, 0, 5] },
+    "nano": { "on": { "D13": "hb.f2" }, "sockets": true }, // D2 in l12, GND in l13, 5V in f13
+    "usb": { "mate": "nano.usb" },
+    "s1": { "on": { "GND": "hb.p13" } }, // DQ in p14, VDD in p15
+    "r1": { "on": { "a": "hb.n14" } }, // b in n18
+    "term": { "on": { "1": "hb.i20" }, "rotate": [0, 0, 90] }, // 2 in k20, 3 in m20
+    "s2": { "at": [90, 0, 5] },
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["hb.l12", "s1.DQ", { "kind": "under", "color": "#e07b24" }], // D2
+    ["s1.DQ", "r1.a", { "kind": "under", "color": "#e07b24" }],
+    ["r1.a", "term.2", { "kind": "under", "color": "#e07b24" }],
+    ["hb.l13", "s1.GND", { "kind": "under", "color": "#161616" }],
+    ["hb.l13", "term.1", { "kind": "under", "color": "#161616" }],
+    ["nano.5V", "r1.b", { "kind": "under", "color": "#d12b2b" }],
+    ["r1.b", "s1.VDD", { "kind": "under", "color": "#d12b2b" }],
+    ["r1.b", "term.3", { "kind": "under", "color": "#d12b2b" }],
+    ["term.1", "s2.GND", { "color": "#161616", "length": "1m" }],
+    ["term.2", "s2.DQ", { "color": "#e07b24", "length": "1m" }],
+    ["term.3", "s2.VDD", { "color": "#d12b2b", "length": "1m" }],
+  ],
+}

@@ -1,0 +1,48 @@
+// Moved from motor-breadboard.jsonc by place.py: 3 bridges and 9 wires below, 7 cm.
+// A motor on four AA cells with a switch in the battery wire, and a Nano on USB.
+{
+  "format": 4,
+  "parts": {
+    "hb": { "type": "./boards/perf-24x12" },
+    "nano": { "type": "nano-board", "firmware": "build/motor.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
+    "bat": { "type": "battery-aa-4x" },
+    "sw": { "type": "slide-switch-ss12d00", "position": 1 },
+    "motor": { "type": "dc-motor-rf300fa" },
+    "q1": { "type": "nmos-irlz44n-to220" },
+    "d1": { "type": "diode-1n4007" },
+    "r_gate": { "type": "resistor-axial", "resistance": "220" },
+    "r_pull": { "type": "resistor-axial", "resistance": "10k" },
+  },
+  "layout": {
+    "hb": { "at": [0, 0, 5] },
+    "nano": { "on": { "D13": "hb.e1" } },
+    "usb": { "mate": "nano.usb" },
+    "bat": { "at": [109, 22.86, 0] }, // connector faces -X, aligned with Y29/Z29 with room for the jumper plugs
+    "motor": { "at": [40, 50, 0] }, // beside the +Y edge, shaft toward +X, leads ending at x = 1.5
+    "sw": { "on": { "1": "hb.e19" } },
+    "q1": { "on": { "gate": "hb.c13" } },
+    "d1": { "on": { "anode": "hb.c17" } },
+    "r_gate": { "on": { "a": "hb.d7" } },
+    "r_pull": { "on": { "a": "hb.d12" } },
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["hb.d17", "hb.d16", { "kind": "bridge" }], // to bat.neg to r_pull.b
+    ["hb.d16", "hb.c15", { "kind": "under", "color": "#161616" }], // r_pull.b to q1.source
+    ["hb.c15", "hb.e14", { "kind": "under", "color": "#161616" }], // q1.source to nano.GND
+    ["hb.e14", "hb.k12", { "kind": "under", "color": "#161616" }], // nano.GND to nano.GND
+    ["hb.e19", "hb.e17", { "kind": "under", "color": "#2563eb" }], // sw.1 to to bat.pos
+    ["hb.c17", "hb.c14", { "kind": "under", "color": "#2e8b57" }], // d1.anode to q1.drain
+    ["hb.b20", "hb.c17", { "kind": "under", "color": "#2e8b57" }], // to motor.- to d1.anode
+    ["hb.c21", "hb.b21", { "kind": "bridge" }], // d1.cathode to to motor.+
+    ["hb.c21", "hb.e20", { "kind": "under", "color": "#e0c020" }], // d1.cathode to sw.2
+    ["hb.d7", "hb.k4", { "kind": "under", "color": "#8b5cf6" }], // r_gate.a to nano.D9
+    ["hb.d12", "hb.d11", { "kind": "bridge" }], // r_pull.a to r_gate.b
+    ["hb.c13", "hb.d12", { "kind": "under", "color": "#e07b24" }], // q1.gate to r_pull.a
+    ["hb.d17", "bat.neg"],
+    ["hb.e17", "bat.pos"],
+    ["hb.b21", "motor.+"],
+    ["hb.b20", "motor.-"],
+  ],
+}

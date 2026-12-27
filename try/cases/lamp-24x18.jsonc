@@ -1,0 +1,62 @@
+// Moved from lamp-breadboard.jsonc by place.py: 4 bridges and 19 wires below, 20 cm.
+// A desk lamp on a Nano. The ring stands in row j as the lamp's head. The GY-521 hangs off the
+// front edge and feels whether the lamp stands. The knob stands at the front edge and the button
+// in the middle. The HC-SR04 lies on its back beside the board and looks up, for a hand above it.
+{
+  "format": 4,
+  "parts": {
+    "hb": { "type": "./boards/perf-24x18" },
+    "nano": { "type": "nano-board", "firmware": "build/lamp.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "ring": { "type": "./own/ring-on-foot" },
+    "hand": { "type": "hc-sr04", "distance": 5 },
+    "tilt": { "type": "gy-521" },
+    "room": { "type": "ldr-5mm" },
+    "r1": { "type": "resistor-axial", "resistance": "2.2k" },
+    "colour": { "type": "potentiometer-wh148", "resistance": "10k", "position": 0.12 },
+    "mode": { "type": "tactile-switch-6mm" },
+  },
+  "layout": {
+    "hb": { "at": [0, 0, 5] },
+    "nano": { "on": { "D13": "hb.h1" } },
+    "usb": { "mate": "nano.usb" },
+    "ring": { "on": { "GND": "hb.r8" } },
+    "tilt": { "on": { "VCC": "hb.g12" }, "rotate": [0, 0, 180] },
+    "colour": { "on": { "a": "hb.f15" }, "rotate": [0, 0, 270] },
+    "mode": { "on": { "a": "hb.q9" }, "rotate": [0, 0, 180] },
+    "room": { "on": { "a": "hb.a14" }, "rotate": [0, 0, 90] },
+    "r1": { "on": { "a": "hb.g14" }, "rotate": [0, 0, 270] },
+    "hand": { "at": [-20, -42, 2.2], "rotate": [-90, 0, 180] },
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "light": 60 },
+  "wires": [
+    ["hb.h14", "hb.g14", { "kind": "bridge" }], // nano.GND to r1.a
+    ["hb.q9", "hb.r8", { "kind": "under", "color": "#161616" }], // mode.a to ring.GND
+    ["hb.f15", "hb.g14", { "kind": "under", "color": "#161616" }], // colour.a to r1.a
+    ["hb.q12", "hb.q9", { "kind": "under", "color": "#161616" }], // mode.a to mode.a
+    ["hb.q12", "hb.n12", { "kind": "under", "color": "#161616" }], // mode.a to nano.GND
+    ["hb.g14", "hb.g11", { "kind": "under", "color": "#161616" }], // r1.a to tilt.GND
+    ["hb.r8", "hb.o6", { "kind": "under", "color": "#161616" }], // ring.GND to to hand.GND
+    ["hb.h14", "hb.n12", { "kind": "under", "color": "#161616" }], // nano.GND to nano.GND
+    ["hb.h12", "hb.g12", { "kind": "bridge" }], // nano.5V to tilt.VCC
+    ["hb.b15", "hb.a14", { "kind": "under", "color": "#d12b2b" }], // colour.b to room.a
+    ["hb.r9", "hb.o8", { "kind": "under", "color": "#d12b2b" }], // ring.5V to to hand.VCC
+    ["hb.b15", "hb.g12", { "kind": "under", "color": "#d12b2b" }], // colour.b to tilt.VCC
+    ["hb.h12", "hb.o8", { "kind": "under", "color": "#d12b2b" }], // nano.5V to to hand.VCC
+    ["hb.d15", "hb.h4", { "kind": "under", "color": "#2563eb" }], // colour.wiper to nano.A0
+    ["hb.c14", "hb.b14", { "kind": "bridge" }], // r1.b to room.b
+    ["hb.c14", "hb.h5", { "kind": "under", "color": "#2e8b57" }], // r1.b to nano.A1
+    ["hb.g9", "hb.h8", { "kind": "under", "color": "#e0c020" }], // tilt.SDA to nano.A4
+    ["hb.g10", "hb.h9", { "kind": "under", "color": "#8b5cf6" }], // tilt.SCL to nano.A5
+    ["hb.o12", "hb.n11", { "kind": "under", "color": "#e07b24" }], // mode.b to nano.D2
+    ["hb.n11", "hb.o9", { "kind": "under", "color": "#e07b24" }], // nano.D2 to mode.b
+    ["hb.r10", "hb.n7", { "kind": "under", "color": "#2b7bd1" }], // ring.DIN to nano.D6
+    ["hb.o5", "hb.n5", { "kind": "bridge" }], // to hand.ECHO to nano.D8
+    ["hb.o7", "hb.n4", { "kind": "under", "color": "#0aa294" }], // to hand.TRIG to nano.D9
+    ["hb.o5", "hand.ECHO"],
+    ["hb.o6", "hand.GND"],
+    ["hb.o7", "hand.TRIG"],
+    ["hb.o8", "hand.VCC"],
+  ],
+}
