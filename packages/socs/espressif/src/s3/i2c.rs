@@ -106,8 +106,8 @@ pub(crate) struct OutEdge {
 pub(crate) struct Armed {
     pub(crate) pads: Vec<(u8, u8)>,
     pub(crate) hold: I2cHold,
-    /// The pull-ups of those buses have a supply now.
-    pub(crate) fed: bool,
+    /// The pairs of `pads` whose pull-ups have no supply now.
+    pub(crate) unfed: Vec<(u8, u8)>,
 }
 
 impl Armed {
@@ -627,31 +627,40 @@ impl I2c {
         (self.records && inside).then_some(([scl, sda], self.target_low))
     }
 
-    /// The target at `address`, or at the other address its address pin picks, lost its supply at
-    /// `at`. It forgets the byte it was in and lets go of SDA, as it does on its pins.
-    pub(crate) fn lose_target(&mut self, at: Tick, address: u8) {
-        let Some(heard) = self.heard.filter(|_| self.records) else {
+    /// Whether its bus of records is the one on `pads`.
+    fn records_on(&self, (scl, sda): (u8, u8)) -> bool {
+        self.records && self.pads == [Some(scl), Some(sda)]
+    }
+
+    /// The target at `address` on `pads` lost its supply at `at`. It forgets the byte it was in
+    /// and lets go of SDA, as it does on its pins.
+    pub(crate) fn lose_target(&mut self, at: Tick, pads: (u8, u8), address: u8) {
+        let Some(heard) = self.heard.filter(|_| self.records_on(pads)) else {
             return;
         };
         let called = (heard.address).or((heard.clocks >= 8).then_some(heard.byte >> 1));
-        if called.is_some_and(|called| called | 1 == address | 1) {
+        if called == Some(address) {
             self.land_target(at);
             self.heard = None;
             self.target_due = Some((at, false));
         }
     }
 
-    /// Whether the pull-ups of its bus of records have a supply from now on. A transfer that loses
-    /// it goes on on the pads.
-    pub(crate) fn feed(&mut self, fed: bool) {
-        if self.records && self.run.is_some() {
+    /// Whether the pull-ups on `pads` have a supply from now on. A transfer of records there that
+    /// loses it goes on on the pads.
+    pub(crate) fn feed(&mut self, pads: (u8, u8), fed: bool) {
+        if self.records_on(pads) && self.run.is_some() {
             self.unfed = !fed;
         }
     }
 
     /// Takes a transfer whose bus lost its supply from records to the pads, both released, as SCL is
-    /// about to fall. No target there has heard its START, so none answers the rest of it.
-    fn leave_records(&mut self, gpio: &Gpio) {
+    /// about to fall at `at`. The last record says where in its byte it is, so a target goes on on
+    /// its pins and the move loses nothing.
+    fn leave_records(&mut self, at: Tick, gpio: &Gpio) {
+        if let Some(Heard { clocks, byte, .. }) = self.heard {
+            self.emit(at, I2cOp::ToPins { clocks, bits: byte });
+        }
         self.set_records(false, gpio);
         self.sda_out = true;
         self.pending_start = false;
@@ -952,9 +961,13 @@ impl I2c {
             (Kind::Kept, _) => {
                 let mut regs = self.regs;
                 regs[(offset / 4) as usize] = value;
-                let drives = |armed: &&Armed| armed.pads.iter().any(|&p| self.drives(gpio, p));
-                let pair = armed.filter(drives);
-                let records = pair.filter(|armed| self.goes_as_records(armed, gpio));
+                let pair = armed.and_then(|armed| {
+                    let pads = armed.pads.iter().find(|&&pads| self.drives(gpio, pads))?;
+                    Some((armed, !armed.unfed.contains(pads)))
+                });
+                let records = pair
+                    .filter(|&(_, fed)| self.goes_as_records(fed, gpio))
+                    .map(|(armed, _)| armed);
                 let timing = if offset == CTR && value & CONF_UPGATE != 0 {
                     Timing::from_regs(&regs)
                 } else {
@@ -992,7 +1005,7 @@ impl I2c {
                     }
                 }
                 if pulse || op.is_some() {
-                    self.unfed = pair.is_some_and(|armed| records.is_none() || !armed.fed);
+                    self.unfed = pair.is_some_and(|(_, fed)| records.is_none() || !fed);
                 }
                 if pulse {
                     self.start_pulses(now, records, gpio);
@@ -1021,17 +1034,18 @@ impl I2c {
         (offset.is_multiple_of(4) && k < COMMANDS).then_some(k)
     }
 
-    /// Whether what this port starts now on a pair of pads in `armed` goes as records. With no
-    /// supply behind the pull-ups each low pulls their rail down, and the port reads the line that
-    /// is left, which only the pads show. So the transfer or the pulses move them. They do too
-    /// while a target they left inside a byte still holds a line. A list that goes on after an END
-    /// keeps the way its START took.
-    fn goes_as_records(&self, armed: &Armed, gpio: &Gpio) -> bool {
-        if self.held {
+    /// Whether what this port starts now on a pair of pads the host armed goes as records, with
+    /// `fed` whether their pull-ups have a supply. With none each low pulls their rail down, and
+    /// the port reads the line that is left, which only the pads show. So the transfer or the
+    /// pulses move them. They do too while a target they left inside a byte still holds a line. A
+    /// list that goes on after an END, or finds a target inside a byte of records, keeps the way
+    /// that byte took.
+    fn goes_as_records(&self, fed: bool, gpio: &Gpio) -> bool {
+        if self.held || self.heard.is_some() {
             return self.records;
         }
         let low = |signal| gpio.input(signal) == Some(false);
-        armed.fed && !low(self.scl) && !low(self.sda)
+        fed && !low(self.scl) && !low(self.sda)
     }
 
     /// The first command of a list that `regs` and `timing` would start, or the setting that
@@ -1531,7 +1545,7 @@ impl I2c {
                     run.left -= 1;
                 }
                 if self.records && self.unfed {
-                    self.leave_records(gpio);
+                    self.leave_records(at, gpio);
                 }
                 self.drive(at, self.scl, false, gpio);
                 match run.slot {

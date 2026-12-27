@@ -84,7 +84,7 @@ use soc::{Ending, Soc};
 use timers::{Action, Watchdogs};
 
 pub use boot::Segment;
-pub use bridge::{Bridge, I2cWatches, PINS};
+pub use bridge::{Bridge, I2cTargetWatches, I2cWatches, PINS};
 pub use clock::{TICK_HZ, Tick};
 pub use cores::CoreId;
 pub use draw::{Load, Modulation, Speed};
@@ -1548,26 +1548,33 @@ impl Esp32s3 {
     /// are fed, as [`Esp32s3::feed_i2c`] says, and sends each bus event a target acts on as a
     /// record. A chip reset keeps the arming.
     pub fn hold_i2c(&mut self, pads: Vec<(u8, u8)>, hold: orbe_mcu::I2cHold) {
-        let fed = true;
-        self.soc.i2c_armed = Some(Box::new(i2c::Armed { pads, hold, fed }));
+        let unfed = Vec::new();
+        self.soc.i2c_armed = Some(Box::new(i2c::Armed { pads, hold, unfed }));
     }
 
-    /// Says whether the pull-ups of the armed I2C buses have a supply from now on. While they have
-    /// none a port moves its pads, also for the rest of a transfer that began with one.
-    pub fn feed_i2c(&mut self, fed: bool) {
-        if let Some(armed) = &mut self.soc.i2c_armed {
-            armed.fed = fed;
+    /// Says whether the pull-ups of the I2C bus on `pads`, a pair [`Esp32s3::hold_i2c`] armed,
+    /// have a supply from now on. While they have none a port moves those pads, also for the rest
+    /// of a transfer that began with one. No target loses a byte to that.
+    pub fn feed_i2c(&mut self, pads: (u8, u8), fed: bool) {
+        let Some(armed) = &mut self.soc.i2c_armed else {
+            return;
+        };
+        if armed.unfed.contains(&pads) != fed {
+            return;
+        }
+        armed.unfed.retain(|&unfed| unfed != pads);
+        if !fed {
+            armed.unfed.push(pads);
         }
         for port in &mut self.soc.i2c {
-            port.feed(fed);
+            port.feed(pads, fed);
         }
     }
 
-    /// The I2C target at `address`, or at the other address its address pin picks, lost its supply
-    /// at `at`.
-    pub fn lose_i2c_target(&mut self, at: Tick, address: u8) {
+    /// The I2C target at `address` on `pads` lost its supply at `at`, and no other answers there.
+    pub fn lose_i2c_target(&mut self, at: Tick, pads: (u8, u8), address: u8) {
         for port in &mut self.soc.i2c {
-            port.lose_target(at, address);
+            port.lose_target(at, pads, address);
         }
     }
 

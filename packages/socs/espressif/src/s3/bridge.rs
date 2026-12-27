@@ -60,8 +60,8 @@ pub struct Bridge {
     strong_pull_up: Vec<bool>,
     /// The levels it last took, in watch order. Empty before the power-on input.
     levels: Vec<bool>,
-    /// The watches the host added for the armed I2C buses.
-    i2c_watches: Option<I2cWatches>,
+    /// The watches the host added for each armed I2C bus, from this index on.
+    i2c_watches: (usize, Vec<I2cWatches>),
     /// Completed serial frames from before a `CHIP_PU` reset that `deliver` has not drained yet.
     archived_frames: VecDeque<Frame>,
     /// Notes recorded before a `CHIP_PU` reset.
@@ -94,15 +94,30 @@ pub struct Bridge {
 /// tick about 9 ms after the reset.
 const START_UP: u64 = 20_000_000_000;
 
-/// The watches the host adds after the chip's own for the I2C buses it armed: the supplies of the
-/// targets on them, and then, when a regulator feeds their pull-ups, one that reads high while
-/// something feeds it.
-#[derive(Clone, Debug)]
+/// The watches the host adds after the chip's own for one I2C bus it armed, by their index.
+#[derive(Clone, Debug, Default)]
 pub struct I2cWatches {
-    /// The first one's index.
-    pub first: usize,
-    /// The address of the target whose supply each watch reads.
-    pub targets: Vec<u8>,
+    /// High while something feeds the regulator that feeds the bus's pull-ups, when one does.
+    pub fed: Option<usize>,
+    pub targets: Vec<I2cTargetWatches>,
+}
+
+/// The watches of one target on an armed bus.
+#[derive(Clone, Debug)]
+pub struct I2cTargetWatches {
+    /// Its address, and the watch of the pin that adds 1 to it while high.
+    pub address: u8,
+    pub address_high: Option<usize>,
+    /// Its supplies, all high while it is on.
+    pub power: Vec<usize>,
+}
+
+impl I2cTargetWatches {
+    /// The address it answers on `levels`, while it is on.
+    fn answers(&self, levels: &[bool]) -> Option<u8> {
+        let on = self.power.iter().all(|&watch| levels[watch]);
+        on.then(|| self.address + u8::from(self.address_high.is_some_and(|watch| levels[watch])))
+    }
 }
 
 impl Clone for Bridge {
@@ -255,7 +270,7 @@ impl Bridge {
             strong_pull_up: vec![false; gpios.len()],
             gpios,
             levels: Vec::new(),
-            i2c_watches: None,
+            i2c_watches: (usize::MAX, Vec::new()),
             archived_frames: VecDeque::new(),
             archived_notes: Vec::new(),
             fault: None,
@@ -554,15 +569,21 @@ impl Bridge {
     }
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
-    /// as records, held to `hold`, as [`Esp32s3::hold_i2c`] says, with `watches` after
-    /// the chip's own.
-    pub fn hold_i2c(&mut self, buses: &[(usize, usize)], hold: mcu::I2cHold, watches: I2cWatches) {
+    /// as records, held to `hold`, as [`Esp32s3::hold_i2c`] says, with the watches of each in
+    /// `watches`, from index `first` on.
+    pub fn hold_i2c(
+        &mut self,
+        buses: &[(usize, usize)],
+        hold: mcu::I2cHold,
+        first: usize,
+        watches: Vec<I2cWatches>,
+    ) {
         let pads = buses
             .iter()
             .map(|&(scl, sda)| (self.gpios[scl], self.gpios[sda]))
             .collect();
         self.chip.hold_i2c(pads, hold);
-        self.i2c_watches = Some(watches);
+        self.i2c_watches = (first, watches);
     }
 
     /// The `SCL` and `SDA` outputs of each bus [`Bridge::hold_i2c`] armed.
@@ -857,7 +878,7 @@ impl Mcu for Bridge {
     /// below [`MIN_SUPPLY_V`](super::MIN_SUPPLY_V)) and optional `CHIP_PU` watch (high above
     /// `0.75 * VDD`, low below `0.25 * VDD`), then the [`I2cWatches`].
     fn input(&mut self, at: Time, levels: &[bool]) {
-        let own = (self.i2c_watches.as_ref()).map_or(levels.len(), |watches| watches.first);
+        let own = levels.len().min(self.i2c_watches.0);
         debug_assert!(
             own >= self.gpios.len() && own <= self.gpios.len() + 2,
             "expected one watch per GPIO plus optional supply and CHIP_PU watches"
@@ -993,14 +1014,18 @@ impl Mcu for Bridge {
             (Power::Restarted { .. }, _, _) => {}
         }
         self.hold_load(at);
-        if let Some(I2cWatches { first, targets }) = &self.i2c_watches {
-            let supplies = first + targets.len();
-            self.chip.feed_i2c(levels.get(supplies) != Some(&false));
-            if let Power::On { .. } = self.power {
-                for (k, &address) in (*first..).zip(targets) {
-                    if !levels[k] && self.levels.get(k) == Some(&true) {
-                        self.chip.lose_i2c_target(self.to_tick(at), address);
-                    }
+        for (k, watches) in self.i2c_watches.1.iter().enumerate() {
+            let pads = self.chip.i2c_armed()[k];
+            (self.chip).feed_i2c(pads, watches.fed.is_none_or(|watch| levels[watch]));
+            if self.levels.is_empty() || !matches!(self.power, Power::On { .. }) {
+                continue;
+            }
+            for target in &watches.targets {
+                if let Some(address) = target.answers(&self.levels)
+                    && target.answers(levels).is_none()
+                    && !(watches.targets.iter()).any(|t| t.answers(levels) == Some(address))
+                {
+                    (self.chip).lose_i2c_target(self.to_tick(at), pads, address);
                 }
             }
         }

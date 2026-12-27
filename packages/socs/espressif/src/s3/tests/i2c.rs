@@ -2343,7 +2343,7 @@ fn records_chip() -> (Esp32s3, crate::s3::i2c::Armed) {
     let armed = crate::s3::i2c::Armed {
         pads: vec![(SCL_PAD, SDA_PAD)],
         hold,
-        fed: true,
+        unfed: Vec::new(),
     };
     let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
     arm(&mut chip);
@@ -2542,7 +2542,7 @@ fn a_transfer_on_an_armed_pair_with_no_supply_moves_the_pads_until_its_stop() {
     };
     let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
     chip.hold_i2c(vec![(SCL_PAD, SDA_PAD)], hold);
-    chip.feed_i2c(false);
+    chip.feed_i2c((SCL_PAD, SDA_PAD), false);
     arm(&mut chip);
     poke(&mut chip, DATA, 0x00);
     poke(&mut chip, COMD0, rstart());
@@ -2582,7 +2582,7 @@ fn a_transfer_on_an_armed_pair_with_no_supply_moves_the_pads_until_its_stop() {
     let mut up = chip.clone();
     let rise = Tick(freed.0 + cycles(10));
     assert_eq!(up.run_until(rise), None);
-    up.feed_i2c(true);
+    up.feed_i2c((SCL_PAD, SDA_PAD), true);
     up.input(rise, [(SCL_PAD, true)]);
     let mut first = None;
     while let Some(halt) = stop(&mut up, None) {
@@ -2612,17 +2612,18 @@ fn a_transfer_on_an_armed_pair_with_no_supply_moves_the_pads_until_its_stop() {
 }
 
 /// A target that loses its supply forgets the byte a cut left it in, so it lets go of SDA and the
-/// next list's START reaches it once it is back. Another target's supply changes nothing.
+/// next list's START reaches it once it is back. Another target's supply changes nothing, also of
+/// one whose address differs in the bit its pin picks, or that has the same one on another bus.
 #[test]
 fn a_target_that_lost_its_supply_lets_go_of_sda_on_a_bus_of_records() {
     use orbe_mcu::I2cOp::{Start, Write};
-    let cut = |lost: u8| {
+    let cut = |pads: (u8, u8), lost: u8| {
         let commands = [rstart(), write_cmd(1), read_cmd(2, true), stop_cmd()];
         let strobe = [(CTR, MODE | CONF_UPGATE)];
         let third = ACK_HIGH + 3 * CLOCK;
         let (mut bus, cut, _) = cut_on_records(third, &[0xed], &commands, &strobe);
         assert!((bus.0.soc.i2c[0].target_inside()).is_some_and(|(_, low)| low));
-        bus.0.lose_i2c_target(cut, lost);
+        bus.0.lose_i2c_target(cut, pads, lost);
         let now = Tick(cut.0 + cycles(100));
         let commands = [rstart(), write_cmd(1), stop_cmd()];
         list_on_records(
@@ -2632,47 +2633,80 @@ fn a_target_that_lost_its_supply_lets_go_of_sda_on_a_bus_of_records() {
             &commands,
         )
     };
-    // The address of a BMP280, or with its address pin low where this one is called with it high.
-    assert_eq!(cut(0x76)[..2], [Start, Write(0xec)]);
-    assert_ne!(cut(0x68)[..1], [Start]);
+    let own = (SCL_PAD, SDA_PAD);
+    assert_eq!(cut(own, 0x76)[..2], [Start, Write(0xec)]);
+    for (pads, lost) in [(own, 0x68), (own, 0x77), ((SDA_PAD, SCL_PAD), 0x76)] {
+        assert_ne!(cut(pads, lost)[..1], [Start]);
+    }
 }
 
-/// A transfer whose bus loses its supply goes on on the pads from the next SCL fall. Nobody there
-/// heard its START, so the byte gets no ACK.
+/// A transfer whose bus loses its supply goes on on the pads from its next SCL fall, and tells the
+/// targets where in its byte it is, so one that is still up loses nothing. Another bus's supply changes nothing.
 #[test]
 fn a_transfer_that_loses_its_supply_goes_on_on_the_pads() {
     let hold = orbe_mcu::I2cHold {
         min_low_ps: 300_001,
         target_hold_ps: 300_000,
     };
-    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
-    chip.hold_i2c(vec![(SCL_PAD, SDA_PAD)], hold);
-    arm(&mut chip);
-    poke(&mut chip, DATA, 0x00);
-    poke(&mut chip, COMD0, rstart());
-    poke(&mut chip, COMD0 + 4, write_cmd(1));
-    poke(&mut chip, COMD0 + 8, stop_cmd());
-    while !chip.soc.i2c[0].runs() {
-        let next = Tick(chip.now().0 + 1);
-        assert_eq!(chip.run_until(next), None);
-    }
-    // Two clocks into the byte.
-    let lost = Tick(chip.now().0 + cycles(1 + SETUP + 2 * CLOCK + 5));
-    assert_eq!(chip.run_until(lost), None);
-    chip.feed_i2c(false);
-    let low = |chip: &Esp32s3, pad| matches!(chip.drive(pad), PadDrive::Low);
-    let (mut falls, mut was_low) = (0, false);
-    while let Some(halt) = chip.run_until(c(60_000)) {
-        if let Halt::Moved(at) = halt {
-            assert!(at > lost);
-            falls += u32::from(low(&chip, SCL_PAD) && !was_low);
-            was_low = low(&chip, SCL_PAD);
-            chip.input(at, [(SCL_PAD, !was_low), (SDA_PAD, !low(&chip, SDA_PAD))]);
+    let own = (SCL_PAD, SDA_PAD);
+    for (lost, moves) in [((SDA_PAD, SCL_PAD), false), (own, true)] {
+        let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+        chip.hold_i2c(vec![(SDA_PAD, SCL_PAD), own], hold);
+        arm(&mut chip);
+        poke(&mut chip, DATA, 0x50);
+        poke(&mut chip, DATA, 0xa5);
+        poke(&mut chip, COMD0, rstart());
+        poke(&mut chip, COMD0 + 4, write_cmd(2));
+        poke(&mut chip, COMD0 + 8, stop_cmd());
+        while !chip.soc.i2c[0].runs() {
+            let next = Tick(chip.now().0 + 1);
+            assert_eq!(chip.run_until(next), None);
         }
+        // Two clocks into the address.
+        let at = Tick(chip.now().0 + cycles(1 + SETUP + 2 * CLOCK + 5));
+        assert_eq!(chip.run_until(at), None);
+        chip.feed_i2c(lost, false);
+        let low = |chip: &Esp32s3, pad| matches!(chip.drive(pad), PadDrive::Low);
+        let (mut bits, mut was_low, mut ops) = (Vec::new(), false, Vec::new());
+        while let Some(halt) = chip.run_until(c(60_000)) {
+            match halt {
+                Halt::Moved(at) => {
+                    let scl_low = low(&chip, SCL_PAD);
+                    if was_low && !scl_low {
+                        bits.push(u8::from(!low(&chip, SDA_PAD)));
+                    }
+                    was_low = scl_low;
+                    // A target there gives both bytes their ACK.
+                    let sda = !low(&chip, SDA_PAD) && ![6, 15].contains(&bits.len());
+                    chip.input(at, [(SCL_PAD, !scl_low), (SDA_PAD, sda)]);
+                }
+                Halt::Change { record: true, .. } => {
+                    for (.., out) in chip.take_i2c() {
+                        ops.extend(out.ops);
+                        if out.reads {
+                            chip.soc.i2c[0].answered(0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        use orbe_mcu::I2cOp::{Start, Stop, ToPins, Write};
+        if moves {
+            let leave = ToPins {
+                clocks: 3,
+                bits: 0b010,
+            };
+            assert_eq!(ops, [Start, leave]);
+            // The rest of the address, the byte, the released SDA of both ACKs and the clock of
+            // the STOP.
+            let after = [1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0];
+            assert_eq!(bits, after);
+        } else {
+            assert_eq!(ops, [Start, Write(0x50), Write(0xa5), Stop]);
+            assert_eq!(bits, []);
+        }
+        assert!(!low(&chip, SDA_PAD) && !low(&chip, SCL_PAD));
+        assert_eq!(word(&mut chip, INT_RAW) & NACK, 0);
     }
-    // The falls after the third to the ninth bit, the ACK's among them.
-    assert_eq!(falls, 7);
-    assert!(!low(&chip, SDA_PAD) && !low(&chip, SCL_PAD));
-    assert_eq!(word(&mut chip, INT_RAW) & NACK, NACK);
-    assert!(chip.take_i2c().is_empty());
 }
