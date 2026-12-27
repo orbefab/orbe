@@ -469,6 +469,32 @@ fn a_module_behind_a_transistor_or_a_diode_starts_as_it_did() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
 }
 
+/// Each switch-off dips a module's supply under its ground for a moment, and a signal pin with a
+/// pull-up to that supply goes with it. A module switched often is as sound as one switched once.
+#[test]
+fn a_module_switched_often_is_quiet() {
+    for (transistor, [from, gate, to]) in [
+        ("pnp-2n3906-to92", ["emitter", "base", "collector"]),
+        ("pmos-irf9540n-to220", ["source", "gate", "drain"]),
+    ] {
+        let dir = bench(
+            &r#""v1": { "type": "./supply", "voltage": 5 }, "u": { "type": "ds18b20" }, "pull": { "type": "resistor-axial", "resistance": "4.7k" }, "q": { "type": "{transistor}" }, "k": { "type": "tactile-switch-6mm" }, "rg": { "type": "resistor-axial", "resistance": "1k" }, "up": { "type": "resistor-axial", "resistance": "10k" }"#
+                .replace("{transistor}", transistor),
+            &format!(
+                r#"["v1.pos", "q.{from}"], ["q.{to}", "u.VDD"], ["v1.neg", "u.GND"], ["u.VDD", "pull.a"], ["pull.b", "u.DQ"], ["v1.pos", "up.a"], ["up.b", "q.{gate}"], ["q.{gate}", "rg.a"], ["rg.b", "k.a"], ["k.b", "v1.neg"]"#
+            ),
+            "v1.neg",
+            &[],
+        );
+        for times in [1, 2, 3, 20] {
+            let presses = "press @k\nstep 10ms\nrelease @k\nstep 10ms\n".repeat(times);
+            let test = format!("open\nstep 10ms\n{presses}expect @v1.neg < 1V\n");
+            fs::write(dir.path().join("tests/a.test"), test).unwrap();
+            assert_eq!(problems(&dir), [""; 0], "{transistor}, {times} times");
+        }
+    }
+}
+
 /// A relay whose closed contact feeds its own coil stops the engine at the start, and the test
 /// still names the wire a sensor lacks, first.
 #[test]
@@ -601,6 +627,72 @@ fn a_reversed_module_is_named_once_on_the_pin_the_maker_wired() {
             overloads.iter().all(|p| !p.contains(": u.")),
             "{pin}: {found:?}"
         );
+    }
+}
+
+/// A module wired backwards overloads what feeds it. `open`, the `FAIL` list and the verdict each
+/// name the reversal first, as the cause, and the overloads after it.
+#[test]
+fn a_reversed_module_leads_the_overloads_it_causes() {
+    let oled = r#", "u": { "type": "oled-ssd1306-128x64" }"#;
+    let swapped = |board: &str| {
+        format!(
+            r#"["{board}.5V", "u.GND"], ["{board}.GND", "u.VCC"], ["{board}.A4", "u.SDA"], ["{board}.A5", "u.SCL"]"#
+        )
+    };
+    let led = r#""led1": { "type": "led-5mm" },"#;
+    let uno = block(
+        "uno-button-led",
+        &[
+            (led, &format!("{led} {},", &oled[2..])),
+            (
+                r#""wires": ["#,
+                &format!(r#""wires": [{},"#, swapped("uno")),
+            ),
+        ],
+    );
+    let s3 = |supply: &str| {
+        block(
+            "devkitc-oled-sh1106",
+            &[
+                (
+                    r#"["bb.j2", "bb.h29","#,
+                    &format!(r#"["{supply}", "bb.h30","#),
+                ),
+                (r#"["bb.j1", "bb.h30","#, r#"["bb.j1", "bb.h29","#),
+            ],
+        )
+    };
+    for (dir, board, pin) in [
+        (nano(true, oled, &swapped("nano")), "nano", "u.VCC"),
+        (uno, "uno", "u.VCC"),
+        (s3("board.5V"), "board", "oled.VCC"),
+        (s3("board.3V3"), "board", "oled.VCC"),
+    ] {
+        let test = format!("open\nstep 20ms\nexpect @{board}.GND < 1V\n");
+        fs::write(dir.path().join("tests/a.test"), test).unwrap();
+        let run = orbe(dir.path(), &["test", "-v"]);
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        let after = |start: &str, line: &str| -> Vec<String> {
+            (run.stdout
+                .lines()
+                .skip_while(|text| !text.starts_with(start)))
+            .skip(1)
+            .take_while(|text| text.starts_with("  "))
+            .filter_map(|text| text.trim().strip_prefix(line))
+            .map(|text| text.trim().to_string())
+            .collect()
+        };
+        for list in [
+            after("tests/a.test:1> open", "warning["),
+            after("FAIL tests/a.test", "warning["),
+            after("Build scene.jsonc", "problem      warning["),
+        ] {
+            let want = format!("rating.supply_reversed] {pin} supply is reversed");
+            assert!(list[0].starts_with(&want), "{board}: {}", run.stdout);
+            let overload = list[1..].iter().any(|l| l.starts_with("rating.current] "));
+            assert!(overload, "{board}: {}", run.stdout);
+        }
     }
 }
 
