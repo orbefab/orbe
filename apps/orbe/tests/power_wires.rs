@@ -392,9 +392,55 @@ fn a_supply_that_may_still_come_is_no_problem() {
             ),
         ),
         ("a Nano's VIN on USB", servo("", r#"["nano.VIN", "s.VCC"]"#)),
+        // No supply comes this way, but the wiring reads as a charge pump's.
+        (
+            "a capacitor before a transistor that switches",
+            servo(
+                r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }, "q": { "type": "pmos-irf9540n-to220" }"#,
+                r#"["nano.5V", "c.a"], ["c.b", "q.source"], ["q.drain", "s.VCC"], ["nano.D3", "q.gate"]"#,
+            ),
+        ),
     ];
     for (what, dir) in cases {
         assert_eq!(problems(&dir), [""; 0], "{what}");
+    }
+}
+
+/// A charge pump feeds a part through anything that rectifies, not only a diode.
+#[test]
+fn a_charge_pump_on_any_rectifier_is_a_supply() {
+    let pulse = r#"{ "format": 1, "pins": { "pos": [1], "neg": [2] }, "model": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" }, "voltage": { "kind": "pulse", "initial": { "value": 0, "unit": "V", "source": "user" }, "pulsed": { "value": 5, "unit": "V", "source": "user" }, "delay_ps": 100000000, "width_ps": 200000000, "period_ps": 400000000 } } }"#;
+    for (rectifier, wires) in [
+        (
+            "pnp-2n3906-to92",
+            r#"["c.b", "q.emitter"], ["q.base", "q.collector"], ["q.collector", "u.VS"]"#,
+        ),
+        (
+            "npn-2n2222-to92",
+            r#"["c.b", "q.collector"], ["q.base", "q.collector"], ["q.emitter", "u.VS"]"#,
+        ),
+        (
+            "pmos-irf9540n-to220",
+            r#"["c.b", "q.drain"], ["q.gate", "q.source"], ["q.source", "u.VS"]"#,
+        ),
+        (
+            "zener-1n4733a",
+            r#"["c.b", "q.anode"], ["q.cathode", "u.VS"]"#,
+        ),
+    ] {
+        let dir = bench(
+            &format!(
+                r#""p1": {{ "type": "./pulse" }}, "r": {{ "type": "resistor-axial", "resistance": "10" }}, "c": {{ "type": "capacitor-ceramic-disc", "capacitance": "10u" }}, "d": {{ "type": "diode-1n4007" }}, "q": {{ "type": "{rectifier}" }}, "cl": {{ "type": "capacitor-ceramic-disc", "capacitance": "1u" }}, "u": {{ "type": "tmp36" }}"#
+            ),
+            &format!(
+                r#"["p1.pos", "r.a"], ["r.b", "c.a"], ["c.b", "d.cathode"], ["d.anode", "p1.neg"], {wires}, ["cl.a", "u.VS"], ["cl.b", "p1.neg"], ["u.GND", "p1.neg"]"#
+            ),
+            "p1.neg",
+            &[("pulse", pulse)],
+        );
+        let test = "open\nstep 20ms\nexpect @u.VS > 3V\n";
+        fs::write(dir.path().join("tests/a.test"), test).unwrap();
+        assert_eq!(problems(&dir), [""; 0], "{rectifier}");
     }
 }
 

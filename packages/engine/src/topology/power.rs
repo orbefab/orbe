@@ -334,14 +334,16 @@ pub fn open_power(
     let mut inlets: Vec<Vec<(usize, Through)>> = vec![Vec::new(); count];
     for (_, part) in netlist.parts() {
         if powered[parts.number(scene_part(&part.name))] {
-            for (from, to, inlet) in inlets_of(&part.model) {
-                inlets[to].push((from, inlet));
+            let through = Through::of(&part.model);
+            for (from, to) in inlets_of(&part.model) {
+                inlets[to].push((from, through));
             }
         }
     }
     for (net, up) in ways.upstream.iter().enumerate() {
         let near = up.iter().filter(|way| way.ohm <= FEED_OHM);
-        inlets[net].extend(near.map(|way| (way.to, Through::Steady)));
+        let through = |way: &Way| Through::of(&netlist.part(way.part).model);
+        inlets[net].extend(near.map(|way| (way.to, through(way))));
     }
     let live: BTreeSet<usize> = (sources.iter().chain(&ways.returns).map(|&(net, _)| net))
         .chain(unknown.iter().copied())
@@ -444,56 +446,57 @@ pub fn open_power(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Through {
     Steady,
-    /// Through a diode, its right way round.
-    Diode,
-    /// Through a capacitor, which passes no steady current. With a diode after it, it is a charge
-    /// pump, which does feed a part.
+    /// Through a junction, which can also turn pulses into a supply.
+    Rectifier,
+    /// Through a capacitor, which passes pulses and no steady current. With a rectifier after it,
+    /// it is a charge pump, which does feed a part.
     Capacitor,
+}
+
+impl Through {
+    fn of(model: &Model) -> Through {
+        match model {
+            Model::Capacitor(_) => Through::Capacitor,
+            Model::Diode(_) | Model::Led(_) | Model::Zener(_) => Through::Rectifier,
+            Model::Npn(_) | Model::Pnp(_) | Model::Nmos(_) | Model::Pmos(_) => Through::Rectifier,
+            _ => Through::Steady,
+        }
+    }
 }
 
 /// The ways a supply could come through a part, each from one net to another, but for ground. It
 /// is any pin to any other, but for a part known to pass none between two of its pins.
-fn inlets_of(model: &Model) -> Vec<(usize, usize, Through)> {
+fn inlets_of(model: &Model) -> Vec<(usize, usize)> {
     let nets: Vec<usize> = model.pins().iter().map(|net| net.index()).collect();
-    let mut found = Vec::new();
-    match model {
+    let mut found = match model {
         // Anode, cathode.
-        Model::Diode(_) | Model::Led(_) => found.push((nets[0], nets[1], Through::Diode)),
+        Model::Diode(_) | Model::Led(_) => vec![(nets[0], nets[1])],
         // Drain, gate, source.
-        Model::Nmos(_) | Model::Pmos(_) => {
-            found.push((nets[0], nets[2], Through::Steady));
-            found.push((nets[2], nets[0], Through::Steady));
-        }
+        Model::Nmos(_) | Model::Pmos(_) => vec![(nets[0], nets[2]), (nets[2], nets[0])],
         // In, out, gnd.
-        Model::LinearRegulator(reg) if reg.reverse_diode.is_none() => {
-            found.push((nets[0], nets[1], Through::Steady));
-        }
-        _ => {
-            let inlet = match model {
-                Model::Capacitor(_) => Through::Capacitor,
-                _ => Through::Steady,
-            };
-            for side in isolated_sides(model) {
-                for (from, to) in side.iter().flat_map(|a| side.iter().map(move |b| (a, b))) {
-                    found.push((from.index(), to.index(), inlet));
-                }
-            }
-        }
-    }
+        Model::LinearRegulator(reg) if reg.reverse_diode.is_none() => vec![(nets[0], nets[1])],
+        _ => (isolated_sides(model).into_iter())
+            .flat_map(|side| {
+                side.iter()
+                    .flat_map(move |a| side.iter().map(move |b| (a, b)))
+            })
+            .map(|(from, to)| (from.index(), to.index()))
+            .collect(),
+    };
     let ground = NetId::GROUND.index();
-    found.retain(|&(from, to, _)| from != to && from != ground && to != ground);
+    found.retain(|&(from, to)| from != to && from != ground && to != ground);
     found
 }
 
 /// The nets a supply could come to `net` from, itself among them.
 fn supply_side(inlets: &[Vec<(usize, Through)>], net: usize) -> BTreeSet<usize> {
-    // Each net with whether a diode lies between it and `net`.
+    // Each net with whether a rectifier lies between it and `net`.
     let mut seen = BTreeSet::from([(net, false)]);
     let mut stack = vec![(net, false)];
-    while let Some((net, diode)) = stack.pop() {
+    while let Some((net, rectified)) = stack.pop() {
         let ways = inlets[net].iter();
-        let ways = ways.filter(|(_, inlet)| diode || *inlet != Through::Capacitor);
-        let next = ways.map(|&(from, inlet)| (from, diode || inlet == Through::Diode));
+        let ways = ways.filter(|(_, through)| rectified || *through != Through::Capacitor);
+        let next = ways.map(|&(from, through)| (from, rectified || through == Through::Rectifier));
         stack.extend(next.filter(|&at| seen.insert(at)));
     }
     seen.into_iter().map(|(net, _)| net).collect()
