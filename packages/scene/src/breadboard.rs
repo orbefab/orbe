@@ -80,17 +80,21 @@ pub fn breadboard_line(id: &str, load: &dyn Fn(&str) -> Option<PlugPart>) -> Opt
         };
         tried = true;
         let holes = hole_order(&board);
-        for &degrees in &QUARTERS {
-            for &hole in &holes {
-                for choice in &choices {
-                    match seat(&legs, choice.leg, hole, degrees, &board) {
-                        Some(Seat::Placed(landed)) => {
-                            return Some(sentence(
-                                board_id, choice, degrees, &legs, &landed, &board,
-                            ));
+        // `on` refuses a board's pin that has several legs, so such a pin is named only when no
+        // pin with one leg seats the part.
+        for preferred in [true, false] {
+            for &degrees in &QUARTERS {
+                for &hole in &holes {
+                    for choice in choices.iter().filter(|c| c.preferred == preferred) {
+                        match seat(&legs, choice.leg, hole, degrees, &board) {
+                            Some(Seat::Placed(landed)) => {
+                                return Some(sentence(
+                                    board_id, choice, degrees, &legs, &landed, &board,
+                                ));
+                            }
+                            Some(Seat::Short) => short = true,
+                            None => {}
                         }
-                        Some(Seat::Short) => short = true,
-                        None => {}
                     }
                 }
             }
