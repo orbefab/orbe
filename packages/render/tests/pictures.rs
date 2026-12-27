@@ -9,7 +9,7 @@ use std::sync::Arc;
 use orbe_render::{Input, Labels, Options, Pieces, View};
 use orbe_session::viewer::Feed;
 use orbe_session::{Command, Files, Live};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const WIDTH: usize = 480;
 const HEIGHT: usize = 360;
@@ -126,6 +126,44 @@ fn a_ring_of_pixels_glows_in_its_colours() {
         "nano-neopixel-ring-iso",
         &picture(&ran, &options(View::Iso, Labels::None)),
     );
+}
+
+/// The knob's band over two of its LEDs, as a session's build would write them, lit by `rgb`.
+fn band(rgb: [[u8; 3]; 2]) -> Ran {
+    let model = |id: &str| std::fs::read(repo().join(format!("parts/{id}/{id}.glb"))).unwrap();
+    let still = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    let led = |channel: usize, x: f64| {
+        let mut matrix = still.map(f64::from);
+        (matrix[12], matrix[13], matrix[14]) = (x, -31.0, 12.5);
+        json!({ "path": format!("knob.px{channel}"), "part": "led", "on": { "instance": 0 }, "matrix": matrix,
+            "glows": [{ "node": "lens", "by": { "kind": "pixel", "channel": channel } }] })
+    };
+    let lamp = |instance: usize, x: f64| json!({ "instance": instance, "node": "lens", "at": [x, -32.5, 13.0], "way": [0.0, -1.0, 0.0], "reach": 6.7 });
+    Ran {
+        scene: json!({
+            "parts": { "knob": { "model": "knob.glb" }, "led": { "model": "led.glb" } },
+            "built": {
+                "instances": [{ "path": "knob", "part": "knob", "matrix": still }, led(0, -8.0), led(1, 8.0)],
+                "diffuse": [{ "instance": 0, "node": "band", "share": 0.9, "lamps": [lamp(1, -8.0), lamp(2, 8.0)] }],
+                "boxes": [{ "min": [-33.0, 0.0, -33.0], "max": [33.0, 26.0, 33.0] }],
+            },
+        }),
+        frame: json!({ "pixel_rgb": rgb }),
+        models: BTreeMap::from([
+            ("knob.glb".to_string(), Arc::from(model("jc3636k718"))),
+            ("led.glb".to_string(), Arc::from(model("ws2812e-1313"))),
+        ]),
+    }
+}
+
+/// The band mixes the colours of the LEDs behind it, and one that is off adds nothing.
+#[test]
+fn a_milky_band_mixes_the_leds_behind_it() {
+    let front = options(View::Front, Labels::None);
+    let two = picture(&band([[255, 60, 0], [0, 60, 255]]), &front);
+    let off = picture(&band([[0; 3]; 2]), &front);
+    golden("milky-band", &two);
+    golden("milky-band-off", &off);
 }
 
 #[test]
