@@ -1567,7 +1567,7 @@ test("no page scrolls sideways or cuts a word from 320 px up", async ({ browser,
 test("a part that only sits inside a board names that board and is noindex when unlisted", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto(`${host.base}/orbe/parts/led-0603/`);
+  await page.goto(`${host.base}/orbe/parts/usb-mini-b/`);
   expect(await page.locator('meta[name="robots"]').getAttribute("content")).toBe("noindex");
   const value = await page.locator("dt", { hasText: /^On boards$/ }).locator("xpath=following-sibling::dd[1]").innerText();
   expect(value.trim()).toBe("Nano (CH340 clone)");
