@@ -67,8 +67,7 @@ fn over(netlist: &orbe_engine::netlist::Netlist) -> Vec<(String, u64, f64)> {
 }
 
 /// `found` against the run on edges, `(ref, start, over)`. A start keeps the 9 ns a warning's
-/// time keeps, and a time past the ceiling the 0.4% a decimal inside a warning keeps, as
-/// docs/engine/bars.md sets them.
+/// time keeps, as docs/engine/bars.md sets it, and a time past the ceiling 0.01%.
 fn assert_edges(found: &[(String, u64, f64)], edges: &[(&str, u64, f64)]) {
     assert_eq!(found.len(), edges.len(), "{found:?}");
     for ((found_ref, start, over), &(want_ref, want_start, want)) in found.iter().zip(edges) {
@@ -78,7 +77,7 @@ fn assert_edges(found: &[(String, u64, f64)], edges: &[(&str, u64, f64)]) {
             "{found_ref} starts at {start} against {want_start}"
         );
         assert!(
-            (over - want).abs() <= 0.004 * want,
+            (over - want).abs() <= 1e-4 * want,
             "{found_ref} {over} against {want}"
         );
     }
@@ -155,38 +154,85 @@ fn a_gy_bmp280_on_a_nano_runs_as_records_and_warns_as_on_its_edges() {
     assert_edges(&over(&netlist), &edges);
 }
 
-/// The same bus with 20 ohm on the Nano's 5 V, which holds the lines under the ceiling. The load
-/// lets go inside a byte of zeros, so the warning on `SDA` starts 55 us later, at its next rise.
-#[test]
-fn a_line_that_passes_the_ceiling_while_low_warns_from_its_next_rise() {
-    let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "bmp280");
-    json["analysis"]["transient"]["stop_ps"] = 74_600_000_000u64.into();
+/// The GY-BMP280 on the Nano's `3V3` running `sketch` to `stop_us`, with 20 ohm on the Nano's 5 V,
+/// which holds the lines under the ceiling. The load lets go at `events[0]` and comes back at the
+/// next one, both in us.
+fn loaded_nano(sketch: &str, events: &[u64], stop_us: u64) -> orbe_engine::netlist::Netlist {
+    let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, sketch);
+    json["analysis"]["transient"]["stop_ps"] = (stop_us * 1_000_000).into();
     json["nets"].as_array_mut().unwrap().push("load".into());
+    let events: Vec<_> = (events.iter().zip(["open", "closed"]))
+        .map(|(us, state)| serde_json::json!({ "t_ps": us * 1_000_000, "state": state }))
+        .collect();
     let parts = json["parts"].as_array_mut().unwrap();
     parts.push(serde_json::json!({ "name": "k", "kind": "switch",
         "pins": { "a": "b__5V", "b": "load" },
         "on_resistance": { "value": 0.1, "unit": "ohm" },
         "off_resistance": { "value": 1e9, "unit": "ohm" },
-        "initial": "closed", "events": [{ "t_ps": 74_150_000_000u64, "state": "open" }],
-        "bounce": null }));
+        "initial": "closed", "events": events, "bounce": null }));
     parts.push(serde_json::json!({ "name": "heavy", "kind": "resistor",
         "pins": { "a": "load", "b": "GND" },
         "resistance": { "value": 20.0, "unit": "ohm" }, "ratings": { "power": null } }));
     let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
     assert!(armed(&netlist));
+    netlist
+}
+
+/// The load lets go inside a byte of zeros, so the warning on `SDA` starts 55 us later, at its next
+/// rise.
+#[test]
+fn a_line_that_passes_the_ceiling_while_low_warns_from_its_next_rise() {
     let edges = [
         ("#m__u__sensor.pin.SCK", 74_150_000_000, 240_125_000.0),
         ("#m__u__sensor.pin.SDI", 74_204_675_000, 257_787_500.0),
+    ];
+    assert_edges(&over(&loaded_nano("bmp280", &[74_150], 74_600)), &edges);
+}
+
+/// A sketch waits 106 us after an ACK with `SCL` low. The sensor lets `SDA` go 300 ns after that
+/// ACK, so `SDA` alone is high, and over, when the load is off for 10 us of the wait.
+#[test]
+fn a_line_the_sensor_lets_go_after_an_ack_counts_while_the_sketch_waits() {
+    let edges = [("#m__u__sensor.pin.SDI", 66_235_000_000, 10_000_000.0)];
+    assert_edges(
+        &over(&loaded_nano("i2c_by_hand", &[66_235, 66_245], 66_600)),
+        &edges,
+    );
+}
+
+/// The same sketch at 400 kHz prints while each byte goes out, so the ends of printed bytes fall
+/// between the lines' edges, some right before a message to the sensor ends.
+#[test]
+fn a_sketch_that_prints_while_the_bus_runs_counts_the_time_over_as_the_edges_do() {
+    let netlist = module_on("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand", 68);
+    assert!(armed(&netlist));
+    let edges = [
+        ("#m__u__sensor.pin.SDI", 66_166_375_000, 1_317_312_500.0),
+        ("#m__u__sensor.pin.SCK", 66_169_625_000, 365_812_500.0),
     ];
     assert_edges(&over(&netlist), &edges);
 }
 
 /// Nothing on an Uno loads its `3V3`, so the lines lift that rail between their lows, and it could
-/// pass the sensor's own supply rating. That bus keeps its edges.
+/// pass the sensor's own supply rating. That bus keeps its edges. One with 38 kohm to ground there
+/// draws what the lines push, and runs as records, unless 10 kohm from 5 V pushes into it too.
 #[test]
-fn a_gy_bmp280_on_an_uno_keeps_its_edges() {
-    let netlist = module_on("uno", GY_BMP280.0, GY_BMP280.1, "bmp280", 100);
-    assert!(!armed(&netlist));
+fn a_gy_bmp280_on_an_uno_keeps_its_edges_unless_its_rail_draws_what_is_pushed() {
+    let on = |parts: &str, wires: &str| {
+        let parts = format!("{}{parts}", GY_BMP280.0);
+        let wires = format!("{}{wires}", GY_BMP280.1);
+        armed(&module_on("uno", &parts, &wires, "bmp280", 100))
+    };
+    let load = r#", "load": { "type": "resistor-axial", "resistance": "38k" }"#;
+    let push = r#", "push": { "type": "resistor-axial", "resistance": "10k" }"#;
+    let to_ground = r#", ["b.3V3", "load.a"], ["load.b", "b.GND"]"#;
+    let from_5v = r#", ["b.5V", "push.a"], ["push.b", "b.3V3"]"#;
+    assert!(!on("", ""));
+    assert!(on(load, to_ground));
+    assert!(!on(
+        &format!("{load}{push}"),
+        &format!("{to_ground}{from_5v}")
+    ));
 }
 
 /// The `nano-oled` Block with `feed` between the Nano's 5 V and the module's `VCC`, on net `vcc`,

@@ -58,9 +58,9 @@ pub(crate) struct Host<M> {
     /// What its supply draws for the lines it holds as records, as [`Host::settle_held`] set
     /// it. `None` on a chip that draws for no held line.
     held: Option<Held>,
-    /// When `SCL` and `SDA` of its I2C bus of records would be low on their edges up to the chip's
-    /// next stop, as [`crate::active::Actives::land`] set it.
-    lows: Lows,
+    /// The share of the time up to the chip's next stop that `SCL` and `SDA` of its I2C bus of
+    /// records would be low on their edges, as [`crate::active::Actives::land`] set it.
+    lows: [f64; 2],
     /// A spare copy of the chip, which [`Host::settle_held`] runs ahead, kept so each look reuses
     /// its buffers. It holds nothing of the run, so a copy of the host does not copy it.
     peek: Option<Box<M>>,
@@ -99,66 +99,16 @@ pub(crate) struct LoadChange {
     pub(crate) to: u8,
 }
 
-/// When `SCL` and `SDA` of an I2C bus of records would be low on their edges.
-#[derive(Debug)]
-pub(crate) struct Lows {
-    /// The spans up to `to`, as [`orbe_mcu::Mcu::i2c_low_spans`] gives them.
-    spans: [Vec<(Time, Time)>; 2],
-    to: Time,
-    /// The share of the time up to the chip's next stop that each line is low, which stands for
-    /// the spans past `to`.
-    pub(crate) shares: [f64; 2],
-}
+/// When a line of an I2C bus of records would be low on its edges, as
+/// [`orbe_mcu::Mcu::i2c_low_spans`] gives it.
+pub(crate) type LowSpans = Vec<(Time, Time)>;
 
-impl Lows {
-    /// The spans `mcu` gives from `at` to `to`, with the shares of the time from `from` to `to`.
-    fn new(mcu: &impl orbe_mcu::Mcu, at: Time, from: Time, to: Time) -> Lows {
-        let (spans, shares) = (mcu.i2c_low_spans(at, to), [0.0; 2]);
-        let lows = Lows { spans, to, shares };
-        let share = |line| lows.low_ps(line, from, to) as f64 / (to.as_ps() - from.as_ps()) as f64;
-        let shares = [share(0), share(1)];
-        Lows { shares, ..lows }
-    }
-
-    /// How many ps from `from` to `to` line `line` is low.
-    pub(crate) fn low_ps(&self, line: usize, from: Time, to: Time) -> u64 {
-        let ps = |from: Time, to: Time| to.as_ps().saturating_sub(from.as_ps());
-        let known = to.min(self.to);
-        let within = |&(start, end): &(Time, Time)| ps(start.max(from), end.min(known));
-        let past = ps(from.max(self.to), to) as f64 * self.shares[line];
-        self.spans[line].iter().map(within).sum::<u64>() + past as u64
-    }
-
-    /// The first time from `at` on that line `line` is high.
-    pub(crate) fn high_from(&self, line: usize, at: Time) -> Time {
-        let mut spans = self.spans[line].iter();
-        (spans.find(|&&(start, end)| start <= at && at < end)).map_or(at, |&(_, end)| end)
-    }
-}
-
-impl Default for Lows {
-    fn default() -> Self {
-        Lows {
-            spans: [Vec::new(), Vec::new()],
-            to: Time::ZERO,
-            shares: [0.0; 2],
-        }
-    }
-}
-
-impl Clone for Lows {
-    fn clone(&self) -> Self {
-        let mut lows = Lows::default();
-        lows.clone_from(self);
-        lows
-    }
-
-    fn clone_from(&mut self, source: &Self) {
-        for (spans, from) in self.spans.iter_mut().zip(&source.spans) {
-            spans.clone_from(from);
-        }
-        (self.to, self.shares) = (source.to, source.shares);
-    }
+/// How many ps from `from` to `to` a line that is low in `spans` is low.
+pub(crate) fn low_ps(spans: &[(Time, Time)], from: Time, to: Time) -> u64 {
+    let within = |&(start, end): &(Time, Time)| {
+        (end.min(to).as_ps()).saturating_sub(start.max(from).as_ps())
+    };
+    spans.iter().map(within).sum()
 }
 
 impl<M: Clone> Clone for Host<M> {
@@ -174,7 +124,7 @@ impl<M: Clone> Clone for Host<M> {
             load: self.load,
             changes: self.changes.clone(),
             held: self.held,
-            lows: self.lows.clone(),
+            lows: self.lows,
             peek: None,
         }
     }
@@ -194,7 +144,7 @@ impl<M: Clone> Clone for Host<M> {
         self.load = source.load;
         self.changes.clone_from(&source.changes);
         self.held = source.held;
-        self.lows.clone_from(&source.lows);
+        self.lows = source.lows;
     }
 }
 
@@ -523,7 +473,7 @@ where
         load,
         changes: Vec::new(),
         held: None,
-        lows: Lows::default(),
+        lows: [0.0; 2],
         peek: None,
     };
     Chip {
@@ -679,21 +629,28 @@ impl Mcu {
     }
 
     #[inline]
-    pub(crate) fn lows(&self) -> &Lows {
-        each!(self, host => &host.lows)
+    pub(crate) fn lows(&self) -> [f64; 2] {
+        each!(self, host => host.lows)
     }
 
-    pub(crate) fn set_lows(&mut self, lows: &Lows) {
-        each!(self, host => host.lows.clone_from(lows))
+    pub(crate) fn set_lows(&mut self, lows: [f64; 2]) {
+        each!(self, host => host.lows = lows)
     }
 
     pub(crate) fn i2c_open(&self) -> bool {
         each!(self, host => host.mcu.i2c_open())
     }
 
-    /// The lows from `at` to `to`, with the shares of the time from `from` to `to`.
-    pub(crate) fn i2c_lows(&self, at: Time, from: Time, to: Time) -> Lows {
-        each!(self, host => Lows::new(&host.mcu, at, from, to))
+    /// See [`orbe_mcu::Mcu::i2c_low_spans`].
+    pub(crate) fn i2c_low_spans(&self, from: Time, to: Time) -> [LowSpans; 2] {
+        each!(self, host => host.mcu.i2c_low_spans(from, to))
+    }
+
+    /// The share of the time from `from` to `to`, a later one, that `SCL` and `SDA` of its I2C bus
+    /// of records would be low on their edges.
+    pub(crate) fn i2c_lows(&self, from: Time, to: Time) -> [f64; 2] {
+        let whole = (to.as_ps() - from.as_ps()) as f64;
+        (self.i2c_low_spans(from, to)).map(|spans| low_ps(&spans, from, to) as f64 / whole)
     }
 
     /// Ramps its supply's conductance over `ps` picoseconds at each change of its load from

@@ -117,9 +117,9 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn i2c_open(&self) -> bool {
         false
     }
-    /// When `SCL` and `SDA` of that bus would be low on their edges from `from` to `to`, a later
-    /// one, as spans in order. One still low at `to` ends at `u64::MAX` ps. `from` is at or after
-    /// the stop before the last, and `to` at or before the time it reached.
+    /// When `SCL` and `SDA` of an I2C bus its host armed to run as records would be low on their
+    /// edges from `from` to `to`, as spans in order. One still low at `to` ends at `u64::MAX` ps.
+    /// `from` is at or after the stop before the last, and `to` at or before the time it reached.
     fn i2c_low_spans(&self, _from: Time, _to: Time) -> [Vec<(Time, Time)>; 2] {
         [Vec::new(), Vec::new()]
     }

@@ -632,12 +632,12 @@ impl Core {
         }
     }
 
-    /// When `SCL` and `SDA` of its I2C bus of records would be low up to its next stop. Its supply
-    /// draws for their shares.
-    pub(crate) fn lows(&self) -> Option<&crate::mcu::Lows> {
+    /// The share of the time up to its next stop that `SCL` and `SDA` of its I2C bus of records
+    /// would be low, which its supply draws for.
+    pub(crate) fn lows(&self) -> [f64; 2] {
         match *self {
-            Core::Mcu(ref mcu) => Some(mcu.lows()),
-            _ => None,
+            Core::Mcu(ref mcu) => mcu.lows(),
+            _ => [0.0; 2],
         }
     }
 
@@ -1164,11 +1164,7 @@ pub(crate) fn stamp(
         sys.conductance(supply.vcc, supply.gnd, supply.conductance(core, at));
         if !released {
             supply.stamp_held(core.held_level(), sys, x);
-            for (low, share) in supply
-                .lows
-                .iter()
-                .zip(core.lows().map_or([0.0; 2], |lows| lows.shares))
-            {
+            for (low, share) in supply.lows.iter().zip(core.lows()) {
                 // A pad that pulls its line low itself draws as the circuit has it.
                 if let &Some((k, rail, siemens)) = low
                     && drive[k] != Drive::Low
@@ -1594,7 +1590,7 @@ impl Ahead {
     /// stands still, as `SCL` held low after a byte does, or runs a slow clock, and the second
     /// half of the look gives its shares. Returns whether they changed.
     fn settle_lows(&mut self, env: Env<'_>, committed: &mut Core, at: Time) -> bool {
-        let mut lows = crate::mcu::Lows::default();
+        let mut lows = [0.0; 2];
         if matches!(&self.core, Core::Mcu(mcu) if mcu.i2c_open()) {
             let past = |ps| Time::from_ps(at.as_ps().saturating_add(ps));
             let to = self.run_to(env, past(HELD_LOOK_PS));
@@ -1603,17 +1599,16 @@ impl Ahead {
                 _ => past(HELD_LOOK_PS / 2),
             };
             if let Core::Mcu(mcu) = &self.core {
-                lows = mcu.i2c_lows(at, from, to);
+                lows = mcu.i2c_lows(from, to);
             }
         }
-        let mut moved = false;
+        let before = committed.lows();
         for core in [committed, &mut self.core] {
             if let Core::Mcu(mcu) = core {
-                moved |= mcu.lows().shares != lows.shares;
-                mcu.set_lows(&lows);
+                mcu.set_lows(lows);
             }
         }
-        moved
+        lows != before
     }
 
     fn drop_snapshots(&mut self) {
@@ -2155,6 +2150,20 @@ impl Actives {
         self.ahead.iter().map(|ahead| &ahead.core)
     }
 
+    /// When `SCL` and `SDA` of chip `k`'s I2C bus of records would be low on their edges from `from`
+    /// to `to`. The copy tells it, which has run to the end of the step under way.
+    pub(crate) fn i2c_low_spans(
+        &self,
+        k: usize,
+        from: Time,
+        to: Time,
+    ) -> [crate::mcu::LowSpans; 2] {
+        match &self.ahead[k].core {
+            Core::Mcu(mcu) => mcu.i2c_low_spans(from, to),
+            _ => Default::default(),
+        }
+    }
+
     /// The first end after `at` of a chip's supply ramp, as its committed core holds them. A
     /// step lands there, since the conductance bends there, and a try across the bend would be
     /// rejected for its error.
@@ -2369,12 +2378,11 @@ impl Actives {
             );
         }
         for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
-            if matches!(ahead.reach, Reach::Twin(twin) if twin == at)
-                && matches!(committed, Core::Mcu(mcu) if mcu.i2c_open() || mcu.lows().shares != [0.0; 2])
+            let draws = |supply: &Supply| supply.lows != [None; 2];
+            if circuit.actives[k].supply.as_ref().is_some_and(draws)
+                && matches!(ahead.reach, Reach::Twin(twin) if twin == at)
             {
-                let moved = ahead.settle_lows(env(circuit, k), committed, at);
-                let draws = |supply: &Supply| supply.lows != [None; 2];
-                changed |= moved && circuit.actives[k].supply.as_ref().is_some_and(draws);
+                changed |= ahead.settle_lows(env(circuit, k), committed, at);
             }
         }
         (changed, stops)
