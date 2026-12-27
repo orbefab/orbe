@@ -444,7 +444,8 @@ macro_rules! define_kinds {
                 }
             }
 
-            #[inline]
+            // Always, as `active::stamp` says.
+            #[inline(always)]
             fn stamp(&self, stamp: &mut Stamp<'_>) {
                 match self {
                     $(Model::$variant(part) => <$ty as Kind>::stamp(part, stamp),)*
@@ -515,6 +516,7 @@ pub fn live_fields(kind: &str) -> &'static [&'static str] {
         "changeover_switch" => &[crate::passive::ChangeoverSwitch::LEVEL],
         "hc_sr04" => <crate::device::hc_sr04::model::HcSr04 as orbe_model::Device>::INPUTS,
         "hc_sr501" => <crate::device::hc_sr501::model::HcSr501 as orbe_model::Device>::INPUTS,
+        "sd_card" => <crate::device::sd_card::model::SdCard as orbe_model::Device>::INPUTS,
         "quadrature_encoder" => {
             <crate::device::quadrature_encoder::model::QuadratureEncoder as orbe_model::Device>::INPUTS
         }
@@ -542,6 +544,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::SpiReplay(_) => &SpiReplay::PINS,
         Chip::St7789(_) | Chip::Ili9341(_) | Chip::Gc9a01(_) => &St7789::PINS,
         Chip::St77916(_) => &St77916::PINS,
+        Chip::SdCard(_) => &crate::device::SdCard::PINS,
         Chip::Ssd1306(_) | Chip::Sh1106(_) => &Ssd1306::PINS,
         Chip::Hd44780I2c(_) => &Hd44780I2c::PINS,
         Chip::Hd44780(_) => &Hd44780::PINS,
@@ -574,6 +577,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::SpiReplay(part) => &part.pins,
         Chip::St7789(part) | Chip::Ili9341(part) | Chip::Gc9a01(part) => &part.pins,
         Chip::St77916(part) => &part.pins,
+        Chip::SdCard(part) => &part.pins,
         Chip::Ssd1306(part) | Chip::Sh1106(part) => &part.pins,
         Chip::Hd44780I2c(part) => &part.pins,
         Chip::Hd44780(part) => &part.pins,
@@ -704,6 +708,9 @@ define_kinds! {
         St77916, "st77916",
             crate::device::st77916::WireSt77916, crate::device::st77916::resolve_st77916,
             &crate::device::St77916::PINS;
+        SdCard, "sd_card",
+            crate::device::sd_card::WireSdCard, crate::device::sd_card::resolve_sd_card,
+            &crate::device::SdCard::PINS;
         Ssd1306, "ssd1306",
             crate::device::ssd1306::WireSsd1306, crate::device::ssd1306::resolve_ssd1306,
             &crate::device::Ssd1306::PINS;

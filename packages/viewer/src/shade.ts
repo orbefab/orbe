@@ -1,7 +1,7 @@
 // The shade where things touch. The build's heights, seen from straight above, say how much of the
-// sky the things around a point hide, so a part sits on its board and a board on its desk. The
-// picture of the heights is drawn and blurred once for a scene, without what moves in it, and each
-// surface reads it twice, so it is cheap without a graphics card too, where shading the whole screen
+// sky the things around a point hide, so a part sits on its board and a board on its desk. For a
+// camera under the floor they are seen from straight below. The picture of the heights is drawn and
+// blurred once for a scene and a side, without what moves in it, and each surface reads it twice, so it is cheap without a graphics card too, where shading the whole screen
 // is not.
 import {
   type Camera,
@@ -30,8 +30,8 @@ const SOFT_PX = 256;
 export class Shade {
   /** `uShadeAt` is the least x and z of the picture, one over its size, and how many times its
    * pixels halve to be 1 mm. `uShadeRise` is the height that reads 0 and one over the mm that read
-   * 1. */
-  readonly uniforms = { uHeights: { value: null as unknown }, uSoft: { value: null as unknown }, uShadeAt: { value: new Vector4() }, uShadeRise: { value: new Vector3() } };
+   * 1. Its last says how much of the shade shows, 0 to 1. */
+  readonly uniforms = { uHeights: { value: null as unknown }, uSoft: { value: null as unknown }, uShadeAt: { value: new Vector4() }, uShadeRise: { value: new Vector3(0, 1, 1) } };
   private readonly camera = new OrthographicCamera();
   private readonly target: WebGLRenderTarget;
   private readonly soft = new WebGLRenderTarget(SOFT_PX, SOFT_PX, { type: HalfFloatType, depthBuffer: false });
@@ -65,17 +65,19 @@ void main() { gl_FragColor = vec4(bell(3.75), bell(0.7)); }`,
     this.camera.layers.set(SHADE_LAYER);
   }
 
-  /** Covers `box`, everything drawn, with the floor at `floor`. */
-  cover({ min, max }: Box, floor: number): void {
+  /** Covers `box`, everything drawn, with the floor at `floor`, as seen from above or `below`. */
+  cover({ min, max }: Box, floor: number, below: boolean): void {
+    const up = below ? -1 : 1;
     const wide = Math.max(max[0] - min[0], max[2] - min[2]) + 2 * MARGIN_MM;
     const [x, z] = [(min[0] + max[0]) / 2, (min[2] + max[2]) / 2];
-    Object.assign(this.camera, { left: -wide / 2, right: wide / 2, top: -wide / 2, bottom: wide / 2, near: 1, far: 2000 });
-    this.camera.position.set(x, 1000, z);
-    this.camera.up.set(0, 0, -1);
+    Object.assign(this.camera, { left: -wide / 2, right: wide / 2, top: (-up * wide) / 2, bottom: (up * wide) / 2, near: 1, far: 2000 });
+    this.camera.position.set(x, up * 1000, z);
+    this.camera.up.set(0, 0, -up);
     this.camera.lookAt(x, 0, z);
     this.camera.updateProjectionMatrix();
     this.uniforms.uShadeAt.value.set(x - wide / 2, z - wide / 2, 1 / wide, Math.log2(this.px / wide));
-    this.uniforms.uShadeRise.value.set(floor, 1 / Math.max(max[1] - floor, 10), 0);
+    const rise = this.uniforms.uShadeRise.value;
+    rise.set(below ? max[1] : floor, up / Math.max(max[1] - floor, 10), rise.z);
   }
 
   draw(gl: WebGLRenderer, scene: Scene): void {
@@ -112,7 +114,7 @@ float hidden(vec2 m, float mm) {
   float y = (vShadeAt.y - uShadeRise.x) * uShadeRise.y;
   float s = sqrt(max(m.y - m.x * m.x, 1e-6)); float z = (m.x - y) / s;
   float over = s * 0.3989 * exp(-0.5 * z * z) + (m.x - y) / (1.0 + exp(-1.7 * z));
-  return over / (over + mm * 0.9 * uShadeRise.y);
+  return uShadeRise.z * over / (over + mm * 0.9 * abs(uShadeRise.y));
 }`;
 
 /** What a material did to its own shader before the shade came. */
@@ -120,7 +122,7 @@ const own = new WeakMap<Material, Material["onBeforeCompile"]>();
 
 /** Lets `material`, a standard or a Lambert one, take the shade, on top of what it does to its shader
  * itself. `floor` is GLSL of a floor's own. */
-export function shaded(material: Material, shade: Shade, floor = { pars: "", colour: "", last: "" }, uniforms: object = {}): void {
+export function shaded(material: Material, shade: Shade, floor = { place: "", pars: "", colour: "", last: "" }, uniforms: object = {}): void {
   const before = own.get(material) ?? material.onBeforeCompile;
   own.set(material, before);
   material.customProgramCacheKey = () => `shaded${floor.pars.length}${before}`;
@@ -128,8 +130,8 @@ export function shaded(material: Material, shade: Shade, floor = { pars: "", col
     before.call(material, shader, gl);
     Object.assign(shader.uniforms, shade.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vShadeAt;")
-      .replace("#include <project_vertex>", "#include <project_vertex>\nvShadeAt = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      .replace("#include <common>", `#include <common>\nvarying vec3 vShadeAt;${floor.place === "" ? "" : " uniform float uHeight;"}`)
+      .replace("#include <project_vertex>", "#include <project_vertex>\nvShadeAt = (modelMatrix * vec4(transformed, 1.0)).xyz;" + floor.place);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\n${GLSL}\n${floor.pars}`)
       .replace("#include <color_fragment>", `#include <color_fragment>\n${floor.colour}`)

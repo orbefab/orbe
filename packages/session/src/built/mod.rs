@@ -21,11 +21,13 @@ use orbe_scene::{Instance, MountedOn, PartData, Placement, View};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::currents::{Link, LinkKind};
 use crate::live::{Channels, LiveParam};
 use diffuse::{BuiltDiffuse, Led};
 use glb::Model;
 pub use glb::Primitive;
 use math::{Aabb, M4, V3};
+pub(crate) use refs::pins_of;
 use refs::{LeadAt, instance_at, lead_ref, leads_of, ref_of};
 
 /// The scene as a viewer draws it.
@@ -283,7 +285,7 @@ fn vec3(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 }
 
 #[cfg(test)]
-fn vec3s(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+pub(crate) fn vec3s(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({ "type": "array", "items": { "$ref": "./view#/$defs/Vec3" } })
 }
 
@@ -297,6 +299,9 @@ fn to_world() -> M4 {
 fn placed(placement: &Placement) -> M4 {
     M4::euler_zyx(placement.at, placement.rotate.map(|deg| deg.to_radians()))
 }
+
+/// How far a link's line goes into a part whose middle it does not run to, in mm.
+const PIN_MM: f64 = 5.0;
 
 /// The gap between parts laid out in a row, in mm.
 const LAYOUT_GAP_MM: f64 = 8.0;
@@ -378,7 +383,7 @@ struct Builder<'v> {
     view: &'v View,
     channels: &'v Channels,
     params: &'v [LiveParam],
-    models: &'v BTreeMap<&'v str, Result<Model, String>>,
+    models: &'v Models<'v>,
     pin_reasons: BTreeMap<&'v str, &'v str>,
     groups: Vec<Group<'v>>,
     /// Each instance's index in `groups`, by its path joined by dots.
@@ -392,34 +397,37 @@ struct Builder<'v> {
     warnings: Vec<String>,
 }
 
+/// Where a link of [`crate::currents::links`] runs in the scene [`build`] draws.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Course {
+    /// Along this one of [`Built::wires`].
+    Wire(usize),
+    /// Through these points of the viewer's world, from the link's first end to its second. A
+    /// line inside a part joins its legs, and is not the path the current takes there.
+    Line(Vec<V3>),
+    /// The scene does not draw it.
+    Hidden,
+}
+
+type Models<'v> = BTreeMap<&'v str, Result<Model, String>>;
+
+fn models_of(view: &View) -> Models<'_> {
+    (view.models.iter())
+        .map(|(url, bytes)| (url.as_str(), glb::read(file_of(url), &bytes.0)))
+        .collect()
+}
+
 /// The scene `view` draws, with the channels and live params its session's frames follow.
 pub(crate) fn build(view: &View, channels: &Channels, params: &[LiveParam]) -> Built {
-    let models = view
-        .models
-        .iter()
-        .map(|(url, bytes)| (url.as_str(), glb::read(file_of(url), &bytes.0)))
-        .collect();
-    let builder = Builder {
-        view,
-        channels,
-        params,
-        models: &models,
-        pin_reasons: view
-            .not_simulated
-            .iter()
-            .map(|pin| (pin.r#ref.as_str(), pin.why.as_str()))
-            .collect(),
-        groups: Vec::new(),
-        by_path: BTreeMap::new(),
-        out: Vec::new(),
-        presses: Vec::new(),
-        sliders: Vec::new(),
-        turns: Vec::new(),
-        child_turns: Vec::new(),
-        errors: Vec::new(),
-        warnings: Vec::new(),
-    };
-    builder.run()
+    Builder::new(view, channels, params, &models_of(view)).run()
+}
+
+/// Where each of `links` runs, with every part where [`build`] puts it. It routes no wire.
+pub(crate) fn courses(view: &View, channels: &Channels, links: &[Link]) -> Vec<Course> {
+    let models = models_of(view);
+    let mut builder = Builder::new(view, channels, &[], &models);
+    let tops = builder.place();
+    builder.courses(&tops, links)
 }
 
 /// The text JavaScript's `String(value)` gives a param's value, which keys its tints.
@@ -498,6 +506,34 @@ fn index_of(list: &[String], item: &str) -> Option<usize> {
 }
 
 impl<'v> Builder<'v> {
+    fn new(
+        view: &'v View,
+        channels: &'v Channels,
+        params: &'v [LiveParam],
+        models: &'v Models<'v>,
+    ) -> Builder<'v> {
+        Builder {
+            view,
+            channels,
+            params,
+            models,
+            pin_reasons: view
+                .not_simulated
+                .iter()
+                .map(|pin| (pin.r#ref.as_str(), pin.why.as_str()))
+                .collect(),
+            groups: Vec::new(),
+            by_path: BTreeMap::new(),
+            out: Vec::new(),
+            presses: Vec::new(),
+            sliders: Vec::new(),
+            turns: Vec::new(),
+            child_turns: Vec::new(),
+            errors: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
     fn part(&self, instance: &Instance) -> Result<&'v PartData, String> {
         self.view
             .parts
@@ -1136,7 +1172,8 @@ impl<'v> Builder<'v> {
         Some(group.mul(&found.parent))
     }
 
-    fn run(mut self) -> Built {
+    /// Adds every part and puts each where it sits. Returns the scene's own instances.
+    fn place(&mut self) -> Vec<usize> {
         let view = self.view;
         let mut tops = Vec::new();
         for instance in &view.instances {
@@ -1168,6 +1205,12 @@ impl<'v> Builder<'v> {
         }
         self.lay_out(&tops);
         self.hang(&tops);
+        tops
+    }
+
+    fn run(mut self) -> Built {
+        let view = self.view;
+        let tops = self.place();
         for &index in &tops {
             self.out[index].matrix = self.groups[index].matrix.0;
         }
@@ -1285,6 +1328,53 @@ impl<'v> Builder<'v> {
             errors: self.errors,
             warnings: self.warnings,
         }
+    }
+
+    fn courses(&self, tops: &[usize], links: &[Link]) -> Vec<Course> {
+        let world = to_world();
+        let mut drawn = 0..;
+        let jumpers: Vec<Option<usize>> = (self.view.wires.iter())
+            .filter(|wire| wire.kind == "jumper")
+            .map(|wire| (self.wire_ends(&world, &wire.ends).ok()).and_then(|_| drawn.next()))
+            .collect();
+        let tip = |pin: &str| -> Option<WireEnd> {
+            (leads_of(self.view, pin).iter()).find_map(|lead| self.wire_end(&world, lead).ok())
+        };
+        // The middle of a small part that is one piece, where its legs' lines meet.
+        let middle = |name: &str| -> Option<V3> {
+            let index = *(tops.iter()).find(|&&k| self.groups[k].instance.name == name)?;
+            let instance = self.groups[index].instance;
+            let part = self.view.parts.get(&instance.part)?;
+            if !instance.children.is_empty() || part.leads.len() > 4 {
+                return None;
+            }
+            let area = self.box_of(index, &world.mul(&self.frame(index)), &|_| false);
+            (!area.is_empty()).then(|| [0, 1, 2].map(|k| (area.min[k] + area.max[k]) / 2.0))
+        };
+        let line = |link: &Link| -> Option<Vec<V3>> {
+            let [a, b] = link.ends.each_ref().map(|end| end.trim_start_matches('@'));
+            let from = tip(a)?;
+            let [x, y, z] = from.at;
+            Some(match link.kind {
+                LinkKind::Wire => return None,
+                LinkKind::Strip => vec![from.at, tip(b)?.at],
+                // Up out of the hole, then across to the middle of the part.
+                LinkKind::Leg => match middle(b) {
+                    Some(to) => vec![from.at, [x, to[1].max(y), z], to],
+                    None => vec![from.at, [x, y + PIN_MM, z]],
+                },
+                LinkKind::Pin => {
+                    let into = [0, 1, 2].map(|k| from.at[k] - from.axis[k] * PIN_MM);
+                    vec![from.at, into]
+                }
+            })
+        };
+        (links.iter())
+            .map(|link| match link.jumper {
+                Some(k) => jumpers[k].map_or(Course::Hidden, Course::Wire),
+                None => line(link).map_or(Course::Hidden, Course::Line),
+            })
+            .collect()
     }
 
     /// The pair of lead tips, one at each end, nearest each other. An end on a label may reach

@@ -206,6 +206,9 @@ pub(crate) struct ParamDecl {
     /// The part file's own check refused `default`, so instances do not report it again.
     pub(crate) default_refused: bool,
     pub(crate) sets: Option<String>,
+    /// Each choice with `"model": null`, such as `open` of two solder pads. A part that takes it
+    /// has no model, so it joins nothing, and its pins stay for the wires that reach them.
+    pub(crate) no_model: Vec<String>,
     /// The part file's own check refused a pointer of this param, so its values never land.
     pub(crate) sets_refused: bool,
     /// The object a null turns off, such as `/bounce`, on a param whose default turns it on:
@@ -3259,6 +3262,21 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
                 hint,
             );
         }
+        let no_model = field("choices").map(no_model).unwrap_or_default();
+        if let (Some(choice), None) = (no_model.first(), &part.model) {
+            out.push(
+                Code::Param,
+                prop.key_span,
+                format!(
+                    "choice `{choice}` of `{}` has \"model\": null, and this part has no `model` to leave out",
+                    prop.key
+                ),
+                format!(
+                    "write it in the part file of the child that `{}` sets, or remove it",
+                    prop.key
+                ),
+            );
+        }
         params.push(ParamDecl {
             name: prop.key.clone(),
             span: prop.key_span,
@@ -3266,6 +3284,7 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
             default,
             default_refused,
             sets,
+            no_model,
             sets_refused: false,
             turns_off: None,
             live,
@@ -3884,6 +3903,14 @@ fn not_passable(
     }
 }
 
+/// The names of the choices with `"model": null`.
+fn no_model(choices: &Node) -> Vec<String> {
+    (choices.props().unwrap_or_default().iter())
+        .filter(|choice| (choice.value.get("model")).is_some_and(|m| matches!(m.json, Json::Null)))
+        .map(|choice| choice.key.clone())
+        .collect()
+}
+
 fn decode_choices(node: &Node) -> Vec<(String, Vec<(String, Node)>)> {
     node.props()
         .unwrap_or_default()
@@ -3919,11 +3946,11 @@ fn kinds_near(word: &str) -> Vec<&'static str> {
     kinds.into_iter().map(|(_, kind)| kind).collect()
 }
 
-/// Whether `kind` has not launched, a screen `SCREEN_KINDS` lacks or the classic ESP32, which only
-/// a preview build takes.
+/// Whether `kind` has not launched, a screen `SCREEN_KINDS` lacks, the classic ESP32 or an SD card,
+/// which only a preview build takes.
 fn waits_for_launch(kind: &str) -> bool {
     let screen = orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind);
-    !preview::OPEN && (screen || kind == "esp32")
+    !preview::OPEN && (screen || matches!(kind, "esp32" | "sd_card"))
 }
 
 fn refuse_test_kinds(model: &Node, out: &mut Findings) {

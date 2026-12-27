@@ -121,7 +121,7 @@ function frame(camera: PerspectiveCamera, root: Object3D, size: { width: number;
   const all = points(root);
   const box = new Box3().setFromPoints(all);
   const target = box.getCenter(new Vector3());
-  const back = new Vector3(...cameraPosition({ mode: "tilted", target: [0, 0, 0], distance: 1 })).normalize();
+  const back = new Vector3(...cameraPosition({ target: [0, 0, 0], distance: 1 })).normalize();
   const span = box.getSize(new Vector3()).length() || 1;
   let distance = span * 3;
   const tanV = Math.tan((CAMERA_FOV_DEG * Math.PI) / 360);
@@ -157,7 +157,7 @@ function frame(camera: PerspectiveCamera, root: Object3D, size: { width: number;
 
 /** Stands the camera where the live view does for a box of {@link STAGE}. It frames `drawnBoxes`, as the viewer does. */
 function frameScene(camera: PerspectiveCamera, boxes: readonly Box[]): void {
-  const view = frameView("tilted", boxes, STAGE);
+  const view = frameView(boxes, STAGE);
   camera.position.set(...cameraPosition(view));
   camera.lookAt(...view.target);
   camera.near = Math.max(0.1, camera.position.distanceTo(new Vector3(...view.target)) / 200);

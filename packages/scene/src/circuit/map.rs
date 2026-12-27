@@ -74,6 +74,11 @@ pub struct MapPart {
     /// Each param its part file declares, by name. A part with children hands its own params
     /// to them, so it lists none.
     pub params: BTreeMap<String, MapParam>,
+    /// Why it joins nothing, such as "its `solder` is open".
+    pub open: Option<String>,
+    /// Its pins whose net has no engine part on it, as an unwired solder pad's, with a number for
+    /// that net. Any other pin with no engine net leads to a part orbe leaves out.
+    pub loose: BTreeMap<String, usize>,
 }
 
 /// A param as a live session sees it: whether `set` changes it while the session runs, and
@@ -114,6 +119,8 @@ pub struct EnginePart {
     pub name: String,
     pub kind: String,
     pub pins: BTreeMap<String, String>,
+    /// The instance's own pin each engine pin is.
+    pub own_pins: BTreeMap<String, String>,
 }
 
 /// A reading a part states, such as `lit` while `i` is above 2 mA.
@@ -140,6 +147,7 @@ impl Circuit<'_> {
             }
             let mut part = MapPart {
                 own: self.insts[inst].own,
+                open: self.insts[inst].open.as_ref().map(|open| open.why.clone()),
                 children: self.insts[inst].children.keys().cloned().collect(),
                 ..MapPart::default()
             };
@@ -236,6 +244,13 @@ impl Circuit<'_> {
                 }
                 for pin in &file.pins {
                     let net = self.pin_net(inst, &pin.name, nets);
+                    let key = self.keys[&(inst, pin.name.clone())];
+                    if net.is_none()
+                        && self.insts[inst].dropped.is_none()
+                        && !self.unsimulated.contains_key(&key)
+                    {
+                        part.loose.insert(pin.name.clone(), self.find(key));
+                    }
                     part.pins.insert(pin.name.clone(), net);
                     if self.insts[inst].dropped.is_some()
                         && !file.joins_only
@@ -262,6 +277,9 @@ impl Circuit<'_> {
                             name,
                             kind: body.kind.clone(),
                             pins,
+                            own_pins: (body.pins.iter())
+                                .map(|(engine, pin)| (engine.to_string(), pin.to_string()))
+                                .collect(),
                         });
                     }
                 }
@@ -498,7 +516,7 @@ impl Circuit<'_> {
             );
             return None;
         }
-        if self.insts[cur].dropped.is_some() {
+        if self.insts[cur].dropped.is_some() || self.insts[cur].open.is_some() {
             return None;
         }
         let last = segs.last().expect("a ref has a segment").clone();
@@ -657,20 +675,18 @@ impl Circuit<'_> {
             return;
         }
         let flat = self.insts[inst].flat();
-        if let Some(file) = self.part(inst) {
-            for body in &file.bodies {
-                let part_name = match &body.name {
-                    Some(name) => format!("{flat}__{name}"),
-                    None => flat.clone(),
-                };
-                for (engine, part_pin) in &body.pins {
-                    let on = self
-                        .keys
-                        .get(&(inst, part_pin.clone()))
-                        .is_some_and(|&key| self.joined_inside[key] == inside);
-                    if on {
-                        out.push((part_name.clone(), engine.to_string()));
-                    }
+        for body in self.bodies(inst) {
+            let part_name = match &body.name {
+                Some(name) => format!("{flat}__{name}"),
+                None => flat.clone(),
+            };
+            for (engine, part_pin) in &body.pins {
+                let on = self
+                    .keys
+                    .get(&(inst, part_pin.clone()))
+                    .is_some_and(|&key| self.joined_inside[key] == inside);
+                if on {
+                    out.push((part_name.clone(), engine.to_string()));
                 }
             }
         }

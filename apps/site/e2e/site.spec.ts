@@ -821,7 +821,7 @@ test.describe("parts search", () => {
     const screens = await parts.count();
     expect(screens).toBeGreaterThan(5);
     await expect(page.getByTestId("count")).toHaveText(new RegExp(`^${screens} of \\d+ parts$`));
-    await page.fill('input[name="q"]', "wifi");
+    await page.fill('input[name="q"]', "ntp");
     await expect(page.getByTestId("no-part")).toContainText("orbe does not have this part yet");
     await expect(page.locator('[data-block="devkitc-wifi-ntp-clock"]')).toBeVisible();
   });
@@ -1749,7 +1749,7 @@ test("a touch drag on empty stage space does not press the button", async ({ bro
   ).toBe(true);
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { hintSeen?: string }).hintSeen))
-    .toBe("Use two fingers to move the view");
+    .toBe("Use two fingers to turn the view");
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   // The bar is one row on a phone, the full screen button of a touch screen included.
   await expect(page.getByTestId("full")).toBeVisible();
@@ -1887,6 +1887,13 @@ async function viewPose(page: Page | Frame): Promise<{ position: number[]; targe
     return { position: camera.position.toArray() as number[], target: controls.target.toArray() as number[] };
   });
 }
+/** How much of the build the camera sees from top to bottom, in mm. Its lens grows longer as it
+ * comes over the build, and it stands further away for the same picture. */
+const seenHigh = (page: Page) =>
+  page.evaluate(() => {
+    const { camera, controls } = window.orbeViewer.get();
+    return 2 * camera.position.distanceTo(controls.target) * Math.tan((camera.fov * Math.PI) / 360);
+  });
 const apart = (a: number[], b: number[]) => Math.hypot(...a.map((value, k) => value - (b[k] ?? 0)));
 
 /** Waits until the canvas has its box's size and the view rests, and gives its pose. */
@@ -1896,18 +1903,24 @@ async function restingPose(page: Page) {
     const box = document.querySelector("[data-testid=viewer]")!.getBoundingClientRect();
     return Math.abs(size.width - box.width) < 1 && Math.abs(size.height - box.height) < 1;
   });
-  let last = await viewPose(page);
-  let still = 0;
-  // One still reading may only be a slow frame of a drag that eases out, which takes some 60 frames.
-  await expect
-    .poll(async () => {
-      const now = await viewPose(page);
-      still = apart(now.position, last.position) + apart(now.target, last.target) === 0 ? still + 1 : 0;
-      last = now;
-      return still;
-    }, { intervals: [150], timeout: 30_000 })
-    .toBeGreaterThanOrEqual(3);
-  return last;
+  // A drag eases out by a step in each of some 60 frames, however slow, so frames tell rest and time does not.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let last = "";
+        let still = 0;
+        const look = () => {
+          const { camera, controls } = window.orbeViewer.get();
+          const now = JSON.stringify([camera.position.toArray(), controls.target.toArray()]);
+          still = now === last ? still + 1 : 0;
+          last = now;
+          if (still >= 3) resolve();
+          else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+  );
+  return viewPose(page);
 }
 
 /** Moves each finger from its first point to its second, in ten steps. */
@@ -1960,11 +1973,12 @@ test("a phone opens the circuit full screen, where one finger turns it and two p
   await full.tap();
   await fills(390, 844);
   const opened = await restingPose(page);
+  const high = await seenHigh(page);
   await swipe(session, [[[60, 130], [160, 170]]]);
   await expect.poll(async () => apart((await viewPose(page)).position, opened.position)).toBeGreaterThan(5);
   const turned = await restingPose(page);
   expect(apart(turned.target, opened.target)).toBeLessThan(1e-3);
-  expect(apart(turned.position, turned.target)).toBeCloseTo(apart(opened.position, opened.target), 2);
+  expect(await seenHigh(page)).toBeCloseTo(high, 1);
   await swipe(session, [[[60, 130], [130, 190]], [[160, 130], [230, 190]]]);
   await expect.poll(async () => apart((await viewPose(page)).target, turned.target)).toBeGreaterThan(5);
   const panned = await restingPose(page);

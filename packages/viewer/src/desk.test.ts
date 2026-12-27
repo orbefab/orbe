@@ -4,10 +4,9 @@ import { CARD_MIN_PX, type CardId, crowded, defaultDesk, type Desk, type DeskAct
 const run = (desk: Desk, ...actions: DeskAction[]) => actions.reduce(deskReducer, desk);
 const openCards = (desk: Desk) => Object.entries(desk.cards).filter(([, state]) => state !== "closed").map(([card]) => card);
 
-test("each surface starts with every card closed and the pad folded", () => {
+test("each surface starts with every card closed", () => {
   for (const surface of ["cli", "site"] as const) {
     expect(openCards(defaultDesk(surface))).toEqual([]);
-    expect(defaultDesk(surface).pad).toBe(false);
   }
 });
 
@@ -90,7 +89,7 @@ test("scene only keeps the layout beside it, so turning it off restores the same
 });
 
 test("a saved desk comes back whole, the selected part too, and anything else falls back to the default", () => {
-  const desk = run(defaultDesk("cli"), { type: "raise", card: "probes" }, { type: "select", part: "@ldr" }, { type: "pad", open: true }, { type: "sceneOnly", on: true });
+  const desk = run(defaultDesk("cli"), { type: "raise", card: "probes" }, { type: "select", part: "@ldr" }, { type: "sceneOnly", on: true });
   expect(readDesk(JSON.stringify(desk), "cli")).toEqual(desk);
   expect(readDesk("not json", "site")).toEqual(defaultDesk("site"));
   expect(readDesk(null, "cli")).toEqual(defaultDesk("cli"));

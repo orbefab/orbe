@@ -9,14 +9,19 @@ import { freeRooms, type Rect } from "./view-fit";
 
 /** Narrower than this, in CSS px, the view shows one card at a time over the bar. */
 export const PHONE_PX = 600;
-/** From this width on, the bar has room for 3D, Top and Frame beside the rest. */
+/** From this width on, the bar has room for a line between its groups. */
 export const ROOMY_PX = 900;
+/** From this width on, the corner beside the bar has room for what turns the view. */
+const WIDE_PX = 1100;
 /** The list of inputs is at most this wide, in CSS px. */
 const INPUTS_PX = 440;
 /** The list of inputs, and a phone's card, each take at most this share of the view's height. */
 const CARD_SHARE = 0.44;
 /** The camera keeps the board this far from the lower edge by itself, in CSS px. */
 const CLEAR_PX = 64;
+/** How long after a person's change the pieces may still take their size, in ms: a card reads its
+ * values, and a rail folds what has no room. */
+const SETTLE_MS = 600;
 /** The gap between two things that stack, in CSS px. */
 const GAP = 8;
 
@@ -61,25 +66,31 @@ export interface OverlayProps {
   readonly solo?: ReactNode;
   /** The list of inputs. */
   readonly inputs?: ReactNode;
-  readonly pad: ReactNode;
+  /** What turns the view, in the corner over the bar, or null for none. */
+  readonly turn: ReactNode;
   /** What fades by itself, and what went wrong, over the bar. */
   readonly toast: ReactNode;
   readonly bar: ReactNode;
+  /** What a person arranged, such as the cards they opened. The board is fitted again when one of
+   * these or the view's size changes, and never because a card's own text did. */
+  readonly arranged?: readonly unknown[];
   /** The rooms the board may sit in, or null for the whole view. */
   readonly onFree: (rooms: readonly Rect[] | null) => void;
 }
 
-export function Overlay({ size, phone, head, rails = null, onRails, solo = null, inputs = null, pad, toast, bar, onFree }: OverlayProps) {
+export function Overlay({ size, phone, head, rails = null, onRails, solo = null, inputs = null, turn, toast, bar, arranged = [], onFree }: OverlayProps) {
   const root = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState<HTMLElement | null>(null);
   const [barBox, setBarBox] = useState<HTMLElement | null>(null);
-  const [padBox, setPadBox] = useState<HTMLElement | null>(null);
+  const [turnBox, setTurnBox] = useState<HTMLElement | null>(null);
   const [list, setList] = useState<HTMLElement | null>(null);
   const [left, setLeft] = useState<HTMLElement | null>(null);
   const [right, setRight] = useState<HTMLElement | null>(null);
   const topHeight = useSize(top).height;
   const barHeight = useSize(barBox).height;
-  const padHeight = useSize(padBox).height;
+  const turnHeight = useSize(turnBox).height;
+  const [soloBox, setSoloBox] = useState<HTMLElement | null>(null);
+  const soloHeight = useSize(soloBox).height;
   const listHeight = useSize(list).height;
   const leftHeight = useSize(left).height;
   const rightHeight = useSize(right).height;
@@ -89,35 +100,50 @@ export function Overlay({ size, phone, head, rails = null, onRails, solo = null,
   const width = railWidth(size);
   // Where the list does not fit between the two rails, they end over it.
   const overBar = edge + barHeight + GAP + (listHeight > 0 && size.width < 2 * width + INPUTS_PX + 4 * edge ? listHeight + GAP : 0);
+  // Beside the bar where that leaves room, else over it, and over a phone's card.
+  const turnBottom = size.width >= WIDE_PX ? edge : overBar + (soloHeight === 0 ? 0 : soloHeight + GAP);
   const underTop = topHeight === 0 ? edge : edge + topHeight + GAP;
 
   // The room this leaves, measured after each layout and whenever a piece changes size.
-  // `data-covers` marks what the board keeps clear of.
+  // `data-covers` marks what the board keeps clear of, and `data-corner` what only takes a corner.
   const shown = useRef<readonly Rect[] | null>(null);
+  const settling = useRef({ for: [] as readonly unknown[], timer: 0, on: false });
+  const now = [size.width, size.height, phone, ...arranged];
   const measure = useCallback(() => {
+    if (!settling.current.on) return;
     const box = root.current?.parentElement?.getBoundingClientRect();
     if (root.current === null || box === undefined || size.width === 0) return;
-    const covered = [...root.current.querySelectorAll("[data-covers]")]
-      .map((node) => node.getBoundingClientRect())
-      .filter((at) => at.width > 0 && at.height > 0)
-      .map((at): Rect => ({ x: at.left - box.left, y: at.top - box.top, width: at.width, height: at.height }));
+    const over = root.current;
+    const rects = (of: string) =>
+      [...over.querySelectorAll(of)]
+        .map((node) => node.getBoundingClientRect())
+        .filter((at) => at.width > 0 && at.height > 0)
+        .map((at): Rect => ({ x: at.left - box.left, y: at.top - box.top, width: at.width, height: at.height }));
+    const [covered, corner] = [rects("[data-covers]"), rects("[data-corner]")];
     const floor = size.height - edge - barHeight;
     let next: readonly Rect[] | null = null;
     if (phone && covered.length > 0) {
       const from = topHeight === 0 ? 0 : edge + topHeight;
-      next = [{ x: 0, y: from, width: size.width, height: Math.max(0, Math.min(floor, ...covered.map((at) => at.y)) - from) }];
-    } else if (covered.length > 0 || size.height - floor > CLEAR_PX) {
-      next = freeRooms({ x: 0, y: 0, width: size.width, height: floor }, covered);
+      next = freeRooms({ x: 0, y: from, width: size.width, height: Math.max(0, Math.min(floor, ...covered.map((at) => at.y)) - from) }, corner);
+    } else if (covered.length + corner.length > 0 || size.height - floor > CLEAR_PX) {
+      next = freeRooms({ x: 0, y: 0, width: size.width, height: floor }, [...covered, ...corner]);
     }
     const was = shown.current;
     if (was === next || (was !== null && next !== null && roomsKey(was) === roomsKey(next))) return;
     shown.current = next;
     onFree(next);
   }, [barHeight, edge, onFree, phone, size, topHeight]);
-  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    const last = settling.current;
+    if (now.length !== last.for.length || now.some((each, k) => each !== last.for[k])) {
+      window.clearTimeout(last.timer);
+      settling.current = { for: now, timer: window.setTimeout(() => (settling.current.on = false), SETTLE_MS), on: true };
+    }
+    measure();
+  });
   useEffect(() => {
     const observer = new ResizeObserver(() => measure());
-    for (const node of root.current?.querySelectorAll("[data-covers]") ?? []) observer.observe(node);
+    for (const node of root.current?.querySelectorAll("[data-covers], [data-corner]") ?? []) observer.observe(node);
     return () => observer.disconnect();
   });
 
@@ -136,19 +162,19 @@ export function Overlay({ size, phone, head, rails = null, onRails, solo = null,
           <div className="pointer-events-none absolute z-10 flex flex-col justify-end" ref={setLeft} style={{ left: edge, top: underTop, bottom: overBar, width }}>
             {rail("left")}
           </div>
-          <div className="pointer-events-none absolute z-10 flex flex-col" ref={setRight} style={{ right: edge, top: edge, bottom: overBar + (padHeight === 0 ? 0 : padHeight + GAP), width }}>
+          <div className="pointer-events-none absolute z-10 flex flex-col" ref={setRight} style={{ right: edge, top: edge, bottom: turnHeight === 0 ? overBar : Math.max(overBar, turnBottom + turnHeight + GAP), width }}>
             {rail("right")}
           </div>
         </>
       )}
+      {turn === null ? null : (
+        <div className="pointer-events-none absolute z-20" ref={setTurnBox} style={{ right: edge, bottom: turnBottom }}>
+          {turn}
+        </div>
+      )}
       <div className="pointer-events-none absolute z-20 flex flex-col items-center justify-end gap-2" style={{ left: edge, right: edge, bottom: edge, maxHeight: size.height - underTop - edge }}>
-        {pad === null ? null : (
-          <div className="shrink-0 self-end" data-covers ref={setPadBox}>
-            {pad}
-          </div>
-        )}
         {solo === null ? null : (
-          <div className="flex min-h-24 w-full shrink-999 flex-col" data-covers style={{ maxHeight: Math.round(size.height * CARD_SHARE) }}>
+          <div className="flex min-h-24 w-full shrink-999 flex-col" data-covers ref={setSoloBox} style={{ maxHeight: Math.round(size.height * CARD_SHARE) }}>
             {solo}
           </div>
         )}

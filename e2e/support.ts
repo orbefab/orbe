@@ -149,6 +149,8 @@ declare global {
     orbeGlowTimer?: number;
     orbeTurnSpan?: { min: number; max: number };
     lastPointer?: number;
+    /** Each place the picture has stood in. */
+    places: Set<string>;
   }
 }
 

@@ -1,0 +1,31 @@
+{
+  "format": 14, "part": "tactile-switch-skta", "version": "0.1.0", "title": "Tactile switch, SKTA, 2.6 x 1.6", "license": "MIT OR Apache-2.0",
+  "summary": "Alps Alpine SKTAAAE010 tact switch, 2.6 x 1.6 x 0.53 mm, with a 1.6 N press.",
+  "tags": ["switch", "button", "tactile", "smt"],
+  "docs": { "Alps Alpine SKTA series sheet": "https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/7134/skta1.pdf" },
+  "real": { "maker": "Alps Alpine", "number": "SKTAAAE010", "datasheet": "Alps Alpine SKTA series sheet" },
+  "pins": { "a": [1, 3], "b": [2, 4] },
+  "params": {
+    "bounce": { "unit": "s", "default": "2ms", "sets": "/bounce/window" },
+    "max_bounces": { "unit": "1", "default": 2, "sets": "/bounce/max_bounces" },
+  },
+  "model": {
+    "kind": "switch",
+    "on_resistance": { "value": 0.5, "unit": "ohm", "source": { "datasheet": { "doc": "Alps Alpine SKTA series sheet", "at": "Typical Specifications, initial contact resistance 500 mohm max", "basis": "max" } } },
+    "off_resistance": { "value": 100000000.0, "unit": "ohm", "source": { "estimate": { "note": "The SKTA sheet gives no insulation resistance. 1e8 ohm is what the NTC013 sheet guarantees for a switch of the same kind." } } },
+    "initial": "open",
+    "events": [],
+    "bounce": null,
+    "ratings": {
+      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Alps Alpine SKTA series sheet", "at": "Typical Specifications, Rating (max.) 50 mA 12 V DC", "basis": "max" } } },
+      "voltage": { "value": 12.0, "unit": "V", "source": { "datasheet": { "doc": "Alps Alpine SKTA series sheet", "at": "Typical Specifications, Rating (max.) 50 mA 12 V DC", "basis": "max" } } },
+    },
+  },
+  "facts": {
+    "bounce_time": { "value": 2, "unit": "ms", "source": { "estimate": { "note": "The SKTA sheet gives no bounce time. 2 ms is orbe's figure for a switch whose sheet gives none." } } },
+  },
+  "controls": { "press": { "input": "contact", "joint": "plunger" } },
+  "joints": {
+    "plunger": { "node": "button", "slide": [0, 0, -1], "range": { "value": 0.11, "unit": "mm", "source": { "datasheet": { "doc": "Alps Alpine SKTA series sheet", "at": "Typical Specifications, Travel 0.11 mm", "basis": "nominal" } } } },
+  },
+}

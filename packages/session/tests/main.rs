@@ -7,6 +7,7 @@
 
 mod buzzer;
 mod catalog_roles;
+mod currents;
 mod declared_inputs;
 mod edges;
 mod esp32s3;
@@ -32,11 +33,13 @@ mod pixels;
 mod read_warnings;
 mod sensor_temperature;
 mod serial_stop_bit;
+mod solder_pads;
 mod tft_glass;
 mod touch;
 mod two_boards;
 mod undriven_gate;
 mod viewer;
+mod xiao_supply;
 
 /// A file with no `mod` line above would never run.
 #[test]

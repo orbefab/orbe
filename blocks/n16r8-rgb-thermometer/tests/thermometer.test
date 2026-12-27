@@ -1,0 +1,22 @@
+# The board's own LED, behind its soldered RGB pads, shows the room's temperature as a colour. Each
+# loop takes 2 s, and a reading holds the temperature at the end of its 750 ms conversion, so
+# each wait allows two loops.
+open
+step --until serial contains "21.0 C pleasant" --timeout 5s
+step 1ms
+expect @board.led rgb(0,32,0)
+expect @s1.VDD >= 3.2V
+expect @board.GPIO4 high
+set temperature 5
+step --until serial contains "5.0 C cold" --timeout 5s
+step 1ms
+expect @board.led rgb(0,0,40)
+set temperature 27.5
+step --until serial contains "27.5 C warm" --timeout 5s
+step 1ms
+expect @board.led rgb(40,14,0)
+set temperature 31
+step --until serial contains "31.0 C hot" --timeout 5s
+step 1ms
+expect @board.led rgb(40,0,0)
+expect no diagnostics
