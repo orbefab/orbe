@@ -313,8 +313,7 @@ fn servo(parts: &str, wires: &str) -> TempDir {
 }
 
 /// A diode wired backwards, a capacitor, a relay's coil and a regulator from its output to its
-/// input pass no supply on. `orbe check` and `orbe test` each say so once, with the part that
-/// stops it.
+/// input pass no supply on. `orbe check` and `orbe test` each say so once.
 #[test]
 fn a_supply_that_a_part_does_not_pass_on_is_a_problem() {
     let raw = nano(
@@ -331,26 +330,29 @@ fn a_supply_that_a_part_does_not_pass_on_is_a_problem() {
                 r#", "d": { "type": "diode-1n4007" }"#,
                 r#"["nano.5V", "d.cathode"], ["d.anode", "s.VCC"]"#,
             ),
-            "d",
+            Some("d"),
         ),
         (
             servo(
                 r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }"#,
                 r#"["nano.5V", "c.a"], ["c.b", "s.VCC"]"#,
             ),
-            "c",
+            Some("c"),
         ),
         (
             servo(
                 r#", "relay": { "type": "relay-module-1ch" }"#,
                 r#"["nano.5V", "relay.VCC"], ["relay.GND", "nano.GND"], ["nano.D2", "relay.IN"], ["relay.NO", "s.VCC"]"#,
             ),
-            "relay",
+            None,
         ),
-        (raw, "nano"),
+        (raw, Some("nano")),
     ];
     for (dir, by) in cases {
-        let want = format!("`s.VCC` is wired, and `{by}` passes no supply on to it");
+        let want = match by {
+            Some(by) => format!("`s.VCC` is wired, and `{by}` passes no supply on to it"),
+            None => "`s.VCC` is wired, and no supply reaches that wire".to_string(),
+        };
         assert_eq!(problems(&dir), [format!("scene.unconnected: {want}")]);
         let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
         let said = lint.stdout.matches("warning[scene.unconnected]").count();
@@ -362,6 +364,84 @@ fn a_supply_that_a_part_does_not_pass_on_is_a_problem() {
             lint.stdout
         );
     }
+}
+
+/// A supply on the other side of ground is no supply, whatever else is wired to ground.
+#[test]
+fn no_supply_comes_through_ground() {
+    let resistors = bench(
+        r#""v5": { "type": "./supply", "voltage": 5 }, "load": { "type": "resistor-axial", "resistance": "1k" }, "down": { "type": "resistor-axial", "resistance": "1k" }, "u": { "type": "tmp36" }"#,
+        r#"["v5.pos", "load.a"], ["load.b", "v5.neg"], ["u.VS", "down.a"], ["down.b", "v5.neg"], ["u.GND", "v5.neg"]"#,
+        "v5.neg",
+        &[],
+    );
+    let screen = nano(
+        true,
+        r#", "u": { "type": "lcd-st7789-240x240" }, "d": { "type": "diode-1n4007" }"#,
+        r#"["nano.3V3", "d.cathode"], ["d.anode", "u.VCC"], ["u.GND", "nano.GND"], ["u.DIN", "nano.GND"], ["u.CLK", "nano.GND"], ["u.CS", "nano.GND"], ["u.DC", "nano.GND"], ["u.RST", "nano.GND"], ["u.BL", "nano.GND"]"#,
+    );
+    for (dir, want) in [
+        (
+            resistors,
+            "`u.VS` is wired, and no supply reaches that wire",
+        ),
+        (
+            screen,
+            "`u.VCC` is wired, and `d` passes no supply on to it",
+        ),
+    ] {
+        assert_eq!(problems(&dir)[0], format!("scene.unconnected: {want}"));
+    }
+}
+
+/// The part that stops a supply is named, not one that only sits on the same wire with a gate or
+/// a contact, though its name comes first. Of two that stop it, neither is.
+#[test]
+fn only_the_one_part_that_stops_a_supply_is_named() {
+    let relay = (
+        r#""a": { "type": "relay-module-1ch" }"#,
+        r#"["v5.pos", "a.VCC"], ["v5.neg", "a.GND"], ["v5.neg", "a.IN"], ["u.VS", "a.COM"], ["a.NO", "v5.neg"]"#,
+    );
+    let gate = (
+        r#""a": { "type": "nmos-irf520-to220" }, "up": { "type": "resistor-axial", "resistance": "10k" }"#,
+        r#"["u.VS", "a.gate"], ["v5.pos", "up.a"], ["up.b", "a.drain"], ["a.source", "v5.neg"]"#,
+    );
+    let capacitor = (
+        r#""a": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }"#,
+        r#"["v5.pos", "a.a"], ["a.b", "u.VS"]"#,
+    );
+    for ((parts, wires), want) in [
+        (relay, "`d` passes no supply on to it"),
+        (gate, "`d` passes no supply on to it"),
+        (capacitor, "no supply reaches that wire"),
+    ] {
+        let dir = bench(
+            &format!(
+                r#""v5": {{ "type": "./supply", "voltage": 5 }}, {parts}, "d": {{ "type": "diode-1n4007" }}, "u": {{ "type": "tmp36" }}"#
+            ),
+            &format!(
+                r#"["v5.pos", "d.cathode"], ["d.anode", "u.VS"], ["u.GND", "v5.neg"], {wires}"#
+            ),
+            "v5.neg",
+            &[],
+        );
+        let want = format!("scene.unconnected: `u.VS` is wired, and {want}");
+        assert_eq!(problems(&dir)[0], want, "{parts}");
+    }
+}
+
+/// A transistor with its base tied to its own collector leads nowhere, so a capacitor on that wire
+/// is no charge pump.
+#[test]
+fn a_transistor_tied_to_itself_makes_no_charge_pump() {
+    let dir = bench(
+        r#""v5": { "type": "./supply", "voltage": 5 }, "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }, "q": { "type": "npn-2n2222-to92" }, "u": { "type": "tmp36" }"#,
+        r#"["v5.pos", "c.a"], ["c.b", "u.VS"], ["q.base", "u.VS"], ["q.collector", "u.VS"], ["q.emitter", "v5.neg"], ["u.GND", "v5.neg"]"#,
+        "v5.neg",
+        &[],
+    );
+    let want = "scene.unconnected: `u.VS` is wired, and `c` passes no supply on to it";
+    assert_eq!(problems(&dir)[0], want);
 }
 
 /// A supply that a contact may still switch on is no problem in a test that ends before it does,
@@ -442,6 +522,16 @@ fn a_charge_pump_on_any_rectifier_is_a_supply() {
         fs::write(dir.path().join("tests/a.test"), test).unwrap();
         assert_eq!(problems(&dir), [""; 0], "{rectifier}");
     }
+    // One that pumps below ground, with the part's plus side on ground through a resistor.
+    let below = bench(
+        r#""p1": { "type": "./pulse" }, "r": { "type": "resistor-axial", "resistance": "10" }, "c": { "type": "capacitor-ceramic-disc", "capacitance": "10u" }, "d": { "type": "diode-1n4007" }, "e": { "type": "diode-1n4007" }, "f": { "type": "resistor-axial", "resistance": "10" }, "cl": { "type": "capacitor-ceramic-disc", "capacitance": "1u" }, "u": { "type": "tmp36" }"#,
+        r#"["p1.pos", "r.a"], ["r.b", "c.a"], ["c.b", "d.anode"], ["d.cathode", "p1.neg"], ["c.b", "e.cathode"], ["e.anode", "u.GND"], ["p1.neg", "f.a"], ["f.b", "u.VS"], ["cl.a", "u.VS"], ["cl.b", "u.GND"]"#,
+        "p1.neg",
+        &[("pulse", pulse)],
+    );
+    let test = "open\nstep 20ms\nexpect @u.GND < -3V\n";
+    fs::write(below.path().join("tests/a.test"), test).unwrap();
+    assert_eq!(problems(&below), [""; 0]);
 }
 
 /// What orbe reads from the wiring alone may be wrong, so it fails no test. `orbe check` warns
