@@ -93,10 +93,10 @@ impl Pulses {
     /// does where a long level ends, and where one away from the train's `idle` begins. So a part
     /// that acts while a level lasts, such as a servo, hears that level's edges when they happen,
     /// and a frame of colours stays one record. `held` says the level before the edge was long,
-    /// and `lasts` that `level`, the one after it, is. The record that ends has `level` as its
+    /// and `lasts` whether `level`, the one after it, is. The record that ends has `level` as its
     /// idle.
-    pub fn splits(idle: bool, held: bool, level: bool, lasts: bool) -> bool {
-        held || level != idle && lasts
+    pub fn splits(idle: bool, held: bool, level: bool, lasts: impl FnOnce() -> bool) -> bool {
+        held || level != idle && lasts()
     }
 }
 

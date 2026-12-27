@@ -104,9 +104,9 @@ fn parts(replay: &PulsesReplay, event: &PulseTrain) -> Vec<(Time, Time, Pulses)>
     for (k, &(next, ps)) in event.pulses.iter().enumerate() {
         if next != level {
             let same = event.pulses[k..].iter().take_while(|pulse| pulse.0 == next);
-            let lasts = same.map(|pulse| pulse.1).sum();
-            let held = now.as_ps() - since.as_ps();
-            if Pulses::splits(replay.idle, long(held), next, long(lasts)) {
+            let lasts = || long(same.map(|pulse| pulse.1).sum());
+            let held = long(now.as_ps() - since.as_ps());
+            if Pulses::splits(replay.idle, held, next, lasts) {
                 part(start, now, next, &event.pulses[first..k]);
                 (start, first) = (now, k);
             }

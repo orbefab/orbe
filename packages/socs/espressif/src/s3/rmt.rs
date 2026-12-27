@@ -236,10 +236,16 @@ impl Rmt {
         pending.into_iter().chain(walked).min()
     }
 
+    /// Brings the channel to `now`. Every store to a peripheral asks, mostly with nothing sending.
+    #[inline]
     pub(crate) fn settle(&mut self, now: Tick) {
-        if !self.busy() {
-            return;
+        if self.busy() {
+            self.send(now);
         }
+    }
+
+    #[inline(never)]
+    fn send(&mut self, now: Tick) {
         self.apply(now);
         let Some(mut live) = self.live.take() else {
             return;
@@ -481,8 +487,8 @@ impl Rmt {
 
     /// The duration and the level of half-entry `half`, counted from the start of its block.
     fn half(&self, half: usize) -> (u32, bool) {
-        let (d0, level0, d1, level1) = halves(self.mem[half / 2 % BLOCK_WORDS]);
-        [(d0, level0), (d1, level1)][half % 2]
+        let entry = self.mem[half / 2 % BLOCK_WORDS] >> (16 * (half % 2));
+        (entry & 0x7fff, entry & 1 << 15 != 0)
     }
 
     /// Whether half-entry `half`, which starts at `at`, opens a train of its own after `was`, the
@@ -492,12 +498,13 @@ impl Rmt {
         if level == was.0 {
             return false;
         }
-        let lasts: u64 = (half..half + 2 * BLOCK_WORDS)
-            .map(|half| self.half(half))
-            .take_while(|&(ticks, next)| ticks != 0 && next == level)
-            .map(|(ticks, _)| u64::from(ticks) * live.period)
-            .sum();
-        Pulses::splits(live.idle, at.0 - was.1.0 >= LONG, level, lasts >= LONG)
+        let lasts = || {
+            let ahead = (half..half + 2 * BLOCK_WORDS).map(|half| self.half(half));
+            let same = ahead.take_while(|&(ticks, next)| ticks != 0 && next == level);
+            let ticks: u64 = same.map(|(ticks, _)| u64::from(ticks)).sum();
+            ticks * live.period >= LONG
+        };
+        Pulses::splits(live.idle, at.0 - was.1.0 >= LONG, level, lasts)
     }
 
     /// Sends half-entry `half` from `at`.
