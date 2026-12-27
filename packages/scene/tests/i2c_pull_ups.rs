@@ -261,14 +261,37 @@ fn a_reset_button_in_a_transfer_warns_as_on_the_edges() {
         let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand");
         json["analysis"]["transient"]["stop_ps"] = 66_700_000_000u64.into();
         let parts = json["parts"].as_array_mut().unwrap();
-        parts.push(serde_json::json!({ "name": "press", "kind": "switch",
-            "pins": { "a": "b__RESET", "b": "GND" },
-            "on_resistance": { "value": 0.1, "unit": "ohm" },
-            "off_resistance": { "value": 1e9, "unit": "ohm" },
-            "initial": "open", "bounce": null,
-            "events": [{ "t_ps": us * 1_000_000, "state": "closed" }] }));
+        parts.push(press("b__RESET", us));
         told_as_on_edges(json, &blobs);
     }
+}
+
+/// The same on an ESP32-S3. In two of these the sensor is inside a byte and holds `SDA`, and what it
+/// does with the lines the reset let go is a `chip.protocol` warning.
+#[test]
+fn a_reset_button_in_an_esp32s3s_transfer_warns_as_on_the_edges() {
+    let (json, blobs) = two_buses_json(
+        &[("m", "gy-521")],
+        "b.GPIO9-m.SCL b.GPIO8-m.SDA b.3V3-m.VCC b.GND-m.GND",
+    );
+    for us in [9_396, 9_440, 9_486] {
+        let mut json = json.clone();
+        json["analysis"]["transient"]["stop_ps"] = 10_000_000_000u64.into();
+        json["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(press("b__RST", us));
+        told_as_on_the_edges_of(json, &blobs, ["b__GPIO8", "b__GPIO9"]);
+    }
+}
+
+/// A button to ground on `net`, pressed at `us`.
+fn press(net: &str, us: u64) -> serde_json::Value {
+    serde_json::json!({ "name": "press", "kind": "switch", "pins": { "a": net, "b": "GND" },
+        "on_resistance": { "value": 0.1, "unit": "ohm" },
+        "off_resistance": { "value": 1e9, "unit": "ohm" },
+        "initial": "open", "bounce": null,
+        "events": [{ "t_ps": us * 1_000_000, "state": "closed" }] })
 }
 
 /// A resistor of `ohms` from `a` to `b`.
@@ -282,6 +305,12 @@ pub(crate) fn resistor(a: &str, b: &str, ohms: f64) -> serde_json::Value {
 fn nano_beside(parts: &[serde_json::Value]) -> orbe_engine::netlist::Netlist {
     let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "bmp280");
     json["analysis"]["transient"]["stop_ps"] = 70_000_000_000u64.into();
+    add(&mut json, parts);
+    parse_with(json.to_string().as_bytes(), &blobs).unwrap()
+}
+
+/// Puts `parts` in `json`, and the nets they are on.
+fn add(json: &mut serde_json::Value, parts: &[serde_json::Value]) {
     for part in parts {
         for net in part["pins"].as_object().unwrap().values() {
             let nets = json["nets"].as_array_mut().unwrap();
@@ -291,7 +320,62 @@ fn nano_beside(parts: &[serde_json::Value]) -> orbe_engine::netlist::Netlist {
         }
         json["parts"].as_array_mut().unwrap().push(part.clone());
     }
-    parse_with(json.to_string().as_bytes(), &blobs).unwrap()
+}
+
+/// A Nano on `volts` at its `VIN` with 60 ohm on its 5 V, and one module or two on its bus. At 9 V
+/// its regulator turns half a watt to heat, and at 13 V to 15 V the 1.1 W it may. No whole byte shows
+/// what each low adds, which decides whether and when the warning comes, so there the bus keeps its
+/// edges.
+#[test]
+fn a_regulator_near_its_power_keeps_the_bus_on_its_edges_and_warns() {
+    let one = (r#""m": { "type": "gy-521" }"#, r#"["b.5V", "m.VCC"]"#);
+    let two = (
+        r#""m": { "type": "lcd1602-i2c" }, "n": { "type": "gy-521" }"#,
+        r#"["b.3V3", "m.VCC"], ["b.5V", "n.VCC"], ["b.GND", "n.GND"], ["b.A5", "n.SCL"], ["b.A4", "n.SDA"]"#,
+    );
+    for ((parts, wires), hot) in [(one, 15.0), (two, 13.03)] {
+        let (json, blobs) = module_json("nano", parts, wires, "i2c_display_and_sensor");
+        for (volts, warns) in [(9.0, false), (hot, true)] {
+            let mut json = json.clone();
+            let parts = json["parts"].as_array_mut().unwrap();
+            parts.retain(|part| part["name"] != "usb__host");
+            let vin = serde_json::json!({ "name": "vin", "kind": "voltage_source",
+                "pins": { "p": "b__VIN", "n": "GND" }, "voltage": { "value": volts, "unit": "V" },
+                "series_resistance": { "value": 1.7, "unit": "ohm" } });
+            add(&mut json, &[vin, resistor("b__5V", "GND", 60.0)]);
+            json["analysis"]["transient"]["stop_ps"] = 100_000_000_000u64.into();
+            let ((_, warned), records) = told(&json, &blobs);
+            assert_eq!(records, !warns);
+            let power = warned.iter().any(|(code, ..)| code == "rating.power");
+            assert_eq!(power, warns, "{warned:?}");
+        }
+    }
+}
+
+/// A resistor on `3V3` that may take 0.1 W does nothing to the bus, and one that may take 0.2 mW
+/// passes that at 0.2 mW. The limits come from the parts, so the bus keeps its edges there.
+#[test]
+fn any_part_near_its_own_limit_keeps_the_bus_on_its_edges() {
+    let rated = |watts: f64| {
+        let mut part = resistor("b__3V3", "GND", 47e3);
+        part["ratings"]["power"] = serde_json::json!({ "value": watts, "unit": "W" });
+        part
+    };
+    assert!(armed(&nano_beside(&[rated(0.1)])));
+    assert!(!armed(&nano_beside(&[rated(0.2e-3)])));
+}
+
+/// A display that sleeps while the bus runs takes less than the Nano's own pull-ups push into its
+/// rail, and only the lows hold that rail under the display's 3.6 V.
+#[test]
+fn a_sleeping_displays_rail_climbs_no_faster_than_on_the_edges() {
+    let module = (
+        r#""m": { "type": "oled-sh1106-128x64" }"#,
+        r#"["b.5V", "m.VCC"]"#,
+    );
+    let (mut json, blobs) = module_json("nano", module.0, module.1, "i2c_display_and_sensor");
+    json["analysis"]["transient"]["stop_ps"] = 95_000_000_000u64.into();
+    told_as_on_edges(json, &blobs);
 }
 
 fn capacitor(net: &str, farads: f64) -> serde_json::Value {

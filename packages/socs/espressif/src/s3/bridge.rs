@@ -22,6 +22,7 @@ use orbe_mcu::{self as mcu, Frame, Mcu, Note, Phase, Sent, SentKind, SpiPins};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Cs, Drive, Lanes, Pulses, Quantity, Readings, Spi, SpiPhase, Stop, Time};
 
+use super::i2c::Out as I2cOut;
 use super::{
     Duty, Esp32s3, Fault, Halt, InFlight, Load, PadDrive, Refused, ResetCause, Tick, Touch, Train,
     Transfer, adc_pad,
@@ -66,6 +67,9 @@ pub struct Bridge {
     archived_frames: VecDeque<Frame>,
     /// Notes recorded before a `CHIP_PU` reset.
     archived_notes: Vec<(Time, Note)>,
+    /// The I2C records that a reset or a lost supply cut short, up to the stop that releases the
+    /// pads.
+    cut_i2c: Vec<Sent>,
     /// The fault that ended its run, once a stop reported it.
     fault: Option<(Time, Fault)>,
     /// A stop the chip reported whose time is past the last limit, which the first call
@@ -134,6 +138,7 @@ impl Clone for Bridge {
             i2c_watches: self.i2c_watches.clone(),
             archived_frames: self.archived_frames.clone(),
             archived_notes: self.archived_notes.clone(),
+            cut_i2c: self.cut_i2c.clone(),
             fault: self.fault,
             held: self.held,
             served: self.served,
@@ -161,6 +166,7 @@ impl Clone for Bridge {
             i2c_watches,
             archived_frames,
             archived_notes,
+            cut_i2c,
             fault,
             held,
             served,
@@ -184,6 +190,7 @@ impl Clone for Bridge {
         i2c_watches.clone_from(&source.i2c_watches);
         archived_frames.clone_from(&source.archived_frames);
         archived_notes.clone_from(&source.archived_notes);
+        cut_i2c.clone_from(&source.cut_i2c);
         *fault = source.fault;
         *held = source.held;
         *served = source.served;
@@ -273,6 +280,7 @@ impl Bridge {
             i2c_watches: (usize::MAX, Vec::new()),
             archived_frames: VecDeque::new(),
             archived_notes: Vec::new(),
+            cut_i2c: Vec::new(),
             fault: None,
             held: None,
             served: None,
@@ -453,6 +461,30 @@ impl Bridge {
         self.archived_notes.extend(notes);
     }
 
+    /// Ends the I2C transfers of records under way as the chip goes off at `at`, where the pads
+    /// let go 1 ps later.
+    fn cut_i2c(&mut self, at: Time) {
+        let end = Time::from_ps(at.as_ps() + 1);
+        let (now, origin) = (self.to_tick(at), self.origin());
+        let after = end.as_ps() - self.tick_time(now).as_ps();
+        for (port, scl, sda, mut out) in self.chip.cut_i2c(now, after) {
+            for op in &mut out.ops {
+                if let mcu::I2cOp::Cut {
+                    fell: Some(fell), ..
+                } = op
+                {
+                    *fell = Time::from_ps(origin.as_ps() + fell.as_ps());
+                }
+            }
+            let sent = self.i2c(port, [scl, sda], out);
+            self.cut_i2c.push(Sent {
+                start: end,
+                end,
+                ..sent
+            });
+        }
+    }
+
     /// The held stop, once `limit` reaches it. A fault ends the run there, moved drives land
     /// there, and a power-down releases every pad there.
     fn take_held(&mut self, limit: Time) -> Option<Stop> {
@@ -472,7 +504,7 @@ impl Bridge {
         Some(Stop {
             at,
             sample: false,
-            record: false,
+            record: !self.cut_i2c.is_empty(),
         })
     }
 
@@ -740,6 +772,36 @@ impl Bridge {
         }
     }
 
+    /// `out` of the I2C port `port` as its `I2c` record, named by its `SCL` pad's pin.
+    fn i2c(&self, port: usize, pads: [Option<u8>; 2], out: I2cOut) -> Sent {
+        // A port runs as records only on a pair of pads the host armed, each an output.
+        let [scl, sda] = pads.map(|pad| {
+            pad.and_then(|pad| self.output(pad))
+                .expect("an armed I2C pad is an output")
+        });
+        let at = self.tick_time(out.end);
+        let edges = out.edges.iter().map(|edge| mcu::I2cEdge {
+            at: Time::from_ps(self.tick_time(edge.at).as_ps() + edge.after_ps),
+            scl: edge.scl,
+            high: edge.high,
+        });
+        let name = super::i2c::NAMES[port];
+        Sent {
+            start: at,
+            end: at,
+            peripheral: name,
+            pin: pin(self.gpios[scl]).unwrap_or(name),
+            kind: SentKind::I2c {
+                i2c: mcu::I2cSent {
+                    edges: edges.collect(),
+                    ops: out.ops,
+                },
+                scl,
+                sda,
+            },
+        }
+    }
+
     fn refresh(&mut self) {
         // Once `served` is at the change, and before the new drives land.
         self.drove = self.drove_by_now();
@@ -945,17 +1007,18 @@ impl Mcu for Bridge {
             }
             (Power::On { origin }, false, _) => {
                 self.end_run();
+                self.cut_i2c(at);
                 self.power = Power::Lost {
                     origin,
                     lost_at: at,
                 };
-                self.held = self
-                    .any_driven()
+                self.held = (self.any_driven() || !self.cut_i2c.is_empty())
                     .then_some((Time::from_ps(at.as_ps() + 1), Held::PowerDown));
             }
             (Power::On { origin }, true, false) => {
                 self.end_run();
                 self.archive_before_reset(at);
+                self.cut_i2c(at);
                 let busy = self.chip.flash_busy_until(self.to_tick(at));
                 self.flash_free = busy.map(|until| self.tick_time(until));
                 self.chip.reset_chip_pu();
@@ -966,8 +1029,7 @@ impl Mcu for Bridge {
                     held_at: at,
                 };
                 self.fault = None;
-                self.held = self
-                    .any_driven()
+                self.held = (self.any_driven() || !self.cut_i2c.is_empty())
                     .then_some((Time::from_ps(at.as_ps() + 1), Held::PowerDown));
             }
             (Power::ResetHeld { .. }, true, false) => self.drop_boot(),
@@ -1069,33 +1131,10 @@ impl Mcu for Bridge {
             sent(self.spi(transfer));
         }
         for (port, scl, sda, out) in self.chip.take_i2c() {
-            // A port runs as records only on a pair of pads the host armed, each an output.
-            let output = |pad: Option<u8>| {
-                pad.and_then(|pad| self.output(pad))
-                    .expect("an armed I2C pad is an output")
-            };
-            let (scl, sda) = (output(scl), output(sda));
-            let at = self.tick_time(out.end);
-            sent(Sent {
-                start: at,
-                end: at,
-                peripheral: crate::s3::i2c::NAMES[port],
-                pin: pin(self.gpios[scl]).unwrap_or(crate::s3::i2c::NAMES[port]),
-                kind: SentKind::I2c {
-                    i2c: mcu::I2cSent {
-                        ops: out.ops,
-                        edges: (out.edges.iter())
-                            .map(|edge| mcu::I2cEdge {
-                                at: Time::from_ps(self.tick_time(edge.at).as_ps() + edge.after_ps),
-                                scl: edge.scl,
-                                high: edge.high,
-                            })
-                            .collect(),
-                    },
-                    scl,
-                    sda,
-                },
-            });
+            sent(self.i2c(port, [scl, sda], out));
+        }
+        if !matches!(self.held, Some((_, Held::PowerDown))) {
+            self.cut_i2c.drain(..).for_each(&mut sent);
         }
         let duties: Vec<Duty> = self.chip.take_duties().collect();
         for duty in duties {
@@ -1109,7 +1148,10 @@ impl Mcu for Bridge {
 
     /// SPI2's read, into `SPI_W0` on.
     fn answered(&mut self, _at: Time, miso: &[u8]) {
-        self.chip.answered(miso);
+        // Not to a chip that went off as the record ended.
+        if matches!(self.power, Power::Init | Power::On { .. }) {
+            self.chip.answered(miso);
+        }
     }
 
     /// A chip built with its Wi-Fi radio is a station on the air.

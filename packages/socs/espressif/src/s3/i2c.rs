@@ -67,13 +67,16 @@
 //! The port's reset bit ends whatever runs and releases both lines, as IDF's
 //! `s_i2c_hw_fsm_reset` does to a transfer its software timeout gave up on, and to the pulses of
 //! the call before. On a bus of records a target keeps the byte it was in, as [`Heard`] holds, so a
-//! START over an SDA it holds low is none.
+//! START over an SDA it holds low is none. A chip reset and a lost supply release both lines too, and
+//! there the record ends with an [`I2cOp::Cut`]. A target inside a byte stays in it on its pins, and
+//! the pulses of a bus clear before the port's first START move the pads.
 //!
 //! The registers come from IDF v5.5.5's `soc/esp32s3/register/soc/i2c_reg.h`, with the reset
 //! values its field comments give. Only IDF's master setup runs, and every other setting the
 //! model meets ends the run by name.
 
 use orbe_mcu::{I2cHold, I2cOp};
+use orbe_model::Time;
 
 use super::clock::{TICK_HZ, Tick, XTAL};
 use super::gpio::Gpio;
@@ -299,6 +302,10 @@ pub(crate) struct I2c {
     heard: Option<Heard>,
     /// The pads of SCL and SDA the bus last ran on.
     pads: [Option<u8>; 2],
+    /// When SCL last fell on a bus of records.
+    fell: Tick,
+    /// It made a START since its reset, so no target is in a byte from before.
+    started: bool,
     /// The transfer moves a pair of pads the host armed, since the bus has no supply, or does from
     /// its next SCL fall on while it still runs as records.
     unfed: bool,
@@ -575,6 +582,8 @@ impl I2c {
             after_pulses: None,
             heard: None,
             pads: [None; 2],
+            fell: Tick(0),
+            started: false,
             unfed: false,
         }
     }
@@ -603,9 +612,44 @@ impl I2c {
             edges: old.edges,
             heard: old.heard,
             pads: old.pads,
+            fell: old.fell,
+            started: old.started,
             ..I2c::new(port)
         };
         self.put(now, true, true);
+    }
+
+    /// This master lets both lines go `after_ps` past tick `now`, as the chip loses its supply or
+    /// goes into reset. A transfer of records under way ends there with a [`I2cOp::Cut`], whose
+    /// time counts from the chip's start, and the bus goes on on its pins.
+    pub(crate) fn cut(&mut self, now: Tick, after_ps: u64) -> Option<Out> {
+        if !std::mem::take(&mut self.records) {
+            return None;
+        }
+        self.land_target(now);
+        let (before, sda) = (self.lines(), self.sda_out);
+        let heard = self.heard.take();
+        if heard.is_none() && before == [true, true] {
+            return None;
+        }
+        let Heard { clocks, byte, .. } = heard.unwrap_or_default();
+        let fell = (!self.scl_out).then(|| Time::from_ps(ps(self.fell)));
+        (self.scl_out, self.sda_out) = (true, true);
+        self.note_lines(before, now, after_ps);
+        let cut = I2cOp::Cut {
+            clocks,
+            bits: byte,
+            sda,
+            low: std::mem::take(&mut self.target_low),
+            fell,
+        };
+        let start = std::mem::take(&mut self.pending_start).then_some(I2cOp::Start);
+        Some(Out {
+            end: now,
+            ops: start.into_iter().chain([cut]).collect(),
+            reads: false,
+            edges: std::mem::take(&mut self.edges),
+        })
     }
 
     /// Whether a target on a bus of records moves SDA later than `now` for an SCL fall before it.
@@ -798,6 +842,7 @@ impl I2c {
     /// byte, a read byte's next bit, which the first asks for, or a release.
     fn fall(&mut self, at: Tick) {
         let mut low = false;
+        self.fell = at;
         if let Some(heard) = &mut self.heard {
             match (heard.clocks, heard.read) {
                 (8, false) => {
@@ -1008,6 +1053,7 @@ impl I2c {
                     self.unfed = pair.is_some_and(|(_, fed)| records.is_none() || !fed);
                 }
                 if pulse {
+                    let records = records.filter(|_| self.started || self.records);
                     self.start_pulses(now, records, gpio);
                 } else if sync && pulsing && !asked {
                     self.end_pulses(now, gpio);
@@ -1179,6 +1225,7 @@ impl I2c {
     fn start(&mut self, now: Tick, op: Op, gpio: &Gpio, records: bool) {
         let timing = self.timing;
         self.set_records(records, gpio);
+        self.started = true;
         let after_nack = std::mem::take(&mut self.after_nack);
         self.observe(now, gpio);
         if self.held {

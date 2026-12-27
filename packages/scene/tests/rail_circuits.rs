@@ -144,6 +144,28 @@ impl Beside {
         }
     }
 
+    /// A supply on `VIN` and a load on 5 V that together take the Nano's regulator to between 80%
+    /// and 160% of the 1.1 W it may turn to heat. Its heat has some time to build up, so the
+    /// warning comes at any moment or not at all.
+    fn near_power(&mut self, random: &mut Random) {
+        let ohms = random.value(45.0, 300.0);
+        let amps = 5.0 / ohms + 0.04;
+        let watts = random.value(0.9, 1.8);
+        let volts = format!("{:.3}", (5.0 + watts / amps).min(24.0));
+        self.source("b__VIN", "GND", volts.parse().unwrap(), 1.7);
+        self.resistor("b__5V", "GND", ohms);
+    }
+
+    /// The reset button, pressed while the sketch runs and let go some of the times.
+    fn reset(&mut self, random: &mut Random, lasts: u64) {
+        let at = self.from + (random.share() * 0.9 * lasts as f64) as u64;
+        let held = (random.share() * lasts as f64) as u64;
+        let rest = json!({ "on_resistance": value(0.1, "ohm"), "off_resistance": value(1e9, "ohm"),
+            "initial": "open", "bounce": null, "events": [{ "t_ps": at, "state": "closed" },
+                { "t_ps": at + held + 1, "state": "open" }] });
+        self.add("switch", json!({ "a": "b__RESET", "b": "GND" }), rest);
+    }
+
     /// Something else on a rail, or between a rail and somewhere.
     fn other(&mut self, random: &mut Random) {
         let rail = random.one_of(&["b__3V3", "b__5V"]);
@@ -363,13 +385,9 @@ fn a_bus_past_a_limit_tells_the_same_as_on_its_edges_whatever_is_beside_it() {
     }));
 }
 
-/// The first circuit of two modules.
-const FIRST_PAIR: u64 = 1;
-
 /// Two modules on one bus, a display and a sensor or two sensors, each with pull-ups to a rail of
-/// its own, on an Uno, a Nano and an ESP32-S3 DevKitC.
-#[test]
-fn two_modules_with_a_rail_each_tell_the_same_as_on_their_edges() {
+/// its own, on an Uno and a Nano whose sketch `lasts` that long.
+fn pairs(sketch: &str, lasts: u64) -> Vec<Base> {
     let pairs = [
         ("oled-ssd1306-128x64", "5V", "gy-521", "5V"),
         ("oled-sh1106-128x64", "3V3", "gy-521", "3V3"),
@@ -380,39 +398,45 @@ fn two_modules_with_a_rail_each_tell_the_same_as_on_their_edges() {
         ("lcd1602-i2c", "5V", "gy-521", "5V"),
         ("lcd1602-i2c", "3V3", "gy-521", "3V3"),
     ];
-    let boards = ["nano", "uno"];
-    let mut bases: Vec<Base> = (pairs.iter())
-        .flat_map(|pair| boards.map(|board| (board, pair)))
+    (pairs.iter())
+        .flat_map(|pair| ["nano", "uno"].map(|board| (board, pair)))
         .map(|(board, (m, m_rail, n, n_rail))| {
             let parts = format!(r#""m": {{ "type": "{m}" }}, "n": {{ "type": "{n}" }}"#);
             let wires = format!(
                 r#"["b.{m_rail}", "m.VCC"], ["b.{n_rail}", "n.VCC"], ["b.GND", "n.GND"],
                 ["b.A5", "n.SCL"], ["b.A4", "n.SDA"]"#
             );
-            Base::avr(
-                board,
-                &parts,
-                &wires,
-                "i2c_display_and_sensor",
-                1_400_000_000,
-            )
+            Base::avr(board, &parts, &wires, sketch, lasts)
         })
-        .collect();
-    // The sketch of these reads the GY-521 from 29 ms.
-    for beside in ["oled-ssd1306-128x64", "oled-sh1106-128x64", "gy-bme280"] {
+        .collect()
+}
+
+/// The same on an ESP32-S3 DevKitC, whose sketch reads the GY-521 every 0.9 ms from 9.3 ms on.
+fn devkitc_pairs(from: u64, lasts: u64) -> impl Iterator<Item = Base> {
+    let beside = ["oled-ssd1306-128x64", "oled-sh1106-128x64", "gy-bme280"];
+    beside.into_iter().map(move |beside| {
         let (json, blobs) = two_buses_json(
             &[("fed", "gy-521"), ("m", beside)],
             "b.GPIO9-fed.SCL b.GPIO8-fed.SDA b.3V3-fed.VCC b.GND-fed.GND \
              b.GPIO9-m.SCL b.GPIO8-m.SDA b.3V3-m.VCC b.GND-m.GND",
         );
-        bases.push(Base {
+        Base {
             json,
             blobs,
             nets: DEVKITC,
-            from: 29_000_000_000,
-            lasts: 5_000_000_000,
-        });
-    }
+            from,
+            lasts,
+        }
+    })
+}
+
+/// The first circuit of two modules.
+const FIRST_PAIR: u64 = 1;
+
+#[test]
+fn two_modules_with_a_rail_each_tell_the_same_as_on_their_edges() {
+    let mut bases = pairs("i2c_display_and_sensor", 1_400_000_000);
+    bases.extend(devkitc_pairs(29_000_000_000, 5_000_000_000));
     let seeds: Vec<u64> = (FIRST_PAIR..FIRST_PAIR + count(40)).collect();
     assert_same(in_parallel(&seeds, |&seed| {
         let mut random = Random(seed);
@@ -431,5 +455,61 @@ fn two_modules_with_a_rail_each_tell_the_same_as_on_their_edges() {
             beside.other(&mut random);
         }
         base.differs(seed, base.with(beside, false))
+    }));
+}
+
+/// One module on a Nano whose sketch `lasts` that long.
+fn singles(sketch: &str, lasts: u64) -> impl Iterator<Item = Base> {
+    let modules = [
+        ("gy-521", "5V"),
+        ("lcd1602-i2c", "5V"),
+        ("gy-bmp280", "3V3"),
+    ];
+    modules.into_iter().map(move |(module, rail)| {
+        let parts = format!(r#""m": {{ "type": "{module}" }}"#);
+        let wires = format!(r#"["b.{rail}", "m.VCC"]"#);
+        Base::avr("nano", &parts, &wires, sketch, lasts)
+    })
+}
+
+/// The first circuit near a limit, with a reset or with an analog reading. Before the build looked
+/// at a regulator's power, some of the 40 from here sent whole bytes and warned about it 20 us late.
+const FIRST_EVENT: u64 = 90;
+
+/// One module or two on a board from `VIN` that takes the regulator near its power, with a reset
+/// pressed at any moment of the sketch, or with a sketch that reads an analog voltage after its
+/// transfers.
+#[test]
+fn a_regulator_near_its_power_a_reset_and_an_analog_reading_tell_the_same_as_on_the_edges() {
+    let displays = pairs("i2c_display_and_sensor", 1_400_000_000);
+    let one: Vec<Base> = singles("i2c_display_and_sensor", 1_400_000_000).collect();
+    // Every other board of a pair is a Nano.
+    let from_vin: Vec<&Base> = displays.iter().step_by(2).chain(&one).collect();
+    let devkitcs: Vec<Base> = devkitc_pairs(9_300_000_000, 1_000_000_000).collect();
+    // As many DevKitCs as Nanos and Unos.
+    let resets = (displays.iter().chain(&one)).chain(devkitcs.iter().cycle().take(displays.len()));
+    let resets: Vec<&Base> = resets.collect();
+    let mut analog = pairs("i2c_then_analog", 3_000_000_000);
+    analog.extend(singles("i2c_then_analog", 3_000_000_000));
+    let analog: Vec<&Base> = analog.iter().collect();
+    let seeds: Vec<u64> = (FIRST_EVENT..FIRST_EVENT + count(40)).collect();
+    assert_same(in_parallel(&seeds, |&seed| {
+        let mut random = Random(seed);
+        let event = random.below(3);
+        let bases = [&from_vin, &resets, &analog][event];
+        let base = bases[random.below(bases.len())];
+        let mut beside = Beside {
+            parts: Vec::new(),
+            from: base.from,
+        };
+        if random.below(2) == 0 {
+            beside.plain(&mut random);
+        }
+        match event {
+            0 => beside.near_power(&mut random),
+            1 => beside.reset(&mut random, base.lasts),
+            _ => {}
+        }
+        base.differs(seed, base.with(beside, event == 0))
     }));
 }

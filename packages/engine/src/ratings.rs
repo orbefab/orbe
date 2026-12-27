@@ -330,6 +330,31 @@ pub(crate) enum Ceiling {
     Fixed(f64),
 }
 
+/// What one rating holds its readings to, for [`crate::mcu::steady_rail`], which tells before a run
+/// that none of them comes near it. A net is its column.
+pub(crate) enum Bound {
+    /// Ampere or watt at most.
+    Most {
+        kind: RatingKind,
+        most: f64,
+        basis: Basis,
+    },
+    /// Volt of `net` over `gnd`, at least `-below`, and at most `above`, which may hang from `vcc`.
+    Window {
+        net: usize,
+        vcc: usize,
+        gnd: usize,
+        below: Option<f64>,
+        above: Option<Ceiling>,
+    },
+    /// Volt a supply at `net` needs over `gnd`.
+    Supply { net: usize, gnd: usize, least: f64 },
+    /// Volt a coil sounds between.
+    Drive,
+    /// The world's temperature, while the part has its supply.
+    Temperature,
+}
+
 #[derive(Clone)]
 struct Watch {
     kind: RatingKind,
@@ -2240,6 +2265,16 @@ impl Ratings {
         subjects
     }
 
+    /// Every rating here and what it holds its readings to, by the ref it is about.
+    pub(crate) fn bounds(&self) -> Vec<(Ref, Bound)> {
+        let families = self.families().into_iter();
+        let bounds = families.flat_map(|family| family.bounds());
+        let temperatures = self.temperatures.iter().map(|watch| watch.subject().1);
+        bounds
+            .chain(temperatures.map(|part| (part, Bound::Temperature)))
+            .collect()
+    }
+
     /// One `rating.*` diagnostic per quantity that went over, plus one `regulator.current_limit`
     /// per regulator held at its current limit, through the last sample.
     pub(crate) fn findings(&self) -> Vec<Diagnostic> {
@@ -2701,6 +2736,9 @@ trait Rated {
 
     /// The code of the warning it raises, and the ref that warning is about.
     fn subject(&self) -> (&'static str, Ref);
+
+    /// What it holds its readings to.
+    fn bound(&self) -> Bound;
 }
 
 /// Every rated thing of one kind.
@@ -2709,6 +2747,7 @@ trait Family {
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]);
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool;
     fn subjects(&self) -> Vec<(&'static str, Ref)>;
+    fn bounds(&self) -> Vec<(Ref, Bound)>;
     #[cfg(test)]
     fn len(&self) -> usize;
 }
@@ -2732,6 +2771,11 @@ impl<T: Rated> Family for Vec<T> {
 
     fn subjects(&self) -> Vec<(&'static str, Ref)> {
         self.iter().map(Rated::subject).collect()
+    }
+
+    fn bounds(&self) -> Vec<(Ref, Bound)> {
+        let bound = |rated: &T| (rated.subject().1, rated.bound());
+        self.iter().map(bound).collect()
     }
 
     #[cfg(test)]
@@ -2810,6 +2854,14 @@ impl Rated for Watch {
             RatingKind::Power => "rating.power",
         };
         (code, self.quantity.clone())
+    }
+
+    fn bound(&self) -> Bound {
+        Bound::Most {
+            kind: self.kind,
+            most: self.limit,
+            basis: self.basis,
+        }
     }
 
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
@@ -3210,6 +3262,16 @@ impl Rated for Window {
         (code, self.pin.clone())
     }
 
+    fn bound(&self) -> Bound {
+        Bound::Window {
+            net: self.column,
+            vcc: self.vcc,
+            gnd: self.gnd,
+            below: self.below,
+            above: self.above,
+        }
+    }
+
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let contacts = step.contacts;
@@ -3344,6 +3406,14 @@ impl Rated for SupplyWatch {
         ("rating.supply_low", self.pin.clone())
     }
 
+    fn bound(&self) -> Bound {
+        Bound::Supply {
+            net: self.column,
+            gnd: self.gnd,
+            least: self.min,
+        }
+    }
+
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let (v, band) = self.read(row);
         if step.timing == Timing::Run {
@@ -3443,6 +3513,14 @@ impl RegulatorLimit {
 impl Rated for RegulatorLimit {
     fn subject(&self) -> (&'static str, Ref) {
         ("regulator.current_limit", self.pin.clone())
+    }
+
+    fn bound(&self) -> Bound {
+        Bound::Most {
+            kind: RatingKind::Current,
+            most: self.reg.current_limit.si.get(),
+            basis: Basis::Peak,
+        }
     }
 
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
@@ -3629,6 +3707,10 @@ impl Rated for CoilDrive {
         ("rating.voltage", self.quantity.clone())
     }
 
+    fn bound(&self) -> Bound {
+        Bound::Drive
+    }
+
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let at = step.at;
         let volts = row[self.column].get().abs();
@@ -3733,6 +3815,16 @@ impl SupplyCeiling {
 impl Rated for SupplyCeiling {
     fn subject(&self) -> (&'static str, Ref) {
         ("rating.voltage", self.pin.clone())
+    }
+
+    fn bound(&self) -> Bound {
+        Bound::Window {
+            net: self.vs,
+            vcc: self.vs,
+            gnd: self.gnd,
+            below: None,
+            above: Some(Ceiling::Fixed(self.max)),
+        }
     }
 
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {

@@ -162,6 +162,7 @@ pub(crate) fn draw_from(chip: &mut Chip, vcc: NetId, gnd: NetId, rows: &[f64]) {
         ramp: DRAW_RAMP_PS,
         held: Arc::from([]),
         lows: [None; 2],
+        push: None,
     });
     if let Core::Mcu(mcu) = &mut chip.core {
         mcu.ramp_load(DRAW_RAMP_PS);

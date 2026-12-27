@@ -13,7 +13,7 @@
 //!   Two modules with a regulator each, such as a display and a sensor, pull the lines to two
 //!   rails, and each low then moves what one rail gives the other. In such a circuit no rail
 //!   carries that to an answer: every pin of the modules stays clearly inside its rating wherever
-//!   the loads and lows take the rails, a line clearly inside or clearly over, as [`is_clear`]
+//!   the loads and lows take the rails, a line clearly inside or clearly over, as [`super::steady_rail`]
 //!   says.
 //! - Each low reads low. The line's released level counts its pull-up resistors, with the rail
 //!   at its set voltage, and each chip output's own pull-up on it to its supply, such as the
@@ -31,7 +31,7 @@
 //!   all the lines push into it, since that rail otherwise climbs between the lows and could pass a
 //!   ceiling itself. A display module's own rail may climb while the display sleeps, where that
 //!   takes nothing past a limit. And the line is clearly over that ceiling or clearly not over it
-//!   under any of the rails' loads, as [`is_clear`] says. A close call stays on its edges, where
+//!   under any of the rails' loads, as that module says. A close call stays on its edges, where
 //!   each low's dip decides it.
 //!
 //! A line whose pull-ups go to a rail only a regulator feeds is up while the regulator is fed, and
@@ -58,8 +58,14 @@
 //! rail, and on the edges each low stops that push and pulls far more back out. So the chip's
 //! supply stamps both at the rail, by the share of the time up to the chip's next stop that its
 //! bit table and the targets' answer hold each line low. Between transfers the rail rises as it
-//! does on the edges. Only a chip whose own supply is fed through a board's fuse and switch, as
-//! an Uno's, does this.
+//! does on the edges. A chip whose own supply is fed through a board's fuse and switch, as an
+//! Uno's, always does this. Any other does where no resistor or LED draws what the lines push, and
+//! only while the chips on that rail draw less, as a sleeping display does. Else the regulator takes
+//! up each low.
+//!
+//! What the rails do can also pass a limit off the bus, such as the power of the regulator that
+//! feeds them, and a record doesn't say what each low adds there. So a circuit that
+//! [`super::steady_rail`] lists runs so only where no rating of any part is near its limit.
 //!
 //! A bus that runs as records still gets the edge check's verdict. Each record carries the
 //! level changes a pin-level bus would have made on SCL and SDA, at their times, and the run
@@ -72,7 +78,8 @@
 //! [`I2cHold`]. That is a clock past about 1.6 MHz. A transfer outside it has no model on a bus
 //! whose mode is fixed, so it ends the run with `chip.unsupported_setting`, `records_clock`.
 //!
-//! An ATmega328P that lets the lines go inside a transfer ends it with an [`I2cOp::Cut`]. A target
+//! An ATmega328P or an ESP32-S3 that lets the lines go inside a transfer, as in a reset, ends it
+//! with an [`I2cOp::Cut`]. A target
 //! that holds `SDA` then holds it on its pad, and the bus runs on its edges until a START finds
 //! both lines high.
 //!
@@ -83,13 +90,11 @@
 //! the pads. Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only
 //! while its hardware runs it.
 
-use std::collections::BTreeMap;
-
 use orbe_espressif::s3::{I2cTargetWatches, I2cWatches};
 use orbe_mcu::I2cHold;
 
 use super::Mcu;
-use super::steady_rail::{Pull, Rails, strongest_pull_up};
+use super::steady_rail::{Bus, No, Pull, Rails, strongest_pull_up};
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Output, Supply};
@@ -175,12 +180,14 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         let mut armed = Vec::new();
         let mut gates = Vec::new();
         let mut lows = [None; 2];
+        let mut push = None;
         for (scl, sda) in buses {
             let Some(lanes) = bus_qualifies(netlist, &lines, actives, k, [scl, sda]) else {
                 continue;
             };
             armed.push((scl, sda));
             lows = [lanes[0].low, lanes[1].low];
+            push = lanes.iter().filter_map(|lane| lane.push).reduce(f64::max);
             let mut fed = (lanes.iter())
                 .filter_map(|lane| lane.feed.as_ref())
                 .filter_map(|feed| feed.lifts(chip));
@@ -230,6 +237,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
                     let supply = (chip.supply).get_or_insert_with(|| Supply::idle(vcc, gnd));
                     supply.lows = lows;
+                    supply.push = push;
                 }
             }
             Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD),
@@ -283,6 +291,8 @@ struct Lane {
     /// Its output, the rail its lows pull down and by how many siemens, on a chip that draws it,
     /// as [`Supply::lows`] takes it.
     low: Option<(usize, NetId, f64)>,
+    /// When they do, as [`Supply::push`] takes it.
+    push: Option<f64>,
 }
 
 /// What feeds the pull-ups of a line whose rail is a linear regulator's output.
@@ -478,7 +488,13 @@ fn bus_qualifies(
                 share: to_rail / siemens,
                 vcc,
             });
-            if set_volts(netlist, vcc).is_none() {
+            let set = rail_volts(netlist, lines, rail)?;
+            // Both lines, while they are released.
+            let push = 2.0 * (amps / siemens - set) * to_rail;
+            let climbs = push > grounded(netlist, rail, set) + NO_PUSH;
+            let fused = set_volts(netlist, vcc).is_none();
+            if tells_lows && (climbs || fused) {
+                lanes[lane].push = (!fused).then_some(push);
                 let low = chip.outputs[outputs[lane]].low.resistance;
                 lanes[lane].low = Some((outputs[lane], rail, 1.0 / (1.0 / to_rail + low)));
             }
@@ -518,116 +534,50 @@ fn bus_qualifies(
         let pulled = [&always[..], &pull_ups[..]].concat();
         hangs.push([always, pulled]);
     }
-    if several || close {
-        let mut rails = Rails::new(netlist, lines, actives, k, nets)?;
-        let pulled: Vec<Vec<Pull>> = hangs.iter().map(|[_, pulled]| pulled.clone()).collect();
-        let parts = targets.iter().map(|&(_, part, _)| part).chain([master]);
-        if !rails.lift(&pulled)
-            || !parts.into_iter().all(|part| {
-                stays_clear(netlist, &rails, part, part == master, &nets, &hangs) == Some(true)
-            })
-        {
-            return None;
+    // With one pull-up rail and more in the circuit than the list, nothing here tells how near a
+    // limit is, and the bus runs as records.
+    let plain = !(several || close);
+    match Rails::new(netlist, lines, actives, k, nets) {
+        Ok(mut rails) => {
+            let pulled: Vec<_> = hangs.iter().map(|[_, pulled]| pulled.clone()).collect();
+            let bus = Bus {
+                lines: nets,
+                hangs: &hangs,
+            };
+            if !(plain || rails.lift(&pulled)) || !rails.all_clear(&bus) {
+                return None;
+            }
         }
+        Err(No::Unlisted) if plain => {}
+        Err(_) => return None,
     }
     Some(lanes)
 }
 
-/// Whether each pin of `part`, a chip on a bus whose lines `nets` hang from `hangs`, is on one
-/// side of its limits wherever the loads and lows take `rails`. A line may be clearly over its
-/// ceiling, and any other pin is inside. Of the `master` only the lines count, since its other
-/// pins hang from nothing the bus moves.
-fn stays_clear(
-    netlist: &Netlist,
-    rails: &Rails,
-    part: PartId,
-    master: bool,
-    nets: &[NetId; 2],
-    hangs: &[[Vec<Pull>; 2]],
-) -> Option<bool> {
-    let Model::Chip(chip) = &netlist.part(part).model else {
-        return None;
-    };
-    let Some(ratings) = crate::chip::pin_ratings(chip) else {
-        return Some(true);
-    };
-    let vcc = ratings.vcc.1;
-    for window in &ratings.windows {
-        let Some(ceiling) = window.above else {
-            continue;
-        };
-        if let Some(lane) = nets.iter().position(|&net| net == window.net) {
-            for pulls in &hangs[lane] {
-                if !is_clear(rails, pulls, ceiling, vcc)? {
-                    return Some(false);
-                }
-            }
-        } else if !master && !(window.net == vcc && matches!(ceiling, Ceiling::OverSupply(_))) {
-            let limit = match ceiling {
-                Ceiling::Fixed(limit) => limit,
-                Ceiling::OverSupply(margin) => rails.span(vcc)?[0] + margin,
-            };
-            if rails.span(window.net)?[1] > limit - SLACK {
-                return Some(false);
-            }
-        }
-    }
-    if master {
-        return Some(true);
-    }
-    for supply in &ratings.supply_mins {
-        if rails.span(supply.net)?[0] < supply.min + SLACK {
-            return Some(false);
-        }
-    }
-    let most = ratings.supply_max.as_ref();
-    Some(match most {
-        Some(supply) => rails.span(supply.net)?[1] < supply.max - SLACK,
-        None => true,
-    })
-}
+/// Ampere, over what rounding leaves of two equal voltages and under what any pull-up pushes.
+const NO_PUSH: f64 = 1e-9;
 
-/// Volt, more than what [`Rails::span`] leaves out, such as what the chip's pins leak.
-const SLACK: f64 = 1e-3;
-
-/// Whether a released line that hangs from `pulls` is clearly over `ceiling`, which may hang
-/// from `vcc`, or clearly not over it, whatever its rails' loads do. `None` for a rail
-/// that isn't among `rails`, and for a close call.
-///
-/// A line is over once both numbers are rounded to 3 digits, so between equal and one unit of the
-/// last digit apart, 10 mV at 3.6 V, a few tenths of a millivolt decide it. Records can't tell those,
-/// since the solution holds no low, and each low dips the rails that hold the line and the ceiling.
-/// So the line is clear only at more than one unit over or at none, with each rail anywhere
-/// between no load and all its loads and lows at once, as [`Rails::span`] gives it.
-fn is_clear(rails: &Rails, pulls: &[Pull], ceiling: Ceiling, vcc: NetId) -> Option<bool> {
-    let whole: f64 = pulls.iter().map(|(_, siemens)| siemens).sum();
-    // The line over the ceiling is a sum of each rail's voltage by its share.
-    let mut shares: BTreeMap<NetId, f64> = BTreeMap::new();
-    for &(rail, siemens) in pulls {
-        *shares.entry(rail).or_default() += siemens / whole;
-    }
-    let mut limit = match ceiling {
-        Ceiling::Fixed(limit) => limit,
-        Ceiling::OverSupply(margin) => {
-            *shares.entry(vcc).or_default() -= 1.0;
-            margin
-        }
-    };
-    let (mut least, mut most) = (-limit, -limit);
-    for (rail, share) in shares {
-        let [low, high] = match rail {
-            NetId::GROUND => [0.0; 2],
-            rail => rails.span(rail)?,
+/// Ampere that fixed resistors take from `rail`, at `volts`, to ground, alone or through an LED.
+fn grounded(netlist: &Netlist, rail: NetId, volts: f64) -> f64 {
+    let models = || netlist.parts().map(|(_, part)| &part.model);
+    let taken = models().filter_map(|model| {
+        let Model::Resistor(r) = model else {
+            return None;
         };
-        least += (share * low).min(share * high);
-        most += (share * low).max(share * high);
-    }
-    if matches!(ceiling, Ceiling::OverSupply(_)) {
-        limit += rails.span(vcc)?[1];
-    }
-    let line = limit + most.max(0.0);
-    let unit = libm::pow(10.0, libm::floor(libm::log10(line)) - 2.0);
-    Some(least > unit + SLACK || most < -SLACK)
+        let end = r.pins[1 - r.pins.iter().position(|&net| net == rail)?];
+        let ohms = r.resistance.fixed()?.si.get();
+        let leds = models().filter_map(|model| match model {
+            Model::Led(led) if led.pins == [end, NetId::GROUND] => Some(led.drop_at(volts / ohms)),
+            _ => None,
+        });
+        let drop = if end == NetId::GROUND {
+            0.0
+        } else {
+            leds.reduce(f64::max)?
+        };
+        Some((volts - drop).max(0.0) / ohms)
+    });
+    taken.sum()
 }
 
 /// Volt, the set voltage of fixed rail `net` over ground, a steady voltage source's or a

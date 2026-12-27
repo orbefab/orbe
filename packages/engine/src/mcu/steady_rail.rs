@@ -24,6 +24,9 @@
 //! it must draw that, and else the rail climbs, as a display's does while the display sleeps.
 //! [`Rails::lift`] says how far. Such a rail may hold no capacitor: each low takes it down and its
 //! end brings it back up, so it stands as high between the lows as with none.
+//!
+//! [`limits`] then takes every rating the run would check from the parts themselves, and compares
+//! the most and the least each can read with it.
 
 use std::collections::BTreeMap;
 
@@ -35,6 +38,10 @@ use crate::device::mpu6050::model::MEASURING_A;
 use crate::netlist::{Chip as ChipModel, Model, NetId, Netlist};
 use crate::passive::VoltageSource;
 use crate::semiconductor::Junction;
+
+mod limits;
+
+pub(super) use limits::Bus;
 
 /// The share of a supply's or a regulator's current limit its load may reach, with everything on it
 /// drawing its most. A regulator holds its line up to a thousandth under the limit.
@@ -90,8 +97,17 @@ enum Role {
     Unfed,
 }
 
+/// Why a circuit has no [`Rails`].
+pub(super) enum No {
+    /// It holds more than the module lists.
+    Unlisted,
+    /// A supply or a regulator is near its limits.
+    Room,
+}
+
 /// What the rails of a bus do.
-pub(super) struct Rails {
+pub(super) struct Rails<'a> {
+    board: Board<'a>,
     /// Volt, the least and the most each rail sits at, with all its loads and the lows of the bus at
     /// once and with none.
     spans: BTreeMap<NetId, [f64; 2]>,
@@ -99,6 +115,9 @@ pub(super) struct Rails {
     grounded: BTreeMap<NetId, f64>,
     /// Each regulator's input and output, one that feeds another before it.
     fed: Vec<[NetId; 2]>,
+    /// Ampere at most out of each rail, and out of the supply.
+    amps: BTreeMap<NetId, f64>,
+    from: f64,
     /// The rails with a capacitor to ground.
     held: Vec<NetId>,
     /// The rail of each [`Role::Strap`].
@@ -117,24 +136,25 @@ struct Board<'a> {
     /// The regulators from the board's supply on, one that feeds another before it.
     regulators: Vec<&'a LinearRegulator>,
     roles: BTreeMap<NetId, Role>,
+    /// Volt, the least an output of the USB chip sits over the chip's own supply.
+    lowest: f64,
 }
 
 /// The most ampere out of a rail, and the ampere of it that flow to ground whatever the chips do.
 type Draw = (NetId, f64, f64);
 
-impl Rails {
-    /// The rails around `bus`, the lines of master `actives[k]`'s I2C bus. `None` when the
-    /// circuit holds more than the module lists, or a supply or a regulator is near its limits.
+impl<'a> Rails<'a> {
+    /// The rails around `bus`, the lines of master `actives[k]`'s I2C bus.
     pub(super) fn new(
-        netlist: &Netlist,
+        netlist: &'a Netlist,
         lines: &NetLines,
-        actives: &[Chip],
+        actives: &'a [Chip],
         k: usize,
         bus: [NetId; 2],
-    ) -> Option<Rails> {
-        let board = Board::new(netlist, lines, actives, k, bus)?;
-        let main = board.master.outputs[0].vcc;
-        let supply = steady_volts(board.supply)?;
+    ) -> Result<Rails<'a>, No> {
+        let board = Board::new(netlist, lines, actives, k, bus).ok_or(No::Unlisted)?;
+        let main = board.main();
+        let supply = steady_volts(board.supply).ok_or(No::Unlisted)?;
         let ohms = series(board.supply);
         // What feeds the board's own supply: its voltage at no load, and what the way there drops.
         let mut ways = (netlist.parts().map(|(_, part)| &part.model)).filter(|model| {
@@ -142,11 +162,11 @@ impl Rails {
             joins(Role::Supply) && joins(Role::Board)
         });
         let (Some(way), None) = (ways.next(), ways.next()) else {
-            return None;
+            return Err(No::Unlisted);
         };
         let volts = match way {
             Model::LinearRegulator(reg) => most(reg, supply),
-            Model::Resistor(_) => lines.fed_volts(main)?,
+            Model::Resistor(_) => lines.fed_volts(main).ok_or(No::Unlisted)?,
             _ => supply,
         };
         let mut rails = BTreeMap::from([(main, volts)]);
@@ -156,19 +176,19 @@ impl Rails {
 
         let mut amps: BTreeMap<NetId, f64> = BTreeMap::new();
         let mut grounded: BTreeMap<NetId, f64> = BTreeMap::new();
-        for (rail, drawn, ground) in board.draws(&rails)? {
+        for (rail, drawn, ground) in board.draws(&rails).ok_or(No::Unlisted)? {
             *amps.entry(rail).or_default() += drawn;
             *grounded.entry(rail).or_default() += ground;
         }
         let drawn = |amps: &BTreeMap<_, _>, rail| amps.get(&rail).copied().unwrap_or(0.0);
         for reg in board.regulators.iter().rev() {
-            let into = takes(reg, drawn(&amps, reg.pins[1]))?;
+            let into = takes(reg, drawn(&amps, reg.pins[1])).ok_or(No::Room)?;
             *amps.entry(reg.pins[0]).or_default() += into;
         }
         let all = drawn(&amps, main);
         let (least, from) = match way {
             Model::LinearRegulator(reg) => {
-                let from = takes(reg, all)?;
+                let from = takes(reg, all).ok_or(No::Room)?;
                 (least(reg, all, supply - ohms * from), from)
             }
             Model::Diode(diode) => (supply - ohms * all - diode.drop_at(all), all),
@@ -176,7 +196,7 @@ impl Rails {
         };
         let limit = (board.supply.current_limit.as_ref()).map_or(f64::INFINITY, |a| a.si.get());
         if from > LIMIT_SHARE * limit || ohms > SOURCE_OHMS {
-            return None;
+            return Err(No::Room);
         }
         let mut spans = BTreeMap::from([(main, [least, volts])]);
         for reg in &board.regulators {
@@ -197,14 +217,17 @@ impl Rails {
                 _ => None,
             })
             .collect();
-        Some(Rails {
+        Ok(Rails {
             spans,
             grounded,
             fed: (board.regulators.iter())
                 .map(|reg| [reg.pins[0], reg.pins[1]])
                 .collect(),
+            amps,
+            from,
             held,
             straps,
+            board,
         })
     }
 
@@ -275,10 +298,9 @@ impl Rails {
     }
 }
 
-/// Ampere that `reg` takes to give `amps`. `None` near its current limit or its rating.
+/// Ampere that `reg` takes to give `amps`. `None` near its current limit.
 fn takes(reg: &LinearRegulator, amps: f64) -> Option<f64> {
-    let rated = (reg.max_current.as_ref()).map_or(f64::INFINITY, |a| a.si.get());
-    let limit = reg.current_limit.si.get().min(rated);
+    let limit = reg.current_limit.si.get();
     (amps <= LIMIT_SHARE * limit)
         .then(|| amps * (1.0 + reg.ground_current_ratio.si.get()) + reg.quiescent_current.si.get())
 }
@@ -336,6 +358,7 @@ impl<'a> Board<'a> {
             named.push((output.pin, role));
         }
         let mut supply = None;
+        let mut lowest = 0.0;
         for (_, part) in netlist.parts() {
             match &part.model {
                 Model::VoltageSource(source) if source.pins[1] == NetId::GROUND => {
@@ -353,6 +376,7 @@ impl<'a> Board<'a> {
                     if !levels.iter().all(|volts| (-5.0..=0.0).contains(volts)) {
                         return None;
                     }
+                    lowest = levels.into_iter().fold(lowest, f64::min);
                     let steady = source.voltage.as_serial().is_none();
                     named.push((source.pins[0], Role::Signal(series(source), steady)));
                 }
@@ -398,6 +422,7 @@ impl<'a> Board<'a> {
             supply: supply?,
             regulators,
             roles,
+            lowest,
         };
         for (net, _) in netlist.nets() {
             if board.role(net).is_none() {
@@ -411,6 +436,11 @@ impl<'a> Board<'a> {
         Some(board)
     }
 
+    /// The chip's own supply.
+    fn main(&self) -> NetId {
+        self.master.outputs[0].vcc
+    }
+
     fn role(&self, net: NetId) -> Option<Role> {
         self.roles.get(&net).copied()
     }
@@ -421,7 +451,10 @@ impl<'a> Board<'a> {
             .map(|(_, part)| &part.model)
             .filter(|model| model.pins().contains(&net))
             .collect();
+        let own = &self.netlist.part(self.master.part?).model;
         match on[..] {
+            // One that only reads, such as a Nano's `A6`.
+            [model] if std::ptr::eq(model, own) => return Some(Role::Pin),
             [Model::Diode(diode)] if diode.pins[0] == net => return Some(Role::Unfed),
             [Model::LinearRegulator(reg)] if reg.pins[0] == net => return Some(Role::Unfed),
             [Model::Led(_), Model::Resistor(_)] | [Model::Resistor(_), Model::Led(_)] => {

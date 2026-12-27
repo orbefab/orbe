@@ -1604,6 +1604,21 @@ impl Esp32s3 {
         all
     }
 
+    /// Lets go of the lines of each I2C bus of records `after_ps` past `at`, as [`i2c::I2c::cut`]
+    /// says, and gives the last record of each that was in a transfer, as [`Self::take_i2c`] does.
+    pub(crate) fn cut_i2c(
+        &mut self,
+        at: Tick,
+        after_ps: u64,
+    ) -> Vec<(usize, Option<u8>, Option<u8>, i2c::Out)> {
+        let ports = self.soc.i2c.iter_mut().enumerate();
+        let cut = ports.filter_map(|(port, i2c)| {
+            let [scl, sda] = i2c.pads();
+            Some((port, scl, sda, i2c.cut(at, after_ps)?))
+        });
+        cut.collect()
+    }
+
     /// The SPI2 and SPI3 transfers whose ends were reported, SPI2 first then SPI3, each in the
     /// order they started.
     pub fn take_transfers(&mut self) -> impl Iterator<Item = Transfer> + '_ {
