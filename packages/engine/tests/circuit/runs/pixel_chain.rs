@@ -396,6 +396,39 @@ fn a_pulled_up_line_rises_when_the_part_before_it_loses_its_power() {
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
+/// Another part's supply that goes at the picosecond a line rises ends no message there, so the
+/// bit that rise begins still counts, with a pull-up on the line and without.
+#[test]
+fn a_supply_that_goes_as_a_line_rises_loses_no_bit() {
+    let mut random = Random(3);
+    let frame = train(&mut random, 96, u64::MAX);
+    let start = 10 * US;
+    let mut wrong = Vec::new();
+    for pulled in [None, Some(1)] {
+        for bit in [50, 61, 75] {
+            for lines in [1, 2] {
+                let rise = start + width(&frame[..2 * bit]) + lines * 500_000;
+                let mut supplies = vec![STEADY; 4];
+                supplies[3] = (5.0, vec![(rise, 0.0)]);
+                let chain = Chain {
+                    leds: vec![1; 4],
+                    trains: vec![(start, frame.clone())],
+                    supplies,
+                    ohms: None,
+                    pulled,
+                    stop: 500 * US,
+                };
+                let differs = chain.differs(&[Way::Records, Way::RecordsFromTheChip]);
+                wrong.extend(
+                    (differs.into_iter())
+                        .map(|line| format!("{pulled:?}, bit {bit}, line {lines}, {line}")),
+                );
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
 /// A session that stops anywhere inside a frame, and goes on, shows what one call shows.
 #[test]
 fn a_session_stopped_inside_a_frame_goes_on_to_the_same_colours() {

@@ -171,16 +171,24 @@ impl Relay {
         }
     }
 
-    /// Whether an edge it holds was due by `through`.
+    /// How many of the edges it holds go on by `through`. A rise at `through` itself waits for the
+    /// next record, since this one would end on a high of no width and the fall after it would
+    /// end no pulse.
+    fn ready(&self, through: Time) -> usize {
+        let due = self.edges.partition_point(|&(at, _)| at <= through);
+        due - usize::from(self.edges[..due].last() == Some(&(through, true)))
+    }
+
+    /// Whether an edge it holds goes on by `through`.
     pub(crate) fn holds(&self, through: Time) -> bool {
-        self.edges.first().is_some_and(|&(at, _)| at <= through)
+        self.ready(through) > 0
     }
 
     /// The edges due by `through` as a record that ends there. The record starts at the first
     /// edge, holds each level to the next edge, and rests at the last level. `None` when no edge
     /// was due.
     pub(crate) fn send(&mut self, through: Time) -> Option<Record> {
-        let ready = self.edges.partition_point(|&(at, _)| at <= through);
+        let ready = self.ready(through);
         let &(start, _) = self.edges[..ready].first()?;
         let ends = (self.edges[..ready].iter().skip(1)).map(|&(at, _)| at);
         let pulses: Vec<(bool, u64)> = (self.edges[..ready].iter())
@@ -505,11 +513,9 @@ impl<D: PulseTarget> Pulse<D> {
     }
 
     /// The line back at `idle`, the record's own idle level, at its end. A level a pulse began
-    /// keeps its start. A relay's record may end where its output rises, so on a linked line that
-    /// level is a pulse of its own.
+    /// keeps its start.
     fn rest(&mut self, dev: &mut Hosting<D>, env: Env<'_>, idle: bool, at: Time) {
-        let leaves =
-            !self.linked && idle != D::IDLE.level && matches!(self.line, Line::Rest { .. });
+        let leaves = idle != D::IDLE.level && matches!(self.line, Line::Rest { .. });
         self.feed(dev, env, idle, at, true);
         if leaves {
             self.line = Line::Held;
