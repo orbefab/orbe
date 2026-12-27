@@ -1,0 +1,160 @@
+// The Pro Mini, 5 V and 16 MHz. Seated frame: z = 0 is the plastic's underside of the two side
+// rows, 2.54 mm tall, so the board's underside is at z = 2.54 and its top at z = 4.14. The two side
+// rows point down into a breadboard. The programming header and the two pairs inside the rows sit
+// off the breadboard's grid, so their pins point up.
+// Every child and value is on SparkFun's v14 schematic, and its place is on their board file.
+{
+  "format": 14,
+  "part": "pro-mini-board",
+  "version": "0.1.0",
+  "title": "Pro Mini 5 V, 16 MHz (ATmega328P)",
+  "summary": "Pro Mini: a bare ATmega328P board with no USB. Power it with 5.5 to 16 V on RAW or 5 V on VCC. The green LED is on D13.",
+  "tags": ["board", "microcontroller", "avr", "atmega328p", "arduino", "pro mini", "promini", "battery", "small"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "SparkFun Arduino Pro Mini schematic, v14": "https://cdn.sparkfun.com/datasheets/Dev/Arduino/Boards/Arduino-Pro-Mini-v14.pdf",
+    "SparkFun Arduino Pro Mini board file": "https://github.com/sparkfun/Arduino_Pro_Mini_328",
+  },
+  // Many makers sell this board. SparkFun's, which publishes its design, stands for them.
+  "real": { "generic": true, "maker": "SparkFun", "number": "DEV-11113", "datasheet": "SparkFun Arduino Pro Mini schematic, v14" },
+  "buy": [
+    { "seller": "SparkFun", "url": "https://www.sparkfun.com/arduino-pro-mini-328-5v-16mhz.html", "checked": "2026-12-26" }
+  ],
+  "uses": {
+    "atmega328p-tqfp32": "0.2.8", "capacitor-0603": "0.2.0", "capacitor-tantalum-3216": "0.2.5", "led-0603": "0.2.4",
+    "mic5205-sot23-5": "0.1.0", "pin-header-1x12": "0.1.0", "pin-header-1x2": "0.1.0", "pin-header-1x6": "0.1.1",
+    "resistor-0603": "0.2.0", "resonator-cstce": "0.2.3", "tactile-switch-smd": "0.2.2",
+  },
+  "params": {
+    "firmware": {}, // the scene must set it, as `"firmware": "build/light.ino.hex"`
+  },
+  "ground": "mcu.GND",
+  "parts": {
+    "power": { "type": "pin-header-1x12" }, // RAW, GND, RST, VCC, A3 to A0, 13 to 10
+    "digital": { "type": "pin-header-1x12" }, // TXO, RXI, RST, GND, 2 to 9
+    "program": { "type": "pin-header-1x6" }, // BLK to GRN, for a USB serial adapter
+    "j_i2c": { "type": "pin-header-1x2" }, // A5 and A4
+    "j_adc": { "type": "pin-header-1x2" }, // A7 and A6
+    "mcu": { "type": "atmega328p-tqfp32", "firmware": { "param": "firmware" } },
+    "regulator": { "type": "mic5205-sot23-5" },
+    "sw_reset": { "type": "tactile-switch-smd" },
+    "resonator": { "type": "resonator-cstce" },
+    "led_pwr": { "type": "led-0603", "color": "red" },
+    "led_13": { "type": "led-0603", "color": "green" },
+    "r_pwr": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SparkFun Arduino Pro Mini schematic, v14", "at": "R11, 10K, the power LED to GND", "basis": "nominal" } } } },
+    "r_13": { "type": "resistor-0603", "resistance": { "value": 330, "unit": "ohm", "source": { "datasheet": { "doc": "SparkFun Arduino Pro Mini schematic, v14", "at": "R6, 330, D13 to the green LED", "basis": "nominal" } } } },
+    "r_reset": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "SparkFun Arduino Pro Mini schematic, v14", "at": "R2, 10K, VCC to RESET", "basis": "nominal" } } } },
+    "c_raw": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "SparkFun Arduino Pro Mini schematic, v14", "at": "C19, 10uF, RAW", "basis": "nominal" } } }, "not_simulated": "It smooths the real board's supply, and the simulation leaves the board's supply capacitors out." },
+    "c_vcc": { "type": "capacitor-tantalum-3216", "capacitance": { "value": 1e-5, "unit": "F", "source": { "datasheet": { "doc": "SparkFun Arduino Pro Mini schematic, v14", "at": "C13, 10uF, VCC", "basis": "nominal" } } }, "not_simulated": "It smooths the real board's supply, and the simulation leaves the board's supply capacitors out." },
+    "c_vcc_a": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "SparkFun Arduino Pro Mini schematic, v14", "at": "C10, 0.1uF, VCC", "basis": "nominal" } } }, "not_simulated": "It smooths the real board's supply, and the simulation leaves the board's supply capacitors out." },
+    "c_vcc_b": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "SparkFun Arduino Pro Mini schematic, v14", "at": "C3, 0.1uF, VCC", "basis": "nominal" } } }, "not_simulated": "It smooths the real board's supply, and the simulation leaves the board's supply capacitors out." },
+    "c_aref": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "SparkFun Arduino Pro Mini schematic, v14", "at": "C1, 0.1uF, AREF", "basis": "nominal" } } }, "not_simulated": "It steadies the real chip's analog reference, and the simulated reference has no noise to filter." },
+    "c_dtr": { "type": "capacitor-0603", "capacitance": { "value": 1e-7, "unit": "F", "source": { "datasheet": { "doc": "SparkFun Arduino Pro Mini schematic, v14", "at": "C2, 0.1uF, DTR to RESET", "basis": "nominal" } } }, "not_simulated": "It carries the adapter's DTR pulse that resets the real board for an upload, and the simulation runs no upload." },
+  },
+  // Every wire is copper on the board, so each is a trace, which the viewer does not draw.
+  "wires": [
+    // GND
+    ["regulator.GND", "power.2", { "kind": "trace" }],
+    ["regulator.GND", "digital.4", { "kind": "trace" }],
+    ["regulator.GND", "program.1", { "kind": "trace" }],
+    ["regulator.GND", "program.2", { "kind": "trace" }],
+    ["regulator.GND", "mcu.GND", { "kind": "trace" }],
+    ["regulator.GND", "resonator.GND", { "kind": "trace" }],
+    ["regulator.GND", "r_pwr.b", { "kind": "trace" }],
+    ["regulator.GND", "led_13.cathode", { "kind": "trace" }],
+    ["regulator.GND", "sw_reset.b", { "kind": "trace" }],
+    // RAW to the regulator
+    ["power.1", "regulator.IN", { "kind": "trace" }],
+    // VCC, from the regulator or from the pin itself
+    ["regulator.OUT", "power.4", { "kind": "trace" }],
+    ["regulator.OUT", "program.3", { "kind": "trace" }],
+    ["regulator.OUT", "mcu.VCC", { "kind": "trace" }],
+    ["regulator.OUT", "mcu.AVCC", { "kind": "trace" }],
+    ["regulator.OUT", "r_reset.a", { "kind": "trace" }],
+    ["regulator.OUT", "led_pwr.anode", { "kind": "trace" }],
+    // The power LED
+    ["led_pwr.cathode", "r_pwr.a", { "kind": "trace" }],
+    // RESET
+    ["mcu.PC6", "power.3", { "kind": "trace" }],
+    ["mcu.PC6", "digital.3", { "kind": "trace" }],
+    ["mcu.PC6", "sw_reset.a", { "kind": "trace" }],
+    ["mcu.PC6", "r_reset.b", { "kind": "trace" }],
+    // D13 and its LED
+    ["mcu.PB5", "power.9", { "kind": "trace" }],
+    ["mcu.PB5", "r_13.a", { "kind": "trace" }],
+    // the green LED
+    ["r_13.b", "led_13.anode", { "kind": "trace" }],
+    // Serial
+    ["mcu.PD1", "digital.1", { "kind": "trace" }],
+    ["mcu.PD1", "program.5", { "kind": "trace" }],
+    ["mcu.PD0", "digital.2", { "kind": "trace" }],
+    ["mcu.PD0", "program.4", { "kind": "trace" }],
+    // The other pins, chip to header
+    ["mcu.PD2", "digital.5", { "kind": "trace" }],
+    ["mcu.PD3", "digital.6", { "kind": "trace" }],
+    ["mcu.PD4", "digital.7", { "kind": "trace" }],
+    ["mcu.PD5", "digital.8", { "kind": "trace" }],
+    ["mcu.PD6", "digital.9", { "kind": "trace" }],
+    ["mcu.PD7", "digital.10", { "kind": "trace" }],
+    ["mcu.PB0", "digital.11", { "kind": "trace" }],
+    ["mcu.PB1", "digital.12", { "kind": "trace" }],
+    ["mcu.PC3", "power.5", { "kind": "trace" }],
+    ["mcu.PC2", "power.6", { "kind": "trace" }],
+    ["mcu.PC1", "power.7", { "kind": "trace" }],
+    ["mcu.PC0", "power.8", { "kind": "trace" }],
+    ["mcu.PB4", "power.10", { "kind": "trace" }],
+    ["mcu.PB3", "power.11", { "kind": "trace" }],
+    ["mcu.PB2", "power.12", { "kind": "trace" }],
+    ["mcu.PC5", "j_i2c.1", { "kind": "trace" }],
+    ["mcu.PC4", "j_i2c.2", { "kind": "trace" }],
+    ["mcu.ADC7", "j_adc.1", { "kind": "trace" }],
+    ["mcu.ADC6", "j_adc.2", { "kind": "trace" }],
+    ["mcu.PB6", "resonator.IN", { "kind": "trace" }],
+    ["mcu.PB7", "resonator.OUT", { "kind": "trace" }],
+  ],
+  "layout": {
+    "power": { "at": [1.27, 7.62, 0] },
+    "digital": { "at": [1.27, -7.62, 0] },
+    "program": { "at": [-15.24, 0, 6.68], "rotate": [180, 0, 90] },
+    "j_i2c": { "at": [-2.667, 4.699, 6.68], "rotate": [180, 0, 0] },
+    "j_adc": { "at": [7.747, 4.699, 6.68], "rotate": [180, 0, 0] },
+    "mcu": { "at": [2.54, 0.0, 4.14], "rotate": [0, 0, 45] },
+    "regulator": { "at": [-7.671, 0.0, 4.14], "rotate": [0, 0, 180] },
+    "sw_reset": { "at": [13.843, 0.127, 4.14] },
+    "resonator": { "at": [-2.515, -4.648, 4.14], "rotate": [0, 0, 180] },
+    "led_pwr": { "at": [-5.359, 0.025, 4.14] },
+    "led_13": { "at": [14.783, 4.826, 4.14], "rotate": [0, 0, 270] },
+    "r_pwr": { "at": [-10.16, 0.0, 4.14], "rotate": [0, 0, 270] },
+    "r_13": { "at": [11.608, 4.826, 4.14] },
+    "r_reset": { "at": [11.278, -4.343, 4.14], "rotate": [0, 0, 180] },
+    "c_raw": { "at": [-7.62, 4.318, 4.14], "rotate": [0, 0, 180] },
+    "c_vcc": { "at": [-9.525, -4.191, 4.14] },
+    "c_vcc_a": { "at": [-3.912, -1.702, 4.14], "rotate": [0, 0, 270] },
+    "c_vcc_b": { "at": [9.271, 0.127, 4.14], "rotate": [0, 0, 270] },
+    "c_aref": { "at": [14.453, -4.343, 4.14], "rotate": [0, 0, 180] },
+    "c_dtr": { "at": [-12.7, 3.912, 4.14], "rotate": [0, 0, 270] },
+  },
+  "pins": {
+    "RAW": "power.1", "GND": ["power.2", "digital.4", "program.1", "program.2"], "RST": ["power.3", "digital.3"], "VCC": ["power.4", "program.3"],
+    "A3": "power.5", "A2": "power.6", "A1": "power.7", "A0": "power.8", "D13": "power.9", "D12": "power.10", "D11": "power.11", "D10": "power.12",
+    "TXO": ["digital.1", "program.5"], "RXI": ["digital.2", "program.4"],
+    "D2": "digital.5", "D3": "digital.6", "D4": "digital.7", "D5": "digital.8", "D6": "digital.9", "D7": "digital.10", "D8": "digital.11", "D9": "digital.12",
+    "A5": "j_i2c.1", "A4": "j_i2c.2", "A7": "j_adc.1", "A6": "j_adc.2",
+  },
+  // A6 and A7 read their voltage and nothing on the board drives them, so a scene that leaves one
+  // open is the board as designed.
+  "open": ["A6", "A7"],
+  "load": { "fqbn": "arduino:avr:pro:cpu=16MHzatmega328", "arduino_ide": "Arduino Pro or Pro Mini", "if_it_fails": "Pick the processor \"ATmega328P (5V, 16 MHz)\" and the port of the USB serial adapter. An adapter with no DTR wire needs a press of the board's button as the upload starts." },
+  "not_simulated": [
+    { "what": "boards that differ", "look": true, "why": "Many makers sell this board. Read your pin names, find where yours has A4 to A7, and check that it is the 5 V, 16 MHz one." },
+    { "what": "the regulator (RAW)", "look": true, "pins": ["RAW"], "why": "SparkFun's MIC5205 takes up to 16 V and gives 150 mA. Another maker's board may carry a regulator that takes less, so read the marking on yours." },
+    { "what": "the bootloader's wait", "why": "At power-on or reset the real board waits a moment for an upload before the sketch starts, and the simulated one starts the sketch at once." },
+    { "what": "loading a sketch", "why": "A USB serial adapter on the six end pins loads the real board and its DTR pin resets it. The simulated board runs no upload." },
+    { "what": "supply current asleep", "why": "A real ATmega328P draws far less in a sleep mode, and the simulated one draws its running current all the time, so it cannot tell battery life." },
+    { "what": "the green LED during SPI bursts", "pins": ["D13"], "why": "While SPI or shiftOut on D13 sends a burst as records, the green LED shows D13's level from before it, and the real LED flickers." },
+    { "what": "hardware SPI edges to a display", "pins": ["D11", "D13"], "why": "A display on wires or resistors alone takes each burst as one record, its levels settled through the resistors into 10 pF a pin plus the scene's wiring." },
+    { "what": "hardware SPI modes as records", "pins": ["D11", "D13"], "why": "A display's bus stops the run on SPI mode 1 or 2 or a pin-change interrupt on D11 or D13, and a MAX7219 chain takes those bytes on their edges." },
+    { "what": "hardware I2C edges", "pins": ["A4", "A5"], "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run." },
+    { "what": "hardware I2C pin reads", "pins": ["A4", "A5"], "why": "While the bus runs as records, a sketch or interrupt that reads A4 or A5 during a transfer sees the line idle high, where the real pins move with each bit." },
+  ],
+}

@@ -1,0 +1,31 @@
+// The values are Microchip's MIC5205 sheet, DS20005785A, table 1-1, at 25 C.
+{
+  "format": 14, "part": "mic5205-sot23-5", "version": "0.1.0", "title": "MIC5205 5 V regulator, SOT-23-5", "license": "MIT OR Apache-2.0",
+  "summary": "Microchip MIC5205-5.0, a fixed 5 V low-dropout regulator in SOT-23-5 for loads up to 150 mA.",
+  "tags": ["regulator", "ldo", "sot-23", "power", "5v"],
+  "docs": { "Microchip DS20005785A": "https://ww1.microchip.com/downloads/en/DeviceDoc/20005785A.pdf" },
+  "real": { "maker": "Microchip", "number": "MIC5205-5.0YM5", "datasheet": "Microchip DS20005785A" },
+  "pins": { "IN": [1], "GND": [2], "EN": [3], "BYP": [4], "OUT": [5] },
+  "model": {
+    "kind": "linear_regulator",
+    "output_voltage": { "value": 5.0, "unit": "V", "source": { "datasheet": { "doc": "Microchip DS20005785A", "at": "part name MIC5205-5.0, fixed 5.0 V output", "basis": "nominal" } } },
+    "line_regulation": { "value": 0.0002, "unit": "1", "source": { "closed_form": { "note": "table 1-1, line regulation 0.004 %/V typical, times 5 V" } } },
+    "output_resistance": { "value": 0.006671114, "unit": "ohm", "source": { "closed_form": { "note": "table 1-1, load regulation 0.02 % typical from 0.1 mA to 150 mA: 0.0002 x 5 V / 0.1499 A" } } },
+    "dropout_voltage": { "value": 0.0825, "unit": "V", "source": { "closed_form": { "note": "the line through table 1-1 typical dropout, 110 mV at 50 mA and 165 mV at 150 mA. It gives 137.5 mV at 100 mA, where the sheet has 140 mV" } } },
+    "dropout_resistance": { "value": 0.55, "unit": "ohm", "source": { "closed_form": { "note": "the line through table 1-1 typical dropout, 110 mV at 50 mA and 165 mV at 150 mA" } } },
+    "current_limit": { "value": 0.32, "unit": "A", "source": { "datasheet": { "doc": "Microchip DS20005785A", "at": "table 1-1, current limit typical, VOUT = 0 V", "basis": "typical" } } },
+    "quiescent_current": { "value": 7.9186e-05, "unit": "A", "source": { "closed_form": { "note": "table 1-1, ground pin current 80 uA typical at 0.1 mA, less the load term" } } },
+    "ground_current_ratio": { "value": 0.008138759, "unit": "1", "source": { "closed_form": { "note": "table 1-1, ground pin current typical, 80 uA at 0.1 mA and 1300 uA at 150 mA" } } },
+    "ratings": {
+      "current": { "value": 0.15, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "Microchip DS20005785A", "at": "table 1-1, load regulation and dropout are given to 150 mA, the rated output current", "basis": "max" } } },
+      "power": { "value": 0.454545, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "closed_form": { "note": "(125 C - 25 C) / 220 C/W, the temperature table, SOT-23-5 junction to ambient, ambient 25 C" } } },
+      "input_voltage": { "value": 20, "unit": "V", "source": { "datasheet": { "doc": "Microchip DS20005785A", "at": "Absolute Maximum Ratings, supply input voltage 20 V", "basis": "absolute_max" } } },
+      "input_max": { "value": 16, "unit": "V", "source": { "datasheet": { "doc": "Microchip DS20005785A", "at": "Operating Ratings, supply input voltage 2.5 V to 16 V", "basis": "max" } } },
+    },
+    "pins": { "in": "IN", "out": "OUT", "gnd": "GND" },
+  },
+  "not_simulated": [
+    { "what": "enable and noise bypass", "pins": ["EN", "BYP"], "why": "The real MIC5205 switches off with EN low and filters its noise at BYP, and the simulated regulator is always on and has neither pin." },
+    { "what": "dropout at a light load", "why": "A real MIC5205 drops about 10 mV under a milliamp, and the simulated one about 80 mV, since its line follows the sheet's 50 mA and 150 mA figures." },
+  ],
+}
