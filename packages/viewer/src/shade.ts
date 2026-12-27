@@ -87,10 +87,17 @@ float hidden(vec3 n, float mm) {
   return over / (over + mm * 0.9 * uShadeRise.y);
 }`;
 
-/** Lets `material`, a standard or a Lambert one, take the shade. `floor` is GLSL of a floor's own. */
+/** What a material did to its own shader before the shade came. */
+const own = new WeakMap<Material, Material["onBeforeCompile"]>();
+
+/** Lets `material`, a standard or a Lambert one, take the shade, on top of what it does to its shader
+ * itself. `floor` is GLSL of a floor's own. */
 export function shaded(material: Material, shade: Shade, floor = { pars: "", colour: "", last: "" }, uniforms: object = {}): void {
-  material.customProgramCacheKey = () => `shaded${floor.pars.length}`;
-  material.onBeforeCompile = (shader) => {
+  const before = own.get(material) ?? material.onBeforeCompile;
+  own.set(material, before);
+  material.customProgramCacheKey = () => `shaded${floor.pars.length}${before}`;
+  material.onBeforeCompile = (shader, gl) => {
+    before.call(material, shader, gl);
     Object.assign(shader.uniforms, shade.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vShadeAt;")

@@ -732,6 +732,7 @@ mod tests {
             mesh
         };
         Drawn {
+            milky: Vec::new(),
             meshes: vec![
                 tube(line(5.0, 0.0), 0),
                 tube(line(10.0, 0.0), 1),

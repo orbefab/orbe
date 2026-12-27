@@ -7,6 +7,7 @@ import { Canvas, type RootState, useFrame, useThree } from "@react-three/fiber";
 import {
   Component,
   type ComponentProps,
+  type CSSProperties,
   memo,
   type ReactNode,
   Suspense,
@@ -49,6 +50,7 @@ import {
 } from "./desk";
 import { Bar, CameraPadView, ChipRow, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
 import { Figures } from "./figures";
+import { FULL_BOX, useFull } from "./full";
 import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
@@ -334,6 +336,7 @@ const Picture = memo(function Picture({
   onCreated,
   pad,
   pageScroll,
+  refits,
   pointed,
   pointedMark,
   probes,
@@ -351,6 +354,7 @@ const Picture = memo(function Picture({
   onCreated: (state: RootState) => void;
   pad: ReturnType<typeof createCameraPad>;
   pageScroll: boolean;
+  refits: boolean;
   pointed: Ref | null;
   pointedMark: { readonly current: HTMLElement | null };
   probes: readonly Probe[];
@@ -361,7 +365,7 @@ const Picture = memo(function Picture({
     // The effect composer forces tone mapping off. Bloom reads only the LED glow meshes.
     <Canvas dpr={[1, 1.75]} flat frameloop="demand" gl={{ antialias: false, alpha: false }} onCreated={onCreated}>
       <StageBackdrop color={shown.on.back} />
-      <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
+      <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} refits={refits} />
       <ProbeMarks built={built} marks={marks} probes={probes} />
       <PartMark built={built} mark={warnedMark} of={warned} />
       <PartMark built={built} mark={pointedMark} of={pointed} />
@@ -626,6 +630,9 @@ export interface ViewerProps {
    * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
    * with every card closed. The viewer's own page leaves this off. */
   readonly pageScroll?: boolean;
+  /** The Block's own page. With it, a touch screen gets a button that shows the view full screen,
+   * where one finger turns it and two pan and zoom. A frame that may not do that opens this page. */
+  readonly page?: string;
 }
 
 const HINT_MS = 1600;
@@ -644,12 +651,16 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const on = useBackground();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const size = useSize(box);
   const phone = size.width > 0 && size.width < PHONE_PX;
+  const full = useFull(box, page);
+  const filled = full?.on === true;
+  /** One finger and the wheel are the page's, but not in full screen. */
+  const scrolls = pageScroll && !filled;
   const [hint, setHint] = useState<string | null>(null);
   const [scene, setScene] = useState<SceneMessage | null>(null);
   const [live, setLive] = useState(false);
@@ -906,11 +917,12 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
         if (preview !== null) setPreview(null);
         else if (probing) setProbing(false);
         else if (deskNow.current.selected !== null) dispatch({ type: "select", part: null });
+        else if (full?.on === true) full.toggle();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [box, pad, preview, probing]);
+  }, [box, full, pad, preview, probing]);
 
   // The pointer last used, so the page says tap or click.
   useEffect(() => {
@@ -921,7 +933,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   }, [box]);
 
   useEffect(() => {
-    if (!pageScroll || box === null) return;
+    if (!scrolls || box === null) return;
     let timer = 0;
     const show = (text: string) => {
       setHint(text);
@@ -962,13 +974,14 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     box.addEventListener("pointercancel", onPointerEnd, { capture: true });
     return () => {
       window.clearTimeout(timer);
+      setHint(null);
       box.removeEventListener("wheel", onWheel, { capture: true });
       box.removeEventListener("pointerdown", onPointerDown, { capture: true });
       box.removeEventListener("pointermove", onPointerMove, { capture: true });
       box.removeEventListener("pointerup", onPointerEnd, { capture: true });
       box.removeEventListener("pointercancel", onPointerEnd, { capture: true });
     };
-  }, [box, claim, pageScroll]);
+  }, [box, claim, scrolls]);
 
   const created = useCallback(
     (state: RootState) => {
@@ -980,7 +993,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
     [onCreated],
   );
 
-  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough };
+  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, full: touch || filled ? full : null };
   const seen: Seen = { ...gave, settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
@@ -1000,12 +1013,12 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
   );
   return (
     <div
-      className="orbe-viewer relative h-full w-full overflow-hidden"
+      className={`orbe-viewer overflow-hidden ${filled ? FULL_BOX : "relative h-full w-full"}`}
       data-testid="viewer"
       data-surface={surface}
       data-theme={on.theme}
       ref={setBox}
-      style={{ touchAction: pageScroll ? "pan-y" : "none", background: on.back }}
+      style={{ touchAction: scrolls ? "pan-y" : "none", background: "var(--stage)", "--stage": on.back } as CSSProperties}
     >
       <ShowError>
         <Picture
@@ -1029,7 +1042,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: 
           onPick={onPick}
           outlines={!desk.sceneOnly}
           pad={pad}
-          pageScroll={pageScroll}
+          pageScroll={scrolls}
+          refits={page !== undefined}
           pointed={pointed}
           pointedMark={pointedMark}
           probes={probes}

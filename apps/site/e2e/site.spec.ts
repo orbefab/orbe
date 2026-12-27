@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, CDPSession, Frame, Page } from "@playwright/test";
 import { FOOTER, LIMITS, MENU } from "@orbe/brand/links";
 import type { SceneMessage } from "@orbe/viewer";
 import { drawScene, fromGltf } from "@orbe/viewer/draw";
@@ -1821,6 +1821,177 @@ test("two fingers whose first lands on the knob's glass move the view, and tap n
     from,
   );
   expect({ hit, moved: moved > 1, toKnob, scrolled: (await page.evaluate(() => window.scrollY)) !== scrollY }).toEqual({ hit: "glass", moved: true, toKnob: [], scrolled: false });
+  await context.close();
+});
+
+/** Where the view's camera stands and what it looks at. */
+async function viewPose(page: Page | Frame): Promise<{ position: number[]; target: number[] }> {
+  return page.evaluate(() => {
+    const { camera, controls } = window.orbeViewer.get();
+    return { position: camera.position.toArray() as number[], target: controls.target.toArray() as number[] };
+  });
+}
+const apart = (a: number[], b: number[]) => Math.hypot(...a.map((value, k) => value - (b[k] ?? 0)));
+
+/** Waits until the canvas has its box's size and the view rests, and gives its pose. */
+async function restingPose(page: Page) {
+  await page.waitForFunction(() => {
+    const { size } = window.orbeViewer.get();
+    const box = document.querySelector("[data-testid=viewer]")!.getBoundingClientRect();
+    return Math.abs(size.width - box.width) < 1 && Math.abs(size.height - box.height) < 1;
+  });
+  let last = await viewPose(page);
+  let still = 0;
+  // One still reading may only be a slow frame of a drag that eases out, which takes some 60 frames.
+  await expect
+    .poll(async () => {
+      const now = await viewPose(page);
+      still = apart(now.position, last.position) + apart(now.target, last.target) === 0 ? still + 1 : 0;
+      last = now;
+      return still;
+    }, { intervals: [150], timeout: 30_000 })
+    .toBeGreaterThanOrEqual(3);
+  return last;
+}
+
+/** Moves each finger from its first point to its second, in ten steps. */
+async function swipe(session: CDPSession, fingers: readonly (readonly [readonly [number, number], readonly [number, number]])[]) {
+  const points = (share: number) => fingers.map(([from, to], id) => ({ id, x: from[0] + (to[0] - from[0]) * share, y: from[1] + (to[1] - from[1]) * share }));
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(0) });
+  for (let step = 1; step <= 10; step += 1) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: points(step / 10) });
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+test("a phone opens the circuit full screen, where one finger turns it and two pan and zoom, and back leaves it as it was", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  const errors = collectLogs(page, "errors");
+  await instrument(page);
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
+  await circuitLive(page);
+  await waitState(page, "playing");
+  const session = await context.newCDPSession(page);
+  const viewer = page.getByTestId("viewer");
+  const full = page.getByTestId("full");
+  await page.evaluate(() => {
+    const canvas = document.querySelector("canvas")!;
+    canvas.scrollIntoView({ block: "center" });
+    canvas.dataset.first = "";
+    // A hint shows for 1.6 s, which a check after a swipe can miss.
+    const seen = Object.assign(window, { hints: [] as string[] });
+    new MutationObserver(() => {
+      const text = document.querySelector("[data-testid=gesture-hint]")?.textContent;
+      if (text) seen.hints.push(text);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const at = await page.evaluate(() => ({ scroll: window.scrollY, entries: history.length }));
+  const box = await viewer.boundingBox();
+  const start = await restingPose(page);
+  const seconds = async () => Number((await page.getByTestId("time").textContent())?.match(/[\d.]+/)?.[0]);
+  const before = await seconds();
+  const fills = async (width: number, height: number) => expect.poll(() => viewer.boundingBox()).toEqual({ x: 0, y: 0, width, height });
+
+  // In and out by the button leaves the view where it was.
+  await full.tap();
+  await fills(390, 844);
+  await expect(full).toHaveAccessibleName("Leave full screen");
+  await expect(page.locator("header").first()).toHaveJSProperty("inert", true);
+  await full.tap();
+  await expect.poll(() => viewer.boundingBox()).toEqual(box);
+  const back = await restingPose(page);
+  expect(apart(back.position, start.position)).toBeLessThan(1e-3);
+
+  await full.tap();
+  await fills(390, 844);
+  const opened = await restingPose(page);
+  await swipe(session, [[[60, 130], [160, 170]]]);
+  await expect.poll(async () => apart((await viewPose(page)).position, opened.position)).toBeGreaterThan(5);
+  const turned = await restingPose(page);
+  expect(apart(turned.target, opened.target)).toBeLessThan(1e-3);
+  expect(apart(turned.position, turned.target)).toBeCloseTo(apart(opened.position, opened.target), 2);
+  await swipe(session, [[[60, 130], [130, 190]], [[160, 130], [230, 190]]]);
+  await expect.poll(async () => apart((await viewPose(page)).target, turned.target)).toBeGreaterThan(5);
+  const panned = await restingPose(page);
+  await swipe(session, [[[150, 160], [60, 160]], [[230, 160], [320, 160]]]);
+  await expect.poll(async () => apart(...(Object.values(await viewPose(page)) as [number[], number[]]))).toBeLessThan(apart(panned.position, panned.target) * 0.8);
+  const moved = await restingPose(page);
+
+  // Sideways and back up, the view is the same, and the page behind has not moved.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await fills(844, 390);
+  await expect(full).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fills(390, 844);
+  const upright = await restingPose(page);
+  expect(apart(upright.position, moved.position)).toBeLessThan(1e-3);
+  expect(await page.evaluate(() => (window as unknown as { hints: string[] }).hints)).toEqual([]);
+
+  await page.goBack();
+  await expect.poll(() => viewer.boundingBox()).toEqual(box);
+  expect(page.url()).toBe(`${host.base}/orbe/blocks/nano-button-led/`);
+  expect(await page.evaluate(() => ({ scroll: window.scrollY, entries: history.length }))).toEqual({ scroll: at.scroll, entries: at.entries + 1 });
+  const left = await restingPose(page);
+  // It looks from the same side at the same spot.
+  expect(apart(left.target, moved.target)).toBeLessThan(1e-3);
+  const side = ({ position, target }: { position: number[]; target: number[] }) => position.map((value, k) => (value - target[k]!) / apart(position, target));
+  expect(apart(side(left), side(moved))).toBeLessThan(1e-3);
+  // The same canvas and the same run.
+  expect(await page.evaluate(() => ({ canvas: document.querySelector("canvas")!.dataset.first, workers: window.orbeTrack.workers.length }))).toEqual({ canvas: "", workers: 1 });
+  expect(await seconds()).toBeGreaterThan(before);
+
+  // One finger is the page's again.
+  // A swipe the browser gets while it still draws can end early, so a person's second try counts.
+  const [x, y] = [box!.x + 30, box!.y + 220];
+  await expect(async () => {
+    await swipe(session, [[[x, y], [x, y - 160]]]);
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 2000 }).toBeGreaterThan(at.scroll + 80);
+  }).toPass({ timeout: 20_000 });
+  expect(apart((await viewPose(page)).position, left.position)).toBeLessThan(1e-3);
+
+  await full.tap();
+  await fills(390, 844);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await viewer.boundingBox())?.width).toBe(box!.width);
+  await expect(page.locator("header").first()).toHaveJSProperty("inert", false);
+  expect(errors, JSON.stringify(errors)).toEqual([]);
+  await context.close();
+});
+
+test("a computer's Block page has no full screen button", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
+  await circuitLive(page);
+  await expect(page.getByTestId("more")).toBeVisible();
+  await expect(page.getByTestId("full")).toHaveCount(0);
+  await context.close();
+});
+
+test("a Block in a frame goes full screen where the frame may, and else links to its page", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  const src = `${host.base}/orbe/blocks/nano-button-led/embed/`;
+  const frame = page.frameLocator("iframe");
+  for (const allow of ["", 'allow="fullscreen"']) {
+    // Another origin, on a page this server really serves, or Chromium refuses the frame a local address.
+    await page.goto(`${host.base.replace("127.0.0.1", "localhost")}/orbe/llms.txt`);
+    await page.evaluate((html) => {
+      document.body.innerHTML = html;
+    }, `<iframe ${allow} src="${src}" style="border:0;width:100%;height:420px"></iframe>`);
+    const full = frame.getByTestId("full");
+    await expect(full).toBeVisible({ timeout: 60_000 });
+    if (allow === "") {
+      await expect(full).toHaveAttribute("href", "/orbe/blocks/nano-button-led/");
+      await expect(full).toHaveAttribute("target", "_blank");
+      continue;
+    }
+    await full.tap();
+    await expect(full).toHaveAccessibleName("Leave full screen");
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.tagName)).toBe("IFRAME");
+    await full.tap();
+    await expect(full).toHaveAccessibleName("Full screen");
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+  }
   await context.close();
 });
 
