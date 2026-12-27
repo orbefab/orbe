@@ -1,5 +1,5 @@
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, openCard, type RepoBlock, shot, showBlock, startCards, test, textOf, waitBlockReady, waitState } from "../../../e2e/support";
+import { collectLogs, expect, openCard, type RepoBlock, shot, showBlock, startCards, test, textOf, viewSettled, waitBlockReady, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 
@@ -63,6 +63,87 @@ for (const block of BLOCKS) {
     });
   });
 }
+
+/** Notes where the picture stands on each frame the browser draws from now on. */
+const watchPicture = (page: Page) =>
+  page.evaluate(() => {
+    window.places = new Set<string>();
+    const look = () => {
+      const { camera } = window.orbeViewer!.get();
+      window.places.add([...camera.matrixWorld.elements, ...camera.projectionMatrix.elements].map((value: number) => value.toFixed(4)).join());
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+const placesSeen = (page: Page): Promise<number> => page.evaluate(() => window.places.size);
+
+test.describe("the current in the wires", () => {
+  test.describe.configure({ mode: "default" });
+  let context: BrowserContext;
+  let page: Page;
+  let logs: string[] = [];
+
+  test.beforeAll(async ({ browser, host }) => {
+    context = await browser.newContext({ viewport: { width: 420, height: 640 }, reducedMotion: "reduce" });
+    await startCards(context, ["serial"]);
+    page = await context.newPage();
+    logs = collectLogs(page, "all");
+    await page.goto(`${host.base}/?block=nano-dc-motor-mosfet`);
+    await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("stage-wires") !== undefined, null, { timeout: 120_000 });
+    await waitState(page, "paused");
+  });
+
+  test.afterAll(async () => {
+    await context?.close();
+  });
+
+  test("a motor that goes on and off with the Serial card open never moves the picture", async () => {
+    await expect(page.getByTestId("current-note")).toHaveCount(0);
+    await page.keyboard.press("c");
+    await expect(page.getByTestId("current-note")).toBeVisible();
+    // What the page fits after a person's change comes to rest first.
+    await page.waitForTimeout(1500);
+    await viewSettled(page);
+    await watchPicture(page);
+    const note = await page.getByTestId("current-note").boundingBox();
+    const motor = page.getByTestId("current-list").getByRole("listitem").filter({ hasText: "motor.-" });
+    await expect(motor).not.toContainText("mA");
+    await page.getByTestId("play").click();
+    await expect(motor).toContainText(/\d mA/, { timeout: 60_000 });
+    // The sketch says when it turns the motor off, and when on again.
+    const serial = page.getByTestId("serial");
+    await expect(serial).toContainText("duty=0", { timeout: 60_000 });
+    await expect(serial).toContainText("duty=128", { timeout: 60_000 });
+    await expect(motor).toContainText(/\d mA/, { timeout: 60_000 });
+    await page.getByTestId("play").click();
+    await waitState(page, "paused");
+    expect(await placesSeen(page)).toBe(1);
+    expect(await page.getByTestId("current-note").boundingBox()).toEqual(note);
+    await shot(page, "current-motor-phone");
+  });
+
+  test("a tap on a wire says its current and opens no card, and C hides it all", async () => {
+    // The middle of the red wire from the 6 V rail to the motor.
+    const at = await page.evaluate(() => {
+      const { scene, camera, size } = window.orbeViewer!.get();
+      const wire = scene.getObjectByName("stage-wires").children[7].children[0];
+      const { position } = wire.geometry.attributes;
+      const middle = camera.position.clone().set(0, 0, 0);
+      const ring = Math.floor(position.count / 18) * 9;
+      for (let k = ring; k < ring + 8; k += 1) middle.add(camera.position.clone().fromBufferAttribute(position, k).divideScalar(8));
+      middle.project(camera);
+      return { x: ((middle.x + 1) / 2) * size.width, y: ((1 - middle.y) / 2) * size.height };
+    });
+    await page.mouse.move(at.x, at.y);
+    await expect(page.getByTestId("current-words")).toContainText("motor.+");
+    await page.mouse.click(at.x, at.y);
+    await expect(page.locator("[data-card=part]")).toHaveCount(0);
+    await page.keyboard.press("c");
+    for (const id of ["current-note", "current-numbers", "current-words"]) await expect(page.getByTestId(id)).toHaveCount(0);
+    expect(await page.evaluate(() => window.orbeViewer!.get().scene.getObjectByName("stage-current") === undefined)).toBe(true);
+    expect(logs.filter((line) => line.startsWith("pageerror"))).toEqual([]);
+  });
+});
 
 test.describe("missing block", () => {
   test.describe.configure({ mode: "default" });
