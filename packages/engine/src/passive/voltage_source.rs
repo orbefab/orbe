@@ -60,12 +60,13 @@ impl VoltageSource {
         self.branch() + usize::from(self.limit_capacitance.is_some())
     }
 
-    /// `limit_capacitance`, from `p` to the node between the source and its limit.
+    /// `limit_capacitance`, from the node between the source and its limit to `n`. It reads 0 V
+    /// there until the limit acts, where one at `p` would read the rounding of the source's volts.
     fn lag(&self) -> Option<OwnedCapacitor> {
         let k = usize::from(self.output_capacitor.is_some());
         (self.limit_capacitance.as_ref()).map(|farad| OwnedCapacitor {
             k,
-            ends: [StoreEnd::Net(self.pins[0]), StoreEnd::Internal(k)],
+            ends: [StoreEnd::Internal(k), StoreEnd::Net(self.pins[1])],
             farad: farad.si.get(),
         })
     }
@@ -244,15 +245,15 @@ impl Kind for VoltageSource {
         let volts = volts * stamp.conditions.source_scale;
         let [p, n] = self.pins.map(Node::from);
         let branch = self.limit_branch();
-        // The limit runs from `p` to the source's own node, or to `n` when it acts at once.
+        // The limit runs from the source's far end to `n`. One that acts at once is the source.
         let (from, volts) = match self.lag() {
-            None => (n, volts),
+            None => (p, volts),
             Some(lag) => {
-                let source = stamp.internal(lag.k);
+                let inner = stamp.internal(lag.k);
                 stamp_capacitor(stamp, lag.k, lag.ends, lag.farad, None);
-                stamp.branch_current(source, n, self.branch());
-                stamp.branch_row(source, n, self.branch(), 0.0, 1.0, volts);
-                (source, 0.0)
+                stamp.branch_current(p, inner, self.branch());
+                stamp.branch_row(p, inner, self.branch(), 0.0, 1.0, volts);
+                (inner, 0.0)
             }
         };
         // A straight line has no use for the last current, which a linear circuit may lack.
@@ -261,8 +262,8 @@ impl Kind for VoltageSource {
             Some(_) => stamp.prior().branch(branch),
         };
         let (rise, ohm) = self.rise(i);
-        stamp.branch_current(p, from, branch);
-        stamp.branch_row(p, from, branch, -ohm, 1.0, volts + (rise - ohm * i));
+        stamp.branch_current(from, n, branch);
+        stamp.branch_row(from, n, branch, -ohm, 1.0, volts + (rise - ohm * i));
     }
     fn reads_iterate(&self) -> bool {
         self.current_limit.is_some()
