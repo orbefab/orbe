@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@source ".";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-page: var(--page);
+  --color-panel: var(--panel);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-quiet: var(--quiet);
+}
+
+:root {
+  color-scheme: light;
+  --page: #ffffff;
+  --panel: #ffffff;
+  --soft: #f3f2ee;
+  --line: #e2e0d9;
+  --ink: #1c1c1a;
+  --quiet: #64635d;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --page: #1f1f1e;
+  --panel: #292927;
+  --soft: #2f2f2c;
+  --line: #3f3e3a;
+  --ink: #f1f0ec;
+  --quiet: #a9a79f;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+  body {
+    background: var(--page);
+    color: var(--ink);
+    font-family: ui-sans-serif, system-ui, sans-serif;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+}

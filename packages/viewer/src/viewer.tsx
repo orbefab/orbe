@@ -50,7 +50,7 @@ import {
 } from "./desk";
 import { Bar, CameraPadView, ChipRow, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
 import { Figures } from "./figures";
-import { FULL_BOX, useFull } from "./full";
+import { type Full, FULL_BOX, useFull } from "./full";
 import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
@@ -633,6 +633,15 @@ export interface ViewerProps {
   /** The Block's own page. With it, a touch screen gets a button that shows the view full screen,
    * where one finger turns it and two pan and zoom. A frame that may not do that opens this page. */
   readonly page?: string;
+  /** What an app that shows the viewer inside its own window adds: its way to give the view more
+   * room, a way to the circuit's own page, and who hears which part is selected. */
+  readonly host?: ViewerHost;
+}
+
+export interface ViewerHost {
+  readonly full: Full | null;
+  readonly openPage: (() => void) | null;
+  readonly onSelect: (part: Ref | null) => void;
 }
 
 const HINT_MS = 1600;
@@ -651,7 +660,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page, host }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const on = useBackground();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -876,6 +885,9 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
     // Only a new scene drops them.
   }, [scene]);
 
+  const onSelect = host?.onSelect;
+  useEffect(() => onSelect?.(desk.selected), [desk.selected, onSelect]);
+
   const onPick = useCallback(
     (pick: Pick) => {
       if (!probing) {
@@ -993,7 +1005,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
     [onCreated],
   );
 
-  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, full: touch || filled ? full : null };
+  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, full: host?.full ?? (touch || filled ? full : null), openPage: host?.openPage ?? null };
   const seen: Seen = { ...gave, settable, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
