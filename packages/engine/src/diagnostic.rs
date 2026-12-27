@@ -1399,7 +1399,7 @@ pub enum Diagnostic {
     /// | `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. |
     /// | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
-    /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it. |
+    /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than 9 us and ignored it. Its sheet asks for at least 10 us. |
     ChipProtocol {
         part: Ref,
         at: Time,
@@ -2633,10 +2633,10 @@ pub enum Diagnostic {
     /// and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the
     /// quantity, or the largest reading of a sustained rating's filter. `peak_ps` is when it
     /// peaked. `sample` is the quantity's own magnitude at `peak_ps`, which is `peak` for a peak
-    /// rating. `over_ps` is `null` for an operating point, which has no duration. `average` is
-    /// `"rms"` or `"mean"` and `tau_ps` the time constant for a sustained rating, and both are
-    /// `null` for a peak rating. `now` is `false` and `held_ps` is `null`, except for a rating over
-    /// now.
+    /// rating, and for a sustained one whose quantity was falling when the reading peaked.
+    /// `over_ps` is `null` for an operating point, which has no duration. `average` is `"rms"` or
+    /// `"mean"` and `tau_ps` the time constant for a sustained rating, and both are `null` for a
+    /// peak rating. `now` is `false` and `held_ps` is `null`, except for a rating over now.
     ///
     /// A transient checks every accepted step, not only the rows. A quantity that goes over its
     /// rating on a step, or back under, crossed inside that step. The run solves rows inside the
@@ -2645,14 +2645,14 @@ pub enum Diagnostic {
     /// step. Those rows move no step. `t_ps` is when the quantity went over, and `over_ps` the time
     /// from each crossing over to the crossing back under, through the last accepted step. So the
     /// two depend on the circuit and not on the steps the solver took: a change that moves only the
-    /// steps, such as a faster solve, writes the same times. `peak_ps` is still an accepted step,
-    /// and either can fall between rows. At a switch edge the solve at the edge holds the old
-    /// contact, so a change after an edge is found from a row solved 1 ps after it, and a change
-    /// that row already reads is at the edge itself. With 22 ohm in place of 220 ohm in
-    /// `packages/engine/tests/circuits/button-led`, `#led1.i` is first over at the press, and
-    /// `over_ps` is exactly the time the contact was closed. A rating that keeps crossing, such as
-    /// a pin under PWM, finds its first 64 crossings this way and each after them on the straight
-    /// line between its step's ends, with no solve.
+    /// steps, such as a faster solve, writes the same times. The `peak_ps` of a peak rating is
+    /// still an accepted step, and each of these times can fall between rows. At a switch edge the
+    /// solve at the edge holds the old contact, so a change after an edge is found from a row
+    /// solved 1 ps after it, and a change that row already reads is at the edge itself. With 22 ohm
+    /// in place of 220 ohm in `packages/engine/tests/circuits/button-led`, `#led1.i` is first over
+    /// at the press, and `over_ps` is exactly the time the contact was closed. A rating that keeps
+    /// crossing, such as a pin under PWM, finds its first 64 crossings this way and each after them
+    /// on the straight line between its step's ends, with no solve.
     ///
     /// The operating point at t = 0 is not a sample. It holds each capacitor at its `initial`
     /// voltage, and a capacitor held against a source there draws what the hold takes, 1e9 A per
@@ -2662,13 +2662,13 @@ pub enum Diagnostic {
     /// It lasts no time, so only a rating judged on one instant samples it. That is a peak current
     /// or power, and a voltage window, on a pin, on a resistor's drive or at a supply's operating
     /// ceiling. A peak there counts, and a quantity over there went over at the edge, so a spike
-    /// that has decayed by the first step after the edge still warns. A rating judged on a span
-    /// takes nothing from it. That is a sustained rating's filter, a supply's low episode and a
-    /// regulator's current limit. The next step's value holds back to the
-    /// edge in the filter, since the step's own row holds the state before the edge. A restart at a
+    /// that has decayed by the first step after the edge still warns. A sustained rating's filter
+    /// starts from it, since the step's own row holds the state before the edge. A supply's low
+    /// episode and a regulator's current limit take nothing from it. A restart at a
     /// jump of a voltage source with no `series_resistance`, whose pins capacitances and other such
     /// sources join, is not a sample. That jump moves a capacitance's voltage at once, and the hold
-    /// carries the charge in 1 fs, as at t = 0. The next step's value still holds back to the edge.
+    /// carries the charge in 1 fs, as at t = 0. There the next step's value holds back to the edge
+    /// in the filter.
     ///
     /// A quantity is over when its magnitude, rounded to 3 significant digits, is above the rating
     /// rounded the same way. Equal is not over. `peak` is the largest magnitude. For an operating
@@ -2682,18 +2682,21 @@ pub enum Diagnostic {
     /// rating, with a time constant `tau` and an average, RMS or mean, bounds the heat a held value
     /// makes. A transient checks it against a first-order filter of the samples, which starts at 0
     /// as a cold part does: of their squares, read back as the root, for RMS, and of their
-    /// magnitudes for mean. Each step's value holds until the next, as above. A value `x` held from
-    /// cold reads `x * sqrt(1 - exp(-t / tau))` through an RMS filter and `x * (1 - exp(-t / tau))`
-    /// through a mean one. So a load at `k` times the rating crosses after `tau * ln(k^2 / (k^2 -
-    /// 1))` for RMS and `tau * ln(k / (k - 1))` for mean, and is [over now](#over-now) before that
-    /// unless the rating has a peak limit. A sustained rating's `peak` is a second check on the
-    /// same quantity: a sample over it warns at once as a peak rating, while the filter bounds the
-    /// heat. A pulse much shorter than `tau` counts by its share of it. An operating point has no
-    /// duration, so its value fills the filter: one over its rating warns at once, and the reading
-    /// is its value. Between two samples the filter moves in closed form, so `t_ps` is the
-    /// picosecond its reading crossed the rating, with no solve. `peak` is the largest reading,
-    /// `sample` the value at the step where it peaked, and `over_ps` the time the reading was over,
-    /// each crossing back under found the same way.
+    /// magnitudes for mean. The filter's input runs straight from each step's value to the next, so
+    /// how long the steps are moves the reading only by how far the input bends inside one. A value
+    /// `x` held from cold reads `x * sqrt(1 - exp(-t / tau))` through an RMS filter and `x * (1 -
+    /// exp(-t / tau))` through a mean one. So a load at `k` times the rating crosses after `tau *
+    /// ln(k^2 / (k^2 - 1))` for RMS and `tau * ln(k / (k - 1))` for mean, and is [over
+    /// now](#over-now) before that unless the rating has a peak limit. A sustained rating's `peak`
+    /// is a second check on the same quantity: a sample over it warns at once as a peak rating,
+    /// while the filter bounds the heat. A pulse much shorter than `tau` counts by its share of it.
+    /// An operating point has no duration, so its value fills the filter: one over its rating warns
+    /// at once, and the reading is its value. Between two samples the filter moves in closed form,
+    /// so `t_ps` is the picosecond its reading crossed the rating, with no solve. `peak` is the
+    /// largest reading, also between two samples. A load that decays has fallen to the reading when
+    /// the reading peaks, so there `sample` is `peak` and the message gives one value. When an edge
+    /// ends the load, `sample` is the value just before the edge. `over_ps` is the time the reading
+    /// was over, each crossing back under found the same way.
     ///
     /// A rating that names no basis takes its kind's. A power rating is a mean with a 10.2 ms time
     /// constant. A voltage source's `current` and an `atmega328p`'s `pin_current` and
@@ -3009,7 +3012,10 @@ pub enum Diagnostic {
     /// continuously for at least 1 us most recently while strictly above the unpowered floor and
     /// below the minimum (for an operating point or when no warning episode lasted 1 us, the
     /// operating-point sample or the episode's upper bound), so nanosecond single-clock dips inside
-    /// a longer low-supply episode do not replace the voltage the rail held. `over_ps` is `null`
+    /// a longer low-supply episode do not replace the voltage the rail held. The rail runs straight
+    /// between two accepted steps, and from and to the voltage it had where it crossed into and out
+    /// of the band, so `voltage` and `peak_ps` can fall between steps and do not depend on them.
+    /// `over_ps` is `null`
     /// for an operating point, and sums the time spent below the minimum across warning episodes in
     /// the run.
     ///
@@ -4732,7 +4738,7 @@ impl Diagnostic {
             } => {
                 let part = namer(part);
                 format!(
-                    "{part} ignored a TRIG pulse shorter than 10 us, breaking rule {} at {}, the first time",
+                    "{part} ignored a TRIG pulse shorter than 9 us, where its datasheet asks for at least 10 us, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::TriggerWidth),
                     time(at.as_ps())
                 )
@@ -6197,10 +6203,9 @@ fn supply_low(
     let at_clock = clock_hz
         .map(|hz| format!(" at {}", frequency_text(hz)))
         .unwrap_or_default();
+    let (voltage, min) = apart(*voltage, *min);
     format!(
-        "{pin} supply drops to {} V over the chip's ground, below its {} V minimum{at_clock}{}",
-        significant_text(*voltage),
-        significant_text(*min),
+        "{pin} supply drops to {voltage} V over the chip's ground, below its {min} V minimum{at_clock}{}",
         for_time(time, *over_ps)
     )
 }
@@ -6426,6 +6431,24 @@ mod tests {
         assert_eq!(
             zero_floor.message(),
             "#c1.pin.a reaches -0.00123 V over the chip's ground, outside its 0 V floor"
+        );
+    }
+
+    /// A dip too short to hold a level reports the band's own edge, a hair under the minimum.
+    #[test]
+    fn a_supply_never_drops_to_its_own_minimum() {
+        let low = Diagnostic::RatingSupplyLow(SupplyExcursion {
+            pin: "#amp.pin.vcc".parse().unwrap(),
+            min: 3.0,
+            clock_hz: None,
+            voltage: 2.99501,
+            peak_at: Time::from_ps(9_500),
+            first: Time::from_ps(8_500),
+            over_ps: Some(1_000),
+        });
+        assert_eq!(
+            low.message(),
+            "#amp.pin.vcc supply drops to 2.995 V over the chip's ground, below its 3 V minimum for 1000 ps"
         );
     }
 

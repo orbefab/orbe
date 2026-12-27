@@ -5,7 +5,7 @@
 | Number | Value |
 | --- | --- |
 | Reading bar | 1% of a held reading of 10 mV or 10 µA or more. A reading under that may move by 0.1 mV or 1 µA. A motor's speed may move by 0.07%, and a decimal value inside a warning by 0.4%. |
-| ADC bar | None. A net an ADC reads keeps its value to the microvolt. |
+| ADC bar | 5 µV. A net an ADC reads keeps its value to a thousandth of one step on an Uno. |
 | Warning-time tolerance | 9 ns |
 | Near band | 10% of a part's limit. A 0 V limit or a logic threshold takes 10% of the part's supply, and a pin's window 10% of its rail margin. |
 
@@ -37,9 +37,11 @@ A motor's speed stays within 0.07% of its value, and a decimal value inside a wa
 
 ## The ADC bar
 
-A net an ADC reads keeps its value to the microvolt. At every step the five ADC Blocks' nets moved by at most 9e-16 V, one rounding step at 5 V, and no printed value changed. Those nets are linear dividers and sources, which the solver solves exactly at any tolerance.
+A net an ADC reads keeps its value to 5 µV, a thousandth of one step of an Uno's converter. At every step of the sweep the five ADC Blocks' nets moved by at most 9e-16 V, one rounding step at 5 V, and no printed value changed. Those nets are linear dividers and sources, which the solver solves exactly at any tolerance.
 
-No bar above that holds. The ATmega328P model converts `floor(Vin × 1024 / Vref)` in whole microvolts. `nano-joystick` at rest reads 2.380532 V of a 4.761064 V `AVCC`, exactly on the edge between codes 511 and 512, and its test expects `x=512`. A move of 1 µV down prints 511. `nano-thermistor` sits 0.005 LSB, 23 µV, from its next code.
+The bar is for a net that a charged capacitor holds while a chip switches a load beside it. With a servo on a Nano's 5 V, a sensor behind 10 kohm and 100 nF moves by 1.4 µV. A charge pump's divider on an analog pin moves by 10.5 µV, the one circuit known to pass the bar.
+
+A linear net stays exact. The ATmega328P model converts `floor(Vin × 1024 / Vref)` in whole microvolts. `nano-joystick` at rest reads 2.380532 V of a 4.761064 V `AVCC`, exactly on the edge between codes 511 and 512, and its test expects `x=512`. A move of 1 µV down prints 511, as it can on a net the bar is for. `nano-thermistor` sits 0.005 LSB, 23 µV, from its next code.
 
 ## The warning-time tolerance
 
