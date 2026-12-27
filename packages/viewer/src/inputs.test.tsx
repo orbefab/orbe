@@ -2,9 +2,9 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, test } from "vitest";
-import { InputsBody } from "./inputs";
-import type { Command, FrameMessage, Reply, SceneMessage, ToViewer } from "./protocol";
+import { afterEach, expect, test, vi } from "vitest";
+import { Inputs, inputsOf } from "./inputs";
+import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, ToViewer } from "./protocol";
 import type { SessionSource } from "./session";
 
 declare global {
@@ -17,26 +17,70 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const roots: Root[] = [];
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const root of roots) act(() => root.unmount());
   roots.length = 0;
   document.body.replaceChildren();
 });
 
-const SCENE = {
-  world: [{ name: "light", unit: "lx", start: 300, min: 0, max: 100_000, scale: { kind: "log" } }],
-  params: [{ ref: "@hall1.magnet", unit: "1", start: 0, bool: true }],
-} as unknown as SceneMessage;
+type Turn = SceneMessage["built"]["turns"][number];
+const position = (ref: string): LiveParam => ({ ref: ref as Ref, unit: "1", above: 0, below: 1, start: 0.5, step: 0.01 });
+const warmth = (ref: string): LiveParam => ({ ref: ref as Ref, unit: "1", min: 0, max: 50, start: 20, step: 0.5 });
+const axis = (ref: string, unit: string, start = 0): LiveParam => ({ ref: ref as Ref, unit, min: -250, max: 250, start });
+const LIGHT = { name: "light", unit: "lx", start: 300, min: 0, max: 100_000, scale: { kind: "log" } };
+const AIR = [{ name: "temperature", unit: "°C", start: 25, min: -40, max: 85, scale: { kind: "linear", step: 0.5 } }];
 
-const frame = (light: number, magnet = 0): FrameMessage => ({ type: "frame", seq: 0, t_ps: 0, state: "paused", pins: [], led_a: [], switches: [], pixel_rgb: [], diagnostics: 0, world: [light], params: [magnet] });
+function sceneOf({ world = [], params = [], turns = [], switches = [] }: { world?: unknown[]; params?: LiveParam[]; turns?: Partial<Turn>[]; switches?: string[] }): SceneMessage {
+  // The buttons stand from left to right.
+  const instances = switches.map((ref, k) => ({ path: ref.slice(1), pressable: true, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10 * k, 0, 0, 1] }));
+  return { world, params, built: { instances, turns }, channels: { switches } } as unknown as SceneMessage;
+}
+const named = (scene: Parameters<typeof sceneOf>[0]) => inputsOf(sceneOf(scene)).map(({ name }) => name);
 
-/** The Inputs card over a session that takes every `set`, and shows it in the next frame. */
-function inputs(light = 300) {
+test("one of a kind is called after what it is, and two after their parts", () => {
+  const turns = [{ channel: 0, instance: 0, node: "shaft" }, { channel: 1, instance: 1, node: "shaft" }];
+  expect(named({ params: [position("@pot1.position")], turns: turns.slice(0, 1), switches: ["@btn1"] })).toEqual(["Knob", "Button"]);
+  expect(named({ params: [position("@left.position"), position("@right.position")], turns, switches: ["@go", "@stop"] })).toEqual(["left", "right", "go", "stop"]);
+  const both = (part: string) => ["temperature", "humidity"].map((name) => warmth(`@${part}.${name}`));
+  expect(named({ params: both("inside") })).toEqual(["Temperature", "Humidity"]);
+  expect(named({ params: [...both("inside"), ...both("outside")] })).toEqual(["inside temperature", "inside humidity", "outside temperature", "outside humidity"]);
+});
+
+test("the keys of one part share a line, and the two ways of a stick do", () => {
+  const [stick, button, keys] = inputsOf(
+    sceneOf({
+      params: [position("@joy.x.position"), position("@joy.y.position")],
+      turns: [{ channel: 0, instance: 0, node: "cap", spring: true }, { channel: 1, instance: 0, node: "cap", spring: true }],
+      switches: ["@pad.k1", "@pad.khash", "@btn"],
+    }),
+  );
+  expect([stick?.name, stick?.settings?.map(({ channel, rest }) => [channel, rest])]).toEqual(["Stick", [[0, 0.5], [1, 0.5]]]);
+  expect([keys?.name, keys?.keys]).toEqual(["Keys", ["@pad.k1", "@pad.khash"]]);
+  expect(button?.name).toBe("Button");
+});
+
+test("a chip that feels gravity has one Lean, and the air stands last", () => {
+  const params = [
+    ...["x", "y", "z"].map((way) => axis(`@imu1.accel_${way}`, "g", way === "z" ? 1 : 0)),
+    ...["x", "y", "z"].map((way) => axis(`@imu1.gyro_${way}`, "deg/s")),
+    position("@pot1.position"),
+  ];
+  expect(named({ params, world: [...AIR, LIGHT], turns: [{ channel: 6, instance: 0, node: "shaft" }] })).toEqual(["Light", "Knob", "Lean", "Temperature"]);
+});
+
+test("a circuit with nothing to change has no inputs", () => {
+  expect(named({})).toEqual([]);
+});
+
+/** The list over a session that takes every `set`. */
+function shown({ params = [position("@pot1.position")], start = [0.5], world = [], light = [], switches = [] }: { params?: LiveParam[]; start?: number[]; world?: unknown[]; light?: number[]; switches?: string[] }) {
   const sent: Command[] = [];
+  const frame: FrameMessage = { type: "frame", seq: 0, t_ps: 0, state: "playing", pins: [], led_a: [], switches: switches.map(() => 0 as const), pixel_rgb: [], diagnostics: 0, params: start, world: light };
   let listen: (message: ToViewer) => void = () => {};
   const source: SessionSource = {
     subscribe(listener) {
       listen = listener;
-      listener(frame(light));
+      listener(frame);
       return () => {};
     },
     send: () => new Promise(() => {}),
@@ -46,62 +90,109 @@ function inputs(light = 300) {
     sent.push(command);
     return Promise.resolve({ ok: true, data: {} } as Reply);
   };
+  const onClose = vi.fn();
+  const scene = sceneOf({ params, world, switches });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(<InputsBody scene={SCENE} send={send} source={source} />));
-  const at = <T extends Element>(query: string): T => {
-    const found = host.querySelector<T>(query);
-    if (found === null) throw new Error(`no ${query}`);
-    return found;
+  act(() => root.render(<Inputs inputs={inputsOf(scene)} now={{ current: frame }} onClose={onClose} scene={scene} send={send} source={source} />));
+  const all = (query: string) => [...host.querySelectorAll<HTMLElement>(query)];
+  const wait = (ms: number) => act(() => new Promise<void>((done) => void setTimeout(done, ms)));
+  return {
+    sent,
+    onClose,
+    all,
+    value: () => all("[data-testid$=-value]")[0]?.textContent,
+    buttons: () => all("[data-testid=inputs] button"),
+    key: (key: string) => act(async () => void all("input[type=range]")[0]?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))),
+    wait,
+    /** The list draws a frame ten times a second at most. */
+    show: async (next: Partial<FrameMessage>) => {
+      act(() => listen({ ...frame, ...next }));
+      await wait(150);
+    },
   };
-  const slider = () => at<HTMLInputElement>("[data-testid=world-light-slider] input[type=range]");
-  const press = async (key: string, count = 1) => {
-    for (let k = 0; k < count; k += 1) await act(async () => void slider().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
-  };
-  const lift = async (key: string) => {
-    await act(async () => void slider().dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true })));
-  };
-  const field = () => at<HTMLInputElement>("input[data-testid=world-light-value]").value;
-  /** A frame with this much light. The card redraws ten times a second at most. */
-  const show = (value: number) =>
-    act(async () => {
-      listen(frame(value));
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    });
-  return { sent, slider, press, lift, field, at, show };
 }
 
-test("a held key sends one set, when it comes up", async () => {
-  const { sent, press, lift, field } = inputs();
-  await press("ArrowRight", 3);
-  expect(sent).toEqual([]);
-  expect(field()).toBe("2000");
-  await lift("ArrowRight");
-  expect(sent).toEqual([{ cmd: "set", quantity: "light", value: 2000 }]);
+const pointer = (target: HTMLElement | undefined, type: string, pointerId: number) => act(() => void target?.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId })));
+
+test("two buttons are held at once, each by its own finger", () => {
+  const { sent, buttons } = shown({ switches: ["@red", "@blue"] });
+  const [red, blue] = buttons();
+  pointer(red, "pointerdown", 1);
+  pointer(blue, "pointerdown", 2);
+  pointer(red, "pointerup", 1);
+  pointer(blue, "pointerup", 2);
+  expect(sent).toEqual([{ cmd: "press", ref: "@red" }, { cmd: "press", ref: "@blue" }, { cmd: "release", ref: "@red" }, { cmd: "release", ref: "@blue" }]);
 });
 
-test("a value between two steps reads as it is, and comes back when a drag ends where it began", async () => {
-  const { sent, slider, press, lift, field, show } = inputs(437);
-  expect(field()).toBe("437");
-  expect(slider().getAttribute("aria-valuetext")).toBe("437 lx");
-  await press("ArrowRight");
-  expect(field()).toBe("1000");
-  await press("ArrowLeft");
-  await lift("ArrowLeft");
-  expect(field()).toBe("437");
-  expect(sent).toEqual([]);
-  await show(80);
-  expect(field()).toBe("80");
+test("a second finger moves a slider while the first holds a button", async () => {
+  const { sent, buttons, all, wait } = shown({ switches: ["@red"] });
+  pointer(buttons()[0], "pointerdown", 1);
+  const track = all("[data-testid=input] .cursor-pointer")[0] as HTMLElement;
+  for (const each of [track, ...track.querySelectorAll<HTMLElement>("*")]) each.getBoundingClientRect = () => new DOMRect(0, 0, 200, 20);
+  act(() => void track.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerId: 2, pointerType: "touch", isPrimary: false, clientX: 190, clientY: 10 })));
+  await wait(60);
+  expect(sent.map(({ cmd }) => cmd)).toEqual(["press", "set"]);
+});
+
+test("a button pressed in the picture shows it in the list", async () => {
+  const { show, buttons } = shown({ switches: ["@red", "@blue"] });
+  const before = buttons().map(({ className }) => className);
+  await show({ switches: [0, 1] });
+  expect(buttons().map(({ className }, k) => className === before[k])).toEqual([true, false]);
+});
+
+test("an arrow key moves a slider one step at once, and Escape asks to close", async () => {
+  const { all, sent, key, value, onClose } = shown({});
+  expect(all("input[type=range]")[0]?.getAttribute("aria-label")).toBe("Position");
+  await key("ArrowRight");
+  expect(sent).toEqual([{ cmd: "set", ref: "@pot1.position", value: 0.51 }]);
+  expect(value()).toBe("51 %");
+  await key("Escape");
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+test("a slider that moves on sends its newest value, one at a time", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { sent, key } = shown({});
+  await key("ArrowRight");
+  await key("ArrowRight");
+  await key("ArrowRight");
+  await act(() => vi.advanceTimersByTimeAsync(120));
+  expect(sent.map((command) => "value" in command && command.value)).toEqual([0.51, 0.53]);
+});
+
+test("a value between two steps reads as it is, and follows the session", async () => {
+  const { all, value, show } = shown({ params: [], start: [], world: [LIGHT], light: [437] });
+  expect([value(), all("input[type=range]")[0]?.getAttribute("aria-valuetext")]).toEqual(["437 lx", "437 lx"]);
+  await show({ world: [80] });
+  expect(value()).toBe("80 lx");
 });
 
 test("a switch says on or off and sends the other", async () => {
-  const { sent, at } = inputs();
-  const magnet = at<HTMLElement>("[data-testid=param-hall1-magnet]");
-  expect(magnet.getAttribute("role")).toBe("switch");
-  expect(magnet.getAttribute("aria-checked")).toBe("false");
-  await act(async () => magnet.click());
+  const { sent, all, value } = shown({ params: [{ ref: "@hall1.magnet", unit: "1", start: 0, bool: true }], start: [0] });
+  const magnet = all("[role=switch]")[0];
+  expect([magnet?.getAttribute("aria-label"), magnet?.getAttribute("aria-checked"), value()]).toEqual(["Magnet", "false", "off"]);
+  await act(async () => magnet?.click());
   expect(sent).toEqual([{ cmd: "set", ref: "@hall1.magnet", value: true }]);
-  expect(magnet.getAttribute("aria-checked")).toBe("true");
+  expect([magnet?.getAttribute("aria-checked"), value()]).toEqual(["true", "on"]);
+});
+
+test("Reset shows only once something changed, and puts back just that", async () => {
+  const { sent, all, show } = shown({ params: [position("@pot1.position"), position("@pot2.position")], start: [0.5, 0.5], world: [LIGHT], light: [300] });
+  expect(all("[data-testid=inputs-reset]")).toHaveLength(0);
+  await show({ params: [0.5, 0.8], world: [500] });
+  act(() => all("[data-testid=inputs-reset]")[0]?.click());
+  expect(sent).toEqual([{ cmd: "set", quantity: "light", value: 300 }, { cmd: "set", ref: "@pot2.position", value: 0.5 }]);
+  await show({});
+  expect(all("[data-testid=inputs-reset]")).toHaveLength(0);
+});
+
+test("a session that stopped leaves the values to read and nothing to press", async () => {
+  const { all, buttons, show, value } = shown({ switches: ["@red"] });
+  await show({ state: "stopped", params: [0.7] });
+  expect([value(), buttons(), all("[data-testid=inputs-reset]")]).toEqual(["70 %", [], []]);
+  expect(all("[data-testid=inputs-off]")[0]?.textContent).toBe("The session stopped, so every input stays where it is.");
 });

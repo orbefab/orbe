@@ -17,7 +17,7 @@ import type { SessionSource } from "./session";
 export function Badge({ count, warn = false }: { count: number; warn?: boolean }) {
   if (count <= 0) return null;
   return (
-    <span className={`ml-1.5 rounded-full px-1.5 text-xs font-bold leading-normal text-black ${warn ? "bg-orbe-warn" : "bg-orbe-accent"}`} data-testid="badge">
+    <span className={`rounded-full px-1.5 text-xs font-bold leading-normal text-black ${warn ? "bg-orbe-warn" : "bg-orbe-accent"}`} data-testid="badge">
       {count > 99 ? "99+" : count}
     </span>
   );

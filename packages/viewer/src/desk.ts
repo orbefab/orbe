@@ -5,7 +5,7 @@
 
 import type { Ref } from "./protocol";
 
-export type CardId = "part" | "probes" | "inputs" | "serial" | "warnings" | "network" | "test";
+export type CardId = "part" | "probes" | "serial" | "warnings" | "network" | "test";
 export type Rail = "left" | "right";
 /** A folded card shows only its title bar. */
 export type CardState = "closed" | "open" | "folded";
@@ -24,7 +24,6 @@ export interface CardInfo {
 export const CARDS: Readonly<Record<CardId, CardInfo>> = {
   part: { title: "Part", rail: "right", stream: false },
   probes: { title: "Probes", rail: "right", stream: false },
-  inputs: { title: "Inputs", rail: "right", stream: false },
   serial: { title: "Serial", rail: "left", stream: true },
   warnings: { title: "Warnings", rail: "left", stream: false },
   network: { title: "Network", rail: "left", stream: true },
@@ -33,38 +32,25 @@ export const CARDS: Readonly<Record<CardId, CardInfo>> = {
 
 export const CARD_IDS = Object.keys(CARDS) as readonly CardId[];
 
-/** The cards the bar has a chip for, in their order. A click on a part opens the Part card, and
- * the word beside the project's name opens Last test. */
-const CHIPS: readonly CardId[] = ["serial", "warnings", "inputs", "probes", "network"];
+/** The cards the bar has a chip for, whatever the circuit does. A click on a part opens the Part
+ * card, and the word beside the project's name opens Last test. */
+export const CHIPS: readonly CardId[] = ["serial", "probes"];
 
 /** What the circuit has given the cards since its scene opened. */
 export interface Seen {
-  /** The sketch printed. */
-  readonly printed: boolean;
   /** A warning the scene does not accept, or a fault. */
   readonly warned: boolean;
   /** Any warning, the ones the scene accepts included. */
   readonly diagnosed: boolean;
-  /** The scene has something to set. */
-  readonly settable: boolean;
   /** A board did something on the network. */
   readonly networked: boolean;
-  readonly probes: number;
 }
 
-/** The chips the bar shows, in their order: a card that holds something, and one that is up. A
- * person on their own computer also gets Probes from the start, and Warnings for the ones their
- * scene accepts. */
-export function chips(desk: Desk, surface: Surface, seen: Seen): CardId[] {
-  const own = surface === "cli";
-  const holds: Readonly<Partial<Record<CardId, boolean>>> = {
-    serial: seen.printed,
-    warnings: seen.warned || (own && seen.diagnosed),
-    inputs: seen.settable,
-    probes: seen.probes > 0 || own,
-    network: seen.networked,
-  };
-  return CHIPS.filter((card) => holds[card] === true || desk.cards[card] !== "closed");
+/** The cards More lists: one that holds something, and one that is up. A person on their own computer
+ * also gets Warnings for the ones their scene accepts. */
+export function tucked(desk: Desk, surface: Surface, seen: Seen): CardId[] {
+  const holds = { warnings: seen.warned || (surface === "cli" && seen.diagnosed), network: seen.networked };
+  return (["warnings", "network"] as const).filter((card) => holds[card] || desk.cards[card] !== "closed");
 }
 
 export interface Desk {
@@ -77,6 +63,8 @@ export interface Desk {
   readonly raised: readonly CardId[];
   /** The camera's own buttons show. */
   readonly pad: boolean;
+  /** The list of inputs shows over the bar. */
+  readonly inputs: boolean;
   /** Serial opens by itself when the sketch first prints, until the person opens, folds, moves or
    * closes it. */
   readonly serialWaits: boolean;
@@ -100,13 +88,14 @@ export type DeskAction =
   /** Moves a card to the other rail. */
   | { readonly type: "swap"; readonly card: CardId }
   | { readonly type: "pad"; readonly open: boolean }
+  | { readonly type: "inputs"; readonly open: boolean }
   | { readonly type: "sceneOnly"; readonly on: boolean }
   /** The sketch printed. Opens Serial under the cards already raised while it waits for that. */
   | { readonly type: "printed" }
   /** Selects a part and raises the Part card, or with null closes it. */
   | { readonly type: "select"; readonly part: Ref | null };
 
-/** Every card closed and the pad folded. On the CLI page Serial waits for the sketch to print. */
+/** Every card and the list of inputs closed and the pad folded. On the CLI page Serial waits for the sketch to print. */
 export function defaultDesk(surface: Surface): Desk {
   return {
     cards: record(() => "closed"),
@@ -114,6 +103,7 @@ export function defaultDesk(surface: Surface): Desk {
     order: CARD_IDS,
     raised: [],
     pad: false,
+    inputs: false,
     serialWaits: surface === "cli",
     sceneOnly: false,
     selected: null,
@@ -161,6 +151,7 @@ export function readDesk(text: string | null, surface: Surface): Desk {
     // A card that is open but was never raised counts as raised longest ago.
     raised: [...CARD_IDS.filter((card) => cards[card] !== "closed" && !raised.includes(card)), ...raised],
     pad: value.pad === true,
+    inputs: value.inputs === true,
     serialWaits,
     sceneOnly: value.sceneOnly === true,
     selected,
@@ -207,6 +198,8 @@ function reduced(desk: Desk, action: DeskAction): Desk {
       return raise({ ...desk, rail: { ...desk.rail, [action.card]: desk.rail[action.card] === "left" ? "right" : "left" } }, action.card);
     case "pad":
       return desk.pad === action.open ? desk : { ...desk, pad: action.open };
+    case "inputs":
+      return { ...desk, inputs: action.open };
     case "sceneOnly":
       return desk.sceneOnly === action.on ? desk : { ...desk, sceneOnly: action.on };
     case "printed":

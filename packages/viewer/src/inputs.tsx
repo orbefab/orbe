@@ -1,342 +1,339 @@
-// The Inputs card: each world quantity and live param as a slider under a typed number between −
-// and + buttons, and each bool as a switch. A drag or a held button walks the value and sends one
-// `set` when it lifts. Enter, Tab or leaving the field sends the typed text to the session verbatim, as
-// `orbe set` reads it, so nothing snaps to a grid on the page. Escape drops it.
+// Everything a person can change in a circuit, in one list over the bar: a line for each input with
+// its name, its slider, switch or keys, and its value. All of it comes from the params of the scene's
+// parts and from its world. Turning the knob itself in the picture does the same.
 
 import { Slider, SliderControl, SliderIndicator, SliderThumb, SliderTrack } from "@ui-sdk/react/slider";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
-import { Minus, Plus } from "lucide-react";
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Chevron } from "./cards";
+import { ChevronDown, Minus, MoveHorizontal, MoveVertical, Plus, RotateCcw } from "lucide-react";
+import { type RefObject, useEffect, useRef, useState } from "react";
+import { SET_MS } from "./dial";
+import { Figures } from "./figures";
+import { HoldButton } from "./hold-button";
 import { useLatest, useRepeat } from "./hooks";
-import type { Command, Reply, SceneMessage } from "./protocol";
+import { holdsOf, PANEL } from "./play-bar";
+import type { Command, FrameMessage, Ref, Reply, SceneMessage } from "./protocol";
 import type { SessionSource } from "./session";
-import {
-  type Control,
-  formatValue,
-  groupParamControls,
-  IDLE,
-  nearest,
-  nextThumb,
-  paramControl,
-  shownValue,
-  stepValue,
-  type Thumb,
-  type ThumbEvent,
-  worldControl,
-} from "./world";
+import { FLAT, type Lean, leanTo, MOST, Tilt } from "./tilt";
+import { type Control, nearest, paramControl, sayValue, stepValue, worldControl } from "./world";
 
-type Send = (command: Command, reportRefusal?: boolean) => Promise<Reply | null>;
+type Send = (command: Command) => Promise<Reply | null>;
 
-/** How long the keys wait after the last press before they send, so a burst or a held arrow
- * sends one `set`. */
-const SETTLE_MS = 300;
-
-/** A control's shown value: the frame's, or the one the person moved to, sent or had accepted
- * until a frame shows it. */
-function useThumb(control: Control, frame: number, send: (command: Command) => Promise<boolean>) {
-  const [thumb, setThumb] = useState<Thumb>(IDLE);
-  // `began` is what the control showed when the person took the thumb.
-  const live = useRef({ thumb, frame, began: frame });
-  live.current.frame = frame;
-  const apply = useCallback(
-    (event: ThumbEvent) => {
-      const before = live.current.thumb;
-      const after = nextThumb(before, event);
-      if (after.kind === "moving" && before.kind !== "moving") live.current.began = shownValue(before, live.current.frame);
-      live.current.thumb = after;
-      setThumb(after);
-      if (after.kind === "sending" && after !== before) {
-        const value = after.value;
-        void send(control.command(value)).then((ok) => apply({ type: "replied", value, ok, frame: live.current.frame }));
-      }
-    },
-    [control, send],
-  );
-  useEffect(() => apply({ type: "frame" }), [apply, frame]);
-  return { thumb, live, apply };
+/** One value a line sets. */
+interface Setting {
+  readonly control: Control;
+  /** Its place in a frame's `world` or `params`. */
+  readonly from: "world" | "params";
+  readonly channel: number;
+  /** The middle a stick springs back to. */
+  readonly rest?: number;
 }
 
-/** The value an ok `set` reply accepted, when it says. */
-function acceptedValue(reply: Reply): number | null {
-  if (!reply.ok || typeof reply.data !== "object" || reply.data === null || !("value" in reply.data)) return null;
-  const value = (reply.data as { value?: unknown }).value;
-  if (typeof value === "number") return value;
-  if (typeof value === "boolean") return value ? 1 : 0;
-  return null;
+/** One thing a person can change. */
+export interface Input {
+  readonly ref: Ref;
+  readonly name: string;
+  readonly settings?: readonly Setting[];
+  /** The buttons of one part, such as a keypad's keys. */
+  readonly keys?: readonly Ref[];
+  readonly tilt?: Tilt;
 }
 
-/** Why the session refused typed text: its message and its hint line, as the CLI prints them. */
-interface Refusal {
-  readonly message: string;
-  readonly hint: string;
-}
+const holder = (ref: Ref) => (ref.includes(".") ? (ref.slice(0, ref.lastIndexOf(".")) as Ref) : ref);
+const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1).replaceAll("_", " ");
 
-/** Typed text, sent verbatim to the session's `set` once, on Enter or when the field loses focus,
- * and its refusal. Text left empty, or as the field shows the frame's value, sends nothing. */
-function useTyped(control: Control, frame: { readonly current: { readonly frame: number } }, apply: (event: ThumbEvent) => void, send: Send) {
-  const [typed, setTyped] = useState<string | null>(null);
-  const [why, setWhy] = useState<Refusal | null>(null);
-  const seq = useRef(0);
-  // The text already sent, so leaving the field after Enter, or after a refusal, sends nothing more.
-  const sent = useRef<string | null>(null);
-  const reset = useCallback(() => {
-    seq.current += 1;
-    sent.current = null;
-    setTyped(null);
-    setWhy(null);
-  }, []);
-  const change = useCallback((value: string) => {
-    seq.current += 1;
-    sent.current = null;
-    setTyped(value);
-    setWhy(null);
-  }, []);
-  const submit = useCallback(
-    (shown: string) => {
-      if (typed === null || typed.trim() === "" || typed.trim() === shown) {
-        reset();
-        return;
-      }
-      if (sent.current === typed) return;
-      sent.current = typed;
-      const id = ++seq.current;
-      setWhy(null);
-      void send(control.commandText(typed), false).then((reply) => {
-        if (reply === null || seq.current !== id) return;
-        if (!reply.ok) {
-          setWhy({ message: reply.error.message, hint: reply.error.hint });
-          return;
-        }
-        sent.current = null;
-        setTyped(null);
-        const accepted = acceptedValue(reply);
-        if (accepted !== null) apply({ type: "land", value: accepted, frame: frame.current.frame });
-      });
-    },
-    [apply, control, frame, reset, send, typed],
-  );
-  return { typed, why, reset, change, submit };
-}
-
-const BIG =
-  "grid size-10 shrink-0 touch-none select-none place-items-center rounded-full enabled:hover:bg-orbe-lift enabled:active:bg-orbe-accent enabled:active:text-black disabled:opacity-35";
-
-function InputRow({ control, frame, off, send, caption }: { control: Control; frame: number; off: boolean; send: Send; caption?: string }) {
-  const set = useCallback((command: Command) => send(command).then((reply) => reply?.ok === true), [send]);
-  const { thumb, live, apply } = useThumb(control, frame, set);
-  const { typed, why, reset, change, submit } = useTyped(control, live, apply, send);
-  const shown = shownValue(thumb, frame);
-  // Enter and leaving the field, by Tab or a click elsewhere, send what was typed alike.
-  const commit = () => submit(formatValue(shown));
-  const { id, label, unit } = control;
-  // A slider's buttons walk its stops, a stepper's its step.
-  const nextOf = (from: number, direction: -1 | 1): number | undefined => {
-    if (control.kind !== "slider") return stepValue(control, from, direction);
-    return control.stops[nearest(control.stops, from) + direction];
-  };
-  const walk = (direction: -1 | 1) => () => {
-    const next = nextOf(shownValue(live.current.thumb, live.current.frame), direction);
-    if (next === undefined) return;
-    reset();
-    apply({ type: "move", value: next });
-  };
-  const settle = () => apply({ type: "settle", frame: live.current.frame });
-  const less = useRepeat(walk(-1), settle, 90);
-  const more = useRepeat(walk(1), settle, 90);
-  // Keys walk the value as the buttons do, and a burst of them, or a held key, sends one `set`
-  // once they stop for SETTLE_MS.
-  const keyTimer = useRef(0);
-  useEffect(() => () => window.clearTimeout(keyTimer.current), []);
-  const key = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    const from = shownValue(live.current.thumb, live.current.frame);
-    let to: number | undefined;
-    // Up to `count` steps, stopping at the end of the range.
-    const steps = (count: number, direction: -1 | 1) => {
-      let at = from;
-      for (let k = 0; k < count; k += 1) {
-        const next = nextOf(at, direction);
-        if (next === undefined) break;
-        at = next;
-      }
-      return at;
-    };
-    if (event.key === "ArrowUp") to = steps(1, 1);
-    else if (event.key === "ArrowDown") to = steps(1, -1);
-    else if (event.key === "PageUp") to = steps(10, 1);
-    else if (event.key === "PageDown") to = steps(10, -1);
-    else if (event.key === "Home" && control.kind === "slider") to = control.stops[0];
-    else if (event.key === "End" && control.kind === "slider") to = control.stops.at(-1);
-    else return;
-    event.preventDefault();
-    if (to === undefined || to === from) return;
-    reset();
-    apply({ type: "move", value: to });
-    window.clearTimeout(keyTimer.current);
-    keyTimer.current = window.setTimeout(settle, SETTLE_MS);
-  };
-  const name = caption ?? label;
-  const named = unit === "" ? label : `${label} in ${unit}`;
-  if (control.kind === "toggle") {
-    const on = shown !== 0;
-    return (
-      <div className="flex items-center gap-2 py-1">
-        <span className="min-w-0 flex-1 break-words text-sm font-semibold">{name}</span>
-        <span className="sr-only" data-frame={String(frame)} data-testid={`${id}-value`}>
-          {on ? "true" : "false"}
-        </span>
-        <Switch
-          aria-label={label}
-          checked={on}
-          className="flex h-8 w-13 shrink-0 cursor-pointer items-center rounded-full bg-orbe-lift p-0.75 transition-colors motion-reduce:transition-none data-[checked]:bg-orbe-accent data-[disabled]:opacity-40"
-          data-testid={id}
-          disabled={off}
-          onCheckedChange={(next) => apply({ type: "send", value: next ? 1 : 0, frame: live.current.frame })}
-        >
-          <SwitchThumb className="block size-6.5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none data-[checked]:translate-x-5" />
-        </Switch>
-      </div>
-    );
+/** Every input of `scene`, in the order the list has them. Each is called after what it is, and two of
+ * the same after their parts. */
+export function inputsOf(scene: SceneMessage): readonly Input[] {
+  const values: Input[] = [];
+  const knobs: Input[] = [];
+  const air: Input[] = [];
+  for (const [channel, quantity] of (scene.world ?? []).entries()) {
+    const control = worldControl(quantity);
+    // The scene doesn't say which part feels the air, and a chip may do so only on the side, as a tilt
+    // chip has a thermometer. So the air comes last.
+    (quantity.name === "light" ? values : air).push({ ref: `@${control.id}`, name: capital(quantity.name), settings: [{ control, from: "world", channel }] });
   }
+  // A param that turns a node of the drawing is a knob, and two that spring back on one node a stick.
+  const turned = new Set<number>();
+  const springs = new Map<string, Set<number>>();
+  for (const { sets, horn, channel, spring, instance, node } of scene.built.turns) {
+    const param = sets ?? (horn ? -1 : channel);
+    turned.add(param);
+    if (spring === true) springs.set(`${instance} ${node}`, (springs.get(`${instance} ${node}`) ?? new Set()).add(param));
+  }
+  const sticks = [...springs.values()].filter(({ size }) => size === 2).map((pair) => [...pair]);
+  const tilt = Tilt.of(scene);
+  const settings = (scene.params ?? []).map((param, channel): Setting => ({ control: paramControl(param), from: "params", channel }));
+  for (const [channel, param] of (scene.params ?? []).entries()) {
+    const setting = settings[channel] as Setting;
+    const { control } = setting;
+    const stick = sticks.find((pair) => pair.includes(channel));
+    if (tilt?.has(param) === true || (stick !== undefined && stick[0] !== channel)) continue;
+    if (stick !== undefined) {
+      const rest = ((control.min ?? control.above ?? 0) + (control.max ?? control.below ?? 1)) / 2;
+      knobs.push({ ref: holder(holder(param.ref)), name: "Stick", settings: stick.map((each) => ({ ...(settings[each] as Setting), rest })) });
+    } else if (turned.has(channel)) knobs.push({ ref: holder(param.ref), name: "Knob", settings: [setting] });
+    else values.push({ ref: param.ref, name: capital(control.name), settings: [setting] });
+  }
+  const keys = new Map<Ref, Ref[]>();
+  for (const key of holdsOf(scene)) keys.set(holder(key), [...(keys.get(holder(key)) ?? []), key]);
+  const buttons = [...keys].map(([ref, keys]): Input => ({ ref, name: keys.length > 1 ? "Keys" : "Button", keys }));
+  const all = [...values, ...knobs, ...buttons, ...(tilt === null ? [] : [{ ref: "@lean" as Ref, name: "Lean", tilt }]), ...air];
+  return all.map((each) => {
+    if (all.filter(({ name }) => name === each.name).length === 1) return each;
+    // A part with two values, such as warmth and damp, says which one as well.
+    const part = values.includes(each) ? holder(each.ref) : each.ref;
+    const several = values.filter(({ ref }) => holder(ref) === part).length > 1;
+    return { ...each, name: `${part.slice(1)}${several ? ` ${each.name.toLowerCase()}` : ""}` };
+  });
+}
+
+/** What a line asks for, sent as it moves: the newest value, one round of `set`s at a time. It shows
+ * that until the session's frames do. `put` says true to be asked again for the same. */
+function useLive<T>(shown: T, put: (value: T) => Promise<unknown>): readonly [T, (value: T) => void] {
+  const [wanted, setWanted] = useState<{ readonly value: T } | null>(null);
+  const work = useRef<{ next: { readonly value: T } | null; busy: boolean; timer: number }>({ next: null, busy: false, timer: 0 });
+  const latest = useRef(put);
+  latest.current = put;
+  useEffect(() => () => window.clearTimeout(work.current.timer), []);
+  const want = async (next: { readonly value: T }) => {
+    const { current } = work;
+    window.clearTimeout(current.timer);
+    setWanted(next);
+    current.next = next;
+    if (current.busy) return;
+    current.busy = true;
+    while (current.next !== null) {
+      const now: { readonly value: T } = current.next;
+      current.next = null;
+      const [again] = await Promise.all([latest.current(now.value), new Promise((done) => window.setTimeout(done, SET_MS))]);
+      if (again === true) current.next ??= now;
+    }
+    current.busy = false;
+    current.timer = window.setTimeout(() => setWanted(null), 200);
+  };
+  return [wanted === null ? shown : wanted.value, (value) => void want({ value })];
+}
+
+/** A slider and its value. With `way` it goes to both sides of a middle, so nothing fills up. */
+function Slide({ id, label, frame, off, stops, value, say, put, done, way }: {
+  id: string;
+  label: string;
+  /** What the session has, which a slider that moves is ahead of. */
+  frame: number;
+  off: boolean;
+  stops: readonly number[];
+  value: number;
+  say: (value: number) => string;
+  put: (value: number) => void;
+  /** A hand let go. */
+  done?: (() => void) | undefined;
+  way?: "x" | "y" | undefined;
+}) {
+  const Way = way === "x" ? MoveHorizontal : MoveVertical;
+  // The value keeps the width of its longest, so the slider never moves under a finger.
+  const widest = [value, ...[0, 1, -2, -1].map((k) => stops.at(k) as number)].map(say).reduce((most, each) => (each.length > most.length ? each : most));
   return (
-    <div className="flex flex-col gap-1.5" data-testid={id}>
-      <div className="flex flex-col gap-1.5 @xs:flex-row @xs:items-center @xs:justify-between">
-        <label className="min-w-0 break-words text-sm font-semibold" htmlFor={`${id}-value`}>
-          {name}
-          {unit === "" ? "" : ` (${unit})`}
-        </label>
-        <div className={`flex w-full shrink-0 items-center @xs:w-40 rounded-full bg-orbe-field ring-inset focus-within:ring-2 ${why === null ? "focus-within:ring-orbe-accent" : "ring-2 ring-orbe-bad"}`}>
-          <button aria-label={`Less ${label}`} className={BIG} data-testid={`${id}-dec`} disabled={off || nextOf(shown, -1) === undefined} type="button" {...less}>
-            <Minus aria-hidden="true" className="size-4" />
-          </button>
-          <input
-            aria-label={named}
-            className="h-10 min-w-0 flex-1 bg-transparent px-2 text-center text-base font-semibold text-orbe-fg outline-none"
-            data-frame={String(frame)}
-            data-testid={`${id}-value`}
-            disabled={off}
-            id={`${id}-value`}
-            inputMode="decimal"
-            onBlur={commit}
-            onChange={(event) => change(event.currentTarget.value)}
-            onFocus={(event) => event.currentTarget.select()}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") reset();
-              else if (event.key === "Enter") commit();
-              else key(event);
-            }}
-            value={typed ?? formatValue(shown)}
-          />
-          <button aria-label={`More ${label}`} className={BIG} data-testid={`${id}-inc`} disabled={off || nextOf(shown, 1) === undefined} type="button" {...more}>
-            <Plus aria-hidden="true" className="size-4" />
-          </button>
-        </div>
-      </div>
-      {control.kind === "slider" ? (
+    <>
+      <span className="flex items-center gap-2.5">
+        {way === undefined ? null : <Way aria-hidden="true" className="size-4 shrink-0 text-orbe-muted" />}
         <Slider
+          className="min-w-0 flex-1"
           disabled={off}
-          format={() => (unit === "" ? formatValue(shown) : `${formatValue(shown)} ${unit}`)}
-          max={control.stops.length - 1}
+          format={() => say(value)}
+          max={stops.length - 1}
           min={0}
-          onValueChange={(at) => {
-            const value = control.stops[at];
-            if (value === undefined) return;
-            reset();
-            // A drag that ends where it began commits nothing, so the value it began at comes back.
-            const { thumb: held, began, frame: latest } = live.current;
-            if (held.kind === "moving" && at === nearest(control.stops, began)) apply({ type: "back", value: began, frame: latest });
-            else apply({ type: "move", value });
-          }}
-          onValueCommit={settle}
+          onValueChange={(at) => put(stops[at] as number)}
+          onValueCommit={done}
           thumbAlignment="edge"
-          value={nearest(control.stops, shown)}
+          value={nearest(stops, value)}
         >
-          <SliderControl className="flex h-7 cursor-pointer touch-none items-center data-[disabled]:opacity-40">
+          <SliderControl className="flex h-9 w-full cursor-pointer touch-none items-center data-[disabled]:opacity-40 pointer-coarse:h-11">
             <SliderTrack className="relative h-1.5 w-full rounded-full bg-orbe-lift">
-              <SliderIndicator className="absolute h-full rounded-full bg-orbe-accent" />
+              {way === undefined ? <SliderIndicator className="absolute h-full rounded-full bg-orbe-accent" /> : <span className="absolute left-1/2 h-full w-0.5 -translate-x-1/2 bg-orbe-muted" />}
               <SliderThumb
-                aria-label={named}
-                className="block size-5 rounded-full border-[5px] border-orbe-accent bg-white shadow-md has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-orbe-fg"
-                data-testid={`${id}-slider`}
+                aria-label={label}
+                className="block size-5 rounded-full border-[5px] border-orbe-accent bg-white shadow-md has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-orbe-fg pointer-coarse:size-6"
               />
             </SliderTrack>
           </SliderControl>
         </Slider>
-      ) : null}
-      {why === null ? null : (
-        <div className="px-1 text-xs leading-snug">
-          <div className="text-orbe-bad" data-testid={`${id}-error`}>
-            {why.message}
-          </div>
-          {why.hint === "" ? null : (
-            <div className="text-orbe-muted" data-testid={`${id}-hint`}>
-              hint: {why.hint}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+      </span>
+      <Value frame={frame} id={id} widest={widest}>
+        {say(value)}
+      </Value>
+    </>
   );
 }
 
-/** A part with more than two inputs, such as a 6-axis IMU, folded to its name until opened. */
-function InputGroup({ part, children }: { part: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const slug = part.replaceAll(".", "-");
+function Value({ id, frame, children, widest }: { id: string; frame: number; children: string; widest: string }) {
   return (
-    <div className="flex flex-col gap-2" data-testid={`param-group-${slug}`}>
-      <button
-        aria-expanded={open}
-        className="flex min-h-9 items-center gap-1.5 text-left text-sm font-semibold"
-        data-testid={`param-group-${slug}-toggle`}
-        onClick={() => setOpen((was) => !was)}
-        type="button"
-      >
-        <span>{part}</span>
-        <Chevron open={open} />
-      </button>
-      {open ? <div className="flex flex-col gap-3 border-l-2 border-orbe-line pl-3">{children}</div> : null}
-    </div>
+    <span className="whitespace-nowrap text-right font-medium text-orbe-muted">
+      <span aria-hidden="true" className="invisible block h-0">
+        {widest}
+      </span>
+      <span data-frame={frame} data-testid={`${id}-value`}>
+        <Figures>{children}</Figures>
+      </span>
+    </span>
   );
 }
 
-/** Every world quantity, then each part's live params, off once the session stopped or faulted,
- * since the session then refuses every `set`. */
-export function InputsBody({ scene, source, send }: { scene: SceneMessage; source: SessionSource; send: Send }) {
-  const frame = useLatest(source);
-  const world = useMemo(() => (scene.world ?? []).map(worldControl), [scene]);
-  const params = useMemo(() => (scene.params ?? []).map(paramControl), [scene]);
-  const groups = useMemo(() => groupParamControls(params), [params]);
-  const off = frame?.state === "stopped" || frame?.state === "faulted";
+const ROUND = "grid h-9 min-w-11 touch-none place-items-center rounded-full px-4 font-semibold enabled:hover:brightness-110 disabled:opacity-40";
+const UP = "bg-orbe-lift enabled:active:bg-orbe-accent enabled:active:text-black";
+
+function SettingRow({ label, setting: { control, from, channel, rest }, way, frame, off, send }: { label: string; setting: Setting; way: "x" | "y" | undefined; frame: FrameMessage | null; off: boolean; send: Send }) {
+  const { id } = control;
+  const shown = frame?.[from]?.[channel] ?? control.start;
+  const [value, want] = useLive(shown, (next) => {
+    const command = control.command(next);
+    // A page that goes away with a stick held over lets it spring back.
+    return send(rest === undefined || next === rest ? command : ({ ...command, rest } as Command));
+  });
+  const say = (at: number) => sayValue(control, at);
+  const step = (direction: -1 | 1) => () => want(stepValue(control, value, direction) ?? value);
+  const less = useRepeat(step(-1), undefined, 90);
+  const more = useRepeat(step(1), undefined, 90);
+  if (control.kind === "slider") return <Slide frame={shown} id={id} done={rest === undefined ? undefined : () => want(rest)} label={label} off={off} put={want} say={say} stops={control.stops} value={value} way={way} />;
   return (
-    <div className="@container flex flex-col gap-4 px-3.5 pb-3.5" data-testid="inputs">
-      {world.map((control, k) => (
-        <InputRow control={control} frame={frame?.world?.[k] ?? control.start} key={control.id} off={off} send={send} />
-      ))}
-      {groups.map((group) => {
-        const rows = group.items.map(({ control, index }) => (
-          <InputRow
-            caption={group.collapsible ? control.name : undefined}
-            control={control}
-            frame={frame?.params?.[index] ?? control.start}
-            key={control.id}
-            off={off}
-            send={send}
-          />
-        ));
-        return group.collapsible ? (
-          <InputGroup key={group.part} part={group.part}>
-            {rows}
-          </InputGroup>
+    <>
+      <span className="flex min-h-9 items-center gap-2 pointer-coarse:min-h-11">
+        {control.kind === "toggle" ? (
+          <Switch
+            aria-label={label}
+            checked={value !== 0}
+            className="flex h-8 w-13 shrink-0 cursor-pointer items-center rounded-full bg-orbe-lift p-0.75 transition-colors motion-reduce:transition-none data-[checked]:bg-orbe-accent data-[disabled]:opacity-40"
+            disabled={off}
+            onCheckedChange={(on) => want(on ? 1 : 0)}
+          >
+            <SwitchThumb className="block size-6.5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none data-[checked]:translate-x-5" />
+          </Switch>
         ) : (
-          rows
-        );
-      })}
-      {off ? (
-        <p className="m-0 text-sm text-orbe-muted" data-testid="inputs-off">
-          {`The session ${frame?.state}, so every input stays where it is.`}
-        </p>
-      ) : null}
-    </div>
+          <>
+            <button aria-label={`Less ${label}`} className={`${ROUND} ${UP}`} disabled={off || stepValue(control, value, -1) === undefined} type="button" {...less}>
+              <Minus aria-hidden="true" className="size-4" />
+            </button>
+            <button aria-label={`More ${label}`} className={`${ROUND} ${UP}`} disabled={off || stepValue(control, value, 1) === undefined} type="button" {...more}>
+              <Plus aria-hidden="true" className="size-4" />
+            </button>
+          </>
+        )}
+      </span>
+      <Value frame={shown} id={id} widest="-000">
+        {say(value)}
+      </Value>
+    </>
+  );
+}
+
+const LEANS = Array.from({ length: MOST + 1 }, (_, k) => 2 * k - MOST);
+const sayLean = (value: number, more: string, less: string) => (Math.abs(value) < 0.5 ? "0°" : `${Math.round(Math.abs(value))}° ${value > 0 ? more : less}`);
+
+/** What the key `ref` says on itself: its name without what all of them start with. */
+function keyText(ref: Ref, keys: readonly Ref[]): string {
+  let shared = 0;
+  while (keys.every((key) => key[shared] === ref[shared])) shared += 1;
+  const own = ref.slice(shared);
+  return { star: "*", hash: "#" }[own] ?? (keys.every((key) => key.length > shared && key.length <= shared + 4) ? own.toUpperCase() : ref.slice(ref.lastIndexOf(".") + 1));
+}
+
+/** Buttons to hold, each by its own finger. One that is down shows it, whoever pressed it. */
+function Keys({ name, keys, down, send }: { name: string; keys: readonly Ref[]; down: (key: Ref) => boolean; send: Send }) {
+  return (
+    <span className={`col-span-2 min-h-9 items-center gap-1.5 py-0.5 pointer-coarse:min-h-11 ${keys.length > 6 ? "grid grid-cols-4" : "flex flex-wrap"}`}>
+      {keys.map((ref) => (
+        <HoldButton
+          className={`${ROUND} ${down(ref) ? "bg-orbe-accent text-black" : UP}`}
+          key={ref}
+          label={`Press ${keys.length > 1 ? ref.slice(1) : name}`}
+          scope={ref}
+          target={{ press: () => void send({ cmd: "press", ref }), release: () => void send({ cmd: "release", ref }) }}
+        >
+          {keys.length > 1 ? keyText(ref, keys) : "Press"}
+        </HoldButton>
+      ))}
+    </span>
+  );
+}
+
+/** The list, off once the session stopped or faulted, since the session then refuses every `set`.
+ * Reset shows once something is not as the scene starts it. */
+export function Inputs({ scene, inputs, source, now, send, onClose }: { scene: SceneMessage; inputs: readonly Input[]; source: SessionSource; /** The newest frame, which the list draws ten times a second. */ now: RefObject<FrameMessage | null>; send: Send; onClose: () => void }) {
+  const frame = useLatest(source);
+  const off = frame?.state === "stopped" || frame?.state === "faulted";
+  const tilt = inputs.find((input) => input.tilt !== undefined)?.tilt;
+  const felt = tilt?.lean(frame?.params) ?? FLAT;
+  const [lean, want] = useLive<Lean>(felt, (to) => (now.current === null ? Promise.resolve(false) : (tilt as Tilt).step(to, now.current, send)));
+  const moved = inputs.flatMap(({ settings = [] }) => settings).filter(({ control, from, channel }) => (frame?.[from]?.[channel] ?? control.start) !== control.start);
+  const leaned = lean.side !== 0 || lean.front !== 0;
+  const reset = () => {
+    for (const { control } of moved) void send(control.command(control.start));
+    if (leaned) want(FLAT);
+  };
+  const list = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLSpanElement>(null);
+  /** The list goes on below what shows. */
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const seen = new IntersectionObserver(([entry]) => setMore(entry?.isIntersecting === false), { root: list.current });
+    seen.observe(end.current as HTMLElement);
+    return () => seen.disconnect();
+  }, []);
+  const { switches } = scene.channels;
+  return (
+    <>
+      {off || (moved.length === 0 && !leaned) ? null : (
+        <button className={`${PANEL} mb-2 flex min-h-9 shrink-0 items-center gap-1.5 self-end rounded-full px-3.5 text-sm font-semibold hover:bg-orbe-field`} data-testid="inputs-reset" onClick={reset} type="button">
+          <RotateCcw aria-hidden="true" className="size-4" />
+          Reset
+        </button>
+      )}
+      <div className={`${PANEL} relative flex min-h-0 flex-col overflow-hidden rounded-orbe-bar`} data-covers>
+        <div
+          aria-label="Inputs"
+          className="grid min-h-0 grid-cols-[fit-content(7.5rem)_minmax(4.5rem,1fr)_max-content] gap-x-3.5 overflow-y-auto overscroll-contain px-3.5 py-1.5 text-[0.9375rem] leading-tight"
+          data-testid="inputs"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            onClose();
+          }}
+          // A slider takes only the first finger on the page, and here each finger has its own thing to move.
+          onPointerDownCapture={({ nativeEvent }) => void Object.defineProperty(nativeEvent, "isPrimary", { value: true })}
+          ref={list}
+          role="group"
+        >
+          {inputs.filter(({ keys }) => !off || keys === undefined).map(({ ref, name, settings = [], keys, tilt }) => (
+            <div className="col-span-3 grid grid-cols-subgrid items-center" data-testid="input" key={`${name} ${ref}`}>
+              <span className="min-w-0 py-1 font-semibold wrap-anywhere" style={{ gridRow: `span ${tilt === undefined ? Math.max(1, settings.length) : 2}` }}>
+                {name}
+              </span>
+              {settings.map((setting, k) => {
+                const way = settings.length === 1 ? undefined : k === 0 ? "x" : "y";
+                return <SettingRow frame={frame} key={setting.control.id} label={way === undefined ? name : `${name} ${way}`} off={off} send={send} setting={setting} way={way} />;
+              })}
+              {keys === undefined ? null : <Keys down={(key) => frame?.switches[switches.indexOf(key)] === 1} keys={keys} name={name} send={send} />}
+              {tilt === undefined ? null : (
+                <>
+                  <Slide frame={felt.side} id="lean-side" label={`${name} to the side`} off={off} put={(side) => want(leanTo(side, lean.front))} say={(at) => sayLean(at, "right", "left")} stops={LEANS} value={lean.side} way="x" />
+                  <Slide frame={felt.front} id="lean-front" label={`${name} to the front`} off={off} put={(front) => want(leanTo(lean.side, front))} say={(at) => sayLean(at, "front", "back")} stops={LEANS} value={lean.front} way="y" />
+                </>
+              )}
+            </div>
+          ))}
+          {off ? (
+            <p className="col-span-3 m-0 py-1 text-sm text-orbe-muted" data-testid="inputs-off">
+              {`The session ${frame?.state}, so every input stays where it is.`}
+            </p>
+          ) : null}
+          <span className="col-span-3 h-px" ref={end} />
+        </div>
+        {more ? (
+          <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 grid h-11 place-items-end justify-center bg-linear-to-t from-orbe-panel from-35% to-transparent pb-0.5" data-testid="inputs-more">
+            <ChevronDown className="size-5" />
+          </span>
+        ) : null}
+      </div>
+    </>
   );
 }

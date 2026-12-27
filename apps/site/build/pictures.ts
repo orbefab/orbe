@@ -32,7 +32,7 @@ export const linkPicture = (id: string) => `links/${id}`;
 export const pictureFile = (name: string) => join(PICTURES, `${name}.${name.startsWith("links/") ? "jpg" : "webp"}`);
 
 /** The moment a Block's picture shows: the simulated time in milliseconds, and the part held
- * pressed from the start, as the Block page's Hold to press holds it, or null for none. */
+ * pressed from the start, as its button in the Block page's list of inputs holds it, or null for none. */
 export interface Moment {
   readonly atMs: number;
   readonly press: `@${string}` | null;

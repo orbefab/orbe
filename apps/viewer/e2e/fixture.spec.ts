@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Browser, BrowserContext, CDPSession, Page } from "@playwright/test";
-import { BACKS, collectLogs, expect, menuFits, pointOn, rendersDir, shot, stageTheme, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
+import { BACKS, collectLogs, expect, menuFits, openCard, openInputs, pointOn, rendersDir, shot, stageTheme, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 const near = (a: number[], b: number[], tolerance = 1e-3) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
@@ -790,7 +790,7 @@ test.describe("viewer page", () => {
     });
   });
 
-  test("the arrows of Hold to press light the keypad key it names, before any press", async ({ browser, host }) => {
+  test("a keypad has one mark before any press, a key held in the list is the key the sketch reads, and a short page says the list goes on", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: VIEW });
     try {
       await startCards(context, []);
@@ -798,9 +798,23 @@ test.describe("viewer page", () => {
       await page.goto(`${host.base}/?block=nano-keypad`);
       const lit = () => page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("marks")?.children.filter((mark: any) => mark.visible).map((mark: any) => mark.name));
       await expect.poll(lit, { timeout: 60_000 }).toEqual(["mark:@pad"]);
-      await page.click('[data-testid="hold-next"]');
-      await expect(page.getByTestId("hold-to-press")).toContainText("pad.k2");
-      await expect.poll(lit).toEqual(["mark:@pad.k2", "mark:@pad"]);
+      await play(page);
+      await openCard(page, "serial");
+      await expect(page.getByTestId("serial")).toContainText("ready", { timeout: 60_000 });
+      await openInputs(page);
+      const key = await page.getByRole("button", { name: "Press pad.k2" }).boundingBox();
+      if (key === null) throw new Error("the key has no box");
+      await page.mouse.move(key.x + key.width / 2, key.y + key.height / 2);
+      await page.mouse.down();
+      await expect(page.getByTestId("serial")).toContainText("2", { timeout: 60_000 });
+      await page.mouse.up();
+      // On a short page the list goes on below, says so, and stops once its end is there.
+      const below = page.getByTestId("inputs-more");
+      await expect(below).toHaveCount(0);
+      await page.setViewportSize({ width: 640, height: 360 });
+      await expect(below).toBeVisible();
+      await page.getByTestId("inputs").evaluate((list) => list.scrollTo(0, list.scrollHeight));
+      await expect(below).toHaveCount(0);
     } finally {
       await context.close();
     }
@@ -1239,6 +1253,7 @@ test.describe("viewer page", () => {
       return (await drawn()) - before;
     };
     try {
+      await openInputs(page);
       // The first button pulses for 10 s. The first frame can take over a second, which is no rest.
       await page.waitForTimeout(10_000);
       await expect.poll(() => drawnIn(2000), { timeout: 60_000 }).toBe(0);
@@ -1359,7 +1374,7 @@ test.describe("viewer page", () => {
 
   test("each camera pad button moves the camera as its label says in 3D and in the top view, and throws nothing", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: VIEW });
-    const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "test"].map((card) => [card, "closed"]));
+    const cards = Object.fromEntries(["part", "probes", "serial", "warnings", "network", "test"].map((card) => [card, "closed"]));
     await context.addInitScript((desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk), JSON.stringify({ cards, raised: [], pad: true }));
     const page = await context.newPage();
     const errors: string[] = [];
@@ -1499,7 +1514,7 @@ test.describe("viewer page", () => {
         const meets = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
         const at = box(document.querySelector('[data-testid="probing"]'));
         const others = [
-          ...document.querySelectorAll('[data-testid="controls"], [data-card] > header, [data-testid="view-bar"], [aria-label="Panels"]'),
+          ...document.querySelectorAll('[data-testid="bar"], [data-testid="inputs"], [data-card] > header, [data-testid="view-bar"], [aria-label="Panels"]'),
           ...document.querySelectorAll("[data-card] button"),
         ];
         return others.filter((node) => meets(at, box(node))).map((node) => node.getAttribute("aria-label") ?? node.getAttribute("data-testid") ?? node.tagName);

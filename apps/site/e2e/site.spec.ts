@@ -19,6 +19,7 @@ import {
   expect,
   ledGlow,
   menuFits,
+  openInputs,
   orbeJson,
   registryDir,
   registryIds,
@@ -1090,7 +1091,8 @@ test.describe("nano-button-led", () => {
     await box.locator("summary").click();
   });
 
-  test("Space on the hold control presses the button, and the window losing focus releases it", { tag: "@vite-smoke" }, async () => {
+  test("Space on the button in the list presses the button, and the window losing focus releases it", { tag: "@vite-smoke" }, async () => {
+    await openInputs(page);
     const control = page.getByTestId("hold-to-press");
     await control.focus();
     await page.keyboard.down("Space");
@@ -1126,7 +1128,7 @@ test.describe("nano-button-led", () => {
     await waitGlow(page, false);
   });
 
-  test("a mouse click on the hold control presses once, not twice", async () => {
+  test("a mouse click on the button in the list presses once, not twice", async () => {
     const holds = () => page.evaluate(() => window.orbeTrack?.sent.filter((cmd) => cmd === "press" || cmd === "release") ?? []);
     const before = (await holds()).length;
     await page.getByTestId("hold-to-press").click();
@@ -1702,10 +1704,11 @@ test("a touch drag on empty stage space does not press the button", async ({ bro
     .poll(() => page.evaluate(() => (window as unknown as { hintSeen?: string }).hintSeen))
     .toBe("Use two fingers to move the view");
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await openInputs(page);
   const hold = page.getByTestId("hold-to-press");
   await hold.scrollIntoViewIfNeeded();
   const holdBox = await hold.boundingBox();
-  if (holdBox === null) throw new Error("the hold control has no box");
+  if (holdBox === null) throw new Error("the button has no box");
   const hx = holdBox.x + holdBox.width / 2;
   const hy = holdBox.y + holdBox.height / 2;
   await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: hx, y: hy, id: 2 }] });
@@ -2015,11 +2018,12 @@ test("the theme button follows a change from another tab, and the next click swi
   await context.close();
 });
 
-test("hold to press shows an outline on keyboard focus", async ({ browser, host }) => {
+test("a button in the list shows an outline on keyboard focus", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
   await circuitLive(page);
+  await openInputs(page);
   const hold = page.getByTestId("hold-to-press");
   await hold.evaluate((element) => (element as HTMLElement).focus({ focusVisible: true }));
   const outline = await hold.evaluate((element) => {
@@ -2158,13 +2162,12 @@ test("the theme choice persists across a reload and between pages", async ({ bro
   await context.close();
 });
 
-test("a Block's page has Hold to press once, beside Play, and only when its scene has a button", async ({ browser, host }) => {
+test("a Block's page has Inputs only when its scene has something to change, and the rest of the bar stays", async ({ browser, host }) => {
   const context = await browser.newContext({ viewport: VIEW });
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
   await circuitLive(page);
-  await expect(page.getByTestId("hold-to-press")).toHaveText("Hold to press");
-  await expect(page.getByTestId("controls").getByTestId("hold-to-press")).toBeVisible();
+  await expect(page.getByTestId("bar").getByTestId("chip-inputs")).toBeVisible();
   // The button wears its mark, and with only the circuit nothing does.
   const mark = () => page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("mark:@btn1")?.visible === true);
   await expect.poll(mark).toBe(true);
@@ -2172,15 +2175,18 @@ test("a Block's page has Hold to press once, beside Play, and only when its scen
   await expect.poll(mark).toBe(false);
   await page.keyboard.press("h");
   await expect.poll(mark).toBe(true);
-  // The page has no clock, no speed and no Probes chip.
-  for (const id of ["clock", "speed", "chip-probes", "chip-serial", "chip-warnings", "chip-inputs", "chip-network"]) await expect(page.getByTestId(id), id).toHaveCount(0);
+  const bar = await page.getByTestId("bar").boundingBox();
+  await openInputs(page);
+  await expect(page.getByTestId("input")).toHaveText(["ButtonPress"]);
+  expect(await page.getByTestId("bar").boundingBox()).toEqual(bar);
+  // The page has no clock and no speed.
+  for (const id of ["clock", "speed"]) await expect(page.getByTestId(id), id).toHaveCount(0);
 
-  await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
+  await page.goto(`${host.base}/orbe/blocks/nano-led-fade/`);
   await circuitLive(page);
   await expect(page.getByTestId("play")).toBeVisible();
-  await expect(page.getByTestId("hold-to-press")).toHaveCount(0);
-  await expect(page.getByTestId("chip-inputs")).toBeVisible();
   await expect(page.getByTestId("chip-serial")).toBeVisible();
+  await expect(page.getByTestId("chip-inputs")).toHaveCount(0);
   await context.close();
 });
 
@@ -2246,7 +2252,7 @@ test("the embed route is the player alone and does not overflow at 320px", async
   await expect(page.getByTestId("block-embed")).toBeVisible();
   await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@btn1") !== undefined, null, { timeout: 60_000 });
   await expect(page.getByTestId("block-caption")).toBeVisible();
-  await expect(page.getByTestId("hold-to-press")).toBeVisible();
+  await expect(page.getByTestId("chip-inputs")).toBeVisible();
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
   expect(wide).toBe(false);
   await context.close();

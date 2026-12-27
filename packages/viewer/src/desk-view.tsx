@@ -1,14 +1,14 @@
-// What the bar holds beside Play: the chips that open cards, 3D or Top, and More, with the camera's
+// What the bar holds beside Play: the chips that open the inputs and the cards, 3D or Top, and More, with the camera's
 // own buttons that More opens.
 
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsLeft, ChevronsRight, Ellipsis, House, Minus, Plus } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { BackgroundChoice } from "./background-choice";
 import type { CameraMode } from "./camera-frame";
 import type { CameraPad } from "./camera-rig";
 import { Badge } from "./cards";
-import { type CardId, CARDS, type Desk, type DeskAction, pressed } from "./desk";
+import { type CardId, CARDS, CHIPS, type Desk, type DeskAction, pressed, shows } from "./desk";
 import { type Full, FullButton } from "./full";
 import { useRepeat } from "./hooks";
 import { menuPlace, type Size } from "./overlay";
@@ -30,17 +30,28 @@ export const Rule = () => <span aria-hidden="true" className="h-6 w-px shrink-0 
 const ICON = "size-[1.125rem]";
 const TOOL = "grid size-9 shrink-0 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-expanded:bg-orbe-field aria-expanded:text-orbe-fg";
 
-/** One chip per card in `cards`, pressed while its card shows open, with what arrived while it was
- * out of sight. `folds` are the cards the stage folds to their titles. */
+const CHIP = "relative flex min-h-9 items-center rounded-full px-3 text-sm font-semibold text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-expanded:bg-orbe-field aria-expanded:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg max-[374px]:px-2";
+/** A count sits on its button's corner, so the bar keeps its shape as it grows. */
+const CORNER = "pointer-events-none absolute -right-1.5 -top-2";
+
+/** Opens the list of inputs over the bar, and closes it. */
+export function InputsChip({ open, set, nodeRef }: { open: boolean; /** `keys` is true for a press by the keyboard. */ set: (open: boolean, keys: boolean) => void; nodeRef: Ref<HTMLButtonElement> }) {
+  return (
+    <button aria-expanded={open} className={CHIP} data-testid="chip-inputs" onClick={(event) => set(!open, event.detail === 0)} ref={nodeRef} type="button">
+      Inputs
+    </button>
+  );
+}
+
+/** One chip per card of {@link CHIPS}, pressed while its card shows open, with what arrived while it
+ * was out of sight. `folds` are the cards the stage folds to their titles. */
 export function ChipRow({
-  cards,
   desk,
   dispatch,
   phone,
   folds,
   unread,
 }: {
-  cards: readonly CardId[];
   desk: Desk;
   dispatch: (action: DeskAction) => void;
   phone: boolean;
@@ -48,20 +59,13 @@ export function ChipRow({
   unread: Readonly<Partial<Record<CardId, number>>>;
 }) {
   return (
-    <div aria-label="Panels" className={phone ? "contents" : "flex min-w-0 flex-wrap gap-0.5"} data-testid="chips" role="group">
-      {cards.map((card) => {
+    <div aria-label="Panels" className="flex shrink-0 gap-0.5" data-testid="chips" role="group">
+      {CHIPS.map((card) => {
         const on = pressed(desk, card, phone, folds);
         return (
-          <button
-            aria-pressed={on}
-            className="flex min-h-9 items-center rounded-full px-3 text-sm font-semibold text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg"
-            data-testid={`chip-${card}`}
-            key={card}
-            onClick={() => dispatch({ type: "chip", card, phone, folds })}
-            type="button"
-          >
+          <button aria-pressed={on} className={CHIP} data-testid={`chip-${card}`} key={card} onClick={() => dispatch({ type: "chip", card, phone, folds })} type="button">
             {CARDS[card].title}
-            {on ? null : <Badge count={unread[card] ?? 0} warn={card === "warnings"} />}
+            <span className={CORNER}>{on ? null : <Badge count={unread[card] ?? 0} />}</span>
           </button>
         );
       })}
@@ -104,8 +108,8 @@ export function ViewTools({ mode, setMode, pad }: ViewProps) {
   );
 }
 
-/** One row of More: what it does, the key that does it too, and a dot while it is on. */
-function Row({ label, hint, on, act, testid }: { label: string; hint?: string | false; on?: boolean; act: () => void; testid?: string }) {
+/** One row of More: what it does, what arrived for it, the key that does it too, and a dot while it is on. */
+function Row({ label, badge, hint, on, act, testid }: { label: string; badge?: ReactNode; hint?: string | false; on?: boolean; act: () => void; testid?: string }) {
   return (
     <button
       aria-pressed={on}
@@ -115,6 +119,7 @@ function Row({ label, hint, on, act, testid }: { label: string; hint?: string | 
       type="button"
     >
       <span className="flex-1">{label}</span>
+      {badge}
       {on === true ? <span className="size-2 shrink-0 rounded-full bg-orbe-accent" /> : null}
       {hint ? <kbd className="grid min-h-6 min-w-6 place-items-center rounded-md bg-orbe-field px-1.5 font-orbe text-xs font-semibold text-orbe-muted">{hint}</kbd> : null}
     </button>
@@ -126,6 +131,9 @@ export function MoreMenu({
   view,
   tools,
   live,
+  phone = false,
+  cards = [],
+  unread = {},
   touch,
   probing,
   setProbing,
@@ -136,6 +144,10 @@ export function MoreMenu({
   tools: boolean;
   /** A running session, which a probe and the cards need. */
   live: boolean;
+  phone?: boolean;
+  /** The cards that open from here. */
+  cards?: readonly CardId[];
+  unread?: Readonly<Partial<Record<CardId, number>>>;
   /** The last pointer was a finger, so no row names a key. */
   touch: boolean;
   probing: boolean;
@@ -174,11 +186,13 @@ export function MoreMenu({
     close();
   };
   const key = (name: string) => !touch && name;
+  const waits = cards.reduce((sum, card) => sum + (unread[card] ?? 0), 0);
   return (
     <div className="ml-auto flex shrink-0" ref={box}>
       {full === null ? null : <FullButton className={TOOL} full={full} />}
-      <button aria-expanded={open} aria-label="More" className={TOOL} data-testid="more" onClick={() => setOpen((was) => !was)} ref={button} title="More" type="button">
+      <button aria-expanded={open} aria-label="More" className={`${TOOL} relative`} data-testid="more" onClick={() => setOpen((was) => !was)} ref={button} title="More" type="button">
         <Ellipsis aria-hidden="true" className="size-5" />
+        <span className={CORNER}>{open ? null : <Badge count={waits} warn={(unread.warnings ?? 0) > 0} />}</span>
       </button>
       {open ? (
         <div
@@ -188,6 +202,9 @@ export function MoreMenu({
           role="group"
           style={menuPlace(size)}
         >
+          {cards.map((card) => (
+            <Row act={then(() => dispatch({ type: "chip", card, phone }))} badge={<Badge count={unread[card] ?? 0} warn={card === "warnings"} />} key={card} label={CARDS[card].title} on={shows(desk, card, phone)} testid={`chip-${card}`} />
+          ))}
           {tools ? (
             <>
               <Row act={then(() => setMode(mode === "top" ? "tilted" : "top"))} hint={key("T")} label={mode === "top" ? "View in 3D" : "View from the top"} />
