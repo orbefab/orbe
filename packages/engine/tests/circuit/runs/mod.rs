@@ -40,6 +40,7 @@ mod sh1106;
 mod ssd1306;
 mod supply_cycling;
 mod supply_gate;
+mod switched_supply;
 mod transistor;
 mod two_boards;
 mod undriven;

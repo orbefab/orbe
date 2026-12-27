@@ -923,11 +923,11 @@ pub enum Diagnostic {
     /// `BODLEVEL` is `unsupported` on `fuses.extended`. [netlist.md](netlist.md#atmega328p) says
     /// why. `value` is then the byte. Its `leakage_resistance` follows the resistance rules. An
     /// `ssd1306` or `sh1106` `address` other than 0x3C or 0x3D is `unsupported` on `address`, and
-    /// `value` is that address. An `hd44780_i2c` `address` outside 0x20 to 0x27 is `unsupported` on
-    /// `address`, and `value` is that address. A `cst816` coordinate above 4095 breaks `span` on
-    /// `touches[n].x` or `touches[n].y`. A `ws2812` `leds` from 0 to 65535 outside 1 to 1024 breaks
-    /// `leds`, and any other number is `netlist.syntax`. Its `dout.delay` above 1000000 ps breaks
-    /// `delay`, and the message prints it as an integer. A `ds18b20` `serial` above
+    /// `value` is that address. An `hd44780_i2c` `address` outside 0x20 to 0x27 and 0x38 to 0x3F is
+    /// `unsupported` on `address`, and `value` is that address. A `cst816` coordinate above 4095
+    /// breaks `span` on `touches[n].x` or `touches[n].y`. A `ws2812` `leds` from 0 to 65535 outside
+    /// 1 to 1024 breaks `leds`, and any other number is `netlist.syntax`. Its `dout.delay` above
+    /// 1000000 ps breaks `delay`, and the message prints it as an integer. A `ds18b20` `serial` above
     /// 281474976710655, 2^48 - 1, breaks `serial`. A `quadrature_encoder` `detents_per_turn` that
     /// does not divide 4 times `pulses_per_turn` breaks `detents`, since a detent must be a whole
     /// number of quarter steps. An `esp32s3` `console` with an event while `usb_host` is `false`
@@ -2527,10 +2527,12 @@ pub enum Diagnostic {
     /// adds a conductance to ground from every node but a bipolar transistor's internal ones and
     /// the internal nodes of a diode, an LED or a zener, from 1e-2 S down by decades, and ends at
     /// nominal. An `nmos` or a `pmos` has no internal node, so the stepping reaches its drain, gate
-    /// and source. If that fails, source stepping scales every source from 0 up to 1. This code
-    /// means all three failed. `iterations` counts Newton iterations over all of them. `gmin` is
-    /// the smallest added conductance that converged, in S, or `null`. `source_scale` is the
-    /// largest scale that converged, or 0.
+    /// and source. If that fails, source stepping scales every source from 0 up to 1. If that fails
+    /// too, damped Newton runs at nominal conditions and ties each net to its last value through a
+    /// conductance that falls to none, which settles a part whose supply or input little but
+    /// leakage holds. This code means all four failed. `iterations` counts Newton iterations over
+    /// all of them. `gmin` is the smallest added conductance that converged, in S, or `null`.
+    /// `source_scale` is the largest scale that converged, or 0.
     ///
     /// The restart solve runs the same ladder, with every capacitor held at its voltage, every
     /// inductor held at its current, and the new contacts, source levels and chip states in force.

@@ -1871,6 +1871,35 @@ expect no diagnostics
     assert_eq!(json[4]["data"]["value"], json[2]["data"]["value"]);
 }
 
+/// An LCD set to 0x3F leaves the Block's sketch, which writes to 0x27, unanswered.
+#[test]
+fn an_lcd_at_0x3f_does_not_answer_a_sketch_for_0x27() {
+    let dir = tempfile::tempdir().unwrap();
+    common::copy_dir(&common::repo().join("blocks/nano-lcd1602-i2c"), dir.path());
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    common::link_parts(dir.path());
+    let scene = dir.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    let set = text.replace(
+        r#""type": "lcd1602-i2c""#,
+        r#""type": "lcd1602-i2c", "address": "0x3F""#,
+    );
+    assert_ne!(set, text);
+    fs::write(&scene, set).unwrap();
+    fs::write(
+        dir.path().join("tests/hello.test"),
+        "open\nstep 1200ms\nexpect @lcd.backlight dark\n",
+    )
+    .unwrap();
+    let run = orbe(dir.path(), &["test", "-v"]);
+    assert!(
+        run.stdout.contains("lcd.backlight dark"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+}
+
 #[test]
 fn get_on_servo_and_oled_reads_their_part_readings() {
     // SG90 servo: `get @servo` reports its angle in text and JSON, matching `@servo.angle`.
