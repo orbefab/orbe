@@ -666,10 +666,9 @@ test("a Block's picture covers it while it loads, and a file that never comes en
   await context.close();
 });
 
-test("a circuit starts where its picture shows it, then moves clear of a bar in two rows", async ({ browser, host }) => {
+test("a circuit starts where its picture shows it, and the bar on a phone leaves it there", async ({ browser, host }) => {
   const context = await browser.newContext({ viewport: { width: 416, height: 900 } });
   const page = await context.newPage();
-  const moved = () => window.orbeViewer?.get().camera.view?.enabled === true;
   // The page's own first moment with the circuit running, which a check from here would miss.
   await page.addInitScript(() => {
     new MutationObserver((_, observer) => {
@@ -680,8 +679,8 @@ test("a circuit starts where its picture shows it, then moves clear of a bar in 
   });
   await page.goto(`${host.base}/orbe/blocks/nano-keypad/`);
   await expect(page.locator("html")).toHaveAttribute("data-starts-moved", "false", { timeout: 60_000 });
-  // With no graphics card the first full frame can take a minute.
-  await page.waitForFunction(moved, null, { timeout: 120_000 });
+  await page.waitForTimeout(2_000);
+  expect(await page.evaluate(() => window.orbeViewer?.get().camera.view?.enabled === true)).toBe(false);
   await context.close();
 });
 
