@@ -227,7 +227,8 @@ impl Session {
     /// after the ones before it, and that time becomes a breakpoint. A call that ends there
     /// holds the step that lands there until the input arrives, so an input asked for at a
     /// declared time lands at it, and the session takes the steps of a batch run with the
-    /// inputs scheduled there. One that would be refused, or a world change that appends
+    /// inputs scheduled there. A step where a frame ends on the air does not wait, as
+    /// [`Self::advance_to`] says. One that would be refused, or a world change that appends
     /// nothing, declares nothing. Returns where each lands, or `None` for those. The
     /// declarations replace any earlier ones still waiting, and when that moves a breakpoint
     /// inside the held step, the held step is solved again from the accepted one.

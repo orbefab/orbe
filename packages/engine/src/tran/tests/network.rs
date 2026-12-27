@@ -656,6 +656,77 @@ fn a_network_change_at_a_declared_input_keeps_each_row_once() {
     }
 }
 
+/// An input declared for the very time a frame ends changes nothing on the network: the rows and the
+/// frames are those of a run that declared none, whether the network changes before the input lands
+/// or after, or not at all.
+#[test]
+fn a_frame_that_ends_at_a_declared_input_is_still_heard() {
+    let network = r#", "world": { "light": { "value": 300.0, "unit": "lx" } }, "network": { "ssid": "orbe",
+        "bssid": "02:6f:72:62:65:01", "channel": 6, "mqtt": { "host": "mqtt.orbe.test" } }"#;
+    let netlist = circuit(2_000, 10, network);
+    let publish = |session: &mut Session| {
+        session
+            .mqtt_publish("cmd/relay", b"on", false)
+            .map(drop)
+            .unwrap();
+    };
+    let start = || {
+        let mut session = connected(&netlist);
+        session.advance_to(Time::from_ps(300 * MS));
+        publish(&mut session);
+        session
+    };
+    let mut probe = start();
+    probe.advance_to(Time::from_ps(2_000 * MS));
+    let sent = segments(&probe, 40000)
+        .into_iter()
+        .find(|segment| segment.end.as_ps() > 300 * MS);
+    let gone = (probe.network_rows().into_iter())
+        .find(|row| matches!(row.event, orbe_net::Event::MqttDisconn { .. }));
+
+    let changes: [&dyn Fn(&mut Session); 3] = [
+        &|_| (),
+        &|session| assert!(session.set_network_up(false).is_ok()),
+        &publish,
+    ];
+    for at in [sent.unwrap().end, gone.unwrap().at] {
+        let light = WorldChange {
+            quantity: Quantity::Light,
+            at,
+            value: Finite::new(10.0).unwrap(),
+        };
+        for (k, change) in changes.iter().enumerate() {
+            let run = |declared: bool, input_first: bool| {
+                let mut session = start();
+                if declared {
+                    let planned = [Planned::World(light.clone())];
+                    assert_eq!(session.declare(&planned), [Some(at)]);
+                }
+                session.advance_to(at);
+                if input_first {
+                    session.set(&light).unwrap();
+                }
+                change(&mut session);
+                if !input_first {
+                    session.set(&light).unwrap();
+                }
+                session.advance_to(Time::from_ps(2_000 * MS));
+                let mut frames: Vec<_> = (session.actives.aired().iter())
+                    .map(|(_, frame)| (frame.start, frame.end, frame.mpdu.to_vec()))
+                    .collect();
+                frames.dedup();
+                (rows(&session), frames)
+            };
+            for input_first in [true, false] {
+                assert!(
+                    run(true, input_first) == run(false, input_first),
+                    "change {k} at {at:?}, input first: {input_first}"
+                );
+            }
+        }
+    }
+}
+
 fn management(subtype: u8, body: &[u8]) -> Vec<u8> {
     let mut frame = vec![subtype << 4, 0, 0x3a, 0x01];
     frame.extend(BSSID);

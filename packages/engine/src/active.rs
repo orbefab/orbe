@@ -1554,6 +1554,14 @@ enum Reach {
 }
 
 impl Ahead {
+    /// The frame whose end at `at` the copy stopped on.
+    fn frame_stopped_at(&self, at: Time) -> Option<&AirFrame> {
+        match self.reach {
+            Reach::Stopped(stop) if stop.at == at && stop.record => self.core.aired(),
+            _ => None,
+        }
+    }
+
     /// Puts the copy at `at` with everything there done but the stop's sample and inputs. A
     /// copy that ran past `at` runs again from the committed core.
     fn rewind(&mut self, env: Env<'_>, committed: &Core, at: Time) {
@@ -2444,6 +2452,13 @@ impl Actives {
         horizon
     }
 
+    /// Whether a frame ends on the air at `at`, where the copies have run to.
+    pub(crate) fn frame_ends(&self, at: Time) -> bool {
+        self.air.as_ref().is_some_and(|air| {
+            (air.stations().iter()).any(|&slot| self.ahead[slot].frame_stopped_at(at).is_some())
+        })
+    }
+
     /// The air's part of a landing at `at`, before the second pass. Each frame a station's copy
     /// stopped on there goes to every other station tuned to its channel, in station order,
     /// frames in station order too. Each station's copy is put at `at` first, and each sender's
@@ -2457,13 +2472,8 @@ impl Actives {
         };
         let frames: Vec<(usize, AirFrame)> = (air.stations().iter())
             .filter_map(|&slot| {
-                let ahead = &self.ahead[slot];
-                match ahead.reach {
-                    Reach::Stopped(stop) if stop.at == at && stop.record => {
-                        ahead.core.aired().map(|frame| (slot, frame.clone()))
-                    }
-                    _ => None,
-                }
+                let frame = self.ahead[slot].frame_stopped_at(at)?;
+                Some((slot, frame.clone()))
             })
             .collect();
         if frames.is_empty() {
