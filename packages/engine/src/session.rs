@@ -1473,7 +1473,7 @@ impl Session {
         // The accepted row does not keep what it was solved from, so the sums start where the
         // step after it ends.
         let conditions = step_conditions(accepted, next, self.actives.cores());
-        let now = flow.read(&self.circuit, &conditions, &next.converged.iterate);
+        let now = flow.land(&self.circuit, &conditions, &next.converged.iterate);
         flow.stands(now);
         self.flow = Some(flow);
         true
@@ -2255,7 +2255,7 @@ impl Session {
         );
         if let Some(flow) = &mut self.flow {
             let conditions = step_conditions(&accepted, &landing, self.actives.cores());
-            let landed = flow.read(&self.circuit, &conditions, &landing.converged.iterate);
+            let landed = flow.land(&self.circuit, &conditions, &landing.converged.iterate);
             flow.step(landing.at, landed);
         }
         for (column, range) in &mut self.lamp_volts {
@@ -2568,7 +2568,7 @@ impl Session {
                 cores: self.actives.cores(),
                 ..Conditions::NOMINAL
             };
-            let after = flow.read(circuit, &conditions, &held.iterate);
+            let after = flow.land(circuit, &conditions, &held.iterate);
             flow.stands(after);
         }
         self.actives.input(

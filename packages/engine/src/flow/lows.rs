@@ -15,7 +15,7 @@ use orbe_mcu::I2cEdge;
 use orbe_model::{Drive, Time};
 
 use super::Flow;
-use crate::active::{Chip, held_low};
+use crate::active::{Chip, Core, held_low, lows_draw};
 use crate::mcu::i2c_records::armed_lines;
 use crate::mna::{Solution, Solver};
 use crate::netlist::NetId;
@@ -123,10 +123,30 @@ fn target(circuit: &Circuit, lines: [NetId; 2], address: u8, x: &Solution) -> Op
 #[derive(Default)]
 pub(super) struct Lows {
     buses: Vec<Bus>,
-    /// Picoseconds each way of holding a master's lines lasted, not yet counted.
-    lasted: BTreeMap<(usize, [NetId; 2], Holders), u64>,
+    /// Picoseconds each way of holding a master's lines lasted, not yet counted, and whether the
+    /// run drew them already.
+    lasted: BTreeMap<(usize, [NetId; 2], Holders, bool), u64>,
+    /// When the run began to draw a master's lows, or stopped, as [`lows_draw`] says.
+    drew: Vec<(Time, bool)>,
     /// Its own, so the run's solves stay the same.
     solver: Option<Solver>,
+}
+
+impl Lows {
+    /// Notes whether the run draws the lows from `at` on, with the circuit at `x`.
+    pub(super) fn note(&mut self, circuit: &Circuit, cores: &[Core], x: &Solution, at: Time) {
+        let mut supplies = circuit
+            .actives
+            .iter()
+            .filter_map(|chip| chip.supply.as_ref());
+        // Any other master's are always drawn, or never.
+        if let Some(supply) = supplies.find(|supply| supply.push.is_some()) {
+            let draws = lows_draw(circuit, cores, supply, x);
+            if self.drew.last().is_none_or(|&(_, last)| last != draws) {
+                self.drew.push((at, draws));
+            }
+        }
+    }
 }
 
 impl Flow {
@@ -163,9 +183,11 @@ impl Flow {
         }
         let bus = &mut lows.buses[k];
         for edge in edges {
+            let before = lows.drew.iter().rev().find(|&&(from, _)| from <= bus.at);
+            let drew = before.is_none_or(|&(_, drew)| drew);
             for (held, span) in bus.held(edge) {
                 if held != [None; 3] && span > 0 {
-                    *lows.lasted.entry((bus.master, lines, held)).or_default() += span;
+                    *(lows.lasted.entry((bus.master, lines, held, drew))).or_default() += span;
                 }
             }
             bus.at = bus.at.max(edge.at);
@@ -194,7 +216,7 @@ impl Flow {
             ..*conditions
         };
         let mut solver = (self.lows.solver.take()).unwrap_or_else(|| Solver::new(&circuit.layout));
-        for ((master, lines, held), ps) in std::mem::take(&mut self.lows.lasted) {
+        for ((master, lines, held, drew), ps) in std::mem::take(&mut self.lows.lasted) {
             // Solved until it settles, since a low may turn a part such as a resting regulator on.
             let mut sums = |extras: Vec<Extra>| {
                 let extras = &extras[..];
@@ -203,7 +225,10 @@ impl Flow {
                 let settled = newton::newton(circuit, &mut solver, &conditions, start, STEP_BUDGET);
                 Some(self.read(circuit, &conditions, &settled.ok()?.iterate))
             };
-            let drawn = sums(drawn(circuit, &rest, master, held));
+            let drawn = sums(match drew {
+                true => drawn(circuit, &rest, master, held),
+                false => Vec::new(),
+            });
             let low = sums(pulled(circuit, &rest, lines, held));
             let span = ps as f64;
             for (k, out) in self.out.iter_mut().enumerate() {

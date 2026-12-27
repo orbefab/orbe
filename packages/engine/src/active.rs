@@ -1258,6 +1258,23 @@ pub(crate) fn stamp(
     }
 }
 
+/// Whether the lows of `supply`'s bus take anything from the rail in `x`, as [`Supply::push`] says.
+pub(crate) fn lows_draw(circuit: &Circuit, cores: &[Core], supply: &Supply, x: &Solution) -> bool {
+    let (Some(push), Some(&(_, rail, _))) = (supply.push, supply.lows.iter().flatten().next())
+    else {
+        return true;
+    };
+    let drawn = circuit
+        .actives
+        .iter()
+        .zip(cores)
+        .filter_map(|(chip, core)| {
+            let (vcc, gnd) = chip.draw.filter(|&(vcc, _)| vcc == rail)?;
+            Some(core.draw().at(x.voltage(vcc) - x.voltage(gnd)).0)
+        });
+    drawn.sum::<f64>() < push
+}
+
 /// What `chip`'s supply draws while line `lane` of its I2C bus of records is low, as
 /// [`Supply::lows`] says: each conductance, in siemens, and the nets it runs between.
 #[inline(always)]
@@ -2551,27 +2568,12 @@ impl Actives {
             if let Some(supply) = supply.filter(|supply| supply.lows != [None; 2])
                 && matches!(self.ahead[k].reach, Reach::Twin(twin) if twin == at)
             {
-                let draws = self.lows_draw(circuit, supply, x);
+                let draws = lows_draw(circuit, &self.committed, supply, x);
                 let (committed, ahead) = (&mut self.committed[k], &mut self.ahead[k]);
                 changed |= ahead.settle_lows(env(circuit, k), committed, at, draws);
             }
         }
         (changed, stops)
-    }
-
-    /// Whether the lows of `supply`'s bus take anything from the rail in `x`, as [`Supply::push`]
-    /// says.
-    fn lows_draw(&self, circuit: &Circuit, supply: &Supply, x: &Solution) -> bool {
-        let (Some(push), Some(&(_, rail, _))) = (supply.push, supply.lows.iter().flatten().next())
-        else {
-            return true;
-        };
-        let on_rail = circuit.actives.iter().zip(&self.committed);
-        let drawn = on_rail.filter_map(|(chip, core)| {
-            let (vcc, gnd) = chip.draw.filter(|&(vcc, _)| vcc == rail)?;
-            Some(core.draw().at(x.voltage(vcc) - x.voltage(gnd)).0)
-        });
-        drawn.sum::<f64>() < push
     }
 
     /// Keeps the solution and the watch levels the next records are read at.
