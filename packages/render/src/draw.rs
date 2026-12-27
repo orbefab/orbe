@@ -816,7 +816,7 @@ pub(crate) fn draw(
             0.4,
         );
         if mark["metal"] == true {
-            (mat.metallic, mat.env) = (0.7, METAL_ROOM);
+            mat.metallic = 0.7;
         }
         meshes.push(match points[..] {
             [at] => crate::wire::dome(at, size("radius"), size("height"), mat),
