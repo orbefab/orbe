@@ -489,6 +489,9 @@ fn own_reading(
     {
         return (true, Some("closed or open".to_string()));
     }
+    if crate::live::card::engine(part).is_some() {
+        return (true, Some("its files".to_string()));
+    }
     let bare = digit_ready(map, path)
         || (text_reading(part).is_some() && lcd_engine(map, path).is_ok())
         || !screen_engines(map, path).is_empty()

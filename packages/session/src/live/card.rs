@@ -18,7 +18,7 @@ const INSERTED: &str = "inserted";
 const SHOWN: usize = 200;
 
 /// The engine name of the one SD card `part` is or holds.
-pub(super) fn engine(part: &MapPart) -> Option<&str> {
+pub(crate) fn engine(part: &MapPart) -> Option<&str> {
     let mut cards = part.engine.iter().filter(|body| body.kind == "sd_card");
     let card = cards.next()?;
     cards.next().is_none().then_some(card.name.as_str())

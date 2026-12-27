@@ -132,12 +132,14 @@ fn the_usual_blue_module_keeps_a_second_card_from_answering_and_the_corrected_on
         edit_scene(
             &dir,
             r#""sd": {"#,
-            &format!(r#""other": {{ "type": "{module}" }}, "sd": {{"#),
+            &format!(
+                r#""other": {{ "type": "{module}" }}, "up": {{ "type": "resistor-axial", "resistance": "10k" }}, "sd": {{"#
+            ),
         );
         edit_scene(
             &dir,
             r#""wires": ["#,
-            r#""wires": [["other.VCC", "nano.5V"], ["other.GND", "nano.GND"], ["other.CS", "nano.5V"], ["other.SCK", "nano.D13"], ["other.MOSI", "nano.D11"], ["other.MISO", "nano.D12"],"#,
+            r#""wires": [["other.VCC", "nano.5V"], ["other.GND", "nano.GND"], ["other.CS", "nano.D9"], ["other.CS", "up.a"], ["up.b", "nano.5V"], ["other.SCK", "nano.D13"], ["other.MOSI", "nano.D11"], ["other.MISO", "nano.D12"],"#,
         );
         let run = orbe(dir.path(), &["test"]);
         assert_eq!(run.code == 0, extra != holds, "{module}: {}", run.stdout);

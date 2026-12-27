@@ -45,7 +45,7 @@ use crate::target::{
 
 mod bound;
 mod budget;
-mod card;
+pub(crate) mod card;
 mod exercise;
 mod frame;
 mod light;

@@ -185,7 +185,7 @@ fn a_module_that_holds_miso_keeps_the_other_card_from_answering() {
             .collect();
         assert_eq!(
             rules,
-            [("sd10".to_string(), ProtocolRule::MisoHeld)],
+            [("#sd10".to_string(), ProtocolRule::MisoHeld)],
             "{loaded}"
         );
     }
