@@ -1,3 +1,4 @@
+import { cn } from "@orbe/brand/classes";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import type { BlockView } from "./live";
 import { hasWebgl, StagePicture } from "./stage";
@@ -28,21 +29,57 @@ export interface LiveCircuitProps {
   readonly picture: string | null;
   readonly alt: string;
   readonly registry: string;
+  readonly pack: string;
   readonly wasm: string;
+  /** Show the picture with a play button, and load the circuit on a press. An embed does. */
+  readonly onPress?: boolean;
+}
+
+declare global {
+  interface Window {
+    /** Play was pressed before the page ran, and the page's own script kept that. */
+    orbePressed?: boolean;
+  }
 }
 
 const PILL =
   "cursor-pointer rounded-full bg-screen-foreground px-[18px] pt-[9px] pb-2.5 font-semibold text-[15px] text-screen leading-normal outline-offset-3 focus-visible:outline-3 focus-visible:outline-screen-foreground";
 
+/** The round button over the picture. A press turns it into a ring that turns until the circuit runs. */
+function StartButton({ busy, onStart }: { busy: boolean; onStart: () => void }) {
+  return (
+    <button
+      aria-label="Play the circuit"
+      className="group absolute inset-0 grid size-full cursor-pointer place-items-center outline-none"
+      data-busy={busy ? "" : undefined}
+      data-js
+      data-start
+      disabled={busy}
+      onClick={onStart}
+      type="button"
+    >
+      <span className="relative grid size-16 place-items-center rounded-full bg-screen-foreground text-screen shadow-[0_4px_24px_rgba(0,0,0,0.5)] transition-transform group-focus-visible:outline-3 group-focus-visible:outline-offset-4 group-focus-visible:outline-screen-foreground group-enabled:group-hover:scale-108 group-data-busy:bg-screen-card">
+        <svg aria-hidden="true" className="ml-1 size-7 fill-current group-data-busy:hidden" viewBox="0 0 24 24">
+          <path d="M6 4.2v15.6a1 1 0 0 0 1.5.86l13-7.8a1 1 0 0 0 0-1.72l-13-7.8A1 1 0 0 0 6 4.2Z" />
+        </svg>
+        <span className="absolute inset-0 hidden animate-spin rounded-full border-4 border-screen-lift border-t-screen-foreground group-data-busy:block" />
+      </span>
+    </button>
+  );
+}
+
 /** A Block's circuit, filling the box it is in. The page's HTML holds its picture, so a browser with
  * no script or no WebGL still shows the circuit. The picture covers the 3D view and its controls until
  * the Block runs, and comes back when it does not load, so nothing on the page moves. */
-export function LiveCircuit({ name, picture, alt, registry, wasm }: LiveCircuitProps) {
+export function LiveCircuit({ name, picture, alt, registry, pack, wasm, onPress = false }: LiveCircuitProps) {
   const [step, setStep] = useState<"start" | "no-webgl" | "loading" | "live" | "failed">("start");
   const [View, setView] = useState<typeof BlockView | null>(null);
   const hidden = useHidden();
   const arrived = useRef(() => {});
-  useEffect(() => setStep(hasWebgl() ? "loading" : "no-webgl"), []);
+  const start = () => setStep(hasWebgl() ? "loading" : "no-webgl");
+  useEffect(() => {
+    if (!onPress || window.orbePressed === true) start();
+  }, [onPress]);
   const fail = () => setStep("failed");
   const loading = step === "loading";
   useEffect(() => {
@@ -91,6 +128,7 @@ export function LiveCircuit({ name, picture, alt, registry, wasm }: LiveCircuitP
                 onArrived={() => arrived.current()}
                 onClosed={fail}
                 onLive={() => setStep("live")}
+                pack={pack}
                 registry={registry}
                 wasm={wasm}
               />
@@ -100,10 +138,11 @@ export function LiveCircuit({ name, picture, alt, registry, wasm }: LiveCircuitP
         {live ? null : (
           <div className="absolute inset-0 bg-screen">
             {picture === null ? null : <StagePicture alt={alt} src={picture} />}
-            <div className="absolute inset-x-0 bottom-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 text-center text-[15px] text-screen-muted">
+            {onPress && (step === "start" || loading) ? <StartButton busy={loading} onStart={start} /> : null}
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 text-center text-[15px] text-screen-muted">
               <p role="status">{says}</p>
               {step === "failed" ? (
-                <button className={PILL} onClick={() => setStep("loading")} type="button">
+                <button className={cn(PILL, "pointer-events-auto")} onClick={() => setStep("loading")} type="button">
                   Try again
                 </button>
               ) : null}

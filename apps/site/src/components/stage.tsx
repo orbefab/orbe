@@ -37,14 +37,11 @@ export function Stage({
   children,
   onWebgl,
   picture = null,
-  fill = false,
 }: {
   label: string;
   children: () => ReactNode;
   onWebgl?: (webgl: boolean) => void;
   picture?: string | null;
-  /** Fill the parent instead of the fixed stage height. The embed route uses this. */
-  fill?: boolean;
 }) {
   const [webgl, setWebgl] = useState<boolean | null>(null);
   const [drawn, setDrawn] = useState(false);
@@ -67,12 +64,7 @@ export function Stage({
     return () => observer.disconnect();
   }, [webgl]);
   return (
-    <div
-      className={cn(
-        "scheme-dark relative overflow-hidden bg-screen text-screen-foreground",
-        fill ? "h-full min-h-0" : "h-[min(62vh,560px)] rounded-[20px] shadow-window",
-      )}
-    >
+    <div className="scheme-dark relative h-[min(62vh,560px)] overflow-hidden rounded-[20px] bg-screen text-screen-foreground shadow-window">
       {picture === null || drawn ? null : <StagePicture alt="" src={picture} />}
       {webgl === false ? (
         <p

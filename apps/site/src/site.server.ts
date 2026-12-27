@@ -138,14 +138,23 @@ export function part(id: string) {
   return { item, links: linked(names), use, where: whereLine(use), picture: pictures.has(id) ? at.partPicture(id) : null, shown: data.shown[id], described, card };
 }
 
-/** What the embed route draws: the player, and nothing else. */
+function packOf(id: string): string {
+  const pack = data.packs[id];
+  if (pack === undefined) throw new Error(`${id} has no pack`);
+  return pack;
+}
+
+/** What the embed route draws: the picture, the circuit once it starts, and the name under it. */
 export function blockPlayer(id: string) {
   const item = data.blocks.find((entry) => entry.record.name === id);
   if (item === undefined) return null;
   return {
     name: item.record.name,
     title: item.record.title,
+    short: shortTitle(item.record.title),
     description: item.record.description,
+    picture: data.pictures.embeds.includes(id) ? at.blockEmbedPicture(id) : blockPictures.has(id) ? at.blockPicture(id) : null,
+    pack: packOf(id),
   };
 }
 
@@ -177,6 +186,7 @@ export function block(id: string) {
     /** When its shop links were last looked at. */
     checked: checkedLine(sheet),
     picture,
+    pack: packOf(id),
     /** The picture an app shows for a link to the page, or null when it has none. */
     link: data.pictures.links.includes(id) ? at.blockLink(id) : null,
     ideas: [

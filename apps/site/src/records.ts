@@ -220,12 +220,15 @@ export interface SiteData {
   readonly cards: Readonly<Record<string, PartCard>>;
   /** Each listed part id that has a picture at /orbe/parts/<id>/picture.webp, and each Block id
    * that has one at /orbe/blocks/<id>/picture.webp. `rows` are the Blocks with a small one for the
-   * list, at /orbe/blocks/<id>/small.webp, and `links` those with one for a link to their page, at
+   * list, at /orbe/blocks/<id>/small.webp, `embeds` those with one for an embed, at
+   * /orbe/blocks/<id>/embed.webp, and `links` those with one for a link to their page, at
    * /orbe/blocks/<id>/link.jpg. */
-  readonly pictures: Readonly<Record<"parts" | "blocks" | "rows" | "links", readonly string[]>>;
+  readonly pictures: Readonly<Record<"parts" | "blocks" | "rows" | "embeds" | "links", readonly string[]>>;
   /** Each Block that plays below real time on the slowest CI runner measured, with its card speed
    * from scripts/block-speed-floors, in simulated seconds per wall second. */
   readonly speeds: Readonly<Record<string, number>>;
+  /** The address of the one file with everything the player reads to start it, by Block id. */
+  readonly packs: Readonly<Record<string, string>>;
   /** How many wires each Block's scene draws, by Block id. */
   readonly wireCounts: Readonly<Record<string, number>>;
 }

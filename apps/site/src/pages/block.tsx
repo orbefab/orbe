@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { blockGroupName, type BlockGroupId, shortTitle, wiresText } from "../blocks";
 import type { BlockCircuit } from "../circuit";
 import { CircuitStage } from "../components/circuit-stage";
+import { EmbedButton } from "../components/embed-button";
 import { LiveCircuit } from "../components/live-circuit";
 import { type ShownNeed, WhatYouNeed } from "../components/what-you-need";
 import type { Linked } from "../data";
@@ -31,6 +32,8 @@ export interface BlockView {
   readonly checked: string | null;
   /** The Block's picture, or null when it has none. */
   readonly picture: string | null;
+  /** The address of its pack. */
+  readonly pack: string;
   /** The project that starts from it, then the Block as it is. */
   readonly ideas: readonly [Idea, Idea];
   readonly readme: readonly (readonly ReadmeRun[])[];
@@ -158,6 +161,7 @@ export function BlockPage({ block }: { block: BlockView }) {
         <p data-testid="about">
           {[...(onBoards ? [] : [block.board]), wiresText(block.wires), ...(circuit.tests > 0 ? ["tested in orbe"] : [])].join(" · ")}
         </p>
+        <EmbedButton id={record.name} title={record.title} />
       </div>
 
       <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-4 lg:mt-6 lg:grid-cols-[minmax(0,1fr)_464px] lg:gap-5">
@@ -165,6 +169,7 @@ export function BlockPage({ block }: { block: BlockView }) {
           <LiveCircuit
             alt={record.description ?? record.title}
             name={record.name}
+            pack={block.pack}
             picture={block.picture}
             registry={at.registry}
             wasm={at.wasm}

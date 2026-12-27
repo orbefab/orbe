@@ -1,7 +1,8 @@
 // The pictures on the parts list's and the Blocks list's cards: one WebP per listed part, drawn
 // ahead of time from the part's own 3D model, and two per Block, drawn from its scene as it runs
 // about a second in: one for its page and a large card, and a smaller one for a row of the list. Each
-// Block has a third one, a 1200 x 630 JPEG with its name, which an app shows for a link to its page. They are kept in apps/site/pictures with manifest.json, which keys each
+// Block has a third one, a 1200 x 630 JPEG with its name, which an app shows for a link to its page, and
+// a fourth, drawn before it runs, which an embed shows until a press. They are kept in apps/site/pictures with manifest.json, which keys each
 // picture to what it was drawn from (build/pictures.ts says how).
 //
 // The release runs it on main before the tag, after scripts/site.sh, so the pictures match the
@@ -10,6 +11,7 @@
 //   scripts/site.sh
 //   pnpm --filter @orbe/site pictures            # draws each missing or stale picture
 //   pnpm --filter @orbe/site pictures -- --all   # draws every picture again
+//   pnpm --filter @orbe/site pictures -- --all embeds   # draws every picture of a kind again: blocks, rows, embeds or links
 //
 // It reads the registry and each part's view.json the build wrote under .scratch/site, draws each
 // part in headless Chromium (found as the browser checks find it), and drops the picture of a
@@ -25,6 +27,8 @@ import { readCatalog } from "../build/catalog.ts";
 import { PUBLIC } from "../build/inputs.ts";
 import {
   CARD_WIDTH,
+  EMBED_BYTES,
+  EMBED_WIDTH,
   MANIFEST,
   manifestText,
   PICTURES,
@@ -45,13 +49,17 @@ const LAUNCH_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
 /** How long a Block may run, in wall time, to reach the moment its picture shows. */
 const BLOCK_LIMIT_MS = 300_000;
 
+/** The folders in apps/site/pictures, one for each kind of a Block's picture. */
+const FOLDERS = ["blocks", "rows", "embeds", "links"];
+const WIDTH = { block: CARD_WIDTH, row: ROW_WIDTH, embed: EMBED_WIDTH, link: CARD_WIDTH };
+
 /** How many pictures one browser draws. A new one for each batch gives back the memory of the last. */
 const BATCH = 6;
 
 /** What picture-page.tsx puts on `window`. */
 interface PicturePage {
   drawPart(viewUrl: string): Promise<string>;
-  drawBlock(id: string, atMs: number, press: string | null, limitMs: number, width: number, title: string | null): Promise<{ picture: string; t_ps: number }>;
+  drawBlock(id: string, atMs: number, press: string | null, limitMs: number, width: number, maxBytes: number, title: string | null): Promise<{ picture: string; t_ps: number }>;
 }
 
 function fail(message: string): never {
@@ -74,7 +82,7 @@ function check(): void {
   fail(`draw them again with \`scripts/site.sh && ${RENDER_COMMAND}\`, then commit apps/site/pictures.`);
 }
 
-async function render(all: boolean): Promise<void> {
+async function render(all: boolean, folder?: string): Promise<void> {
   const wanted = wantedPictures(catalog());
   const manifest = readManifest();
   const names = new Set(wanted.map((each) => each.name));
@@ -84,12 +92,13 @@ async function render(all: boolean): Promise<void> {
     rmSync(pictureFile(name), { force: true });
     console.log(`pictures: dropped ${name}, which the site no longer lists`);
   }
-  const todo = wanted.filter((each) => all || manifest[each.name] !== each.key || !existsSync(pictureFile(each.name)));
+  const again = (name: string) => all && (folder === undefined || name.startsWith(`${folder}/`));
+  const todo = wanted.filter((each) => again(each.name) || manifest[each.name] !== each.key || !existsSync(pictureFile(each.name)));
   for (const each of todo) {
     if (each.kind === "part" && !existsSync(join(PUBLIC, "parts", each.id, "view.json"))) fail(`no view of ${each.id} in ${PUBLIC}. Run scripts/site.sh first.`);
     if (each.kind !== "part" && !existsSync(join(PUBLIC, "orbe-wasm", "worker.js"))) fail(`no orbe-wasm in ${PUBLIC}. Run scripts/site.sh first.`);
   }
-  for (const folder of ["blocks", "rows", "links"]) mkdirSync(join(PICTURES, folder), { recursive: true });
+  for (const folder of FOLDERS) mkdirSync(join(PICTURES, folder), { recursive: true });
   if (todo.length > 0) {
     const { createServer } = await import("vite");
     const { default: react } = await import("@vitejs/plugin-react");
@@ -141,8 +150,8 @@ async function render(all: boolean): Promise<void> {
             const { atMs, press } = each.moment;
             const drawn = await tab
               .evaluate(
-                ([id, at, held, limit, width, title]) => (window as unknown as PicturePage).drawBlock(id, at, held, limit, width, title),
-                [each.id, atMs, press, BLOCK_LIMIT_MS, each.kind === "row" ? ROW_WIDTH : CARD_WIDTH, each.kind === "link" ? each.title : null] as const,
+                ([id, at, held, limit, width, most, title]) => (window as unknown as PicturePage).drawBlock(id, at, held, limit, width, most, title),
+                [each.id, atMs, press, BLOCK_LIMIT_MS, WIDTH[each.kind], each.kind === "embed" ? EMBED_BYTES : Infinity, each.kind === "link" ? each.title : null] as const,
               )
               .catch((error: unknown) => fail(`Block ${each.id}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`));
             data = drawn.picture;
@@ -173,10 +182,10 @@ async function render(all: boolean): Promise<void> {
   console.log(`pictures: ${todo.length} drawn, ${wanted.length - todo.length} already current`);
 }
 
-const [command, ...rest] = process.argv.slice(2).filter((arg) => arg !== "--");
-if (command === "check" && rest.length === 0) check();
-else if (command === "render" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--all"))) await render(rest[0] === "--all");
+const [command, all, folder, ...rest] = process.argv.slice(2).filter((arg) => arg !== "--");
+if (command === "check" && all === undefined) check();
+else if (command === "render" && (all === undefined || all === "--all") && (folder === undefined || FOLDERS.includes(folder)) && rest.length === 0) await render(all === "--all", folder);
 else {
-  console.error("usage: node apps/site/scripts/pictures.ts render [--all] | check");
+  console.error("usage: node apps/site/scripts/pictures.ts render [--all [blocks | rows | embeds | links]] | check");
   process.exit(2);
 }

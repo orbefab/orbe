@@ -30,6 +30,7 @@ import {
 
 import worker from "../redirect.js";
 import { alsoNeeds, BLOCK_GROUPS, BLOCK_NOTES, boardName, CHOSEN_BLOCKS, sameBlock, shortTitle, wiresText } from "../src/blocks";
+import { embedLine } from "../src/embed";
 import { blockLicenseSummary } from "../src/format";
 import { WHAT_IT_CHECKS } from "../src/llms";
 import { PART_SECTIONS } from "../src/sections";
@@ -578,9 +579,9 @@ function setHidden(page: Page, hidden: boolean): Promise<void> {
 test("a Block's picture covers it while it loads, and a file that never comes ends in the picture", async ({ browser, host }) => {
   const context = await browser.newContext({ viewport: VIEW });
   let answer = () => {};
-  const index = new Promise<void>((done) => (answer = done));
-  await context.route("**/orbe/r/index.json", async (route) => {
-    await index;
+  const pack = new Promise<void>((done) => (answer = done));
+  await context.route("**/assets/nano-button-led-*.txt", async (route) => {
+    await pack;
     await route.continue();
   });
   await context.route("**/orbe-wasm/orbe_wasm_bg.wasm", () => {});
@@ -637,13 +638,14 @@ test("a Block's picture covers it while it loads, and a file that never comes en
 });
 
 test("a Block goes back to its picture when it does not load", async ({ browser, host }) => {
-  for (const missing of ["**/assets/live-*.js", "**/orbe-wasm/**"]) {
+  // The 3D view's own chunk, whose name ends in an eight-letter hash, and not live-circuit's.
+  for (const missing of [/\/assets\/live-[\w-]{8}\.js$/, "**/orbe-wasm/**"]) {
     const context = await browser.newContext();
     await context.route(missing, (route) => route.abort());
     const page = await context.newPage();
     await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
     const player = page.getByTestId("live-circuit");
-    await expect(player, missing).toHaveAttribute("data-player", "failed", { timeout: 30_000 });
+    await expect(player, String(missing)).toHaveAttribute("data-player", "failed", { timeout: 30_000 });
     await expect(player.getByRole("img")).toBeVisible();
     await expect(player).toContainText("The circuit did not load, so this is a picture.");
     await expect(page.locator("h1")).toBeVisible();
@@ -1977,6 +1979,7 @@ test("a Block in a frame goes full screen where the frame may, and else links to
     await page.evaluate((html) => {
       document.body.innerHTML = html;
     }, `<iframe ${allow} src="${src}" style="border:0;width:100%;height:420px"></iframe>`);
+    await frame.getByRole("button", { name: "Play the circuit" }).tap();
     const full = frame.getByTestId("full");
     await expect(full).toBeVisible({ timeout: 60_000 });
     if (allow === "") {
@@ -2227,14 +2230,17 @@ test("the circuit stays on orbe's dark ground in both themes, on a Block, a part
   expect(await stageHex(page)).toBe("111216");
 
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/embed/`);
+  await page.getByRole("button", { name: "Play the circuit" }).click();
   await ready("@btn1");
   expect(await stageHex(page)).toBe("111216");
   await context.close();
 });
 
-test("the embed route is the player alone and does not overflow at 320px", async ({ browser, host }) => {
+test("an embed is a picture until a press, then the circuit, and does not overflow at 320px", async ({ browser, host }) => {
   const context = await browser.newContext({ viewport: { width: 320, height: 640 } });
   const page = await context.newPage();
+  const urls: string[] = [];
+  page.on("request", (request) => urls.push(new URL(request.url()).pathname));
   const response = await page.goto(`${host.base}/orbe/blocks/nano-button-led/embed/`);
   expect(response?.ok()).toBe(true);
   const headers = response?.headers() ?? {};
@@ -2243,12 +2249,43 @@ test("the embed route is the player alone and does not overflow at 320px", async
   expect(await page.locator('meta[name="robots"]').getAttribute("content")).toBe("noindex");
   await expect(page.locator("header")).toHaveCount(0);
   await expect(page.locator("footer")).toHaveCount(0);
-  await expect(page.getByTestId("block-embed")).toBeVisible();
+  await expect(page.getByTestId("block-embed").getByRole("img")).toBeVisible();
+  await expect(page.getByTestId("embed-strip")).toHaveAttribute("href", "/orbe/blocks/nano-button-led/");
+  await page.waitForLoadState("networkidle");
+  expect(urls.filter((path) => /wasm|\.txt$/.test(path))).toEqual([]);
+  await page.getByRole("button", { name: "Play the circuit" }).click();
   await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@btn1") !== undefined, null, { timeout: 60_000 });
-  await expect(page.getByTestId("block-caption")).toBeVisible();
   await expect(page.getByTestId("hold-to-press")).toBeVisible();
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
   expect(wide).toBe(false);
+  // One file has every part of the circuit, so the registry's Worker runs for none.
+  expect(urls.filter((path) => path.startsWith("/orbe/r/"))).toEqual([]);
+  await context.close();
+});
+
+test("a Block's page gives the line that puts its circuit on any page", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
+  await page.getByRole("button", { name: "Embed" }).click();
+  const box = page.getByRole("dialog", { name: "Put this circuit on your page" });
+  await box.getByRole("button", { name: "Copy" }).click();
+  await expect(box.getByRole("button", { name: "Copied" })).toBeVisible();
+  const line = await page.evaluate(() => navigator.clipboard.readText());
+  expect(line).toBe(embedLine("nano-button-led", "Button and LED on a Nano"));
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  await context.close();
+});
+
+test("the embed of a Block that is not here is one line", async ({ browser, host }) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  // The page stops itself, so it never says it loaded.
+  const response = await page.goto(`${host.base}/orbe/blocks/no-such-block/embed/`, { waitUntil: "commit" });
+  expect(response?.status()).toBe(404);
+  await expect(page.locator("body")).toHaveText("There is no circuit at this address.");
   await context.close();
 });
 
