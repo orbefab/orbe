@@ -303,6 +303,237 @@ fn modules_whose_joined_supply_nothing_feeds_are_a_problem() {
     assert!(problems(&fed).is_empty());
 }
 
+/// A servo on the Nano's D9 and its ground, with `parts` and `wires` for its supply.
+fn servo(parts: &str, wires: &str) -> TempDir {
+    nano(
+        true,
+        &format!(r#", "s": {{ "type": "servo-sg90" }}{parts}"#),
+        &format!(r#"["nano.D9", "s.SIGNAL"], ["s.GND", "nano.GND"], {wires}"#),
+    )
+}
+
+/// A diode wired backwards, a capacitor, a relay's coil and a regulator from its output to its
+/// input pass no supply on. `orbe check` and `orbe test` each say so once.
+#[test]
+fn a_supply_that_a_part_does_not_pass_on_is_a_problem() {
+    let raw = nano(
+        false,
+        r#", "s": { "type": "servo-sg90" }, "jack": { "type": "barrel-jack-dc21", "voltage": 5 }"#,
+        r#"["jack.center", "nano.VCC"], ["jack.sleeve", "nano.GND"], ["nano.D9", "s.SIGNAL"], ["s.GND", "nano.GND"], ["nano.RAW", "s.VCC"]"#,
+    );
+    let scene = raw.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(&scene, text.replace("nano-board", "pro-mini-board")).unwrap();
+    let cases = [
+        (
+            servo(
+                r#", "d": { "type": "diode-1n4007" }"#,
+                r#"["nano.5V", "d.cathode"], ["d.anode", "s.VCC"]"#,
+            ),
+            Some("d"),
+        ),
+        (
+            servo(
+                r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }"#,
+                r#"["nano.5V", "c.a"], ["c.b", "s.VCC"]"#,
+            ),
+            Some("c"),
+        ),
+        (
+            servo(
+                r#", "relay": { "type": "relay-module-1ch" }"#,
+                r#"["nano.5V", "relay.VCC"], ["relay.GND", "nano.GND"], ["nano.D2", "relay.IN"], ["relay.NO", "s.VCC"]"#,
+            ),
+            None,
+        ),
+        (raw, Some("nano")),
+    ];
+    for (dir, by) in cases {
+        let want = match by {
+            Some(by) => format!("`s.VCC` is wired, and `{by}` passes no supply on to it"),
+            None => "`s.VCC` is wired, and no supply reaches that wire".to_string(),
+        };
+        assert_eq!(problems(&dir), [format!("scene.unconnected: {want}")]);
+        let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
+        let said = lint.stdout.matches("warning[scene.unconnected]").count();
+        assert_eq!(said, 1, "{}", lint.stdout);
+        assert!(lint.stdout.contains(&want), "{}", lint.stdout);
+        assert!(
+            lint.stdout.contains("\n1 build problem;"),
+            "{}",
+            lint.stdout
+        );
+    }
+}
+
+/// A supply on the other side of ground is no supply, whatever else is wired to ground.
+#[test]
+fn no_supply_comes_through_ground() {
+    let resistors = bench(
+        r#""v5": { "type": "./supply", "voltage": 5 }, "load": { "type": "resistor-axial", "resistance": "1k" }, "down": { "type": "resistor-axial", "resistance": "1k" }, "u": { "type": "tmp36" }"#,
+        r#"["v5.pos", "load.a"], ["load.b", "v5.neg"], ["u.VS", "down.a"], ["down.b", "v5.neg"], ["u.GND", "v5.neg"]"#,
+        "v5.neg",
+        &[],
+    );
+    let screen = nano(
+        true,
+        r#", "u": { "type": "lcd-st7789-240x240" }, "d": { "type": "diode-1n4007" }"#,
+        r#"["nano.3V3", "d.cathode"], ["d.anode", "u.VCC"], ["u.GND", "nano.GND"], ["u.DIN", "nano.GND"], ["u.CLK", "nano.GND"], ["u.CS", "nano.GND"], ["u.DC", "nano.GND"], ["u.RST", "nano.GND"], ["u.BL", "nano.GND"]"#,
+    );
+    for (dir, want) in [
+        (
+            resistors,
+            "`u.VS` is wired, and no supply reaches that wire",
+        ),
+        (
+            screen,
+            "`u.VCC` is wired, and `d` passes no supply on to it",
+        ),
+    ] {
+        assert_eq!(problems(&dir)[0], format!("scene.unconnected: {want}"));
+    }
+}
+
+/// The part that stops a supply is named, not one that only sits on the same wire with a gate or
+/// a contact, though its name comes first. Of two that stop it, neither is.
+#[test]
+fn only_the_one_part_that_stops_a_supply_is_named() {
+    let relay = (
+        r#""a": { "type": "relay-module-1ch" }"#,
+        r#"["v5.pos", "a.VCC"], ["v5.neg", "a.GND"], ["v5.neg", "a.IN"], ["u.VS", "a.COM"], ["a.NO", "v5.neg"]"#,
+    );
+    let gate = (
+        r#""a": { "type": "nmos-irf520-to220" }, "up": { "type": "resistor-axial", "resistance": "10k" }"#,
+        r#"["u.VS", "a.gate"], ["v5.pos", "up.a"], ["up.b", "a.drain"], ["a.source", "v5.neg"]"#,
+    );
+    let capacitor = (
+        r#""a": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }"#,
+        r#"["v5.pos", "a.a"], ["a.b", "u.VS"]"#,
+    );
+    for ((parts, wires), want) in [
+        (relay, "`d` passes no supply on to it"),
+        (gate, "`d` passes no supply on to it"),
+        (capacitor, "no supply reaches that wire"),
+    ] {
+        let dir = bench(
+            &format!(
+                r#""v5": {{ "type": "./supply", "voltage": 5 }}, {parts}, "d": {{ "type": "diode-1n4007" }}, "u": {{ "type": "tmp36" }}"#
+            ),
+            &format!(
+                r#"["v5.pos", "d.cathode"], ["d.anode", "u.VS"], ["u.GND", "v5.neg"], {wires}"#
+            ),
+            "v5.neg",
+            &[],
+        );
+        let want = format!("scene.unconnected: `u.VS` is wired, and {want}");
+        assert_eq!(problems(&dir)[0], want, "{parts}");
+    }
+}
+
+/// A transistor with its base tied to its own collector leads nowhere, so a capacitor on that wire
+/// is no charge pump.
+#[test]
+fn a_transistor_tied_to_itself_makes_no_charge_pump() {
+    let dir = bench(
+        r#""v5": { "type": "./supply", "voltage": 5 }, "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }, "q": { "type": "npn-2n2222-to92" }, "u": { "type": "tmp36" }"#,
+        r#"["v5.pos", "c.a"], ["c.b", "u.VS"], ["q.base", "u.VS"], ["q.collector", "u.VS"], ["q.emitter", "v5.neg"], ["u.GND", "v5.neg"]"#,
+        "v5.neg",
+        &[],
+    );
+    let want = "scene.unconnected: `u.VS` is wired, and `c` passes no supply on to it";
+    assert_eq!(problems(&dir)[0], want);
+}
+
+/// A supply that a contact may still switch on is no problem in a test that ends before it does,
+/// nor is one that comes in a way orbe does not follow, as through a charge pump or back through
+/// a regulator's diode.
+#[test]
+fn a_supply_that_may_still_come_is_no_problem() {
+    let cases: Cases = vec![
+        (
+            "a relay the test never closes",
+            servo(
+                r#", "relay": { "type": "relay-module-1ch" }"#,
+                r#"["nano.5V", "relay.VCC"], ["relay.GND", "nano.GND"], ["relay.IN", "nano.GND"], ["nano.5V", "relay.COM"], ["relay.NO", "s.VCC"]"#,
+            ),
+        ),
+        (
+            "a slide switch that is off",
+            servo(
+                r#", "k": { "type": "slide-switch-ss12d00" }"#,
+                r#"["nano.5V", "k.3"], ["k.2", "s.VCC"]"#,
+            ),
+        ),
+        (
+            "a charge pump on a pin",
+            servo(
+                r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "1u" }, "d": { "type": "diode-1n4007" }, "e": { "type": "diode-1n4007" }"#,
+                r#"["nano.D3", "c.a"], ["c.b", "d.cathode"], ["d.anode", "nano.GND"], ["c.b", "e.anode"], ["e.cathode", "s.VCC"]"#,
+            ),
+        ),
+        ("a Nano's VIN on USB", servo("", r#"["nano.VIN", "s.VCC"]"#)),
+        // No supply comes this way, but the wiring reads as a charge pump's.
+        (
+            "a capacitor before a transistor that switches",
+            servo(
+                r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }, "q": { "type": "pmos-irf9540n-to220" }"#,
+                r#"["nano.5V", "c.a"], ["c.b", "q.source"], ["q.drain", "s.VCC"], ["nano.D3", "q.gate"]"#,
+            ),
+        ),
+    ];
+    for (what, dir) in cases {
+        assert_eq!(problems(&dir), [""; 0], "{what}");
+    }
+}
+
+/// A charge pump feeds a part through anything that rectifies, not only a diode.
+#[test]
+fn a_charge_pump_on_any_rectifier_is_a_supply() {
+    let pulse = r#"{ "format": 1, "pins": { "pos": [1], "neg": [2] }, "model": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" }, "voltage": { "kind": "pulse", "initial": { "value": 0, "unit": "V", "source": "user" }, "pulsed": { "value": 5, "unit": "V", "source": "user" }, "delay_ps": 100000000, "width_ps": 200000000, "period_ps": 400000000 } } }"#;
+    for (rectifier, wires) in [
+        (
+            "pnp-2n3906-to92",
+            r#"["c.b", "q.emitter"], ["q.base", "q.collector"], ["q.collector", "u.VS"]"#,
+        ),
+        (
+            "npn-2n2222-to92",
+            r#"["c.b", "q.collector"], ["q.base", "q.collector"], ["q.emitter", "u.VS"]"#,
+        ),
+        (
+            "pmos-irf9540n-to220",
+            r#"["c.b", "q.drain"], ["q.gate", "q.source"], ["q.source", "u.VS"]"#,
+        ),
+        (
+            "zener-1n4733a",
+            r#"["c.b", "q.anode"], ["q.cathode", "u.VS"]"#,
+        ),
+    ] {
+        let dir = bench(
+            &format!(
+                r#""p1": {{ "type": "./pulse" }}, "r": {{ "type": "resistor-axial", "resistance": "10" }}, "c": {{ "type": "capacitor-ceramic-disc", "capacitance": "10u" }}, "d": {{ "type": "diode-1n4007" }}, "q": {{ "type": "{rectifier}" }}, "cl": {{ "type": "capacitor-ceramic-disc", "capacitance": "1u" }}, "u": {{ "type": "tmp36" }}"#
+            ),
+            &format!(
+                r#"["p1.pos", "r.a"], ["r.b", "c.a"], ["c.b", "d.cathode"], ["d.anode", "p1.neg"], {wires}, ["cl.a", "u.VS"], ["cl.b", "p1.neg"], ["u.GND", "p1.neg"]"#
+            ),
+            "p1.neg",
+            &[("pulse", pulse)],
+        );
+        let test = "open\nstep 20ms\nexpect @u.VS > 3V\n";
+        fs::write(dir.path().join("tests/a.test"), test).unwrap();
+        assert_eq!(problems(&dir), [""; 0], "{rectifier}");
+    }
+    // One that pumps below ground, with the part's plus side on ground through a resistor.
+    let below = bench(
+        r#""p1": { "type": "./pulse" }, "r": { "type": "resistor-axial", "resistance": "10" }, "c": { "type": "capacitor-ceramic-disc", "capacitance": "10u" }, "d": { "type": "diode-1n4007" }, "e": { "type": "diode-1n4007" }, "f": { "type": "resistor-axial", "resistance": "10" }, "cl": { "type": "capacitor-ceramic-disc", "capacitance": "1u" }, "u": { "type": "tmp36" }"#,
+        r#"["p1.pos", "r.a"], ["r.b", "c.a"], ["c.b", "d.anode"], ["d.cathode", "p1.neg"], ["c.b", "e.cathode"], ["e.anode", "u.GND"], ["p1.neg", "f.a"], ["f.b", "u.VS"], ["cl.a", "u.VS"], ["cl.b", "u.GND"]"#,
+        "p1.neg",
+        &[("pulse", pulse)],
+    );
+    let test = "open\nstep 20ms\nexpect @u.GND < -3V\n";
+    fs::write(below.path().join("tests/a.test"), test).unwrap();
+    assert_eq!(problems(&below), [""; 0]);
+}
+
 /// What orbe reads from the wiring alone may be wrong, so it fails no test. `orbe check` warns
 /// and counts no build problem, and the verdict states it.
 #[test]
