@@ -222,7 +222,7 @@ export function dress(root: Object3D, look: Look, room: Texture | null, relief: 
     if (object instanceof Mesh) {
       object.castShadow = true;
       object.receiveShadow = true;
-      if (object.visible) object.layers.enable(RELIEF_LAYER);
+      if (object.visible && object.userData.lookHeld !== true) object.layers.enable(RELIEF_LAYER);
       const edged = has("edges") && object.userData.lookSmooth !== true;
       // A wire that is drawn anew brings a geometry this has not seen.
       if (object.userData.orbeWorn !== object.geometry) object.userData.orbeSharp = object.geometry;

@@ -52,6 +52,13 @@ export function handChoice(): HandChoice {
 
 function choose(next: Partial<HandChoice>): void {
   current = { ...handChoice(), ...next };
+  // What the address asked for would win over this pick after a reload.
+  const page = new URL(window.location.href);
+  if (page.searchParams.has("hand") || page.searchParams.has("tone")) {
+    page.searchParams.delete("hand");
+    page.searchParams.delete("tone");
+    window.history.replaceState(window.history.state, "", page);
+  }
   try {
     window.localStorage.setItem(KEY, current.own ? `${current.id} ${current.tone}` : current.id);
   } catch {
@@ -76,7 +83,7 @@ export function useHandChoice(): HandChoice {
   }, handChoice);
 }
 
-const LOAD: Readonly<Record<Exclude<HandId, "wood">, () => Promise<(tone: string) => Group>>> = {
+const LOAD: Readonly<Record<Exclude<HandId, "wood">, () => Promise<(tone: string) => Group | Promise<Group>>>> = {
   robot: () => import("./hand-robot").then(({ robotHand }) => robotHand),
   skin: () => import("./hand-skin").then(({ skinHand }) => skinHand),
   glove: () => import("./hand-glove").then(({ gloveHand }) => gloveHand),
@@ -84,26 +91,29 @@ const LOAD: Readonly<Record<Exclude<HandId, "wood">, () => Promise<(tone: string
 const made = new Map<string, Group>();
 const nameOf = ({ id, tone }: HandChoice) => (id === "skin" ? `${id} ${tone}` : id);
 
-function keep(name: string, make: () => Group): Group {
-  const ready = made.get(name) ?? smooth(make());
+function keep(name: string, hand: Group): Group {
+  const ready = made.get(name) ?? smooth(hand);
   made.set(name, ready);
   return ready;
 }
+const wooden = () => made.get("wood") ?? keep("wood", woodHand());
 
 /** The hand to wear, or null before the first one is here. While another loads the last one stays. */
 export function useHandModel(): Group | null {
   const choice = useHandChoice();
   const { id, tone } = choice;
   const name = nameOf(choice);
-  const [model, setModel] = useState<Group | null>(() => (id === "wood" ? keep(name, woodHand) : (made.get(name) ?? null)));
+  const [model, setModel] = useState<Group | null>(() => (id === "wood" ? wooden() : (made.get(name) ?? null)));
   useEffect(() => {
-    const ready = id === "wood" ? keep(name, woodHand) : made.get(name);
-    if (ready !== undefined || id === "wood") return setModel(ready ?? null);
+    if (id === "wood") return setModel(wooden());
+    const ready = made.get(name);
+    if (ready !== undefined) return setModel(ready);
     let here = true;
     LOAD[id]()
-      .then((make) => keep(name, () => make(TONES[tone] as string)))
+      .then((make) => make(TONES[tone] as string))
+      .then((hand) => keep(name, hand))
       // Offline, or after a newer page took the file's place, the wooden one is still there.
-      .catch(() => keep("wood", woodHand))
+      .catch(wooden)
       .then((next) => {
         if (here) setModel(next);
       });

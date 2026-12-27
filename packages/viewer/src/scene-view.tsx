@@ -480,6 +480,15 @@ export function SceneView({
 
   // The hand comes in the style a person picked, alone when only that changes.
   const model = useHandModel();
+  /** Where the things over the sensors stood when their shadow was last drawn. */
+  const thrown = useRef(Number.NaN);
+  useFrame(() => {
+    if (!look.traits.has("light")) return;
+    const now = room.reaches.reduce((sum, { prop: { position: p, quaternion: q } }) => sum * 3 + p.x + 1.7 * p.y + 2.3 * p.z + 90 * (q.x + 1.7 * q.y + 2.3 * q.z), 0);
+    if (Math.abs(now - thrown.current) < 0.02) return;
+    thrown.current = now;
+    gl.shadowMap.needsUpdate = true;
+  }, 0.55);
   useLayoutEffect(() => {
     if (model === null) return;
     const glows = new Set<MeshStandardMaterial>();
@@ -490,7 +499,7 @@ export function SceneView({
       dress(prop, look, light, relief, glows, 1);
       if (look.traits.has("light")) relight(prop, light, on.roomLight * shared.uDay.value);
     }
-    relief.changed();
+    thrown.current = Number.NaN;
     // The other looks and rooms reach the hand through the effects over this one.
   }, [built, model, relief, story]);
 

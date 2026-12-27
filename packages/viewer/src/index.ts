@@ -1,6 +1,5 @@
 export type { Guide } from "./guide/guide";
 export type { CameraMode } from "./camera-frame";
-export { HANDS, setHand, setTone } from "./hands";
 export { type Background, BACKGROUNDS, background, setBackground, useBackground } from "./backgrounds";
 export { setTableWay, TABLES, type TableWay, useTableWay } from "./below";
 export { DRAWN, type Look, type LookId, look, setLook, type Theme, useLook } from "./look";

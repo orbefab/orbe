@@ -1,6 +1,6 @@
 // A robot's hand: machined shells over dark joints, with one orange ring at the wrist.
 
-import { type BufferGeometry, CapsuleGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Quaternion, Vector3 } from "three";
+import { type BufferGeometry, CapsuleGeometry, CylinderGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Vector3 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { finished } from "./dress";
 import { FINGERS, WRIST } from "./hand-pose";
@@ -39,18 +39,18 @@ export function robotHand(): Group {
       const long = way.length();
       way.normalize();
       const side = new Vector3(0, 1, 0).cross(way).normalize();
-      const turn = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), way);
+      const turn = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(side, way.clone().cross(side), way));
       const across = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), side);
       const last = k + 2 === points.length;
       // The hinge, with a cap at each end of its pin.
-      put(pin(radius * 0.74, radius * 1.62), steel, from, across);
-      put(pin(radius * 0.4, radius * 1.92), shell, from, across);
+      put(pin(radius * 0.66, radius * 1.66), steel, from, across);
+      put(pin(radius * 0.34, radius * 1.94), shell, from, across);
       // A dark bone from hinge to hinge, and the shell over it.
       put(box(radius * 1.05, radius * 1.05, long, 0.8), steel, from.clone().addScaledVector(way, long / 2), turn);
-      const [open, end] = [radius * 0.86, last ? radius * 0.75 : radius * 0.86];
+      const [open, end] = [radius * 0.56, last ? radius * 0.62 : radius * 0.56];
       const cover = long - open - end;
       const slim = 1 - k * 0.07;
-      put(box(radius * 1.9 * slim, radius * 1.75 * slim, cover, 1.05), shell, from.clone().addScaledVector(way, open + cover / 2).add(at(0, 0.25, 0)), turn);
+      put(box(radius * 1.9 * slim, radius * 1.78 * slim, cover, 1.3), shell, from.clone().addScaledVector(way, open + cover / 2).add(at(0, 0.25, 0)), turn);
       if (last) put(new CapsuleGeometry(radius * 0.8 * slim, radius * 0.7, 6, 16), rubber, to.clone().addScaledVector(way, -radius * 1.02), turn.clone().multiply(flat));
     }
   }

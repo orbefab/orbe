@@ -100,13 +100,15 @@ export function propOf(kind: Prop): Group {
   return smooth(MAKE[kind]());
 }
 
-/** Its round pieces have no sharp edge to look for. */
+/** Its round pieces have no sharp edge to look for. Held high over the bench it throws a shadow, but
+ * it does not lie on anything, so it stays out of the relief. */
 export function smooth(whole: Group): Group {
   whole.traverse((each) => {
     if (!(each instanceof Mesh)) return;
     each.castShadow = true;
     each.receiveShadow = true;
     each.userData.lookSmooth = true;
+    each.userData.lookHeld = true;
   });
   return whole;
 }

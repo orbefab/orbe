@@ -3,11 +3,11 @@
 import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshStandardMaterial, Vector3 } from "three";
 import { finished } from "./dress";
 import { FINGERS } from "./hand-pose";
-import { bone, melt, type Shape, skin, slab } from "./hand-shape";
+import { bone, boxed, grown, melt, type Shape, skin, slab } from "./hand-shape";
 
 const v = (x: number, y: number, z: number) => new Vector3(x, y, z);
-const FULL = [1, 0.93, 1.0, 0.86, 0.9, 0.76] as const;
-const THUMB = [1.12, 0.92, 0.98, 0.78] as const;
+const FULL = [1, 0.95, 0.97, 0.88, 0.89, 0.77] as const;
+const THUMB = [1.12, 0.96, 0.98, 0.8] as const;
 
 interface Joint {
   readonly at: Vector3;
@@ -44,7 +44,7 @@ function fingerOf(k: number): Shape {
   }
   return (x, y, z) => {
     let d = 1e3;
-    for (const each of bones) d = melt(d, each(x, y, z), 0.7);
+    for (const each of bones) d = melt(d, each(x, y, z), 0.4);
     return d;
   };
 }
@@ -61,32 +61,32 @@ function handOf(): Shape {
   const knuckles = FINGERS.slice(0, 4).map(({ at }) => bone(v((at[0] as Vector3).x * 0.96, 5.3, -8.7), v((at[0] as Vector3).x * 0.93, 4.9, -5), 2.35, 1.6));
   const heel = [bone(v(-6, 3.6, 13), v(-11.4, 3.6, 5.5), 3.2, 3.3), bone(v(7, 3.7, 13.5), v(9.6, 3.7, -4), 3.3, 3.1), slab([0, 3.9, 3], [9, 3.1, 11], 2.4)];
   const wrist = [bone(v(-3.7, 4.6, 15), v(-3.9, 4.6, 32), 3.5, 3.9), bone(v(3.7, 4.6, 15), v(3.9, 4.6, 32), 3.5, 3.9)];
+  const web = bone(v(-13.5, 3.7, 4.5), v(-10, 4.0, -2), 1.8, 1.8);
   const palm: Shape = (x, y, z) => {
     let d = 1e3;
     for (const each of back) d = melt(d, each(x, y, z), 1.6);
     for (const each of heel) d = melt(d, each(x, y, z), 3.4);
     for (const each of wrist) d = melt(d, each(x, y, z), 4);
     for (const each of knuckles) d = melt(d, each(x, y, z), 1.8);
-    return d;
+    // The web of the thumb.
+    return melt(d, web(x, y, z), 4);
   };
-  // The web of the thumb.
-  const web = bone(v(-13.5, 3.7, 4.5), v(-10, 4.0, -2), 1.8, 1.8);
+  const smooth = grown(boxed(palm, [-16, -0.5, -13], [15, 9, 37], 4.5), FINGERS.map(({ at, radius }, k) => ({ shape: fingers[k] as Shape, k: k === 4 ? 4 : 2.6, from: at[0] as Vector3, to: at.at(-1) as Vector3, radius: radius * 1.35 })), 0.5);
   return (x, y, z) => {
-    const hand = palm(x, y, z);
-    let d = hand;
-    for (const [k, each] of fingers.entries()) {
-      const own = each(x, y, z);
-      if (own > 9) continue;
-      d = melt(d, melt(own, k === 4 ? melt(hand, web(x, y, z), 4) : hand, k === 4 ? 4 : 2.6), 0.5);
-    }
-    for (const { at, way, radius } of joints) {
-      const [px, py, pz] = [x - at.x, y - at.y, z - at.z];
-      if (Math.abs(px) > 5 || Math.abs(pz) > 5 || py < 0) continue;
+    let d = smooth(x, y, z);
+    for (let n = 0; n < joints.length; n += 1) {
+      const { at, way, radius } = joints[n] as Joint;
+      const px = x - at.x;
+      const py = y - at.y;
+      const pz = z - at.z;
+      if (Math.abs(px) > 6 || Math.abs(pz) > 6 || py < 0) continue;
       const along = px * way.x + py * way.y + pz * way.z;
-      const off = Math.hypot(px - along * way.x, pz - along * way.z);
+      const [ox, oz] = [px - along * way.x, pz - along * way.z];
+      const off = Math.sqrt(ox * ox + oz * oz);
+      if (off > radius || Math.abs(along) > 4.5) continue;
       const over = Math.max(0, 1 - (off / radius) ** 2) * Math.min(1, py / radius);
       const line = (to: number, wide: number) => Math.exp(-(((along - to) / wide) ** 2));
-      d += over * (0.17 * line(0, 0.3) + 0.11 * line(-0.95, 0.28) + 0.11 * line(0.95, 0.28)) - 0.16 * over * line(0, 1.7);
+      d += over * (0.17 * line(0, 0.3) + 0.11 * line(-0.95, 0.28) + 0.11 * line(0.95, 0.28)) - 0.1 * over * line(0, 1.7);
     }
     return d;
   };
@@ -108,16 +108,16 @@ function nails(): BufferGeometry {
         const [s, t] = [(2 * a) / n - 1, (2 * b) / n - 1];
         // A square made round at its corners.
         const [u, w] = [s * Math.sqrt(1 - 0.42 * t * t), t * Math.sqrt(1 - 0.42 * s * s)];
-        const turn = u * 0.98;
+        const turn = u * 0.84;
         const edge = Math.max(Math.abs(s), Math.abs(t));
-        const lift = radius * (0.985 + 0.05 * (1 - edge ** 6));
-        const along = radius * (0.05 + 0.92 * w);
+        const lift = radius * (0.97 + 0.05 * (1 - edge ** 4));
+        const along = radius * (0.02 + 0.8 * w);
         const drop = Math.max(0, along / radius - 0.35) ** 2 * 0.3 * radius;
         const out = side.clone().multiplyScalar(Math.sin(turn)).addScaledVector(up, Math.cos(turn));
         const point = at.clone().addScaledVector(out, lift).addScaledVector(way, along).addScaledVector(up, -drop);
         points.push(...point.toArray());
         normals.push(...out.addScaledVector(way, 0.22 * w).normalize().toArray());
-        white.push(w > 0.8 ? 1 : 0);
+        white.push(Math.max(0, (w - 0.62) / 0.38));
         if (a < n && b < n) {
           const k = start + a * (n + 1) + b;
           faces.push(k, k + 1, k + n + 1, k + 1, k + n + 2, k + n + 1);
@@ -159,7 +159,7 @@ function tint(shape: BufferGeometry, tone: Color): void {
     let fold = 0;
     for (const { at: j, way, radius } of joints) {
       const along = (p.x - j.x) * way.x + (p.y - j.y) * way.y + (p.z - j.z) * way.z;
-      if (up > 0.3 && Math.hypot(p.x - j.x, p.z - j.z) < radius * 1.2) fold += Math.exp(-((along / 0.32) ** 2)) * up;
+      if (up > 0.3 && (p.x - j.x) ** 2 + (p.z - j.z) ** 2 < (radius * 1.2) ** 2) fold += Math.exp(-((along / 0.32) ** 2)) * up;
     }
     colour.lerp(deep, Math.min(0.5, 0.45 * fold));
     colours.set([colour.r, colour.g, colour.b], 3 * k);
@@ -167,38 +167,53 @@ function tint(shape: BufferGeometry, tone: Color): void {
   shape.setAttribute("color", new BufferAttribute(colours, 3));
 }
 
-let shapes: { readonly hand: BufferGeometry; readonly nails: BufferGeometry; readonly sleeve: BufferGeometry; readonly cuff: BufferGeometry } | undefined;
 
-/** The sleeve: soft cloth that ends in a turned-up cuff, so the arm has a way to stop. */
-function sleeves(): { sleeve: BufferGeometry; cuff: BufferGeometry } {
-  const tube = (from: number, to: number, x: number, y: number): Shape => slab([0, 4.6, (from + to) / 2], [x, y, (to - from) / 2], Math.min(x, y, (to - from) / 2) * 0.98);
-  const body = tube(23, 36.5, 9.1, 6.2);
-  const turned = tube(20.4, 26.6, 9.9, 6.7);
-  const inside = slab([0, 4.6, 19], [8.1, 4.9, 3.4], 3.3);
+/** The sleeve of a jumper with its ribbed cuff, so the arm has a way to stop. */
+async function sleeves(): Promise<{ sleeve: BufferGeometry; cuff: BufferGeometry }> {
+  const tube = (wide: number, tall: number, middle: number, half: number, round: number): Shape => (x, y, z) => {
+    const across = (Math.sqrt((x / wide) ** 2 + ((y - 4.6) / tall) ** 2) - 1) * tall;
+    return -melt(-across, half - Math.abs(z - middle), round);
+  };
+  const body = tube(9.7, 6.5, 30.6, 5.4, 1.8);
+  const ribbed = tube(9.1, 5.9, 24, 3.4, 1.6);
+  const inside = slab([0, 4.6, 19.4], [8, 4.7, 3], 2.8);
   return {
-    sleeve: skin((x, y, z) => body(x, y, z) + 0.13 * Math.sin(z * 1.5 + 0.35 * x) * Math.min(1, Math.max(0, (z - 26) / 3)), [-12, -4, 21], [12, 13, 39], 0.6),
-    cuff: skin((x, y, z) => -melt(-turned(x, y, z), inside(x, y, z), 0.6), [-12, -4, 18], [12, 13, 28], 0.6),
+    sleeve: await skin(body, [-12, -4, 23], [12, 13, 38], 0.6),
+    cuff: await skin(
+      (x, y, z) => {
+        // Ribs run along the arm, evenly around it.
+        const around = Math.atan2((y - 4.6) * 1.5, x);
+        return -melt(-(ribbed(x, y, z) + 0.13 * Math.cos(around * 44)), inside(x, y, z), 0.6);
+      },
+      [-12, -4, 19],
+      [12, 13, 29],
+      0.4
+    ),
   };
 }
 
-export function skinHand(tone: string): Group {
-  shapes ??= { hand: skin(handOf(), [-33, -6, -43], [18, 11, 25], 0.5), nails: nails(), ...sleeves() };
+/** The shapes every tone shares. */
+export const handShapes = async () => ({ hand: await skin(handOf(), [-33, -6, -43], [18, 11, 25], 0.6), nails: nails(), ...(await sleeves()) });
+let ready: ReturnType<typeof handShapes> | undefined;
+
+export async function skinHand(tone: string): Promise<Group> {
+  const shapes = await (ready ??= handShapes());
   const hand = shapes.hand.clone();
   const own = new Color(tone);
   tint(hand, own);
   const nail = shapes.nails.clone();
   const white = nail.getAttribute("white");
-  const plate = own.clone().lerp(new Color("#f3c3b4"), 0.45);
-  const rim = own.clone().lerp(new Color("#f6e8de"), 0.75);
+  const plate = own.clone().lerp(new Color("#eeb3a2"), 0.24);
+  const rim = own.clone().lerp(new Color("#f3ddcf"), 0.34);
   const colours = new Float32Array(white.count * 3);
-  for (let k = 0; k < white.count; k += 1) (white.getX(k) > 0 ? rim : plate).toArray(colours, 3 * k);
+  for (let k = 0; k < white.count; k += 1) plate.clone().lerp(rim, white.getX(k)).toArray(colours, 3 * k);
   nail.setAttribute("color", new BufferAttribute(colours, 3));
 
   const whole = new Group();
-  whole.add(new Mesh(hand, finished(new MeshStandardMaterial({ vertexColors: true, roughness: 0.58 }), { rough: 0.58, room: 0.9 })));
-  whole.add(new Mesh(nail, finished(new MeshStandardMaterial({ vertexColors: true, roughness: 0.32 }), { rough: 0.32 })));
-  const cloth = finished(new MeshStandardMaterial({ color: "#5d7896", roughness: 0.92 }), { rough: 0.92 });
-  const turned = finished(new MeshStandardMaterial({ color: "#87a0b9", roughness: 0.92 }), { rough: 0.92 });
+  whole.add(new Mesh(hand, finished(new MeshStandardMaterial({ vertexColors: true, roughness: 0.58 }), { rough: 0.64, room: 0.6 })));
+  whole.add(new Mesh(nail, finished(new MeshStandardMaterial({ vertexColors: true, roughness: 0.32 }), { rough: 0.4, room: 0.5 })));
+  const cloth = finished(new MeshStandardMaterial({ color: "#5d7896", roughness: 0.92 }), { rough: 0.92, room: 0.6 });
+  const turned = finished(new MeshStandardMaterial({ color: "#87a0b9", roughness: 0.92 }), { rough: 0.92, room: 0.6 });
   whole.add(new Mesh(shapes.sleeve, cloth), new Mesh(shapes.cuff, turned));
   return whole;
 }
