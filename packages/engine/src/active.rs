@@ -2012,10 +2012,8 @@ impl Actives {
     pub(crate) fn cards(&self, circuit: &Circuit) -> Vec<(Name, crate::device::sd_card::Disk)> {
         (circuit.actives.iter().zip(&self.committed))
             .filter_map(|(chip, core)| {
-                Some((
-                    name(circuit, chip),
-                    crate::device::sd_card::disk(core)?.clone(),
-                ))
+                let disk = crate::device::sd_card::disk(core)?;
+                Some((name(circuit, chip), disk.clone()))
             })
             .collect()
     }
