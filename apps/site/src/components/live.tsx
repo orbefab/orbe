@@ -2,6 +2,7 @@
 // one never loads three.js.
 import { fetchBytes, type Get, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
 import { useEffect, useRef, useState } from "react";
+import { at } from "../paths";
 import { useHidden } from "./use-hidden";
 
 /** The canvas's live state, for the site's own browser checks, as the viewer page does. */
@@ -85,7 +86,7 @@ export function BlockView({
       opened.close();
     };
   }, [id, registry, wasm]);
-  return source === null ? null : <Viewer onCreated={expose} onSceneBuilt={() => setDrawn(true)} pageScroll source={source} />;
+  return source === null ? null : <Viewer onCreated={expose} onSceneBuilt={() => setDrawn(true)} page={at.block(id)} pageScroll source={source} />;
 }
 
 /** A source that shows one scene and runs nothing. */

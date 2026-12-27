@@ -3,3 +3,5 @@ scene.unknown_ref parts/button.jsonc:25:46 | this part has no reading named `on`
 scene.unknown_ref parts/lamp.jsonc:42:38 | this part has no reading named `brightnes` | did you mean `brightness`? its readings are on and brightness
 scene.unknown_ref parts/lamp.jsonc:43:38 | this part has no param named `colour` | did you mean `color`? its only param is color
 scene.unknown_ref parts/lamp.jsonc:44:99 | this part has no param named `size` | its only param is color
+scene.syntax parts/lamp.jsonc:45:78 | a diffuse entry needs a `node` and a `spread` above 0 | write how far light runs along the milky body in mm, such as { "node": "band", "spread": 6 }
+scene.syntax parts/lamp.jsonc:45:83 | a diffuse entry needs a `node` and a `spread` above 0 | write how far light runs along the milky body in mm, such as { "node": "band", "spread": 6 }

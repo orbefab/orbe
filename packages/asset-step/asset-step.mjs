@@ -50,6 +50,7 @@ function readPart(partsDir, id) {
       ...(view.glow ?? []).map((e) => e.node),
       ...(view.tint ?? []).map((e) => e.node),
       ...(view.screen ?? []).map((e) => e.node),
+      ...(view.diffuse ?? []).map((e) => e.node),
       ...(view.recolour ?? []).flatMap((e) => e.nodes),
     ],
     // A joint may name a child's node, as `sw/plunger`, which the child's own GLB keeps.

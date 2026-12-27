@@ -214,8 +214,8 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 - Two scenes in one project keep separate sessions.
 
 ## Checking (Nov 4 2026)
-Type checking, linting and runtime diagnostics are separate.
-- `orbe check` type-checks: do the files describe a valid circuit? Every finding is an error. `orbe open` runs it first.
+Checking a scene and running it are separate.
+- `orbe check` reads the files: do they describe a valid circuit? `orbe open` runs it first.
 - `orbe check` prints each error, then each warning, such as a part with no position or an unconnected pin. Only an error fails it. It includes the engine's static checks, such as a floating net.
 - A part lists the pins its design leaves open in `open`, such as `"open": ["AREF"]` on a board. `net.floating` is left out for the net of one of those pins while no scene wire reaches it and every other pin on the net, other than a hole, belongs to that part or a part inside it. A hole that only seats that pin, with nothing else in its strip, does not reach the net. A scene wire, another part's pin, or a wire to a hole on the net still warns. The netlist lists those nets in its own `open`, so a run of the netlist alone leaves them out too.
 - A part that holds both a source and a chip, such as a board, runs with nothing wired to it, so lint does not call it unconnected. The rule reads the engine model kinds, not part names.

@@ -250,7 +250,7 @@ mod tests {
 
     fn named_nodes(part: &Value) -> Vec<&str> {
         let view = &part["view"];
-        let entries = ["glow", "tint", "screen"]
+        let entries = ["glow", "tint", "screen", "diffuse"]
             .iter()
             .filter_map(|key| view[key].as_array())
             .flatten()

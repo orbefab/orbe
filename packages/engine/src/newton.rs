@@ -393,6 +393,8 @@ pub(crate) struct Conditions<'h> {
     pub(crate) chips: &'h [chip::State],
     /// Each active chip's core in force, by active slot.
     pub(crate) cores: &'h [active::Core],
+    /// Whether [`tie`] holds each net near where the last iteration left it.
+    pub(crate) damped: bool,
 }
 
 impl Conditions<'_> {
@@ -447,6 +449,7 @@ impl Conditions<'static> {
         history: History::Start,
         chips: &[],
         cores: &[],
+        damped: false,
     };
 }
 
@@ -613,6 +616,14 @@ fn solve(
     for iteration in 1..=budget {
         let system = solver.reset(layout, conditions.gmin);
         stamp(circuit, system, conditions, &iterate);
+        let tie = if conditions.damped {
+            tie(iteration, budget)
+        } else {
+            0.0
+        };
+        if tie > 0.0 {
+            system.anchor(layout, tie, &iterate.solution);
+        }
         // A linear circuit's systems repeat whenever its sources, contacts, drives, step and
         // held voltages do. With a junction they seldom repeat, and a miss copies the system.
         let solution = solver
@@ -658,7 +669,8 @@ fn solve(
                 junctions,
             },
         );
-        let settled = worst_junction.is_none()
+        let settled = tie == 0.0
+            && worst_junction.is_none()
             && row_ratio > 1.0
             && iteration < budget
             && (circuit.linear
@@ -672,6 +684,7 @@ fn solve(
         spare = before.junctions;
         offender = Some(match worst_junction {
             Some((_, part)) => Offender::Junction(part),
+            None if tie > 0.0 => Offender::Row(worst_row),
             None if row_ratio <= 1.0 => {
                 let moved = match circuit.linear {
                     true => vec![0.0; layout.size()],
@@ -704,6 +717,23 @@ fn solve(
         iterations: budget,
         offender: offender.expect("budget is at least one iteration"),
     }))
+}
+
+/// The conductance that ties each net to where the last iteration left it, on `iteration` of a
+/// damped solve's `budget`: from 1e-2 S down ten decades, then none for the last three tenths.
+///
+/// A law that is flat on both sides of a narrow rise, such as a part's supply current as it
+/// powers on, sends a full step past the rise from either side. Behind an open switch or on an
+/// open input nothing else holds the net, so full steps swing over the rise for ever. Tied, a net
+/// moves the way it would charging a capacitor, in ever longer steps, and comes to rest on it. An
+/// answer counts only once the tie is gone, so it passes the same checks as any other.
+fn tie(iteration: u32, budget: u32) -> f64 {
+    let done = f64::from(iteration - 1) / (0.7 * f64::from(budget));
+    if done < 1.0 {
+        1e-2 * libm::exp10(-10.0 * done)
+    } else {
+        0.0
+    }
 }
 
 /// Tight "stamp unchanged" tolerances for skipping the confirmation solve. Tighter than

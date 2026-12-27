@@ -24,7 +24,7 @@ import type { OrbitControlsImpl } from "./camera-rig";
 import { type Control, controlAt, controlsOf } from "./controls";
 import { DialPacer, shownParam } from "./dial";
 import { CLICK_PX, tiltBy, turnBy } from "./drag";
-import { type DrawnScene, disposeDrawn, drawScene, fromGltf, hitOn, showPrinted, type Tag, tagOf } from "./draw";
+import { type DrawnScene, disposeDrawn, drawScene, fromGltf, type GlowBinding, hitOn, showPrinted, type Tag, tagOf } from "./draw";
 import { bloomsOf, litOnly } from "./glow";
 import { Hand } from "./hand";
 import { PixelBloomEffect, type Shining } from "./pixel-bloom";
@@ -55,10 +55,16 @@ const BLOOM_LAYER = 11;
  * not the frame, so a dim LED blooms in proportion and a highlight never does. */
 const PIXEL_BLOOM_LAYER = 12;
 
-/** Each mesh the scene glows, with its glow material and the layer its bloom reads. */
+/** The LEDs that bloom, which leaves out one behind a milky body that shows its light. */
+function blooming({ glows, diffused }: DrawnScene): GlowBinding[] {
+  const behind = new Set(diffused.flatMap((body) => body.lamps));
+  return glows.filter((glow) => !behind.has(glow.material));
+}
+
+/** Each mesh that blooms, with its glow material and the layer its bloom reads. */
 function glowMeshes(built: DrawnScene): { mesh: Mesh; material: MeshStandardMaterial; layer: number }[] {
   const layers = new Map<MeshStandardMaterial, number>(
-    built.glows.map((glow) => [glow.material, glow.by.kind === "pixel" ? PIXEL_BLOOM_LAYER : BLOOM_LAYER])
+    blooming(built).map((glow) => [glow.material, glow.by.kind === "pixel" ? PIXEL_BLOOM_LAYER : BLOOM_LAYER])
   );
   const meshes: { mesh: Mesh; material: MeshStandardMaterial; layer: number }[] = [];
   built.root.traverse((object) => {
@@ -876,7 +882,7 @@ export function SceneView({
     return found;
   }, [built, selected]);
 
-  const blooms = useMemo(() => bloomsOf(built.glows), [built]);
+  const blooms = useMemo(() => bloomsOf(blooming(built)), [built]);
   return (
     <>
       <StageRoom />
@@ -891,6 +897,9 @@ export function SceneView({
           canvas.style.cursor = probing ? "crosshair" : "";
         }}
       />
+      {built.diffused.map(({ sheet }) => (
+        <primitive key={sheet.uuid} object={sheet} />
+      ))}
       <group name="stage-wires">
         {built.wires.map((wire, index) => (
           <WireMesh key={index} wire={wire} />
