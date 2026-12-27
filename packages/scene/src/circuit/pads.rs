@@ -788,5 +788,13 @@ pub fn solder_list(netlist: &super::Netlist) -> String {
             .map(|m| format!("{}, about {:.0} mm", line(m), mm(m) + 10.0))
             .collect(),
     );
+    section(
+        "Put these wires through from the parts' side, and solder both ends below",
+        (view.wires.iter())
+            .filter(|w| w.kind == "jumper")
+            .filter(|w| boards.iter().any(|b| w.ends.iter().any(|e| e.starts_with(&format!("{b}.")))))
+            .map(|w| w.ends.join(" to "))
+            .collect(),
+    );
     out
 }

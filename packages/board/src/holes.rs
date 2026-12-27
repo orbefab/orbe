@@ -7,6 +7,74 @@ use crate::{Board, Look, P, Pad, Shape, Track};
 
 const PITCH: f64 = 2.54;
 
+/// A solderable breadboard, half size: the holes, names and joins of `breadboard-400`, so a scene
+/// moves onto it by the board's type alone.
+pub fn proto() -> Board {
+    const RAILS: [(&str, f64); 4] = [("W", -24.13), ("X", -21.59), ("Y", 21.59), ("Z", 24.13)];
+    let column = |n: usize| (n as f64 - 15.5) * PITCH;
+    let mut pads = Vec::new();
+    let mut strips = Vec::new();
+    let mut tracks = Vec::new();
+    let mut silk = Vec::new();
+    let mut strip = |holes: Vec<(String, P)>| {
+        let (from, to) = (holes[0].1, holes[holes.len() - 1].1);
+        tracks.push(Track { from, to, width: 1.2, layer: "B.Cu".into(), net: None });
+        strips.push(holes.iter().map(|h| h.0.clone()).collect());
+        pads.extend(holes.into_iter().map(|(name, at)| Pad {
+            print: None,
+            name,
+            at,
+            size: [1.9, 1.9],
+            angle: 0.0,
+            shape: Shape::Round,
+            drill: Some(1.0),
+            layers: vec!["B.Cu".into()],
+            net: None,
+            function: None,
+        }));
+    };
+    for (letters, start) in [("abcde", -13.97), ("fghij", 3.81)] {
+        for n in 1..=30 {
+            let hole = |(k, c): (usize, char)| (format!("{c}{n}"), [column(n), start + k as f64 * PITCH]);
+            strip(letters.chars().enumerate().map(hole).collect());
+        }
+    }
+    for (name, y) in RAILS {
+        let holes = (1..=29).filter(|n| n % 6 != 0);
+        strip(holes.map(|n| (format!("{name}{n}"), [column(n), y])).collect());
+    }
+    for side in ["F", "B"] {
+        for n in (5..=30).step_by(5) {
+            for y in [-16.4, 16.4] {
+                silk.extend(print(&n.to_string(), [column(n), y], 1.0, 0.0, side));
+            }
+        }
+        for (letters, start) in [("abcde", -13.97), ("fghij", 3.81)] {
+            for (k, c) in letters.chars().enumerate() {
+                for x in [-39.0, 39.0] {
+                    silk.extend(print(&c.to_string(), [x, start + k as f64 * PITCH], 1.0, 0.0, side));
+                }
+            }
+        }
+    }
+    let (w, h) = (40.6, 27.0);
+    Board {
+        title: "Solderable breadboard, 30 columns".into(),
+        from: "A half-size solderable breadboard with the holes and joins of `breadboard-400`: columns 1 to 30 of two 5-hole strips, and four rails.".into(),
+        outline: vec![[-w, -h], [w, -h], [w, h], [-w, h]],
+        thickness: 1.6,
+        pads,
+        tracks,
+        vias: Vec::new(),
+        fills: Vec::new(),
+        silk,
+        drills: Vec::new(),
+        prints: Vec::new(),
+        strips,
+        look: Look { body: "#1f4f3a", copper: "#c9a23a" },
+    }
+}
+
 pub fn board(columns: usize, rows: usize, strips: bool) -> Result<Board, String> {
     if !(2..=26).contains(&rows) || !(2..=99).contains(&columns) {
         return Err("a hole board has 2 to 99 columns and 2 to 26 rows, as 30x20".into());

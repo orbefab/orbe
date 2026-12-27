@@ -1,0 +1,19 @@
+# The desk lamp: hand, button, knob, tilt and room light each change it, and nothing is over its limit.
+open lamp-auto.jsonc
+step 700ms
+expect serial contains "colour "
+expect @ring rgb(100,72,0)
+press @mode
+step 120ms
+release @mode
+step 600ms
+expect serial contains "white "
+set light 2000
+step 700ms
+expect serial contains "off, the room is bright"
+set light 60
+step 700ms
+set @tilt.accel_z 0
+step 700ms
+expect serial contains "off, it fell over"
+expect no diagnostics

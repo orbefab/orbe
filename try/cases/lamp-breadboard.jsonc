@@ -1,0 +1,58 @@
+// A desk lamp on a Nano. The ring stands in row j as the lamp's head. The GY-521 hangs off the
+// front edge and feels whether the lamp stands. The knob stands at the front edge and the button
+// in the middle. The HC-SR04 lies on its back beside the board and looks up, for a hand above it.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/lamp.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "ring": { "type": "./own/ring-on-foot" },
+    "hand": { "type": "hc-sr04", "distance": 5 },
+    "tilt": { "type": "gy-521" },
+    "room": { "type": "ldr-5mm" },
+    "r1": { "type": "resistor-axial", "resistance": "2.2k" },
+    "colour": { "type": "potentiometer-wh148", "resistance": "10k", "position": 0.12 },
+    "mode": { "type": "tactile-switch-6mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "ring": { "on": { "GND": "bb.j18" } }, // 5V in j19, DIN in j20
+    "tilt": { "on": { "VCC": "bb.a23" }, "rotate": [0, 0, 180] }, // GND in a22, SCL in a21, SDA in a20
+    "colour": { "on": { "a": "bb.a29" }, "rotate": [0, 0, 180] }, // wiper in a27, b in a25
+    "mode": { "on": { "a": "bb.i24" }, "rotate": [0, 0, 90] }, // a in rows i and f of column 24, b in 22
+    "room": { "on": { "a": "bb.g29" } }, // b in g30
+    "r1": { "on": { "a": "bb.f26" } }, // b in f30
+    "hand": { "at": [-20, -42, 2.2], "rotate": [-90, 0, 180] },
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "light": 60 },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
+    ["bb.j12", "bb.Z11", { "color": "#161616" }], // GND to the back - rail
+    ["bb.W9", "bb.Y9", { "color": "#d12b2b" }], // + rail across
+    ["bb.Z17", "bb.i18", { "color": "#161616" }], // ring.GND
+    ["bb.Y19", "bb.i19", { "color": "#d12b2b" }], // ring.5V
+    ["bb.j7", "bb.i20", { "color": "#2563eb" }], // D6 to ring.DIN
+    ["bb.W23", "bb.b23", { "color": "#d12b2b" }], // tilt.VCC
+    ["bb.X22", "bb.b22", { "color": "#161616" }], // tilt.GND
+    ["bb.b9", "bb.b21", { "color": "#e0c020" }], // A5 to tilt.SCL
+    ["bb.c8", "bb.c20", { "color": "#2b7bd1" }], // A4 to tilt.SDA
+    ["bb.c12", "bb.c25", { "color": "#d12b2b" }], // colour.b
+    ["bb.b4", "bb.b27", { "color": "#2e8b57" }], // A0 to colour.wiper
+    ["bb.c22", "bb.c29", { "color": "#161616" }], // colour.a
+    ["bb.i11", "bb.g22", { "color": "#8b5cf6" }], // D2 to mode.b
+    ["bb.Z23", "bb.h24", { "color": "#161616" }], // mode.a
+    ["bb.Y28", "bb.j29", { "color": "#d12b2b" }], // room.a
+    ["bb.e5", "bb.e30", { "color": "#2e8b57" }], // A1, over the channel to room.b
+    ["bb.d30", "bb.i30", { "color": "#2e8b57" }],
+    ["bb.Z27", "bb.j26", { "color": "#161616" }], // r1.a
+    ["bb.W4", "hand.VCC", { "color": "#d12b2b" }],
+    ["bb.i4", "hand.TRIG", { "color": "#e07b24" }], // D9
+    ["bb.i5", "hand.ECHO", { "color": "#2563eb" }], // D8
+    ["bb.X4", "hand.GND", { "color": "#161616" }],
+  ],
+}

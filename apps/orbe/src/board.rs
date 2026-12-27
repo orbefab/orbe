@@ -22,6 +22,11 @@ pub(crate) enum BoardCommand {
         #[arg(long, value_name = "FOLDER")]
         out: PathBuf,
     },
+    /// Makes a solderable breadboard with the holes of `breadboard-400`, as a part folder.
+    Proto {
+        #[arg(long, value_name = "FOLDER")]
+        out: PathBuf,
+    },
     /// Reads a KiCad board file into a part folder, and says what a person still has to.
     Read {
         /// The `.kicad_pcb` file.
@@ -33,6 +38,8 @@ pub(crate) enum BoardCommand {
         #[arg(long, value_name = "FILE")]
         scene: Option<PathBuf>,
     },
+    /// Prints what a placer needs of a scene as JSON: each part's box, legs and nets.
+    Facts { scene: PathBuf },
     /// Lists what to cut and solder on a scene's boards, from the scene.
     List { scene: Option<PathBuf> },
     /// Says which pins two scenes join differently, such as a breadboard and its hole board.
@@ -52,6 +59,7 @@ pub(crate) fn board(command: BoardCommand) -> ExitCode {
             strips,
             out,
         } => holes::board(columns, rows, strips).and_then(|board| write(&board, &out)),
+        BoardCommand::Proto { out } => write(&holes::proto(), &out),
         BoardCommand::Read { file, out, scene } => read(&file, &out, scene.as_deref()),
         BoardCommand::List { scene } => {
             let scene = crate::scene_or_default(scene);
@@ -60,6 +68,10 @@ pub(crate) fn board(command: BoardCommand) -> ExitCode {
                 Err(exit) => return exit,
             }
         }
+        BoardCommand::Facts { scene } => match netlist(&scene) {
+            Ok(netlist) => facts(&scene, &netlist),
+            Err(exit) => return exit,
+        },
         BoardCommand::Same { one, other } => match (netlist(&one), netlist(&other)) {
             (Ok(a), Ok(b)) => return same(&one, &a, &other, &b),
             (Err(exit), _) | (_, Err(exit)) => return exit,
@@ -162,6 +174,17 @@ fn read(file: &Path, folder: &Path, scene: Option<&Path>) -> Result<String, Stri
         said += &format!("wrote {}, a first draft to finish\n", scene.display());
     }
     Ok(said)
+}
+
+/// Each top-level part's box on the bench, in the viewer's world, and each pin's net.
+fn facts(scene: &Path, netlist: &orbe_scene::Netlist) -> Result<String, String> {
+    let (message, _) = orbe_session::viewer::layout_scene(&Files::disk(), scene)?;
+    let nets: BTreeMap<&String, _> = (netlist.refs.top.iter())
+        .map(|part| (part, &netlist.refs.parts[part].pins))
+        .collect();
+    let built = &message["built"];
+    let out = serde_json::json!({ "nets": nets, "instances": built["instances"], "boxes": built["boxes"], "solder": netlist.view.solder });
+    Ok(format!("{out}\n"))
 }
 
 /// Each pin of the scene's own parts by the net it is on, less the boards they sit on.

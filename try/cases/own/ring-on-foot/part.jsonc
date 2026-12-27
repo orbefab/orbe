@@ -1,0 +1,178 @@
+// Written by try/stand-ring.py.
+{
+  "format": 14,
+  "part": "ring-on-foot",
+  "version": "0.1.4",
+  "title": "NeoPixel ring, standing on its pins",
+  "summary": "16 chained WS2812B-V5 5050 RGB LEDs on a 44.5 mm ring with a 4-pin header (GND, 5V, DIN, DOUT). Draws ~586 mA at full white.",
+  "tags": ["led", "rgb", "neopixel", "ws2812", "ws2812b", "ring", "addressable", "16", "pixel"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Adafruit NeoPixel Ring 16, product 1463": "https://www.adafruit.com/product/1463",
+    "Adafruit NeoPixel Ring 16 rev C board": "https://github.com/adafruit/Adafruit-NeoPixel-Ring/blob/master/Adafruit%20NeoPixel%20Ring%2016%20rev%20C.brd",
+    "Worldsemi WS2812B-V5 Datasheet, V1.0": "https://www.peace-corp.co.jp/data/WS2812B-V5_V1.0_EN.pdf",
+  },
+  "real": {
+    "generic": false,
+    "maker": "Adafruit",
+    "number": "1463",
+    "datasheet": "Adafruit NeoPixel Ring 16, product 1463",
+  },
+  "buy": [
+    { "seller": "Adafruit", "url": "https://www.adafruit.com/product/1463", "checked": "2026-11-26" },
+  ],
+  "pins": { "GND": [1], "5V": [2], "DIN": [3], "DOUT": [4] },
+  "open": ["DOUT"],
+  "model": {
+    "kind": "ws2812",
+    "leds": 16,
+    "pins": { "VCC": "5V", "GND": "GND", "DIN": "DIN", "DOUT": "DOUT" },
+    "input_threshold": {
+      "low": {
+        "value": 0.14,
+        "unit": "1",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812B-V5 Datasheet, V1.0",
+            "at": "p3 Electrical Characteristics (TA = 25 C, VDD = 5 V): VIL max = 0.7 V, which is 0.14 VDD at 5 V",
+            "basis": "max",
+          },
+        },
+        "typical": { "value": 0.34, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.14 of the supply and high of 0.54 of the supply, rising and falling alike." } } },
+      },
+      "high": {
+        "value": 0.54,
+        "unit": "1",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812B-V5 Datasheet, V1.0",
+            "at": "p3 Electrical Characteristics (TA = 25 C, VDD = 5 V): VIH min = 2.7 V, which is 0.54 VDD at 5 V",
+            "basis": "min",
+          },
+        },
+        "typical": { "value": 0.34, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.14 of the supply and high of 0.54 of the supply, rising and falling alike." } } },
+      },
+    },
+    "draw": {
+      "channel_current": {
+        "value": 0.012,
+        "unit": "A",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812B-V5 Datasheet, V1.0",
+            "at": "p3 LED Characteristics, Condition (Working current): 12 mA for Red, Green and Blue",
+            "basis": "typical",
+          },
+        },
+      },
+      "idle_current": {
+        "value": 0.0006,
+        "unit": "A",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812B-V5 Datasheet, V1.0",
+            "at": "p3 LED Characteristics, Quiescent Current: 0.6 mA",
+            "basis": "typical",
+          },
+        },
+      },
+      "holds_above": {
+        "value": 3.7,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812B-V5 Datasheet, V1.0",
+            "at": "p2 Absolute Maximum Ratings, Power supply voltage VDD: +3.7 to +5.3 V",
+            "basis": "min",
+          },
+        },
+      },
+    },
+    "min_supply": {
+      "value": 3.7,
+      "unit": "V",
+      "source": {
+        "datasheet": {
+          "doc": "Worldsemi WS2812B-V5 Datasheet, V1.0",
+          "at": "p2 Absolute Maximum Ratings, Power supply voltage VDD: +3.7 to +5.3 V",
+          "basis": "min",
+        },
+      },
+    },
+    "dout": {
+      "output": {
+        "high_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no DOUT output voltage. DOUT drives the next pixel's DIN (II = +/-1 uA max on p3), so high sits at VDD." } } },
+        "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "The sheet gives no DOUT drive strength; 100 ohm keeps a shorted DOUT near 50 mA at 5 V without changing logic levels into DIN." } } },
+        "low_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no DOUT output voltage; low sits at VSS." } } },
+        "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "The sheet gives no DOUT drive strength; 100 ohm keeps a shorted DOUT near 50 mA at 5 V." } } },
+      },
+      "delay": {
+        "value": 300000,
+        "unit": "ps",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812B-V5 Datasheet, V1.0",
+            "at": "p3 Switching Characteristics (TA = 25 C, VDD = 5 V): Transmission delay time tPLZ (DIN to DOUT, CL = 15 pF, RL = 10 kohm) = 300 ns max",
+            "basis": "max",
+          },
+        },
+      },
+    },
+    "ratings": {
+      "rail_margin": {
+        "value": 0.3,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812B-V5 Datasheet, V1.0",
+            "at": "p3 Electrical Characteristics: VIL min = -0.3 V and VIH max = VDD + 0.7 V; rail_margin is symmetric so 0.3 V is the tighter bound",
+            "basis": "absolute_max",
+          },
+        },
+      },
+      "supply_voltage": {
+        "value": 5.3,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812B-V5 Datasheet, V1.0",
+            "at": "p2 Absolute Maximum Ratings, Power supply voltage VDD: +3.7 to +5.3 V",
+            "basis": "absolute_max",
+          },
+        },
+      },
+      "supply_min": {
+        "value": 3.7,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "Worldsemi WS2812B-V5 Datasheet, V1.0",
+            "at": "p2 Absolute Maximum Ratings, Power supply voltage VDD: +3.7 to +5.3 V, the lower end of the supply range",
+            "basis": "min",
+          },
+        },
+        "typical": { "value": 3.7, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } },
+      },
+    },
+  },
+  "readings": { "color": { "of": "rgb" } },
+  "view": { "glow": [{ "node": "lens-1", "by": "color" }, { "node": "lens-2", "by": "color" }, { "node": "lens-3", "by": "color" }, { "node": "lens-4", "by": "color" }, { "node": "lens-5", "by": "color" }, { "node": "lens-6", "by": "color" }, { "node": "lens-7", "by": "color" }, { "node": "lens-8", "by": "color" }, { "node": "lens-9", "by": "color" }, { "node": "lens-10", "by": "color" }, { "node": "lens-11", "by": "color" }, { "node": "lens-12", "by": "color" }, { "node": "lens-13", "by": "color" }, { "node": "lens-14", "by": "color" }, { "node": "lens-15", "by": "color" }, { "node": "lens-16", "by": "color" }] },
+  "not_simulated": [
+    {
+      "what": "the board's solder pads",
+      "why": "The real ring has six solder pads around its edge, and this model groups them on a 4-pin header so jumper wires reach a breadboard.",
+    },
+    {
+      "what": "the series resistor and decoupling capacitors",
+      "why": "The real ring has a DIN resistor and decoupling capacitors this model omits, and a scene can add the resistor on DIN.",
+    },
+    {
+      "what": "data from an ESP32-S3 RMT",
+      "why": "An ESP32-S3 RMT train arrives whole, not as edges; a level past VIH or VIL warns and the pixels ignore the train, and one past the input rating warns.",
+    },
+    {
+      "what": "full-white supply current",
+      "why": "All 16 pixels at full white draw about 586 mA, more than a Nano's 500 mA USB supply, so a bright ring needs its own 5 V supply.",
+    },
+  ],
+}
