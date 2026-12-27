@@ -3,7 +3,9 @@
 //! each capacitor.
 
 use crate::common;
+use crate::records::{CASES, Case, on_edges};
 
+use orbe_engine::blob::Blobs;
 use orbe_engine::name::{Name, Quantity, Ref};
 use orbe_engine::{Entering, Session};
 use orbe_model::Time;
@@ -78,4 +80,72 @@ fn agree(block: &str) {
             "{block} {part:?}: {a} enters and {b} leaves"
         );
     }
+}
+
+/// The lows of an I2C bus that runs as records count as they do on its edges, at each part and
+/// each net. One Block writes to its display, and the other reads its sensor.
+#[test]
+fn a_bus_that_runs_as_records_takes_what_it_takes_on_its_edges() {
+    let i2c = CASES.iter().filter(|case| case.clock == "SCL");
+    for case in i2c {
+        let block = case.block;
+        let scene = (common::repo().join("blocks"))
+            .join(block)
+            .join("scene.jsonc");
+        let read = orbe_scene::read(&Files::disk(), &scene).unwrap();
+        let netlist: Value = serde_json::from_str(&read.json).unwrap();
+        let parts = netlist["parts"].as_array().unwrap();
+        let mut pins: Vec<(&str, &str)> = (parts.iter())
+            .filter_map(|part| Some((part["name"].as_str()?, part["pins"].as_object()?)))
+            .flat_map(|(name, pins)| {
+                (pins.values().filter_map(Value::as_str)).map(move |net| (name, net))
+            })
+            .collect();
+        pins.sort_unstable();
+        pins.dedup();
+        let bus = parts.iter().find(|part| part["name"] == case.part).unwrap();
+        let bus = ["SCL", "SDA"].map(|pin| bus["pins"][pin].as_str().unwrap());
+        let (records, sent) = taken(&netlist, &read.blobs, &pins, case);
+        let (edges, kept) = taken(&on_edges(case, &netlist), &read.blobs, &pins, case);
+        assert!(sent && !kept, "{block}: {sent} and {kept}");
+        // What the module's own pull-ups give the two lines.
+        let whole: f64 = (pins.iter().zip(&edges))
+            .filter(|((part, net), _)| {
+                let part = parts.iter().find(|p| p["name"] == *part).unwrap();
+                part["kind"] == "resistor" && bus.contains(net)
+            })
+            .map(|(_, coulomb)| coulomb.abs())
+            .sum();
+        assert!(whole > 1e-6, "{block}: {whole}");
+        for ((pin, records), edges) in pins.iter().zip(records).zip(edges) {
+            assert!(
+                (records - edges).abs() <= 0.03 * whole,
+                "{block} {pin:?}: {records} C as records and {edges} C on edges, of {whole} C"
+            );
+        }
+    }
+}
+
+/// Coulomb that enter each part at each net over the Block's run, and whether the bus sent records.
+fn taken(netlist: &Value, blobs: &Blobs, pins: &[(&str, &str)], case: &Case) -> (Vec<f64>, bool) {
+    let json = serde_json::to_vec(netlist).unwrap();
+    let mut session = Session::open_json(&json, blobs).unwrap();
+    let sums: Vec<Vec<Entering>> = (pins.iter())
+        .map(|&(part, net)| {
+            let [part, net] = [part, net].map(|name| Name::new(name).unwrap());
+            vec![Entering {
+                part,
+                net,
+                sign: 1.0,
+            }]
+        })
+        .collect();
+    assert!(session.follow(&sums));
+    let end = Time::from_ps(case.stops[1] * MS);
+    session.advance_to(end);
+    let followed = session.followed().unwrap();
+    // The two runs' last steps end at different times.
+    let rest = (end.as_ps() - followed.at.as_ps()) as f64;
+    let coulomb = (followed.sums.iter()).map(|sum| (sum.integral + rest * sum.now) * 1e-12);
+    (coulomb.collect(), (case.sent)(&session))
 }

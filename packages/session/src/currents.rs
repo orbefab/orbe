@@ -44,7 +44,7 @@ pub(crate) struct Link {
     pub(crate) jumper: Option<usize>,
     /// The engine net it is on.
     pub(crate) net: String,
-    /// The currents whose sum it carries. `None` for one of several ways round a loop.
+    /// The currents whose sum it carries. `None` where how much of it goes this way is not known.
     pub(crate) sum: Option<Vec<Entering>>,
 }
 
@@ -130,8 +130,14 @@ impl Graph {
 }
 
 /// Every link of the scene that some part's current can take. The engine holds each of
-/// `own_grounds` on the scene's ground, and no current passes between them.
-pub(crate) fn links(view: &View, refs: &RefMap, own_grounds: &[OwnGround]) -> Vec<Link> {
+/// `own_grounds` on the scene's ground, and no current passes between them. `at_pins` is
+/// [`orbe_engine::Session::at_pins`].
+pub(crate) fn links(
+    view: &View,
+    refs: &RefMap,
+    own_grounds: &[OwnGround],
+    at_pins: impl Fn(&Name) -> Vec<(&'static str, Option<Vec<Entering>>)>,
+) -> Vec<Link> {
     let mut nodes = Nodes::default();
     let boards: BTreeMap<&str, &[Vec<String>]> = (view.instances.iter())
         .filter_map(|instance| {
@@ -184,9 +190,9 @@ pub(crate) fn links(view: &View, refs: &RefMap, own_grounds: &[OwnGround]) -> Ve
         }
     }
 
-    // Each engine part's current enters at the pins of its own part that are on that net. Pins
-    // of one part on one net share it, so they are one place.
-    let mut enters: Vec<(&str, &str, usize)> = Vec::new();
+    // Each engine part's current enters at its own pins. Pins of one net whose shares are not
+    // known are one place, which takes the whole.
+    let mut enters: Vec<(&str, usize, Vec<Entering>)> = Vec::new();
     for (path, part) in &refs.parts {
         for engine in &part.engine {
             let nets: BTreeSet<&String> = engine.pins.values().collect();
@@ -194,30 +200,37 @@ pub(crate) fn links(view: &View, refs: &RefMap, own_grounds: &[OwnGround]) -> Ve
             if bypassed && IDLE_WHEN_BYPASSED.contains(&engine.kind.as_str()) {
                 continue;
             }
-            for net in nets {
-                let pins: Vec<usize> = (part.pins.iter())
-                    .filter(|(_, on)| on.as_ref() == Some(net))
-                    .map(|(pin, _)| nodes.id(&format!("{path}.{pin}")))
-                    .collect();
-                for pair in pins.windows(2) {
-                    nodes.join(pair[0], pair[1]);
-                }
-                if let Some(&pin) = pins.first() {
-                    enters.push((&engine.name, net, pin));
+            let Ok(name) = Name::new(&engine.name) else {
+                continue;
+            };
+            let mut shared: BTreeMap<&str, usize> = BTreeMap::new();
+            for (pin, sum) in at_pins(&name) {
+                let (Some(own), Some(net)) = (engine.own_pins.get(pin), engine.pins.get(pin))
+                else {
+                    continue;
+                };
+                let id = nodes.id(&format!("{path}.{own}"));
+                if let Some(sum) = sum {
+                    enters.push((net, id, sum));
+                } else if let Some(&first) = shared.get(net.as_str()) {
+                    nodes.join(first, id);
+                } else if let Ok(on) = Name::new(net) {
+                    shared.insert(net, id);
+                    let whole = Entering {
+                        part: name.clone(),
+                        net: on,
+                        sign: 1.0,
+                    };
+                    enters.push((net, id, vec![whole]));
                 }
             }
         }
     }
-    let mut takes: BTreeMap<usize, Vec<Entering>> = BTreeMap::new();
-    for (part, net, id) in enters {
-        if let (Ok(part), Ok(net)) = (Name::new(part), Name::new(net)) {
-            let entering = Entering {
-                part,
-                net,
-                sign: 1.0,
-            };
-            takes.entry(nodes.root(id)).or_default().push(entering);
-        }
+    // By place, its net and what the parts there take.
+    let mut takes: BTreeMap<usize, (&str, Vec<Entering>)> = BTreeMap::new();
+    for (net, id, sum) in enters {
+        let at = takes.entry(nodes.root(id)).or_insert((net, Vec::new()));
+        at.1.extend(sum);
     }
 
     let graph = Graph::new((edges.iter().map(|ends| ends.map(|id| nodes.root(id)))).collect());
@@ -240,14 +253,13 @@ pub(crate) fn links(view: &View, refs: &RefMap, own_grounds: &[OwnGround]) -> Ve
         .flatten()
         .collect();
     let net_at = |ids: &BTreeSet<usize>| -> Option<String> {
-        (ids.iter().filter_map(|id| takes.get(id)).flatten())
-            .next()
-            .map(|entering| entering.net.as_str().to_string())
+        (ids.iter().find_map(|id| takes.get(id))).map(|(net, _)| (*net).to_string())
     };
     let taken = |side: &BTreeSet<usize>, sign: f64| -> Vec<Entering> {
-        (side.iter().filter_map(|id| takes.get(id)).flatten())
+        (side.iter().filter_map(|id| takes.get(id)))
+            .flat_map(|(_, sum)| sum)
             .map(|entering| Entering {
-                sign,
+                sign: sign * entering.sign,
                 ..entering.clone()
             })
             .collect()
@@ -274,9 +286,13 @@ pub(crate) fn links(view: &View, refs: &RefMap, own_grounds: &[OwnGround]) -> Ve
             sum,
         });
     }
-    for end in on_part {
-        let id = nodes.place(view, end);
-        let id = nodes.root(id);
+    let on_part: Vec<(&str, usize)> = (on_part.into_iter())
+        .map(|end| {
+            let id = nodes.place(view, end);
+            (end, nodes.root(id))
+        })
+        .collect();
+    for &(end, id) in &on_part {
         let all = graph.reach(id, None);
         let Some(net) = net_at(&all) else {
             continue;
@@ -286,11 +302,31 @@ pub(crate) fn links(view: &View, refs: &RefMap, own_grounds: &[OwnGround]) -> Ve
             kind: LinkKind::Pin,
             ends: [format!("@{end}"), format!("@{part}")],
             jumper: None,
-            sum: (apart.is_disjoint(&all)).then(|| taken(&BTreeSet::from([id]), 1.0)),
+            sum: match on_part.iter().filter(|(_, at)| *at == id).count() {
+                1 => (apart.is_disjoint(&all)).then(|| taken(&BTreeSet::from([id]), 1.0)),
+                // The part takes its current at several pins, each what its own wires bring.
+                _ => brought(&out, &format!("@{end}")),
+            },
             net,
         });
     }
     out
+}
+
+/// What the wires in `links` bring to the pin `end`. `None` where one of them has no number.
+fn brought(links: &[Link], end: &str) -> Option<Vec<Entering>> {
+    let mut sum = Vec::new();
+    for link in links.iter().filter(|link| link.kind == LinkKind::Wire) {
+        for (at, sign) in link.ends.iter().zip([-1.0, 1.0]) {
+            if at == end {
+                sum.extend((link.sum.as_ref()?.iter()).map(|entering| Entering {
+                    sign: sign * entering.sign,
+                    ..entering.clone()
+                }));
+            }
+        }
+    }
+    Some(sum)
 }
 
 #[cfg(test)]

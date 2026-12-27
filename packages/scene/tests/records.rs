@@ -20,17 +20,17 @@ const NET_VOLTS: f64 = 2e-3;
 
 /// A Block, the part whose bus it runs, that part's clock pin, the moments to read it at in
 /// milliseconds, and whether a run has sent records.
-struct Case {
-    block: &'static str,
-    part: &'static str,
-    clock: &'static str,
-    stops: &'static [u64],
-    sent: fn(&Session) -> bool,
+pub(crate) struct Case {
+    pub(crate) block: &'static str,
+    pub(crate) part: &'static str,
+    pub(crate) clock: &'static str,
+    pub(crate) stops: &'static [u64],
+    pub(crate) sent: fn(&Session) -> bool,
     /// The part that keeps its bus on its edges.
     keeps_edges: fn() -> Value,
 }
 
-const CASES: &[Case] = &[
+pub(crate) const CASES: &[Case] = &[
     Case {
         block: "nano-oled",
         part: "oled__display",
@@ -134,7 +134,7 @@ fn run(case: &Case, netlist: &Value, blobs: &Blobs) -> Ran {
 
 /// The same netlist with a part on the clock that keeps the bus on its edges and is too small to
 /// move a reading.
-fn on_edges(case: &Case, netlist: &Value) -> Value {
+pub(crate) fn on_edges(case: &Case, netlist: &Value) -> Value {
     let mut netlist = netlist.clone();
     let parts = netlist["parts"].as_array_mut().unwrap();
     let clock = (parts.iter())

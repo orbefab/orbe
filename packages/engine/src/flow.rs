@@ -6,6 +6,8 @@
 //! those currents, and each accepted step adds to their integrals. It only reads what the run
 //! solved, and a session that follows nothing does none of it.
 
+mod lows;
+
 use std::collections::BTreeSet;
 
 use orbe_model::Time;
@@ -15,8 +17,10 @@ use crate::active::{self, Chip};
 use crate::element;
 use crate::mna::{Node, Parallel, Probe, Solution, Stamp, System};
 use crate::name::Name;
-use crate::netlist::{NetId, Netlist, PartId};
+use crate::netlist::{Conduction, Model, NetId, Netlist, PartId};
 use crate::newton::{Circuit, Conditions, Iterate};
+
+use lows::{Extra, Lows};
 
 /// The current that enters `part` from `net`, times `sign`.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +52,7 @@ pub struct Following {
     pub sums: Vec<Followed>,
     /// Each net a record has passed on so far, on the sender's side of a resistor and on the
     /// taker's. The pins there make no edges, so the circuit has none of the current the edges
-    /// would take.
+    /// would take. The sums hold what the lows of an I2C bus take, as [`lows`] says.
     pub passed: Vec<Name>,
 }
 
@@ -77,7 +81,72 @@ pub(crate) struct Flow {
     at: Time,
     /// Each sum just after `at`.
     left: Vec<f64>,
+    lows: Lows,
     out: Vec<Followed>,
+}
+
+/// What enters part `id` at each of its pins, by pin name. `None` at a pin whose net it meets
+/// again at another pin that its current may pass too, so only the two together are known.
+///
+/// The current that enters a part over pins no path joins to its others leaves it over them
+/// too. So a relay's `com`, on one net with its coil, takes what leaves at `no` and `nc`.
+pub(crate) fn at_pins(circuit: &Circuit, id: PartId) -> Vec<(&'static str, Option<Vec<Entering>>)> {
+    let part = circuit.netlist.part(id);
+    let (model, nets, names) = (&part.model, part.model.pins(), part.model.pin_names());
+    let contacts = match model.conduction() {
+        Conduction::Contacts(pairs) => pairs,
+        _ if matches!(model, Model::Potentiometer(_)) => model.dc_paths(),
+        _ => &[],
+    };
+    // Between two pins on one net a contact or a resistor passes nothing.
+    let idle = |&(a, b): &(usize, usize)| nets[a] == nets[b] && contacts.contains(&(a, b));
+    let paths: Vec<(usize, usize)> = (model.dc_paths().iter().copied())
+        .filter(|path| !idle(path))
+        .collect();
+    let on_path = |k: usize| paths.iter().any(|&(a, b)| k == a || k == b);
+    let active = circuit.actives.iter().find(|chip| chip.part == Some(id));
+    // An active chip stamps its supply and its outputs, and no path says so of its supply. A
+    // pin with a gate's or a capacitor's charge has no path either.
+    let whole = active.is_some() || !element::Device::charges(model).is_empty();
+    let takes: Vec<bool> = (0..nets.len())
+        .map(|k| {
+            let input = active.is_some_and(|c| c.signals.iter().any(|&(name, _)| name == names[k]));
+            on_path(k) || whole && !input
+        })
+        .collect();
+    let mut group: Vec<usize> = (0..nets.len()).map(|k| if whole { 0 } else { k }).collect();
+    for &(a, b) in &paths {
+        let (to, from) = (group[a], group[b]);
+        group
+            .iter_mut()
+            .filter(|g| **g == from)
+            .for_each(|g| *g = to);
+    }
+    let others = |k: usize| (0..nets.len()).filter(move |&j| j != k);
+    let entering = |net: NetId, sign: f64| Entering {
+        part: part.name.clone(),
+        net: circuit.netlist.net_name(net).clone(),
+        sign,
+    };
+    let at = |k: usize| -> Option<Vec<Entering>> {
+        let meets = |j: usize| takes[j] && nets[j] == nets[k];
+        if !takes[k] {
+            return Some(Vec::new());
+        }
+        if !others(k).any(meets) {
+            return Some(vec![entering(nets[k], 1.0)]);
+        }
+        let ours = |j: usize| takes[j] && group[j] == group[k];
+        let rest: BTreeSet<NetId> = others(k).filter(|&j| ours(j)).map(|j| nets[j]).collect();
+        let alone = |net: &NetId| (0..nets.len()).all(|j| nets[j] != *net || !takes[j] || ours(j));
+        (!rest.contains(&nets[k]) && rest.iter().all(alone))
+            .then(|| rest.iter().map(|&net| entering(net, -1.0)).collect())
+    };
+    names
+        .iter()
+        .enumerate()
+        .map(|(k, &name)| (name, at(k)))
+        .collect()
 }
 
 fn net_id(netlist: &Netlist, name: &Name) -> Option<NetId> {
@@ -144,6 +213,7 @@ impl Flow {
         Some(Flow {
             out: vec![Followed::default(); sums.len()],
             left: vec![0.0; sums.len()],
+            lows: Lows::default(),
             sums,
             system: System::new(&circuit.layout),
             by_net: vec![0.0; circuit.layout.size()],
@@ -170,6 +240,19 @@ impl Flow {
         conditions: &Conditions<'_>,
         iterate: &Iterate,
     ) -> Vec<f64> {
+        self.read_at(circuit, conditions, iterate, &iterate.solution, &[])
+    }
+
+    /// Each sum at `x`, with every law as it is linearised at `iterate`, and `extras` counted
+    /// with the parts they are on.
+    fn read_at(
+        &mut self,
+        circuit: &Circuit,
+        conditions: &Conditions<'_>,
+        iterate: &Iterate,
+        x: &Solution,
+        extras: &[Extra],
+    ) -> Vec<f64> {
         let layout = &circuit.layout;
         let mut shared = Vec::new();
         for read in &self.reads {
@@ -190,7 +273,7 @@ impl Flow {
                 );
             }
             self.by_net.fill(0.0);
-            self.system.take_terms(&iterate.solution, &mut self.by_net);
+            self.system.take_terms(x, &mut self.by_net);
             let nets = layout.net_rows();
             for (k, net) in read.nets.iter().enumerate() {
                 self.values[read.start + k] = match Node::from(*net) {
@@ -198,6 +281,11 @@ impl Flow {
                     // What enters a part from the other nets leaves it to ground.
                     Node::Ground => -self.by_net[..nets].iter().sum::<f64>(),
                 };
+                for extra in extras.iter().filter(|extra| extra.part == Some(read.part)) {
+                    let (enters, leaves) = (extra.a == *net, extra.b == *net);
+                    let sign = f64::from(u8::from(enters)) - f64::from(u8::from(leaves));
+                    self.values[read.start + k] += sign * extra.current(x);
+                }
             }
             if let Some(Parallel { farad, .. }) = layout.parallel(read.part) {
                 // The first of the capacitors in parallel stamps them all.
@@ -205,7 +293,7 @@ impl Flow {
             }
         }
         for (part, start, farad) in shared {
-            self.share(circuit, (part, start), farad, &iterate.solution);
+            self.share(circuit, (part, start), farad, x);
         }
         (self.sums.iter())
             .map(|sum| sum.iter().map(|&(k, sign)| sign * self.values[k]).sum())
@@ -219,7 +307,7 @@ impl Flow {
         farad: f64,
         x: &Solution,
     ) {
-        let crate::netlist::Model::Capacitor(cap) = &circuit.netlist.part(part).model else {
+        let Model::Capacitor(cap) = &circuit.netlist.part(part).model else {
             return;
         };
         let probe = Probe {

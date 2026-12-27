@@ -916,7 +916,14 @@ fn rounded(
 }
 
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.
-fn stamp(circuit: &Circuit, system: &mut System, conditions: &Conditions, iterate: &Iterate) {
+// Always, as `active::stamp` says.
+#[inline(always)]
+pub(crate) fn stamp(
+    circuit: &Circuit,
+    system: &mut System,
+    conditions: &Conditions,
+    iterate: &Iterate,
+) {
     stamp_parts(circuit, system, conditions, iterate);
     for (k, chip) in circuit.actives.iter().enumerate() {
         active::stamp(
