@@ -705,7 +705,10 @@ test.describe("viewer page", () => {
       await page.mouse.move(stem.x + 1, stem.y);
       await waitHeld(page, "@btn1", rest, true);
       const lost = await page.evaluate(() => {
-        const canvas = window.orbeViewer.get().gl.domElement;
+        const { controls, gl } = window.orbeViewer.get();
+        const canvas = gl.domElement;
+        // A drag turns the view, also from a button, which would take the mat from under the up.
+        controls.enabled = false;
         const had = canvas.hasPointerCapture(window.lastPointer);
         canvas.releasePointerCapture(window.lastPointer);
         return had;
@@ -715,6 +718,9 @@ test.describe("viewer page", () => {
       await page.mouse.up();
       await remains(page, "@btn1", rest, false);
       expect({ lost, upOn: await hitAt(page, mat) }).toEqual({ lost: true, upOn: "mat" });
+      await page.evaluate(() => {
+        window.orbeViewer.get().controls.enabled = true;
+      });
     });
 
     test("the window losing focus releases btn1 once", async () => {
