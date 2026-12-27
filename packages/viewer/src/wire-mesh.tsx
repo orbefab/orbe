@@ -89,7 +89,7 @@ export function JointMesh({ joints }: { joints: readonly Joint[] }) {
 }
 
 /** Where a strip is cut: the copper is drilled away down to the board, around the hole. */
-export function CutMesh({ mark, up }: { mark: DrawnSolder; up: number }) {
+export function CutMesh({ mark }: { mark: DrawnSolder }) {
   const [at] = mark.points as readonly [Vec3];
   const ring = useMemo(() => new CircleGeometry(1.32, 20), []);
   const hole = useMemo(() => new CircleGeometry(0.5, 12), []);
@@ -97,9 +97,8 @@ export function CutMesh({ mark, up }: { mark: DrawnSolder; up: number }) {
     ring.dispose();
     hole.dispose();
   }, [ring, hole]);
-  const turn: Vec3 = [(-up * Math.PI) / 2, 0, 0];
   return (
-    <group position={[at[0], at[1] + up * 0.17, at[2]]} rotation={[...turn]}>
+    <group position={[at[0], at[1] - 0.17, at[2]]} rotation={[Math.PI / 2, 0, 0]}>
       <mesh geometry={ring} receiveShadow>
         <meshStandardMaterial color="#8f6a35" metalness={0} name="cut" roughness={0.8} />
       </mesh>

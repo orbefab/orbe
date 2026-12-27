@@ -35,6 +35,7 @@ import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, Screen
 import { poseFrame } from "./pose";
 import { holeAt, instanceAt, refOf, stripText } from "./refs";
 import { useBackground } from "./backgrounds";
+import { useTableWay } from "./below";
 import { dress, relight } from "./dress";
 import { DRAWN, type Look, useLook } from "./look";
 import { Relief } from "./relief";
@@ -323,7 +324,6 @@ export function SceneView({
   probing,
   outlines,
   seeThrough,
-  under,
   onPick,
   claim,
   marked,
@@ -366,8 +366,6 @@ export function SceneView({
   outlines: boolean;
   /** Printed parts, such as a case, draw see-through, else solid. */
   seeThrough: boolean;
-  /** The board lies turned over, copper side up. */
-  under: boolean;
   onPick: (pick: Pick) => void;
   /** Set while a finger drags a part, touches a glass or holds a press, so the page does not
    * scroll under it and no gesture hint shows. */
@@ -403,10 +401,10 @@ export function SceneView({
         }
       })
     );
-    const drawn = drawScene(scene, models, under);
+    const drawn = drawScene(scene, models);
     room.open(scene, drawn);
     return drawn;
-  }, [gltfs, room, scene, under, urls]);
+  }, [gltfs, room, scene, urls]);
   const joints = useMemo(() => (made ? seat(built) : []), [built, made]);
   // Before the frame that first draws it, so the camera frames that frame.
   useLayoutEffect(() => onBuilt(built), [built, onBuilt]);
@@ -419,6 +417,7 @@ export function SceneView({
   const picked = useBackground();
   const on = look.id === "drawn" ? DRAWN[look.theme] : picked;
   const plain = look.traits.size === 0;
+  const way = useTableWay();
   useLayoutEffect(() => {
     const texture = !look.traits.has("light") ? roomTexture(gl) : look.tier === "full" ? lookRoom(gl, on.room) : null;
     const glows = new Set(built.glows.map((glow) => glow.material));
@@ -1092,13 +1091,13 @@ export function SceneView({
         ))}
         {built.solder.map((mark, index) => {
           if (!made || mark.points.length > 1) return <SolderMesh key={index} mark={mark} />;
-          return mark.metal ? null : <CutMesh key={index} mark={mark} up={under ? 1 : -1} />;
+          return mark.metal ? null : <CutMesh key={index} mark={mark} />;
         })}
         {joints.length > 0 ? <JointMesh joints={joints} /> : null}
       </group>
       {marked && !probing ? <Marks accent={colours.accent} active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
       </primitive>
-      {look.traits.has("floor") ? <LookFloor boxes={room.tilts === null ? covered : built.boxes} look={look} on={on} relief={relief} /> : <StageFloor boxes={built.boxes} colours={colours} />}
+      {look.traits.has("floor") ? <LookFloor boxes={room.tilts === null ? covered : built.boxes} look={look} on={on} relief={relief} way={way} /> : <StageFloor boxes={built.boxes} colours={colours} />}
       <Effects
         hover={hover}
         leds={blooms.leds}
