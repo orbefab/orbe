@@ -462,6 +462,31 @@ The contact on the interval that ends at time `t` is the state after every edge 
 
 A detent knob whose two lines each pull low on their own is two switches. On a round display board's knob, each detent pulled exactly one of its two lines low and then released it, and the two lines were never low at the same time. So that knob is not a quadrature encoder, which is its own kind, [Quadrature encoder](#quadrature-encoder). Over two captures sampled about every 100 us, line A was low for 51.2 ms to 130.4 ms over 13 detents and line B for 29.4 ms to 331.7 ms over 18, and the idle time from one release to the next press was 41.7 ms to 9185.6 ms, each to 0.1 ms. Those times are board observations, and they follow how fast a hand turned the knob. Model each line as a `switch` from its pin to `gnd`, beside a 10 kohm pull-up from the pin to the supply. The 10 kohm is read from the board's schematic, R52 and R53, not measured. A detent is one switch's `closed` event and its `open` event the low time later, with `bounce` `null`. Those captures did not record which way the knob turned, so the lines are A and B. A later measurement on the board, a Guition JC3636K718, showed a clockwise detent pulling EC1_B on GPIO1 low and a counter-clockwise one EC1_A on GPIO2, one long low a detent while the other line bounced for only microseconds. Swapping them is swapping the two switches' pins. In a session a detent is two contact inputs on one switch, closed at its time and open at its time plus the low time. An input may ask for a time after now, so both can go in before the detent starts. `packages/engine/tests/circuits/atmega-board-knob` is this model. The [Detent knob](#detent-knob) kind models the same knob as one part that a session turns by detents, with one fixed low time a detent.
 
+### Changeover switch
+
+`kind` is `changeover_switch`. Pins are `a`, `com` and `b`, the legs of a slide or toggle switch in their order along the row. `com` meets one of the other two and stays there until it is moved.
+
+```json
+{
+  "name": "sw1",
+  "kind": "changeover_switch",
+  "pins": { "a": "off", "com": "bat", "b": "vin" },
+  "on_resistance": { "value": 0.03, "unit": "ohm" },
+  "off_resistance": { "value": 100000000.0, "unit": "ohm" },
+  "position": { "value": 1, "unit": "1" },
+  "open_time": { "value": 1000000000, "unit": "ps" },
+  "bounce": { "window": { "value": 2000000000, "unit": "ps" }, "max_bounces": { "value": 2, "unit": "1" } }
+}
+```
+
+`position` is the leg that `com`, leg 2, meets: 1 for `a` or 3 for `b`. It is a value in `1` or a `steps` waveform in `1`, as a potentiometer's is, and a session's input moves it. Any other value is `netlist.value` with rule `position`.
+
+It opens before it closes, so `a` and `b` never meet. A move opens the old contact at once. The new one closes `open_time` later, a positive integer in `ps`, with the [switch](#switch)'s bounce from there. The next move starts after `open_time` and `bounce.window` have passed, and an earlier `steps` event is `netlist.schedule` with rule `too_close`. Each contact is `on_resistance` closed and `off_resistance` open, by the switch's rules.
+
+Its one quantity is `i`, the current into `com`. `ratings` is optional. When present it holds `current`, a rating in `A` or `null` on `i`, and `voltage`, a value in `V` or `null` on the voltage either way across an open contact, held for 1 ms or more, which warns on `a` or `b` over `com`. It is a DC path from `com` to `a` and to `b` in either position.
+
+It has no ngspice deck. `packages/engine/tests/circuit/changeover_switch.rs` holds it to two `switch` parts with the same times, which `rc-switch` holds to ngspice.
+
 ### DC motor
 
 `kind` is `dc_motor`, a brushed DC motor and its shaft. Pins are `a` and `b`. Current into `a` turns the shaft forward.
@@ -1491,7 +1516,7 @@ An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `su
 
 ### BMP280
 
-`kind` is `bmp280`, a Bosch BMP280 temperature and pressure sensor, BST-BMP280-DS001-26. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `CSB`, `SDI`, `SCK` and `SDO`. Every pin is required. `SDI` is open drain into `GND` behind `low_resistance`. `SCK`, `CSB` and `SDO` are inputs. The part reads those four through `input_threshold`, fractions of `VDDIO`. It does not hold `SCK`. `SDO` low selects address 0x76 and `SDO` high selects 0x77. `CSB` low is SPI mode, where the part does not answer on I2C. A sketch that sends it its I2C address then gets `chip.protocol` rule `spi`, and one that clocks it over SPI gets `chip.unmodeled_feature` with feature `spi`. A part nothing talked to gets neither. A `1` written to `spi3w_en` is `chip.unmodeled_feature` with feature `spi3w`. 3-wire SPI and every SPI transfer are not modelled.
+`kind` is `bmp280`, a Bosch BMP280 temperature and pressure sensor, BST-BMP280-DS001-26. It is an active chip with no clock of its own and an I2C target. Pins are `VDD`, `VDDIO`, `GND`, `CSB`, `SDI`, `SCK` and `SDO`. Every pin is required. `SDI` is open drain into `GND` behind `low_resistance`. `SCK`, `CSB` and `SDO` are inputs. The part reads those four through `input_threshold`, fractions of `VDDIO`. It does not hold `SCK`. `SDO` low selects address 0x76 and `SDO` high selects 0x77. A write sends pairs of a register address and its data, and does not step to the next register after a byte (§5.2.1, Figure 7). A read steps to the next register after each byte (§5.2.2). `CSB` low is SPI mode, where the part does not answer on I2C. A sketch that sends it its I2C address then gets `chip.protocol` rule `spi`, and one that clocks it over SPI gets `chip.unmodeled_feature` with feature `spi`. A part nothing talked to gets neither. A `1` written to `spi3w_en` is `chip.unmodeled_feature` with feature `spi3w`. 3-wire SPI and every SPI transfer are not modelled.
 
 It reads the netlist's `temperature` and `pressure`, which the netlist's `world` must declare. Register `0xD0` reads `0x58`. The trimming words at `0x88` to `0x9F` are the compensation example's, and a measurement stores the raw sample that §3.11.3's integer formulas compensate back to the world. Temperature is clamped to -40 to 85 °C and pressure to 30000 to 110000 Pa. The typical measurement time is Table 13, `1.5 ms + 2.0 ms * osr_t + 2.0 ms * osr_p`. Normal mode then waits the `t_sb` of Table 11. Forced mode measures once and returns to sleep. A mode write during a conversion waits until it ends, and a second write before then is ignored. A write to `config` (0xF5) in normal mode is ignored (§4.3.5); the first write that would change `config` is `chip.protocol` rule `config_in_normal`, while a write that leaves `config` unchanged is silent. Write sleep mode to `ctrl_meas` (0xF4) before `config`; writes in sleep or forced mode are silent and take effect. Writing `filter` clears the IIR, and the next sample passes through (§3.3.3). Writing `0xB6` to `0xE0` is the power-on reset. The NVM copy that sets `im_update` takes no time, so that bit stays 0.
 
@@ -1677,7 +1702,7 @@ A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` wi
 
 `OUT` drives `idle` for the whole run. High is `output.high_drop` under `VCC` behind `output.high_resistance`, and low is `output.low_drop` over `GND` behind `output.low_resistance`. The drops are sources, so source stepping scales them. The bits are in the record. No trace that reads the pin shows them.
 
-Each event is one train from `t_ps`. `pulses` is a list of `{ "level", "ps" }`. The levels run in order, each for `ps` picoseconds, and the event ends at `t_ps` plus those durations. The event is sent as a `Pulses` record at its end, on the part's `OUT` net, with `idle` as the record's idle level. An event that starts exactly when the previous one ends is legal.
+Each event is one train from `t_ps`. `pulses` is a list of `{ "level", "ps" }`. The levels run in order, each for `ps` picoseconds, and the event ends at `t_ps` plus those durations. The event is sent as a `Pulses` record at its end, on the part's `OUT` net, with `idle` as the record's idle level. An event with a level of 400 us or more is several records, cut where [engine.md](engine.md#records) says. An event that starts exactly when the previous one ends is legal.
 
 | Field | Unit | Rule |
 | --- | --- | --- |
@@ -1822,7 +1847,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050`, `ahct125` and `atmega328p`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050`, `ahct125` and `atmega328p`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer`, `switch` and `changeover_switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1857,6 +1882,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
 | `sg90` | optional `supply_min`, `supply_max`, `supply_voltage` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `relay` | optional `current`, `power`, `contact_current`, `contact_voltage` | `#<part>.i`, `#<part>.p`, and the current through and the voltage across `no` and `nc` over `com`, each named `#<part>.pin.<pin>` |
+| `changeover_switch` | `current`, `voltage` | `#<part>.i`, and the voltage across `a` and `b` over `com`, each named `#<part>.pin.<pin>` |
 | `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `quadrature_encoder`, `detent_knob` | optional `current`, `voltage` | each closed contact's current, and `A` and `B` over `C`, each named `#<part>.pin.<pin>` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |

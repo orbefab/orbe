@@ -459,10 +459,16 @@ fn moved(frame: Frame, joint: &Joint, value: f64) -> Frame {
         };
     }
     match joint.slide {
-        Some(slide) => Frame {
-            turn: frame.turn,
-            at: [0, 1, 2].map(|k| frame.at[k] + slide[k] * joint.range * value),
-        },
+        Some(slide) => {
+            let share = match &joint.by {
+                Some(by) => (value - by.min) / (by.max - by.min) - 0.5,
+                None => value,
+            };
+            Frame {
+                turn: frame.turn,
+                at: [0, 1, 2].map(|k| frame.at[k] + slide[k] * joint.range * share),
+            }
+        }
         None => frame,
     }
 }

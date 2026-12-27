@@ -1,6 +1,7 @@
 // The pictures on the parts list's and the Blocks list's cards, and the one a link to a Block
 // shows. apps/site/scripts/pictures.ts draws them into apps/site/pictures: one per listed part from
-// its 3D model, and a card's, a list row's and a link's per Block from its scene as the Block runs. manifest.json
+// its 3D model, and a card's, a list row's and a link's per Block from its scene as the Block runs, and
+// a dark and a light one of the live view before the Block runs. manifest.json
 // there keys each picture to what it was drawn from. The build copies the pictures it finds, and the
 // check fails while a listed part or a Block has no picture or its key differs from the registry the
 // site is built from. A release draws them on main before its tag, so between releases a card may
@@ -14,6 +15,7 @@ import type { Catalog } from "./catalog.ts";
 
 export const PICTURES = resolve(import.meta.dirname, "../pictures");
 export const MANIFEST = join(PICTURES, "manifest.json");
+export const SCENES = join(PICTURES, "scenes.json");
 /** What a person runs to draw missing or stale pictures, after scripts/site.sh. */
 export const RENDER_COMMAND = "pnpm --filter @orbe/site pictures";
 
@@ -21,12 +23,18 @@ export const RENDER_COMMAND = "pnpm --filter @orbe/site pictures";
  * pixels to one. Each is three quarters as high. */
 export const CARD_WIDTH = 480;
 export const ROW_WIDTH = 248;
+/** The most bytes a picture of the live view may have. */
+export const SCENE_BYTES = 100_000;
 
 /** A picture's name in the manifest: a part's id, or `blocks/` and a Block's id, or `rows/` and a
- * Block's id for the small one in a row, or `links/` and a Block's id for the one a link to its page
- * shows. */
+ * Block's id for the small one in a row, or `scenes/`, a
+ * Block's id and `-dark` or `-light` for one of the live view, or `links/` and
+ * a Block's id for the one a link to its page shows. */
 export const blockPicture = (id: string) => `blocks/${id}`;
 export const rowPicture = (id: string) => `rows/${id}`;
+export const THEMES = ["dark", "light"] as const;
+export type Theme = (typeof THEMES)[number];
+export const scenePicture = (id: string, theme: Theme) => `scenes/${id}-${theme}`;
 export const linkPicture = (id: string) => `links/${id}`;
 /** A link's picture is a JPEG, which every app that shows links reads. */
 export const pictureFile = (name: string) => join(PICTURES, `${name}.${name.startsWith("links/") ? "jpg" : "webp"}`);
@@ -40,6 +48,8 @@ export interface Moment {
 
 /** About a second in, when a Block is doing what it is for, with nothing pressed. */
 export const MOMENT: Moment = { atMs: 1000, press: null };
+/** At rest, before the Block runs, as an embed's reader finds it: no LED lit and every screen blank. */
+export const AT_REST: Moment = { atMs: 0, press: null };
 /** A Block whose picture shows another moment, with why. Each is still the Block as it runs. */
 export const MOMENT_OF: Readonly<Record<string, Partial<Moment>>> = {
   // LiquidCrystal_I2C's init keeps the glass dark until about 1.15 s, and both lines are written
@@ -61,6 +71,7 @@ export const momentOf = (id: string): Moment => ({ ...MOMENT, ...MOMENT_OF[id] }
 export type Wanted =
   | { readonly kind: "part"; readonly name: string; readonly id: string; readonly key: string }
   | { readonly kind: "block" | "row"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment }
+  | { readonly kind: "scene"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment; readonly theme: Theme }
   | { readonly kind: "link"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment; readonly title: string };
 
 /** Each listed part id, in id order. */
@@ -162,15 +173,14 @@ function partFileHash(catalog: Catalog, part: string, file: FileEntry): string {
   return sha256(JSON.stringify(fields));
 }
 
-/** The key a picture of Block `id` is rendered from: the SHA-256 of what the Block page's player
- * loads and the picture can show, and the Block's moment, such as `sha256:… at 1000 ms holding
- * @btn1`. What it loads is the Block's files and every file of each part at the version the Block
+/** The key a picture of Block `id` at `moment` is rendered from: the SHA-256 of what the Block page's player
+ * loads and the picture can show, and the moment, such as `sha256:… at 1000 ms holding @btn1`. What it loads is the Block's files and every file of each part at the version the Block
  * pins, at the paths the Worker opens them at, one `<sha256>  <path>` line each, sorted. The
  * Block's README, block.jsonc, tests and firmware/ sources are left out, and so are each part's
  * licences and the prose fields of its part.jsonc, so a new Block or part version that changes
  * only those keeps the picture. The engine is not in the key, so a change that makes a Block run
  * differently redraws with `-- --all`. */
-export function blockPictureKey(catalog: Catalog, id: string): string {
+export function blockPictureKey(catalog: Catalog, id: string, { atMs, press }: Moment = momentOf(id)): string {
   const item = catalog.blocks.find((each) => each.record.name === id);
   if (item === undefined) throw new Error(`the registry has no Block ${id}`);
   const lines: string[] = [];
@@ -184,11 +194,10 @@ export function blockPictureKey(catalog: Catalog, id: string): string {
       if (!notShownByPart(file.path)) lines.push(`${partFileHash(catalog, name, file)}  parts/${name}/${file.path}`);
     }
   }
-  const { atMs, press } = momentOf(id);
   return `sha256:${sha256(lines.sort().join("\n"))} at ${atMs} ms${press === null ? "" : ` holding ${press}`}`;
 }
 
-/** Every picture the site wants: the parts', the Blocks', their rows' and their links', each in id order. A part with no model has none. */
+/** Every picture the site wants: the parts', the Blocks', their rows', their live views' and their links', each in id order. A part with no model has none. */
 export function wantedPictures(catalog: Catalog): Wanted[] {
   const parts = listedParts(catalog).flatMap((id): Wanted[] => {
     const key = pictureKey(catalog, id);
@@ -201,6 +210,9 @@ export function wantedPictures(catalog: Catalog): Wanted[] {
     ...parts,
     ...blocks.map(({ id, key, moment }): Wanted => ({ kind: "block", name: blockPicture(id), id, key, moment })),
     ...blocks.map(({ id, key, moment }): Wanted => ({ kind: "row", name: rowPicture(id), id, key, moment })),
+    ...blocks.flatMap(({ id }) =>
+      THEMES.map((theme): Wanted => ({ kind: "scene", name: scenePicture(id, theme), id, key: blockPictureKey(catalog, id, AT_REST), moment: AT_REST, theme })),
+    ),
     ...blocks.map(({ id, key, moment, title }): Wanted => ({ kind: "link", name: linkPicture(id), id, key: `${key} named ${title}`, moment, title })),
   ];
 }
@@ -211,7 +223,14 @@ export function readManifest(): Record<string, string> {
   return JSON.parse(readFileSync(MANIFEST, "utf8")) as Record<string, string>;
 }
 
-export function manifestText(manifest: Readonly<Record<string, string>>): string {
+/** How wide and how high each Block's circuit is in its pictures of the live view, as shares of a
+ * picture's width. The page places the picture with them. */
+export function readScenes(): Record<string, readonly [wide: number, high: number]> {
+  if (!existsSync(SCENES)) return {};
+  return JSON.parse(readFileSync(SCENES, "utf8")) as Record<string, readonly [number, number]>;
+}
+
+export function manifestText(manifest: Readonly<Record<string, unknown>>): string {
   const sorted = Object.fromEntries(Object.keys(manifest).sort().map((name) => [name, manifest[name]]));
   return `${JSON.stringify(sorted, null, 2)}\n`;
 }
@@ -225,7 +244,7 @@ export function pictureProblems(catalog: Catalog): string[] {
   for (const { kind, name, id, key } of wanted) {
     const had = manifest[name];
     const what = kind === "part" ? id : `Block ${id}`;
-    const picture = kind === "link" ? "link picture" : kind === "row" ? "small picture" : "picture";
+    const picture = { part: "picture", block: "picture", row: "small picture", scene: "picture of the live view", link: "link picture" }[kind];
     if (had === undefined || !existsSync(pictureFile(name))) problems.push(`${what} has no ${picture}`);
     else if (had !== key)
       problems.push(

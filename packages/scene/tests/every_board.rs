@@ -226,6 +226,64 @@ fn every_board_of_the_catalog_is_here() {
     assert_eq!(boards, known.map(str::to_string).collect());
 }
 
+/// The sketch reads `P1`. A slide switch that moves it between ground and the supply leaves it open
+/// for a moment and is quiet. A button with no resistor, a switch with one end leg open and a
+/// resistor whose other wire was forgotten leave it loose, and each warns.
+#[test]
+fn an_input_warns_when_it_stays_loose_and_not_while_a_switch_moves() {
+    let parts = orbe_scene::folders_in(&common::repo().join("parts"));
+    let catalog: Vec<(String, Vec<u8>)> = (parts.into_iter())
+        .flat_map(|(id, folder)| {
+            (folder.into_iter()).map(move |(path, bytes)| (format!("{id}/{path}"), bytes))
+        })
+        .collect();
+    let slide = "s=slide-switch-ss12d00";
+    #[rustfmt::skip]
+    let cases = [
+        ("moving switch", slide, "b.GND-s.1 b.P1-s.2 b.IO-s.3", false),
+        ("end leg left open", slide, "b.GND-s.1 b.P1-s.2", true),
+        ("button without its resistor", "s=tactile-switch-6mm", "b.IO-s.a b.P1-s.b", true),
+        ("forgotten wire", "s=resistor-axial/resistance/10k", "b.P1-s.a", true),
+    ];
+    for (name, parts, wires, warns) in cases {
+        for board in BOARDS {
+            let case = Case {
+                name,
+                choice: 10,
+                parts,
+                wires,
+                line: "",
+                way: "",
+                want: "",
+                warns: "",
+            };
+            let (_, mut session, _) = open(&case, board, &catalog);
+            session.advance_to(Time::from_ps(500 * MS));
+            let (bytes, _) = session.serial_since(Default::default()).unwrap();
+            assert!(!bytes.is_empty(), "{name} on {} never read", board.0);
+            if parts == slide {
+                for leg in [3.0, 1.0, 3.0] {
+                    let (field, value) = ("position".into(), Finite::new(leg).unwrap());
+                    let setting = Setting::Level { field, value };
+                    let (part, at) = (Name::new("s").unwrap(), session.now());
+                    session.apply(&Input { part, at, setting }).unwrap();
+                    session.advance_to(Time::from_ps(at.as_ps() + 100 * MS));
+                }
+            }
+            let found: Vec<_> = (session.diagnostics().iter())
+                .filter(|warning| warning.code() == "chip.floating_input")
+                .map(|warning| (warning.at(), warning.refs()))
+                .collect();
+            assert_eq!(
+                found.len(),
+                usize::from(warns),
+                "{name} on {}: {found:?}",
+                board.0
+            );
+        }
+    }
+}
+
 /// How `case` on `board` differs from what it says of every board.
 fn differences(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> Vec<String> {
     if board.4.ends_with(" NONE") && case.wires.contains("b.3V3") {
@@ -249,7 +307,8 @@ fn differences(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> Vec
             turned = true;
         }
     }
-    session.advance_to(Time::from_ps(session.now().as_ps() + 20 * MS));
+    // Long enough that an input left loose warns.
+    session.advance_to(Time::from_ps(session.now().as_ps() + 60 * MS));
     if let Some(fault) = session.fault() {
         return vec![format!("stops at {}", fault.code())];
     }
