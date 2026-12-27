@@ -186,9 +186,10 @@ fn a_supply_on_the_output_past_the_input_warns_and_a_pull_up_does_not() {
     assert_eq!(warned(0.1, &[(ms, 5.0), (ms + ms / 2, 0.0)]), [""; 0]);
 }
 
-/// A regulator switched off at 1 ms, with 100 uF on its output and a 3.3 V backup behind a
+/// A regulator whose input falls at 1 ms, with 100 uF on its output and a 3.3 V backup behind a
 /// contact or a transistor. While that is open the capacitor alone holds the output over the input,
-/// which harms nothing. Once it closes the backup feeds the output, and that warns.
+/// which harms nothing. The open contact then sits a few mV under the backup for over 1 ms, as a
+/// closed one does. Once it closes the backup feeds the output, and that warns.
 #[test]
 fn a_backup_warns_from_when_its_contact_closes() {
     let ms = 1_000_000_000u64;
@@ -305,16 +306,16 @@ fn a_backup_warns_from_when_its_contact_closes() {
                 "ground": "gnd",
                 "nets": ["gnd", "vin", "vout", "vbak", "ctl", "base", "nc"],
                 "parts": [
-                    stepped("v1", "vin", 5.0, vec![at(1, 0.0)]),
+                    stepped("v1", "vin", 5.0, vec![at(1, 2.7)]),
                     source("v2", "vbak", 3.3),
                     stepped("v3", "ctl", open, control),
                     regulator,
                     between.clone(),
                     { "name": "c1", "kind": "capacitor", "pins": { "a": "vout", "b": "gnd" },
                       "capacitance": { "value": 1e-4, "unit": "F" }, "initial": null },
-                    resistor("r1", "vout", "gnd", 1e3),
+                    resistor("r1", "vout", "gnd", 1e4),
                     resistor("r2", "ctl", "base", 1e3),
-                    resistor("r3", "nc", "gnd", 1e5)
+                    resistor("r3", "nc", "gnd", 13.0)
                 ],
             });
             let netlist = netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();

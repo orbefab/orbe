@@ -5,7 +5,9 @@ use std::sync::Arc;
 use orbe_model::{Drive, Time};
 
 use crate::active::{self, Output, Stage};
-use crate::netlist::{Average, Basis, Model, NetId, Netlist, Rating, RatingKind, Waveform};
+use crate::netlist::{
+    Average, Basis, Contact, Model, NetId, Netlist, PartId, Rating, RatingKind, Waveform,
+};
 use crate::semiconductor::{Bjt, Mosfet, Nmos, Npn, Pmos, Pnp};
 
 use crate::chip::{
@@ -378,24 +380,32 @@ enum Read {
     Given(usize),
     /// Entry `k` of a gauge's currents.
     Gauge { gauge: usize, k: usize },
-    /// Entry `k` of a relay's contact currents.
-    Contact { relay: usize, k: usize },
+    /// The current from `com` into contact `k` of the [`Contacts`] at index `pair`.
+    Contact { pair: usize, k: usize },
 }
 
-/// One relay's contact currents, worked out from each row and the contact's state there.
+/// The two contacts of a relay or a changeover switch, and which one is closed.
 #[derive(Clone)]
 struct Contacts {
-    /// The relay's index in a row's chip states.
-    slot: usize,
-    relay: Arc<Relay>,
-    /// The columns of `com`, `no` and `nc`.
+    part: PartId,
+    /// A relay's index in a row's chip states.
+    slot: Option<usize>,
+    /// The columns of `com` and of each contact, in the order of [`contact_pins`].
     nets: [usize; 3],
-    /// From `com` into `no` and into `nc`. Set by the last sample.
-    currents: [f64; 2],
+    /// Ohm, a closed contact and an open one.
+    ohms: [f64; 2],
+    /// `None` while both are open.
+    closed: Option<usize>,
 }
 
-/// A relay's `no` and `nc`, in the order of [`Contacts::currents`].
-const CONTACT_PINS: [usize; 2] = [Relay::NO, Relay::NC];
+/// The contacts that meet `com` in a relay, `no` and `nc`, or in a changeover switch, `a` and `b`.
+fn contact_pins(model: &Model) -> Option<[usize; 2]> {
+    match model {
+        Model::Relay(_) => Some([Relay::NO, Relay::NC]),
+        Model::ChangeoverSwitch(_) => Some([ChangeoverSwitch::A, ChangeoverSwitch::B]),
+        _ => None,
+    }
+}
 
 /// One rated chip's currents, worked out from each row.
 #[derive(Clone)]
@@ -661,8 +671,6 @@ struct FeedStep {
     read: Option<Read>,
     /// 1 when the current read enters at `from`, and -1 when it enters at `to`.
     sign: f64,
-    /// Ohm, one closed contact of a changeover switch, whose current reads for both.
-    contact: Option<f64>,
 }
 
 /// The least current that feeds a regulator's output (1 uA). An open button leaks 50 nA at 5 V.
@@ -678,18 +686,15 @@ impl Feed {
                 columns.index(&quantity).map(Read::Column)
             };
             let (read, enters_first) = match &part.model {
-                Model::Relay(_) => {
+                model if let Some(pins) = contact_pins(model) => {
                     let before = netlist.parts().take_while(|&(id, _)| id != inlet.part);
-                    let relay = before.filter(|(_, p)| matches!(p.model, Model::Relay(_)));
-                    let relay = relay.count();
-                    let k = CONTACT_PINS
+                    let pair = before.filter(|(_, p)| contact_pins(&p.model).is_some());
+                    let pair = pair.count();
+                    let k = pins
                         .iter()
                         .position(|pin| inlet.pins.contains(pin))
-                        .expect("a way through a relay is one of its contacts");
-                    (Some(Read::Contact { relay, k }), enters == Relay::COM)
-                }
-                Model::ChangeoverSwitch(_) => {
-                    (column(Quantity::I), enters == ChangeoverSwitch::COM)
+                        .expect("a way through a relay or a switch is one of its contacts");
+                    (Some(Read::Contact { pair, k }), enters != pins[k])
                 }
                 Model::LinearRegulator(_) => (column(Quantity::Iout), false),
                 Model::Nmos(_) | Model::Pmos(_) => (column(Quantity::Id), enters < leaves),
@@ -701,10 +706,6 @@ impl Feed {
                 to: columns.net(inlet.to),
                 read,
                 sign: if enters_first { 1.0 } else { -1.0 },
-                contact: match &part.model {
-                    Model::ChangeoverSwitch(switch) => Some(switch.on_resistance.si.get()),
-                    _ => None,
-                },
             }
         };
         Feed {
@@ -720,17 +721,11 @@ impl Feed {
     fn on(&self, row: &[Finite], contacts: &[Contacts]) -> bool {
         let carries = |step: &FeedStep| {
             let amps = match step.read {
-                Some(Read::Contact { relay, k }) => contacts[relay].currents[k],
+                Some(Read::Contact { pair, k }) => contacts[pair].current(k, row),
                 Some(Read::Column(column)) => row[column].get(),
                 _ => return true,
             };
-            // The contact that is closed drops its resistance's share of the current. The open one
-            // holds some other voltage, either way.
-            let closed = step.contact.is_none_or(|ohms| {
-                let drop = row[step.from].get() - row[step.to].get();
-                drop > 0.0 && drop < 2.0 * ohms * amps.abs()
-            });
-            amps * step.sign > FEED_A && closed
+            amps * step.sign > FEED_A
         };
         let mut seen = vec![self.output];
         let mut next = 0;
@@ -1586,7 +1581,7 @@ impl Ratings {
                         continue;
                     };
                     let limit = Some(limit.si.get());
-                    for k in CONTACT_PINS {
+                    for k in [Relay::NO, Relay::NC] {
                         let ends = [k, Relay::COM];
                         between(
                             ends.map(|k| Relay::PINS[k]),
@@ -1618,36 +1613,49 @@ impl Ratings {
             }
         }
         let mut contacts = Vec::new();
-        let passives = netlist
-            .parts()
-            .filter(|(_, part)| chip::passive(&part.model).is_some());
-        for (slot, (_, part)) in passives.enumerate() {
-            let Model::Relay(relay) = &part.model else {
+        let mut slots = 0..;
+        for (id, part) in netlist.parts() {
+            let slot = chip::passive(&part.model).and_then(|_| slots.next());
+            let Some(pins) = contact_pins(&part.model) else {
                 continue;
             };
-            if let Some(rating) = &relay.max_contact_current {
-                for (k, pin) in CONTACT_PINS.into_iter().enumerate() {
-                    let pin = Name::new(Relay::PINS[pin]).expect("a pin name");
-                    watch(
-                        &mut watches,
-                        RatingKind::Current,
-                        Ref::Pin(part.name.clone(), pin),
-                        Read::Contact {
-                            relay: contacts.len(),
-                            k,
-                        },
-                        rating,
-                        sustained(Average::Rms),
-                        true,
-                    );
+            let (slot, com, nets, on, off) = match &part.model {
+                Model::Relay(relay) => {
+                    if let Some(rating) = &relay.max_contact_current {
+                        for (k, pin) in pins.into_iter().enumerate() {
+                            let pin = Name::new(Relay::PINS[pin]).expect("a pin name");
+                            watch(
+                                &mut watches,
+                                RatingKind::Current,
+                                Ref::Pin(part.name.clone(), pin),
+                                Read::Contact {
+                                    pair: contacts.len(),
+                                    k,
+                                },
+                                rating,
+                                sustained(Average::Rms),
+                                true,
+                            );
+                        }
+                    }
+                    let (on, off) = (&relay.on_resistance, &relay.off_resistance);
+                    (slot, Relay::COM, &relay.pins[..], on, off)
                 }
-            }
-            contacts.push(Contacts {
+                Model::ChangeoverSwitch(switch) => {
+                    let (on, off) = (&switch.on_resistance, &switch.off_resistance);
+                    (None, ChangeoverSwitch::COM, &switch.pins[..], on, off)
+                }
+                _ => unreachable!("only these two have contacts"),
+            };
+            let mut pair = Contacts {
+                part: id,
                 slot,
-                relay: Arc::new(relay.clone()),
-                nets: [Relay::COM, Relay::NO, Relay::NC].map(|k| columns.net(relay.pins[k])),
-                currents: [0.0; 2],
-            });
+                nets: [com, pins[0], pins[1]].map(|k| columns.net(nets[k])),
+                ohms: [on, off].map(|ohms| ohms.si.get()),
+                closed: None,
+            };
+            pair.slide(netlist, Time::ZERO);
+            contacts.push(pair);
         }
         reversed_supplies(netlist, columns, &mut windows);
         let mut limits = Vec::new();
@@ -1910,10 +1918,14 @@ impl Ratings {
         }
     }
 
-    /// The step sampled last restarted at an edge. Its row holds the state before the edge, so
-    /// the next sample holds back to the edge in each filter.
-    pub(crate) fn restarted(&mut self) {
+    /// The step sampled last restarted at an edge at `at`. Its row holds the state before the edge,
+    /// so the next sample holds back to the edge in each filter. A changeover switch of `netlist`
+    /// moves at such an edge alone, so every row until the next one reads the contact it has now.
+    pub(crate) fn restarted(&mut self, netlist: &Netlist, at: Time) {
         self.restarted = true;
+        for contacts in &mut self.contacts {
+            contacts.slide(netlist, at);
+        }
     }
 
     /// The restart solve's `row` at an edge at `at`, the step sampled last, after
@@ -1938,7 +1950,7 @@ impl Ratings {
             gauge.read(at, row, &cores[gauge.active], states);
         }
         for contacts in &mut self.contacts {
-            contacts.read(row, states);
+            contacts.read(states);
         }
         let (families, mut step) = self.families_mut(at, None);
         for family in families {
@@ -1995,7 +2007,7 @@ impl Ratings {
             gauge.read(at, row, &cores[gauge.active], states);
         }
         for contacts in &mut self.contacts {
-            contacts.read(row, states);
+            contacts.read(states);
         }
         self.decays.known.clear();
         let inside = rows.map(|rows| Inside {
@@ -2380,7 +2392,7 @@ impl Ratings {
         }
         let mut contacts = self.contacts.clone();
         for contacts in &mut contacts {
-            contacts.read(row, states);
+            contacts.read(states);
         }
         let mut step = Step {
             at,
@@ -2422,7 +2434,7 @@ struct Step<'a> {
     timing: Timing,
     /// Each rated chip's currents in the row.
     chips: &'a [Gauge],
-    /// Each relay's contact currents in the row.
+    /// Each relay's and changeover switch's contacts at the row.
     contacts: &'a [Contacts],
     decays: &'a mut Decays,
     /// The rows inside the step. `None` at an operating point, in a quiet check, and for a
@@ -2625,8 +2637,8 @@ impl Watch {
                 Read::Gauge { gauge, k } => {
                     gauges.map_or(0.0, |gauges| gauges.current(gauge, k, at, row))
                 }
-                Read::Contact { relay, k } => {
-                    gauges.map_or(0.0, |gauges| gauges.contact(relay, k, row))
+                Read::Contact { pair, k } => {
+                    gauges.map_or(0.0, |gauges| gauges.contacts[pair].current(k, row).abs())
                 }
             };
             (exceeds_rounded(magnitude, limit), magnitude - edge)
@@ -3617,7 +3629,7 @@ fn magnitude(watch: &Watch, step: &Step, row: &[Finite]) -> f64 {
         Read::Column(column) => row[column].get(),
         Read::Given(column) => row[column].get().min(0.0),
         Read::Gauge { gauge, k } => step.chips[gauge].currents[k],
-        Read::Contact { relay, k } => step.contacts[relay].currents[k],
+        Read::Contact { pair, k } => step.contacts[pair].current(k, row),
     }
     .abs()
 }
@@ -3809,7 +3821,7 @@ impl WindowReading {
 }
 
 impl Window {
-    /// `contacts` hold each relay's contact currents, whose contacts do not move inside a step.
+    /// `contacts` do not move inside a step.
     fn read(&self, row: &[Finite], contacts: &[Contacts]) -> WindowReading {
         let ground = row[self.gnd].get();
         let mut v = row[self.column].get() - ground;
@@ -4291,28 +4303,29 @@ impl Gauges<'_> {
         gauge.read(at, row, &self.cores[gauge.active], self.states);
         gauge.currents[k].abs()
     }
-
-    /// Entry `k` of relay `relay`'s contact currents in `row`.
-    fn contact(&self, relay: usize, k: usize, row: &[Finite]) -> f64 {
-        let mut contacts = self.contacts[relay].clone();
-        contacts.read(row, self.states);
-        contacts.currents[k].abs()
-    }
 }
 
 impl Contacts {
-    /// Each contact's current in `row`, through the resistance the contact's state there gives
-    /// it.
-    fn read(&mut self, row: &[Finite], states: &[chip::State]) {
-        let Some(chip::State::Relay(state)) = states.get(self.slot) else {
-            debug_assert!(states.is_empty(), "a relay's slot holds its contact");
-            return;
-        };
-        let com = row[self.nets[0]].get();
-        for (k, pin) in CONTACT_PINS.into_iter().enumerate() {
-            let volts = com - row[self.nets[k + 1]].get();
-            self.currents[k] = crate::chip::relay::contact_current(&self.relay, *state, pin, volts);
+    /// Takes a relay's contact from the chip states of a row.
+    fn read(&mut self, states: &[chip::State]) {
+        if let Some(chip::State::Relay(state)) = self.slot.and_then(|slot| states.get(slot)) {
+            self.closed = Some(usize::from(state.contact == Contact::Open));
         }
+    }
+
+    /// Takes a changeover switch's contact from its schedule, from `at` on.
+    fn slide(&mut self, netlist: &Netlist, at: Time) {
+        if let Model::ChangeoverSwitch(switch) = &netlist.part(self.part).model {
+            let joined = switch.joined.after(at);
+            self.closed = joined.map(|pin| usize::from(pin == ChangeoverSwitch::B));
+        }
+    }
+
+    /// The current from `com` into contact `k` in `row`. An open one passes only its leakage.
+    fn current(&self, k: usize, row: &[Finite]) -> f64 {
+        let [on, off] = self.ohms;
+        let volts = row[self.nets[0]].get() - row[self.nets[k + 1]].get();
+        volts / if self.closed == Some(k) { on } else { off }
     }
 }
 
@@ -4836,7 +4849,7 @@ mod tests {
         for k in 0..=50 {
             ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
         }
-        ratings.restarted();
+        ratings.restarted(&netlist(), Time::from_ps(50 * MS));
         ratings.sample_restart(Time::from_ps(50 * MS), &values(0.989), &[], &[]);
         assert!(
             over_now(&ratings).is_empty(),
@@ -4861,7 +4874,7 @@ mod tests {
         for k in 0..=50 {
             ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
         }
-        ratings.restarted();
+        ratings.restarted(&netlist(), Time::from_ps(50 * MS));
         ratings.sample(Time::from_ps(51 * MS), &values(0.989), &[], &[]);
         let [excursion] = over_now(&ratings).try_into().unwrap();
         assert_eq!(excursion.first, Time::from_ps(50 * MS));
