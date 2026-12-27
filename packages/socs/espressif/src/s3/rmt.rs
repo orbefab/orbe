@@ -10,6 +10,8 @@
 //! an entry's duration is 0. Source 40 is high while `INT_ST` of channel 0 has a bit set.
 //! IDF v5.5.5, `soc/esp32s3/register/soc/rmt_reg.h`.
 
+use orbe_model::Pulses;
+
 use super::clock::{TICK_HZ, Tick};
 
 /// TX channel 0's output in the GPIO matrix.
@@ -20,6 +22,9 @@ const MEM_WORDS: usize = 384;
 const BLOCK_WORDS: usize = 48;
 /// Entries with no zero duration. The transmission ends the run here.
 const ENTRY_LIMIT: u32 = 65_536;
+
+/// [`Pulses::LONG_PS`] in ticks.
+const LONG: u64 = Pulses::LONG_PS / 1_000_000 * (TICK_HZ / 1_000_000);
 
 const CH0CONF0: u32 = 0x20;
 const CH_CONF_LAST: u32 = 0x2c;
@@ -60,8 +65,9 @@ const SYS_RESET: u32 = 0x0500_0010;
 const LIM_KEPT: u32 = 0x002f_ffff;
 const SYS_KEPT: u32 = 0x87ff_ffff;
 
-/// One finished transmission on a single pad: the idle level, then each half-entry's level and
-/// its duration in picoseconds. A duration of 0 is never present.
+/// One finished transmission on a single pad, or a part of one that [`Pulses::splits`] ends: the
+/// idle level, then each half-entry's level and its duration in picoseconds. A duration of 0 is
+/// never present.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Train {
     pub start: Tick,
@@ -106,6 +112,10 @@ struct Live {
     cursor: Tick,
     pulses: Vec<(bool, u64)>,
     starts: Vec<Tick>,
+    /// The level it sends and the tick that began.
+    level: (bool, Tick),
+    /// The last of `pulses` opens a train of its own once it starts.
+    splits: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -234,6 +244,7 @@ impl Rmt {
         let Some(mut live) = self.live.take() else {
             return;
         };
+        self.split(&mut live, now);
         if live.closed {
             if live.cursor <= now {
                 let end = live.cursor;
@@ -254,7 +265,7 @@ impl Rmt {
                 return;
             }
             let word = self.mem[live.word];
-            let (d0, level0, d1, level1) = halves(word);
+            let (d0, _, d1, _) = halves(word);
             if d0 == 0 {
                 self.raw_set(TX_END_BIT);
                 let end = live.cursor;
@@ -263,7 +274,8 @@ impl Rmt {
                 }
                 return;
             }
-            push_pulse(&mut live, level0, d0);
+            let (half, start) = (2 * live.word, live.cursor);
+            self.push(&mut live, half, start, now);
             let end0 = add(live.cursor, d0, live.period);
             if d1 == 0 {
                 self.count_entry(&mut live, end0, now);
@@ -277,9 +289,8 @@ impl Rmt {
                 self.live = Some(live);
                 return;
             }
-            let period = live.period;
-            push_pulse_at(&mut live, level1, d1, end0, period);
-            let end1 = add(end0, d1, period);
+            self.push(&mut live, half + 1, end0, now);
+            let end1 = add(end0, d1, live.period);
             live.word = (live.word + 1) % BLOCK_WORDS;
             live.cursor = end1;
             self.count_entry(&mut live, end1, now);
@@ -462,8 +473,61 @@ impl Rmt {
             cursor: now,
             pulses: Vec::new(),
             starts: Vec::new(),
+            level: (conf & IDLE_OUT_LV != 0, now),
+            splits: false,
         });
         self.settle(now);
+    }
+
+    /// The duration and the level of half-entry `half`, counted from the start of its block.
+    fn half(&self, half: usize) -> (u32, bool) {
+        let (d0, level0, d1, level1) = halves(self.mem[half / 2 % BLOCK_WORDS]);
+        [(d0, level0), (d1, level1)][half % 2]
+    }
+
+    /// Whether half-entry `half`, which starts at `at`, opens a train of its own after `was`, the
+    /// level before it and the tick that began.
+    fn opens(&self, live: &Live, was: (bool, Tick), half: usize, at: Tick) -> bool {
+        let (_, level) = self.half(half);
+        if level == was.0 {
+            return false;
+        }
+        let lasts: u64 = (half..half + 2 * BLOCK_WORDS)
+            .map(|half| self.half(half))
+            .take_while(|&(ticks, next)| ticks != 0 && next == level)
+            .map(|(ticks, _)| u64::from(ticks) * live.period)
+            .sum();
+        Pulses::splits(live.idle, at.0 - was.1.0 >= LONG, level, lasts >= LONG)
+    }
+
+    /// Sends half-entry `half` from `at`.
+    fn push(&mut self, live: &mut Live, half: usize, at: Tick, now: Tick) {
+        live.splits = self.opens(live, live.level, half, at);
+        let (ticks, level) = self.half(half);
+        if level != live.level.0 {
+            live.level = (level, at);
+        }
+        live.pulses.push((level, picoseconds(ticks, live.period)));
+        live.starts.push(at);
+        self.split(live, now);
+    }
+
+    /// Ends the train before the last pulse, once that pulse has started and opens its own.
+    fn split(&mut self, live: &mut Live, now: Tick) {
+        let Some(&at) = live.starts.last().filter(|&&at| live.splits && at <= now) else {
+            return;
+        };
+        live.splits = false;
+        let opens = live.pulses.split_off(live.pulses.len() - 1);
+        self.done.push(Done {
+            start: live.start,
+            end: at,
+            idle: opens[0].0,
+            pads: live.pads.clone(),
+            pulses: std::mem::replace(&mut live.pulses, opens),
+        });
+        live.start = at;
+        live.starts = vec![at];
     }
 
     fn count_entry(&mut self, live: &mut Live, at: Tick, now: Tick) {
@@ -551,6 +615,9 @@ impl Rmt {
 
     /// The earliest tick that matters. With `rise`, only a tick that raises a low line.
     fn walk(&self, live: &Live, rise: bool) -> Option<Tick> {
+        if !rise && live.splits {
+            return live.starts.last().copied();
+        }
         if live.closed {
             return (!rise).then_some(live.cursor);
         }
@@ -558,6 +625,7 @@ impl Rmt {
         let mut since = live.since;
         let mut begun = live.begun;
         let mut cursor = live.cursor;
+        let mut level = live.level;
         let ena = self.words[(INT_ENA / 4) as usize];
         let mut raw = self.words[(INT_RAW / 4) as usize];
         let rises = |raw: u32, bit: u32| ena & bit != 0 && raw & bit == 0;
@@ -570,6 +638,16 @@ impl Rmt {
                 return (rises(raw, TX_END_BIT) || !rise).then_some(cursor);
             }
             let end0 = add(cursor, d0, live.period);
+            if !rise {
+                for (half, at, ticks) in [(2 * word, cursor, d0), (2 * word + 1, end0, d1)] {
+                    if ticks != 0 && self.opens(live, level, half, at) {
+                        return Some(at);
+                    }
+                    if self.half(half).1 != level.0 {
+                        level = (!level.0, at);
+                    }
+                }
+            }
             if d1 == 0 {
                 let at_thr = since + 1 == live.tx_lim;
                 if !rise || (at_thr && rises(raw, TX_THR_BIT)) || rises(raw, TX_END_BIT) {
@@ -635,18 +713,6 @@ fn add(at: Tick, rmt_ticks: u32, period: u64) -> Tick {
 fn picoseconds(rmt_ticks: u32, period: u64) -> u64 {
     let soc = u128::from(rmt_ticks) * u128::from(period);
     u64::try_from(soc * 1_000_000_000_000 / u128::from(TICK_HZ)).expect("a pulse duration fits")
-}
-
-fn push_pulse(live: &mut Live, level: bool, rmt_ticks: u32) {
-    push_pulse_at(live, level, rmt_ticks, live.cursor, live.period);
-}
-
-fn push_pulse_at(live: &mut Live, level: bool, rmt_ticks: u32, at: Tick, period: u64) {
-    if rmt_ticks == 0 {
-        return;
-    }
-    live.pulses.push((level, picoseconds(rmt_ticks, period)));
-    live.starts.push(at);
 }
 
 fn done_from(live: Live, end: Tick) -> Done {
@@ -723,6 +789,49 @@ mod tests {
         assert!(rmt.drain().is_empty());
         assert_eq!(rmt.read(Tick(0), INT_RAW).unwrap() & TX_END_BIT, TX_END_BIT);
         assert!(!rmt.sending(Tick(0)));
+    }
+
+    /// A servo's frames end a train at each edge of a long level, and the run is told of each
+    /// ahead. A frame of colours that ends in a long low is one train.
+    #[test]
+    fn a_long_level_ends_a_train_at_its_edges() {
+        const PERIOD: u64 = 80 * APB; // 1 us
+        let run = |words: &[u32]| {
+            let mut rmt = arm(80, 0, 128, false, words);
+            let mut trains = rmt.drain();
+            while let Some(at) = rmt.upcoming() {
+                rmt.settle(at);
+                let ended = rmt.drain();
+                assert!(ended.iter().all(|train| train.end == at), "{ended:?}");
+                trains.extend(ended);
+            }
+            let times = trains.into_iter().map(|train| {
+                let us = train
+                    .pulses
+                    .iter()
+                    .map(|&(level, ps)| (level, ps / 1_000_000));
+                let (start, end) = (train.start.0 / PERIOD, train.end.0 / PERIOD);
+                (start, end, train.idle, us.collect::<Vec<_>>())
+            });
+            times.collect::<Vec<_>>()
+        };
+        let servo = [
+            entry(1_500, true, 18_500, false),
+            entry(300, true, 300, true),
+            0,
+        ];
+        assert_eq!(
+            run(&servo),
+            [
+                (0, 0, true, vec![]),
+                (0, 1_500, false, vec![(true, 1_500)]),
+                (1_500, 20_000, true, vec![(false, 18_500)]),
+                (20_000, 20_600, false, vec![(true, 300), (true, 300)]),
+            ]
+        );
+        let colours = [entry(1, true, 2, false), entry(2, true, 1_000, false), 0];
+        let levels = vec![(true, 1), (false, 2), (true, 2), (false, 1_000)];
+        assert_eq!(run(&colours), [(0, 1_005, false, levels)]);
     }
 
     /// Forty-eight words with no end word run round until something stops them. Once nothing

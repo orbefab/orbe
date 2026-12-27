@@ -253,13 +253,16 @@ impl<D: PulseTarget> Pulse<D> {
 
     /// `undo` keeps the device and the line from before this idle. A record that lands later,
     /// and that started during the rest, restores them. An idle inside a record does not: that
-    /// record is the one that made it.
+    /// record is the one that made it. Nor does an idle of a device that samples its supply,
+    /// since the samples it takes after the idle would be lost. Such a device hears a long level
+    /// begin, as [`orbe_model::Pulses::splits`] says, so the idle comes too early for short
+    /// levels alone.
     fn fire(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, undo: bool) {
         if self.idle_at != Some(at) {
             return;
         }
         debug_assert!(matches!(self.line, Line::Rest { .. }), "only a rest idles");
-        let spare = undo.then(|| {
+        let spare = (undo && !D::TRACKS_SUPPLY).then(|| {
             Box::new(Spare {
                 dev: dev.clone(),
                 line: self.line,
@@ -274,16 +277,13 @@ impl<D: PulseTarget> Pulse<D> {
         }
     }
 
-    /// Drops the spare, or restores it when `start` is before the idle it undoes. A restored
-    /// device then does what it had due by the landing at `now`, as it would have with no idle,
-    /// so its next stop comes after that landing.
-    fn restore(&mut self, dev: &mut Hosting<D>, env: Env<'_>, start: Time, now: Time) {
+    /// Drops the spare, or restores it when `start` is before the idle it undoes.
+    fn restore(&mut self, dev: &mut Hosting<D>, start: Time) {
         let Some(before) = self.undo.take() else {
             return;
         };
         if before.idle_at.is_some_and(|idle| start < idle) {
             dev.clone_from(&before.dev);
-            while dev.run_until(env, now).is_some() {}
             self.line = before.line;
             self.idle_at = before.idle_at;
         }
@@ -350,7 +350,7 @@ impl<D: PulseTarget> Pulse<D> {
         pulses: &[(bool, u64)],
         until: Time,
     ) {
-        self.restore(dev, env, start, until);
+        self.restore(dev, start);
         if self.line == Line::Fresh {
             self.feed(dev, env, idle, start, true);
         }

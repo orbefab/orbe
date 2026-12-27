@@ -83,6 +83,23 @@ pub struct Pulses {
     pub pulses: Arc<[(bool, u64)]>,
 }
 
+impl Pulses {
+    /// A level of this many picoseconds or more is long. It lies between the 280 us low that
+    /// latches a WS2812 (Worldsemi WS2812E-1313 V1.1, RES), the longest level a frame of colours
+    /// needs, and the 500 us high of a servo's shortest pulse (SG90).
+    pub const LONG_PS: u64 = 400_000_000;
+
+    /// Whether a sender ends a record at an edge inside a train and goes on in the next one. It
+    /// does where a long level ends, and where one away from the train's `idle` begins. So a part
+    /// that acts while a level lasts, such as a servo, hears that level's edges when they happen,
+    /// and a frame of colours stays one record. `held` says the level before the edge was long,
+    /// and `lasts` that `level`, the one after it, is. The record that ends has `level` as its
+    /// idle.
+    pub fn splits(idle: bool, held: bool, level: bool, lasts: bool) -> bool {
+        held || level != idle && lasts
+    }
+}
+
 /// A PWM duty as an LEDC channel sets it: `duty` of `2^resolution` steps at `hz`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Duty {

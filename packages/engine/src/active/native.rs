@@ -333,7 +333,7 @@ impl<D: Device> Hosting<D> {
     /// The device's next stop up to `limit`. What it left in its `Cx` is at that stop, or at
     /// `limit` with none. It reads the world and its live inputs at `limit`: a change of any
     /// quantity or live input it reads lands it, so no run crosses one.
-    pub(crate) fn run_until(&mut self, env: Env<'_>, limit: Time) -> Option<Stop> {
+    fn run_until(&mut self, env: Env<'_>, limit: Time) -> Option<Stop> {
         let mut cx = Self::cx(env, limit);
         let stop = self.device.run_until(&mut cx, limit);
         self.read(stop.map_or(limit, |stop| stop.at), cx);
