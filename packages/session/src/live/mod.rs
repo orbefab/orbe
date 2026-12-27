@@ -27,7 +27,7 @@ use orbe_engine::{
     SupplyMark, WorldChange,
 };
 use orbe_model::{Time, Value as FieldValue};
-use orbe_scene::{Files, MapAccept, MapParam, RefMap, View};
+use orbe_scene::{Files, MapAccept, MapParam, OwnGround, RefMap, View};
 
 use crate::command::{Command, ParamSet, Step, Touch, WorldSet};
 use crate::condition::Unit;
@@ -91,6 +91,8 @@ struct Open {
     /// The scene pins each wire end reaches, by the end's name, as the build sheet lists them.
     wire_pins: BTreeMap<String, Vec<String>>,
     channels: frame::Bound,
+    /// The ground of each circuit apart from the scene's, which `refs` names as the scene's.
+    own_grounds: Vec<OwnGround>,
     /// The links whose currents the engine follows, once a viewer asked for them.
     links: Option<Vec<Link>>,
     /// Each switch's contact edges, as `(at_ps, closed)`, after its initial contact: the
@@ -581,11 +583,12 @@ impl Live {
             .map(|w| (scene_refs(&w.refs), w.message))
             .collect();
         open.wire_pins = wire_pins;
+        open.own_grounds = netlist.own_grounds;
         let data = Data::Opened {
             scene: shown,
             parts: open.refs.top.clone(),
             engine_parts: netlist.parts,
-            nets: netlist.nets.len() + netlist.own_grounds.len(),
+            nets: netlist.nets.len() + open.own_grounds.len(),
             diagnostics: open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?),
             made_up: netlist.made_up,
             not_checked: (open.not_checked.iter())
@@ -933,6 +936,7 @@ impl Open {
             view,
             wire_pins: BTreeMap::new(),
             channels: frame::Bound::default(),
+            own_grounds: Vec::new(),
             links: None,
             fingers: Fingers::new(),
             contacts,

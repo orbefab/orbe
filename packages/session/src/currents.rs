@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orbe_engine::Entering;
 use orbe_engine::name::Name;
-use orbe_scene::{RefMap, View};
+use orbe_scene::{OwnGround, RefMap, View};
 use serde::Serialize;
 
 use crate::built::pins_of;
@@ -129,8 +129,9 @@ impl Graph {
     }
 }
 
-/// Every link of the scene that some part's current can take.
-pub(crate) fn links(view: &View, refs: &RefMap) -> Vec<Link> {
+/// Every link of the scene that some part's current can take. The engine holds each of
+/// `own_grounds` on the scene's ground, and no current passes between them.
+pub(crate) fn links(view: &View, refs: &RefMap, own_grounds: &[OwnGround]) -> Vec<Link> {
     let mut nodes = Nodes::default();
     let boards: BTreeMap<&str, &[Vec<String>]> = (view.instances.iter())
         .filter_map(|instance| {
@@ -141,7 +142,8 @@ pub(crate) fn links(view: &View, refs: &RefMap) -> Vec<Link> {
     let on_board =
         |name: &str| (name.split_once('.')).is_some_and(|(top, _)| boards.contains_key(top));
 
-    let mut found: Vec<(LinkKind, [String; 2], Option<usize>, [usize; 2])> = Vec::new();
+    let mut found: Vec<(LinkKind, [String; 2], Option<usize>)> = Vec::new();
+    let mut edges: Vec<[usize; 2]> = Vec::new();
     let mut holes: BTreeSet<&str> = BTreeSet::new();
     let mut on_part: BTreeSet<&str> = BTreeSet::new();
     let mut jumpers = 0..;
@@ -155,12 +157,15 @@ pub(crate) fn links(view: &View, refs: &RefMap) -> Vec<Link> {
         }
         let [a, b] = &wire.ends;
         match wire.kind.as_str() {
-            "jumper" => found.push((LinkKind::Wire, wire.ends.clone(), jumpers.next(), ends)),
+            "jumper" => {
+                found.push((LinkKind::Wire, wire.ends.clone(), jumpers.next()));
+                edges.push(ends);
+            }
             // The first of a contact's ends is the leg, and the current goes into the part.
             "contact" if on_board(b) => {
                 let part = a.split('.').next().unwrap_or(a).to_string();
-                let into = [ends[1], ends[0]];
-                found.push((LinkKind::Leg, [b.clone(), part], None, into));
+                found.push((LinkKind::Leg, [b.clone(), part], None));
+                edges.push([ends[1], ends[0]]);
             }
             _ => nodes.join(ends[0], ends[1]),
         }
@@ -173,7 +178,8 @@ pub(crate) fn links(view: &View, refs: &RefMap) -> Vec<Link> {
                 .collect();
             for pair in used.windows(2) {
                 let ends = [0, 1].map(|k| nodes.place(view, &pair[k]));
-                found.push((LinkKind::Strip, [0, 1].map(|k| pair[k].clone()), None, ends));
+                found.push((LinkKind::Strip, [0, 1].map(|k| pair[k].clone()), None));
+                edges.push(ends);
             }
         }
     }
@@ -214,24 +220,25 @@ pub(crate) fn links(view: &View, refs: &RefMap) -> Vec<Link> {
         }
     }
 
-    let graph =
-        Graph::new((found.iter().map(|(.., ends)| ends.map(|id| nodes.root(id)))).collect());
+    let graph = Graph::new((edges.iter().map(|ends| ends.map(|id| nodes.root(id)))).collect());
     // A net with a used pin the links do not reach is joined in a way they miss, so how its
     // current splits is not known.
-    let mut whole: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
-    let mut apart: BTreeSet<&str> = BTreeSet::new();
+    let mut on: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for (path, part) in &refs.parts {
         for (pin, net) in &part.pins {
-            let (Some(net), Some(&id)) = (net, nodes.ids.get(&format!("{path}.{pin}"))) else {
-                continue;
-            };
-            let id = nodes.root(id);
-            let joined = whole.entry(net).or_insert_with(|| graph.reach(id, None));
-            if !joined.contains(&id) {
-                apart.insert(net);
+            let pin = format!("{path}.{pin}");
+            if let (Some(net), Some(&id)) = (net, nodes.ids.get(&pin)) {
+                let own = own_grounds.iter().find(|own| own.holds(&pin));
+                on.entry(own.map_or(net, |own| &own.name))
+                    .or_default()
+                    .insert(nodes.root(id));
             }
         }
     }
+    let apart: BTreeSet<usize> = (on.into_values())
+        .filter(|ids| (ids.first()).is_some_and(|&id| !ids.is_subset(&graph.reach(id, None))))
+        .flatten()
+        .collect();
     let net_at = |ids: &BTreeSet<usize>| -> Option<String> {
         (ids.iter().filter_map(|id| takes.get(id)).flatten())
             .next()
@@ -246,13 +253,14 @@ pub(crate) fn links(view: &View, refs: &RefMap) -> Vec<Link> {
             .collect()
     };
     let mut out: Vec<Link> = Vec::new();
-    for (k, (kind, ends, jumper, _)) in found.into_iter().enumerate() {
+    for (k, (kind, ends, jumper)) in found.into_iter().enumerate() {
         // A net no simulated part is on carries nothing to say.
-        let Some(net) = net_at(&graph.reach(graph.edges[k][0], None)) else {
+        let all = graph.reach(graph.edges[k][0], None);
+        let Some(net) = net_at(&all) else {
             continue;
         };
         let sum = (graph.sides(k))
-            .filter(|_| !apart.contains(net.as_str()))
+            .filter(|_| apart.is_disjoint(&all))
             .map(|[near, far]| {
                 let (near, far) = (taken(&near, -1.0), taken(&far, 1.0));
                 // Both give the same current. A side with no part takes nothing.
@@ -269,7 +277,8 @@ pub(crate) fn links(view: &View, refs: &RefMap) -> Vec<Link> {
     for end in on_part {
         let id = nodes.place(view, end);
         let id = nodes.root(id);
-        let Some(net) = net_at(&graph.reach(id, None)) else {
+        let all = graph.reach(id, None);
+        let Some(net) = net_at(&all) else {
             continue;
         };
         let part = end.split('.').next().unwrap_or(end);
@@ -277,7 +286,7 @@ pub(crate) fn links(view: &View, refs: &RefMap) -> Vec<Link> {
             kind: LinkKind::Pin,
             ends: [format!("@{end}"), format!("@{part}")],
             jumper: None,
-            sum: (!apart.contains(net.as_str())).then(|| taken(&BTreeSet::from([id]), 1.0)),
+            sum: (apart.is_disjoint(&all)).then(|| taken(&BTreeSet::from([id]), 1.0)),
             net,
         });
     }

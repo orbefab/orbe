@@ -777,7 +777,7 @@ impl Open {
             self.links = None;
             self.engine.unfollow();
         } else if self.links.is_none() {
-            let links = links(&self.view, &self.refs);
+            let links = links(&self.view, &self.refs, &self.own_grounds);
             let sums: Vec<_> = (links.iter())
                 .map(|link| link.sum.clone().unwrap_or_default())
                 .collect();

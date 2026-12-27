@@ -214,6 +214,32 @@ fn a_divider_carries_one_current_through_every_wire_strip_and_leg() {
     }
 }
 
+/// A second divider that shares nothing with the first has a ground of its own, and each supply
+/// takes back what it gave.
+#[test]
+fn two_circuits_apart_each_carry_their_own_current() {
+    let second = r#""v2": { "type": "barrel-jack-dc21", "voltage": 3 },
+    "r3": { "type": "resistor-axial", "resistance": "1k" },
+    "v1": {"#;
+    let scene = (DIVIDER.replacen("\"v1\": {", second, 1))
+        .replacen(
+            "\"v1\": { \"at\"",
+            "\"v2\": { \"at\": [-60, 60, 0] }, \"r3\": { \"at\": [0, 60, 0] }, \"v1\": { \"at\"",
+            1,
+        )
+        .replace(
+            "\"wires\": [",
+            "\"wires\": [[\"v2.center\", \"r3.a\"], [\"v2.sleeve\", \"r3.b\"],",
+        );
+    let mut shown = Shown::scene(&scene);
+    shown.run("step 3ms");
+    near(shown.mean("@v1.sleeve", "@bb.c9"), -2e-3);
+    near(shown.mean("@v1.sleeve", "@v1"), 2e-3);
+    near(shown.mean("@v2.center", "@r3.a"), 3e-3);
+    near(shown.mean("@v2.sleeve", "@r3.b"), -3e-3);
+    near(shown.mean("@v2.sleeve", "@v2"), 3e-3);
+}
+
 #[test]
 fn an_led_carries_what_its_resistor_lets_through() {
     // Its anode shares column 5 with r1, and its cathode column 6 with the ground wire.
