@@ -478,6 +478,15 @@ fn decision(
             Ok(level_decision(&pot.position, field, *value, from))
         }
         (Model::Potentiometer(_), Setting::Contact(_)) => Err(Rejected::WrongSetting),
+        (Model::ChangeoverSwitch(switch), Setting::Level { field, value })
+            if field == crate::passive::ChangeoverSwitch::LEVEL =>
+        {
+            if let Some(rule) = crate::passive::changeover_switch::position_rule(value.get()) {
+                return Err(Rejected::Value(rule));
+            }
+            let (appended, _, same) = level_decision(&switch.position, field, *value, from);
+            Ok((appended, switch.earliest(from), same))
+        }
         (_, Setting::Event(event)) => event_decision(model, event, from),
         (_, Setting::Serial(send)) => serial_decision(model, send, from),
         (_, Setting::Contact(_)) => {

@@ -346,6 +346,123 @@ fn pins_of_one_net_do_not_share_one_number() {
     near(shown.mean("@q1.emitter", "@q1"), -through);
 }
 
+/// `r1` stands in the breadboard, and a jumper from its own pin feeds a third resistor beside
+/// the second.
+#[test]
+fn a_leg_and_a_jumper_at_one_pin_each_have_their_own_current() {
+    let scene = (DIVIDER.replace(
+        "\"r2\": { \"type\"",
+        "\"r3\": { \"type\": \"resistor-axial\", \"resistance\": \"3k\" }, \"r2\": { \"type\"",
+    ))
+    .replace(
+        "\"r2\": { \"on\"",
+        "\"r3\": { \"at\": [0, 60, 0] }, \"r2\": { \"on\"",
+    )
+    .replace(
+        "\"wires\": [",
+        "\"wires\": [[\"r1.b\", \"r3.a\"], [\"r3.b\", \"v1.sleeve\"],",
+    );
+    let mut shown = Shown::scene(&scene);
+    shown.run("step 3ms");
+    // 1.5 kohm beside 3 kohm is 1 kohm, so 2.5 V stand across each.
+    near(shown.mean("@bb.a5", "@bb.b5"), 2.5 / 1500.0);
+    near(shown.mean("@bb.a5", "@r1"), -2.5 / 1500.0);
+    near(shown.mean("@r1.b", "@r3.a"), 2.5 / 3000.0);
+    near(shown.mean("@r1.b", "@r1"), -2.5 / 3000.0);
+    near(shown.mean("@bb.a1", "@r1"), 2.5e-3);
+}
+
+/// Both ends of the coil and the contact on one net: the contact's current is known, so the
+/// coil's two pins take none of it.
+#[test]
+fn pins_with_no_number_do_not_take_what_a_known_one_beside_them_does() {
+    let scene = r#"{
+      "format": 4,
+      "parts": {
+        "bb": { "type": "breadboard-400" },
+        "v1": { "type": "barrel-jack-dc21", "voltage": 5 },
+        "relay": { "type": "relay-srd-05vdc-sl-c" },
+        "r1": { "type": "resistor-axial", "resistance": "1k" },
+        "r2": { "type": "resistor-axial", "resistance": "1k" },
+        "r3": { "type": "resistor-axial", "resistance": "1k" }
+      },
+      "layout": {
+        "bb": { "at": [0, 0, 0] },
+        "v1": { "at": [-60, 0, 0] },
+        "relay": { "at": [40, 60, 0] },
+        "r1": { "at": [80, 60, 0] },
+        "r2": { "at": [120, 60, 0] },
+        "r3": { "at": [160, 60, 0] }
+      },
+      "ground": "v1.sleeve",
+      "wires": [
+        ["v1.center", "bb.a1"], ["bb.b1", "relay.coil_a"], ["bb.c1", "relay.coil_b"],
+        ["bb.d1", "relay.COM"], ["relay.NC", "r1.a"], ["r1.b", "v1.sleeve"],
+        ["v1.center", "r2.a"], ["r2.b", "v1.sleeve"], ["v1.center", "r3.a"], ["r3.b", "v1.sleeve"]
+      ]
+    }"#;
+    let mut shown = Shown::scene(scene);
+    shown.run("step 10ms");
+    let load = 5.0 / 1000.1;
+    near(shown.mean("@v1.center", "@bb.a1"), load);
+    near(shown.mean("@bb.d1", "@relay.COM"), load);
+    near(shown.mean("@relay.COM", "@relay"), load);
+    near(shown.mean("@relay.NC", "@relay"), -load);
+    assert_eq!(shown.mean("@bb.b1", "@relay.coil_a"), None);
+}
+
+/// A slide switch puts its load on 5 V or on 5 V behind a resistor. A second one has its middle
+/// leg and leg 1 on one net.
+const SLIDES: &str = r#"{
+  "format": 4,
+  "parts": {
+    "v1": { "type": "barrel-jack-dc21", "voltage": 5 },
+    "sw1": { "type": "slide-switch-ss12d00" },
+    "r1": { "type": "resistor-axial", "resistance": "1k" },
+    "r2": { "type": "resistor-axial", "resistance": "1k" },
+    "sw2": { "type": "slide-switch-ss12d00" },
+    "r3": { "type": "resistor-axial", "resistance": "1k" }
+  },
+  "layout": {
+    "v1": { "at": [0, 0, 0] },
+    "sw1": { "at": [40, 0, 0] },
+    "r1": { "at": [80, 0, 0] },
+    "r2": { "at": [120, 0, 0] },
+    "sw2": { "at": [160, 0, 0] },
+    "r3": { "at": [200, 0, 0] }
+  },
+  "ground": "v1.sleeve",
+  "wires": [
+    ["v1.center", "sw1.1"], ["v1.center", "r1.a"], ["r1.b", "sw1.3"],
+    ["sw1.2", "r2.a"], ["r2.b", "v1.sleeve"],
+    ["v1.center", "sw2.1"], ["v1.center", "sw2.2"], ["sw2.3", "r3.a"], ["r3.b", "v1.sleeve"]
+  ]
+}"#;
+
+#[test]
+fn a_slide_switch_carries_its_current_through_the_leg_it_joins() {
+    let mut shown = Shown::scene(SLIDES);
+    for (position, first, last) in [(1, 5e-3, 0.0), (3, 0.0, 2.5e-3), (1, 5e-3, 0.0)] {
+        shown.run(&format!("set @sw1.position {position}"));
+        shown.run(&format!("set @sw2.position {position}"));
+        // Past the move and its bounce.
+        shown.run("step 10ms");
+        shown.run("step 5ms");
+        // An open contact leaks through 100 Mohm.
+        let at = |pin: &str, want: f64| {
+            let part = pin.split('.').next().unwrap();
+            let got = shown.mean(pin, part).unwrap_or_else(|| panic!("{pin}"));
+            assert!((got - want).abs() < 5e-6, "{pin} on {position}: {got}");
+            got
+        };
+        let one = at("@sw1.1", first) + at("@sw1.3", last) + at("@sw1.2", -first - last);
+        let through = if position == 3 { 5e-3 } else { 0.0 };
+        let two = at("@sw2.1", 0.0) + at("@sw2.2", through) + at("@sw2.3", -through);
+        // Each number has four digits.
+        assert!(one.abs() < 3e-6 && two.abs() < 3e-6, "{one} and {two}");
+    }
+}
+
 /// Two modules whose supply is the wrong way round behind one resistor, and a MOSFET that is off
 /// with its source above its drain.
 const BACKWARDS: &str = r#"{
@@ -511,6 +628,69 @@ fn a_wire_in_a_loop_and_a_bus_that_passes_whole_bytes_have_no_number() {
         .collect();
         assert_eq!(unknown.len(), lines, "{block}: {unknown:?}");
         assert!(unknown.iter().all(|link| link.get("splits").is_none()));
+    }
+}
+
+/// An Uno's bus on its 3V3 pin, whose regulator nothing loads until a line goes low.
+const UNLOADED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "uno": { "type": "uno-board", "firmware": "build/mpu6050.ino.hex" },
+    "usb": { "type": "usb-cable-b" },
+    "u1": { "type": "bmp280" },
+    "r1": { "type": "resistor-axial", "resistance": "1k" },
+    "r2": { "type": "resistor-axial", "resistance": "1k" }
+  },
+  "layout": {
+    "uno": { "at": [0, 0, 0] },
+    "usb": { "mate": "uno.usb" },
+    "u1": { "at": [90, 0, 0] },
+    "r1": { "at": [120, 0, 0] },
+    "r2": { "at": [150, 0, 0] }
+  },
+  "ground": "uno.GND",
+  "wires": [
+    ["uno.3V3", "u1.VDD"], ["uno.3V3", "u1.VDDIO"], ["uno.3V3", "u1.CSB"],
+    ["uno.GND", "u1.GND"], ["uno.GND", "u1.SDO"],
+    ["uno.A4", "u1.SDI"], ["uno.A5", "u1.SCK"],
+    ["uno.3V3", "r1.a"], ["r1.b", "uno.A5"], ["uno.3V3", "r2.a"], ["r2.b", "uno.A4"]
+  ]
+}"#;
+
+/// The regulator turns on with the first low, so what the lows take is what they take on the
+/// bus's edges, which a capacitor too small to count for anything else keeps it on.
+#[test]
+fn a_low_that_turns_an_idle_regulator_on_takes_what_it_takes_on_its_edges() {
+    let edges = (UNLOADED.replace(
+        "\"r1\": { \"type\"",
+        "\"c1\": { \"type\": \"capacitor-ceramic-disc\", \"capacitance\": \"1p\" }, \"r1\": { \"type\"",
+    ))
+    .replace(
+        "\"r1\": { \"at\"",
+        "\"c1\": { \"at\": [180, 0, 0] }, \"r1\": { \"at\"",
+    )
+    .replace(
+        "\"wires\": [",
+        "\"wires\": [[\"uno.A5\", \"c1.a\"], [\"c1.b\", \"uno.GND\"],",
+    );
+    let [records, edges] = [UNLOADED, &edges].map(|scene| {
+        let mut shown = Shown::scene(scene);
+        shown.run("step 70ms");
+        let sda = shown.mean("@uno.A4", "@uno");
+        let amps = ["@r1.a", "@r2.a", "@uno.3V3"].map(|pin| {
+            let part = pin.split('.').next().unwrap();
+            shown.mean(pin, part).unwrap()
+        });
+        (sda.is_none(), amps)
+    });
+    assert!(records.0 && !edges.0, "{records:?} and {edges:?}");
+    let [scl, sda, rail] = edges.1;
+    assert!(scl > 1e-6 && sda > 1e-6, "{edges:?}");
+    for (records, edges) in records.1.into_iter().zip([scl, sda, rail]) {
+        assert!(
+            (records - edges).abs() <= 0.03 * (scl + sda),
+            "{records} as records and {edges} on edges"
+        );
     }
 }
 

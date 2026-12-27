@@ -54,13 +54,6 @@ pub(crate) fn amps(volts: f64) -> f64 {
 }
 
 impl PackageDiode {
-    /// The amperes it carries from its ground to its supply at `x`, linearised at `at`.
-    pub(crate) fn current(&self, at: &Solution, x: &Solution) -> f64 {
-        let volts = self.volts(at);
-        let (amps, slope) = knee(-volts - DROP_V, SLOPE_S);
-        amps + slope * (volts - self.volts(x))
-    }
-
     /// What enters its chip at `net` of each ampere it carries.
     pub(crate) fn enters(&self, net: NetId) -> f64 {
         f64::from(u8::from(net == self.ground)) - f64::from(u8::from(net == self.supply))
@@ -68,7 +61,7 @@ impl PackageDiode {
 
     /// The volts of its supply over its ground at `x`.
     #[inline]
-    fn volts(&self, x: &Solution) -> f64 {
+    pub(crate) fn volts(&self, x: &Solution) -> f64 {
         x.voltage(self.supply) - x.voltage(self.ground)
     }
 

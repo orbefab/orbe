@@ -1,0 +1,44 @@
+{
+  "format": 14,
+  "part": "slide-switch-ss12d00",
+  "version": "0.1.0",
+  "title": "Slide switch, SS12D00-G3",
+  "summary": "Slide switch with three legs, SPDT, that stays where it is put. It joins the middle leg 2 to the end leg its knob is toward, 1 or 3.",
+  "tags": ["switch", "slide", "slider", "toggle", "power switch", "on-off", "spdt", "input", "latching", "through-hole"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "Gangyuan SS-12D00": "https://dfsimg1.hqewimg.com/group5/M00/02/E2/wKhk3WLrcyCAHMg4ABTuzkx53Bo795.pdf" },
+  "real": { "maker": "Gangyuan", "number": "SS12D00-G3", "datasheet": "Gangyuan SS-12D00" },
+  "pins": { "1": [1], "2": [2], "3": [3] },
+  // The sheet's drawing: legs 1, 2 and 3 from left to right. Its circuit joins 1 and 2 with the knob at the left.
+  "marks": [
+    { "what": "middle leg", "pin": "2" },
+  ],
+  "params": {
+    // The leg that 2 is joined to.
+    "position": { "unit": "1", "default": 1, "min": 1, "max": 3, "step": 2, "sets": "/position", "live": true },
+    "bounce": { "unit": "s", "default": "2ms", "sets": "/bounce/window" },
+    "max_bounces": { "unit": "1", "default": 2, "sets": "/bounce/max_bounces" },
+  },
+  "model": {
+    "kind": "changeover_switch",
+    "pins": { "a": "1", "com": "2", "b": "3" },
+    "on_resistance": { "value": 0.03, "unit": "ohm", "source": { "datasheet": { "doc": "Gangyuan SS-12D00", "at": "4.1 Contact resistance, 30 mohm max", "basis": "max" } } },
+    "off_resistance": { "value": 1e8, "unit": "ohm", "source": { "datasheet": { "doc": "Gangyuan SS-12D00", "at": "4.2 Insulation resistance, 100 Mohm min", "basis": "min" } } },
+    "open_time": { "value": 1000000000, "unit": "ps", "source": { "estimate": { "note": "The sheet does not say whether the contact opens before it closes. orbe opens it first, for 1 ms, about the time a finger takes to cross the middle of the 2 mm travel." } } },
+    "bounce": null,
+    "ratings": {
+      "current": { "value": 0.3, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Gangyuan SS-12D00", "at": "1 Rating, DC 50 V 0.3 A", "basis": "max" } } },
+      "voltage": { "value": 50.0, "unit": "V", "source": { "datasheet": { "doc": "Gangyuan SS-12D00", "at": "1 Rating, DC 50 V 0.3 A", "basis": "max" } } },
+    },
+  },
+  "joints": {
+    "knob": { "node": "knob", "slide": [1, 0, 0], "range": { "value": 2, "unit": "mm", "source": { "datasheet": { "doc": "Gangyuan SS-12D00", "at": "Drawing, travel 2", "basis": "nominal" } } }, "by": "position" },
+  },
+  "facts": {
+    "bounce_time": { "value": 2, "unit": "ms", "source": { "estimate": { "note": "The sheet gives no bounce time. 2 ms is orbe's figure for a switch whose sheet gives none." } } },
+  },
+  "not_simulated": [
+    { "what": "breadboard grip", "why": "The legs are 3.7 mm long, so a real one sits loosely in a breadboard and may pop out." },
+    { "what": "a contact that closes before it opens", "why": "The sheet does not say which comes first. The simulated switch opens first, so legs 1 and 3 never meet." },
+  ],
+}

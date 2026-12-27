@@ -1,0 +1,30 @@
+# The light stays off through the sensor's 2 s warm-up, fades up on motion, stays on for the
+# sensor's 5 s after the motion ends, and fades out. The second visit shows that the sleeping chip
+# wakes again.
+open
+step 2100ms
+expect @led1 off
+expect @led2 off
+expect @led3 off
+expect @mini.VCC > 4.9V
+set @pir.motion true
+step 700ms
+expect @led1 lit
+expect @led2 lit
+expect @led3 lit
+expect @led1.i > 10mA
+expect @led2.i > 10mA
+expect @led3.i > 10mA
+set @pir.motion false
+step 4s
+expect @led1 lit
+step --until @pir.OUT low --timeout 2s
+step 1200ms
+expect @led1 off
+expect @led2 off
+expect @led3 off
+step 2s
+set @pir.motion true
+step 700ms
+expect @led1 lit
+expect no diagnostics

@@ -21,6 +21,8 @@ export interface Built {
   /** Each instance at every depth, each before its own children, in the order the scene and each
    * part list them. */
   readonly instances: readonly BuiltInstance[];
+  /** Each node that slides with a param, such as a slide switch's knob. */
+  readonly sliders: readonly BuiltSlider[];
   /** Each node that slides while a switch is closed, such as a button's plunger. */
   readonly slides: readonly BuiltSlide[];
   /** Each node a param or a servo's horn turns, in the order a frame turns them, so two turns of
@@ -126,6 +128,22 @@ export interface BuiltSlide {
   /** The index in `instances` of the instance whose body holds the node. */
   readonly instance: number;
   readonly node: string;
+}
+
+/** A node that slides with a param, between two ends. */
+export interface BuiltSlider {
+  /** The param's index in a frame's `params`, or -1 when none runs it. */
+  readonly channel: number;
+  /** From the node's place at `min` to its place at `max`, in the frame of its parent. The model
+   * draws it halfway. */
+  readonly delta: Vec3;
+  /** The index in `instances` of the instance whose body holds the node. */
+  readonly instance: number;
+  readonly max: number;
+  readonly min: number;
+  readonly node: string;
+  /** The value that poses the node when no frame says more, the instance's own. */
+  readonly value: number;
 }
 
 /** A node that turns with a param or a servo's horn. */

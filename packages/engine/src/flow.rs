@@ -22,7 +22,7 @@ use crate::netlist::{Conduction, Model, NetId, Netlist, PartId};
 use crate::newton::{Circuit, Conditions, Iterate};
 use crate::package_diode::{self, PackageDiode};
 
-use lows::{Extra, Lows};
+use lows::Lows;
 
 /// The current that enters `part` from `net`, times `sign`.
 #[derive(Clone, Debug, PartialEq)]
@@ -104,7 +104,9 @@ pub(crate) fn at_pins(circuit: &Circuit, id: PartId) -> Vec<(&'static str, Optio
         _ => &[],
     };
     // Between two pins on one net a contact or a resistor passes nothing.
-    let idle = |&(a, b): &(usize, usize)| nets[a] == nets[b] && contacts.contains(&(a, b));
+    let idle = |&(a, b): &(usize, usize)| {
+        nets[a] == nets[b] && [(a, b), (b, a)].iter().any(|pair| contacts.contains(pair))
+    };
     let paths: Vec<(usize, usize)> = (model.dc_paths().iter().copied())
         .filter(|path| !idle(path))
         .collect();
@@ -254,19 +256,7 @@ impl Flow {
         conditions: &Conditions<'_>,
         iterate: &Iterate,
     ) -> Vec<f64> {
-        self.read_at(circuit, conditions, iterate, &iterate.solution, &[])
-    }
-
-    /// Each sum at `x`, with every law as it is linearised at `iterate`, and `extras` counted
-    /// with the parts they are on.
-    fn read_at(
-        &mut self,
-        circuit: &Circuit,
-        conditions: &Conditions<'_>,
-        iterate: &Iterate,
-        x: &Solution,
-        extras: &[Extra],
-    ) -> Vec<f64> {
+        let x = &iterate.solution;
         let layout = &circuit.layout;
         let mut shared = Vec::new();
         for read in &self.reads {
@@ -281,7 +271,7 @@ impl Flow {
                     &conditions.cores[k],
                     circuit.gate(conditions.chips, k),
                     &mut self.system,
-                    &iterate.solution,
+                    x,
                     conditions.source_scale,
                     conditions.at,
                 );
@@ -295,14 +285,16 @@ impl Flow {
                     // What enters a part from the other nets leaves it to ground.
                     Node::Ground => -self.by_net[..nets].iter().sum::<f64>(),
                 };
-                for extra in extras.iter().filter(|extra| extra.part == Some(read.part)) {
+                for extra in
+                    (conditions.extras.iter()).filter(|extra| extra.part == Some(read.part))
+                {
                     let (enters, leaves) = (extra.a == *net, extra.b == *net);
                     let sign = f64::from(u8::from(enters)) - f64::from(u8::from(leaves));
                     self.values[read.start + k] += sign * extra.current(x);
                 }
             }
             for &(diode, share) in &read.diodes {
-                let amps = share * diode.current(&iterate.solution, x);
+                let amps = share * package_diode::amps(diode.volts(x));
                 for (k, net) in read.nets.iter().enumerate() {
                     self.values[read.start + k] += amps * diode.enters(*net);
                 }

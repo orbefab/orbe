@@ -106,7 +106,7 @@ pub enum MqttPublishReject {
 /// network's passphrase.
 const FOURWAY_HANDSHAKE_TIMEOUT: u16 = 15;
 
-const STEP_BUDGET: u32 = 50;
+pub(crate) const STEP_BUDGET: u32 = 50;
 
 /// The multiply-adds the linear solves toward one step may take: every try, retry and probe
 /// between two accepted steps. About a second of solving on one core. A circuit too large or
@@ -2483,7 +2483,7 @@ impl Session {
         // took at it, so a peak there is in no landing's row. A source's jump across a
         // capacitance is left out, since the hold carries that charge in 1 fs, a current no part
         // carries.
-        self.ratings.restarted();
+        self.ratings.restarted(&self.circuit.netlist, at);
         if !(scheduled && self.jumps_across_capacitance(at)) {
             self.ratings
                 .sample_restart(at, &restart_row, self.actives.cores(), &held.chips);

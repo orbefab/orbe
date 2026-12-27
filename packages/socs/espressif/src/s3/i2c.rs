@@ -106,6 +106,8 @@ pub(crate) struct OutEdge {
 pub(crate) struct Armed {
     pub(crate) pads: Vec<(u8, u8)>,
     pub(crate) hold: I2cHold,
+    /// The pairs of `pads` whose pull-ups have no supply now.
+    pub(crate) unfed: Vec<(u8, u8)>,
 }
 
 impl Armed {
@@ -297,6 +299,9 @@ pub(crate) struct I2c {
     heard: Option<Heard>,
     /// The pads of SCL and SDA the bus last ran on.
     pads: [Option<u8>; 2],
+    /// The transfer moves a pair of pads the host armed, since the bus has no supply, or does from
+    /// its next SCL fall on while it still runs as records.
+    unfed: bool,
 }
 
 /// A byte as the targets on a bus of records take it, one SCL edge at a time, whoever clocks it.
@@ -305,9 +310,9 @@ struct Heard {
     /// The clocks it has had, 9 with its ACK, and the bits the first 8 carried.
     clocks: u8,
     byte: u8,
-    /// The address byte is in and had its ACK, and it asked for a read, so the target sends
-    /// this one.
-    addressed: bool,
+    /// The address that had its ACK, and whether it asked for a read, so the target sends this
+    /// one.
+    address: Option<u8>,
     read: bool,
 }
 
@@ -570,6 +575,7 @@ impl I2c {
             after_pulses: None,
             heard: None,
             pads: [None; 2],
+            unfed: false,
         }
     }
 
@@ -614,11 +620,51 @@ impl I2c {
     /// The pads of a bus of records whose target is inside a transfer, and whether it holds SDA
     /// low.
     pub(crate) fn target_inside(&self) -> Option<([u8; 2], bool)> {
-        let inside = self.target_low || self.heard.is_some_and(|heard| heard.addressed);
+        let inside = self.target_low || self.heard.is_some_and(|heard| heard.address.is_some());
         let [Some(scl), Some(sda)] = self.pads else {
             return None;
         };
         (self.records && inside).then_some(([scl, sda], self.target_low))
+    }
+
+    /// Whether its bus of records is the one on `pads`.
+    fn records_on(&self, (scl, sda): (u8, u8)) -> bool {
+        self.records && self.pads == [Some(scl), Some(sda)]
+    }
+
+    /// The target at `address` on `pads` lost its supply at `at`. It forgets the byte it was in
+    /// and lets go of SDA, as it does on its pins.
+    pub(crate) fn lose_target(&mut self, at: Tick, pads: (u8, u8), address: u8) {
+        let Some(heard) = self.heard.filter(|_| self.records_on(pads)) else {
+            return;
+        };
+        let called = (heard.address).or((heard.clocks >= 8).then_some(heard.byte >> 1));
+        if called == Some(address) {
+            self.land_target(at);
+            self.heard = None;
+            self.target_due = Some((at, false));
+        }
+    }
+
+    /// Whether the pull-ups on `pads` have a supply from now on. A transfer of records there that
+    /// loses it goes on on the pads.
+    pub(crate) fn feed(&mut self, pads: (u8, u8), fed: bool) {
+        if self.records_on(pads) && self.run.is_some() {
+            self.unfed = !fed;
+        }
+    }
+
+    /// Takes a transfer whose bus lost its supply from records to the pads, both released, as SCL is
+    /// about to fall at `at`. The last record says where in its byte it is, so a target goes on on
+    /// its pins and the move loses nothing.
+    fn leave_records(&mut self, at: Tick, gpio: &Gpio) {
+        if let Some(Heard { clocks, byte, .. }) = self.heard {
+            self.emit(at, I2cOp::ToPins { clocks, bits: byte });
+        }
+        self.set_records(false, gpio);
+        self.sda_out = true;
+        self.pending_start = false;
+        self.edges.clear();
     }
 
     /// The end of the first record not reported yet.
@@ -761,13 +807,12 @@ impl I2c {
                     }
                 }
                 (9, _) => {
-                    let read = if heard.addressed {
-                        heard.read
-                    } else {
-                        heard.byte & 1 != 0
+                    let (address, read) = match heard.address {
+                        Some(address) => (address, heard.read),
+                        None => (heard.byte >> 1, heard.byte & 1 != 0),
                     };
                     *heard = Heard {
-                        addressed: true,
+                        address: Some(address),
                         read,
                         ..Heard::default()
                     };
@@ -860,7 +905,7 @@ impl I2c {
 
     /// Writes the register at `offset` at `now`. `Ok(false)` for one not kept, which drops the
     /// write, and `Err` names the setting the model does not run, writing nothing. A transfer
-    /// it starts on a pair of pads in `armed` runs as records.
+    /// it starts on a pair of pads in `armed` runs as records while they are fed.
     pub(crate) fn write(
         &mut self,
         now: Tick,
@@ -916,6 +961,13 @@ impl I2c {
             (Kind::Kept, _) => {
                 let mut regs = self.regs;
                 regs[(offset / 4) as usize] = value;
+                let pair = armed.and_then(|armed| {
+                    let pads = armed.pads.iter().find(|&&pads| self.drives(gpio, pads))?;
+                    Some((armed, !armed.unfed.contains(pads)))
+                });
+                let records = pair
+                    .filter(|&(_, fed)| self.goes_as_records(fed, gpio))
+                    .map(|(armed, _)| armed);
                 let timing = if offset == CTR && value & CONF_UPGATE != 0 {
                     Timing::from_regs(&regs)
                 } else {
@@ -930,14 +982,16 @@ impl I2c {
                         }
                         Self::wired(&regs, gpio, (self.scl, self.sda))
                     })
-                    .transpose()?;
+                    .transpose()?
+                    .is_some();
                 if sync && pulsing && !asked && self.target_moves(now) {
                     return Err("records_reset");
                 }
                 let start = !running && offset == CTR && value & TRANS_START != 0;
                 let op = start
                     .then(|| {
-                        Self::startable(&regs, timing, gpio, self.held, (self.scl, self.sda), armed)
+                        let signals = (self.scl, self.sda);
+                        Self::startable(&regs, timing, gpio, self.held, signals, records)
                     })
                     .transpose()?;
                 self.regs = regs;
@@ -950,16 +1004,19 @@ impl I2c {
                         self.rx = Fifo::EMPTY;
                     }
                 }
-                if let Some(pads) = pulse {
-                    let armed = armed.filter(|armed| armed.pads.contains(&pads));
-                    self.start_pulses(now, armed, gpio);
+                if pulse || op.is_some() {
+                    self.unfed = pair.is_some_and(|(_, fed)| records.is_none() || !fed);
+                }
+                if pulse {
+                    self.start_pulses(now, records, gpio);
                 } else if sync && pulsing && !asked {
                     self.end_pulses(now, gpio);
                 }
-                if let Some((op, records)) = op {
-                    if let Some(armed) = armed.filter(|_| records) {
+                if let Some(op) = op {
+                    if let Some(armed) = records {
                         self.target_hold_ps = armed.hold.target_hold_ps;
                     }
+                    let records = records.is_some();
                     if self.pulses() {
                         self.after_pulses = Some((op, records));
                     } else {
@@ -977,21 +1034,35 @@ impl I2c {
         (offset.is_multiple_of(4) && k < COMMANDS).then_some(k)
     }
 
-    /// The first command of a list that `regs` and `timing` would start, and whether it runs as
-    /// records, or the setting that refuses it. The bus must be IDF's open-drain master on two
-    /// routed pads, and the timing must keep each SDA move inside its SCL level. A list on an
-    /// idle bus starts with a repeated START or a STOP, and one `held` after an END with any
-    /// command. A list on a pair of pads in `armed` runs as records, and one that runs faster
-    /// than the host judged that bus for has no model, since the bus's mode is fixed for the run.
+    /// Whether what this port starts now on a pair of pads the host armed goes as records, with
+    /// `fed` whether their pull-ups have a supply. With none each low pulls their rail down, and
+    /// the port reads the line that is left, which only the pads show. So the transfer or the
+    /// pulses move them. They do too while a target they left inside a byte still holds a line. A
+    /// list that goes on after an END, or finds a target inside a byte of records, keeps the way
+    /// that byte took.
+    fn goes_as_records(&self, fed: bool, gpio: &Gpio) -> bool {
+        if self.held || self.heard.is_some() {
+            return self.records;
+        }
+        let low = |signal| gpio.input(signal) == Some(false);
+        fed && !low(self.scl) && !low(self.sda)
+    }
+
+    /// The first command of a list that `regs` and `timing` would start, or the setting that
+    /// refuses it. The bus must be IDF's open-drain master on two routed pads, and the timing must
+    /// keep each SDA move inside its SCL level. A list on an idle bus starts with a repeated START
+    /// or a STOP, and one `held` after an END with any command. `records` is the host's hold when
+    /// the list goes as records, and one that runs faster than the host judged that bus for has no
+    /// model.
     fn startable(
         regs: &[u32; WORDS],
         timing: Timing,
         gpio: &Gpio,
         held: bool,
         (scl, sda): (u16, u16),
-        armed: Option<&Armed>,
-    ) -> Result<(Op, bool), &'static str> {
-        let pads = Self::wired(regs, gpio, (scl, sda))?;
+        records: Option<&Armed>,
+    ) -> Result<Op, &'static str> {
+        Self::wired(regs, gpio, (scl, sda))?;
         let ctr = word(regs, CTR);
         let refused = [
             (ctr & (TX_LSB_FIRST | RX_LSB_FIRST) != 0, "lsb_first"),
@@ -1005,29 +1076,19 @@ impl I2c {
         if let Some(&(_, setting)) = refused.iter().find(|&&(refused, _)| refused) {
             return Err(setting);
         }
-        let records = match armed {
-            Some(armed) if armed.pads.contains(&pads) => {
-                if !armed.allows(timing) {
-                    return Err("records_clock");
-                }
-                true
-            }
-            _ => false,
-        };
+        if records.is_some_and(|armed| !armed.allows(timing)) {
+            return Err("records_clock");
+        }
         match Op::of(word(regs, COMD0))? {
-            op @ (Op::Rstart | Op::Stop) => Ok((op, records)),
-            op if held => Ok((op, records)),
+            op @ (Op::Rstart | Op::Stop) => Ok(op),
+            op if held => Ok(op),
             _ => Err("opcode"),
         }
     }
 
-    /// The `(SCL, SDA)` pads the port drives as `regs` set it, or the setting that refuses them.
+    /// Whether the port drives its pads as `regs` set it, or the setting that refuses them.
     /// The port must be IDF's open-drain master on two routed pads, with its clock on.
-    fn wired(
-        regs: &[u32; WORDS],
-        gpio: &Gpio,
-        (scl, sda): (u16, u16),
-    ) -> Result<(u8, u8), &'static str> {
+    fn wired(regs: &[u32; WORDS], gpio: &Gpio, (scl, sda): (u16, u16)) -> Result<(), &'static str> {
         let ctr = word(regs, CTR);
         let pads = [scl, sda].map(|signal| {
             let pad = gpio.routed(signal)?;
@@ -1048,10 +1109,7 @@ impl I2c {
         if let Some(&(_, setting)) = refused.iter().find(|&&(refused, _)| refused) {
             return Err(setting);
         }
-        match pads {
-            [Some(scl), Some(sda)] => Ok((scl, sda)),
-            _ => Err("not_routed"),
-        }
+        Ok(())
     }
 
     /// Whether the pulses of a bus clear run.
@@ -1060,7 +1118,7 @@ impl I2c {
     }
 
     /// Starts the pulses of a bus clear at `now`, the first SCL fall a cycle later, as a list's
-    /// first move is. `armed` is the host's hold when the port's pads run as records.
+    /// first move is. `armed` is the host's hold when they go as records.
     fn start_pulses(&mut self, now: Tick, armed: Option<&Armed>, gpio: &Gpio) {
         self.set_records(armed.is_some(), gpio);
         if let Some(armed) = armed {
@@ -1269,9 +1327,10 @@ impl I2c {
 
     /// Takes the levels SCL and SDA read at `at`. While this master holds the bus with the filter
     /// on, a level that held for fewer cycles than the filter's threshold is a pulse the hardware
-    /// would drop, which the model refuses, since it does not run the filter.
+    /// would drop, which the model refuses, since it does not run the filter. A line of a bus
+    /// that had no supply moves with the supply too, so a short level there is not refused.
     fn observe(&mut self, at: Tick, gpio: &Gpio) {
-        if self.records {
+        if self.records || self.unfed {
             return;
         }
         let filter = self.reg(FILTER_CFG);
@@ -1484,6 +1543,9 @@ impl I2c {
                         return Ok(());
                     }
                     run.left -= 1;
+                }
+                if self.records && self.unfed {
+                    self.leave_records(at, gpio);
                 }
                 self.drive(at, self.scl, false, gpio);
                 match run.slot {
