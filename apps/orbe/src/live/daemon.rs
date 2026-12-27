@@ -503,14 +503,16 @@ impl Held {
         }
     }
 
-    /// The part models the scene message names, each read from the open scene's folder.
+    /// The part models the scene message names, each read from the folder of the open scene's
+    /// project, which a scene in a subfolder has above it.
     fn models_from_scene(&mut self) {
         let folder = self.scene.as_ref().and_then(|(_, real)| real.parent());
+        let root = folder.map(|folder| orbe_scene::scene_root(&Files::disk(), folder));
         let mut models = self.models.lock().unwrap();
         models.clear();
-        let Some(folder) = folder else { return };
+        let Some(root) = root else { return };
         for url in self.live.model_urls() {
-            models.insert(url.to_string(), folder.to_path_buf());
+            models.insert(url.to_string(), root.clone());
         }
     }
 
