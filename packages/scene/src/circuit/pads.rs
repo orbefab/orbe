@@ -583,10 +583,19 @@ impl Circuit<'_> {
         let mut mouths = mount::Cache::default();
         for plug in scene.plugs.iter().filter(|plug| plug.sockets) {
             let inst = self.insts[ROOT].children.get(&plug.name);
-            for contact in inst.and_then(|i| self.seated.get(i)).into_iter().flat_map(|s| &s.contacts) {
+            for contact in inst
+                .and_then(|i| self.seated.get(i))
+                .into_iter()
+                .flat_map(|s| &s.contacts)
+            {
                 out.push(Solder {
                     kind: "socket",
-                    points: self.placed_at(contact.hole_key, &mut mouths).first().copied().into_iter().collect(),
+                    points: self
+                        .placed_at(contact.hole_key, &mut mouths)
+                        .first()
+                        .copied()
+                        .into_iter()
+                        .collect(),
                     holes: vec![self.hole_label(contact.hole_key)],
                     ends: vec![plug.name.clone()],
                     color: None,
@@ -819,7 +828,11 @@ pub fn solder_list(netlist: &super::Netlist) -> String {
         "Put these wires through from the parts' side, and solder both ends below",
         (view.wires.iter())
             .filter(|w| w.kind == "jumper")
-            .filter(|w| boards.iter().any(|b| w.ends.iter().any(|e| e.starts_with(&format!("{b}.")))))
+            .filter(|w| {
+                boards
+                    .iter()
+                    .any(|b| w.ends.iter().any(|e| e.starts_with(&format!("{b}."))))
+            })
             .map(|w| w.ends.join(" to "))
             .collect(),
     );

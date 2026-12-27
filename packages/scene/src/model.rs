@@ -1669,7 +1669,9 @@ fn decode_on(name: &str, placement: &Node, on: &Prop, out: &mut Findings) -> Opt
         pin_span: entry.key_span,
         hole,
         turn,
-        sockets: placement.get("sockets").is_some_and(|n| n.to_value() == true),
+        sockets: placement
+            .get("sockets")
+            .is_some_and(|n| n.to_value() == true),
         pads: None,
     })
 }

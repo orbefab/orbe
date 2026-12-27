@@ -22,7 +22,13 @@ pub fn proto() -> Board {
     let mut silk = Vec::new();
     let mut strip = |holes: Vec<(String, P)>| {
         let (from, to) = (holes[0].1, holes[holes.len() - 1].1);
-        tracks.push(Track { from, to, width: 1.2, layer: "B.Cu".into(), net: None });
+        tracks.push(Track {
+            from,
+            to,
+            width: 1.2,
+            layer: "B.Cu".into(),
+            net: None,
+        });
         strips.push(holes.iter().map(|h| h.0.clone()).collect());
         pads.extend(holes.into_iter().map(|(name, at)| Pad {
             print: None,
@@ -39,13 +45,18 @@ pub fn proto() -> Board {
     };
     for (letters, start) in [("abcde", -13.97), ("fghij", 3.81)] {
         for n in 1..=30 {
-            let hole = |(k, c): (usize, char)| (format!("{c}{n}"), [column(n), start + k as f64 * PITCH]);
+            let hole =
+                |(k, c): (usize, char)| (format!("{c}{n}"), [column(n), start + k as f64 * PITCH]);
             strip(letters.chars().enumerate().map(hole).collect());
         }
     }
     for (name, y) in RAILS {
         let holes = (1..=29).filter(|n| n % 6 != 0);
-        strip(holes.map(|n| (format!("{name}{n}"), [column(n), y])).collect());
+        strip(
+            holes
+                .map(|n| (format!("{name}{n}"), [column(n), y]))
+                .collect(),
+        );
     }
     for (side, turned) in SIDES {
         for n in (5..=30).step_by(5) {
@@ -56,7 +67,13 @@ pub fn proto() -> Board {
         for (letters, start) in [("abcde", -13.97), ("fghij", 3.81)] {
             for (k, c) in letters.chars().enumerate() {
                 for x in [-39.0, 39.0] {
-                    silk.extend(print(&c.to_string(), [x, start + k as f64 * PITCH], 1.0, turned, side));
+                    silk.extend(print(
+                        &c.to_string(),
+                        [x, start + k as f64 * PITCH],
+                        1.0,
+                        turned,
+                        side,
+                    ));
                 }
             }
         }

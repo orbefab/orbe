@@ -31,8 +31,8 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
         .map(|l| l.split_whitespace().next().unwrap())
         .collect();
     let mut want = vec![
-        "add", "board", "check", "draw", "log", "pack", "part", "render", "search", "sheet", "skills",
-        "test", "update",
+        "add", "board", "check", "draw", "log", "pack", "part", "render", "search", "sheet",
+        "skills", "test", "update",
     ];
     let live = orbe_session::COMMANDS.iter().map(|s| s.name);
     want.extend(live.filter(|name| *name != "snapshot"));
