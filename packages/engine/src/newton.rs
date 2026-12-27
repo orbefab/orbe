@@ -270,7 +270,7 @@ impl Circuit {
     }
 
     /// Active chip `k`'s supply gate under `chips`, or `None` for a chip that has none.
-    fn gate(&self, chips: &[chip::State], k: usize) -> Option<SupplyGate> {
+    pub(crate) fn gate(&self, chips: &[chip::State], k: usize) -> Option<SupplyGate> {
         self.gate_states[k].map(|slot| gate(&chips[slot]))
     }
 

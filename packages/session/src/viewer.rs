@@ -13,11 +13,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::Files;
-use crate::built::Built;
+use crate::built::{Built, Course};
 use crate::command::{Command, ParamSet, Touch, spec};
+use crate::currents::LinkKind;
 use crate::live::{
-    Channels, FrameState, Glass, Live, LiveParam, NetworkLines, OpenWarning, Pace, Sample,
-    WorldQuantity,
+    Channels, Currents, FrameState, Glass, Live, LiveParam, NetworkLines, OpenWarning, Pace,
+    Sample, WorldQuantity,
 };
 use crate::reply::{Code, Data, Envelope, Error, Reply};
 use crate::target::Ref;
@@ -55,6 +56,10 @@ pub(crate) const SENT: [&str; 7] = [
 /// What a page sends when a hand lets go of what it dragged. No command of the CLI does it, and
 /// it changes nothing: it tells the log of a project where the drag ended.
 pub const LET_GO: &str = "let_go";
+
+/// What a page sends to see the current in each wire, as `{"cmd": "currents", "on": true}`, or
+/// to stop. No command of the CLI does it, and it changes no result.
+pub const CURRENTS: &str = "currents";
 
 /// A message's `type`: a type with the one value `$name`.
 macro_rules! tag {
@@ -180,6 +185,10 @@ pub(crate) struct FrameMessage<'a> {
     /// achieved it. Under 1 when the engine runs slower than real time.
     #[serde(skip_serializing_if = "Option::is_none")]
     ratio: Option<f64>,
+    /// What each link carries, while a viewer shows it. Absent until the circuit moves on from
+    /// the frame before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    currents: Option<CurrentsNow>,
     /// How many diagnostics the session has, warnings and the fault.
     diagnostics: usize,
     /// The newest warning nothing accepted. Absent while there is none.
@@ -200,6 +209,113 @@ pub(crate) struct FrameMessage<'a> {
     /// already has.
     #[serde(skip_serializing_if = "Option::is_none")]
     network: Option<NetworkText>,
+}
+
+/// What each of [`CurrentLinks`]'s links carries, in amperes, positive from its first end to its
+/// second. Null where that is not known, as `splits` says, or because the link is on a bus whose
+/// bytes the session passes on whole.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct CurrentsNow {
+    /// The simulated time the means cover, since the frame before. 0 on the first, which gives
+    /// the present current.
+    over_ps: u64,
+    mean: Vec<Option<f64>>,
+    /// The root of the mean square. It is the size of `mean` for a steady current, and above it
+    /// for one that switches or turns round.
+    rms: Vec<Option<f64>>,
+}
+
+impl CurrentsNow {
+    /// `None` when no step landed since `last`. The integrals of an earlier following say nothing
+    /// of this one, so past those it gives the present current.
+    fn of(last: Option<&Currents>, now: &Currents) -> Option<CurrentsNow> {
+        let last = last.filter(|last| last.from_ps == now.from_ps);
+        let over_ps = last.map_or(0, |last| now.at_ps - last.at_ps);
+        if last.is_some() && over_ps == 0 {
+            return None;
+        }
+        let of_link = |(k, link): (usize, &Option<orbe_engine::Followed>)| {
+            let link = link.as_ref()?;
+            let Some(last) = last else {
+                return Some((link.now, link.now.abs()));
+            };
+            let (before, span) = (last.links[k].as_ref()?, over_ps as f64);
+            let square = (link.square - before.square) / span;
+            Some((
+                (link.integral - before.integral) / span,
+                square.max(0.0).sqrt(),
+            ))
+        };
+        // A page shows three digits.
+        let short = |amperes: f64| match amperes.abs() < 1e-9 {
+            true => 0.0,
+            false => format!("{amperes:.3e}").parse().unwrap_or(amperes),
+        };
+        let (mean, rms) = (now.links.iter().enumerate())
+            .map(|each| {
+                of_link(each)
+                    .map(|(mean, rms)| (short(mean), short(rms)))
+                    .unzip()
+            })
+            .unzip();
+        Some(CurrentsNow { over_ps, mean, rms })
+    }
+}
+
+/// Each wire, strip and leg some part's current can take, and what it carries now.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct CurrentLinks {
+    links: Vec<CurrentLink>,
+    now: CurrentsNow,
+}
+
+/// One link of the scene that carries current.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct CurrentLink {
+    kind: LinkKind,
+    /// Pin refs. A leg and a pin end at the part itself, such as `@led1`.
+    #[cfg_attr(test, schemars(with = "[crate::Ref; 2]"))]
+    ends: [String; 2],
+    /// It is one of several ways round a loop of its net, so how much of the current takes it is
+    /// not known.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    splits: bool,
+    /// The one of `built.wires` that draws it. Absent for what is no wire, and for a wire that
+    /// is not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wire: Option<usize>,
+    /// Where a strip, a leg or a pin runs, from its first end to its second, in the viewer's
+    /// world. A line inside a part joins its legs, and is not the path the current takes there.
+    /// Absent for a wire, and for what is not drawn.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, schemars(schema_with = "crate::built::vec3s"))]
+    points: Vec<[f64; 3]>,
+}
+
+impl CurrentLinks {
+    fn of(live: &Live) -> Option<CurrentLinks> {
+        let now = CurrentsNow::of(None, live.sample()?.currents.as_ref()?)?;
+        let links = (live.courses().into_iter())
+            .map(|(link, course)| {
+                let (wire, points) = match course {
+                    Course::Wire(k) => (Some(k), Vec::new()),
+                    Course::Line(points) => (None, points),
+                    Course::Hidden => (None, Vec::new()),
+                };
+                CurrentLink {
+                    kind: link.kind,
+                    ends: link.ends.clone(),
+                    splits: link.sum.is_none(),
+                    wire,
+                    points,
+                }
+            })
+            .collect();
+        Some(CurrentLinks { links, now })
+    }
 }
 
 /// What a screen's glass shows: `width` by `height` pixels, rows top to bottom and each row
@@ -323,6 +439,11 @@ pub(crate) struct ReplyMessage<'a> {
     r#type: ReplyTag,
     id: Option<u64>,
     reply: Envelope<'a>,
+    /// On the reply to `currents` with `on`: every link and its present current, so a page can
+    /// draw them before the next frame. Absent on a session that ended before anyone asked, whose
+    /// currents are not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    currents: Option<CurrentLinks>,
 }
 
 /// What the last `orbe test` run says of the project the page shows. Sent after each `scene`, and
@@ -495,7 +616,36 @@ fn viewer_args(name: &str, message: &Value) -> Vec<String> {
 /// Runs a viewer's command text on `live`: the reply, and the message that carries it back to
 /// that viewer alone.
 pub fn answer(live: &mut Live, text: &str) -> (Reply, Value) {
+    if let Some(on) = wants_currents(text) {
+        return answer_currents(live, text, on, on);
+    }
     answer_to(live, text, |_, _| {})
+}
+
+/// The `on` of a [`CURRENTS`] message.
+fn wants_currents(text: &str) -> Option<bool> {
+    let message = serde_json::from_str::<Value>(text).ok()?;
+    (message["cmd"] == CURRENTS).then(|| message["on"] == true)
+}
+
+/// The answer to a viewer that shows the currents, or stops with `on` false. `any` says whether
+/// some viewer still shows them.
+fn answer_currents(live: &mut Live, text: &str, on: bool, any: bool) -> (Reply, Value) {
+    live.show_currents(any);
+    let reply = live.report(Data::None);
+    let currents = on.then(|| CurrentLinks::of(live)).flatten();
+    let message = reply_message(command(text).0, &reply, currents);
+    (reply, message)
+}
+
+fn reply_message(id: Option<u64>, reply: &Reply, currents: Option<CurrentLinks>) -> Value {
+    let message = ReplyMessage {
+        r#type: ReplyTag::Tag,
+        id,
+        reply: reply.envelope(&crate::reply::Show::default()),
+        currents,
+    };
+    serde_json::to_value(message).expect("a reply message serializes")
 }
 
 fn lets_go(text: &str) -> bool {
@@ -514,12 +664,7 @@ fn answer_to(live: &mut Live, text: &str, ran: impl FnOnce(&Command, &Reply)) ->
         Err(_) if lets_go(text) => live.report(Data::None),
         Err(error) => live.refuse(error),
     };
-    let message = ReplyMessage {
-        r#type: ReplyTag::Tag,
-        id,
-        reply: reply.envelope(&crate::reply::Show::default()),
-    };
-    let message = serde_json::to_value(message).expect("a reply message serializes");
+    let message = reply_message(id, &reply, None);
     (reply, message)
 }
 
@@ -539,11 +684,20 @@ pub struct Hands {
     /// The viewer that last moved a param away from where it springs back to, and that value, by
     /// the param's path.
     sprung: BTreeMap<String, (u64, f64)>,
+    /// The viewers that show the current in each wire.
+    currents: BTreeSet<u64>,
 }
 
 impl Hands {
     /// [`answer`] for the viewer `id`.
     pub fn answer(&mut self, live: &mut Live, id: u64, text: &str) -> (Reply, Value) {
+        if let Some(on) = wants_currents(text) {
+            match on {
+                true => self.currents.insert(id),
+                false => self.currents.remove(&id),
+            };
+            return answer_currents(live, text, on, !self.currents.is_empty());
+        }
         let rest = serde_json::from_str::<Value>(text).map_or(None, |m| m["rest"].as_f64());
         answer_to(live, text, |command, reply| {
             self.note(Who::Viewer(id), command, reply);
@@ -581,6 +735,9 @@ impl Hands {
 
     /// Lets go of what only the viewer `id` held, and gives the reply of each command that did.
     pub fn left(&mut self, live: &mut Live, id: u64) -> Vec<Reply> {
+        if self.currents.remove(&id) && self.currents.is_empty() {
+            live.show_currents(false);
+        }
         let mut commands = Vec::new();
         self.pressed.retain(|path, by| {
             if by.remove(&Who::Viewer(id)) && by.is_empty() {
@@ -861,6 +1018,10 @@ impl Feed {
             world: (!sample.world.is_empty()).then_some(sample.world.as_slice()),
             params: (!sample.params.is_empty()).then_some(sample.params.as_slice()),
             ratio: pace.map(|pace| pace.ratio),
+            currents: (sample.currents.as_ref()).and_then(|now| {
+                let last = self.last.as_ref().and_then(|last| last.currents.as_ref());
+                CurrentsNow::of(last, now)
+            }),
             diagnostics: sample.diagnostics,
             warning: sample.warning.as_ref(),
             fault: sample.fault.as_deref(),
@@ -1101,6 +1262,7 @@ mod tests {
             screens: vec![],
             world: vec![],
             params: vec![],
+            currents: None,
             diagnostics: 0,
             warning: None,
             fault: None,

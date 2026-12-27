@@ -82,7 +82,8 @@ fn files() -> Files {
     files_of(SCENE)
 }
 
-fn files_of(scene: &str) -> Files {
+/// A project with `scene`, and the catalog.
+pub(crate) fn files_of(scene: &str) -> Files {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let catalog: Vec<(String, Vec<u8>)> = (orbe_scene::folders_in(&root.join("parts")).into_iter())
         .flat_map(|(id, folder)| {

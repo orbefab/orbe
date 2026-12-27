@@ -7,6 +7,7 @@
 
 mod buzzer;
 mod catalog_roles;
+mod currents;
 mod declared_inputs;
 mod edges;
 mod esp32s3;

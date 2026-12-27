@@ -9,13 +9,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use orbe_engine::Status;
 use orbe_engine::display::Panel;
 use orbe_engine::world::Quantity;
+use orbe_engine::{Followed, Status};
 use serde::Serialize;
 use serde_json::Value;
 
 use super::{Live, Open, Progress, read_probe};
+use crate::built::Course;
+use crate::currents::{Link, links};
 use crate::reply::{Code, Diagnostic, Error, Level};
 use crate::target::{
     QUANTITIES, angle_reading, one_engine, rgb_reading, screen_reading, touch_engine,
@@ -296,11 +298,24 @@ pub struct Sample {
     pub world: Vec<f64>,
     /// Each live param's value, as `world` holds a quantity's, in the scene message's order.
     pub params: Vec<f64>,
+    /// What each link carries, while a viewer shows it.
+    pub currents: Option<Currents>,
     pub diagnostics: usize,
     pub warning: Option<OpenWarning>,
     /// The fault's diagnostic as `orbe get` prints it, with the hint a command refused for
     /// it prints, once the session faulted.
     pub fault: Option<String>,
+}
+
+/// What each link of the scene carries, through the engine's last step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Currents {
+    /// Where the integrals begin. Two of one beginning share it.
+    pub from_ps: u64,
+    pub at_ps: u64,
+    /// `None` for a link whose current is not known: one of several ways round a loop, or one on
+    /// a bus whose bytes the session passes on whole.
+    pub links: Vec<Option<Followed>>,
 }
 
 /// A screen's glass: `width` by `height` pixels of red, green, blue and alpha, a byte each, rows
@@ -442,6 +457,25 @@ impl Live {
 
     pub fn sample(&self) -> Option<Sample> {
         self.open.as_ref().and_then(Open::sample)
+    }
+
+    /// Follows the current of each link of the open scene from now on, or stops. Following again
+    /// goes on from where it began. A session that has ended follows nothing. It changes no
+    /// result, and the next `open` stops it.
+    pub(crate) fn show_currents(&mut self, on: bool) {
+        if let Some(open) = &mut self.open {
+            open.follow_links(on);
+        }
+    }
+
+    /// Each link [`Self::show_currents`] follows, with where it runs.
+    pub(crate) fn courses(&self) -> Vec<(&Link, Course)> {
+        let Some((open, links)) = (self.open.as_ref()).and_then(|o| Some((o, o.links.as_ref()?)))
+        else {
+            return Vec::new();
+        };
+        let courses = crate::built::courses(&open.view, &open.channels.names, links);
+        links.iter().zip(courses).collect()
     }
 
     /// Each part model's bytes the open scene draws, by the URL its part data's `model` gives,
@@ -738,6 +772,34 @@ impl Open {
             .map_or(*initial, |(_, closed)| *closed)
     }
 
+    fn follow_links(&mut self, on: bool) {
+        if !on {
+            self.links = None;
+            self.engine.unfollow();
+        } else if self.links.is_none() {
+            let links = links(&self.view, &self.refs);
+            let sums: Vec<_> = (links.iter())
+                .map(|link| link.sum.clone().unwrap_or_default())
+                .collect();
+            let followed = self.engine.follow(&sums);
+            let ended = self.engine.next_at().is_none();
+            debug_assert!(followed || ended, "a link names its own netlist");
+            self.links = followed.then_some(links);
+        }
+    }
+
+    fn currents(&self) -> Option<Currents> {
+        let (links, following) = (self.links.as_ref()?, self.engine.followed()?);
+        let passed = |net: &str| following.passed.iter().any(|name| name.as_str() == net);
+        Some(Currents {
+            from_ps: following.from.as_ps(),
+            at_ps: following.at.as_ps(),
+            links: (links.iter().zip(&following.sums))
+                .map(|(link, &sum)| (link.sum.is_some() && !passed(&link.net)).then_some(sum))
+                .collect(),
+        })
+    }
+
     /// What a frame shows now. `None` when the engine's columns cannot be read, where the
     /// command's reply carries the fault.
     fn sample(&self) -> Option<Sample> {
@@ -821,6 +883,7 @@ impl Open {
                         .get()
                 })
                 .collect(),
+            currents: self.currents(),
             diagnostics: found.len(),
             warning: OpenWarning::newest(&found),
             fault: self.engine.fault().map(|fault| {

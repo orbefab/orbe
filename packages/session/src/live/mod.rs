@@ -31,6 +31,7 @@ use orbe_scene::{Files, MapAccept, MapParam, RefMap, View};
 
 use crate::command::{Command, ParamSet, Step, Touch, WorldSet};
 use crate::condition::Unit;
+use crate::currents::Link;
 use crate::duration::{Duration, ms_text};
 use crate::reply::{
     Code, Colors, Data, Diagnostic, Error, Finding, Got, LcdText, Level, PartState, Reading, Reply,
@@ -62,7 +63,7 @@ pub use light::BRIGHTNESS_WINDOW;
 pub(crate) use frame::WorldName;
 #[cfg(debug_assertions)]
 pub use frame::scenes_built;
-pub use frame::{Channels, FrameState, Glass, OpenWarning, Pace, Sample};
+pub use frame::{Channels, Currents, FrameState, Glass, OpenWarning, Pace, Sample};
 pub(crate) use frame::{LiveParam, WorldQuantity};
 pub use network::NetworkLines;
 pub use step::{EDGES, EVENTS, Progress};
@@ -90,6 +91,8 @@ struct Open {
     /// The scene pins each wire end reaches, by the end's name, as the build sheet lists them.
     wire_pins: BTreeMap<String, Vec<String>>,
     channels: frame::Bound,
+    /// The links whose currents the engine follows, once a viewer asked for them.
+    links: Option<Vec<Link>>,
     /// Each switch's contact edges, as `(at_ps, closed)`, after its initial contact: the
     /// scene's events and each input `apply` landed. Bounce is left out.
     contacts: BTreeMap<String, (bool, Vec<(u64, bool)>)>,
@@ -930,6 +933,7 @@ impl Open {
             view,
             wire_pins: BTreeMap::new(),
             channels: frame::Bound::default(),
+            links: None,
             fingers: Fingers::new(),
             contacts,
             playing: false,

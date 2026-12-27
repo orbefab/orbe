@@ -77,6 +77,23 @@ pub enum RecordKind {
     },
 }
 
+impl RecordKind {
+    /// Each net whose pins hold still while the record passes. A `Duty` record's pin makes the
+    /// PWM's edges too, so it names none.
+    pub(crate) fn still(&self) -> impl Iterator<Item = NetId> {
+        let nets = match self {
+            RecordKind::Spi { nets, .. } => {
+                let [d0, d1, d2, d3] = nets.data;
+                [nets.cs, nets.sclk, d0, d1, d2, d3]
+            }
+            RecordKind::Pulses { net, .. } => [Some(*net), None, None, None, None, None],
+            RecordKind::I2c { scl, sda, .. } => [Some(*scl), Some(*sda), None, None, None, None],
+            RecordKind::Duty { .. } => [None; 6],
+        };
+        nets.into_iter().flatten()
+    }
+}
+
 /// The nets of an SPI host's CS, SCLK and data pins. A receiver takes the transaction when its
 /// own CS and SCLK pins sit on `cs` and `sclk`. `None` for a signal the host has no pin with a
 /// net for, which no receiver takes.
