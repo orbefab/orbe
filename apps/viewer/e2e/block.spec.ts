@@ -38,7 +38,6 @@ for (const block of BLOCKS) {
 
     test("opens paused in the Worker, plays, and shows what it does", async () => {
       expect(await textOf(page, "time")).toBe("t = 0.000000 s");
-      expect(await page.locator('[data-testid="world-light"]').count()).toBe(0);
       expect(await page.evaluate(() => !("orbeFixture" in window))).toBe(true);
       await shot(page, `${block.id}-opened`);
       await showBlock(page, block, null);

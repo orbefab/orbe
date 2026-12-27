@@ -133,9 +133,9 @@ The 3D view fills the page, and one bar along its lower edge holds the controls.
 | Play or Pause | Always |
 | Inputs | When the circuit has something to change. It opens [the list](#inputs) over the bar. |
 | The time, and under it the speed or the state | On your own computer. To the hundredth of a second while the session plays, to the microsecond, as the CLI prints it, once it stands still. A screen reader reads the time and the state in both places. |
-| Serial and Probes | Always |
+| Serial, and on your own computer Probes | Always |
 | 3D or Top, and the button that frames the circuit | From 900 px wide. Below that both are under More. |
-| More | Always. It opens Warnings, once there is a warning nothing accepts and on your own computer for one the scene accepts too, and Network, once a board does something on the network. It holds the probe tool, the camera buttons, Only the circuit and, for a scene with a printed case, See through the case. The backgrounds are there too, each with a small picture. |
+| More | Always. It opens Warnings, once there is a warning nothing accepts and on your own computer for one the scene accepts too, and Network, once a board does something on the network. On the site it opens Probes too, since a phone there has one row for the bar with its full screen button. It holds the probe tool, the camera buttons, Only the circuit and, for a scene with a printed case, See through the case. The backgrounds are there too, each with a small picture. |
 
 - A chip opens its card, or closes it when it shows open. A chip on a card folded to its title, by the title or by a stage short of room, reads unpressed, and a press unfolds and raises the card. A chip whose card is out of sight counts the serial lines that arrived since, as a badge on its corner. More counts the warnings and network lines the same way, and its rows say which.
 - The top left holds the project's folder name, and under it what the session has to say: a press that waits for Play, the newest warning and the fault. A Block a page runs itself has no folder, so it shows no name. On a phone the time stands beside the name.

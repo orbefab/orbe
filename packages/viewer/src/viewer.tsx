@@ -581,7 +581,7 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, pho
                     }}
                   />
                 )}
-                <ChipRow desk={desk} dispatch={dispatch} folds={folds} phone={phone} unread={unread} />
+                <ChipRow desk={desk} dispatch={dispatch} folds={folds} phone={phone} surface={surface} unread={unread} />
               </>
             )}
             {roomy ? (

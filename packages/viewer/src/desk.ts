@@ -32,9 +32,10 @@ export const CARDS: Readonly<Record<CardId, CardInfo>> = {
 
 export const CARD_IDS = Object.keys(CARDS) as readonly CardId[];
 
-/** The cards the bar has a chip for, whatever the circuit does. A click on a part opens the Part
- * card, and the word beside the project's name opens Last test. */
-export const CHIPS: readonly CardId[] = ["serial", "probes"];
+/** The cards the bar has a chip for, whatever the circuit does. On the site the bar also holds the
+ * full screen button, and a phone has one row for all of it, so Probes is in More there. A click on a
+ * part opens the Part card, and the word beside the project's name opens Last test. */
+export const CHIPS: Readonly<Record<Surface, readonly CardId[]>> = { cli: ["serial", "probes"], site: ["serial"] };
 
 /** What the circuit has given the cards since its scene opened. */
 export interface Seen {
@@ -49,8 +50,8 @@ export interface Seen {
 /** The cards More lists: one that holds something, and one that is up. A person on their own computer
  * also gets Warnings for the ones their scene accepts. */
 export function tucked(desk: Desk, surface: Surface, seen: Seen): CardId[] {
-  const holds = { warnings: seen.warned || (surface === "cli" && seen.diagnosed), network: seen.networked };
-  return (["warnings", "network"] as const).filter((card) => holds[card] || desk.cards[card] !== "closed");
+  const holds = { warnings: seen.warned || (surface === "cli" && seen.diagnosed), network: seen.networked, probes: surface === "site" };
+  return (["warnings", "network", "probes"] as const).filter((card) => !CHIPS[surface].includes(card) && (holds[card] || desk.cards[card] !== "closed"));
 }
 
 export interface Desk {

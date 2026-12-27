@@ -320,11 +320,14 @@ export function twoFrames(page: Page): Promise<unknown> {
   return page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
-/** Opens a card from its chip, unless it shows already. */
+/** Opens a card from its chip, or from its row in More, unless it shows already. */
 export async function openCard(page: Page, card: string): Promise<void> {
+  const more = page.getByTestId("more");
+  if (card === "warnings" || card === "network") await more.click();
   const chip = page.locator(`[data-testid="chip-${card}"]`);
   await chip.waitFor({ timeout: 30_000 });
   if ((await chip.getAttribute("aria-pressed")) !== "true") await chip.click();
+  else if ((await more.getAttribute("aria-expanded")) === "true") await more.click();
   await page.locator(`[data-card="${card}"]`).waitFor();
 }
 

@@ -8,7 +8,7 @@ import { BackgroundChoice } from "./background-choice";
 import type { CameraMode } from "./camera-frame";
 import type { CameraPad } from "./camera-rig";
 import { Badge } from "./cards";
-import { type CardId, CARDS, CHIPS, type Desk, type DeskAction, pressed, shows } from "./desk";
+import { type CardId, CARDS, CHIPS, type Desk, type DeskAction, pressed, shows, type Surface } from "./desk";
 import { type Full, FullButton } from "./full";
 import { useRepeat } from "./hooks";
 import { menuPlace, type Size } from "./overlay";
@@ -46,12 +46,14 @@ export function InputsChip({ open, set, nodeRef }: { open: boolean; /** `keys` i
 /** One chip per card of {@link CHIPS}, pressed while its card shows open, with what arrived while it
  * was out of sight. `folds` are the cards the stage folds to their titles. */
 export function ChipRow({
+  surface,
   desk,
   dispatch,
   phone,
   folds,
   unread,
 }: {
+  surface: Surface;
   desk: Desk;
   dispatch: (action: DeskAction) => void;
   phone: boolean;
@@ -60,7 +62,7 @@ export function ChipRow({
 }) {
   return (
     <div aria-label="Panels" className="flex shrink-0 gap-0.5" data-testid="chips" role="group">
-      {CHIPS.map((card) => {
+      {CHIPS[surface].map((card) => {
         const on = pressed(desk, card, phone, folds);
         return (
           <button aria-pressed={on} className={CHIP} data-testid={`chip-${card}`} key={card} onClick={() => dispatch({ type: "chip", card, phone, folds })} type="button">

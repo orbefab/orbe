@@ -1704,6 +1704,12 @@ test("a touch drag on empty stage space does not press the button", async ({ bro
     .poll(() => page.evaluate(() => (window as unknown as { hintSeen?: string }).hintSeen))
     .toBe("Use two fingers to move the view");
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  // The bar is one row on a phone, the full screen button of a touch screen included.
+  await expect(page.getByTestId("full")).toBeVisible();
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(async () => (await page.getByTestId("bar").boundingBox())?.height, `${width} px`).toBeLessThan(60);
+  }
   await openInputs(page);
   const hold = page.getByTestId("hold-to-press");
   await hold.scrollIntoViewIfNeeded();

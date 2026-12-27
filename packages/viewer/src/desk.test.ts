@@ -172,17 +172,17 @@ describe("the cards More lists", () => {
   const shown = (surface: Surface, seen: Partial<Seen> = {}, open: CardId[] = []) =>
     tucked(open.reduce((desk, card) => deskReducer(desk, { type: "raise", card }), defaultDesk(surface)), surface, { ...nothing, ...seen });
 
-  test("are none for a circuit that gives nothing", () => {
-    expect([shown("site"), shown("cli")]).toEqual([[], []]);
+  test("are none for a circuit that gives nothing, but for Probes on the site, whose bar has no chip for it", () => {
+    expect([shown("site"), shown("cli"), shown("cli", {}, ["probes"])]).toEqual([["probes"], [], []]);
   });
 
   test("have Warnings for one the scene does not accept, and on a person's own computer for any", () => {
-    expect([shown("site", { warned: true, diagnosed: true }), shown("cli", { warned: true, diagnosed: true })]).toEqual([["warnings"], ["warnings"]]);
-    expect([shown("site", { diagnosed: true }), shown("cli", { diagnosed: true })]).toEqual([[], ["warnings"]]);
+    expect([shown("site", { warned: true, diagnosed: true }), shown("cli", { warned: true, diagnosed: true })]).toEqual([["warnings", "probes"], ["warnings"]]);
+    expect([shown("site", { diagnosed: true }), shown("cli", { diagnosed: true })]).toEqual([["probes"], ["warnings"]]);
   });
 
   test("have Network once a board did something on one, and keep a card that is up", () => {
-    expect(shown("site", { networked: true })).toEqual(["network"]);
-    expect(shown("site", {}, ["network", "warnings", "part"])).toEqual(["warnings", "network"]);
+    expect(shown("cli", { networked: true })).toEqual(["network"]);
+    expect(shown("cli", {}, ["network", "warnings", "part"])).toEqual(["warnings", "network"]);
   });
 });

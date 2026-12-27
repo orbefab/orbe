@@ -36,7 +36,7 @@ test("each chip opens its card, reads pressed while it is open, and counts what 
   const base = defaultDesk("cli");
   const desk = { ...base, cards: { ...base.cards, probes: "open" as const }, raised: ["probes" as const] };
   const dispatch = vi.fn<(action: DeskAction) => void>();
-  const host = render(<ChipRow desk={desk} dispatch={dispatch} folds={new Set()} phone={false} unread={{ serial: 4 }} />);
+  const host = render(<ChipRow desk={desk} dispatch={dispatch} folds={new Set()} phone={false} surface="cli" unread={{ serial: 4 }} />);
   const chip = (card: string) => host.querySelector<HTMLElement>(`[data-testid=chip-${card}]`);
   expect(host.querySelectorAll("[data-testid^=chip-]")).toHaveLength(2);
   expect(chip("probes")?.getAttribute("aria-pressed")).toBe("true");
@@ -45,6 +45,11 @@ test("each chip opens its card, reads pressed while it is open, and counts what 
   expect(chip("serial")?.textContent).toBe("Serial4");
   act(() => chip("serial")?.click());
   expect(dispatch).toHaveBeenCalledWith({ type: "chip", card: "serial", phone: false, folds: new Set() });
+});
+
+test("a phone's one row on the site has no room for Probes, which More opens there", () => {
+  const host = render(<ChipRow desk={defaultDesk("site")} dispatch={vi.fn()} folds={new Set()} phone surface="site" unread={{}} />);
+  expect(host.textContent).toBe("Serial");
 });
 
 test("Inputs says whether its list is open and asks for the other, and whether a key asked", () => {
