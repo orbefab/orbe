@@ -303,6 +303,101 @@ fn modules_whose_joined_supply_nothing_feeds_are_a_problem() {
     assert!(problems(&fed).is_empty());
 }
 
+/// A servo on the Nano's D9 and its ground, with `parts` and `wires` for its supply.
+fn servo(parts: &str, wires: &str) -> TempDir {
+    nano(
+        true,
+        &format!(r#", "s": {{ "type": "servo-sg90" }}{parts}"#),
+        &format!(r#"["nano.D9", "s.SIGNAL"], ["s.GND", "nano.GND"], {wires}"#),
+    )
+}
+
+/// A diode wired backwards, a capacitor, a relay's coil and a regulator from its output to its
+/// input pass no supply on. `orbe check` and `orbe test` each say so once, with the part that
+/// stops it.
+#[test]
+fn a_supply_that_a_part_does_not_pass_on_is_a_problem() {
+    let raw = nano(
+        false,
+        r#", "s": { "type": "servo-sg90" }, "jack": { "type": "barrel-jack-dc21", "voltage": 5 }"#,
+        r#"["jack.center", "nano.VCC"], ["jack.sleeve", "nano.GND"], ["nano.D9", "s.SIGNAL"], ["s.GND", "nano.GND"], ["nano.RAW", "s.VCC"]"#,
+    );
+    let scene = raw.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(&scene, text.replace("nano-board", "pro-mini-board")).unwrap();
+    let cases = [
+        (
+            servo(
+                r#", "d": { "type": "diode-1n4007" }"#,
+                r#"["nano.5V", "d.cathode"], ["d.anode", "s.VCC"]"#,
+            ),
+            "d",
+        ),
+        (
+            servo(
+                r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }"#,
+                r#"["nano.5V", "c.a"], ["c.b", "s.VCC"]"#,
+            ),
+            "c",
+        ),
+        (
+            servo(
+                r#", "relay": { "type": "relay-module-1ch" }"#,
+                r#"["nano.5V", "relay.VCC"], ["relay.GND", "nano.GND"], ["nano.D2", "relay.IN"], ["relay.NO", "s.VCC"]"#,
+            ),
+            "relay",
+        ),
+        (raw, "nano"),
+    ];
+    for (dir, by) in cases {
+        let want = format!("`s.VCC` is wired, and `{by}` passes no supply on to it");
+        assert_eq!(problems(&dir), [format!("scene.unconnected: {want}")]);
+        let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
+        let said = lint.stdout.matches("warning[scene.unconnected]").count();
+        assert_eq!(said, 1, "{}", lint.stdout);
+        assert!(lint.stdout.contains(&want), "{}", lint.stdout);
+        assert!(
+            lint.stdout.contains("\n1 build problem;"),
+            "{}",
+            lint.stdout
+        );
+    }
+}
+
+/// A supply that a contact may still switch on is no problem in a test that ends before it does,
+/// nor is one that comes in a way orbe does not follow, as through a charge pump or back through
+/// a regulator's diode.
+#[test]
+fn a_supply_that_may_still_come_is_no_problem() {
+    let cases: Cases = vec![
+        (
+            "a relay the test never closes",
+            servo(
+                r#", "relay": { "type": "relay-module-1ch" }"#,
+                r#"["nano.5V", "relay.VCC"], ["relay.GND", "nano.GND"], ["relay.IN", "nano.GND"], ["nano.5V", "relay.COM"], ["relay.NO", "s.VCC"]"#,
+            ),
+        ),
+        (
+            "a slide switch that is off",
+            servo(
+                r#", "k": { "type": "slide-switch-ss12d00" }"#,
+                r#"["nano.5V", "k.3"], ["k.2", "s.VCC"]"#,
+            ),
+        ),
+        (
+            "a charge pump on a pin",
+            servo(
+                r#", "c": { "type": "capacitor-ceramic-disc", "capacitance": "1u" }, "d": { "type": "diode-1n4007" }, "e": { "type": "diode-1n4007" }"#,
+                r#"["nano.D3", "c.a"], ["c.b", "d.cathode"], ["d.anode", "nano.GND"], ["c.b", "e.anode"], ["e.cathode", "s.VCC"]"#,
+            ),
+        ),
+        ("a Nano's VIN on USB", servo("", r#"["nano.VIN", "s.VCC"]"#)),
+    ];
+    for (what, dir) in cases {
+        assert_eq!(problems(&dir), [""; 0], "{what}");
+    }
+}
+
 /// What orbe reads from the wiring alone may be wrong, so it fails no test. `orbe check` warns
 /// and counts no build problem, and the verdict states it.
 #[test]
