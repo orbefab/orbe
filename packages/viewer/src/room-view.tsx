@@ -1,11 +1,11 @@
-// The build in its hand and the block on the bench, drawn, and the drags that move them.
+// The build in its hand, the things that go along a sensor's line and the light over the bench, drawn,
+// and the drags that move them.
 
 import { type ThreeEvent, useFrame } from "@react-three/fiber";
-import { type RefObject, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
-import { type Camera, CanvasTexture, Color, Mesh, MeshStandardMaterial, Plane, Raycaster, RepeatWrapping, Shape, SRGBColorSpace, Vector2, Vector3 } from "three";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { type RefObject, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { type Camera, CanvasTexture, Color, Group, type Matrix4, type Mesh, type MeshBasicMaterial, Plane, Quaternion, Raycaster, SphereGeometry, type Sprite, SRGBColorSpace, TubeGeometry, CatmullRomCurve3, Vector2, Vector3 } from "three";
 import type { Command, FrameMessage, Reply } from "./protocol";
-import { BLOCK, caught, type Lean, MOST, type Room, type RoomState } from "./room";
+import { type Arc, caught, drawnAt, LIGHT, type Lean, luxAt, MARKS_CM, MOST, type Reach, type Room, type RoomState, shareOf, sunAt } from "./room";
 
 export function useRoom(room: Room): RoomState {
   return useSyncExternalStore(room.subscribe, room.get);
@@ -27,7 +27,9 @@ export function leanBy(camera: Camera, from: Lean, x: number, y: number, view: {
     return along.normalize();
   };
   const right = flat(0, 0);
-  const near = new Vector3().crossVectors(right, new Vector3(0, 1, 0));
+  // What lies toward the lower edge of the picture, from over the table and from below it.
+  const near = flat(1, 2).negate();
+  if (Math.abs(new Vector3().setFromMatrixColumn(camera.matrixWorld, 1).y) > 0.9999) near.negate();
   const perPx = MOST / Math.min(260, Math.max(150, Math.min(view.width, view.height) * 0.42));
   return (clientX, clientY) => {
     const [dx, dy] = [(clientX - x) * perPx, (clientY - y) * perPx];
@@ -44,108 +46,231 @@ export function RoomRunner({ room, frame, send }: { room: Room; frame: RefObject
   return null;
 }
 
-/** Fine streaks along the wood. */
-function woodGrain(): CanvasTexture {
+const INK = "#f3f2ee";
+const NO_HIT = () => {};
+
+const words = new Map<string, CanvasTexture>();
+/** A short word as a picture, light on a dark edge so it reads on any desk. */
+function wordOf(text: string): CanvasTexture {
+  const ready = words.get(text);
+  if (ready !== undefined) return ready;
   const canvas = document.createElement("canvas");
-  canvas.width = 128;
+  canvas.width = 192;
   canvas.height = 64;
   const pen = canvas.getContext("2d") as CanvasRenderingContext2D;
-  pen.fillStyle = "#e0b67c";
-  pen.fillRect(0, 0, 128, 64);
-  let seed = 11;
-  const next = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let k = 0; k < 46; k += 1) {
-    pen.strokeStyle = `rgba(${next() > 0.5 ? "120,72,30" : "255,226,176"},${0.06 + next() * 0.16})`;
-    pen.lineWidth = 0.4 + next() * 1.6;
-    const y = next() * 64;
-    pen.beginPath();
-    pen.moveTo(0, y);
-    pen.bezierCurveTo(40, y + next() * 6 - 3, 84, y + next() * 6 - 3, 128, y);
-    pen.stroke();
-  }
+  pen.font = "600 40px system-ui, sans-serif";
+  pen.textBaseline = "middle";
+  pen.lineJoin = "round";
+  pen.lineWidth = 9;
+  pen.strokeStyle = "rgba(20,21,25,0.8)";
+  pen.strokeText(text, 8, 34);
+  pen.fillStyle = INK;
+  pen.fillText(text, 8, 34);
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
-  texture.wrapS = RepeatWrapping;
-  texture.wrapT = RepeatWrapping;
+  words.set(text, texture);
   return texture;
 }
 
-/** The block, as a mesh the scene dresses like its parts. */
-export function useOffcut(room: Room): Mesh | null {
-  const mesh = useMemo(() => {
-    const [x, y, z] = BLOCK;
-    const made = new Mesh(new RoundedBoxGeometry(2 * x, 2 * y, 2 * z, 3, 1.4), new MeshStandardMaterial({ map: woodGrain(), roughness: 0.6 }));
-    made.castShadow = true;
-    made.receiveShadow = true;
-    made.userData.lookSmooth = true;
-    return made;
-  }, []);
-  useEffect(
-    () => () => {
-      mesh.geometry.dispose();
-      mesh.material.map?.dispose();
-      mesh.material.dispose();
-    },
-    [mesh]
-  );
-  useLayoutEffect(() => {
-    room.offcut.add(mesh);
-    return () => void room.offcut.remove(mesh);
-  }, [mesh, room]);
-  return mesh;
-}
-
-/** Where a pointer lands on the level the block was taken at, so it stays under the hand. */
-export function onBench(camera: Camera, canvas: HTMLElement, height: number): (clientX: number, clientY: number) => Vector3 | null {
-  const plane = new Plane(new Vector3(0, 1, 0), -height);
-  const ray = new Raycaster();
-  return (clientX, clientY) => {
-    const box = canvas.getBoundingClientRect();
-    ray.setFromCamera(new Vector2(((clientX - box.left) / box.width) * 2 - 1, -((clientY - box.top) / box.height) * 2 + 1), camera);
-    return ray.ray.intersectPlane(plane, new Vector3());
-  };
-}
-
-/** What the sensor hears, as a faint fan on the bench, and the line to the block. Both show while a
- * hand moves the block, and the fan stays while the person tries the build. */
-function Fan({ room, always, accent }: { room: Room; always: boolean; accent: string }) {
-  const { distance, blockHeld } = useRoom(room);
-  const { hears } = room;
-  const shape = useMemo(() => {
-    const made = new Shape();
-    const [far, half] = [300, (15 * Math.PI) / 180];
-    made.moveTo(0, 0);
-    for (let k = -12; k <= 12; k += 1) made.lineTo(Math.sin((k / 12) * half) * far, Math.cos((k / 12) * half) * far);
-    return made;
-  }, []);
-  if (hears === null || !(always || blockHeld)) return null;
-  const turn = Math.atan2(-hears.along.x, -hears.along.z);
-  const colour = new Color(accent === "" ? "#ff6a13" : accent);
-  const pale = new Color("#ffffff");
+/** A word that keeps its size on the screen. */
+function Word({ text, at, strong }: { text: string; at: Vector3; strong: boolean }) {
+  const sprite = useRef<Sprite>(null);
+  const world = useMemo(() => new Vector3(), []);
+  useFrame(({ camera, size }) => {
+    const each = sprite.current;
+    if (each === null) return;
+    const far = "fov" in camera ? 2 * camera.position.distanceTo(each.getWorldPosition(world)) * Math.tan(((camera.fov as number) * Math.PI) / 360) : (camera.top - camera.bottom) / camera.zoom;
+    const high = (20 / size.height) * far;
+    each.scale.set(high * 3, high, 1);
+  });
   return (
-    <group position={[hears.from.x, hears.floor + 0.35, hears.from.z]} rotation={[0, turn, 0]}>
-      <mesh raycast={() => {}} renderOrder={-10} rotation={[-Math.PI / 2, 0, 0]}>
-        <shapeGeometry args={[shape]} />
-        <meshBasicMaterial color={pale} depthWrite={false} opacity={blockHeld ? 0.13 : 0.06} toneMapped={false} transparent />
-      </mesh>
-      {distance === null ? null : (
-        <mesh position={[0, 0.1, -distance / 2]} raycast={() => {}} renderOrder={-9} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[1.2, distance]} />
-          <meshBasicMaterial color={colour} depthWrite={false} toneMapped={false} transparent />
-        </mesh>
-      )}
-    </group>
+    <sprite center={[0, 0.5]} position={at} raycast={NO_HIT} ref={sprite} renderOrder={30}>
+      <spriteMaterial depthTest={false} depthWrite={false} map={wordOf(text)} opacity={strong ? 1 : 0.55} toneMapped={false} transparent />
+    </sprite>
   );
 }
 
-/** The block a hand slides on the bench in front of the distance sensor. */
-export function BlockOnBench({ room, always, accent, grab, hovering }: { room: Room; always: boolean; accent: string; grab: (event: ThreeEvent<PointerEvent>) => void; hovering: (event: ThreeEvent<PointerEvent> | null) => void }) {
-  useOffcut(room);
-  if (room.hears === null) return null;
+const say = (mark: number) => (mark >= 100 ? `${mark / 100} m` : `${mark} cm`);
+
+/** The line straight out of a sensor's face, with a mark at each distance. It is faint until a hand
+ * has the thing on it. */
+function Line({ reach, mm, held, accent }: { reach: Reach; mm: number | null; held: boolean; accent: string }) {
+  const { from, along, end } = reach;
+  const turn = useMemo(() => new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), along), [along]);
+  const across = useMemo(() => (Math.abs(along.y) > 0.5 ? new Vector3(1, 0, 0) : new Vector3().crossVectors(along, new Vector3(0, 1, 0)).normalize()), [along]);
+  const marks = MARKS_CM.filter((cm) => 10 * cm >= reach.near && 10 * cm <= reach.far && drawnAt(10 * cm) <= end + 0.5);
+  const at = mm === null ? 0 : Math.min(end, drawnAt(mm));
+  const rod = (length: number, radius: number, colour: string, opacity: number, order: number) => (
+    <mesh position={from.clone().addScaledVector(along, length / 2)} quaternion={turn} raycast={NO_HIT} renderOrder={order}>
+      <cylinderGeometry args={[radius, radius, length, 8]} />
+      <meshBasicMaterial color={colour} depthWrite={false} opacity={opacity} toneMapped={false} transparent />
+    </mesh>
+  );
   return (
     <>
-      <Fan accent={accent} always={always} room={room} />
-      <primitive name="stage-block" object={room.offcut} onPointerDown={grab} onPointerMove={(event: ThreeEvent<PointerEvent>) => hovering(event)} onPointerOut={() => hovering(null)} />
+      {rod(end, held ? 0.35 : 0.25, INK, held ? 0.6 : 0.28, 5)}
+      {mm === null ? null : rod(Math.max(at, 1), 0.6, accent, held ? 1 : 0.7, 6)}
+      {marks.map((cm) => (
+        <mesh key={cm} position={from.clone().addScaledVector(along, drawnAt(10 * cm))} quaternion={turn} raycast={NO_HIT} renderOrder={6}>
+          <torusGeometry args={[held ? 2.6 : 1.7, 0.3, 6, 24]} />
+          <meshBasicMaterial color={INK} depthWrite={false} opacity={held ? 0.9 : 0.4} toneMapped={false} transparent />
+        </mesh>
+      ))}
+      {held ? marks.map((cm) => <Word at={from.clone().addScaledVector(along, drawnAt(10 * cm)).addScaledVector(across, 5)} key={cm} strong={mm !== null} text={say(cm)} />) : null}
     </>
   );
 }
+
+let glow: CanvasTexture | undefined;
+/** Light that fades to nothing around its middle. */
+function glowOf(): CanvasTexture {
+  if (glow !== undefined) return glow;
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const pen = canvas.getContext("2d") as CanvasRenderingContext2D;
+  const fade = pen.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (const [at, share] of [[0, 1], [0.25, 0.62], [0.5, 0.24], [0.75, 0.06], [1, 0]] as const) fade.addColorStop(at, `rgba(255,255,255,${share})`);
+  pen.fillStyle = fade;
+  pen.fillRect(0, 0, 128, 128);
+  glow = new CanvasTexture(canvas);
+  glow.colorSpace = SRGBColorSpace;
+  return glow;
+}
+
+const SUN = { night: new Color("#8fa3c8"), low: new Color("#ff9a4a"), high: new Color("#fff2c4") };
+
+/** The light over the bench: a small sun on its arc. */
+function Sun({ arc, room, accent, held, grab, hovering }: { arc: Arc; room: Room; accent: string; held: boolean; grab: (event: ThreeEvent<PointerEvent>) => void; hovering: (event: ThreeEvent<PointerEvent> | null) => void }) {
+  const ball = useRef<Group>(null);
+  const face = useRef<MeshBasicMaterial>(null);
+  const halo = useRef<Sprite>(null);
+  const bow = useMemo(() => new TubeGeometry(new CatmullRomCurve3(Array.from({ length: 33 }, (_, k) => sunAt(arc, k / 32))), 64, 0.35, 6), [arc]);
+  useEffect(() => () => bow.dispose(), [bow]);
+  const shown = useRef(-1);
+  useFrame((_, delta) => {
+    const want = shareOf(arc, room.get().light ?? 0);
+    const now = shown.current < 0 ? want : shown.current + (want - shown.current) * (1 - Math.exp(-delta / (held ? 0.03 : 0.12)));
+    if (Math.abs(now - shown.current) < 1e-5) return;
+    shown.current = now;
+    if (ball.current !== null) sunAt(arc, now, ball.current.position);
+    const lux = Math.log10(Math.max(1, luxAt(arc, now))) / 5;
+    const colour = lux < 0.3 ? SUN.night.clone().lerp(SUN.low, lux / 0.3) : SUN.low.clone().lerp(SUN.high, (lux - 0.3) / 0.7);
+    face.current?.color.copy(colour);
+    if (halo.current !== null) {
+      halo.current.scale.setScalar(30 + 46 * lux);
+      const { material } = halo.current;
+      material.color.copy(colour);
+      material.opacity = 0.35 + 0.5 * lux;
+    }
+  });
+  const decades = [1, 10, 100, 1000, 10000, 100000].filter((lux) => lux >= Math.max(1, arc.from) && lux <= arc.to);
+  const tick = useMemo(() => new SphereGeometry(1, 10, 8), []);
+  return (
+    <>
+      <mesh geometry={bow} raycast={NO_HIT} renderOrder={5}>
+        <meshBasicMaterial color={INK} depthWrite={false} opacity={held ? 0.6 : 0.25} toneMapped={false} transparent />
+      </mesh>
+      {decades.map((lux) => (
+        <mesh geometry={tick} key={lux} position={sunAt(arc, shareOf(arc, lux))} raycast={NO_HIT} renderOrder={6}>
+          <meshBasicMaterial color={INK} depthWrite={false} opacity={held ? 0.9 : 0.4} toneMapped={false} transparent />
+        </mesh>
+      ))}
+      {held ? decades.map((lux) => <Word at={sunAt(arc, shareOf(arc, lux)).add(new Vector3(3, 3, 0))} key={lux} strong text={`${lux >= 1000 ? `${lux / 1000} k` : `${lux} `}lx`} />) : null}
+      <group name="stage-sun" onPointerDown={grab} onPointerMove={(event) => hovering(event)} onPointerOut={() => hovering(null)} ref={ball}>
+        <mesh>
+          <sphereGeometry args={[6.5, 28, 20]} />
+          <meshBasicMaterial color={accent} ref={face} toneMapped={false} />
+        </mesh>
+        <sprite raycast={NO_HIT} ref={halo} renderOrder={4}>
+          <spriteMaterial depthWrite={false} map={glowOf()} toneMapped={false} transparent />
+        </sprite>
+      </group>
+    </>
+  );
+}
+
+/** What goes with the build: each distance sensor's line and the thing on it. */
+export function Reaches({ room, accent, grab, hovering }: { room: Room; accent: string; grab: (event: ThreeEvent<PointerEvent>, reach: Reach) => void; hovering: (event: ThreeEvent<PointerEvent> | null, reach: Reach) => void }) {
+  const { far, held } = useRoom(room);
+  return room.reaches.map((reach) => (
+    <group key={reach.ref} visible={!room.away}>
+      <Line accent={accent === "" ? "#ff6a13" : accent} held={held === reach.ref} mm={far[reach.ref] ?? null} reach={reach} />
+      <primitive name="stage-prop" object={reach.prop} onPointerDown={(event: ThreeEvent<PointerEvent>) => grab(event, reach)} onPointerMove={(event: ThreeEvent<PointerEvent>) => hovering(event, reach)} onPointerOut={() => hovering(null, reach)} />
+    </group>
+  ));
+}
+
+export function Daylight({ room, accent, grab, hovering }: { room: Room; accent: string; grab: (event: ThreeEvent<PointerEvent>) => void; hovering: (event: ThreeEvent<PointerEvent> | null) => void }) {
+  const { held } = useRoom(room);
+  return room.arc === null || room.away ? null : <Sun accent={accent} arc={room.arc} grab={grab} held={held === LIGHT} hovering={hovering} room={room} />;
+}
+
+/** Where a point of the world falls on the page, in CSS px. */
+function pageAt(camera: Camera, box: DOMRect, at: Vector3): Vector2 {
+  const seen = at.clone().project(camera);
+  return new Vector2(box.left + ((seen.x + 1) / 2) * box.width, box.top + ((1 - seen.y) / 2) * box.height);
+}
+
+/** How far from its line a thing lets go of it, in CSS px, and how near it catches it again. */
+const OFF_PX = 84;
+const ON_PX = 58;
+
+/** The point nearest to a pointer on a path drawn in the picture, as a share of it, and how far off
+ * it the pointer is, in CSS px. */
+function nearestOn(path: readonly Vector2[], tip: Vector2): { share: number; off: number } {
+  let best = { share: 0, off: Number.POSITIVE_INFINITY };
+  const between = new Vector2();
+  for (let k = 0; k + 1 < path.length; k += 1) {
+    const [a, b] = [path[k] as Vector2, path[k + 1] as Vector2];
+    const long = a.distanceToSquared(b);
+    const t = long === 0 ? 0 : Math.max(0, Math.min(1, between.copy(tip).sub(a).dot(b.clone().sub(a)) / long));
+    const off = between.lerpVectors(a, b, t).distanceTo(tip);
+    if (off < best.off) best = { share: (k + t) / (path.length - 1), off };
+  }
+  return best;
+}
+
+/** A drag of the thing on a sensor's line. Where the pointer comes nearest to the line is where the
+ * thing goes, so the way there and the speed do not matter. Pulled off the line it follows the
+ * hand, and nothing is in front of the sensor. */
+export function reachBy(camera: Camera, canvas: HTMLElement, build: Matrix4, reach: Reach, onLine: boolean, x: number, y: number): (clientX: number, clientY: number) => { along: number | null; loose: Vector3 | null } {
+  const box = canvas.getBoundingClientRect();
+  const { from, along, end, prop } = reach;
+  const point = (mm: number) => from.clone().addScaledVector(along, mm).applyMatrix4(build);
+  const path = Array.from({ length: 41 }, (_, k) => pageAt(camera, box, point((k / 40) * end)));
+  const start = prop.getWorldPosition(new Vector3());
+  const slip = pageAt(camera, box, start).sub(new Vector2(x, y));
+  // A line that points at the eye has no length in the picture, so up is away from the sensor.
+  const short = (path[0] as Vector2).distanceTo(path[40] as Vector2) < 50;
+  const first = onLine ? start.clone().applyMatrix4(build.clone().invert()).sub(from).dot(along) : 0;
+  const plane = new Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new Vector3()), point(Math.min(end, 60)));
+  const ray = new Raycaster();
+  const back = build.clone().invert();
+  let on = onLine;
+  return (clientX, clientY) => {
+    const tip = new Vector2(clientX, clientY).add(slip);
+    const near = nearestOn(path, tip);
+    if (near.off > OFF_PX) on = false;
+    else if (near.off < ON_PX) on = true;
+    if (on) return { along: short ? Math.max(0, Math.min(end, first + (y - clientY) * 0.6)) : near.share * end, loose: null };
+    ray.setFromCamera(new Vector2(((tip.x - box.left) / box.width) * 2 - 1, -((tip.y - box.top) / box.height) * 2 + 1), camera);
+    const at = ray.ray.intersectPlane(plane, new Vector3());
+    at?.applyMatrix4(back);
+    if (at != null) at.y = Math.max(at.y, reach.rest.y + 1);
+    return { along: null, loose: at };
+  };
+}
+
+/** A drag of the sun along its arc, as lux. */
+export function sunBy(camera: Camera, canvas: HTMLElement, arc: Arc, lux: number, x: number, y: number): (clientX: number, clientY: number) => number {
+  const box = canvas.getBoundingClientRect();
+  const path = Array.from({ length: 61 }, (_, k) => pageAt(camera, box, sunAt(arc, k / 60)));
+  const slip = pageAt(camera, box, sunAt(arc, shareOf(arc, lux))).sub(new Vector2(x, y));
+  return (clientX, clientY) => luxAt(arc, nearestOn(path, new Vector2(clientX, clientY).add(slip)).share);
+}
+
+/** Centimetres as fine as the sensor's part takes them, which is whole ones for the HC-SR04. */
+export const cmText = (mm: number): string => String(Math.round(mm) / 10);
+export const reachText = (mm: number | null): string => (mm === null ? "nothing there" : mm >= 1000 ? `${(mm / 1000).toFixed(2)} m` : `${cmText(mm)} cm`);
+export const luxText = (lux: number): string => `${lux.toLocaleString("en-US").replaceAll(",", "\u202f")} lx`;

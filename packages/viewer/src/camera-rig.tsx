@@ -185,6 +185,47 @@ function boardRect(camera: Camera, boxes: readonly Box[], width: number, height:
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+/** `flat` moved, and made smaller, by as little as keeps a build that a hand leans in the picture. It
+ * may take the room it has lying flat, however near the person has the camera. */
+function heldIn(camera: PerspImpl | OrthoImpl, flat: Fit, boxes: readonly Box[] | null, leaned: ((visit: (corner: Vector3) => void) => boolean) | undefined, free: readonly Rect[] | null | undefined, width: number, height: number): Fit {
+  if (leaned === undefined || boxes === null) return flat;
+  let [left, right, top, bottom] = [Infinity, -Infinity, Infinity, -Infinity];
+  const view = camera.view?.enabled === true ? { ...camera.view } : null;
+  let cleared = false;
+  const held = leaned((at) => {
+    if (!cleared) camera.clearViewOffset();
+    cleared = true;
+    at.project(camera);
+    const [x, y] = [((at.x + 1) / 2) * width * flat.scale - flat.x, ((1 - at.y) / 2) * height * flat.scale - flat.y];
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  });
+  const lying = cleared ? boardRect(camera, boxes, width, height) : null;
+  if (view !== null && cleared) camera.setViewOffset(view.fullWidth, view.fullHeight, view.offsetX, view.offsetY, view.width, view.height);
+  if (!held || right <= left) return flat;
+  const [room] = [...(free ?? [])].sort((a, b) => b.width * b.height - a.width * a.height);
+  const all = room ?? { x: 0, y: 0, width, height: height - BAR_PX };
+  let [l, r, t, b] = [all.x + 10, all.x + all.width - 10, all.y + 10, all.y + all.height - 10];
+  if (lying !== null) {
+    const at = (value: number, by: number) => value * flat.scale - by;
+    l = Math.min(l, at(lying.x, flat.x));
+    r = Math.max(r, at(lying.x + lying.width, flat.x));
+    t = Math.min(t, at(lying.y, flat.y));
+    b = Math.max(b, at(lying.y + lying.height, flat.y));
+  }
+  const share = Math.min(1, (r - l) / (right - left), (b - t) / (bottom - top));
+  const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+  const [w, h] = [((right - left) * share) / 2, ((bottom - top) * share) / 2];
+  const [toX, toY] = [Math.max(l + w, Math.min(r - w, x)), Math.max(t + h, Math.min(b - h, y))];
+  if (share === 1 && toX === x && toY === y) return flat;
+  const scale = flat.scale * share;
+  return { scale, x: (scale * (x + flat.x)) / flat.scale - toX, y: (scale * (y + flat.y)) / flat.scale - toY };
+}
+/** What the bar takes of a view with no cards. */
+const BAR_PX = 64;
+
 const sameFit = (a: Fit, b: Fit) => a.scale === b.scale && a.x === b.x && a.y === b.y;
 
 /** Where the camera stands, what it looks at and its zoom. */
@@ -279,6 +320,7 @@ export function CameraRig({
   below = false,
   passable = false,
   onBelow,
+  leaned,
 }: {
   mode: CameraMode;
   framing: FramingStore;
@@ -296,6 +338,8 @@ export function CameraRig({
   below?: boolean;
   /** The build has something to see from below, so a drag goes on through the table. */
   passable?: boolean;
+  /** Shows each corner of a build in a hand, and is false while it lies flat. */
+  leaned?: (visit: (corner: Vector3) => void) => boolean;
   /** The person took the camera to the other side of the table. */
   onBelow?: (below: boolean) => void;
 }) {
@@ -374,7 +418,8 @@ export function CameraRig({
     if (camera instanceof OrthoImpl && view.mode === "top") camera.zoom = view.zoom;
     camera.updateProjectionMatrix();
     if (view.mode === "tilted") controls.maxDistance = view.distance * 4;
-    controls.target.set(...view.target);
+    const [tx, ty, tz] = view.target;
+    controls.target.set(tx, over ? y - ty : ty, over ? z - tz : tz);
     controls.update();
     controls.enableDamping = damping;
     framed.current = { mode, camera, controls, bounds, pose: poseOf(camera, controls) };
@@ -672,9 +717,9 @@ export function CameraRig({
       }
       now.to = to;
     }
-    const next = now.snap ? now.to : easeFit(now.now, now.to);
-    now.snap = false;
     const cam = camera as PerspImpl | OrthoImpl;
+    const next = now.snap ? now.to : easeFit(now.now, heldIn(cam, now.to, boxes, leaned, free, width, height));
+    now.snap = false;
     const shown = cam.view?.enabled === true;
     if (sameFit(next, NO_FIT)) {
       if (shown) cam.clearViewOffset();

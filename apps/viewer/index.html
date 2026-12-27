@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>One viewer to look, build and try</title>
+    <title>A hand on the bench</title>
     <style>
       body { margin: 0; background: #17181d; color: #eceae4; font: 17px/1.5 system-ui, sans-serif; }
       main { max-width: 860px; margin: 0 auto; padding: 32px 18px 60px; }
@@ -21,40 +21,51 @@
   </head>
   <body>
     <main>
-      <h1>One viewer to look, build and try</h1>
-      <p>Two ways for the same viewer. In both, each thing you can change is there once, with one name and one unit. The purple strip on top belongs to the trial: it switches between A and B while the circuit runs, and between two projects, a marble game and a distance bar.</p>
+      <h1>A hand on the bench</h1>
+      <p>A desk lamp with everything at once: a hand above it sets how bright it is, a knob the colour, a button the mode. It goes off in a bright room and when it falls over. You move all of it in the picture, and the value shows beside your hand.</p>
       <div class="two">
         <section>
-          <h2>A. Together</h2>
-          <p><b>Circuit | Build.</b> One view to see the circuit and work it. The bar holds the thing you touched last, and its name opens the list of all.</p>
+          <h2>The lamp on a breadboard</h2>
           <div class="go">
-          <a href="viewer.html?views=together">The page <code>orbe open</code> shows</a>
-          <a href="block.html?views=together">A Block's page</a>
-          <a href="host.html?views=together">Somebody else's page</a>
-        </div>
+            <a href="viewer.html?project=lamp&level=2">With a few words from the agent</a>
+            <a href="viewer.html?project=lamp&level=1">By itself, with nothing said</a>
+          </div>
         </section>
         <section>
-          <h2>B. Separate</h2>
-          <p><b>Look | Build | Try.</b> Look only shows. Try has everything you can change side by side.</p>
+          <h2>The same lamp, soldered</h2>
           <div class="go">
-          <a href="viewer.html?views=separate">The page <code>orbe open</code> shows</a>
-          <a href="block.html?views=separate">A Block's page</a>
-          <a href="host.html?views=separate">Somebody else's page</a>
-        </div>
+            <a href="viewer.html?project=lamp-perf&level=2">From above</a>
+            <a href="viewer.html?project=lamp-perf&level=2&below">From below, with the joints and wires</a>
+          </div>
         </section>
       </div>
       <section>
-        <h2>While the agent still works</h2>
-        <p>On the first page, the last list in the strip. Each plays from its start, and ↻ plays it again. The strip switches these between A and B too.</p>
+        <h2>Things to try</h2>
         <ul>
-          <li><a href="viewer.html?moment=none">1. No circuit yet</a></li>
-          <li>2. A circuit, no steps yet: <a href="viewer.html?moment=bare">Build is there and says so</a>, or <a href="viewer.html?moment=hidden">Build is not there</a></li>
-          <li><a href="viewer.html?moment=arrive">3. The steps arrive while you look at the circuit</a></li>
-          <li><a href="viewer.html?moment=stale">4. The circuit changed after the steps were written</a></li>
-          <li>5. The circuit changes <a href="viewer.html?moment=building">while you are on step 5</a>, or <a href="viewer.html?moment=trying">while you try it</a></li>
-          <li><a href="viewer.html?moment=whole">1, 2 and 3 in a row</a></li>
+          <li>Take the wooden hand onto the line above the sensor. Hold it still for a second, then pull it away. The light stays.</li>
+          <li>Drag the board far over until it lies on its side, and let go. It stays there with the lamp off. Drag it up again.</li>
+          <li>Take the sun up its arc. The bench gets light and the lamp goes off.</li>
+          <li>Fold the controls away with the small arrow in the bar. A dot on the button says that something is still changed.</li>
+          <li>Turn the soldered board over with Below, and do the same moves there.</li>
         </ul>
       </section>
+      <div class="two">
+        <section>
+          <h2>In other places</h2>
+          <div class="go">
+            <a href="host.html?project=lamp">On somebody else's page, folded and not</a>
+            <a href="block.html?project=lamp">On a Block's page</a>
+          </div>
+        </section>
+        <section>
+          <h2>The two from before</h2>
+          <div class="go">
+            <a href="viewer.html?project=level&level=1">Marble game</a>
+            <a href="viewer.html?project=reach&level=1">Distance bar</a>
+          </div>
+        </section>
+      </div>
+      <p>The purple strip on top belongs to the trial. It switches the project, the place, and the agent's words on and off.</p>
     </main>
   </body>
 </html>

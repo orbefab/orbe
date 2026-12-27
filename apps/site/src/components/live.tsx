@@ -1,6 +1,6 @@
 // The 3D views, in a chunk of their own that a page loads once it shows one, so a page without
 // one never loads three.js.
-import { fetchBytes, type Get, type Guide, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
+import { fetchBytes, type Get, type Guide, loadBlock, type SceneMessage, type SessionSource, type Story, useWays, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
 import { useEffect, useRef, useState } from "react";
 import type { Shown } from "./circuit-stage";
 import { useHidden } from "./use-hidden";
@@ -19,6 +19,7 @@ export function BlockView({
   onClosed,
   shown,
   buildPage,
+  folded = false,
 }: {
   id: string;
   registry: string;
@@ -33,11 +34,15 @@ export function BlockView({
   shown?: Shown | undefined;
   /** Where Build opens from a frame on another page that is too small for it. */
   buildPage?: string | undefined;
+  /** The controls start folded into one button. */
+  folded?: boolean;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
   const tell = useRef({ onArrived, onLive, onClosed });
   tell.current = { onArrived, onLive, onClosed };
   const [guide, setGuide] = useState<Guide>();
+  const [story, setStory] = useState<Story>();
+  const { level } = useWays();
   const [drawn, setDrawn] = useState(false);
   const [framed, setFramed] = useState(false);
   useEffect(() => {
@@ -65,6 +70,7 @@ export function BlockView({
       () => new Worker(new URL("worker.js", base), { type: "module" }),
       () => loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id, get).then((block) => {
         // A Block has no place for its steps yet, so the trial has them beside the registry.
+        void fetch(new URL(`stories/${id}.json`, document.baseURI)).then(async (response) => response.ok && setStory((await response.json()) as Story));
         return fetch(new URL(`guides/${id}.json`, document.baseURI)).then(async (response) => {
           if (response.ok) setGuide((await response.json()) as Guide);
           return block;
@@ -101,7 +107,9 @@ export function BlockView({
   }, [id, registry, wasm]);
   return source === null ? null : (
     <Viewer
+      folded={folded}
       guide={guide}
+      story={level === "2" ? story : undefined}
       onCreated={expose}
       onSceneBuilt={() => setDrawn(true)}
       pageScroll

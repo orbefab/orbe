@@ -270,6 +270,8 @@ function pickTarget(node: Object3D, axis: Vector3, owner: Object3D): Mesh | unde
   const radius = reach + PICK_OUT_MM;
   const mesh = new Mesh(new CylinderGeometry(radius, radius, high - low, 64, 1, true), new MeshBasicMaterial({ side: DoubleSide }));
   mesh.name = "pick";
+  // hitOn reads its radius and height, so no look may give it another geometry.
+  mesh.userData.lookSmooth = true;
   mesh.visible = false;
   mesh.userData.orbePick = true;
   mesh.position.copy(origin).addScaledVector(axis, (low + high) / 2);

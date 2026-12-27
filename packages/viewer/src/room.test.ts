@@ -1,6 +1,6 @@
-import { Box3, Matrix4, Quaternion, Vector3 } from "three";
+import { Matrix4, Quaternion, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { caught, FLAT, feltGravity, Gyro, heard, leanTurn, MOST } from "./room";
+import { type Arc, caught, drawnAt, FLAT, feltGravity, Gyro, leanTurn, luxAt, MOST, shareOf } from "./room";
 
 /** A part lying flat: its own +Z is the bench's up, and its own +Y the back of the bench. */
 const PART = new Matrix4().makeBasis(new Vector3(1, 0, 0), new Vector3(0, 0, -1), new Vector3(0, 1, 0));
@@ -52,12 +52,22 @@ describe("the gyroscope", () => {
   });
 });
 
-describe("the distance", () => {
-  const [from, along] = [new Vector3(0, 10, 0), new Vector3(0, 0, -1)];
-  const block = (x: number, z: number) => new Box3(new Vector3(x - 24, 0, z - 9), new Vector3(x + 24, 48, z + 9));
-  it("is to the near face of the block, and nothing when the block is out of the cone", () => {
-    expect(heard(from, along, block(0, -109))).toBeCloseTo(100);
-    expect(heard(from, along, block(90, -109))).toBeNull();
-    expect(heard(from, along, block(0, 60))).toBeNull();
+describe("a sensor's line", () => {
+  it("is as long as it says close by, and then each doubling is the same step", () => {
+    expect(drawnAt(20)).toBe(20);
+    expect(drawnAt(40)).toBe(40);
+    const step = drawnAt(80) - drawnAt(40);
+    expect(drawnAt(160) - drawnAt(80)).toBeCloseTo(step);
+    expect(drawnAt(4000)).toBeLessThan(230);
+  });
+});
+
+describe("the light", () => {
+  const arc: Arc = { channel: 0, middle: new Vector3(), wide: 80, high: 60, from: 0, to: 100000 };
+  it("is dark at the left end and full sun at the right, and every place is one reading", () => {
+    expect(luxAt(arc, 0)).toBe(0);
+    expect(luxAt(arc, 1)).toBe(100000);
+    expect(luxAt(arc, 0.6)).toBe(1000);
+    for (const lux of [10, 60, 500, 20000]) expect(luxAt(arc, shareOf(arc, lux))).toBe(lux);
   });
 });

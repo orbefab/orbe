@@ -10,4 +10,5 @@ export { Viewer, type ViewerProps } from "./viewer";
 export { sessionUrl, websocketSource } from "./websocket-source";
 export { type OpenMessage, workerSource } from "./worker-source";
 export { setWays, useWays, type Ways, ways } from "./way";
+export type { Story } from "./room";
 export { type Steps, type Tab, type View, ViewTabs } from "./views";

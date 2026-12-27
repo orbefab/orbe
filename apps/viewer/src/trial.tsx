@@ -21,11 +21,13 @@ export const PLACES = [
 ] as const;
 
 export const PROJECTS = [
+  ["lamp", "Desk lamp"],
+  ["lamp-perf", "Desk lamp, soldered"],
   ["level", "Marble game"],
   ["reach", "Distance bar"],
 ] as const;
 export type ProjectId = (typeof PROJECTS)[number][0];
-export const projectNow = (): ProjectId => (params().get("project") === "reach" ? "reach" : "level");
+export const projectNow = (): ProjectId => PROJECTS.find(([id]) => id === params().get("project"))?.[0] ?? "lamp";
 
 /** Keeps `next` in the page's address, for a reload and for the way to the next page. */
 export function note(next: Readonly<Record<string, string | null>>): string {
@@ -41,7 +43,7 @@ export function note(next: Readonly<Record<string, string | null>>): string {
 
 export function Strip({ place, project, setProject, children }: { place: (typeof PLACES)[number][0]; project: ProjectId; setProject?: (project: ProjectId) => void; children?: ReactNode }) {
   const { theme } = useBackground();
-  const { views, opens } = useWays();
+  const { level } = useWays();
   useEffect(() => {
     if (place === "viewer.html") document.documentElement.dataset.lookTheme = theme;
   }, [place, theme]);
@@ -55,11 +57,11 @@ export function Strip({ place, project, setProject, children }: { place: (typeof
     <div className="trial" data-testid="trial">
       <a href="index.html">Trial</a>
       <span className="ab" role="group">
-        <button aria-pressed={views === "together"} data-testid="way-together" onClick={() => change({ views: "together" })} type="button">
-          A <i>Together</i>
+        <button aria-pressed={level === "1"} data-testid="level-1" onClick={() => change({ level: "1" })} title="Every part stands for itself" type="button">
+          1 <i>By itself</i>
         </button>
-        <button aria-pressed={views === "separate"} data-testid="way-separate" onClick={() => change({ views: "separate" })} type="button">
-          B <i>Separate</i>
+        <button aria-pressed={level === "2"} data-testid="level-2" onClick={() => change({ level: "2" })} title="With a few lines from the agent" type="button">
+          2 <i>With words</i>
         </button>
       </span>
       <select
@@ -85,19 +87,6 @@ export function Strip({ place, project, setProject, children }: { place: (typeof
           </option>
         ))}
       </select>
-      {place === "viewer.html" || views === "together" ? null : (
-        <select
-          aria-label="Opens on"
-          onChange={(event) => {
-            note({ opens: event.target.value });
-            window.location.reload();
-          }}
-          value={opens}
-        >
-          <option value="try">Opens on Try</option>
-          <option value="look">Opens on Look</option>
-        </select>
-      )}
       {children}
     </div>
   );

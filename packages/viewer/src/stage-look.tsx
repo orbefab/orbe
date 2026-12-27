@@ -114,7 +114,7 @@ export function LookLight({ boxes, look, on, relief, built }: { boxes: readonly 
     const away = half * 3;
     light.target.position.set(x, y, z);
     light.target.updateMatrixWorld();
-    shared.uKeyLight.value.set(key.colour).multiplyScalar(key.strength);
+    shared.uKeyLight.value.set(key.colour).multiplyScalar(key.strength * shared.uDay.value);
     stand.current = () => {
       const from = shared.uKeyFrom.value.set(...key.from).normalize().applyEuler(roomEuler);
       light.position.copy(light.target.position).addScaledVector(from, away);
@@ -139,7 +139,13 @@ export function LookLight({ boxes, look, on, relief, built }: { boxes: readonly 
       gl.shadowMap.autoUpdate = true;
     };
   }, [all, gl, key, look.tier, reach, relief]);
+  const day = useRef(1);
   useFrame(({ camera }) => {
+    if (day.current !== shared.uDay.value && lamp.current !== null) {
+      day.current = shared.uDay.value;
+      lamp.current.intensity = key.strength * day.current;
+      shared.uKeyLight.value.set(key.colour).multiplyScalar(key.strength * day.current);
+    }
     const height = camera instanceof OrthographicCamera ? 1 : heightOver(all, camera.position);
     shared.uHeight.value = height;
     const turn = roomTurn(height);
@@ -215,7 +221,7 @@ function grain(): DataTexture {
 const FLOOR_GLSL = `
   uniform vec3 uBack; uniform vec3 uDesk; uniform vec3 uMat; uniform vec3 uLine; uniform vec2 uMiddle; uniform float uSpread; uniform float uFade; uniform vec3 uGrainBy;
   uniform vec4 uSheet; uniform vec2 uHas; uniform float uCorner; uniform vec2 uBorder; uniform vec3 uCell; uniform vec4 uWide; uniform float uShade; uniform sampler2D uGrain;
-  uniform float uHeight; uniform float uWay; uniform float uBoard; uniform vec3 uGhost;
+  uniform float uHeight; uniform float uWay; uniform float uBoard; uniform vec3 uGhost; uniform float uDay;
   varying vec3 vLookWorld;
   float lookInk; float lookNear;
   float lookLine(vec2 p, float cell, float wide) {
@@ -289,6 +295,7 @@ export function LookFloor({ boxes, look, on, relief, way }: { boxes: readonly Bo
       uBoard: { value: 0 },
       uGhost: { value: new Color() },
       uHeight: shared.uHeight,
+      uDay: shared.uDay,
     };
     made.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, values, relief.uniforms);
@@ -303,7 +310,7 @@ export function LookFloor({ boxes, look, on, relief, way }: { boxes: readonly Bo
           float sky = lookShade(vLookWorld, vec3(0.0, 1.0, 0.0));
           float shadow = getShadowMask();
           ${flat ? "float dim = 1.0 - uShade * max(1.0 - shadow, 0.6 * (1.0 - smoothstep(0.2, 0.6, sky)));" : "float dim = (1.0 - uShade * (1.0 - shadow)) * mix(1.0, sky, 0.85);"}
-          vec3 seen = floor_ * dim + lookGlow(vLookWorld) * (floor_ * 0.8 + 0.05);
+          vec3 seen = floor_ * dim * uDay + lookGlow(vLookWorld) * (floor_ * 0.8 + 0.05);
           float shown = smoothstep(0.0, 0.13, uHeight);
           if (uHeight < 0.0) {
             shown = smoothstep(0.02, 0.24, -uHeight);

@@ -8,6 +8,8 @@ export interface Ways {
   readonly empty: "hide" | "say";
   /** What a Block's page and an embed open on, with a view for each. */
   readonly opens: "look" | "try";
+  /** What a hand can move by itself, or with the agent's lines beside the scene. */
+  readonly level: "1" | "2";
 }
 
 const listeners = new Set<() => void>();
@@ -16,8 +18,9 @@ let current: Ways | undefined;
 export function ways(): Ways {
   const params = typeof window === "undefined" ? new URLSearchParams() : new URLSearchParams(window.location.search);
   current ??= {
-    views: params.get("views") === "separate" ? "separate" : "together",
+    views: "together",
     empty: params.get("empty") === "hide" ? "hide" : "say",
+    level: params.get("level") === "1" ? "1" : "2",
     opens: params.get("opens") === "look" ? "look" : "try",
   };
   return current;

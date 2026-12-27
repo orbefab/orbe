@@ -119,7 +119,7 @@ export function frameView(mode: CameraMode, boxes: readonly Box[], viewport: Vie
   const padZ = Math.max(0, MIN_FRAME_MM - (all.max[2] - all.min[2])) / 2;
   const min: Vec3 = [all.min[0] - padX, all.min[1], all.min[2] - padZ];
   const max: Vec3 = [all.max[0] + padX, all.max[1], all.max[2] + padZ];
-  const target: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  const target: [number, number, number] = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
   const { width: usableW, height: usableH } = usable(viewport);
   if (mode === "top") {
     const spanX = Math.max(max[0] - min[0], 1);
@@ -131,11 +131,28 @@ export function frameView(mode: CameraMode, boxes: readonly Box[], viewport: Vie
   const height = Math.max(viewport.height, 1);
   const tanV = tanHalf * (usableH / height);
   const tanH = tanHalf * (usableW / height);
-  let needed = MIN_DISTANCE_MM;
-  for (const point of points) {
-    const rel: Vec3 = [point[0] - target[0], point[1] - target[1], point[2] - target[2]];
-    const ahead = dot(rel, back);
-    needed = Math.max(needed, ahead + Math.abs(dot(rel, right)) / tanH, ahead + Math.abs(dot(rel, up)) / tanV);
+  const far = () => {
+    let needed = MIN_DISTANCE_MM;
+    for (const point of points) {
+      const rel: Vec3 = [point[0] - target[0], point[1] - target[1], point[2] - target[2]];
+      const ahead = dot(rel, back);
+      needed = Math.max(needed, ahead + Math.abs(dot(rel, right)) / tanH, ahead + Math.abs(dot(rel, up)) / tanV);
+    }
+    return needed;
+  };
+  // A build with something tall on one side is in the middle of the picture as it looks, and not by
+  // the box around it.
+  for (let n = 0; n < 8; n += 1) {
+    const distance = far();
+    const middle = (axis: Vec3) => {
+      const at = points.map((point) => {
+        const rel: Vec3 = [point[0] - target[0], point[1] - target[1], point[2] - target[2]];
+        return dot(rel, axis) / Math.max(1, distance - dot(rel, back));
+      });
+      return at.length === 0 ? 0 : ((Math.min(...at) + Math.max(...at)) / 2) * distance;
+    };
+    const [x, y] = [middle(right), middle(up)];
+    for (const k of [0, 1, 2] as const) target[k] += right[k] * x + up[k] * y;
   }
-  return { mode: "tilted", target, distance: needed };
+  return { mode: "tilted", target, distance: far() };
 }

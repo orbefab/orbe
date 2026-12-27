@@ -70,6 +70,8 @@ export interface Shared {
   readonly uRoomAxis: IUniform<Vector3>;
   /** How high the camera stands over the table: 0 in its plane, less than 0 below it. */
   readonly uHeight: IUniform<number>;
+  /** How much of its usual light the bench has now. */
+  readonly uDay: IUniform<number>;
   /** Each lamp's direction, and the share of the sky it fills. */
   readonly uLampAt: IUniform<Vector4[]>;
   readonly uLampLight: IUniform<Color[]>;
@@ -86,6 +88,7 @@ export const shared: Shared = {
   uRoomDown: { value: new Color() },
   uRoomAxis: { value: new Vector3(0, 1, 0) },
   uHeight: { value: 1 },
+  uDay: { value: 1 },
   uLampAt: { value: [new Vector4(), new Vector4(), new Vector4()] },
   uLampLight: { value: [new Color(), new Color(), new Color()] },
 };

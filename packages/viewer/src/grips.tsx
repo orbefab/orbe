@@ -1,19 +1,19 @@
 // Everything a person can change in a circuit, each thing once with one name and one unit: the tilt
-// and the turn of the build, the block on the bench, the knobs, the buttons, and whatever else the
-// session can set. The pill shows one of them, and its name opens the list of all. The tray shows
-// them side by side.
+// and the turn of the build, what stands in front of a sensor, the light, the knobs, the buttons, and
+// whatever else the session can set. The tray shows as many side by side as there is room for, and
+// a phone's pill shows one. The rest is in the list. All of it folds into one button.
 
 import { Slider, SliderControl, SliderIndicator, SliderThumb, SliderTrack } from "@ui-sdk/react/slider";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
-import { Check, ChevronDown, ChevronUp, Hand, Lock, LockOpen } from "lucide-react";
-import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, ChevronUp, Hand, Lock, LockOpen, SlidersHorizontal, X } from "lucide-react";
+import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DialPacer, knobRange, knobText } from "./dial";
 import { Figures } from "./figures";
 import { HoldButton } from "./hold-button";
 import { useLatest } from "./hooks";
 import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage } from "./protocol";
-import { caught, FLAT, type Lean, leanAngle, MOST, type Room, type RoomState } from "./room";
-import { leanWords, useRoom } from "./room-view";
+import { caught, FLAT, type Lean, leanAngle, MOST, type Reach, type Room, type RoomState, drawnAt, luxAt, shareOf } from "./room";
+import { cmText, leanWords, luxText, reachText, useRoom } from "./room-view";
 import type { SessionSource } from "./session";
 import { type Control, formatValue, paramControl, stepOf, worldControl } from "./world";
 
@@ -23,15 +23,13 @@ type Send = (command: Command) => Promise<Reply | null>;
 export type Grip = { readonly ref: Ref; readonly name: string } & (
   | { readonly kind: "lean" }
   | { readonly kind: "turn" }
-  | { readonly kind: "block" }
+  | { readonly kind: "reach"; readonly reach: Reach }
   | { readonly kind: "knob"; readonly param: LiveParam; readonly channel: number }
+  | { readonly kind: "light"; readonly control: Control; readonly channel: number }
   | { readonly kind: "value"; readonly control: Control; readonly world: boolean; readonly channel: number }
   | { readonly kind: "button" }
 );
 type Of<K extends Grip["kind"]> = Extract<Grip, { kind: K }>;
-
-/** The kinds a hand works on the bench itself. The rest have no part there to take hold of. */
-export const inReach = ({ kind }: Grip) => kind !== "turn" && kind !== "value";
 
 const TURN: Ref = "@turn of the board";
 
@@ -42,39 +40,44 @@ export function gripsOf(scene: SceneMessage, room: Room, holds: readonly Ref[]):
   const cover = (ref: Ref, name: RegExp) => {
     for (const param of params) if (param.ref.startsWith(`${ref}.`) && name.test(param.ref.slice(ref.length + 1))) covered.add(param.ref);
   };
+  const said = room.story.things ?? {};
+  const named = (key: string, name: string) => said[key]?.name ?? name;
   const grips: Grip[] = [];
   if (room.tilts !== null) {
-    grips.push({ kind: "lean", ref: room.tilts, name: "Tilt" });
+    grips.push({ kind: "lean", ref: room.tilts, name: named(room.tilts, "tilt") });
     cover(room.tilts, /^(accel|gyro)_[xyz]$/);
   }
-  if (room.hears !== null) {
-    grips.push({ kind: "block", ref: room.hears.ref, name: "Block" });
-    cover(room.hears.ref, /^distance$/);
+  for (const reach of room.reaches) {
+    grips.push({ kind: "reach", ref: reach.ref, name: named(reach.ref, reach.ref.slice(1)), reach });
+    cover(reach.ref, /^distance$/);
   }
   for (const [channel, param] of params.entries()) {
     if (knobRange(param) === null) continue;
     const ref = param.ref.slice(0, -".position".length) as Ref;
-    grips.push({ kind: "knob", ref, name: ref.slice(1), param, channel });
+    grips.push({ kind: "knob", ref, name: named(ref, ref.slice(1)), param, channel });
     covered.add(param.ref);
   }
-  for (const ref of holds) grips.push({ kind: "button", ref, name: ref.slice(1) });
-  if (room.tilts !== null) grips.push({ kind: "turn", ref: TURN, name: "Turn" });
+  for (const ref of holds) grips.push({ kind: "button", ref, name: named(ref, ref.slice(1)) });
   for (const [channel, quantity] of (scene.world ?? []).entries()) {
+    // Only what a part here feels.
+    if (!room.air.has(quantity.name)) continue;
     const control = worldControl(quantity);
-    // The room around the build has no part to be named after.
-    grips.push({ kind: "value", ref: `@${control.id}`, name: control.label.charAt(0).toUpperCase() + control.label.slice(1), control, world: true, channel });
+    const ref = `@${control.id}` as Ref;
+    grips.push(quantity.name === "light" && room.arc !== null ? { kind: "light", ref, name: named("light", "light"), control, channel } : { kind: "value", ref, name: named(quantity.name, control.label), control, world: true, channel });
   }
   for (const [channel, param] of params.entries()) {
     if (covered.has(param.ref)) continue;
     const control = paramControl(param);
-    grips.push({ kind: "value", ref: param.ref as Ref, name: control.label, control, world: false, channel });
+    grips.push({ kind: "value", ref: param.ref as Ref, name: named(param.ref, control.label), control, world: false, channel });
   }
-  return grips;
+  if (room.tilts !== null) grips.push({ kind: "turn", ref: TURN, name: named("turn", "turn") });
+  const first = room.story.first ?? [];
+  const rank = ({ ref }: Grip) => {
+    const at = first.findIndex((key) => key === ref || `@world-${key}` === ref);
+    return at < 0 ? first.length : at;
+  };
+  return grips.map((grip, k) => ({ grip, k })).sort((x, y) => rank(x.grip) - rank(y.grip) || x.k - y.k).map(({ grip }) => grip);
 }
-
-const cm = (mm: number) => `${(mm / 10).toFixed(1)} cm`;
-/** Where the block stands, as its sensor hears it. */
-export const blockText = ({ distance, placed }: RoomState) => (distance !== null ? cm(distance) : placed ? "not in front" : "aside");
 
 const valueOf = (grip: Of<"value"> | Of<"knob">, frame: FrameMessage | null) =>
   (grip.kind === "value" && grip.world ? frame?.world?.[grip.channel] : frame?.params?.[grip.channel]) ?? (grip.kind === "knob" ? grip.param.start : grip.control.start);
@@ -88,8 +91,10 @@ function textOf(grip: Grip, room: RoomState, frame: FrameMessage | null): string
       return leanWords(room.lean);
     case "turn":
       return `${Math.round(room.lean.turn)}°`;
-    case "block":
-      return blockText(room);
+    case "reach":
+      return reachText(room.far[grip.ref] ?? null);
+    case "light":
+      return luxText(room.light ?? 0);
     case "knob":
       return knobText(grip.param, valueOf(grip, frame));
     case "value": {
@@ -178,7 +183,7 @@ function Keep({ room }: { room: Room }) {
 }
 
 /** A value to read, and to type over. Enter or leaving it sets it, and Escape drops it. */
-function Exact({ label, text, unit, before, put, wide = "w-9", step, testid, low = false }: { low?: boolean; label: string; text: string; unit: string; before?: string; put: (value: number) => void; wide?: string; step?: (by: -1 | 1) => void; testid: string }) {
+function Exact({ label, text, unit, before, put, wide = "w-9", step, testid, low = false }: { /** `fit` is as wide as what it holds. */ low?: boolean; label: string; text: string; unit: string; before?: string; put: (value: number) => void; wide?: string; step?: (by: -1 | 1) => void; testid: string }) {
   const [typed, setTyped] = useState<string | null>(null);
   const commit = () => {
     const next = typed === null || typed.trim() === "" ? Number.NaN : Number(typed.replace(",", "."));
@@ -191,7 +196,7 @@ function Exact({ label, text, unit, before, put, wide = "w-9", step, testid, low
       <span className="flex items-center">
         <input
           aria-label={label}
-          className={`${low ? "h-7" : "h-8"} ${wide} bg-transparent text-right font-semibold tabular-nums text-orbe-fg outline-none`}
+          className={`${low ? "h-7" : "h-8"} ${wide === "fit" ? "text-left" : `${wide} text-right`} bg-transparent placeholder:text-orbe-muted placeholder:font-medium font-semibold tabular-nums text-orbe-fg outline-none`}
           data-testid={testid}
           inputMode="decimal"
           onBlur={commit}
@@ -207,9 +212,11 @@ function Exact({ label, text, unit, before, put, wide = "w-9", step, testid, low
               event.preventDefault();
             }
           }}
+          placeholder={typed === null ? "none" : ""}
+          style={wide === "fit" ? { width: `${Math.max(1, (typed ?? (text || "none")).length) + 0.4}ch` } : undefined}
           value={typed ?? text}
         />
-        {unit === "" ? null : <span className={unit === "°" ? "" : "pl-1"}>{unit}</span>}
+        {unit === "" || (text === "" && typed === null) ? null : <span className={unit === "°" ? "" : "pl-1"}>{unit}</span>}
       </span>
     </label>
   );
@@ -298,7 +305,7 @@ function useKnob(param: LiveParam, channel: number, source: SessionSource, send:
   return [pacer.pending ?? shown, move];
 }
 
-function KnobRow({ grip, source, send }: { grip: Of<"knob">; source: SessionSource; send: Send }) {
+function KnobRow({ grip, source, send, slides = true }: { grip: Of<"knob">; source: SessionSource; send: Send; slides?: boolean }) {
   const { param, channel, name, ref } = grip;
   const [value, move] = useKnob(param, channel, source, send);
   const { low, high } = knobRange(param) as { low: number; high: number };
@@ -306,39 +313,72 @@ function KnobRow({ grip, source, send }: { grip: Of<"knob">; source: SessionSour
   const text = knobText(param, value);
   return (
     <>
-      <Slide label={`Turn ${name}`} max={high} min={low} onChange={move} step={stepOf(param)} text={text} value={value} />
-      <Exact label={`${name} in percent`} put={put} step={(by) => put(Number.parseFloat(text) + by)} testid={`exact-${ref.slice(1)}`} text={text.replace(/ ?%/, "")} unit="%" wide="w-8" />
+      {slides ? <Slide label={`Turn ${name}`} max={high} min={low} onChange={move} step={stepOf(param)} text={text} value={value} /> : null}
+      <Exact label={`${name} in percent`} put={put} step={(by) => put(Number.parseFloat(text) + by)} testid={`exact-${ref.slice(1)}`} text={text.replace(/ ?%/, "")} unit="%" wide={slides ? "w-8" : "fit"} />
     </>
   );
 }
 
-/** How far the block stands. */
-function BlockRow({ room }: { room: Room }) {
-  const state = useRoom(room);
-  const { distance } = state;
-  const put = (value: number) => room.setDistance(value * 10);
+/** How far away the thing in front of a sensor is. */
+function ReachExact({ grip, room, wide = "w-10" }: { grip: Of<"reach">; room: Room; wide?: string }) {
+  const { far } = useRoom(room);
+  const { reach, name, ref } = grip;
+  const mm = far[ref] ?? null;
+  const put = (value: number) => {
+    room.setFar(reach, value <= 0 ? null : value * 10);
+  };
+  return (
+    <span className="flex items-center">
+      <Exact label={`${name}, how far away in cm`} put={put} step={(by) => put((mm ?? 200) / 10 + by)} testid={`exact-${ref.slice(1)}`} text={mm === null ? "" : cmText(mm)} unit="cm" wide={wide} />
+      <button aria-label={`Take ${name} away`} className="disabled:hidden grid size-7 shrink-0 place-items-center rounded-full text-orbe-muted enabled:hover:bg-orbe-lift enabled:hover:text-orbe-fg disabled:opacity-25" data-testid={`away-${ref.slice(1)}`} disabled={mm === null} onClick={() => room.setFar(reach, null)} title="Take it away" type="button">
+        <X aria-hidden="true" className="size-3.5" />
+      </button>
+    </span>
+  );
+}
+
+function ReachRow({ grip, room }: { grip: Of<"reach">; room: Room }) {
+  const { far } = useRoom(room);
+  const { reach, name, ref } = grip;
+  const mm = far[ref] ?? null;
+  const most = drawnAt(reach.far);
+  const back = (at: number) => (at <= 40 ? at : 40 * Math.exp(at / 40 - 1));
   return (
     <>
-      <Slide label="How far the block is, in cm" max={30} min={2} onChange={put} step={0.5} text={blockText(state)} value={distance === null ? 30 : distance / 10} />
-      {distance === null ? (
-        <button className="h-8 shrink-0 whitespace-nowrap rounded-lg px-1 text-sm font-semibold text-orbe-muted hover:bg-orbe-lift hover:text-orbe-fg" data-testid="block-aside" onClick={() => put(10)} title="Put the block in front of the sensor" type="button">
-          {blockText(state)}
-        </button>
-      ) : (
-        <Exact label="How far the block is, in cm" put={put} step={(by) => put(distance / 10 + by / 2)} testid="exact-block" text={(distance / 10).toFixed(1)} unit="cm" wide="w-10" />
-      )}
+      <Slide label={`${name}, how far away`} max={most} min={drawnAt(reach.near)} onChange={(at) => room.setFar(reach, back(at))} step={0.5} text={reachText(mm)} value={mm === null ? most : drawnAt(mm)} />
+      <ReachExact grip={grip} room={room} />
     </>
   );
 }
 
-function TurnRow({ room }: { room: Room }) {
+function LightExact({ grip, room, wide }: { grip: Of<"light">; room: Room; wide?: string }) {
+  const lux = useRoom(room).light ?? 0;
+  const { stops, min = 0, max = 100000 } = grip.control;
+  const put = (value: number) => room.setLight(Math.max(min, Math.min(max, value)));
+  const step = (by: -1 | 1) => put((by > 0 ? stops.find((stop) => stop > lux) : stops.findLast((stop) => stop < lux)) ?? lux);
+  return <Exact label={`${grip.name} in lux`} put={put} step={step} testid="exact-light" text={String(lux)} unit="lx" wide={wide ?? (lux >= 10000 ? "w-12" : "w-9")} />;
+}
+
+function LightRow({ grip, room }: { grip: Of<"light">; room: Room }) {
+  const lux = useRoom(room).light ?? 0;
+  const { arc } = room;
+  if (arc === null) return null;
+  return (
+    <>
+      <Slide label={grip.name} max={1} min={0} onChange={(at) => room.setLight(luxAt(arc, at))} step={0.01} text={luxText(lux)} value={shareOf(arc, lux)} />
+      <LightExact grip={grip} room={room} />
+    </>
+  );
+}
+
+function TurnRow({ room, slides = true }: { room: Room; slides?: boolean }) {
   const { lean } = useRoom(room);
   const put = (turn: number) => room.hold({ ...lean, turn: Math.max(-180, Math.min(180, turn)) });
   const text = String(Math.round(lean.turn));
   return (
     <>
-      <Slide label="Turn the board on the bench, in degrees" max={180} min={-180} onChange={put} step={5} text={`${text}°`} value={lean.turn} />
-      <Exact label="Turn in degrees" put={put} step={(by) => put(lean.turn + by)} testid="exact-turn" text={text} unit="°" wide="w-9" />
+      {slides ? <Slide label="Turn the board on the bench, in degrees" max={180} min={-180} onChange={put} step={5} text={`${text}°`} value={lean.turn} /> : null}
+      <Exact label="Turn in degrees" put={put} step={(by) => put(lean.turn + by)} testid="exact-turn" text={text} unit="°" wide={slides ? "w-9" : "fit"} />
     </>
   );
 }
@@ -398,7 +438,7 @@ interface Works {
   readonly send: Send;
 }
 
-/** What moves `grip`, and its exact value. The pill and the tray draw the same. */
+/** What moves `grip`, and its exact value. */
 function Row({ grip, room, source, send, pad, stacked = false }: Works & { grip: Exclude<Grip, { kind: "button" }>; pad: number; stacked?: boolean }) {
   switch (grip.kind) {
     case "lean":
@@ -411,8 +451,10 @@ function Row({ grip, room, source, send, pad, stacked = false }: Works & { grip:
       );
     case "turn":
       return <TurnRow room={room} />;
-    case "block":
-      return <BlockRow room={room} />;
+    case "reach":
+      return <ReachRow grip={grip} room={room} />;
+    case "light":
+      return <LightRow grip={grip} room={room} />;
     case "knob":
       return <KnobRow grip={grip} send={send} source={source} />;
     case "value":
@@ -421,7 +463,7 @@ function Row({ grip, room, source, send, pad, stacked = false }: Works & { grip:
 }
 
 /** The list of all there is to change, each with where it stands. A pick puts it in the pill. */
-function GripList({ grips, now, room, source, pick, close }: { grips: readonly Grip[]; now: Ref; room: Room; source: SessionSource; pick: (ref: Ref, keys: boolean) => void; close: () => void }) {
+function GripList({ grips, now, room, source, pick, close }: { grips: readonly Grip[]; now: Ref | null; room: Room; source: SessionSource; pick: (ref: Ref, keys: boolean) => void; close: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const state = useRoom(room);
   const frame = useLatest(source);
@@ -461,7 +503,7 @@ function GripList({ grips, now, room, source, pick, close }: { grips: readonly G
 
 /** The one thing touched last, with its exact value. Its name opens the list of all. While a hand
  * holds it, it stays, whatever is touched on the board. */
-export function GripPill({ grips, at, choose, phone, low, ...works }: Works & { grips: readonly Grip[]; at: Ref | null; choose: (ref: Ref) => void; phone: boolean; /** A low view has no row to spare, and a wide one of those has room for all in one. */ low: "wide" | "narrow" | null }) {
+export function GripPill({ grips, at, choose, low, fold, ...works }: Works & { grips: readonly Grip[]; at: Ref | null; choose: (ref: Ref) => void; /** A low view has no row to spare. */ low: "wide" | "narrow" | null; fold: ReactNode }) {
   const [held, setHeld] = useState<Ref | null>(null);
   const [open, setOpen] = useState(false);
   const row = useRef<HTMLDivElement>(null);
@@ -487,7 +529,7 @@ export function GripPill({ grips, at, choose, phone, low, ...works }: Works & { 
   const name = "flex min-h-9 max-w-32 shrink-0 items-center gap-1 rounded-full pl-3.5 text-sm font-semibold";
   const Chevron = open ? ChevronDown : ChevronUp;
   return (
-    <div aria-label="Controls" className={`relative flex min-w-0 items-center gap-1 rounded-full bg-orbe-field pr-1.5 ${phone && low !== null ? `${low === "wide" ? "min-w-[13.5rem]" : "min-w-[17rem]"} flex-1` : phone ? "order-first w-full" : "w-[19.5rem] max-w-full"}`} data-grip={grip.ref} data-testid="follow" role="group">
+    <div aria-label="Controls" className={`relative flex min-w-0 items-center gap-1 rounded-full bg-orbe-field pr-1.5 ${low !== null ? `${low === "wide" ? "min-w-[13.5rem]" : "min-w-[17rem]"} flex-1` : "order-first w-full"}`} data-grip={grip.ref} data-testid="follow" role="group">
       {many ? (
         <button aria-expanded={open} aria-haspopup="menu" className={`${name} pr-2 hover:bg-orbe-lift aria-expanded:bg-orbe-lift`} data-testid="grip-name" onClick={() => setOpen(!open)} title="Everything you can change" type="button">
           <span className="truncate">{grip.name}</span>
@@ -499,84 +541,105 @@ export function GripPill({ grips, at, choose, phone, low, ...works }: Works & { 
         </span>
       )}
       <div className="flex min-h-10 min-w-0 flex-1 items-center justify-end gap-1.5" key={grip.ref} onPointerDownCapture={() => setHeld(grip.ref)} ref={row}>
-        {grip.kind === "button" ? <PressGrip className="min-h-9 flex-1 bg-orbe-lift px-3" grip={grip} send={works.send} words="Hold to press" /> : <Row {...works} grip={grip} pad={40} stacked={phone && low === "wide"} />}
+        {grip.kind === "button" ? <PressGrip className="min-h-9 flex-1 bg-orbe-lift px-3" grip={grip} send={works.send} words="Hold to press" /> : <Row {...works} grip={grip} pad={40} stacked={low === "wide"} />}
       </div>
+      {fold}
       {open ? <GripList close={close} grips={grips} now={grip.ref} pick={pick} room={works.room} source={works.source} /> : null}
     </div>
   );
 }
 
-/** What the tilt sensor feels: g on each axis, and the turn while it turns. */
-function Felt({ room }: { room: Room }) {
-  const { accel, gyro } = useRoom(room);
-  const row = (name: string, values: readonly number[], digits: number, unit: string) => (
-    <div className="flex items-baseline gap-2 whitespace-nowrap">
-      <span className="flex-1 text-orbe-muted">{name}</span>
-      {values.map((value, k) => (
-        <span className="w-10 text-right font-semibold" key={k}>
-          <Figures>{value.toFixed(digits).replace(/^-(0(?:\.0*)?)$/, "$1")}</Figures>
-        </span>
-      ))}
-      <span className="w-7 text-orbe-muted">{unit}</span>
-    </div>
-  );
-  return (
-    <div className="mt-1 grid gap-0.5 border-orbe-line border-t pt-2 text-sm" data-testid="felt">
-      {row("The sensor feels", accel, 2, "g")}
-      {row("and turns at", gyro, 0, "°/s")}
-    </div>
-  );
+/** How wide each kind stands in the tray, in CSS px, with the gap after it. */
+const WIDE: Readonly<Record<Grip["kind"], number>> = { lean: 212, reach: 104, knob: 72, light: 88, button: 96, turn: 64, value: 236 };
+
+/** As many of `grips` as fit `room` px side by side, in their own order. The one touched last is
+ * always among them. */
+export function traySplit(grips: readonly Grip[], at: Ref | null, room: number): { readonly shown: readonly Grip[]; readonly rest: number } {
+  const wide = (list: readonly Grip[]) => list.reduce((sum, { kind, name }) => sum + Math.max(WIDE[kind], 7.2 * name.length + 26), 0);
+  if (wide(grips) <= room) return { shown: grips, rest: 0 };
+  const now = grips.find(({ ref }) => ref === at);
+  const shown: Grip[] = now === undefined ? [] : [now];
+  for (const grip of grips) {
+    if (grip !== now && wide([...shown, grip]) <= room - 64) shown.push(grip);
+  }
+  return { shown: grips.filter((grip) => shown.includes(grip)), rest: grips.length - shown.length };
 }
 
-/** Everything to change, side by side. What a hand reaches is there at once, and the rest on
- * demand. */
-export function TryTray({ grips, phone, ...works }: Works & { grips: readonly Grip[]; phone: boolean }) {
-  const [more, setMore] = useState(false);
-  const reach = grips.filter(inReach);
-  const main = reach.length === 0 ? grips : reach;
-  const rest = reach.length === 0 ? [] : grips.filter((grip) => !inReach(grip));
-  const leans = grips.some(({ kind }) => kind === "lean");
-  const named = "w-14 shrink-0 truncate text-sm font-semibold";
+/** Everything to change, side by side: a name, and under it the exact value to read and to type. A
+ * hand moves the thing itself on the bench. What has no place there has its slider here. */
+export function TryTray({ grips, at, choose, width, fold, ...works }: Works & { grips: readonly Grip[]; at: Ref | null; choose: (ref: Ref) => void; /** The room the bar has for it, in CSS px. */ width: number; fold: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const { shown, rest } = traySplit(grips, at, width);
+  const Chevron = open ? ChevronDown : ChevronUp;
+  const { room, send, source } = works;
+  const exact = (grip: Exclude<Grip, { kind: "button" }>) => {
+    switch (grip.kind) {
+      case "lean":
+        return (
+          <>
+            <LeanValue room={room} stacked={false} />
+            <Keep room={room} />
+          </>
+        );
+      case "reach":
+        return <ReachExact grip={grip} room={room} wide="fit" />;
+      case "light":
+        return <LightExact grip={grip} room={room} wide="fit" />;
+      case "knob":
+        return <KnobRow grip={grip} send={send} slides={false} source={source} />;
+      case "turn":
+        return <TurnRow room={room} slides={false} />;
+      case "value":
+        return <ValueRow grip={grip} send={send} source={source} />;
+    }
+  };
   return (
-    <div className={`relative flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${phone ? "order-first w-full px-1" : "px-1.5"}`} data-testid="tray">
-      {main.map((grip) =>
+    <div aria-label="Controls" className="relative flex min-w-0 items-stretch gap-0.5" data-testid="tray" role="group">
+      {shown.map((grip) =>
         grip.kind === "button" ? (
-          <PressGrip className={`bg-orbe-field px-4 ${phone ? "min-h-12 flex-1" : "min-h-11"}`} grip={grip} key={grip.ref} send={works.send} words={grip.name} />
+          <PressGrip className="min-h-11 self-center bg-orbe-field px-4" grip={grip} key={grip.ref} send={send} words={grip.name} />
         ) : (
-          <div className={`flex items-center gap-1.5 ${phone ? "w-full" : ""}`} key={grip.ref}>
-            <span className={grip.kind === "lean" ? "shrink-0 pr-1 text-sm font-semibold" : phone ? named : "max-w-24 shrink-0 truncate text-sm font-semibold"}>{grip.name}</span>
-            <div className={`flex min-w-0 items-center gap-2 ${grip.kind === "lean" ? (phone ? "flex-1" : "") : phone ? "flex-1" : "w-48"}`}>
-              <Row {...works} grip={grip} pad={phone ? 72 : 56} stacked />
-              {grip.kind === "lean" && phone ? <span className="flex-1" /> : null}
-              {grip.kind === "lean" && phone && rest.length > 0 ? <MoreOf open={more} toggle={() => setMore(!more)} /> : null}
-            </div>
+          <div style={{ minWidth: WIDE[grip.kind] - 4 }} className={`rounded-xl px-1.5 pt-0.5 ${grip.ref === at ? "bg-orbe-field" : ""}`} data-testid={`cell-${grip.ref.slice(1)}`} key={grip.ref} onPointerDownCapture={() => choose(grip.ref)}>
+            <span className="block truncate px-1 text-xs font-semibold leading-4 text-orbe-muted">{grip.name}</span>
+            <div className={`flex h-7 items-center gap-1 ${grip.kind === "value" ? "w-52" : ""}`}>{exact(grip)}</div>
           </div>
         ),
       )}
-      {rest.length === 0 || (phone && leans) ? null : <MoreOf open={more} toggle={() => setMore(!more)} />}
-      {more ? (
-        <div className="absolute bottom-full left-0 z-30 mb-3 grid w-[21rem] max-w-full rounded-orbe-card bg-orbe-panel px-4 py-2.5 shadow-orbe" data-testid="tray-more">
-          {rest.map((grip) =>
-            grip.kind === "button" ? null : (
-              <div className="flex min-w-0 items-center gap-2" key={grip.ref}>
-                <span className="w-24 shrink-0 truncate text-sm font-semibold">{grip.name}</span>
-                <Row {...works} grip={grip} pad={56} />
-              </div>
-            ),
-          )}
-          {leans ? <Felt room={works.room} /> : null}
-        </div>
+      {rest === 0 ? null : (
+        <button aria-expanded={open} aria-haspopup="menu" aria-label={`${rest} more to change`} className="flex min-h-9 shrink-0 items-center gap-0.5 self-center rounded-full bg-orbe-field px-2.5 text-sm font-semibold hover:bg-orbe-lift aria-expanded:bg-orbe-lift" data-testid="grip-name" onClick={() => setOpen(!open)} title="Everything you can change" type="button">
+          +{rest}
+          <Chevron aria-hidden="true" className="size-4 text-orbe-muted" />
+        </button>
+      )}
+      <span className="self-center">{fold}</span>
+      {open ? (
+        <GripList
+          close={close}
+          grips={grips}
+          now={at}
+          pick={(ref) => {
+            choose(ref);
+            close();
+          }}
+          room={room}
+          source={source}
+        />
       ) : null}
     </div>
   );
 }
 
-function MoreOf({ open, toggle }: { open: boolean; toggle: () => void }) {
-  const Chevron = open ? ChevronDown : ChevronUp;
+/** Folds the controls into this button and brings them back. Its dot says that something stands
+ * other than as the scene has it, such as a board that is kept tilted. */
+export function FoldGrips({ folded, set, room }: { folded: boolean; set: (folded: boolean) => void; room: Room }) {
+  useRoom(room);
+  const dot = folded && room.changed();
+  const says = folded ? "Show the controls" : "Fold the controls away";
   return (
-    <button aria-expanded={open} className="flex min-h-9 shrink-0 items-center gap-1 rounded-full bg-orbe-field px-3 text-sm font-semibold hover:bg-orbe-lift aria-expanded:bg-orbe-lift" data-testid="more-grips" onClick={toggle} type="button">
-      {open ? "Less" : "More"}
-      <Chevron aria-hidden="true" className="size-4 text-orbe-muted" />
+    <button aria-expanded={!folded} aria-label={dot ? `${says}. Something is changed` : says} className={`relative grid size-9 shrink-0 place-items-center rounded-full ${folded ? "bg-orbe-field text-orbe-fg hover:bg-orbe-lift" : "text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg"}`} data-testid="fold" onClick={() => set(!folded)} title={says} type="button">
+      {folded ? <SlidersHorizontal aria-hidden="true" className="size-4.5" /> : <ChevronDown aria-hidden="true" className="size-5" />}
+      {dot ? <span className="absolute top-0.5 right-0.5 size-2.5 rounded-full border-2 border-orbe-panel bg-orbe-accent" data-testid="fold-dot" /> : null}
     </button>
   );
 }

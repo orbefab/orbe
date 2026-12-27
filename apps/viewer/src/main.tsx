@@ -1,12 +1,14 @@
-import { type Guide, type SessionSource, sessionUrl, setWays, type View, Viewer, websocketSource } from "@orbe/viewer";
+import { type Guide, type SessionSource, sessionUrl, setWays, type Story, useWays, type View, Viewer, websocketSource } from "@orbe/viewer";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Agent, type Stands } from "./agent";
-import { note, type ProjectId, projectNow, Strip } from "./trial";
+import { note, type ProjectId, PROJECTS, projectNow, Strip } from "./trial";
 import "./index.css";
 
 const guideOf = (block: string): Promise<Guide> => fetch(`guides/${block}.json`).then((response) => response.json() as Promise<Guide>);
 const [STEPS, NEXT, REACH] = await Promise.all([guideOf("level"), guideOf("level-button"), guideOf("reach")]);
+const storyOf = (block: string): Promise<Story | undefined> => fetch(`stories/${block}.json`).then(async (response) => (response.ok ? ((await response.json()) as Story) : undefined));
+const STORIES = Object.fromEntries(await Promise.all(PROJECTS.map(async ([id]) => [id, await storyOf(id)] as const)));
 const keep = (step: number) => window.localStorage.setItem(`orbe-guide:${STEPS.title}`, String(step));
 
 interface Moment {
@@ -49,12 +51,16 @@ const MOMENTS: Readonly<Record<string, Moment>> = {
   },
 };
 
-const DISTANCE: Moment = { name: "All is there", first: (agent) => agent.open("reach", REACH) };
+const OPENED: Readonly<Record<Exclude<ProjectId, "level">, Moment>> = {
+  reach: { name: "All is there", first: (agent) => agent.open("reach", REACH) },
+  lamp: { name: "All is there", empty: "hide", first: (agent) => agent.open("lamp", undefined) },
+  "lamp-perf": { name: "All is there", empty: "hide", first: (agent) => agent.open("lamp-perf", undefined) },
+};
 
 const expose = (state: { get: () => unknown }) => Object.assign(window, { orbeViewer: { get: state.get } });
 
 /** One moment, played from its start. */
-function Play({ moment, says }: { moment: Moment; says: (text: string) => void }) {
+function Play({ moment, story, says }: { moment: Moment; story: Story | undefined; says: (text: string) => void }) {
   const [stands, setStands] = useState<Stands>({ guide: undefined, held: null });
   const [view, setView] = useState<View>(moment.view ?? "look");
   const [agent, setAgent] = useState<Agent | null>(null);
@@ -82,7 +88,7 @@ function Play({ moment, says }: { moment: Moment; says: (text: string) => void }
       made.close();
     };
   }, [moment, says]);
-  return agent === null ? null : <Viewer guide={stands.guide} held={stands.held} onBusy={agent.setBusy} onCreated={expose} onView={setView} source={agent} view={view} />;
+  return agent === null ? null : <Viewer guide={stands.guide} held={stands.held} onBusy={agent.setBusy} onCreated={expose} onView={setView} source={agent} story={story} view={view} />;
 }
 
 function App() {
@@ -93,7 +99,8 @@ function App() {
   const [project, setProject] = useState<ProjectId>(projectNow);
   const [round, setRound] = useState(0);
   const [says, setSays] = useState("");
-  const moment = project === "reach" ? DISTANCE : (MOMENTS[id] as Moment);
+  const { level } = useWays();
+  const moment = project === "level" ? (MOMENTS[id] as Moment) : OPENED[project];
   setWays({ empty: moment.empty ?? "say" });
   return (
     <>
@@ -106,14 +113,13 @@ function App() {
           setRound(round + 1);
         }}
       >
-        <select
+        {project !== "level" ? null : <select
           aria-label="Moment"
           onChange={(event) => {
             note({ moment: event.target.value });
             setId(event.target.value);
             setRound(round + 1);
           }}
-          disabled={project === "reach"}
           value={id}
         >
           {Object.entries(MOMENTS).map(([key, { name }]) => (
@@ -121,14 +127,14 @@ function App() {
               {name}
             </option>
           ))}
-        </select>
+        </select>}
         <button onClick={() => setRound(round + 1)} title="Play this moment again" type="button">
           ↻
         </button>
         <span className="says">{says}</span>
       </Strip>
       <div style={{ flex: 1, minHeight: 0 }}>
-        <Play key={`${id} ${round}`} moment={moment} says={setSays} />
+        <Play key={`${id} ${round}`} moment={moment} says={setSays} story={level === "2" ? STORIES[project] : undefined} />
       </div>
     </>
   );

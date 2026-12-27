@@ -48,7 +48,7 @@ test("each chip opens its card, reads pressed while it is open, and counts what 
 });
 
 function view(more: Partial<ViewProps> = {}): ViewProps {
-  return { mode: "tilted", setMode: vi.fn(), pad: createCameraPad(), desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), passable: false, below: false, setBelow: vi.fn(), ...more };
+  return { pad: createCameraPad(), desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), passable: false, below: false, setBelow: vi.fn(), ...more };
 }
 
 function menu(props: Partial<Parameters<typeof MoreMenu>[0]> = {}) {
@@ -61,11 +61,11 @@ function menu(props: Partial<Parameters<typeof MoreMenu>[0]> = {}) {
 }
 
 test("More lists the controls the bar has no room for", () => {
-  expect(menu().labels()).toEqual(["Probe a pin", "Camera buttons", "Only the circuit"]);
-  expect(menu({ tools: true }).labels()).toEqual(["View from the top", "Frame the circuit", "Probe a pin", "Camera buttons", "Only the circuit"]);
+  expect(menu().labels()).toEqual(["Probe a pin", "Only the circuit"]);
+  expect(menu({ tools: true }).labels()).toEqual(["Frame the circuit", "Probe a pin", "Only the circuit"]);
   expect(menu({ view: view({ printed: true }) }).labels()).toContain("See through the case");
   // A part on its own runs no session, so nothing there can be probed or hidden.
-  expect(menu({ live: false }).labels()).toEqual(["Camera buttons"]);
+  expect(menu({ live: false }).labels()).toEqual([]);
 });
 
 test("a row names its key for a mouse and none for a finger", () => {
@@ -96,14 +96,10 @@ test("Escape closes More and reaches nothing else, and a press outside closes it
   expect(open()).toBeNull();
 });
 
-test("3D or Top says which one shows, and picks the other", () => {
-  const setMode = vi.fn();
-  const host = render(<ViewTools {...view({ setMode })} />);
-  const items = [...host.querySelectorAll<HTMLElement>("[role=radio]")];
-  expect(items.map((item) => [item.textContent, item.getAttribute("aria-checked")])).toEqual([
-    ["3D", "true"],
-    ["Top", "false"],
-  ]);
-  act(() => items[1]?.click());
-  expect(setMode).toHaveBeenCalledWith("top");
+test("only a build with a soldered side goes below the table", () => {
+  const setBelow = vi.fn();
+  expect(render(<ViewTools {...view()} />).querySelector("[data-testid=below]")).toBeNull();
+  const button = render(<ViewTools {...view({ passable: true, setBelow })} />).querySelector<HTMLElement>("[data-testid=below]");
+  act(() => button?.click());
+  expect(setBelow).toHaveBeenCalledWith(true);
 });

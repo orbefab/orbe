@@ -47,10 +47,10 @@ import {
   titleAction,
   without,
 } from "./desk";
-import { Bar, CameraPadView, ChipRow, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
+import { Bar, ChipRow, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
 import { Figures } from "./figures";
 import { GrabHints, HintPlaces, hintsOf } from "./grab-hint";
-import { type Grip, GripPill, gripsOf, TryTray } from "./grips";
+import { FoldGrips, type Grip, GripPill, gripsOf, TryTray } from "./grips";
 import { type Aim, builtBefore, goOnAt, type Guide, guideFits, keptStep, leftOver } from "./guide/guide";
 import { GuideStage } from "./guide/stage";
 import { useGuide } from "./guide/use-guide";
@@ -77,8 +77,9 @@ import {
   unstack,
 } from "./readings";
 import { instanceAt } from "./refs";
-import { BLOCK, Room } from "./room";
-import { type Pick, SceneView } from "./scene-view";
+import { drawnAt, LIGHT, Room, type Story, sunAt } from "./room";
+import { SPAN } from "./props";
+import { type Pick, SceneView, type Takes } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
 import { useStageTheme } from "./stage-theme";
 import { TestBody, TestedStatus, TestedWord } from "./tested";
@@ -393,15 +394,15 @@ interface DeskProps {
   /** The part Hold to press drives, or null for no such button. */
   hold: Hold | null;
   view: ViewProps;
-  pad: ReactNode;
   toast: ReactNode;
   onFree: (free: readonly Rect[] | null) => void;
   room: Room;
   drawn: DrawnScene | null;
   trying: boolean;
-  /** Seeing the circuit and working it are one view. */
-  together: boolean;
   grips: readonly Grip[];
+  /** The controls are folded into one button. */
+  folded: boolean;
+  fold: (folded: boolean) => void;
   /** Goes to the circuit, where a warning is read. */
   look: () => void;
   /** The control touched last. */
@@ -417,7 +418,7 @@ interface DeskProps {
 
 /** The bar, the cards and the probe markers of a running session. It reads `get` for the Part and
  * Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree, drawn, room, trying, together, grips, look, touched, choose, act, inset, said }: DeskProps) {
+function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, toast, onFree, drawn, room, trying, grips, folded, fold, look, touched, choose, act, inset, said }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -517,7 +518,18 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
   const open = hide ? [] : trying ? (seen.printed ? (["serial"] as const) : []) : chips(desk, surface, seen);
   const own = surface === "cli";
   const roomy = size.width >= ROOMY_PX;
-  const pill = grips.length > 0 ? <GripPill at={touched} choose={choose} grips={grips} low={!compact ? null : size.width < 440 ? "narrow" : "wide"} phone={phone} room={room} send={act} source={source} /> : null;
+  const foldGrips = <FoldGrips folded={folded} room={room} set={fold} />;
+  // What the rest of the bar leaves, by what each piece measures.
+  const wide = open.reduce((sum, card) => sum + 7.6 * CARDS[card].title.length + 27, 0);
+  const left = size.width - 2 * gutter(phone) - 12 - 42 - (own ? 104 : 0) - (open.length === 0 ? 0 : wide + (roomy ? 7 : 0)) - (roomy ? 56 + (view.passable ? 66 : 0) : 0) - 42 - 42;
+  const works =
+    grips.length === 0 ? null : folded ? (
+      foldGrips
+    ) : phone || compact ? (
+      <GripPill at={touched} choose={choose} fold={foldGrips} grips={grips} low={!compact ? null : size.width < 440 ? "narrow" : "wide"} room={room} send={act} source={source} />
+    ) : (
+      <TryTray at={touched} choose={choose} fold={foldGrips} grips={grips} room={room} send={act} source={source} width={left} />
+    );
   return (
     <>
       {probes.map(({ ref }, k) => {
@@ -560,14 +572,13 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
             {hide ? null : (
               <PlayControls
                 clock={own && !phone}
-                follow={together || (trying && compact) ? pill : null}
+                follow={works}
                 hold={hold}
                 phone={phone}
                 send={send}
                 source={source}
               />
             )}
-            {trying && !hide && !compact && grips.length > 0 ? <TryTray grips={grips} phone={phone} room={room} send={act} source={source} /> : null}
             {open.length === 0 ? null : (
               <>
                 {roomy ? <Rule /> : null}
@@ -603,7 +614,7 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
         inset={hide ? 0 : inset}
         onFree={onFree}
         onRails={setHeights}
-        pad={pad}
+        pad={null}
         phone={phone}
         rails={hide || phone ? null : trying ? { left: null, right: serial } : { left: railCards(desk, "left").map(card), right: railCards(desk, "right").map(card) }}
         size={size}
@@ -642,7 +653,14 @@ export interface ViewerProps {
    * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
    * with every card closed. The viewer's own page leaves this off. */
   readonly pageScroll?: boolean;
+  /** The controls start folded into one button, until this browser says otherwise. */
+  readonly folded?: boolean;
+  /** What the agent says about trying the project: what comes first, names and ranges. Without it
+   * every part stands for itself. */
+  readonly story?: Story | undefined;
 }
+
+const NO_STORY: Story = {};
 
 const HINT_MS = 1600;
 
@@ -655,6 +673,8 @@ function undone(command: Command): Command | undefined {
 
 /** The least room the steps take in a page, in CSS px. */
 const BUILD_PX = { width: 520, height: 400 };
+/** How far out on a sensor's line the picture reaches, in mm. */
+const HAND_MM = 200;
 /** How long the view says that the circuit changed, in ms. */
 const SAID_MS = 9000;
 
@@ -665,7 +685,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene, `U` looks from below the table and back, and `P` is the probe. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, guide, view: given, onView, onTabs, buildPage, held = null, onBusy }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, guide, view: given, onView, onTabs, buildPage, held = null, onBusy, folded: startsFolded = false, story = NO_STORY }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -704,6 +724,19 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   const marks = useMemo(() => new Map<Ref, HTMLElement>(), []);
   const [free, setFree] = useState<readonly Rect[] | null>(null);
 
+  const foldKey = `orbe-viewer-controls-${surface}`;
+  const [folded, setFolded] = useState(() => {
+    const kept = stored.get(foldKey);
+    return kept === null ? startsFolded : kept === "folded";
+  });
+  const fold = useCallback(
+    (next: boolean) => {
+      setFolded(next);
+      stored.set(foldKey, next ? "folded" : "open");
+    },
+    [foldKey],
+  );
+  const takes = useRef<Takes | null>(null);
   const deskKey = `orbe-viewer-desk-${surface}`;
   const [kept, dispatch] = useReducer(deskReducer, surface, (from: Surface) => readDesk(stored.get(`orbe-viewer-desk-${from}`), from));
   useEffect(() => stored.set(deskKey, JSON.stringify(kept)), [kept, deskKey]);
@@ -802,19 +835,17 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   useEffect(() => {
     let last = room.get();
     return room.subscribe(() => {
-        const { inHand, blockHeld, kept, distance } = room.get();
-        // A value typed in the bar has been worked too, and is in the bar already.
-        if (kept && !last.kept) work("lean");
-        if (distance !== null && distance !== last.distance) work("block");
-        last = room.get();
-        if (inHand && room.tilts !== null) {
-          setTouched(room.tilts);
-          work("lean");
-        } else if (blockHeld && room.hears !== null) {
-          setTouched(room.hears.ref);
-          work("block");
-        }
-      });
+      const { inHand, held, kept, far, light } = room.get();
+      // A value typed in the bar has been worked too, and is in the bar already.
+      if (kept && !last.kept) work("lean");
+      if (held !== null && far !== last.far) work("reach");
+      if (held === LIGHT && light !== last.light) work("light");
+      last = room.get();
+      if (inHand && room.tilts !== null) {
+        setTouched(room.tilts);
+        work("lean");
+      } else if (held !== null) setTouched(held);
+    });
   }, [room, work]);
 
   const sceneBuilt = useRef(onSceneBuilt);
@@ -826,20 +857,17 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
     // Measured once, flat on the bench: a hand may have the build by now.
     if (flat.current?.of !== next) flat.current = { of: next, boxes: drawnBoxes(next) };
     const boxes: Boxed[] = [...flat.current.boxes];
-    const { hears } = room;
-    if (hears !== null) {
-      // The block beside the beam, and the part of the bench it mostly stands on.
-      for (const [ahead, side] of [[80, 58 + BLOCK[0]], [80, 0], [0, 0]] as const) {
-        const at = hears.from.clone().addScaledVector(hears.along, ahead).addScaledVector(hears.across, side);
-        boxes.push({ min: [at.x, hears.floor, at.z], max: [at.x, hears.floor + 2 * BLOCK[1], at.z] });
-      }
+    const point = ({ x, y, z }: Vector3, [wide, tall, deep = wide]: readonly number[]): Boxed => ({ min: [x - (wide as number), y, z - (deep as number)], max: [x + (wide as number), y + (tall as number), z + (deep as number)] });
+    // Where a hand mostly has the thing in front of a sensor, and where it waits beside.
+    for (const { from, along, rest, end, hold } of room.reaches) {
+      const [half, deep] = SPAN[hold];
+      boxes.push(point(from.clone().addScaledVector(along, Math.min(end, drawnAt(HAND_MM))), [half, 8]), point(rest, [half, 14, deep]));
     }
+    const { arc } = room;
+    if (arc !== null) for (const share of [0, 0.5, 0.75, 1]) boxes.push(point(sunAt(arc, share), [6, 8]));
     // One place for every view, so going from one to the next moves nothing.
     framing.set(boxes, "look");
   };
-  useEffect(() => {
-    if (built !== null) frameBuild.current(built);
-  }, [built]);
   const onBuilt = useCallback(
     (next: DrawnScene) => {
       setPartErrors(next.errors);
@@ -899,6 +927,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   const act = useCallback(
     (command: Command) => {
       if (command.cmd === "set" && scene === running.current) {
+        room.note(command);
         setUsed(true);
         const ref = "ref" in command ? command.ref : null;
         if (ref?.endsWith(".position") === true) {
@@ -909,7 +938,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
       }
       return send(command);
     },
-    [scene, send, work],
+    [room, scene, send, work],
   );
 
   useEffect(
@@ -953,7 +982,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           setWarned(message.warning?.ref ?? null);
           const printed = (message.serial ?? []).filter((port) => port.text !== "");
           // A card that opens by itself would slide the board from under the hand that reaches for it.
-          if (printed.length > 0 && room.tilts === null && room.hears === null) dispatch({ type: "printed" });
+          if (printed.length > 0 && room.tilts === null && room.reaches.length === 0 && room.arc === null) dispatch({ type: "printed" });
           // What arrived while its card was out of sight.
           const wide = (box?.offsetWidth ?? PHONE_PX) >= PHONE_PX;
           const lines = printed.reduce((sum, port) => sum + (port.replace === true ? 0 : Math.max(1, port.text.split("\n").length - 1)), 0);
@@ -1152,8 +1181,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   useLayoutEffect(() => {
     if (!building) return;
     room.flat();
-    // The block is no part of the build.
-    room.offcut.visible = false;
+    // Only the build is built.
+    room.clear(true);
     setMode("tilted");
     setProbing(false);
     setPointed(null);
@@ -1162,7 +1191,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
       void source.send({ cmd: "pause" }).catch(() => {});
     }
     return () => {
-      room.offcut.visible = true;
+      room.clear(false);
       if (runs.current) void source.send({ cmd: "play" }).catch(() => {});
     };
   }, [building, room, source]);
@@ -1251,14 +1280,18 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   useEffect(() => {
     if (tabs.length > 0) tellTabs.current?.(tabs);
   }, [tabs]);
-  const tools: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, passable, below, setBelow };
+  const tools: ViewProps = { pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, passable, below, setBelow };
   const seen: Seen = { ...gave, settable: false, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
   const holding = known ? chosen : holds[0];
   const hold = useMemo<Hold | null>(() => (holding === undefined ? null : { ref: holding, all: holds, choose: setChosen }), [holding, holds]);
-  // The room knows its sensors once the scene is built.
-  const grips = useMemo(() => (scene === null || built === null || drawnOf !== scene ? [] : gripsOf(scene, room, holds)), [built, drawnOf, holds, room, scene]);
+  // The room knows its sensors once the scene is built, and their names once the agent says them.
+  const version = useSyncExternalStore(room.subscribe, () => room.version);
+  const grips = useMemo(() => (scene === null || built === null || drawnOf !== scene ? [] : gripsOf(scene, room, holds)), [built, drawnOf, holds, room, scene, version]);
+  useEffect(() => {
+    if (built !== null) frameBuild.current(built);
+  }, [built, version]);
   /** The view in which the whole board is a handle. */
   const working = trying || (together && view === "look");
   const hintNodes = useMemo(() => new Map<Grip["kind"], HTMLElement>(), []);
@@ -1266,7 +1299,6 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   const allHints = useMemo(() => (built === null ? [] : hintsOf(built, room, grips)), [built, grips, room]);
   // One at a time: the rings on the knobs and the buttons say the rest.
   const hints = working && live && !probing && !desk.sceneOnly && closed === null ? allHints.filter(({ kind }) => !(kind === "lean" && finger && buildPage !== undefined)).slice(0, 1).filter(({ kind }) => !worked.has(kind)) : [];
-  const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
   const errors = [...partErrors, ...sendErrors];
   const toast = (
     <>
@@ -1323,7 +1355,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
         {/* The effect composer forces tone mapping off. Bloom reads only the LED glow meshes. */}
         <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={created}>
           <StageBackdrop color={look.traits.has("floor") ? ground.back : stage.background} />
-          <CameraRig below={below && !building} onBelow={setWantsBelow} passable={passable && !building} aim={building ? aim : null} framing={framing} free={building || waits ? guideRoom : free} mode={mode} onHand={guiding?.onHand} pad={pad} pageScroll={scrolls} />
+          <CameraRig below={below && !building} onBelow={setWantsBelow} passable={passable && !building} aim={building ? aim : null} framing={framing} leaned={room.leaned} free={building || waits ? guideRoom : free} mode={mode} onHand={guiding?.onHand} pad={pad} pageScroll={scrolls} />
           <ProbeMarks built={built} marks={marks} probes={probes} room={room} />
           <PartMark built={built} mark={warnedMark} of={warned} room={room} />
           <PartMark built={built} mark={pointedMark} of={pointed} room={room} />
@@ -1361,6 +1393,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
                 onPick={onPick}
                 outlines={!desk.sceneOnly}
                 room={room}
+                story={story}
+                takes={takes}
                 probing={probing && !building}
                 resting={building && guiding.step > 0}
                 scene={scene}
@@ -1377,7 +1411,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           )}
         </Canvas>
       </ShowError>
-      <GrabHints fill={finger && buildPage === undefined ? fill : null} hints={hints} nodes={hintNodes} />
+      <GrabHints fill={finger && buildPage === undefined ? fill : null} hints={hints} nodes={hintNodes} take={takes} />
       <svg aria-hidden="true" className="orbe-guide-names pointer-events-none absolute inset-0 z-[6] size-full font-orbe" ref={names} />
       {headed ? (
         <header
@@ -1439,7 +1473,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           act={act}
           choose={setTouched}
           grips={grips}
-          together={together}
+          fold={fold}
+          folded={folded}
           inset={inset}
           said={news}
           desk={desk}
@@ -1451,7 +1486,6 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           dispatch={dispatch}
           marks={marks}
           onFree={setFree}
-          pad={padView}
           phone={phone}
           probes={probes}
           probing={probing}
@@ -1484,7 +1518,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           }
           inset={inset}
           onFree={setFree}
-          pad={padView}
+          pad={null}
           phone={phone}
           size={size}
           toast={toast}

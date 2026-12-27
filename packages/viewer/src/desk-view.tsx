@@ -1,15 +1,11 @@
-// What the bar holds beside Play: the chips that open cards, 3D or Top, and More, with the camera's
-// own buttons that More opens.
+// What the bar holds beside Play: the chips that open cards, the way below the table, and More.
 
-import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsLeft, ChevronsRight, Ellipsis, House, Minus, Plus } from "lucide-react";
+import { Ellipsis, House } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { BackgroundChoice } from "./background-choice";
-import type { CameraMode } from "./camera-frame";
 import type { CameraPad } from "./camera-rig";
 import { Badge } from "./cards";
 import { type CardId, CARDS, type Desk, type DeskAction, pressed } from "./desk";
-import { useRepeat } from "./hooks";
 import { menuPlace, type Size } from "./overlay";
 import { PANEL } from "./play-bar";
 
@@ -69,8 +65,6 @@ export function ChipRow({
 }
 
 export interface ViewProps {
-  readonly mode: CameraMode;
-  readonly setMode: (mode: CameraMode) => void;
   readonly pad: CameraPad;
   readonly desk: Desk;
   readonly dispatch: (action: DeskAction) => void;
@@ -84,29 +78,15 @@ export interface ViewProps {
   readonly setBelow: (on: boolean) => void;
 }
 
-const SEGMENT = "grid min-h-7 place-items-center rounded-full px-2.5 text-orbe-muted hover:text-orbe-fg data-[checked]:bg-orbe-lift data-[checked]:text-orbe-fg";
-
-/** 3D, Top or Below, and a button that frames the circuit. */
-export function ViewTools({ mode, setMode, pad, passable, below, setBelow }: ViewProps) {
-  const go = (to: CameraMode | "below") => {
-    setBelow(to === "below");
-    setMode(to === "top" ? "top" : "tilted");
-  };
+/** Below the table for a build with a soldered side, and a button that frames the circuit. */
+export function ViewTools({ pad, passable, below, setBelow }: ViewProps) {
   return (
     <div aria-label="View" className="flex shrink-0 items-center gap-0.5 text-sm" data-testid="view-bar" role="group">
-      <SegmentedControl aria-label="View from" className="flex rounded-full bg-orbe-field p-1 font-semibold" onValueChange={(value: CameraMode | "below" | null) => value !== null && go(value)} value={below ? "below" : mode}>
-        <SegmentedControlItem className={SEGMENT} title="3D view (T)" value="tilted">
-          3D
-        </SegmentedControlItem>
-        <SegmentedControlItem className={SEGMENT} title="Top view (T)" value="top">
-          Top
-        </SegmentedControlItem>
-        {passable ? (
-          <SegmentedControlItem className={SEGMENT} data-testid="below" title="From below the table (U)" value="below">
-            Below
-          </SegmentedControlItem>
-        ) : null}
-      </SegmentedControl>
+      {passable ? (
+        <button aria-pressed={below} className="min-h-9 rounded-full px-3 font-semibold text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg" data-testid="below" onClick={() => setBelow(!below)} title="From below the table (U)" type="button">
+          Below
+        </button>
+      ) : null}
       <button aria-label="Frame the circuit (F)" className={TOOL} onClick={() => pad.reframe()} title="Frame the circuit (F)" type="button">
         <House aria-hidden="true" className={ICON} />
       </button>
@@ -178,7 +158,7 @@ export function MoreMenu({
       window.removeEventListener("keydown", onKey, { capture: true });
     };
   }, [open]);
-  const { mode, setMode, pad, desk, dispatch, printed, seeThrough, setSeeThrough, passable, below, setBelow } = view;
+  const { pad, desk, dispatch, printed, seeThrough, setSeeThrough, passable, below, setBelow } = view;
   const then = (act: () => void) => () => {
     act();
     close();
@@ -197,82 +177,14 @@ export function MoreMenu({
           role="group"
           style={menuPlace(size)}
         >
-          {tools ? (
-            <>
-              <Row act={then(() => setMode(mode === "top" ? "tilted" : "top"))} hint={key("T")} label={mode === "top" ? "View in 3D" : "View from the top"} />
-              <Row act={then(() => pad.reframe())} hint={key("F")} label="Frame the circuit" />
-            </>
-          ) : null}
+          {tools ? <Row act={then(() => pad.reframe())} hint={key("F")} label="Frame the circuit" /> : null}
           {tools && passable ? <Row act={then(() => setBelow(!below))} hint={key("U")} label={below ? "Back above the table" : "Look from below"} testid="below" /> : null}
           {live ? <Row act={then(() => setProbing(!probing))} hint={key("P")} label="Probe a pin" on={probing} testid="probe" /> : null}
-          <Row act={then(() => dispatch({ type: "pad", open: !desk.pad }))} label="Camera buttons" on={desk.pad} testid="pad" />
           {printed ? <Row act={then(() => setSeeThrough(!seeThrough))} label="See through the case" on={seeThrough} testid="see-through" /> : null}
           {live ? <Row act={then(() => dispatch({ type: "sceneOnly", on: !desk.sceneOnly }))} hint={key("H")} label="Only the circuit" on={desk.sceneOnly} testid="scene-only" /> : null}
           <BackgroundChoice />
         </div>
       ) : null}
-    </div>
-  );
-}
-
-/** A pad button that moves the view while it is held. */
-function Hold({ label, act, children }: { label: string; act: () => void; children: ReactNode }) {
-  const hold = useRepeat(act, undefined, 33);
-  return (
-    <button
-      aria-label={label}
-      className="grid size-11 select-none place-items-center rounded-orbe bg-orbe-field hover:bg-orbe-lift active:bg-orbe-accent active:text-black"
-      style={{ touchAction: "none" }}
-      title={label}
-      type="button"
-      {...hold}
-    >
-      {children}
-    </button>
-  );
-}
-
-const TURN = 0.045;
-const MOVE = 0.02;
-const ZOOM = 1.04;
-
-/** Large buttons that orbit, pan and zoom the view, for a finger or a person with no wheel. */
-export function CameraPadView({ pad, top }: { pad: CameraPad; top: boolean }) {
-  return (
-    <div aria-label="Camera pad" className={`${PANEL} grid grid-cols-[repeat(3,2.75rem)_0.25rem_2.75rem] gap-1 rounded-orbe-bar p-2`} data-testid="camera-pad" role="group">
-      <span />
-      <Hold act={() => pad.orbit(0, TURN)} label={top ? "Move up" : "Orbit up"}>
-        <ArrowUp aria-hidden="true" className={ICON} />
-      </Hold>
-      <span />
-      <span />
-      <Hold act={() => pad.zoom(ZOOM)} label="Zoom in">
-        <Plus aria-hidden="true" className={ICON} />
-      </Hold>
-      <Hold act={() => pad.orbit(TURN, 0)} label={top ? "Move left" : "Orbit left"}>
-        <ArrowLeft aria-hidden="true" className={ICON} />
-      </Hold>
-      <Hold act={() => pad.reframe()} label="Frame the scene">
-        <House aria-hidden="true" className={ICON} />
-      </Hold>
-      <Hold act={() => pad.orbit(-TURN, 0)} label={top ? "Move right" : "Orbit right"}>
-        <ArrowRight aria-hidden="true" className={ICON} />
-      </Hold>
-      <span />
-      <Hold act={() => pad.zoom(1 / ZOOM)} label="Zoom out">
-        <Minus aria-hidden="true" className={ICON} />
-      </Hold>
-      <Hold act={() => pad.pan(MOVE, 0)} label="Pan left">
-        <ChevronsLeft aria-hidden="true" className={ICON} />
-      </Hold>
-      <Hold act={() => pad.orbit(0, -TURN)} label={top ? "Move down" : "Orbit down"}>
-        <ArrowDown aria-hidden="true" className={ICON} />
-      </Hold>
-      <Hold act={() => pad.pan(-MOVE, 0)} label="Pan right">
-        <ChevronsRight aria-hidden="true" className={ICON} />
-      </Hold>
-      <span />
-      <span />
     </div>
   );
 }

@@ -1,0 +1,11 @@
+// A build for trying many things by hand. It is not in the catalog.
+{
+  "format": 1,
+  "block": "lamp-perf",
+  "version": "0.1.0",
+  "title": "Desk lamp you set with a hand, soldered on a perfboard",
+  "summary": "A hand above the lamp sets how bright it is. A knob sets its colour, a button its mode, and it goes off in a bright room or when it falls over.",
+  "board": "nano-board",
+  "tags": ["lamp", "neopixel", "hc-sr04", "mpu6050", "ldr"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}
