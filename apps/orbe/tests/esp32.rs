@@ -157,6 +157,35 @@ fn the_devkitc_v4_boot_button_reads_high_again_after_a_press() {
     ));
 }
 
+/// A slide switch between four AA cells and the board's 5 V pin is a right build. The capacitors on EN
+/// outlast the 3.3 V when it switches off, which harms nothing.
+#[test]
+fn a_power_switch_turns_the_devkitc_v4_off_cleanly() {
+    let dir = devkitc(
+        "blink",
+        "open\nstep 200ms\nset @sw.position 1\nstep 200ms\nexpect @board.3V3 < 1V\n\
+         set @sw.position 3\nstep 200ms\nexpect @board.EN high\n",
+    );
+    let scene = r#"{
+  "format": 4,
+  "parts": {
+    "board": {
+      "type": "esp32-devkitc-v4", "bootloader": "build/bootloader.bin",
+      "partitions": "build/partitions.bin", "app": "build/app.bin",
+    },
+    "bat": { "type": "battery-aa-4x" },
+    "sw": { "type": "slide-switch-ss12d00", "position": 3 },
+  },
+  "wires": [["bat.pos", "sw.3"], ["sw.2", "board.5V"], ["bat.neg", "board.GND"]],
+  "nets": { "GND": "board.GND" },
+  "layout": {
+    "board": { "at": [0, 0, 0] }, "bat": { "at": [60, -60, 0] }, "sw": { "at": [105, -60, 0] },
+  },
+}"#;
+    std::fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
+    passes(&dir);
+}
+
 /// The chip with an engine kind no orbe has, as a part from a newer catalog reads in this one.
 fn newer_chip() -> String {
     let part = common::repo().join("parts/esp32-d0wd-v3-qfn48/part.jsonc");
