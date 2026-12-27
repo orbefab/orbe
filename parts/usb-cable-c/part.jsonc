@@ -17,7 +17,7 @@
   "buy": [
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/4474", "checked": "2026-12-26" }
   ],
-  "uses": { "usb-host-5v": "0.1.0" },
+  "uses": { "usb-host-5v": "0.1.1" },
   // Leads 1 to 7 are A1, A4, A5, A6, A7, A9 and A12. A plug goes in either way up, and this one's
   // A row is on top.
   "pins": { "VBUS": [2, 6], "DM": [5], "DP": [4], "CC": [3], "GND": [1, 7] },
@@ -37,8 +37,8 @@
   "not_simulated": [
     { "what": "USB data", "pins": ["DM", "DP"], "why": "The real cable carries USB data. The simulated one brings the host's 5 V, and an ESP32-S3 whose USB pins reach its socket sees a host." },
     { "what": "the CC contact", "pins": ["CC"], "why": "A real cable's CC contact tells the board how much current the host offers, and the simulated one joins nothing." },
-    { "what": "cable resistance", "why": "A real cable's wires drop VBUS under load, and the simulated cable gives the board the host's 5 V at any current." },
+    { "what": "cable resistance", "why": "A real cable's wires drop VBUS under load, and the simulated cable gives the board the port's own voltage." },
     { "what": "a stronger port", "why": "A real USB-C port or charger can offer 1.5 A or 3 A, and the simulated host rates the 500 mA of a USB 2.0 port." },
-    { "what": "over-current shutdown", "why": "A real host port cuts VBUS somewhere above 500 mA, and the simulated host keeps supplying it while its current rating warns." },
+    { "what": "over-current shutdown", "why": "Real ports differ past 500 mA. The simulated one holds its current limit while its 5 V sags, and others give more or switch VBUS off." },
   ],
 }

@@ -11,7 +11,7 @@ use orbe_engine::blob::Blobs;
 use orbe_engine::world::Quantity;
 
 use crate::diagnostic::{Code, Findings, Reported};
-use crate::model::{Comp, ParamDecl, ParamKind, Part, PinDef, Ref, Scene, passed};
+use crate::model::{Body, Comp, ParamDecl, ParamKind, Part, PinDef, Ref, Scene, passed};
 use crate::name::did_you_mean;
 use crate::params::{Arg, Cover, blocked, convert, cover, dotted, set, within};
 use crate::project::{Owner, Project, Store};
@@ -125,9 +125,9 @@ struct Inst {
     own: bool,
     /// Why this instance or one above it is left out.
     dropped: Option<String>,
-    /// The setting that leaves this instance with no model, such as `board.in_out_jumper`, and
-    /// its first choice that has one, such as `closed`.
-    open: Option<(String, String)>,
+    /// Set when the choice one of its params takes has no model, such as two open solder pads.
+    /// The part is there and joins nothing, so it writes no engine part.
+    open: Option<Open>,
     /// The name of the scene's instance this one sits in, for a finding about its flat name.
     top_span: Span,
     /// A board's holes, once [`Circuit::holes`] has read them.
@@ -142,6 +142,14 @@ impl Inst {
     fn dotted(&self) -> String {
         self.path.join(".")
     }
+}
+
+struct Open {
+    /// Such as "its `solder` is open".
+    why: String,
+    /// The setting that picks the choice, such as `board.in_out_jumper`, and its first choice that
+    /// has a model, such as `closed`, when one has.
+    closes: Option<(String, String)>,
 }
 
 struct PinInfo {
@@ -475,7 +483,7 @@ impl Circuit<'_> {
         let project = self.project;
         let mut paths = Vec::new();
         for inst in &self.insts[1..] {
-            if inst.dropped.is_some() {
+            if inst.dropped.is_some() || inst.open.is_some() {
                 continue;
             }
             let Some(part) = inst.part.map(|p| &project.parts[p]) else {
@@ -591,9 +599,8 @@ fn takes_null(project: &Project<'_>, part: usize, name: &str) -> bool {
         .any(|(to, key)| takes_null(project, to, key))
 }
 
-/// Why `inst` of `part` joins nothing, when the choice one of its params takes has no model, and
-/// [`Inst::open`].
-fn without_model(part: &Part, inst: &Inst) -> Option<(String, (String, String))> {
+/// [`Inst::open`] of `inst`, an instance of `part`.
+fn open(part: &Part, inst: &Inst) -> Option<Open> {
     part.params.iter().find_map(|decl| {
         let arg = inst.args.get(&decl.name);
         let choice = (arg.map(|arg| &arg.node).or(decl.default.as_ref()))?.str()?;
@@ -601,14 +608,15 @@ fn without_model(part: &Part, inst: &Inst) -> Option<(String, (String, String))>
             return None;
         };
         let open = |name: &str| decl.no_model.iter().any(|open| open == name);
-        let other = choices.iter().find(|(name, _)| !open(name))?.0.clone();
         let site = arg.map_or_else(
             || format!("{}.{}", inst.dotted(), decl.name),
             |arg| arg.site.clone(),
         );
-        open(choice).then(|| {
-            let why = format!("its `{}` is {choice}, so it joins nothing", decl.name);
-            (why, (site, other))
+        open(choice).then(|| Open {
+            why: format!("its `{}` is {choice}", decl.name),
+            closes: (choices.iter())
+                .find(|(name, _)| !open(name))
+                .map(|(name, _)| (site, name.clone())),
         })
     })
 }
@@ -653,6 +661,15 @@ impl<'p> Circuit<'p> {
         self.insts[inst].part.map(|p| &project.parts[p])
     }
 
+    /// The engine parts `inst` writes: none when orbe leaves it out or it is [`Inst::open`].
+    fn bodies(&self, inst: usize) -> &'p [Body] {
+        let at = &self.insts[inst];
+        match self.part(inst) {
+            Some(part) if at.dropped.is_none() && at.open.is_none() => &part.bodies,
+            _ => &[],
+        }
+    }
+
     fn instantiate(&mut self, parent: usize, owner: Owner) {
         let project = self.project;
         let comp: &Comp = project.comp(owner);
@@ -692,10 +709,8 @@ impl<'p> Circuit<'p> {
             if let Some(part) = part {
                 let taken = self.args(parent, owner, &dir, &inst, instance, &project.parts[part]);
                 (inst.args, inst.unset) = (taken.args, taken.unset);
-                if inst.dropped.is_none()
-                    && let Some((why, open)) = without_model(&project.parts[part], &inst)
-                {
-                    (inst.dropped, inst.open) = (Some(why), Some(open));
+                if inst.dropped.is_none() {
+                    inst.open = open(&project.parts[part], &inst);
                 }
             }
             self.insts.push(inst);
@@ -869,12 +884,10 @@ impl<'p> Circuit<'p> {
                     hole: part.holes.is_some(),
                 });
             }
-            if self.insts[inst].dropped.is_none() {
-                for body in &part.bodies {
-                    for (_, part_pin) in &body.pins {
-                        if let Some(info) = found.iter_mut().find(|p| &p.name == part_pin) {
-                            info.engine = true;
-                        }
+            for body in self.bodies(inst) {
+                for (_, part_pin) in &body.pins {
+                    if let Some(info) = found.iter_mut().find(|p| &p.name == part_pin) {
+                        info.engine = true;
                     }
                 }
             }
@@ -1525,13 +1538,7 @@ impl<'p> Circuit<'p> {
         let mut sources = Vec::new();
         let mut diodes = Vec::new();
         for inst in 1..self.insts.len() {
-            let Some(part) = self.part(inst) else {
-                continue;
-            };
-            if self.insts[inst].dropped.is_some() {
-                continue;
-            }
-            for body in &part.bodies {
+            for body in self.bodies(inst) {
                 let pin = |name: &str| {
                     body.pins
                         .iter()
@@ -1913,7 +1920,7 @@ impl<'p> Circuit<'p> {
                 (own.windows(2)).for_each(|pair| lint::unite(&mut linked, pair[0], pair[1]));
                 continue;
             }
-            for body in &part.bodies {
+            for body in self.bodies(id) {
                 // A relay's coil passes nothing to its contacts.
                 let (coil, rest): (Vec<_>, Vec<_>) = (body.pins.iter())
                     .partition(|(pin, _)| body.kind == "relay" && pin.starts_with("coil"));
@@ -2349,7 +2356,7 @@ impl<'p> Circuit<'p> {
     fn body_pins(
         &mut self,
         inst: usize,
-        body: &crate::model::Body,
+        body: &Body,
         nets: &BTreeMap<usize, String>,
     ) -> Map<String, Value> {
         let mut pins = Map::new();
@@ -2399,7 +2406,7 @@ impl<'p> Circuit<'p> {
     /// Params are converted even when a wire is wrong, so one run reports both.
     fn apply_models(&mut self) {
         for inst in 1..self.insts.len() {
-            if self.insts[inst].dropped.is_some() {
+            if self.insts[inst].dropped.is_some() || self.insts[inst].open.is_some() {
                 continue;
             }
             let Some(part) = self.part(inst) else {
@@ -2420,16 +2427,7 @@ impl<'p> Circuit<'p> {
     /// Flat part names are checked even when a wire is wrong.
     fn check_flat_names(&mut self) {
         for inst in 1..self.insts.len() {
-            if self.insts[inst].dropped.is_some() {
-                continue;
-            }
-            let Some(part) = self.part(inst) else {
-                continue;
-            };
-            if part.model.is_none() {
-                continue;
-            }
-            for body in &part.bodies {
+            for body in self.bodies(inst) {
                 let mut flat = self.insts[inst].flat();
                 if let Some(name) = &body.name {
                     flat = format!("{flat}__{name}");

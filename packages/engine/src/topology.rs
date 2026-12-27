@@ -10,7 +10,7 @@ use crate::name::{Name, Ref};
 
 mod power;
 
-pub use power::{Lack, OpenPower, SplitGround, open_power, split_grounds};
+pub use power::{Gap, Lack, OpenPower, SplitGround, open_power, split_grounds};
 
 /// A `net.floating` warning for each net with no DC path to ground, found from the netlist
 /// alone, before any solve. A net the netlist's `open` lists is left out, and so is each net of
