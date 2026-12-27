@@ -66,7 +66,7 @@ impl Open {
         card.expect("a card of the scene is one of the run")
     }
 
-    /// The card `r` names, itself or a module that holds one: its label and its engine name.
+    /// The card `r` names: its label and its engine name.
     pub(super) fn card_target(&self, r: &Ref) -> Result<(String, String), Error> {
         if let Target::Part(path) = self.resolve(r)?
             && let Some(engine) = engine(&self.refs.parts[&path])

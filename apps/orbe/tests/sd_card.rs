@@ -50,7 +50,7 @@ fn a_folder_is_on_the_card_and_a_run_leaves_it_as_it_was() {
     let dir = logger(
         "open\nexpect @sd.card file \"notes/Read me first.txt\" contains \"hello\"\nstep 2500ms\n\
          expect @sd.card file LOG.CSV contains \"second,celsius\"\n\
-         expect @sd file log.csv contains \"2,24.8\"\nget @sd.card\n",
+         expect @sd.card file log.csv contains \"2,24.8\"\nget @sd.card\n",
     );
     module(&dir, r#""card": "card""#);
     write(dir.path(), "card/notes/Read me first.txt", "hello");
@@ -138,9 +138,9 @@ fn the_usual_blue_module_keeps_a_second_card_from_answering_and_the_corrected_on
         let dir = logger(&format!("{test}{extra}"));
         edit_scene(
             &dir,
-            r#""sd": {"#,
+            r#""sd": { "type""#,
             &format!(
-                r#""other": {{ "type": "{module}" }}, "up": {{ "type": "resistor-axial", "resistance": "10k" }}, "sd": {{"#
+                r#""other": {{ "type": "{module}" }}, "up": {{ "type": "resistor-axial", "resistance": "10k" }}, "sd": {{ "type""#
             ),
         );
         edit_scene(
@@ -192,21 +192,14 @@ fn files_come_out_and_the_card_goes_out_and_in() {
     assert_ne!(run(&["get", "@sd.card", "--out", "saved/"]).code, 0);
 
     run(&["set", "@sd.card", "out"]).ok();
-    run(&["step", "3s"]).ok();
+    // The library waits 2 s for a card that does not answer.
+    let step = ["step", "--until", "serial", "contains"];
+    let until = |text| run(&[&step[..], &[text, "--timeout", "6s"]].concat()).ok();
+    until("no card");
     let shown = run(&["get", "@sd.card"]).ok().stdout;
     assert!(shown.contains("out, 2 files"), "{shown}");
-    run(&["expect", "serial", "contains", "no card"]).ok();
     run(&["set", "@sd.card", "in"]).ok();
-    run(&[
-        "step",
-        "--until",
-        "serial",
-        "contains",
-        "saved 9,",
-        "--timeout",
-        "6s",
-    ])
-    .ok();
+    until("saved 7,");
     run(&["close"]).ok();
 }
 
