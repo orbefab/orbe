@@ -1,0 +1,37 @@
+// A XIAO ESP32S3 reads a GY-BME280-3.3 and reports to an MQTT broker. The XIAO straddles the
+// center channel over columns 2 to 8, its USB-C socket off the end of the breadboard: D0 to D6 in
+// row d, and VUSB, GND, 3V3 and D10 to D7 in row h. The module stands in c12 to c17 (VCC, GND, SCL,
+// SDA, CSB, SDO). It runs from 3V3, and SDA and SCL go to D4 and D5, Wire's own pins on this board.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "xiao": {
+      "type": "xiao-esp32s3",
+      "app": "build/room.ino.bin",
+      "partitions": "build/room.ino.partitions.bin",
+    },
+    "usb": { "type": "usb-cable-c" }, // a USB cable from the host, its plug in the XIAO's socket
+    "env": { "type": "gy-bme280" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "xiao": { "on": { "D0": "bb.d2" }, "rotate": [0, 0, 90] },
+    "usb": { "mate": "xiao.usb" },
+    "env": { "on": { "VCC": "bb.c12" } },
+  },
+  "nets": { "GND": "xiao.GND" },
+  "world": { "temperature": 21.5, "humidity": 45, "pressure": 101325 },
+  "wires": [
+    ["bb.j4", "bb.a12", { "color": "#d12b2b" }], // 3V3 to VCC
+    ["bb.j3", "bb.a13", { "color": "#161616" }], // GND to GND
+    ["bb.a7", "bb.a14", { "color": "#e0c224" }], // D5 to SCL
+    ["bb.a6", "bb.a15", { "color": "#2b62d1" }], // D4 to SDA
+  ],
+  "network": {
+    "aps": {
+      "home": { "ssid": "orbe-lab", "password": "breadboard" },
+    },
+    "mqtt": { "host": "mqtt.orbe.test" },
+  },
+}
