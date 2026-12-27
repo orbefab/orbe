@@ -99,7 +99,7 @@ pub(crate) fn chip(part: PartId, dev: &Ssd1306, variant: Variant) -> Chip {
         sda: model::WATCH_SDA,
         reset: Some(model::WATCH_RES),
         address_high: None,
-        power: &[],
+        power: &[model::WATCH_VDD],
     };
     Chip {
         part: Some(part),

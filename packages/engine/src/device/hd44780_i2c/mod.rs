@@ -89,7 +89,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780I2c) -> Chip {
         sda: model::WATCH_SDA,
         reset: None,
         address_high: None,
-        power: &[],
+        power: &[model::WATCH_VDD],
     };
     Chip {
         part: Some(part),
