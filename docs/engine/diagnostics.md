@@ -299,9 +299,9 @@ A chip that runs firmware whose supply pins reach no voltage or current source, 
 
 Refs is the chip's part. `t_ps` is `null`.
 
-`data` holds `pins`, the chip's supply pins as its kind names them: `["VCC", "AVCC"]` on an ATmega328P and `["VCC"]` on an ESP32-S3.
+`data` holds `pins`, the chip's supply pins as its kind names them: `["VCC", "AVCC"]` on an ATmega328P and `["VCC"]` on an ESP32 or an ESP32-S3.
 
-A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage source or current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws nothing and runs none of its firmware. A supply can still come in a way the walk does not cross, such as back through a regulator's diode, so the warning goes once the chip has started its program. `orbe check` prints the same condition with the scene's names and a hint that lists the inputs that would feed the chip.
+A chip that runs firmware, an ATmega328P, an ESP32 or an ESP32-S3, gets it when no voltage source or current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws nothing and runs none of its firmware. A supply can still come in a way the walk does not cross, such as back through a regulator's diode, so the warning goes once the chip has started its program. `orbe check` prints the same condition with the scene's names and a hint that lists the inputs that would feed the chip.
 
 ## net.short
 
@@ -549,7 +549,7 @@ Severity `warning`. Group `build_problem`. `data` is `{}`.
 
 Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first accepted step of that float where all three below hold, not the later step where the 50 ms are up.
 
-A contact that changes over leaves its net open while it moves, and that is no mistake in the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel, about half of it between the contacts. The time counts from when the net came loose, read or not, runs on while the chip sleeps, and starts over whenever something holds the net. An ESP32 boots for about 99 ms, in which no sketch can hold a pin, so there it counts from the firmware's first read at the earliest.
+A contact that changes over leaves its net open while it moves, and that is no mistake in the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel, about half of it between the contacts. The time counts from when the net came loose, read or not, runs on while the chip sleeps, and starts over whenever something holds the net. An ESP32 boots for about 105 ms, or 144 ms at the first start of a run, in which no sketch can hold a pin, so there it counts from the firmware's first read at the earliest.
 
 A pin read only in floats of 50 ms or less, or in a run that ends sooner, stays unnamed.
 

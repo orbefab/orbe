@@ -705,7 +705,8 @@ impl Mcu {
     }
 
     /// Whether its ROM and its bootloader run for longer than a pin may float before
-    /// `chip.floating_input` names it. An ESP32 starts its program about 99 ms after power-on.
+    /// `chip.floating_input` names it. An ESP32 starts its program about 105 ms after a
+    /// reset, and 40 ms later where the bootloader first writes its OTA record.
     pub(crate) fn boots_long(&self) -> bool {
         matches!(self, Mcu::Esp32(_))
     }
