@@ -85,6 +85,8 @@ impl Circuit {
         crate::mcu::i2c_records::take_i2c(&netlist, &mut actives);
         crate::mcu::i2c_records::hold_i2c(&netlist, &mut actives);
         crate::mcu::esp32::tell(&netlist, &mut actives);
+        let pulses = active::route::pulse_chain(&netlist, &actives);
+        active::route::link_pulses(&pulses, &mut actives);
         let link = netlist.link();
         actives.extend(
             netlist

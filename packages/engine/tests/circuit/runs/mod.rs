@@ -31,6 +31,7 @@ mod ne555;
 mod ngspice;
 mod op_amp;
 mod op_amp_sheet;
+mod pixel_chain;
 mod regulator;
 mod relay;
 pub(crate) mod run;

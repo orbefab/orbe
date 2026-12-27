@@ -1,6 +1,6 @@
 # Run folder
 
-`orbe-run run <netlist.json> --out <dir>` writes four files. A rejected netlist writes the same four files. A transient run adds `traces/`, and `traces/logic.vcd` when a chip in the netlist has logic signals. An NE555 has them, and so do an ATmega328P and an ESP32-S3. It adds `traces/serial.csv` when a chip has a USART, as an ATmega328P does, or a console, as an ESP32-S3 does, `traces/i2c.csv` when a chip has a TWI, as an ATmega328P does, `traces/link.csv` when a chip can send records of its own, as an SPI replay and an ESP32-S3 do, `traces/display.csv`, one `traces/display-<part>.<format>` and one `traces/display-<part>.png` for each display part, an `st77916`, an `ssd1306` or an `sh1106`, `traces/leds.csv` when a `ws2812` is in the netlist, and `traces/network.jsonl` when the netlist has a `network`.
+`orbe-run run <netlist.json> --out <dir>` writes four files. A rejected netlist writes the same four files. A transient run adds `traces/`, and `traces/logic.vcd` when a chip in the netlist has logic signals. An NE555 has them, and so do an ATmega328P and an ESP32-S3. It adds `traces/serial.csv` when a chip has a USART, as an ATmega328P does, or a console, as an ESP32-S3 does, `traces/i2c.csv` when a chip has a TWI, as an ATmega328P does, `traces/link.csv` when a chip can send records of its own, as an SPI replay, an ESP32-S3 and a `ws2812` that feeds another do, `traces/display.csv`, one `traces/display-<part>.<format>` and one `traces/display-<part>.png` for each display part, an `st77916`, an `ssd1306` or an `sh1106`, `traces/leds.csv` when a `ws2812` is in the netlist, and `traces/network.jsonl` when the netlist has a `network`.
 
 ```text
 <dir>/
@@ -434,7 +434,7 @@ t_ps,part,phase,address,read,byte,ack
 
 `packages/engine/scripts/i2c_decode.py` decodes the bus from `logic.vcd` apart from the engine and checks it against this file, as [reference.md](reference.md#i2c) says.
 
-A netlist with a chip that can send records of its own adds `link.csv`. An SPI replay, a pulse replay, an ESP32-S3 and an ATmega328P whose SPI or I2C bus runs as records can. A `ws2812` with `DOUT` relays the `Pulses` records it takes, and its rows, with `DOUT` as the pin, join the file when it is written. The file holds every record a chip sent, one row per record, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up, and its file is:
+A netlist with a chip that can send records of its own adds `link.csv`. An SPI replay, a pulse replay, an ESP32-S3 and an ATmega328P whose SPI or I2C bus runs as records can. So can a `ws2812` whose `DOUT` feeds nothing but other `ws2812` parts, whichever chip drives the first, and its rows have `DOUT` as the pin. The file holds every record a chip sent, one row per record, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up, and its file is:
 
 ```text
 t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes

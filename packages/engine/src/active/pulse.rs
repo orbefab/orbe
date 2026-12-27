@@ -2,13 +2,12 @@
 //! when a level ends. It owns the idle timer, the undo for a record that starts before an idle,
 //! and the cut when a run ends inside a record. On an open-drain line it also plays the trains
 //! the device queues: it pulls the line low for each low level and releases it for each high
-//! one, each edge at its exact time. With a relay, it sends the edges a device passes from a
-//! record on as a record of its own. The device owns what the levels mean, and what it shows.
+//! one, each edge at its exact time. With a relay, it gathers the edges a device passes and hands
+//! them on as records of its own. The device owns what the levels mean, and what it shows.
 //!
 //! One [`Hosted::take`](super::native::Hosted::take) or [`Hosted::cut`](super::native::Hosted::cut)
 //! enters per landing. The walk below then calls the device on the concrete type.
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 
 use orbe_model::{Device, Drive, PulseTarget, Pulses, Time};
@@ -63,21 +62,52 @@ struct Playing {
     next: Time,
 }
 
-/// The edges a device passes from the records it takes, sent on as `Pulses` records on the
-/// net of its output. A record that lands passes its edges at once, and the record made of them
-/// ends at a stop after that landing, where the parts on that net take it.
-#[derive(Clone, Debug)]
+/// The most edges a relay gathers with no latch to send them. A line that never rests, such as
+/// one on a fast PWM, sends them on at this many.
+const FULL: usize = 1 << 16;
+
+/// The edges a device passes to its output, gathered until [`Relay::send`] makes them one
+/// `Pulses` record on the net of that output. The parts on it take the record there, each edge
+/// at its own time.
+#[derive(Debug)]
 pub(crate) struct Relay {
     pin: &'static str,
     net: NetId,
-    /// The edges the record being walked has passed so far, in time order.
+    /// Whether the output's line takes records whoever drives this device, as
+    /// [`super::route::pulse_chain`] says. Otherwise only what a record brought goes on here,
+    /// and the device drives its output for the rest.
+    carries: bool,
+    /// The edges passed and not sent, in time order.
     edges: Vec<(Time, bool)>,
-    /// The records made from landed records that have not ended yet, in order of end.
-    due: VecDeque<Record>,
-    /// The records that ended at a stop and have not been drained, in order of end.
-    sent: Vec<Record>,
+    /// How many times `edges` lost some. Between two losses it only grows.
+    losses: u64,
+    /// The level the last record left the output at, and when it ended.
+    level: bool,
+    sent_to: Time,
+    /// When the edges go on though no latch sends them.
+    due: Option<Time>,
     /// How many records it made.
     seq: u64,
+}
+
+impl Clone for Relay {
+    fn clone(&self) -> Self {
+        Relay {
+            edges: self.edges.clone(),
+            ..*self
+        }
+    }
+
+    /// A landing copies the state, so this copies only the edges `self` does not hold yet.
+    fn clone_from(&mut self, source: &Self) {
+        let mut edges = std::mem::take(&mut self.edges);
+        if self.losses != source.losses || edges.len() > source.edges.len() {
+            edges.clear();
+        }
+        debug_assert_eq!(edges, source.edges[..edges.len()], "a relay only gathers");
+        edges.extend_from_slice(&source.edges[edges.len()..]);
+        *self = Relay { edges, ..*source };
+    }
 }
 
 impl Relay {
@@ -86,29 +116,46 @@ impl Relay {
         Relay {
             pin,
             net,
+            carries: false,
             edges: Vec::new(),
-            due: VecDeque::new(),
-            sent: Vec::new(),
+            losses: 0,
+            level: false,
+            sent_to: Time::ZERO,
+            due: None,
             seq: 0,
         }
     }
 
-    /// The edges passed so far as a record that ends at `end`, or at the last edge when that is
-    /// later. The record starts at the first edge, holds each level to the next edge, and rests
-    /// at the last level. `None` when no edge was passed.
-    fn record(&mut self, end: Time) -> Option<Record> {
-        let &(start, _) = self.edges.first()?;
-        let &(last, idle) = self.edges.last()?;
-        let end = end.max(last);
-        let pulses: Vec<(bool, u64)> = self
-            .edges
-            .iter()
-            .zip(self.edges.iter().skip(1).map(|&(at, _)| at).chain([end]))
-            .map(|(&(at, level), next)| (level, next.as_ps() - at.as_ps()))
-            .filter(|&(_, ps)| ps > 0)
-            .collect();
-        self.edges.clear();
-        let record = Record {
+    /// The net of its output.
+    pub(crate) fn net(&self) -> NetId {
+        self.net
+    }
+
+    /// Its output's line takes records, so every edge the device passes goes on as one.
+    pub(crate) fn carry(&mut self) {
+        self.carries = true;
+    }
+
+    pub(crate) fn carries(&self) -> bool {
+        self.carries
+    }
+
+    /// When the last record ended, if it left the output high.
+    pub(crate) fn left_high(&self) -> Option<Time> {
+        self.level.then_some(self.sent_to)
+    }
+
+    /// The high the output has stood at to `at`, as a record with no edge, and when it began.
+    /// `None` when the output is low. The next one starts at `at`.
+    pub(crate) fn stands_high(&mut self, at: Time) -> Option<(Record, Time)> {
+        let since = self.left_high().filter(|&since| since < at)?;
+        self.sent_to = at;
+        Some((self.record(at, at, Vec::new()), since))
+    }
+
+    /// The next record, which leaves the output at `level`.
+    fn record(&self, start: Time, end: Time, pulses: Vec<(bool, u64)>) -> Record {
+        Record {
             seq: self.seq,
             start,
             end,
@@ -116,13 +163,51 @@ impl Relay {
             pin: self.pin,
             kind: RecordKind::Pulses {
                 pulses: Pulses {
-                    idle,
+                    idle: self.level,
                     pulses: Arc::from(pulses),
                 },
                 net: self.net,
             },
-        };
+        }
+    }
+
+    /// Whether an edge it holds was due by `through`.
+    pub(crate) fn holds(&self, through: Time) -> bool {
+        self.edges.first().is_some_and(|&(at, _)| at <= through)
+    }
+
+    /// The edges due by `through` as a record that ends there. The record starts at the first
+    /// edge, holds each level to the next edge, and rests at the last level. `None` when no edge
+    /// was due.
+    pub(crate) fn send(&mut self, through: Time) -> Option<Record> {
+        let ready = self.edges.partition_point(|&(at, _)| at <= through);
+        let &(start, _) = self.edges[..ready].first()?;
+        let ends = (self.edges[..ready].iter().skip(1)).map(|&(at, _)| at);
+        let pulses: Vec<(bool, u64)> = (self.edges[..ready].iter())
+            .zip(ends.chain([through]))
+            .map(|(&(at, level), next)| (level, next.as_ps() - at.as_ps()))
+            .filter(|&(_, ps)| ps > 0)
+            .collect();
+        self.level = self.edges[ready - 1].1;
+        self.sent_to = through;
+        self.edges.drain(..ready);
+        self.losses += 1;
+        self.due = self.due.filter(|&due| due > through);
+        let record = self.record(start, through, pulses);
+        self.seq += 1;
         Some(record)
+    }
+
+    /// The device lost its supply at `at`. The edges still due are lost with it, and an output
+    /// that was high falls 1 ps later, as every change a level makes does.
+    fn lose(&mut self, at: Time) {
+        let kept = self.edges.partition_point(|&(due, _)| due <= at);
+        self.edges.truncate(kept);
+        self.losses += 1;
+        if self.edges.last().map_or(self.level, |&(_, level)| level) {
+            self.edges.push((Time::from_ps(at.as_ps() + 1), false));
+        }
+        self.due = (!self.edges.is_empty()).then(|| Time::from_ps(at.as_ps() + 1));
     }
 }
 
@@ -144,8 +229,16 @@ pub(crate) struct Pulse<D> {
     supply: Option<usize>,
     /// Whether the supply watch reads high. Always true when `supply` is `None`.
     powered: bool,
-    /// When the supply last rose above its minimum.
-    powered_since: Time,
+    /// Whether only another device's relay feeds the line, so its levels come in records and
+    /// the pin rests low.
+    linked: bool,
+    /// The level the last record left a linked line at.
+    heard: bool,
+    /// The levels before this are read, or came before the supply last rose. A record that
+    /// started earlier is read from here on.
+    read_to: Time,
+    /// The idle time put off while a record read in part is still coming.
+    paused: Option<Time>,
 }
 
 impl<D: Device> Clone for Pulse<D> {
@@ -159,7 +252,10 @@ impl<D: Device> Clone for Pulse<D> {
             relay: self.relay.clone(),
             supply: self.supply,
             powered: self.powered,
-            powered_since: self.powered_since,
+            linked: self.linked,
+            heard: self.heard,
+            read_to: self.read_to,
+            paused: self.paused,
         }
     }
 
@@ -173,7 +269,10 @@ impl<D: Device> Clone for Pulse<D> {
         self.relay.clone_from(&source.relay);
         self.supply = source.supply;
         self.powered = source.powered;
-        self.powered_since = source.powered_since;
+        self.linked = source.linked;
+        self.heard = source.heard;
+        self.read_to = source.read_to;
+        self.paused = source.paused;
     }
 }
 
@@ -188,11 +287,14 @@ impl<D: PulseTarget> Pulse<D> {
             relay: None,
             supply: None,
             powered: true,
-            powered_since: Time::ZERO,
+            linked: false,
+            heard: false,
+            read_to: Time::ZERO,
+            paused: None,
         }
     }
 
-    /// The line of a device that passes the edges of the records it takes on through `relay`.
+    /// The line of a device that passes edges on through `relay`.
     pub(crate) fn relaying(relay: Relay) -> Pulse<D> {
         Pulse {
             relay: Some(relay),
@@ -214,22 +316,6 @@ impl<D: PulseTarget> Pulse<D> {
                 .expect("only a device with a relay passes an edge")
                 .edges
                 .push(edge);
-        }
-    }
-
-    /// Makes the record of the edges a landed record passed, which ends at the later of `end`
-    /// and the last edge.
-    fn relay(&mut self, end: Time) {
-        let Some(relay) = &mut self.relay else {
-            return;
-        };
-        if let Some(record) = relay.record(end) {
-            debug_assert!(
-                relay.due.back().is_none_or(|last| last.end < record.end),
-                "a relay's records end in order"
-            );
-            relay.seq += 1;
-            relay.due.push_back(record);
         }
     }
 
@@ -291,14 +377,15 @@ impl<D: PulseTarget> Pulse<D> {
         self.idle_at = at.as_ps().checked_add(D::IDLE.after).map(Time::from_ps);
     }
 
-    /// The line at `level` from `at`. `replay` is a level a record carried, and its call says so.
-    fn feed(&mut self, dev: &mut Hosting<D>, env: Env<'_>, level: bool, at: Time, replay: bool) {
+    /// The line at `level` from `at`. With `passes`, the device's output runs as records, and its
+    /// call says so.
+    fn feed(&mut self, dev: &mut Hosting<D>, env: Env<'_>, level: bool, at: Time, passes: bool) {
         let rest = D::IDLE.level;
         let call = |dev: &mut Hosting<D>, level: bool, width: u64| {
             let pulse =
                 |device: &mut D, cx: &mut orbe_model::Cx| device.pulse(cx, at, level, width);
-            if replay {
-                dev.replay(env, at, pulse);
+            if passes {
+                dev.passing(env, at, pulse);
             } else {
                 dev.call(env, at, pulse);
             }
@@ -329,7 +416,7 @@ impl<D: PulseTarget> Pulse<D> {
             }
             Line::Away { .. } | Line::Held | Line::Rest { .. } => {}
         }
-        if replay {
+        if passes {
             self.passed(dev);
         }
     }
@@ -348,6 +435,10 @@ impl<D: PulseTarget> Pulse<D> {
         until: Time,
     ) {
         self.restore(dev, start);
+        self.idle_at = self.paused.take().or(self.idle_at);
+        if let Some(idle_at) = self.idle_at.filter(|&idle_at| idle_at <= start) {
+            self.fire(dev, env, idle_at, false);
+        }
         if self.line == Line::Fresh {
             self.feed(dev, env, idle, start, true);
         }
@@ -357,26 +448,63 @@ impl<D: PulseTarget> Pulse<D> {
                 _ => self.line = Line::Away { since: start },
             }
         }
-        let until_ps = until.as_ps();
+        self.levels(dev, env, start, pulses, start, until);
+    }
+
+    /// The levels of a record that started at `start`, from `from` up to `until`.
+    fn levels(
+        &mut self,
+        dev: &mut Hosting<D>,
+        env: Env<'_>,
+        start: Time,
+        pulses: &[(bool, u64)],
+        from: Time,
+        until: Time,
+    ) {
+        let (from_ps, until_ps) = (from.as_ps(), until.as_ps());
         let mut t = start.as_ps();
         for &(level, ps) in pulses {
             if t > until_ps {
                 break;
             }
-            self.feed(dev, env, level, Time::from_ps(t), true);
-            t = t.saturating_add(ps);
-            if let Some(idle_at) = self.idle_at
-                && idle_at.as_ps() <= t.min(until_ps)
-            {
-                self.fire(dev, env, idle_at, false);
+            let next = t.saturating_add(ps);
+            if t >= from_ps || next > from_ps {
+                self.feed(dev, env, level, Time::from_ps(t.max(from_ps)), true);
+                if let Some(idle_at) = self.idle_at
+                    && idle_at.as_ps() <= next.min(until_ps)
+                {
+                    self.fire(dev, env, idle_at, false);
+                }
             }
+            t = next;
         }
     }
 
+    /// The part of a record sent from `read_to` to `until`, when part of it is read already or
+    /// went by before the supply rose. A line first read inside the record stands at the level
+    /// the record has there, not at the one its pin rests at.
+    fn resume(
+        &mut self,
+        dev: &mut Hosting<D>,
+        env: Env<'_>,
+        start: Time,
+        pulses: &[(bool, u64)],
+        until: Time,
+    ) {
+        self.idle_at = self.paused.take().or(self.idle_at);
+        if self.idle_at.is_none() && !matches!(self.line, Line::Away { .. }) {
+            self.line = Line::Fresh;
+        }
+        self.undo = None;
+        self.levels(dev, env, start, pulses, self.read_to, until);
+    }
+
     /// The line back at `idle`, the record's own idle level, at its end. A level a pulse began
-    /// keeps its start.
+    /// keeps its start. A relay's record may end where its output rises, so on a linked line that
+    /// level is a pulse of its own.
     fn rest(&mut self, dev: &mut Hosting<D>, env: Env<'_>, idle: bool, at: Time) {
-        let leaves = idle != D::IDLE.level && matches!(self.line, Line::Rest { .. });
+        let leaves =
+            !self.linked && idle != D::IDLE.level && matches!(self.line, Line::Rest { .. });
         self.feed(dev, env, idle, at, true);
         if leaves {
             self.line = Line::Held;
@@ -392,15 +520,12 @@ impl<D: PulseTarget> Pulse<D> {
         pulses: &[(bool, u64)],
         end: Time,
     ) {
-        if start < self.powered_since {
-            self.line = Line::Fresh;
-            self.idle_at = None;
-            self.undo = None;
-            return;
+        if start < self.read_to {
+            self.resume(dev, env, start, pulses, end);
+        } else {
+            self.walk(dev, env, start, idle, pulses, end);
         }
-        self.walk(dev, env, start, idle, pulses, end);
         self.rest(dev, env, idle, end);
-        self.relay(Time::from_ps(end.as_ps() + 1));
     }
 }
 
@@ -414,15 +539,10 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
     }
 
     fn due_at(&self) -> Option<Time> {
-        let relay = self
-            .relay
-            .as_ref()
-            .and_then(|relay| relay.due.front())
-            .map(|record| record.end);
         [
             self.idle_at,
             self.playing.as_ref().map(|playing| playing.next),
-            relay,
+            self.relay.as_ref().and_then(|relay| relay.due),
         ]
         .into_iter()
         .flatten()
@@ -431,17 +551,26 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
 
     fn take_due(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time) -> bool {
         self.play(at);
-        self.fire(dev, env, at, true);
-        let Some(relay) = &mut self.relay else {
-            return false;
-        };
-        let mut ended = false;
-        while relay.due.front().is_some_and(|record| record.end == at) {
-            let record = relay.due.pop_front().expect("a front record");
-            relay.sent.push(record);
-            ended = true;
+        let idles = self.idle_at == Some(at);
+        if !self.linked {
+            self.fire(dev, env, at, true);
         }
-        ended
+        let Some(relay) = &mut self.relay else {
+            return idles && self.linked;
+        };
+        let due = relay.due == Some(at);
+        if due {
+            relay.due = None;
+        }
+        due || (idles && (self.linked || relay.holds(at)))
+    }
+
+    fn idle_linked(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time) -> bool {
+        let idles = self.linked && self.idle_at == Some(at);
+        if idles {
+            self.fire(dev, env, at, true);
+        }
+        idles
     }
 
     fn input(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, levels: &[bool]) {
@@ -453,23 +582,30 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
                 self.powered = false;
                 self.line = Line::Fresh;
                 self.idle_at = None;
+                self.paused = None;
                 self.playing = None;
                 self.low = false;
                 dev.clear_latched();
                 if let Some(relay) = &mut self.relay {
-                    relay.edges.clear();
-                    relay.due.clear();
+                    relay.lose(at);
                 }
                 return;
             }
             if !self.powered {
                 self.powered = true;
-                self.powered_since = at;
+                self.read_to = at;
                 self.line = Line::Fresh;
                 self.idle_at = None;
             }
         }
-        self.feed(dev, env, levels[0], at, false);
+        let level = if self.linked { self.heard } else { levels[0] };
+        let carries = self.relay.as_ref().is_some_and(Relay::carries);
+        self.feed(dev, env, level, at, carries);
+        if let Some(relay) = &mut self.relay
+            && relay.edges.len() >= FULL
+        {
+            relay.due = Some(Time::from_ps(at.as_ps() + 1));
+        }
     }
 
     fn supply_released(&mut self, dev: &mut Hosting<D>) {
@@ -483,10 +619,6 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
         self.playing = None;
         self.low = false;
         dev.clear_latched();
-        if let Some(relay) = &mut self.relay {
-            relay.edges.clear();
-            relay.due.clear();
-        }
     }
 
     fn claim(&mut self, dev: &mut Hosting<D>, at: Time) {
@@ -521,72 +653,49 @@ impl<D: PulseTarget> Port<D> for Pulse<D> {
             !D::OPEN_DRAIN,
             "an open-drain line is read from its watch, not from records"
         );
-        if !self.powered {
-            return;
-        }
         for row in records {
             let RecordKind::Pulses { pulses, .. } = &row.record.kind else {
                 continue;
             };
             debug_assert_eq!(row.record.end, at);
+            self.heard = pulses.idle;
+            if !self.powered {
+                continue;
+            }
             self.land(dev, env, row.record.start, pulses.idle, &pulses.pulses, at);
         }
     }
 
-    fn cut_record(
-        &mut self,
-        dev: &mut Hosting<D>,
-        env: Env<'_>,
-        at: Time,
-        record: &Record,
-    ) -> Option<Record> {
-        if !self.powered {
-            return None;
-        }
+    fn cut_record(&mut self, dev: &mut Hosting<D>, env: Env<'_>, by: Time, record: &Record) {
         let RecordKind::Pulses { pulses, .. } = &record.kind else {
-            return None;
-        };
-        debug_assert!(record.start <= at && at < record.end);
-        if record.start < self.powered_since {
-            self.line = Line::Fresh;
-            self.idle_at = None;
-            self.undo = None;
-            return None;
-        }
-        self.walk(dev, env, record.start, pulses.idle, &pulses.pulses, at);
-        let end = Time::from_ps(at.as_ps() + 1);
-        let relay = self.relay.as_mut()?;
-        relay.record(end).filter(|passed| passed.start <= at)
-    }
-
-    fn records(&self) -> &[Record] {
-        self.relay.as_ref().map_or(&[], |relay| &relay.sent)
-    }
-
-    fn drain_records(&mut self, through: Time, sent: &mut dyn FnMut(Record)) {
-        let Some(relay) = &mut self.relay else {
             return;
         };
-        let ended = relay
-            .sent
-            .iter()
-            .take_while(|record| record.end <= through)
-            .count();
-        for record in relay.sent.drain(..ended) {
-            sent(record);
+        debug_assert!(by < record.end);
+        if !self.powered || by < record.start {
+            return;
         }
+        if record.start < self.read_to {
+            self.resume(dev, env, record.start, &pulses.pulses, by);
+        } else {
+            self.walk(dev, env, record.start, pulses.idle, &pulses.pulses, by);
+        }
+        self.read_to = by;
+        self.paused = self.idle_at.take();
     }
 
-    fn in_flight(&self, at: Time) -> Vec<Record> {
-        let Some(relay) = &self.relay else {
-            return Vec::new();
-        };
-        relay
-            .due
-            .iter()
-            .filter(|record| record.start <= at)
-            .inspect(|record| debug_assert!(record.end > at, "a record that ended was sent"))
-            .cloned()
-            .collect()
+    fn relay(&self) -> Option<&Relay> {
+        self.relay.as_ref()
+    }
+
+    fn relay_mut(&mut self) -> Option<&mut Relay> {
+        self.relay.as_mut()
+    }
+
+    fn link(&mut self) {
+        self.linked = true;
+    }
+
+    fn stands_at(&mut self, level: bool) {
+        self.heard = level;
     }
 }

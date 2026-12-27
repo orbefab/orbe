@@ -1025,6 +1025,7 @@ impl Session {
         let through = self.serial_through().max(self.delivered);
         self.delivered = through;
         self.serial.extend(self.actives.deliver(through));
+        self.judge_passed_highs();
         self.note_bang_gaps();
         let mut records = self.actives.records();
         self.gaps_noted = 0;
@@ -1419,10 +1420,11 @@ impl Session {
         crate::coverage::of(&self.circuit)
     }
 
-    /// The bus, `SPI` or `I2C`, that runs as records now on chip signal `signal`, an index in
+    /// The bus, `SPI`, `I2C` or `NeoPixel`, that runs as records now on chip signal `signal`, an index in
     /// [`Self::signals`]: an SPI bus's `SCK` or `MOSI` line, whose pins hold their level through
     /// each byte, a link of a MAX7219 chain on such a bus, whose `DOUT` moves once a record, or
-    /// an I2C bus's `SCL` or `SDA` line, which moves no edge. A bus runs so only while its
+    /// an I2C bus's `SCL` or `SDA` line, which moves no edge, or the line from one pixel to the
+    /// next, which never moves one. A bus runs so only while its
     /// hardware drives the pins, or, on a bus the firmware shifts bits out on by toggling two
     /// port pins, while its port drives both, so a wait for a level there has no edges to see.
     pub fn runs_as_records(&self, signal: usize) -> Option<&'static str> {
@@ -1436,6 +1438,9 @@ impl Session {
                     .contains(&net))
         {
             return Some("SPI");
+        }
+        if self.actives.links_pulses(&self.circuit, net) {
+            return Some("NeoPixel");
         }
         (actives.iter().zip(self.actives.cores()))
             .flat_map(|(chip, core)| crate::mcu::i2c_records::record_lines(chip, core))
@@ -1817,6 +1822,13 @@ impl Session {
         self.ended(accepted.at, accepted.row, end)
     }
 
+    /// Judges each high a pixel passed on as a record against its pin's rating.
+    fn judge_passed_highs(&mut self) {
+        for highs in self.actives.passed_highs() {
+            self.ratings.passed_highs(&highs);
+        }
+    }
+
     /// The run ends at `at`. A record still in flight there hands its receivers what it has
     /// sent, so the ended session and its folder show the line up to `at`. One on a line that
     /// would miss it ends a run that stopped with that fault instead.
@@ -1825,6 +1837,7 @@ impl Session {
             (Some(fault), End::Stop) => End::Fault(fault),
             (_, end) => end,
         };
+        self.judge_passed_highs();
         State::Ended { at, row, end }
     }
 
@@ -2168,6 +2181,9 @@ impl Session {
             &levels,
         );
         self.stats.stops += stopped;
+        for highs in self.actives.passed_highs() {
+            self.ratings.passed_highs(&highs);
+        }
         let switched_on_landing = circuit.switched_gates(&accepted.chips, &chips, &levels);
         if !switched_on_landing.is_empty() {
             self.actives
@@ -2411,8 +2427,14 @@ impl Session {
                 record.restarted(at, &restart_row);
             }
         }
-        self.actives
-            .input(circuit, at, &levels, &held.levels, &held.switched);
+        self.actives.input(
+            circuit,
+            at,
+            &held.iterate.solution,
+            &levels,
+            &held.levels,
+            &held.switched,
+        );
         // A restart that moved no store's slope keeps the segment and its step. A segment a
         // scheduled edge starts takes `EDGE_STEP`, up to its breakpoint 1 ns after the
         // edge. One a chip or a core starts takes what its stores allow, at least that.
