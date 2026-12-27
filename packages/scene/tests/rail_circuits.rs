@@ -1,5 +1,6 @@
-//! Random small circuits around a board whose I2C bus sits past its sensor's limit. Each tells the
-//! same as it is and on its edges, whether or not the engine lets its bus send whole bytes.
+//! Random small circuits around a board whose I2C bus sits past its sensor's limit, or holds two
+//! modules that pull it up to a rail each. Each tells the same as it is and on its edges, whether or
+//! not the engine lets its bus send whole bytes.
 //!
 //! `RAIL_CIRCUITS=500` runs that many.
 
@@ -7,7 +8,7 @@ use orbe_engine::netlist::parse_with;
 use serde_json::{Value, json};
 
 use crate::common::in_parallel;
-use crate::i2c_pull_ups::{armed, differ, keep_on_edges, module_json, told};
+use crate::i2c_pull_ups::{Told, armed, differ, keep_on_edges, module_json, told, two_buses_json};
 
 /// The first circuit. The 40 from here hold two that a looser rule let send whole bytes. One then
 /// lost both its warnings, and the other counted up to 5% too much time over.
@@ -48,6 +49,8 @@ fn value(value: f64, unit: &str) -> Value {
 /// Parts beside the board's, each under a name of its own.
 struct Beside {
     parts: Vec<Value>,
+    /// Picoseconds, when the sketch begins to use the bus.
+    from: u64,
 }
 
 impl Beside {
@@ -89,7 +92,7 @@ impl Beside {
     /// A button or a slide switch that moves while the sketch reads the sensor.
     fn switch(&mut self, random: &mut Random, a: &str, b: &str) {
         let [first, then] = random.one_of(&[["open", "closed"], ["closed", "open"]]);
-        let at = 66_150_000_000 + random.below(600_000_000) as u64;
+        let at = self.from + 50_000_000 + random.below(600_000_000) as u64;
         let rest = json!({ "on_resistance": value(0.1, "ohm"), "off_resistance": value(1e9, "ohm"),
             "initial": first, "bounce": null, "events": [{ "t_ps": at, "state": then }] });
         self.add("switch", json!({ "a": a, "b": b }), rest);
@@ -129,6 +132,15 @@ impl Beside {
                     self.resistor("b__3V3", line, ohms);
                 }
             }
+        }
+    }
+
+    /// Pull-ups of a maker's own, to either rail.
+    fn pull_ups(&mut self, random: &mut Random) {
+        let rail = random.one_of(&["b__3V3", "b__5V"]);
+        let ohms = random.value(2.2e3, 1e5);
+        for line in ["b__A4", "b__A5"] {
+            self.resistor(rail, line, ohms);
         }
     }
 
@@ -200,18 +212,120 @@ impl Beside {
     }
 }
 
+/// A board with its modules and its sketch.
+struct Base {
+    json: Value,
+    blobs: orbe_engine::blob::Blobs,
+    /// Its lines, and what an Uno's nets are called on it.
+    nets: &'static [[&'static str; 2]],
+    /// Picoseconds, when its sketch begins to use the bus, and how long a circuit runs from there.
+    from: u64,
+    lasts: u64,
+}
+
+/// What a DevKitC calls the nets a circuit names.
+const DEVKITC: &[[&str; 2]] = &[
+    ["b__A4", "b__GPIO8"],
+    ["b__A5", "b__GPIO9"],
+    ["b__D9", "b__GPIO4"],
+    ["b__D2", "b__GPIO5"],
+    ["b__A0", "b__GPIO6"],
+    ["b__D0", "b__GPIO7"],
+    ["b__RESET", "b__RST"],
+];
+
+impl Base {
+    /// An ATmega328P's board, whose sketches start at 66.1 ms, past its bootloader.
+    fn avr(board: &str, parts: &str, wires: &str, sketch: &str, lasts: u64) -> Base {
+        let (json, blobs) = module_json(board, parts, wires, sketch);
+        Base {
+            json,
+            blobs,
+            nets: &[],
+            from: 66_100_000_000,
+            lasts,
+        }
+    }
+
+    fn net(&self, net: &str) -> String {
+        let own = self.nets.iter().find(|[avr, _]| *avr == net);
+        own.map_or(net, |[_, own]| own).to_string()
+    }
+
+    /// The circuit with `beside` it.
+    fn with(&self, mut beside: Beside, vin: bool) -> Value {
+        let mut json = self.json.clone();
+        if vin {
+            let parts = json["parts"].as_array_mut().unwrap();
+            parts.retain(|part| part["name"] != "usb__host");
+        }
+        for part in &mut beside.parts {
+            for net in part["pins"].as_object_mut().unwrap().values_mut() {
+                *net = self.net(net.as_str().unwrap()).into();
+                let nets = json["nets"].as_array_mut().unwrap();
+                if !nets.contains(net) {
+                    nets.push(net.clone());
+                }
+            }
+        }
+        json["parts"].as_array_mut().unwrap().extend(beside.parts);
+        json["analysis"]["transient"]["stop_ps"] = (self.from + self.lasts).into();
+        json
+    }
+
+    /// How the circuit differs on its edges. `None` when it runs on them as it is, so there is
+    /// nothing to compare.
+    fn differs(&self, seed: u64, mut json: Value) -> Option<Option<String>> {
+        let netlist = parse_with(json.to_string().as_bytes(), &self.blobs)
+            .unwrap_or_else(|e| panic!("circuit {seed}: {e:?}"));
+        if !armed(&netlist) {
+            return None;
+        }
+        let beside: Vec<String> = (json["parts"].as_array().unwrap().iter())
+            .filter(|part| part["name"].as_str().unwrap().starts_with('x'))
+            .map(|part| part.to_string())
+            .collect();
+        let (found, _): (Told, _) = told(&json, &self.blobs);
+        let [sda, scl] = ["b__A4", "b__A5"].map(|line| self.net(line));
+        keep_on_edges(&mut json, [&sda, &scl]);
+        let (edges, records) = told(&json, &self.blobs);
+        assert!(!records);
+        let differs = differ(&found, &edges);
+        Some(differs.map(|by| format!("circuit {seed}, {by}\n  {}", beside.join("\n  "))))
+    }
+}
+
+/// How many circuits a test runs, `few` of them unless the environment says.
+fn count(few: u64) -> u64 {
+    std::env::var("RAIL_CIRCUITS").map_or(few, |n| n.parse().unwrap())
+}
+
+/// Fails when a circuit differs, or when too few send whole bytes to tell anything.
+fn assert_same(ran: Vec<Option<Option<String>>>) {
+    let count = ran.len();
+    let whole = ran.iter().flatten().count();
+    let wrong: Vec<String> = ran.into_iter().flatten().flatten().collect();
+    println!(
+        "{whole} of {count} circuits send whole bytes, {} differ",
+        wrong.len()
+    );
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    assert!(whole * 5 > count, "only {whole} circuits send whole bytes");
+}
+
 /// A Nano or an Uno that reads a sensor on its `3V3`, with up to three parts or groups of parts
 /// beside it.
-fn circuit(seed: u64, bases: &[(Value, orbe_engine::blob::Blobs)]) -> (Value, usize) {
+fn circuit(seed: u64, bases: &[Base]) -> (Value, usize) {
     let mut random = Random(seed);
     // Three Nanos to one Uno.
     let base = random.one_of(&[0, 0, 1, 1, 0, 1, 2, 2]);
-    let mut json = bases[base].0.clone();
-    let mut beside = Beside { parts: Vec::new() };
+    let mut beside = Beside {
+        parts: Vec::new(),
+        from: bases[base].from,
+    };
     // From `VIN` instead of the USB socket.
-    if base < 2 && random.below(4) == 0 {
-        let parts = json["parts"].as_array_mut().unwrap();
-        parts.retain(|part| part["name"] != "usb__host");
+    let vin = base < 2 && random.below(4) == 0;
+    if vin {
         let volts = random.value(6.0, 24.0);
         beside.source("b__VIN", "GND", volts, 1.7);
     }
@@ -221,23 +335,11 @@ fn circuit(seed: u64, bases: &[(Value, orbe_engine::blob::Blobs)]) -> (Value, us
     if random.below(2) == 0 {
         beside.other(&mut random);
     }
-    for part in &beside.parts {
-        for net in part["pins"].as_object().unwrap().values() {
-            let nets = json["nets"].as_array_mut().unwrap();
-            if !nets.contains(net) {
-                nets.push(net.clone());
-            }
-        }
-    }
-    json["parts"].as_array_mut().unwrap().extend(beside.parts);
-    // The sketch reads the sensor from 66.1 ms.
-    json["analysis"]["transient"]["stop_ps"] = 66_900_000_000u64.into();
-    (json, base)
+    (bases[base].with(beside, vin), base)
 }
 
 #[test]
 fn a_bus_past_a_limit_tells_the_same_as_on_its_edges_whatever_is_beside_it() {
-    let count = std::env::var("RAIL_CIRCUITS").map_or(40, |n| n.parse().unwrap());
     let load = r#", "load": { "type": "resistor-axial", "resistance": "30k" }"#;
     let bases = [
         ("nano", "gy-bmp280", "", ""),
@@ -252,38 +354,82 @@ fn a_bus_past_a_limit_tells_the_same_as_on_its_edges_whatever_is_beside_it() {
     .map(|(board, module, parts, wires)| {
         let parts = format!(r#""m": {{ "type": "{module}" }}{parts}"#);
         let wires = format!(r#"["b.3V3", "m.VCC"]{wires}"#);
-        module_json(board, &parts, &wires, "i2c_by_hand")
+        Base::avr(board, &parts, &wires, "i2c_by_hand", 800_000_000)
     });
-    let seeds: Vec<u64> = (FIRST..FIRST + count).collect();
-    // A circuit on its edges as it is has nothing to compare.
-    let ran = in_parallel(&seeds, |&seed| {
-        let (mut json, base) = circuit(seed, &bases);
-        let blobs = &bases[base].1;
-        let netlist = parse_with(json.to_string().as_bytes(), blobs)
-            .unwrap_or_else(|e| panic!("circuit {seed}: {e:?}"));
-        if !armed(&netlist) {
-            return None;
+    let seeds: Vec<u64> = (FIRST..FIRST + count(40)).collect();
+    assert_same(in_parallel(&seeds, |&seed| {
+        let (json, base) = circuit(seed, &bases);
+        bases[base].differs(seed, json)
+    }));
+}
+
+/// The first circuit of two modules.
+const FIRST_PAIR: u64 = 1;
+
+/// Two modules on one bus, a display and a sensor or two sensors, each with pull-ups to a rail of
+/// its own, on an Uno, a Nano and an ESP32-S3 DevKitC.
+#[test]
+fn two_modules_with_a_rail_each_tell_the_same_as_on_their_edges() {
+    let pairs = [
+        ("oled-ssd1306-128x64", "5V", "gy-521", "5V"),
+        ("oled-sh1106-128x64", "3V3", "gy-521", "3V3"),
+        ("oled-ssd1306-128x64", "5V", "gy-521", "3V3"),
+        ("oled-sh1106-128x64", "5V", "gy-bmp280", "3V3"),
+        ("gy-521", "3V3", "gy-bme280", "3V3"),
+        ("gy-521", "5V", "gy-bmp280", "3V3"),
+        ("lcd1602-i2c", "5V", "gy-521", "5V"),
+        ("lcd1602-i2c", "3V3", "gy-521", "3V3"),
+    ];
+    let boards = ["nano", "uno"];
+    let mut bases: Vec<Base> = (pairs.iter())
+        .flat_map(|pair| boards.map(|board| (board, pair)))
+        .map(|(board, (m, m_rail, n, n_rail))| {
+            let parts = format!(r#""m": {{ "type": "{m}" }}, "n": {{ "type": "{n}" }}"#);
+            let wires = format!(
+                r#"["b.{m_rail}", "m.VCC"], ["b.{n_rail}", "n.VCC"], ["b.GND", "n.GND"],
+                ["b.A5", "n.SCL"], ["b.A4", "n.SDA"]"#
+            );
+            Base::avr(
+                board,
+                &parts,
+                &wires,
+                "i2c_display_and_sensor",
+                1_400_000_000,
+            )
+        })
+        .collect();
+    // The sketch of these reads the GY-521 from 29 ms.
+    for beside in ["oled-ssd1306-128x64", "oled-sh1106-128x64", "gy-bme280"] {
+        let (json, blobs) = two_buses_json(
+            &[("fed", "gy-521"), ("m", beside)],
+            "b.GPIO9-fed.SCL b.GPIO8-fed.SDA b.3V3-fed.VCC b.GND-fed.GND \
+             b.GPIO9-m.SCL b.GPIO8-m.SDA b.3V3-m.VCC b.GND-m.GND",
+        );
+        bases.push(Base {
+            json,
+            blobs,
+            nets: DEVKITC,
+            from: 29_000_000_000,
+            lasts: 5_000_000_000,
+        });
+    }
+    let seeds: Vec<u64> = (FIRST_PAIR..FIRST_PAIR + count(40)).collect();
+    assert_same(in_parallel(&seeds, |&seed| {
+        let mut random = Random(seed);
+        let base = &bases[random.below(bases.len())];
+        let mut beside = Beside {
+            parts: Vec::new(),
+            from: base.from,
+        };
+        for _ in 0..random.below(3) {
+            match random.below(4) {
+                0 => beside.pull_ups(&mut random),
+                _ => beside.plain(&mut random),
+            }
         }
-        let beside: Vec<String> = (json["parts"].as_array().unwrap().iter())
-            .filter(|part| part["name"].as_str().unwrap().starts_with('x'))
-            .map(|part| part.to_string())
-            .collect();
-        let (found, _) = told(&json, blobs);
-        keep_on_edges(&mut json);
-        let (edges, records) = told(&json, blobs);
-        assert!(!records);
-        let differs = differ(&found, &edges);
-        Some(differs.map(|by| format!("circuit {seed}, {by}\n  {}", beside.join("\n  "))))
-    });
-    let whole = ran.iter().flatten().count();
-    let wrong: Vec<String> = ran.into_iter().flatten().flatten().collect();
-    println!(
-        "{whole} of {count} circuits send whole bytes, {} differ",
-        wrong.len()
-    );
-    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
-    assert!(
-        whole * 5 > seeds.len(),
-        "only {whole} circuits send whole bytes"
-    );
+        if random.below(3) == 0 {
+            beside.other(&mut random);
+        }
+        base.differs(seed, base.with(beside, false))
+    }));
 }
