@@ -4,7 +4,8 @@
 // FSYNC grounded, and VLOGIC on 3.3 V. The catalog's LP2985-33 has that LDO's pinout and
 // stands in for it. The schematic's capacitors are 4.7 uF on VCC, 10 uF and 100 nF on 3.3 V,
 // 100 nF on VDD and 10 nF on VLOGIC. They are drawn and left unwired. Its 100 nF on REGOUT and
-// 2.2 nF on CPOUT sit on pins the engine does not model and are left out. Pin order is the board's
+// 2.2 nF on CPOUT sit on pins the engine does not model, so they are no part here and the
+// board's model draws them. Pin order is the board's
 // top silkscreen. The 21 x 16 mm outline is the ProtoSupplies listing. Part positions follow its
 // photos of the board.
 {
