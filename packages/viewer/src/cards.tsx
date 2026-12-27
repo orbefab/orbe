@@ -519,7 +519,7 @@ interface Diagnostic {
   readonly message?: string;
 }
 
-/** The session's diagnostics, as `orbe snapshot` lists them, read again when the count changes
+/** The session's diagnostics, as `orbe get` lists them, read again when the count changes
  * or a new scene opens. */
 export function WarningsBody({ source }: { source: SessionSource }) {
   const frame = useLatest(source);
@@ -536,7 +536,7 @@ export function WarningsBody({ source }: { source: SessionSource }) {
       current = false;
     };
   }, [count, scenes, source]);
-  if (list === null) return <p className="m-0 px-3.5 pb-3.5 text-sm leading-snug text-orbe-muted">Reading `orbe snapshot`…</p>;
+  if (list === null) return <p className="m-0 px-3.5 pb-3.5 text-sm leading-snug text-orbe-muted">Reading `orbe get`…</p>;
   if (list.length === 0) return <p className="m-0 px-3.5 pb-3.5 text-sm leading-snug text-orbe-muted">No warnings. A rating exceeded or a pin shorted lists here.</p>;
   return (
     <ul className="m-0 flex list-none flex-col gap-1.5 px-2 pb-2 text-sm leading-snug" data-testid="warnings">

@@ -127,9 +127,10 @@ fn a_test_reads_each_part_that_lights_shows_moves_or_sounds() {
 /// Each light on a catalog board or module that says it has power or repeats a pin, so no test
 /// has to read it. A light that is what its module is for belongs in [`SHOWN`], and
 /// `find_outputs` in `src/live/exercise.rs` has to tell it apart first.
-const MODULE_LIGHTS: [&str; 4] = [
+const MODULE_LIGHTS: [&str; 5] = [
     "gy-521: x.led",
     "nano-board: x.led_l x.led_pwr",
+    "pro-mini-board: x.led_13 x.led_pwr",
     "relay-module-1ch: x.led",
     "uno-board: x.led_l x.led_on",
 ];
@@ -201,7 +202,8 @@ fn a_part_with_no_model_only_joins_wires_or_is_never_quiet() {
         let other = json!({ "type": "resistor-axial", "resistance": "1k" });
         let wires = json!([[format!("x.{pin}"), "r.a"]]);
         let (dir, files) = scene_of(&id, &part, &[("r", other)], &wires);
-        let (Ok(found) | Err(found)) = orbe_scene::lint(&files, &dir.join("scene.jsonc"));
+        let (Ok(found) | Err(found)) =
+            orbe_scene::check(&files, &dir.join("scene.jsonc")).map(|found| found.warnings);
         let named = [Code::NotSimulated, Code::Lint(Lint::NoModel)];
         assert!(
             found.iter().any(|d| named.contains(&d.code)),
@@ -214,12 +216,14 @@ fn a_part_with_no_model_only_joins_wires_or_is_never_quiet() {
 }
 
 /// Boards, sockets, headers and terminals.
-const JOINS: [&str; 19] = [
+const JOINS: [&str; 21] = [
     "breadboard-400",
     "breadboard-830",
     "dip-socket-28",
+    "pin-header-1x12",
     "pin-header-1x15",
     "pin-header-1x16",
+    "pin-header-1x2",
     "pin-header-1x22",
     "pin-header-1x3",
     "pin-header-1x4",

@@ -18,24 +18,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// A board fixture: its `key: value` header and the UART text after `---`.
-pub struct Fixture {
-    pub body: String,
-}
-
-impl Fixture {
-    pub fn read(name: &str) -> Fixture {
-        let text = String::from_utf8(read_fixture(name)).unwrap();
-        let (head, body) = text.split_once("---\n").expect("fixture has a --- line");
-        for line in head.lines() {
-            line.split_once(": ").expect("header line is key: value");
-        }
-        Fixture {
-            body: body.to_string(),
-        }
-    }
-}
-
 pub fn bytes_of(hex: &str) -> Vec<u8> {
     (0..hex.len())
         .step_by(2)

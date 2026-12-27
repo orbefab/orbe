@@ -53,6 +53,20 @@ fn nano(usb: bool, parts: &str, wires: &str) -> TempDir {
     dir
 }
 
+/// The build of [`nano`] with an Uno in the Nano's place.
+fn uno(usb: bool, parts: &str, wires: &str) -> TempDir {
+    let dir = nano(usb, parts, wires);
+    for file in ["scene.jsonc", "tests/a.test"] {
+        let path = dir.path().join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        let text = text
+            .replace("cable-mini-b", "cable-b")
+            .replace("nano", "uno");
+        fs::write(&path, text).unwrap();
+    }
+    dir
+}
+
 /// Each problem `orbe test` lists, by its code and message.
 fn problems(dir: &TempDir) -> Vec<String> {
     let run = orbe(dir.path(), &["test"]);
@@ -189,6 +203,17 @@ fn a_missing_supply_or_ground_wire_is_a_problem() {
     assert!(found.iter().any(|line| line == want), "{found:?}");
 }
 
+/// A module on its two signal wires alone gets its missing wires named, also as the sketch calls it.
+#[test]
+fn a_module_on_its_signal_wires_alone_misses_its_power() {
+    let vcc = r##"["bb.b12", "bb.b27", { "color": "#d12b2b" }],"##;
+    let gnd = r##"["bb.b14", "bb.b26", { "color": "#161616" }],"##;
+    let dir = block("nano-mpu6050", &[(vcc, ""), (gnd, "")]);
+    fs::write(dir.path().join("tests/a.test"), CLEAN.replace("20ms", "1s")).unwrap();
+    let want = ["GND", "VCC"].map(|pin| format!("scene.unconnected: `imu` has no wire on {pin}"));
+    assert_eq!(problems(&dir), want);
+}
+
 /// The parts of a rail that nothing joins to a source, not even a signal, are problems too.
 #[test]
 fn a_rail_with_no_source_at_all_is_a_problem() {
@@ -206,21 +231,85 @@ fn a_rail_with_no_source_at_all_is_a_problem() {
     );
 }
 
-/// What orbe reads from the wiring alone may be wrong, so it fails no test. `orbe lint` warns,
-/// `orbe check` does not, and the verdict states it.
+/// Modules on a supply wire that nothing feeds are no supply to each other. Each says so before
+/// anything else, however many there are, and whatever else is on the wire.
+#[test]
+fn modules_whose_joined_supply_nothing_feeds_are_a_problem() {
+    let bus = |module: &str| {
+        format!(
+            r#"["nano.A4", "{module}.SDA"], ["nano.A5", "{module}.SCL"], ["nano.GND", "{module}.GND"]"#
+        )
+    };
+    let two = r#", "m": { "type": "oled-ssd1306-128x64" }, "n": { "type": "gy-521" }"#;
+    let joined = format!(r#"{}, {}, ["m.VCC", "n.VCC"]"#, bus("m"), bus("n"));
+    let on = |parts: &str, wires: &str| {
+        nano(
+            true,
+            &format!("{two}{parts}"),
+            &format!("{joined}, {wires}"),
+        )
+    };
+    let button = nano(
+        true,
+        &format!(r#"{two}, "k": {{ "type": "tactile-switch-6mm" }}"#),
+        &format!(
+            r#"{}, {}, ["m.VCC", "k.a"], ["k.b", "n.VCC"]"#,
+            bus("m"),
+            bus("n")
+        ),
+    );
+    let relay = block(
+        "nano-relay-led",
+        &[(r##"["bb.W20", "bb.Y20", { "color": "#d12b2b" }],"##, "")],
+    );
+    let cases = [
+        (nano(true, two, &joined), &["m.VCC", "n.VCC"][..]),
+        (uno(true, two, &joined), &["m.VCC", "n.VCC"]),
+        (
+            on(
+                r#", "o": { "type": "gy-bmp280" }"#,
+                &format!(r#"{}, ["n.VCC", "o.VCC"]"#, bus("o")),
+            ),
+            &["m.VCC", "n.VCC", "o.VCC"],
+        ),
+        (
+            on(
+                r#", "u": { "type": "tmp36" }"#,
+                r#"["u.VS", "m.VCC"], ["u.GND", "nano.GND"], ["u.VOUT", "nano.A0"]"#,
+            ),
+            &["m.VCC", "n.VCC", "u.VS"],
+        ),
+        (
+            on(
+                r#", "c": { "type": "capacitor-electrolytic-radial", "capacitance": "10u" }"#,
+                r#"["c.pos", "m.VCC"], ["c.neg", "nano.GND"]"#,
+            ),
+            &["m.VCC", "n.VCC"],
+        ),
+        (button, &["m.VCC", "n.VCC"]),
+        (relay, &["relay.VCC"]),
+    ];
+    for (dir, pins) in cases {
+        let found = problems(&dir);
+        for (line, pin) in found.iter().zip(pins) {
+            let want =
+                format!("scene.unconnected: `{pin}` is wired, and no supply reaches that wire");
+            assert_eq!(*line, want, "{found:#?}");
+        }
+        assert!(found.len() >= pins.len(), "{found:#?}");
+    }
+    // One wire from 5V, and nothing is missing.
+    let fed = on("", r#"["nano.5V", "m.VCC"]"#);
+    assert!(problems(&fed).is_empty());
+}
+
+/// What orbe reads from the wiring alone may be wrong, so it fails no test. `orbe check` warns
+/// and counts no build problem, and the verdict states it.
 #[test]
 fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
     let bmp = r#", "u": { "type": "gy-bmp280" }"#;
     let i2c = r#"["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#;
     let cases = [
-        // The rail both modules share has no wire to the board.
-        (
-            block(
-                "nano-relay-led",
-                &[(r##"["bb.W20", "bb.Y20", { "color": "#d12b2b" }],"##, "")],
-            ),
-            "orbe finds no supply within 1 kohm of `relay.VCC`",
-        ),
         // The pull-up from the sensors' supply to their data line feeds nothing.
         (
             block(
@@ -243,14 +332,6 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
                 &[(r##"["bat.neg", "bb.Z29", { "color": "#161616" }],"##, "")],
             ),
             "`bat` has no wire on neg",
-        ),
-        // The board on USB and the motor on its battery share a gate and no ground.
-        (
-            block(
-                "nano-dc-motor-mosfet",
-                &[(r##"["bb.j12", "bb.Z13", { "color": "#161616" }],"##, "")],
-            ),
-            "`nano.D9` is wired to a circuit that `bat` powers, and orbe finds no wire that joins their grounds",
         ),
         (
             block(
@@ -283,15 +364,6 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
             ),
             "orbe finds no supply within 1 kohm of `u.VCC`",
         ),
-        // A pin on the plus lead of a second supply, whose minus lead reaches no ground of its own.
-        (
-            nano(
-                true,
-                r#", "bat": { "type": "barrel-jack-dc21", "voltage": 5 }, "r": { "type": "resistor-axial", "resistance": "330" }, "led": { "type": "led-5mm" }"#,
-                r#"["nano.D2", "r.a"], ["r.b", "led.anode"], ["led.cathode", "bat.sleeve"], ["bat.center", "r.a"]"#,
-            ),
-            "`nano.D2` is wired to a circuit that `bat` powers, and orbe finds no wire that joins their grounds",
-        ),
         // The scene's ground names the loose lead, which is no wire.
         (
             bench(
@@ -320,15 +392,37 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
             run.stdout
         );
         assert!(!run.stdout.contains("scene.unconnected"), "{}", run.stdout);
-        let lint = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
         assert!(
             lint.stdout
                 .contains(&format!("warning[scene.unconnected]: {want}\n")),
             "{want}: {}",
             lint.stdout
         );
-        let check = orbe(dir.path(), &["check", "scene.jsonc"]);
-        assert!(!check.stdout.contains("scene.unconnected"), "{want}");
+        let count = "\nno build problem before a run; ";
+        assert!(lint.stdout.contains(count), "{want}: {}", lint.stdout);
+    }
+}
+
+/// The board on USB and the motor on its battery share a gate and no ground, so the motor never
+/// turns, and a test that does not look at it fails too.
+#[test]
+fn a_gate_wire_with_no_ground_wire_is_a_problem() {
+    let ground = r##"["bb.j12", "bb.Z13", { "color": "#161616" }],"##;
+    let dir = block("nano-dc-motor-mosfet", &[(ground, "")]);
+    // Then a pin on the plus lead of a second supply, whose minus lead reaches no ground of its own.
+    let plus = nano(
+        true,
+        r#", "bat": { "type": "barrel-jack-dc21", "voltage": 5 }, "r": { "type": "resistor-axial", "resistance": "330" }, "led": { "type": "led-5mm" }"#,
+        r#"["nano.D2", "r.a"], ["r.b", "led.anode"], ["led.cathode", "bat.sleeve"], ["bat.center", "r.a"]"#,
+    );
+    for (dir, pin) in [(dir, "nano.D9"), (plus, "nano.D2")] {
+        assert_eq!(
+            problems(&dir)[0],
+            format!(
+                "scene.unconnected: `{pin}` goes to a circuit that `bat` powers, and no wire joins their grounds, so the signal cannot arrive"
+            )
+        );
     }
 }
 
@@ -340,6 +434,18 @@ fn a_missing_wire_leads_the_problems_it_causes() {
     let found = problems(&dir);
     assert!(found.len() > 5, "{found:#?}");
     assert_eq!(found[0], "scene.unconnected: `ring` has no wire on GND");
+}
+
+/// An OLED with no supply holds an ESP32-S3's I2C bus low. The driver's bus clear runs, and the
+/// sketch goes on past its I2C errors to the end of the test.
+#[test]
+fn a_sketch_runs_on_when_its_i2c_module_has_no_supply() {
+    let supply = r##"["bb.j2", "bb.h29", { "color": "#d12b2b" }],"##;
+    let dir = block("devkitc-oled-sh1106", &[(supply, "")]);
+    let test = "open\nstep 300ms\nexpect @board.3V3 > 3V\n";
+    fs::write(dir.path().join("tests/a.test"), test).unwrap();
+    let found = problems(&dir);
+    assert_eq!(found[0], "scene.unconnected: `oled` has no wire on VCC");
 }
 
 /// A BMP280 with its core and its I/O supply on one 5 V rail is over its limit once.
@@ -379,17 +485,149 @@ fn a_hint_never_joins_two_supplies() {
             r#"hint: take `u.GND` off the supply it is on, and wire it, as ["u.GND", "<part>.GND"]"#,
         ),
     ] {
-        let lint = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
         assert!(lint.stdout.contains(hint), "{hint}: {}", lint.stdout);
     }
 }
 
-/// The missing ground stops the engine at the start, and the test still names it, first.
+/// An HC-SR04 fed from the Nano's 5 V through `feed`, its parts and wires, on the ultrasonic
+/// Block's firmware, with `test` as its test.
+fn ultrasonic(feed: (&str, &str), test: &str) -> TempDir {
+    let (parts, wires) = feed;
+    let dir = nano(
+        true,
+        &format!(r#", "us": {{ "type": "hc-sr04" }}{parts}"#),
+        &format!(
+            r#"["nano.D9", "us.TRIG"], ["nano.D10", "us.ECHO"], ["nano.D10", "r.a"], ["r.b", "nano.GND"], ["us.GND", "nano.GND"], {wires}"#
+        ),
+    );
+    let hex = common::repo().join("blocks/nano-ultrasonic/build/ultrasonic.ino.hex");
+    fs::copy(hex, dir.path().join("build/button.ino.hex")).unwrap();
+    fs::write(dir.path().join("tests/a.test"), test).unwrap();
+    dir
+}
+
+const PULL_DOWN: &str = r#", "r": { "type": "resistor-axial", "resistance": "100k" }"#;
+
+/// An open button leaks enough to lift a module that draws nothing, and not enough to run it. The
+/// module is off until the press, measures while it is held, and is off again after it.
+#[test]
+fn a_module_behind_an_open_button_starts_on_the_press() {
+    let dir = ultrasonic(
+        (
+            &format!(r#"{PULL_DOWN}, "k": {{ "type": "tactile-switch-6mm" }}"#),
+            r#"["nano.5V", "k.a"], ["k.b", "us.VCC"]"#,
+        ),
+        "open\nstep 300ms\nexpect @us.VCC < 0.1V\nexpect serial contains \"Out of range\"\npress @k\nstep 600ms\nexpect @us.VCC > 4.5V\nexpect serial contains \"Distance: 99\"\nrelease @k\nstep 300ms\nexpect @us.VCC < 0.1V\nexpect no diagnostics\n",
+    );
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
+/// A module that starts on its own supply keeps no load on it while off. So the edge of a P
+/// transistor that switches it never pulls its supply under ground, and a diode in the feed drops
+/// nothing before the module starts.
+#[test]
+fn a_module_behind_a_transistor_or_a_diode_starts_as_it_did() {
+    let switched = "open\nstep 300ms\npress @k\nstep 600ms\nexpect serial contains \"Distance: 99\"\nrelease @k\nstep 300ms\n";
+    let high_side = |transistor: &str, [from, gate, to]: [&str; 3]| {
+        (
+            format!(
+                r#"{PULL_DOWN}, "q": {{ "type": "{transistor}" }}, "k": {{ "type": "tactile-switch-6mm" }}, "rg": {{ "type": "resistor-axial", "resistance": "1k" }}, "up": {{ "type": "resistor-axial", "resistance": "10k" }}"#
+            ),
+            format!(
+                r#"["nano.5V", "q.{from}"], ["q.{to}", "us.VCC"], ["nano.5V", "up.a"], ["up.b", "q.{gate}"], ["q.{gate}", "rg.a"], ["rg.b", "k.a"], ["k.b", "nano.GND"]"#
+            ),
+        )
+    };
+    for (transistor, pins) in [
+        ("pnp-2n3906-to92", ["emitter", "base", "collector"]),
+        ("pmos-fdn340p-sot23", ["S", "G", "D"]),
+    ] {
+        let (parts, wires) = high_side(transistor, pins);
+        let run = orbe(ultrasonic((&parts, &wires), switched).path(), &["test"]);
+        assert_eq!(run.code, 0, "{transistor}: {}{}", run.stdout, run.stderr);
+        assert!(!run.stdout.contains("supply_reversed"), "{}", run.stdout);
+    }
+    let diode = (
+        &*format!(r#"{PULL_DOWN}, "d": {{ "type": "diode-1n4007" }}"#),
+        r#"["nano.5V", "d.anode"], ["d.cathode", "us.VCC"]"#,
+    );
+    let measures = "open\nstep 300ms\nexpect serial contains \"Distance: 99\"\n";
+    let run = orbe(ultrasonic(diode, measures).path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
+/// Each switch-off dips a module's supply under its ground for a moment, and a signal pin with a
+/// pull-up to that supply goes with it. A module switched often is as sound as one switched once.
+#[test]
+fn a_module_switched_often_is_quiet() {
+    for (transistor, [from, gate, to]) in [
+        ("pnp-2n3906-to92", ["emitter", "base", "collector"]),
+        ("pmos-irf9540n-to220", ["source", "gate", "drain"]),
+    ] {
+        let dir = bench(
+            &r#""v1": { "type": "./supply", "voltage": 5 }, "u": { "type": "ds18b20" }, "pull": { "type": "resistor-axial", "resistance": "4.7k" }, "q": { "type": "{transistor}" }, "k": { "type": "tactile-switch-6mm" }, "rg": { "type": "resistor-axial", "resistance": "1k" }, "up": { "type": "resistor-axial", "resistance": "10k" }"#
+                .replace("{transistor}", transistor),
+            &format!(
+                r#"["v1.pos", "q.{from}"], ["q.{to}", "u.VDD"], ["v1.neg", "u.GND"], ["u.VDD", "pull.a"], ["pull.b", "u.DQ"], ["v1.pos", "up.a"], ["up.b", "q.{gate}"], ["q.{gate}", "rg.a"], ["rg.b", "k.a"], ["k.b", "v1.neg"]"#
+            ),
+            "v1.neg",
+            &[],
+        );
+        for times in [1, 2, 3, 20] {
+            let presses = "press @k\nstep 10ms\nrelease @k\nstep 10ms\n".repeat(times);
+            let test = format!("open\nstep 10ms\n{presses}expect @v1.neg < 1V\n");
+            fs::write(dir.path().join("tests/a.test"), test).unwrap();
+            assert_eq!(problems(&dir), [""; 0], "{transistor}, {times} times");
+        }
+    }
+}
+
+/// A transistor that switches a sensor's ground dips its supply too. The leakage of the
+/// microcontroller on the signal pin holds that pin a millivolt past the supply, which is no fault.
+#[test]
+fn a_switched_ground_is_quiet_with_its_signals_on_a_microcontroller() {
+    for (module, wires) in [
+        (
+            r#""u": { "type": "ds18b20" }, "pull": { "type": "resistor-axial", "resistance": "4.7k" }"#,
+            r#"["nano.5V", "u.VDD"], ["u.VDD", "pull.a"], ["pull.b", "u.DQ"], ["u.DQ", "nano.D4"]"#,
+        ),
+        (
+            r#""u": { "type": "lcd1602-i2c" }"#,
+            r#"["nano.5V", "u.VCC"], ["u.SDA", "nano.A4"], ["u.SCL", "nano.A5"]"#,
+        ),
+    ] {
+        for (transistor, [from, gate, to]) in [
+            ("npn-2n2222-to92", ["emitter", "base", "collector"]),
+            ("nmos-irlz44n-to220", ["source", "gate", "drain"]),
+        ] {
+            let dir = nano(
+                true,
+                &format!(
+                    r#", {module}, "q": {{ "type": "{transistor}" }}, "k": {{ "type": "tactile-switch-6mm" }}, "rg": {{ "type": "resistor-axial", "resistance": "1k" }}, "down": {{ "type": "resistor-axial", "resistance": "10k" }}"#
+                ),
+                &format!(
+                    r#"{wires}, ["u.GND", "q.{to}"], ["q.{from}", "nano.GND"], ["nano.GND", "down.a"], ["down.b", "q.{gate}"], ["q.{gate}", "rg.a"], ["rg.b", "k.a"], ["k.b", "nano.5V"]"#
+                ),
+            );
+            let presses = "press @k\nstep 10ms\nrelease @k\nstep 10ms\n".repeat(2);
+            let test = format!("open\nstep 10ms\n{presses}expect @nano.GND < 1V\n");
+            fs::write(dir.path().join("tests/a.test"), test).unwrap();
+            assert_eq!(problems(&dir), [""; 0], "{transistor}: {module}");
+        }
+    }
+}
+
+/// A relay whose closed contact feeds its own coil stops the engine at the start, and the test
+/// still names the wire a sensor lacks, first.
 #[test]
 fn a_run_that_cannot_start_names_the_wire_left_out() {
-    let dir = block(
-        "nano-ultrasonic",
-        &[(r##"["bb.j27", "bb.Z27", { "color": "#161616" }],"##, "")],
+    let dir = bench(
+        r#""v1": { "type": "./supply", "voltage": 5 }, "k": { "type": "relay-srd-05vdc-sl-c" }, "us": { "type": "hc-sr04" }"#,
+        r#"["v1.pos", "k.COM"], ["k.NC", "k.coil_a"], ["k.coil_b", "v1.neg"], ["v1.pos", "us.VCC"]"#,
+        "v1.neg",
+        &[],
     );
     let run = orbe(dir.path(), &["test"]);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
@@ -475,9 +713,10 @@ fn a_reversed_supply_hides_no_fault_it_did_not_cause() {
     }
 }
 
-/// Every warning names the module's own pin the maker swapped, once, and no signal pin.
+/// The reversal names the module's own pin the maker swapped, once, and no warning names a signal
+/// pin. The module's own diode then loads the supply, so what feeds it may be named as overloaded.
 #[test]
-fn a_reversed_module_is_one_problem_on_the_pin_the_maker_wired() {
+fn a_reversed_module_is_named_once_on_the_pin_the_maker_wired() {
     let on = |ty: &str, wires: &str| nano(true, &format!(r#", "u": {{ "type": "{ty}" }}"#), wires);
     let i2c = r#"["nano.5V", "u.GND"], ["nano.GND", "u.VCC"], ["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#;
     let pixels = r#"["nano.5V", "u.GND"], ["nano.GND", "u.5V"], ["nano.D6", "u.DIN"]"#;
@@ -490,21 +729,208 @@ fn a_reversed_module_is_one_problem_on_the_pin_the_maker_wired() {
         (on("lcd1602-i2c", i2c), "u.VCC"),
         (on("neopixel-ring-16", pixels), "u.5V"),
         (on("neopixel-stick-8", pixels), "u.5V"),
-        (
-            nano(
-                true,
-                r#", "bat": { "type": "barrel-jack-dc21", "voltage": 9 }"#,
-                r#"["bat.center", "nano.GND"], ["bat.sleeve", "nano.VIN"]"#,
+    ] {
+        let found = problems(&dir);
+        let (overloads, reversed): (Vec<_>, Vec<_>) = found
+            .iter()
+            .partition(|p| p.starts_with("rating.current: ") || p.starts_with("rating.power: "));
+        assert_eq!(reversed.len(), 1, "{pin}: {found:?}");
+        assert!(
+            reversed[0].starts_with(&format!("rating.supply_reversed: {pin} supply is reversed")),
+            "{pin}: {found:?}"
+        );
+        assert!(
+            overloads.iter().all(|p| !p.contains(": u.")),
+            "{pin}: {found:?}"
+        );
+    }
+}
+
+/// A module wired backwards overloads what feeds it. `open`, the `FAIL` list and the verdict each
+/// name the reversal first, as the cause, and the overloads after it.
+#[test]
+fn a_reversed_module_leads_the_overloads_it_causes() {
+    let oled = r#", "u": { "type": "oled-ssd1306-128x64" }"#;
+    let swapped = |board: &str| {
+        format!(
+            r#"["{board}.5V", "u.GND"], ["{board}.GND", "u.VCC"], ["{board}.A4", "u.SDA"], ["{board}.A5", "u.SCL"]"#
+        )
+    };
+    let led = r#""led1": { "type": "led-5mm" },"#;
+    let uno = block(
+        "uno-button-led",
+        &[
+            (led, &format!("{led} {},", &oled[2..])),
+            (
+                r#""wires": ["#,
+                &format!(r#""wires": [{},"#, swapped("uno")),
             ),
-            "nano.VIN",
+        ],
+    );
+    let s3 = |supply: &str| {
+        block(
+            "devkitc-oled-sh1106",
+            &[
+                (
+                    r#"["bb.j2", "bb.h29","#,
+                    &format!(r#"["{supply}", "bb.h30","#),
+                ),
+                (r#"["bb.j1", "bb.h30","#, r#"["bb.j1", "bb.h29","#),
+            ],
+        )
+    };
+    for (dir, board, pin) in [
+        (nano(true, oled, &swapped("nano")), "nano", "u.VCC"),
+        (uno, "uno", "u.VCC"),
+        (s3("board.5V"), "board", "oled.VCC"),
+        (s3("board.3V3"), "board", "oled.VCC"),
+    ] {
+        let test = format!("open\nstep 20ms\nexpect @{board}.GND < 1V\n");
+        fs::write(dir.path().join("tests/a.test"), test).unwrap();
+        let run = orbe(dir.path(), &["test", "-v"]);
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        let after = |start: &str, line: &str| -> Vec<String> {
+            (run.stdout
+                .lines()
+                .skip_while(|text| !text.starts_with(start)))
+            .skip(1)
+            .take_while(|text| text.starts_with("  "))
+            .filter_map(|text| text.trim().strip_prefix(line))
+            .map(|text| text.trim().to_string())
+            .collect()
+        };
+        for list in [
+            after("tests/a.test:1> open", "warning["),
+            after("FAIL tests/a.test", "warning["),
+            after("Build scene.jsonc", "problem      warning["),
+        ] {
+            let want = format!("rating.supply_reversed] {pin} supply is reversed");
+            assert!(list[0].starts_with(&want), "{board}: {}", run.stdout);
+            let overload = list[1..].iter().any(|l| l.starts_with("rating.current] "));
+            assert!(overload, "{board}: {}", run.stdout);
+        }
+    }
+}
+
+/// `orbe get` lists a reversed module before the overloads it causes, as `open` does.
+#[cfg(target_os = "linux")]
+#[test]
+fn get_names_a_reversed_module_before_the_overloads_it_causes() {
+    let dir = nano(
+        true,
+        r#", "u": { "type": "oled-ssd1306-128x64" }"#,
+        r#"["nano.5V", "u.GND"], ["nano.GND", "u.VCC"], ["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#,
+    );
+    let runtime = crate::harness::Runtime::new();
+    runtime.orbe(dir.path(), &["open"]).ok();
+    runtime.orbe(dir.path(), &["step", "20ms"]).ok();
+    let got = runtime.orbe(dir.path(), &["get", "--json"]).ok().json();
+    let listed: Vec<&str> = (got["data"]["diagnostics"].as_array().unwrap().iter())
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed[0], "rating.supply_reversed", "{listed:?}");
+    assert!(listed.contains(&"rating.current"), "{listed:?}");
+}
+
+/// With the board on USB too, the battery's own pin leads the verdict.
+#[test]
+fn a_battery_wired_backwards_is_named_first() {
+    let dir = nano(
+        true,
+        r#", "bat": { "type": "battery-9v" }"#,
+        r#"["bat.neg", "nano.VIN"], ["bat.pos", "nano.GND"]"#,
+    );
+    let found = problems(&dir);
+    let want = "rating.supply_reversed: nano.VIN ";
+    assert!(found[0].starts_with(want), "{found:#?}");
+}
+
+/// A USB port holds 1 A and lets its 5 V sag, and the verdict says what to do.
+#[test]
+fn an_overloaded_usb_port_says_how_to_feed_the_load() {
+    let dir = nano(
+        true,
+        r#", "r": { "type": "resistor-axial", "resistance": "2.2" }"#,
+        r#"["nano.5V", "r.a"], ["r.b", "nano.GND"]"#,
+    );
+    let found = problems(&dir);
+    let port = (found.iter())
+        .find(|line| line.starts_with("rating.current: usb.host.i peaks at 1 A, over its 500 mA"))
+        .unwrap_or_else(|| panic!("{found:#?}"));
+    let advice = "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds";
+    assert!(port.ends_with(advice), "{port}");
+}
+
+/// At 650 mA the port still holds its voltage. 9 V on an Uno's 5V pushes current back into it.
+#[test]
+fn a_usb_port_says_what_the_current_over_its_rating_does() {
+    let load = nano(
+        true,
+        r#", "r": { "type": "resistor-axial", "resistance": "7.5" }"#,
+        r#"["nano.5V", "r.a"], ["r.b", "nano.GND"]"#,
+    );
+    let jack = uno(
+        true,
+        r#", "jack": { "type": "barrel-jack-dc21", "voltage": 9 }"#,
+        r#"["jack.center", "nano.5V"], ["jack.sleeve", "nano.GND"]"#,
+    );
+    for (dir, advice) in [
+        (
+            load,
+            "; this port still holds its voltage, but others may switch off",
+        ),
+        (
+            jack,
+            "; another supply pushes this current back into the port. Use one supply at a time",
         ),
     ] {
         let found = problems(&dir);
-        assert_eq!(found.len(), 1, "{pin}: {found:?}");
-        assert!(
-            found[0].starts_with(&format!("rating.supply_reversed: {pin} supply is reversed")),
-            "{pin}: {found:?}"
+        let port = (found.iter())
+            .find(|line| line.starts_with("rating.current: usb.host.i"))
+            .unwrap_or_else(|| panic!("{found:#?}"));
+        assert!(port.ends_with(advice), "{port}");
+    }
+}
+
+/// A supply on an Uno's 3V3 with nothing on its 5V puts the 3.3 V regulator's output over its
+/// input, past the LP2985 sheet's 0.3 V. The verdict names the pin the maker wired.
+#[test]
+fn a_supply_into_an_unos_3v3_pin_is_a_problem_on_that_pin() {
+    for (supply, plus, minus) in [
+        (
+            r#""type": "barrel-jack-dc21", "voltage": 5"#,
+            "center",
+            "sleeve",
+        ),
+        (r#""type": "battery-aa-4x""#, "pos", "neg"),
+    ] {
+        let dir = uno(
+            false,
+            &format!(r#", "bat": {{ {supply} }}"#),
+            &format!(r#"["bat.{plus}", "nano.3V3"], ["bat.{minus}", "nano.GND"]"#),
         );
+        let found = problems(&dir);
+        assert!(
+            (found.iter()).any(|line| {
+                line.starts_with("rating.voltage: uno.3V3 ") && line.contains(" over uno.5V")
+            }),
+            "{found:#?}"
+        );
+    }
+}
+
+/// An op-amp's unused half with its inputs open is said, and the circuit still runs.
+#[test]
+fn an_open_op_amp_half_is_a_problem_and_not_a_stop() {
+    let dir = nano(
+        true,
+        r#", "u": { "type": "lm358-dip8" }"#,
+        r#"["nano.5V", "u.VCC"], ["u.GND", "nano.GND"], ["nano.D3", "u.IN1_P"], ["u.OUT1", "u.IN1_N"]"#,
+    );
+    let found = problems(&dir);
+    assert!(!found.is_empty());
+    for line in found {
+        assert!(line.contains("u.IN2_"), "{line}");
     }
 }
 
@@ -523,6 +949,14 @@ fn a_sound_build_is_quiet_however_it_is_powered() {
                 false,
                 jack,
                 r#"["jack.center", "nano.VIN"], ["jack.sleeve", "nano.GND"]"#,
+            ),
+        ),
+        (
+            "a Nano on the tap of two packs whose far end feeds a coil",
+            nano(
+                false,
+                r#", "a": { "type": "battery-aa-4x" }, "b": { "type": "battery-aa-4x" }, "coil": { "type": "inductor-0805", "inductance": "10u", "series_resistance": "120" }"#,
+                r#"["a.neg", "nano.GND"], ["a.pos", "b.neg"], ["a.pos", "nano.VIN"], ["b.pos", "coil.1"], ["coil.2", "nano.GND"]"#,
             ),
         ),
         (
@@ -650,7 +1084,7 @@ fn a_board_on_its_own_cable_needs_no_ground_wire_to_another() {
         r#"{ "format": 4, "parts": { "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" }, "other": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb2": { "type": "usb-cable-mini-b" } }, "nets": { "GND": "nano.GND" }, "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }, "other": { "at": [80, 0, 0] }, "usb2": { "mate": "other.usb" } }, "wires": [], "ground": "nano.GND" }"#,
     )
     .unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("scene.unconnected"), "{}", run.stdout);
 }
@@ -683,11 +1117,88 @@ fn an_open_pin_that_is_no_supply_is_a_lint_alone() {
         r#"["nano.D4", "r.a"]"#,
     );
     assert!(problems(&dir).is_empty());
-    let lint = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let lint = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert!(
         lint.stdout
             .contains("warning[scene.unconnected]: `r` has no wire on b"),
         "{}",
         lint.stdout
     );
+}
+
+/// Two USB cables on one 5V, in one board or in two joined there, are refused before a run, as
+/// no solve shares a load between them. What runs nothing still reads the scene. One cable runs,
+/// and so does a battery beside it, whose resistance does.
+#[test]
+fn two_usb_cables_on_one_5v_are_refused_by_name() {
+    const CABLE: &str = r#""usb2": { "type": "usb-cable-micro-b" }"#;
+    const BOARD: &str = r#"{ "type": "esp32s3-devkitc-1", "app": "build/button.ino.bin", "partitions": "build/button.ino.partitions.bin" }"#;
+    let said = "error[scene.two_supplies]: `usb` and `usb2` both power `board.5V`\n";
+    let hint = "  hint: orbe runs with one of them, so remove the other\n";
+    let cases = [
+        (String::new(), "", "", None),
+        (
+            format!(", {CABLE}"),
+            r#", "usb2": { "mate": "board.j4" }"#,
+            "",
+            Some(said),
+        ),
+        (
+            format!(r#", "board2": {BOARD}, {CABLE}"#),
+            r#", "board2": { "at": [0, 80, 0] }, "usb2": { "mate": "board2.j2" }"#,
+            r#"["board2.5V", "board.5V"], ["board2.GND", "board.GND"]"#,
+            Some(said),
+        ),
+        (
+            r#", "bat": { "type": "battery-aa-4x" }"#.to_string(),
+            "",
+            r#"["bat.pos", "board.5V"], ["bat.neg", "board.GND"]"#,
+            None,
+        ),
+    ];
+    let dir = block("devkitc-button-led", &[]);
+    fs::write(dir.path().join("tests/a.test"), "open\nstep 1ms\n").unwrap();
+    for (parts, layout, wires, refused) in cases {
+        let scene = format!(
+            r#"{{ "format": 4, "parts": {{ "board": {BOARD}, "usb": {{ "type": "usb-cable-micro-b" }}{parts} }}, "nets": {{ "GND": "board.GND" }}, "layout": {{ "board": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "board.j2" }}{layout} }}, "wires": [{wires}] }}"#
+        );
+        fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
+        let check = orbe(dir.path(), &["check", "scene.jsonc"]);
+        let test = orbe(dir.path(), &["test", "-v"]);
+        if let Some(said) = refused {
+            assert_eq!((check.code, test.code), (1, 1));
+            let whole = format!("{said}{hint}");
+            assert!(check.stdout.contains(&whole), "{}", check.stdout);
+            assert!(test.stdout.contains(said), "{}", test.stdout);
+            for args in [
+                &["check", "--nets"][..],
+                &["sheet"],
+                &["draw", "--out", "a.png"],
+            ] {
+                let read = orbe(dir.path(), args);
+                assert_eq!(read.code, 0, "{args:?}: {}{}", read.stdout, read.stderr);
+            }
+        } else {
+            assert_eq!(check.code, 0, "{}", check.stdout);
+            assert!(test.stdout.contains("t=1ms (from 0s)"), "{}", test.stdout);
+        }
+    }
+
+    // Two supplies inside one part each go by their own name.
+    let supply = |name: &str| {
+        format!(
+            r#""{name}": {{ "kind": "voltage_source", "pins": {{ "p": "pos", "n": "neg" }}, "voltage": {{ "kind": "steps", "initial": {}, "events": [] }} }}"#,
+            r#"{ "value": 5.0, "unit": "V", "source": "user" }"#
+        )
+    };
+    let pair = format!(
+        r#"{{ "format": 1, "pins": {{ "pos": [1], "neg": [2] }}, "model": {{ {}, {} }} }}"#,
+        supply("main"),
+        supply("spare")
+    );
+    let files = [("pair", pair.as_str())];
+    let dir = bench(r#""a": { "type": "./pair" }"#, "", "a.neg", &files);
+    let check = orbe(dir.path(), &["check", "scene.jsonc"]);
+    let both = "error[scene.two_supplies]: `a.main` and `a.spare` both power `a.pos`\n";
+    assert!(check.stdout.contains(both), "{}", check.stdout);
 }

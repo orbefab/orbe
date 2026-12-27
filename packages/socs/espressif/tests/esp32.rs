@@ -250,13 +250,14 @@ fn a_boot_into_a_flash_that_still_erases_goes_as_the_rom_says() {
 }
 
 #[test]
-fn the_ulp_and_each_touch_pad_name_themselves() {
+fn the_ulp_each_touch_pad_and_a_flash_pin_name_themselves() {
     on_both_roms(|rom| {
         let booted = mishaps(rom);
         for (letter, part) in [
             (b'u', "the ULP coprocessor"),
             (b't', "the touch pads"),
             (b'T', "the touch pads"),
+            (b'F', "GPIO9 was given another use"),
         ] {
             let fault = mishap(&booted, letter, 200).fault().expect(part);
             assert!(fault.contains(part), "{part}: {fault}");

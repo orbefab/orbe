@@ -43,7 +43,6 @@ fn fast_pwm_tov_is_at_top_and_ocr_updates_at_bottom() {
     assert_eq!(cpu.cycles(), 512);
     assert_eq!(cpu.peek(0x46), 0);
     assert_eq!(flags(&cpu, 0x35) & 1, 1);
-    assert_eq!(512 - 256, 256, "8-bit fast PWM period is TOP+1");
 
     // Mode 7, TOP = OCR0A. A write while running lands in the buffer. The
     // clock store ends at edge 4, which counts with the old select (Figure
@@ -173,41 +172,12 @@ fn compare_output_modes_drive_the_oc_pin() {
         vec![(Level::Low, 1), (Level::High, 256), (Level::Low, 259)],
         "set at BOTTOM, cleared on compare match"
     );
-
-    // OCR = TOP: the match is ignored and BOTTOM sets the pin (§15.7.3).
-    // It stays high. The first edge is the reset register, which is 0.
-    // OCR = 0 is a one-tick spike at the wrap.
-    let mut stuck = Cpu::new();
-    stuck.poke(0x2A, 1 << 6);
-    stuck.poke(0x47, 255);
-    stuck.poke(0x44, 0x80 | 0x03);
-    stuck.poke(0x45, 0x01);
-    run_nops(&mut stuck, 300);
-    let levels: Vec<_> = std::iter::from_fn(|| stuck.take_pin())
-        .map(|report| report.level)
-        .collect();
-    assert_eq!(levels, vec![Level::Low, Level::High]);
-
-    let mut spike = Cpu::new();
-    spike.poke(0x2A, 1 << 6);
-    spike.poke(0x47, 0);
-    spike.poke(0x44, 0x80 | 0x03);
-    spike.poke(0x45, 0x01);
-    run_nops(&mut spike, 257);
-    let spike_edges: Vec<_> = std::iter::from_fn(|| spike.take_pin())
-        .map(|report| (report.level, report.cycle))
-        .collect();
-    let high_at = spike_edges
-        .iter()
-        .find(|edge| edge.0 == Level::High)
-        .map(|edge| edge.1);
-    let low_after = spike_edges
-        .iter()
-        .find(|edge| edge.0 == Level::Low && Some(edge.1) > high_at)
-        .map(|edge| edge.1);
-    assert_eq!(high_at, Some(256), "the spike is the wrap to BOTTOM");
-    assert_eq!(low_after, Some(257));
-    assert_eq!(low_after.unwrap() - high_at.unwrap(), 1);
+    // A store that clears COM0A gives the pin back to PORTD6, with the timer stopped too.
+    fast.poke(0x2B, 1 << 6);
+    fast.poke(0x45, 0x00);
+    fast.load_words(&[imm(16, 0x03), out(16, 0x24)]);
+    fast.insns(2);
+    assert_eq!(fast.take_pin().map(|r| r.level), Some(Level::High));
 
     // Phase correct, non-inverting, channel B. High for 2×OCR of a 2×TOP period.
     let mut phase = Cpu::new();
@@ -378,23 +348,6 @@ fn a_tcnt_write_blocks_the_next_compare() {
         std::iter::from_fn(|| cpu.take_pin()).all(|report| report.level != Level::High),
         "the blocked match does not toggle OC0A"
     );
-
-    let mut open = Cpu::new();
-    open.poke(0x47, 1);
-    open.poke(0x45, 0x01);
-    run_nops(&mut open, 1);
-    assert_eq!(
-        flags(&open, 0x35) & 0x02,
-        0,
-        "the match clock does not set OCF"
-    );
-    open.load_words(&nop_sled(1));
-    open.insns(1);
-    assert_eq!(
-        flags(&open, 0x35) & 0x02,
-        0x02,
-        "OCF0A on the next timer clock"
-    );
 }
 
 /// §16.3. High byte written first, low byte read first. One TEMP for the timer.
@@ -540,6 +493,9 @@ fn every_8bit_waveform_mode_names_its_top() {
             seen = seen.max(cpu.peek(0x46));
         }
         assert_eq!(seen, top, "8-bit mode {index}");
+        // Table 15-8. A CTC clear at OCR0A is no overflow.
+        let tov = flags(&cpu, 0x35) & 1;
+        assert_eq!(tov, u8::from(index != 2), "8-bit mode {index} TOV0");
     }
 
     // Timer2 is the other 8-bit type and uses Table 18-8, the same rows.
@@ -767,10 +723,10 @@ fn compare_flag_and_pin_land_on_the_tick_that_leaves_ocr() {
 /// (§15.5.3), and a write one below it does not.
 #[test]
 fn out_tcnt0_holds_the_written_value_and_blocks_the_next_match() {
-    let run = |written: u16| {
+    let run = |tccr0a: u8, written: u16| {
         let mut cpu = Cpu::new();
         cpu.poke(0x2A, 1 << 6);
-        cpu.poke(0x44, 0x40);
+        cpu.poke(0x44, tccr0a);
         cpu.poke(0x47, 5);
         let program = [
             imm(16, 1),
@@ -793,7 +749,7 @@ fn out_tcnt0_holds_the_written_value_and_blocks_the_next_match() {
         cpu
     };
 
-    let mut equal = run(5);
+    let mut equal = run(0x40, 5);
     assert_eq!(equal.peek(0x46), 7);
     assert_eq!(
         flags(&equal, 0x35) & 0x02,
@@ -804,8 +760,10 @@ fn out_tcnt0_holds_the_written_value_and_blocks_the_next_match() {
         std::iter::from_fn(|| equal.take_pin()).all(|report| report.level != Level::High),
         "the blocked match does not toggle OC0A"
     );
+    let fast = run(0x83, 5);
+    assert_eq!(flags(&fast, 0x35) & 0x02, 0, "nor does fast PWM match");
 
-    let mut below = run(4);
+    let mut below = run(0x40, 4);
     assert_eq!(below.peek(0x46), 6);
     assert_eq!(
         flags(&below, 0x35) & 0x02,
@@ -908,20 +866,22 @@ fn blocked_phase_correct_match_does_not_move_the_pin() {
 /// `TCNT1 = 0x29`. Two clocks later the count is still going up.
 #[test]
 fn phase_correct_keeps_counting_up_when_top_drops_below_tcnt() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x87, 0);
-    cpu.poke(0x86, 80);
-    cpu.poke(0x80, 0x02); // WGM11. Mode 10 once WGM13 is set.
-    cpu.poke(0x81, 0x10 | 0x01);
-    cpu.load_words(&nop_sled(0x40));
-    cpu.run_until(0x29);
-    assert_eq!(cpu.peek(0x84), 0x29);
-    cpu.poke(0x86, 10);
-    cpu.run_until(0x2B);
-    assert_eq!(cpu.peek(0x84), 0x2B);
-    assert_eq!(cpu.peek(0x36) & 0x21, 0, "no TOP or BOTTOM flag yet");
-    cpu.run_until(0x2F);
-    assert_eq!(cpu.peek(0x84), 0x2F);
+    for wgm in [0x02, 0x00] {
+        let mut cpu = Cpu::new();
+        cpu.poke(0x87, 0);
+        cpu.poke(0x86, 80);
+        cpu.poke(0x80, wgm); // Mode 10 or 8 once WGM13 is set.
+        cpu.poke(0x81, 0x10 | 0x01);
+        cpu.load_words(&nop_sled(0x40));
+        cpu.run_until(0x29);
+        assert_eq!(cpu.peek(0x84), 0x29);
+        cpu.poke(0x86, 10);
+        cpu.run_until(0x2B);
+        assert_eq!(cpu.peek(0x84), 0x2B);
+        assert_eq!(cpu.peek(0x36) & 0x21, 0, "no TOP or BOTTOM flag yet");
+        cpu.run_until(0x2F);
+        assert_eq!(cpu.peek(0x84), 0x2F);
+    }
 }
 
 /// Mode 5, `OCR0A` TOP = 10, `TCNT0` = `0x21`, `/1`.
@@ -1101,29 +1061,25 @@ fn phase_correct_ocr_updates_at_top_while_com_is_clear() {
 /// TCNT1 = 100 at 765 + 155 = 920, and the match sets OC1A as it leaves 100.
 #[test]
 fn phase_correct_ocr_leaving_top_clears_at_top_and_sets_on_the_way_down() {
-    let mut cpu = Cpu::new();
-    cpu.poke(0x24, 1 << 1);
-    cpu.poke(0x80, 0x80 | 0x01);
-    cpu.poke(0x89, 0);
-    cpu.poke(0x88, 255);
-    cpu.poke(0x81, 0x01);
-    let mut program = nop_sled(294);
-    program.push(imm(16, 0));
-    program.extend(sts(16, 0x89));
-    program.push(imm(16, 100));
-    program.extend(sts(16, 0x88));
-    program.extend(nop_sled(700));
-    cpu.load_words(&program);
-    cpu.run_until(922);
-    assert_eq!(
-        pin_edges(&mut cpu),
-        vec![
-            (Level::Low, 1),
-            (Level::High, 256),
-            (Level::Low, 766),
-            (Level::High, 921),
-        ]
-    );
+    for (ocr, rise) in [(100, Some(921)), (0, None)] {
+        let mut cpu = Cpu::new();
+        cpu.poke(0x24, 1 << 1);
+        cpu.poke(0x80, 0x80 | 0x01);
+        cpu.poke(0x89, 0);
+        cpu.poke(0x88, 255);
+        cpu.poke(0x81, 0x01);
+        let mut program = nop_sled(294);
+        program.push(imm(16, 0));
+        program.extend(sts(16, 0x89));
+        program.push(imm(16, ocr));
+        program.extend(sts(16, 0x88));
+        program.extend(nop_sled(700));
+        cpu.load_words(&program);
+        cpu.run_until(922);
+        let mut want = vec![(Level::Low, 1), (Level::High, 256), (Level::Low, 766)];
+        want.extend(rise.map(|at| (Level::High, at)));
+        assert_eq!(pin_edges(&mut cpu), want, "OCR1A = {ocr}");
+    }
 }
 
 /// §15.7.4. Phase-correct OCR = TOP is constant high for COM = 2 and

@@ -119,6 +119,11 @@ impl Sha {
         self.pending.as_ref().filter(|p| p.dma).map(|p| p.done_at)
     }
 
+    /// The end of the hash that runs, by DMA or not.
+    pub(crate) fn done(&self) -> Option<Tick> {
+        self.pending.as_ref().map(|p| p.done_at)
+    }
+
     /// Commits any completed hash at or before `now`.
     pub(crate) fn settle(&mut self, now: Tick) {
         if self.pending.as_ref().is_some_and(|p| now >= p.done_at) {

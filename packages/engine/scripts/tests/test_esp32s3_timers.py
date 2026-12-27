@@ -4,8 +4,6 @@ from esp32s3_timers import (
     BOARD_TOLERANCE,
     FIRST_STEP_SLACK,
     check_console,
-    check_diagnostics,
-    check_manifest,
     compare,
     lines,
     period,
@@ -94,26 +92,6 @@ def test_periods_and_board() -> None:
     expect("a board whose shots differ still passes", not raises(lambda: compare(good, uneven)))
     over = console(shot_overhead=500 + BOARD_TOLERANCE + 1)
     expect("a board 4001 cycles off fails", raises(lambda: compare(good, over)))
-    expect(
-        "an error fails",
-        raises(lambda: check_diagnostics([{"code": "chip.clock", "severity": "error"}])),
-    )
-    expect(
-        "a warning passes",
-        not raises(lambda: check_diagnostics([{"code": "chip.unmodeled_register", "severity": "warning"}])),
-    )
-    part = {
-        "kind": "esp32s3",
-        "rom": {"sha256": "r", "bytes": 1},
-        "firmware": {"flash": [{"offset": 8, "sha256": "f", "bytes": 2}]},
-    }
-    listed = {
-        "blobs": [
-            {"role": "rom", "sha256": "r", "bytes": 1},
-            {"role": "flash", "sha256": "f", "bytes": 2, "offset": 8},
-        ]
-    }
-    expect("the manifest passes", not raises(lambda: check_manifest(listed, {"parts": [part]})))
     csv_text = "t_ps,part,usart,byte\n1,u1,UART0,65\n2,u1,USB_SERIAL_JTAG,66\n"
     expect("a UART0 boot byte is not the console", lines(csv_text) == "B")
     other = "t_ps,part,usart,byte\n1,u1,SPI2,66\n"

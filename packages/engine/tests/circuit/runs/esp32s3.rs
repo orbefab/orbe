@@ -388,6 +388,17 @@ fn a_watchdog_left_running_ends_the_run_at_its_first_stage() {
         found[0]["message"],
         "#u1 timer group 0 watchdog's stage 0 ran out and reset the system at 650000000000 ps; the firmware neither fed nor disabled it"
     );
+
+    // Stage 0 only interrupts, 1,000 cycles in, and stage 1 resets the system 500 later.
+    let (literals, code) = stores(&[
+        (0x6000_8098, 0),
+        (0x6001_f048, 0),
+        (0x6001_f050, 1000),
+        (0x6001_f054, 500),
+        (0x6001_f048, 1 << 31 | 1 << 29 | 3 << 27),
+    ]);
+    let doc = run_program(&literals, &code, 10_000_000_000);
+    assert_eq!(diagnostics(&doc)[0]["data"]["stage"], 1, "{doc}");
 }
 
 /// Code that stores each value to its address in turn, store `k` at 40 MHz cycle `3k + 2`, then
@@ -1080,6 +1091,16 @@ fn a_switch_to_the_rc_fast_clock_ends_the_run() {
         found[0]["data"],
         serde_json::json!({ "pc": IRAM + 8 + 6, "symbol": "main+0x6" })
     );
+}
+
+/// Deep sleep is not one it runs either, and the finding names it.
+#[test]
+fn deep_sleep_ends_the_run() {
+    // DEEP_SLEEP_EN of RTC_CNTL_DIG_PWC, then SLEEP_EN of RTC_CNTL_STATE0.
+    let (literals, code) = stores(&[(0x6000_8090, 1 << 31), (0x6000_8018, 1 << 31)]);
+    let found = diagnostics(&run_program(&literals, &code, 10_000_000_000));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["data"]["setting"], "deep_sleep", "{found:?}");
 }
 
 #[test]

@@ -9,6 +9,7 @@ use orbe_microchip::{Cpu, FuseBytes, I2cNote, Level, Port, ResetKind, test_hooks
 
 use crate::common;
 use crate::common::i2c::{Edge, Line, Peer, SCL, SDA};
+use crate::common::{ldi, spin, sts};
 
 const TWBR: u16 = 0x00B8;
 const TWSR: u16 = 0x00B9;
@@ -21,6 +22,9 @@ const PORTC: u16 = 0x0028;
 const MCUCR: u16 = 0x0055;
 const SMCR: u16 = 0x0053;
 const PRR: u16 = 0x0064;
+const CLKPR: u16 = 0x0061;
+const DIDR0: u16 = 0x007E;
+const PINC: u16 = 0x0026;
 
 const TWINT: u8 = 1 << 7;
 const TWEA: u8 = 1 << 6;
@@ -155,7 +159,7 @@ fn reserved_bits_read_zero_and_twsto_stays_until_stop() {
     peer.run(&mut cpu, stop + T - 1);
     assert_ne!(peek(&cpu, TWCR) & TWSTO, 0);
     peer.run(&mut cpu, stop + T);
-    assert_eq!(peek(&cpu, TWCR) & TWSTO, 0);
+    assert_eq!(peek(&cpu, TWCR) & (TWSTO | TWINT), 0);
 
     let mut idle = machine();
     let mut peer = Peer::new(&mut idle);
@@ -354,7 +358,6 @@ fn start_repeated_start_and_off_table_sources() {
     // 0x40 has no START row. The write releases this master.
     poke(&mut cpu, TWCR, TWINT | TWSTA | TWEN | TWEA);
     assert!(!Peer::twi_pulls(&cpu, SDA) && !Peer::twi_pulls(&cpu, SCL));
-    poke(&mut cpu, TWCR, TWINT | TWSTA | TWEN | TWEA);
     let again = start_at(&mut cpu);
     peer.run(&mut cpu, again + T);
     assert_eq!(status(&cpu), 0x08);
@@ -387,6 +390,10 @@ fn address_status_follows_the_target_ack() {
     peer.run(&mut missing, stop + T);
     address(&mut missing, &mut peer, 8, true, T);
     assert_eq!(status(&missing), 0x48); // §22.7.2. SLA+R NACK.
+    let stop = go(&mut missing, TWSTO);
+    peer.run(&mut missing, stop + T);
+    address(&mut missing, &mut peer, 0x7F, false, T);
+    assert_eq!(status(&missing), 0x20); // `TWAR` resets to 0x7F, with `TWEA` clear.
 }
 
 #[test]
@@ -521,40 +528,11 @@ fn an_invalid_action_ends_the_frame_with_no_event() {
 }
 
 #[test]
-fn a_busy_twcr_write_stores_bits_and_does_not_start() {
-    let mut cpu = machine();
-    let mut peer = Peer::at(&mut cpu, 8);
-    let at = start_at(&mut cpu);
-    peer.run(&mut cpu, at + T);
-    poke(&mut cpu, TWDR, 8 << 1);
-    let sla = go(&mut cpu, TWEA);
-    peer.run(&mut cpu, sla + 10);
-    poke(&mut cpu, TWCR, TWEN | TWSTA | TWEA);
-    assert_ne!(peek(&cpu, TWCR) & TWSTA, 0);
-    peer.run(&mut cpu, sla + BYTE);
-    assert_eq!(status(&cpu), 0x18);
-    let phases = pull(&mut cpu);
-    assert!(
-        phases
-            .iter()
-            .any(|(_, phase)| matches!(phase, I2cNote::Address { .. }))
-    );
-    assert_eq!(
-        phases
-            .iter()
-            .filter(|(_, phase)| matches!(phase, I2cNote::Start { .. }))
-            .count(),
-        1
-    );
-}
-
-#[test]
 fn an_out_of_spec_period_is_still_used() {
     let mut cpu = bare();
     cpu.load_words(&[0x0000; 64]);
     let mut peer = Peer::new(&mut cpu);
     // T = 16 + 2·2 = 20. 16 MHz / 20 is 800 kHz, above the 400 kHz limit.
-    poke(&mut cpu, TWBR, 2);
     poke(&mut cpu, TWBR, 2);
     let at = start_at(&mut cpu);
     peer.run(&mut cpu, at + 19);
@@ -672,6 +650,67 @@ fn the_internal_pull_ups_carry_a_transfer() {
     assert_eq!(status(&cpu), 0x20);
 }
 
+/// Table 14-7: the TWI reads SCL and SDA from the pads (`AIO`), past the input buffer that `DIDR0`
+/// turns off (§24.9.5). So a transfer runs the same with `DIDR0` set before it or during its START.
+#[test]
+fn didr0_leaves_the_twi_on_the_bus() {
+    let run = |before: u8, during: u8| {
+        let mut cpu = machine();
+        poke(&mut cpu, DIDR0, before);
+        let mut peer = Peer::at(&mut cpu, 0x42);
+        let at = start_at(&mut cpu);
+        peer.run(&mut cpu, at + 5);
+        poke(&mut cpu, DIDR0, during);
+        peer.run(&mut cpu, at + T);
+        assert_eq!(status(&cpu), 0x08);
+        poke(&mut cpu, TWDR, 0x42 << 1);
+        let sla = go(&mut cpu, TWEA);
+        peer.run(&mut cpu, sla + BYTE);
+        assert_eq!(status(&cpu), 0x18);
+        let pins = cpu.peek(PINC) & 0x30;
+        (peer.edges, pull(&mut cpu), pins)
+    };
+    let (edges, notes, _) = run(0, 0);
+    for (before, during) in [(0x3F, 0x3F), (0, 0x3F), (0x3F, 0)] {
+        let (e, n, pins) = run(before, during);
+        assert_eq!(
+            (e, n),
+            (edges.clone(), notes.clone()),
+            "DIDR0 {before:#x}, {during:#x}"
+        );
+        if during != 0 {
+            assert_eq!(pins, 0, "PINC reads 0 with the buffer off");
+        }
+    }
+}
+
+/// §9.12.2. Each new `CLKPS` starts a division, and the TWI's next phase still follows the one
+/// that ended several divisions before.
+#[test]
+fn a_phase_follows_one_from_three_divisions_before() {
+    let mut cpu = bare();
+    let mut words = vec![];
+    for (addr, value) in [(PORTC, 0x30), (TWBR, 12), (TWCR, TWINT | TWSTA | TWEN)] {
+        words.push(ldi(16, u16::from(value)));
+        words.extend(sts(16, addr));
+    }
+    words.extend([0; 60]);
+    for clkps in [1, 2, 1] {
+        words.push(ldi(16, 0x80));
+        words.push(ldi(17, clkps));
+        words.extend(sts(16, CLKPR));
+        words.extend(sts(17, CLKPR));
+    }
+    for (addr, value) in [(TWDR, 8 << 1), (TWCR, TWINT | TWEN)] {
+        words.push(ldi(16, u16::from(value)));
+        words.extend(sts(16, addr));
+    }
+    words.push(spin());
+    cpu.load_words(&words);
+    cpu.run_until(1000);
+    assert_eq!(status(&cpu), 0x20);
+}
+
 const WDTCSR: u16 = 0x0060;
 const MCUSR: u16 = 0x0054;
 const WDCE: u8 = 1 << 4;
@@ -750,13 +789,19 @@ fn idle_twsto_without_twint_clears() {
 
 #[test]
 fn invalid_stop_at_0x08_clears_twsto() {
-    let mut cpu = machine();
-    let mut peer = Peer::new(&mut cpu);
-    let at = start_at(&mut cpu);
-    peer.run(&mut cpu, at + T);
-    assert_eq!(status(&cpu), 0x08);
-    poke(&mut cpu, TWCR, TWINT | TWSTO | TWEN);
-    assert_eq!(peek(&cpu, TWCR) & TWSTO, 0);
+    // Nor does a START at 0x08 send a repeated one.
+    for action in [TWSTO, TWSTA] {
+        let mut cpu = machine();
+        let mut peer = Peer::new(&mut cpu);
+        let at = start_at(&mut cpu);
+        peer.run(&mut cpu, at + T);
+        assert_eq!(status(&cpu), 0x08);
+        poke(&mut cpu, TWCR, TWINT | action | TWEN);
+        assert_eq!(peek(&cpu, TWCR) & TWSTO, 0);
+        let later = cpu.cycles() + 2 * T;
+        peer.run(&mut cpu, later);
+        assert_eq!(peek(&cpu, TWSR), 0xF8);
+    }
 }
 
 #[test]
@@ -769,6 +814,7 @@ fn a_twint_write_during_a_phase_does_not_start_another() {
     let sla = go(&mut cpu, TWEA);
     peer.run(&mut cpu, sla + 10);
     poke(&mut cpu, TWCR, TWINT | TWEN | TWSTA | TWEA);
+    assert_ne!(peek(&cpu, TWCR) & TWSTA, 0);
     peer.run(&mut cpu, sla + BYTE);
     assert_eq!(status(&cpu), 0x18);
     let phases = pull(&mut cpu);
@@ -838,7 +884,6 @@ fn a_pending_twint_does_not_wake_or_interrupt_while_frozen() {
     let mut cpu = machine();
     let mut peer = Peer::new(&mut cpu);
     cpu.load_words(&words);
-    poke(&mut cpu, TWBR, 12);
     let at = go(&mut cpu, TWSTA | TWIE);
     peer.run(&mut cpu, at + T);
     assert_ne!(peek(&cpu, TWCR) & TWINT, 0);
@@ -851,7 +896,6 @@ fn a_pending_twint_does_not_wake_or_interrupt_while_frozen() {
     let mut asleep = machine();
     let mut peer = Peer::new(&mut asleep);
     asleep.load_words(&down);
-    poke(&mut asleep, TWBR, 12);
     poke(&mut asleep, SMCR, 0x05);
     let at = go(&mut asleep, TWSTA | TWIE);
     peer.run(&mut asleep, at + T + 2);

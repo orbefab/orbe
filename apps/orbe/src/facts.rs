@@ -1,4 +1,5 @@
-//! `orbe facts`: what a hand needs to build the scene, each fact by the scene's own names.
+//! The wiring of `orbe sheet`: what a hand needs to build the scene, each fact by the scene's own
+//! names.
 //! Every part with the hole of each leg and what tells its legs apart, every wire with both
 //! ends and its colour, the rails, the power, and how to load the program. It orders no step.
 //! `orbe draw` takes the same names, and `--json` carries the same facts.
@@ -7,50 +8,22 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
-use std::process::ExitCode;
 
-use orbe_scene::{
-    Board, Facts, Files, Leg, PartRow, Program, Shop, Sits, Text, Use, Way, WireSide,
-};
-use serde_json::json;
+use orbe_scene::{Board, Facts, Leg, PartRow, Program, Shop, Sits, Use, Way, WireSide};
+use serde_json::{Value, json};
 
-pub(crate) fn facts(scene: &Path, out: Option<&Path>, json: bool) -> ExitCode {
-    if let Some(exit) = crate::no_scene(scene, json) {
-        return exit;
-    }
-    let facts = match orbe_scene::facts(&Files::disk(), scene) {
-        Ok(facts) => facts,
-        Err(errors) => return crate::invalid(scene, errors, json),
-    };
-    let verdict = crate::verdict::last(scene);
-    let sketches: Vec<Option<Sketch>> = (facts.programs.iter())
-        .map(|program| Sketch::find(scene, program))
-        .collect();
-    if json {
-        let mut data = json!(facts);
-        data["scene"] = json!(scene.display().to_string());
-        data["verdict"] = json!(verdict);
-        data["test_network"] = json!(facts.sheet.network);
-        for (program, sketch) in data["programs"]
-            .as_array_mut()
-            .into_iter()
-            .flatten()
-            .zip(&sketches)
-        {
-            if let Some(sketch) = sketch {
-                program["sketch"] = json!(sketch.shown);
-                program["includes"] = json!(sketch.includes);
-            }
-        }
-        crate::print_json(&json!({ "ok": true, "data": data }));
-    } else {
-        let text = text(scene, &facts, &verdict, &sketches);
-        match out {
-            Some(file) => return crate::out::to_file(&text, file),
-            None => crate::out::text(&text),
+/// What `--json` carries of the facts, with the sketch beside each program that has one.
+pub(crate) fn json(scene: &Path, facts: &Facts) -> Value {
+    let mut data = json!(facts);
+    data["test_network"] = json!(facts.sheet.network);
+    let programs = data["programs"].as_array_mut().into_iter().flatten();
+    for (said, program) in programs.zip(&facts.programs) {
+        if let Some(sketch) = Sketch::find(scene, program) {
+            said["sketch"] = json!(sketch.shown);
+            said["includes"] = json!(sketch.includes);
         }
     }
-    ExitCode::SUCCESS
+    data
 }
 
 /// The Arduino sketch a built image came from: `firmware/<name>/<name>.ino` or
@@ -96,14 +69,7 @@ impl Sketch {
     }
 }
 
-fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sketch>]) -> Text {
-    let mut said = Text::default();
-    let _ = writeln!(said, "{}", scene.display());
-    for line in verdict {
-        said.push_str("  ");
-        said.push(&crate::verdict::marked(line));
-        said.push_str("\n");
-    }
+pub(crate) fn text(scene: &Path, facts: &Facts) -> String {
     let mut out = String::new();
     for board in &facts.boards {
         board_text(&mut out, board);
@@ -113,7 +79,7 @@ fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sket
     }
     wires_text(&mut out, facts);
     power_text(&mut out, facts);
-    for (program, sketch) in facts.programs.iter().zip(sketches) {
+    for program in &facts.programs {
         let part = (facts.parts.iter())
             .find(|row| row.uses.iter().any(|part| part.r#ref == program.r#ref))
             .map_or("", |row| row.part.as_str());
@@ -121,7 +87,7 @@ fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sket
             &mut out,
             part,
             program,
-            sketch.as_ref(),
+            Sketch::find(scene, program).as_ref(),
             facts.sheet.network,
         );
     }
@@ -145,8 +111,7 @@ fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sket
             facts.wired_to_nothing.join(", ")
         );
     }
-    said.push_str(&out);
-    said
+    out
 }
 
 fn board_text(out: &mut String, board: &Board) {
@@ -434,6 +399,13 @@ fn power_text(out: &mut String, facts: &Facts) {
         out.push_str("  no supply in the scene\n");
     }
     let _ = writeln!(out, "  ground: {}", facts.ground.pins.join(", "));
+    for own in &facts.own_grounds {
+        let _ = writeln!(
+            out,
+            "  separate ground, which no wire joins to another: {}",
+            own.pins.join(", ")
+        );
+    }
     for tab in &facts.tabs {
         let on = if tab.carries == "ground" {
             ", on ground".into()

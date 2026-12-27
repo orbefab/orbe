@@ -1,8 +1,9 @@
 //! A PNG of a screen for `orbe get <screen> --out <file>.png`: 8-bit RGB, stored without
 //! compression, since a screen is small and a PNG reader needs no more.
 
-/// The PNG of `width` by `height` pixels, each three bytes, R, G and B, rows top to bottom.
-pub fn rgb(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+/// The PNG of `width` by `height` pixels, each three bytes, R, G and B, rows top to bottom. `note`
+/// is an `iTXt` chunk it carries, unless empty.
+pub fn rgb(width: u32, height: u32, pixels: &[u8], note: &str) -> Vec<u8> {
     assert_eq!(pixels.len(), width as usize * height as usize * 3);
     let row = width as usize * 3;
     let mut raw = Vec::with_capacity((row + 1) * height as usize);
@@ -16,6 +17,9 @@ pub fn rgb(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
     header.extend_from_slice(&height.to_be_bytes());
     header.extend_from_slice(&[8, 2, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &header);
+    if !note.is_empty() {
+        chunk(&mut out, b"iTXt", note.as_bytes());
+    }
     chunk(&mut out, b"IDAT", &zlib_stored(&raw));
     chunk(&mut out, b"IEND", &[]);
     out
@@ -84,7 +88,7 @@ mod tests {
 
     #[test]
     fn a_two_pixel_png_has_its_header_and_ends() {
-        let png = rgb(2, 1, &[255, 0, 0, 0, 0, 255]);
+        let png = rgb(2, 1, &[255, 0, 0, 0, 0, 255], "");
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(&png[12..16], b"IHDR");
         assert_eq!(&png[16..24], &[0, 0, 0, 2, 0, 0, 0, 1]);

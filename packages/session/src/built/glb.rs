@@ -58,6 +58,8 @@ pub(crate) const BODY_SCALE: f64 = 1000.0;
 /// A node found under a body.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Found {
+    /// Its index in the model's nodes.
+    pub(crate) at: usize,
     /// The node's transform in the frame of the group that holds the body.
     pub(crate) frame: M4,
     /// The transform of its parent, a node or the body, in that same frame.
@@ -73,6 +75,7 @@ impl Model {
             let frame = above.mul(&node.local);
             if node.name == name {
                 return Some(Found {
+                    at,
                     frame,
                     parent: above,
                 });
@@ -88,17 +91,26 @@ impl Model {
     /// Adds the box of each mesh under the body to `out`, in the frame where the group that
     /// holds the body has transform `group`.
     pub(crate) fn boxes(&self, group: &M4, out: &mut Vec<Aabb>) {
-        fn walk(model: &Model, at: usize, above: M4, out: &mut Vec<Aabb>) {
-            let node = &model.nodes[at];
-            let here = above.mul(&node.local);
-            out.extend(node.meshes.iter().map(|mesh| mesh.transformed(&here)));
-            for &child in &node.children {
-                walk(model, child, here, out);
-            }
-        }
         let body = group.mul(&M4::scaling(BODY_SCALE));
+        let mut meshes = Vec::new();
         for &at in &self.body {
-            walk(self, at, body, out);
+            self.meshes(at, body.mul(&self.nodes[at].local), &mut meshes);
+        }
+        out.extend(
+            meshes
+                .iter()
+                .map(|(frame, mesh, _)| mesh.transformed(frame)),
+        );
+    }
+
+    /// Adds each mesh that node `at`, whose transform is `frame`, and the nodes under it draw to
+    /// `out`: its transform, its box in its own frame, and its mesh and primitive.
+    pub(crate) fn meshes(&self, at: usize, frame: M4, out: &mut Vec<(M4, Aabb, (usize, usize))>) {
+        let node = &self.nodes[at];
+        let drawn = node.meshes.iter().zip(&node.primitives);
+        out.extend(drawn.map(|(&mesh, &primitive)| (frame, mesh, primitive)));
+        for &child in &node.children {
+            self.meshes(child, frame.mul(&self.nodes[child].local), out);
         }
     }
 }

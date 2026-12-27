@@ -62,6 +62,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-tmp36": note("sensors", "Color thermometer", "a night light that shows the room’s temperature as a color", "led-5mm-rgb-cc"),
   "nano-ultrasonic": note("sensors", "Parking helper", "a parking helper that beeps when I get close to the wall", "buzzer-12mm"),
   "nano-pir": note("sensors", "Hallway light", "a hallway light that turns on when I walk by", "neopixel-stick-8"),
+  "promini-cupboard-light": note("sensors", "Stair light", "a stair light on batteries that turns on when I walk by", "ldr-5mm"),
   "nano-mpu6050": note("sensors", "Level", "a level that shows when my shelf is straight", "oled-ssd1306-128x64"),
   "nano-ds18b20": ds18b20,
   "devkitc-ds18b20": ds18b20,
@@ -118,6 +119,7 @@ const ALSO: Readonly<Record<string, readonly string[]>> = {
   "nano-servo-sweep": ["robot"],
   "devkitc-wifi-ntp-clock": ["time"],
   "nano-light-comparator": ["light sensor", "dark", "night"],
+  "promini-cupboard-light": ["lamp", "wardrobe", "door"],
   "nano-lcd-st7789": ["color"],
   "devkitc-lcd-st7789": ["color"],
   "knob-dial": ["touchscreen"],
@@ -130,6 +132,7 @@ export const alsoCalled = (id: string): readonly string[] => ALSO[id] ?? [];
 const ALSO_TAKES: Readonly<Record<string, string>> = {
   "nano-9v-regulator": "a snap connector with wires for the battery, and a USB cable with a mini-B plug to load the sketch",
   "nano-aa-pack": "four AA cells for the holder",
+  "promini-cupboard-light": "four AA cells for the holder, a 5 V USB serial adapter to load the sketch, and a soldering iron to put the pins on the Pro Mini",
   "nano-dc-motor-mosfet": "four AA cells for the holder, and a soldering iron to put the two wires on the motor",
   "nano-neopixel-stick": "a soldering iron and a 3 pin header, to put a pin on the stick’s GND, 5V and DIN pads",
   "nano-neopixel-ring": "a soldering iron and a 3 pin header, to put a pin on the ring’s GND, 5V and DIN pads",
@@ -170,6 +173,7 @@ export interface BoardName {
 /** A board by the name people use. */
 const BOARDS: Readonly<Record<string, BoardName>> = {
   "nano-board": { short: "Nano", long: "Arduino Nano", kind: "arduino" },
+  "pro-mini-board": { short: "Pro Mini", long: "Arduino Pro Mini", kind: "arduino" },
   "uno-board": { short: "Uno", long: "Arduino Uno", kind: "arduino" },
   "esp32s3-devkitc-1": { short: "ESP32-S3", long: "ESP32-S3 board", kind: "esp32-s3" },
   jc3636k718: { short: "ESP32-S3", long: "ESP32-S3 device", kind: "esp32-s3", device: true },

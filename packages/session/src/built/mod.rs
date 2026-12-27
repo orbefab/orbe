@@ -7,6 +7,7 @@
 //! frame, +Z up. Wires, boxes and wire ends are in the viewer's world, +Y up, where part
 //! (x, y, z) lands at world (x, z, -y).
 
+mod diffuse;
 mod glb;
 mod math;
 mod refs;
@@ -21,6 +22,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::live::{Channels, LiveParam};
+use diffuse::{BuiltDiffuse, Led};
 use glb::Model;
 pub use glb::Primitive;
 use math::{Aabb, M4, V3};
@@ -35,9 +37,14 @@ pub(crate) struct Built {
     pub(crate) instances: Vec<BuiltInstance>,
     /// Each node that slides while a switch is closed, such as a button's plunger.
     pub(crate) slides: Vec<BuiltSlide>,
+    /// Each node that slides with a param, such as a slide switch's knob.
+    pub(crate) sliders: Vec<BuiltSlider>,
     /// Each node a param or a servo's horn turns, in the order a frame turns them, so two turns
     /// of one node compose.
     pub(crate) turns: Vec<BuiltTurn>,
+    /// Each milky body with an LED behind it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) diffuse: Vec<BuiltDiffuse>,
     /// Each jumper the viewer draws.
     pub(crate) wires: Vec<BuiltWire>,
     /// The soldering on a hole board's copper side: joints, wires, bridges and cut strips.
@@ -174,6 +181,25 @@ pub(crate) struct BuiltSlide {
     pub(crate) delta: V3,
     /// Its switch, per `channels.switches`.
     pub(crate) channel: usize,
+}
+
+/// A node that slides with a param, between two ends.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct BuiltSlider {
+    /// The index in `instances` of the instance whose body holds the node.
+    pub(crate) instance: usize,
+    pub(crate) node: String,
+    /// From the node's place at `min` to its place at `max`, in the frame of its parent. The
+    /// model draws it halfway.
+    #[cfg_attr(test, schemars(schema_with = "vec3"))]
+    pub(crate) delta: V3,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    /// The param's index in a frame's `params`, or -1 when none runs it.
+    pub(crate) channel: i64,
+    /// The value that poses the node when no frame says more, the instance's own.
+    pub(crate) value: f64,
 }
 
 /// A node that turns with a param or a servo's horn.
@@ -351,6 +377,17 @@ struct Press {
     channel: usize,
 }
 
+/// A node a param slides, found before the scene is placed.
+struct Slider {
+    instance: usize,
+    node: String,
+    slide: V3,
+    min: f64,
+    max: f64,
+    channel: i64,
+    value: f64,
+}
+
 /// A turn, found before the scene is placed.
 struct Turn {
     /// The instance whose group the axis is in.
@@ -387,6 +424,7 @@ struct Body {
     glows: Vec<BuiltGlow>,
     screens: Vec<BuiltScreen>,
     presses: Vec<Press>,
+    sliders: Vec<Slider>,
     turns: Vec<Turn>,
     child_turns: Vec<ChildTurn>,
     printed: bool,
@@ -415,6 +453,7 @@ struct Builder<'v> {
     by_path: BTreeMap<String, usize>,
     out: Vec<BuiltInstance>,
     presses: Vec<Press>,
+    sliders: Vec<Slider>,
     turns: Vec<Turn>,
     child_turns: Vec<ChildTurn>,
     errors: Vec<String>,
@@ -442,6 +481,7 @@ pub(crate) fn build(view: &View, channels: &Channels, params: &[LiveParam]) -> B
         by_path: BTreeMap::new(),
         out: Vec::new(),
         presses: Vec::new(),
+        sliders: Vec::new(),
         turns: Vec::new(),
         child_turns: Vec::new(),
         errors: Vec::new(),
@@ -703,6 +743,26 @@ impl<'v> Builder<'v> {
             });
         }
         for joint in part.joints.values() {
+            if let (Some(slide), Some(by)) = (joint.slide, &joint.by) {
+                named(&joint.node)?;
+                if by.max <= by.min {
+                    continue;
+                }
+                let param = format!("{ref}.{}", by.param);
+                let own = param_value(instance, &by.param).and_then(Value::as_f64);
+                body.sliders.push(Slider {
+                    instance: index,
+                    node: joint.node.clone(),
+                    slide: math::scale(slide, joint.range),
+                    min: by.min,
+                    max: by.max,
+                    channel: (self.params.iter())
+                        .position(|p| p.r#ref == param || p.inner.contains(&param))
+                        .map_or(-1, |k| k as i64),
+                    value: own.unwrap_or((by.min + by.max) / 2.0),
+                });
+                continue;
+            }
             let (Some(axis), Some(by)) = (joint.turn, &joint.by) else {
                 continue;
             };
@@ -833,6 +893,7 @@ impl<'v> Builder<'v> {
                 out.screens = body.screens;
                 out.printed = body.printed;
                 self.presses.extend(body.presses);
+                self.sliders.extend(body.sliders);
                 self.turns.extend(body.turns);
                 self.child_turns.extend(body.child_turns);
             }
@@ -1062,6 +1123,80 @@ impl<'v> Builder<'v> {
         Ok(())
     }
 
+    /// Each `view.diffuse` body that has an LED behind it, whatever part the LED is on.
+    fn diffused(&mut self) -> Vec<BuiltDiffuse> {
+        let mut found = Vec::new();
+        for index in 0..self.groups.len() {
+            let Ok(part) = self.part(self.groups[index].instance) else {
+                continue;
+            };
+            for entry in part.view["diffuse"].as_array().into_iter().flatten() {
+                let node = entry["node"].as_str().unwrap_or("");
+                let spread = entry["spread"].as_f64().unwrap_or(0.0);
+                match self.triangles(index, part, node) {
+                    Ok(triangles) => {
+                        let leds = self.leds_from(index);
+                        found.extend(diffuse::body(index, node.into(), spread, &triangles, leds));
+                    }
+                    Err(why) => self
+                        .errors
+                        .push(format!("@{}: {why}", self.out[index].path)),
+                }
+            }
+        }
+        found
+    }
+
+    /// The triangles under `node` of group `index`'s body, in the group's frame, or none when the
+    /// body draws as its GLB loaded.
+    fn triangles(&self, index: usize, part: &PartData, node: &str) -> Result<Vec<[V3; 3]>, String> {
+        let model = self.groups[index].model;
+        let (Some(model), Some(url), None) = (model, &part.model, &self.out[index].error) else {
+            return Ok(Vec::new());
+        };
+        let found = (model.node(node))
+            .ok_or_else(|| format!("{}: the GLB has no node \"{node}\"", self.out[index].part))?;
+        let bytes = self.view.models.iter().find(|(at, _)| *at == url);
+        let bytes = bytes.map_or(&[][..], |(_, bytes)| &bytes.0);
+        let read = glb::read_geometry(file_of(url), bytes)?;
+        let mut meshes = Vec::new();
+        model.meshes(found.at, found.frame, &mut meshes);
+        let corners = |(frame, _, at): &(M4, Aabb, _)| {
+            let mesh = &read.primitives[at];
+            let point = |&k: &u32| frame.point(mesh.positions[k as usize].map(f64::from));
+            mesh.indices.iter().map(point).collect::<Vec<V3>>()
+        };
+        Ok(meshes
+            .iter()
+            .flat_map(|mesh| corners(mesh).as_chunks::<3>().0.to_vec())
+            .collect())
+    }
+
+    /// Each node that glows in the scene, in the frame of group `index`.
+    fn leds_from(&self, index: usize) -> impl Iterator<Item = Led> {
+        let into = self.frame(index).invert();
+        (self.out.iter().enumerate())
+            .flat_map(|(at, one)| one.glows.iter().map(move |glow| (at, &glow.node)))
+            .filter_map(move |(at, node)| {
+                let model = self.groups[at].model?;
+                let group = into.mul(&self.frame(at));
+                let found = model.node(node)?;
+                let mut meshes = Vec::new();
+                model.meshes(found.at, group.mul(&found.frame), &mut meshes);
+                let mut lens = Aabb::EMPTY;
+                for (frame, mesh, _) in &meshes {
+                    lens.union(&mesh.transformed(frame));
+                }
+                (!lens.is_empty()).then(|| Led {
+                    instance: at,
+                    node: node.clone(),
+                    at: math::scale(math::add(lens.min, lens.max), 0.5),
+                    axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+                        .map(|axis| group.direction(axis)),
+                })
+            })
+    }
+
     /// The frame, in the viewer's world, of the parent of the node `node` of group `instance`'s
     /// body, or of that group when the node is not found.
     fn node_parent_world(&self, world: &M4, instance: usize, node: &str) -> Option<M4> {
@@ -1105,22 +1240,41 @@ impl<'v> Builder<'v> {
         for &index in &tops {
             self.out[index].matrix = self.groups[index].matrix.0;
         }
+        let diffuse = self.diffused();
         let world = to_world();
 
+        // `slide` of `instance`'s part, in the frame of the parent of `node`.
+        let moved = |instance: usize, node: &str, slide: V3| {
+            let parent = self.node_parent_world(&world, instance, node)?;
+            let owner = world.mul(&self.frame(instance));
+            let into = parent.invert();
+            let from = into.point(owner.point([0.0; 3]));
+            Some(math::sub(into.point(owner.point(slide)), from))
+        };
         let slides = self
             .presses
             .iter()
             .filter_map(|press| {
-                let parent = self.node_parent_world(&world, press.instance, &press.node)?;
-                let owner = world.mul(&self.frame(press.instance));
-                let into = parent.invert();
-                let from = into.point(owner.point([0.0; 3]));
-                let to = into.point(owner.point(press.slide));
                 Some(BuiltSlide {
                     instance: press.instance,
                     node: press.node.clone(),
-                    delta: math::sub(to, from),
+                    delta: moved(press.instance, &press.node, press.slide)?,
                     channel: press.channel,
+                })
+            })
+            .collect();
+        let sliders = self
+            .sliders
+            .iter()
+            .filter_map(|slider| {
+                Some(BuiltSlider {
+                    instance: slider.instance,
+                    node: slider.node.clone(),
+                    delta: moved(slider.instance, &slider.node, slider.slide)?,
+                    min: slider.min,
+                    max: slider.max,
+                    channel: slider.channel,
+                    value: slider.value,
                 })
             })
             .collect();
@@ -1195,8 +1349,10 @@ impl<'v> Builder<'v> {
         Built {
             instances: self.out,
             slides,
+            sliders,
             turns,
             solder: soldering(&view.solder),
+            diffuse,
             wires,
             boxes,
             errors: self.errors,

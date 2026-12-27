@@ -21,6 +21,33 @@
 //!   sits high through every transfer, so a line whose level is past or near a ceiling keeps
 //!   its edges.
 //!
+//! A line whose pull-ups go to a rail only a regulator feeds is up while the regulator is fed, and
+//! that can change in the run, with a switch or a MOSFET in the module's supply. On its edges
+//! each low pulls an unfed rail down, but no line moves here, so the pull-ups alone would lift
+//! the rail and the module on it. So the build gives the master a form, [`Feed`], that is above 0
+//! while the rail its regulator's input can give, as solved now, puts the line over the master's
+//! own threshold. An ATmega328P and an ESP32 read the line high only then, and an ATmega328P that
+//! waits for `SCL` holds `SDA` as it does on its edges. A target reads its supply as solved, as
+//! ever.
+//!
+//! An ESP32-S3 gets each bus's form as a watch of its own. While it is at or below 0 the port
+//! moves that bus's pads, as a bus on its edges does, so its lows load the rail and it reads the
+//! line that is left. A transfer that began with a supply does so from its next `SCL` fall. Its
+//! last record says where in its byte it is, and a target still up takes the rest on its pins. One
+//! that began without stays on the pads up to its STOP. The form reads the regulator's input,
+//! since the rail behind it can't tell. No low loads the rail while the bus runs as records, so a
+//! capacitor there would never run down. The ESP32-S3 also reads each target's supplies and
+//! address pin, since a target that loses its own supply forgets the byte it was in and lets go of
+//! `SDA`.
+//!
+//! A regulator gives current and takes none back, so its rail is fixed only while something draws
+//! what the lines push into it. An ATmega328P's own pull-ups to 5 V push into a 3.3 V module's
+//! rail, and on the edges each low stops that push and pulls far more back out. So the chip's
+//! supply stamps both at the rail, by the share of the time up to the chip's next stop that its
+//! bit table and the targets' answer hold each line low. Between transfers the rail rises as it
+//! does on the edges. Only a chip whose own supply is fed through a board's fuse and switch, as
+//! an Uno's, does this.
+//!
 //! A bus that runs as records still gets the edge check's verdict. Each record carries the
 //! level changes a pin-level bus would have made on SCL and SDA, at their times, and the run
 //! hands them to `crate::edges` as the edges of those lines. So a clock past a line's I2C mode
@@ -37,14 +64,17 @@
 //! the pads. Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only
 //! while its hardware runs it.
 
+use orbe_espressif::s3::{I2cTargetWatches, I2cWatches};
 use orbe_mcu::I2cHold;
 
 use super::Mcu;
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
-use crate::active::{Chip, Core, I2cTake, Output};
+use crate::active::{Chip, Core, I2cTake, Output, Supply};
+use crate::mna::Node;
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
+use crate::watch::{Signal, Watch};
 
 /// The hold every bus that runs as records takes: an SCL low longer than a target's data hold.
 pub(crate) const HOLD: I2cHold = I2cHold {
@@ -116,17 +146,72 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             }
             _ => continue,
         };
-        let armed: Vec<(usize, usize)> = (buses.into_iter())
-            .filter(|&(scl, sda)| qualify(netlist, &lines, actives, k, [scl, sda]))
-            .collect();
+        let s3 = matches!(chip.core, Core::Mcu(Mcu::Esp32s3(_)));
+        let first = chip.watches.len();
+        let mut added = Vec::new();
+        let mut watches = Vec::new();
+        let mut armed = Vec::new();
+        let mut gates = Vec::new();
+        let mut lows = [None; 2];
+        for (scl, sda) in buses {
+            let Some(lanes) = bus_qualifies(netlist, &lines, actives, k, [scl, sda]) else {
+                continue;
+            };
+            armed.push((scl, sda));
+            lows = [lanes[0].low, lanes[1].low];
+            let mut fed = (lanes.iter())
+                .filter_map(|lane| lane.feed.as_ref())
+                .filter_map(|feed| feed.lifts(chip));
+            if !s3 {
+                gates.extend(fed);
+                continue;
+            }
+            // An ESP32-S3 reads what it needs of each bus after its own watches.
+            let mut add = |watch: Watch| {
+                added.push(watch);
+                first + added.len() - 1
+            };
+            let nets = [scl, sda].map(|o| chip.outputs[o].pin);
+            watches.push(I2cWatches {
+                fed: fed.next().map(|(_, form)| {
+                    let gate = Some(fed.map(|(_, form)| form).collect());
+                    let form = Watch::comparator(form);
+                    add(Watch { gate, ..form })
+                }),
+                targets: (actives.iter())
+                    .filter(|t| (t.takes.i2c).is_some_and(|take| [take.scl, take.sda] == nets))
+                    .filter_map(|target| Some((target, target.core.i2c_bus()?)))
+                    .map(|(target, bus)| {
+                        let mut add = |&watch: &usize| add(target.watches[watch].clone());
+                        I2cTargetWatches {
+                            address: bus.address,
+                            address_high: bus.address_high.as_ref().map(&mut add),
+                            power: bus.power.iter().map(add).collect(),
+                        }
+                    })
+                    .collect(),
+            });
+        }
         if armed.is_empty() {
             continue;
         }
         let chip = &mut actives[k];
+        chip.watches.append(&mut added);
+        for (watch, signal) in gates {
+            (chip.watches[watch].gate.get_or_insert_default()).push(signal);
+        }
         match &mut chip.core {
-            Core::Mcu(Mcu::Atmega328p(host)) => host.mcu.hold_i2c(HOLD),
+            Core::Mcu(Mcu::Atmega328p(host)) => {
+                host.mcu.hold_i2c(HOLD);
+                if lows != [None; 2] {
+                    host.mcu.mark_i2c_starts();
+                    let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
+                    let supply = (chip.supply).get_or_insert_with(|| Supply::idle(vcc, gnd));
+                    supply.lows = lows;
+                }
+            }
             Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD),
-            Core::Mcu(Mcu::Esp32s3(host)) => host.mcu.hold_i2c(&armed, HOLD),
+            Core::Mcu(Mcu::Esp32s3(host)) => host.mcu.hold_i2c(&armed, HOLD, first, watches),
             _ => unreachable!("only a master has an I2C bus"),
         }
         chip.sends = true;
@@ -169,7 +254,78 @@ fn nets_of(chip: &Chip, outputs: Vec<(usize, usize)>) -> Vec<[NetId; 2]> {
         .collect()
 }
 
+/// What a line of a bus that runs as records does to its pull-ups' rail.
+#[derive(Default)]
+struct Lane {
+    feed: Option<Feed>,
+    /// Its output, the rail its lows pull down and by how many siemens, on a chip that draws it,
+    /// as [`Supply::lows`] takes it.
+    low: Option<(usize, NetId, f64)>,
+}
+
+/// What feeds the pull-ups of a line whose rail is a linear regulator's output.
+struct Feed {
+    line: NetId,
+    /// The regulator's input, and volt it drops from there at no load.
+    input: NetId,
+    drop: f64,
+    /// The share of the line's pull-up conductance that goes to the rail. The rest goes to the
+    /// master's supply, `vcc`.
+    share: f64,
+    vcc: NetId,
+}
+
+impl Feed {
+    /// `chip`'s watch of the line, and a form that is above 0 while the line would rise past the
+    /// watch's threshold with its rail at what the regulator's input gives, however high the
+    /// pull-ups alone hold it. Its input tells what feeds it. Back through the regulator's own
+    /// diode the rail lifts an unfed input too, but only to a diode drop under itself, and
+    /// `drop` comes off that again.
+    fn lifts(&self, chip: &Chip) -> Option<(usize, Signal)> {
+        let line = Node::from(self.line);
+        let on = |&(node, _): &(Node, f64)| node == line;
+        let k = (chip.watches.iter()).position(|watch| watch.rise.terms.iter().any(on))?;
+        let Signal { mut terms, offset } = chip.watches[k].rise.clone();
+        let (_, weight) = terms.swap_remove(terms.iter().position(on)?);
+        terms.push((Node::from(self.input), weight * self.share));
+        terms.push((Node::from(self.vcc), weight * (1.0 - self.share)));
+        let offset = offset + weight * self.share * self.drop;
+        Some((k, Signal { terms, offset }))
+    }
+}
+
+/// Ohm, more than any resistor a supply runs through, such as a battery's 1.7 ohm, and less than
+/// any pull-up.
+const SUPPLY_OHMS: f64 = 100.0;
+
+/// The input of the linear regulator that alone feeds `rail`, and the volt it drops from there at
+/// no load. `None` for a rail something else may feed too, such as a Nano's 5 V, which its USB
+/// socket feeds past the regulator, since that regulator's input does not tell whether it is up.
+fn sole_feed(netlist: &Netlist, actives: &[Chip], rail: NetId) -> Option<(NetId, f64)> {
+    let mut outputs = actives.iter().flat_map(|chip| &chip.outputs);
+    if outputs.any(|output| output.pin == rail) {
+        return None;
+    }
+    let mut feed = None;
+    for (_, part) in netlist.parts() {
+        let on = |net: &NetId| *net == rail;
+        match &part.model {
+            model if !model.pins().iter().any(on) => {}
+            Model::LinearRegulator(reg) if reg.pins[1] == rail && feed.is_none() => {
+                feed = Some((reg.pins[0], reg.dropout_voltage.si.get()));
+            }
+            Model::LinearRegulator(reg) if reg.pins[1] != rail => {}
+            Model::Capacitor(_) | Model::Chip(_) => {}
+            Model::Resistor(r)
+                if (r.resistance.fixed()).is_some_and(|r| r.si.get() > SUPPLY_OHMS) => {}
+            _ => return None,
+        }
+    }
+    feed
+}
+
 /// Whether master `actives[k]`'s bus on its outputs `[scl, sda]` qualifies to run as records.
+#[cfg(test)]
 pub(crate) fn qualify(
     netlist: &Netlist,
     lines: &NetLines,
@@ -180,13 +336,14 @@ pub(crate) fn qualify(
     bus_qualifies(netlist, lines, actives, k, outputs).is_some()
 }
 
+/// What each line of that bus does to its rail, when it qualifies.
 fn bus_qualifies(
     netlist: &Netlist,
     lines: &NetLines,
     actives: &[Chip],
     k: usize,
     outputs: [usize; 2],
-) -> Option<()> {
+) -> Option<[Lane; 2]> {
     let chip = &actives[k];
     let master = chip.part?;
     let nets = outputs.map(|o| chip.outputs[o].pin);
@@ -207,6 +364,7 @@ fn bus_qualifies(
     if targets.is_empty() {
         return None;
     }
+    let mut lanes = [Lane::default(), Lane::default()];
     for (lane, &net) in nets.iter().enumerate() {
         // The line holds the net alone, since every resistor on it ends on a fixed rail.
         if lines.line(net) != [net] {
@@ -243,7 +401,8 @@ fn bus_qualifies(
         // The line's released level, its Thevenin source, from the resistors to the rail and
         // each output's own pull-up to its chip's supply, such as the ATmega328P's that
         // `Wire.begin()` turns on.
-        let mut amps = rail_volts(netlist, rail?)? * siemens;
+        let to_rail = siemens;
+        let mut amps = rail_volts(netlist, lines, rail?)? * siemens;
         let mut on: Vec<(&Output, f64)> = Vec::new();
         // Each output on the line, the master's one pad and the targets' own.
         let mut mine = 0;
@@ -259,7 +418,7 @@ fn bus_qualifies(
                     (weak, strong) => weak.or(strong),
                 };
                 if let Some(ohms) = strongest {
-                    amps += rail_volts(netlist, output.vcc)? / ohms;
+                    amps += rail_volts(netlist, lines, output.vcc)? / ohms;
                     siemens += 1.0 / ohms;
                 }
                 on.push((output, other.core.weakest(output.low.resistance)));
@@ -267,6 +426,18 @@ fn bus_qualifies(
         }
         if mine != 1 {
             return None;
+        }
+        let vcc = chip.outputs[outputs[lane]].vcc;
+        lanes[lane].feed = sole_feed(netlist, actives, rail?).map(|(input, drop)| Feed {
+            line: net,
+            input,
+            drop,
+            share: to_rail / siemens,
+            vcc,
+        });
+        if set_volts(netlist, vcc).is_none() {
+            let low = chip.outputs[outputs[lane]].low.resistance;
+            lanes[lane].low = Some((outputs[lane], rail?, 1.0 / (1.0 / to_rail + low)));
         }
         let volts = amps / siemens;
         let pull = 1.0 / siemens;
@@ -289,7 +460,7 @@ fn bus_qualifies(
                     None => continue,
                     Some(Ceiling::Fixed(limit)) => limit * (1.0 - NEAR),
                     Some(Ceiling::OverSupply(margin)) => {
-                        rail_volts(netlist, ratings.vcc.1)? + margin * (1.0 - NEAR)
+                        rail_volts(netlist, lines, ratings.vcc.1)? + margin * (1.0 - NEAR)
                     }
                 };
                 if volts > ceiling {
@@ -298,12 +469,18 @@ fn bus_qualifies(
             }
         }
     }
-    Some(())
+    Some(lanes)
 }
 
 /// Volt, the set voltage of fixed rail `net` over ground, a steady voltage source's or a
-/// linear regulator's output. `None` for any other rail.
-fn rail_volts(netlist: &Netlist, net: NetId) -> Option<f64> {
+/// linear regulator's output, or a net such a source feeds through a board's fuse and switch.
+/// `None` for any other rail.
+fn rail_volts(netlist: &Netlist, lines: &NetLines, net: NetId) -> Option<f64> {
+    set_volts(netlist, net).or_else(|| lines.fed_volts(net))
+}
+
+/// Volt, the set voltage of the steady source or the regulator whose output is `net` itself.
+fn set_volts(netlist: &Netlist, net: NetId) -> Option<f64> {
     netlist.parts().find_map(|(_, part)| match &part.model {
         Model::VoltageSource(source)
             if source.pins == [net, NetId::GROUND]

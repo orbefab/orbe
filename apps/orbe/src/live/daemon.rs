@@ -62,7 +62,7 @@ const FAREWELL: Duration = Duration::from_secs(1);
 
 /// How long a `step` or a `play` tick may go without finishing a 1 ms slice before the process
 /// ends as stuck. A scene that plays at a thousandth of real time still finishes a slice a
-/// second, and a client waits 30 s for the answer to `pause` or `snapshot`, so a stuck engine
+/// second, and a client waits 30 s for the answer to `pause` or `get`, so a stuck engine
 /// ends the process inside that wait and the client reads why, not a time-out. A run the machine
 /// starved goes on until it has worked this long of processor time, as [`crate::stall`] says,
 /// and the log says so once.
@@ -89,6 +89,8 @@ pub(super) enum Event {
     /// A `tested` message, with the number of the look it is from.
     Tested(u64, Arc<str>),
     Unopened,
+    /// Queued as a tick ends. Its turn comes once every command that queued before it has run.
+    Caught,
 }
 
 /// The session's `Live`, the open scene's real path with the folder `open` ran in, so a client
@@ -102,7 +104,7 @@ struct Held {
     hands: Hands,
     /// What they do, for the project's log.
     gestures: Gestures,
-    /// The page's URL, once `show` started the listener.
+    /// The page's URL, once a client asked and that started the listener.
     url: Option<String>,
     models: Models,
     /// What the last `orbe test` run says of the open scene, while a viewer watches.
@@ -502,14 +504,16 @@ impl Held {
         }
     }
 
-    /// The part models the scene message names, each read from the open scene's folder.
+    /// The part models the scene message names, each read from the folder of the open scene's
+    /// project, which a scene in a subfolder has above it.
     fn models_from_scene(&mut self) {
         let folder = self.scene.as_ref().and_then(|(_, real)| real.parent());
+        let root = folder.map(|folder| orbe_scene::scene_root(&Files::disk(), folder));
         let mut models = self.models.lock().unwrap();
         models.clear();
-        let Some(folder) = folder else { return };
+        let Some(root) = root else { return };
         for url in self.live.model_urls() {
-            models.insert(url.to_string(), folder.to_path_buf());
+            models.insert(url.to_string(), root.clone());
         }
     }
 
@@ -954,6 +958,10 @@ fn remove_state_if_empty(state: &Path) {
 /// ends `UNOPENED` after it started. An `open` that fails while no scene is open ends it at
 /// once, and the socket is removed before the client reads the refusal, so a retry starts
 /// clean. A session at its stop stays, so reads still answer there.
+///
+/// An engine slower than real time has its next tick due as soon as one ends. So a tick that ends
+/// queues `Caught`, and the next one waits for it: what queued while the tick ran goes first.
+///
 /// Returns why it ended, for the viewers, and the `close` or the failed `open` that ended it,
 /// still unanswered.
 fn serve(
@@ -966,11 +974,13 @@ fn serve(
     let mut timer = Some(timer);
     let mut last = wall();
     let mut had_page = false;
+    let mut caught = true;
     loop {
         let watched = !held.watchers.viewers.is_empty();
         had_page |= watched;
-        if held.next_tick().is_some_and(|at| at <= wall()) {
+        if caught && held.next_tick().is_some_and(|at| at <= wall()) {
             held.tick();
+            caught = held.events.send(Event::Caught).is_err();
             // Nobody sees a session play that no page shows, so its ticks are no use of it.
             if watched {
                 last = wall();
@@ -1026,7 +1036,9 @@ fn serve(
             }
             Ok(Event::Unopened) if timer.is_some() => return ("No scene was opened.", None),
             Ok(Event::Unopened) => {}
-            Err(RecvTimeoutError::Timeout) => {
+            // An engine that never catches up gets here only by `Caught`.
+            Ok(Event::Caught) | Err(RecvTimeoutError::Timeout) => {
+                caught = true;
                 if quiet.is_some_and(|at| at <= wall()) {
                     return ("Nobody used it for an hour.", None);
                 }
@@ -1116,7 +1128,7 @@ fn reopen(name: &Name, scene: &Path) -> String {
 }
 
 /// `to` from the folder `from`, both real paths, such as `../scene.jsonc`.
-fn relative(from: &Path, to: &Path) -> PathBuf {
+pub(super) fn relative(from: &Path, to: &Path) -> PathBuf {
     let from: Vec<Component> = from.components().collect();
     let to: Vec<Component> = to.components().collect();
     let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
@@ -1288,7 +1300,7 @@ mod tests {
     }
 
     /// `open` hands the page's models over without the viewer's `scene` message, which places
-    /// every part and reads its model, and builds it once a viewer joins.
+    /// every part and reads its model, and builds it once a viewer joins, for the next one too.
     #[test]
     #[cfg(debug_assertions)]
     fn an_open_builds_the_viewers_scene_once_a_viewer_joins() {
@@ -1334,8 +1346,9 @@ mod tests {
         assert!(!held.models.lock().unwrap().is_empty());
         assert_eq!(orbe_session::scenes_built(), 0);
         let (out, shown) = mpsc::channel();
-        held.viewer(Viewer::Joined(1, out));
+        held.viewer(Viewer::Joined(1, out.clone()));
         assert!(matches!(shown.try_recv(), Ok(Out::Text(scene)) if scene.contains("\"scene\"")));
+        held.viewer(Viewer::Joined(2, out));
         assert_eq!(orbe_session::scenes_built(), 1);
     }
 }

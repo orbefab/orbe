@@ -165,7 +165,9 @@ fn read(dir: &Path) -> Netlist {
 }
 
 fn lint(dir: &Path) -> Vec<Diagnostic> {
-    orbe_scene::lint(&Files::disk(), &dir.join("scene.jsonc")).unwrap_or_else(|e| panic!("{e:#?}"))
+    orbe_scene::check(&Files::disk(), &dir.join("scene.jsonc"))
+        .unwrap_or_else(|e| panic!("{e:#?}"))
+        .warnings
 }
 
 /// The findings that say a part's body is where another's is.

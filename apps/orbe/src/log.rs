@@ -9,7 +9,7 @@
 //! In the log's folder, `on` is the switch. `entries/000001.json` is one entry, whose number the
 //! file system gives to one process only, so commands that run at once never mix or lose one.
 //! `files/` holds each content once, named by its hash, and each list of them that an entry
-//! names in `files`.
+//! names in `files`. `start` names the list of what the files held when the log was turned on.
 //!
 //! No fault of the log changes what a command prints or its exit code.
 
@@ -121,6 +121,26 @@ impl Folder {
         let _ = fs::remove_file(&path);
         create(&path, b"")?;
         fs::write(&path, identity(&path).unwrap_or_default())
+    }
+
+    /// Keeps the files as they are now, for the first command to be compared with, unless an
+    /// earlier entry has them.
+    fn keep_start(&self) -> io::Result<()> {
+        let mut entries = self.numbers().into_iter().filter_map(|n| self.read(n));
+        if entries.any(|entry| entry["files"].is_string()) {
+            return Ok(());
+        }
+        let files = look(self);
+        let list = keep_files(self, &files, &Secrets::of(&files))?;
+        let path = self.dir.join("start");
+        let _ = fs::remove_file(&path);
+        create(&path, list.as_bytes())
+    }
+
+    /// The list `start` names, while the log still has its first entry.
+    fn start(&self) -> Option<String> {
+        (self.numbers().first() == Some(&1))
+            .then(|| fs::read_to_string(self.dir.join("start")).ok())?
     }
 
     /// Makes the folders. Only their owner may open them.

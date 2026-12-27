@@ -171,7 +171,7 @@ fn paint(
         height,
         ss: 2,
         threads: options.threads.max(1),
-        stage: (!options.card).then(raster::Stage::dark),
+        stage: (!options.card).then_some(raster::Stage::Grid),
     };
     let mut rgba = raster::render(drawn, &cam, &settings);
     label::draw(&mut rgba, width, height, &labels);
@@ -495,6 +495,7 @@ mod tests {
         let mut case = cube(v3(-50.0, 0.0, -40.0), v3(50.0, 40.0, 40.0), 1, true);
         case.mat.opacity = 0.3;
         draw::Drawn {
+            milky: Vec::new(),
             meshes: vec![
                 cube(v3(-25.0, 5.0, -15.0), v3(25.0, 7.0, 15.0), 0, false),
                 case,

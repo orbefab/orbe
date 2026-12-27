@@ -11,6 +11,7 @@ use orbe_scene::{
 };
 use serde_json::{Value, json};
 
+use super::diffuse::{self, Led};
 use super::glb::{self, Model};
 use super::math::{Aabb, M4, V3};
 use super::refs::{LeadAt, lead_ref, leads_of};
@@ -494,6 +495,88 @@ fn an_addressable_led_the_scene_sends_no_colour_for_does_not_glow() {
     assert!(built.instances[0].glows.is_empty());
 }
 
+/// A GLB whose one node, `shade`, is a flat square of side `side` mm at height `z`.
+fn sheet(side: f32, z: f32) -> Vec<u8> {
+    let (half, z) = (side / 2000.0, z / 1000.0);
+    let corners = [[-half, -half], [half, -half], [half, half], [-half, half]];
+    let positions: Vec<u8> = [0, 1, 2, 0, 2, 3]
+        .iter()
+        .flat_map(|&k: &usize| [corners[k][0], corners[k][1], z])
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    let json = json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [
+            { "rotation": [-FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2], "children": [1] },
+            { "name": "shade", "mesh": 0 },
+        ],
+        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+        "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3",
+            "min": [-half, -half, z], "max": [half, half, z] }],
+        "bufferViews": [{ "buffer": 0, "byteLength": positions.len() }],
+        "buffers": [{ "byteLength": positions.len() }],
+    });
+    glb_from(&json, &positions)
+}
+
+#[test]
+fn a_milky_cover_takes_the_leds_of_another_part_that_shine_into_it_and_none_beside_it() {
+    let mut cover = part("cover.glb");
+    cover.view = json!({ "diffuse": [{ "node": "shade", "spread": 3.0 }] });
+    let far = [200.0, 0.0, 0.0];
+    let mut scene = Scene::new(vec![
+        placed(inst("under", "pixel", json!({})), at(far, [0.0; 3])),
+        placed(
+            inst("beside", "pixel", json!({})),
+            at([218.0, 0.0, 0.0], [0.0; 3]),
+        ),
+        placed(inst("away", "pixel", json!({})), at(far, [180.0, 0.0, 0.0])),
+        // A cover turned about its own z still sees the LED under its middle at its own origin.
+        placed(inst("cover", "cover", json!({})), at(far, [0.0, 0.0, 90.0])),
+    ])
+    .part("cover", cover)
+    .model("cover.glb", sheet(30.0, 4.0));
+    scene.channels.pixels = vec!["@under".into(), "@beside".into(), "@away".into()];
+    let built = scene.build();
+    assert_eq!(built.errors, Vec::<String>::new());
+    let [body] = &built.diffuse[..] else {
+        panic!("{:?}", built.diffuse);
+    };
+    assert_eq!((body.instance, body.node.as_str()), (3, "shade"));
+    let [lamp] = &body.lamps[..] else {
+        panic!("{:?}", body.lamps);
+    };
+    assert_eq!((lamp.instance, lamp.node.as_str()), (0, "lens"));
+    // Half of the light goes over 45 degrees off the way the LED faces, so lands 1.4 times as far.
+    close(lamp.at, [0.0, 0.0, 5.5], 0.4);
+    close(lamp.way, [0.0, 0.0, 1.0], 0.1);
+    assert!((lamp.reach - 6.3).abs() < 0.4, "{}", lamp.reach);
+}
+
+#[test]
+fn an_led_against_a_tall_milky_wall_is_beside_it_until_it_faces_it() {
+    let (near, tall) = (0.1, 1e4);
+    let wall = [
+        [near, -tall, -tall],
+        [near, tall, -tall],
+        [near, tall, tall],
+        [near, -tall, tall],
+    ];
+    let wall = [[wall[0], wall[1], wall[2]], [wall[0], wall[2], wall[3]]];
+    let led = |axes| Led {
+        instance: 0,
+        node: "lens".into(),
+        at: [0.0; 3],
+        axes,
+    };
+    let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let taken = |axes| diffuse::body(1, "wall".into(), 2.0, &wall, [led(axes)].into_iter());
+    assert_eq!(taken([x, y, z]), None);
+    assert!(taken([y, z, x]).is_some());
+}
+
 #[test]
 fn an_led_glows_by_its_current_with_its_full_brightness() {
     let mut scene = Scene::new(vec![inst("led1", "lamp", json!({}))])
@@ -831,6 +914,54 @@ fn a_press_slides_its_node_by_the_joint_s_range_while_its_switch_is_closed() {
     // In the body's frame, which is in m.
     close(slide.delta, [0.0, 0.0, -0.0005], 1e-12);
     assert!(built.instances[0].pressable);
+}
+
+#[test]
+fn a_joint_that_slides_by_a_param_carries_its_whole_way_and_the_live_channel() {
+    let slid = |min: f64, max: f64| {
+        let mut switch = part("button.glb");
+        switch.joints.insert(
+            "knob".into(),
+            Joint {
+                slide: Some([1.0, 0.0, 0.0]),
+                turn: None,
+                ..turn("plunger", [0.0; 3], 2.0, "position", min, max)
+            },
+        );
+        Scene::new(vec![
+            inst("sw1", "sw", json!({ "position": 1 })),
+            inst("sw2", "sw", json!({ "position": 3 })),
+        ])
+        .part("sw", switch)
+        .model("button.glb", body(&["plunger"]))
+        .param("@sw2.position", 3.0, None)
+        .build()
+    };
+    let built = slid(1.0, 3.0);
+    assert!(built.errors.is_empty(), "{:?}", built.errors);
+    assert!(built.turns.is_empty() && built.slides.is_empty());
+    let at: Vec<_> = (built.sliders.iter())
+        .map(|s| {
+            (
+                s.instance,
+                s.node.as_str(),
+                s.channel,
+                s.value,
+                s.min,
+                s.max,
+            )
+        })
+        .collect();
+    assert_eq!(
+        at,
+        [
+            (0, "plunger", -1, 1.0, 1.0, 3.0),
+            (1, "plunger", 0, 3.0, 1.0, 3.0)
+        ]
+    );
+    // In the body's frame, which is in m.
+    close(built.sliders[1].delta, [0.002, 0.0, 0.0], 1e-12);
+    assert!(slid(1.0, 1.0).sliders.is_empty());
 }
 
 #[test]

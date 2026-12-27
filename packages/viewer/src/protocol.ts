@@ -13,12 +13,16 @@ export interface Built {
   /** In the viewer's world, one box per top-level instance that draws anything, then one per
    * wire, for the camera, the lights and the floor. */
   readonly boxes: readonly Bounds[];
+  /** Each milky body with an LED behind it. */
+  readonly diffuse?: readonly BuiltDiffuse[];
   /** One line per instance or wire that could not be drawn as the scene says, each starting with
    * its ref. The rest of the scene still draws. */
   readonly errors?: readonly string[];
   /** Each instance at every depth, each before its own children, in the order the scene and each
    * part list them. */
   readonly instances: readonly BuiltInstance[];
+  /** Each node that slides with a param, such as a slide switch's knob. */
+  readonly sliders: readonly BuiltSlider[];
   /** Each node that slides while a switch is closed, such as a button's plunger. */
   readonly slides: readonly BuiltSlide[];
   /** The soldering on a hole board's copper side: joints, wires, bridges and cut strips. */
@@ -37,6 +41,18 @@ export interface Built {
 export interface BuiltColour {
   readonly colour: string;
   readonly node: string;
+}
+
+/** A milky body that shows the light of the LEDs behind it. Positions are in mm in the frame of
+ * its instance's group. */
+export interface BuiltDiffuse {
+  /** The index in `instances` of the instance whose body holds the node. */
+  readonly instance: number;
+  readonly lamps: readonly BuiltLamp[];
+  readonly node: string;
+  /** The share of an LED's colour the body shows where its light lands, so that every LED at one
+   * colour gives the body that colour where it is brightest. */
+  readonly share: number;
 }
 
 /** A node that glows, and what lights it. */
@@ -78,6 +94,20 @@ export interface BuiltInstance {
   readonly why?: string;
 }
 
+/** One LED behind a milky body. */
+export interface BuiltLamp {
+  /** The middle of where its light lands on the body. */
+  readonly at: Vec3;
+  /** The index in `instances` of the LED, and its node that glows. */
+  readonly instance: number;
+  readonly node: string;
+  /** How far from there its light has fallen to 61 percent, in mm: the part's `spread`, and more
+   * the further the LED sits from the body. */
+  readonly reach: number;
+  /** The unit direction its light takes to there. */
+  readonly way: Vec3;
+}
+
 /** The ref a lead's nodes show on hover. */
 export interface BuiltLead {
   readonly nodes: readonly string[];
@@ -114,6 +144,22 @@ export interface BuiltSolder {
   readonly metal: boolean;
   readonly points: readonly Vec3[];
   readonly radius: number;
+}
+
+/** A node that slides with a param, between two ends. */
+export interface BuiltSlider {
+  /** The param's index in a frame's `params`, or -1 when none runs it. */
+  readonly channel: number;
+  /** From the node's place at `min` to its place at `max`, in the frame of its parent. The model
+   * draws it halfway. */
+  readonly delta: Vec3;
+  /** The index in `instances` of the instance whose body holds the node. */
+  readonly instance: number;
+  readonly max: number;
+  readonly min: number;
+  readonly node: string;
+  /** The value that poses the node when no frame says more, the instance's own. */
+  readonly value: number;
 }
 
 /** A node that turns with a param or a servo's horn. */
@@ -204,7 +250,7 @@ export type Command =
   /** Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
    * --json` prints. */
   | { readonly cmd: "get"; readonly ref: Ref }
-  /** The session's parts, serial and diagnostics now, as `orbe snapshot --json` prints them. */
+  /** The session's parts, serial and diagnostics now, as `orbe get --json` prints them. */
   | { readonly cmd: "snapshot" };
 
 /** A command as the viewer sends it on a session's WebSocket. `id` is the viewer's own and comes
@@ -217,7 +263,7 @@ export type CommandMessage = Command & {
 export interface FrameMessage {
   /** How many diagnostics the session has, warnings and the fault. */
   readonly diagnostics: number;
-  /** The diagnostic that faulted the session, as `orbe snapshot` prints it, such as
+  /** The diagnostic that faulted the session, as `orbe get` prints it, such as
    * `error[solver.convergence] Newton did not converge ...`, then the `hint:` line a refused
    * command prints. Absent unless `state` is `faulted`. */
   readonly fault?: string;
@@ -465,7 +511,8 @@ export interface TestedList {
 export interface TestedMessage {
   /** When the run ended, in seconds since 1970. */
   readonly at_s?: number;
-  /** The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`. */
+  /** The state in a few words, such as `3 tests passed`, `1 of 3 tests failed` or `led1 not
+   * checked`. */
   readonly label: string;
   /** What else the verdict lists, such as its problems. */
   readonly lists?: readonly TestedList[];

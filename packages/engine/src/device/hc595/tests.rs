@@ -70,7 +70,6 @@ impl Host {
         self.core
             .input(Env::world_only(&self.world), Time::from_ps(at), &pins);
         self.pins = pins;
-        self.now = at;
     }
 
     fn clock(&mut self, at: u64, ser: bool) {
@@ -265,6 +264,22 @@ fn supply_release_clears_registers_and_power_up_follows_oe_without_delay() {
     host.clock(host.now + 100_000, true);
     host.latch(host.now + 100_000);
     assert_eq!(settled(&mut host)[model::QA], Drive::High);
+}
+
+/// A record's last bit reaches `QHp` with no clock after it. A record can also hold a rise its
+/// clock pin has yet to show, which shifts nothing. The next one shifts again.
+#[test]
+fn a_record_shows_on_qhp_and_the_rise_it_holds_shifts_once() {
+    let mut host = Host::new();
+    host.take_bits(1_000_000, &BITS);
+    assert_eq!(host.drives(host.now + SHIFT_PS)[model::QHP], Drive::High);
+    let (env, at) = (Env::world_only(&host.world), Time::from_ps(host.now));
+    (host.core.hosting()).call(env, at, |device, _| device.hold_rise());
+    for shift in [0b1011_0001, 0b0110_0011] {
+        host.clock(host.now + 100_000, true);
+        host.run(host.now + SHIFT_PS);
+        assert_eq!(host.core.device().registers(), (shift, 0));
+    }
 }
 
 #[test]

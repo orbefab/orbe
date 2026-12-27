@@ -584,15 +584,7 @@ fn listings_of_a_catalog_only_a_newer_orbe_reads_say_to_update() {
     );
     assert!(text.ends_with(UPDATE_HINT), "{text}");
 
-    let text = ok(&["blocks"]);
-    assert!(text.contains(" Blocks need a newer orbe\n"), "{text}");
-    assert!(text.ends_with(UPDATE_HINT), "{text}");
-
-    for args in [
-        &["search", "--json"][..],
-        &["search", "--json", "led"],
-        &["blocks", "--json"],
-    ] {
+    for args in [&["search", "--json"][..], &["search", "--json", "led"]] {
         let json: Value = serde_json::from_str(&ok(args)).unwrap();
         let newer = &json["data"]["needs_newer_orbe"];
         assert!(newer["count"].as_u64().unwrap() > 0, "{args:?}: {json}");
@@ -632,16 +624,6 @@ fn a_listing_keeps_what_this_orbe_reads_and_counts_the_rest() {
     assert_eq!(json["data"]["needs_newer_orbe"]["count"], 1, "{json}");
     assert!(
         json["data"]["groups"].as_array().unwrap().len() > 1,
-        "{json}"
-    );
-
-    // Blocks all read, so the Block list says nothing more.
-    let (code, stdout, stderr) = run(project.path(), &["blocks", "--json"], &registry);
-    assert_eq!(code, 0, "{stdout}{stderr}");
-    let json: Value = serde_json::from_str(&stdout).unwrap();
-    assert!(json["data"].get("needs_newer_orbe").is_none(), "{json}");
-    assert!(
-        !json["data"]["blocks"].as_array().unwrap().is_empty(),
         "{json}"
     );
 }
@@ -927,11 +909,14 @@ fn a_named_part_keeps_its_latest_when_a_board_uses_an_older_one() {
 #[test]
 fn search_asks_for_the_index_compressed_and_reads_it() {
     let server = Server::bind(registry_env::dir().to_path_buf(), Mode::Gzip);
+    let cache = tempfile::tempdir().unwrap();
+    let cache_home = cache.path().display().to_string();
     let trust = server.trust();
-    let env: Vec<(&str, &str)> = trust
+    let mut env: Vec<(&str, &str)> = trust
         .iter()
         .map(|(key, value)| (*key, value.as_str()))
         .collect();
+    env.push(("XDG_CACHE_HOME", cache_home.as_str()));
     let dir = tempfile::tempdir().unwrap();
     let (code, stdout, stderr) = run_env(dir.path(), &["search", "led"], &server.template(), &env);
     assert_eq!(code, 0, "{stdout}{stderr}");
@@ -989,12 +974,10 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
         &env,
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
-    let again = server.paths();
-    assert_eq!(again.len(), 1, "{again:?}");
-    assert!(again[0].ends_with("/index.json"), "{again:?}");
+    assert_eq!(server.paths(), Vec::<String>::new());
     assert_parts_match(second.path(), registry);
 
-    // `orbe part` reads the project's own copy, and fetches only the index, for its notice.
+    // `orbe part` reads the project's own copy, and the kept index for its notice.
     server.clear_paths();
     let (code, stdout, stderr) = run_env(
         second.path(),
@@ -1007,9 +990,7 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
         stdout.starts_with("parts/nano-board: as published\n"),
         "{stdout}"
     );
-    let paths = server.paths();
-    assert_eq!(paths.len(), 1, "{paths:?}");
-    assert!(paths[0].ends_with("/index.json"), "{paths:?}");
+    assert_eq!(server.paths(), Vec::<String>::new());
 
     let part_sha = file_sha(registry, "nano-board", "part.jsonc");
     server.clear_paths();
@@ -1022,10 +1003,6 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
     let part_paths = server.paths();
-    assert!(
-        part_paths.iter().any(|path| path.ends_with("/index.json")),
-        "{part_paths:?}"
-    );
     assert!(
         part_paths.iter().all(|path| !path.contains(&part_sha)),
         "{part_paths:?}"
@@ -1080,7 +1057,7 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
 }
 
 #[test]
-fn a_warm_add_and_part_fetch_only_the_index_and_a_bad_record_is_fetched_again() {
+fn a_warm_add_and_part_fetch_nothing_and_a_bad_record_is_fetched_again() {
     let registry = registry_env::dir();
     let server = Server::bind(registry.to_path_buf(), Mode::Observe);
     let cache = tempfile::tempdir().unwrap();
@@ -1101,9 +1078,7 @@ fn a_warm_add_and_part_fetch_only_the_index_and_a_bad_record_is_fetched_again() 
     let (code, stdout, stderr) =
         run_env(second.path(), &["add", "led-5mm"], &server.template(), &env);
     assert_eq!(code, 0, "{stdout}{stderr}");
-    let warm_add = server.paths();
-    assert_eq!(warm_add.len(), 1, "{warm_add:?}");
-    assert!(warm_add[0].ends_with("/index.json"), "{warm_add:?}");
+    assert_eq!(server.paths(), Vec::<String>::new());
 
     let sha = record_sha(registry, "led-5mm");
     let cached = cache.path().join("orbe").join("files").join(&sha);
@@ -1150,9 +1125,165 @@ fn a_warm_add_and_part_fetch_only_the_index_and_a_bad_record_is_fetched_again() 
         &part_env,
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
-    let warm_part = server.paths();
-    assert_eq!(warm_part.len(), 1, "{warm_part:?}");
-    assert!(warm_part[0].ends_with("/index.json"), "{warm_part:?}");
+    assert_eq!(server.paths(), Vec::<String>::new());
+}
+
+/// A cache folder and a registry server whose requests a test counts.
+struct Kept {
+    server: Server,
+    cache: tempfile::TempDir,
+    dir: tempfile::TempDir,
+}
+
+impl Kept {
+    fn new(registry: &Path) -> Kept {
+        Kept {
+            server: Server::bind(registry.to_path_buf(), Mode::Observe),
+            cache: tempfile::tempdir().unwrap(),
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    /// Runs orbe on `server` with this cache, and gives what it printed and how many times it
+    /// asked for the index.
+    fn run_on(&self, server: &Server, args: &[&str]) -> (String, usize) {
+        let home = self.cache.path().display().to_string();
+        let trust = server.trust();
+        let mut env: Vec<(&str, &str)> = (trust.iter())
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        env.push(("XDG_CACHE_HOME", home.as_str()));
+        server.clear_paths();
+        let (code, stdout, stderr) = run_env(self.dir.path(), args, &server.template(), &env);
+        assert_eq!(code, 0, "{args:?}: {stdout}{stderr}");
+        let paths = server.paths();
+        let asked = paths.iter().filter(|path| *path == "/index.json").count();
+        (stdout, asked)
+    }
+
+    fn run(&self, args: &[&str]) -> (String, usize) {
+        self.run_on(&self.server, args)
+    }
+
+    /// The one kept index.
+    fn copy(&self) -> PathBuf {
+        let files: Vec<PathBuf> = fs::read_dir(self.cache.path().join("orbe/index"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        files[0].clone()
+    }
+
+    /// Moves the time the kept index was fetched at by `seconds`.
+    fn move_copy(&self, seconds: i64) {
+        let text = fs::read_to_string(self.copy()).unwrap();
+        let (asked, rest) = text.split_once(' ').unwrap();
+        let asked = asked.parse::<i64>().unwrap() + seconds * 1000;
+        fs::write(self.copy(), format!("{asked} {rest}")).unwrap();
+    }
+}
+
+#[test]
+fn a_kept_index_serves_for_a_minute_and_only_its_own_registry() {
+    let kept = Kept::new(registry_env::dir());
+    let (first, asked) = kept.run(&["search", "led"]);
+    assert_eq!(asked, 1);
+    let (again, asked) = kept.run(&["search", "led"]);
+    assert_eq!((asked, again), (0, first.clone()));
+    let (_, asked) = kept.run(&["part", "led-5mm"]);
+    assert_eq!(asked, 0);
+
+    // Older than a minute, from before the clock was set back, or cut off: fetched again.
+    let spoil: [(&str, &dyn Fn()); 3] = [
+        ("old", &|| kept.move_copy(-60)),
+        ("from the future", &|| kept.move_copy(3600)),
+        ("cut off", &|| {
+            let bytes = fs::read(kept.copy()).unwrap();
+            fs::write(kept.copy(), &bytes[..bytes.len() / 2]).unwrap();
+        }),
+    ];
+    for (what, spoil) in spoil {
+        spoil();
+        assert_eq!(kept.run(&["search", "led"]), (first.clone(), 1), "{what}");
+        assert_eq!(kept.run(&["search", "led"]).1, 0, "{what}");
+    }
+
+    let (_other, reg) = cloned_registry();
+    edit_index(&reg, |index| {
+        let rows = index["items"].as_array_mut().unwrap();
+        rows.retain(|row| row["name"] == "led-5mm");
+    });
+    let other = Server::bind(reg, Mode::Observe);
+    let (theirs, asked) = kept.run_on(&other, &["search", "led"]);
+    assert_eq!(asked, 1);
+    assert_ne!(theirs, first);
+    assert_eq!(kept.run(&["search", "led"]), (first, 0));
+}
+
+#[test]
+fn commands_run_at_once_each_read_a_whole_index() {
+    let kept = Kept::new(registry_env::dir());
+    let (first, _) = kept.run(&["search", "led"]);
+    for _ in 0..3 {
+        kept.move_copy(-60);
+        thread::scope(|scope| {
+            let runs: Vec<_> = (0..6)
+                .map(|_| scope.spawn(|| kept.run(&["search", "led"]).0))
+                .collect();
+            for run in runs {
+                assert_eq!(run.join().unwrap(), first);
+            }
+        });
+        // One whole copy is left, and no temporary file beside it.
+        assert_eq!(kept.run(&["search", "led"]), (first.clone(), 0));
+        kept.copy();
+    }
+}
+
+#[test]
+fn add_and_update_ask_again_for_what_the_kept_index_lacks() {
+    let (_tmp, reg) = cloned_registry();
+    let old = highest_version(&reg, "led-0603");
+    let (major, minor, patch) = version_tuple(&old);
+    let next = |more: u64| format!("{major}.{minor}.{}", patch + more);
+    let kept = Kept::new(&reg);
+    kept.run(&["search", "led"]);
+
+    // The kept index has the part, so its newest version is written from it.
+    let (stdout, asked) = kept.run(&["add", "led-0603"]);
+    assert!(stdout.contains(&format!("led-0603 {old}")), "{stdout}");
+    assert_eq!(asked, 0);
+
+    // It has no newer version, so `update` asks, and finds the one just published.
+    publish_led_0603(&reg, &old, &next(1));
+    let (stdout, asked) = kept.run(&["update", "led-0603"]);
+    assert!(stdout.contains(&next(1)), "{stdout}");
+    assert_eq!(asked, 1);
+    publish_led_0603(&reg, &next(1), &next(2));
+    let (stdout, asked) = kept.run(&["update", "--diff"]);
+    assert!(stdout.contains(&next(2)), "{stdout}");
+    assert_eq!(asked, 1);
+    let (stdout, asked) = kept.run(&["update"]);
+    assert!(stdout.contains(&next(2)), "{stdout}");
+    assert_eq!(asked, 0);
+
+    // A pinned version, and a part, that the kept index does not have.
+    publish_led_0603(&reg, &next(2), &next(3));
+    fs::remove_dir_all(kept.dir.path().join("parts")).unwrap();
+    let pinned = format!("led-0603@{}", next(3));
+    let (stdout, asked) = kept.run(&["add", &pinned]);
+    assert!(stdout.contains(&next(3)), "{stdout}");
+    assert_eq!(asked, 1);
+    for (id, args) in [
+        ("just-added", &["add", "just-added"][..]),
+        ("just-copied", &["part", "copy", "just-copied", "my-led"]),
+    ] {
+        publish_part(&reg, id, &places_nothing(id), &[]);
+        let (stdout, asked) = kept.run(args);
+        assert!(stdout.contains(id), "{stdout}");
+        assert_eq!(asked, 1, "{id}");
+    }
 }
 
 #[test]
@@ -1866,87 +1997,62 @@ fn run_within(
     )
 }
 
-/// The processor time a command gets in
-/// [`a_record_of_many_dependencies_is_read_in_time_or_refused_at_once`]. It only ends a command
-/// that never would, so it is far over what the slowest takes, about 18 s with every core busy.
-/// The ratios below judge the time.
+/// How many times a command may read the whole index in
+/// [`a_record_of_many_dependencies_is_read_without_rereading_the_index_or_refused_at_once`].
+/// Each reads it twice or three times, whatever the record names. One read for each of the 1000
+/// dependencies is hundreds of times this.
 #[cfg(target_os = "linux")]
-const CPU_SECONDS: u64 = 120;
+const INDEX_READS: usize = 5;
 
-/// How many times the processor time of a refusal the read of 1000 dependencies may use there.
-/// Both read and check the same index of 10000 rows, so they slow down together on a slower or
-/// busier machine, and the read takes 2.0 to 2.7 times the refusal, idle and with every core
-/// busy. This is 1.5 times the most of that. A read that checks the index once per dependency
-/// again takes about 13 times the refusal, so it fails here on a machine of any speed.
-#[cfg(target_os = "linux")]
-const READ_PER_REFUSAL: u32 = 4;
-
-/// How many times the processor time of the card of a part with no dependency a refusal may use
-/// there. Both read and check that index once and fetch one record, so they take about the same.
-/// One lookup in the index for each of the 1001 names, at the cost of a check, is hundreds.
-#[cfg(target_os = "linux")]
-const REFUSAL_PER_CARD: u32 = 3;
-
-/// The wall time [`run_on_cpu`] gives a command. One that runs this long without using up its
-/// processor time is blocked, as on a lock no thread releases, and is killed so the test ends.
+/// The wall time [`run_counted`] gives a command. It only ends one that is blocked, as on a lock
+/// no thread releases, so it is far over what any takes.
 #[cfg(target_os = "linux")]
 const WALL_SECONDS: u64 = 600;
 
-/// What one command did under [`run_on_cpu`].
+/// What one command did under [`run_counted`].
 #[cfg(target_os = "linux")]
-struct CpuRun {
+struct Counted {
     /// The exit code, `None` when a signal ended it.
     code: Option<i32>,
     stdout: String,
-    /// What the command wrote, and what ended it when it was killed.
+    /// What the command wrote, and that it was killed when it was.
     stderr: String,
     /// How many times every thread of it was found asleep.
     asleep: u32,
     /// How many times it was looked at.
     looks: u32,
-    /// The processor time it had used at the last look.
-    cpu: Duration,
+    /// Every URL it fetched, in order.
+    fetched: Vec<String>,
+    /// How many index rows it read, each time it read one.
+    rows: usize,
 }
 
-/// Runs orbe against `reg` in `dir` with a cache of its own, as [`run_within`] does, but
-/// bounds the processor time it uses rather than the wall time. The limit counts every thread
-/// the command starts, and the kernel kills the command past [`CPU_SECONDS`]. Load stretches
-/// processor time far less than wall time, about twice on a machine whose every core is busy.
-/// Every 20 ms the command is looked at in `/proc`, to count how often it sleeps, and it is
-/// killed past [`WALL_SECONDS`] of wall time.
+/// Runs orbe against `reg` in `dir` with a cache of its own, as [`run_within`] does, and counts
+/// its work, which is the same on a machine of any speed. Its processor time is not. On a virtual
+/// machine it also holds the time the host gave to others, and has read 12 times as long for the
+/// same work. Every 20 ms the command is looked at in `/proc`,
+/// to count how often it sleeps, and it is killed past [`WALL_SECONDS`].
 #[cfg(target_os = "linux")]
 #[expect(
     clippy::disallowed_methods,
     reason = "the wall limit stops a command that is blocked"
 )]
-fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path) -> CpuRun {
-    use rustix::process::{Pid, Resource, Rlimit, prlimit};
-    use std::os::unix::process::ExitStatusExt;
-    let command = format!("orbe {}", args.join(" "));
+fn run_counted(dir: &Path, args: &[&str], reg: &Path) -> Counted {
     let cache = tempfile::tempdir().unwrap();
+    let work = cache.path().join("work");
     let mut child = Command::new(env!("CARGO_BIN_EXE_orbe"))
         .args(args)
         .current_dir(dir)
         .env("ORBE_REGISTRY", file_template(reg))
         .env("XDG_CACHE_HOME", cache.path())
+        .env("ORBE_TEST_WORK", &work)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    // The hard limit is the soft one, so the kernel kills the command outright at the limit.
-    let limit = Rlimit {
-        current: Some(CPU_SECONDS),
-        maximum: Some(CPU_SECONDS),
-    };
-    let pid = Pid::from_child(&child);
-    prlimit(Some(pid), Resource::Cpu, limit)
-        .inspect_err(|_| {
-            child.kill().unwrap();
-            child.wait().unwrap();
-        })
-        .expect("set RLIMIT_CPU on orbe, which a lower hard limit this test inherits refuses");
+    let pid = i32::try_from(child.id()).unwrap();
     let started = std::time::Instant::now();
-    let (mut asleep, mut looks, mut blocked, mut cpu) = (0, 0, false, Duration::ZERO);
+    let (mut asleep, mut looks, mut blocked) = (0, 0, false);
     while child.try_wait().unwrap().is_none() {
         if started.elapsed() > Duration::from_secs(WALL_SECONDS) {
             child.kill().unwrap();
@@ -1954,42 +2060,36 @@ fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path) -> CpuRun {
             break;
         }
         looks += 1;
-        if all_asleep(pid.as_raw_nonzero().get()) {
+        if all_asleep(pid) {
             asleep += 1;
         }
-        cpu = cpu_time(pid.as_raw_nonzero().get()).unwrap_or(cpu);
         thread::sleep(Duration::from_millis(20));
     }
     let output = child.wait_with_output().unwrap();
     let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     if blocked {
         stderr.push_str(&format!(
-            "\n`{command}` ran {WALL_SECONDS} s of wall time without using up its processor time, so it was blocked and was killed"
-        ));
-    } else if output.status.signal() == Some(9) {
-        stderr.push_str(&format!(
-            "\n`{command}` ran past {CPU_SECONDS} s of processor time"
+            "\n`orbe {}` ran past {WALL_SECONDS} s and was killed",
+            args.join(" ")
         ));
     }
-    CpuRun {
+    let work = fs::read_to_string(&work).unwrap_or_default();
+    let of = |kind: &str| -> Vec<String> {
+        (work.lines().filter_map(|line| line.strip_prefix(kind)))
+            .map(str::to_string)
+            .collect()
+    };
+    Counted {
         code: output.status.code(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr,
         asleep,
         looks,
-        cpu,
+        fetched: of("fetch "),
+        rows: (of("rows ").iter())
+            .map(|rows| rows.parse::<usize>().unwrap())
+            .sum(),
     }
-}
-
-/// The processor time every thread of the process `pid` has used, its `utime` and `stime` in
-/// `/proc`, which Linux gives in hundredths of a second whatever the kernel's tick.
-#[cfg(target_os = "linux")]
-fn cpu_time(pid: i32) -> Option<Duration> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let mut fields = stat.rsplit_once(") ")?.1.split_whitespace().skip(11);
-    let utime: u64 = fields.next()?.parse().ok()?;
-    let stime: u64 = fields.next()?.parse().ok()?;
-    Some(Duration::from_millis((utime + stime) * 10))
 }
 
 /// Whether every thread of the process `pid` is asleep, from the state `/proc` gives each. A
@@ -2503,7 +2603,6 @@ fn an_index_that_writes_a_key_twice_is_refused_and_never_printed() {
             &["search", "led"][..],
             &["part", "led-5mm"],
             &["add", "led-5mm"],
-            &["blocks"],
         ] {
             let (code, stdout, stderr) = run_on(project.path(), args, &reg);
             assert_eq!(code, 1, "{args:?}: {stdout}{stderr}");
@@ -2989,12 +3088,11 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
 /// A record that names thousands of dependencies made `orbe part` check the whole index once
 /// per dependency, so time grew with the square of the registry. The index is checked once a
 /// command, a row is found by its id, and a record that names more than 1000 dependencies is
-/// refused before any of them is looked at. Each command's processor time is held to a multiple
-/// of another's on the same machine, so a slow runner or one busy with other tests does not fail
-/// it, and work that grows with the square still does.
+/// refused before any of them is looked at. The test counts the index rows each command reads
+/// and the URLs it fetches, not its time, so no machine is too slow or too busy to pass it.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
+fn a_record_of_many_dependencies_is_read_without_rereading_the_index_or_refused_at_once() {
     let (_tmp, reg) = cloned_registry();
     publish_part(&reg, "tiny", &part_text("tiny"), &[]);
     let tiny: Value =
@@ -3006,13 +3104,11 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
             .find(|row| row["name"] == "tiny")
             .unwrap()
             .clone();
-        // 1000 parts that each read, 1001 rows whose records are not there, and rows nothing
-        // fetches, 10000 in all.
-        for i in 0..10_000 {
+        // 1000 parts that each read, and 1001 rows whose records are not there.
+        for i in 0..2001 {
             let name = match i {
                 0..1000 => format!("d{i}"),
-                1000..2001 => format!("gone{i}"),
-                _ => format!("f{i}"),
+                _ => format!("gone{i}"),
             };
             let url = format!("{name}@0.1.0.json");
             let mut row = row.clone();
@@ -3039,20 +3135,23 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
     let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
     publish_part(&reg, "wide", &part_text("wide"), &deps);
     let project = tempfile::tempdir().unwrap();
-    let read = run_on_cpu(project.path(), &["part", "wide"], &reg);
-    assert_eq!(read.code, Some(0), "{}{}", read.stdout, read.stderr);
-    let card = run_on_cpu(project.path(), &["part", "tiny"], &reg);
-    assert_eq!(card.code, Some(0), "{}{}", card.stdout, card.stderr);
+    // `orbe part` and `orbe add` each look the dependencies up in a walk of their own.
+    let written = tempfile::tempdir().unwrap();
+    for (command, dir) in [("part", &project), ("add", &written)] {
+        let read = run_counted(dir.path(), &[command, "wide"], &reg);
+        assert_eq!(read.code, Some(0), "{}{}", read.stdout, read.stderr);
+        reads_the_index_few_times(&format!("{command} wide"), &read, &reg);
+    }
 
-    // Fetching any of these fails with another message, however fast or slow it is, so the
-    // message shows the count came before any fetch. The processor time bounds the work done
-    // without a fetch, and a command asleep most of the time waits on something it
-    // should not.
+    // The records of these are not there, and each URL a command fetches is listed, so the list
+    // shows the count came before any fetch. A command asleep most of the time waits on something
+    // it should not.
     let deps: Vec<String> = (1000..2001).map(|i| format!("gone{i}")).collect();
     let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
     publish_part(&reg, "wider", &part_text("wider"), &deps);
+    let url = |file: &str| format!("file://{}/{file}", reg.display());
     for command in ["part", "add"] {
-        let run = run_on_cpu(project.path(), &[command, "wider"], &reg);
+        let run = run_counted(project.path(), &[command, "wider"], &reg);
         assert_eq!(run.code, Some(1), "{command}: {}{}", run.stdout, run.stderr);
         assert!(
             run.stderr
@@ -3060,6 +3159,12 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
             "{command}: {}",
             run.stderr
         );
+        assert_eq!(
+            run.fetched,
+            [url("index.json"), url("wider@0.1.0.json")],
+            "`orbe {command} wider` fetches the index and the record it refuses, and no more"
+        );
+        reads_the_index_few_times(&format!("{command} wider"), &run, &reg);
         assert!(
             run.asleep * 2 <= run.looks,
             "`orbe {command} wider` was asleep {} of the {} times it was looked at",
@@ -3067,19 +3172,20 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
             run.looks
         );
         assert!(is_empty(project.path()), "{command}");
-        assert!(
-            run.cpu <= card.cpu * REFUSAL_PER_CARD,
-            "`orbe {command} wider` used {:?} of processor time, more than {REFUSAL_PER_CARD} times the {:?} `orbe part tiny` used",
-            run.cpu,
-            card.cpu
-        );
-        assert!(
-            read.cpu <= run.cpu * READ_PER_REFUSAL,
-            "`orbe part wide` used {:?} of processor time, more than {READ_PER_REFUSAL} times the {:?} `orbe {command} wider` used",
-            read.cpu,
-            run.cpu
-        );
     }
+}
+
+/// Holds `run` to [`INDEX_READS`] reads of the index in `reg`.
+#[cfg(target_os = "linux")]
+fn reads_the_index_few_times(command: &str, run: &Counted, reg: &Path) {
+    let index: Value = serde_json::from_slice(&fs::read(reg.join("index.json")).unwrap()).unwrap();
+    let listed = index["items"].as_array().unwrap().len();
+    assert!(
+        (listed..=listed * INDEX_READS).contains(&run.rows),
+        "`orbe {command}` read {} index rows, and the index lists {listed}, so it may read at most {}",
+        run.rows,
+        listed * INDEX_READS
+    );
 }
 
 /// A part file for `id` that places nothing.

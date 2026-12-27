@@ -7,14 +7,19 @@ use std::fs;
 
 use live::{common, failed, orbe, project, ps, replies, replies_in};
 
-/// Every Block's tests pass where it sits in the repo, reading the `parts/` beside `blocks/`.
+/// Every Block's tests pass in a folder like the repo, reading the `parts/` beside `blocks/`. The
+/// Block there is a copy, so the picture of a changed screen that a failed or killed test leaves in
+/// `.orbe/` never sits in the repo's `blocks/`, where no registry builds with it.
 ///
 /// This checks verdicts, not speed, so a step gets longer than the default 120 s on a busy
 /// machine. The CI profile kills a test at 300 s, so a step that hangs still ends as `orbe`'s own
 /// timeout, with the line it stopped at.
 fn block_passes(id: &str) {
     let block = format!("blocks/{id}");
-    let run = orbe(&common::repo(), &["test", "--step-timeout", "200s", &block]);
+    let dir = tempfile::tempdir().unwrap();
+    common::link_parts(dir.path());
+    common::copy_dir(&common::repo().join(&block), &dir.path().join(&block));
+    let run = orbe(dir.path(), &["test", "--step-timeout", "200s", &block]);
     assert!(
         run.stdout.contains("1 passed, 0 failed\n"),
         "{id}: {}{}",
@@ -99,6 +104,43 @@ fn an_uno_simulates_about_as_fast_as_a_nano() {
     );
 }
 
+/// A button that puts a supply pin on a debounce capacitor pulls 5V down for under 2 us, which is
+/// too short for a brown-out and for the USB port's limit. So the sketch runs on and lights D13.
+#[test]
+fn a_button_onto_a_debounce_capacitor_does_not_restart_a_board() {
+    for (board, cable) in [("nano", "mini-b"), ("uno", "b")] {
+        for rail in ["5V", "3V3"] {
+            for farad in ["1n", "10n", "100n", "470n", "1u"] {
+                let dir = project("open\nstep 100ms\npress @b1\nstep 30ms\nexpect @b.D13 high\n");
+                fs::write(
+                    dir.path().join("scene.jsonc"),
+                    format!(
+                        r#"{{ "format": 4,
+  "parts": {{
+    "b": {{ "type": "{board}-board", "firmware": "build/button.ino.hex" }}, "usb": {{ "type": "usb-cable-{cable}" }},
+    "b1": {{ "type": "tactile-switch-6mm" }}, "r1": {{ "type": "resistor-axial", "resistance": "10k" }},
+    "c1": {{ "type": "capacitor-ceramic-disc", "capacitance": "{farad}" }}
+  }},
+  "layout": {{ "b": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "b.usb" }} }},
+  "wires": [
+    ["b.{rail}", "b1.a"], ["b1.b", "b.D2"], ["b.D2", "r1.a"], ["r1.b", "b.GND"],
+    ["b.D2", "c1.a"], ["c1.b", "b.GND"]
+  ] }}"#
+                    ),
+                )
+                .unwrap();
+                let run = orbe(dir.path(), &["test", "-v"]);
+                let passed = run.stdout.contains("  passed @b.D13 high");
+                assert!(
+                    passed,
+                    "{board} {rail} {farad}: {}{}",
+                    run.stdout, run.stderr
+                );
+            }
+        }
+    }
+}
+
 /// AREF tied to a rail is a common external reference.
 #[test]
 fn an_uno_with_aref_on_either_rail_raises_no_diagnostic() {
@@ -113,7 +155,9 @@ fn an_uno_with_aref_on_either_rail_raises_no_diagnostic() {
     }
 }
 
-/// A 9 V adapter on VIN the wrong way warns. A series 1N4007 holds VIN near 0 V.
+/// A 9 V adapter on VIN the wrong way warns, and heats the regulator: current goes from ground
+/// through the ATmega to 5V, and on through the regulator's diode to VIN. A series 1N4007 keeps the
+/// adapter out, and VIN sits a diode drop under 5V, which feeds it back through the regulator.
 /// Wired the right way, VIN stays 9 V and 5V stays 5 V.
 #[test]
 fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
@@ -142,7 +186,7 @@ fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
             "",
             r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"]"#,
         ),
-        "open\nstep 20ms\nsnapshot\nget @nano.VIN\nexpect @nano.VIN < 0V\nexpect warning rating.supply_reversed @nano.VIN\n",
+        "open\nstep 20ms\nsnapshot\nget @nano.VIN\nexpect @nano.VIN < 0V\nexpect warning rating.supply_reversed @nano.VIN\nexpect warning rating.current @usb.host.i\nexpect warning rating.power @nano.regulator.p\nexpect warning rating.voltage @nano.led_pwr.v\n",
     );
     assert_eq!(bare.code, 0, "{}{}", bare.stdout, bare.stderr);
     assert!(bare.stdout.contains("nano.VIN -9"), "{}", bare.stdout);
@@ -171,7 +215,7 @@ fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
         protected.stdout, protected.stderr
     );
     let vin = vin_line(&protected.stdout);
-    assert!(vin.abs() < 0.05, "VIN {vin}\n{}", protected.stdout);
+    assert!((vin - 4.1).abs() < 0.1, "VIN {vin}\n{}", protected.stdout);
     assert!(
         protected.stdout.contains("passed no diagnostics"),
         "{}",
@@ -365,11 +409,11 @@ fn tantalum_voltage_warnings(stdout: &str) -> Vec<&str> {
         .collect()
 }
 
-/// USB-only VIN, and VIN held by a series 1N4007, sit within 25 mV of 0 V, far inside the
-/// 2.4 V reverse rating, so the solver's small reverse never warns. A tantalum taken to about
-/// -3 V warns.
+/// USB alone holds VIN near 4.1 V through the regulator's diode, and so does USB beside a
+/// reversed adapter that a series 1N4007 keeps out. A tantalum taken to about -3 V warns, beside
+/// the regulator that the reversed supply heats.
 #[test]
-fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
+fn a_tantalum_on_nano_vin_charges_from_usb_and_warns_when_reversed() {
     let scene = |extra: &str, wires: &str| {
         format!(
             r#"{{
@@ -386,7 +430,7 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
     };
     let run_scene = |text: &str, expected: &str| {
         let dir = project(&format!(
-            "open\nstep 20ms\nget @nano.VIN\nget @c1.v\nexpect @nano.5V high\n{expected}"
+            "open\nstep 20ms\nget @nano.VIN\nget @c1.v\n{expected}"
         ));
         fs::write(dir.path().join("scene.jsonc"), text).unwrap();
         orbe(dir.path(), &["test", "-v"])
@@ -401,15 +445,15 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
             run.stdout
         );
         assert!(
-            cap >= -0.025,
-            "{name}: c1.v {cap} V is more than 25 mV reversed, VIN {vin} V\n{}",
+            (cap - 4.1).abs() < 0.1,
+            "{name}: c1.v {cap} V, VIN {vin} V\n{}",
             run.stdout
         );
     };
 
     let usb = run_scene(
         &scene("", r#"["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#),
-        "",
+        "expect @nano.5V high\n",
     );
     assert_eq!(usb.code, 0, "{}{}", usb.stdout, usb.stderr);
     quiet("USB only", &usb);
@@ -419,7 +463,7 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
             r#", "jack": { "type": "barrel-jack-dc21", "voltage": 9 }, "d1": { "type": "diode-1n4007" }"#,
             r#"["jack.center", "nano.GND"], ["jack.sleeve", "d1.anode"], ["d1.cathode", "nano.VIN"], ["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#,
         ),
-        "",
+        "expect @nano.5V high\n",
     );
     assert_eq!(held.code, 0, "{}{}", held.stdout, held.stderr);
     quiet("reversed 9 V behind 1N4007", &held);
@@ -429,7 +473,7 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
             r#", "jack": { "type": "barrel-jack-dc21", "voltage": 3 }"#,
             r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"], ["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#,
         ),
-        "expect warning rating.voltage @c1.pos\nexpect warning rating.supply_reversed @nano.VIN\n",
+        "expect warning rating.voltage @c1.pos\nexpect warning rating.supply_reversed @nano.VIN\nexpect warning rating.current @usb.host.i\nexpect warning rating.power @nano.regulator.p\n",
     );
     assert_eq!(reversed.code, 0, "{}{}", reversed.stdout, reversed.stderr);
     let vin = labeled(&reversed.stdout, "nano.VIN");
@@ -496,8 +540,8 @@ fn r1_changes(step: &serde_json::Value) -> Vec<(String, String, u64, serde_json:
 
 /// Pressed at 100 ms, once the Nano's 66 ms start from reset is over and it draws its running
 /// current, the resistor is over its rating now. Its mean with a 10.2 ms time constant of
-/// 0.98942630 W rounds above 0.25 W only after `tau * ln(0.98942630 / (0.98942630 - 0.2505))`,
-/// 2.977656356 ms, so the step to 2 ms lists it over now and `expect no diagnostics` fails. The
+/// 0.98901613 W rounds above 0.25 W only after `tau * ln(0.98901613 / (0.98901613 - 0.2505))`,
+/// 2.979090498 ms, so the step to 2 ms lists it over now and `expect no diagnostics` fails. The
 /// next step lists the filter's warning from that picosecond, beside the sample.
 #[test]
 fn an_overload_that_starts_mid_run_is_over_now_before_its_window_warns() {
@@ -536,7 +580,7 @@ fn an_overload_that_starts_mid_run_is_over_now_before_its_window_warns() {
         "{window}"
     );
     assert!(window["peak"].as_f64().unwrap() > 0.25, "{window}");
-    assert_eq!(t_ps, pressed + 2_977_656_356);
+    assert_eq!(t_ps, pressed + 2_979_090_498);
 }
 
 #[test]
@@ -715,7 +759,7 @@ fn each_command_replies_in_text() {
         [
             "11> step 50ms",
             "  t=156ms (from 106ms)",
-            "    by 127ms led1 dim, brightness=937 µA over 20ms"
+            "    by 127ms led1 dim, brightness=936 µA over 20ms"
         ]
     );
     assert!(
@@ -733,7 +777,7 @@ fn each_command_replies_in_text() {
         block(10),
         [
             "12> expect no diagnostics",
-            "  passed no diagnostics (no diagnostics; a chip warning can show up to 10ms late)"
+            "  passed no diagnostics (no diagnostics; a chip warning can show up to 10ms late, a floating input's 60ms)"
         ]
     );
     assert_eq!(
@@ -857,7 +901,7 @@ fn each_command_replies_with_one_json_envelope() {
     assert_eq!(step2["data"]["edges"][0]["level"], "low");
     assert_eq!(
         clean["data"]["actual"],
-        "no diagnostics; a chip warning can show up to 10ms late"
+        "no diagnostics; a chip warning can show up to 10ms late, a floating input's 60ms"
     );
     assert_eq!(
         close["data"],
@@ -1128,7 +1172,7 @@ fn test_paths_name_files_or_project_folders() {
 /// From the GL5528 sheet, R is 15 kohm at 10 lx, the centre of its 10 to 20 kohm, and falls 0.6
 /// decades per decade of light, to 3.768 kohm at 100 lx and 946.4 ohm at 1000 lx. In the dark
 /// it is 1 Mohm. `ldr.a` is `V(5V) * R / (10k + R)` and the wiper is half the 5V pin, which sits
-/// one USB diode drop under the host's 5 V, at 4.761 V.
+/// one USB diode drop under the host's 5 V, at 4.756 V.
 #[test]
 fn the_breadboard_ldr_follows_its_sheet_and_the_trimmer_divides() {
     let dir = common::overlaid(
@@ -1139,27 +1183,27 @@ fn the_breadboard_ldr_follows_its_sheet_and_the_trimmer_divides() {
         dir.path().join("tests/light.test"),
         "\
 open
-expect @trim.wiper > 2.3853V   # t=0 reset draw, 4.773 V / 2: 2.3863 V
-expect @trim.wiper < 2.3873V
+expect @trim.wiper > 2.3818V   # t=0 reset draw, 4.766 V / 2: 2.3828 V
+expect @trim.wiper < 2.3838V
 step 70ms
-expect @trim.wiper > 2.3797V   # past the 66 ms start from reset, running draw, 4.761 V / 2: 2.3807 V
-expect @trim.wiper < 2.3817V
+expect @trim.wiper > 2.3772V   # past the 66 ms start from reset, running draw, 4.756 V / 2: 2.3782 V
+expect @trim.wiper < 2.3792V
 set light 10
 step 1ms
-expect @ldr.a > 2.8560V   # 15 kohm: 2.8570 V
-expect @ldr.a < 2.8580V
+expect @ldr.a > 2.8528V   # 15 kohm: 2.8538 V
+expect @ldr.a < 2.8548V
 set light 100
 step 1ms
-expect @ldr.a > 1.3021V   # 3.768 kohm: 1.3031 V
-expect @ldr.a < 1.3041V
+expect @ldr.a > 1.3007V   # 3.768 kohm: 1.3017 V
+expect @ldr.a < 1.3027V
 set light 1000
 step 1ms
-expect @ldr.a > 0.4107V   # 946.4 ohm: 0.4117 V
-expect @ldr.a < 0.4127V
+expect @ldr.a > 0.4102V   # 946.4 ohm: 0.4112 V
+expect @ldr.a < 0.4122V
 set light 0
 step 1ms
-expect @ldr.a > 4.7136V   # 1 Mohm: 4.7146 V
-expect @ldr.a < 4.7156V
+expect @ldr.a > 4.7086V   # 1 Mohm: 4.7096 V
+expect @ldr.a < 4.7106V
 expect no diagnostics
 ",
     )
@@ -1839,6 +1883,35 @@ expect no diagnostics
     assert_eq!(json[4]["data"]["refs"][0], "lcd");
     assert_eq!(json[4]["data"]["kind"], json[2]["data"]["kind"]);
     assert_eq!(json[4]["data"]["value"], json[2]["data"]["value"]);
+}
+
+/// An LCD set to 0x3F leaves the Block's sketch, which writes to 0x27, unanswered.
+#[test]
+fn an_lcd_at_0x3f_does_not_answer_a_sketch_for_0x27() {
+    let dir = tempfile::tempdir().unwrap();
+    common::copy_dir(&common::repo().join("blocks/nano-lcd1602-i2c"), dir.path());
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    common::link_parts(dir.path());
+    let scene = dir.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    let set = text.replace(
+        r#""type": "lcd1602-i2c""#,
+        r#""type": "lcd1602-i2c", "address": "0x3F""#,
+    );
+    assert_ne!(set, text);
+    fs::write(&scene, set).unwrap();
+    fs::write(
+        dir.path().join("tests/hello.test"),
+        "open\nstep 1200ms\nexpect @lcd.backlight dark\n",
+    )
+    .unwrap();
+    let run = orbe(dir.path(), &["test", "-v"]);
+    assert!(
+        run.stdout.contains("lcd.backlight dark"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
 }
 
 #[test]

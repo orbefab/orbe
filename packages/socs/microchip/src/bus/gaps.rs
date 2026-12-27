@@ -6,6 +6,7 @@
 use orbe_avr::Core;
 
 use super::{Bus, SRAM_BASE};
+use crate::chip::{SPH, SPL};
 use crate::gaps::{Gaps, Noted, Refusal, Refused, StackOverflow, Unmodeled};
 
 const EECR: u16 = 0x003F;
@@ -34,6 +35,8 @@ const ACD: u8 = 1 << 7;
 const ACBG: u8 = 1 << 6;
 const ACIE: u8 = 1 << 3;
 const ACIC: u8 = 1 << 2;
+/// §22.9.2 `TWCR`, the TWI's enable bit.
+const TWEN: u8 = 1 << 2;
 
 /// CPU cycles after a load of `ACSR` within which a store that sets `ACD` shows the load was
 /// the read of a read-modify-write that turns the comparator off, as `ACSR |= _BV(ACD)` is. The
@@ -71,8 +74,10 @@ impl Bus {
         &self.gaps
     }
 
-    pub(crate) fn watch_gaps(&mut self) {
+    /// `data_end` is where the sketch's variables end, when the core can tell.
+    pub(crate) fn watch_gaps(&mut self, data_end: Option<u16>) {
         self.gaps.on = true;
+        self.gaps.stack.floor = data_end.unwrap_or_default().max(SRAM_BASE);
     }
 
     /// A store to `addr` is one the checks see, so it never runs inside a free run. A port
@@ -83,10 +88,13 @@ impl Bus {
     }
 
     /// A load of `addr` is one [`Self::gap_load`] checks, so it never runs inside a free run:
-    /// `ACSR` while the comparator is on and nothing is refused yet.
+    /// `ACSR` while the comparator is on, and `TWAR`, each while nothing is refused yet.
     #[inline(always)]
     pub(super) fn gap_watched_load(&self, addr: u16) -> bool {
-        addr == ACSR && self.gaps.on && self.gaps.refusal.is_none() && self.comparator_on()
+        matches!(addr, ACSR | TWAR)
+            && self.gaps.on
+            && self.gaps.refusal.is_none()
+            && (addr == TWAR || self.comparator_on())
     }
 
     pub(crate) fn refusal(&self) -> Option<Refusal> {
@@ -118,36 +126,50 @@ impl Bus {
         self.refuse(what, self.cycle, core.pc());
     }
 
-    /// A push or a store through a pointer at `addr`, under SRAM and at or above the stack
+    /// A `push` or a store through a pointer at `addr`, under SRAM and at or above the stack
     /// pointer, before any is noted. That is a push that ran the stack out of RAM, or a store
-    /// into a frame there. A store at an address its word names, `OUT`, `STS`, `SBI` or `CBI`, writes
+    /// into a frame there. Over the sketch's variables only a push tells, since the store can be
+    /// one to a variable. A store at an address its word names, `OUT`, `STS`, `SBI` or `CBI`, writes
     /// the register on purpose and is not one. avr-gcc moves the stack pointer `SPH` first and
     /// restores `SREG` before `SPL`, so that `OUT` runs while the stack pointer holds neither
     /// the old value nor the new. A sketch whose stack is full to `0x0100` leaves the stack
     /// pointer at `0x00FF`, and its stores to the registers under it are not pushes.
+    ///
+    /// A store through a pointer to the stack pointer itself is one to see too, since code that
+    /// moves its stack so may keep it in a variable.
     #[inline(always)]
-    pub(super) fn stack_watched(&self, core: &Core, addr: u16) -> bool {
-        addr < SRAM_BASE && core.sp() <= addr && self.gaps.on && self.gaps.stack_overflow.is_none()
+    pub(super) fn stack_watched(&self, core: &Core, addr: u16, push: bool) -> bool {
+        addr < self.gaps.stack.floor
+            && (core.sp() <= addr || matches!(addr, SPL | SPH))
+            && (push || addr < SRAM_BASE)
     }
 
-    /// A store at `addr` that [`Self::stack_watched`] names now or one push later, as the second
-    /// byte of a call's return address. A spin skip asks for both bytes before the call pushes.
+    /// A store at `addr` that can be one to note now or one push later, as the second byte of a
+    /// call's return address. A spin skip asks for both bytes before the call pushes.
     #[inline(always)]
     pub(super) fn stack_near(&self, core: &Core, addr: u16) -> bool {
-        addr < SRAM_BASE
-            && core.sp().saturating_sub(1) <= addr
-            && self.gaps.on
-            && self.gaps.stack_overflow.is_none()
+        addr < self.gaps.stack.floor && core.sp().saturating_sub(1) <= addr
     }
 
-    /// Notes the first store [`Self::stack_watched`] names.
+    /// Notes the first push at `addr` over the sketch's variables, and the first push or store
+    /// into a frame under SRAM. After a store to the stack pointer only those under SRAM count.
     #[cold]
-    pub(super) fn stack_store(&mut self, core: &Core) {
-        self.gaps.stack_overflow = Some(StackOverflow {
+    pub(super) fn stack_store(&mut self, core: &Core, addr: u16) {
+        let store = Some(StackOverflow {
             at: self.oscillator_cycles(self.cycle),
             pc: core.pc(),
             sp: core.sp(),
         });
+        let stack = &mut self.gaps.stack;
+        if core.sp() > addr {
+            stack.floor = SRAM_BASE;
+        } else if addr < SRAM_BASE {
+            stack.sram = store;
+            stack.floor = 0;
+        } else {
+            stack.data = store;
+            stack.floor = SRAM_BASE;
+        }
     }
 
     fn note(&mut self, what: Unmodeled, pc: u16, write: bool) {
@@ -176,8 +198,15 @@ impl Bus {
     /// comparator off. So the load waits: a store that sets `ACD` within [`ACSR_RMW_CYCLES`]
     /// clears it, and a second load, a store that leaves `ACD` clear, or the bound passing
     /// refuses it, stamped at the load.
+    ///
+    /// A load of `TWAR` is kept for [`Self::check_twi_slave`].
     #[cold]
-    pub(super) fn gap_load(&mut self, core: &Core) {
+    pub(super) fn gap_load(&mut self, core: &Core, addr: u16) {
+        if addr == TWAR {
+            let on = self.io_byte(TWCR) & TWEN != 0;
+            self.gaps.twar_read = on.then(|| (self.io_byte(TWAR), false));
+            return;
+        }
         if let Some((_, refusal)) = self.gaps.acsr_read {
             self.gaps.refuse(refusal);
             return;
@@ -368,13 +397,16 @@ impl Bus {
                 }
             }
             TWAR => {
-                self.gaps.twar_set = true;
+                self.gaps.twar_set |= self.gaps.twar_read.take() != Some((value, true));
                 self.check_twi_slave(cycle, pc);
             }
             TWAMR => {
                 self.check_twi_slave(cycle, pc);
             }
             TWCR => {
+                if let Some((_, went_off)) = &mut self.gaps.twar_read {
+                    *went_off |= value & TWEN == 0;
+                }
                 self.check_twi_slave(cycle, pc);
                 self.check_twi_hold(value, pc);
                 self.check_twi_records(value, cycle, pc);
@@ -387,10 +419,11 @@ impl Bus {
     /// address (masked by `TWAMR`), and the general call when `TWGCE` is set, as a slave. The
     /// model has no slave modes, so nothing answers. Wire's master sets both bits in `TWCR` and
     /// leaves `TWAR` at its reset value and `TWAMR` at 0, so a refusal asks for a firmware `TWAR`
-    /// store or a nonzero `TWAMR` mask too.
+    /// store or a nonzero `TWAMR` mask too. Wire's reset after a timeout, `twi_handleTimeout`,
+    /// loads `TWAR` with the TWI on, turns it off and on, and stores the same byte back, which
+    /// claims no address. Any other store is a claim, `Wire.begin(127)`'s of the reset value too.
     fn check_twi_slave(&mut self, cycle: u64, pc: u16) {
         const TWEA: u8 = 1 << 6;
-        const TWEN: u8 = 1 << 2;
         let slave_addr = self.gaps.twar_set || (self.io_byte(TWAMR) & 0xFE != 0);
         if slave_addr && self.io_byte(TWCR) & (TWEA | TWEN) == TWEA | TWEN {
             self.refuse(
@@ -410,7 +443,6 @@ impl Bus {
     /// mode is fixed when the run is built, so such a transfer has no model.
     fn check_twi_records(&mut self, value: u8, cycle: u64, pc: u16) {
         const TWINT: u8 = 1 << 7;
-        const TWEN: u8 = 1 << 2;
         if value & (TWINT | TWEN) != TWINT | TWEN {
             return;
         }

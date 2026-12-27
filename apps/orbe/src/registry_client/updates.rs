@@ -1,4 +1,4 @@
-//! `orbe outdated`, `orbe update`, `orbe part copy`, and `orbe part` on the project's own copy.
+//! `orbe update`, `orbe part copy`, and `orbe part` on the project's own copy.
 //! Each reads `orbe.jsonc`, which `orbe add` writes: every part it added, at its version, with
 //! the hash of the copy as published. A copy whose files no longer hash to that is edited.
 //! A board's copy holds the parts it is built from, so its hash covers them, and a board
@@ -22,14 +22,17 @@ use super::{
 use crate::count::{self, Cmd};
 use crate::{diff, part, project_file};
 
-/// `orbe outdated`: each part `orbe.jsonc` lists with a newer version, each copy edited since
+/// `orbe update --diff` with no part named: each part `orbe.jsonc` lists with a newer version, each copy edited since
 /// it was published, and each folder that is gone. It writes nothing.
-pub fn outdated(dir: Option<&Path>) -> Outcome {
+fn outdated(dir: Option<&Path>) -> Outcome {
     let result = (|| {
         let opened = with_project_file(dir)?;
         let project = opened.project.clone().unwrap_or_default();
         let mut client = Client::new();
-        let index = client.index()?;
+        let index = client.index_with(|catalog| {
+            (project.parts.iter())
+                .all(|(id, entry)| newer_than(catalog, id, &entry.version).is_some())
+        })?;
         let catalog = Catalog::new(&index);
         let mut lines = Vec::new();
         let mut rows = Vec::new();
@@ -113,9 +116,12 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
 
 /// `orbe update`: replaces each named part, or each part `orbe.jsonc` lists that has a newer
 /// version, with its newest version. A copy edited since it was published stops the command
-/// and its diff is printed, unless `force`. With `diff`, it prints each change and writes
-/// nothing.
+/// and its diff is printed, unless `force`. With `diff`, it prints each change of the parts
+/// named, or [`outdated`]'s list when none is, and writes nothing.
 pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Outcome {
+    if diff && ids.is_empty() {
+        return outdated(dir);
+    }
     let result = (|| {
         for id in ids {
             if !orbe_scene::is_id(id) {
@@ -135,7 +141,18 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
         clear_staging(&opened.root)?;
         let project = opened.project.clone().unwrap_or_default();
         let mut client = Client::new();
-        let index = client.index()?;
+        // A kept index is enough only when it holds a newer version of each part to look at.
+        let index = client.index_with(|catalog| {
+            let newer = |id: &String| match project.parts.get(id) {
+                Some(entry) => newer_than(catalog, id, &entry.version).is_some(),
+                None => catalog.best.contains_key(id),
+            };
+            if ids.is_empty() {
+                project.parts.keys().all(newer)
+            } else {
+                ids.iter().all(newer)
+            }
+        })?;
         let catalog = Catalog::new(&index);
         let root = opened.root.clone();
 
@@ -180,7 +197,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 }
                 match &newer {
                     // With no ids an edited copy is named and left as it is, and every other
-                    // copy is still replaced, with `--diff` too. Naming it shows the diff.
+                    // copy is still replaced. Naming it shows the diff.
                     Some(Newer::Readable(version)) if state != State::Same && !force => {
                         let (reason, what, shows) = if state == State::NotFolder {
                             (
@@ -535,7 +552,7 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
             (files, format!("{id} {version} from parts/{id}"))
         } else {
             let mut client = Client::new();
-            let index = client.index()?;
+            let index = client.index_with(|catalog| catalog.best.contains_key(id))?;
             let catalog = Catalog::new(&index);
             match catalog.best.get(id) {
                 None => {

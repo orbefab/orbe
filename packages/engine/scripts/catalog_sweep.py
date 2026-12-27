@@ -53,6 +53,7 @@ EXCLUSIONS = {
     "dc-motor-rf300fa": "dc_motor is checked against ngspice in circuits dc-motor-start and dc-motor-pwm",
     "ec11-encoder": "quadrature encoder contacts stepping on a live input, which a SPICE deck cannot",
     "sscm110100": "detent knob contacts stepping on a live input, which a SPICE deck cannot",
+    "slide-switch-ss12d00": "changeover_switch is compared with two switch parts in tests/circuit/changeover_switch.rs",
     "hc-sr501": "digital PIR module behavioral model, not an analog SPICE device",
     "ahct125-dip14": "digital buffer behavioral model, not an analog SPICE device",
     "hc595-dip16": "digital shift-register behavioral model, not an analog SPICE device",
@@ -558,7 +559,7 @@ def circuits_for_entry(eid, kind, fields):
             **fields,
             "ratings": {"current": None, "power": None},
         }
-        return {
+        out = {
             f"{eid}-reg": op_netlist(
                 ["gnd", "vin", "vout"],
                 [vsrc("v1", "vin", "gnd", q(vin_norm, "V")), resistor("rl", "vout", "gnd", rload), u_part],
@@ -572,6 +573,12 @@ def circuits_for_entry(eid, kind, fields):
                 [vsrc("v1", "vin", "gnd", q(vin_norm, "V")), resistor("rl", "vout", "gnd", rshort), u_part],
             ),
         }
+        if "reverse_diode" in fields:
+            out[f"{eid}-back"] = op_netlist(
+                ["gnd", "vin", "vout"],
+                [vsrc("v1", "vout", "gnd", q(vnom, "V")), resistor("rl", "vin", "gnd", 1000.0), u_part],
+            )
+        return out
 
     if kind == "potentiometer":
         out = {}

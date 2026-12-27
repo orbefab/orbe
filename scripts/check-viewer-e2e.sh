@@ -27,11 +27,11 @@ else
   check_lock "scripts/check-viewer-e2e.sh" "scripts/check-viewer-e2e.sh $*" build
   pnpm --filter @orbe/viewer-page build >/dev/null
   scripts/wasm.sh .scratch/wasm/pkg
-  cargo build -p orbe --locked
+  cargo build -p orbe -p orbe-registry --locked
   target=$(cargo metadata --format-version 1 --no-deps |
     sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
   rm -rf .scratch/wasm/registry
-  "$target/debug/orbe" registry build . .scratch/wasm/registry >/dev/null
+  "$target/debug/registry" . .scratch/wasm/registry >/dev/null
 fi
 check_lock_browser "scripts/check-viewer-e2e.sh"
 export ORBE_E2E=viewer

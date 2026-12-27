@@ -6,19 +6,23 @@
 // bytes, and the Block page refused them. A path with @ is fetched already percent-encoded, so
 // the asset server's 307 to %40 never happens.
 const IMMUTABLE = /^\/orbe\/r\/files\/[0-9a-f]{64}$/;
+// A hash has no extension, so the asset server gives these files no type, and Cloudflare compresses
+// an answer only when its type is on a list. No type for a 3D model is on it, and this one is. Most
+// of the files are text. The rest are read as bytes by their readers, and nosniff keeps a browser
+// from guessing another type. https://developers.cloudflare.com/speed/optimization/content/compression/
+const FILE_TYPE = "text/plain";
 
 // Each /orbe/r/ request writes one data point to REGISTRY_COUNT, the Analytics Engine dataset
 // wrangler.jsonc binds. Its index is the kind. Its blobs are the path kind, the record name, the
 // agent, and the os, arch, cmd, ci and agent orbe sends in X-Orbe-Env. Its doubles are the status
 // and the week's count from X-Orbe-Count. A record's name is kept only when the registry holds
 // it, so a mistyped or local name is never stored. The agent is the User-Agent when it is
-// exactly `orbe/<version>`, as orbe sends it, `browser` for a browser, such as the site's own
-// Block page, and `other` for anything else. Each X-Orbe-Env value is kept only when it is on
-// its list in ENV, and is `other` otherwise, or "" when the header is missing. The count is 1 to
-// 4, and 0 when the header is missing or is anything else. The count reads no other header and
-// not request.cf, so no IP, place or network reaches it. writeDataPoint returns at once, and a
-// missing binding, a bad header or a failed write is ignored, so the count never fails or slows
-// a request.
+// exactly `orbe/<version>`, as orbe sends it, `browser` for a browser, and `other` for anything
+// else. Each X-Orbe-Env value is kept only when it is on its list in ENV, and is `other`
+// otherwise, or "" when the header is missing. The count is 1 to 4, and 0 when the header is
+// missing or is anything else. The count reads no other header and not request.cf, so no IP,
+// place or network reaches it. writeDataPoint returns at once, and a missing binding, a bad
+// header or a failed write is ignored, so the count never fails or slows a request.
 const RECORD = /^\/orbe\/r\/([a-z][a-z0-9-]{0,63})(?:(?:@|%40)[0-9A-Za-z.+-]{1,64})?\.json$/;
 const ORBE_AGENT = /^orbe\/[0-9A-Za-z.+-]{1,32}$/;
 // The values orbe's apps/orbe/src/count.rs sends, in the order the blobs keep them.
@@ -106,6 +110,7 @@ export default {
     if (response.status !== 200 || !IMMUTABLE.test(url.pathname)) return response;
     const headers = new Headers(response.headers);
     headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    headers.set("Content-Type", FILE_TYPE);
     return new Response(response.body, { status: 200, headers });
   },
 };

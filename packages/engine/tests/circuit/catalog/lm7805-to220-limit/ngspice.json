@@ -1,18 +1,18 @@
 {
-  "deck_sha256": "87ed61d0b5b8ada7e18ed795df7f7f8effcf4715159f72d12f309b354e1e2b41",
+  "deck_sha256": "e33d6f77ab865fcebe4e8552b00d5b5c223bf91c3f5c113e900cbf04cf197be5",
   "format": 0,
-  "netlist_sha256": "7a8fa5e46a63642a6a81d2ddd9fcc6584bfa4ad9fb68aed410657e03ac344f2b",
+  "netlist_sha256": "9281d13f4d99d93f7b97adc014cfa3fb1af32856be9e4cd0e0280afcf3de49b0",
   "ngspice": "ngspice-42",
   "op": {
     "#net.gnd": 0.0,
     "#net.vin": 9.5,
-    "#net.vout": 2.512423491738886,
-    "#rl.i": 2.411849372889398,
-    "#rl.v": 2.512423491738886,
-    "#u1.iin": 2.41644937289191,
-    "#u1.iout": -2.41184937289191,
-    "#u1.p": 16.896682019483805,
-    "#v1.i": -2.41644937290141,
+    "#net.vout": 2.51242349174629,
+    "#rl.i": 2.411849372896505,
+    "#rl.v": 2.51242349174629,
+    "#u1.iin": 2.4164493728989656,
+    "#u1.iout": -2.4118493728989656,
+    "#u1.p": 16.896682019515254,
+    "#v1.i": -2.416449372908462,
     "#v1.v": 9.5
   },
   "options": "temp=25 tnom=25 reltol=1e-9 abstol=1e-15 vntol=1e-12 gmin=1e-12"

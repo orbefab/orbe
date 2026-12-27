@@ -3,12 +3,13 @@ use std::collections::BTreeSet;
 use orbe_model::Time;
 
 use crate::netlist::{Contact, Model, Netlist, PartId, Schedule, Waveform};
+use crate::package_diode::PackageDiode;
 
 use crate::diagnostic::Diagnostic;
 use crate::logic::Level;
 use crate::name::{Name, Ref};
 
-use crate::active::{self, Powered};
+use crate::active::{self, SupplyGate};
 use crate::chip;
 use crate::element;
 use crate::mna::{GMIN, Layout, Probe, Solution, Solver, Stamp, System};
@@ -47,6 +48,8 @@ pub(crate) struct Circuit {
     ///
     /// [`Draw`]: orbe_model::Draw
     pub(crate) linear: bool,
+    /// Each chip's own diode from its ground to its supply.
+    package_diodes: Vec<PackageDiode>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -136,6 +139,11 @@ impl Circuit {
             gate_states[k] = Some(passives + g);
         }
         let drivers = crate::inputs::Drivers::new(&netlist, &actives, layout.chips());
+        for chip in &mut actives {
+            let asked = drivers.may_float(&netlist, chip);
+            chip.core.reads_asked(&asked);
+        }
+        let package_diodes = crate::package_diode::of(&netlist);
         let mut circuit = Circuit {
             drivers,
             netlist,
@@ -148,6 +156,7 @@ impl Circuit {
             nonlinear_parts,
             draw_actives,
             linear,
+            package_diodes,
         };
         let watches = circuit
             .chips()
@@ -247,7 +256,11 @@ impl Circuit {
     pub(crate) fn power_on(&self) -> Vec<chip::State> {
         self.chips()
             .map(|(_, chip)| chip::power_on(chip))
-            .chain(self.gates.iter().map(|_| chip::State::Supply(Powered::Off)))
+            .chain(
+                self.gates
+                    .iter()
+                    .map(|_| chip::State::Supply(SupplyGate::OFF)),
+            )
             .collect()
     }
 
@@ -261,9 +274,44 @@ impl Circuit {
         )
     }
 
+    /// Active chip `k`'s supply gate under `chips`, or `None` for a chip that has none.
+    fn gate(&self, chips: &[chip::State], k: usize) -> Option<SupplyGate> {
+        self.gate_states[k].map(|slot| gate(&chips[slot]))
+    }
+
     /// Whether active chip `k`'s outputs are off under `chips`, because its gate is.
     pub(crate) fn released(&self, chips: &[chip::State], k: usize) -> bool {
-        self.gate_states[k].is_some_and(|slot| chips[slot] == chip::State::Supply(Powered::Off))
+        self.gate(chips, k).is_some_and(|gate| !gate.on)
+    }
+
+    /// Makes each gated chip that `switches` released twice at one time load its supply while
+    /// off, from here on. Whether any did not before: a chip that already does cannot settle so.
+    pub(crate) fn load_failed_starts(
+        &self,
+        chips: &mut [chip::State],
+        switches: &[(usize, active::GateSwitch)],
+    ) -> bool {
+        let mut any = false;
+        for &k in &self.gates {
+            let released = |&&(slot, switch): &&(usize, active::GateSwitch)| {
+                slot == k && switch == active::GateSwitch::Released
+            };
+            let Some(slot) = self.gate_states[k] else {
+                continue;
+            };
+            let gate = gate(&chips[slot]);
+            if self.actives[k].draw.is_some()
+                && !gate.loads
+                && switches.iter().filter(released).count() >= 2
+            {
+                chips[slot] = chip::State::Supply(SupplyGate {
+                    loads: true,
+                    ..gate
+                });
+                any = true;
+            }
+        }
+        any
     }
 
     /// By active slot, the index of its gate's state in a solve's chip states.
@@ -285,18 +333,14 @@ impl Circuit {
             .enumerate()
             .filter_map(|(g, &k)| {
                 let slot = passives + g;
-                match (before[slot], after[slot]) {
-                    (chip::State::Supply(Powered::On), chip::State::Supply(Powered::Off)) => {
-                        Some((k, active::GateSwitch::Released))
-                    }
-                    (chip::State::Supply(Powered::Off), chip::State::Supply(Powered::On)) => {
-                        Some((
-                            k,
-                            active::GateSwitch::Powered(orbe_model::Levels::from_slice(
-                                levels.of(self.active_watches(k)),
-                            )),
-                        ))
-                    }
+                match (gate(&before[slot]).on, gate(&after[slot]).on) {
+                    (true, false) => Some((k, active::GateSwitch::Released)),
+                    (false, true) => Some((
+                        k,
+                        active::GateSwitch::Powered(orbe_model::Levels::from_slice(
+                            levels.of(self.active_watches(k)),
+                        )),
+                    )),
                     _ => None,
                 }
             })
@@ -321,12 +365,22 @@ impl Circuit {
             })
             .chain((0..self.gates.len()).map(|g| {
                 let watched = self.watches.of(gates + g);
-                chip::State::Supply(match after.of(watched)[0] {
-                    true => Powered::On,
-                    false => Powered::Off,
+                chip::State::Supply(SupplyGate {
+                    on: after.of(watched)[0],
+                    ..gate(&chips[passives + g])
                 })
             }))
             .collect()
+    }
+}
+
+/// The supply gate a gated chip's state holds.
+fn gate(state: &chip::State) -> SupplyGate {
+    match *state {
+        chip::State::Supply(gate) => gate,
+        chip::State::Ne555(_) | chip::State::Relay(_) => {
+            unreachable!("a gated chip's state is its supply gate")
+        }
     }
 }
 
@@ -344,6 +398,8 @@ pub(crate) struct Conditions<'h> {
     pub(crate) chips: &'h [chip::State],
     /// Each active chip's core in force, by active slot.
     pub(crate) cores: &'h [active::Core],
+    /// Whether [`tie`] holds each net near where the last iteration left it.
+    pub(crate) damped: bool,
 }
 
 impl Conditions<'_> {
@@ -398,6 +454,7 @@ impl Conditions<'static> {
         history: History::Start,
         chips: &[],
         cores: &[],
+        damped: false,
     };
 }
 
@@ -528,9 +585,11 @@ impl Offender {
 /// Newton with junction limiting, at most `budget` solves, each on `solver`. On a linear
 /// circuit the solver's memo answers a system it kept.
 ///
-/// Converged means three checks pass in one iteration: no unknown moved more
-/// than its tolerance, every junction's current check passed, and no junction
-/// was limited. A capacitor's current is not one of those unknowns, as `worst_row` says.
+/// Converged means four checks pass in one iteration: no unknown moved more
+/// than its tolerance, every junction's current check passed, no junction
+/// was limited, and every chip's own diode held. A capacitor's current is not one of those
+/// unknowns, as `worst_row` says. The last solve of the budget also takes an answer that only
+/// rounding still moves.
 ///
 /// On a linear circuit, or on a step whose every nonlinear device's linearisation point stayed
 /// within Newton's tolerance and passed its device-equation check, the second iteration would
@@ -564,6 +623,14 @@ fn solve(
     for iteration in 1..=budget {
         let system = solver.reset(layout, conditions.gmin);
         stamp(circuit, system, conditions, &iterate);
+        let tie = if conditions.damped {
+            tie(iteration, budget)
+        } else {
+            0.0
+        };
+        if tie > 0.0 {
+            system.anchor(layout, tie, &iterate.solution);
+        }
         // A linear circuit's systems repeat whenever its sources, contacts, drives, step and
         // held voltages do. With a junction they seldom repeat, and a miss copies the system.
         let solution = solver
@@ -609,9 +676,13 @@ fn solve(
                 junctions,
             },
         );
-        let settled = worst_junction.is_none()
+        let diodes_settled = (circuit.package_diodes.iter())
+            .all(|diode| diode.settled(&before.solution, &iterate.solution));
+        let settled = tie == 0.0
+            && worst_junction.is_none()
             && row_ratio > 1.0
             && iteration < budget
+            && diodes_settled
             && (circuit.linear
                 || nonlinear_settled(
                     circuit,
@@ -620,10 +691,14 @@ fn solve(
                     &iterate.solution,
                     &iterate.junctions,
                 ));
-        spare = before.junctions;
         offender = Some(match worst_junction {
             Some((_, part)) => Offender::Junction(part),
-            None if row_ratio <= 1.0 => {
+            None if tie > 0.0 => Offender::Row(worst_row),
+            None if diodes_settled
+                && (row_ratio <= 1.0
+                    || iteration == budget
+                        && only_rounding(circuit, solver, conditions, &before, &iterate)) =>
+            {
                 let moved = match circuit.linear {
                     true => vec![0.0; layout.size()],
                     false => (before.solution.components().iter())
@@ -650,11 +725,29 @@ fn solve(
             }
             None => Offender::Row(worst_row),
         });
+        spare = before.junctions;
     }
     Err(Failure::Stalled(Stall {
         iterations: budget,
         offender: offender.expect("budget is at least one iteration"),
     }))
+}
+
+/// The conductance that ties each net to where the last iteration left it, on `iteration` of a
+/// damped solve's `budget`: from 1e-2 S down ten decades, then none for the last three tenths.
+///
+/// A law that is flat on both sides of a narrow rise, such as a part's supply current as it
+/// powers on, sends a full step past the rise from either side. Behind an open switch or on an
+/// open input nothing else holds the net, so full steps swing over the rise for ever. Tied, a net
+/// moves the way it would charging a capacitor, in ever longer steps, and comes to rest on it. An
+/// answer counts only once the tie is gone, so it passes the same checks as any other.
+fn tie(iteration: u32, budget: u32) -> f64 {
+    let done = f64::from(iteration - 1) / (0.7 * f64::from(budget));
+    if done < 1.0 {
+        1e-2 * libm::exp10(-10.0 * done)
+    } else {
+        0.0
+    }
 }
 
 /// Tight "stamp unchanged" tolerances for skipping the confirmation solve. Tighter than
@@ -712,7 +805,7 @@ fn nonlinear_settled(
         if !active::draw_settled(
             &circuit.actives[k],
             &conditions.cores[k],
-            circuit.released(conditions.chips, k),
+            circuit.gate(conditions.chips, k),
             &before.solution,
             after,
         ) {
@@ -781,6 +874,24 @@ pub(crate) fn debug_check_settled(
     }
 }
 
+/// Whether each unknown that moved more than its tolerance from `before` to `after` did so by
+/// rounding alone, as next to a MOSFET whose gate a coil kicks hundreds of volts past its source.
+fn only_rounding(
+    circuit: &Circuit,
+    solver: &Solver,
+    conditions: &Conditions,
+    before: &Iterate,
+    after: &Iterate,
+) -> bool {
+    let rounded = rounded(circuit, solver, conditions, before, &after.solution);
+    row_ratios(
+        &circuit.layout,
+        before.solution.components(),
+        &after.solution,
+    )
+    .all(|(row, ratio)| ratio <= 1.0 || rounded[row])
+}
+
 /// Whether rounding alone can move each unknown from `settled` to `solution`, the next solve.
 ///
 /// A double holds each current that meets at a net to 1 part in 2^53 of its size, and a solve
@@ -792,7 +903,6 @@ pub(crate) fn debug_check_settled(
 ///
 /// Such a board moves as one. So the move may push no more through what meets at a net than a
 /// tolerance at each of its ends does, and a net that is wrong inside its board pushes more.
-#[cfg(debug_assertions)]
 fn rounded(
     circuit: &Circuit,
     solver: &Solver,
@@ -814,8 +924,8 @@ fn rounded(
         .map(|((old, moved), floor)| floor.map_or(moved.abs(), |floor| RELTOL * old.abs() + floor))
         .collect();
     let share = layout.size() as f64 * (f64::EPSILON / 2.0);
-    let left: Vec<f64> = (system.terms(old).into_iter())
-        .map(|(_, size)| size * share)
+    let left: Vec<f64> = (system.summed(layout, old).into_iter())
+        .map(|size| size * share)
         .collect();
     let pushed = system.terms(&moved);
     let allowed = system.terms(&tolerances);
@@ -823,11 +933,12 @@ fn rounded(
     system.set_rhs(left.clone());
     #[cfg(test)]
     let saved_solves = crate::mna::SOLVES.with(std::cell::Cell::get);
-    let reach = check
-        .solve(false)
-        .expect("debug check: settled linear step must solve cleanly");
+    let reach = check.solve(false);
     #[cfg(test)]
     crate::mna::SOLVES.with(|solves| solves.set(saved_solves));
+    let Ok(reach) = reach else {
+        return vec![false; layout.size()];
+    };
     (0..layout.size())
         .map(|row| {
             moved[row].abs() <= reach.get(row).abs()
@@ -839,11 +950,14 @@ fn rounded(
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.
 fn stamp(circuit: &Circuit, system: &mut System, conditions: &Conditions, iterate: &Iterate) {
     stamp_parts(circuit, system, conditions, iterate);
+    for diode in &circuit.package_diodes {
+        diode.stamp(system, &iterate.solution);
+    }
     for (k, chip) in circuit.actives.iter().enumerate() {
         active::stamp(
             chip,
             &conditions.cores[k],
-            circuit.released(conditions.chips, k),
+            circuit.gate(conditions.chips, k),
             system,
             &iterate.solution,
             conditions.source_scale,

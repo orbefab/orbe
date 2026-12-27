@@ -1,4 +1,4 @@
-//! `orbe nets`: each net, the pins on it, and a pin on no net.
+//! `orbe check --nets`: each net, the pins on it, and a pin on no net.
 
 use crate::common;
 
@@ -52,7 +52,7 @@ fn project() -> tempfile::TempDir {
 #[test]
 fn nets_names_each_net_a_floating_one_and_a_pin_on_none() {
     let dir = project();
-    let run = orbe(dir.path(), &["nets"]);
+    let run = orbe(dir.path(), &["check", "--nets"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         run.stdout,
@@ -66,7 +66,7 @@ not connected: hdr.1 hdr.2 hdr.3 hdr.4 hdr.5 hdr.6
     );
     assert!(!run.stdout.contains("bb.a2"), "{}", run.stdout);
 
-    let run = orbe(dir.path(), &["nets", "--json"]);
+    let run = orbe(dir.path(), &["check", "--nets", "--json"]);
     assert_eq!(run.code, 0, "{}", run.stderr);
     let envelope: Value = serde_json::from_str(&run.stdout).unwrap();
     assert_eq!(
@@ -91,7 +91,14 @@ not connected: hdr.1 hdr.2 hdr.3 hdr.4 hdr.5 hdr.6
         })
     );
 
-    let missing = orbe(dir.path(), &["nets", "missing.jsonc"]);
+    // Each net a word names, once, in the order of the scene.
+    let run = orbe(dir.path(), &["check", "--nets", "spare.a", "GND", "@r.a"]);
+    assert_eq!(run.stdout, "GND: r.a\nspare__a (floating): spare.a\n");
+    let run = orbe(dir.path(), &["check", "--nets", "D13", "GND"]);
+    assert_eq!((run.code, run.stdout.as_str()), (1, ""));
+    assert!(run.stderr.contains("named `D13`"), "{}", run.stderr);
+
+    let missing = orbe(dir.path(), &["check", "--nets", "missing.jsonc"]);
     assert_eq!(missing.code, 3, "{}", missing.stdout);
     assert!(
         missing.stderr.contains("no scene file at missing.jsonc"),
@@ -113,7 +120,7 @@ fn a_bare_nano_does_not_mark_its_internal_nets_floating() {
 "#,
     )
     .unwrap();
-    let run = orbe(dir.path(), &["nets"]);
+    let run = orbe(dir.path(), &["check", "--nets"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         !run.stdout.contains("nano__usb_serial__DTR"),
@@ -126,7 +133,7 @@ fn a_bare_nano_does_not_mark_its_internal_nets_floating() {
         "{}",
         run.stdout
     );
-    let run = orbe(dir.path(), &["nets", "--all"]);
+    let run = orbe(dir.path(), &["check", "--nets", "--all"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     for name in ["nano__usb_serial__DTR", "nano__AREF"] {
         let line = run

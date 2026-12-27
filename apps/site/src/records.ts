@@ -1,5 +1,5 @@
 // The registry records docs/registry.md describes, as the pages read them. The build reads them
-// from the registry `orbe registry build` wrote from this same commit.
+// from the registry `orbe-registry`'s tool wrote from this same commit.
 
 export interface FileEntry {
   readonly path: string;
@@ -223,9 +223,15 @@ export interface SiteData {
    * list, at /orbe/blocks/<id>/small.webp, and `links` those with one for a link to their page, at
    * /orbe/blocks/<id>/link.jpg. */
   readonly pictures: Readonly<Record<"parts" | "blocks" | "rows" | "links", readonly string[]>>;
+  /** How wide and how high the circuit is in a Block's pictures of the live view, as shares of the
+   * picture's width, by the id of each Block that has them. They are at
+   * /orbe/blocks/<id>/scene-dark.webp and scene-light.webp. */
+  readonly scenePictures: Readonly<Record<string, readonly [wide: number, high: number]>>;
   /** Each Block that plays below real time on the slowest CI runner measured, with its card speed
    * from scripts/block-speed-floors, in simulated seconds per wall second. */
   readonly speeds: Readonly<Record<string, number>>;
+  /** The address of the one file with everything the player reads to start it, by Block id. */
+  readonly packs: Readonly<Record<string, string>>;
   /** How many wires each Block's scene draws, by Block id. */
   readonly wireCounts: Readonly<Record<string, number>>;
 }

@@ -85,7 +85,7 @@ test("the count takes every warning nothing accepted, and the fault, from before
 });
 
 test("a stopped run shows the fault with its hint", () => {
-  const fault = "error[solver.convergence] Newton did not converge\n  hint: run `snapshot`";
+  const fault = "error[solver.convergence] Newton did not converge\n  hint: run `get`";
   expect(shown(frame({ state: "faulted", fault })).at("fault")?.textContent).toBe(fault);
 });
 

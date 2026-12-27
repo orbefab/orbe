@@ -113,9 +113,7 @@ fn a_part_on_a_printed_case_s_mount_checks_fits_and_runs() {
     let dir = mounted(20);
     let check = orbe(dir.path(), &["check"]);
     assert_eq!(check.code, 0, "{}", check.stdout);
-    let lint = orbe(dir.path(), &["lint"]);
-    assert_eq!(lint.code, 0, "{}", lint.stdout);
-    assert_eq!(lint.stdout, "scene.jsonc: no warnings\n");
+    assert!(!check.stdout.contains("warning["), "{}", check.stdout);
     let test = orbe(dir.path(), &["test"]);
     assert_eq!(test.code, 0, "{}", test.stdout);
     assert!(test.stdout.contains("PASS tests/a.test"), "{}", test.stdout);
@@ -200,7 +198,7 @@ fn filled() -> TempDir {
     let full = format!("{}\n", "#".repeat(128)).repeat(64);
     // The sketch starts 66 ms after power-on and sends its last page before 130 ms.
     let test = "open\nstep 130ms\nexpect @oled.screen shows tests/full.screen\n\
-                expect no diagnostics\nexpect warning net.floating @mcu\nclose\n";
+                expect no diagnostics\nclose\n";
     project(&[
         ("scene.jsonc", FILLED.as_bytes()),
         ("supply/part.jsonc", SUPPLY.as_bytes()),

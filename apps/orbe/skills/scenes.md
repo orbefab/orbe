@@ -11,7 +11,7 @@ A scene is JSONC, which is JSON plus `//` comments and trailing commas.
 - `wires` pairs pins, as `["nano.D2", "btn1.a"]`. Wired pins join into nets.
 - `nets` (optional) names a net by one of its pins, as `"GND": "nano.GND"`. The ground net is `GND` unless `nets` gives that name to another net. Every other net takes its smallest pin that is not a breadboard hole, with `.` written `__`.
 - `layout` (optional) seats, places and mates parts, as below.
-- `ground` (optional) is a pin on the ground net, as `"ground": "bb.X1"`, when no board names one.
+- `ground` (optional) is a pin on the ground net, as `"ground": "bb.X1"`, when no board names one. A circuit that shares nothing with it has its own ground, and reads against that.
 - `sim` (optional) is `{ "max_step": "1ms" }`. The engine's largest step is 10 ms by default.
 - `world` (optional) is the room, the same for every part. Each quantity is a number, or `{ "initial": 25, "steps": [{ "at": "2s", "to": 30 }] }`.
 - `network` (optional) is the Wi-Fi access point and the servers behind it. Load `orbe skills get wifi`.
@@ -33,13 +33,13 @@ A param is a number with an optional prefix and a unit, such as `"10k"`, `"100n"
 
 `orbe add <id>…` writes the newest version of each part into `parts/<id>/`, with the parts it uses inside it, and records its version and hash in `orbe.jsonc`, the file that marks the project's folder. `orbe add <id>@<version>` pins a version, and `--diff` prints what it would write. `check`, `open` and `test` read each copy as it is and never use the network. The build verdict names each copy edited since it was published. `orbe skills get parts` says how to make a part of your own, or change one.
 
-`orbe outdated` lists each part with a newer version and each copy edited since it was published. `orbe update` replaces each copy that has a newer version and no edits, and names each edited copy it leaves. `orbe update <id>` on an edited copy stops and prints the diff, and `--force` replaces it. `orbe part <id>` reads the project's copy first and says when it was edited.
+`orbe update --diff` lists each part with a newer version and each copy edited since it was published. `orbe update` replaces each copy that has a newer version and no edits, and names each edited copy it leaves. `orbe update <id>` on an edited copy stops and prints the diff, and `--force` replaces it. `orbe part <id>` reads the project's copy first and says when it was edited.
 
-`orbe add <block>` writes the Block's parts, `scene.jsonc`, `firmware/`, `tests/`, `README.md` and `orbe.jsonc` into the folder it runs in, or `-C`'s, never a project above it. That folder is a project of its own. `orbe add` writes nothing when a folder, a scene or a different file is already there, and the hint says what to remove. `orbe add`, `orbe part`, `orbe search`, `orbe outdated` and `orbe update` need curl and the network. Each error they print has a hint.
+`orbe add <block>` writes the Block's parts, `scene.jsonc`, `firmware/`, `tests/`, `README.md` and `orbe.jsonc` into the folder it runs in, or `-C`'s, never a project above it. That folder is a project of its own. `orbe add` writes nothing when a folder, a scene or a different file is already there, and the hint says what to remove. `orbe add`, `orbe part`, `orbe search` and `orbe update` need curl and the network. Each error they print has a hint.
 
 ## Layout
 
-Place every part in `layout` so `orbe lint` reports no `scene.unplaced`, `scene.overlap` or `scene.covered_hole`. On a bad seating, `orbe check` hints a hole and a rotation that fit.
+Place every part in `layout` so `orbe check` reports no `scene.unplaced`, `scene.overlap` or `scene.covered_hole`. On a bad seating, `orbe check` hints a hole and a rotation that fit.
 
 `orbe render` draws a session's 3D view into a PNG. `--view top --labels holes` names the hole each wire end goes into, and `--focus @<ref>` frames one part. `orbe draw` draws the parts and wires you name with no session.
 
@@ -55,7 +55,7 @@ A pin on two or more legs goes in by its lowest lead, and `orbe part` lists each
 
 `"usb": { "mate": "nano.usb" }` plugs a cable into a board's socket. orbe puts the plug in the socket's mouth, wherever the board sits, and joins each plug pin to the socket's pin of the same name. A board's sockets hold no supply, so a board with no cable and no wired supply warns `scene.no_supply`, and its hint names the cable that fits. The cable takes no `at`, `rotate` or `on`.
 
-`at` alone only draws a part, and its leads join no hole. When a leg lands in a hole it does not join, `orbe lint` warns `scene.unplaced` and the hint seats it.
+`at` alone only draws a part, and its leads join no hole. When a leg lands in a hole it does not join, `orbe check` warns `scene.unplaced` and the hint seats it.
 
 A lead in the channel, off the board, between holes or in a taken hole is an error. A hole holds one lead or one wire end. The hint names a fit, or the free holes in that strip. Two pins of one part in one strip warn `scene.shorted`.
 
@@ -105,8 +105,6 @@ breadboard.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, grou
 
 `orbe part <id>` prints each rating and whether it is a peak or a filtered mean or RMS, and `orbe part <id> --sources` adds what each rests on. A peak warns on any sample over it. A sustained rating warns when its RMS or mean filter passes it. A load switched on far over a sustained rating is listed at once as over now, with how long it may hold. Over now uses a 2 ms average, so a PWM load under the rating on average stays quiet. `--json` marks it `data.now`. A lasting warning ends with how long it lasted. `expect no diagnostics` fails on any of them.
 
-An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down.
-
 A USB cable's host supply is rated 500 mA peak, and a load past that warns on the cable's host source. `orbe get @usb.i` reads the current the cable gives, which is negative while it supplies. A wire from 5V to GND is `net.short`.
 
 An LED's `brightness` is its average current over the last 20 ms, or since t = 0 when the session is younger. `orbe part` prints the current each state needs. `step` lists a new state once it has held 2 ms, and `step --until` stops where the average crosses. Right after that, `i` is the full current and `brightness` still lags. `step 20ms` fills the window. Under PWM, `brightness` reads the duty. A value near a threshold can read either state.
@@ -115,13 +113,13 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 
 ## Warnings
 
-`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe check` and `orbe lint` also print `scene.no_supply` when a chip that runs firmware has no supply. The chip stays off. They print `scene.shorted`, `scene.led_no_resistor` and an open supply or ground pin's `scene.unconnected`, which fail a test as build problems, and `scene.no_model`, an orbe limit. `orbe open` and `orbe snapshot` list these with `net.floating` and `scene.no_supply`, and `expect warning` finds them.
+`orbe check` prints each `warning[<code>]` with a `hint:`, after the errors. Warnings never fail it. `scene.no_supply` is a chip that runs firmware and has no supply. The chip stays off. `scene.shorted`, `scene.led_no_resistor` and an open supply or ground pin's `scene.unconnected` fail a test as build problems, and `scene.no_model` is an orbe limit. `orbe open` and `orbe get` list these with `net.floating` and `scene.no_supply`, and `expect warning` finds them.
 
 | Code | What it means, and what to do |
 | --- | --- |
 | `scene.led_no_resistor` | An LED joins two driven nets with no series resistor. Put one in series. |
 | `scene.no_model` | A part has no engine model and no `"joins_only": true`. Use one with a model, or tell the user. |
-| `scene.unconnected` | A part's supply or ground pin has no wire, or its rail no source. Wire it. In lint alone, orbe found no way to one, a part has no wire, or a small part an open pin. |
+| `scene.unconnected` | A part's supply or ground pin has no wire, or its rail no source, or one signal joins two circuits with no ground wire. Wire it. When a test does not fail on it, orbe found no way to one, a part has no wire, or a small part an open pin. |
 | `net.floating` | A net has no DC path to ground. Fix it when a part reads that net. |
 | `scene.unplaced` | A part has no `layout`, or `at` puts a leg in a hole it does not join. Seat it with `on`. |
 | `scene.shorted` | Two pins of one part share a strip. Turn it 90 degrees. |
@@ -131,7 +129,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | `scene.overlap` | Two parts overlap. Move one. |
 | `scene.part_file` | A part's files disagree. Fix what it names. |
 
-A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `rating.supply_reversed` is a supply pin below ground. Swap its wires. `chip.input_level` is a driven input held between its guaranteed low and high. The part switches at the typical points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
+A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `rating.supply_reversed` is a supply pin below ground. Swap its wires. `chip.input_level` is a driven input held between its guaranteed low and high. The part switches at the typical points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
 
 ## Not simulated
 

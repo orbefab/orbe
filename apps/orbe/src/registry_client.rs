@@ -1,4 +1,4 @@
-//! `orbe add`, `orbe search`, `orbe part` and `orbe blocks`. They read the registry at
+//! `orbe add`, `orbe search` and `orbe part`. They read the registry at
 //! `https://orbefab.com/orbe/r/{name}.json`. `ORBE_REGISTRY` replaces that template, which
 //! is how a test points at a registry built from the same tree. `{name}` is replaced with
 //! `index` and with nothing else. Every other URL is resolved against the document that holds it.
@@ -6,12 +6,13 @@
 //! files that do not depend on each other are fetched together, at most 8 at a time. A file is
 //! fetched only after its path and `url` have been checked. A record and a file are cached by
 //! their SHA-256 and checked against the hash and size named for them.
-//! The index is fetched on every command. Each URL is fetched at most once in one command.
+//! The index of an `https` registry is kept for [`INDEX_SECONDS`], one copy for each index URL.
+//! Each URL is fetched at most once in one command.
 //!
 //! The copy written into the project is the copy orbe reads. The part reader runs on each
 //! fetched part before anything is written, and a part this binary cannot read is not written.
-//! Nothing here compares a written copy with the registry again. `check`, `open`, `test` and
-//! `show` do not use this module. A request to the official registry carries the facts
+//! Nothing here compares a written copy with the registry again. `check`, `open` and `test` do
+//! not use this module. A request to the official registry carries the facts
 //! [`count`] adds.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +24,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use orbe_registry::budget::{self, Size};
 use orbe_registry::{Index, Item, Kind, OwnPartProblem, Row};
@@ -48,6 +50,8 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// The most bytes one command fetches or reads from the cache. [`budget`] says why.
 const BUDGET: u64 = budget::MOST_BYTES;
 const REDIRECTS: usize = 3;
+/// How many seconds a fetched index is used again before it is fetched anew.
+const INDEX_SECONDS: u64 = 60;
 /// What `orbe add` prints when a fetched part is newer than this binary reads.
 const UPDATE: &str = orbe_scene::UPDATE;
 /// How many registry URLs are fetched at once. An `https` URL is fetched by running `curl`.
@@ -123,7 +127,11 @@ pub fn add(dir: Option<&Path>, ids: &[String], diff: bool) -> Outcome {
     }
     count::command(Cmd::Add);
     let mut client = Client::new();
-    let index = match client.index() {
+    let index = match client.index_with(|catalog| {
+        specs
+            .iter()
+            .all(|(id, version)| catalog.chosen(id, *version).is_ok())
+    }) {
         Ok(index) => index,
         Err(fail) => return Outcome::Fail(fail),
     };
@@ -284,44 +292,6 @@ pub fn search(words: &[String]) -> Outcome {
         Ok(done) => Outcome::Done(done),
         Err(fail) => Outcome::Fail(fail),
     }
-}
-
-pub fn blocks() -> Outcome {
-    count::command(Cmd::Blocks);
-    let mut client = Client::new();
-    let index = match client.index() {
-        Ok(index) => index,
-        Err(fail) => return Outcome::Fail(fail),
-    };
-    let catalog = Catalog::new(&index);
-    let mut listed: Vec<&Row> = catalog
-        .best
-        .values()
-        .filter(|row| row.kind == Kind::Block)
-        .copied()
-        .collect();
-    listed.sort_by(|a, b| a.name.cmp(&b.name));
-    let text_rows: Vec<(String, String, Option<String>)> = listed
-        .iter()
-        .map(|row| (row.name.clone(), row.title.clone(), row.description.clone()))
-        .collect();
-    let json_rows: Vec<Value> = listed.iter().map(|row| row_json(row)).collect();
-    let unreadable = Unreadable::new(
-        catalog
-            .newer
-            .values()
-            .filter(|row| row.kind == Kind::Block)
-            .count(),
-        ("Block", "Blocks"),
-        !listed.is_empty(),
-    );
-    let text = unreadable.text(part::blocks_text(&text_rows));
-    let mut data = json!({ "blocks": json_rows });
-    unreadable.add_json(&mut data);
-    Outcome::Done(Done {
-        text: text.into(),
-        json: json!({ "ok": true, "data": data }),
-    })
 }
 
 /// A part or Block id `orbe add` names, and the version `<id>@<version>` pins.
@@ -872,7 +842,7 @@ fn record(
         fail(
             "io_error",
             format!(
-                "the parts were written, and {shown} was not: {error}. it does not list them, so `orbe outdated` and `orbe update` skip them"
+                "the parts were written, and {shown} was not: {error}. it does not list them, so `orbe update` skips them"
             ),
             "",
             IO,
@@ -1631,7 +1601,7 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
             .map(|(category, items)| {
                 json!({
                     "category": category,
-                    "items": items.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
+                    "items": items.iter().map(|(id, _)| hit(rows[id])).collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -1664,21 +1634,14 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
         .filter(|(_, row)| row.kind == Kind::Block)
         .map(|(_, row)| *row)
         .collect();
-    let pairs = |rows: &[&Row]| -> Vec<(String, String)> {
+    let kinds = |rows: &[&Row], kind: &str| -> Vec<Value> {
         rows.iter()
-            .map(|row| (row.name.clone(), row.title.clone()))
+            .map(|row| {
+                let mut hit = hit(row);
+                hit["kind"] = json!(kind);
+                hit
+            })
             .collect()
-    };
-    // Each hit's id, title and kind. `orbe part <id>` gives the rest.
-    let hit = |row: &&Row| {
-        json!({
-            "id": row.name,
-            "title": row.title,
-            "kind": match row.kind {
-                Kind::Part => "part",
-                Kind::Block => "block",
-            },
-        })
     };
     let unreadable = Unreadable::new(
         catalog
@@ -1689,10 +1652,10 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
         ("part or Block that matches", "parts and Blocks that match"),
         !ranked.is_empty(),
     );
-    let text = unreadable.text(part::search_text(&pairs(&parts), &pairs(&blocks), words));
+    let text = unreadable.text(part::search_text(&parts, &blocks, words));
     let mut data = json!({
-        "parts": parts.iter().map(hit).collect::<Vec<_>>(),
-        "blocks": blocks.iter().map(hit).collect::<Vec<_>>(),
+        "parts": kinds(&parts, "part"),
+        "blocks": kinds(&blocks, "block"),
     });
     if parts.is_empty() && blocks.is_empty() {
         data["hint"] = json!(part::MAKE_ONE);
@@ -1702,6 +1665,18 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
         text: text.into(),
         json: json!({ "ok": true, "data": data }),
     })
+}
+
+/// What `orbe search --json` says of a row: its id and title, and for a Block its version,
+/// description and tags too. `orbe part <id>` gives the rest.
+fn hit(row: &Row) -> Value {
+    let mut hit = json!({ "id": row.name, "title": row.title });
+    if row.kind == Kind::Block {
+        hit["version"] = json!(row.version);
+        hit["description"] = json!(row.description);
+        hit["categories"] = json!(row.categories);
+    }
+    hit
 }
 
 fn rank_row(row: &Row, words: &[String], joined: &str) -> Option<u8> {
@@ -1805,32 +1780,6 @@ fn pairs_of(words: &[String]) -> Vec<String> {
         .windows(2)
         .map(|pair| format!("{}{}", pair[0], pair[1]))
         .collect()
-}
-
-fn row_json(row: &Row) -> Value {
-    let mut value = json!({
-        "id": row.name,
-        "version": row.version,
-        "title": row.title,
-        "type": match row.kind {
-            Kind::Part => "part",
-            Kind::Block => "block",
-        },
-    });
-    let object = value.as_object_mut().expect("a row is an object");
-    if let Some(description) = &row.description {
-        object.insert("description".into(), json!(description));
-    }
-    if let Some(categories) = &row.categories {
-        object.insert("categories".into(), json!(categories));
-    }
-    if let Some(maker) = &row.maker {
-        object.insert("maker".into(), json!(maker));
-    }
-    if let Some(number) = &row.number {
-        object.insert("number".into(), json!(number));
-    }
-    value
 }
 
 fn listed_names(rows: &BTreeMap<String, &Row>) -> Vec<String> {
@@ -1976,7 +1925,7 @@ fn inner_recorded(
     deps: &[orbe_registry::Dependency],
 ) -> Result<Inner, Fail> {
     let mut inner = Inner::new();
-    if catalog.index.items.iter().all(|row| row.notice.is_none()) {
+    if catalog.index.rows().all(|row| row.notice.is_none()) {
         return Ok(inner);
     }
     let mut queue: Vec<(String, Version)> =
@@ -2058,7 +2007,7 @@ impl<'a> Catalog<'a> {
     fn new(index: &'a Index) -> Catalog<'a> {
         let mut best: BTreeMap<String, &Row> = BTreeMap::new();
         let mut rows: BTreeMap<&str, BTreeMap<&str, &Row>> = BTreeMap::new();
-        for row in &index.items {
+        for row in index.rows() {
             rows.entry(&row.name).or_default().insert(&row.version, row);
             if !readable(row) {
                 continue;
@@ -2139,8 +2088,7 @@ impl<'a> Catalog<'a> {
 fn newer_note(index: &Index, id: &str, installed: &str) -> Option<String> {
     let installed = Version::parse(installed)?;
     let newer = index
-        .items
-        .iter()
+        .rows()
         .filter(|row| row.name == id)
         .any(|row| Version::parse(&row.version).is_some_and(|version| version > installed));
     newer.then(|| format!("`{id}` has a newer version. {UPDATE}"))
@@ -2149,7 +2097,7 @@ fn newer_note(index: &Index, id: &str, installed: &str) -> Option<String> {
 /// Every version of `id` needs a newer orbe. `None` when the index has no such id. `ending`
 /// follows the message, such as ". nothing was written" for `orbe add`.
 fn needs_newer(index: &Index, id: &str, ending: &str) -> Option<Fail> {
-    let mut versions: Vec<&Row> = index.items.iter().filter(|row| row.name == id).collect();
+    let mut versions: Vec<&Row> = index.rows().filter(|row| row.name == id).collect();
     if versions.is_empty() {
         return None;
     }
@@ -3174,9 +3122,34 @@ impl Client {
         }
     }
 
+    /// The index, at most [`INDEX_SECONDS`] old.
     fn index(&mut self) -> Result<Index, Fail> {
+        self.index_with(|_| true)
+    }
+
+    /// [`Client::index`] for a command that writes what the index names: a kept copy that does
+    /// not hold all the command needs, as `has` tells, is fetched anew however new it is.
+    fn index_with(&mut self, has: impl Fn(&Catalog) -> bool) -> Result<Index, Fail> {
         let url = index_url();
+        if let Some(kept) = read_index_copy(&url)
+            && let Ok(index) = self.read_index(kept)
+        {
+            let enough = has(&Catalog::new(&index));
+            if enough {
+                return Ok(index);
+            }
+        }
+        // The copy's age counts from before the fetch, since the registry may change during it.
+        let asked = unix_millis();
         let got = self.fetch(&url, MAX_BYTES)?;
+        let index = self.read_index(got.clone())?;
+        if let Some(asked) = asked {
+            write_index_copy(&url, asked, &got);
+        }
+        Ok(index)
+    }
+
+    fn read_index(&mut self, got: Got) -> Result<Index, Fail> {
         self.index_url.clone_from(&got.url);
         let url = got.url;
         let index = orbe_registry::read_index(&got.bytes).map_err(|detail| {
@@ -3571,7 +3544,26 @@ const FETCH_SECONDS: u32 = 60;
 /// How many seconds the fetch of a file the command can do without may take.
 const EXTRA_SECONDS: u32 = 10;
 
+/// In a debug build, adds `line` to the file `ORBE_TEST_WORK` names, for a test that counts what
+/// a command did instead of timing it: each URL as it is fetched, then the index rows read.
+#[cfg(debug_assertions)]
+fn note_work(line: &str) {
+    if let Some(path) = std::env::var_os("ORBE_TEST_WORK") {
+        let file = OpenOptions::new().append(true).create(true).open(path);
+        file.and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()))
+            .expect("ORBE_TEST_WORK names a file orbe can write");
+    }
+}
+
+/// Ends the file `ORBE_TEST_WORK` names with the index rows the command read.
+#[cfg(debug_assertions)]
+pub(crate) fn note_rows_read() {
+    note_work(&format!("rows {}", orbe_registry::rows_read()));
+}
+
 fn fetch_in(url: &str, size: u64, parallel: usize, seconds: u32) -> Result<Got, Fail> {
+    #[cfg(debug_assertions)]
+    note_work(&format!("fetch {url}"));
     if url.starts_with("file:") {
         fetch_file(url, size)
     } else if url.starts_with("https://") {
@@ -4004,8 +3996,9 @@ fn sha256(bytes: &[u8]) -> String {
 
 /// `$XDG_CACHE_HOME/orbe` when that is an absolute path. A relative path is ignored, as the
 /// XDG spec says. Otherwise `~/Library/Caches/orbe` on macOS and `~/.cache/orbe` on Linux.
-/// Records and files are stored by their SHA-256 under `files/`. A missing home, or a cache
-/// that cannot be written, means the command fetches without a cache.
+/// Records and files are stored by their SHA-256 under `files/`, and an index by the SHA-256 of
+/// its URL under `index/`. A missing home, or a cache that cannot be written, means the command
+/// fetches without a cache.
 fn cache_dir() -> Option<PathBuf> {
     let nonempty = |key: &str| std::env::var_os(key).filter(|value| !value.is_empty());
     if let Some(dir) = nonempty("XDG_CACHE_HOME") {
@@ -4070,22 +4063,78 @@ fn open_cache(path: &Path) -> Option<fs::File> {
 }
 
 fn write_cache(sha: &str, bytes: &[u8]) {
-    let Some(path) = cache_path(sha) else {
+    if let Some(path) = cache_path(sha) {
+        put_cache(&path, bytes);
+    }
+}
+
+/// Where the index fetched from `url` is kept. A `file` registry is read from disk each time.
+fn index_copy_path(url: &str) -> Option<PathBuf> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    Some(cache_dir()?.join("index").join(sha256(url.as_bytes())))
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the kept index has an age, and no run reads it"
+)]
+fn unix_millis() -> Option<u64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(now.as_millis()).ok()
+}
+
+/// The index last fetched from `url`, when that was less than [`INDEX_SECONDS`] ago. A copy
+/// from the future, as after a clock is set back, is a miss.
+fn read_index_copy(url: &str) -> Option<Got> {
+    let file = open_cache(&index_copy_path(url)?)?;
+    let meta = file.metadata().ok()?;
+    // The first line is far shorter than this spare room.
+    let most = MAX_BYTES + 64 * 1024;
+    if !meta.is_file() || meta.len() > most {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    io::Read::take(file, most).read_to_end(&mut bytes).ok()?;
+    let end = bytes.iter().position(|byte| *byte == b'\n')?;
+    let (asked, landed) = std::str::from_utf8(&bytes[..end]).ok()?.split_once(' ')?;
+    let age = unix_millis()?.checked_sub(asked.parse().ok()?)?;
+    if Duration::from_millis(age) >= Duration::from_secs(INDEX_SECONDS) {
+        return None;
+    }
+    let url = landed.to_string();
+    bytes.drain(..=end);
+    Some(Got { url, bytes })
+}
+
+/// Keeps the index `got` as fetched from `url`: a line with when it was asked for, in
+/// milliseconds since 1970, and the URL it came from after redirects, then its bytes. One file
+/// holds both, so of two commands that write at once the last one wins whole.
+fn write_index_copy(url: &str, asked: u64, got: &Got) {
+    let Some(path) = index_copy_path(url) else {
         return;
     };
+    let mut bytes = format!("{asked} {}\n", got.url).into_bytes();
+    bytes.extend_from_slice(&got.bytes);
+    put_cache(&path, &bytes);
+}
+
+/// Writes a cache file beside `path` and renames it into place. A failure only means no copy.
+fn put_cache(path: &Path, bytes: &[u8]) {
     let Some(parent) = path.parent() else {
         return;
     };
     if fs::create_dir_all(parent).is_err() {
         return;
     }
-    let tmp = temp_beside(&path);
+    let tmp = temp_beside(path);
     let written = (|| -> io::Result<()> {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         file.write_all(bytes)?;
         file.flush()?;
         drop(file);
-        fs::rename(&tmp, &path)
+        fs::rename(&tmp, path)
     })();
     if written.is_err() {
         let _ = fs::remove_file(&tmp);

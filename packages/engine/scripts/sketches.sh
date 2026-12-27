@@ -6,7 +6,7 @@
 # blocks/<id>/build/<name>.ino.hex, the path arduino-cli compile --output-dir build writes
 # for that sketch. The clock is 16 MHz unless the sketch directory contains `f_cpu`, one integer of hertz.
 # The runtime's core is compiled into an archive and linked with each sketch, and main() comes
-# from the core. A Block whose board is not nano-board or uno-board is skipped. The runtime's
+# from the core. A Block whose board has no ATmega328P is skipped. The runtime's
 # Wire library is compiled into a second archive, which a sketch that includes Wire.h also links.
 # A sketch that includes EEPROM.h compiles against the runtime's EEPROM library, which is a header.
 # A sketch that includes Servo.h also links the Arduino Servo library, pinned below. A sketch that
@@ -21,7 +21,8 @@
 # Adafruit BusIO, Adafruit Unified Sensor and the runtime's SPI library. A sketch that includes
 # LiquidCrystal.h or LiquidCrystal_I2C.h also links that library, pinned below. A sketch that
 # includes OneWire.h also links OneWire, and one that includes DallasTemperature.h also links
-# DallasTemperature, both pinned below.
+# DallasTemperature, both pinned below. A sketch that includes SPI.h with none of the libraries
+# above that link it links the runtime's SPI library.
 # A clock other than 16 MHz gets its own core and Wire archives.
 # A build of the engine reads only the committed hex.
 #
@@ -208,9 +209,9 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
     continue
   fi
   firmware=$(dirname "$dir")
-  # A Block on a board other than the Nano or the Uno is not an ATmega328P sketch.
+  # A Block on any other board is not an ATmega328P sketch.
   card=$(dirname "$firmware")/block.jsonc
-  if [[ -f $card ]] && ! grep -Eq '"board": "(nano|uno)-board"' "$card"; then
+  if [[ -f $card ]] && ! grep -Eq '"board": "(nano|pro-mini|uno)-board"' "$card"; then
     continue
   fi
   library=()
@@ -356,6 +357,12 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
       "$onewire/OneWire.cpp" -o "$work/$name-onewire.o"
     library+=(-DARDUINO=10806 -I"$onewire")
     archives+=("$work/$name-onewire.o")
+  fi
+  if grep -q '^#include <SPI.h>' "$dir/$name.ino" && [[ ! -f $work/$name-spi.o ]]; then
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -I"$spi" "$spi/SPI.cpp" \
+      -o "$work/$name-spi.o"
+    library+=(-I"$spi")
+    archives+=("$work/$name-spi.o")
   fi
   if grep -q '^#include <DallasTemperature.h>' "$dir/$name.ino"; then
     "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -DARDUINO=10806 -I"$dallas" -I"$onewire" \

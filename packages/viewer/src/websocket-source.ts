@@ -1,7 +1,7 @@
 import { channelSource, receive } from "./channel-source";
 import type { SessionSource } from "./session";
 
-/** The address of the session's WebSocket for the page `orbe show` served, from the token in
+/** The address of the session's WebSocket for the page `orbe open` served, from the token in
  * its fragment, `#t=<token>`. `null` when the page has no token. */
 export function sessionUrl(location: {
   readonly host: string;
@@ -19,7 +19,7 @@ export function sessionUrl(location: {
 const RETRY_MS = 500;
 const RETRIES = 6;
 
-/** A live session, over the WebSocket `orbe show` serves. Commands sent while the socket is not
+/** A live session, over the WebSocket a session serves. Commands sent while the socket is not
  * open wait for it. Once the session closes or its connection does not come back, every listener
  * gets a `closed` message, and commands reject. */
 export function websocketSource(open: () => WebSocket): SessionSource {

@@ -1,6 +1,6 @@
 //! `orbe draw`: one picture of the scene at rest, aimed at what the caller names, with the
 //! joints it drew, what it left out and each wire something else hides. It takes the names
-//! `orbe facts` prints. `orbe render` draws a running session as the viewer shows it instead.
+//! `orbe sheet` prints. `orbe render` draws a running session as the viewer shows it instead.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 #[derive(clap::Args, Debug)]
 #[command(after_help = "\
-ITEMS is a list with commas of names `orbe facts` prints: a part (r1), a leg (led1.anode), a wire
+ITEMS is a list with commas of names `orbe sheet` prints: a part (r1), a leg (led1.anode), a wire
 (w3), a hole (bb.a12), a run of parts or wires (led1-led8, w1-w6), or one of the words `parts`,
 `wires`, `all` and `rest`. `rest` is what the other flag of --show and --fade does not name.")]
 pub(crate) struct Aim {
@@ -339,7 +339,7 @@ impl<'a> Layout<'a> {
             return Ok(Item::Leg(part.into(), pin.into()));
         }
         Err(format!(
-            "no leg `{part}.{pin}` sits in a board. `orbe facts` lists the legs"
+            "no leg `{part}.{pin}` sits in a board. `orbe sheet` lists the legs"
         ))
     }
 
@@ -623,8 +623,9 @@ impl Plan {
         for item in framed {
             match item {
                 Item::Part(part) | Item::Leg(part, _) => {
+                    // One box, so a picture at an angle has the far corners of its top too.
                     if let Some([lo, hi]) = layout.boxes.get(part) {
-                        frame.extend([about(*lo), about(*hi)]);
+                        frame.push([about(*lo)[0], about(*hi)[1]]);
                     }
                 }
                 Item::Wire(wire) => {
@@ -735,10 +736,11 @@ fn labels(layout: &Layout, aim: &Aim, show: &[Item]) -> Result<BTreeMap<Spot, Wo
                 Spot::Leg(leg) => {
                     let leg = layout.legs[*leg].1;
                     words.hole = Some(layout.short(&leg.hole, &leg.say));
-                    words.mark = leg.mark.as_ref().map(|mark| {
-                        let first = mark.split([' ', ',']).next().unwrap_or(mark);
-                        first.to_string()
-                    });
+                    // A part's own left is the picture's right when the part is turned round.
+                    words.mark = (leg.mark.as_ref())
+                        .map(|mark| mark.split([' ', ',']).next().unwrap_or(mark))
+                        .filter(|first| !["left", "right"].contains(first))
+                        .map(str::to_string);
                     // A corner leg of a big part means little without its pin.
                     if matches!(item, Item::Part(part) if many(part)) {
                         words.pin = Some(leg.pin.clone());
@@ -828,7 +830,7 @@ struct Told {
 impl Told {
     fn new(layout: &Layout, plan: &Plan, shown: &Shown, notes: Vec<String>) -> Told {
         let mut parts: Vec<(String, Vec<String>)> = Vec::new();
-        // Without --show it is the whole scene, which `orbe facts` lists. Say what has a number.
+        // Without --show it is the whole scene, which `orbe sheet` lists. Say what has a number.
         let told = |spots: &[Spot]| {
             let numbered = |spot| plan.labels.get(spot).is_some_and(|w| w.number.is_some());
             plan.named || spots.iter().any(numbered)

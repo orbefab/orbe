@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::fit;
 use super::footprint::{Aabb, BoxCache, Mat4};
 use super::frame::Frame;
-use super::plug::Join;
+use super::plug::{Hole, Join};
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::{Code, Findings, Lint};
@@ -39,8 +39,7 @@ const RULES: [fn(&Scope, &mut Findings); 8] = [
 const CHIP_RULES: [fn(&Scope, &mut Findings); 1] = [floating];
 
 /// The rules whose warnings a test judges, a build problem or an orbe limit, which every read
-/// of a scene runs, so `orbe check` and `orbe test` see them as `orbe lint` does. They read no
-/// layout.
+/// of a scene runs, so `orbe test` sees them as `orbe check` does. They read no layout.
 const JUDGED_RULES: [fn(&Scope, &mut Findings); 4] = [shorted, footprint, no_model, unpowered];
 
 /// [`JUDGED_RULES`] that read the chips' models, which wait for a missing firmware as
@@ -80,6 +79,9 @@ struct Scope<'c, 'p> {
     placed: Vec<Placed<'p>>,
     scene: Node,
     engine: &'c Netlist,
+    /// `nets` and `engine` with each circuit's own ground on a net of its own, which tells two
+    /// circuits apart.
+    apart: (&'c BTreeMap<usize, String>, &'c Netlist),
     /// A part drawn in a board's hole while it is not seated: the board, the hole, the pin,
     /// and how to join that pin without claiming a hole something already holds.
     hovering: BTreeMap<String, (String, String, String, Join)>,
@@ -235,6 +237,7 @@ impl<'p> Circuit<'p> {
         &mut self,
         nets: &BTreeMap<usize, String>,
         engine: &Netlist,
+        apart: Option<(&BTreeMap<usize, String>, &Netlist)>,
         out: &mut Findings,
         doubts: &mut Findings,
     ) {
@@ -251,6 +254,7 @@ impl<'p> Circuit<'p> {
                 json: syntax::Json::Null,
             },
             engine,
+            apart: apart.unwrap_or((nets, engine)),
             hovering: BTreeMap::new(),
             without_firmware: &self.without_firmware,
         };
@@ -319,6 +323,7 @@ impl<'p> Circuit<'p> {
             placed,
             scene: tree,
             engine,
+            apart: (nets, engine),
             hovering,
             without_firmware: &self.without_firmware,
         };
@@ -725,6 +730,36 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                     continue;
                 }
                 let full = format!("{board_name}.{}", hole.name);
+                // The same shift of every leg along its own strip leaves the circuit as it is.
+                let seat = |key: usize, shift: [f64; 2]| {
+                    let from = &holes[*by_key.get(&key)?];
+                    holes.iter().find(|to| {
+                        from.strip.is_some()
+                            && to.strip == from.strip
+                            && (0..2).all(|k| (to.at[k] - from.at[k] - shift[k]).abs() < 0.1)
+                            && (!held.contains(&to.key)
+                                || seated.contacts.iter().any(|own| own.hole_key == to.key))
+                            && covering(to.at, Some(id), OFFER_TOL_MM).is_none()
+                    })
+                };
+                let far = |to: &Hole| libm::hypot(to.at[0] - hole.at[0], to.at[1] - hole.at[1]);
+                let clear = (holes.iter())
+                    .filter(|to| to.strip == hole.strip)
+                    .filter(|to| {
+                        let shift = [to.at[0] - hole.at[0], to.at[1] - hole.at[1]];
+                        (seated.contacts.iter()).all(|own| seat(own.hole_key, shift).is_some())
+                    })
+                    .min_by(|a, b| far(a).total_cmp(&far(b)));
+                let name = &instance.name;
+                let hint = match clear {
+                    Some(to) => format!(
+                        "move `{name}` so `{}` sits in `{board_name}.{}`, a clear hole in the same strip, or move `{coverer}` so it does not cover `{full}`",
+                        contact.shown, to.name
+                    ),
+                    None => format!(
+                        "move `{name}` or `{coverer}` so `{coverer}` does not cover `{full}`"
+                    ),
+                };
                 out.push(
                     Code::Lint(Lint::CoveredHole),
                     instance.name_span,
@@ -732,10 +767,7 @@ fn covered_hole(s: &Scope, out: &mut Findings) {
                         "`{}` sits in `{full}`, which `{coverer}`'s body covers",
                         contact.shown
                     ),
-                    format!(
-                        "move `{}` or `{coverer}` so `{coverer}` does not cover `{full}`",
-                        instance.name
-                    ),
+                    hint,
                 );
             }
         }
@@ -1297,37 +1329,49 @@ const FEW_NETS: usize = 3;
 
 /// The scene parts with a supply or a ground no wire feeds, from the netlist. A chip left out for
 /// its missing firmware may feed or ground anything, so its part and the nets it is on count as
-/// wired. With them, the nets a part with no engine model sits on, which may do the same.
-fn open_power(s: &Scope) -> (Vec<OpenPower>, BTreeSet<NetId>) {
-    let ids: BTreeMap<&str, NetId> = s
-        .engine
-        .nets()
-        .map(|(id, name)| (name.as_str(), id))
-        .collect();
+/// wired. With them, the nets a part with no engine model sits on, which may do the same, by root
+/// pin.
+fn open_power(s: &Scope) -> (Vec<OpenPower>, BTreeSet<usize>) {
     let unbuilt = |name: &str| {
         s.without_firmware
             .iter()
             .any(|flat| s.top_named(flat).name == name)
     };
     let mut pins: BTreeMap<String, BTreeSet<NetId>> = BTreeMap::new();
-    let mut unknown = BTreeSet::new();
+    let mut unknown: BTreeSet<usize> = BTreeSet::new();
     for &(instance, id, part) in &s.tops {
         if part.holes.is_some() || part.joins_only {
             continue;
         }
         let nets = part.pins.iter().filter_map(|pin| {
             let key = s.circuit.keys.get(&(id, pin.name.clone()))?;
-            ids.get(s.nets.get(&s.root[*key])?.as_str()).copied()
+            Some(s.root[*key])
         });
         if s.simulates(id) && !unbuilt(&instance.name) {
+            let nets = net_ids(s.nets, s.engine, nets);
             pins.entry(instance.name.clone()).or_default().extend(nets);
         } else {
             unknown.extend(nets);
         }
     }
-    let mut open = orbe_engine::open_power(s.engine, &pins, &unknown);
+    let on_unknown = net_ids(s.nets, s.engine, unknown.iter().copied());
+    let mut open = orbe_engine::open_power(s.engine, &pins, &on_unknown);
     open.retain(|part| !unbuilt(&part.part));
     (open, unknown)
+}
+
+/// The engine's nets with these root pins.
+fn net_ids(
+    nets: &BTreeMap<usize, String>,
+    engine: &Netlist,
+    roots: impl Iterator<Item = usize>,
+) -> BTreeSet<NetId> {
+    let ids: BTreeMap<&str, NetId> = (engine.nets())
+        .map(|(id, name)| (name.as_str(), id))
+        .collect();
+    roots
+        .filter_map(|root| ids.get(nets.get(&root)?.as_str()).copied())
+        .collect()
 }
 
 /// The nets of a part's own simulated pins, each by its root pin and the first pin on it.
@@ -1343,18 +1387,19 @@ fn own_nets<'p>(s: &Scope<'_, 'p>, id: usize, part: &'p Part) -> Vec<(usize, &'p
     nets
 }
 
-/// The pins of `id` on `nets` to name, and whether a wire reaches them. A wired pin comes before
-/// a bare one. A pin that is the part's own supply or ground, which `power` lists by engine ref,
-/// comes before a signal pin a wire puts on the same net.
+/// The pins of `id` to name, those on a net whose root pin `on` holds for, and whether a wire
+/// reaches them. A wired pin comes before a bare one. A pin that is the part's own supply or
+/// ground, which `power` lists by engine ref, comes before a signal pin a wire puts on the same
+/// net.
 fn pins_on<'p>(
     s: &Scope<'_, 'p>,
     (id, part): (usize, &'p Part),
-    nets: &BTreeSet<NetId>,
+    on: impl Fn(usize) -> bool,
     power: &BTreeSet<String>,
 ) -> Option<(bool, Vec<&'p str>)> {
     let pins = part.pins.iter().filter_map(|pin| {
         let key = s.circuit.keys[&(id, pin.name.clone())];
-        let on = nets.iter().any(|&net| s.on_net(s.root[key], net));
+        let on = on(s.root[key]);
         let mut inside = vec![(s.circuit.insts[id].flat(), pin.name.clone())];
         if on {
             let joined = s.circuit.joined_inside[key];
@@ -1371,13 +1416,14 @@ fn pins_on<'p>(
 }
 
 /// A part with a supply or a ground pin that nothing outside the part joins, or with no source of
-/// any kind on the way, which does nothing on a bench.
+/// any kind on the way, which does nothing on a bench, and a lone signal between two circuits with
+/// no ground wire, which cannot arrive.
 fn unpowered(s: &Scope, out: &mut Findings) {
     power_wires(s, true, out);
 }
 
 /// A supply or ground pin orbe finds no way from, though one may be there, a battery with one
-/// lead loose, and two circuits that share a signal and no ground orbe finds. None fails a test.
+/// lead loose, and two circuits that share signals and no ground orbe finds. None fails a test.
 fn doubtful_power(s: &Scope, out: &mut Findings) {
     power_wires(s, false, out);
 }
@@ -1403,7 +1449,8 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
             Lack::Supply => &supplies,
             Lack::Ground | Lack::Lead { .. } => &grounds,
         };
-        let Some((wired, pins)) = pins_on(s, (id, part), &open.nets, power) else {
+        let on = |root| open.nets.iter().any(|&net| s.on_net(root, net));
+        let Some((wired, pins)) = pins_on(s, (id, part), on, power) else {
             continue;
         };
         let pin = pins[0];
@@ -1455,17 +1502,20 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
         };
         out.push_about(code, instance.name_span, message, hint, s.pin_refs(id, pin));
     }
-    if certain {
-        return;
-    }
-    for split in orbe_engine::split_grounds(s.engine, &unknown) {
+    let (nets, engine) = s.apart;
+    let on = |net: NetId| {
+        move |root| (nets.get(&root)).is_some_and(|name| engine.net_name(net).as_str() == name)
+    };
+    let unknown = net_ids(nets, engine, unknown.into_iter());
+    let splits = orbe_engine::split_grounds(engine, &unknown);
+    for split in splits.iter().filter(|split| split.certain == certain) {
         // One missing wire says one thing.
         if (open.iter()).any(|open| [&split.part, &split.source].contains(&&open.part)) {
             continue;
         }
         let pin = |name: &str, net: NetId, power: &BTreeSet<String>| {
             let (_, id, part) = top(name);
-            pins_on(s, (id, part), &BTreeSet::from([net]), power).map(|(_, pins)| pins[0])
+            pins_on(s, (id, part), on(net), power).map(|(_, pins)| pins[0])
         };
         let (name, source) = (&split.part, &split.source);
         let (instance, id, _) = top(name);
@@ -1474,15 +1524,45 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
         };
         let signal = pin(name, split.signal, &BTreeSet::new())
             .map_or_else(|| format!("`{name}`"), |pin| format!("`{name}.{pin}`"));
-        let back = pin(source, split.back, &grounds)
-            .map_or_else(|| "<part>.GND".to_string(), |pin| format!("{source}.{pin}"));
+        let there = split.to.as_ref().unwrap_or(source);
+        let back = [there, source]
+            .into_iter()
+            .find_map(|part| Some(format!("{part}.{}", pin(part, split.back, &grounds)?)))
+            .unwrap_or_else(|| "<part>.GND".to_string());
+        // Two cables may be in one computer or in two, which a scene cannot show.
+        let cable = |net: NetId| {
+            s.tops.iter().find_map(|&(cable, id, part)| {
+                let mate = part.mate.as_ref()?;
+                let usb = mate.kind.starts_with("usb-") && matches!(mate.as_, MateAs::Plug);
+                let (_, pins) = pins_on(s, (id, part), on(net), &grounds)?;
+                usb.then(|| format!("{}.{}", cable.name, pins[0]))
+            })
+        };
+        let mut hint = format!("join their grounds, as [\"{name}.{ground}\", \"{back}\"]");
+        if let (Some(one), Some(other)) = (cable(split.ground), cable(split.back)) {
+            hint += &format!(
+                ", or, if both USB cables are in one computer, join the cables, as [\"{one}\", \"{other}\", {{ \"kind\": \"contact\" }}]"
+            );
+        }
+        let message = match (certain, &split.to) {
+            (true, to) => {
+                let to = match to {
+                    Some(to) => format!("`{to}`, which has its own power"),
+                    None => format!("a circuit that `{source}` powers"),
+                };
+                format!(
+                    "{signal} goes to {to}, and no wire joins their grounds, so the signal cannot arrive"
+                )
+            }
+            (false, _) => format!(
+                "{signal} is wired to a circuit that `{source}` powers, and orbe finds no wire that joins their grounds"
+            ),
+        };
         out.push_about(
             code,
             instance.name_span,
-            format!(
-                "{signal} is wired to a circuit that `{source}` powers, and orbe finds no wire that joins their grounds"
-            ),
-            format!("join their grounds, as [\"{name}.{ground}\", \"{back}\"]"),
+            message,
+            hint,
             s.pin_refs(id, ground),
         );
     }
@@ -1512,6 +1592,16 @@ fn unconnected(s: &Scope, out: &mut Findings) {
             .collect();
         let bare = alone.len() == nets.len();
         if bare && open.contains_key(name) {
+            continue;
+        }
+        // A changeover switch that turns a supply on and off leaves one of its two ends free.
+        if let ([body], [(_, pin)]) = (&part.bodies[..], &alone[..])
+            && body.kind == "changeover_switch"
+            && !body
+                .pins
+                .iter()
+                .any(|(engine, on)| *engine == "com" && on == pin)
+        {
             continue;
         }
         let alone: Vec<&str> = alone
@@ -1726,18 +1816,19 @@ fn floating(s: &Scope, out: &mut Findings) {
         let span = s.circuit.insts[s.circuit.pins[first].inst].top_span;
         let value = serde_json::to_value(&found).unwrap_or_default();
         let pin = net.replace("__", ".");
-        out.push(
+        out.push_about(
             Code::Lint(Lint::Floating),
             span,
             value["message"].as_str().unwrap_or_default().to_string(),
             format!(
                 "if a part reads `{pin}`, wire it to a source, or through a resistor to ground; a net nothing reads can stay as it is"
             ),
+            vec![format!("#net.{net}")],
         );
     }
 }
 
-fn find(parent: &mut [usize], mut net: usize) -> usize {
+pub(super) fn find(parent: &mut [usize], mut net: usize) -> usize {
     let mut root = net;
     while parent[root] != root {
         root = parent[root];
@@ -1750,7 +1841,7 @@ fn find(parent: &mut [usize], mut net: usize) -> usize {
     root
 }
 
-fn unite(parent: &mut [usize], a: usize, b: usize) {
+pub(super) fn unite(parent: &mut [usize], a: usize, b: usize) {
     let a = find(parent, a);
     let b = find(parent, b);
     if a != b {
@@ -1935,10 +2026,57 @@ fn reach_held(
     reached
 }
 
-/// An LED whose path, through other junctions, switches, relay contacts and transistors
-/// switched to a held net, joins two driven nets with no resistor in series. A relay's `com`
-/// meets `no` or `nc`, one throw at a time, so a path never runs from `no` through `com` to
-/// `nc`. A diode's cathode is driven when its
+/// The nets current reaches when it leaves `start`, or with `back` the nets it comes to `start`
+/// from, without `skip` and up to each `held` net. It crosses a diode or an LED from anode to
+/// cathode only, so a shared leg does not lead back through the LED beside it.
+fn conducts_to(
+    engine: &Netlist,
+    skip: usize,
+    (start, back): (usize, bool),
+    held: impl Fn(usize) -> bool,
+) -> BTreeSet<usize> {
+    let mut seen = BTreeSet::from([start]);
+    let mut stack = vec![start];
+    while let Some(net) = stack.pop() {
+        if held(net) {
+            continue;
+        }
+        for (id, part) in engine.parts() {
+            if id.index() == skip {
+                continue;
+            }
+            let pins = part.model.pins();
+            let mut cross = |from: usize, to: usize| {
+                let to = pins[to].index();
+                if pins[from].index() == net && seen.insert(to) {
+                    stack.push(to);
+                }
+            };
+            match (&part.model, part.model.conduction()) {
+                (Model::Diode(_) | Model::Led(_), _) if back => cross(1, 0),
+                (Model::Diode(_) | Model::Led(_), _) => cross(0, 1),
+                (_, Conduction::Passes) => {
+                    cross(0, 1);
+                    cross(1, 0);
+                }
+                (_, Conduction::Switches(from, to)) if held(pins[to].index()) => cross(from, to),
+                (_, Conduction::Contacts(pairs)) => {
+                    for &(a, b) in pairs {
+                        cross(a, b);
+                        cross(b, a);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    seen
+}
+
+/// An LED whose path, through other junctions the way they conduct, switches, relay contacts and
+/// transistors switched to a held net, joins two driven nets with no resistor in series. A
+/// relay's `com` meets `no` or `nc`, one throw at a time, so a path never runs from `no` through
+/// `com` to `nc`. A diode's cathode is driven when its
 /// anode is a source's net. One side of the LED can reach a supply through a diode while the
 /// other side reaches it only through a resistor. That resistor is in series. A resistor that
 /// bridges two sides which each already reach a driver is in parallel and limits nothing. A
@@ -2012,10 +2150,12 @@ fn led_no_resistor(s: &Scope, out: &mut Findings) {
             })
         };
         let is_driver = |net: usize| fixed[net] || (chip[net] && !fed(net));
+        let [held_a, held_b] = [(held_a, (a, true)), (held_b, (b, false))]
+            .map(|(reached, from)| &reached & &conducts_to(engine, led_id.index(), from, held));
         if !held_a.iter().any(|&net| is_driver(net)) || !held_b.iter().any(|&net| is_driver(net)) {
             continue;
         }
-        let ends: Vec<String> = all_held
+        let ends: Vec<String> = (&held_a | &held_b)
             .iter()
             .copied()
             .filter(|&net| is_driver(net))

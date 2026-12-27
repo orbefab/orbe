@@ -322,6 +322,8 @@ fn the_first_run_counts_once_and_says_so_once() {
     assert!(lines[0].starts_with("first-run 20"), "{saved}");
     assert!(lines[1].starts_with("counted-week 20"), "{saved}");
 
+    // Without its copy of the index, orbe asks for it again.
+    fs::remove_dir_all(home.path().join("cache")).unwrap();
     let second = orbe(&proxy, home.path(), &["search", "led"], &[]);
     assert!(second.ok, "{}", second.stderr);
     assert_eq!(second.stderr, "");
@@ -367,14 +369,14 @@ fn every_official_request_carries_the_facts_and_only_the_index_the_count() {
 fn ci_sends_the_facts_but_never_the_count() {
     let proxy = Proxy::start();
     let home = tempfile::tempdir().unwrap();
-    let run = orbe(&proxy, home.path(), &["blocks"], &[("CI", "true")]);
+    let run = orbe(&proxy, home.path(), &["search"], &[("CI", "true")]);
     assert!(run.ok, "{}", run.stderr);
     assert_eq!(run.stderr, "");
     let requests = proxy.take();
     let index = index_request(&requests);
     assert_eq!(
         header(index, "X-Orbe-Env"),
-        Some(env_header(&os_arch(), "blocks", 1, "none").as_str())
+        Some(env_header(&os_arch(), "search", 1, "none").as_str())
     );
     assert_eq!(header(index, "X-Orbe-Count"), None);
     assert_eq!(state(home.path()), None);

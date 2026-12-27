@@ -2206,6 +2206,21 @@ fn check_own_names(root: &Node, out: &mut Findings) {
             .filter_map(|e| e.get("by"));
         names.extend(by.map(|by| (by, section, what)));
     }
+    let diffuse = view.and_then(|v| v.get("diffuse")).and_then(Node::items);
+    for entry in diffuse.unwrap_or_default() {
+        let spread = entry.get("spread");
+        // A `spread` that is not a number has its own finding.
+        if entry.get("node").is_none()
+            || spread.is_none_or(|s| s.number().is_some_and(|mm| mm <= 0.0))
+        {
+            out.push(
+                Code::Syntax,
+                spread.unwrap_or(entry).span,
+                "a diffuse entry needs a `node` and a `spread` above 0",
+                "write how far light runs along the milky body in mm, such as { \"node\": \"band\", \"spread\": 6 }".into(),
+            );
+        }
+    }
     for (node, section, what) in names {
         let Some(name) = node.str() else { continue };
         let props = match root.get(section).map(Node::props) {

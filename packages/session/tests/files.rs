@@ -128,7 +128,10 @@ fn reading(files: &Files, base: &Path, block: &str) -> Vec<String> {
                 ),
                 Err(found) => format!("{found:#?}"),
             },
-            format!("{:#?}", orbe_scene::lint(files, &scene)),
+            format!(
+                "{:#?}",
+                orbe_scene::check(files, &scene).map(|found| found.warnings)
+            ),
         ]
     })
 }

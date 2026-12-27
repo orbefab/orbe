@@ -11,19 +11,66 @@ use serde_json::Value;
 use crate::math::{Box3, M4, V3, hex_linear, luminance, srgb_to_linear, v3};
 use crate::model::{DEFAULT_FINISH, Model};
 
-/// The room image's strength on a metal finish and on any other.
-const METAL_ROOM: f32 = 0.42;
-const PLASTIC_ROOM: f32 = 0.18;
 /// How much of its plastic's colour an unlit LED shows, as the viewer's `UNLIT`.
 const UNLIT: f32 = 0.3;
 /// How opaque a printed part draws in the viewer's see-through look.
 const SEE_THROUGH: f32 = 0.3;
+
+/// The light an LED behind a milky body throws on the table, for each mm its light reaches along
+/// the body, as the viewer's `TABLE_LIGHT`.
+const TABLE_LIGHT: f64 = 1.8;
 
 /// A screen's image, linear RGB, rows top to bottom.
 pub(crate) struct Image {
     pub(crate) w: usize,
     pub(crate) h: usize,
     pub(crate) px: Vec<[f32; 3]>,
+}
+
+/// A milky body's light, as the session's `built.diffuse` says to mix it.
+pub(crate) struct Milky {
+    share: f64,
+    lamps: Vec<Lamp>,
+}
+
+/// An LED behind a milky body, in the viewer's world.
+struct Lamp {
+    /// Where its light lands on the body, the way it goes, and how far it runs from there.
+    at: V3,
+    way: V3,
+    reach: f64,
+    /// Its colour as its face shows it, and the light it gives.
+    face: [f32; 3],
+    light: [f32; 3],
+}
+
+impl Milky {
+    /// What the body shows at `p`.
+    pub(crate) fn body(&self, p: V3) -> [f32; 3] {
+        self.sum(|lamp| {
+            let d = p - lamp.at;
+            let part = self.share * libm::exp(-d.dot(d) / (2.0 * lamp.reach * lamp.reach));
+            lamp.face.map(|c| c * part as f32)
+        })
+    }
+
+    /// The light that falls on the table at `p`.
+    pub(crate) fn table(&self, p: V3) -> [f32; 3] {
+        self.sum(|lamp| {
+            let d = p - lamp.at;
+            let to = d.norm();
+            let part = TABLE_LIGHT * lamp.reach * (1.0 + to.dot(lamp.way)) * (-to.y).max(0.0)
+                / (d.dot(d) + lamp.reach * lamp.reach);
+            lamp.light.map(|c| c * part as f32)
+        })
+    }
+
+    fn sum(&self, of: impl Fn(&Lamp) -> [f32; 3]) -> [f32; 3] {
+        self.lamps
+            .iter()
+            .map(of)
+            .fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]])
+    }
 }
 
 /// How a mesh adds to the bloom.
@@ -42,12 +89,11 @@ pub(crate) struct Material {
     pub(crate) base: [f32; 3],
     pub(crate) metallic: f32,
     pub(crate) roughness: f32,
-    /// The room image's strength.
-    pub(crate) env: f32,
     pub(crate) emissive: [f32; 3],
     pub(crate) bloom: Bloom,
     /// A screen's glass, and how much of its light it gives.
     pub(crate) screen: Option<(Arc<Image>, f32)>,
+    pub(crate) milky: Option<Arc<Milky>>,
     pub(crate) opacity: f32,
     pub(crate) double_sided: bool,
 }
@@ -58,10 +104,10 @@ impl Material {
             base,
             metallic: 0.0,
             roughness,
-            env: PLASTIC_ROOM,
             emissive: [0.0; 3],
             bloom: Bloom::None,
             screen: None,
+            milky: None,
             opacity: 1.0,
             double_sided: false,
         }
@@ -99,6 +145,8 @@ pub(crate) struct Of {
 /// The scene drawn.
 pub(crate) struct Drawn {
     pub(crate) meshes: Vec<Mesh>,
+    /// Each milky body with an LED behind it, whose light falls on the table.
+    pub(crate) milky: Vec<Arc<Milky>>,
     /// The session's boxes, one per top-level instance and per wire, which place the lights
     /// and the floor.
     pub(crate) boxes: Vec<Box3>,
@@ -271,6 +319,8 @@ struct Body<'a> {
     looks: BTreeMap<(usize, usize), Material>,
     /// Each node under a screen's glass, with the image it shows and its light.
     glass: BTreeMap<usize, (Option<Arc<Image>>, f32)>,
+    /// Each glowing mesh's colour and how bright it looks, 1 at an LED's full light.
+    lit: BTreeMap<(usize, usize), ([f32; 3], f32)>,
     /// The body applied what the build set, else it draws as its GLB loaded.
     applied: bool,
     printed: bool,
@@ -293,10 +343,10 @@ impl<'a> Body<'a> {
                         base: [finish.base[0], finish.base[1], finish.base[2]],
                         metallic: finish.metallic,
                         roughness: finish.roughness,
-                        env: PLASTIC_ROOM,
                         emissive: [0.0; 3],
                         bloom: Bloom::None,
                         screen: None,
+                        milky: None,
                         opacity: if finish.blend { finish.base[3] } else { 1.0 },
                         double_sided: finish.double_sided,
                     },
@@ -309,6 +359,7 @@ impl<'a> Body<'a> {
             rest: Vec::new(),
             looks,
             glass: BTreeMap::new(),
+            lit: BTreeMap::new(),
             applied: false,
             printed: false,
         }
@@ -334,6 +385,14 @@ fn under(model: &Model, node: usize) -> Vec<usize> {
         k += 1;
     }
     out
+}
+
+/// Each mesh under `node`, by its node and the primitive's place in it.
+fn keys(model: &Model, node: usize) -> Vec<(usize, usize)> {
+    under(model, node)
+        .into_iter()
+        .flat_map(|at| (0..model.tree.nodes[at].primitives.len()).map(move |k| (at, k)))
+        .collect()
 }
 
 fn index_of(value: &Value) -> Option<usize> {
@@ -455,13 +514,6 @@ pub(crate) fn draw(
                 Err(why) => errors.push(format!("@{path}: {why}")),
             }
         }
-        for look in body.looks.values_mut() {
-            look.env = if look.metallic >= 0.5 {
-                METAL_ROOM
-            } else {
-                PLASTIC_ROOM
-            };
-        }
         bodies.push(Some(body));
     }
 
@@ -483,6 +535,18 @@ pub(crate) fn draw(
         if live.number("switches", channel) == Some(1.0) {
             shifts.insert(key, vec3(&slide["delta"]));
         }
+    }
+    for slider in built["sliders"].as_array().into_iter().flatten() {
+        let Some(key) = find(&bodies, &slider["instance"], &slider["node"]) else {
+            continue;
+        };
+        let number = |field: &str| slider[field].as_f64().unwrap_or(0.0);
+        let value = live
+            .number("params", slider["channel"].as_i64().unwrap_or(-1))
+            .unwrap_or(number("value"));
+        // The model draws the node halfway.
+        let at = (value - number("min")) / (number("max") - number("min")) - 0.5;
+        shifts.insert(key, vec3(&slider["delta"]) * at);
     }
     for turn in built["turns"].as_array().into_iter().flatten() {
         let Some(key) = find(&bodies, &turn["instance"], &turn["node"]) else {
@@ -537,6 +601,53 @@ pub(crate) fn draw(
     for index in 0..instances.len() {
         groups.of(index, &bodies, false, 0, &mut errors);
         groups.of(index, &bodies, true, 0, &mut Vec::new());
+    }
+
+    // Each milky body, and the LEDs behind it, which show through it and not by their own halo.
+    let mut milky = Vec::new();
+    for body in built["diffuse"].as_array().into_iter().flatten() {
+        let Some((index, node)) = find(&bodies, &body["instance"], &body["node"]) else {
+            continue;
+        };
+        let group = groups.posed[index].unwrap_or(groups.world);
+        let mut lamps = Vec::new();
+        for lamp in body["lamps"].as_array().into_iter().flatten() {
+            let Some((led, lens)) = find(&bodies, &lamp["instance"], &lamp["node"]) else {
+                continue;
+            };
+            let Some(led) = bodies[led].as_mut() else {
+                continue;
+            };
+            let mut shown = ([0.0; 3], 0.0);
+            for key in keys(led.model, lens) {
+                shown = led.lit.get(&key).copied().unwrap_or(shown);
+                if let Some(look) = led.looks.get_mut(&key) {
+                    look.bloom = Bloom::None;
+                }
+            }
+            let (colour, intensity) = (shown.0, shown.1.min(1.0));
+            lamps.push(Lamp {
+                at: group.point(vec3(&lamp["at"])),
+                way: group.dir(vec3(&lamp["way"])).norm(),
+                reach: lamp["reach"].as_f64().unwrap_or(1.0),
+                face: colour.map(|c| c * intensity),
+                light: colour.map(|c| c * srgb_to_linear(intensity)),
+            });
+        }
+        let light = Arc::new(Milky {
+            share: body["share"].as_f64().unwrap_or(0.0),
+            lamps,
+        });
+        if let Some(body) = bodies[index].as_mut() {
+            for key in keys(body.model, node) {
+                if let Some(look) = body.looks.get_mut(&key) {
+                    look.base = look.base.map(|c| c * UNLIT);
+                    look.opacity = 1.0;
+                    look.milky = Some(light.clone());
+                }
+            }
+        }
+        milky.push(light);
     }
 
     // An instance's top-level instance is the nearest at or above it. A top-level instance's
@@ -625,8 +736,9 @@ pub(crate) fn draw(
                     nrm,
                     uv,
                     idx: prim.idx.clone(),
+                    // A printed shade is solid, so its light shows.
+                    printed: body.printed && look.milky.is_none(),
                     mat: look,
-                    printed: body.printed,
                     of: Some(Of {
                         rest,
                         posed,
@@ -722,6 +834,7 @@ pub(crate) fn draw(
         .collect();
     Drawn {
         meshes,
+        milky,
         boxes,
         wire_boxes,
         parts,
@@ -741,16 +854,10 @@ fn apply(body: &mut Body, instance: &Value, live: &Frame) -> Result<(), String> 
             .node(name)
             .ok_or_else(|| format!("{part}: the GLB has no node \"{name}\""))
     };
-    let keys = |node: usize| -> Vec<(usize, usize)> {
-        under(model, node)
-            .into_iter()
-            .flat_map(|at| (0..model.tree.nodes[at].primitives.len()).map(move |k| (at, k)))
-            .collect()
-    };
     for colour in instance["colours"].as_array().into_iter().flatten() {
         let node = named(colour["node"].as_str().unwrap_or(""))?;
         let c = hex_linear(colour["colour"].as_str().unwrap_or("#ffffff"));
-        for key in keys(node) {
+        for key in keys(model, node) {
             if let Some(look) = body.looks.get_mut(&key) {
                 look.base = c;
             }
@@ -760,7 +867,7 @@ fn apply(body: &mut Body, instance: &Value, live: &Frame) -> Result<(), String> 
         let node = named(glow["node"].as_str().unwrap_or(""))?;
         let by = &glow["by"];
         let channel = by["channel"].as_i64().unwrap_or(-1);
-        for key in keys(node) {
+        for key in keys(model, node) {
             let Some(look) = body.looks.get_mut(&key) else {
                 continue;
             };
@@ -808,6 +915,7 @@ fn apply(body: &mut Body, instance: &Value, live: &Frame) -> Result<(), String> 
                 };
                 (glow_colour(base), intensity, bloom)
             };
+            body.lit.insert(key, (emissive, intensity));
             look.emissive = emissive.map(|v| v * intensity);
             look.base = base.map(|v| v * UNLIT * (1.0 - intensity).max(0.0));
             look.bloom = bloom;

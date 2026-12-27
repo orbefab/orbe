@@ -5,6 +5,7 @@
 
 import {
   Box3,
+  type BufferGeometry,
   type Color,
   CylinderGeometry,
   DoubleSide,
@@ -20,6 +21,7 @@ import {
 } from "three";
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 import type { Box } from "./camera-frame";
+import { type DiffuseBinding, diffuse, disposeDiffuse } from "./diffuse";
 import { glowColour } from "./glow";
 import type { BuiltInstance, GlowDrive, LiveParam, Ref, SceneMessage, Vec3, WireEnd } from "./protocol";
 import { darkGlass, planarUv, type ScreenBinding } from "./screen";
@@ -98,6 +100,25 @@ export interface SlideBinding {
   readonly delta: Vector3;
   /** The switch's index in a frame's `switches`. */
   readonly channel: number;
+}
+
+/** A node that slides with a param, such as a slide switch's knob with its `position`. */
+export interface SliderBinding {
+  readonly node: Object3D;
+  /** The group of the instance that draws the node. */
+  readonly body: Object3D;
+  /** Where the model draws it, halfway. */
+  readonly rest: Vector3;
+  /** From its place at `min` to its place at `max`. */
+  readonly delta: Vector3;
+  readonly min: number;
+  readonly max: number;
+  /** The param's index in a frame's `params`, or -1 when none runs it. */
+  readonly channel: number;
+  /** The param a click sets, or undefined when none is live. */
+  readonly param: LiveParam | undefined;
+  /** The instance's own value of the param, which poses the node when no frame says more. */
+  readonly value: number;
 }
 
 /** A node that turns with a param, such as a potentiometer's shaft with its `position`. */
@@ -337,9 +358,12 @@ export interface DrawnScene {
   /** In the viewer's world. */
   readonly root: Group;
   readonly glows: readonly GlowBinding[];
+  /** Each milky body that shows the light of the LEDs behind it. */
+  readonly diffused: readonly DiffuseBinding[];
   /** Each screen node the session sends a glass for. */
   readonly screens: readonly ScreenBinding[];
   readonly slides: readonly SlideBinding[];
+  readonly sliders: readonly SliderBinding[];
   readonly turns: readonly TurnBinding[];
   /** Each turn joint a drag turns, a subset of `turns`. */
   readonly dials: readonly DialBinding[];
@@ -401,7 +425,7 @@ interface Drawing {
   readonly glows: GlowBinding[];
   readonly screens: ScreenBinding[];
   readonly materials: MeshStandardMaterial[];
-  readonly printed: MeshStandardMaterial[];
+  printed: MeshStandardMaterial[];
 }
 
 /** Applies what the build set on `instance`'s body, which is hover tags, colours, glows, screens
@@ -484,6 +508,34 @@ function pushedUnder(node: Object3D, axis: Vector3, owner: Object3D): Ref | unde
   return undefined;
 }
 
+/** Where a milky body's light falls on the table, in mm from the scene's lowest point: just over
+ * the stage's floor and its shadow. */
+const TABLE_MM = -0.15;
+
+/** The milky bodies the build found LEDs behind, once every group hangs where it belongs. */
+function diffusers({ built }: SceneMessage, bodies: readonly (Object3D | undefined)[], groups: readonly Group[], drawing: Drawing): DiffuseBinding[] {
+  const table = Math.min(...built.boxes.map((box) => box.min[1])) + TABLE_MM;
+  const meshesOf = (instance: number, node: string) => {
+    const meshes: Mesh<BufferGeometry, MeshStandardMaterial>[] = [];
+    bodies[instance]?.getObjectByName(node)?.traverse((object) => {
+      if (object instanceof Mesh && object.material instanceof MeshStandardMaterial) meshes.push(object);
+    });
+    return meshes;
+  };
+  return (built.diffuse ?? []).flatMap((body) => {
+    const meshes = meshesOf(body.instance, body.node);
+    const lamps = body.lamps.map((lamp) => meshesOf(lamp.instance, lamp.node)[0]?.material);
+    // A copy of a model the page could not draw as the build did shows as it loaded.
+    if (meshes.length === 0 || !lamps.every((lamp) => lamp !== undefined)) return [];
+    for (const mesh of meshes) ownMaterials(mesh, drawing.materials);
+    // A printed shade is solid, so its light shows, while the printed parts around it are not.
+    const milky = meshes.map((mesh) => mesh.material);
+    showPrinted(milky, false);
+    drawing.printed = drawing.printed.filter((material) => !milky.includes(material));
+    return [diffuse(body, meshes, groups[body.instance] as Group, lamps, table)];
+  });
+}
+
 /** Draws the built scene of `scene` from the parts' loaded models, each model URL's body or
  * why it could not be read. */
 export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group | Error>, under = false): DrawnScene {
@@ -552,6 +604,7 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
   const over = under ? turnOver(built.boxes) : undefined;
   if (over !== undefined) root.applyMatrix4(over.matrix);
   root.updateMatrixWorld(true);
+  const diffused = diffusers(scene, bodies, groups, drawing);
 
   const nodeOf = (index: number, name: string): Object3D | undefined => bodies[index]?.getObjectByName(name);
   const slides: SlideBinding[] = [];
@@ -559,6 +612,12 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
     const node = nodeOf(slide.instance, slide.node);
     if (node === undefined) continue;
     slides.push({ node, rest: node.position.clone(), delta: new Vector3(...slide.delta), channel: slide.channel });
+  }
+  const sliders: SliderBinding[] = [];
+  for (const { instance, node: name, delta, ...slider } of built.sliders) {
+    const node = nodeOf(instance, name);
+    if (node === undefined) continue;
+    sliders.push({ ...slider, node, body: groups[instance] as Group, rest: node.position.clone(), delta: new Vector3(...delta), param: scene.params?.[slider.channel] });
   }
   const turns: TurnBinding[] = [];
   const dials: DialBinding[] = [];
@@ -631,8 +690,10 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
   return {
     root,
     glows: drawing.glows,
+    diffused,
     screens: drawing.screens,
     slides,
+    sliders,
     turns,
     dials,
     sticks,
@@ -653,6 +714,7 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
  * models' geometry and textures stay, since every drawing of the scene shares them. */
 export function disposeDrawn(drawn: DrawnScene): void {
   for (const material of drawn.materials) material.dispose();
+  for (const body of drawn.diffused) disposeDiffuse(body);
   for (const screen of drawn.screens) screen.texture?.dispose();
   for (const { pick } of drawn.dials) {
     pick?.geometry.dispose();
