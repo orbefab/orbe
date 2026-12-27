@@ -583,11 +583,11 @@ function scenePictures(page: Page): string[] {
 
 /** The circuit in the picture is as large as the live view's camera frames it in the same box. */
 async function pictureFits(page: Page, id: string): Promise<void> {
-  const { width, height, size } = await page.getByTestId("block-stage").getByRole("img").evaluate((node) => ({
-    width: node.clientWidth,
-    height: node.clientHeight,
-    size: Number.parseFloat(getComputedStyle(node).backgroundSize),
-  }));
+  const { width, height, size } = await page.getByTestId("block-stage").getByRole("img").evaluate((node) => {
+    // `clientHeight` drops the part of a pixel, which the CSS keeps.
+    const { width, height } = node.getBoundingClientRect();
+    return { width, height, size: Number.parseFloat(getComputedStyle(node).backgroundSize) };
+  });
   const [wide = 0, high = 0] = readScenes()[id] ?? [];
   const room = usable({ width, height });
   expect(size).toBeCloseTo(Math.min(room.width / wide, room.height / high), 0);
