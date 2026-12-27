@@ -446,7 +446,9 @@ pub struct Session {
     pub(crate) state: State,
     /// The currents a reader follows. `None` until one asks.
     flow: Option<Flow>,
-    /// Each net a record named so far whose pins held still while it passed.
+    /// Each net a record named so far whose pins held still while it passed, each net of a
+    /// `Pulses` record's line, and from the start each net between two pixels whose edges go on
+    /// as records.
     passed: BTreeSet<NetId>,
     /// The time the last call delivered serial through. A delivery never goes back.
     delivered: Time,
@@ -802,6 +804,7 @@ impl Session {
             passed: BTreeSet::new(),
             delivered: Time::ZERO,
         };
+        session.passed.extend(session.actives.linked_nets());
         session.state = session.solved(accepted, None);
         Ok(session)
     }
@@ -870,6 +873,7 @@ impl Session {
 
     /// The warnings found so far. Once the session ends they are the ones `diagnostics.json`
     /// lists. While it runs, a `Pulses` record in flight is not yet counted, as with `leds`.
+    /// [`Self::stop_here`] counts it.
     ///
     /// Static warnings come first in that file's order, each with `t_ps` null. One
     /// `rating.current` or `rating.power` follows for each rated quantity that has gone
@@ -1061,6 +1065,7 @@ impl Session {
         let through = self.serial_through().max(self.delivered);
         self.delivered = through;
         self.serial.extend(self.actives.deliver(through));
+        self.judge_passed_highs();
         self.note_records(&[]);
         let mut records = self.actives.records();
         self.records_noted = 0;
@@ -1087,6 +1092,9 @@ impl Session {
         for row in &records {
             self.passed.extend(row.record.kind.still());
             match &row.record.kind {
+                crate::link::RecordKind::Pulses { net, .. } => {
+                    self.passed.extend(self.actives.line_nets(*net));
+                }
                 crate::link::RecordKind::Spi { bang, .. } => {
                     self.spi_sent |= bang.is_none();
                     self.bang_sent |= bang.is_some();
@@ -1501,10 +1509,11 @@ impl Session {
         crate::coverage::of(&self.circuit)
     }
 
-    /// The bus, `SPI` or `I2C`, that runs as records now on chip signal `signal`, an index in
+    /// The bus, `SPI`, `I2C` or `NeoPixel`, that runs as records now on chip signal `signal`, an index in
     /// [`Self::signals`]: an SPI bus's `SCK` or `MOSI` line, whose pins hold their level through
     /// each byte, a link of a MAX7219 chain on such a bus, whose `DOUT` moves once a record, or
-    /// an I2C bus's `SCL` or `SDA` line, which moves no edge. A bus runs so only while its
+    /// an I2C bus's `SCL` or `SDA` line, which moves no edge, or the line from one pixel to the
+    /// next, which never moves one. A bus runs so only while its
     /// hardware drives the pins, or, on a bus the firmware shifts bits out on by toggling two
     /// port pins, while its port drives both, so a wait for a level there has no edges to see.
     pub fn runs_as_records(&self, signal: usize) -> Option<&'static str> {
@@ -1518,6 +1527,9 @@ impl Session {
                     .contains(&net))
         {
             return Some("SPI");
+        }
+        if self.actives.linked_nets().any(|linked| linked == net) {
+            return Some("NeoPixel");
         }
         (actives.iter().zip(self.actives.cores()))
             .flat_map(|(chip, core)| crate::mcu::i2c_records::record_lines(chip, core))
@@ -1913,6 +1925,23 @@ impl Session {
         self.ended(accepted.at, accepted.row, end)
     }
 
+    /// Judges each high a pixel passed on as a record against its pin's rating.
+    fn judge_passed_highs(&mut self) {
+        for highs in self.actives.passed_highs() {
+            self.ratings.passed_highs(&highs);
+        }
+    }
+
+    /// Hands on what each record on its way has sent, as the end of a run does, for a caller that
+    /// takes the session no further. A warning about it is then among [`Self::diagnostics`].
+    /// Returns the fault of a record whose line would miss it.
+    pub fn stop_here(&mut self) -> Option<Diagnostic> {
+        self.next_at()?;
+        let fault = self.actives.cut(&self.circuit, self.accepted());
+        self.judge_passed_highs();
+        fault
+    }
+
     /// The run ends at `at`. A record still in flight there hands its receivers what it has
     /// sent, so the ended session and its folder show the line up to `at`. One on a line that
     /// would miss it ends a run that stopped with that fault instead.
@@ -1921,6 +1950,7 @@ impl Session {
             (Some(fault), End::Stop) => End::Fault(fault),
             (_, end) => end,
         };
+        self.judge_passed_highs();
         State::Ended { at, row, end }
     }
 
@@ -2277,6 +2307,9 @@ impl Session {
             &levels,
         );
         self.stats.stops += stopped;
+        for highs in self.actives.passed_highs() {
+            self.ratings.passed_highs(&highs);
+        }
         let switched_on_landing = circuit.switched_gates(&accepted.chips, &chips, &levels);
         if !switched_on_landing.is_empty() {
             self.actives
@@ -2538,8 +2571,14 @@ impl Session {
             let after = flow.read(circuit, &conditions, &held.iterate);
             flow.stands(after);
         }
-        self.actives
-            .input(circuit, at, &levels, &held.levels, &held.switched);
+        self.actives.input(
+            circuit,
+            at,
+            &held.iterate.solution,
+            &levels,
+            &held.levels,
+            &held.switched,
+        );
         // A restart that moved no store's slope keeps the segment and its step. A segment a
         // scheduled edge starts takes `EDGE_STEP`, up to its breakpoint 1 ns after the
         // edge. One a chip or a core starts takes what its stores allow, at least that.

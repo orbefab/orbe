@@ -1,4 +1,3 @@
-export type { CameraMode } from "./camera-frame";
 export * from "./protocol";
 export * from "./session";
 export { type BlockFiles, compareVersions, fetchBytes, type Get, loadBlock } from "./registry";

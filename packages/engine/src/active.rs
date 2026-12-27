@@ -3,7 +3,7 @@
 //! picks. The circuit sees its drive image, one `Drive` per output pin, and a device's draw from
 //! its supply. `docs/engine/engine.md`, Active chips, holds the loop's protocol.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use orbe_mcu::{Frame, Phase};
@@ -32,9 +32,10 @@ use crate::mcu::{self, Mcu, atmega328p, esp32s3};
 use native::{Env, Hosted};
 
 use crate::device::Declared;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, LinkLevel};
 use crate::display::Rectangle;
 use crate::i2c::I2cRow;
+use crate::inputs::BAND_HOLD_PS;
 use crate::link::{Answers, LinkRow, Record, RecordKind};
 use crate::name::{Name, Ref};
 
@@ -195,7 +196,7 @@ pub(crate) struct Chip {
     /// Whether its core has a TWI master, whose phases go to `i2c.csv`.
     pub(crate) twi: bool,
     /// Whether its core sends records, which go to `link.csv`. A chip that also takes `Pulses`
-    /// records relays them: it sends on only what it took.
+    /// records relays them: it sends on only what its line brought.
     pub(crate) sends: bool,
     /// Its own draw from its supply, one conductance for each load its core reports. `None` on
     /// a chip that draws nothing but what its outputs pass.
@@ -771,14 +772,39 @@ impl Core {
         }
     }
 
-    /// The part of one `Pulses` record sent by `at`, where the run ends inside it, and the
-    /// part sent by `at` of the record it relays on from it.
-    fn cut(&mut self, env: Env<'_>, at: Time, record: &Record) -> Option<Record> {
-        match self {
-            Core::Device(core) => core.cut(env, at, record),
-            Core::Mcu(_) | Core::Net(_) => None,
+    /// The records it started by `at` and has not ended, where every stop by `at` has landed.
+    /// `ahead` is its copy run on from there.
+    fn in_flight(&self, ahead: &Core, at: Time) -> Vec<Record> {
+        match (self, ahead) {
+            (Core::Device(dev), _) => dev.in_flight(at),
+            (Core::Mcu(chip), Core::Mcu(copy)) => chip.in_flight(copy, at),
+            (Core::Mcu(_), _) => unreachable!("a copy is of its core's kind"),
+            (Core::Net(_), _) => Vec::new(),
             #[cfg(test)]
-            Core::Script(_) => None,
+            (Core::Script(_), _) => Vec::new(),
+        }
+    }
+
+    /// The part sent by `by` of one `Pulses` record that is still coming, read at `at`.
+    fn cut(&mut self, env: Env<'_>, at: Time, by: Time, record: &Record) {
+        if let Core::Device(core) = self {
+            core.cut(env, at, by, record);
+        }
+    }
+
+    /// What passes on to a device's output from its line, when it passes edges on.
+    fn relay(&self) -> Option<&pulse::Relay> {
+        match self {
+            Core::Device(core) => core.relay(),
+            _ => None,
+        }
+    }
+
+    /// The edges it passed on that were due by `through`, as a record that ends there.
+    fn send_on(&mut self, through: Time) -> Option<Record> {
+        match self {
+            Core::Device(core) => core.relay_mut()?.send(through),
+            _ => None,
         }
     }
 
@@ -1316,9 +1342,16 @@ pub(crate) struct Actives {
     /// The name of each part whose core sends records, in part order. A `LinkRow`'s `sender`
     /// indexes this.
     senders: Vec<Name>,
-    /// Whether a chip sends records of its own, not only relays the `Pulses` records it takes.
-    /// A relay sends nothing unless such a chip sent first.
+    /// Whether a chip sends records of its own, or relays what its line brings as records
+    /// whoever drives it.
     links: bool,
+    /// Every part that takes `Pulses` records, each after the part that feeds it.
+    chain: Vec<ChainPart>,
+    /// Whether a part of the chain read a `Pulses` record in part, whose sender still sends it.
+    partial: bool,
+    /// The nets the levels on the chain's lines of records are read against, and where each
+    /// stood when the chain last handed on.
+    rails: Vec<(NetId, f64)>,
     /// The name of each display part, in part order. A `Rectangle`'s `part` indexes this.
     displays: Vec<Name>,
     /// The name of each LED chain, in part order. A latch's `part` indexes this.
@@ -1348,6 +1381,65 @@ pub(crate) struct Actives {
 /// committed there was last committed no more than `max_step` before `at`. So between commits
 /// a copy takes at most twice this many.
 const SNAPSHOTS_PER_STEP: u64 = 4;
+
+/// The highs one record a part of the chain passed on puts on a pin that takes it.
+pub(crate) struct PassedHighs {
+    pub(crate) pin: Ref,
+    /// The volts there while it is high, and its part's supply, both over its part's ground.
+    pub(crate) volts: f64,
+    pub(crate) supply: f64,
+    /// When the first starts and the last ends.
+    pub(crate) first: Time,
+    pub(crate) last: Time,
+    /// How long they last together.
+    pub(crate) width_ps: u64,
+}
+
+impl PassedHighs {
+    /// The highs of `record` on a line it found high since `stood`, when that is some: when each
+    /// starts and ends. A level a train splits in two is one high.
+    fn spans(record: &Record, stood: Option<Time>) -> Vec<(Time, Time)> {
+        let RecordKind::Pulses { pulses, .. } = &record.kind else {
+            return Vec::new();
+        };
+        let mut spans: Vec<(Time, Time)> =
+            (stood.iter()).map(|&since| (since, record.start)).collect();
+        let mut at = record.start;
+        for &(level, ps) in pulses.pulses.iter() {
+            let next = Time::from_ps(at.as_ps() + ps);
+            match spans.last_mut() {
+                Some(last) if level && last.1 == at => last.1 = next,
+                _ if level => spans.push((at, next)),
+                _ => {}
+            }
+            at = next;
+        }
+        spans
+    }
+}
+
+/// How a part of the chain takes a record.
+#[derive(Clone, Copy)]
+enum Taking {
+    /// The whole record, which has ended.
+    Whole,
+    /// What was sent by this time of a record its sender is still sending.
+    Part(Time),
+    /// The whole record, on the committed core, where the run ends.
+    Last,
+}
+
+/// A part that takes `Pulses` records.
+#[derive(Clone, Copy)]
+struct ChainPart {
+    slot: usize,
+    /// Its supply watch, in the circuit's order, when it has one.
+    supply: Option<usize>,
+}
+
+/// How far a supply of the chain moves, in volts, before its parts hand on what they passed at
+/// the level it had. A rating reads a 5 V pin to 3 digits, which is this much.
+const RAIL_MOVE_V: f64 = 0.01;
 
 /// How far past a commit [`Core::settle_held`] looks for the chip's next stop, in ps. A bus of
 /// shift registers moves its latch pin around each burst, so within a frame the next stop but
@@ -1398,6 +1490,8 @@ struct Staging {
     phases: Vec<StagedPhase>,
     records: Vec<LinkRow>,
     rows: Vec<Rectangle>,
+    /// The highs the parts of the chain passed on.
+    highs: Vec<PassedHighs>,
     /// The network's rows, in the order it made them.
     net: Vec<HeldRow>,
 }
@@ -1901,6 +1995,29 @@ impl Actives {
             .collect();
         let routing = route::Routing::new(circuit, !senders.is_empty());
         let air = Air::new(&committed);
+        let mut on_records = BTreeSet::new();
+        let chain = (route::pulse_chain(&circuit.netlist, &circuit.actives).into_iter())
+            .map(|link| {
+                links |= link.carries;
+                if link.carries || link.linked {
+                    on_records.extend(circuit.actives[link.slot].part);
+                }
+                let own = match circuit.actives[link.slot].takes.levels {
+                    Some(InputLevels {
+                        floor: Floor::Watch(own),
+                        ..
+                    }) => Some(circuit.active_watches(link.slot).start + own),
+                    _ => None,
+                };
+                ChainPart {
+                    slot: link.slot,
+                    supply: own,
+                }
+            })
+            .collect();
+        let rails = (routing.rails(&on_records).into_iter())
+            .map(|net| (net, 0.0))
+            .collect();
         Actives {
             committed,
             ahead,
@@ -1909,6 +2026,9 @@ impl Actives {
             twis,
             senders,
             links,
+            chain,
+            partial: false,
+            rails,
             displays,
             leds,
             horns,
@@ -1943,7 +2063,7 @@ impl Actives {
         &self.senders
     }
 
-    /// Whether a chip sends records of its own, so the run can send any.
+    /// Whether the run can send any record.
     pub(crate) fn links(&self) -> bool {
         self.links
     }
@@ -2281,15 +2401,10 @@ impl Actives {
             self.routing_fault.get_or_insert((at, fault));
         }
         self.warn_levels(levels);
-        if self.routing.has_levels() {
-            match &mut self.landed {
-                Some((landed_x, landed_levels)) => {
-                    landed_x.clone_from(x);
-                    landed_levels.clone_from(after);
-                }
-                None => self.landed = Some((x.clone(), after.clone())),
-            }
-        }
+        let handed = (self.hands_on(at, x, before, after, &incoming))
+            .map(|flips| self.hand_on(circuit, at, flips, &mut incoming, &mut answers))
+            .unwrap_or_default();
+        self.keep_landed(x, after);
         let on_air = self.air.is_some() && self.air(world, at);
         let mut changed = false;
         let mut stops = 0u64;
@@ -2314,6 +2429,7 @@ impl Actives {
             if stop.is_none()
                 && !flipped
                 && records.is_empty()
+                && !handed.contains(&k)
                 && event.is_none()
                 && !heard
                 && !tracks
@@ -2434,6 +2550,310 @@ impl Actives {
             }
         }
         (changed, stops)
+    }
+
+    /// Keeps the solution and the watch levels the next records are read at.
+    fn keep_landed(&mut self, x: &Solution, levels: &Levels) {
+        if !self.routing.has_levels() {
+            return;
+        }
+        match &mut self.landed {
+            Some((landed_x, landed_levels)) => {
+                landed_x.clone_from(x);
+                landed_levels.clone_from(levels);
+            }
+            None => self.landed = Some((x.clone(), levels.clone())),
+        }
+    }
+
+    /// Whether a landing at `at` hands on what the parts of the chain passed, and whether a
+    /// supply changes there. It does where a part idles or has edges due with no idle to come,
+    /// where one that passes edges on takes a record, and where a supply moves or its watch
+    /// flips, since a part reads what came before that as it came.
+    fn hands_on(
+        &mut self,
+        at: Time,
+        x: &Solution,
+        before: &Levels,
+        after: &Levels,
+        incoming: &[Vec<LinkRow>],
+    ) -> Option<bool> {
+        if self.rails_move(x) | self.supply_flips(before, after) {
+            return Some(true);
+        }
+        let hands = self.chain.iter().any(|part| {
+            let ahead = &self.ahead[part.slot];
+            matches!(ahead.reach, Reach::Stopped(stop) if stop.at == at && stop.record)
+                || (incoming
+                    .get(part.slot)
+                    .is_some_and(|records| !records.is_empty())
+                    && ahead.core.relay().is_some())
+        });
+        hands.then_some(false)
+    }
+
+    /// Each net between two parts of the chain whose edges go on as records.
+    pub(crate) fn linked_nets(&self) -> impl Iterator<Item = NetId> {
+        (self.chain.iter())
+            .filter_map(|part| self.committed[part.slot].relay())
+            .filter(|relay| relay.carries())
+            .flat_map(|relay| self.line_nets(relay.net()))
+    }
+
+    /// The nets of `net`'s line, which a record on one of them runs through.
+    pub(crate) fn line_nets(&self, net: NetId) -> impl Iterator<Item = NetId> {
+        self.routing.nets_with(net).iter().copied()
+    }
+
+    /// Whether a supply of the chain moved since it last did. Then it counts from `x`.
+    fn rails_move(&mut self, x: &Solution) -> bool {
+        let moved =
+            (self.rails.iter()).any(|&(net, volts)| (x.voltage(net) - volts).abs() > RAIL_MOVE_V);
+        if moved {
+            for (net, volts) in &mut self.rails {
+                *volts = x.voltage(*net);
+            }
+        }
+        moved
+    }
+
+    /// Whether the supply watch of a part of the chain flips.
+    fn supply_flips(&self, before: &Levels, after: &Levels) -> bool {
+        (self.chain.iter().filter_map(|part| part.supply))
+            .any(|k| before.of(k..k + 1) != after.of(k..k + 1))
+    }
+
+    /// Hands every edge the parts of the chain passed by `at` to the next part, as records, each
+    /// part after the one that feeds it. So a frame goes down a chain of any length at one
+    /// landing, and each part reads each edge at its own time. A part first takes the records of
+    /// `incoming` that are its own. Where a supply `flips`, and after that while a part has read
+    /// a record in part, the chain also reads what was sent so far of each `Pulses` record a
+    /// chip is still sending. The levels are those of the landing before `at`, at which the
+    /// parts read those edges. Each part that took one stands at `at` on its copy ahead, for the
+    /// caller to commit. Returns their slots.
+    fn hand_on(
+        &mut self,
+        circuit: &Circuit,
+        at: Time,
+        flips: bool,
+        incoming: &mut [Vec<LinkRow>],
+        answers: &mut Answers,
+    ) -> Vec<usize> {
+        let mut handed = Vec::new();
+        if flips || self.partial {
+            let flying = self.flying(circuit, at);
+            self.partial = !flying.is_empty();
+            for (from, by, record) in flying {
+                let taking = Taking::Part(by);
+                self.give(circuit, at, from, &record, None, taking, &mut handed);
+            }
+        }
+        for i in 0..self.chain.len() {
+            let slot = self.chain[i].slot;
+            if let Some(records) = incoming.get_mut(slot).map(std::mem::take)
+                && !records.is_empty()
+            {
+                let core = self.stand(circuit, slot, at);
+                core.take(env(circuit, slot), at, &records, answers);
+                handed.push(slot);
+            }
+            if let Core::Device(core) = &mut self.ahead[slot].core {
+                core.idle_linked(env(circuit, slot), at);
+            }
+            if !(self.ahead[slot].core.relay()).is_some_and(|relay| relay.holds(at)) {
+                if flips && self.judge_standing(circuit, at, slot) {
+                    handed.push(slot);
+                }
+                continue;
+            }
+            let core = self.stand(circuit, slot, at);
+            let stood = core.relay().and_then(pulse::Relay::left_high);
+            let record = core.send_on(at).expect("a relay sends the edges it holds");
+            handed.push(slot);
+            self.give(
+                circuit,
+                at,
+                slot,
+                &record,
+                stood,
+                Taking::Whole,
+                &mut handed,
+            );
+            let sender = self.ahead[slot].delivered.sender;
+            self.staged.records.push(LinkRow { sender, record });
+        }
+        handed.sort_unstable();
+        handed.dedup();
+        handed
+    }
+
+    /// Hands on before a supply flips at `at`, where every stop has landed and no landing
+    /// follows that would commit the parts.
+    fn hand_on_before_flip(&mut self, circuit: &Circuit, at: Time) {
+        for slot in self.hand_on(circuit, at, true, &mut [], &mut Answers::default()) {
+            self.ahead[slot].commit(&mut self.committed[slot], &mut self.staged);
+        }
+    }
+
+    /// The copy ahead of `slot`, at `at`.
+    fn stand(&mut self, circuit: &Circuit, slot: usize, at: Time) -> &mut Core {
+        let ahead = &mut self.ahead[slot];
+        // A copy stopped at `at` is there, and keeps its stop for the landing.
+        if !matches!(ahead.reach, Reach::Stopped(stop) if stop.at == at) {
+            ahead.rewind(env(circuit, slot), &self.committed[slot], at);
+        }
+        &mut ahead.core
+    }
+
+    /// Each `Pulses` record a chip is still sending at `at`, with its sender's slot and the time
+    /// its levels are read by. A chip that stops at `at` has not landed there, so its levels are
+    /// read up to just before.
+    fn flying(&self, circuit: &Circuit, at: Time) -> Vec<(usize, Time, Record)> {
+        let mut flying = Vec::new();
+        let cores = self.committed.iter().zip(&self.ahead).enumerate();
+        for (slot, (core, ahead)) in cores {
+            if !circuit.actives[slot].sends || core.relay().is_some() {
+                continue;
+            }
+            let by = match ahead.reach {
+                Reach::Stopped(stop) if stop.at == at => Time::from_ps(at.as_ps() - 1),
+                _ => at,
+            };
+            let records = core.in_flight(&ahead.core, by).into_iter();
+            flying.extend(
+                records
+                    .filter(|record| matches!(record.kind, RecordKind::Pulses { .. }))
+                    .map(|record| (slot, by, record)),
+            );
+        }
+        flying
+    }
+
+    /// Judges the high the output of `slot` has stood at, with no edge since, at the levels that
+    /// end at `at`. Returns whether there is one.
+    fn judge_standing(&mut self, circuit: &Circuit, at: Time, slot: usize) -> bool {
+        if (self.ahead[slot].core.relay()).is_none_or(|relay| relay.left_high().is_none()) {
+            return false;
+        }
+        let Core::Device(core) = self.stand(circuit, slot, at) else {
+            return false;
+        };
+        let Some((record, since)) = core.relay_mut().and_then(|relay| relay.stands_high(at)) else {
+            return false;
+        };
+        let checked = self.judge(circuit, at, slot, &record, Some(since));
+        self.warn_levels(checked.levels);
+        true
+    }
+
+    /// Checks the levels `record`, a `Pulses` record of the chip in slot `from`, puts on its line.
+    ///
+    /// What a part of the chain passes on is judged as edges are. The pin's rating judges a high
+    /// past it, and a high outside an input's guarantee warns when the first that lasts
+    /// [`BAND_HOLD_PS`] ends. `stood` is when that line went high, when the record finds it high.
+    fn judge(
+        &mut self,
+        circuit: &Circuit,
+        at: Time,
+        from: usize,
+        record: &Record,
+        stood: Option<Time>,
+    ) -> route::Checked {
+        let landed = (self.landed.as_ref()).map(|(x, levels)| route::Landed { x, levels });
+        let sender = circuit.actives[from].part;
+        let passed = circuit.actives[from].takes.pulses.is_some();
+        let highs = match passed {
+            true => PassedHighs::spans(record, stood),
+            false => Vec::new(),
+        };
+        let width = |&(from, to): &(Time, Time)| to.as_ps() - from.as_ps();
+        let held = highs.iter().find(|high| width(high) >= BAND_HOLD_PS);
+        let seen_at = held.map_or(at, |&(_, ends)| ends);
+        let mut checked = (self.routing).check(&circuit.netlist, sender, record, seen_at, landed);
+        if let Some(Diagnostic::ChipLinkUnsupported { at: ends, .. }) = &mut checked.fault {
+            *ends = at;
+        }
+        if passed {
+            checked.levels.retain(|((_, level, ..), warning)| {
+                let brief = *level == LinkLevel::High
+                    && held.is_none()
+                    && matches!(warning, Diagnostic::ChipInputLevel(_));
+                !brief && !warning.is_past_a_link_rating()
+            });
+        }
+        if checked.fault.is_none()
+            && let (Some(&(first, _)), Some(&(_, last))) = (highs.first(), highs.last())
+        {
+            let width_ps = highs.iter().map(width).sum();
+            let highs = checked.highs.drain(..);
+            let highs = highs.map(|(pin, volts, supply)| PassedHighs {
+                pin,
+                volts,
+                supply,
+                first,
+                last,
+                width_ps,
+            });
+            self.staged.highs.extend(highs);
+        }
+        checked
+    }
+
+    /// Gives `record`, a `Pulses` record of the chip in slot `from`, to each part of the chain
+    /// that takes it at `at`. A part that does not read it still has its line at the level the
+    /// record leaves. `stood` is when that line went high, when the record finds it high.
+    #[allow(clippy::too_many_arguments)]
+    fn give(
+        &mut self,
+        circuit: &Circuit,
+        at: Time,
+        from: usize,
+        record: &Record,
+        stood: Option<Time>,
+        taking: Taking,
+        handed: &mut Vec<usize>,
+    ) {
+        let netlist = &circuit.netlist;
+        let mut checked = self.judge(circuit, at, from, record, stood);
+        if let Some(fault) = checked.fault.take() {
+            self.routing_fault.get_or_insert((at, fault));
+            return;
+        }
+        for i in 0..self.chain.len() {
+            let slot = self.chain[i].slot;
+            let chip = &circuit.actives[slot];
+            let Some(seen) = (self.routing).seen_by(netlist, chip.part, chip.takes, record) else {
+                continue;
+            };
+            let takes = checked.takes(chip.part);
+            let sender = self.ahead[from].delivered.sender;
+            let core = match taking {
+                Taking::Last => &mut self.committed[slot],
+                Taking::Part(_) | Taking::Whole => self.stand(circuit, slot, at),
+            };
+            let env = env(circuit, slot);
+            match taking {
+                Taking::Part(by) if takes => core.cut(env, at, by, &seen),
+                Taking::Whole | Taking::Last if takes => {
+                    let record = seen.into_owned();
+                    core.take(
+                        env,
+                        at,
+                        &[LinkRow { sender, record }],
+                        &mut Answers::default(),
+                    );
+                }
+                _ => {
+                    if let (Core::Device(core), RecordKind::Pulses { pulses, .. }) =
+                        (core, &record.kind)
+                    {
+                        core.stands_at(pulses.idle);
+                    }
+                }
+            }
+            handed.push(slot);
+        }
+        self.warn_levels(checked.levels);
     }
 
     /// `horizon` for the step from `at`, the accepted step, when it may end a call to `to`,
@@ -2728,88 +3148,72 @@ impl Actives {
     /// solution, as a record that ends at a landing is. A part on a line that would miss it is
     /// the fault this returns, which ends the run on it, and no target takes that round.
     /// Otherwise each pulse target takes the part sent by then of each `Pulses` record on its
-    /// line, unless it would not read the record's levels, and a target that relays what it
-    /// takes hands the part it relayed by then on to the next, until a part relays nothing
-    /// sent by `at`. No target takes part of an `Spi` record, which it takes only whole.
+    /// line, unless it would not read the record's levels, and each part of the chain hands
+    /// what it passed by then on to the next. No target takes part of an `Spi` record, which it
+    /// takes only whole.
     pub(crate) fn cut(&mut self, circuit: &Circuit, at: Time) -> Option<Diagnostic> {
-        let mut flying: Vec<(Option<PartId>, Record)> = self
+        let flying: Vec<(Option<PartId>, Record)> = self
             .committed
             .iter()
             .zip(&self.ahead)
             .zip(&circuit.actives)
             .flat_map(|((core, ahead), chip)| {
-                let records = match core {
-                    Core::Device(dev) => dev.in_flight(at),
-                    Core::Mcu(chip) => match &ahead.core {
-                        Core::Mcu(copy) => chip.in_flight(copy, at),
-                        Core::Device(_) | Core::Net(_) => {
-                            unreachable!("a copy is of its core's kind")
-                        }
-                        #[cfg(test)]
-                        Core::Script(_) => unreachable!("a copy is of its core's kind"),
-                    },
-                    Core::Net(_) => Vec::new(),
-                    #[cfg(test)]
-                    Core::Script(_) => Vec::new(),
-                };
-                records.into_iter().map(move |record| (chip.part, record))
+                let records = core.in_flight(&ahead.core, at).into_iter();
+                records.map(move |record| (chip.part, record))
             })
             .collect();
-        while !flying.is_empty() {
-            let mut checked: Vec<route::Checked> = flying
-                .iter()
-                .map(|(sender, record)| {
-                    self.routing.check(
-                        &circuit.netlist,
-                        *sender,
-                        record,
-                        at,
-                        self.landed
-                            .as_ref()
-                            .map(|(x, levels)| route::Landed { x, levels }),
-                    )
-                })
-                .collect();
-            let fault = flying
-                .iter()
-                .zip(&mut checked)
-                .filter_map(|((sender, record), checked)| {
-                    let name = sender.map(|part| &circuit.netlist.part(part).name);
-                    Some(((name, record.seq), checked.fault.take()?))
-                })
-                .min_by(|(a, _), (b, _)| a.cmp(b));
-            if let Some((_, fault)) = fault {
-                return Some(fault);
+        let mut checked: Vec<route::Checked> = flying
+            .iter()
+            .map(|(sender, record)| {
+                self.routing.check(
+                    &circuit.netlist,
+                    *sender,
+                    record,
+                    at,
+                    self.landed
+                        .as_ref()
+                        .map(|(x, levels)| route::Landed { x, levels }),
+                )
+            })
+            .collect();
+        let fault = flying
+            .iter()
+            .zip(&mut checked)
+            .filter_map(|((sender, record), checked)| {
+                let name = sender.map(|part| &circuit.netlist.part(part).name);
+                Some(((name, record.seq), checked.fault.take()?))
+            })
+            .min_by(|(a, _), (b, _)| a.cmp(b));
+        if let Some((_, fault)) = fault {
+            return Some(fault);
+        }
+        for (k, (core, chip)) in self.committed.iter_mut().zip(&circuit.actives).enumerate() {
+            if chip.takes.pulses.is_none() {
+                continue;
             }
-            let mut relayed = Vec::new();
-            for (k, (core, chip)) in self.committed.iter_mut().zip(&circuit.actives).enumerate() {
-                if chip.takes.pulses.is_some() {
-                    let env = env(circuit, k);
-                    for ((_, record), checked) in flying.iter().zip(&checked) {
-                        if !matches!(record.kind, RecordKind::Pulses { .. })
-                            || !checked.takes(chip.part)
-                        {
-                            continue;
-                        }
-                        if let Some(seen) =
-                            self.routing
-                                .seen_by(&circuit.netlist, chip.part, chip.takes, record)
-                        {
-                            relayed.extend(
-                                core.cut(env, at, &seen)
-                                    .into_iter()
-                                    .map(|record| (chip.part, record)),
-                            );
-                        }
-                    }
+            for ((_, record), checked) in flying.iter().zip(&checked) {
+                if matches!(record.kind, RecordKind::Pulses { .. })
+                    && checked.takes(chip.part)
+                    && let Some(seen) =
+                        (self.routing).seen_by(&circuit.netlist, chip.part, chip.takes, record)
+                {
+                    core.cut(env(circuit, k), at, at, &seen);
                 }
             }
-            for checked in checked {
-                self.warn_levels(checked.levels);
-            }
-            flying = relayed;
         }
-        None
+        for checked in checked {
+            self.warn_levels(checked.levels);
+        }
+        for i in 0..self.chain.len() {
+            let slot = self.chain[i].slot;
+            let core = &mut self.committed[slot];
+            let stood = core.relay().and_then(pulse::Relay::left_high);
+            if let Some(record) = core.send_on(at) {
+                let taking = Taking::Last;
+                self.give(circuit, at, slot, &record, stood, taking, &mut Vec::new());
+            }
+        }
+        self.routing_fault.take().map(|(_, fault)| fault)
     }
 
     /// The event whose time is this landing, on the device in this slot.
@@ -2930,6 +3334,9 @@ impl Actives {
         at: Time,
         switches: &[(usize, GateSwitch)],
     ) {
+        if (switches.iter()).any(|(k, _)| self.chain.iter().any(|part| part.slot == *k)) {
+            self.hand_on_before_flip(circuit, at);
+        }
         for &(k, switch) in switches {
             let (committed, ahead) = (&mut self.committed[k], &mut self.ahead[k]);
             if !matches!(ahead.reach, Reach::Twin(twin) if twin == at) {
@@ -2941,17 +3348,22 @@ impl Actives {
         }
     }
 
-    /// After a restart at `at`, with `after` read on the held solve and `before` read on the
+    /// After a restart at `at`, with `after` read on `x`, the held solve, and `before` read on the
     /// step. Every stop at `at` is landed by then, so each core whose watches flipped, or whose
     /// supply gate released during settle, takes `after`'s levels.
     pub(crate) fn input(
         &mut self,
         circuit: &Circuit,
         at: Time,
+        x: &Solution,
         before: &Levels,
         after: &Levels,
         switched: &[(usize, GateSwitch)],
     ) {
+        if self.rails_move(x) | self.supply_flips(before, after) {
+            self.hand_on_before_flip(circuit, at);
+            self.keep_landed(x, after);
+        }
         for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
             let watched = circuit.active_watches(k);
             let levels = after.of(watched.clone());
@@ -3007,6 +3419,11 @@ impl Actives {
         let mut records = std::mem::take(&mut self.staged.records);
         records.sort_by(|a, b| self.record_key(a).cmp(&self.record_key(b)));
         records
+    }
+
+    /// The highs the parts of the chain passed on since the last call, in the order they landed.
+    pub(crate) fn passed_highs(&mut self) -> Vec<PassedHighs> {
+        std::mem::take(&mut self.staged.highs)
     }
 
     /// Every network row staged since the last call, in the order the network made them.

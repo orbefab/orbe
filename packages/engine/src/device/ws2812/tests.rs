@@ -469,27 +469,40 @@ fn dout_is_low_for_the_chain_s_own_bits_then_follows_din_by_the_delay() {
     assert_eq!(edges, want);
 }
 
-/// The record a core sent, as `(start, idle, pulses)`, from the stop at its end.
-fn sent(core: &mut Core, end: u64) -> (u64, bool, Vec<(bool, u64)>) {
-    assert_eq!(
-        core.run_until(Time::from_ps(end)),
-        Some(Stop {
-            at: Time::from_ps(end),
-            sample: false,
-            record: true,
-        })
-    );
-    let mut records = Vec::new();
-    core.hosted
-        .drain_records(Time::from_ps(end), &mut |record| records.push(record));
-    let [record] = &records[..] else {
-        panic!("one record, not {records:?}");
-    };
-    assert_eq!(record.end.as_ps(), end);
+#[test]
+fn a_chain_whose_dout_runs_as_records_passes_the_edges_it_would_drive() {
+    let pulses = train(&[0x12, 0x34, 0x56, 0xA5, 0x5A, 0xC3], ZERO, ONE);
+    let (_, edges) = by_pin_into(Core::with_dout(1, DELAY), &pulses);
+    let mut core = Core::with_dout(1, DELAY);
+    core.hosted.relay_mut().unwrap().carry();
+    let (mut core, driven) = by_pin_into(core, &pulses);
+    assert_eq!(driven, [], "it drives no edge");
+    assert_eq!(core.observed().pixels, vec![[0x12, 0x34, 0x56]]);
+    let through = edges.last().unwrap().0 + 1;
+    let (start, idle, levels) = sent(&mut core, through).expect("it holds the edges");
+    let mut t = start;
+    let mut passed = Vec::new();
+    for (level, ps) in levels {
+        passed.push((t, level));
+        t += ps;
+    }
+    assert_eq!(passed, edges);
+    assert!(!idle);
+}
+
+/// When a record starts, the level it leaves the line at, and its levels.
+type SentOn = (u64, bool, Vec<(bool, u64)>);
+
+/// What the core passed on by `through`, as the record the engine hands to the next part, in
+/// `(start, idle, pulses)`.
+fn sent(core: &mut Core, through: u64) -> Option<SentOn> {
+    let relay = core.hosted.relay_mut().expect("the chain has a DOUT");
+    let record = relay.send(Time::from_ps(through))?;
+    assert_eq!(record.end.as_ps(), through);
     let RecordKind::Pulses { pulses, .. } = &record.kind else {
         panic!("a relay sends pulses");
     };
-    (record.start.as_ps(), pulses.idle, pulses.pulses.to_vec())
+    Some((record.start.as_ps(), pulses.idle, pulses.pulses.to_vec()))
 }
 
 #[test]
@@ -502,16 +515,17 @@ fn a_record_past_the_chain_goes_on_as_a_record_and_drives_nothing() {
     core.land(Time::from_ps(START), false, &pulses, Time::from_ps(last));
     assert_eq!(core.hosted.drive(), &[Drive::Low]);
 
-    // The 25th high's rise, 500 ns on, to the 48th high's fall, 500 ns on, then low to 1 ps past
-    // the record's end.
+    // The 25th high's rise, 500 ns on, to the 48th high's fall, 500 ns on, then low to the
+    // record's end.
     let first_past: u64 = START + pulses[..48].iter().map(|&(_, ps)| ps).sum::<u64>();
     let last_fall = last - pulses.last().unwrap().1;
     let mut want = pulses[48..95].to_vec();
-    want.push((false, last + 1 - (last_fall + DELAY)));
+    want.push((false, last - (last_fall + DELAY)));
     assert_eq!(
-        sent(&mut core, last + 1),
-        (first_past + DELAY, false, want.clone())
+        sent(&mut core, last),
+        Some((first_past + DELAY, false, want.clone()))
     );
+    assert_eq!(sent(&mut core, last), None, "each edge goes on once");
     assert_eq!(core.hosted.drive(), &[Drive::Low]);
     assert_eq!(core.broke(), None);
 
@@ -520,16 +534,19 @@ fn a_record_past_the_chain_goes_on_as_a_record_and_drives_nothing() {
 
     let mut next = Core::with_dout(1, DELAY);
     next.input(Time::ZERO, &[false]);
-    settle(&mut next, last + 1);
+    settle(&mut next, last);
     next.land(
         Time::from_ps(first_past + DELAY),
         false,
         &want,
-        Time::from_ps(last + 1),
+        Time::from_ps(last),
     );
-    while let Some(stop) = next.run_until(Time::from_ps(last + 2 * RES)) {
-        assert!(!stop.record, "the second LED holds every bit it took");
-    }
+    settle(&mut next, last + 2 * RES);
+    assert_eq!(
+        sent(&mut next, last + 2 * RES),
+        None,
+        "it holds every bit it took"
+    );
     assert_eq!(next.observed().pixels, vec![[0xA5, 0x5A, 0xC3]]);
     assert_eq!(next.broke(), None);
 }
@@ -619,16 +636,15 @@ fn an_unpowered_chain_ignores_pin_edges_and_records_without_warning() {
     let last = end(START, &pulses);
     settle(&mut rec, last);
     rec.land(Time::from_ps(START), false, &pulses, Time::from_ps(last));
-    while let Some(stop) = rec.run_until(Time::from_ps(last + 2 * RES)) {
-        assert!(!stop.record, "unpowered chain must not relay records");
-    }
+    settle(&mut rec, last + 2 * RES);
+    assert_eq!(sent(&mut rec, last + 2 * RES), None, "it passes nothing on");
     assert_eq!(rec.observed().pixels, vec![[0, 0, 0]]);
     assert!(rec.latches().is_empty());
     assert_eq!(rec.broke(), None);
 }
 
 #[test]
-fn a_chain_picks_up_from_the_first_full_frame_after_power_returns() {
+fn a_chain_reads_its_line_from_the_time_power_returns() {
     let first = train(&[0x11, 0x22, 0x33], ZERO, ONE);
     let second = train(&[0x44, 0x55, 0x66], ZERO, ONE);
     let power_on = end(START, &first) + RES;
@@ -656,8 +672,8 @@ fn a_chain_picks_up_from_the_first_full_frame_after_power_returns() {
     assert_eq!(latch_times(&pin), vec![reset_after(second_start, &second)]);
     assert_eq!(pin.broke(), None);
 
-    // Record path: a record that started before power returned is ignored, and the next full
-    // frame after power-up lights the pixels.
+    // Record path: of a record that was coming when power returned, the chain reads what came
+    // after, as it does on the pin.
     let mut combined = vec![(true, 450_000), (false, ZERO.1)];
     let prefix_end = end(START, &combined);
     let lead_low = 1_000_000;
@@ -672,22 +688,9 @@ fn a_chain_picks_up_from_the_first_full_frame_after_power_returns() {
     settle(&mut rec, last);
     rec.land(Time::from_ps(START), false, &combined, Time::from_ps(last));
     settle(&mut rec, last + 2 * RES);
-    assert_eq!(rec.observed().pixels, vec![[0, 0, 0]]);
-    assert!(rec.latches().is_empty());
-    assert_eq!(rec.broke(), None);
-
-    let next_start = last + 2 * RES;
-    let next_end = end(next_start, &second);
-    settle(&mut rec, next_end);
-    rec.land(
-        Time::from_ps(next_start),
-        false,
-        &second,
-        Time::from_ps(next_end),
-    );
-    settle(&mut rec, next_end + 2 * RES);
     assert_eq!(rec.observed().pixels, vec![[0x44, 0x55, 0x66]]);
-    assert_eq!(latch_times(&rec), vec![reset_after(next_start, &second)]);
+    let second_start = prefix_end + lead_low;
+    assert_eq!(latch_times(&rec), vec![reset_after(second_start, &second)]);
     assert_eq!(rec.broke(), None);
 }
 

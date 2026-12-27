@@ -8,13 +8,13 @@
 //!   idle-current bound are used here, and both agree with the 5 V module.
 //!
 //! No sheet states these; they are assumptions: the 200 us from `TRIG` falling to `ECHO` rising
-//! (worked out from the 8-cycle 40 kHz burst), the clamp below 2 cm, the step to the 38 ms
-//! timeout just past 4.00 m, and the 4.05 V supply release.
+//! (worked out from the 8-cycle 40 kHz burst), the shortest trigger of 9 us, the clamp below 2 cm,
+//! the step to the 38 ms timeout just past 4.00 m, and the 4.05 V supply release.
 //!
 //! Operation:
 //! 1. While powered (`VCC - GND >= 4.5 V`), `ECHO` drives low and the module draws 2 mA typical.
-//! 2. A high pulse on `TRIG` of at least 10 us starts a measurement on its falling edge. A high
-//!    pulse shorter than 10 us is ignored and raises the `trigger_width` protocol warning.
+//! 2. A high pulse on `TRIG` of at least 9 us starts a measurement on its falling edge. A shorter
+//!    high pulse is ignored and raises the `trigger_width` protocol warning.
 //! 3. The module transmits an 8-cycle 40 kHz burst (200 us) while drawing 15 mA typical.
 //! 4. At the end of the burst, the module samples its `distance` live input (in meters) and
 //!    drives `ECHO` high:
@@ -51,8 +51,12 @@ pub const QUIESCENT_CURRENT_A: f64 = 2.0e-3;
 /// table; Cytron V1.0, §4.0 p. 6: 10 mA min, 15 mA typ, 20 mA max).
 pub const WORKING_CURRENT_A: f64 = 15.0e-3;
 
-/// Minimum `TRIG` high-pulse width: `10 us` (ElecFreaks p. 1–2; Cytron V1.0, §1.0 p. 3, §5.0 p. 7).
-pub const TRIGGER_MIN_PS: u64 = 10 * US;
+/// The shortest `TRIG` high pulse the sensor answers, an estimate. The sheets ask the user for
+/// `10 us` (ElecFreaks p. 1–2; Cytron V1.0, §1.0 p. 3, §5.0 p. 7) and none says where the sensor
+/// stops answering. A `delayMicroseconds(10)` that waits for ten counts of a 1 MHz clock, as
+/// Arduino-ESP32 3.3.12's does (`esp32-hal-misc.c`), starts anywhere inside a count and so lasts
+/// 9 us or more, and that is the sketch ESP32 guides give for this sensor.
+pub const TRIGGER_MIN_PS: u64 = 9 * US;
 
 /// Duration of the 8-cycle 40 kHz ultrasonic transmit burst before `ECHO` rises:
 /// `8 / 40 kHz = 200 us`. The 8 cycles are in ElecFreaks p. 1–2 and Cytron V1.0 §5.0 p. 7; the

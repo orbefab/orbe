@@ -41,7 +41,8 @@ export function Redraw() {
 
   // WebKit shows a picture only once the next one is drawn, so the last one is drawn twice.
   // `internal.frames` is how many frames are still to draw. Whoever asks sets it to 1, so a 2 is
-  // this repeat with nothing new in it, and the page rests after it.
+  // this repeat with nothing new in it, and the page rests after it. Asking in a frame sets it to 2
+  // as well, so this comes before all else in a frame.
   const again = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useFrame(({ internal }) => {
     clearTimeout(again.current);
