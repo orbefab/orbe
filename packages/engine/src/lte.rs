@@ -45,16 +45,17 @@ const DEVICE_SHARE: f64 = 3e-6;
 /// moves a few millivolts with each load a chip switches, and at [`SHARE`] of so small a range the
 /// rail took about 50 steps to settle after every edge.
 ///
-/// The value bounds how far a warning's time moves. On a relay's coil that sags a supply the
-/// warning's time stays within the 9 ns of `docs/engine/bars.md`, and at 0.5 uV it moves 13 ns, for
-/// 6% fewer steps.
-const RIPPLE: f64 = 2e-7;
+/// The errors of the steps after an edge add up, so this is far under the microvolt that
+/// `docs/engine/bars.md` keeps a supply an ADC measures against to. With a 100 mA load that a Nano's
+/// pin switches at 31 kHz, its 5 V stays within 0.9 uV of a run at 0.5 us steps. At 30 nV it leaves
+/// it by 1.2 uV, and at 0.2 uV by 5.2 uV, which moved 2 of 15000 codes by one.
+const RIPPLE: f64 = 2.2e-8;
 
 /// The share of its range a capacitor part may be off by on one step, when [`RIPPLE`] is more. A
-/// capacitor's current is read as a share of its own swing, whatever the level under it. A 1.5 mV
-/// step through 10 ohm onto 1 uF at 5 V, held to this share, stays within 3.2e-4 of its closed
-/// form, a third of the 1e-3 the ngspice references allow. Held to 0.5 uV and no share, it leaves
-/// that bound at 2.0e-3.
+/// capacitor's current is read as a share of its own swing, whatever the level under it. A
+/// 1.5 mV step through 10 ohm onto 1 uF at 5 V, held to this share, stays within 3.2e-4 of its
+/// closed form, a third of the 1e-3 the ngspice references allow. Held to 0.5 uV, 11 times this
+/// share, it leaves that bound at 2.0e-3.
 const RIPPLE_SHARE: f64 = 3e-5;
 
 /// How long, in ps, a capacitor part is held to [`RIPPLE`] after a chip's or a core's edge, twice
@@ -770,7 +771,7 @@ mod tests {
     }
 
     /// A capacitor part that ripples after a chip's edge is held to a share of its own swing, up to
-    /// 0.2 uV, at any level. One that swings more than 2 V keeps `SHARE` of it, and so does each
+    /// 22 nV, at any level. One that swings more than 0.21 V keeps `SHARE` of it, and so does each
     /// outside an edge's answer. A device's capacitance and an inductor keep their floors.
     #[test]
     fn a_capacitor_part_that_ripples_is_held_to_a_share_of_its_swing() {
@@ -788,8 +789,8 @@ mod tests {
         for level in [0.0, 5.0, 60.0] {
             let of = |swing: f64| part.tolerance((level, level + swing), true);
             assert_eq!(of(0.0), VNTOL);
-            assert!(near(of(1e-3), 3e-8), "{level} V: {}", of(1e-3));
-            assert!(near(of(0.1), 2e-7), "{level} V: {}", of(0.1));
+            assert!(near(of(5e-4), 1.5e-8), "{level} V: {}", of(5e-4));
+            assert!(near(of(0.1), 2.2e-8), "{level} V: {}", of(0.1));
             assert!(near(of(5.0), 5e-7 + VNTOL), "{level} V: {}", of(5.0));
             let idle = part.tolerance((level, level + 0.1), false);
             assert!(near(idle, 1e-8 + VNTOL), "{level} V: {idle}");

@@ -623,7 +623,7 @@ fn fade_on_a_rail(max_step_ps: u64) -> String {
 
 /// A rail's charged capacitors settle after each edge a chip drives in few steps, and the rail
 /// stays inside the share of its own ripple the ngspice references allow. The ripple is
-/// millivolts at 5 V, and steps held to 1e-7 of it take more than twice as many.
+/// millivolts at 5 V, and steps held to 1e-7 of it take nearly twice as many.
 #[test]
 fn a_rail_with_charged_capacitors_settles_after_a_chip_s_edge_in_few_steps() {
     let run = |max_step_ps: u64| {
@@ -647,4 +647,42 @@ fn a_rail_with_charged_capacitors_settles_after_a_chip_s_edge_in_few_steps() {
         "{worst:e} V off a {ripple} V ripple"
     );
     assert!(stats.landings <= 2_000, "{} steps", stats.landings);
+}
+
+/// A chip's `AVCC` and a divider of it on `A0` stay within the microvolt `docs/engine/bars.md` keeps
+/// a net an ADC reads to, at every row while a PWM pin switches a load, since a conversion can sample
+/// at any of them. The errors of the steps after an edge add up: at 0.2 uV a step the rail is 3.2 uV
+/// off.
+#[test]
+fn a_rail_and_a_net_an_adc_reads_stay_within_a_microvolt_while_a_pin_switches() {
+    let run = |max_step_ps: u64| {
+        let mut json: serde_json::Value =
+            serde_json::from_str(&fade_on_a_rail(max_step_ps)).unwrap();
+        let parts = json["parts"].as_array_mut().unwrap();
+        let bulk = parts.iter_mut().find(|part| part["name"] == "c_5v");
+        let bulk = bulk.unwrap().as_object_mut().unwrap();
+        bulk.remove("series_resistance").unwrap();
+        parts.extend(
+            [
+                resistor("rl", "pb1", "gnd", 150.0),
+                resistor("ra", "vcc", "pc0", 1e3),
+                resistor("rb", "pc0", "gnd", 1e5),
+            ]
+            .map(|part| serde_json::from_str(&part).unwrap()),
+        );
+        simulate(&json.to_string())
+    };
+    let (own, fine) = (run(1_000_000_000), run(500_000));
+    let (own, fine) = (trace(&own), trace(&fine));
+    for net in ["#net.vcc", "#net.pc0"] {
+        let (own, fine) = (column(own, net), column(fine, net));
+        let ripple = span(&fine[1..]);
+        assert!(ripple > 1e-3, "{net} ripples by {ripple} V");
+        let worst = own
+            .iter()
+            .zip(fine)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
+        assert!(worst <= 1e-6, "{net} is {worst:e} V off");
+    }
 }
