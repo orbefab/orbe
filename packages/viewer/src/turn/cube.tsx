@@ -1,6 +1,6 @@
 // A cube that stands as the build does. Each side it shows is a button, and a drag on it turns the
 // view. It is plain elements laid out in 3D by the browser, so it draws nothing in the scene.
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { sidesOf, useMarkerDrag } from "./hands";
 import { type Side, SIDES } from "./sides";
 import type { Turn } from "./turn";
@@ -21,6 +21,8 @@ const perPx = (size: number) => 2 / (size * 1.7);
 
 export function Cube({ turn, size, below }: { turn: Turn; size: number; below: boolean }) {
   const block = useRef<HTMLDivElement>(null);
+  /** The side the keyboard is on, named beside the cube since it may face away. */
+  const [named, setNamed] = useState<Side | null>(null);
   const { side } = useSyncExternalStore(turn.onSeen, turn.seen);
   useEffect(
     () =>
@@ -37,12 +39,17 @@ export function Cube({ turn, size, below }: { turn: Turn; size: number; below: b
   return (
     <div
       aria-label="Turn the view"
-      className="grid cursor-grab place-items-center active:cursor-grabbing"
+      className="relative grid cursor-grab place-items-center active:cursor-grabbing"
       data-testid="turn-cube"
       role="group"
       style={{ width: room, height: room, perspective: size * 7, touchAction: "none" }}
       {...hand}
     >
+      {named === null ? null : (
+        <span aria-hidden="true" className="pointer-events-none absolute bottom-full rounded-full bg-orbe-fg px-2.5 py-1 font-orbe font-semibold text-orbe-ground text-xs" data-testid="turn-named">
+          {SIDES[named].name}
+        </span>
+      )}
       {/* On its edge, as from the top, the block itself would take a press on the cube's middle line. */}
       <div className="pointer-events-none relative" ref={block} style={{ width: size, height: size, transformStyle: "preserve-3d" }}>
         {(Object.keys(FACE) as Side[]).map((each) => {
@@ -57,6 +64,8 @@ export function Cube({ turn, size, below }: { turn: Turn; size: number; below: b
               className="pointer-events-auto absolute inset-0 grid cursor-[inherit] select-none place-items-center p-0 font-orbe font-semibold text-(--turn-word) leading-none hover:text-orbe-fg aria-pressed:text-orbe-fg"
               data-testid={`turn-${each}`}
               key={each}
+              onBlur={() => setNamed(null)}
+              onFocus={(event) => setNamed(event.currentTarget.matches(":focus-visible") ? each : null)}
               onClick={() => turn.go(each)}
               style={{ ...look, fontSize: size * 0.27 }}
               type="button"
