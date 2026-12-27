@@ -487,7 +487,10 @@ impl Circuit<'_> {
 
         let legs = self.legs(inst, trees);
         let shown = format!("{}.{}", plug.name, plug.pin);
-        let named: Vec<&Leg> = legs.iter().filter(|l| l.shown == shown).collect();
+        // A pin can have two names, such as D0 and GPIO1, and either names its leg.
+        let ends = (self.keys.get(&(inst, plug.pin.clone())))
+            .map_or(Vec::new(), |&key| self.part_pins(key));
+        let named: Vec<&Leg> = legs.iter().filter(|l| ends.contains(&l.pin_key)).collect();
         let pin_keys: Vec<usize> = {
             let mut keys: Vec<usize> = named.iter().map(|l| l.pin_key).collect();
             keys.dedup();
@@ -783,10 +786,10 @@ impl Circuit<'_> {
         legs
     }
 
-    /// The holes the legs of pin `key` fill, when each leg it has sits in one. Empty for a hole,
-    /// and for a pin a wire can still reach.
-    pub(super) fn filled_by(&self, key: usize) -> Vec<usize> {
-        let mut holes = Vec::new();
+    /// The pins of the parts inside a board that its pin `key` names, or `key` itself when it is
+    /// a pin with leads.
+    fn part_pins(&self, key: usize) -> Vec<usize> {
+        let mut ends = Vec::new();
         let mut pins = vec![key];
         while let Some(key) = pins.pop() {
             let pin = &self.pins[key];
@@ -794,8 +797,18 @@ impl Circuit<'_> {
             if let Some(PinDef::Label(refs)) = def.map(|pin| &pin.def) {
                 let inner = refs.iter().map(|r| self.lookup(pin.inst, r).ok().flatten());
                 pins.extend(inner.flatten());
-                continue;
+            } else {
+                ends.push(key);
             }
+        }
+        ends
+    }
+
+    /// The holes the legs of pin `key` fill, when each leg it has sits in one. Empty for a hole,
+    /// and for a pin a wire can still reach.
+    pub(super) fn filled_by(&self, key: usize) -> Vec<usize> {
+        let mut holes = Vec::new();
+        for key in self.part_pins(key) {
             let legs = self.seated.values().flat_map(|seated| &seated.contacts);
             let before = holes.len();
             holes.extend(

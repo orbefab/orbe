@@ -1148,6 +1148,9 @@ pub(crate) fn supply_watch(chip: &Chip) -> Option<Watch> {
 /// The drops are sources, so they scale. A device's draw is linearised at `x`, the iterate:
 /// its current there, and its slope as a conductance. A chip whose supply `gate` is off stamps
 /// no output stage: its [`Core::drive`] image stays, and the pins are released.
+// Newton stamps every chip on every iteration, and its second caller, a reader of currents, would
+// keep it out of line there.
+#[inline(always)]
 pub(crate) fn stamp(
     chip: &Chip,
     core: &Core,
@@ -1164,17 +1167,9 @@ pub(crate) fn stamp(
         sys.conductance(supply.vcc, supply.gnd, supply.conductance(core, at));
         if !released {
             supply.stamp_held(core.held_level(), sys, x);
-            for (low, share) in supply.lows.iter().zip(core.lows()) {
-                // A pad that pulls its line low itself draws as the circuit has it.
-                if let &Some((k, rail, siemens)) = low
-                    && drive[k] != Drive::Low
-                {
-                    sys.conductance(rail, NetId::GROUND, share * siemens);
-                    // Through a low line the chip's own pull-up pushes nothing into the rail.
-                    if let (Drive::PullUp, Some(ohm)) = (drive[k], chip.outputs[k].pull_up) {
-                        let push = 1.0 / (ohm + 1.0 / siemens);
-                        sys.conductance(rail, chip.outputs[k].vcc, -share * push);
-                    }
+            for (lane, share) in core.lows().into_iter().enumerate() {
+                for (a, b, siemens) in held_low(chip, core, lane) {
+                    sys.conductance(a, b, share * siemens);
                 }
             }
         }
@@ -1231,6 +1226,28 @@ pub(crate) fn stamp(
             Drive::Off => {}
         }
     }
+}
+
+/// What `chip`'s supply draws while line `lane` of its I2C bus of records is low, as
+/// [`Supply::lows`] says: each conductance, in siemens, and the nets it runs between.
+#[inline(always)]
+pub(crate) fn held_low(
+    chip: &Chip,
+    core: &Core,
+    lane: usize,
+) -> impl Iterator<Item = (NetId, NetId, f64)> + use<> {
+    let low = chip.supply.as_ref().and_then(|supply| supply.lows[lane]);
+    // A pad that pulls its line low itself draws as the circuit has it.
+    let low = low.filter(|&(k, _, _)| core.drive()[k] != Drive::Low);
+    let push = low.and_then(|(k, rail, siemens)| {
+        // Through a low line the chip's own pull-up pushes nothing into the rail.
+        let own = chip.outputs[k]
+            .pull_up
+            .filter(|_| core.drive()[k] == Drive::PullUp)?;
+        Some((rail, chip.outputs[k].vcc, -(1.0 / (own + 1.0 / siemens))))
+    });
+    let pull = low.map(|(_, rail, siemens)| (rail, NetId::GROUND, siemens));
+    pull.into_iter().chain(push)
 }
 
 /// `ohms`, the resistance of a stage, with its strength halved `times` times.
@@ -1499,9 +1516,12 @@ impl Delivered {
         self.through = Some(to);
     }
 
-    /// Stages what `core` sent through `at` and drops it from `core`, which commits there.
+    /// Stages what `core` sent through `at` and drops it from `core`, which commits there. A
+    /// change to the network commits at the last accepted step, and a declared input can have the
+    /// last delivery past it. The network then makes those rows again and stages none of them.
     fn commit(&mut self, core: &mut Core, at: Time, staged: &mut Staging) {
-        self.deliver(core, at, staged);
+        let to = self.through.map_or(at, |through| through.max(at));
+        self.deliver(core, to, staged);
         self.take_records(core, at, staged);
         self.take_rows(core, at, staged);
     }
@@ -1551,6 +1571,14 @@ enum Reach {
 }
 
 impl Ahead {
+    /// The frame whose end at `at` the copy stopped on.
+    fn frame_stopped_at(&self, at: Time) -> Option<&AirFrame> {
+        match self.reach {
+            Reach::Stopped(stop) if stop.at == at && stop.record => self.core.aired(),
+            _ => None,
+        }
+    }
+
     /// Puts the copy at `at` with everything there done but the stop's sample and inputs. A
     /// copy that ran past `at` runs again from the committed core.
     fn rewind(&mut self, env: Env<'_>, committed: &Core, at: Time) {
@@ -2475,6 +2503,13 @@ impl Actives {
         horizon
     }
 
+    /// Whether a frame ends on the air at `at`, where the copies have run to.
+    pub(crate) fn frame_ends(&self, at: Time) -> bool {
+        self.air.as_ref().is_some_and(|air| {
+            (air.stations().iter()).any(|&slot| self.ahead[slot].frame_stopped_at(at).is_some())
+        })
+    }
+
     /// The air's part of a landing at `at`, before the second pass. Each frame a station's copy
     /// stopped on there goes to every other station tuned to its channel, in station order,
     /// frames in station order too. Each station's copy is put at `at` first, and each sender's
@@ -2488,13 +2523,8 @@ impl Actives {
         };
         let frames: Vec<(usize, AirFrame)> = (air.stations().iter())
             .filter_map(|&slot| {
-                let ahead = &self.ahead[slot];
-                match ahead.reach {
-                    Reach::Stopped(stop) if stop.at == at && stop.record => {
-                        ahead.core.aired().map(|frame| (slot, frame.clone()))
-                    }
-                    _ => None,
-                }
+                let frame = self.ahead[slot].frame_stopped_at(at)?;
+                Some((slot, frame.clone()))
             })
             .collect();
         if frames.is_empty() {
@@ -2600,14 +2630,27 @@ impl Actives {
     }
 
     /// Runs `f` on both committed and ahead copies of the network after syncing them at
-    /// `accepted`. Callers must resettle any unaccepted landing afterwards.
+    /// `accepted` and running them on to `now`, where no frame ends in between. Then each row `f`
+    /// makes at or before the last delivery is staged, which the next one would drop. The rows
+    /// the network made again on the way to `now` are not, since that delivery had them. The
+    /// committed copy keeps its rows: a rewind makes them again, and that delivery drops the
+    /// copies. Callers must resettle any unaccepted landing afterwards.
     pub(crate) fn with_network_twin<R>(
         &mut self,
         world: &World,
         accepted: Time,
+        now: Time,
         mut f: impl FnMut(&mut orbe_net::Network) -> R,
     ) -> Option<R> {
-        self.with_net_twin(world, accepted, |net| net.with_network(&mut f))
+        self.with_net_twin(world, accepted, |net| {
+            let stop = net.run_until(now);
+            debug_assert!(stop.is_none(), "a frame that ends by now has landed");
+        })?;
+        self.drain_network_rows_already_due();
+        let result = self.with_net_twin(world, accepted, |net| net.with_network(&mut f));
+        let due = self.drain_network_rows_already_due();
+        self.staged.net.extend(due);
+        result
     }
 
     /// Runs `f` on both committed and ahead copies of the network's core after syncing them
@@ -2639,25 +2682,15 @@ impl Actives {
         Some(result)
     }
 
-    /// Stages each network row the copy run ahead made at or before the last delivery. A live
-    /// publish makes those after that delivery, so the next one would drop them. The committed
-    /// copy keeps its rows: a rewind makes them again, and that delivery drops the copies.
-    pub(crate) fn stage_network_rows_already_due(&mut self) {
-        let Some(slot) = self
-            .committed
-            .iter()
-            .position(|core| matches!(core, Core::Net(_)))
-        else {
-            return;
-        };
-        let Some(through) = self.ahead[slot].delivered.through else {
-            return;
-        };
+    /// Takes each network row the copy run ahead holds from at or before the last delivery.
+    fn drain_network_rows_already_due(&mut self) -> Vec<HeldRow> {
         let mut due = Vec::new();
-        if let Core::Net(net) = &mut self.ahead[slot].core {
-            net.drain_rows(through, |row| due.push(row));
+        for ahead in &mut self.ahead {
+            if let (Core::Net(net), Some(through)) = (&mut ahead.core, ahead.delivered.through) {
+                net.drain_rows(through, |row| due.push(row));
+            }
         }
-        self.staged.net.extend(due);
+        due
     }
 
     /// Each frame a landing handed on, with its sender's slot.

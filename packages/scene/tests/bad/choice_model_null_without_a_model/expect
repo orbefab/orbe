@@ -1,0 +1,1 @@
+scene.param parts/sw.jsonc:3:15 | choice `up` of `start` has "model": null, and this part has no `model`

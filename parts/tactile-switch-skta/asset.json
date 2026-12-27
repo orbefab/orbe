@@ -1,0 +1,44 @@
+{
+  "part": "tactile-switch-skta",
+  "source": {
+    "script": "model.py",
+    "sha256": "953e845b125aa89d85e1c488f60fcdcbd1534138ec149f966325f7a976a00faf",
+    "bytes": 1873
+  },
+  "files": {
+    "tactile-switch-skta.glb": {
+      "sha256": "dd963031f6b281b0b101963b3e5f9eb9d0e78d22c0780f725093cbb9c1f0eafc",
+      "bytes": 11076
+    },
+    "tactile-switch-skta.anchors.json": {
+      "sha256": "a2cb79c836e771d89c1c4a9801342211de0325811796a9aa061f84ddbcd0e1b8",
+      "bytes": 532
+    }
+  },
+  "box": {
+    "min": [-1.5, -0.8, 0],
+    "max": [1.5, 0.8, 0.53]
+  },
+  "kept_nodes": ["button"],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": ["button"]
+    },
+    "merge": {
+      "primitives_in": 6,
+      "primitives_out": 3
+    }
+  }
+}

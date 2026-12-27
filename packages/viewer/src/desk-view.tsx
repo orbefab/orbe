@@ -79,6 +79,9 @@ export interface ViewProps {
   readonly printed: boolean;
   readonly seeThrough: boolean;
   readonly setSeeThrough: (on: boolean) => void;
+  /** The current shows over the board. */
+  readonly current: boolean;
+  readonly setCurrent: (on: boolean) => void;
   /** Full screen, on a touch screen, or null for no button. */
   readonly full: Full | null;
 }
@@ -168,7 +171,7 @@ export function MoreMenu({
       window.removeEventListener("keydown", onKey, { capture: true });
     };
   }, [open]);
-  const { mode, setMode, pad, desk, dispatch, printed, seeThrough, setSeeThrough, full } = view;
+  const { mode, setMode, pad, desk, dispatch, printed, seeThrough, setSeeThrough, current, setCurrent, full } = view;
   const then = (act: () => void) => () => {
     act();
     close();
@@ -195,6 +198,7 @@ export function MoreMenu({
             </>
           ) : null}
           {live ? <Row act={then(() => setProbing(!probing))} hint={key("P")} label="Probe a pin" on={probing} testid="probe" /> : null}
+          {live ? <Row act={then(() => setCurrent(!current))} hint={key("C")} label="Show the current" on={current} testid="current" /> : null}
           <Row act={then(() => dispatch({ type: "pad", open: !desk.pad }))} label="Camera buttons" on={desk.pad} testid="pad" />
           {printed ? <Row act={then(() => setSeeThrough(!seeThrough))} label="See through the case" on={seeThrough} testid="see-through" /> : null}
           {live ? <Row act={then(() => dispatch({ type: "sceneOnly", on: !desk.sceneOnly }))} hint={key("H")} label="Only the circuit" on={desk.sceneOnly} testid="scene-only" /> : null}

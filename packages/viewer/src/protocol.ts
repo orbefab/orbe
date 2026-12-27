@@ -231,6 +231,10 @@ export type Command =
   /** The hand let go of what it dragged, and the circuit has the drag's last value. It changes
    * nothing. */
   | { readonly cmd: "let_go" }
+  /** Shows this viewer the current in each wire from now on, or stops. The reply to `on` carries
+   * `currents`, and frames carry it while any viewer shows it. Each `scene` starts with it off.
+   * It changes no result. */
+  | { readonly cmd: "currents"; readonly on: boolean }
   /** Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
    * --json` prints. */
   | { readonly cmd: "get"; readonly ref: Ref }
@@ -243,8 +247,47 @@ export type CommandMessage = Command & {
   readonly id: number;
 };
 
+/** One link of the scene that carries current. */
+export interface CurrentLink {
+  /** Pin refs. A leg and a pin end at the part itself, such as `@led1`. */
+  readonly ends: readonly Ref[];
+  readonly kind: LinkKind;
+  /** Where a strip, a leg or a pin runs, from its first end to its second, in the viewer's
+   * world. A line inside a part joins its legs, and is not the path the current takes there.
+   * Absent for a wire, and for what is not drawn. */
+  readonly points?: readonly Vec3[];
+  /** It is one of several ways to one place, such as round a loop of its net, so how much of the
+   * current takes it is not known. */
+  readonly splits?: boolean;
+  /** The one of `built.wires` that draws it. Absent for what is no wire, and for a wire that is
+   * not drawn. */
+  readonly wire?: number;
+}
+
+/** Each wire, strip and leg some part's current can take, and what it carries now. */
+export interface CurrentLinks {
+  readonly links: readonly CurrentLink[];
+  readonly now: CurrentsNow;
+}
+
+/** What each of [`CurrentLinks`]'s links carries, in amperes, positive from its first end to its
+ * second. Null where that is not known, as `splits` says, or because the link is on a bus whose
+ * bytes the session passes on whole. */
+export interface CurrentsNow {
+  readonly mean: readonly (number | null)[];
+  /** The simulated time the means cover, since the frame before. 0 on the first, which gives the
+   * present current. */
+  readonly over_ps: number;
+  /** The root of the mean square. It is the size of `mean` for a steady current, and above it
+   * for one that switches or turns round. */
+  readonly rms: readonly (number | null)[];
+}
+
 /** The circuit at `t_ps`, indexed by the scene's `channels`. */
 export interface FrameMessage {
+  /** What each link carries, while a viewer shows it. Absent until the circuit moves on from the
+   * frame before. */
+  readonly currents?: CurrentsNow;
   /** How many diagnostics the session has, warnings and the fault. */
   readonly diagnostics: number;
   /** The diagnostic that faulted the session, as `orbe get` prints it, such as
@@ -318,6 +361,17 @@ export interface Hang {
    * the group itself. */
   readonly node?: string;
 }
+
+/** What a link is made of. */
+export type LinkKind =
+  /** A jumper wire. */
+  | "wire"
+  /** The metal inside a breadboard, between two used holes of one strip. */
+  | "strip"
+  /** A part's leg in a hole. */
+  | "leg"
+  /** Where a wire meets a part's own pin, from the pin into the part. */
+  | "pin";
 
 /** A part's live param, as a page shows it: a slider or toggle, and the joint the param poses. */
 export interface LiveParam {
@@ -407,6 +461,10 @@ export interface ReplyError {
 /** The reply to the viewer's command `id`. Only the viewer that sent the command gets it. `id`
  * is null when the command was not JSON with a number `id`. */
 export interface ReplyMessage {
+  /** On the reply to `currents` with `on`: every link and its present current, so a page can
+   * draw them before the next frame. Absent on a session that ended before anyone asked, whose
+   * currents are not known. */
+  readonly currents?: CurrentLinks;
   readonly id: number | null;
   readonly reply: Reply;
   readonly type: "reply";

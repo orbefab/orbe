@@ -444,7 +444,8 @@ macro_rules! define_kinds {
                 }
             }
 
-            #[inline]
+            // Always, as `active::stamp` says.
+            #[inline(always)]
             fn stamp(&self, stamp: &mut Stamp<'_>) {
                 match self {
                     $(Model::$variant(part) => <$ty as Kind>::stamp(part, stamp),)*
