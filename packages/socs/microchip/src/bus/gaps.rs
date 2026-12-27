@@ -6,6 +6,7 @@
 use orbe_avr::Core;
 
 use super::{Bus, SRAM_BASE};
+use crate::chip::{SPH, SPL};
 use crate::gaps::{Gaps, Noted, Refusal, Refused, StackOverflow, Unmodeled};
 
 const EECR: u16 = 0x003F;
@@ -133,9 +134,14 @@ impl Bus {
     /// restores `SREG` before `SPL`, so that `OUT` runs while the stack pointer holds neither
     /// the old value nor the new. A sketch whose stack is full to `0x0100` leaves the stack
     /// pointer at `0x00FF`, and its stores to the registers under it are not pushes.
+    ///
+    /// A store through a pointer to the stack pointer itself is one to see too, since code that
+    /// moves its stack so may keep it in a variable.
     #[inline(always)]
     pub(super) fn stack_watched(&self, core: &Core, addr: u16, push: bool) -> bool {
-        addr < self.gaps.stack.floor && core.sp() <= addr && (push || addr < SRAM_BASE)
+        addr < self.gaps.stack.floor
+            && (core.sp() <= addr || matches!(addr, SPL | SPH))
+            && (push || addr < SRAM_BASE)
     }
 
     /// A store at `addr` that can be one to note now or one push later, as the second byte of a
@@ -146,7 +152,7 @@ impl Bus {
     }
 
     /// Notes the first push at `addr` over the sketch's variables, and the first push or store
-    /// into a frame under SRAM.
+    /// into a frame under SRAM. After a store to the stack pointer only those under SRAM count.
     #[cold]
     pub(super) fn stack_store(&mut self, core: &Core, addr: u16) {
         let store = Some(StackOverflow {
@@ -155,7 +161,9 @@ impl Bus {
             sp: core.sp(),
         });
         let stack = &mut self.gaps.stack;
-        if addr < SRAM_BASE {
+        if core.sp() > addr {
+            stack.floor = SRAM_BASE;
+        } else if addr < SRAM_BASE {
             stack.sram = store;
             stack.floor = 0;
         } else {

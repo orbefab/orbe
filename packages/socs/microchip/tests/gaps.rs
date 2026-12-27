@@ -746,6 +746,78 @@ fn a_stack_a_program_keeps_in_a_variable_is_not_noted() {
     assert_eq!(overwritten(&sketch(0x0300, &argument)), None);
 }
 
+/// avr-gcc `-O0` stores a new stack pointer through `Z`, as C code that switches tasks does.
+#[test]
+fn a_stack_pointer_stored_through_a_pointer_is_not_noted() {
+    let main = [
+        ldi(24, 0x80),
+        ldi(25, 0x02),
+        ldi(30, 0x5D),
+        ldi(31, 0x00),
+        0x8391, // std Z+1, r25
+        0x8380, // st Z, r24
+        push(16),
+        ldi(17, 1),
+        spin(),
+    ];
+    assert_eq!(overwritten(&sketch(0x0300, &main)), None);
+}
+
+/// The linker puts the loop that copies `.data` before the one that clears `.bss` or after it.
+/// Where `.data` does not end where `.bss` begins, one of them is not avr-libc's.
+#[test]
+fn a_sketch_with_data_and_bss_ends_where_its_bss_does() {
+    let copy = |end| {
+        [
+            ldi(17, 0x01),
+            ldi(26, 0x00),
+            ldi(27, 0x01),
+            ldi(30, 0x00),
+            ldi(31, 0x00),
+            0xC002, // rjmp to the compare
+            0x9005, // lpm r0, Z+
+            0x920D, // st X+, r0
+            imm(0x3000, 26, end),
+            0x07B1, // cpc r27, r17
+            0xF7D9, // brne to the load
+        ]
+    };
+    let noted = |at, data_end| {
+        let mut words = sketch(0x0300, &framed(0x08FD - 0x02FF));
+        words[7] = ldi(26, 0x20); // `.bss` begins at `0x0120`
+        words.splice(at..at, copy(data_end));
+        words[26] += 11;
+        words[28] += 11;
+        overwritten(&words).map(|store| store.sp)
+    };
+    assert_eq!(
+        (noted(6, 0x20), noted(14, 0x20)),
+        (Some(0x02FF), Some(0x02FF))
+    );
+    assert_eq!((noted(6, 0x30), noted(14, 0x30)), (None, None));
+}
+
+/// A sketch's own loop in `.init3` that clears RAM up to `0x08F0` is not the one that clears
+/// `.bss`, so a push under `0x08F0` overwrites nothing.
+#[test]
+fn a_sketchs_own_loop_that_clears_ram_is_not_taken_for_the_start_up_codes() {
+    let mut words = sketch(0x0300, &framed(0x20));
+    let clear = [
+        ldi(26, 0x00),
+        ldi(27, 0x01),
+        ldi(18, 0x08),
+        0x921D, // st X+, r1
+        imm(0x3000, 26, 0xF0),
+        0x07B2, // cpc r27, r18
+        0xF7E1, // brne to the store
+    ];
+    words.splice(6..6, clear);
+    let call = usize::from(SKETCH_MAIN) - 3 + clear.len();
+    words[call] += clear.len() as u16;
+    words[call + 2] += clear.len() as u16;
+    assert_eq!(overwritten(&words), None);
+}
+
 /// A stack that runs over the variables and on under SRAM is one fault, told as that alone.
 #[test]
 fn a_stack_that_goes_on_under_sram_is_told_once() {

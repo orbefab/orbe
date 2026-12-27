@@ -789,7 +789,7 @@ The sketch ran out of memory. Its stack grew down over its own variables, and a 
 
 Refs are the chip. `t_ps` is the time of the push.
 
-`data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P warns, once per run. Its variables end where the sketch's start-up code, which avr-libc links in, stops copying `.data` and clearing `.bss`. A stack that only comes close does not warn. These stay silent even when data is lost: other start-up code, a sketch with a stack in a variable, `longjmp` or a run-time array in a loop, and a stack over `.noinit` data or `malloc` memory. A stack that goes on under `0x0100` warns [`chip.stack_overflow`](#chipstack_overflow) in place of this, though the `step` in which both happen prints both. It passes a test, since the sketch may still do its job, and it keeps the verdict from reading clean.
+`data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P warns, once per run. Its variables end where the sketch's start-up code, which avr-libc links in, stops copying `.data` and clearing `.bss`. A stack that only comes close does not warn. These stay silent even when data is lost: other start-up code, or a loop of the sketch's own in it that fills RAM, a sketch with a stack in a variable, `longjmp` or a run-time array in a loop, and a stack over `.noinit` data or `malloc` memory. A stack that goes on under `0x0100` warns [`chip.stack_overflow`](#chipstack_overflow) in place of this, though the `step` in which both happen prints both. It passes a test, since the sketch may still do its job, and it keeps the verdict from reading clean.
 
 ## chip.fault_restart
 
