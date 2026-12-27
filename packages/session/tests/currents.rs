@@ -533,6 +533,7 @@ fn a_relay_module_s_supply_and_contact_each_have_their_own_current() {
     for (block, lines) in [
         ("nano-relay-led", &["step 350ms"][..]),
         ("devkitc-wifi-mqtt-relay", &devkitc),
+        ("esp32-wifi-mqtt-relay", &devkitc),
     ] {
         let mut shown = Shown::block(block);
         for line in lines {
