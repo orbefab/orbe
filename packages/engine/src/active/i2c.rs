@@ -17,7 +17,7 @@ use orbe_model::{Ack, Dir, Drive, I2cTarget, Talk, Time};
 use super::native::{Env, Hosting, Port};
 use crate::diagnostic::ProtocolRule;
 use crate::link::{Answers, LinkRow, RecordKind};
-use orbe_mcu::I2cOp;
+use orbe_mcu::{I2cEdge, I2cOp, I2cSent};
 
 /// Where a target stands in a transfer that comes as records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +25,17 @@ enum Rec {
     Idle,
     Address,
     Write,
-    Read,
+    /// It sends, the byte it is in or none after an ACK.
+    Read(Option<u8>),
+}
+
+/// When the START of a record with these `edges` fell on SDA: the fall that SCL's next edge follows
+/// with a fall, since SDA moves for a bit only while SCL is low.
+fn started(edges: &[I2cEdge]) -> Option<Time> {
+    let scl_falls_next =
+        |k: usize| (edges[k..].iter().find(|edge| edge.scl)).is_some_and(|e| !e.high);
+    let start = |&(k, edge): &(usize, &I2cEdge)| !edge.scl && !edge.high && scl_falls_next(k);
+    (edges.iter().enumerate().rev().find(start)).map(|(_, edge)| edge.at)
 }
 
 /// The bus a device declares: its address, and which of its watches are SCL, SDA and the pin
@@ -222,6 +232,8 @@ pub(crate) struct Engine {
     sda_blocked_at: Option<Time>,
     release_on_fall: bool,
     rec: Rec,
+    /// When its supplies came up or its reset ended, until it hears a START in a record.
+    up: Option<Time>,
     held: Held,
 }
 
@@ -240,6 +252,7 @@ impl Engine {
             sda_blocked_at: None,
             release_on_fall: false,
             rec: Rec::Idle,
+            up: None,
             held: Held {
                 now: false,
                 was_high: false,
@@ -343,7 +356,7 @@ impl Engine {
                             Rec::Idle
                         } else if read {
                             dev.start(at, Dir::Read);
-                            Rec::Read
+                            Rec::Read(None)
                         } else {
                             dev.start(at, Dir::Write);
                             Rec::Write
@@ -359,28 +372,68 @@ impl Engine {
                             self.rec = Rec::Idle;
                         }
                     }
-                    Rec::Idle | Rec::Read => {}
+                    Rec::Idle | Rec::Read(_) => {}
                 },
                 I2cOp::Read => {
-                    if self.rec == Rec::Read {
+                    if let Rec::Read(_) = self.rec {
                         answer = Some(dev.read(at));
+                        self.rec = Rec::Read(answer);
                     }
                 }
                 I2cOp::MasterAck(more) => {
-                    if self.rec == Rec::Read {
+                    if let Rec::Read(_) = self.rec {
                         dev.master_ack(at, more);
-                        if !more {
-                            self.rec = Rec::Idle;
-                        }
+                        self.rec = if more { Rec::Read(None) } else { Rec::Idle };
                     }
                 }
                 I2cOp::Stop => {
                     self.rec = Rec::Idle;
                     dev.stop(at);
                 }
+                I2cOp::ToPins { clocks, bits } => {
+                    self.phase = self.on_pins(clocks, bits);
+                    self.rec = Rec::Idle;
+                }
             }
         }
         answer
+    }
+
+    /// Whether it came up after the START in `sent`, so it has not heard it, as on its pins.
+    fn missed(&mut self, sent: &I2cSent) -> bool {
+        if sent.ops.contains(&I2cOp::Start)
+            && let Some(up) = self.up
+        {
+            let missed = started(&sent.edges).is_some_and(|start| start < up);
+            self.up = missed.then_some(up);
+            return missed;
+        }
+        false
+    }
+
+    /// Where it stands on its pins in a transfer of records, `clocks` into a byte of `bits`.
+    fn on_pins(&self, clocks: u8, bits: u8) -> Phase {
+        let (kind, next) = match self.rec {
+            Rec::Idle => return Phase::Idle,
+            Rec::Read(Some(byte)) => {
+                return Phase::HoldBit {
+                    byte,
+                    bit: 8 - clocks,
+                };
+            }
+            Rec::Address => (Recv::Address, Next::Idle),
+            Rec::Write => (Recv::Data, Next::Write),
+            Rec::Read(None) => (Recv::Address, Next::Read),
+        };
+        match clocks {
+            9 => Phase::HoldAck { next },
+            8 => Phase::DriveAck { ack: true, next },
+            _ => Phase::Recv {
+                kind,
+                shifter: bits,
+                left: 8 - clocks,
+            },
+        }
     }
 
     pub(crate) fn due_at(self) -> Option<Time> {
@@ -420,6 +473,7 @@ impl Engine {
         if reset {
             if !self.in_reset {
                 self.phase = Phase::Idle;
+                self.rec = Rec::Idle;
                 self.release_on_fall = false;
                 self.release_anyway(at);
             }
@@ -429,6 +483,9 @@ impl Engine {
         }
         let left_reset = self.in_reset;
         self.in_reset = false;
+        if left_reset {
+            self.up = Some(at);
+        }
         if !self.seen || left_reset {
             self.note(scl, sda);
             return;
@@ -667,6 +724,9 @@ impl<D: I2cTarget> Port<D> for Engine {
             let RecordKind::I2c { i2c, .. } = &row.record.kind else {
                 continue;
             };
+            if self.missed(i2c) {
+                continue;
+            }
             let answer = self.take_ops(at, &i2c.ops, &mut Calls { dev, env });
             if let Some(byte) = answer
                 && i2c.reads()
@@ -884,6 +944,137 @@ mod tests {
             assert_eq!(pins.engine.take_ops(at, &ops, &mut pins.dev), None);
         }
         assert_eq!(pins.dev.events, [Ev::Held(Talk::Address)]);
+    }
+
+    /// A target that loses its supply in a transfer of records forgets it, also when the supply is
+    /// back before the next record.
+    #[test]
+    fn a_power_cycle_ends_a_transfer_of_records() {
+        let mut pins = Pins::new(false);
+        let at = Time::from_ps(1);
+        let read = [I2cOp::Start, I2cOp::Write(0x15 << 1 | 1)];
+        assert_eq!(pins.engine.take_ops(at, &read, &mut pins.dev), Some(0));
+        for off in [true, false] {
+            pins.off = off;
+            pins.set(true, true);
+        }
+        let more = [I2cOp::MasterAck(true), I2cOp::Read];
+        assert_eq!(pins.engine.take_ops(at, &more, &mut pins.dev), None);
+        assert_eq!(pins.dev.events, [Ev::StartRead]);
+    }
+
+    /// A transfer of records that goes on on the pins reaches the target as one transfer, from any
+    /// clock of its address, of a byte it writes and of one it reads.
+    #[test]
+    fn a_transfer_of_records_goes_on_on_the_pins() {
+        use I2cOp::{Read, Start, Write};
+        let bits = |byte: u8| (0..8).rev().map(move |shift| byte >> shift & 1 == 1);
+        let at = Time::from_ps(1);
+        let (own, own_read) = (0x15 << 1, 0x15 << 1 | 1);
+        let leaves = |before: &[I2cOp], byte: u8, clocks: u8| {
+            let mut pins = Pins::new(false);
+            let (bits, whole) = match clocks {
+                ..8 => (byte >> (8 - clocks), None),
+                _ => (byte, Some(Write(byte))),
+            };
+            let leave = I2cOp::ToPins { clocks, bits };
+            let ops: Vec<_> = (before.iter().copied().chain(whole).chain([leave])).collect();
+            pins.engine.take_ops(at, &ops, &mut pins.dev);
+            pins
+        };
+        let whole = [Ev::StartWrite, Ev::Write(0xa5), Ev::Write(0x3c), Ev::Stop];
+        for clocks in 1..=9 {
+            let rest = |byte: u8| bits(byte).chain([true]).skip(clocks.into());
+            for (before, byte, after) in [
+                (&[Start][..], own, &[0xa5, 0x3c][..]),
+                (&[Start, Write(own)], 0xa5, &[0x3c]),
+            ] {
+                let mut pins = leaves(before, byte, clocks);
+                pins.clocks(rest(byte));
+                for &byte in after {
+                    pins.clocks(bits(byte).chain([true]));
+                }
+                pins.set(false, false);
+                pins.set(true, false);
+                pins.set(true, true);
+                assert_eq!(pins.dev.events, whole, "{clocks} clocks into {byte:02x}");
+            }
+
+            let mut pins = leaves(&[Start], own_read, clocks);
+            pins.clocks(rest(own_read));
+            pins.set(false, true);
+            assert_eq!(pins.dev.events, [Ev::StartRead, Ev::Read(0)], "{clocks}");
+        }
+
+        for clocks in 1..=8 {
+            let mut pins = Pins::new(false);
+            pins.dev.pointer = 0xa7;
+            let leave = I2cOp::ToPins { clocks, bits: 0 };
+            let ops = [Start, Write(own_read), Read, leave];
+            pins.engine.take_ops(at, &ops, &mut pins.dev);
+            let mut sent = Vec::new();
+            for _ in clocks..8 {
+                pins.set(false, true);
+                sent.push(!pins.engine.due.is_some_and(Pending::low));
+                pins.set(true, true);
+            }
+            assert!(bits(0xb4).skip(clocks.into()).eq(sent), "{clocks}");
+            pins.clocks([true].into_iter());
+            let whole = [Ev::StartRead, Ev::Read(0xb4), Ev::MasterAck(false)];
+            assert_eq!(pins.dev.events, whole, "{clocks}");
+        }
+    }
+
+    /// A START is the SDA fall in SCL's high side, also a repeated one, and no fall of a bit.
+    #[test]
+    fn a_start_is_told_from_the_bits_around_it() {
+        let edges = |falls: &[(u64, bool, bool)]| {
+            let edge = |&(ps, scl, high)| I2cEdge {
+                at: Time::from_ps(ps),
+                scl,
+                high,
+            };
+            started(&falls.iter().map(edge).collect::<Vec<_>>())
+        };
+        let (scl, sda) = (true, false);
+        let bits = [(3, scl, false), (4, sda, true), (5, scl, true)];
+        let more = [(6, scl, false), (7, sda, false), (8, scl, true)];
+        let first = [&[(1, sda, false)], &bits[..], &more[..]].concat();
+        assert_eq!(edges(&first), Some(Time::from_ps(1)));
+        let again = [
+            &more[..],
+            &[(9, scl, false), (10, sda, true), (11, scl, true)],
+        ]
+        .concat();
+        assert_eq!(edges(&again), None);
+        let again = [&again[..], &[(12, sda, false), (13, scl, false)]].concat();
+        assert_eq!(edges(&again), Some(Time::from_ps(12)));
+    }
+
+    /// A target whose supply comes up inside a transfer of records answers from the next START on.
+    #[test]
+    fn a_target_that_comes_up_after_a_start_has_not_heard_it() {
+        let mut pins = Pins::new(false);
+        pins.off = true;
+        pins.set(true, true);
+        pins.off = false;
+        pins.set(true, true);
+        let up = pins.t;
+        let start = |ps: u64| I2cSent {
+            ops: vec![I2cOp::Start, I2cOp::Write(0x15 << 1)],
+            edges: [(ps, false), (ps + 1, true)]
+                .map(|(ps, scl)| I2cEdge {
+                    at: Time::from_ps(ps),
+                    scl,
+                    high: false,
+                })
+                .to_vec(),
+        };
+        assert!(pins.engine.missed(&start(up - 1)));
+        assert!(!pins.engine.missed(&start(up + 1)));
+        assert_eq!(pins.engine.up, None);
+        let mut on = Pins::new(false);
+        assert!(!on.engine.missed(&start(on.t - 1)));
     }
 
     struct Step {
