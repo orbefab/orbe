@@ -4,7 +4,7 @@
 use orbe_session::{Command, Data, Files, Live, Met};
 use tempfile::TempDir;
 
-use super::board;
+use super::{board, on_a_switch};
 
 const MS: u64 = 1_000_000_000;
 const US: u64 = 1_000_000;
@@ -90,7 +90,7 @@ fn near(got: f64, want: f64, within: f64) -> bool {
 
 /// Milliseconds, a little under the time of a sketch's first line. No pin of these scenes moves
 /// before it.
-const BOOT: u64 = 125;
+const BOOT: u64 = 95;
 
 /// Everything a session over `ms` milliseconds shows: the serial text, each pin's edges once the
 /// sketch runs, and the last snapshot. The start is stepped by `boot`, and the rest by `steps` in
@@ -146,7 +146,7 @@ fn knob() -> TempDir {
 /// Each position of the knob, what the sketch reads there, and the LED's current as a meter
 /// averages it, 4.17 mA times the duty.
 const KNOB: [(f64, u32, &str); 3] = [
-    (0.5, 1872, "brightness=1.87 mA"),
+    (0.5, 1872, "brightness=1.88 mA"),
     (0.2, 640, "brightness=637 µA"),
     (0.7, 2688, "brightness=2.69 mA"),
 ];
@@ -325,7 +325,7 @@ fn strip() -> TempDir {
 #[test]
 fn a_neopixel_strip_shows_each_frame() {
     let mut session = Session::open(strip());
-    session.run("step 140ms");
+    session.run("step 100ms");
     for (first, last) in [
         ("rgb(0,255,85)", "rgb(7,248,85)"),
         ("rgb(1,2,3)", "rgb(1,2,3)"),
@@ -419,6 +419,58 @@ fn preferences_keep_their_count_over_a_restart_and_the_en_button() {
         r#"step --until serial contains "boots 4, note was start 3" --timeout 1s"#,
         "expect no diagnostics",
     ]);
+}
+
+/// Milliseconds from now to the start of the blink sketch's first blink.
+fn starts(session: &mut Session) -> f64 {
+    let line = "step --until @board.GPIO2 high --timeout 200ms";
+    let Data::Stepped(stepped) = session.run(line) else {
+        panic!("{line} did not step");
+    };
+    match stepped.met {
+        Some(Met::Edge(ps) | Met::At(ps)) => (ps - stepped.from_ps) as f64 / MS as f64,
+        met => panic!("{line}: {met:?}"),
+    }
+}
+
+/// The flash holds the record an upload writes, so the first start is as quick as each later one.
+/// Without it the bootloader spends 40 ms on a record of its own.
+#[test]
+fn a_sketch_starts_as_soon_at_the_first_power_on_as_after_each_later_one() {
+    let mut session = Session::open(on_a_switch("blink", ""));
+    let first = starts(&mut session);
+    session.all(&["set @sw.position 1", "step 1s", "expect @board.3V3 < 1V"]);
+    session.run("set @sw.position 3");
+    let second = starts(&mut session);
+    session.all(&["press @board.sw_en", "step 50ms", "release @board.sw_en"]);
+    let reset = starts(&mut session);
+    // The board's EN rises some 7 ms after its button lets go.
+    assert!(near(first, 99.0, 2.0), "{first} ms");
+    assert!(
+        near(second, first, 2.0),
+        "{second} ms, and {first} ms at first"
+    );
+    assert!(near(reset, first + 7.0, 3.0), "{reset} ms after the button");
+}
+
+/// The record a sketch writes when it updates itself over the air stays through its restart and a
+/// power cycle.
+#[test]
+fn an_update_over_the_air_stays_through_a_restart_and_a_power_cycle() {
+    let mut session = Session::open(on_a_switch("updates", ""));
+    session.all(&[
+        r#"step --until serial contains "runs app1" --timeout 10s"#,
+        "step 10ms",
+        "set @sw.position 1",
+        "step 1s",
+        "set @sw.position 3",
+        "step 200ms",
+    ]);
+    let serial = session.serial();
+    let runs: Vec<&str> = (serial.lines())
+        .filter(|line| line.starts_with("runs ") || line.starts_with("wrote "))
+        .collect();
+    assert_eq!(runs, ["runs app0", "wrote app1", "runs app1", "runs app1"]);
 }
 
 /// A sketch that crashes prints its panic and starts again, and each way it crashed is one

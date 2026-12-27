@@ -1645,8 +1645,8 @@ pub enum Diagnostic {
     /// the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel,
     /// about half of it between the contacts. The time counts from when the net came loose, read
     /// or not, runs on while the chip sleeps, and starts over whenever something holds the net. An
-    /// ESP32 boots for about 105 ms, or 144 ms at the first start of a run, in which no sketch can
-    /// hold a pin, so there it counts from the firmware's first read at the earliest.
+    /// ESP32 boots for about 105 ms, in which no sketch can hold a pin, so there it counts from
+    /// the firmware's first read at the earliest.
     ///
     /// A pin read only in floats of 50 ms or less, or in a run that ends sooner, stays unnamed.
     ///

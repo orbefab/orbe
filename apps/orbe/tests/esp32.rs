@@ -157,15 +157,9 @@ fn the_devkitc_v4_boot_button_reads_high_again_after_a_press() {
     ));
 }
 
-/// A slide switch between four AA cells and the board's 5 V pin is a right build. The capacitors on EN
-/// outlast the 3.3 V when it switches off, which harms nothing.
-#[test]
-fn a_power_switch_turns_the_devkitc_v4_off_cleanly() {
-    let dir = devkitc(
-        "blink",
-        "open\nstep 200ms\nset @sw.position 1\nstep 200ms\nexpect @board.3V3 < 1V\n\
-         set @sw.position 3\nstep 200ms\nexpect @board.EN high\n",
-    );
+/// An ESP32-DevKitC V4 that runs `sketch` on four AA cells, with a slide switch in their lead.
+fn on_a_switch(sketch: &str, test: &str) -> TempDir {
+    let dir = devkitc(sketch, test);
     let scene = r#"{
   "format": 4,
   "parts": {
@@ -183,7 +177,18 @@ fn a_power_switch_turns_the_devkitc_v4_off_cleanly() {
   },
 }"#;
     std::fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
-    passes(&dir);
+    dir
+}
+
+/// A slide switch between four AA cells and the board's 5 V pin is a right build. The capacitors on EN
+/// outlast the 3.3 V when it switches off, which harms nothing.
+#[test]
+fn a_power_switch_turns_the_devkitc_v4_off_cleanly() {
+    passes(&on_a_switch(
+        "blink",
+        "open\nstep 200ms\nset @sw.position 1\nstep 200ms\nexpect @board.3V3 < 1V\n\
+         set @sw.position 3\nstep 200ms\nexpect @board.EN high\n",
+    ));
 }
 
 /// The chip with an engine kind no orbe has, as a part from a newer catalog reads in this one.

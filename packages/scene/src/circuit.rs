@@ -2125,6 +2125,11 @@ impl<'p> Circuit<'p> {
                 let mut object = Value::Object(object);
                 whole_numbers(&mut object);
                 drop_sources(&mut object);
+                if body.kind == "esp32"
+                    && let Some(Value::Array(flash)) = object.pointer_mut("/firmware/flash")
+                {
+                    crate::boot_record::add(flash, &mut self.blobs);
+                }
                 parts.push(Written {
                     inst,
                     body: body.name.clone(),

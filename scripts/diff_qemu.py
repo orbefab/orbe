@@ -629,6 +629,7 @@ EXCLUDED_S3: dict[str, str] = {
 # The same for the ESP32.
 EXCLUDED_ESP32: dict[str, str] = {
     f"{ESP32_FIXTURES}/preferences": "QEMU reads a QIO app's flash one byte late; storage covers NVS",
+    f"{ESP32_FIXTURES}/updates": "QEMU reads a QIO app's flash one byte late; storage covers an OTA update",
     f"{ESP32_FIXTURES}/timers": "QEMU drops an alarm set at or behind the counter; cores covers the timers",
     f"{ESP32_FIXTURES}/baud": "QEMU sends at once, so it prints what Serial.begin() clears; UART2 hears nothing",
     f"{ESP32_FIXTURES}/bootpin": "QEMU's GPIO_IN reads 0, with no pin levels or pulls",
