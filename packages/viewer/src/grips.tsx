@@ -461,7 +461,7 @@ function GripList({ grips, now, room, source, pick, close }: { grips: readonly G
 
 /** The one thing touched last, with its exact value. Its name opens the list of all. While a hand
  * holds it, it stays, whatever is touched on the board. */
-export function GripPill({ grips, at, choose, phone, low, ...works }: Works & { grips: readonly Grip[]; at: Ref | null; choose: (ref: Ref) => void; phone: boolean; /** A low view has no row to spare. */ low: boolean }) {
+export function GripPill({ grips, at, choose, phone, low, ...works }: Works & { grips: readonly Grip[]; at: Ref | null; choose: (ref: Ref) => void; phone: boolean; /** A low view has no row to spare, and a wide one of those has room for all in one. */ low: "wide" | "narrow" | null }) {
   const [held, setHeld] = useState<Ref | null>(null);
   const [open, setOpen] = useState(false);
   const row = useRef<HTMLDivElement>(null);
@@ -487,7 +487,7 @@ export function GripPill({ grips, at, choose, phone, low, ...works }: Works & { 
   const name = "flex min-h-9 max-w-32 shrink-0 items-center gap-1 rounded-full pl-3.5 text-sm font-semibold";
   const Chevron = open ? ChevronDown : ChevronUp;
   return (
-    <div aria-label="Controls" className={`relative flex min-w-0 items-center gap-1 rounded-full bg-orbe-field pr-1.5 ${phone && low ? "min-w-[17rem] flex-1" : phone ? "order-first w-full" : "w-[19.5rem] max-w-full"}`} data-grip={grip.ref} data-testid="follow" role="group">
+    <div aria-label="Controls" className={`relative flex min-w-0 items-center gap-1 rounded-full bg-orbe-field pr-1.5 ${phone && low !== null ? `${low === "wide" ? "min-w-[13.5rem]" : "min-w-[17rem]"} flex-1` : phone ? "order-first w-full" : "w-[19.5rem] max-w-full"}`} data-grip={grip.ref} data-testid="follow" role="group">
       {many ? (
         <button aria-expanded={open} aria-haspopup="menu" className={`${name} pr-2 hover:bg-orbe-lift aria-expanded:bg-orbe-lift`} data-testid="grip-name" onClick={() => setOpen(!open)} title="Everything you can change" type="button">
           <span className="truncate">{grip.name}</span>
@@ -499,7 +499,7 @@ export function GripPill({ grips, at, choose, phone, low, ...works }: Works & { 
         </span>
       )}
       <div className="flex min-h-10 min-w-0 flex-1 items-center justify-end gap-1.5" key={grip.ref} onPointerDownCapture={() => setHeld(grip.ref)} ref={row}>
-        {grip.kind === "button" ? <PressGrip className="min-h-9 flex-1 bg-orbe-lift px-3" grip={grip} send={works.send} words="Hold to press" /> : <Row {...works} grip={grip} pad={40} />}
+        {grip.kind === "button" ? <PressGrip className="min-h-9 flex-1 bg-orbe-lift px-3" grip={grip} send={works.send} words="Hold to press" /> : <Row {...works} grip={grip} pad={40} stacked={phone && low === "wide"} />}
       </div>
       {open ? <GripList close={close} grips={grips} now={grip.ref} pick={pick} room={works.room} source={works.source} /> : null}
     </div>

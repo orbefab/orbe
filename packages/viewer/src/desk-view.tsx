@@ -23,22 +23,6 @@ export function Bar({ full = false, tray, children }: { full?: boolean; tray?: s
   );
 }
 
-const MODE = "grid min-h-7 place-items-center rounded-full px-3.5 text-orbe-muted hover:text-orbe-fg data-[checked]:bg-orbe-fg data-[checked]:text-orbe-ground";
-
-/** Look or Try, the switch between the two modes. */
-export function ModeSwitch({ trying, set }: { trying: boolean; set: (on: boolean) => void }) {
-  return (
-    <SegmentedControl aria-label="Mode" className="flex shrink-0 rounded-full bg-orbe-field p-1 text-sm font-semibold" data-testid="mode-switch" onValueChange={(value) => value !== null && set(value === "try")} value={trying ? "try" : "look"}>
-      <SegmentedControlItem className={MODE} title="See inside the circuit" value="look">
-        Look
-      </SegmentedControlItem>
-      <SegmentedControlItem className={MODE} title="Take the build in your hand" value="try">
-        Try
-      </SegmentedControlItem>
-    </SegmentedControl>
-  );
-}
-
 /** The line between two groups of the bar. */
 export const Rule = () => <span aria-hidden="true" className="h-6 w-px shrink-0 bg-orbe-line" />;
 

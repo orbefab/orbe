@@ -1,4 +1,5 @@
 """Prints the id of every part the scenes use, the parts inside them too."""
+
 import re
 import sys
 from pathlib import Path
