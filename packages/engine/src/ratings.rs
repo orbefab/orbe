@@ -4927,7 +4927,7 @@ mod tests {
         let at = Time::from_ps(at);
         ratings.sample(at, before, &[], &[]);
         ratings.restarted(&netlist(), at);
-        ratings.sample_restart(at, after, &[], &[]);
+        ratings.sample_restart(at, after, &[], &[], None);
     }
 
     fn close(got: f64, want: f64) {

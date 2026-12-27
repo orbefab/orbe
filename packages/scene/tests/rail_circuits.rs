@@ -36,7 +36,7 @@ impl Random {
 
     /// Between `low` and `high`, each decade as often, to three digits.
     fn value(&mut self, low: f64, high: f64) -> f64 {
-        let value = low * (self.share() * (high / low).ln()).exp();
+        let value = low * libm::exp(self.share() * libm::log(high / low));
         format!("{value:.2e}").parse().unwrap()
     }
 }
