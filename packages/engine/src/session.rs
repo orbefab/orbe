@@ -106,7 +106,7 @@ pub enum MqttPublishReject {
 /// network's passphrase.
 const FOURWAY_HANDSHAKE_TIMEOUT: u16 = 15;
 
-const STEP_BUDGET: u32 = 50;
+pub(crate) const STEP_BUDGET: u32 = 50;
 
 /// The multiply-adds the linear solves toward one step may take: every try, retry and probe
 /// between two accepted steps. About a second of solving on one core. A circuit too large or

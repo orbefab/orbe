@@ -18,30 +18,16 @@ use super::Flow;
 use crate::active::{Chip, held_low};
 use crate::mcu::i2c_records::armed_lines;
 use crate::mna::{Solution, Solver};
-use crate::netlist::{NetId, PartId};
-use crate::newton::{self, Circuit, Conditions, History, Integration, Iterate};
+use crate::netlist::NetId;
+use crate::newton::{self, Circuit, Conditions, Extra, History, Integration, Iterate};
+use crate::session::STEP_BUDGET;
 
-/// The active slot that holds `SCL` low, and the one that holds `SDA`.
-type Holders = [Option<usize>; 2];
+/// The active slot that holds `SCL` low, the one that holds `SDA`, and one that holds `SDA` with
+/// it.
+type Holders = [Option<usize>; 3];
 
 /// Picoseconds, a step so long that every capacitor and inductor is at rest at its end.
 const REST_PS: u64 = 1_000_000_000_000_000_000;
-
-/// A conductance the circuit has none of, from `a` to `b` through a chip.
-pub(super) struct Extra {
-    pub(super) part: Option<PartId>,
-    pub(super) a: NetId,
-    pub(super) b: NetId,
-    siemens: f64,
-    /// Ampere it passes from `a` to `b` at 0 V.
-    amps: f64,
-}
-
-impl Extra {
-    pub(super) fn current(&self, x: &Solution) -> f64 {
-        self.siemens * (x.voltage(self.a) - x.voltage(self.b)) + self.amps
-    }
-}
 
 /// A bus as its records tell it.
 struct Bus {
@@ -52,6 +38,9 @@ struct Bus {
     /// What came before is counted.
     at: Time,
     low: [bool; 2],
+    /// When `SCL` last fell, and the picoseconds it was low for a bit inside a byte.
+    fell: Time,
+    clock_low: u64,
     /// `SCL`'s falls since the START, 9 for each byte, and the bits read at its rises.
     clocks: u32,
     bits: u8,
@@ -59,26 +48,51 @@ struct Bus {
 }
 
 impl Bus {
-    fn held(&self) -> Holders {
+    /// Who held the lines since the last edge, up to `edge`, and for how many picoseconds each.
+    fn held(&self, edge: &I2cEdge) -> [(Holders, u64); 2] {
+        let span = edge.at.as_ps().saturating_sub(self.at.as_ps());
         // Each byte's ninth clock is the other side's, and so is each byte of a read after its
         // address.
         let answers = self.clocks > 0 && self.clocks.is_multiple_of(9);
         let reads = self.read && self.clocks > 9;
-        let sda = match answers != reads {
-            true => self.target.unwrap_or(self.master),
-            false => self.master,
+        let target = self.target.unwrap_or(self.master);
+        let sda = if answers != reads {
+            target
+        } else {
+            self.master
         };
-        [
-            self.low[0].then_some(self.master),
-            self.low[1].then_some(sda),
-        ]
+        let by = |sda: usize, with: Option<usize>| {
+            let [scl, low] = self.low;
+            [
+                scl.then_some(self.master),
+                low.then_some(sda),
+                with.filter(|_| low),
+            ]
+        };
+        // A master that acknowledged a byte of a read holds SDA until it goes on to the next. A
+        // target that sends a 1 there let go at once. One that sends a 0 holds SDA with it, and
+        // alone for the clock itself.
+        if reads && self.clocks > 18 && self.clocks % 9 == 1 {
+            if !edge.scl {
+                return [(by(self.master, None), span), (by(sda, None), 0)];
+            }
+            let waits = span.saturating_sub(self.clock_low);
+            return [
+                (by(self.master, Some(target)), waits),
+                (by(sda, None), span - waits),
+            ];
+        }
+        [(by(sda, None), span), (by(sda, None), 0)]
     }
 
     fn take(&mut self, edge: &I2cEdge, circuit: &Circuit, x: &Solution) {
         self.low[usize::from(!edge.scl)] = !edge.high;
         match (edge.scl, edge.high) {
-            (true, false) => self.clocks += 1,
+            (true, false) => (self.clocks, self.fell) = (self.clocks + 1, edge.at),
             (true, true) => {
+                if self.clocks % 9 != 1 {
+                    self.clock_low = edge.at.as_ps().saturating_sub(self.fell.as_ps());
+                }
                 self.bits = self.bits << 1 | u8::from(!self.low[1]);
                 if self.clocks == 8 {
                     self.read = self.bits & 1 == 1;
@@ -140,6 +154,8 @@ impl Flow {
                 target: None,
                 at: self.from,
                 low: [false; 2],
+                fell: self.from,
+                clock_low: 0,
                 clocks: 0,
                 bits: 0,
                 read: false,
@@ -147,10 +163,10 @@ impl Flow {
         }
         let bus = &mut lows.buses[k];
         for edge in edges {
-            let span = edge.at.as_ps().saturating_sub(bus.at.as_ps());
-            let held = bus.held();
-            if held != [None; 2] && span > 0 {
-                *lows.lasted.entry((bus.master, lines, held)).or_default() += span;
+            for (held, span) in bus.held(edge) {
+                if held != [None; 3] && span > 0 {
+                    *lows.lasted.entry((bus.master, lines, held)).or_default() += span;
+                }
             }
             bus.at = bus.at.max(edge.at);
             bus.take(edge, circuit, x);
@@ -168,7 +184,7 @@ impl Flow {
         if self.lows.lasted.is_empty() {
             return;
         }
-        let conditions = Conditions {
+        let rest = Conditions {
             history: History::Step(Integration {
                 h_ps: REST_PS,
                 coefficients: [1.0, -1.0, 0.0],
@@ -179,18 +195,16 @@ impl Flow {
         };
         let mut solver = (self.lows.solver.take()).unwrap_or_else(|| Solver::new(&circuit.layout));
         for ((master, lines, held), ps) in std::mem::take(&mut self.lows.lasted) {
+            // Solved until it settles, since a low may turn a part such as a resting regulator on.
             let mut sums = |extras: Vec<Extra>| {
-                let system = solver.reset(&circuit.layout, conditions.gmin);
-                newton::stamp(circuit, system, &conditions, iterate);
-                for extra in &extras {
-                    system.conductance(extra.a, extra.b, extra.siemens);
-                    system.current(extra.a, extra.b, extra.amps);
-                }
-                let x = solver.solve(false).ok()?;
-                Some(self.read_at(circuit, &conditions, iterate, &x, &extras))
+                let extras = &extras[..];
+                let conditions = Conditions { extras, ..rest };
+                let start = iterate.clone();
+                let settled = newton::newton(circuit, &mut solver, &conditions, start, STEP_BUDGET);
+                Some(self.read(circuit, &conditions, &settled.ok()?.iterate))
             };
-            let drawn = sums(drawn(circuit, &conditions, master, held));
-            let low = sums(pulled(circuit, &conditions, lines, held));
+            let drawn = sums(drawn(circuit, &rest, master, held));
+            let low = sums(pulled(circuit, &rest, lines, held));
             let span = ps as f64;
             for (k, out) in self.out.iter_mut().enumerate() {
                 // A circuit with no such solution has no number from here on.
@@ -214,7 +228,7 @@ fn pulled(
     held: Holders,
 ) -> Vec<Extra> {
     let mut extras = Vec::new();
-    for (line, k) in lines.into_iter().zip(held) {
+    for (line, k) in [lines[0], lines[1], lines[1]].into_iter().zip(held) {
         let Some(k) = k else { continue };
         let (chip, core) = (&circuit.actives[k], &conditions.cores[k]);
         let pins = chip.outputs.iter().enumerate();

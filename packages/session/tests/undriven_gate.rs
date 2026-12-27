@@ -100,6 +100,10 @@ pub(crate) fn files_of(scene: &str) -> Files {
             PathBuf::from("proj/build/idle.hex"),
             IDLE.as_bytes().to_vec(),
         ),
+        (
+            PathBuf::from("proj/build/mpu6050.ino.hex"),
+            std::fs::read(root.join("blocks/nano-mpu6050/build/mpu6050.ino.hex")).unwrap(),
+        ),
     ])
     .with_catalog(catalog)
 }
