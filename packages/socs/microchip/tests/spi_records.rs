@@ -2,9 +2,9 @@
 //! chip select as one `Spi` record, ending at the next drive change, while `SCK` and `MOSI` stay
 //! where they are. Every other pin, and the firmware, keep the cycles the edges give them.
 
-use crate::common::{cbi, in_io, ldi, out, sbi, sbrs, spin};
+use crate::common::{cbi, in_io, ldi, lds, out, sbi, sbrs, spin, sts};
 
-use orbe_mcu::{Fault, Mcu, Sent, SentKind, Setting, SpiPins};
+use orbe_mcu::{Fault, I2cHold, I2cOp, Mcu, Sent, SentKind, Setting, SpiPins};
 use orbe_microchip::{Bootloader, Bridge, FuseBytes, Pad, Port, SPI_IDLE_MS, port_index};
 use orbe_model::{Cs, Drive, Lanes, Miso, Spi, Time};
 
@@ -359,6 +359,163 @@ fn the_hold_outlasts_the_power_on_reset() {
     assert_eq!(run.records.len(), 2, "{:?}", run.records);
     // `SCK` goes from the reset's off to low once, as `DDRB` makes it an output.
     assert_eq!(changes(&run, SCK), 1);
+}
+
+const DDRD_IO: u16 = 0x0A;
+const PORTD_IO: u16 = 0x0B;
+const TWBR: u16 = 0xB8;
+const TWDR: u16 = 0xBB;
+const TWCR: u16 = 0xBC;
+
+/// Runs to `cycles`, `step` cycles a call, and hands back the next of `answers` for each record
+/// that reads. Gives the run, and the most of them that ended at one stop.
+fn run_answered(mut bridge: Bridge, cycles: u64, step: u64, answers: &[u8]) -> (Run, usize) {
+    let mut out = Run::default();
+    let mut answers = answers.iter();
+    let (mut limit, mut most) = (0, 0);
+    while limit < cycles {
+        limit = (limit + step).min(cycles);
+        while let Some(stop) = bridge.run_until(Time::from_ps(limit * CYCLE_PS)) {
+            let mut sent = Vec::new();
+            bridge.take_sent(|record| sent.push(record));
+            let reading = (sent.iter())
+                .filter(|record| match &record.kind {
+                    SentKind::Spi { spi, .. } => spi.miso == Miso::Duplex,
+                    SentKind::I2c { i2c, .. } => {
+                        matches!(i2c.ops.last(), Some(I2cOp::Read | I2cOp::Write(_)))
+                    }
+                    _ => false,
+                })
+                .count();
+            most = most.max(reading);
+            for _ in 0..reading {
+                bridge.answered(stop.at, &[*answers.next().expect("an answer")]);
+            }
+            out.stops.push((stop.at, bridge.drive().to_vec()));
+            out.records.extend(sent);
+        }
+    }
+    (out, most)
+}
+
+/// What the firmware wrote to `PORTD` in turn, all of whose pins are outputs.
+fn port_d(run: &Run) -> Vec<u8> {
+    let mut values: Vec<u8> = (run.stops.iter())
+        .map(|(_, drives)| {
+            (0..8).fold(0, |bits, bit| {
+                let high = drives[port_index(Pad::Port(Port::D, bit))] == Drive::High;
+                bits | u8::from(high) << bit
+            })
+        })
+        .collect();
+    values.dedup();
+    values
+}
+
+/// Two bytes to the target on `CS`, each put on `PORTD` as it reads back.
+fn send_and_read(spcr: u16) -> Vec<u16> {
+    let mut words = setup(spcr);
+    words.extend([ldi(16, 0xFF), out(16, DDRD_IO)]);
+    for byte in [0x11, 0x22] {
+        words.extend(send(byte));
+        words.extend([in_io(18, SPDR_IO), out(18, PORTD_IO)]);
+    }
+    words.extend([sbi(PORTB_IO, 2), spin()]);
+    words
+}
+
+fn reading(words: &[u16]) -> Bridge {
+    let mut bridge = bridge(words);
+    bridge.hold_spi(&[port_index(CS)], false, &[port_index(CS)]);
+    bridge
+}
+
+/// The target shifts its byte out first bit first, so `DORD` reads it mirrored.
+#[test]
+fn each_byte_a_target_answers_is_a_record_and_the_answer_is_in_spdr() {
+    for (spcr, bytes, read) in [
+        (0, [0x11, 0x22], [0xA1, 0x5C]),
+        (DORD, [0x88, 0x44], [0x85, 0x3A]),
+    ] {
+        let words = send_and_read(spcr);
+        let (whole, _) = run_answered(reading(&words), 2_000, 2_000, &[0xA1, 0x5C]);
+        let sent: Vec<_> = (whole.records.iter())
+            .map(|record| (spi(record).data.to_vec(), spi(record).cs, spi(record).miso))
+            .collect();
+        assert_eq!(sent, bytes.map(|b| (vec![b], Cs::Held, Miso::Duplex)));
+        assert_eq!(port_d(&whole), [0, read[0], read[1]]);
+        assert_eq!((changes(&whole, SCK), changes(&whole, MOSI)), (0, 0));
+        for step in [1, 7, 100] {
+            let (split, _) = run_answered(reading(&words), 2_000, step, &[0xA1, 0x5C]);
+            assert_eq!(split, whole, "step {step}");
+        }
+    }
+}
+
+/// Firmware that waits a set time and polls nothing reads the old byte up to `SPIF` and the new
+/// one from there, on the cycles the edges give it.
+#[test]
+fn the_answer_is_there_from_the_cycle_the_edges_have_it() {
+    let mut seen = Vec::new();
+    for wait in 10..22 {
+        let mut words = vec![ldi(16, 0xFF), out(16, DDRD_IO)];
+        words.extend(setup(0));
+        words.extend([ldi(16, 0x11), out(16, SPDR_IO)]);
+        words.extend(vec![0; wait]);
+        words.extend([in_io(18, SPDR_IO), out(18, PORTD_IO), spin()]);
+        let mut on_edges = bridge(&words);
+        on_edges.input(Time::ZERO, &[true; 24]);
+        let edges = run(on_edges, 2_000, 2_000);
+        let (records, _) = run_answered(reading(&words), 2_000, 2_000, &[0xFF]);
+        assert_eq!(port_d(&records), port_d(&edges), "{wait} cycles");
+        seen.push(port_d(&records).len());
+    }
+    assert!(seen.contains(&1) && seen.contains(&2), "{seen:?}");
+}
+
+/// A TWI byte and an SPI byte that end on one cycle each get their own answer.
+#[test]
+fn spi_and_twi_answers_of_one_stop_reach_their_own_registers() {
+    let hold = I2cHold {
+        min_low_ps: 0,
+        target_hold_ps: 300_000,
+    };
+    // `lds`, `sbrs` and an `rjmp` back over them, until `TWINT`.
+    let wait = [&lds(17, TWCR)[..], &[sbrs(17, 7), 0xCFFC]].concat();
+    let twi = |value: u16| [&[ldi(16, value)][..], &sts(16, TWCR)[..]].concat();
+    let mut together = 0;
+    for gap in 120..160 {
+        let mut words = setup(0);
+        words.extend([ldi(16, 0xFF), out(16, DDRD_IO), ldi(16, 0)]);
+        words.extend(sts(16, TWBR));
+        words.extend(twi(0xA4));
+        words.extend(&wait);
+        words.push(ldi(16, 0x91));
+        words.extend(sts(16, TWDR));
+        words.extend(twi(0x84));
+        // The TWI asks for the byte it reads next where the address ends. The SPI byte starts
+        // `gap` cycles into the address.
+        words.extend(vec![0; gap]);
+        words.push(out(16, SPDR_IO));
+        words.extend(&wait);
+        words.extend(twi(0x84));
+        words.extend(vec![0; 200]);
+        words.extend([in_io(18, SPDR_IO), out(18, PORTD_IO)]);
+        words.extend(lds(18, TWDR));
+        words.extend([out(18, PORTD_IO), spin()]);
+        let mut armed = reading(&words);
+        armed.hold_i2c(hold);
+        // `SCL` and `SDA` are pulled up.
+        armed.input(Time::ZERO, &[true; 24]);
+        // The address's ACK, then the SPI byte and the TWI's, in the order a stop with both
+        // hands them over.
+        let (run, most) = run_answered(armed, 4_000, 4_000, &[0x00, 0xA5, 0x3C]);
+        if most == 2 {
+            assert_eq!(port_d(&run), [0, 0xA5, 0x3C], "gap {gap}");
+            together += 1;
+        }
+    }
+    assert!(together > 0, "no two answers at one stop");
 }
 
 /// `CS` as the latch of a chain of shift registers, which the host arms with
