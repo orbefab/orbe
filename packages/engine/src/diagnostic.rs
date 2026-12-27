@@ -276,6 +276,8 @@ pub enum ValueRule {
     NonNegative,
     /// Not inside `(0, 1)`.
     Fraction,
+    /// A changeover switch's position is neither 1 nor 3.
+    Position,
     /// Not at least 0 and below 1. Zero is allowed. One is not.
     BelowOne,
     /// A threshold's `low` is above its `high`.
@@ -325,6 +327,7 @@ impl ValueRule {
             ValueRule::BounceRoom => "bounce_room",
             ValueRule::NonNegative => "non_negative",
             ValueRule::Fraction => "fraction",
+            ValueRule::Position => "position",
             ValueRule::BelowOne => "below_one",
             ValueRule::AboveHigh => "above_high",
             ValueRule::Hysteresis => "hysteresis",
@@ -878,7 +881,7 @@ pub enum Diagnostic {
     /// Refs is the part. `t_ps` is `null`.
     ///
     /// `rule` is `positive`, `finite_reciprocal`, `finite_junction`, `bounce_room`, `non_negative`,
-    /// `fraction`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
+    /// `fraction`, `position`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
     /// `unsupported`, `span`, `leds`, `delay`, `range`, `finite`, `distinct`, `serial`, `detents`,
     /// `no_host`, or `square`. Resistance must be positive, and its reciprocal must be finite. A
     /// value that breaks both reports `positive`. A potentiometer's `resistance` follows those
@@ -1090,9 +1093,9 @@ pub enum Diagnostic {
     ///
     /// The message names the event by its index in `field`. `field` is `events` for a switch,
     /// `voltage.events` or `current.events` for a `steps` or `serial` source, `position.events` for
-    /// a potentiometer, `events` on `#world.<quantity>` for a world quantity, `touches` for a
-    /// `cst816`, and `console` for an `esp32s3`. Only the message reads `field`. `data` holds
-    /// `event` and `rule`.
+    /// a potentiometer or a changeover switch, `events` on `#world.<quantity>` for a world
+    /// quantity, `touches` for a `cst816`, and `console` for an `esp32s3`. Only the message reads
+    /// `field`. `data` holds `event` and `rule`.
     ///
     /// A switch that is too close says, for example:
     ///
@@ -1186,8 +1189,8 @@ pub enum Diagnostic {
     /// linear regulator joins `in` to `gnd` and `out` to `gnd`. An inductor joins them through its
     /// series resistance, because its inductance is a short at DC. A relay joins `coil_a` to
     /// `coil_b` through its coil, and `com` to `no` and `com` to `nc` in either state, so a net on
-    /// a contact's open side is not floating. A potentiometer joins `a` to `wiper` and `wiper` to
-    /// `b`. An `npn` or a `pnp` joins `collector` to `base` and `base` to `emitter`, through its
+    /// a contact's open side is not floating. A changeover switch joins `com` to `a` and to `b` in
+    /// either position. A potentiometer joins `a` to `wiper` and `wiper` to `b`. An `npn` or a `pnp` joins `collector` to `base` and `base` to `emitter`, through its
     /// junctions. An `nmos` or a `pmos` joins `drain` to `source`. Its gate joins nothing, so a net
     /// reached only through gates and capacitors is `net.floating`. A switch joins its pins open or
     /// closed. An NE555 joins VCC to CONT, CONT to GND, VCC to GND, OUT to VCC, OUT to GND, and
@@ -1632,12 +1635,20 @@ pub enum Diagnostic {
     ChipLinkLevels(Box<LinkLevels>),
     /// `pin` floats at `at`: it is an input with its pull-up off, no DC path joins `net` to a
     /// supply or to ground but the chip's own leakage, and its firmware has taken in its level
-    /// since it last became such an input, alone or with the rest of its port. Once per pin.
+    /// since it last became such an input, alone or with the rest of its port. Once per pin, and
+    /// only once the pin has floated for more than 50 ms without a break.
     ///
     /// Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first accepted
-    /// step that found it.
+    /// step of that float where all three below hold, not the later step where the 50 ms are up.
     ///
-    /// The run reports each pin once, at the first accepted step where all three hold:
+    /// A contact that changes over leaves its net open while it moves, and that is no mistake in
+    /// the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel,
+    /// about half of it between the contacts. The time counts from when the net came loose, read
+    /// or not, runs on while the chip sleeps, and starts over whenever something holds the net.
+    ///
+    /// A pin read only in floats of 50 ms or less, or in a run that ends sooner, stays unnamed.
+    ///
+    /// All three hold on a step where the pin floats:
     ///
     /// - The pin's drive is off: an input with its pull-up off, and with no pull-down.
     /// - Its firmware has read the pin at or before that step, since its drive last turned off. A
@@ -1673,11 +1684,10 @@ pub enum Diagnostic {
     ///
     /// A static check cannot tell this: a sketch sets `INPUT` or `INPUT_PULLUP` as it runs, and a
     /// pin the sketch never reads may float harmlessly. A net that holds only the pin, with no
-    /// other part, is not checked. A button from the pin to 5V with no pull-down warns at the first
-    /// read while the button is open. With a pull-down, an external pull-up, `INPUT_PULLUP`, or a
+    /// other part, is not checked. A button from the pin to 5V with no pull-down warns once the
+    /// button has been open that long. With a pull-down, an external pull-up, `INPUT_PULLUP`, or a
     /// pin the firmware never reads, it does not. A sketch that calls `digitalRead` under
-    /// `INPUT_PULLUP` and then sets `INPUT` without reading again does not warn. One that reads
-    /// first and sets `INPUT_PULLUP` after warns at the step where the pull-up comes on.
+    /// `INPUT_PULLUP` and then sets `INPUT` without reading again does not warn.
     ChipFloatingInput { pin: Ref, net: Ref, at: Time },
     /// A chip's core reached `op` at `pc`, which the model does not run there. `reason` says
     /// what is missing. It ends the run.
@@ -2965,7 +2975,8 @@ pub enum Diagnostic {
     /// once a transistor's collector or drain is past its limit, its other pairs do not warn.
     ///
     /// A relay's open contact warns when it holds more than `ratings.contact_voltage` for 1 ms, on
-    /// `no` or `nc` over `com`. A shorter kick as a contact opens on a coil is an arc on a real
+    /// `no` or `nc` over `com`, and a changeover switch's when it holds more than `ratings.voltage`
+    /// for 1 ms, on `a` or `b` over `com`. A shorter kick as a contact opens on a coil is an arc on a real
     /// contact, which the model does not have.
     RatingVoltage(Box<VoltageExcursion>),
     /// A chip's supply pin dropped between unpowered and its datasheet minimum.
@@ -4098,6 +4109,9 @@ impl Diagnostic {
                     ),
                     ValueRule::Fraction => {
                         format!("{part} {field} is {value}; it must be between 0 and 1")
+                    }
+                    ValueRule::Position => {
+                        format!("{part} {field} is {value}; it must be 1 or 3")
                     }
                     ValueRule::BelowOne => {
                         format!("{part} {field} is {value}; it must be at least 0 and below 1")

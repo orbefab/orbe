@@ -1,0 +1,44 @@
+{
+  "part": "slide-switch-ss12d00",
+  "source": {
+    "script": "model.py",
+    "sha256": "c1294aad47ccdbed3507be22f9e41d06daeeedcac3e36298ffa86260a6a9a7ae",
+    "bytes": 2476
+  },
+  "files": {
+    "slide-switch-ss12d00.glb": {
+      "sha256": "bc4bee13aa3af66086f3d7bff9023bbf16c1c1117eac3bd2f293ea6b38bbda0e",
+      "bytes": 9604
+    },
+    "slide-switch-ss12d00.anchors.json": {
+      "sha256": "7c194ce4fa78a90b8f9347f87c7971b963c053bb3a885edc88a0f2c47cb82859",
+      "bytes": 407
+    }
+  },
+  "box": {
+    "min": [-4.25, -1.85, -3.7],
+    "max": [4.25, 1.85, 6.5]
+  },
+  "kept_nodes": ["knob", "leg-1", "leg-2", "leg-3"],
+  "draw_calls": 6,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": ["knob"]
+    },
+    "merge": {
+      "primitives_in": 6,
+      "primitives_out": 6
+    }
+  }
+}
