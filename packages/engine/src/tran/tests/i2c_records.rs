@@ -49,7 +49,7 @@ fn bus_on(rail: &str, vdd: &str, ohms: f64, parts: &[String], hex: &str) -> Netl
             .iter()
             .any(|part| part.contains(&format!("\"{net}\"")))
     };
-    let nets: Vec<&str> = ["v33", "vp", "vin", "out"]
+    let nets: Vec<&str> = ["v33", "vp"]
         .into_iter()
         .filter(|net| [rail, vdd].contains(net) || names(net))
         .collect();
@@ -113,68 +113,15 @@ fn a_part_that_is_no_target_or_pull_up_keeps_the_bus_on_its_edges() {
 }
 
 /// The ATmega328P on 3.3 V takes 3.8 V on a pin, its 0.5 V rail margin over its supply, and is
-/// near from 3.75 V. Pull-ups to a rail clearly past that arm the bus too, since the ratings take
-/// each low off the time the line is over. A line is over once both are rounded to 10 mV, so from
-/// even up to that far apart, with 1 mV to spare, the bus keeps its edges.
+/// near from 3.75 V. Near and past it the bus runs as records only on a board that holds nothing
+/// but what `mcu::steady_rail` lists, and a second supply or a touch controller isn't there.
 #[test]
-fn pull_ups_clearly_past_or_under_a_pins_ceiling_arm_the_bus() {
-    let on = |volts: f64| {
+fn pull_ups_near_a_pins_ceiling_keep_the_bus_on_its_edges() {
+    for (volts, records) in [(3.7, true), (3.798, false), (5.0, false)] {
         let rails = [source("v2", "v33", 3.3), source("v3", "vp", volts)];
-        armed(&bus_on("vp", "v33", 2200.0, &rails, TOGGLE))
-    };
-    for (volts, records) in [(3.7, true), (3.798, true), (3.803, false), (3.81, false)] {
-        assert_eq!(on(volts), records, "{volts}");
+        let netlist = bus_on("vp", "v33", 2200.0, &rails, TOGGLE);
+        assert_eq!(armed(&netlist), records, "{volts}");
     }
-    assert!(on(5.0));
-}
-
-/// Past a ceiling the bus runs as records only while its rails hold still or step. A load that
-/// switches steps an ideal source's rail, and slopes one with a capacitor. A regulator needs head
-/// room over its dropout and under its current limit.
-#[test]
-fn a_rail_that_slopes_keeps_a_bus_past_a_ceiling_on_its_edges() {
-    let on = |parts: &[String]| {
-        let mut all = vec![source("v2", "v33", 3.3)];
-        all.extend_from_slice(parts);
-        armed(&bus_on("vp", "v33", 2200.0, &all, TOGGLE))
-    };
-    let fixed = source("v3", "vp", 4.0);
-    let switched = r#"{ "name": "k", "kind": "switch", "pins": { "a": "vp", "b": "out" },
-        "on_resistance": { "value": 0.1, "unit": "ohm" },
-        "off_resistance": { "value": 1e9, "unit": "ohm" }, "bounce": null,
-        "initial": "closed", "events": [{ "t_ps": 1000000000, "state": "open" }] }"#
-        .to_string();
-    let load = resistor("load", "out", "gnd", 100.0);
-    let cap = |net: &str| capacitor("cap", net, 1e-6);
-    assert!(on(&[fixed.clone(), cap("vp")]));
-    assert!(on(&[fixed.clone(), switched.clone(), load.clone()]));
-    assert!(!on(&[
-        fixed.clone(),
-        switched.clone(),
-        load.clone(),
-        cap("vp")
-    ]));
-    assert!(!on(&[fixed, switched, load, cap("out")]));
-
-    let regulated = |input: f64, ohms: f64| {
-        let regulator = r#"{ "name": "u3", "kind": "linear_regulator",
-            "pins": { "in": "vin", "out": "vp", "gnd": "gnd" },
-            "output_voltage": { "value": 4.0, "unit": "V" },
-            "line_regulation": { "value": 0.0, "unit": "1" },
-            "output_resistance": { "value": 1.0, "unit": "ohm" },
-            "dropout_voltage": { "value": 0.5, "unit": "V" },
-            "dropout_resistance": { "value": 1.0, "unit": "ohm" },
-            "current_limit": { "value": 0.05, "unit": "A" },
-            "quiescent_current": { "value": 0.0, "unit": "A" },
-            "ground_current_ratio": { "value": 0.0, "unit": "1" },
-            "ratings": { "current": null, "power": null } }"#
-            .to_string();
-        let load = resistor("load", "vp", "gnd", ohms);
-        on(&[source("v3", "vin", input), regulator, load])
-    };
-    assert!(regulated(5.0, 1000.0));
-    assert!(!regulated(5.0, 100.0));
-    assert!(!regulated(4.5, 1000.0));
 }
 
 /// An Uno's 5 V rail sits behind its USB fuse and switch, 0.28 ohm from the host's source. The

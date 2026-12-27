@@ -20,11 +20,12 @@
 //!   window, out of its near band. A pin's `rating.voltage` counts how long the line sits past
 //!   its ceiling, and a records line sits high through every transfer. An ATmega328P tells
 //!   when in each step its lines would be low, which `crate::ratings` takes off that time, so its
-//!   bus runs as records past a ceiling too, on a rail whose resistors to ground draw all the
-//!   lines push in and that nothing else pushes into. Any other rail climbs between the lows, and
-//!   could pass a ceiling itself. The rails must also hold still or step, as [`super::steady_rail`]
-//!   says, and keep the line clearly over that ceiling or clearly not over it under any of their
-//!   loads, as [`is_clear`] says. A close call stays on its edges, where each low's dip decides it.
+//!   bus runs as records past a ceiling too, in a circuit that holds nothing but the board and
+//!   what [`super::steady_rail`] lists. The resistors from the pull-ups' rail to ground must draw
+//!   all the lines push into it, since that rail otherwise climbs between the lows and could pass a
+//!   ceiling itself. And the line is clearly over that ceiling or clearly not over it under any of
+//!   the rails' loads, as [`is_clear`] says. A close call stays on its edges, where each low's dip
+//!   decides it.
 //!
 //! A line whose pull-ups go to a rail only a regulator feeds is up while the regulator is fed, and
 //! that can change in the run, with a switch or a MOSFET in the module's supply. On its edges
@@ -86,7 +87,7 @@ use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Output, Supply};
 use crate::mna::Node;
-use crate::netlist::{Chip as ChipModel, Model, NetId, Netlist, PartId};
+use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
 use crate::watch::{Signal, Watch};
 
@@ -502,20 +503,13 @@ fn bus_qualifies(
             }
         }
     }
-    let held = |&(rail, _): &(NetId, f64)| {
-        let into: f64 = (pushed.iter().filter(|(on, _)| *on == rail))
-            .map(|(_, amps)| amps)
-            .sum();
-        into <= NO_PUSH
-            || drawn(netlist, lines, actives, &nets, rail).is_some_and(|out| out >= into)
-    };
     if !close.is_empty() {
-        let rails = Rails {
-            netlist,
-            lines,
-            actives,
-            bus: nets,
-            reset: reset_line(netlist, master),
+        let rails = Rails::new(netlist, lines, actives, k, nets)?;
+        let held = |&(rail, _): &(NetId, f64)| {
+            let into: f64 = (pushed.iter().filter(|(on, _)| *on == rail))
+                .map(|(_, amps)| amps)
+                .sum();
+            into <= NO_PUSH || rails.grounded(rail) >= into
         };
         let clear = |(pulls, ceiling, vcc): &(Vec<_>, _, _)| {
             is_clear(&rails, pulls, *ceiling, *vcc) == Some(true)
@@ -530,13 +524,12 @@ fn bus_qualifies(
 /// A net a line hangs from, and the siemens to it.
 type Pull = (NetId, f64);
 
-/// Volt, more than what [`Rails::span`] leaves out, such as a regulator's line regulation, 0.24 mV
-/// on a Nano's 5 V.
+/// Volt, more than what [`Rails::span`] leaves out, such as what the chip's pins leak.
 const SLACK: f64 = 1e-3;
 
 /// Whether a released line that hangs from `pulls` is clearly over `ceiling`, which may hang
-/// from `vcc`, or clearly not over it, whatever its rails' loads do. `None` when a rail isn't
-/// steady.
+/// from `vcc`, or clearly not over it, whatever its rails' loads do. `None` for a rail
+/// that isn't among `rails`.
 ///
 /// A line is over once both numbers are rounded to 3 digits, so between equal and one unit of the
 /// last digit apart, 10 mV at 3.6 V, a few tenths of a millivolt decide it. Records can't tell those,
@@ -574,69 +567,13 @@ fn is_clear(rails: &Rails, pulls: &[Pull], ceiling: Ceiling, vcc: NetId) -> Opti
     Some(least > unit + SLACK || most < -SLACK)
 }
 
-/// The net of an ATmega328P's `RESET`, `None` while its fuses make that pin a port pin.
-fn reset_line(netlist: &Netlist, master: PartId) -> Option<NetId> {
-    let model = &netlist.part(master).model;
-    let Model::Chip(ChipModel::Atmega328p(mcu)) = model else {
-        return None;
-    };
-    let pin = model.pin_names().iter().position(|&pin| pin == "PC6")?;
-    mcu.fuses.has_reset().then_some(model.pins()[pin])
-}
-
 /// Ampere, under what any pull-up pushes and over what rounding leaves of two equal voltages.
 const NO_PUSH: f64 = 1e-9;
-
-/// Ampere the resistors from fixed rail `rail` to ground draw at its set voltage. `None` when
-/// something else than the bus's `lines` may push into the rail, so those resistors alone don't
-/// tell. What feeds it, a capacitor to ground, a chip it supplies, and a resistor to a net only
-/// chips' inputs read, push nothing.
-fn drawn(
-    netlist: &Netlist,
-    lines: &NetLines,
-    actives: &[Chip],
-    bus: &[NetId; 2],
-    rail: NetId,
-) -> Option<f64> {
-    let driven = |net| (actives.iter().flat_map(|chip| &chip.outputs)).any(|out| out.pin == net);
-    let ends = |pins: &[NetId]| pins.iter().all(|net| [rail, NetId::GROUND].contains(net));
-    let read_only = |net: NetId| {
-        let quiet = |model: &Model| match model {
-            Model::Chip(_) => true,
-            Model::Resistor(r) => r.pins.iter().all(|&end| end == net || ends(&[end])),
-            _ => false,
-        };
-        !driven(net)
-            && (netlist
-                .parts()
-                .filter(|(_, part)| part.model.pins().contains(&net)))
-            .all(|(_, part)| quiet(&part.model))
-    };
-    if driven(rail) {
-        return None;
-    }
-    let mut siemens = 0.0;
-    for (_, part) in netlist.parts() {
-        match &part.model {
-            model if !model.pins().contains(&rail) => {}
-            Model::Resistor(r) if ends(&r.pins) => siemens += 1.0 / r.resistance.fixed()?.si.get(),
-            Model::Resistor(r)
-                if (r.pins.iter())
-                    .all(|&end| end == rail || bus.contains(&end) || read_only(end)) => {}
-            Model::LinearRegulator(reg) if reg.pins[1] == rail => {}
-            Model::VoltageSource(source) if ends(&source.pins) => {}
-            Model::Capacitor(c) if ends(&c.pins) => {}
-            Model::Chip(_) => {}
-            _ => return None,
-        }
-    }
-    Some(rail_volts(netlist, lines, rail)? * siemens)
-}
 
 /// Volt, the set voltage of fixed rail `net` over ground, a steady voltage source's or a
 /// linear regulator's output, or a net such a source feeds through a board's fuse and switch.
 /// `None` for any other rail.
-pub(super) fn rail_volts(netlist: &Netlist, lines: &NetLines, net: NetId) -> Option<f64> {
+fn rail_volts(netlist: &Netlist, lines: &NetLines, net: NetId) -> Option<f64> {
     set_volts(netlist, net).or_else(|| lines.fed_volts(net))
 }
 
