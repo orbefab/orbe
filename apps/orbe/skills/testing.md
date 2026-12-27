@@ -31,7 +31,7 @@ A screen that differs from its file prints `CHANGED`, or `NEW` when none is save
 - `@led1.i > 5mA`, `@nano.D2 < 1V`, `@bz.hz > 400Hz`, `@servo.angle > 60deg` or `@motor.rpm > 3000rpm`, with `<`, `<=`, `>` or `>=`. In a shell, `orbe expect @led1.i '>' 5mA`.
 - `serial contains "text"`, in the last 64 KiB one port sent. `serial not contains "text"` holds while no port sent it. `@left.serial contains "text"` and `orbe get @left.serial` read one board.
 - `@board.wifi connected`, `network contains "sntp board"`, `network not contains "text"` and the other Wi-Fi conditions. Load `orbe skills get wifi`.
-- `no diagnostics`, no warning that nothing accepted. `warning rating.voltage @lcd.VCC`, that code on that pin, quantity or part, or a part inside it. A chip warning can come one engine step late, 10 ms by default, a floating input's 50 ms later still, so step past that first.
+- `no diagnostics`, no warning that nothing accepted. `warning rating.voltage @lcd.VCC`, that code on that pin, quantity or part, or a part inside it. A chip warning can come a step late, 10 ms by default, a floating input's 60 ms. Step past it.
 
 ## Warnings and the verdict
 
