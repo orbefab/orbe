@@ -85,6 +85,18 @@ impl Bench {
         assert_eq!(cx.broken(), None);
     }
 
+    /// One write transfer of `bytes`, from its START to its STOP.
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        let mut cx = self.cx();
+        let at = Time::from_ps(self.t_ps);
+        self.dev.start(&mut cx, at, Dir::Write);
+        for &byte in bytes {
+            self.dev.write(&mut cx, at, byte);
+        }
+        self.dev.stop(&mut cx, at);
+        assert_eq!(cx.broken(), None);
+    }
+
     fn read(&mut self, reg: u8, n: usize) -> Vec<u8> {
         let mut cx = self.cx();
         let at = Time::from_ps(self.t_ps);
@@ -462,4 +474,19 @@ fn the_inverses_reach_the_ends_of_the_range() {
             assert_eq!(compensate_humidity(t_fine, i32::from(h)), percent * 1024);
         }
     }
+}
+
+/// BST-BME280-DS001-24 §6.2.1 and Figure 9: a write of more than one register sends pairs of a
+/// register address and its data, "not auto-incremented".
+#[test]
+fn a_write_of_several_registers_takes_address_and_data_pairs() {
+    let (hum, conf, meas) = (0x01, config(4, 4), ctrl_meas(2, 5, 0));
+    let mut b = Bench::new();
+    b.write_bytes(&[0xF2, hum, 0xF5, conf, 0xF4, meas]);
+    assert_eq!((b.reg(0xF2), b.reg(0xF5), b.reg(0xF4)), (hum, conf, meas));
+
+    // One address with two data bytes: the third byte is the address of a pair with no data.
+    let mut b = Bench::new();
+    b.write_bytes(&[0xF4, meas, conf]);
+    assert_eq!((b.reg(0xF4), b.reg(0xF5)), (meas, 0x00));
 }
