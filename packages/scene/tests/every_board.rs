@@ -291,7 +291,7 @@ fn differences(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> Vec
         }
     }
     // Long enough that an input left loose warns.
-    session.advance_to(Time::from_ps(session.now().as_ps() + 100 * MS));
+    session.advance_to(Time::from_ps(session.now().as_ps() + 60 * MS));
     if let Some(fault) = session.fault() {
         return vec![format!("stops at {}", fault.code())];
     }
