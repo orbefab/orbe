@@ -130,6 +130,8 @@ pub enum Role {
     Rom,
     /// A bare-metal program as an ELF executable.
     Elf,
+    /// An SD card's first bytes.
+    Card,
     /// Bytes of the flash from this offset.
     Flash(u32),
 }
@@ -139,6 +141,7 @@ impl Role {
         match self {
             Role::Rom => "rom",
             Role::Elf => "elf",
+            Role::Card => "card",
             Role::Flash(_) => "flash",
         }
     }
@@ -147,7 +150,7 @@ impl Role {
     pub fn offset(self) -> Option<u32> {
         match self {
             Role::Flash(offset) => Some(offset),
-            Role::Rom | Role::Elf => None,
+            Role::Rom | Role::Elf | Role::Card => None,
         }
     }
 }

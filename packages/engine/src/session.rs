@@ -1783,6 +1783,7 @@ impl Session {
             let senders = self.actives.senders();
             trace.attach_link(Link::new(senders.to_vec(), self.link));
         }
+        trace.attach_cards(self.actives.cards(&self.circuit));
         let names = self.actives.displays();
         if !names.is_empty() {
             let parts = names

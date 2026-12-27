@@ -1,5 +1,6 @@
 //! Every ref the part card's `read with orbe get` line lists resolves through `resolve`, the
-//! path `orbe get` uses, and reads unless the minimal scene leaves that pin unsimulated.
+//! path `orbe get` uses, and reads unless the minimal scene leaves that pin unsimulated or
+//! wires nothing to it that sets a voltage, such as a breadboard's hole.
 
 mod common;
 
@@ -67,7 +68,8 @@ fn every_listed_ref_resolves_through_get() {
             if !reply.ok() {
                 let text = reply.text();
                 assert!(
-                    text.contains("is not simulated"),
+                    text.contains("is not simulated")
+                        || text.contains("has no voltage, because nothing on its net sets one"),
                     "{} lists {shown}, and `orbe get {instance}` refuses it: {text}",
                     card.name
                 );

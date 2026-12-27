@@ -25,7 +25,7 @@ A chip is its state. `Mcu` needs `Clone`, and a copy is a checkpoint. The engine
 | `sampling()` | Which of its samples the stop it waits at reads, bit `k` for sample `k`, so [`net.undriven`](diagnostics.md#netundriven) can say the firmware measured a pin nothing drove. It comes before `sample`. 0 by default, which reads none. |
 | `deliver(through, sent, saw)` | Hands over each USART byte whose stop bit ended at or before `through`, as a `Frame`, and each TWI phase that ended by then, as a `Phase`. |
 | `take_sent(sent)` | Hands over each record it sent at the stop `run_until` last returned with `record` set. |
-| `answered(at, miso)` | The bytes the targets answered on MISO to the one record of the stop at `at` that reads, `0xFF` where none answered. It comes before the chip runs past `at`. Does nothing by default. |
+| `answered(at, miso)` | The bytes the targets answered to a record of the stop at `at` that reads, `0xFF` where none answered, once for each such record in the order `take_sent` gave them. It comes before the chip runs past `at`. Does nothing by default. |
 | `in_flight(ahead, at)` | The records it started by `at` and has not ended, where the run ends at `at`. `ahead` is its copy run on from there. Empty by default. |
 | `radio()` | Whether it has a radio, which makes it a station on the air for its whole run. `false` by default. |
 | `tuned()` | The channel its radio listens on now, or `None` while its RF is off. `None` by default. |

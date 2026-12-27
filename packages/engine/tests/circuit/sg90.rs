@@ -6,7 +6,8 @@ use orbe_engine::name::{Name, Ref};
 use orbe_engine::{Session, Status};
 use orbe_model::Time;
 
-const MS: u64 = 1_000_000_000;
+const US: u64 = 1_000_000;
+const MS: u64 = 1_000 * US;
 const STOP: u64 = 400 * MS;
 
 fn pulse(high: f64) -> String {
@@ -275,10 +276,14 @@ fn replay_pulses(width_us: u64, count: u64) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ");
+    replay_trains(false, &events)
+}
+
+fn replay_trains(idle: bool, events: &str) -> String {
     format!(
         r#"{{ "name": "drv", "kind": "pulses_replay",
               "pins": {{ "VCC": "v5", "GND": "gnd", "OUT": "sig" }},
-              "idle": false,
+              "idle": {idle},
               "output": {{
                 "high_drop": {{ "value": 0.0, "unit": "V" }},
                 "high_resistance": {{ "value": 25.0, "unit": "ohm" }},
@@ -400,4 +405,155 @@ fn chip_pulses_on_a_weak_supply_do_not_ratchet_or_depend_on_max_step() {
             }
         }
     }
+}
+
+/// Trains of pulses, each its start and its levels with their microseconds.
+type Trains = Vec<(u64, Vec<(bool, u64)>)>;
+
+/// A train every `period_us` from 20 ms on, each a high of the next of `highs` and a low of
+/// `low_us`.
+fn trains(highs: &[u64], low_us: u64, period_us: u64) -> Trains {
+    (0..)
+        .zip(highs)
+        .map(|(k, &high)| {
+            let start = 20 * MS + k * period_us * US;
+            (start, vec![(true, high), (false, low_us)])
+        })
+        .collect()
+}
+
+/// The servo on `supply`, driven by `trains` on a line at `idle` as a chip sends them, or by the
+/// same levels as the edges of a source.
+fn open_trains(
+    supply: &str,
+    idle: bool,
+    trains: &Trains,
+    as_edges: bool,
+    stop: u64,
+    step: u64,
+) -> Session {
+    let (mut edges, mut events) = (Vec::new(), Vec::new());
+    let mut high = idle;
+    for (start, levels) in trains {
+        let mut at = *start;
+        let mut pulses = Vec::new();
+        // The line goes back to `idle` after the last level.
+        for &(level, us) in levels.iter().chain([&(idle, 0)]) {
+            if level != high {
+                let volts = if level { 5.0 } else { 0.0 };
+                edges.push(format!(
+                    r#"{{ "t_ps": {at}, "level": {{ "value": {volts}, "unit": "V" }} }}"#
+                ));
+                high = level;
+            }
+            if us > 0 {
+                pulses.push(format!(r#"{{ "level": {level}, "ps": {} }}"#, us * US));
+            }
+            at += us * US;
+        }
+        events.push(format!(
+            r#"{{ "t_ps": {start}, "pulses": [{}] }}"#,
+            pulses.join(", ")
+        ));
+    }
+    let driver = if as_edges {
+        format!(
+            r#"{{ "name": "drv", "kind": "voltage_source", "pins": {{ "p": "sig", "n": "gnd" }},
+                 "voltage": {{ "kind": "steps", "initial": {{ "value": {}, "unit": "V" }},
+                               "events": [{}] }} }}"#,
+            if idle { 5.0 } else { 0.0 },
+            edges.join(", ")
+        )
+    } else {
+        replay_trains(idle, &events.join(", "))
+    };
+    let json = format!(
+        r#"{{ "version": 1, "seed": 0,
+             "analysis": {{ "transient": {{ "stop_ps": {stop}, "max_step_ps": {step}, "grid_ps": {MS} }} }},
+             "ground": "gnd", "nets": ["gnd", "v5", "vservo", "sig"],
+             "parts": [ {supply}, {v5}, {driver}, {servo} ] }}"#,
+        v5 = r#"{ "name": "vfive", "kind": "voltage_source", "pins": { "p": "v5", "n": "gnd" },
+                  "voltage": { "value": 5.0, "unit": "V" } }"#,
+        servo = servo()
+    );
+    Session::open_json(json.as_bytes(), &Blobs::new()).unwrap_or_else(|err| {
+        panic!("the netlist did not open: {err:?}\n{json}");
+    })
+}
+
+/// Reads the shaft each millisecond with the pulses as trains and as edges, which agree.
+fn trains_turn_as_edges(name: &str, idle: bool, trains: &Trains, last_ms: u64) {
+    let supply = &stiff(5.0);
+    let stop = (last_ms + 1) * MS;
+    let mut sent = open_trains(supply, idle, trains, false, stop, MS);
+    let mut edges = open_trains(supply, idle, trains, true, stop, MS);
+    for ms in 1..=last_ms {
+        let at = Time::from_ps(ms * MS);
+        assert_eq!(sent.advance_to(at), Status::Running);
+        assert_eq!(edges.advance_to(at), Status::Running);
+        let (sent, edges) = (angle(&sent), angle(&edges));
+        assert!(
+            (sent - edges).abs() < 0.1,
+            "{name}: at {ms} ms the shaft is at {sent}, and at {edges} on edges"
+        );
+    }
+}
+
+/// A servo hears each pulse of a train when it falls, however long the low after it. So a new
+/// angle during a turn, pulses that stop during one, and a low past the servo's 22 ms idle turn
+/// the shaft as the same edges do.
+#[test]
+fn a_train_turns_the_shaft_as_its_edges_do() {
+    let turns = [2_400, 2_400, 2_400, 2_400, 600, 600, 600, 600, 600, 600];
+    let stops = [2_400; 4];
+    for (low_us, period_us) in [
+        (1, 20_000),
+        (2_000, 20_500),
+        (2_000, 23_000),
+        (17_600, 20_040),
+        (18_000, 21_000),
+        (25_000, 28_000),
+    ] {
+        let name = format!("a low of {low_us} us every {period_us} us");
+        for highs in [&turns[..], &stops] {
+            trains_turn_as_edges(&name, false, &trains(highs, low_us, period_us), 330);
+        }
+    }
+    let frames = [2_400, 600, 1_200, 2_000].map(|high| [(true, high), (false, 18_000)]);
+    let one = vec![(20 * MS, frames.concat())];
+    trains_turn_as_edges("four pulses a train", false, &one, 150);
+    let split = [(true, 600), (true, 600), (false, 300), (false, 17_000)];
+    let short = vec![(20 * MS, [&[(false, 100)][..], &split, &split].concat())];
+    trains_turn_as_edges("levels in halves", false, &short, 100);
+    let falls = vec![(20 * MS, vec![(false, 1_000), (true, 2_000), (false, 1_000)])];
+    trains_turn_as_edges("a high line that falls for 1 ms", true, &falls, 60);
+}
+
+/// The servo's supply goes away for 3 ms, at each millisecond of a 20 ms frame in turn, as when
+/// a push button lets go. The shaft still reaches the angle the pulses ask for.
+#[test]
+fn a_servo_whose_supply_comes_back_follows_the_next_train() {
+    let frames: Trains = (0..25)
+        .map(|k| {
+            let high = if k < 8 { 1_000 } else { 2_000 };
+            let levels = vec![(true, high), (false, 20_000 - high)];
+            (20 * MS + k * 20_040 * US, levels)
+        })
+        .collect();
+    let (stop, step) = (500 * MS, 10 * MS);
+    let stuck: Vec<(u64, f64)> = (180..200)
+        .filter_map(|ms| {
+            let off = ms * MS + MS / 4;
+            let supply = steps_supply(5.0, &[(off, 0.0), (off + 3 * MS, 5.0)]);
+            let mut session = open_trains(&supply, false, &frames, false, stop, step);
+            assert_eq!(session.advance_to(Time::from_ps(stop)), Status::Stopped);
+            // (2000 - 500) / 1900 of 180 degrees.
+            let last = angle(&session);
+            ((last - 142.105).abs() > 0.01).then_some((ms, last))
+        })
+        .collect();
+    assert!(
+        stuck.is_empty(),
+        "off at each ms, with the last angle: {stuck:?}"
+    );
 }

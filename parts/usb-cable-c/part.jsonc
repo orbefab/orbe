@@ -1,0 +1,44 @@
+// A USB cable from a host port to a USB-C plug. It holds the host's 5 V as the unlisted
+// usb-host-5v, wired to the plug's VBUS and GND. A scene mates it into a board's USB-C socket
+// with `"usb": { "mate": "<board>.<socket>" }` in its layout, and each plug pin joins the socket's
+// pin of the same name. The model's plug sits 14.37 mm over the table, the height of
+// a small board's USB-C socket on a breadboard: the breadboard top at 8.5, the board top
+// 4.14 above the header plastic, and the socket mouth 1.73 above the board. The cable
+// falls from there to the table.
+{
+  "format": 10, "part": "usb-cable-c", "version": "0.1.0", "title": "USB cable, USB-C plug", "license": "MIT OR Apache-2.0",
+  "summary": "USB cable with a USB-C plug, for a board with a USB-C socket. Mated into the socket, it brings a USB host's 5 V on VBUS, rated 500 mA.",
+  "tags": ["usb", "cable", "usb-c", "type-c", "power", "5v", "host"],
+  "docs": {
+    "USB 2.0 specification": "https://www.usb.org/document-library/usb-20-specification",
+    "USB Type-C Cable and Connector Specification, release 2.0": "https://www.usb.org/sites/default/files/USB%20Type-C%20Spec%20R2.0%20-%20August%202019.pdf"
+  },
+  "real": { "generic": true, "maker": null, "number": null, "datasheet": "USB Type-C Cable and Connector Specification, release 2.0" },
+  "buy": [
+    { "seller": "Adafruit", "url": "https://www.adafruit.com/product/4474", "checked": "2026-12-26" }
+  ],
+  "uses": { "usb-host-5v": "0.1.1" },
+  // Leads 1 to 7 are A1, A4, A5, A6, A7, A9 and A12. A plug goes in either way up, and this one's
+  // A row is on top.
+  "pins": { "VBUS": [2, 6], "DM": [5], "DP": [4], "CC": [3], "GND": [1, 7] },
+  "parts": {
+    "host": { "type": "usb-host-5v" }, // the host port at the cable's far end
+  },
+  // The cable's VBUS and GND wires, from the host to the plug. They are not drawn.
+  "wires": [
+    ["VBUS", "host.VBUS", { "kind": "trace" }],
+    ["GND", "host.GND", { "kind": "trace" }],
+  ],
+  // The host sits hidden inside the plug's boot.
+  "layout": {
+    "host": { "at": [-11.45, 0, 13.37] },
+  },
+  "mate": { "kind": "usb-c", "as": "plug", "at": [0, 0, 14.37], "rotate": [0, 90, 0] },
+  "not_simulated": [
+    { "what": "USB data", "pins": ["DM", "DP"], "why": "The real cable carries USB data. The simulated one brings the host's 5 V, and an ESP32-S3 whose USB pins reach its socket sees a host." },
+    { "what": "the CC contact", "pins": ["CC"], "why": "A real cable's CC contact tells the board how much current the host offers, and the simulated one joins nothing." },
+    { "what": "cable resistance", "why": "A real cable's wires drop VBUS under load, and the simulated cable gives the board the port's own voltage." },
+    { "what": "a stronger port", "why": "A real USB-C port or charger can offer 1.5 A or 3 A, and the simulated host rates the 500 mA of a USB 2.0 port." },
+    { "what": "over-current shutdown", "why": "Real ports differ past 500 mA. The simulated one holds its current limit while its 5 V sags, and others give more or switch VBUS off." },
+  ],
+}

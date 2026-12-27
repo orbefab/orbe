@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "pins": { "a": [1], "b": [2] },
+  "params": { "start": { "default": "up", "choices": { "up": { "model": null }, "down": { "sets": {} } } } },
+  "model": { "kind": "resistor", "resistance": { "value": 1, "unit": "ohm", "source": "user" }, "ratings": { "power": null } },
+}

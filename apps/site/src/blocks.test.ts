@@ -193,7 +193,7 @@ describe("the search over every Block", () => {
 
 it("says what else a Block takes, for Blocks it has and in a sentence", () => {
   const said = repoItems("blocks").existing.flatMap((id) => alsoNeeds(id) ?? []);
-  expect(said).toHaveLength(15);
+  expect(said).toHaveLength(16);
   for (const line of said) expect(line).toMatch(/^You also need (a|four) [^.]*\.$/);
   expect(alsoNeeds("nano-aa-pack")).toBe("You also need four AA cells for the holder.");
   expect(alsoNeeds("nano-button-led")).toBeNull();

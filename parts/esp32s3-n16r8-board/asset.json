@@ -1,0 +1,46 @@
+{
+  "part": "esp32s3-n16r8-board",
+  "source": {
+    "script": "model.py",
+    "sha256": "c1185946d7ca6c141418a80f01749f75145a5ddc7473e92fc8e2a800d98dead2",
+    "bytes": 1849
+  },
+  "files": {
+    "esp32s3-n16r8-board.glb": {
+      "sha256": "62c49cb4c75eac1bb58c69661f883b0835f7a435dd7dd5262bbfc73c7ce87e49",
+      "bytes": 163276
+    }
+  },
+  "box": {
+    "min": [-13.97, -28.574999, 2.54],
+    "max": [13.97, 28.574999, 4.19]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 5,
+      "primitives_out": 2
+    },
+    "composition": {
+      "children": 35,
+      "lowest_node": "pcb",
+      "z_mm": 2.54,
+      "draw_calls": 194
+    }
+  }
+}
