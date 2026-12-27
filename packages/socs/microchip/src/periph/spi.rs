@@ -137,6 +137,8 @@ pub struct HeldByte {
     pub start: u64,
     /// The oscillator cycle `SPIF` set at.
     pub end: u64,
+    /// The target on `cs` answers on `MISO`, so the host hands over what it shifted out at `end`.
+    pub reads: bool,
 }
 
 /// The bus a host told the master it may hold its pins on, and the bytes it held.
@@ -147,6 +149,8 @@ pub(crate) struct Hold {
     /// The targets shift on every clock whatever their `CS` reads, and a `CS` pin is a latch
     /// whose rise takes what they hold, as a MAX7219's `LOAD` is.
     latches: bool,
+    /// A bit for the id of each chip-select pin whose target answers on `MISO`.
+    reads: u64,
     /// The byte under way is held: the chip-select pin driven low at its start, and the
     /// oscillator cycle it started at.
     current: Option<(Option<u32>, u64)>,
@@ -163,10 +167,12 @@ pub(crate) struct Hold {
 }
 
 impl Hold {
-    /// A hold on a bus whose targets are selected by the pins with ids `cs`.
-    pub(crate) fn new(cs: &[u32]) -> Hold {
+    /// A hold on a bus whose targets are selected by the pins with ids `cs`. `reads` has a bit
+    /// for the id of each whose target answers on `MISO`.
+    pub(crate) fn new(cs: &[u32], reads: u64) -> Hold {
         Hold {
             cs: cs.to_vec(),
+            reads,
             ..Hold::default()
         }
     }
@@ -190,7 +196,7 @@ impl Hold {
         Hold {
             latches: true,
             draws,
-            ..Hold::new(latch)
+            ..Hold::new(latch, 0)
         }
     }
 
@@ -337,6 +343,24 @@ impl Spi {
     /// The oldest held byte the host has not taken.
     pub(crate) fn take_held(&mut self) -> Option<HeldByte> {
         self.hold.as_deref_mut()?.done.pop_front()
+    }
+
+    /// Whether the last held byte reads and the host has not taken it.
+    pub(crate) fn read_due(&self) -> bool {
+        (self.hold.as_deref()).is_some_and(|hold| hold.done.back().is_some_and(|byte| byte.reads))
+    }
+
+    /// What the target shifted out beside the byte that just finished, most significant bit
+    /// first.
+    pub(crate) fn answered(&mut self, byte: u8) {
+        debug_assert!(self.taken_done, "an answer for a finished byte");
+        self.rx = if self.lat_lsb {
+            byte.reverse_bits()
+        } else {
+            byte
+        };
+        // No late change of the `MISO` pad alters the byte now.
+        self.taken_n = 0;
     }
 
     /// The oscillator cycle the held byte under way started at, if one is.
@@ -917,6 +941,7 @@ impl Spi {
             cs,
             start,
             end,
+            reads: cs.is_some_and(|cs| hold.reads >> cs & 1 != 0),
         });
         hold.share(end, [0.0; 2]);
         if hold.latches {

@@ -500,6 +500,7 @@ impl Bangs {
                 bang: Some([self.pins[bus.clock].pin, self.pins[bus.data].pin]),
                 gap: (bus.gap != u64::MAX).then_some(bus.gap),
                 shown_rise: bus.shown_rise,
+                reads: false,
             });
             bus.restart();
         }

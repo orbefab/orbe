@@ -12,7 +12,9 @@
 //! before that change lands, as it takes the last bit before `CS` rises or `DC` changes. A
 //! burst no drive change ends, as on a bus whose target has its `CS` tied and whose firmware
 //! drives no pin after its last byte, ends once the bus has sat idle for [`SPI_IDLE_MS`] after
-//! its last byte, so a target takes every byte the firmware sent, at most that late. On a bus of
+//! its last byte, so a target takes every byte the firmware sent, at most that late. A byte whose
+//! target answers is a burst of its own, which ends at its `SPIF`, where the host hands the core
+//! the answer. On a bus of
 //! shift registers the last bit each held byte leaves on `MOSI` waits for the next stop, and a
 //! change of `MOSI` alone ends no burst, since no target reads it without a clock. So it lands
 //! with the latch pin's rise at the end of the burst, with no stop of its own.
@@ -67,6 +69,8 @@ pub struct SpiBurst {
     pub byte_cycles: u64,
     /// `CS` is no longer low from `end`. A burst no pin selected is never released.
     pub released: bool,
+    /// It is one byte whose target answers on `MISO`.
+    pub reads: bool,
     /// A bit-banged burst whose bits are no whole number of bytes: the count of the bits before
     /// the first whole byte, from 1 to 7, and those bits, the first most significant.
     pub lead: Option<(u8, u8)>,
@@ -225,6 +229,7 @@ impl Timeline {
                 .chain(sent)
                 .chain(i2c))
             .chain(self.idle_end())
+            .chain(self.read_end())
             .chain(self.bang_idle_end());
             match next.chain(self.refusal).min() {
                 Some(at) if at <= limit => {
@@ -435,6 +440,18 @@ impl Timeline {
         self.cpu.i2c_answered(byte);
     }
 
+    /// The target's answer to the SPI byte that reads, which the last halt ended.
+    pub fn spi_answered(&mut self, byte: u8) {
+        self.cpu.spi_answered(byte);
+    }
+
+    /// The `SPIF` of a held byte that reads, where its burst ends. A `CS` change ends the burst
+    /// of any byte before it first, so only the oldest byte counts.
+    fn read_end(&self) -> Option<u64> {
+        let first = self.spi.front().filter(|byte| byte.reads)?;
+        Some(first.end)
+    }
+
     /// See [`Cpu::mark_i2c_starts`].
     pub(crate) fn mark_i2c_starts(&mut self) {
         self.cpu.mark_i2c_starts();
@@ -446,9 +463,9 @@ impl Timeline {
     }
 
     /// See [`Cpu::hold_spi`]. A burst under way ends at the next drive change as before.
-    pub fn hold_spi(&mut self, cs: &[u32], tied: bool) {
+    pub fn hold_spi(&mut self, cs: &[u32], tied: bool, reads: u64) {
         self.tied = tied;
-        self.cpu.hold_spi(cs, tied);
+        self.cpu.hold_spi(cs, tied, reads);
     }
 
     /// See [`Cpu::hold_shift_spi`]. A byte no latch pin selects reaches the targets too, as a
@@ -544,8 +561,8 @@ impl Timeline {
                 self.refusal = Some(at);
             }
         }
-        let idle = self.idle_end() == Some(at);
-        if (moved || idle)
+        let read = self.burst.as_ref().is_some_and(|burst| burst.reads);
+        if (moved || read || self.idle_end() == Some(at))
             && let Some(mut burst) = self.burst.take()
         {
             burst.end = at;
@@ -604,6 +621,7 @@ impl Timeline {
                         end: byte.end,
                         byte_cycles: cycles,
                         released: false,
+                        reads: byte.reads,
                         lead: None,
                         bang: None,
                         gap: None,

@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use crate::active::route::{HeldLoad, LedLoad, NetLines, gauss, led_loads};
 use crate::active::{Chip, Core, Output, Supply};
+use crate::device::sd_card;
 use crate::diagnostic::{Diagnostic, FirmwareRule, ValueRule};
 use crate::mna::Node;
 use crate::name::{Name, Ref};
@@ -205,8 +206,8 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 /// `SCK` and its `MOSI` is one of those targets, a resistor, or an LED a resistor feeds from the
 /// pin to the chip's own `VCC` or `GND` with nothing else between them. So a series resistor or
 /// a divider that brings the levels down to a target on another supply keeps the records. Each
-/// target's `SCLK` is on the line of `SCK` and its `D0` on the line of `MOSI`, and none drives
-/// `MISO`. Each target's `CS` is on the line of one port pin of its own, with nothing but
+/// target's `SCLK` is on the line of `SCK` and its `D0` on the line of `MOSI`, and none but an SD
+/// card, with a `CS` a port pin drives, is on `MISO`. Each target's `CS` is on the line of one port pin of its own, with nothing but
 /// targets' `CS` pins and resistors there, or is tied: on a fixed rail, or on a line of only
 /// targets' `CS` pins and resistors. A tied target takes the bytes no pin selects, framed by its
 /// own `CS` as each record's end reads it. A `CS` with no path to a rail floats, so it is not
@@ -215,7 +216,7 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 /// held to their levels at each record's end. Any other part on those lines, such as a
 /// capacitor, a part that reads the edges or another pin of the chip, keeps the edges, and so
 /// does a line whose resistors or LED loads could break a rating at a level the records never
-/// put on it, as [`within_ratings`] says.
+/// put on it, as [`within_ratings`] says. An SD card on a bus that keeps its edges reads them.
 ///
 /// A bus of shift registers, each of which shifts on every clock whatever its `CS` reads, as a
 /// MAX7219 does, runs as records under [`shift_bus`]'s rules instead. So does a bus of them
@@ -272,6 +273,13 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
             }
         }
         let held = held_loads(netlist, &actives[k], &slots);
+        if host(&actives[k]) {
+            for output in 0..PORT_PINS.len() {
+                if framed.is_none() || output != sck {
+                    card_edges(netlist, &lines, actives, actives[k].outputs[output].pin);
+                }
+            }
+        }
         let chip = &mut actives[k];
         let Core::Mcu(super::Mcu::Atmega328p(host)) = &mut chip.core else {
             continue;
@@ -282,7 +290,7 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
                 host.mcu.hold_shift_spi(&latch, draws);
                 shift_clocks.push(chip.outputs[sck].pin);
             }
-            (None, Some((cs, tied))) => host.mcu.hold_spi(&cs, tied),
+            (None, Some((cs, tied, reads))) => host.mcu.hold_spi(&cs, tied, &reads),
             (None, None) if bangs.is_empty() => continue,
             (None, None) => {}
         }
@@ -327,6 +335,18 @@ fn keep_edges(netlist: &Netlist, chip: &mut Chip) {
     } else {
         chip.takes.spi = None;
         chip.takes.levels = None;
+    }
+}
+
+/// Has each SD card with its clock on the line of `clock`, a port pin that sends it no records,
+/// read its pins.
+fn card_edges(netlist: &Netlist, lines: &NetLines, actives: &mut [Chip], clock: NetId) {
+    for chip in actives {
+        if (chip.takes.spi).is_some_and(|bus| lines.same(bus.sclk, clock))
+            && let Some((part, card)) = sd_card::card(netlist, chip)
+        {
+            *chip = sd_card::chip(part, card, true);
+        }
     }
 }
 
@@ -672,14 +692,15 @@ pub(crate) fn runs_spi_records(core: &Core) -> bool {
     matches!(core, Core::Mcu(super::Mcu::Atmega328p(host)) if host.mcu.runs_spi_records())
 }
 
-/// The outputs of the chip selects of `actives[k]`'s SPI targets, and whether a target's `CS` is
-/// tied, when every part on its bus takes records as [`hold_spi`] says.
+/// The outputs of the chip selects of `actives[k]`'s SPI targets, whether a target's `CS` is
+/// tied, and the outputs of the chip selects of those that answer on `MISO`, when every part on
+/// its bus takes records as [`hold_spi`] says.
 fn record_bus(
     netlist: &Netlist,
     lines: &NetLines,
     actives: &[Chip],
     k: usize,
-) -> Option<(Vec<usize>, bool)> {
+) -> Option<(Vec<usize>, bool, Vec<usize>)> {
     let chip = &actives[k];
     let Core::Mcu(super::Mcu::Atmega328p(_)) = &chip.core else {
         return None;
@@ -761,13 +782,15 @@ fn record_bus(
         )
     };
     let mut cs = Vec::new();
+    let mut reads = Vec::new();
     let mut tied = false;
     for target in &targets {
         let bus = target.takes.spi?;
+        let answers = sd_card::card(netlist, target).is_some();
         if let (Some(id), Some(pins)) = (target.part, bus.pins) {
             let wired = netlist.part(id).model.pins();
             if !lines.same(wired[pins[2]], net(mosi))
-                || pins[3..].iter().any(|&d| lines.same(wired[d], net(miso)))
+                || (!answers && pins[3..].iter().any(|&d| lines.same(wired[d], net(miso))))
             {
                 return None;
             }
@@ -783,8 +806,13 @@ fn record_bus(
                 if !cs.contains(&select) {
                     cs.push(select);
                 }
+                if answers {
+                    reads.push(select);
+                }
                 vec![sck, mosi, select]
             }
+            // No pin says which byte an answering target takes.
+            None if answers => return None,
             None => {
                 // A resistor from the line to a rail holds it, and with none it floats.
                 let pulled = |(id, _): (PartId, usize)| {
@@ -808,7 +836,7 @@ fn record_bus(
             return None;
         }
     }
-    Some((cs, tied))
+    Some((cs, tied, reads))
 }
 
 /// Whether no rating on the line of `output`'s pin can break at either level the pin drives.

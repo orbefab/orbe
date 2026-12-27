@@ -84,7 +84,7 @@ fn bridge(words: &[u16]) -> Bridge {
 
 fn armed(words: &[u16]) -> Bridge {
     let mut bridge = bridge(words);
-    bridge.hold_spi(&[port_index(CS)], false);
+    bridge.hold_spi(&[port_index(CS)], false, &[]);
     bridge
 }
 
@@ -218,7 +218,7 @@ fn a_burst_is_one_record_for_each_cs_and_dc_window() {
 fn a_bus_with_a_tied_target_sends_the_bytes_no_pin_selects() {
     let words = command_then_data(0);
     let mut tied = bridge(&words);
-    tied.hold_spi(&[], true);
+    tied.hold_spi(&[], true, &[]);
     let held = run(tied, 2_000, 2_000);
     let dc_high = when(&held, DC, Drive::High);
     let cs_high = when(&held, CS, Drive::High);
@@ -237,7 +237,7 @@ fn a_bus_with_a_tied_target_sends_the_bytes_no_pin_selects() {
     assert_eq!((changes(&held, SCK), changes(&held, MOSI)), (0, 0));
 
     let mut disarmed = bridge(&words);
-    disarmed.hold_spi(&[], false);
+    disarmed.hold_spi(&[], false, &[]);
     let edges = run(disarmed, 2_000, 2_000);
     assert!(edges.records.is_empty(), "{:?}", edges.records);
     assert!(changes(&edges, SCK) > 0);
@@ -259,7 +259,7 @@ fn a_burst_no_drive_change_ends_ends_once_the_bus_is_idle() {
     let cycles = 3 * idle;
     let tied = || {
         let mut bridge = bridge(&words);
-        bridge.hold_spi(&[], true);
+        bridge.hold_spi(&[], true, &[]);
         bridge
     };
     let whole = run(tied(), cycles, cycles);
@@ -296,7 +296,7 @@ fn a_byte_that_cannot_be_a_record_on_an_armed_bus_is_refused() {
     let falling = armed(&command_then_data(CPHA));
     // `DC` is low with `CS` under the command byte, so two chip selects are low.
     let mut two = bridge(&command_then_data(0));
-    two.hold_spi(&[port_index(CS), port_index(DC)], false);
+    two.hold_spi(&[port_index(CS), port_index(DC)], false, &[]);
     for (label, mut bridge, what) in [
         ("mode 1", falling, "mode 1 or 2"),
         ("two selects", two, "two chip selects"),
