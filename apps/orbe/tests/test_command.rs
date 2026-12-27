@@ -104,29 +104,41 @@ fn an_uno_simulates_about_as_fast_as_a_nano() {
     );
 }
 
-/// A button that puts 5V on a debounce capacitor pulls 5V down for 0.1 us, which is too short for
-/// a brown-out. So the sketch runs on and lights D13 at once.
+/// A button that puts a supply pin on a debounce capacitor pulls 5V down for under 2 us, which is
+/// too short for a brown-out and for the USB port's limit. So the sketch runs on and lights D13.
 #[test]
-fn a_button_onto_a_debounce_capacitor_does_not_restart_a_nano() {
-    let dir = project("open\nstep 100ms\npress @b1\nstep 30ms\nexpect @nano.D13 high\n");
-    fs::write(
-        dir.path().join("scene.jsonc"),
-        r#"{ "format": 4,
-  "parts": {
-    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" },
-    "b1": { "type": "tactile-switch-6mm" }, "r1": { "type": "resistor-axial", "resistance": "10k" },
-    "c1": { "type": "capacitor-ceramic-disc", "capacitance": "100n" }
-  },
-  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
+fn a_button_onto_a_debounce_capacitor_does_not_restart_a_board() {
+    for (board, cable) in [("nano", "mini-b"), ("uno", "b")] {
+        for rail in ["5V", "3V3"] {
+            for farad in ["1n", "10n", "100n", "470n", "1u"] {
+                let dir = project("open\nstep 100ms\npress @b1\nstep 30ms\nexpect @b.D13 high\n");
+                fs::write(
+                    dir.path().join("scene.jsonc"),
+                    format!(
+                        r#"{{ "format": 4,
+  "parts": {{
+    "b": {{ "type": "{board}-board", "firmware": "build/button.ino.hex" }}, "usb": {{ "type": "usb-cable-{cable}" }},
+    "b1": {{ "type": "tactile-switch-6mm" }}, "r1": {{ "type": "resistor-axial", "resistance": "10k" }},
+    "c1": {{ "type": "capacitor-ceramic-disc", "capacitance": "{farad}" }}
+  }},
+  "layout": {{ "b": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "b.usb" }} }},
   "wires": [
-    ["nano.5V", "b1.a"], ["b1.b", "nano.D2"], ["nano.D2", "r1.a"], ["r1.b", "nano.GND"],
-    ["nano.D2", "c1.a"], ["c1.b", "nano.GND"]
-  ] }"#,
-    )
-    .unwrap();
-    let run = orbe(dir.path(), &["test", "-v"]);
-    let passed = run.stdout.contains("  passed @nano.D13 high");
-    assert!(passed, "{}{}", run.stdout, run.stderr);
+    ["b.{rail}", "b1.a"], ["b1.b", "b.D2"], ["b.D2", "r1.a"], ["r1.b", "b.GND"],
+    ["b.D2", "c1.a"], ["c1.b", "b.GND"]
+  ] }}"#
+                    ),
+                )
+                .unwrap();
+                let run = orbe(dir.path(), &["test", "-v"]);
+                let passed = run.stdout.contains("  passed @b.D13 high");
+                assert!(
+                    passed,
+                    "{board} {rail} {farad}: {}{}",
+                    run.stdout, run.stderr
+                );
+            }
+        }
+    }
 }
 
 /// AREF tied to a rail is a common external reference.

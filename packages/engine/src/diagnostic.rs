@@ -2582,8 +2582,8 @@ pub enum Diagnostic {
     /// true`, the warning names the load its sheet characterizes rather than a rating, and `data`
     /// includes `"characterized": true`. For a voltage source with a `current_limit` the warning
     /// says what the current means for the supply, and `data.supply` is `"at_limit"` when the
-    /// source gives all it can and its voltage falls, `"holds"` when it still holds its voltage,
-    /// and `"pushed_back"` when another supply drives the current into it.
+    /// source's voltage falls by 5% at any time over the rating, `"holds"` when it does not, and
+    /// `"pushed_back"` when another supply drives the current into it.
     ///
     /// `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample`
     /// and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the

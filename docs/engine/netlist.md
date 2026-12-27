@@ -241,6 +241,8 @@ Each leg must be positive, and its reciprocal must be finite, the same check as 
 
 `current_limit` is optional, a value in `A` greater than 0. It is the most the source gives out of `p`, as a USB port's power switch does. Under a heavier load it holds that current and its voltage falls. With `L` the limit and `sp` as in [Linear regulator](#linear-regulator), `V(p) - V(n)` is `0.5 V * sp((-i - L) / (1e-3 * L))` under the voltage above, so a short across 5 V draws about 1% more than `L`. Current into `p` has no limit. A source without the field gives any current.
 
+`limit_capacitance` is optional, a value in `F` greater than 0. It is the time a real limit takes to act, in which the source gives any current. The current past `L` charges this capacitance, and `V(p) - V(n)` falls by the charge over the capacitance until the law above holds it. So a limit takes about `C * V / (I - L)` to take a voltage `V` away at a load `I`, and the voltage comes back at the same pace once the load falls. `i`, `p` and `ratings.current` count all of the current. A source without the field limits at once.
+
 `output_capacitor` is optional, the capacitor a supply holds across its own output. It is an object with `capacitance` in `F` and `series_resistance` in `ohm`, both greater than 0, with the law of a [capacitor](#capacitor) whose `initial` is `null`. It carries what a load draws past `current_limit` for as long as its charge lasts. Its current is its own, so `i`, `p` and `ratings.current` leave it out.
 
 `p` and `n` must be on two nets. A source with both on one net is `net.short`, an error, because no solve can hold one net apart from itself.

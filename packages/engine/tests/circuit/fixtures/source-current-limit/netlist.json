@@ -12,7 +12,8 @@
   "nets": [
     "gnd",
     "bus",
-    "short"
+    "short",
+    "slow"
   ],
   "parts": [
     {
@@ -127,6 +128,75 @@
             "t_ps": 500000000,
             "level": {
               "value": 0.3,
+              "unit": "A"
+            }
+          },
+          {
+            "t_ps": 700000000,
+            "level": {
+              "value": 0.1,
+              "unit": "A"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "v3",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "slow",
+        "n": "gnd"
+      },
+      "voltage": {
+        "value": 5.0,
+        "unit": "V"
+      },
+      "current_limit": {
+        "value": 1.0,
+        "unit": "A"
+      },
+      "limit_capacitance": {
+        "value": 1.6e-05,
+        "unit": "F"
+      },
+      "ratings": {
+        "current": null
+      }
+    },
+    {
+      "name": "r3",
+      "kind": "resistor",
+      "pins": {
+        "a": "slow",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 20.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
+      "name": "i3",
+      "kind": "current_source",
+      "pins": {
+        "p": "gnd",
+        "n": "slow"
+      },
+      "current": {
+        "kind": "steps",
+        "initial": {
+          "value": 0.2,
+          "unit": "A"
+        },
+        "events": [
+          {
+            "t_ps": 500000000,
+            "level": {
+              "value": 1.1,
               "unit": "A"
             }
           },

@@ -17,6 +17,9 @@
     // A port's power switch, such as TI's TPS2041B. Section 8.3.7: in an overcurrent it "maintains a
     // constant output current and reduces the output voltage accordingly".
     "current_limit": { "value": 1, "unit": "A", "source": { "datasheet": { "doc": "TI SLVS514Q", "at": "Electrical Characteristics, IOS short-circuit output current, 0.75 A to 1.25 A, 1 A typical at 5 V and 25 C", "basis": "typical" } } },
+    // Section 8.3.7: "At the instant the overload occurs, high currents can flow for a short period of
+    // time before the current-limit circuit can react." The charge past the limit then takes the 5 V away.
+    "limit_capacitance": { "value": 0.000016, "unit": "F", "source": { "closed_form": { "note": "TI SLVS514Q, Figure 6-16, current-limit response against peak current at 5 V and 25 C, read off the plot: 88 us at 2 A, 57 us at 2.5 A, 15 us at 5 A and 11 us at 10 A. The current past the 1 A limit for that time is 60 to 100 uC. 80 uC over the 5 V it takes away is 16 uF." } } },
     "output_capacitor": {
       "capacitance": { "value": 0.00012, "unit": "F", "source": { "datasheet": { "doc": "Intel USB power design guide, August 2002", "at": "section 2.3.1, no less than 120 uF of low-ESR capacitance per USB port", "basis": "min" } } },
       "series_resistance": { "value": 0.1, "unit": "ohm", "source": { "estimate": { "note": "The guide asks for a low ESR and gives no figure, so this is a typical low-ESR tantalum capacitor's." } } },

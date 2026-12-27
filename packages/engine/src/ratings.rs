@@ -5,7 +5,7 @@ use std::sync::Arc;
 use orbe_model::{Drive, Time};
 
 use crate::active::{self, Output, Stage};
-use crate::netlist::{Average, Basis, Model, NetId, Netlist, Rating, RatingKind};
+use crate::netlist::{Average, Basis, Model, NetId, Netlist, Rating, RatingKind, Waveform};
 use crate::semiconductor::{Bjt, Mosfet, Nmos, Npn, Pmos, Pnp};
 
 use crate::chip::{
@@ -18,11 +18,12 @@ use crate::chip::{
 };
 use crate::diagnostic::{
     BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion, ReversedExcursion,
-    SupplyExcursion, VoltageExcursion, VoltageLimit, exceeds_rounded, significant,
+    SupplyExcursion, SupplyLoad, VoltageExcursion, VoltageLimit, exceeds_rounded, significant,
 };
 use crate::finite::Finite;
 use crate::name::{Name, Quantity, Ref};
 use crate::near::{Approach, Limit, Near, Reading};
+use crate::newton::Side;
 use crate::passive::DRIVE_REST_PS;
 use crate::passive::voltage_source::supply_load;
 
@@ -302,8 +303,8 @@ struct Watch {
     limit_rounded: f64,
     basis: Basis,
     characterized: bool,
-    /// The `current_limit` of a voltage source that has one.
-    source_limit: Option<f64>,
+    /// The voltage column and level of a voltage source that has a `current_limit`.
+    source: Option<(usize, Waveform)>,
     /// `Some` for a sustained rating.
     heat: Option<Heat>,
     /// Whether the last reading was over.
@@ -1208,9 +1209,13 @@ impl Ratings {
                     default,
                     early,
                 );
-                if let Model::VoltageSource(source) = &part.model {
+                if let Model::VoltageSource(source) = &part.model
+                    && source.current_limit.is_some()
+                {
+                    let v = Ref::Quantity(part.name.clone(), Quantity::V);
+                    let v = columns.index(&v).expect("a source has a voltage");
                     for watch in &mut watches[first..] {
-                        watch.source_limit = source.current_limit.as_ref().map(|a| a.si.get());
+                        watch.source = Some((v, source.voltage.clone()));
                     }
                 }
             }
@@ -2647,10 +2652,19 @@ impl Rated for Watch {
         if !over {
             return;
         }
-        let supply = match (self.source_limit, self.read) {
-            (Some(limit), Read::Column(column)) => Some(supply_load(limit, row[column].get())),
+        let supply = match (&self.source, self.read) {
+            (Some((v, level)), Read::Column(i)) => {
+                let level = Side::Before.level(level, step.at);
+                Some(supply_load(level, row[*v].get(), row[i].get()))
+            }
             _ => None,
         };
+        // A limit that takes time to act peaks before the voltage falls, and the fall is the news.
+        if let Some(excursion) = &mut self.excursion
+            && supply == Some(SupplyLoad::AtLimit)
+        {
+            excursion.supply = supply;
+        }
         match &mut self.excursion {
             None => {
                 self.excursion = Some(Excursion {
@@ -2674,7 +2688,9 @@ impl Rated for Watch {
                 excursion.peak = reading;
                 excursion.peak_at = step.at;
                 excursion.sample = sample;
-                excursion.supply = supply;
+                if excursion.supply != Some(SupplyLoad::AtLimit) {
+                    excursion.supply = supply;
+                }
             }
             Some(_) => {}
         }
@@ -3575,7 +3591,7 @@ impl Watch {
             limit_rounded: significant(limit),
             basis,
             characterized,
-            source_limit: None,
+            source: None,
             heat: match basis {
                 Basis::Peak => None,
                 Basis::Sustained { tau_ps, average } => Some(Heat {

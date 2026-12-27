@@ -842,7 +842,7 @@ def translate_shape(title, netlist):
     limits = any(p.get("current_limit") is not None for p in parts if p.get("kind") == "voltage_source")
     junctions = any(p.get("kind") in ("diode", "led", "zener") or p.get("reverse_diode") for p in parts)
     cap_esrs = any(p.get("kind") == "capacitor" and p.get("series_resistance") is not None for p in parts)
-    vs_inner = ("series_resistance", "current_limit", "output_capacitor")
+    vs_inner = ("series_resistance", "current_limit", "limit_capacitance", "output_capacitor")
     vs_rs = any(p.get("kind") == "voltage_source" and any(p.get(k) is not None for k in vs_inner) for p in parts)
     if (transistors or has_inductor(netlist) or zeners or regulators) and any(
         n.lower().startswith("x_") for n in names
@@ -909,9 +909,24 @@ def translate_shape(title, netlist):
                 if part.get("series_resistance") is not None or "kind" in part["voltage"]:
                     raise Skip("a voltage_source with current_limit has a fixed voltage and no series_resistance")
                 p_node, n_node = (node(net) for net in pin_list)
-                over = f"sp((-i(v{name})-{number(limit)})/(1e-3*{number(limit)}))"
+                amps = number(limit)
                 lines.append(f"v{name} {p_node} x_{name} dc 0")
-                lines.append(f"bx_{name} x_{name} {n_node} v = {number(part['voltage'])}-0.5*{over}")
+                if (lag := part.get("limit_capacitance")) is None:
+                    over = f"sp((-i(v{name})-{amps})/(1e-3*{amps}))"
+                    lines.append(f"bx_{name} x_{name} {n_node} v = {number(part['voltage'])}-0.5*{over}")
+                else:
+                    # x_u holds the volts the limit takes away, over ground, where ngspice rounds
+                    # them finely. The source's current fills the capacitor there beside the limit.
+                    over = f"sp((i(vx_{name}_l)-{amps})/(1e-3*{amps}))"
+                    lines.append(f"bx_{name} x_{name} {n_node} v = {number(part['voltage'])}-v(x_{name}_u)")
+                    lines.append(f"fx_{name}_u x_{name}_u 0 v{name} 1")
+                    # 1 uohm in series, under 2 uV here, or ngspice finds no step at a jump.
+                    lines.append(f"rx_{name}_u x_{name}_u x_{name}_u_c 1e-6")
+                    lines.append(f"cx_{name}_u x_{name}_u_c 0 {number(lag)}")
+                    lines.append(f"vx_{name}_l x_{name}_u x_{name}_l dc 0")
+                    lines.append(f"bx_{name}_l x_{name}_l 0 v = 0.5*{over}")
+                    mapping |= {f"v(x_{name}_{node})": None for node in ("u", "u_c", "l")}
+                    mapping |= {f"i(vx_{name}_l)": None, f"i(bx_{name}_l)": None}
                 mapping |= {f"v(x_{name})": None, f"i(bx_{name})": None}
             elif part.get("series_resistance") is not None:
                 p_node, n_node = (node(net) for net in pin_list)

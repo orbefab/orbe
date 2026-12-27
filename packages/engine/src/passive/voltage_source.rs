@@ -5,8 +5,8 @@ use serde::Deserialize;
 
 use crate::chip::{sigmoid, softplus};
 use crate::diagnostic::{Diagnostic, SupplyLoad};
-use crate::element::{Observed, OwnedCapacitor, OwnedInductor, TWO_PIN, Update};
-use crate::mna::{Probe, Stamp, Unknowns};
+use crate::element::{Observed, OwnedCapacitor, OwnedInductor, StoreEnd, TWO_PIN, Update};
+use crate::mna::{Node, Probe, Stamp, Unknowns};
 use crate::name::Quantity;
 use crate::name::{Name, Ref};
 use crate::netlist::json::waveform::{VOLT, VOLTAGE, WireWaveform, resolve_waveform};
@@ -19,6 +19,7 @@ use crate::netlist::{
 use crate::newton::{Side, current_settled};
 
 use super::Capacitor;
+use super::capacitor::stamp_capacitor;
 
 /// Voltage source, with an optional series resistance. With none, `V(p) - V(n) = voltage`.
 /// With one, `V(p) - V(n) = voltage + series_resistance * i`, where `i` enters `p` and leaves `n`.
@@ -35,6 +36,9 @@ pub struct VoltageSource {
     /// Ampere, greater than 0. The current out of `p` that the source holds under a heavier load,
     /// while its voltage falls, as a USB port's power switch does. `None` gives any current.
     pub current_limit: Option<Value>,
+    /// Farad, greater than 0. The limit takes time to act: the current past it first charges this
+    /// capacitance, and the source's voltage falls by the charge over it. `None` acts at once.
+    pub limit_capacitance: Option<Value>,
     /// The capacitor across `p` and `n` that the supply holds inside. Its current is not the
     /// source's, so no quantity or rating counts it.
     pub output_capacitor: Option<Capacitor>,
@@ -46,9 +50,24 @@ pub struct VoltageSource {
 impl VoltageSource {
     pub const PINS: [&'static str; 2] = ["p", "n"];
 
-    /// The source's own branch, after its capacitor's.
+    /// The source's own branch, after its capacitors'. It carries all of `i`.
     fn branch(&self) -> usize {
-        usize::from(self.output_capacitor.is_some())
+        usize::from(self.output_capacitor.is_some()) + usize::from(self.limit_capacitance.is_some())
+    }
+
+    /// The branch whose current the limit holds, beside `limit_capacitance` if there is one.
+    fn limit_branch(&self) -> usize {
+        self.branch() + usize::from(self.limit_capacitance.is_some())
+    }
+
+    /// `limit_capacitance`, from `p` to the node between the source and its limit.
+    fn lag(&self) -> Option<OwnedCapacitor> {
+        let k = usize::from(self.output_capacitor.is_some());
+        (self.limit_capacitance.as_ref()).map(|farad| OwnedCapacitor {
+            k,
+            ends: [StoreEnd::Net(self.pins[0]), StoreEnd::Internal(k)],
+            farad: farad.si.get(),
+        })
     }
 
     /// How far `V(p) - V(n)` sits over `voltage` at `i` into `p`, and its slope in ohm.
@@ -68,18 +87,20 @@ impl VoltageSource {
     }
 }
 
-/// What the current `i` into `p` does to a source with `limit`. Three knees under the limit its
-/// voltage has fallen by 0.5% of 5 V, and from there it falls fast.
-pub(crate) fn supply_load(limit: f64, i: f64) -> SupplyLoad {
+/// What the current `i` into `p` does to a source that is to hold `level` and holds `v`.
+pub(crate) fn supply_load(level: f64, v: f64, i: f64) -> SupplyLoad {
     if i > 0.0 {
         SupplyLoad::PushedBack
-    } else if -i < limit * (1.0 - 3.0 * LIMIT_KNEE) {
+    } else if v > level * (1.0 - SUPPLY_SAG) {
         SupplyLoad::Holds
     } else {
         SupplyLoad::AtLimit
     }
 }
 
+/// How far a supply's voltage falls before it is too low, as a share of it: USB 2.0, Table 7-7,
+/// lets a high-power port's 5 V fall to 4.75 V.
+const SUPPLY_SAG: f64 = 0.05;
 /// The current limit's knee, as a share of the limit.
 const LIMIT_KNEE: f64 = 1e-3;
 /// Volt. The source's voltage falls by this for each further limit's worth of current, so a short
@@ -98,6 +119,8 @@ pub(crate) struct WireVoltageSource {
     /// Absent on a source that gives any current.
     #[serde(default)]
     current_limit: Option<WireValue>,
+    #[serde(default)]
+    limit_capacitance: Option<WireValue>,
     #[serde(default)]
     output_capacitor: Option<WireOutputCapacitor>,
     /// Optional, so a source written before sources had ratings keeps its meaning.
@@ -136,6 +159,7 @@ pub(crate) fn resolve_voltage_source(
         voltage,
         series_resistance,
         current_limit,
+        limit_capacitance,
         output_capacitor,
         ratings,
         ..
@@ -161,6 +185,7 @@ pub(crate) fn resolve_voltage_source(
         |field: &'static str, unit, value| resolve_limit(part_ref, field, unit, value, out);
     let series_resistance = positive("series_resistance", "ohm", series_resistance);
     let current_limit = positive("current_limit", "A", current_limit);
+    let limit_capacitance = positive("limit_capacitance", "F", limit_capacitance);
     let (farad, esr) = output_capacitor.map_or((None, None), |capacitor| {
         (
             Some(capacitor.capacitance),
@@ -179,6 +204,7 @@ pub(crate) fn resolve_voltage_source(
         voltage: voltage?,
         series_resistance: series_resistance?,
         current_limit: current_limit?,
+        limit_capacitance: limit_capacitance?,
         output_capacitor: farad?.map(|capacitance| Capacitor {
             pins,
             capacitance,
@@ -197,12 +223,14 @@ impl Kind for VoltageSource {
     fn unknowns(&self) -> Unknowns {
         Unknowns {
             internal_nodes: self.branch(),
-            branches: 1 + self.branch(),
+            branches: 1 + self.limit_branch(),
             ..Unknowns::default()
         }
     }
     fn charges(&self) -> Vec<OwnedCapacitor> {
-        (self.output_capacitor.as_ref()).map_or_else(Vec::new, Kind::charges)
+        let mut charges = (self.output_capacitor.as_ref()).map_or_else(Vec::new, Kind::charges);
+        charges.extend(self.lag());
+        charges
     }
     fn inductors(&self) -> Vec<OwnedInductor> {
         Vec::new()
@@ -213,22 +241,28 @@ impl Kind for VoltageSource {
             capacitor.stamp(stamp);
         }
         let volts = stamp.conditions.level(&self.voltage);
-        let branch = self.branch();
+        let volts = volts * stamp.conditions.source_scale;
+        let [p, n] = self.pins.map(Node::from);
+        let branch = self.limit_branch();
+        // The limit runs from `p` to the source's own node, or to `n` when it acts at once.
+        let (from, volts) = match self.lag() {
+            None => (n, volts),
+            Some(lag) => {
+                let source = stamp.internal(lag.k);
+                stamp_capacitor(stamp, lag.k, lag.ends, lag.farad, None);
+                stamp.branch_current(source, n, self.branch());
+                stamp.branch_row(source, n, self.branch(), 0.0, 1.0, volts);
+                (source, 0.0)
+            }
+        };
         // A straight line has no use for the last current, which a linear circuit may lack.
         let i = match self.current_limit {
             None => 0.0,
             Some(_) => stamp.prior().branch(branch),
         };
         let (rise, ohm) = self.rise(i);
-        stamp.branch_current(self.pins[0], self.pins[1], branch);
-        stamp.branch_row(
-            self.pins[0],
-            self.pins[1],
-            branch,
-            -ohm,
-            1.0,
-            volts * stamp.conditions.source_scale + (rise - ohm * i),
-        );
+        stamp.branch_current(p, from, branch);
+        stamp.branch_row(p, from, branch, -ohm, 1.0, volts + (rise - ohm * i));
     }
     fn reads_iterate(&self) -> bool {
         self.current_limit.is_some()
@@ -246,7 +280,7 @@ impl Kind for VoltageSource {
         _prior: &[f64],
         _next: &[f64],
     ) -> bool {
-        let [old, new] = [before, after].map(|probe| probe.branch(self.branch()));
+        let [old, new] = [before, after].map(|probe| probe.branch(self.limit_branch()));
         // Under the limit the law is a straight line, so the stamp stands however far the current
         // moved.
         let ((was, slope), (now, ohm)) = (self.rise(old), self.rise(new));
