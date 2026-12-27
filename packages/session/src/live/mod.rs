@@ -1191,6 +1191,9 @@ impl Open {
             EngineDiagnostic::RatingVoltage(excursion) if d.operating_supply() => {
                 excursion.high.map(crate::reply::operating_supply_margin)
             }
+            EngineDiagnostic::RatingVoltage(_) if d.pulled_up() => {
+                Some(crate::reply::pulled_up_margin())
+            }
             _ => None,
         });
         if !by_design && let Some(margin) = margin {

@@ -1076,6 +1076,16 @@ pub(crate) fn operating_supply_margin(max: f64) -> Value {
     })
 }
 
+/// The margin text for a module's own supply, or a pin that follows it, that only pull-ups lift
+/// past its maximum.
+pub(crate) fn pulled_up_margin() -> Value {
+    json!({
+        "fix": "Turn off the pull-ups to the higher voltage, or move them to the module's own supply.",
+        "odds": NO_ODDS,
+        "first_sign": "A module that stops answering after it slept, or a screen that stays dark or shows stray dots.",
+    })
+}
+
 /// The fix as a line says it, with its size when the card gives one, such as
 /// `(small) Buffer DIN through ahct125-dip14.`
 pub fn fix_text(margin: &Value) -> String {

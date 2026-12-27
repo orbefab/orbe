@@ -6161,7 +6161,7 @@ fn outside_window(
     }
     if let (VoltageLimit::PulledUp, Some(high)) = (limit, high) {
         return format!(
-            "{pin} reaches {} V over the chip's ground, above its {} V rating{}, because pull-up resistors to a higher voltage lift the module's own supply, and turning them off or moving them to that supply avoids it",
+            "{pin} reaches {} V over the chip's ground, above its {} V rating{}, because pull-up resistors to a higher voltage lift the module's own supply",
             significant_text(*peak),
             significant_text(*high),
             for_time(time, *over_ps)
