@@ -210,3 +210,104 @@ fn an_rc_sag_cut_at_another_time_warns_the_same_time_after_it() {
     assert_eq!(early[0].1, 0);
     assert_eq!(early[1].0, "\"rating.supply_low\" \"#amp.pin.vcc\"");
 }
+
+/// A 5 V rail behind 1 ohm, with `farad` on it, that `ohm` loads from 1 ms for `load_ps`.
+fn loaded(farad: f64, ohm: f64, load_ps: u64, rail: serde_json::Value) -> serde_json::Value {
+    let mut parts = serde_json::json!([
+        {
+            "name": "v5", "kind": "voltage_source", "pins": { "p": "five", "n": "gnd" },
+            "voltage": val(5.0, "V"),
+        },
+        rail,
+        {
+            "name": "cv", "kind": "capacitor", "pins": { "a": "vcc", "b": "gnd" },
+            "capacitance": val(farad, "F"), "initial": null,
+        },
+        {
+            "name": "load", "kind": "switch", "pins": { "a": "vcc", "b": "l" },
+            "on_resistance": val(0.05, "ohm"), "off_resistance": val(1e9, "ohm"),
+            "initial": "open", "bounce": null,
+            "events": [
+                { "t_ps": MS, "state": "closed" }, { "t_ps": MS + load_ps, "state": "open" },
+            ],
+        },
+        {
+            "name": "rl", "kind": "resistor", "pins": { "a": "l", "b": "gnd" },
+            "resistance": val(ohm, "ohm"), "ratings": { "power": null },
+        },
+    ]);
+    // The clock on a net of its own would restart the run and shorten its steps.
+    let mut found = netlist(&["five", "l"], parts.take());
+    found["parts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|part| !["ck", "rck", "cck"].contains(&part["name"].as_str().unwrap()));
+    found["nets"] = serde_json::json!(["gnd", "vcc", "in", "out", "five", "l"]);
+    found
+}
+
+/// Each number a warning gives as a level: a low supply's voltage, or a sustained rating's peak
+/// and the value beside it.
+fn levels(mut netlist: serde_json::Value, max_step_ps: u64) -> Vec<(String, f64)> {
+    netlist["analysis"]["transient"]["max_step_ps"] = max_step_ps.into();
+    let results = orbe_engine::run(
+        netlist.to_string().as_bytes(),
+        Timestamp::from_unix_seconds(0),
+    )
+    .results;
+    let mut found = Vec::new();
+    for diagnostic in results.diagnostics() {
+        let (name, values) = match diagnostic {
+            Diagnostic::RatingSupplyLow(low) => (&low.pin, vec![low.voltage]),
+            Diagnostic::RatingPower(power) => (&power.quantity, vec![power.peak, power.sample]),
+            // The capacitor's charge as the supply comes on, which is not a level.
+            Diagnostic::CapacitorPowerOnSurge { .. } => continue,
+            other => panic!("an unexpected {other:?}"),
+        };
+        found.extend(values.into_iter().map(|value| (name.to_string(), value)));
+    }
+    found
+}
+
+/// The voltage a low supply held, the peak of a sustained rating's average and the value beside it
+/// are the circuit's, wherever the steps land. A run at its own steps gives what one at steps 1/200
+/// as long gives.
+#[test]
+fn a_warning_s_levels_do_not_depend_on_the_steps() {
+    let feed = |watts: serde_json::Value, ohm: f64| {
+        serde_json::json!({
+            "name": "rs", "kind": "resistor", "pins": { "a": "five", "b": "vcc" },
+            "resistance": val(ohm, "ohm"), "ratings": { "power": watts },
+        })
+    };
+    let none = || serde_json::Value::Null;
+    let cases = [
+        // A dip of a few microseconds, one shorter than the 1 us a level has to hold, and a fade.
+        ("a dip", loaded(1e-6, 0.7, 2_000_000, feed(none(), 1.0)), 1),
+        (
+            "a short dip",
+            loaded(1e-7, 0.7, 700_000, feed(none(), 1.0)),
+            1,
+        ),
+        ("a fade", loaded(1e-4, 0.7, 4 * MS, feed(none(), 30.0)), 1),
+        // The feed's own heat while it charges the rail again, a pulse that dies away.
+        (
+            "a pulse",
+            loaded(1e-4, 0.7, MS / 10, feed(val(0.004, "W"), 20.0)),
+            3,
+        ),
+    ];
+    for (what, netlist, count) in cases {
+        let own = levels(netlist.clone(), MS);
+        let fine = levels(netlist, 30_000);
+        assert_eq!(own.len(), count, "{what}: {own:?}");
+        assert_eq!(fine.len(), count, "{what}: {fine:?}");
+        for ((name, own), (fine_name, fine)) in own.iter().zip(&fine) {
+            assert_eq!(name, fine_name);
+            assert!(
+                (own / fine - 1.0).abs() <= 1e-3,
+                "{what}: {name} reads {own} at its own steps and {fine} at fine ones"
+            );
+        }
+    }
+}

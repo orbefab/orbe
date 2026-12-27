@@ -40,10 +40,9 @@ const COMMON = `
 uniform float uHigh;
 /** Pixels of the picture in one CSS px. */
 uniform float uDense;
-/** CSS px in a millimetre at a point the camera sees. The top view draws with no perspective. */
-bool deep() { return projectionMatrix[2][3] != 0.0; }
-float pxPerMm(vec3 at) { return projectionMatrix[1][1] * uHigh * 0.5 / uDense / (deep() ? max(-at.z, 1.0) : 1.0); }
-vec3 eyeFrom(vec3 at) { return deep() ? normalize(-at) : vec3(0.0, 0.0, 1.0); }
+/** CSS px in a millimetre at a point the camera sees. */
+float pxPerMm(vec3 at) { return projectionMatrix[1][1] * uHigh * 0.5 / uDense / max(-at.z, 1.0); }
+vec3 eyeFrom(vec3 at) { return normalize(-at); }
 /** Where \`at\` lands, with the depth of a point \`nearer\` mm closer to the eye. So a line that
  * lies this far under a surface still shows, and one further behind does not. */
 vec4 placed(vec3 at, float nearer) {

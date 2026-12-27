@@ -166,7 +166,7 @@ impl Scene {
             })
             .collect();
         if boxes.is_empty() {
-            boxes = drawn.framed();
+            boxes = drawn.framed_whole();
         }
         let width = shot.width;
         let ruled = shot.side == Side::Above && !shot.columns.is_empty() && !shot.rows.is_empty();

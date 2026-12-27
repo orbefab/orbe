@@ -91,6 +91,8 @@ adc          packages/scene/tests/fixtures/esp32s3-stock-adc
              app 287424 84c8ef3a47e9aa81d3f06c255417c187960c6fa6de7103336c817a557d96b934
 button       packages/scene/tests/fixtures/esp32s3-stock-button
              app 278048 7c3c80627cd25d2fbeac49443bbeb381b657a5a1c79af65e793c8b7d6380c0ee
+sonar        packages/scene/tests/fixtures/esp32s3-stock-sonar
+             app 302304 2f4780da24ec4b7ee46cea6c9e604868d8a9a0978ae0e9d29f989f890dc15941
 rgb          packages/scene/tests/fixtures/esp32s3-stock-rgb
              app 298416 d22888507a5cd7c537154cb96e5a588a2079720da32847540941413ab0514fb3
 servo        packages/scene/tests/fixtures/esp32s3-stock-servo

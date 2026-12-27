@@ -481,6 +481,7 @@ mod tests {
                 rest: b,
                 posed: b,
                 top: Some(top),
+                cable: false,
             }),
             wire: None,
             casts: true,
@@ -544,6 +545,17 @@ mod tests {
         let want = camera::frame(View::Iso, &alone.framed(), 400, 300);
         assert_eq!(cam.eye.x, want.eye.x);
         assert_eq!(cam.eye.z, want.eye.z);
+    }
+
+    #[test]
+    fn a_usb_cable_may_run_out_of_the_picture() {
+        let mut drawn = boxed();
+        let whole = drawn.framed_whole();
+        for of in drawn.meshes[1..].iter_mut().filter_map(|m| m.of.as_mut()) {
+            of.cable = true;
+        }
+        assert_eq!(drawn.framed().len(), 1);
+        assert_eq!(drawn.framed_whole().len(), whole.len());
     }
 
     #[test]
