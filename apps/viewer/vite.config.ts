@@ -55,9 +55,10 @@ const parts: Plugin = {
   },
 };
 
+const page = (name: string) => resolve(import.meta.dirname, `${name}.html`);
 export default defineConfig({
   base: "./",
+  define: { __ORBE_SITE_INSTALL__: "true" },
   plugins: [react(), tailwindcss(), parts],
-  // One bundle, embedded whole in orbe, so splitting it buys nothing.
-  build: { chunkSizeWarningLimit: 1500 },
+  build: { chunkSizeWarningLimit: 1500, rollupOptions: { input: ["index", "viewer", "block", "embed", "host"].map(page) } },
 });

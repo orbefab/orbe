@@ -1,0 +1,7 @@
+body { margin: 0; background: #fffdf8; color: #23201a; font: 18px/1.6 Georgia, serif; }
+main { max-width: 760px; margin: 0 auto; padding: 24px 16px 80px; }
+h1 { font-size: 34px; line-height: 1.15; }
+figure { margin: 28px 0; }
+figcaption { font: 600 14px/1.4 system-ui, sans-serif; color: #6d6659; margin-bottom: 6px; }
+iframe { display: block; max-width: 100%; border: 0; border-radius: 10px; }
+.fill { height: 60vh; }

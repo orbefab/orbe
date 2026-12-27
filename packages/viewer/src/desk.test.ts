@@ -100,7 +100,7 @@ test("a saved desk comes back whole, the selected part too, and anything else fa
     part: "closed",
     serial: "closed",
     first: "inputs",
-    count: 8,
+    count: 7,
   });
 });
 

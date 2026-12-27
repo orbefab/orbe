@@ -1,0 +1,24 @@
+// The building steps' order and words. orbe adds the holes, the colours and the parts list.
+{
+  "title": "Build the marble game",
+  "text": "Tilt the board, and a marble rolls over a small screen of lights. 9 steps, no soldering.",
+  "call": {
+    "bb": { "name": "Breadboard with 400 holes" },
+    "nano": { "name": "Nano" },
+    "usb": { "name": "USB cable for the Nano" },
+    "imu": { "name": "GY-521 tilt sensor", "short": "sensor" },
+    "matrix": { "name": "8 x 8 light matrix with a MAX7219", "short": "matrix" },
+  },
+  "steps": [
+    { "add": ["nano"], "title": "The Nano", "text": "Pins in {nano}. Press on both ends until it sits flat.", "look": "Its USB socket points {nano:faces}." },
+    { "add": ["imu"], "title": "The tilt sensor", "text": "Pins in {imu}. It hangs over the back edge.", "look": "Read the names printed beside its pins." },
+    { "add": ["w1", "w2"], "title": "Power for the sensor" },
+    { "add": ["w4", "w3"], "title": "Data for the sensor" },
+    { "add": ["matrix"], "title": "The light matrix", "text": "Lay it in front of the board, lights up, with its five pins to the left." },
+    { "add": ["w5", "w6"], "title": "Power for the matrix", "look": "Check these two twice before you plug anything in." },
+    { "add": ["w7", "w8", "w9"], "title": "Data for the matrix", "look": "The names are printed next to the five pins." },
+    { "add": ["usb"], "title": "USB goes in last", "text": "Push the plug straight into the Nano, and the other end into your computer." },
+    { "program": "nano", "title": "Put the program on it" },
+  ],
+  "end": { "title": "Tilt it, and the marble rolls", "text": "Drag the board to tilt it. The marble runs to the lower side.", "look": "Roll it into the blinking hole, and the next one opens." },
+}

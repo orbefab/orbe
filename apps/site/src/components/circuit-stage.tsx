@@ -1,20 +1,44 @@
 import { cn } from "@orbe/brand/classes";
 import { Ring } from "@orbe/brand/mark";
-import { type ReactNode, useState } from "react";
+import { buildTab, type Tab, type View, ViewTabs } from "@orbe/viewer/views";
+import { useWays } from "@orbe/viewer/way";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { SourceFile } from "../circuit";
 import { CopyButton } from "./copy-button";
 
 const FOCUS_LIGHT = "outline-offset-3 focus-visible:outline-3 focus-visible:outline-screen-foreground";
 
-const VIEWS = [
-  ["preview", "Circuit"],
-  ["code", "Code"],
-] as const;
+const CODE = { id: "code", label: "Code" } as const;
+
+/** What the live view inside the window needs to share the window's one row. */
+export interface Shown {
+  readonly view: View;
+  readonly onView: (view: View) => void;
+  readonly onTabs: (tabs: readonly Tab<View>[]) => void;
+}
 
 /** orbe's window: the live circuit, with its sketch, scene and test one tap away. The files are in
  * the page's HTML, and with no script they show under the picture. */
-export function CircuitStage({ sources, children }: { sources: readonly SourceFile[]; children: ReactNode }) {
-  const [view, setView] = useState<"preview" | "code">("preview");
+export function CircuitStage({ sources, steps = false, tries = false, children }: { sources: readonly SourceFile[]; /** The Block has building steps. */ steps?: boolean; /** It has something a hand can work. */ tries?: boolean; children: (shown: Shown) => ReactNode }) {
+  const { views, opens } = useWays();
+  const together = views === "together";
+  const [asked, setView] = useState<View | "code">(tries ? opens : "look");
+  // One view for both has the tab of the first.
+  const view = together && asked === "try" ? "look" : asked;
+  // The row stands whole from the start. The live view then says how far the person is with the steps.
+  const [tabs, setTabs] = useState<readonly Tab<View>[]>(() => [
+    { id: "look", label: together ? "Circuit" : "Look" },
+    ...(steps ? [buildTab({ steps: "ready", step: 0, of: 0, done: false, open: false })] : []),
+    ...(tries && !together ? [{ id: "try", label: "Try" } as const] : []),
+  ]);
+  // A frame on another page sends a person here to build.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("view") === "build") setView("build");
+  }, []);
+  // The live view stays as it was under the code.
+  const last = useRef<View>("look");
+  if (view !== "code") last.current = view;
+  const code = view === "code";
   const [path, setPath] = useState(sources[0]?.path ?? "");
   return (
     <div
@@ -23,29 +47,15 @@ export function CircuitStage({ sources, children }: { sources: readonly SourceFi
     >
       <div className="flex flex-none flex-wrap items-center gap-2 whitespace-nowrap py-2.5 pr-2.5 pl-[18px] font-semibold text-[14.5px] max-[359px]:gap-1.5 max-[359px]:pl-3 lg:py-3.5 lg:pr-3.5 lg:pl-5">
         <Ring className="size-[23px] flex-none" />
-        Live in orbe
-        <div aria-label="View" className="ml-auto flex rounded-full bg-[#1f2229] p-1" data-js role="group">
-          {VIEWS.map(([name, label]) => (
-            <button
-              aria-pressed={view === name}
-              className={cn(
-                "cursor-pointer rounded-full px-[13px] pt-[5px] pb-1.5 text-screen-muted hover:text-screen-foreground aria-pressed:bg-screen-lift aria-pressed:text-screen-foreground",
-                FOCUS_LIGHT,
-              )}
-              data-testid={`view-${name}`}
-              key={name}
-              onClick={() => setView(name)}
-              type="button"
-            >
-              {label}
-            </button>
-          ))}
+        <span className={cn(tabs.length > 1 && "max-sm:sr-only")}>Live in orbe</span>
+        <div className="ml-auto" data-js>
+          <ViewTabs<View | "code"> pick={setView} tabs={[...tabs, CODE]} view={view} />
         </div>
       </div>
-      <div className={cn("min-h-0 flex-1", view !== "preview" && "hidden")} data-testid="view-preview-panel">
-        {children}
+      <div className={cn("min-h-0 flex-1", code && "hidden")} data-testid="view-preview-panel">
+        {children({ view: view === "code" ? last.current : view, onView: setView, onTabs: setTabs })}
       </div>
-      <div className={cn("flex min-h-0 flex-1 flex-col", view !== "code" && "hidden")} data-nojs data-testid="view-code-panel">
+      <div className={cn("flex min-h-0 flex-1 flex-col", !code && "hidden")} data-nojs data-testid="view-code-panel">
         <nav aria-label="Files" className="flex flex-none gap-0.5 overflow-x-auto border-screen-border border-b px-2.5 pb-2" data-js>
           {sources.map((source) => (
             <button

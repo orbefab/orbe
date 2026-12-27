@@ -162,13 +162,16 @@ export function BlockPage({ block }: { block: BlockView }) {
 
       <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-4 lg:mt-6 lg:grid-cols-[minmax(0,1fr)_464px] lg:gap-5">
         <CircuitStage sources={circuit.sources}>
-          <LiveCircuit
-            alt={record.description ?? record.title}
-            name={record.name}
-            picture={block.picture}
-            registry={at.registry}
-            wasm={at.wasm}
-          />
+          {(shown) => (
+            <LiveCircuit
+              alt={record.description ?? record.title}
+              name={record.name}
+              picture={block.picture}
+              registry={at.registry}
+              shown={shown}
+              wasm={at.wasm}
+            />
+          )}
         </CircuitStage>
         <MakeItYours ideas={block.ideas} name={record.name} />
       </div>

@@ -23,7 +23,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { type Box, union } from "./camera-frame";
 import type { OrbitControlsImpl } from "./camera-rig";
 import { type Control, controlAt, controlsOf } from "./controls";
-import { DialPacer, shownParam } from "./dial";
+import { DialPacer, knobText, shownParam } from "./dial";
 import { CLICK_PX, tiltBy, turnBy } from "./drag";
 import { type DrawnScene, disposeDrawn, drawScene, fromGltf, hitOn, showPrinted, type Tag, tagOf } from "./draw";
 import { bloomsOf, litOnly } from "./glow";
@@ -333,7 +333,9 @@ export function SceneView({
   used,
   room,
   handle,
+  whole,
   trying,
+  pageFinger = false,
   resting = false,
 }: {
   scene: SceneMessage;
@@ -341,8 +343,12 @@ export function SceneView({
   room: Room;
   /** The tilt sensor is what a hand takes the build by. */
   handle: boolean;
-  /** A person tries the build: a drag anywhere on it takes it off the bench. */
+  /** A drag anywhere on the build takes it off the bench. */
+  whole: boolean;
+  /** A person tries the build, so its parts neither say their names nor are picked. */
   trying: boolean;
+  /** One finger scrolls the page the view is in, so it does not take the build. */
+  pageFinger?: boolean;
   frame: RefObject<FrameMessage | null>;
   /** Brightest LED current since the previous drawn frame, one entry per channel. */
   ledPeak: RefObject<number[]>;
@@ -668,7 +674,7 @@ export function SceneView({
     };
     const say = (values: readonly number[], at: PointerEvent) => {
       const each = moves.map(({ param }, k) => {
-        const value = shownParam(param, values[k] as number);
+        const value = control.kind === "dial" ? knobText(param, values[k] as number) : shownParam(param, values[k] as number);
         const axis = param.ref.slice(control.ref.length + 1).split(".");
         return control.kind === "stick" && axis.length > 1 ? `${axis[0]} ${value}` : value;
       });
@@ -813,7 +819,7 @@ export function SceneView({
       if (to === null) return;
       grace.run(() => room.moveBlock(to.add(off)));
       const { distance } = room.get();
-      hover.set({ ref, why: undefined, error: undefined, control: ref, name: "Block", value: distance === null ? "nothing in front" : `${(distance / 10).toFixed(1)} cm`, finger, x: native.clientX, y: native.clientY });
+      hover.set({ ref, why: undefined, error: undefined, control: ref, name: "Block", value: distance === null ? "not in front" : `${(distance / 10).toFixed(1)} cm`, finger, x: native.clientX, y: native.clientY });
     };
     for (const kind of PRESS_ENDS) canvas.addEventListener(kind, follow);
     const giveBack = stillCamera(finger);
@@ -921,7 +927,7 @@ export function SceneView({
       if (finger && hand.gesture !== null) claim.current = true;
       return;
     }
-    if (control?.kind === "lean" || (trying && room.tilts !== null && instance?.tag.instance?.pressable !== true)) {
+    if (control?.kind === "lean" || (whole && !(finger && pageFinger) && room.tilts !== null && instance?.tag.instance?.pressable !== true)) {
       takeBuild(event, trying ? undefined : picked());
       if (finger && hand.gesture !== null) claim.current = true;
       return;
@@ -972,7 +978,7 @@ export function SceneView({
     const found = nearest(hit.object, () => true);
     const control = probing ? undefined : controlAt(controls, hit.object);
     const presses = !probing && nearest(hit.object, (tag) => tag.instance !== undefined)?.tag.instance?.pressable === true;
-    const leans = !probing && !presses && (control?.kind === "lean" || (control === undefined && trying && room.tilts !== null));
+    const leans = !probing && !presses && (control?.kind === "lean" || (control === undefined && whole && room.tilts !== null));
     canvas.style.cursor = probing ? "crosshair" : leans || control?.kind === "dial" || control?.kind === "stick" ? GRAB : control !== undefined || presses ? POINT : "";
     if (found === undefined) {
       hover.set(null);

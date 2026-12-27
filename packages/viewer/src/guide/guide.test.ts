@@ -3,7 +3,7 @@
 import { Group, Mesh, Vector3 } from "three";
 import { expect, test } from "vitest";
 import type { SceneMessage } from "../protocol";
-import { type Guide, guideFits, keepStep, keptStep, marksOf } from "./guide";
+import { builtAlready, builtBefore, goOnAt, type Guide, guideFits, keepStep, keptStep, leftOver, marksOf } from "./guide";
 import { LooseWire, schedule, wireMove } from "./motion";
 import { layout } from "./tags";
 
@@ -70,4 +70,24 @@ test("the step a person left at is kept, and one the guide no longer has is not"
   keepStep(guide, 2);
   expect(keptStep(guide)).toBe(2);
   expect(keptStep({ ...guide, steps: guide.steps.slice(0, 1) })).toBe(0);
+});
+
+test("a guide that leaves out a part or a wire of the scene does not fit it", () => {
+  const more = { ...scene, built: { ...scene.built, instances: [...scene.built.instances, { path: "btn1" }] } } as unknown as SceneMessage;
+  expect(guideFits(more, guide)).toBe(false);
+  expect(guideFits(scene, { ...guide, steps: guide.steps.slice(0, 1) })).toBe(false);
+});
+
+test("steps for a changed circuit go on with what stands on the desk", () => {
+  const [board, power] = guide.steps as [Guide["steps"][number], Guide["steps"][number]];
+  const button = { title: "The button", parts: ["btn1"], wires: [] };
+  const last = { title: "The end", parts: ["led"], wires: [] };
+  const old = { ...guide, steps: [board, power, last] };
+  const next = { ...guide, steps: [board, button, power, last] };
+  // On step 3, the board and its power are built and the lamp is not.
+  const has = builtBefore(old, 3);
+  expect(goOnAt(next, has)).toBe(2);
+  expect(next.steps.map((step) => builtAlready(step, has))).toEqual([true, false, true, false]);
+  expect(leftOver(old, next, has)).toEqual([]);
+  expect(leftOver(old, { ...guide, steps: [board, button, last] }, has)).toEqual(["the red wire from a1 to screen VCC"]);
 });

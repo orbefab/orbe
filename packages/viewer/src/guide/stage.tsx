@@ -23,6 +23,8 @@ export interface Play {
   playing: boolean;
   /** How long the step is, in seconds. The stage says so once it has worked it out. */
   long: number;
+  /** It shows its end at once, as a step a person comes back to does. */
+  still: boolean;
 }
 
 /** How far a piece that is not there yet stands, in mm, and how long it takes to go or come. */
@@ -346,7 +348,7 @@ export function GuideStage({
       const { moves, landed } = schedule(makers);
       own.current = { step, moves, landed, marks: current === undefined ? [] : marksOf(scene, current), names: new Set(moves.map(({ piece }) => piece)) };
       now.long = current === undefined ? 0 : moves.length === 0 ? (current.fills === undefined ? 0 : 1.6) : landed + 0.7;
-      if (calm) {
+      if (calm || now.still) {
         now.t = now.long;
         now.playing = false;
       }

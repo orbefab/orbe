@@ -2,6 +2,7 @@
 // one never loads three.js.
 import { fetchBytes, type Get, type Guide, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
 import { useEffect, useRef, useState } from "react";
+import type { Shown } from "./circuit-stage";
 import { useHidden } from "./use-hidden";
 
 /** The canvas's live state, for the site's own browser checks, as the viewer page does. */
@@ -16,7 +17,8 @@ export function BlockView({
   onArrived,
   onLive,
   onClosed,
-  page,
+  shown,
+  buildPage,
 }: {
   id: string;
   registry: string;
@@ -27,8 +29,10 @@ export function BlockView({
   onLive?: () => void;
   /** Called when its session ends, as when its files do not load. */
   onClosed?: () => void;
-  /** The Block's own page, for a frame on another page, whose guide opens there when the frame is small. */
-  page?: string;
+  /** The page's own row of views. Without it the view draws one. */
+  shown?: Shown | undefined;
+  /** Where Build opens from a frame on another page that is too small for it. */
+  buildPage?: string | undefined;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
   const tell = useRef({ onArrived, onLive, onClosed });
@@ -60,9 +64,11 @@ export function BlockView({
     const opened = workerSource(
       () => new Worker(new URL("worker.js", base), { type: "module" }),
       () => loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id, get).then((block) => {
-        const steps = block.files.get("guide.json");
-        setGuide(steps === undefined ? undefined : (JSON.parse(new TextDecoder().decode(steps)) as Guide));
-        return block;
+        // A Block has no place for its steps yet, so the trial has them beside the registry.
+        return fetch(new URL(`guides/${id}.json`, document.baseURI)).then(async (response) => {
+          if (response.ok) setGuide((await response.json()) as Guide);
+          return block;
+        });
       }),
       arrived
     );
@@ -96,12 +102,12 @@ export function BlockView({
   return source === null ? null : (
     <Viewer
       guide={guide}
-      guideOpen={new URLSearchParams(window.location.search).has("guide")}
-      guideSmall={page === undefined ? "fill" : { page: `${page}?guide` }}
       onCreated={expose}
       onSceneBuilt={() => setDrawn(true)}
       pageScroll
       source={source}
+      {...(buildPage === undefined ? {} : { buildPage })}
+      {...shown}
     />
   );
 }

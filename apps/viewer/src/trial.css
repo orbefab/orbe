@@ -1,0 +1,9 @@
+.trial { flex: none; display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: #3b2a6b; color: #fff; font: 600 13px/1.2 system-ui, sans-serif; }
+.trial a { color: #fff; padding: 6px 4px; }
+.trial select { min-width: 0; flex: 0 1 auto; padding: 6px 4px; border: 0; border-radius: 8px; background: #57409a; color: #fff; font: inherit; }
+.trial .says { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trial .ab { flex: none; display: flex; border-radius: 9px; padding: 2px; background: #2a1d50; }
+.trial button { padding: 5px 9px; border: 0; border-radius: 7px; background: none; color: #fff; font: inherit; cursor: pointer; }
+.trial button i { font-style: normal; }
+.trial button[aria-pressed="true"] { background: #ffd34d; color: #221646; }
+@media (max-width: 520px) { .trial { gap: 4px; padding: 5px; font-size: 12px; } .trial select { flex: 1 1 0; } .trial a, .trial .says, .trial .ab i { display: none; } }

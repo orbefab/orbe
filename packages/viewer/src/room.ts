@@ -328,6 +328,16 @@ export class Room {
     this.put({ lean, kept: leanAngle(lean) > 0 || lean.turn !== 0 });
   }
 
+  /** Lays the build on the bench at once, for a view that moves its parts. */
+  flat(): void {
+    this.put({ lean: FLAT, inHand: false, kept: false });
+    this.build.position.set(0, 0, 0);
+    this.build.quaternion.identity();
+    this.build.updateMatrix();
+    this.lift = 0;
+    this.layCable();
+  }
+
   holdBlock(held: boolean): void {
     this.put({ blockHeld: held });
   }

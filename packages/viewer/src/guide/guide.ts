@@ -144,11 +144,16 @@ export function marksOf(scene: SceneMessage, step: GuideStep): Mark[] {
   return marks;
 }
 
-/** Whether every name the guide uses is in the scene. An agent that changes the circuit leaves a
- * guide behind that is no longer true, and a wrong step is worse than none. */
+/** Whether the guide builds this scene: every name it uses is there, and it leaves out no wire and no
+ * part but the boards things go into. An agent that changes the circuit leaves a guide behind that is
+ * no longer true, and a wrong step is worse than none. */
 export function guideFits(scene: SceneMessage, guide: Guide): boolean {
   const has = (part: string) => scene.built.instances.some(({ path }) => path === part);
-  return guide.steps.every(({ parts, wires }) => parts.every(has) && wires.every((wire) => wireAt(scene, wire) >= 0));
+  if (!guide.steps.every(({ parts, wires }) => parts.every(has) && wires.every((wire) => wireAt(scene, wire) >= 0))) return false;
+  const added = new Set(guide.steps.flatMap(({ parts }) => parts));
+  const wired = new Set(guide.steps.flatMap(({ wires }) => wires.map((wire) => wireAt(scene, wire))));
+  const board = (part: string) => instanceAt(scene, [part])?.part.strips !== undefined;
+  return wired.size === scene.built.wires.length && scene.built.instances.every(({ path }) => path.includes(".") || added.has(path) || board(path));
 }
 
 /** What a step's picture shows. */
@@ -159,12 +164,46 @@ export interface Aim {
   readonly up: number;
 }
 
-/** Where a person was, by the guide's title, so a reload or a pause for lunch goes on there. */
+/** What a step puts on the build: its parts by name, its wires by their two ends, and its program. */
+const addsOf = ({ parts, wires, program }: GuideStep): string[] => [...parts, ...wires.map(({ between }) => [...between].sort().join(" ")), ...(program === undefined ? [] : [program.source])];
+
+/** What stands on a person's desk who is at `step` of `guide`: all that the steps before it add. */
+export function builtBefore(guide: Guide, step: number): ReadonlySet<string> {
+  return new Set(guide.steps.slice(0, Math.max(0, step - 1)).flatMap(addsOf));
+}
+
+/** The person built all that this step adds, from the steps for the circuit before. */
+export function builtAlready(step: GuideStep, has: ReadonlySet<string>): boolean {
+  const adds = addsOf(step);
+  return adds.length > 0 && adds.every((name) => has.has(name));
+}
+
+/** Where a person who has `has` on the desk goes on in `guide`: the first step that adds something. */
+export function goOnAt(guide: Guide, has: ReadonlySet<string>): number {
+  const at = guide.steps.findIndex((step) => !builtAlready(step, has));
+  return at < 0 ? guide.steps.length : at + 1;
+}
+
+/** What stands on the desk and has no place in the `next` steps, in words, to take out first. */
+export function leftOver(guide: Guide, next: Guide, has: ReadonlySet<string>): string[] {
+  const stays = new Set(next.steps.flatMap(addsOf));
+  return guide.steps.flatMap(({ parts, wires }) => [
+    ...parts.filter((name) => has.has(name) && !stays.has(name)).map((name) => `the part ${name}`),
+    ...wires.flatMap(({ between, called, ends }) => {
+      const name = [...between].sort().join(" ");
+      const end = ({ on, say }: GuideEnd) => (on === undefined ? say : `${on} ${say}`);
+      return has.has(name) && !stays.has(name) ? [`the ${called.toLowerCase()} wire from ${end(ends[0])} to ${end(ends[1])}`] : [];
+    }),
+  ]);
+}
+
+/** Where a person was, by the guide's title, so a reload or a pause for lunch goes on there. One
+ * more than the last step is a build that is done. */
 const keptAt = (guide: Guide) => `orbe-guide:${guide.title}`;
 export function keptStep(guide: Guide): number {
   try {
     const kept = Number(window.localStorage.getItem(keptAt(guide)));
-    return Number.isInteger(kept) && kept > 0 && kept <= guide.steps.length ? kept : 0;
+    return Number.isInteger(kept) && kept > 0 && kept <= guide.steps.length + 1 ? kept : 0;
   } catch {
     return 0;
   }

@@ -73,6 +73,21 @@ export function shownParam(param: LiveParam, value: number): string {
   return value.toFixed(Math.max(0, Math.ceil(-Math.log10(stepOf(param)))));
 }
 
+/** How far a knob with two ends turns, or null for a param that is no such knob. */
+export function knobRange(param: LiveParam): { readonly low: number; readonly high: number } | null {
+  if (!param.ref.endsWith(".position")) return null;
+  const step = stepOf(param);
+  const low = param.min ?? (param.above === undefined ? undefined : param.above + step);
+  const high = param.max ?? (param.below === undefined ? undefined : param.below - step);
+  return low === undefined || high === undefined ? null : { low, high };
+}
+
+/** What a knob says of itself: how far it is turned up, or its own number when it has no ends. */
+export function knobText(param: LiveParam, value: number): string {
+  const range = knobRange(param);
+  return range === null ? shownParam(param, value) : `${Math.round(((value - range.low) / (range.high - range.low)) * 100)} %`;
+}
+
 /** The least wall time between two `set`s of one param, in ms. About 33 a second look like one
  * smooth turn, and each one makes the engine solve the circuit again. */
 export const SET_MS = 30;

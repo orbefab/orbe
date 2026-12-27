@@ -1,0 +1,6 @@
+open
+step --until serial contains "a 0.000 0.000 1.000 g 0 0 0" --timeout 4s
+press @again
+step 100ms
+release @again
+expect no diagnostics

@@ -76,4 +76,19 @@
   .orbe-guide-names .full text {
     fill: black;
   }
+
+  /* Steps that have just come: the dot calls once and then stays. */
+  .orbe-news {
+    animation: orbe-news 1.1s ease-out 3;
+  }
+
+  @keyframes orbe-news {
+    from {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-orbe-accent) 70%, transparent);
+    }
+
+    to {
+      box-shadow: 0 0 0 0.6rem transparent;
+    }
+  }
 }

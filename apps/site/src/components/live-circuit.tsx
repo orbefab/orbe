@@ -1,4 +1,5 @@
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
+import type { Shown } from "./circuit-stage";
 import type { BlockView } from "./live";
 import { hasWebgl, StagePicture } from "./stage";
 import { useHidden } from "./use-hidden";
@@ -29,6 +30,8 @@ export interface LiveCircuitProps {
   readonly alt: string;
   readonly registry: string;
   readonly wasm: string;
+  /** The view the page's own row shows, when it has one. */
+  readonly shown?: Shown;
 }
 
 const PILL =
@@ -37,7 +40,7 @@ const PILL =
 /** A Block's circuit, filling the box it is in. The page's HTML holds its picture, so a browser with
  * no script or no WebGL still shows the circuit. The picture covers the 3D view and its controls until
  * the Block runs, and comes back when it does not load, so nothing on the page moves. */
-export function LiveCircuit({ name, picture, alt, registry, wasm }: LiveCircuitProps) {
+export function LiveCircuit({ name, picture, alt, registry, wasm, shown }: LiveCircuitProps) {
   const [step, setStep] = useState<"start" | "no-webgl" | "loading" | "live" | "failed">("start");
   const [View, setView] = useState<typeof BlockView | null>(null);
   const hidden = useHidden();
@@ -92,6 +95,7 @@ export function LiveCircuit({ name, picture, alt, registry, wasm }: LiveCircuitP
                 onClosed={fail}
                 onLive={() => setStep("live")}
                 registry={registry}
+                shown={shown}
                 wasm={wasm}
               />
             </Guard>

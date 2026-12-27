@@ -28,18 +28,12 @@
   }
 }
 
-/* The trial's switch. */
+
+/* The trial's strip stands over the viewer. */
 #root { display: flex; flex-direction: column; }
-.trial { order: -1; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 10px; border-bottom: 1px solid var(--screen-border); background: var(--screen); font: 600 13px/1 var(--face-text); }
-.trial-more { display: grid; gap: 6px; padding: 8px; border-radius: 16px; background: var(--screen-card); box-shadow: 0 0 0 1px var(--screen-border); }
-.trial-row { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--screen-card); box-shadow: 0 0 0 1px var(--screen-border); }
-.trial button { padding: 9px 12px; border-radius: 999px; color: var(--screen-muted); }
-.trial button[aria-pressed="true"] { background: var(--screen-lift); color: var(--screen-foreground); }
-.trial button:disabled { opacity: 0.5; }
-.trial select { padding: 7px 10px; box-shadow: 0 0 0 1px var(--screen-border); border-radius: 999px; background: var(--screen-secondary); color: var(--screen-foreground); }
-@media (max-width: 520px) { .trial { padding: 4px 6px; font-size: 12px; } .trial button { padding: 9px 9px; } .trial select { min-width: 0; } }
 
 :root[data-look-theme="light"] {
+  --orbe-tabs: var(--screen-card);
   --screen: #e4e3df;
   --screen-foreground: #1b1c20;
   --screen-muted: #4b4e57;

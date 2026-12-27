@@ -1,10 +1,11 @@
-// The build guide's words and buttons, over the whole view or in a card of it.
+// The words and buttons of the Build view, what it says when there are no steps to show, and the
+// note that hands the finished build over.
 
-import { ArrowLeft, ArrowRight, ExternalLink, Hammer, Pause, Play, RotateCcw, Smartphone, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Copy, ListChecks, Pause, Play, RotateCcw, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PANEL } from "../play-bar";
 import type { Rect } from "../view-fit";
-import type { Guide, GuideEnd as End, GuideStep, GuideWire } from "./guide";
+import { builtAlready, type Guide, type GuideEnd as End, type GuideStep, type GuideWire } from "./guide";
 import type { GuideNow } from "./use-guide";
 
 const DRAWN = "h-2 self-start rounded-full shadow-[0_0_0_1.5px_rgb(255_255_255/0.4)]";
@@ -118,19 +119,19 @@ const QUIET = `${KEY} bg-orbe-field text-orbe-fg hover:bg-orbe-lift`;
 const LOUD = `${KEY} bg-orbe-accent text-black hover:brightness-110`;
 const ICON = "size-[1.125rem] shrink-0";
 
-function Keys({ now, save, small, last = "Try it here" }: { last?: string; now: GuideNow; save: (() => void) | undefined; small: boolean }) {
-  const { guide, step, playing, played, plays, go, toggle } = now;
+function Keys({ now, small }: { now: GuideNow; small: boolean }) {
+  const { guide, step, kept, done, playing, played, plays, go, again, toggle } = now;
   if (step === 0) {
+    const on = kept > 0 && !done;
     return (
       <>
-        {save === undefined ? null : (
-          <button className={`${QUIET} flex-1`} data-testid="guide-save" onClick={save} type="button">
-            <Smartphone aria-hidden="true" className={ICON} />
-            For your phone
+        {on ? (
+          <button className={`${QUIET} flex-1`} data-testid="guide-again" onClick={again} type="button">
+            Start over
           </button>
-        )}
-        <button className={`${LOUD} flex-1`} data-testid="guide-next" key="next" onClick={() => go(1)} type="button">
-          Start
+        ) : null}
+        <button className={`${LOUD} flex-1`} data-testid="guide-next" key="next" onClick={() => (on ? go(kept) : again())} type="button">
+          {on ? `Back to step ${kept}` : done ? "Build it again" : "Start"}
           <ArrowRight aria-hidden="true" className={ICON} />
         </button>
       </>
@@ -140,9 +141,8 @@ function Keys({ now, save, small, last = "Try it here" }: { last?: string; now: 
   const name = playing ? "Pause" : played ? "Again" : "Play";
   return (
     <>
-      <button aria-label="Back" className={now.atEnd ? QUIET : `${QUIET} px-0`} data-testid="guide-back" onClick={() => go(step - 1)} type="button">
+      <button aria-label="Back" className={`${QUIET} px-0`} data-testid="guide-back" onClick={() => go(step - 1)} type="button">
         <ArrowLeft aria-hidden="true" className={ICON} />
-        {now.atEnd ? "Back to the steps" : null}
       </button>
       {plays ? (
         <button aria-label={name} className={small ? `${QUIET} px-0` : `${QUIET} flex-1`} data-testid="guide-play" onClick={toggle} type="button">
@@ -150,10 +150,10 @@ function Keys({ now, save, small, last = "Try it here" }: { last?: string; now: 
           {small ? null : name}
         </button>
       ) : null}
-      {now.atEnd ? null : <button className={`${played || !plays ? LOUD : QUIET} flex-[1.4]`} data-testid="guide-next" key="next" onClick={() => go(step + 1)} type="button">
-        {step === guide.steps.length ? last : "Next"}
+      <button className={`${played || !plays ? LOUD : QUIET} flex-[1.4]`} data-testid="guide-next" key="next" onClick={() => go(step + 1)} type="button">
+        {step === guide.steps.length ? "Try it" : "Next"}
         <ArrowRight aria-hidden="true" className={ICON} />
-      </button>}
+      </button>
     </>
   );
 }
@@ -191,7 +191,7 @@ function Bar({ now }: { now: GuideNow }) {
   );
 }
 
-const where = ({ guide, step, atEnd }: GuideNow) => (step === 0 || atEnd ? "" : `Step ${step} of ${guide.steps.length}`);
+const where = ({ guide, step }: GuideNow) => (step === 0 ? "" : `Step ${step} of ${guide.steps.length}`);
 
 /** Reads the step out as it changes. */
 const Said = ({ now }: { now: GuideNow }) => (
@@ -200,103 +200,65 @@ const Said = ({ now }: { now: GuideNow }) => (
   </p>
 );
 
-/** What opens the guide. */
-export function GuideButton({ now }: { now: GuideNow }) {
-  return (
-    <button className="pointer-events-auto inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-orbe-accent px-3.5 font-orbe font-semibold text-black text-sm hover:brightness-110" data-testid="guide-open" onClick={now.start} type="button">
-      <Hammer aria-hidden="true" className="size-4" />
-      Build it
-      {now.kept === 0 ? null : <span className="font-medium">· step {now.kept}</span>}
-    </button>
-  );
-}
+const LIGHT = "pointer-events-auto inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-semibold text-orbe-muted text-sm hover:bg-orbe-field hover:text-orbe-fg";
 
-/** The way to a page of its own. */
-export function GuidePage({ href, saves }: { href: string; saves: boolean }) {
-  return (
-    <div className="pointer-events-auto flex items-center gap-1.5 font-orbe font-semibold text-sm">
-      <a className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-orbe-accent px-3.5 text-black no-underline hover:brightness-110" data-testid="guide-page" href={href} rel="noreferrer" target="_blank">
-        <Hammer aria-hidden="true" className="size-4" />
-        Build it
-        <ExternalLink aria-hidden="true" className="size-3.5" />
-      </a>
-      {saves ? <a className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-orbe-panel px-3.5 text-orbe-fg no-underline shadow-orbe hover:bg-orbe-field" download="build-guide.html" href={href}>
-        <Smartphone aria-hidden="true" className="size-4" />
-        Save
-      </a> : null}
-    </div>
-  );
-}
-
-/** The step in a card of the viewer. */
-export function GuideCard({ now, save }: { now: GuideNow; save: (() => void) | undefined }) {
-  const step = now.guide.steps[now.step - 1];
-  return (
-    <div className="flex max-h-full flex-col gap-2.5 px-3.5 pb-3.5" data-testid="guide-card">
-      <Said now={now} />
-      <Bar now={now} />
-      <div className="flex min-h-0 flex-col gap-2.5 overflow-auto text-[0.9375rem]">
-        {now.atEnd ? <EndWords guide={now.guide} /> : step === undefined ? <Cover guide={now.guide} small /> : <Words small step={step} />}
-      </div>
-      <div className="sticky bottom-0 flex gap-2 text-sm">
-        {now.atEnd ? (
-          <button className={`${QUIET} flex-1`} onClick={() => now.go(now.guide.steps.length)} type="button">
-            <ArrowLeft aria-hidden="true" className={ICON} />
-            Back to the steps
-          </button>
-        ) : (
-          <Keys now={now} save={save} small />
-        )}
-      </div>
-    </div>
-  );
-}
-
-function EndWords({ guide: { end }, large = false }: { guide: Guide; large?: boolean }) {
+/** Which step it is, in the row with the views, and the way to the list of parts or to the start. */
+export function GuideWhere({ now, phone }: { now: GuideNow; phone: boolean }) {
+  if (now.step === 0) return null;
   return (
     <>
-      <h2 className={large ? TITLE : TITLE_SMALL}>{end.title}</h2>
-      {end.text === undefined ? null : <p className="m-0 text-pretty">{end.text}</p>}
-      {end.look === undefined ? null : <Look>{end.look}</Look>}
+      <p className="m-0 whitespace-nowrap font-semibold text-orbe-muted text-sm" data-testid="guide-where">
+        {phone ? `${now.step} of ${now.guide.steps.length}` : where(now)}
+      </p>
+      {now.done ? (
+        <button className={LIGHT} data-testid="guide-restart" onClick={now.again} title="Start over" type="button">
+          <RotateCcw aria-hidden="true" className="size-4" />
+          <span className={phone ? "sr-only" : ""}>Start over</span>
+        </button>
+      ) : (
+        <button className={LIGHT} data-testid="guide-parts" onClick={() => now.go(0)} title="What you need" type="button">
+          <ListChecks aria-hidden="true" className="size-4" />
+          <span className={phone ? "sr-only" : ""}>What you need</span>
+        </button>
+      )}
     </>
   );
 }
 
-/** What to do now that it runs, over the viewer's own controls. */
-export function GuideDone({ now, paused, start }: { now: GuideNow; paused: boolean; start: () => void }) {
+/** A line for the person's agent, and a button that copies it. */
+function ForAgent({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard?.writeText(text).then(
+      () => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
+      },
+      () => {},
+    );
+  };
   return (
-    <section aria-label="Your build" className={`${PANEL} flex min-h-0 w-[23rem] max-w-full flex-col gap-2 self-center overflow-auto rounded-orbe-card p-4 text-[0.9375rem]`} data-testid="guide-done">
-      <EndWords guide={now.guide} />
-      <div className="mt-1.5 flex flex-wrap gap-2 text-sm">
-        <button className={`${QUIET} min-h-9`} onClick={() => now.go(now.guide.steps.length)} type="button">
-          <ArrowLeft aria-hidden="true" className="size-4" />
-          Steps
-        </button>
-        {paused ? (
-          <button className={`${LOUD} min-h-9`} data-testid="guide-run" onClick={start} type="button">
-            <Play aria-hidden="true" className="size-4 fill-current" />
-            Turn it on
-          </button>
-        ) : null}
-        <button className={`${QUIET} ml-auto min-h-9`} data-testid="guide-close" onClick={now.leave} type="button">
-          Close
-        </button>
-      </div>
-    </section>
+    <button className="group flex w-fit max-w-full items-center gap-3 rounded-orbe-bar bg-orbe-field py-2.5 pr-3 pl-4 text-left font-semibold hover:bg-orbe-lift" data-testid="for-agent" onClick={copy} type="button">
+      <span className="min-w-0">{text}</span>
+      <span className="flex shrink-0 items-center gap-1.5 text-orbe-muted text-sm group-hover:text-orbe-fg">
+        {copied ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
+        <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
+      </span>
+    </button>
   );
 }
 
 /** From this width the words stand beside the picture, or from a lower one when it is wider than tall. */
 const beside = ({ width, height }: { width: number; height: number }) => width >= 760 || (width >= 520 && width > height * 1.25);
+type Box = { readonly width: number; readonly height: number };
 
-/** The guide over the whole view: the bar on top, the words below the picture or beside it. */
-export function GuideWhole({ now, size, save, onRoom, alone, hint }: { hint: string | null; /** No viewer to leave for. */ alone: boolean; now: GuideNow; size: { readonly width: number; readonly height: number }; save: (() => void) | undefined; onRoom: (room: readonly Rect[]) => void }) {
+/** The Build view: the row and the steps on top, the words below the picture or beside it. The room
+ * it leaves for the picture goes to the camera. */
+function Frame({ size, inset, bar, words, keys, over, tall, onRoom, turn }: { size: Box; inset: number; bar: ReactNode; words: ReactNode; keys: ReactNode; over: ReactNode; tall: boolean; onRoom: (room: readonly Rect[]) => void; turn: unknown }) {
   const picture = useRef<HTMLDivElement>(null);
-  const words = useRef<HTMLDivElement>(null);
-  const [keys, setKeys] = useState<HTMLElement | null>(null);
+  const text = useRef<HTMLDivElement>(null);
   const side = beside(size);
   const small = size.height < 520 || size.width < 350;
-  const step = now.guide.steps[now.step - 1];
   const shown = useRef("");
   const measure = useCallback(() => {
     const node = picture.current;
@@ -317,76 +279,118 @@ export function GuideWhole({ now, size, save, onRoom, alone, hint }: { hint: str
     return () => observer.disconnect();
   }, [measure]);
   useEffect(() => {
-    words.current?.scrollTo(0, 0);
-  }, [now.step]);
-  // The keys keep the focus as they change, so Enter goes on from step to step.
-  useEffect(() => {
-    if (!alone) keys?.querySelector<HTMLElement>("[data-testid=guide-next]")?.focus({ preventScroll: true });
-  }, [alone, keys]);
-
-  const top = (
-    <header className={`relative z-10 shrink-0 ${side ? "px-5 pt-2" : "px-3.5 pt-1"} ${side && small ? "pt-0" : ""}`}>
-      <Bar now={now} />
-      <div className="flex min-h-9 items-center justify-between gap-3">
-        <p className="m-0 font-semibold text-orbe-muted text-sm" data-testid="guide-where">
-          {where(now)}
-        </p>
-        {alone ? null : <button className="pointer-events-auto -mr-1 inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 font-semibold text-orbe-muted text-sm hover:bg-orbe-field hover:text-orbe-fg" data-testid="guide-leave" onClick={now.leave} type="button">
-          <X aria-hidden="true" className="size-4" />
-          Leave
-        </button>}
-      </div>
-    </header>
-  );
-  const text = (
-    <div className={`flex flex-col ${small ? "gap-2 text-[0.9375rem]" : "gap-3 text-[1.0625rem] leading-[1.42]"}`}>
-      <Said now={now} />
-      {now.atEnd ? <EndWords guide={now.guide} large={!small} /> : step === undefined ? <Cover guide={now.guide} small={small} /> : <Words small={small} step={step} />}
-    </div>
-  );
-  const row = (
-    <div className={`flex shrink-0 gap-2 ${small ? "py-2 text-sm" : "py-3 text-base"}`} ref={setKeys}>
-      <Keys last={alone ? "See it whole" : "Try it here"} now={now} save={save} small={small} />
-    </div>
-  );
-  // Only a turned view has something to turn back.
-  const back = hint !== null ? (
-    <p className="absolute inset-x-0 bottom-3 mx-auto my-0 w-max max-w-full rounded-full bg-orbe-fg px-4 py-2 font-semibold text-orbe-ground text-sm">{hint}</p>
-  ) : now.turned ? (
-    <button className={`${QUIET} pointer-events-auto absolute right-3 bottom-2 min-h-9 text-sm`} data-testid="guide-straight" onClick={now.straight} type="button">
-      Turn it back
-    </button>
-  ) : null;
+    text.current?.scrollTo(0, 0);
+  }, [turn]);
+  const written = <div className={`flex flex-col ${small ? "gap-2 text-[0.9375rem]" : "gap-3 text-[1.0625rem] leading-[1.42]"}`}>{words}</div>;
+  const row = keys === null ? null : <div className={`flex shrink-0 gap-2 ${small ? "py-2 text-sm" : "py-3 text-base"}`}>{keys}</div>;
   return (
-    <section aria-label="Build guide" className="@container pointer-events-none absolute inset-0 z-20 flex flex-col font-orbe text-orbe-fg" data-layout={side ? "beside" : "below"} data-testid="guide">
+    <section aria-label="Build" className="@container pointer-events-none absolute inset-0 z-20 flex flex-col font-orbe text-orbe-fg" data-layout={side ? "beside" : "below"} data-testid="guide" style={{ paddingTop: inset }}>
       {/* The floor fades out under the words, which stand on the page's own colour. */}
       {side ? <div aria-hidden="true" className={`absolute inset-y-0 left-0 bg-linear-to-r from-80% from-orbe-ground to-transparent ${small ? "w-[48%]" : "w-[calc(clamp(18rem,34%,26rem)+3rem)]"}`} /> : null}
-      <div className="pointer-events-auto relative">{top}</div>
+      <div className={`pointer-events-auto relative z-10 shrink-0 ${side ? "px-5" : "px-3.5"}`}>{bar}</div>
       {side ? (
         <div className="relative flex min-h-0 flex-1">
-          <div className={`pointer-events-auto flex min-h-0 flex-col ${small ? "w-[42%] pl-4" : "w-[clamp(18rem,34%,26rem)] pl-6"}`}>
-            <div className="min-h-0 flex-1 overflow-auto pr-1 pb-2" ref={words}>
-              {text}
+          <div className={`pointer-events-auto flex min-h-0 flex-col pt-2 ${small ? "w-[42%] pl-4" : "w-[clamp(18rem,34%,26rem)] pl-6"}`}>
+            <div className="min-h-0 flex-1 overflow-auto pr-1 pb-2" ref={text}>
+              {written}
             </div>
             {row}
           </div>
           <div className="relative min-w-0 flex-1" ref={picture}>
-            {back}
+            {over}
           </div>
         </div>
       ) : (
         <>
           <div className="relative min-h-0 flex-1" ref={picture}>
-            {back}
+            {over}
           </div>
-          <div className="pointer-events-auto flex shrink-0 flex-col bg-orbe-ground pb-[env(safe-area-inset-bottom)] shadow-[0_-0.75rem_0.75rem_-0.25rem_var(--stage)]" style={{ maxHeight: step === undefined ? "62%" : "54%", minHeight: "30%" }}>
-            <div className="min-h-0 flex-1 overflow-auto overscroll-contain px-4 pt-1 pb-1" ref={words}>
-              {text}
+          <div className="pointer-events-auto flex shrink-0 flex-col bg-orbe-ground pb-[env(safe-area-inset-bottom)] shadow-[0_-0.75rem_0.75rem_-0.25rem_var(--screen)]" style={{ maxHeight: tall ? "62%" : "54%", minHeight: "30%" }}>
+            <div className="min-h-0 flex-1 overflow-auto overscroll-contain px-4 pt-1 pb-1" ref={text}>
+              {written}
             </div>
             <div className="px-3.5">{row}</div>
           </div>
         </>
       )}
     </section>
+  );
+}
+
+const small = (size: Box) => size.height < 520 || size.width < 350;
+
+export function GuideWhole({ now, size, inset, held, hint, onRoom }: { now: GuideNow; size: Box; inset: number; /** What the agent changed meanwhile. */ held: ReactNode; hint: string | null; onRoom: (room: readonly Rect[]) => void }) {
+  const step = now.guide.steps[now.step - 1];
+  const tight = small(size);
+  return (
+    <Frame
+      bar={<Bar now={now} />}
+      inset={inset}
+      keys={<Keys now={now} small={tight} />}
+      onRoom={onRoom}
+      over={
+        hint !== null ? (
+          <p className="absolute inset-x-0 bottom-3 mx-auto my-0 w-max max-w-full rounded-full bg-orbe-fg px-4 py-2 font-semibold text-orbe-ground text-sm">{hint}</p>
+        ) : now.turned ? (
+          // Only a turned view has something to turn back.
+          <button className={`${QUIET} pointer-events-auto absolute right-3 bottom-2 min-h-9 text-sm`} data-testid="guide-straight" onClick={now.straight} type="button">
+            Turn it back
+          </button>
+        ) : null
+      }
+      size={size}
+      tall={step === undefined}
+      turn={now.step}
+      words={
+        <>
+          <Said now={now} />
+          {held}
+          {step === undefined ? <Cover guide={now.guide} small={tight} /> : <Words small={tight} step={step} />}
+          {step !== undefined && builtAlready(step, now.has) ? <Look>You built this already. Check it and go on.</Look> : null}
+        </>
+      }
+    />
+  );
+}
+
+/** Build with no steps to show: none yet, or steps for a circuit that has changed since. */
+export function BuildWaits({ old, at, size, inset, onRoom }: { old: boolean; /** The step the person was on. */ at: number; size: Box; inset: number; onRoom: (room: readonly Rect[]) => void }) {
+  return (
+    <Frame
+      bar={null}
+      inset={inset}
+      keys={null}
+      onRoom={onRoom}
+      over={null}
+      size={size}
+      tall={false}
+      turn={old}
+      words={
+        <div className="contents" data-testid={old ? "build-old" : "build-none"}>
+          <h2 className={small(size) ? TITLE_SMALL : TITLE}>{old ? "The circuit changed" : "No steps yet"}</h2>
+          <p className="m-0 text-pretty">
+            {old
+              ? `The steps were written before that and no longer fit, so they are not shown.${at > 0 ? ` You were on step ${at}.` : ""} Ask your agent for new ones.`
+              : "Your agent writes the building steps once the circuit works. Ask for them:"}
+          </p>
+          <ForAgent text={old ? "The circuit changed. Update the building steps to match it." : "Write the building steps for this circuit."} />
+        </div>
+      }
+    />
+  );
+}
+
+/** What waits for a person in the middle of building: a circuit the agent changed, maybe with steps. */
+export function Held({ words, act, press }: { words: string; act: string; press: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-orbe-bar bg-orbe-field p-3 text-[0.9375rem] leading-snug" data-testid="held" role="status">
+      <p className="m-0 min-w-48 flex-1 text-pretty">
+        <i aria-hidden="true" className="mr-2 inline-block size-2 rounded-full bg-orbe-warn" />
+        {words}
+      </p>
+      <button className="min-h-9 shrink-0 rounded-full bg-orbe-lift px-3.5 font-semibold text-sm hover:brightness-125" data-testid="held-take" onClick={press} type="button">
+        {act}
+      </button>
+    </div>
   );
 }

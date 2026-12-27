@@ -20,7 +20,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { X } from "lucide-react";
+import { Maximize2, X } from "lucide-react";
 import { ClosedCard } from "./closed";
 import { Box3, Color, Mesh, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
@@ -47,17 +47,17 @@ import {
   titleAction,
   without,
 } from "./desk";
-import { Bar, CameraPadView, ChipRow, ModeSwitch, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
+import { Bar, CameraPadView, ChipRow, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
 import { Figures } from "./figures";
-import { FollowGrip, gripsOf, TryTray } from "./grips";
-import { type Aim, type Guide, guideFits } from "./guide/guide";
+import { GrabHints, HintPlaces, hintsOf } from "./grab-hint";
+import { type Grip, GripPill, gripsOf, TryTray } from "./grips";
+import { type Aim, builtBefore, goOnAt, type Guide, guideFits, keptStep, leftOver } from "./guide/guide";
 import { GuideStage } from "./guide/stage";
-import { type GuideNow, useGuide } from "./guide/use-guide";
-import { GuideButton, GuideCard, GuideDone, GuidePage, GuideWhole } from "./guide/view";
-import { useLatest, useSize, useTraced } from "./hooks";
+import { useGuide } from "./guide/use-guide";
+import { BuildWaits, GuideWhere, GuideWhole, Held } from "./guide/view";
+import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
-import { InputsBody } from "./inputs";
-import { gutter, Overlay, PHONE_PX, railWidth, ROOMY_PX, type Size } from "./overlay";
+import { gutter, Overlay, PHONE_PX, railWidth, ROOMY_PX, ROW_PX, type Size } from "./overlay";
 import { Clock, type Hold, holdsOf, Notices, openWarnings, PANEL, PlayControls, Project } from "./play-bar";
 import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, TestedMessage } from "./protocol";
 import {
@@ -77,13 +77,14 @@ import {
   unstack,
 } from "./readings";
 import { instanceAt } from "./refs";
-import { BLOCK, leanAngle, Room } from "./room";
+import { BLOCK, Room } from "./room";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
 import { useStageTheme } from "./stage-theme";
 import { TestBody, TestedStatus, TestedWord } from "./tested";
 import type { Rect } from "./view-fit";
-import { useWay } from "./way";
+import { buildTab, type Steps, type Tab, type View, ViewTabs } from "./views";
+import { useWays } from "./way";
 
 class ShowError extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state = { error: null as Error | null };
@@ -397,29 +398,26 @@ interface DeskProps {
   onFree: (free: readonly Rect[] | null) => void;
   room: Room;
   drawn: DrawnScene | null;
-  /** One view follows the hand, or a switch goes between looking and trying. */
-  together: boolean;
   trying: boolean;
-  setTrying: (on: boolean) => void;
+  /** Seeing the circuit and working it are one view. */
+  together: boolean;
+  grips: readonly Grip[];
+  /** Goes to the circuit, where a warning is read. */
+  look: () => void;
   /** The control touched last. */
   touched: Ref | null;
   choose: (ref: Ref) => void;
   /** Sends what a control beside the board does, as a hand on the board does. */
   act: (command: Command) => Promise<Reply | null>;
-  /** The build guide, when the project has one that fits the scene. */
-  guide: GuideNow | null;
-  /** The guide shows in a card, not over the whole view. */
-  guideInCard: boolean;
-  /** A page of its own that opens in place of the guide. */
-  guidePage: string | undefined;
-  /** That page is one file, to save. */
-  guideSaves: boolean;
-  saveGuide: (() => void) | undefined;
+  /** How far the row of views comes down, in CSS px. */
+  inset: number;
+  /** What just happened to the circuit. */
+  said: ReactNode;
 }
 
 /** The bar, the cards and the probe markers of a running session. It reads `get` for the Part and
  * Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree, room, drawn, together, trying, setTrying, touched, choose, act, guide, guideInCard, guidePage, saveGuide }: DeskProps) {
+function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, hold, view, pad, toast, onFree, drawn, room, trying, together, grips, look, touched, choose, act, inset, said }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -457,7 +455,7 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
       case "probes":
         return <ProbesBody probes={probes} probing={probing} reads={reads} repin={repin} scene={scene} setProbing={setProbing} unpin={unpin} />;
       case "inputs":
-        return <InputsBody scene={scene} send={send} source={source} />;
+        return null;
       case "serial":
         return <SerialBody source={source} />;
       case "warnings":
@@ -466,8 +464,6 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
         return <NetworkBody source={source} />;
       case "test":
         return tested === null ? null : <TestBody point={setPointed} pointed={pointed} scene={scene} tested={tested} />;
-      case "guide":
-        return guide === null ? null : <GuideCard now={guide} save={saveGuide} />;
     }
   };
   const drop = (card: CardId) => (x: number, y: number) => {
@@ -505,22 +501,26 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
   };
   const solo = phone ? phoneCard(desk) : null;
   const hide = desk.sceneOnly;
-  const holds = useMemo(() => hold?.all ?? [], [hold]);
-  // The room knows its sensors once the scene is built.
-  const grips = useMemo(() => (drawn === null ? [] : gripsOf(scene, room, holds)), [drawn, holds, room, scene]);
-  const open = hide || trying ? [] : chips(desk, surface, seen);
+  /** A view too low for the tray has one control at a time. */
+  const compact = size.height < (phone ? 620 : 520);
+  // Trying shows what the build itself shows. Of the cards only Serial is there, for a build that
+  // speaks through it, and it opens by itself when the build has no lamp and no screen.
+  const [heard, setHeard] = useState<boolean | null>(null);
+  const mute = drawn !== null && drawn.screens.length === 0 && drawn.glows.length === 0;
+  const hears = trying && seen.printed && (heard ?? (mute || desk.cards.serial === "open"));
+  const shown = trying ? { ...desk, cards: { ...desk.cards, serial: hears ? ("open" as const) : ("closed" as const) } } : desk;
+  const serial = hears ? (
+    <Card badge={0} className={phone ? "max-h-full" : ""} folded={false} id="serial" nodeRef={() => {}} onClose={() => setHeard(false)} onDrop={() => {}} onFold={() => setHeard(false)} onSwap={() => {}} title={CARDS.serial.title} wide={false}>
+      {body("serial")}
+    </Card>
+  ) : null;
+  const open = hide ? [] : trying ? (seen.printed ? (["serial"] as const) : []) : chips(desk, surface, seen);
   const own = surface === "cli";
-  const entry =
-    guide === null || guide.open || (guideInCard && desk.cards.guide !== "closed") ? null : guidePage !== undefined ? (
-      <GuidePage href={guidePage} saves={guideSaves} />
-    ) : (
-      <GuideButton now={guideInCard ? { ...guide, start: () => dispatch({ type: "chip", card: "guide", phone, folds }) } : guide} />
-    );
-  const ending = guide?.open === true && guide.atEnd && !guideInCard ? <GuideEnding now={guide} send={send} source={source} /> : null;
   const roomy = size.width >= ROOMY_PX;
+  const pill = grips.length > 0 ? <GripPill at={touched} choose={choose} grips={grips} phone={phone} room={room} send={act} source={source} /> : null;
   return (
     <>
-      {(trying ? [] : probes).map(({ ref }, k) => {
+      {probes.map(({ ref }, k) => {
         const reading = reads.got.get(ref);
         const value = probeValue(reading);
         const colour = PROBE_COLOURS[k % PROBE_COLOURS.length];
@@ -556,23 +556,22 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
       })}
       <Overlay
         bar={
-          <Bar full={phone && !hide} tray={trying && !hide ? (room.tilts === null ? "w-[37rem]" : "w-[30rem]") : undefined}>
-            {trying && !hide ? <TryTray grips={grips} phone={phone} room={room} send={act} source={source} /> : null}
+          <Bar full={phone && !hide}>
             {hide ? null : (
               <PlayControls
                 clock={own && !phone}
-                follow={trying ? null : together ? <FollowGrip at={touched} choose={choose} grips={grips} phone={phone} room={room} send={act} source={source} /> : undefined}
+                follow={together || (trying && compact) ? pill : null}
                 hold={hold}
                 phone={phone}
                 send={send}
                 source={source}
               />
             )}
-            {together || hide ? null : <ModeSwitch set={setTrying} trying={trying} />}
+            {trying && !hide && !compact && grips.length > 0 ? <TryTray grips={grips} phone={phone} room={room} send={act} source={source} /> : null}
             {open.length === 0 ? null : (
               <>
                 {roomy ? <Rule /> : null}
-                <ChipRow cards={open} desk={desk} dispatch={dispatch} folds={folds} phone={phone} unread={unread} />
+                <ChipRow cards={open} desk={shown} dispatch={trying ? () => setHeard(!hears) : dispatch} folds={trying ? NO_FOLDS : folds} phone={phone} unread={unread} />
               </>
             )}
             {roomy ? (
@@ -586,27 +585,12 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
         }
         head={
           <>
-            {own && !hide ? (
-              <div className="flex max-w-full items-center gap-3">
-                {/* A name that leaves the word no room has its line to itself. */}
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-                  <Project name={scene.project} />
-                  {tested === null ? null : <TestedWord onPress={() => dispatch({ type: "chip", card: "test", phone, folds })} open={pressed(desk, "test", phone, folds)} tested={tested} />}
-                </div>
-                {phone ? <Clock source={source} /> : null}
-              </div>
-            ) : null}
-            {hide ? null : entry}
-            {phone || ending === null ? null : (
-              <div className="max-w-full" data-covers>
-                {ending}
-              </div>
-            )}
+            {said}
             <Notices
               onlyFault={hide}
               onWarning={() => {
                 // What it says is read in the circuit, so trying ends there.
-                if (trying) setTrying(false);
+                if (trying) look();
                 if (desk.cards.warnings === "folded") dispatch({ type: "fold", card: "warnings" });
                 else dispatch({ type: "raise", card: "warnings" });
               }}
@@ -616,40 +600,39 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
             {probing ? <ProbingNote end={() => setProbing(false)} touch={touch} /> : null}
           </>
         }
+        inset={hide ? 0 : inset}
         onFree={onFree}
         onRails={setHeights}
         pad={pad}
         phone={phone}
-        rails={hide || phone || trying ? null : { left: railCards(desk, "left").map(card), right: railCards(desk, "right").map(card) }}
+        rails={hide || phone ? null : trying ? { left: null, right: serial } : { left: railCards(desk, "left").map(card), right: railCards(desk, "right").map(card) }}
         size={size}
-        solo={hide ? null : solo === null || trying ? (phone ? ending : null) : card(solo)}
+        solo={hide ? null : trying ? (phone ? serial : null) : solo === null ? null : card(solo)}
         toast={toast}
       />
     </>
   );
 }
 
-/** The end of the guide, which knows whether the circuit runs. */
-function GuideEnding({ now, source, send }: { now: GuideNow; source: SessionSource; send: (command: Command) => void }) {
-  const frame = useLatest(source);
-  return <GuideDone now={now} paused={frame?.state === "paused"} start={() => send({ cmd: "play" })} />;
-}
-
 export interface ViewerProps {
   readonly source: SessionSource;
-  /** The build guide of the project or the Block. The viewer offers it when every part and wire it
-   * names is in the scene. */
+  /** The building steps of the project or the Block. Build shows them while every part and wire they
+   * name is in the scene. */
   readonly guide?: Guide | undefined;
-  /** Where the guide shows. The viewer's own is `whole`. `only` is a page with a guide and no
-   * session, which has nothing to go back to. */
-  readonly guideIn?: "whole" | "card" | "only" | { readonly page: string };
-  /** What a view too small for the guide does when a person opens it: fills the window, or opens
-   * another page, as a frame on somebody's site must. */
-  readonly guideSmall?: "fill" | { readonly page: string };
-  /** Opens with the guide, as an address that ends in `guide` asks. */
-  readonly guideOpen?: boolean;
-  /** Saves the guide as one file, for a device this page does not open on. */
-  readonly onSaveGuide?: (scene: SceneMessage, frame: FrameMessage | null, screens: readonly (ScreenImage | undefined)[]) => void;
+  /** The view that shows, for a page that has the row of views itself, and what a press on one of
+   * the viewer's own tabs asks for. Without them the viewer keeps its own. */
+  readonly view?: View;
+  readonly onView?: (view: View) => void;
+  /** Gives the page its row: the viewer then draws none, unless it fills the window. */
+  readonly onTabs?: (tabs: readonly Tab<View>[]) => void;
+  /** What a page too small for the steps does with Build: a frame on somebody else's page opens this
+   * address, and any other fills the window. */
+  readonly buildPage?: string;
+  /** A circuit the agent made while the person was in the middle of something. It waits until they
+   * take it or are done. */
+  readonly held?: { readonly guide: Guide | undefined; readonly take: () => void } | null;
+  /** Whether the person is in the middle of something: a step, or a hand on the build. */
+  readonly onBusy?: (busy: boolean) => void;
   /** Called once the canvas has its renderer, scene and camera. */
   readonly onCreated?: (state: RootState) => void;
   /** Called each time a scene's parts and wires are built. A page that shows a picture until then
@@ -670,6 +653,11 @@ function undone(command: Command): Command | undefined {
   return undefined;
 }
 
+/** The least room the steps take in a page, in CSS px. */
+const BUILD_PX = { width: 520, height: 400 };
+/** How long the view says that the circuit changed, in ms. */
+const SAID_MS = 9000;
+
 const KEYS = new Set(["t", "h", "f", "u", "p", "escape"]);
 /** What a person types into, whose letters are its own. A slider takes none. */
 const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]";
@@ -677,7 +665,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, guide, guideIn = "whole", guideSmall, guideOpen = false, onSaveGuide }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, guide, view: given, onView, onTabs, buildPage, held = null, onBusy }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -713,46 +701,60 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   const settable = (scene?.world?.length ?? 0) + (scene?.params?.length ?? 0) > 0;
   const [tested, setTested] = useState<TestedMessage | null>(null);
   const desk = useMemo(() => {
-    const set = settable ? kept : without(kept, "inputs");
+    // Every input is in the bar, once.
+    const set = without(kept, "inputs");
     return tested === null ? without(set, "test") : set;
-  }, [kept, settable, tested]);
-  const inCard = guideIn === "card";
-  const only = guideIn === "only";
+  }, [kept, tested]);
+  const ways = useWays();
+  const [mine, setMine] = useState<View>(surface === "site" ? ways.opens : "look");
+  const asked = given ?? mine;
+  const pick = useCallback(
+    (next: View) => {
+      setMine(next);
+      onView?.(next);
+    },
+    [onView],
+  );
   const fits = useMemo(() => (guide !== undefined && scene !== null && guideFits(scene, guide) ? guide : undefined), [guide, scene]);
+  const [filled, setFilled] = useState(false);
+  // How large the view is in its page, which stays as it was while it fills the window.
+  const inPage = useRef(size);
+  if (!filled) inPage.current = size;
+  const small = pageScroll && inPage.current.width > 0 && (inPage.current.width < BUILD_PX.width || inPage.current.height < BUILD_PX.height);
+  /** The page's own row shows, and not the viewer's. */
+  const rowed = onTabs !== undefined && !filled;
+  const [fresh, setFresh] = useState(false);
+  const steps: Steps = guide === undefined ? "none" : fits === undefined ? "old" : fresh ? "new" : "ready";
+  // A Block's page and an embed are finished work, so they have Build only with steps to show.
+  const builds = scene !== null && (fits !== undefined || (surface === "cli" && (guide !== undefined || ways.empty === "say")));
+  const together = ways.views === "together";
+  const works = scene !== null && (settable || holdsOf(scene).length > 0);
+  const tries = works && !together;
+  const away = small && buildPage !== undefined;
+  const view: View = (asked === "build" && builds && !(away && !filled)) || (asked === "try" && tries) ? asked : "look";
+  /** What a hand has worked, which needs no hint any more. */
+  const [worked, setWorked] = useState<ReadonlySet<Grip["kind"]>>(new Set());
+  const work = useCallback((kind: Grip["kind"]) => setWorked((was) => (was.has(kind) ? was : new Set(was).add(kind))), []);
+  /** Past the last step the circuit runs, and says what a hand can do with it. */
+  const finish = () => {
+    setWorked(new Set());
+    setTouched(null);
+    runs.current = true;
+    pick(tries ? "try" : "look");
+  };
+  const scrolls = pageScroll && !filled;
+  const guiding = useGuide({ guide: fits, open: view === "build", box, scrolls, reframe: pad.reframe, finish });
+  /** The steps show, so the circuit has no power and the parts are the guide's to move. */
+  const building = guiding !== null && view === "build";
   const [aim, setAim] = useState<Aim | null>(null);
   const [guideRoom, setGuideRoom] = useState<readonly Rect[] | null>(null);
-  const guiding = useGuide(fits, box, !inCard, pageScroll, pad.reframe, guideOpen);
-  const guideCard = inCard && guiding !== null && shows(desk, "guide", phone) && desk.cards.guide === "open";
-  useEffect(() => {
-    if (!inCard || guiding === null || guideCard === guiding.open) return;
-    if (guideCard) guiding.start();
-    else guiding.leave();
-  }, [guideCard, guiding, inCard]);
-  /** The steps show, so the circuit has no power and the parts are the guide's to move. */
-  const building = guiding !== null && guiding.open && (only || !guiding.atEnd);
-  const covered = building && !inCard;
-  /** One finger and the wheel are the page's, unless the guide fills the window. */
-  const scrolls = pageScroll && !filled;
-  useEffect(() => {
-    if (building) setMode("tilted");
-  }, [building]);
-  const fills = useRef(false);
-  fills.current = guideSmall === "fill" && small;
-  useLayoutEffect(() => setFilled(covered && fills.current), [covered]);
-  // The top layer is over everything else on the page, and the canvas stays where it is.
-  useLayoutEffect(() => {
-    if (!filled || box === null) return;
-    box.popover = "manual";
-    box.showPopover();
-    return () => {
-      box.popover = null;
-    };
-  }, [box, filled]);
-  /** Beside a card, the steps take the largest room it leaves. */
-  const stepRoom = useMemo(() => (covered ? guideRoom : (free?.toSorted((a, b) => b.width * b.height - a.width * a.height) ?? null)), [covered, free, guideRoom]);
+  /** The circuit runs whenever it has power. While the steps show it stands still, and goes on where
+   * it was after. */
+  const runs = useRef(false);
+  const rests = useRef(building);
+  rests.current = building;
   const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const names = useRef<SVGSVGElement>(null);
-  const saveGuide = onSaveGuide === undefined || scene === null ? undefined : () => onSaveGuide(scene, frame.current, screens.current);
   const deskNow = useRef(desk);
   deskNow.current = desk;
   const probesKey = `orbe-viewer-probes-${surface}`;
@@ -782,22 +784,25 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   const [chosen, setChosen] = useState<Ref | null>(null);
   const [waiting, setWaiting] = useState<number | null>(null);
   const room = useMemo(() => new Room(), []);
-  const together = useWay() === "together";
-  const [asked, setAsked] = useState(false);
-  const trying = asked && !together;
+  const trying = view === "try";
   /** The control a hand touched last, on the board or in the bar. */
   const [touched, setTouched] = useState<Ref | null>(null);
-  /** The build is off the bench in the one view, so the camera makes room for it. */
-  const [lifted, setLifted] = useState(false);
+  /** The scene that {@link built} draws. */
+  const [drawnOf, setDrawnOf] = useState<SceneMessage | null>(null);
+  const [changed, setChanged] = useState(0);
   useEffect(
     () =>
       room.subscribe(() => {
-        const { inHand, blockHeld, lean } = room.get();
-        setLifted(together && (inHand || leanAngle(lean) > 0));
-        if (inHand && room.tilts !== null) setTouched(room.tilts);
-        else if (blockHeld && room.hears !== null) setTouched(room.hears.ref);
+        const { inHand, blockHeld } = room.get();
+        if (inHand && room.tilts !== null) {
+          setTouched(room.tilts);
+          work("lean");
+        } else if (blockHeld && room.hears !== null) {
+          setTouched(room.hears.ref);
+          work("block");
+        }
       }),
-    [room, together],
+    [room, work],
   );
 
   const sceneBuilt = useRef(onSceneBuilt);
@@ -811,25 +816,23 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
     const boxes: Boxed[] = [...flat.current.boxes];
     const { hears } = room;
     if (hears !== null) {
-      const [far, aside] = trying ? [230, 62] : [34 + 2 * BLOCK[2], 58 + BLOCK[0]];
-      for (const [ahead, side] of [[far, aside], [far, trying ? -aside : aside], [0, 0]] as const) {
+      // The block beside the beam, and the part of the bench it mostly stands on.
+      for (const [ahead, side] of [[120, 58 + BLOCK[0]], [120, 0], [0, 0]] as const) {
         const at = hears.from.clone().addScaledVector(hears.along, ahead).addScaledVector(hears.across, side);
-        boxes.push({ min: [at.x, hears.floor, at.z], max: [at.x, hears.floor + (trying ? 10 : 2 * BLOCK[1]), at.z] });
+        boxes.push({ min: [at.x, hears.floor, at.z], max: [at.x, hears.floor + 2 * BLOCK[1], at.z] });
       }
     }
-    if ((trying || lifted) && room.tilts !== null) {
-      const all = union(boxes);
-      boxes.push({ min: [...all.min], max: [all.max[0], all.max[1] + 46, all.max[2]] });
-    }
-    framing.set(boxes, trying ? "try" : lifted ? "held" : "look");
+    // One place for every view, so going from one to the next moves nothing.
+    framing.set(boxes, "look");
   };
   useEffect(() => {
     if (built !== null) frameBuild.current(built);
-  }, [built, trying, lifted]);
+  }, [built]);
   const onBuilt = useCallback(
     (next: DrawnScene) => {
       setPartErrors(next.errors);
       setBuilt(next);
+      setDrawnOf(running.current);
       frameBuild.current(next);
       sceneBuilt.current?.();
     },
@@ -855,6 +858,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
         if (!("x" in command)) {
           setChosen(command.ref);
           setTouched(command.ref);
+          work("button");
         }
       }
       return source.send(command).then(
@@ -869,12 +873,14 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           return reply;
         },
         (error: unknown) => {
+          // The circuit it was for is gone.
+          if (scene !== running.current) return null;
           fail(error instanceof Error ? error.message : String(error));
           return null;
         },
       );
     },
-    [scene, source],
+    [scene, source, work],
   );
 
   /** Sends what a hand does on the board. */
@@ -883,18 +889,26 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
       if (command.cmd === "set" && scene === running.current) {
         setUsed(true);
         const ref = "ref" in command ? command.ref : null;
-        if (ref?.endsWith(".position") === true) setTouched(ref.slice(0, -".position".length) as Ref);
+        if (ref?.endsWith(".position") === true) {
+          setTouched(ref.slice(0, -".position".length) as Ref);
+          work("knob");
+        }
         if (frame.current?.state === "paused") setWaiting(frame.current.t_ps);
       }
       return send(command);
     },
-    [scene, send],
+    [scene, send, work],
   );
 
   useEffect(
     () =>
       source.subscribe((message) => {
         if (message.type === "scene") {
+          // A changed circuit runs if the one before did. It comes in where the person is.
+          if (running.current !== null && running.current !== message) {
+            if (surface === "cli") setChanged((n) => n + 1);
+            if (runs.current && !rests.current) void source.send({ cmd: "play" }).catch(() => {});
+          }
           running.current = message;
           frame.current = null;
           ledPeak.current = [];
@@ -919,6 +933,11 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           const before = frame.current;
           frame.current = message;
           setLive(true);
+          if (!rests.current) runs.current = message.state === "playing";
+          else if (message.state === "playing" && before?.state !== "playing") {
+            runs.current = true;
+            void source.send({ cmd: "pause" }).catch(() => {});
+          }
           setWarned(message.warning?.ref ?? null);
           const printed = (message.serial ?? []).filter((port) => port.text !== "");
           // A card that opens by itself would slide the board from under the hand that reaches for it.
@@ -1018,7 +1037,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
       const target = event.target as HTMLElement | null;
       if (target?.closest(TYPES) != null || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
-      if (!KEYS.has(key)) return;
+      if (!KEYS.has(key) || (rests.current && key !== "f" && key !== "escape")) return;
       if (key === "t") setMode((current) => (current === "top" ? "tilted" : "top"));
       else if (key === "h") dispatch({ type: "sceneOnly", on: !deskNow.current.sceneOnly });
       else if (key === "f") pad.reframe();
@@ -1027,7 +1046,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
       else if (key === "escape") {
         if (preview !== null) setPreview(null);
         else if (probing) setProbing(false);
-        else if (deskNow.current.selected !== null) dispatch({ type: "select", part: null });
+        else if (deskNow.current.selected !== null && !rests.current) dispatch({ type: "select", part: null });
+        else if (filledNow.current) window.history.back();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1042,6 +1062,9 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
     return () => box.removeEventListener("pointerdown", onDown, { capture: true });
   }, [box]);
 
+  // In a page one finger scrolls, so it takes the build only once the view fills the screen.
+  const hintNow = useRef("");
+  hintNow.current = room.tilts !== null && (trying || together) && buildPage === undefined ? "Fill the screen to take it in your hand" : "Use two fingers to move the view";
   useEffect(() => {
     if (!scrolls || box === null) return;
     let timer = 0;
@@ -1072,7 +1095,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
       const dy = event.clientY - finger.y;
       if (dx * dx + dy * dy < 64) return;
       finger = null;
-      show("Use two fingers to move the view");
+      show(hintNow.current);
     };
     const onPointerEnd = (event: PointerEvent) => {
       if (finger?.id === event.pointerId) finger = null;
@@ -1102,22 +1125,129 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
     [onCreated],
   );
 
-  /** Trying starts the time, as a build on a bench runs. */
-  const setTrying = (on: boolean) => {
-    setAsked(on);
-    if (!on) return;
+  // Trying starts the time, as a build on a bench runs.
+  useEffect(() => {
+    if (!trying) return;
     setProbing(false);
     dispatch({ type: "select", part: null });
-    setMode("tilted");
+    runs.current = true;
     if (frame.current?.state === "paused") void source.send({ cmd: "play" }).catch(() => {});
-  };
+  }, [source, trying]);
+  // Building takes the build out of the hand and the power off it, and gives both back after.
+  useLayoutEffect(() => {
+    if (!building) return;
+    room.flat();
+    setMode("tilted");
+    setProbing(false);
+    setPointed(null);
+    if (frame.current?.state === "playing") {
+      runs.current = true;
+      void source.send({ cmd: "pause" }).catch(() => {});
+    }
+    return () => {
+      if (runs.current) void source.send({ cmd: "play" }).catch(() => {});
+    };
+  }, [building, room, source]);
+  // Steps that come while the page is open are new until the person looks.
+  const had = useRef(false);
+  useEffect(() => {
+    if (fits !== undefined && had.current && view !== "build") setFresh(true);
+    if (scene !== null) had.current = true;
+    // Only other steps are new.
+  }, [fits, scene]);
+  useEffect(() => {
+    if (view === "build") setFresh(false);
+  }, [view]);
+  const [said, setSaid] = useState(false);
+  useEffect(() => {
+    if (changed === 0) return;
+    setSaid(true);
+    const timer = window.setTimeout(() => setSaid(false), SAID_MS);
+    return () => window.clearTimeout(timer);
+  }, [changed]);
+  // In the middle of something: a step, or a pointer down on the view.
+  const busy = useRef(onBusy);
+  busy.current = onBusy;
+  useEffect(() => {
+    if (building) {
+      busy.current?.(true);
+      return () => busy.current?.(false);
+    }
+    if (box === null) return;
+    const down = () => busy.current?.(true);
+    const up = (event: PointerEvent) => {
+      if (event.type === "pointercancel" || event.buttons === 0) busy.current?.(false);
+    };
+    box.addEventListener("pointerdown", down, { capture: true });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      box.removeEventListener("pointerdown", down, { capture: true });
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, [box, building]);
+
+  // The window is the view's own: one finger turns it, two move and zoom it, and the phone's Back
+  // gives the page back. The circuit goes on, and the canvas stays where it is in the page.
+  const filledNow = useRef(filled);
+  filledNow.current = filled;
+  const fill = useCallback(() => {
+    if (filledNow.current) return;
+    window.history.pushState({ ...window.history.state, orbeFilled: true }, "");
+    setFilled(true);
+  }, []);
+  const wantsAll = small && buildPage === undefined && view === "build";
+  useLayoutEffect(() => {
+    if (wantsAll) fill();
+  }, [fill, wantsAll]);
+  /** Where the person was before Build. */
+  const before = useRef<View>("look");
+  if (view !== "build") before.current = view;
+  const picking = useRef(pick);
+  picking.current = pick;
+  useLayoutEffect(() => {
+    if (!filled || box === null) return;
+    box.popover = "manual";
+    box.showPopover();
+    const back = () => {
+      setFilled(false);
+      // The page has no room for the steps.
+      if (rests.current) picking.current(before.current);
+    };
+    window.addEventListener("popstate", back);
+    return () => {
+      window.removeEventListener("popstate", back);
+      box.popover = null;
+    };
+  }, [box, filled]);
+
+  const tabs = useMemo(() => {
+    const all: Tab<View>[] = scene === null ? [] : [{ id: "look", label: together ? "Circuit" : "Look" }];
+    if (builds) all.push(buildTab({ steps, step: guiding?.kept ?? 0, of: guiding?.guide.steps.length ?? 0, done: guiding?.done ?? false, open: view === "build", ...(away && buildPage !== undefined ? { href: buildPage } : {}) }));
+    if (tries) all.push({ id: "try", label: "Try" });
+    return all;
+  }, [away, buildPage, builds, guiding?.done, guiding?.guide, guiding?.kept, scene, steps, together, tries, view]);
+  const tellTabs = useRef(onTabs);
+  tellTabs.current = onTabs;
+  useEffect(() => {
+    if (tabs.length > 0) tellTabs.current?.(tabs);
+  }, [tabs]);
   const soldered = scene?.built.instances.some((each) => each.trim !== undefined) ?? false;
-  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, soldered, under, setUnder };
-  const seen: Seen = { ...gave, settable, probes: probes.length };
+  const tools: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, soldered, under, setUnder };
+  const seen: Seen = { ...gave, settable: false, probes: probes.length };
   const holds = useMemo(() => (scene === null ? [] : holdsOf(scene)), [scene]);
   const known = chosen !== null && holds.includes(chosen);
   const holding = known ? chosen : holds[0];
   const hold = useMemo<Hold | null>(() => (holding === undefined ? null : { ref: holding, all: holds, choose: setChosen }), [holding, holds]);
+  // The room knows its sensors once the scene is built.
+  const grips = useMemo(() => (scene === null || built === null || drawnOf !== scene ? [] : gripsOf(scene, room, holds)), [built, drawnOf, holds, room, scene]);
+  /** The view in which the whole board is a handle. */
+  const working = trying || (together && view === "look");
+  const hintNodes = useMemo(() => new Map<Grip["kind"], HTMLElement>(), []);
+  const finger = scrolls && touch;
+  const allHints = useMemo(() => (built === null ? [] : hintsOf(built, room, grips)), [built, grips, room]);
+  const hints = working && live && !probing && !desk.sceneOnly && closed === null ? allHints.filter(({ kind }) => !worked.has(kind) && !(kind === "lean" && finger && buildPage !== undefined)) : [];
   const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
   const errors = [...partErrors, ...sendErrors];
   const toast = (
@@ -1130,6 +1260,39 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
       )}
     </>
   );
+  const own = surface === "cli";
+  const edge = gutter(phone);
+  const waits = view === "build" && !building;
+  const row = !rowed && tabs.length > 1;
+  const headed = closed === null && scene !== null && (building || waits || filled || (!desk.sceneOnly && (row || own)));
+  const inset = headed ? ROW_PX : 0;
+  /** A circuit that waits for a person at a step, and where its own steps would go on. */
+  const waiter = () => {
+    if (held === null || guiding === null) return null;
+    const { guide: next, take } = held;
+    const words = "The agent changed the circuit.";
+    if (next === undefined) {
+      return (
+        <Held
+          act="See the new circuit"
+          press={() => {
+            pick("look");
+            take();
+          }}
+          words={`${words} These steps still build the one before.`}
+        />
+      );
+    }
+    const has = builtBefore(guiding.guide, guiding.kept);
+    const at = goOnAt(next, has);
+    const out = leftOver(guiding.guide, next, has);
+    return <Held act={`Go to step ${at}`} press={take} words={`${words} ${out.length === 0 ? "What you built stays." : `Take out ${out.join(" and ")} first.`} The new steps go on at ${at}, “${next.steps[at - 1]?.title}”.`} />;
+  };
+  const news = said ? (
+    <p className={`${PANEL} m-0 max-w-full rounded-orbe-bar px-3.5 py-2 text-sm`} data-testid="circuit-changed" role="status">
+      The agent changed the circuit, so it runs from the start.
+    </p>
+  ) : null;
   return (
     <div
       className={`orbe-viewer overflow-hidden ${filled ? "fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 p-0" : "relative h-full w-full"}`}
@@ -1142,11 +1305,12 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
         {/* The effect composer forces tone mapping off. Bloom reads only the LED glow meshes. */}
         <Canvas dpr={[1, 1.75]} flat gl={{ antialias: false, alpha: false }} onCreated={created}>
           <StageBackdrop color={look.traits.has("floor") ? ground.back : stage.background} />
-          <CameraRig aim={building ? aim : null} framing={framing} free={building ? stepRoom : free} mode={mode} onHand={guiding?.onHand} pad={pad} pageScroll={pageScroll} />
+          <CameraRig aim={building ? aim : null} framing={framing} free={building || waits ? guideRoom : free} mode={mode} onHand={guiding?.onHand} pad={pad} pageScroll={scrolls} />
           <ProbeMarks built={built} marks={marks} probes={probes} room={room} />
           <PartMark built={built} mark={warnedMark} of={warned} room={room} />
           <PartMark built={built} mark={pointedMark} of={pointed} room={room} />
-          {guiding === null || built === null || scene === null ? null : (
+          <HintPlaces hints={hints} nodes={hintNodes} room={room} />
+          {guiding === null || built === null || scene === null || drawnOf !== scene ? null : (
             <GuideStage
               built={built}
               calm={calm}
@@ -1157,7 +1321,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
               onTick={guiding.onTick}
               open={building}
               play={guiding.play}
-              room={stepRoom?.[0] ?? null}
+              room={guideRoom?.[0] ?? null}
               scene={scene}
               svg={names}
             />
@@ -1165,13 +1329,13 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           {scene === null ? null : (
             <Suspense fallback={null}>
               <SceneView
-                active={holds.length > 1 ? (holding ?? null) : null}
+                active={null}
                 chosen={known}
                 claim={claim}
                 colours={stage}
-                first={holding ?? null}
+                first={null}
                 frame={frame}
-                handle={together}
+                handle={view === "look" && !together}
                 hover={hover}
                 ledPeak={ledPeak}
                 marked={live && !desk.sceneOnly && !building}
@@ -1180,9 +1344,11 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
                 outlines={!desk.sceneOnly}
                 room={room}
                 probing={probing && !building}
-                resting={building && guiding.step > 0 && !guiding.atEnd}
+                resting={building && guiding.step > 0}
                 scene={scene}
+                pageFinger={scrolls}
                 trying={trying}
+                whole={working}
                 screens={screens}
                 seeThrough={seeThrough}
                 under={under && soldered}
@@ -1194,14 +1360,55 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           )}
         </Canvas>
       </ShowError>
+      <GrabHints fill={finger && buildPage === undefined ? fill : null} hints={hints} nodes={hintNodes} />
       <svg aria-hidden="true" className="orbe-guide-names pointer-events-none absolute inset-0 z-[6] size-full font-orbe" ref={names} />
-      {covered && closed === null ? <GuideWhole now={guiding} onRoom={setGuideRoom} save={saveGuide} size={size} /> : null}
-      {built === null && closed === null ? (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center font-orbe text-sm text-orbe-muted" data-testid="loading">
-          {scene === null ? "Waiting for the session…" : "Loading the scene…"}
-        </div>
+      {headed ? (
+        <header
+          className="pointer-events-none absolute z-30 flex h-10 items-center gap-3 font-orbe"
+          data-testid="row"
+          style={{ top: edge, left: edge, right: building || waits || phone || filled ? edge : railWidth(size) + 2 * edge }}
+        >
+          {row ? <ViewTabs className="pointer-events-auto shadow-orbe" pick={pick} tabs={tabs} view={view} /> : null}
+          {own && !phone ? (
+            <div className="flex min-w-0 items-center gap-2">
+              <Project name={scene?.project} />
+              {tested === null || view !== "look" ? null : <TestedWord onPress={() => dispatch({ type: "chip", card: "test", phone, folds: NO_FOLDS })} open={pressed(desk, "test", phone, NO_FOLDS)} tested={tested} />}
+            </div>
+          ) : null}
+          <div className={`flex shrink-0 items-center gap-1.5 ${row || own ? "ml-auto" : "w-full justify-between pl-2"}`}>
+            {building ? <GuideWhere now={guiding} phone={phone} /> : null}
+            {own && phone && view !== "build" ? <Clock source={source} /> : null}
+          </div>
+          {filled ? (
+            <button aria-label="Back to the page" className="pointer-events-auto grid size-10 shrink-0 place-items-center rounded-full bg-orbe-panel text-orbe-fg shadow-orbe" data-testid="full-close" onClick={() => window.history.back()} type="button">
+              <X aria-hidden="true" className="size-5" />
+            </button>
+          ) : null}
+        </header>
       ) : null}
-      {warned === null || desk.sceneOnly ? null : (
+      {scrolls && touch && buildPage === undefined && live ? (
+        <button aria-label="Fill the screen" className="pointer-events-auto absolute top-2 right-2 z-30 grid size-11 place-items-center rounded-full bg-orbe-panel text-orbe-fg shadow-orbe" data-testid="full-open" onClick={fill} type="button">
+          <Maximize2 aria-hidden="true" className="size-4.5" />
+        </button>
+      ) : null}
+      <p aria-live="polite" className="sr-only">
+        {steps === "new" ? "The building steps are here, under Build." : ""}
+      </p>
+      {building && closed === null ? <GuideWhole held={waiter()} hint={hint} inset={edge + inset - 4} now={guiding} onRoom={setGuideRoom} size={size} /> : null}
+      {waits && closed === null ? <BuildWaits at={guide === undefined ? 0 : Math.min(keptStep(guide), guide.steps.length)} inset={edge + inset - 4} old={steps === "old"} onRoom={setGuideRoom} size={size} /> : null}
+      {built === null && closed === null ? (
+        own && scene === null ? (
+          <div className="pointer-events-none absolute inset-0 grid place-content-center gap-2 p-6 text-center font-orbe" data-testid="no-circuit">
+            <h2 className="m-0 font-bold text-2xl text-orbe-fg tracking-[-0.015em]">No circuit yet</h2>
+            <p className="m-0 max-w-[24rem] text-pretty text-orbe-muted">It shows up here when your agent opens one. You can leave this page open.</p>
+          </div>
+        ) : (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center font-orbe text-sm text-orbe-muted" data-testid="loading">
+            {scene === null ? "Waiting for the session…" : "Loading the scene…"}
+          </div>
+        )
+      ) : null}
+      {warned === null || desk.sceneOnly || building ? null : (
         <div className="pointer-events-none absolute left-0 top-0 z-[4] rounded-orbe-bar border-2 border-orbe-warn" data-ref={warned} data-testid="warned-part" ref={warnedMark} style={{ visibility: "hidden" }}>
           <span className="absolute -right-2 -top-2 grid size-5 place-items-center rounded-full bg-orbe-warn font-orbe text-[13px] font-bold leading-none text-black">!</span>
         </div>
@@ -1210,20 +1417,18 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
         <div className="pointer-events-none absolute left-0 top-0 z-[4] rounded-orbe-bar border-2 border-orbe-fg" data-ref={pointed} data-testid="pointed-part" ref={pointedMark} style={{ visibility: "hidden" }} />
       )}
       {closed === null ? <TestedStatus tested={tested} /> : null}
-      {closed === null && covered ? null : closed === null && box !== null && scene !== null && live ? (
+      {(closed === null && (building || waits)) || (own && scene === null) ? null : closed === null && box !== null && scene !== null && live ? (
         <DeskLayer
           act={act}
           choose={setTouched}
-          guide={guiding}
-          guideInCard={inCard}
-          guidePage={typeof guideIn === "object" ? guideIn.page : small && typeof guideSmall === "object" ? guideSmall.page : undefined}
-          guideSaves={typeof guideIn === "object"}
-          saveGuide={saveGuide}
+          grips={grips}
+          together={together}
+          inset={inset}
+          said={news}
           desk={desk}
           drawn={built}
           room={room}
-          setTrying={setTrying}
-          together={together}
+          look={() => pick("look")}
           touched={touched}
           trying={trying}
           dispatch={dispatch}
@@ -1250,16 +1455,17 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           source={source}
           waiting={waiting}
           unread={unread}
-          view={view}
+          view={tools}
         />
       ) : closed === null ? (
         <Overlay
           bar={
             <Bar>
-              <ViewTools {...view} />
-              <MoreMenu live={false} probing={probing} size={size} setProbing={setProbing} tools={false} touch={touch} view={view} />
+              <ViewTools {...tools} />
+              <MoreMenu live={false} probing={probing} size={size} setProbing={setProbing} tools={false} touch={touch} view={tools} />
             </Bar>
           }
+          inset={inset}
           onFree={setFree}
           pad={padView}
           phone={phone}

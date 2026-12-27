@@ -187,9 +187,6 @@ function boardRect(camera: Camera, boxes: readonly Box[], width: number, height:
 const sameFit = (a: Fit, b: Fit) => a.scale === b.scale && a.x === b.x && a.y === b.y;
 
 /** Where the camera stands, what it looks at and its zoom. */
-/** The most the camera steps back for a build in the hand, so its screen stays readable. */
-const STEP_BACK = 1.7;
-
 interface Pose {
   readonly position: readonly [number, number, number];
   readonly target: readonly [number, number, number];
@@ -313,25 +310,18 @@ export function CameraRig({
   const goTo = (name: string) => {
     if (controls === null || boxes === null || mode !== "tilted") return;
     const last = framed.current;
-    const now = poseOf(camera, controls);
+    // While a step shows, or on the way back from one, the view's own place is where it left off.
+    const now = guided.current?.back ?? leaving.current?.to ?? poseOf(camera, controls);
     const { left, name: was } = views.current;
-    // A glide still under way, or a build in the hand, is no place a person chose.
-    if (glide.current === null && was !== "held") {
+    // A glide still under way is no place a person chose.
+    if (glide.current === null) {
       if (last !== null && !samePose(last.pose, now)) left.set(was, now);
       else left.delete(was);
     }
     views.current.name = name;
-    const from = now;
+    const from = poseOf(camera, controls);
     latestFrame.current(true);
-    let to = left.get(name) ?? poseOf(camera, controls);
-    if (name === "held") {
-      // The hand is dragging, so the camera only steps back along the way it looks.
-      const aim = new Vector3(...from.target);
-      const back = new Vector3(...from.position).sub(aim);
-      const fits = new Vector3(...to.position).distanceTo(new Vector3(...to.target));
-      const target = aim.clone().setY(Math.max(aim.y, to.target[1]) + 14);
-      to = { ...from, target: target.toArray(), position: back.multiplyScalar(Math.min(STEP_BACK, Math.max(1, fits / back.length()))).add(target).toArray() };
-    }
+    const to = left.get(name) ?? poseOf(camera, controls);
     const still = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     fit.current.snap = still;
     if (!still) glide.current = { from, to, at: null };
@@ -463,7 +453,8 @@ export function CameraRig({
         guided.current = null;
         still();
         const seen = camera.view?.enabled === true ? camera.view : null;
-        leaving.current = { from: poseOf(camera, controls), to: now.back, x: seen?.offsetX ?? 0, y: seen?.offsetY ?? 0, t: calm ? 1 : 0 };
+        leaving.current = { from: glide.current?.from ?? poseOf(camera, controls), to: glide.current?.to ?? now.back, x: seen?.offsetX ?? 0, y: seen?.offsetY ?? 0, t: calm ? 1 : 0 };
+        glide.current = null;
       }
       const way = leaving.current;
       if (way === null) return;

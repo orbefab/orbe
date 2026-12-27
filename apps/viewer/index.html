@@ -3,10 +3,58 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>orbe viewer</title>
+    <title>One viewer to look, build and try</title>
+    <style>
+      body { margin: 0; background: #17181d; color: #eceae4; font: 17px/1.5 system-ui, sans-serif; }
+      main { max-width: 860px; margin: 0 auto; padding: 32px 18px 60px; }
+      h1 { font-size: 30px; line-height: 1.15; margin: 0 0 8px; }
+      h2 { font-size: 20px; margin: 0 0 4px; }
+      p { margin: 0 0 14px; color: #b4b1a9; }
+      .two { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); margin: 22px 0; }
+      section { background: #22242b; border-radius: 16px; padding: 18px; }
+      a { color: #eceae4; }
+      p b { color: #eceae4; }
+      .go a { display: block; margin-top: 8px; padding: 11px 14px; border-radius: 10px; background: #343742; text-decoration: none; font-weight: 600; }
+      .go a:hover { background: #424656; }
+      li { margin: 6px 0; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <main>
+      <h1>One viewer to look, build and try</h1>
+      <p>Two ways for the same viewer. In both, each thing you can change is there once, with one name and one unit. The purple strip on top belongs to the trial: it switches between A and B while the circuit runs, and between two projects, a marble game and a distance bar.</p>
+      <div class="two">
+        <section>
+          <h2>A. Together</h2>
+          <p><b>Circuit | Build.</b> One view to see the circuit and work it. The bar holds the thing you touched last, and its name opens the list of all.</p>
+          <div class="go">
+          <a href="viewer.html?views=together">The page <code>orbe open</code> shows</a>
+          <a href="block.html?views=together">A Block's page</a>
+          <a href="host.html?views=together">Somebody else's page</a>
+        </div>
+        </section>
+        <section>
+          <h2>B. Separate</h2>
+          <p><b>Look | Build | Try.</b> Look only shows. Try has everything you can change side by side.</p>
+          <div class="go">
+          <a href="viewer.html?views=separate">The page <code>orbe open</code> shows</a>
+          <a href="block.html?views=separate">A Block's page</a>
+          <a href="host.html?views=separate">Somebody else's page</a>
+        </div>
+        </section>
+      </div>
+      <section>
+        <h2>While the agent still works</h2>
+        <p>On the first page, the last list in the strip. Each plays from its start, and ↻ plays it again. The strip switches these between A and B too.</p>
+        <ul>
+          <li><a href="viewer.html?moment=none">1. No circuit yet</a></li>
+          <li>2. A circuit, no steps yet: <a href="viewer.html?moment=bare">Build is there and says so</a>, or <a href="viewer.html?moment=hidden">Build is not there</a></li>
+          <li><a href="viewer.html?moment=arrive">3. The steps arrive while you look at the circuit</a></li>
+          <li><a href="viewer.html?moment=stale">4. The circuit changed after the steps were written</a></li>
+          <li>5. The circuit changes <a href="viewer.html?moment=building">while you are on step 5</a>, or <a href="viewer.html?moment=trying">while you try it</a></li>
+          <li><a href="viewer.html?moment=whole">1, 2 and 3 in a row</a></li>
+        </ul>
+      </section>
+    </main>
   </body>
 </html>

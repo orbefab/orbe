@@ -1,0 +1,37 @@
+// A marble game on a Nano, with a button that starts it again. The GY-521 plugs into row j and hangs off the back edge, VCC in j20,
+// GND in j21, SCL in j22 and SDA in j23. The 8 x 8 LED matrix lies face up at the
+// front edge, on the plugs of its five jumpers.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/level.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "imu": { "type": "gy-521" },
+    "matrix": { "type": "max7219-matrix-8x8" },
+    "again": { "type": "tactile-switch-6mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "imu": { "on": { "VCC": "bb.j20" } },
+    "matrix": { "at": [19, -45, 16], "rotate": [0, 0, 90] },
+    "again": { "on": { "a": "bb.f19" }, "rotate": [0, 0, 90] }, // across the channel: a in column 19, b in 17
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 25 },
+  "wires": [
+    ["bb.b12", "bb.g20", { "color": "#d12b2b" }], // 5V to the sensor
+    ["bb.b14", "bb.g21", { "color": "#161616" }], // GND to the sensor
+    ["bb.b9", "bb.g22", { "color": "#e0c020" }], // A5 to SCL
+    ["bb.b8", "bb.g23", { "color": "#2b7bd1" }], // A4 to SDA
+    ["bb.c12", "matrix.VCC", { "color": "#d12b2b" }], // 5V to VCC
+    ["bb.c14", "matrix.GND", { "color": "#161616" }], // GND to GND
+    ["bb.j2", "matrix.DIN", { "color": "#e67e22" }], // D11 (MOSI) to DIN
+    ["bb.j3", "matrix.CS", { "color": "#e8e8e8" }], // D10 to CS
+    ["bb.b1", "matrix.CLK", { "color": "#2e9e5b" }], // D13 (SCK) to CLK
+    ["bb.j9", "bb.j19", { "color": "#8e5bd1" }], // D4 to the button
+    ["bb.a14", "bb.a17", { "color": "#161616" }], // the button to GND
+  ],
+}
