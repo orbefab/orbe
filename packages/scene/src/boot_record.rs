@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use orbe_engine::blob::Blobs;
+use orbe_engine::blob::{Blobs, Sha256};
 use serde_json::{Value, json};
 
 /// Where the partition table is, the most it takes, and a row's length and first two bytes.
@@ -44,14 +44,13 @@ fn span(region: &Value) -> Option<Range<u64>> {
 /// Where the partition table in `flash` puts `otadata`, when it has room for both copies.
 fn otadata(flash: &[Value], blobs: &Blobs) -> Option<u64> {
     let region = (flash.iter()).find(|r| span(r).is_some_and(|s| s.contains(&TABLE)))?;
-    let bytes = blobs.get(&orbe_engine::blob::Sha256::parse(
-        region["sha256"].as_str()?,
-    )?)?;
+    let bytes = blobs.get(&Sha256::parse(region["sha256"].as_str()?)?)?;
     let table = bytes.get(usize::try_from(TABLE - span(region)?.start).ok()?..)?;
-    let word = |row: &[u8], at: usize| {
+    let word = |row: &[u8; ROW], at: usize| {
         u32::from_le_bytes([row[at], row[at + 1], row[at + 2], row[at + 3]])
     };
-    (table.chunks_exact(ROW).take(TABLE_BYTES / ROW))
+    let (rows, _) = table.as_chunks::<ROW>();
+    (rows.iter().take(TABLE_BYTES / ROW))
         .take_while(|row| row.starts_with(&ROW_MAGIC))
         .find(|row| row[2..4] == OTADATA && word(row, 8) as usize >= 2 * SECTOR)
         .map(|row| u64::from(word(row, 4)))
@@ -63,7 +62,7 @@ fn otadata(flash: &[Value], blobs: &Blobs) -> Option<u64> {
 /// roll back.
 fn record() -> Vec<u8> {
     let mut bytes = vec![0xff; 2 * SECTOR];
-    for (copy, sequence) in bytes.chunks_exact_mut(SECTOR).zip([1u32, 0]) {
+    for (copy, sequence) in bytes.as_chunks_mut::<SECTOR>().0.iter_mut().zip([1u32, 0]) {
         // `esp_ota_select_entry_t`: the number, a label and a state left unset, and the CRC.
         copy[..4].copy_from_slice(&sequence.to_le_bytes());
         copy[28..32].copy_from_slice(&crc(sequence).to_le_bytes());
@@ -100,7 +99,7 @@ mod tests {
             .collect();
         add(&mut flash, &mut blobs);
         let bytes = |r: &Value| {
-            let sha256 = orbe_engine::blob::Sha256::parse(r["sha256"].as_str().unwrap()).unwrap();
+            let sha256 = Sha256::parse(r["sha256"].as_str().unwrap()).unwrap();
             blobs.get(&sha256).unwrap().to_vec()
         };
         (flash.iter())

@@ -143,13 +143,8 @@ fn knob() -> TempDir {
     )
 }
 
-/// Each position of the knob, what the sketch reads there, and the LED's current as a meter
-/// averages it, 4.17 mA times the duty.
-const KNOB: [(f64, u32, &str); 3] = [
-    (0.5, 1872, "brightness=1.88 mA"),
-    (0.2, 640, "brightness=637 µA"),
-    (0.7, 2688, "brightness=2.69 mA"),
-];
+/// Each position of the knob, and what the sketch reads there.
+const KNOB: [(f64, u32); 3] = [(0.5, 1872), (0.2, 640), (0.7, 2688)];
 
 /// A knob in the middle puts 1.65 V on GPIO34, which the sketch reads and turns into the LED's
 /// duty. Turned while it runs, the duty follows.
@@ -166,7 +161,7 @@ fn a_knob_dims_an_led() {
         .filter_map(|word| word.parse().ok())
         .collect();
     assert!(near(numbers[1], 1650.0, 20.0), "{line}");
-    for (position, code, brightness) in KNOB {
+    for (position, code) in KNOB {
         session.run(&format!("set @pot.position {position}"));
         session.run("step 30ms");
         let (period, high) = session.cycle("GPIO5");
@@ -174,7 +169,18 @@ fn a_knob_dims_an_led() {
         let duty = high as f64 / period as f64;
         assert_eq!((duty * 256.0).round(), f64::from(code / 16), "{position}");
         let led = session.text("get @led1");
-        assert!(led.contains(brightness), "{position}: {led}");
+        // A meter averages the 4.17 mA over 20 ms, which cuts one of its 20 cycles.
+        let (_, brightness) = led.split_once("brightness=").expect("a brightness");
+        let mut words = brightness.split_whitespace();
+        let shown: f64 = words.next().unwrap().parse().unwrap();
+        let amps = shown
+            * if words.next() == Some("mA") {
+                1e-3
+            } else {
+                1e-6
+            };
+        let mean = 4.17e-3 * duty;
+        assert!(near(amps, mean, mean / 20.0), "{position}: {led}");
     }
 }
 

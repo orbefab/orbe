@@ -83,7 +83,7 @@ expect @led1 off
 
 ## The ESP32
 
-- `setup()` starts about 105 ms after each power-on or reset, once the ROM and the bootloader are done, and about 40 ms after a deep sleep.
+- `setup()` starts about 105 ms after each power-on or reset, once the ROM and the bootloader are done. A sketch with Wi-Fi takes about 240 ms, since the bootloader checks its larger app. After a deep sleep either takes about 40 ms.
 - `Wire` is on GPIO21 (SDA) and GPIO22 (SCL). `SPI` is on GPIO5 (SS), GPIO18 (SCK), GPIO19 (MISO) and GPIO23 (MOSI). `Serial` is on GPIO1 and GPIO3, `Serial1` TX on GPIO27 and RX on GPIO26, and `Serial2` TX on GPIO25 and RX on GPIO4.
 - The DevKitC V4 leaves one row of a breadboard free. Seat it as the Block `esp32-button-led` does, and that row has 3V3, 5V, GND, GPIO12 to 14, 25 to 27 and 32 to 39. The default pins of `Wire` and `SPI` then lie on the covered side, so give each bus pins of the free row, as `Wire.begin(32, 33)`. The board covers columns 1 to 21, so other parts go in columns 22 to 30 of a `breadboard-400`, or on a `breadboard-830` when they need more room.
 - GPIO6 to GPIO11 are the flash. Taking one stops the run with `chip.flash_pin`, since a real chip crashes there.
