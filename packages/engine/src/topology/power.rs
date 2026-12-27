@@ -38,8 +38,8 @@ pub struct OpenPower {
     pub lack: Lack,
     /// The nets of its own pins that would do, any one of them.
     pub nets: BTreeSet<NetId>,
-    /// Nothing outside the part is on `nets`, or nothing at all joins them to a source. Otherwise
-    /// a walk found no way in, which may be wrong.
+    /// Nothing outside the part is on `nets`, or nothing joins them to a source but parts that lack
+    /// a supply themselves. Otherwise a walk found no way in, which may be wrong.
     pub certain: bool,
     /// Its ground pin sits on a net that feeds a part.
     pub on_supply: bool,
@@ -275,16 +275,9 @@ pub fn open_power(
             on[net.index()].insert(top);
         }
     }
-    // The nets that anything at all joins, but for ground.
-    let mut joined: Vec<usize> = (0..count).collect();
     for (_, part) in netlist.parts() {
-        let nets: Vec<usize> = part.model.pins().iter().map(|net| net.index()).collect();
-        for &net in &nets {
-            on[net].insert(parts.number(scene_part(&part.name)));
-        }
-        let nets: Vec<usize> = nets.into_iter().filter(|&net| net != ground).collect();
-        for pair in nets.windows(2) {
-            unite(&mut joined, pair[0], pair[1]);
+        for net in part.model.pins() {
+            on[net.index()].insert(parts.number(scene_part(&part.name)));
         }
     }
     let shared = |top: usize, nets: &BTreeSet<usize>| {
@@ -301,13 +294,6 @@ pub fn open_power(
     for supply in (parts.supplies.iter()).filter(|supply| idle.contains(&supply.top)) {
         sources.extend(supply.nets.iter().map(|&net| (net, supply.top)));
     }
-    let live: BTreeSet<usize> = (sources.iter().chain(&ways.returns).map(|&(net, _)| net))
-        .chain(unknown.iter().copied())
-        .filter(|&net| net != ground)
-        .map(|net| find(&mut joined, net))
-        .collect();
-    let mut dead = |net: usize| !live.contains(&find(&mut joined, net));
-
     let ends = |ends: &[(usize, usize)], net: usize| ends.iter().any(|&(end, _)| end == net);
     // A supply pin on the far end of a source, which `rating.supply_reversed` judges.
     let swapped = |supply: &Supply| {
@@ -338,6 +324,33 @@ pub fn open_power(
     settle(&mut powered, |top, powered| {
         parts.supplies_of(top).all(|supply| fed(supply, powered))
     });
+
+    // The nets that anything at all joins, but for ground. A part with no supply of its own is no
+    // supply to another, so its pull-ups and its chips' pins join nothing. What only passes a
+    // supply on inside it, such as a contact or a regulator, does.
+    let mut joined: Vec<usize> = (0..count).collect();
+    for (_, part) in netlist.parts() {
+        if powered[parts.number(scene_part(&part.name))] {
+            let nets = part.model.pins().iter().map(|net| net.index());
+            let nets: Vec<usize> = nets.filter(|&net| net != ground).collect();
+            for pair in nets.windows(2) {
+                unite(&mut joined, pair[0], pair[1]);
+            }
+        }
+    }
+    for (net, up) in ways.upstream.iter().enumerate() {
+        for way in up.iter().filter(|way| way.ohm <= FEED_OHM) {
+            if net != ground && way.to != ground {
+                unite(&mut joined, net, way.to);
+            }
+        }
+    }
+    let live: BTreeSet<usize> = (sources.iter().chain(&ways.returns).map(|&(net, _)| net))
+        .chain(unknown.iter().copied())
+        .filter(|&net| net != ground)
+        .map(|net| find(&mut joined, net))
+        .collect();
+    let mut dead = |net: usize| !live.contains(&find(&mut joined, net));
 
     let grounds: Vec<BTreeSet<usize>> = (parts.grounds.iter().zip(&own))
         .map(|(grounds, own)| grounds & own)

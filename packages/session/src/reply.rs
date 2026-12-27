@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use orbe_engine::diagnostic::{
-    Group, significant, significant_ps, significant_text, sustained_text, while_it_is,
+    Group, SupplyLoad, significant, significant_ps, significant_text, sustained_text, while_it_is,
 };
 use orbe_engine::netlist::Average;
 use orbe_engine::world::Quantity;
@@ -535,13 +535,15 @@ impl Diagnostic {
     }
 
     /// This warning among `later` ones of its scene. Its rule can have changed by then, as when
-    /// a MOSFET that nothing drives starts to carry a real load.
+    /// a MOSFET that nothing drives starts to carry a real load. A stack that ran over the
+    /// sketch's data can have gone on under the RAM, which `chip.stack_overflow` tells.
     pub(crate) fn latest<'a>(&self, later: &'a [Diagnostic]) -> Option<&'a Diagnostic> {
         let (code, _, source, notice, sustained) = self.key();
         (later.iter().find(|d| d.key() == self.key())).or_else(|| {
             later.iter().find(|d| {
                 let (c, _, s, n, u) = d.key();
                 (c, s, n, u) == (code, source, notice, sustained)
+                    || (code == DATA_OVERWRITTEN && (c, s) == ("chip.stack_overflow", source))
             })
         })
     }
@@ -954,6 +956,11 @@ const MARGIN_DEFAULTS: &[(&str, &str, &str)] = &[
         "Power the part from a supply that stays at or above the minimum its sheet gives while it works.",
         "A move that stalls or falls short, or a bus cycle the part drops, often only while the supply sags under load.",
     ),
+    (
+        DATA_OVERWRITTEN,
+        "Use less RAM, such as smaller arrays, or fixed text in flash with `F(\"...\")`.",
+        "Garbled text, wrong values, or a sketch that hangs or starts over.",
+    ),
 ];
 
 /// What a maker does about a reading close to `limit` on a part inside a board, whose value
@@ -985,6 +992,10 @@ fn board_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
     }
 }
 
+/// The code of a sketch that overwrote its own data. It has happened by the time it warns, so it
+/// has no odds.
+const DATA_OVERWRITTEN: &str = "chip.data_overwritten";
+
 /// What the warning says when no source gives odds.
 pub const NO_ODDS: &str = "orbe has no data on how often this fails";
 
@@ -1010,7 +1021,11 @@ pub fn margin_json(code: &str, card: Option<&orbe_scene::Margin>) -> Option<Valu
         return Some(value);
     }
     let (_, fix, first_sign) = MARGIN_DEFAULTS.iter().find(|(c, ..)| *c == code)?;
-    Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
+    let mut margin = json!({ "fix": fix, "first_sign": first_sign });
+    if code != DATA_OVERWRITTEN {
+        margin["odds"] = NO_ODDS.into();
+    }
+    Some(margin)
 }
 
 /// The margin text for a `net.undriven` that broke `rule`. `None` for a rule that is a build
@@ -2121,7 +2136,9 @@ fn rating_message(code: &str, message: &str, json: &Value) -> Option<String> {
     } else {
         format!("over its {} rating", value(limit))
     };
-    let rating = format!("{bound}{duration}");
+    let supply = data["supply"].as_str().and_then(SupplyLoad::parse);
+    let advice = supply.map_or("", SupplyLoad::advice);
+    let rating = format!("{bound}{duration}{advice}");
     let head = [" is ", " averages ", " carries ", " peaks at "]
         .iter()
         .filter_map(|verb| message.find(verb))

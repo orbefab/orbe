@@ -129,7 +129,7 @@ An error prints `error[<code>]: <message>` and usually a `hint:`. Follow it. Exi
 
 | Load | When you need |
 | --- | --- |
-| `orbe skills get arduino` | Nano or Uno firmware, or its chip's warnings |
+| `orbe skills get arduino` | Nano, Uno or Pro Mini firmware, or its chip's warnings |
 | `orbe skills get esp32` | ESP32-S3 firmware for an `esp32s3-devkitc-1` or a `jc3636k718`, or the chip's warnings |
 | `orbe skills get scenes` | A scene key, `world`, layout and seating, the copy in `parts/`, a rating, or what is not simulated |
 | `orbe skills get parts` | A part orbe does not have, or a part you change |

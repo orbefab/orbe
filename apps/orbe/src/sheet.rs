@@ -583,14 +583,9 @@ fn tested_text(text: &mut Text, sheet: &Sheet, record: &Value) {
         text.push_str("\n");
         if margin.is_object() {
             let _ = writeln!(text, "  - Fix: {}", orbe_session::fix_text(margin));
-            let _ = writeln!(
-                text,
-                "  - Odds: {}.",
-                margin["odds"]
-                    .as_str()
-                    .unwrap_or(orbe_session::NO_ODDS)
-                    .trim_end_matches('.')
-            );
+            if let Some(odds) = margin["odds"].as_str() {
+                let _ = writeln!(text, "  - Odds: {}.", odds.trim_end_matches('.'));
+            }
             let _ = writeln!(
                 text,
                 "  - First sign: {}",

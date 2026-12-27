@@ -168,7 +168,7 @@ fn paint(
         height,
         ss: 2,
         threads: options.threads.max(1),
-        stage: (!options.card).then(raster::Stage::dark),
+        stage: (!options.card).then_some(raster::Stage::Grid),
     };
     let mut rgba = raster::render(drawn, &cam, &settings);
     label::draw(&mut rgba, width, height, &labels);

@@ -18,6 +18,6 @@ expect @bat.pos < 5.90V
 step 400ms
 expect @servo.angle > 165deg
 # The first reading is the idle pack, the next two while the servo moves.
-expect serial contains "pack=5.99V"
+expect serial contains "pack=6.00V"
 expect serial contains "pack=5.87V"
 expect no diagnostics

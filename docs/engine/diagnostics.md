@@ -34,7 +34,7 @@ Each code has a group. It says who can act on the finding, and so how a test and
 | `input` | The netlist is not one this engine runs. | The run never starts. |
 | `lint` | A layout rule of the scene reader's that only `orbe check` reports. | No verdict reads it. |
 
-The table at the end of the page gives every code's group, the scene reader's lint codes included. The reader's `scene.shorted`, `scene.led_no_resistor` and `scene.unconnected` are build problems and `scene.no_model` an orbe limit, so `orbe check` and every test report them. They report `scene.unconnected` where nothing outside a part joins its supply or ground pin, or nothing joins its supply to a source, and where one signal alone joins two circuits that each have their own power. A supply or a ground that orbe only finds no way to is a warning in `orbe check` and a `seen` line in a test, and any other open pin is a warning in `orbe check` alone.
+The table at the end of the page gives every code's group, the scene reader's lint codes included. The reader's `scene.shorted`, `scene.led_no_resistor` and `scene.unconnected` are build problems and `scene.no_model` an orbe limit, so `orbe check` and every test report them. They report `scene.unconnected` where nothing outside a part joins its supply or ground pin, or nothing joins its supply to a source but parts that lack one themselves, and where one signal alone joins two circuits that each have their own power. A supply or a ground that orbe only finds no way to is a warning in `orbe check` and a `seen` line in a test, and any other open pin is a warning in `orbe check` alone.
 
 An `accept` entry covers a warning by what the warning is about, its first ref of a kind its code can be about. `rating.current` and `rating.voltage` are about a pin on a chip and about `i` or `v` on a two-terminal part. `rating.supply_low`, `rating.supply_reversed`, `regulator.current_limit`, `chip.floating_input` and `scene.unconnected` are about a pin, and `chip.link_levels` about the taker's pin, whose input the level breaks, so an entry on the sender's pin covers no taker on its line, `rating.power` about a quantity, and `net.floating` about a net. Every other build problem and margin code is about a part, and a network warning that names no station is about the scene's network. `Subject::of` in [diagnostic.rs](../../packages/engine/src/diagnostic.rs) holds the list. Each rating names the code and ref it raises, and `orbe_engine::rated` lists them for a netlist. A test places every catalog part and accepts each rating by the name its warning prints. `net.short` refuses the netlist before a run, so nothing accepts it. `up_to` bounds a rating's peak, or the current a regulator gives at its limit.
 
@@ -295,13 +295,13 @@ A resistor from `vin` to `lonely`, with a voltage source from `vin` to `gnd`, pu
 
 Severity `warning`. Group `build_problem`. `data` holds `pins`.
 
-A chip that runs firmware whose supply pins reach no voltage or current source, so it stays off for the whole run. `pins` are its supply pins, as its kind names them.
+A chip that runs firmware whose supply pins reach no voltage or current source, so it stays off. `pins` are its supply pins, as its kind names them.
 
 Refs is the chip's part. `t_ps` is `null`.
 
 `data` holds `pins`, the chip's supply pins as its kind names them: `["VCC", "AVCC"]` on an ATmega328P and `["VCC"]` on an ESP32-S3.
 
-A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage source or current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws nothing and runs none of its firmware. `orbe check` prints the same condition with the scene's names and a hint that lists the inputs that would feed the chip.
+A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage source or current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws nothing and runs none of its firmware. A supply can still come in a way the walk does not cross, such as back through a regulator's diode, so the warning goes once the chip has started its program. `orbe check` prints the same condition with the scene's names and a hint that lists the inputs that would feed the chip.
 
 ## net.short
 
@@ -781,6 +781,16 @@ Refs are the chip. `t_ps` is the time of the push or store.
 
 `data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P's stack grows down from RAMEND, `0x08FF`, so a sketch that runs out of RAM moves its stack pointer under `0x0100`, and its pushes land in the I/O registers (DS40002061B §7.5). The first push under `0x0100`, or the first store through a pointer into the stack there, at or above the stack pointer, warns, once per run. That is the first push there or the first store into a frame there. A store at an address its instruction names, `OUT`, `STS`, `SBI` or `CBI`, writes a register on purpose and does not warn. So the `OUT` to `SREG` that avr-gcc puts between its stores to `SPH` and `SPL`, while the stack pointer holds neither the old value nor the new, does not warn, and neither does a store to a register under a stack that fills RAM to `0x0100` exactly. The run goes on, as the chip does, so a store into a register the model does not run may then end it with `chip.unsupported_setting`, as a stack that wraps past `0x0000` to the top of the data space does.
 
+## chip.data_overwritten
+
+Severity `warning`. Group `margin`. `data` holds `pc`, `sp` and `symbol`.
+
+The sketch ran out of memory. Its stack grew down over its own variables, and a push from `pc`, with the stack pointer at `sp`, overwrote one. The run goes on, as the chip does, with the wrong values that leaves.
+
+Refs are the chip. `t_ps` is the time of the push.
+
+`data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P warns, once per run. Its variables end where the sketch's start-up code, which avr-libc links in, stops copying `.data` and clearing `.bss`. A stack that only comes close does not warn. These stay silent even when data is lost: other start-up code, or a loop of the sketch's own in it that fills RAM, a sketch with a stack in a variable, `longjmp` or a run-time array in a loop, and a stack over `.noinit` data or `malloc` memory. A stack that goes on under `0x0100` warns [`chip.stack_overflow`](#chipstack_overflow) in place of this, though the `step` in which both happen prints both. It passes a test, since the sketch may still do its job, and it keeps the verdict from reading clean.
+
 ## chip.fault_restart
 
 Severity `error`. Group `build_problem`. `data` holds `pc`, `reason` and `symbol`.
@@ -928,13 +938,13 @@ A rated current went over its limit.
 
 Refs is the rated quantity, `#<part>.i` (a voltage source's too), `#<part>.ic` for a bipolar transistor, `#<part>.id` for an `nmos` or a `pmos`, `#<part>.iout` for a linear regulator, or a chip pin, `#<part>.pin.<pin>`, for an `atmega328p`. `t_ps` is the first time over the rating, 0 for the operating point.
 
-A rating is a peak rating, or a [sustained rating](#sustained-ratings), RMS or mean as its basis says, which can also be [over now](#over-now). When the rating sets `"characterized": true`, the warning names the load its sheet characterizes rather than a rating, and `data` includes `"characterized": true`.
+A rating is a peak rating, or a [sustained rating](#sustained-ratings), RMS or mean as its basis says, which can also be [over now](#over-now). When the rating sets `"characterized": true`, the warning names the load its sheet characterizes rather than a rating, and `data` includes `"characterized": true`. For a voltage source with a `current_limit` the warning says what the current means for the supply, and `data.supply` is `"at_limit"` when the source's voltage falls by 5% at any time over the rating, `"holds"` when it does not, and `"pushed_back"` when another supply drives the current into it.
 
 `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample` and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the quantity, or the largest reading of a sustained rating's filter. `peak_ps` is when it peaked. `sample` is the quantity's own magnitude at `peak_ps`, which is `peak` for a peak rating. `over_ps` is `null` for an operating point, which has no duration. `average` is `"rms"` or `"mean"` and `tau_ps` the time constant for a sustained rating, and both are `null` for a peak rating. `now` is `false` and `held_ps` is `null`, except for a rating over now.
 
 A transient checks every accepted step, not only the rows. A quantity that goes over its rating on a step, or back under, crossed inside that step. The run solves rows inside the step on a copy of the solver, as it solves a grid row, and finds the first picosecond whose row reads the change, by regula falsi with a bisection fallback, with the same check as the step. Those rows move no step. `t_ps` is when the quantity went over, and `over_ps` the time from each crossing over to the crossing back under, through the last accepted step. So the two depend on the circuit and not on the steps the solver took: a change that moves only the steps, such as a faster solve, writes the same times. `peak_ps` is still an accepted step, and either can fall between rows. At a switch edge the solve at the edge holds the old contact, so a change after an edge is found from a row solved 1 ps after it, and a change that row already reads is at the edge itself. With 22 ohm in place of 220 ohm in `packages/engine/tests/circuits/button-led`, `#led1.i` is first over at the press, and `over_ps` is exactly the time the contact was closed. A rating that keeps crossing, such as a pin under PWM, finds its first 64 crossings this way and each after them on the straight line between its step's ends, with no solve.
 
-The operating point at t = 0 is not a sample. It holds each capacitor at its `initial` voltage, and a capacitor held against a source there draws what the hold takes, 1e9 A per volt for 1 uF, which no part carries. So the first accepted step after t = 0 is the first sample, and a sustained rating's filter holds 0 before it. The restart solve at an edge holds each capacitor where the step left it, so it reads the currents just after the edge. It lasts no time, so only a rating judged on one instant samples it. That is a peak current or power, and a voltage window, on a pin, on a resistor's drive or at a supply's operating ceiling. A peak there counts, and a quantity over there went over at the edge, so a spike that has decayed by the first step after the edge still warns. A rating judged on a span takes nothing from it. That is a sustained rating's filter, a supply's low episode, a regulator's current limit and a body diode's spell. The next step's value holds back to the edge in the filter, since the step's own row holds the state before the edge. A restart at a jump of a voltage source with no `series_resistance`, whose pins capacitances and other such sources join, is not a sample. That jump moves a capacitance's voltage at once, and the hold carries the charge in 1 fs, as at t = 0. The next step's value still holds back to the edge.
+The operating point at t = 0 is not a sample. It holds each capacitor at its `initial` voltage, and a capacitor held against a source there draws what the hold takes, 1e9 A per volt for 1 uF, which no part carries. So the first accepted step after t = 0 is the first sample, and a sustained rating's filter holds 0 before it. The restart solve at an edge holds each capacitor where the step left it, so it reads the currents just after the edge. It lasts no time, so only a rating judged on one instant samples it. That is a peak current or power, and a voltage window, on a pin, on a resistor's drive or at a supply's operating ceiling. A peak there counts, and a quantity over there went over at the edge, so a spike that has decayed by the first step after the edge still warns. A rating judged on a span takes nothing from it. That is a sustained rating's filter, a supply's low episode and a regulator's current limit. The next step's value holds back to the edge in the filter, since the step's own row holds the state before the edge. A restart at a jump of a voltage source with no `series_resistance`, whose pins capacitances and other such sources join, is not a sample. That jump moves a capacitance's voltage at once, and the hold carries the charge in 1 fs, as at t = 0. The next step's value still holds back to the edge.
 
 A quantity is over when its magnitude, rounded to 3 significant digits, is above the rating rounded the same way. Equal is not over. `peak` is the largest magnitude. For an operating point it equals `abs(observations.op[ref])`. The operating point is still written, and `orbe-run run` exits 0.
 
@@ -954,7 +964,7 @@ The catalog's LEDs rate their DC forward current as a mean with a 1 ms time cons
 
 The 9 V LED example puts about 0.55 A through an LED rated 0.03 A.
 
-A voltage source with `ratings.current` names its current, `#<part>.i`, over that rating. The host source inside each of the catalog's USB cables carries 0.5 A, the most a high-power USB 2.0 function draws (Table 7-7, `ICCHPF`). A 2.5 ohm load from a Nano's 5V to its GND draws 1.8 A through the board's USB Schottky from a cable `usb` mated into the board's socket, so `#usb__host.i` is over, and so is `#nano__diode.i`, the Schottky's own 0.5 A average forward current.
+A voltage source with `ratings.current` names its current, `#<part>.i`, over that rating. The host source inside each of the catalog's USB cables carries 0.5 A, the most a high-power USB 2.0 function draws (Table 7-7, `ICCHPF`), and holds its `current_limit` under a heavier load. A 2.5 ohm load from a Nano's 5V to its GND draws that much through the board's USB Schottky from a cable `usb` mated into the board's socket, so `#usb__host.i` is over, and so is `#nano__diode.i`, the Schottky's own 0.5 A average forward current.
 
 An `atmega328p` with `ratings.pin_current` names each port pin whose RMS reading is over it, such as `#u1.pin.PB1`. A pin's current is the current out of the pin into the circuit, through its output stage in the state the firmware drives, its pull-up and its leakage to both rails, as [netlist.md](netlist.md#atmega328p) stamps them. With `ratings.supply_current`, `#u1.pin.VCC` is the sum of every port pin's current drawn from `VCC`, and `#u1.pin.GND_8` the sum of every port pin's current into `GND_8`, which carries `GND_22` too. With `active_current`, the chip's own draw through its conductance from `VCC` to `GND_8` is in both sums, and while a reset holds the chip that is `reset_current`'s conductance when the part has one. A row is solved with the drive the firmware had in force until that step, so a pin that changes drive on a step is checked with its new drive from the next step on.
 
@@ -1060,7 +1070,9 @@ A supply between `ratings.supply_max` and a `ratings.supply_voltage` the part al
 
 A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its `low` here is that floor.
 
-A transistor rates each pair of its pins. A bipolar transistor has `ratings.collector_emitter_voltage`, `ratings.collector_base_voltage` and `ratings.emitter_base_voltage`, and a MOSFET `ratings.drain_source_voltage`, `ratings.gate_source_voltage` and `ratings.drain_gate_voltage`. Each limit is the voltage the pair blocks, so an `npn`'s collector warns above it and a `pnp`'s below its negative, and a gate warns on both sides. One accepted step past it counts, so the kick of a coil with no diode warns. The models conduct no breakdown current, so `peak` is higher than a real transistor lets it go, and once a transistor's collector or drain is past its limit, its other pairs do not warn. While a MOSFET on one of the pair's nets is reverse-biased past its body diode, the pair is not checked, because the model has no such diode and [`mosfet.body_diode`](#mosfetbody_diode) says so.
+A `linear_regulator` with `ratings.reverse_voltage` checks `out` over `in` while a source feeds `out` past the regulator, through resistors under 1 kohm and through contacts and transistors that are on. A supply on a board's 3.3 V pin with nothing on its 5 V does. One behind an open button does not. It warns after 1 ms, so a dip of the input stays quiet.
+
+A transistor rates each pair of its pins. A bipolar transistor has `ratings.collector_emitter_voltage`, `ratings.collector_base_voltage` and `ratings.emitter_base_voltage`, and a MOSFET `ratings.drain_source_voltage`, `ratings.gate_source_voltage` and `ratings.drain_gate_voltage`. Each limit is the voltage the pair blocks, so an `npn`'s collector warns above it and a `pnp`'s below its negative, and a gate warns on both sides. One accepted step past it counts, so the kick of a coil with no diode warns. An emitter's junction breaks down 1 V past its limit. No other pair conducts breakdown current, so `peak` is higher there than a real transistor lets it go, and once a transistor's collector or drain is past its limit, its other pairs do not warn.
 
 A relay's open contact warns when it holds more than `ratings.contact_voltage` for 1 ms, on `no` or `nc` over `com`. A shorter kick as a contact opens on a coil is an arc on a real contact, which the model does not have.
 
@@ -1088,7 +1100,9 @@ Refs is the supply pin, `#<part>.pin.<pin>`. It is a chip's, an op-amp's `vcc`, 
 
 The floor is the lowest voltage the part rates on that pin, and -0.3 V over its ground when the part rates none. It is checked on each accepted step, as [`rating.voltage`](#ratingvoltage) checks a pin. A supply between the floor and 0.1 V is off, and does not warn. A part whose supply and ground share a net has no supply here.
 
-A chip whose two supply wires are swapped has every signal under its ground pin, so this one warning stands for the rest. It covers the other supply pins of the same chip and of the chips behind the same input of its scene part, so a module's regulator input stands for the chip behind it, and a ring of LEDs gives one warning. It covers a [`rating.voltage`](#ratingvoltage) under the ground of such a chip, or across a capacitor on that supply, and between two pins of a transistor there that are no further apart than the reversal. It covers a pin only when every reading outside its window fell while the supply was reversed. A pin over its ceiling, a chip on another supply, a coil's kick and a pin that went outside again later each give their own warning.
+Each chip but one behind a series diode has a diode from its ground to its supply, part of its protection, which holds a supply pulled under its ground near -0.6 V. It takes a short dip without harm, such as the one a transistor's own charge gives a module's supply as it switches off. So a reversal warns once that diode has carried 10 nC in one go, or conducts at an operating point, the one a run starts from too. No sheet of a catalog part gives the diode's figures, so orbe assumes 0.6 V, 1 ohm and 10 nC. An `hc_sr501` has the series diode, and its supply warns once it is more than 2.5 V under its ground, a figure orbe assumes too.
+
+A chip whose two supply wires are swapped has every signal under its ground pin, so this one warning stands for the rest. It covers the other supply pins of the same chip and of the chips behind the same input of its scene part, so a module's regulator input stands for the chip behind it, and a ring of LEDs gives one warning. It covers a [`rating.voltage`](#ratingvoltage) under the ground of such a chip, or across a capacitor on that supply, and between two pins of a transistor there that are no further apart than the reversal. It covers a pin only when every reading outside its window fell while the supply was more than 0.1 V under its ground, however often that happened. A dip that harms nothing covers its pins the same way, as long as none goes further past the supply in that dip than its part lets it sit past its ground. A pin rated to -0.5 V may read -1.1 V while its supply dips to -0.6 V. A pin over its ceiling, a chip on another supply, a coil's kick and a pin that is outside at any other time each give their own warning.
 
 `data` holds `blocked`, `low`, `over_ps`, `peak_ps`, `rated` and `voltage`, unrounded. `low` is the floor, `rated` whether the part rates it, and `voltage` the lowest voltage the pin reached, at `peak_ps`. `blocked` is true for a module with a diode in series with its supply pin, an `hc_sr501`. No current passes there, so the message says the part does not work.
 
@@ -1123,18 +1137,6 @@ A `dht22`, a `bmp280` and a `bme280` carry the range, as [netlist.md](netlist.md
 ```text
 #dht__sensor sits at 110 degC, outside its -40 degC to 80 degC operating temperature for 2000000000000 ps
 ```
-
-## mosfet.body_diode
-
-Severity `warning`. Group `orbe_limit`. `data` holds `channel`, `forward_voltage`, `over_ps`, `peak` and `peak_ps`.
-
-A MOSFET was reverse-biased past its body diode's forward voltage, which the model omits.
-
-Refs is the MOSFET part, `#<part>`. `t_ps` is the first time the MOSFET's reverse bias exceeded its `body_diode_forward_voltage` in the triggering episode, 0 for the operating point.
-
-`data` holds `channel`, `forward_voltage`, `over_ps`, `peak`, and `peak_ps`, unrounded. `channel` is `"nmos"` or `"pmos"`. `forward_voltage` is the part's `body_diode_forward_voltage`. `peak` is the largest reverse bias across the omitted body diode (`V(source) - V(drain)` for `nmos`, `V(drain) - V(source)` for `pmos`) seen across warning episodes, and `peak_ps` is when it occurred. `over_ps` is `null` for an operating point and sums the time spent past `forward_voltage` across warning episodes in the run, merged into one warning per MOSFET.
-
-The Level-1 `nmos` and `pmos` models omit the intrinsic body diode, so an off MOSFET reverse-biased past its datasheet diode knee shows no diode current where a real part conducts freely (such as in H-bridges, reverse-polarity wiring, or inductive kickback through a switch). A MOSFET without `body_diode_forward_voltage` is not checked. Reverse bias is past the threshold when, rounded to 3 significant digits, it is strictly greater than the rounded `body_diode_forward_voltage`; unpowered devices (0 V) and reverse voltages at or below the threshold stay quiet. An operating point warns at once. In a transient, reverse bias must hold continuously for at least 1 us before warning, so single solver steps and nanosecond switching edges (such as a bidirectional level shifter pulling low) stay quiet. The bias passing the threshold and falling back are found inside their steps, as [`rating.current`](#ratingcurrent) finds a crossing, so a spell that held 1 us warns though no accepted step fell 1 us into it. The part keeps running as its model behaves; add an external `diode` from source to drain (for `nmos`) or drain to source (for `pmos`) if the circuit relies on the body diode path.
 
 ## capacitor.power_on_surge
 
@@ -1262,6 +1264,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.restart` | `build_problem` |
 | `chip.crashed` | `build_problem` |
 | `chip.stack_overflow` | `build_problem` |
+| `chip.data_overwritten` | `margin` |
 | `chip.fault_restart` | `build_problem` |
 | `chip.strap` | `build_problem` |
 | `chip.flash_pin` | `build_problem` |
@@ -1278,7 +1281,6 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `rating.supply_reversed` | `build_problem` |
 | `regulator.current_limit` | `build_problem` |
 | `rating.temperature` | `build_problem` |
-| `mosfet.body_diode` | `orbe_limit` |
 | `capacitor.power_on_surge` | `orbe_limit` |
 | `network.http` | `build_problem` |
 | `network.tls` | `build_problem` |
