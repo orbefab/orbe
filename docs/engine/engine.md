@@ -138,7 +138,7 @@ Every other clocked line takes 1.204 times the resistance and the capacitance to
 
 Any other line is not judged. A 1-Wire line, for one, is sampled long after its shortest pulse ends, so a quarter of that pulse is no limit for it. A wired line on a chip pin `DQ`, `DATA`, `RCLK` or `LOAD`, or a clocked data pin with no clock beside it on its chip, goes on the run's coverage list once, so the run says it did not check that line's edges. Other lines no chip clocks, such as a parallel LCD's `RS`, `E` and data lines or an ultrasonic sensor's `TRIG`, are not judged and not listed. A slowest edge past its limit warns [`net.slow_edge`](diagnostics.md#netslow_edge) once, naming the limit. One that passes but would fail with twice its wiring is `near`, with a fix that names the limit too. The fix keeps the wires short, or slows the clock or the I2C mode, or drives the line harder or with a stronger pull-up. The check never changes a step, so a run with it reads the same as one without.
 
-A record line has no edges in the run. A taker on it is held to the level its line reaches by half a clock period through the same capacitance, as [diagnostics.md](diagnostics.md#chiplink_levels) says.
+A record line has no edges in the run. A taker on it is held to the level its line reaches by half a clock period, or in a pulse train's shortest pulse, through the same capacitance, as [diagnostics.md](diagnostics.md#chiplink_levels) says.
 
 ## The air
 
