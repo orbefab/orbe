@@ -13,6 +13,7 @@ pub(crate) mod esp32s3;
 pub(crate) mod espressif;
 pub(crate) mod i2c_records;
 mod report;
+mod steady_rail;
 
 use std::sync::Arc;
 

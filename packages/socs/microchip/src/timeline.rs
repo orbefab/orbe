@@ -684,7 +684,9 @@ impl Timeline {
     /// What an input caused comes at least one CPU cycle after where it reached.
     fn collect_input(&mut self) {
         let next = self.cpu.cpu_cycle_of(self.reached) + 1;
-        self.collect(self.cpu.oscillator_cycle_of(next));
+        let next = self.cpu.oscillator_cycle_of(next);
+        self.cpu.cut_i2c_from(next);
+        self.collect(next);
     }
 
     fn collect(&mut self, floor: u64) {

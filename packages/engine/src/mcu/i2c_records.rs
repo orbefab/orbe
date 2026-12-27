@@ -22,7 +22,8 @@
 //!   when in each step its lines would be low, which `crate::ratings` takes off that time, so its
 //!   bus runs as records past a ceiling too, on a rail whose resistors to ground draw all the
 //!   lines push in and that nothing else pushes into. Any other rail climbs between the lows, and
-//!   could pass a ceiling itself.
+//!   could pass a ceiling itself. The rails must also hold still or step, as [`super::steady_rail`]
+//!   says.
 //!
 //! A line whose pull-ups go to a rail only a regulator feeds is up while the regulator is fed, and
 //! that can change in the run, with a switch or a MOSFET in the module's supply. On its edges
@@ -62,6 +63,12 @@
 //! [`I2cHold`]. That is a clock past about 1.6 MHz. A transfer outside it has no model on a bus
 //! whose mode is fixed, so it ends the run with `chip.unsupported_setting`, `records_clock`.
 //!
+//! An ATmega328P that lets the lines go inside a transfer ends it with an [`I2cOp::Cut`]. A target
+//! that holds `SDA` then holds it on its pad, and the bus runs on its edges until a START finds
+//! both lines high.
+//!
+//! [`I2cOp::Cut`]: orbe_mcu::I2cOp::Cut
+//!
 //! The master's I2C hardware runs the pins only while it is on: an ATmega328P's TWI while `TWEN`
 //! is set, and an ESP32's or an ESP32-S3's port while the GPIO matrix routes its signals out on
 //! the pads. Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only
@@ -71,11 +78,12 @@ use orbe_espressif::s3::{I2cTargetWatches, I2cWatches};
 use orbe_mcu::I2cHold;
 
 use super::Mcu;
+use super::steady_rail::Rails;
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Output, Supply};
 use crate::mna::Node;
-use crate::netlist::{Model, NetId, Netlist, PartId};
+use crate::netlist::{Chip as ChipModel, Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
 use crate::watch::{Signal, Watch};
 
@@ -373,6 +381,8 @@ fn bus_qualifies(
     let mut lanes = [Lane::default(), Lane::default()];
     // Each line's rail, and ampere the released line pushes into it.
     let mut pushed: Vec<(NetId, f64)> = Vec::new();
+    // The rails each line and its pins' ceilings hang from.
+    let mut rails: Vec<NetId> = Vec::new();
     for (lane, &net) in nets.iter().enumerate() {
         // The line holds the net alone, since every resistor on it ends on a fixed rail.
         if lines.line(net) != [net] {
@@ -475,6 +485,7 @@ fn bus_qualifies(
                         rail_volts(netlist, lines, ratings.vcc.1)? + margin * (1.0 - NEAR)
                     }
                 };
+                rails.extend([rail?, vcc, ratings.vcc.1]);
                 if volts > ceiling {
                     lanes[lane].over = true;
                     if !tells_lows {
@@ -492,7 +503,31 @@ fn bus_qualifies(
         into <= NO_PUSH
             || drawn(netlist, lines, actives, &nets, rail).is_some_and(|out| out >= into)
     };
-    (!over || pushed.iter().all(held)).then_some(lanes)
+    if over {
+        rails.sort_unstable();
+        rails.dedup();
+        let of = Rails {
+            netlist,
+            lines,
+            actives,
+            bus: nets,
+            reset: reset_line(netlist, master),
+        };
+        if !pushed.iter().all(held) || !rails.iter().all(|&rail| of.steady(rail)) {
+            return None;
+        }
+    }
+    Some(lanes)
+}
+
+/// The net of an ATmega328P's `RESET`, `None` while its fuses make that pin a port pin.
+fn reset_line(netlist: &Netlist, master: PartId) -> Option<NetId> {
+    let model = &netlist.part(master).model;
+    let Model::Chip(ChipModel::Atmega328p(mcu)) = model else {
+        return None;
+    };
+    let pin = model.pin_names().iter().position(|&pin| pin == "PC6")?;
+    mcu.fuses.has_reset().then_some(model.pins()[pin])
 }
 
 /// Ampere, under what any pull-up pushes and over what rounding leaves of two equal voltages.

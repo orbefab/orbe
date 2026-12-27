@@ -245,3 +245,56 @@ fn a_reset_in_a_transfer_lets_the_lines_go() {
     }
     assert!(rises.contains(&at.get()), "{rises:?} at {}", at.get());
 }
+
+/// START, SLA+R 8, the zero byte the target sends and `clocks` of it, then `cut`: what the last
+/// record tells.
+fn cut_in_a_read(clocks: u64, cut: impl Fn(&mut Cpu)) -> I2cOp {
+    let mut cpu = machine();
+    cpu.hold_i2c(Some(HOLD));
+    let mut idle = Peer::new(&mut cpu);
+    let mut target = target();
+    target.reads = vec![0x00];
+    for (byte, flags, cycles) in [
+        (None, TWSTA, 2 * T),
+        (Some((8 << 1) | 1), 0, 10 * T),
+        (None, TWEA, clocks * T + T / 2),
+    ] {
+        if let Some(byte) = byte {
+            cpu.poke(TWDR, byte);
+        }
+        let at = cpu.cycles();
+        cpu.poke(TWCR, TWEN | TWINT | flags);
+        target.run(&mut cpu, &mut idle, at + cycles);
+    }
+    assert!(cpu.runs_i2c_records());
+    cut(&mut cpu);
+    assert!(!cpu.runs_i2c_records(), "the bus goes on on its pins");
+    let at = cpu.cycles();
+    target.run(&mut cpu, &mut idle, at + T);
+    let (_, ops) = target.ops.pop().unwrap();
+    *ops.last().unwrap()
+}
+
+/// A target that sends a 0 as the chip lets the bus go still holds `SDA`. The last record says so,
+/// and how far into the byte it is, for a cleared `TWEN` and for a reset.
+#[test]
+fn a_cut_in_a_read_byte_tells_where_the_target_holds_sda() {
+    let off = |cpu: &mut Cpu| cpu.poke(TWCR, 0);
+    let reset = |cpu: &mut Cpu| test_hooks::reset_cpu(cpu, ResetKind::Watchdog);
+    for clocks in [1, 4] {
+        for op in [cut_in_a_read(clocks, off), cut_in_a_read(clocks, reset)] {
+            let I2cOp::Cut {
+                clocks: had,
+                bits: _,
+                sda: true,
+                low: true,
+                fell,
+            } = op
+            else {
+                panic!("{op:?}");
+            };
+            let told = u64::from(had) - u64::from(fell.is_none());
+            assert_eq!(told, clocks, "{op:?}");
+        }
+    }
+}

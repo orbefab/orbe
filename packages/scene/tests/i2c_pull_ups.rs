@@ -213,6 +213,139 @@ fn a_sketch_that_prints_while_the_bus_runs_counts_the_time_over_as_the_edges_do(
     assert_edges(&over(&netlist), &edges);
 }
 
+/// What a run prints, and each warning's code, refs, start and time over.
+type Told = (String, Vec<(String, serde_json::Value, u64, Option<f64>)>);
+
+/// `json` run as records, and again on its edges, which 1 Gohm to ground on each line keeps it on.
+/// Both print and warn the same, within the bars [`assert_edges`] keeps. Gives what they print.
+fn told_as_on_edges(mut json: serde_json::Value, blobs: &orbe_engine::blob::Blobs) -> String {
+    let run = |json: &serde_json::Value, records: bool| -> Told {
+        let netlist = parse_with(json.to_string().as_bytes(), blobs).unwrap();
+        assert_eq!(armed(&netlist), records);
+        let mut session = Session::open(netlist).unwrap_or_else(|e| panic!("{e:?}"));
+        let stop = json["analysis"]["transient"]["stop_ps"].as_u64().unwrap();
+        session.advance_to(Time::from_ps(stop));
+        assert_eq!(session.sent_i2c_records(), records);
+        let (bytes, _) = session.serial_since(Default::default()).unwrap();
+        let printed = bytes.iter().map(|sent| char::from(sent.byte)).collect();
+        let warned = (session.diagnostics().iter())
+            .map(|d| serde_json::to_value(d).unwrap())
+            .map(|d| {
+                let code = d["code"].as_str().unwrap().to_string();
+                let start = d["t_ps"].as_u64().unwrap();
+                (
+                    code,
+                    d["refs"].clone(),
+                    start,
+                    d["data"]["over_ps"].as_f64(),
+                )
+            })
+            .collect();
+        (printed, warned)
+    };
+    let (printed, warned) = run(&json, true);
+    for line in ["b__A4", "b__A5"] {
+        let parts = json["parts"].as_array_mut().unwrap();
+        parts.push(
+            serde_json::json!({ "name": format!("keep_{line}"), "kind": "resistor",
+            "pins": { "a": line, "b": "GND" }, "ratings": { "power": null },
+            "resistance": { "value": 1e9, "unit": "ohm" } }),
+        );
+    }
+    let (edges_printed, edges) = run(&json, false);
+    assert_eq!(printed, edges_printed);
+    assert_eq!(warned.len(), edges.len(), "{warned:?} against {edges:?}");
+    for (found, want) in warned.iter().zip(&edges) {
+        assert_eq!((&found.0, &found.1), (&want.0, &want.1));
+        assert!(
+            found.2.abs_diff(want.2) <= 9_000,
+            "{found:?} against {want:?}"
+        );
+        let (over, edge) = (found.3.unwrap_or(0.0), want.3.unwrap_or(0.0));
+        assert!(
+            (over - edge).abs() <= 1e-4 * edge,
+            "{found:?} against {want:?}"
+        );
+    }
+    printed
+}
+
+/// A sensor in the middle of a byte of zeros holds `SDA` low when the chip lets the bus go, by a
+/// repeated START, a cleared `TWEN` or a watchdog reset, and it holds on until it has its clocks.
+/// The next transfer then loses arbitration, 38, and the sketch reads no chip ID, on a bus past
+/// the sensor's ceiling and on one inside it.
+#[test]
+fn a_sensor_that_holds_sda_when_the_chip_lets_go_sticks_the_bus() {
+    for wire in [GY_BMP280.1, r#"["b.5V", "m.VCC"]"#] {
+        let (mut json, blobs) = module_json("nano", GY_BMP280.0, wire, "i2c_held");
+        json["analysis"]["transient"]["stop_ps"] = 160_000_000_000u64.into();
+        let printed = told_as_on_edges(json, &blobs);
+        let id: Vec<bool> = printed.lines().map(|line| line.ends_with("58")).collect();
+        assert_eq!(
+            id,
+            [true, false, false, true, false, true, false],
+            "{printed}"
+        );
+    }
+}
+
+/// The reset button pressed while the sketch reads the sensor: the lines the chip holds low rise
+/// where the reset moves its pads, one cycle after it, so the bus warns as on its edges.
+#[test]
+fn a_reset_button_in_a_transfer_warns_as_on_the_edges() {
+    for us in [66_405_u64, 66_415, 66_440] {
+        let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand");
+        json["analysis"]["transient"]["stop_ps"] = 66_700_000_000u64.into();
+        let parts = json["parts"].as_array_mut().unwrap();
+        parts.push(serde_json::json!({ "name": "press", "kind": "switch",
+            "pins": { "a": "b__RESET", "b": "GND" },
+            "on_resistance": { "value": 0.1, "unit": "ohm" },
+            "off_resistance": { "value": 1e9, "unit": "ohm" },
+            "initial": "open", "bounce": null,
+            "events": [{ "t_ps": us * 1_000_000, "state": "closed" }] }));
+        told_as_on_edges(json, &blobs);
+    }
+}
+
+/// A rail that slopes, or a regulator near its limit or its dropout, moves with each low, so a bus
+/// past a ceiling keeps its edges there. The switched load alone, in [`loaded_nano`], steps.
+#[test]
+fn a_rail_that_does_not_hold_still_keeps_the_bus_on_its_edges() {
+    let resistor = |a: &str, b: &str, ohms: f64| {
+        serde_json::json!({ "name": format!("r_{a}_{b}"), "kind": "resistor",
+            "pins": { "a": a, "b": b }, "ratings": { "power": null },
+            "resistance": { "value": ohms, "unit": "ohm" } })
+    };
+    let capacitor = |net: &str, farads: f64| {
+        serde_json::json!({ "name": format!("c_{net}"), "kind": "capacitor",
+            "pins": { "a": net, "b": "GND" }, "initial": null,
+            "capacitance": { "value": farads, "unit": "F" } })
+    };
+    let on = |parts: &[serde_json::Value]| {
+        let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "bmp280");
+        for part in parts {
+            for net in part["pins"].as_object().unwrap().values() {
+                let nets = json["nets"].as_array_mut().unwrap();
+                if !nets.contains(net) {
+                    nets.push(net.clone());
+                }
+            }
+            json["parts"].as_array_mut().unwrap().push(part.clone());
+        }
+        armed(&parse_with(json.to_string().as_bytes(), &blobs).unwrap())
+    };
+    // The CH340G behind a Nano's `3V3` gives 34.8 mA.
+    assert!(on(&[resistor("b__3V3", "GND", 1000.0)]));
+    assert!(!on(&[resistor("b__3V3", "GND", 100.0)]));
+    // A diode feeds the Nano's 5 V from USB, so a capacitor there slopes it.
+    assert!(!on(&[capacitor("b__5V", 1e-6)]));
+    // One on the regulator's own output holds it still, and one a pin charges draws a slope.
+    assert!(on(&[capacitor("b__3V3", 100e-6)]));
+    let filter = [resistor("b__D9", "out", 1000.0), capacitor("out", 10e-6)];
+    assert!(on(&filter[..1]));
+    assert!(!on(&filter));
+}
+
 /// Nothing on an Uno loads its `3V3`, so the lines lift that rail between their lows, and it could
 /// pass the sensor's own supply rating. That bus keeps its edges. One with 38 kohm to ground there
 /// draws what the lines push, and runs as records, unless 10 kohm from 5 V pushes into it too.

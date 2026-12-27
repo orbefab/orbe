@@ -393,7 +393,7 @@ pub struct Session {
     i2c_sent: bool,
     /// How many of the records staged since the last delivery gave the edge check their clock's
     /// gap.
-    gaps_noted: usize,
+    records_noted: usize,
     /// Pixel writes display parts closed at or before the last accepted step, ordered by time,
     /// then by part name, then in the order each part closed them. Only a recorded session
     /// keeps them, for `display.csv`.
@@ -772,7 +772,7 @@ impl Session {
             spi_sent: false,
             bang_sent: false,
             i2c_sent: false,
-            gaps_noted: 0,
+            records_noted: 0,
             display: Vec::new(),
             network: Vec::new(),
             network_forgotten: 0,
@@ -1049,21 +1049,12 @@ impl Session {
         let through = self.serial_through().max(self.delivered);
         self.delivered = through;
         self.serial.extend(self.actives.deliver(through));
-        self.note_bang_gaps();
+        self.note_records(&[]);
         let mut records = self.actives.records();
-        self.gaps_noted = 0;
-        // An I2C bus that runs as records moves no edge, and its records carry the edges its
-        // lines would have made, which the edge check judges as it judges a bus on its edges.
+        self.records_noted = 0;
         for row in &mut records {
-            if let crate::link::RecordKind::I2c { i2c, scl, sda, .. } = &mut row.record.kind {
-                let edges = std::mem::take(&mut i2c.edges);
-                self.edge_check.recorded(
-                    &edges,
-                    [*scl, *sda],
-                    &self.circuit.netlist,
-                    &self.circuit.actives,
-                    self.actives.cores(),
-                );
+            if let crate::link::RecordKind::I2c { i2c, .. } = &mut row.record.kind {
+                i2c.edges.clear();
             }
         }
         for row in &records {
@@ -1498,27 +1489,39 @@ impl Session {
         })
     }
 
-    /// Gives the edge check the clock gap of each bit-banged record staged since it last looked,
-    /// before the step that staged it judges its edges, as the clock's edges would have shown it.
-    fn note_bang_gaps(&mut self) {
+    /// Gives the edge check what the records staged since it last looked tell of their lines, before
+    /// the step that staged them judges its edges: the clock gap of a bit-banged one, as the
+    /// clock's edges would have shown it, and the edges an I2C one would have made. `released` is
+    /// each I2C bus's released network until that step.
+    fn note_records(&mut self, released: &[([crate::netlist::NetId; 2], [Option<f64>; 2])]) {
         let staged = self.actives.staged_records();
-        for row in &staged[self.gaps_noted..] {
-            if let crate::link::RecordKind::Spi {
-                nets,
-                bang: Some(bang),
-                ..
-            } = &row.record.kind
-                && let (Some(sclk), Some(gap)) = (nets.sclk, bang.gap)
-            {
-                self.edge_check.recorded_gap(
-                    sclk,
-                    gap,
-                    Time::from_ps(row.record.start.as_ps() + gap.as_ps()),
-                    &self.circuit.actives,
-                );
+        let (netlist, chips) = (&self.circuit.netlist, &self.circuit.actives);
+        for row in &staged[self.records_noted..] {
+            match &row.record.kind {
+                crate::link::RecordKind::Spi {
+                    nets,
+                    bang: Some(bang),
+                    ..
+                } => {
+                    if let (Some(sclk), Some(gap)) = (nets.sclk, bang.gap) {
+                        let at = Time::from_ps(row.record.start.as_ps() + gap.as_ps());
+                        self.edge_check.recorded_gap(sclk, gap, at, chips);
+                    }
+                }
+                crate::link::RecordKind::I2c { i2c, scl, sda, .. } => {
+                    let (lines, end) = ([*scl, *sda], row.record.end);
+                    let cores = self.actives.cores();
+                    let before = (released.iter().find(|(of, _)| *of == lines)).map_or_else(
+                        || (self.edge_check).released(lines, end, netlist, chips, cores),
+                        |&(_, ohms)| ohms,
+                    );
+                    let edges = (&i2c.edges[..], end);
+                    (self.edge_check).recorded(edges, lines, before, netlist, chips, cores);
+                }
+                _ => {}
             }
         }
-        self.gaps_noted = staged.len();
+        self.records_noted = staged.len();
     }
 
     /// Whether a chip has sent an SPI record from its SPI hardware so far.
@@ -2187,6 +2190,13 @@ impl Session {
         // A watch cuts the step. A changed stamp, a chip's, an active chip's image, a
         // contact's or a source's, takes a restart solve.
         let chips = circuit.react(&accepted.chips, &accepted.levels, &levels);
+        let released: Vec<_> = (self.actives.i2c_records_at(at))
+            .map(|lines| {
+                let (netlist, cores) = (&circuit.netlist, self.actives.cores());
+                let ohms = (self.edge_check).released(lines, at, netlist, &circuit.actives, cores);
+                (lines, ohms)
+            })
+            .collect();
         let (driven, stopped) = self.actives.land(
             circuit,
             at,
@@ -2282,7 +2292,7 @@ impl Session {
             (next, accepted.levels, levels)
         };
         // A record this step staged gives its clock's speed before the step's edges are judged.
-        self.note_bang_gaps();
+        self.note_records(&released);
         let circuit = &self.circuit;
         // A flip the chips reacted to is recorded at `at`, even when the restart's
         // solve is back across the threshold. The restart's level is the next step's

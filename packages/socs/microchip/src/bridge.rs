@@ -332,10 +332,11 @@ impl Bridge {
         self.held[1]
     }
 
-    /// Whether the TWI armed by [`Bridge::hold_i2c`] drives `SCL` and `SDA` now, so the bus runs
-    /// as records. With `TWEN` clear they are plain port pins and move as ever.
+    /// Whether the TWI armed by [`Bridge::hold_i2c`] runs its bus as records now. With `TWEN` clear
+    /// `SCL` and `SDA` are plain port pins, and after a transfer that was cut off the bus runs on
+    /// its pins until the next START finds both lines high.
     pub fn runs_i2c_records(&self) -> bool {
-        self.held[1] && self.timeline.cpu().twi_drives_pins()
+        self.held[1] && self.timeline.cpu().runs_i2c_records()
     }
 
     /// Arms the TWI to run its bus as records, held to `hold`, as [`Cpu::hold_i2c`] says.
@@ -345,7 +346,7 @@ impl Bridge {
     }
 
     /// Has the TWI [`Bridge::hold_i2c`] armed stop where the lows [`Mcu::i2c_low_spans`] gives
-    /// start, at each START, and where they end with no STOP, as `TWEN` clears.
+    /// start, at each START.
     pub fn mark_i2c_starts(&mut self) {
         self.timeline.mark_i2c_starts();
     }

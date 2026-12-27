@@ -44,9 +44,14 @@ fn bus_on(rail: &str, vdd: &str, ohms: f64, parts: &[String], hex: &str) -> Netl
         "supply_min": { "value": 1.8, "unit": "V" },
         "supply_voltage": { "value": 6, "unit": "V" },
     });
-    let nets: Vec<&str> = ["v33", "vp"]
+    let names = |net: &str| {
+        parts
+            .iter()
+            .any(|part| part.contains(&format!("\"{net}\"")))
+    };
+    let nets: Vec<&str> = ["v33", "vp", "vin", "out"]
         .into_iter()
-        .filter(|net| [rail, vdd].contains(net))
+        .filter(|net| [rail, vdd].contains(net) || names(net))
         .collect();
     board(3_000_000_000, &nets, &all, mcu.to_string())
 }
@@ -119,6 +124,55 @@ fn pull_ups_past_or_near_a_pins_ceiling_arm_the_bus() {
     assert!(on(3.7));
     assert!(on(3.8));
     assert!(on(5.0));
+}
+
+/// Past a ceiling the bus runs as records only while its rails hold still or step. A load that
+/// switches steps an ideal source's rail, and slopes one with a capacitor. A regulator needs head
+/// room over its dropout and under its current limit.
+#[test]
+fn a_rail_that_slopes_keeps_a_bus_past_a_ceiling_on_its_edges() {
+    let on = |parts: &[String]| {
+        let mut all = vec![source("v2", "v33", 3.3)];
+        all.extend_from_slice(parts);
+        armed(&bus_on("vp", "v33", 2200.0, &all, TOGGLE))
+    };
+    let fixed = source("v3", "vp", 4.0);
+    let switched = r#"{ "name": "k", "kind": "switch", "pins": { "a": "vp", "b": "out" },
+        "on_resistance": { "value": 0.1, "unit": "ohm" },
+        "off_resistance": { "value": 1e9, "unit": "ohm" }, "bounce": null,
+        "initial": "closed", "events": [{ "t_ps": 1000000000, "state": "open" }] }"#
+        .to_string();
+    let load = resistor("load", "out", "gnd", 100.0);
+    let cap = |net: &str| capacitor("cap", net, 1e-6);
+    assert!(on(&[fixed.clone(), cap("vp")]));
+    assert!(on(&[fixed.clone(), switched.clone(), load.clone()]));
+    assert!(!on(&[
+        fixed.clone(),
+        switched.clone(),
+        load.clone(),
+        cap("vp")
+    ]));
+    assert!(!on(&[fixed, switched, load, cap("out")]));
+
+    let regulated = |input: f64, ohms: f64| {
+        let regulator = r#"{ "name": "u3", "kind": "linear_regulator",
+            "pins": { "in": "vin", "out": "vp", "gnd": "gnd" },
+            "output_voltage": { "value": 4.0, "unit": "V" },
+            "line_regulation": { "value": 0.0, "unit": "1" },
+            "output_resistance": { "value": 1.0, "unit": "ohm" },
+            "dropout_voltage": { "value": 0.5, "unit": "V" },
+            "dropout_resistance": { "value": 1.0, "unit": "ohm" },
+            "current_limit": { "value": 0.05, "unit": "A" },
+            "quiescent_current": { "value": 0.0, "unit": "A" },
+            "ground_current_ratio": { "value": 0.0, "unit": "1" },
+            "ratings": { "current": null, "power": null } }"#
+            .to_string();
+        let load = resistor("load", "vp", "gnd", ohms);
+        on(&[source("v3", "vin", input), regulator, load])
+    };
+    assert!(regulated(5.0, 1000.0));
+    assert!(!regulated(5.0, 100.0));
+    assert!(!regulated(4.5, 1000.0));
 }
 
 /// An Uno's 5 V rail sits behind its USB fuse and switch, 0.28 ohm from the host's source. The

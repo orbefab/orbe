@@ -586,25 +586,42 @@ impl Edges {
         }
     }
 
+    /// Ohm, the released network of each of an I2C bus's `lines`, as `cores` hold it at `at`.
+    pub(crate) fn released(
+        &self,
+        lines: [NetId; 2],
+        at: Time,
+        netlist: &Netlist,
+        chips: &[Chip],
+        cores: &[Core],
+    ) -> [Option<f64>; 2] {
+        lines.map(|net| {
+            let watched = self.watched.iter().find(|w| w.net == net)?;
+            drive_of(watched, at, netlist, chips, cores, None).map(|(ohms, _)| ohms)
+        })
+    }
+
     /// Notes the edges an I2C bus that runs as records would have made on its lines `scl` and
-    /// `sda`, as each signal on those lines would have changed. A rise is the line's released
-    /// network, as `cores` hold it now, since no pad moves while it runs as records. A
+    /// `sda`, as each signal on those lines would have changed, with the record that ends at `end`.
+    /// A rise is the line's [`Edges::released`] network, since no pad moves while it runs as
+    /// records: `before` up to that end, and as `cores` hold it from there, since the reset a record
+    /// ends at takes the chip's pull-ups off as it lets the lines go. A
     /// fall is driven, through the lowest low of a chip output on the line, which is less than a
     /// rise's resistance, so it never sets the line's slowest edge.
     pub(crate) fn recorded(
         &mut self,
-        edges: &[orbe_mcu::I2cEdge],
+        (edges, end): (&[orbe_mcu::I2cEdge], Time),
         [scl, sda]: [NetId; 2],
+        before: [Option<f64>; 2],
         netlist: &Netlist,
         chips: &[Chip],
         cores: &[Core],
     ) {
-        let at = edges.last().map_or(Time::ZERO, |edge| edge.at);
+        let after = self.released([scl, sda], end, netlist, chips, cores);
         let lines = [scl, sda].map(|net| {
+            let k = usize::from(net != scl);
             let index = self.watched.iter().position(|w| w.net == net)?;
             let watched = &self.watched[index];
-            let rise =
-                drive_of(watched, at, netlist, chips, cores, None).map(|(ohms, _)| (ohms, false));
             let low = (watched.outputs.iter())
                 .map(|on| {
                     let ohms = chips[on.chip].outputs[on.output].low.resistance;
@@ -612,17 +629,21 @@ impl Edges {
                     core.map_or(ohms, |core| core.weakened(on.output, ohms))
                 })
                 .fold(f64::INFINITY, f64::min);
-            let fall = rise.map(|(ohms, _)| (1.0 / (1.0 / ohms + 1.0 / low), true));
+            let drives = [before[k], after[k]].map(|rise| {
+                let fall = rise.map(|ohms| (1.0 / (1.0 / ohms + 1.0 / low), true));
+                [fall, rise.map(|ohms| (ohms, false))]
+            });
             let signals: Vec<usize> = (0..self.of_signal.len())
                 .filter(|&signal| self.of_signal[signal] == Some(index))
                 .collect();
-            Some((index, [fall, rise], signals))
+            Some((index, drives, signals))
         });
         for edge in edges {
             let Some((index, drives, signals)) = &lines[usize::from(!edge.scl)] else {
                 continue;
             };
             for &signal in signals {
+                let drives = drives[usize::from(edge.at >= end)];
                 self.edge(signal, *index, edge.at, drives[usize::from(edge.high)]);
             }
         }
