@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Browser, BrowserContext, CDPSession, Page } from "@playwright/test";
-import { collectLogs, expect, menuFits, pointOn, rendersDir, shot, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
+import { BACKS, collectLogs, expect, menuFits, pointOn, rendersDir, shot, stageTheme, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 const near = (a: number[], b: number[], tolerance = 1e-3) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
@@ -61,6 +61,11 @@ async function open(browser: Browser, base: string, { touch = false, openHeader 
   );
   await waitState(page, "paused");
   await still(page);
+  // With no graphics card the pictures of the load are still being drawn. Reading a pixel waits for them.
+  await page.evaluate(() => {
+    const gl = window.orbeViewer.get().gl.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  });
   const rest = await pose(page, "@btn1");
   const cdp = await context.newCDPSession(page);
   return { context, page, logs, rest, cdp };
@@ -270,27 +275,6 @@ async function downOn(page: Page, ref: string, rest: number[]) {
   await page.mouse.down();
   await waitHeld(page, ref, rest, true);
   return at;
-}
-
-const STAGE_THEMES = {
-  dark: { stage: "#111216", mat: "#16181d", line: "#262931" },
-  light: { stage: "#e9e9ec", mat: "#e2e2e6", line: "#d2d2d8" },
-} as const;
-
-async function setStageTheme(page: Page, name: keyof typeof STAGE_THEMES) {
-  const theme = STAGE_THEMES[name];
-  await page.evaluate((theme) => {
-    const root = document.documentElement;
-    root.style.setProperty("--stage", theme.stage);
-    root.style.setProperty("--stage-mat", theme.mat);
-    root.style.setProperty("--stage-line", theme.line);
-    root.classList.remove("light", "dark");
-    root.classList.add(theme.stage === "#111216" ? "dark" : "light");
-  }, theme);
-  await page.waitForFunction(
-    (hex) => window.orbeViewer.get().scene.background?.getHexString?.() === hex,
-    theme.stage.slice(1),
-  );
 }
 
 const LEDS = ["@led1", "@nano.led_l", "@nano.led_pwr", "@nano.led_tx", "@nano.led_rx"] as const;
@@ -1002,7 +986,7 @@ test.describe("viewer page", () => {
   test(`only an LED at or above its full current blooms, from the side, from overhead and from the top view`, async ({ browser, host }) => {
     const { context, page, rest } = await open(browser, host.base);
     try {
-      await setStageTheme(page, "dark");
+      await stageTheme(page, "dark");
       await restPointer(page);
       await expectNoPixels(page, () => outlineDelta(page), `nothing hovered, yet the outline drew`);
       await holdButton(page, rest);
@@ -1035,7 +1019,7 @@ test.describe("viewer page", () => {
   test("hovering the Nano outlines it, a held button outlines nothing it moves over, and its lit LED still blooms", async ({ browser, host }) => {
     const { context, page, rest } = await open(browser, host.base);
     try {
-      await setStageTheme(page, "dark");
+      await stageTheme(page, "dark");
       const nano = await pointAt(page, "@nano", [3, -6, 4.2]);
       expect(await hoverUntil(page, nano, "@nano")).not.toBeNull();
       const hovered = await outlineDelta(page);
@@ -1059,13 +1043,9 @@ test.describe("viewer page", () => {
       await orbit(page, 23, 90);
       expect(await hoverUntil(page, await pointAt(page, "@nano", [3, -6, 4.2]), "@nano")).not.toBeNull();
       await still(page);
-      const metal = await bloomDelta(page, true);
-      // A hovered edge shimmers by a few hundred pixels. Bloom and a stuck outline are far larger.
-      expect(metal.pixels, `with the Nano hovered, something other than an LED bloomed ${JSON.stringify(metal)}`).toBeLessThan(5_000);
+      await expectNoPixels(page, () => bloomDelta(page, true), "with the Nano hovered, something other than an LED bloomed");
       await restPointer(page);
-      await still(page);
-      const outline = await outlineDelta(page);
-      expect(outline.pixels, `the outline stayed after the pointer left ${JSON.stringify(outline)}`).toBeLessThan(5_000);
+      await expectNoPixels(page, () => outlineDelta(page), "the outline stayed after the pointer left");
     } finally {
       await context.close();
     }
@@ -1272,6 +1252,59 @@ test.describe("viewer page", () => {
       const at = await pointOn(page, "@btn1", "stem");
       await page.mouse.move(at.x, at.y);
       await expect.poll(drawn).toBeGreaterThan(before);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("each background changes only what lies under the build, the page comes to rest on it, and the last one picked is there after a reload", async ({ browser, host }) => {
+    const { context, page } = await open(browser, host.base);
+    try {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      expect(await page.evaluate(() => window.orbeViewer.get().scene.background.getHexString())).toBe(BACKS.light.slice(1));
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(page.getByTestId("viewer")).toHaveAttribute("data-theme", "dark");
+      const now = () =>
+        page.evaluate(() => {
+          const { scene, camera, gl } = window.orbeViewer.get();
+          const parts: string[] = [];
+          for (const name of ["@bb", "@nano", "@led1", "stage-wires"])
+            scene.getObjectByName(name).traverse(({ material, matrixWorld }) => parts.push(JSON.stringify([matrixWorld.elements, material?.color, material?.emissiveIntensity])));
+          return { kept: JSON.stringify([camera.matrixWorld.elements, camera.projectionMatrix.elements, parts]), programs: gl.info.programs.length };
+        });
+      const time = await textOf(page, "time");
+      const first = await now();
+      const drawn = () => page.evaluate(() => window.orbeViewer.get().gl.info.render.frame as number);
+      // The floor on the left, under no card.
+      const floors = new Set<string>();
+      await page.getByTestId("more").click();
+      const choices = page.getByTestId("backgrounds").getByRole("button");
+      for (let k = await choices.count(); k > 0; k -= 1) {
+        await choices.nth(k - 1).click();
+        await expect(choices.nth(k - 1)).toHaveAttribute("aria-pressed", "true");
+        await expect
+          .poll(
+            async () => {
+              const before = await drawn();
+              await page.waitForTimeout(800);
+              return (await drawn()) - before;
+            },
+            { timeout: 30_000 },
+          )
+          .toBe(0);
+        const next = await now();
+        expect(next.kept).toBe(first.kept);
+        // Another background compiles nothing.
+        expect(next.programs).toBe(first.programs);
+        floors.add((await page.screenshot({ clip: { x: 0, y: 250, width: 160, height: 160 } })).toString("base64"));
+        await shot(page, `background-${k}`);
+      }
+      expect(floors.size).toBe(await choices.count());
+      expect(await textOf(page, "time")).toBe(time);
+      await page.getByTestId("background-blueprint").click();
+      await page.reload();
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+      expect(await page.evaluate(() => window.orbeViewer.get().scene.background.getHexString())).toBe("0c1c30");
     } finally {
       await context.close();
     }

@@ -188,9 +188,9 @@ impl orbe_avr::Bus for Bus {
 
     /// A push or a store through a pointer, which [`Self::stack_watched`] checks.
     #[inline(always)]
-    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
-        if self.stack_watched(core, addr) {
-            self.stack_store(core);
+    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64, push: bool) {
+        if self.stack_watched(core, addr, push) {
+            self.stack_store(core, addr);
         }
         self.store(core, addr, value, cycles);
     }

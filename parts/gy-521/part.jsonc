@@ -10,7 +10,7 @@
 {
   "format": 8,
   "part": "gy-521",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "GY-521 MPU-6050 accelerometer and gyro module",
   "summary": "MPU-6050 six-axis motion module with a 3.3 V regulator, I2C pull-ups and an 8-pin header. VCC takes 5 V. It boots asleep at address 0x68, or 0x69 with AD0 high.",
   "tags": ["gy-521", "mpu6050", "mpu-6050", "imu", "accelerometer", "gyroscope", "gyro", "motion", "tilt", "sensor", "i2c", "breakout", "module"],
@@ -33,7 +33,7 @@
   "uses": {
     "mpu6050": "0.1.1",
     "pin-header-1x8": "0.1.1",
-    "lp2985-sot23-5": "0.2.4",
+    "lp2985-sot23-5": "0.2.5",
     "resistor-0603": "0.2.0",
     "capacitor-0603": "0.2.0",
     "capacitor-tantalum-3216": "0.2.5",

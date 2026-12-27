@@ -7,9 +7,9 @@ use crate::draw::Mesh;
 use crate::math::{Box3, V3, union, v3};
 use crate::raster::{Camera, Proj};
 
-/// The viewer's 3D view: off straight down from the front left, 30 degrees of field.
-const FOV_DEG: f64 = 30.0;
-const TILT_DEG: f64 = 40.0;
+/// The viewer's 3D view: off straight down from the front left, 22 degrees of field.
+const FOV_DEG: f64 = 22.0;
+const TILT_DEG: f64 = 47.0;
 const AZIMUTH_DEG: f64 = -35.0;
 const MIN_DISTANCE: f64 = 28.0;
 const INSET_PX: f64 = 56.0;

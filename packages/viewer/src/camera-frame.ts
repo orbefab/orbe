@@ -9,12 +9,12 @@ export interface Box {
   readonly max: Vec3;
 }
 
-export const CAMERA_FOV_DEG = 30;
+export const CAMERA_FOV_DEG = 22;
 export const MIN_DISTANCE_MM = 28;
 export const TOP_VIEW_ZOOM = 7;
 // Off straight down, from the front left. A connector's opening faces -X in the part frame,
 // so the camera sits in front of that opening, and lower than an overhead view.
-const CAMERA_TILT_DEG = 40;
+const CAMERA_TILT_DEG = 47;
 const CAMERA_AZIMUTH_DEG = -35;
 const CAMERA_DISTANCE_MM = 110;
 const FRAME_INSET_PX = 56;

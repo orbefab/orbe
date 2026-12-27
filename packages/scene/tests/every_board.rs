@@ -141,8 +141,8 @@ const DIFFERENCES: &[Difference] = &[
     (&["i2c pressure sensor"], &[NANO, UNO], &["runs as edges"], Real("a bus over a pin's limit stays on its edges, so the warning counts the time it is over")),
     (&["i2c pressure sensor"], &[PRO_MINI], &["has no 3.3 V pin"], Real("the board makes 5 V alone")),
     (&["i2c pressure sensor"], &[UNO], &["warns rating.voltage@m__u__sensor.pin.VDD"], Real("nothing on the Uno loads its 3.3 V rail, which the bus then lifts, and the Nano's USB chip does")),
-    (&["i2c motion sensor without power"], &[UNO], &["warns rating.voltage@m__u.pin.SCL", "warns rating.voltage@m__u.pin.SDA"], Real("its 5 V is 0.2 V over the Nano's, which comes through a diode, and lifts the bus just past the unpowered sensor's limit")),
-    (&["i2c motion sensor without power"], &[PRO_MINI], &["warns rating.voltage@m__u.pin.SCL"], Real("its 5 V, fed straight to VCC, lifts the clock line 0.03 V past the unpowered sensor's limit, as the Uno's does")),
+    (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SCL"], Real("the ATmega328P's 5 V lifts the bus just past the unpowered sensor's limit, and 3.3 V does not")),
+    (&["i2c motion sensor without power"], &[UNO], &["warns rating.voltage@m__u.pin.SDA"], Real("its 5 V is 0.2 V over the Nano's, which comes through a diode, and lifts this line too")),
     (&["spi display", "spi display with 22 pF on its clock"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
 
     (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends pixels no message, and the note says it does")),

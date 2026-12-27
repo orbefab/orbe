@@ -109,6 +109,7 @@ fn samples() -> Vec<Diagnostic> {
             sample: 0.5,
             held_ps: None,
             characterized: false,
+            supply: None,
         })),
         Diagnostic::RatingPower(Box::new(Excursion {
             quantity: "#r1.p".parse().unwrap(),
@@ -124,6 +125,7 @@ fn samples() -> Vec<Diagnostic> {
             sample: 3.25,
             held_ps: None,
             characterized: false,
+            supply: None,
         })),
         Diagnostic::NetlistSchedule {
             part: part("sw1"),
@@ -423,6 +425,13 @@ fn other_samples() -> Vec<Diagnostic> {
             part: u1(),
             at,
             sp: 0xfa,
+            pc: 0x2ec,
+            symbol: None,
+        },
+        Diagnostic::ChipDataOverwritten {
+            part: u1(),
+            at,
+            sp: 0x1a0,
             pc: 0x2ec,
             symbol: None,
         },
@@ -947,6 +956,7 @@ fn a_rating_over_now_names_its_sample_and_how_long_it_would_hold() {
         sample: 0.9894505454260112,
         held_ps: std::num::NonZeroU64::new(578_337_123),
         characterized: false,
+        supply: None,
     }));
     assert!(now.over_now());
     assert_eq!(
@@ -1275,6 +1285,22 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
     assert_eq!(
         data,
         serde_json::json!({ "sp": 0xff, "pc": 0x10, "symbol": "loop" })
+    );
+
+    let (message, data) = chip_json(Diagnostic::ChipDataOverwritten {
+        part: part("u1"),
+        at,
+        sp: 0x1a0,
+        pc: 0x10,
+        symbol: None,
+    });
+    assert_eq!(
+        message,
+        "the sketch ran out of memory and overwrote its own data at 5 ps, on #u1"
+    );
+    assert_eq!(
+        data,
+        serde_json::json!({ "sp": 0x1a0, "pc": 0x10, "symbol": null })
     );
 
     let (message, data) = chip_json(Diagnostic::ChipUnmappedLoad {
