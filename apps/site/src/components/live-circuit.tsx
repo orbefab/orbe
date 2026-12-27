@@ -1,7 +1,7 @@
 import { cn } from "@orbe/brand/classes";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import type { BlockView } from "./live";
-import { hasWebgl, StagePicture } from "./stage";
+import { GROUND, hasWebgl, StagePicture } from "./stage";
 import { useHidden } from "./use-hidden";
 
 /** How long nothing may arrive before the circuit counts as not loading, in ms. Each file, each
@@ -136,10 +136,10 @@ export function LiveCircuit({ name, picture, alt, registry, pack, wasm, onPress 
           </div>
         ) : null}
         {live ? null : (
-          <div className="absolute inset-0 bg-screen">
+          <div className={cn("absolute inset-0", GROUND)}>
             {picture === null ? null : <StagePicture alt={alt} src={picture} />}
             {onPress && (step === "start" || loading) ? <StartButton busy={loading} onStart={start} /> : null}
-            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 text-center text-[15px] text-screen-muted">
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 text-center text-[15px]">
               <p role="status">{says}</p>
               {step === "failed" ? (
                 <button className={cn(PILL, "pointer-events-auto")} onClick={() => setStep("loading")} type="button">

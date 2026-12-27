@@ -13,6 +13,7 @@ import { drawScene, fromGltf } from "@orbe/viewer/draw";
 import { type Group, Mesh } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
+  BACKS,
   collectLogs,
   compareVersions,
   expect,
@@ -2028,7 +2029,8 @@ test("hold to press shows an outline on keyboard focus", async ({ browser, host 
     const style = getComputedStyle(element);
     return { style: style.outlineStyle, width: style.outlineWidth, color: style.outlineColor };
   });
-  expect(outline).toEqual({ style: "solid", width: "3px", color: "rgb(243, 242, 238)" });
+  // The page is light, so the view and its outline are too.
+  expect(outline).toEqual({ style: "solid", width: "3px", color: "rgb(27, 28, 32)" });
   await context.close();
 });
 
@@ -2122,10 +2124,6 @@ test("an unknown path answers 404 with the site's page and logs no page error", 
   }
 });
 
-async function stageHex(page: Page): Promise<string> {
-  return page.evaluate(() => window.orbeViewer.get().scene.background.getHexString());
-}
-
 test("the theme choice persists across a reload and between pages", async ({ browser, host }) => {
   const context = await browser.newContext();
   await context.addInitScript(() => {
@@ -2210,29 +2208,31 @@ test("More's menu is whole on a phone and in larger text, on a Block's page and 
   await context.close();
 });
 
-test("the circuit stays on orbe's dark ground in both themes, on a Block, a part and the embed", async ({ browser, host }) => {
+test("a view starts light or dark as its page is, and every page keeps the background a person picks", async ({ browser, host }) => {
   test.setTimeout(180_000);
-  const context = await browser.newContext({ viewport: VIEW });
+  const context = await browser.newContext({ viewport: VIEW, colorScheme: "light" });
   const page = await context.newPage();
-  const ready = (name: string) =>
-    page.waitForFunction((objectName) => window.orbeViewer?.get().scene.getObjectByName(objectName) !== undefined, name, { timeout: 60_000 });
+  const back = (hex: string) =>
+    page.waitForFunction((hex) => window.orbeViewer?.get().scene.background?.getHexString() === hex.slice(1), hex, { timeout: 60_000 });
 
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
-  await ready("@btn1");
-  expect(await stageHex(page)).toBe("111216");
+  await back(BACKS.light);
   await page.getByRole("button", { name: "Switch between light and dark" }).click();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-  expect(await stageHex(page)).toBe("111216");
-
-  await page.goto(`${host.base}/orbe/parts/resistor-axial/`);
-  await ready("@resistor_axial");
-  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-  expect(await stageHex(page)).toBe("111216");
-
+  await back(BACKS.dark);
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/embed/`);
   await page.getByRole("button", { name: "Play the circuit" }).click();
-  await ready("@btn1");
-  expect(await stageHex(page)).toBe("111216");
+  await back(BACKS.dark);
+
+  await page.getByTestId("more").click();
+  await page.getByTestId("background-plain").click();
+  await back("#141519");
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await page.goto(`${host.base}/orbe/parts/resistor-axial/`);
+  await back("#141519");
+  // The background picked is light on a light page.
+  await page.getByRole("button", { name: "Switch between light and dark" }).click();
+  await back("#dfdedb");
   await context.close();
 });
 

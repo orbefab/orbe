@@ -426,6 +426,13 @@ fn other_samples() -> Vec<Diagnostic> {
             pc: 0x2ec,
             symbol: None,
         },
+        Diagnostic::ChipDataOverwritten {
+            part: u1(),
+            at,
+            sp: 0x1a0,
+            pc: 0x2ec,
+            symbol: None,
+        },
         Diagnostic::ChipFaultRestart {
             part: u1(),
             at,
@@ -1275,6 +1282,22 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
     assert_eq!(
         data,
         serde_json::json!({ "sp": 0xff, "pc": 0x10, "symbol": "loop" })
+    );
+
+    let (message, data) = chip_json(Diagnostic::ChipDataOverwritten {
+        part: part("u1"),
+        at,
+        sp: 0x1a0,
+        pc: 0x10,
+        symbol: None,
+    });
+    assert_eq!(
+        message,
+        "the sketch ran out of memory and overwrote its own data at 5 ps, on #u1"
+    );
+    assert_eq!(
+        data,
+        serde_json::json!({ "sp": 0x1a0, "pc": 0x10, "symbol": null })
     );
 
     let (message, data) = chip_json(Diagnostic::ChipUnmappedLoad {

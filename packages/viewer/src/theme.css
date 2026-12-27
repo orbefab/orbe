@@ -1,5 +1,5 @@
-/* The viewer's look, the same on `orbe open`'s page and on the site, and dark on both. The colours
- * and the faces of the brand's window come from packages/brand. The rest, which only a circuit
+/* The viewer's look, the same on `orbe open`'s page and on the site, and dark unless the background
+ * is a light one. The colours and the faces of the brand's window come from packages/brand. The rest, which only a circuit
  * needs, is here. A host imports this file and scans packages/viewer/src with `@source`. Each token
  * is prefixed `orbe-`, so a host's own theme never shares a name with it. */
 @import "@orbe/brand/screen.css";
@@ -24,11 +24,20 @@
   --font-orbe-mono: var(--face-code);
 }
 
-/* The floor under the circuit, which stage-theme.ts reads off the page for three.js. */
-:root {
-  --stage: var(--screen);
-  --stage-mat: #16181d;
-  --stage-line: #262931;
+/* The bar and the cards over a light background. */
+.orbe-viewer[data-theme="light"] {
+  color-scheme: light;
+  --color-orbe-ground: #e4e3df;
+  --color-orbe-fg: #1b1c20;
+  --color-orbe-muted: #4b4e57;
+  --color-orbe-panel: #fbfaf8;
+  --color-orbe-field: #eeece7;
+  --color-orbe-lift: #dcd9d2;
+  --color-orbe-line: var(--screen-border);
+  --color-orbe-probe: #007b99;
+  --color-orbe-warn: #b46f00;
+  --color-orbe-bad: #c02f24;
+  --screen-border: #d3d0c8;
 }
 
 @layer base {

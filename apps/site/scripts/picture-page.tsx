@@ -8,15 +8,17 @@
 // shows it. An `atMs` of 0 draws the Block at rest and never runs it. With a `title` the picture is the one a link to the Block shows, a JPEG on the site's
 // own background with the title under the circuit.
 import { type FrameMessage, loadBlock, type Ref, type Reply, type SceneMessage, type ScreenImage, workerSource } from "@orbe/viewer";
-import { type DrawnWire, drawScene, fromGltf } from "@orbe/viewer/draw";
-import { cameraPosition } from "@orbe/viewer/camera-frame";
+import { type Background, BACKGROUNDS } from "@orbe/viewer/backgrounds";
+import { type DrawnScene, drawScene, fromGltf } from "@orbe/viewer/draw";
+import { CAMERA_FOV_DEG, cameraPosition } from "@orbe/viewer/camera-frame";
 import { poseFrame } from "@orbe/viewer/pose";
-import { applyRoom, roomTexture, StageLights, StageRoom } from "@orbe/viewer/stage";
+import { Shade } from "@orbe/viewer/shade";
+import { dress, StageLights } from "@orbe/viewer/stage";
 import { WireMesh } from "@orbe/viewer/wire-mesh";
 import { Canvas, useThree } from "@react-three/fiber";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BackSide, Box3, type Group, Mesh, MeshStandardMaterial, type Object3D, PerspectiveCamera, Quaternion, Vector3 } from "three";
+import { Box3, type Group, Mesh, type Object3D, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { at } from "../src/paths.ts";
 
@@ -35,14 +37,11 @@ const ORANGE = "#e85d04";
 /** The part fills the frame up to this fraction of its half width and half height. */
 const FILL = 0.88;
 const QUALITY = 0.86;
-/** A light page's stage colour. The hemisphere light's ground colour depends on it. */
-const LIGHT_STAGE = "#e9e9ec";
-const FOV_DEG = 30;
+/** The background whose light falls on every picture. The background itself is not drawn. */
+const LIGHT = BACKGROUNDS.find((each) => each.id === "plain")?.light as Background;
 
 interface Drawn {
-  readonly root: Group;
-  readonly wires: readonly DrawnWire[];
-  readonly boxes: Parameters<typeof StageLights>[0]["boxes"];
+  readonly built: DrawnScene;
   /** A card's picture's width in pixels. Its height is three quarters of it. */
   readonly width: number;
   /** The most bytes a card's picture may have. */
@@ -110,7 +109,7 @@ function frame(camera: PerspectiveCamera, root: Object3D, size: { width: number;
   const back = new Vector3(...cameraPosition({ mode: "tilted", target: [0, 0, 0], distance: 1 })).normalize();
   const span = box.getSize(new Vector3()).length() || 1;
   let distance = span * 3;
-  const tanV = Math.tan((FOV_DEG * Math.PI) / 360);
+  const tanV = Math.tan((CAMERA_FOV_DEG * Math.PI) / 360);
   const tanH = tanV * (size.width / size.height);
   const ndc = new Vector3();
   for (let pass = 0; pass < 12; pass += 1) {
@@ -216,20 +215,11 @@ function Picture({ drawn }: { drawn: Drawn }) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
   const invalidate = useThree((state) => state.invalidate);
   const all = useRef<Group>(null);
+  const shade = useMemo(() => new Shade(512), []);
   useLayoutEffect(() => {
-    const texture = roomTexture(gl);
     const content = all.current;
     if (content === null) throw new Error("nothing to draw");
-    content.traverse((object) => {
-      if (!(object instanceof Mesh)) return;
-      object.castShadow = true;
-      object.receiveShadow = true;
-      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
-        if (!(material instanceof MeshStandardMaterial)) continue;
-        material.shadowSide = BackSide;
-        applyRoom(material, texture);
-      }
-    });
+    dress(content, gl, shade);
     frame(camera, content, drawn.title === null ? CARD : LINK_CIRCUIT);
     let frames = 0;
     let handle = 0;
@@ -245,14 +235,13 @@ function Picture({ drawn }: { drawn: Drawn }) {
     };
     handle = requestAnimationFrame(wait);
     return () => cancelAnimationFrame(handle);
-  }, [camera, drawn, gl, invalidate]);
+  }, [camera, drawn, gl, invalidate, shade]);
   return (
     <>
-      <StageRoom />
-      <StageLights background={LIGHT_STAGE} boxes={drawn.boxes} />
+      <StageLights built={drawn.built} on={LIGHT} shade={shade} />
       <group ref={all}>
-        <primitive object={drawn.root} />
-        {drawn.wires.map((wire, index) => (
+        <primitive object={drawn.built.root} />
+        {drawn.built.wires.map((wire, index) => (
           <WireMesh key={index} wire={wire} />
         ))}
       </group>
@@ -274,7 +263,7 @@ function App() {
           turned.setFromAxisAngle(turn.axis, turn.angle(turn.value));
           turn.node.quaternion.copy(turned).multiply(turn.rest);
         }
-        return new Promise<string>((resolve, reject) => setDrawn({ root: built.root, wires: [], boxes: built.boxes, width: CARD.width, maxBytes: Infinity, title: null, done: resolve, failed: reject }));
+        return new Promise<string>((resolve, reject) => setDrawn({ built, width: CARD.width, maxBytes: Infinity, title: null, done: resolve, failed: reject }));
       },
 
       /** Runs Block `id` until `atMs` of simulated time, or rejects once `limitMs` of wall time
@@ -311,9 +300,7 @@ function App() {
                 // The LEDs glow at the mean current of the frame shown, with no earlier peak.
                 poseFrame(built, frame, [], screens);
                 setDrawn({
-                  root: built.root,
-                  wires: built.wires,
-                  boxes: built.boxes,
+                  built,
                   width,
                   maxBytes,
                   title,
@@ -365,13 +352,13 @@ function App() {
     <div style={size}>
       <Canvas
         key={`${size.width} ${scale}`}
-        camera={new PerspectiveCamera(FOV_DEG, size.width / size.height, 0.1, 4000)}
+        camera={new PerspectiveCamera(CAMERA_FOV_DEG, size.width / size.height, 0.1, 4000)}
         dpr={scale}
         flat
         gl={{ alpha: true, antialias: true, preserveDrawingBuffer: true }}
         onCreated={({ gl }) => gl.setClearColor(0x000000, 0)}
       >
-        {drawn === null ? null : <Picture drawn={drawn} key={drawn.root.uuid} />}
+        {drawn === null ? null : <Picture drawn={drawn} key={drawn.built.root.uuid} />}
       </Canvas>
     </div>
   );

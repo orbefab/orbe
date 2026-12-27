@@ -85,6 +85,7 @@ A `Fault` ends the run. A `Note` is a warning, and the run goes on. Each is a co
 | `Restart` | `chip.restart` |
 | `Crashed` | `chip.crashed` |
 | `StackOverflow` | `chip.stack_overflow` |
+| `DataOverwritten` | `chip.data_overwritten` |
 
 `Unsupported`, `Setting`, `FlashRefusal`, `ResetReason` and `Crash` are the fields that say why. [diagnostics.md](diagnostics.md) lists each code.
 

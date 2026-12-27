@@ -188,9 +188,9 @@ impl orbe_avr::Bus for Bus {
 
     /// A push or a store through a pointer, which [`Self::stack_watched`] checks.
     #[inline(always)]
-    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
-        if self.stack_watched(core, addr) {
-            self.stack_store(core);
+    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64, push: bool) {
+        if self.stack_watched(core, addr, push) {
+            self.stack_store(core, addr);
         }
         self.store(core, addr, value, cycles);
     }
@@ -864,6 +864,12 @@ impl Bus {
         self.twi_mut()?.take_records_across_reset()
     }
 
+    /// See [`crate::Cpu::mark_i2c_starts`].
+    pub(crate) fn mark_i2c_starts(&mut self) {
+        let records = self.twi_mut().and_then(|twi| twi.records_mut());
+        records.expect("a TWI armed for records").marks_start = true;
+    }
+
     /// The oscillator cycle of the TWI's first record not taken.
     pub(crate) fn i2c_record_due(&self) -> Option<u64> {
         self.twi()?.record_due()
@@ -897,7 +903,7 @@ impl Bus {
         self.note_schedule();
     }
 
-    fn twi(&self) -> Option<&crate::periph::twi::Twi> {
+    pub(crate) fn twi(&self) -> Option<&crate::periph::twi::Twi> {
         let slot = self.index.twi?;
         match self.devices.get(usize::from(slot)) {
             Some(Device::Twi(twi)) => Some(twi),
