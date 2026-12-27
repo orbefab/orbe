@@ -909,11 +909,14 @@ fn a_named_part_keeps_its_latest_when_a_board_uses_an_older_one() {
 #[test]
 fn search_asks_for_the_index_compressed_and_reads_it() {
     let server = Server::bind(registry_env::dir().to_path_buf(), Mode::Gzip);
+    let cache = tempfile::tempdir().unwrap();
+    let cache_home = cache.path().display().to_string();
     let trust = server.trust();
-    let env: Vec<(&str, &str)> = trust
+    let mut env: Vec<(&str, &str)> = trust
         .iter()
         .map(|(key, value)| (*key, value.as_str()))
         .collect();
+    env.push(("XDG_CACHE_HOME", cache_home.as_str()));
     let dir = tempfile::tempdir().unwrap();
     let (code, stdout, stderr) = run_env(dir.path(), &["search", "led"], &server.template(), &env);
     assert_eq!(code, 0, "{stdout}{stderr}");
@@ -971,12 +974,10 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
         &env,
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
-    let again = server.paths();
-    assert_eq!(again.len(), 1, "{again:?}");
-    assert!(again[0].ends_with("/index.json"), "{again:?}");
+    assert_eq!(server.paths(), Vec::<String>::new());
     assert_parts_match(second.path(), registry);
 
-    // `orbe part` reads the project's own copy, and fetches only the index, for its notice.
+    // `orbe part` reads the project's own copy, and the kept index for its notice.
     server.clear_paths();
     let (code, stdout, stderr) = run_env(
         second.path(),
@@ -989,9 +990,7 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
         stdout.starts_with("parts/nano-board: as published\n"),
         "{stdout}"
     );
-    let paths = server.paths();
-    assert_eq!(paths.len(), 1, "{paths:?}");
-    assert!(paths[0].ends_with("/index.json"), "{paths:?}");
+    assert_eq!(server.paths(), Vec::<String>::new());
 
     let part_sha = file_sha(registry, "nano-board", "part.jsonc");
     server.clear_paths();
@@ -1004,10 +1003,6 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
     let part_paths = server.paths();
-    assert!(
-        part_paths.iter().any(|path| path.ends_with("/index.json")),
-        "{part_paths:?}"
-    );
     assert!(
         part_paths.iter().all(|path| !path.contains(&part_sha)),
         "{part_paths:?}"
@@ -1062,7 +1057,7 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
 }
 
 #[test]
-fn a_warm_add_and_part_fetch_only_the_index_and_a_bad_record_is_fetched_again() {
+fn a_warm_add_and_part_fetch_nothing_and_a_bad_record_is_fetched_again() {
     let registry = registry_env::dir();
     let server = Server::bind(registry.to_path_buf(), Mode::Observe);
     let cache = tempfile::tempdir().unwrap();
@@ -1083,9 +1078,7 @@ fn a_warm_add_and_part_fetch_only_the_index_and_a_bad_record_is_fetched_again() 
     let (code, stdout, stderr) =
         run_env(second.path(), &["add", "led-5mm"], &server.template(), &env);
     assert_eq!(code, 0, "{stdout}{stderr}");
-    let warm_add = server.paths();
-    assert_eq!(warm_add.len(), 1, "{warm_add:?}");
-    assert!(warm_add[0].ends_with("/index.json"), "{warm_add:?}");
+    assert_eq!(server.paths(), Vec::<String>::new());
 
     let sha = record_sha(registry, "led-5mm");
     let cached = cache.path().join("orbe").join("files").join(&sha);
@@ -1132,9 +1125,165 @@ fn a_warm_add_and_part_fetch_only_the_index_and_a_bad_record_is_fetched_again() 
         &part_env,
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
-    let warm_part = server.paths();
-    assert_eq!(warm_part.len(), 1, "{warm_part:?}");
-    assert!(warm_part[0].ends_with("/index.json"), "{warm_part:?}");
+    assert_eq!(server.paths(), Vec::<String>::new());
+}
+
+/// A cache folder and a registry server whose requests a test counts.
+struct Kept {
+    server: Server,
+    cache: tempfile::TempDir,
+    dir: tempfile::TempDir,
+}
+
+impl Kept {
+    fn new(registry: &Path) -> Kept {
+        Kept {
+            server: Server::bind(registry.to_path_buf(), Mode::Observe),
+            cache: tempfile::tempdir().unwrap(),
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    /// Runs orbe on `server` with this cache, and gives what it printed and how many times it
+    /// asked for the index.
+    fn run_on(&self, server: &Server, args: &[&str]) -> (String, usize) {
+        let home = self.cache.path().display().to_string();
+        let trust = server.trust();
+        let mut env: Vec<(&str, &str)> = (trust.iter())
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        env.push(("XDG_CACHE_HOME", home.as_str()));
+        server.clear_paths();
+        let (code, stdout, stderr) = run_env(self.dir.path(), args, &server.template(), &env);
+        assert_eq!(code, 0, "{args:?}: {stdout}{stderr}");
+        let paths = server.paths();
+        let asked = paths.iter().filter(|path| *path == "/index.json").count();
+        (stdout, asked)
+    }
+
+    fn run(&self, args: &[&str]) -> (String, usize) {
+        self.run_on(&self.server, args)
+    }
+
+    /// The one kept index.
+    fn copy(&self) -> PathBuf {
+        let files: Vec<PathBuf> = fs::read_dir(self.cache.path().join("orbe/index"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        files[0].clone()
+    }
+
+    /// Moves the time the kept index was fetched at by `seconds`.
+    fn move_copy(&self, seconds: i64) {
+        let text = fs::read_to_string(self.copy()).unwrap();
+        let (asked, rest) = text.split_once(' ').unwrap();
+        let asked = asked.parse::<i64>().unwrap() + seconds * 1000;
+        fs::write(self.copy(), format!("{asked} {rest}")).unwrap();
+    }
+}
+
+#[test]
+fn a_kept_index_serves_for_a_minute_and_only_its_own_registry() {
+    let kept = Kept::new(registry_env::dir());
+    let (first, asked) = kept.run(&["search", "led"]);
+    assert_eq!(asked, 1);
+    let (again, asked) = kept.run(&["search", "led"]);
+    assert_eq!((asked, again), (0, first.clone()));
+    let (_, asked) = kept.run(&["part", "led-5mm"]);
+    assert_eq!(asked, 0);
+
+    // Older than a minute, from before the clock was set back, or cut off: fetched again.
+    let spoil: [(&str, &dyn Fn()); 3] = [
+        ("old", &|| kept.move_copy(-60)),
+        ("from the future", &|| kept.move_copy(3600)),
+        ("cut off", &|| {
+            let bytes = fs::read(kept.copy()).unwrap();
+            fs::write(kept.copy(), &bytes[..bytes.len() / 2]).unwrap();
+        }),
+    ];
+    for (what, spoil) in spoil {
+        spoil();
+        assert_eq!(kept.run(&["search", "led"]), (first.clone(), 1), "{what}");
+        assert_eq!(kept.run(&["search", "led"]).1, 0, "{what}");
+    }
+
+    let (_other, reg) = cloned_registry();
+    edit_index(&reg, |index| {
+        let rows = index["items"].as_array_mut().unwrap();
+        rows.retain(|row| row["name"] == "led-5mm");
+    });
+    let other = Server::bind(reg, Mode::Observe);
+    let (theirs, asked) = kept.run_on(&other, &["search", "led"]);
+    assert_eq!(asked, 1);
+    assert_ne!(theirs, first);
+    assert_eq!(kept.run(&["search", "led"]), (first, 0));
+}
+
+#[test]
+fn commands_run_at_once_each_read_a_whole_index() {
+    let kept = Kept::new(registry_env::dir());
+    let (first, _) = kept.run(&["search", "led"]);
+    for _ in 0..3 {
+        kept.move_copy(-60);
+        thread::scope(|scope| {
+            let runs: Vec<_> = (0..6)
+                .map(|_| scope.spawn(|| kept.run(&["search", "led"]).0))
+                .collect();
+            for run in runs {
+                assert_eq!(run.join().unwrap(), first);
+            }
+        });
+        // One whole copy is left, and no temporary file beside it.
+        assert_eq!(kept.run(&["search", "led"]), (first.clone(), 0));
+        kept.copy();
+    }
+}
+
+#[test]
+fn add_and_update_ask_again_for_what_the_kept_index_lacks() {
+    let (_tmp, reg) = cloned_registry();
+    let old = highest_version(&reg, "led-0603");
+    let (major, minor, patch) = version_tuple(&old);
+    let next = |more: u64| format!("{major}.{minor}.{}", patch + more);
+    let kept = Kept::new(&reg);
+    kept.run(&["search", "led"]);
+
+    // The kept index has the part, so its newest version is written from it.
+    let (stdout, asked) = kept.run(&["add", "led-0603"]);
+    assert!(stdout.contains(&format!("led-0603 {old}")), "{stdout}");
+    assert_eq!(asked, 0);
+
+    // It has no newer version, so `update` asks, and finds the one just published.
+    publish_led_0603(&reg, &old, &next(1));
+    let (stdout, asked) = kept.run(&["update", "led-0603"]);
+    assert!(stdout.contains(&next(1)), "{stdout}");
+    assert_eq!(asked, 1);
+    publish_led_0603(&reg, &next(1), &next(2));
+    let (stdout, asked) = kept.run(&["update", "--diff"]);
+    assert!(stdout.contains(&next(2)), "{stdout}");
+    assert_eq!(asked, 1);
+    let (stdout, asked) = kept.run(&["update"]);
+    assert!(stdout.contains(&next(2)), "{stdout}");
+    assert_eq!(asked, 0);
+
+    // A pinned version, and a part, that the kept index does not have.
+    publish_led_0603(&reg, &next(2), &next(3));
+    fs::remove_dir_all(kept.dir.path().join("parts")).unwrap();
+    let pinned = format!("led-0603@{}", next(3));
+    let (stdout, asked) = kept.run(&["add", &pinned]);
+    assert!(stdout.contains(&next(3)), "{stdout}");
+    assert_eq!(asked, 1);
+    for (id, args) in [
+        ("just-added", &["add", "just-added"][..]),
+        ("just-copied", &["part", "copy", "just-copied", "my-led"]),
+    ] {
+        publish_part(&reg, id, &part_text(id), &[]);
+        let (stdout, asked) = kept.run(args);
+        assert!(stdout.contains(id), "{stdout}");
+        assert_eq!(asked, 1, "{id}");
+    }
 }
 
 #[test]
