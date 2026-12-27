@@ -232,7 +232,13 @@ pub(crate) fn lcd_engine(map: &RefMap, path: &str) -> Result<String, Error> {
 }
 
 /// The catalog's boards with Wi-Fi, as the hint of a part without it names them.
-const WIFI_BOARDS: [&str; 3] = ["esp32-devkitc-v4", "esp32s3-devkitc-1", "jc3636k718"];
+const WIFI_BOARDS: [&str; 5] = [
+    "esp32-devkitc-v4",
+    "esp32s3-devkitc-1",
+    "esp32s3-n16r8-board",
+    "jc3636k718",
+    "xiao-esp32s3",
+];
 
 /// The one Wi-Fi chip (`esp32` or `esp32s3`) at `path` or among its descendants.
 pub(crate) fn radio_engine(map: &RefMap, path: &str) -> Result<String, Error> {
