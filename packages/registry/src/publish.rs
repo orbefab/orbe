@@ -199,7 +199,7 @@ fn index_of(registry: &Registry) -> Result<Index, Error> {
         .map_err(|error| Error::Invalid(format!("a registry's index does not parse: {error}")))
 }
 
-/// A registry `orbe registry build` or [`publish`] wrote into `dir`.
+/// A registry `orbe-registry`'s tool or [`publish`] wrote into `dir`.
 pub fn read_built(dir: &Path) -> Result<Registry, Error> {
     let mut output = BTreeMap::new();
     read_tree(dir, dir, &mut output)?;

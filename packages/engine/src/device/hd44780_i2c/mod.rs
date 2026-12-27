@@ -9,6 +9,8 @@
 #[cfg(test)]
 mod tests;
 
+use std::ops::RangeInclusive;
+
 use serde::Deserialize;
 
 use orbe_model::{Device, Fields, Value as FieldValue};
@@ -34,9 +36,9 @@ const GND: usize = 1;
 const SCL: usize = 2;
 const SDA: usize = 3;
 
-/// The 7-bit PCF8574 addresses A0..A2 select: 0x20 to 0x27 (NXP PCF8574 Table 4).
-const ADDRESS_MIN: u8 = 0x20;
-const ADDRESS_MAX: u8 = 0x27;
+/// The 7-bit addresses A0..A2 select: 0x20 to 0x27 on a PCF8574 and 0x38 to 0x3F on a PCF8574A
+/// (NXP PCF8574/PCF8574A Rev. 5, Tables 4 and 5).
+const ADDRESSES: [RangeInclusive<u8>; 2] = [0x20..=0x27, 0x38..=0x3f];
 
 /// Hitachi ADE-207-272 Fig. 23/24: 15 ms power-on reset wait threshold, 4.5 V.
 const VCC_FAST_V: f64 = 4.5;
@@ -87,7 +89,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780I2c) -> Chip {
         sda: model::WATCH_SDA,
         reset: None,
         address_high: None,
-        power: &[],
+        power: &[model::WATCH_VDD],
     };
     Chip {
         part: Some(part),
@@ -249,7 +251,7 @@ pub(crate) fn resolve_hd44780_i2c(ctx: ParseCtx<'_>, wire: WireHd44780I2c) -> Op
         ..
     } = ctx;
     let pins = resolve_pins(name, Hd44780I2c::PINS, &wire.pins.0, nets, out);
-    let address = if (ADDRESS_MIN..=ADDRESS_MAX).contains(&wire.address) {
+    let address = if ADDRESSES.iter().any(|range| range.contains(&wire.address)) {
         Some(wire.address)
     } else {
         out.push(Diagnostic::NetlistValue {

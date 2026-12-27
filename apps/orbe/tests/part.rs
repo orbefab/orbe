@@ -378,21 +378,18 @@ fn search_prints_title_matches_before_the_rest() {
 fn search_finds_a_block_and_part_describes_it() {
     let (code, stdout, stderr) = orbe(&["search", "fade"]);
     assert_eq!(code, 0, "{stderr}");
-    assert_eq!(stdout, "blocks\n  nano-led-fade  LED fade on a Nano\n");
+    let fade = "blocks\n  nano-led-fade  LED fade on a Nano\n    An LED on D9 of an Arduino Nano fades up and down by PWM.\n";
+    assert!(stdout.starts_with(fade), "{stdout}");
     let (code, stdout, _) = orbe(&["search", "fade", "--json"]);
     assert_eq!(code, 0);
     let envelope: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(envelope["data"]["parts"].as_array().unwrap().len(), 0);
-    assert_eq!(envelope["data"]["blocks"][0]["id"], "nano-led-fade");
-
-    // The list passes 8,000 characters, so it prints its start and the file that holds it.
-    let (code, stdout, stderr) = orbe(&["blocks"]);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.contains(" are in "), "{stdout}");
-    let stdout = whole(stdout);
-    for id in common::block_ids() {
-        assert!(stdout.contains(&id), "{stdout}");
-    }
+    let block = &envelope["data"]["blocks"][0];
+    assert_eq!(block["id"], "nano-led-fade");
+    assert_eq!(
+        block["description"],
+        "An LED on D9 of an Arduino Nano fades up and down by PWM."
+    );
 
     // A temporary folder that takes no file still keeps the output under 8,000 characters.
     let dir = tempfile::tempdir().unwrap();
@@ -400,7 +397,7 @@ fn search_finds_a_block_and_part_describes_it() {
     registry_env::apply(&mut command);
     let output = command
         .env("TMPDIR", dir.path().join("missing"))
-        .arg("blocks")
+        .args(["part", "nano-board", "--sources"])
         .output()
         .unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
@@ -437,10 +434,11 @@ fn search_finds_a_block_and_part_describes_it() {
 }
 
 /// The ids `orbe search` lists, under its `parts` and `blocks` headings.
+/// The id each row of a search starts with. A Block's description is indented further.
 fn names_of(stdout: &str) -> Vec<&str> {
     stdout
         .lines()
-        .filter(|line| line.starts_with("  "))
+        .filter(|line| line.starts_with("  ") && !line.starts_with("    "))
         .map(|line| line.split_whitespace().next().unwrap())
         .collect()
 }
@@ -476,9 +474,9 @@ fn a_unique_id_segment_prints_that_part_and_several_list_like_an_unknown_id() {
             .any(|rating| rating["name"] == "power" && rating["value"].is_null())
     );
 
-    let (code, stdout, stderr) = orbe(&["part", "switch"]);
+    let (code, stdout, stderr) = orbe(&["part", "trimmer"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.starts_with("tactile-switch-6mm  "), "{stdout}");
+    assert!(stdout.starts_with("trimmer-3362p  "), "{stdout}");
 
     let (code, stdout, stderr) = orbe(&["part", "capacitor"]);
     assert_eq!(code, 1);
@@ -589,7 +587,7 @@ fn a_board_prints_ratings_from_its_chips() {
         "{ratings}"
     );
     assert!(
-        ratings.contains("  ch340g\n    rail.input_voltage  5.3 V"),
+        ratings.contains("  ch340g\n    rail.input_voltage  6 V"),
         "{ratings}"
     );
     assert_eq!(ratings.matches("led-0603").count(), 1, "{ratings}");
@@ -842,8 +840,8 @@ fn seats_as_printed(
             "scene.unplaced" | "scene.shorted" | "scene.covered_hole" | "scene.overlap"
         )
     };
-    // `orbe lint` calls `lint_unbuilt`, which is `lint` on a scene whose firmware is built.
-    let warnings = orbe_scene::as_command(|| orbe_scene::lint(&Files::disk(), &scene_path))
+    let warnings = orbe_scene::as_command(|| orbe_scene::check(&Files::disk(), &scene_path))
+        .map(|found| found.warnings)
         .map_err(|errors| format!("{id}: failed to load ({line})\n  {errors:#?}"))?;
     let bad: Vec<_> = (warnings.iter())
         .filter(|d| misplaced(d.code.as_str()))
@@ -856,7 +854,7 @@ fn seats_as_printed(
     }
 
     let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
-        .args(["lint", "scene.jsonc", "--json"])
+        .args(["check", "scene.jsonc", "--json"])
         .current_dir(project)
         .output()
         .unwrap();
@@ -866,12 +864,14 @@ fn seats_as_printed(
         .unwrap_or_else(|e| panic!("{id}: bad lint json ({e}): {lint_out}{lint_err}"));
     if envelope["ok"] != true {
         return Err(format!(
-            "{id}: `orbe lint` failed to load ({line})\n  {lint_out}"
+            "{id}: `orbe check` failed to load ({line})\n  {lint_out}"
         ));
     }
     let printed = envelope["data"]["diagnostics"].as_array().unwrap();
     if (printed.iter()).any(|d| misplaced(d["code"].as_str().unwrap())) {
-        return Err(format!("{id}: `orbe lint` warnings ({line})\n  {lint_out}"));
+        return Err(format!(
+            "{id}: `orbe check` warnings ({line})\n  {lint_out}"
+        ));
     }
     Ok(())
 }
@@ -891,8 +891,8 @@ fn plug(parts_dir: &std::path::Path, id: &str) -> Option<PlugPart> {
     })
 }
 
-/// The parts whose line is also read from what `orbe part` prints, and whose scene `orbe lint`
-/// also lints.
+/// The parts whose line is also read from what `orbe part` prints, and whose scene `orbe check`
+/// also reads.
 const PRINTED: [&str; 3] = [
     "esp32s3-devkitc-1",
     "tactile-switch-6mm",
@@ -1087,13 +1087,14 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let boards = search_parts("board");
     let names = ids(&boards);
     assert_eq!(
-        &names[..5],
+        &names[..6],
         [
             "esp32-devkitc-v4",
             "esp32s3-devkitc-1",
             "jc3636k718",
             "nano-board",
-            "uno-board"
+            "pro-mini-board",
+            "uno-board",
         ]
     );
     let diode = names
@@ -1142,13 +1143,19 @@ fn an_unknown_id_names_the_closest_ids_first() {
     assert_eq!(leds.len(), 8, "{leds:?}");
     assert_eq!(leds[0], "led-5mm-green");
 
-    let (code, stdout, stderr) = orbe(&["blocks", "--json"]);
+    let (code, stdout, stderr) = orbe(&["search", "--json"]);
     assert_eq!(code, 0, "{stderr}");
     let envelope: Value = serde_json::from_str(&stdout).unwrap();
-    let blocks: Vec<String> = ids(envelope["data"]["blocks"].as_array().unwrap())
-        .into_iter()
-        .map(str::to_string)
-        .collect();
+    let blocks: Vec<String> = ids(envelope["data"]["groups"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["items"]
+        .as_array()
+        .unwrap())
+    .into_iter()
+    .map(str::to_string)
+    .collect();
     assert_eq!(blocks, common::block_ids());
 }
 
@@ -1186,6 +1193,7 @@ fn catalog_tags_make_each_part_findable() {
         ("ws2812b", "neopixel-stick-8"),
         ("arduino", "uno-board"),
         ("arduino", "nano-board"),
+        ("arduino pro mini", "pro-mini-board"),
         ("pushbutton", "tactile-switch-6mm"),
         ("op-amp", "lm358-dip8"),
         ("comparator", "lm358-dip8"),

@@ -224,16 +224,8 @@ pub(crate) fn assert_transient_example_folder(name: &str, out: &Path, results: &
         // Start-up's radio and reset writes are quiet.
         assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
     } else if name == "esp32s3-pulls" {
-        // The sketch reads GPIO44 once with both pulls off on a pad that holds only 2 pF.
-        assert_eq!(
-            found,
-            vec![(
-                "chip.floating_input".to_string(),
-                "#u1.pin.GPIO44 #net.pad".to_string()
-            )],
-            "{name}: {}",
-            doc["diagnostics"]
-        );
+        // The sketch reads GPIO44 with both pulls off for 1 ms, too short a float to warn.
+        assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);
     } else if name == "esp32s3-adc" {
         // GPIO6's pad read and the start-up resets are quiet.
         assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);

@@ -16,12 +16,6 @@
       "refs": [
         "#net.nano__A7"
       ]
-    },
-    {
-      "code": "net.floating",
-      "refs": [
-        "#net.nano__AREF"
-      ]
     }
   ]
 }

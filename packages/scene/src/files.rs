@@ -1264,6 +1264,20 @@ mod tests {
         assert_eq!(outcome(read()), Err(io::ErrorKind::FileTooLarge));
     }
 
+    /// Some 70 parts and wire ends go into this Block's breadboard, whose holes are 96 KB of
+    /// JSON. Reading them for each would soon pass the budget on a large scene.
+    #[test]
+    fn a_boards_holes_are_read_once() {
+        let blocks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks");
+        let bytes = as_command(|| {
+            assert!(
+                crate::read(&Files::disk(), &blocks.join("nano-shift-leds/scene.jsonc")).is_ok()
+            );
+            READ.get()
+        });
+        assert!(bytes < 4_000_000, "{bytes}");
+    }
+
     fn outcome(result: io::Result<impl Sized>) -> Result<(), io::ErrorKind> {
         result.map(|_| ()).map_err(|error| error.kind())
     }

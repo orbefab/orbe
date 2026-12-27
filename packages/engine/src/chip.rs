@@ -38,7 +38,7 @@ pub use relay::Relay;
 
 /// `sp(x) = ln(1 + e^x)`, the smooth step of a soft limit, branched so `exp` is never of a
 /// positive overflow.
-fn softplus(x: f64) -> f64 {
+pub(crate) fn softplus(x: f64) -> f64 {
     if x > 0.0 {
         x + libm::log1p(libm::exp(-x))
     } else {
@@ -47,7 +47,7 @@ fn softplus(x: f64) -> f64 {
 }
 
 /// `1 / (1 + e^-x)`, the derivative of [`softplus`], branched the same way.
-fn sigmoid(x: f64) -> f64 {
+pub(crate) fn sigmoid(x: f64) -> f64 {
     if x >= 0.0 {
         1.0 / (1.0 + libm::exp(-x))
     } else {
@@ -56,7 +56,7 @@ fn sigmoid(x: f64) -> f64 {
     }
 }
 
-use crate::active::Powered;
+use crate::active::SupplyGate;
 use crate::logic::Level;
 
 use crate::mna::{Layout, Stamp, Unknowns};
@@ -71,7 +71,7 @@ pub(crate) enum State {
     Ne555(ne555::State),
     Relay(relay::State),
     /// Whether an active chip's supply powers its outputs, which its stamp reads.
-    Supply(Powered),
+    Supply(SupplyGate),
 }
 
 impl State {
@@ -80,7 +80,7 @@ impl State {
         match self {
             State::Ne555(state) => u64::from(state.latch == Level::High),
             State::Relay(state) => 2 + u64::from(state.contact == crate::netlist::Contact::Closed),
-            State::Supply(powered) => 4 + u64::from(powered == Powered::On),
+            State::Supply(gate) => 4 + u64::from(gate.on) + 2 * u64::from(gate.loads),
         }
     }
 }

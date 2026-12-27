@@ -24,6 +24,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub use installed::{UNBUILT_DIR, place_part, place_part_with};
+#[cfg(debug_assertions)]
+pub use item::rows_read;
 pub use item::{
     BlockItem, Dependency, File, Format, Head, Index, Item, Kind, PartItem, Row, file_url,
 };
@@ -749,7 +751,7 @@ pub fn control_char(text: &str) -> Option<char> {
 
 /// `text` with each [`is_control`] character but a newline and a tab written as its escape,
 /// such as `\u{1b}`. Every message that quotes text a registry served goes through it, and
-/// so does everything `orbe add`, `part`, `search` and `blocks` print, so none carries one,
+/// so does everything `orbe add`, `part` and `search` print, so none carries one,
 /// whatever check that text has or has not passed.
 pub fn shown(text: &str) -> String {
     use std::fmt::Write;
@@ -1252,7 +1254,7 @@ pub fn validate_index(index: &Index) -> Result<(), String> {
         ));
     }
     let mut seen = BTreeSet::new();
-    for row in &index.items {
+    for row in index.rows() {
         if !is_item_id(&row.name) {
             return Err(format!(
                 "lists `{}`, which is not an id: kebab case, starting with a letter, at most 64 characters",

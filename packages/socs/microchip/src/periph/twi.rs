@@ -35,7 +35,8 @@ use std::collections::VecDeque;
 use orbe_mcu::{I2cHold, I2cOp};
 
 /// One record of the bus events of a TWI whose bus runs as records, ending at oscillator cycle
-/// `end`, where a pin-level target acts on its last event.
+/// `end`, where a pin-level target acts on its last event. One with no event marks where a
+/// transfer's lows start, or end with no STOP, for a host that asked for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct I2cOut {
     pub end: u64,
@@ -233,6 +234,7 @@ pub(crate) struct Twi {
     scl_high: bool,
     /// The first edge read after the cycle the last phase ended.
     first: Option<u64>,
+    /// The oscillator cycle the last phase ended, which can be several `CLKPR` divisions ago.
     ended: Option<u64>,
     edges: [(Line, bool, u64); EDGE_CAP],
     edge_len: u8,
@@ -249,11 +251,13 @@ pub(crate) struct Twi {
     rec: Option<Box<Records>>,
 }
 
-/// A TWI whose bus runs as records. It runs its bit table as before but moves no pad. Each bus
-/// event a target acts on ends a record, and a record that reads waits for the targets' answer,
-/// which the host hands over at the record's end. Its SDA, as this master reads it, is its own
-/// drive and the targets' answer, each target change landing [`I2cHold::target_hold_ps`] after
-/// the SCL fall that starts it, as a pin-level target drives it.
+/// A TWI whose bus runs as records. It runs its bit table as before but moves no pad, except
+/// while the bus stands still, as [`Twi::stalled`] says, and, for a host that draws its lows, while
+/// its lines have no supply. Each bus event a target acts on ends a
+/// record, and a record that reads waits for the targets' answer, which the host hands over at
+/// the record's end. Its SDA, as this master reads it, is its own drive and the targets' answer,
+/// each target change landing [`I2cHold::target_hold_ps`] after the SCL fall that starts it, as a
+/// pin-level target drives it.
 #[derive(Debug, Clone)]
 pub(crate) struct Records {
     hold: I2cHold,
@@ -273,6 +277,8 @@ pub(crate) struct Records {
     due: Option<(u64, u64, bool)>,
     /// The line edges since the last record.
     edges: Vec<TwiEdge>,
+    /// Marks each START in `outbox`, and each store that clears `TWEN` with a line low.
+    pub(crate) marks_start: bool,
 }
 
 /// What a record that reads asked for, and the oscillator cycle it ended at.
@@ -294,6 +300,7 @@ impl Records {
             target_low: false,
             due: None,
             edges: Vec::new(),
+            marks_start: false,
         }
     }
 
@@ -304,6 +311,7 @@ impl Records {
         kept.osc_hz = self.osc_hz;
         kept.outbox = self.outbox;
         kept.edges = self.edges;
+        kept.marks_start = self.marks_start;
         kept
     }
 
@@ -377,6 +385,10 @@ impl Twi {
         self.rec.as_deref()
     }
 
+    pub(crate) fn records_mut(&mut self) -> Option<&mut Records> {
+        self.rec.as_deref_mut()
+    }
+
     /// The pads of `SCL` and `SDA`, as pin ids.
     pub(crate) fn pin_ids(&self) -> [u32; 2] {
         [
@@ -441,9 +453,8 @@ impl Twi {
     /// Lands a targets' SDA change due at or before oscillator cycle `now`. A change of the
     /// line, which this master or a target pulls low, after the phase that ended stamps the next
     /// phase's start, as a pad edge does in `on_edge`.
-    fn land_target(&mut self, now: u64, ctx: &Ctx<'_>) {
+    fn land_target(&mut self, now: u64) {
         let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
-        let ended = self.ended.map(|end| ctx.oscillator_cycles(end));
         let Some(rec) = self.rec.as_deref_mut() else {
             return;
         };
@@ -462,7 +473,7 @@ impl Twi {
                 high: after,
             });
         }
-        if before != after && mine && ended.is_none_or(|end| at > end) {
+        if before != after && mine && self.ended.is_none_or(|end| at > end) {
             self.first = Some(self.first.map_or(at, |first| first.min(at)));
         }
     }
@@ -711,7 +722,15 @@ impl Twi {
             if was_enabled {
                 self.abort();
             }
+            let before = self.lines();
             self.apply_pads(mux, ctx, report_at, cycle);
+            let marks = self.rec.as_ref().is_some_and(|rec| rec.marks_start);
+            if marks && self.lines() != before {
+                // The `STS` retires two cycles on.
+                let freed = ctx.oscillator_cycles(cycle + 2);
+                self.note_lines(before, freed);
+                self.mark_lows(freed);
+            }
             self.armed = None;
             return;
         }
@@ -952,8 +971,9 @@ impl Twi {
         // An edge on the cycle a phase ended belongs to that phase, as the edge ending it does.
         // Another master's traffic while this one waits or has lost belongs to no phase of its.
         let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
-        if mine && self.ended.is_none_or(|end| at > end) {
-            self.first.get_or_insert(ctx.oscillator_cycles(at));
+        let osc = ctx.oscillator_cycles(at);
+        if mine && self.ended.is_none_or(|end| osc > end) {
+            self.first.get_or_insert(osc);
         }
         if line == Line::Sda && self.scl_high {
             self.busy = !high;
@@ -1008,7 +1028,7 @@ impl Twi {
     /// Runs `step` at `at`, and sets the next one.
     fn act(&mut self, step: Step, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
         let (short, long, data) = lengths(self.period());
-        self.land_target(ctx.oscillator_cycles(at), ctx);
+        self.land_target(ctx.oscillator_cycles(at));
         match step {
             Step::Busy => {}
             Step::StartSda { repeated } => {
@@ -1016,6 +1036,7 @@ impl Twi {
                 if let Some(rec) = self.rec.as_deref_mut() {
                     rec.pending_start = true;
                 }
+                self.mark_lows(ctx.oscillator_cycles(at));
                 self.at(Step::StartScl { repeated }, at + short);
             }
             Step::StartScl { repeated } => {
@@ -1155,21 +1176,29 @@ impl Twi {
     /// On a bus of records, a line this master waits on reads at once what it and the targets
     /// put on it, since no pad moves.
     fn sense_records(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
-        let (Some(next), Some(sense)) = (self.step, self.sense) else {
-            return;
-        };
-        let byte = match next {
-            Step::Sample(byte) => Some(byte),
-            _ => None,
-        };
-        if self.level(sense.line, byte) == sense.high {
-            self.sense = None;
-            if sense.delay == 0 {
-                self.act(next, at, mux, ctx);
-            } else {
-                self.due = at + sense.delay;
+        if let (Some(next), Some(sense)) = (self.step, self.sense) {
+            let byte = match next {
+                Step::Sample(byte) => Some(byte),
+                _ => None,
+            };
+            if self.level(sense.line, byte) == sense.high {
+                self.sense = None;
+                if sense.delay == 0 {
+                    self.act(next, at, mux, ctx);
+                } else {
+                    self.due = at + sense.delay;
+                }
             }
         }
+        self.apply_pads(mux, ctx, Some(at), at);
+    }
+
+    /// Whether this master has let SCL go and still reads it low, on a bus of records. The bus
+    /// then stands still, held by nothing a record tells of, such as pull-ups with no supply. So
+    /// the pad pulls SDA low for as long as the bit under way does, as on the edges.
+    fn stalled(&self) -> bool {
+        let waits = matches!(self.sense, Some(sense) if sense.line == Line::Scl && sense.high);
+        waits && !self.scl_low && !self.scl_high
     }
 
     fn end_byte(&mut self, byte: Byte, at: u64, ctx: &Ctx<'_>) {
@@ -1232,7 +1261,7 @@ impl Twi {
     fn push(&mut self, at: u64, note: I2cNote, ctx: &Ctx<'_>) {
         let end = ctx.oscillator_cycles(at);
         let start = self.first.take().unwrap_or(end);
-        self.ended = Some(at);
+        self.ended = Some(end);
         self.out.push_back(I2cStamp {
             start,
             at: end,
@@ -1257,9 +1286,9 @@ impl Twi {
             let changed = sda.is_some_and(|low| sda_line(low) != sda_line(self.sda_low))
                 || scl.is_some_and(|low| low != self.scl_low);
             let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
-            if changed && mine && self.ended.is_none_or(|end| at > end) {
-                let at = ctx.oscillator_cycles(at);
-                self.first = Some(self.first.map_or(at, |first| first.min(at)));
+            let osc = ctx.oscillator_cycles(at);
+            if changed && mine && self.ended.is_none_or(|end| osc > end) {
+                self.first = Some(self.first.map_or(osc, |first| first.min(osc)));
             }
         }
         let before = self.lines();
@@ -1278,6 +1307,28 @@ impl Twi {
     fn lines(&self) -> [bool; 2] {
         let target = self.rec.as_ref().is_some_and(|rec| rec.target_low);
         [!self.scl_low, !(self.sda_low || target)]
+    }
+
+    /// Whether a transfer is open, or was cut off with a line still low.
+    pub(crate) fn open(&self) -> bool {
+        self.owns || self.sda_low || self.scl_low
+    }
+
+    /// The levels of SCL and SDA on a bus of records, and their changes since the last record.
+    pub(crate) fn line_edges(&self) -> ([bool; 2], &[TwiEdge]) {
+        let edges = self.rec.as_ref().map_or(&[][..], |rec| &rec.edges);
+        (self.lines(), edges)
+    }
+
+    /// Ends a record with no event at oscillator cycle `end`, where the host asked for them.
+    fn mark_lows(&mut self, end: u64) {
+        if let Some(rec) = self.rec.as_deref_mut().filter(|rec| rec.marks_start) {
+            rec.outbox.push_back(I2cOut {
+                end,
+                ops: Vec::new(),
+                edges: Vec::new(),
+            });
+        }
     }
 
     /// Keeps each line that changed from `before` at oscillator cycle `cycle` as an edge, on a
@@ -1302,11 +1353,13 @@ impl Twi {
     fn apply_pads(&mut self, mux: &mut PinMux, ctx: &mut Ctx<'_>, report_at: Option<u64>, at: u64) {
         let (sda, scl) = ((1u8 << self.sda.bit), (1u8 << self.scl.bit));
         let (mask, low) = if self.enabled() {
-            let low = if self.rec.is_some() {
-                0
-            } else {
-                (if self.sda_low { sda } else { 0 }) | (if self.scl_low { scl } else { 0 })
-            };
+            // No pad of a bus of records pulls SCL low, so one that reads low has no supply on its
+            // pull-ups. A host that draws the lows from their rail then takes them from the pads,
+            // since a line that stayed high would pass a rail its own low pulls down.
+            let moves = (self.rec.as_ref()).is_none_or(|rec| rec.marks_start && !self.scl_high);
+            let sda_low = self.sda_low && (moves || self.stalled());
+            let low =
+                (if sda_low { sda } else { 0 }) | (if self.scl_low && moves { scl } else { 0 });
             (sda | scl, low)
         } else {
             self.sda_low = false;

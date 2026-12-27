@@ -211,6 +211,8 @@ fn tmp36_supply_range_warns_operating_above_5v5_abs_max_above_7v_and_no_invented
                 .contains("maximum operating supply"),
             "supply={supply}: expected maximum operating supply warning, got {diags:?}"
         );
+        assert_eq!(diags[0]["data"]["operating_supply"], true, "{diags:?}");
+        assert!(diags[0]["margin"]["fix"].is_string(), "{diags:?}");
     }
 
     // Past absolute maximum (8.0 V > 7.0 V): keeps working, warns 7 V ceiling, no invented -0.3 V.

@@ -1,4 +1,3 @@
-#[allow(dead_code)]
 pub mod examples;
 
 use orbe_engine::name::Ref;

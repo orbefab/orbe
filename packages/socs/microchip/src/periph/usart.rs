@@ -178,7 +178,7 @@ pub struct Sent {
     pub end: u64,
 }
 
-/// MSPIM shifter. The half-period is snapshotted when the bit boundary arrives.
+/// MSPIM shifter. Each clock edge is a baud tick.
 #[derive(Debug, Clone, Copy)]
 struct MspimSh {
     byte: u8,
@@ -186,7 +186,6 @@ struct MspimSh {
     bit: u8,
     /// 0 waits for the bit boundary. 1 is the leading edge. 2 is the trailing edge.
     phase: u8,
-    half: u64,
     cpha: bool,
     cpol: bool,
     lsb: bool,
@@ -313,7 +312,8 @@ pub(crate) struct Usart {
     next_rx: u64,
     next_host: u64,
     /// Heap so the idle USART stays inside the `Device` size bound. `next_tx`
-    /// is the MSPIM edge while this is `Some`; UART transmit is idle then.
+    /// is the MSPIM edge while this is `Some`; UART transmit is idle then. With this and `tx`
+    /// both `None`, it is the end of the last SPI bit, after `TXEN` was cleared.
     mspim_sh: Option<Box<MspimSh>>,
     mspim_buf: Option<u8>,
     /// The byte a host queued for the target to answer the shifting byte with, which the
@@ -589,11 +589,7 @@ impl Usart {
                     self.defer_rx_pin = true;
                     touch.stamp = true;
                 }
-                if was_mspim && !self.mspim() {
-                    self.defer_xck = true;
-                    touch.stamp = true;
-                }
-                if self.mspim() {
+                if was_mspim || self.mspim() {
                     self.defer_tx_pin = true;
                     self.defer_rx_pin = true;
                     self.defer_xck = true;
@@ -746,7 +742,7 @@ impl Usart {
         }
         if let Some(high) = self.pending_ubrrh.take() {
             self.apply_ubrrh(high, cycle);
-            if self.tx.is_some() || !matches!(self.rx, Rx::Hunt) {
+            if self.tx.is_some() || self.mspim_sh.is_some() || !matches!(self.rx, Rx::Hunt) {
                 self.resync(cycle, mux, ctx);
             }
         }
@@ -770,10 +766,10 @@ impl Usart {
         if let Some(bits) = self.pending_tx.take() {
             self.commit_tx(bits, cycle, mux, ctx);
         }
-        if self.mspim_sh.is_some() && !self.mspim() {
-            self.abort_mspim(cycle, mux, ctx);
-        }
         if self.defer_xck {
+            if !self.mspim() {
+                self.abort_mspim();
+            }
             self.sync_xck(cycle, mux, ctx);
             self.defer_xck = false;
         }
@@ -823,7 +819,9 @@ impl Usart {
 
     fn fire_tx(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
         let Some(live) = self.tx else {
+            // The end of the last bit `finish_mspim` held.
             self.next_tx = u64::MAX;
+            self.sync_tx_pin(at, mux, ctx);
             return;
         };
         if live.bit.is_none() {
@@ -1088,7 +1086,12 @@ impl Usart {
 
     fn resync_tx(&mut self, now: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
         let Some(live) = self.tx else {
-            self.next_tx = u64::MAX;
+            // What was due by `now` has fired. An SPI byte waits for an even tick to start.
+            if self.mspim_sh.as_ref().is_some_and(|sh| sh.phase == 0) {
+                self.next_tx = self.next_even_tick(now + 1);
+            } else if self.next_tx != u64::MAX {
+                self.next_tx = self.first_tick_at_or_after(now + 1).0;
+            }
             return;
         };
         let waiting = live.bit.is_none();
@@ -1140,10 +1143,11 @@ impl Usart {
     }
 
     fn sync_tx_pin(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
-        let busy = self.tx.is_some() || self.tx_buf.is_some();
+        let busy = self.next_tx != u64::MAX;
         let want = (self.async_mode() || self.mspim()) && (self.ucsrb & TXEN != 0 || busy);
         if want {
-            if !self.tx_on_pin {
+            // An idle UART line is high, also after an SPI byte that ended low.
+            if !self.tx_on_pin || (self.async_mode() && !busy) {
                 self.drive_tx(true, at, mux, ctx);
                 self.tx_on_pin = true;
             }
@@ -1257,7 +1261,6 @@ impl Usart {
             rx: 0,
             bit: 0,
             phase: 0,
-            half: 1,
             cpha: self.ucsrc & 0x02 != 0,
             cpol: self.ucsrc & 0x01 != 0,
             lsb: self.ucsrc & 0x04 != 0,
@@ -1272,13 +1275,11 @@ impl Usart {
     }
 
     fn begin_mspim(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
-        let half = self.reg_period().max(1);
         let (cpha, cpol) = {
             let Some(sh) = self.mspim_sh.as_mut() else {
                 self.next_tx = u64::MAX;
                 return;
             };
-            sh.half = half;
             sh.phase = 1;
             (sh.cpha, sh.cpol)
         };
@@ -1286,7 +1287,7 @@ impl Usart {
             self.present_mspim(0, at, mux, ctx);
         }
         self.drive_xck(cpol, at, mux, ctx);
-        self.next_tx = at + half;
+        self.next_tx = at + self.reg_period();
     }
 
     fn fire_mspim(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
@@ -1298,9 +1299,10 @@ impl Usart {
             self.begin_mspim(at, mux, ctx);
             return;
         }
-        let (half, cpha, cpol, lsb, bit) = {
+        let half = self.reg_period();
+        let (cpha, cpol, lsb, bit) = {
             let sh = self.mspim_sh.as_ref().unwrap();
-            (sh.half.max(1), sh.cpha, sh.cpol, sh.lsb, sh.bit)
+            (sh.cpha, sh.cpol, sh.lsb, sh.bit)
         };
         if phase == 1 {
             if cpha {
@@ -1342,7 +1344,7 @@ impl Usart {
     }
 
     fn finish_mspim(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
-        let Some((byte, rx)) = self.mspim_sh.as_ref().map(|sh| (sh.byte, sh.rx)) else {
+        let Some(MspimSh { byte, rx, cpha, .. }) = self.mspim_sh.as_deref().copied() else {
             self.next_tx = u64::MAX;
             return;
         };
@@ -1368,21 +1370,25 @@ impl Usart {
                 sh.phase = 1;
             }
             self.mspim_miso = pop_front(&mut self.host_q);
-            let (cpha, half) = self
-                .mspim_sh
-                .as_ref()
-                .map(|sh| (sh.cpha, sh.half.max(1)))
-                .unwrap_or((false, 1));
             if !cpha {
                 self.present_mspim(0, at, mux, ctx);
             }
-            self.next_tx = at + half;
+            self.next_tx = at + self.reg_period();
             return;
         }
         self.mspim_sh = None;
         self.udre = true;
         self.txc = true;
         self.next_tx = u64::MAX;
+        // §21.8.3. A cleared `TXEN` takes effect once the last bit is out. With `UCPHA` set the
+        // target samples that bit on this edge, so it lasts to the next setup edge (Figure 21-1).
+        if cpha && self.ucsrb & TXEN == 0 {
+            self.next_tx = at + self.reg_period();
+        }
+        // A store under way moves the pin as it retires.
+        if !self.defer_tx_pin {
+            self.sync_tx_pin(at, mux, ctx);
+        }
     }
 
     fn present_mspim(&mut self, index: u8, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
@@ -1416,19 +1422,16 @@ impl Usart {
         mux.pad_high(self.rx_port, self.rx_bit)
     }
 
-    fn abort_mspim(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
+    fn abort_mspim(&mut self) {
         self.mspim_sh = None;
         self.mspim_buf = None;
         self.next_tx = u64::MAX;
         self.udre = true;
-        if self.xck_on {
-            self.release_xck(at, mux, ctx);
-            self.xck_on = false;
-        }
     }
 
+    /// Table 14-10. `UMSEL` hands the pin to `XCK`, whatever `TXEN` holds.
     fn sync_xck(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
-        let want = self.mspim() && self.ucsrb & TXEN != 0;
+        let want = self.mspim();
         if want && self.mspim_sh.is_none() {
             self.drive_xck(self.ucsrc & 0x01 != 0, at, mux, ctx);
         } else if !want && self.xck_on {

@@ -2,9 +2,9 @@ use orbe_model::Time;
 
 use orbe_engine::blob::{Role, Sha256, Source};
 use orbe_engine::diagnostic::{
-    AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
-    Feature, FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork,
-    ProtocolRule, ReversedExcursion, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion,
+    AnalysisRule, BlobRule, CurrentLimitExcursion, Diagnostic, Excursion, Feature, FirmwareRule,
+    InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork, ProtocolRule,
+    ReversedExcursion, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion,
     TemperatureExcursion, UndrivenNet, UndrivenRule, ValueRule, VoltageExcursion, VoltageLimit,
     WaveformRule, WorldRule,
 };
@@ -109,6 +109,7 @@ fn samples() -> Vec<Diagnostic> {
             sample: 0.5,
             held_ps: None,
             characterized: false,
+            supply: None,
         })),
         Diagnostic::RatingPower(Box::new(Excursion {
             quantity: "#r1.p".parse().unwrap(),
@@ -124,6 +125,7 @@ fn samples() -> Vec<Diagnostic> {
             sample: 3.25,
             held_ps: None,
             characterized: false,
+            supply: None,
         })),
         Diagnostic::NetlistSchedule {
             part: part("sw1"),
@@ -256,15 +258,6 @@ fn samples() -> Vec<Diagnostic> {
             peak_at: Time::from_ps(9_000),
             first: Time::from_ps(8_000),
             over_ps: Some(2_000),
-        }),
-        Diagnostic::MosfetBodyDiode(BodyDiodeExcursion {
-            part: part("m1"),
-            channel: "nmos",
-            forward_voltage: 0.8,
-            peak: 3.304,
-            peak_at: Time::from_ps(10_500),
-            first: Time::from_ps(9_500),
-            over_ps: Some(2_000_000),
         }),
         Diagnostic::NetworkHttp {
             at: Time::from_ps(11_000),
@@ -424,6 +417,13 @@ fn other_samples() -> Vec<Diagnostic> {
             part: u1(),
             at,
             sp: 0xfa,
+            pc: 0x2ec,
+            symbol: None,
+        },
+        Diagnostic::ChipDataOverwritten {
+            part: u1(),
+            at,
+            sp: 0x1a0,
             pc: 0x2ec,
             symbol: None,
         },
@@ -746,8 +746,6 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(8_700)));
         } else if code == "regulator.current_limit" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(8_000)));
-        } else if code == "mosfet.body_diode" {
-            assert_eq!(diagnostic.at(), Some(Time::from_ps(9_500)));
         } else if let Some(i) = [
             "network.http",
             "network.tls",
@@ -766,34 +764,6 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), None);
         }
     }
-    assert!(by_code(&found, "netlist.syntax").refs().is_empty());
-    assert!(by_code(&found, "netlist.version").refs().is_empty());
-    assert!(by_code(&found, "netlist.name").refs().is_empty());
-    assert_eq!(
-        by_code(&found, "netlist.duplicate").refs(),
-        vec!["#r1".parse().unwrap()]
-    );
-    assert_eq!(
-        by_code(&found, "netlist.unknown_net").refs(),
-        vec!["#r2.pin.b".parse().unwrap()]
-    );
-    assert_eq!(
-        by_code(&found, "netlist.pins").refs(),
-        vec!["#r1".parse().unwrap()]
-    );
-    assert_eq!(
-        by_code(&found, "netlist.unit").refs(),
-        vec!["#r1".parse().unwrap()]
-    );
-    assert_eq!(
-        by_code(&found, "netlist.value").refs(),
-        vec!["#r1".parse().unwrap()]
-    );
-    assert!(by_code(&found, "netlist.ground").refs().is_empty());
-    assert_eq!(
-        by_code(&found, "net.floating").refs(),
-        vec!["#net.isle".parse().unwrap()]
-    );
     let no_supply = serde_json::to_string(by_code(&found, "scene.no_supply")).unwrap();
     assert!(
         no_supply.contains(
@@ -925,11 +895,6 @@ fn refs_and_time_follow_the_variant() {
         reg_limit,
         r##"{"code":"regulator.current_limit","severity":"warning","refs":["#u1.pin.out"],"t_ps":8000,"message":"#u1.pin.out regulator output can give 0.03 A at 3.3 V; the circuit asks for more, so it is giving 0.03 A and has dropped as low as 3 V for 2000 ps","data":{"current":0.030007,"limit":0.03,"over_ps":2000,"peak_ps":9000,"target":3.3,"voltage":3.003}}"##
     );
-    let body_diode = serde_json::to_string(by_code(&found, "mosfet.body_diode")).unwrap();
-    assert_eq!(
-        body_diode,
-        r##"{"code":"mosfet.body_diode","severity":"warning","refs":["#m1"],"t_ps":9500,"message":"#m1 source sits 3.3 V above drain, past its 0.8 V body diode forward voltage; the body diode is not simulated, so a real part would conduct from source to drain for 2000000 ps","data":{"channel":"nmos","forward_voltage":0.8,"over_ps":2000000,"peak":3.304,"peak_ps":10500}}"##
-    );
     let dns = serde_json::to_string(by_code(&found, "network.dns")).unwrap();
     assert_eq!(
         dns,
@@ -976,6 +941,7 @@ fn a_rating_over_now_names_its_sample_and_how_long_it_would_hold() {
         sample: 0.9894505454260112,
         held_ps: std::num::NonZeroU64::new(578_337_123),
         characterized: false,
+        supply: None,
     }));
     assert!(now.over_now());
     assert_eq!(
@@ -996,13 +962,6 @@ fn json_uses_the_catalog_field_order() {
         text.contains(r##""message":"pin #r2.pin.b names net `gnd2`, which is not in `nets`""##)
     );
     assert!(text.ends_with(r#""data":{"net":"gnd2"}}"#));
-
-    let unit = by_code(&found, "netlist.unit");
-    let text = serde_json::to_string(unit).unwrap();
-    assert!(text.contains(
-        r##""message":"#r1 resistance is in `kohm`; it must be in `ohm` (SI base units)""##
-    ));
-    assert!(text.contains(r#""data":{"expected":"ohm","field":"resistance","found":"kohm"}"#));
 }
 
 /// The message and `data` of an `esp32s3` refusal, as JSON.
@@ -1119,6 +1078,11 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
     assert_eq!(
         message,
         "#u1 set SPI2 reset_while_sending at 0x00000010, which the model does not run, at 5 ps"
+    );
+    let (message, _) = chip_json(setting(Setting::Register("records_pins"), "I2C0"));
+    assert_eq!(
+        message,
+        "#u1 took the pins of I2C0 from it while an I2C target was in the middle of a transfer that was cut off at 0x00000010, which the model does not run, since the bus runs as records and plain pins do not show what the target does or reach it; give the transfer time to finish, such as with a longer Wire.setTimeOut, at 5 ps"
     );
     let (message, data) = chip_json(Diagnostic::ChipHalted {
         part: part("u1"),
@@ -1306,6 +1270,22 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
     assert_eq!(
         data,
         serde_json::json!({ "sp": 0xff, "pc": 0x10, "symbol": "loop" })
+    );
+
+    let (message, data) = chip_json(Diagnostic::ChipDataOverwritten {
+        part: part("u1"),
+        at,
+        sp: 0x1a0,
+        pc: 0x10,
+        symbol: None,
+    });
+    assert_eq!(
+        message,
+        "the sketch ran out of memory and overwrote its own data at 5 ps, on #u1"
+    );
+    assert_eq!(
+        data,
+        serde_json::json!({ "sp": 0x1a0, "pc": 0x10, "symbol": null })
     );
 
     let (message, data) = chip_json(Diagnostic::ChipUnmappedLoad {

@@ -5,8 +5,7 @@
 //! each row checks that its bytes decode to its text.
 
 use orbe_xtensa::{
-    Cause, Config, Core, Cycle, Decoded, Esp32, Esp32s3, Missing, Op, Sr, Stop, Unimplemented,
-    Width,
+    Config, Core, Cycle, Decoded, Esp32, Esp32s3, Missing, Op, Sr, Stop, Unimplemented, Width,
 };
 
 use crate::core::{CODE, Flat, RAM, core_at};
@@ -97,8 +96,6 @@ const ONES: [Is; 2] = [M(RAM, u32::MAX), M(RAM + 4, u32::MAX)];
 
 const L32I: &str = "222300";
 const S32I: &str = "226300";
-const L16UI: &str = "221300";
-const L16SI: &str = "229300";
 const S16I: &str = "225300";
 
 const ROWS: &[Row] = &[
@@ -302,120 +299,7 @@ const ROWS: &[Row] = &[
         CODE,
         Missing::Litbase,
     ),
-    // Unaligned loads and stores at each offset in a word, over the bytes in `BYTES` or
-    // over `ONES`.
-    runs(
-        "l32i\ta2, a3, 0",
-        L32I,
-        &[BYTES[0], BYTES[1], A(3, RAM)],
-        &[A(2, 0xb3a2_9180)],
-        NEXT,
-    ),
-    runs(
-        "l32i\ta2, a3, 0",
-        L32I,
-        &[BYTES[0], BYTES[1], A(3, RAM + 1)],
-        &[A(2, 0xc4b3_a291)],
-        NEXT,
-    ),
-    runs(
-        "l32i\ta2, a3, 0",
-        L32I,
-        &[BYTES[0], BYTES[1], A(3, RAM + 2)],
-        &[A(2, 0xd5c4_b3a2)],
-        NEXT,
-    ),
-    runs(
-        "l32i\ta2, a3, 0",
-        L32I,
-        &[BYTES[0], BYTES[1], A(3, RAM + 3)],
-        &[A(2, 0xe6d5_c4b3)],
-        NEXT,
-    ),
-    runs(
-        "l16ui\ta2, a3, 0",
-        L16UI,
-        &[BYTES[0], BYTES[1], A(3, RAM)],
-        &[A(2, 0x9180)],
-        NEXT,
-    ),
-    runs(
-        "l16ui\ta2, a3, 0",
-        L16UI,
-        &[BYTES[0], BYTES[1], A(3, RAM + 1)],
-        &[A(2, 0xa291)],
-        NEXT,
-    ),
-    runs(
-        "l16ui\ta2, a3, 0",
-        L16UI,
-        &[BYTES[0], BYTES[1], A(3, RAM + 2)],
-        &[A(2, 0xb3a2)],
-        NEXT,
-    ),
-    runs(
-        "l16ui\ta2, a3, 0",
-        L16UI,
-        &[BYTES[0], BYTES[1], A(3, RAM + 3)],
-        &[A(2, 0xc4b3)],
-        NEXT,
-    ),
-    runs(
-        "l16si\ta2, a3, 0",
-        L16SI,
-        &[BYTES[0], BYTES[1], A(3, RAM)],
-        &[A(2, 0xffff_9180)],
-        NEXT,
-    ),
-    runs(
-        "l16si\ta2, a3, 0",
-        L16SI,
-        &[BYTES[0], BYTES[1], A(3, RAM + 1)],
-        &[A(2, 0xffff_a291)],
-        NEXT,
-    ),
-    runs(
-        "l16si\ta2, a3, 0",
-        L16SI,
-        &[BYTES[0], BYTES[1], A(3, RAM + 2)],
-        &[A(2, 0xffff_b3a2)],
-        NEXT,
-    ),
-    runs(
-        "l16si\ta2, a3, 0",
-        L16SI,
-        &[BYTES[0], BYTES[1], A(3, RAM + 3)],
-        &[A(2, 0xffff_c4b3)],
-        NEXT,
-    ),
-    runs(
-        "s32i\ta2, a3, 0",
-        S32I,
-        &[ONES[0], ONES[1], A(2, 0x4433_2211), A(3, RAM)],
-        &[M(RAM, 0x4433_2211), M(RAM + 4, u32::MAX)],
-        NEXT,
-    ),
-    runs(
-        "s32i\ta2, a3, 0",
-        S32I,
-        &[ONES[0], ONES[1], A(2, 0x4433_2211), A(3, RAM + 1)],
-        &[M(RAM, 0x3322_11ff), M(RAM + 4, 0xffff_ff44)],
-        NEXT,
-    ),
-    runs(
-        "s32i\ta2, a3, 0",
-        S32I,
-        &[ONES[0], ONES[1], A(2, 0x4433_2211), A(3, RAM + 2)],
-        &[M(RAM, 0x2211_ffff), M(RAM + 4, 0xffff_4433)],
-        NEXT,
-    ),
-    runs(
-        "s32i\ta2, a3, 0",
-        S32I,
-        &[ONES[0], ONES[1], A(2, 0x4433_2211), A(3, RAM + 3)],
-        &[M(RAM, 0x11ff_ffff), M(RAM + 4, 0xff44_3322)],
-        NEXT,
-    ),
+    // An `s16i` at each offset in a word, over `ONES`. The board's probes hold the other ops.
     runs(
         "s16i\ta2, a3, 0",
         S16I,
@@ -1387,85 +1271,13 @@ const CLASSIC_ROWS: &[Row] = &[
     ),
 ];
 
-const S3_ROWS: &[Row] = &[
-    runs(
-        "s32nb\ta2, a3, 0",
-        "200359",
-        &[A(2, 0x1234_5678), A(3, RAM)],
-        &[M(RAM, 0x1234_5678)],
-        NEXT,
-    ),
-    runs(
-        "l32ai\ta2, a3, 4",
-        "22b301",
-        &[A(2, 7), A(3, RAM + 1)],
-        &[
-            A(2, 7),
-            S(Sr::ExcCause, Cause::LoadStoreAlignment as u32),
-            S(Sr::ExcVaddr, RAM + 5),
-            S(Sr::Epc1, CODE),
-            S(Sr::Ps, WOE | EXCM),
-        ],
-        KERNEL,
-    ),
-    runs(
-        "s32ri\ta2, a3, 4",
-        "22f301",
-        &[A(2, 0xdead_beef), A(3, RAM + 2)],
-        &[
-            M(RAM + 4, 0),
-            M(RAM + 8, 0),
-            S(Sr::ExcCause, Cause::LoadStoreAlignment as u32),
-            S(Sr::ExcVaddr, RAM + 6),
-        ],
-        KERNEL,
-    ),
-    // Capture `salt 002` / `saltu 002`: `ffffffff` against `0`. Signed is 1, unsigned is 0.
-    runs(
-        "salt\ta2, a3, a4",
-        "402372",
-        &[A(3, 0xffff_ffff), A(4, 0)],
-        &[A(2, 1)],
-        NEXT,
-    ),
-    runs(
-        "saltu\ta2, a3, a4",
-        "402362",
-        &[A(3, 0xffff_ffff), A(4, 0)],
-        &[A(2, 0)],
-        NEXT,
-    ),
-    // Capture `salt 008` / `saltu 008`: `0` against `ffffffff`. Signed is 0, unsigned is 1.
-    runs(
-        "salt\ta2, a3, a4",
-        "402372",
-        &[A(3, 0), A(4, 0xffff_ffff)],
-        &[A(2, 0)],
-        NEXT,
-    ),
-    runs(
-        "saltu\ta2, a3, a4",
-        "402362",
-        &[A(3, 0), A(4, 0xffff_ffff)],
-        &[A(2, 1)],
-        NEXT,
-    ),
-    // Capture `salt 000` / `saltu 000`: equal operands. Both results are 0.
-    runs(
-        "salt\ta2, a3, a4",
-        "402372",
-        &[A(3, 0), A(4, 0)],
-        &[A(2, 0)],
-        NEXT,
-    ),
-    runs(
-        "saltu\ta2, a3, a4",
-        "402362",
-        &[A(3, 0), A(4, 0)],
-        &[A(2, 0)],
-        NEXT,
-    ),
-];
+const S3_ROWS: &[Row] = &[runs(
+    "s32nb\ta2, a3, 0",
+    "200359",
+    &[A(2, 0x1234_5678), A(3, RAM)],
+    &[M(RAM, 0x1234_5678)],
+    NEXT,
+)];
 
 fn bytes_of(hex: &str) -> Vec<u8> {
     (0..hex.len())
@@ -1519,11 +1331,6 @@ fn every_unprobed_arm_matches_the_isa() {
     for row in S3_ROWS {
         run_row::<Esp32s3>(row);
     }
-    println!(
-        "ops: {} rows on both chips, {} on the S3",
-        ROWS.len(),
-        S3_ROWS.len()
-    );
 }
 
 #[test]

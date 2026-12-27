@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use orbe_registry::{Kind, Row};
 use orbe_scene::{
     BlockCard, Card, CardValue, NotSimulated, Rating, holes_text, is_estimate, param_sentence,
     rating_note, rating_sources, si_amount, source_text, strip_text,
@@ -323,18 +324,6 @@ pub fn block_text(card: &BlockCard) -> String {
     lines.join("\n")
 }
 
-pub fn blocks_text(blocks: &[(String, String, Option<String>)]) -> String {
-    let mut lines = Vec::new();
-    for (name, title, description) in blocks {
-        lines.push(format!("{name}  {title}"));
-        if let Some(description) = description {
-            lines.push(format!("  {description}"));
-        }
-    }
-    lines.push(String::new());
-    lines.join("\n")
-}
-
 /// Parts grouped by their first category, then the Blocks. Every part is listed: a part that
 /// only a board uses is still a part a scene can name.
 pub fn catalog_groups(
@@ -377,12 +366,9 @@ pub fn catalog_text(groups: &[(String, Vec<(String, String)>)]) -> String {
 /// What to do about a part orbe does not have.
 pub const MAKE_ONE: &str = "`orbe skills get parts` says how to make a part of your own";
 
-/// The parts, then the Blocks, that match, each under its heading.
-pub fn search_text(
-    parts: &[(String, String)],
-    blocks: &[(String, String)],
-    words: &[String],
-) -> String {
+/// The parts, then the Blocks, that match, each under its heading, and each Block with its
+/// description.
+pub fn search_text(parts: &[&Row], blocks: &[&Row], words: &[String]) -> String {
     if parts.is_empty() && blocks.is_empty() {
         let mut text = format!(
             "orbe has no part or Block that matches {}\n",
@@ -405,7 +391,14 @@ pub fn search_text(
             lines.push(String::new());
         }
         lines.push(heading.to_string());
-        lines.extend(found.iter().map(|(id, title)| format!("  {id}  {title}")));
+        for row in found {
+            lines.push(format!("  {}  {}", row.name, row.title));
+            if row.kind == Kind::Block
+                && let Some(description) = &row.description
+            {
+                lines.push(format!("    {description}"));
+            }
+        }
     }
     lines.push(String::new());
     lines.join("\n")

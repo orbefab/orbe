@@ -31,7 +31,7 @@ A screen that differs from its file prints `CHANGED`, or `NEW` when none is save
 - `@led1.i > 5mA`, `@nano.D2 < 1V`, `@bz.hz > 400Hz`, `@servo.angle > 60deg` or `@motor.rpm > 3000rpm`, with `<`, `<=`, `>` or `>=`. In a shell, `orbe expect @led1.i '>' 5mA`.
 - `serial contains "text"`, in the last 64 KiB one port sent. `serial not contains "text"` holds while no port sent it. `@left.serial contains "text"` and `orbe get @left.serial` read one board.
 - `@board.wifi connected`, `network contains "sntp board"`, `network not contains "text"` and the other Wi-Fi conditions. Load `orbe skills get wifi`.
-- `no diagnostics`, no warning that nothing accepted. `warning rating.voltage @lcd.VCC`, that code on that pin, quantity or part, or a part inside it. A chip warning can show up to one engine step late, 10 ms by default, so step that far past its cause first.
+- `no diagnostics`, no warning that nothing accepted. `warning rating.voltage @lcd.VCC`, that code on that pin, quantity or part, or a part inside it. A chip warning can come a step late, 10 ms by default, a floating input's 60 ms. Step past it.
 
 ## Warnings and the verdict
 
@@ -83,7 +83,7 @@ A flag such as `--json` counts wherever the command reads no text. A word where 
 
 Run `orbe open --headed` once, before testing, when someone will watch the page, such as a user who asks to see the circuit or works with you as you go, whether or not you changed the layout. Skip it when the user does not want the page or nobody watches, as in a script. Later edits reload in place with `orbe open`, which pauses the page at t = 0 and undoes the user's turns, so `orbe play` after it. One that fails leaves the old build playing.
 
-`orbe open --headed` opens the scene and a 3D page in the default browser. With a viewer connected, it only prints the address. `orbe show` opens the page on a session that runs. `--no-browser` prints the address and opens no browser. A click on a button is `press`, and letting go is `release`, at least 80 ms later. A drag on a potentiometer, an encoder or a joystick's stick is the `set` of its param, and a joystick springs back when let go. Hover a part to read its `@` name. While paused, neither changes a pin.
+`orbe open` ends with the address of a 3D page, and `--headed` also opens it in the default browser, unless a viewer is connected. `orbe get` alone prints every part's state, the serial text, the warnings and that address. A click on a button is `press`, and letting go is `release`, at least 80 ms later. A drag on a potentiometer, an encoder or a joystick's stick is the `set` of its param, and a joystick springs back when let go. Hover a part to read its `@` name. While paused, neither changes a pin.
 
 From another machine, run `ssh -L <port>:127.0.0.1:<port>` and open `http://127.0.0.1:<port>/` with the same `#t=` key.
 

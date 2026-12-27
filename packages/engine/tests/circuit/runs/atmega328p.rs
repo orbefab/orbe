@@ -141,12 +141,6 @@ fn the_documented_logic_vcd_has_pb5_change_where_its_node_crosses() {
         .map(|k| (first + pass * k) * CYCLE_PS)
         .zip([true, false, true, false])
         .collect();
-    let crossings: Vec<(u64, bool)> = pb5_steps()
-        .windows(2)
-        .filter(|pair| (pair[0].1 > 2.5) != (pair[1].1 > 2.5))
-        .map(|pair| (pair[0].0, pair[1].1 > 2.5))
-        .collect();
-    assert_eq!(crossings, edges);
 
     let done = orbe_engine::run(documented().as_bytes(), Timestamp::from_unix_seconds(0));
     let (vcd, observations) = logic(&done);

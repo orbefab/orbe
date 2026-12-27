@@ -122,4 +122,7 @@ fn the_knob_starts_on_its_initial_detent_and_rounds_a_fraction() {
         run(&mut dev, -0.5, 100 * DETENT_PS),
         detents(10 * DETENT_PS, 4, Contacts::B)
     );
+    // A detent has to outlast its low time.
+    let same = [("low_ps", Value::Int(1)), ("detent_ps", Value::Int(1))];
+    assert!(DetentKnob::new(&Fields::new(&same)).is_err());
 }

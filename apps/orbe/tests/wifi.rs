@@ -423,7 +423,7 @@ fn a_wifi_sketch_in_a_scene_without_network_stops_with_a_hint_to_add_one() {
         run.stdout,
         run.stderr
     );
-    let run = runtime.orbe(&root, &["snapshot"]).ok();
+    let run = runtime.orbe(&root, &["get"]).ok();
     assert!(
         run.stdout.contains("the Wi-Fi and Bluetooth radio, at 0x")
             && run
@@ -462,7 +462,7 @@ fn a_wrong_password_leaves_with_reason_15_and_warns_network_join() {
         .ok();
     let run = runtime.orbe(&root, &["get", "@board.wifi"]).ok();
     assert!(run.stdout.contains("disconnected"), "{}", run.stdout);
-    let run = runtime.orbe(&root, &["snapshot"]).ok();
+    let run = runtime.orbe(&root, &["get"]).ok();
     assert!(
         run.stdout.contains("warning[network.join]")
             && run

@@ -10,11 +10,10 @@ bottom up:
   -Y, left to right: the audio jack, the BOOT slot, USB-C in the middle with
   a row of 7 speaker holes under it, the microphone hole, and the slide
   switch. Their places and sizes are this model's own (# verify).
-- the light band, a milky ring 2 tall and 0.45 thick (# verify), flush with
-  the wall, over the 12 ring LEDs. The LEDs sit just behind it, tilted 35
-  degrees up from facing straight out, so the viewer shows each one's glow
-  through it from the side and from above. On the real base they sit on the
-  base board under a light guide.
+- the light band, a milky ring 2 tall (# verify), flush with the wall, over
+  the 12 ring LEDs. It reaches in to the core, so no gap shows where the
+  turning ring's ridges end, and holds the LEDs. On the real base they sit
+  on the base board under a light guide.
 - the turning ring, 12 tall (# verify), its wall cut in 22 ridges that
   slope down to the right at about 40 degrees (# verify). Its flat top is a
   metal rim about 5 wide around the 55.0 mm cover glass, the LCD module's
@@ -51,8 +50,8 @@ RIDGE_DEPTH = 0.9  # verify
 RIDGE_DROP = 2.5  # degrees of each ridge's steep face, verify
 RIDGE_SLOPE = 40.0  # degrees from horizontal, verify
 BAND_OUT = R - 0.1  # flush with the wall, verify
-BAND_IN = 32.45  # verify
 CORE_R = 31.5  # the LEDs' pads sit on it, verify
+BAND_IN = CORE_R + 0.1  # verify
 PCB_R = 25.5  # verify
 PCB_Z = (19.0, 20.6)  # verify
 
@@ -66,7 +65,7 @@ MIC = (42.0, 7.9, 1.0)
 SWITCH = (76.0, 8.5, 4.0, 1.6)  # angle, z, slot width, slot height
 
 _BASE = plastic("#1C1D20")
-_BAND = plastic("#F2EFE6", alpha=0.3, roughness=0.6)
+_BAND = plastic("#F2EFE6", roughness=0.6)
 _CORE = plastic("#ECEAE4")
 _RING = srgb("#55585E", finish=Finish.METAL, roughness=0.6)
 _GLASS = plastic("#0B0B0C")  # the ST77916 part's mask, so the border reads as one

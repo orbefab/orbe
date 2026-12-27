@@ -305,9 +305,11 @@ fn a_brown_out_holds_every_pin_off_until_vcc_returns() {
     while timeline.run_until(101).is_some() {}
     assert_eq!(timeline.drives()[PB5 as usize], PinDrive::High);
     timeline.set_brown_out(true);
-    assert_eq!(timeline.drives()[PB5 as usize], PinDrive::High);
-    assert_eq!(timeline.run_until(10_000).map(|halt| halt.at), Some(102));
-    assert!(timeline.held(), "held from the halt");
+    while !timeline.held() {
+        assert!(timeline.run_until(10_000).is_some(), "VCC stays low");
+    }
+    let held = timeline.run_until(101 + T_BOD + 4);
+    assert_eq!(held, None, "held within an instruction of tBOD");
     for (pin, drive) in timeline.drives().iter().enumerate() {
         let expected = if pin as u32 == PC6 {
             PinDrive::PullUp
@@ -333,6 +335,62 @@ fn a_brown_out_holds_every_pin_off_until_vcc_returns() {
     let halt = timeline.run_until(4_000_000).unwrap();
     assert!(halt.at > released.at, "after the reset time-out: {halt:?}");
     assert_eq!(timeline.drives()[PB5 as usize], PinDrive::Low);
+}
+
+/// Table 29-11's `tBOD`, 2 µs, in cycles at 16 MHz.
+const T_BOD: u64 = 32;
+
+/// `VCC` below `VBOT-` for less than `tBOD` is no brown-out (§11.5), so the run is the one
+/// without the dip. A cycle more resets the chip. A run in steps of any length is the same run.
+#[test]
+fn a_dip_resets_the_chip_only_once_it_lasts_t_bod() {
+    let run = |dip: Option<u64>, step: u64| {
+        let mut timeline = Timeline::new(cpu(&toggle()));
+        let mut halts = Vec::new();
+        let mut to = |timeline: &mut Timeline, end: u64, at: &mut u64| {
+            while *at < end {
+                *at = end.min(*at + step);
+                while let Some(halt) = timeline.run_until(*at) {
+                    halts.push((halt.at, timeline.held(), timeline.drives()[PB5 as usize]));
+                }
+            }
+        };
+        let mut at = 0;
+        to(&mut timeline, 101, &mut at);
+        if let Some(dip) = dip {
+            timeline.set_brown_out(true);
+            to(&mut timeline, 101 + dip, &mut at);
+            timeline.set_brown_out(false);
+        }
+        to(&mut timeline, 3_000, &mut at);
+        halts
+    };
+    let clean = run(None, u64::MAX / 2);
+    assert!(clean.iter().all(|&(_, held, _)| !held));
+    for step in [1, 7, T_BOD, 5_000] {
+        for dip in [1, T_BOD - 1] {
+            assert_eq!(run(Some(dip), step), clean, "a dip of {dip} by {step}");
+        }
+        let long = run(Some(T_BOD + 1), step);
+        assert!(long.iter().any(|&(_, held, _)| held), "by {step}: {long:?}");
+        assert_eq!(long, run(Some(T_BOD + 1), 5_000), "by {step}");
+    }
+}
+
+/// A dip through `VPOT` resets the chip without delay (§11.3), however short, and holds it as a
+/// brown-out until `VCC` is back over `VBOT+`.
+#[test]
+fn a_dip_through_vpot_resets_the_chip_at_once() {
+    let mut timeline = Timeline::new(cpu(&toggle()));
+    while timeline.run_until(101).is_some() {}
+    timeline.set_brown_out(true);
+    timeline.set_power_on_reset(true);
+    while timeline.run_until(103).is_some() {}
+    assert!(timeline.held());
+    timeline.set_power_on_reset(false);
+    timeline.set_brown_out(false);
+    while timeline.run_until(101 + 2 * T_BOD).is_some() {}
+    assert!(timeline.held(), "the start from reset runs");
 }
 
 #[test]
@@ -600,24 +658,24 @@ fn inputs_at_one_instant_are_taken_by_vector_whatever_order_they_land() {
     }
 }
 
-/// A brown-out in the same input as a `PD2` rise lands where it lands alone: `PB5` goes `Off`
-/// at the boundary the core sits on, 35 for a pad at 32 and 39 for 36, with no `INT0` entry
-/// before it.
+/// A brown-out on the cycle of a `PD2` rise lands where it lands alone: `PB5` goes `Off` at the
+/// boundary the core sits on, 75 for a pad at 72 and 79 for 76, with no `INT0` entry before it.
 #[test]
 fn a_brown_out_with_an_interrupt_pad_in_one_input_lands_where_it_lands_alone() {
     let mut calls = isr_toggles(0x03);
     let top = calls.len() as u16;
     calls.extend(call(top + 3));
     calls.extend([rjmp(-3), RET]);
-    for (pad, off) in [(32, 35), (36, 39)] {
+    for (pad, off) in [(72, 75), (76, 79)] {
         for with_pad in [false, true] {
             let mut timeline = Timeline::new(cpu(&calls));
             timeline.set_pad(PD2, false);
+            while timeline.run_until(pad - T_BOD).is_some() {}
+            timeline.set_brown_out(true);
             while timeline.run_until(pad).is_some() {}
             if with_pad {
                 timeline.set_pad(PD2, true);
             }
-            timeline.set_brown_out(true);
             let halt = timeline.run_until(pad + 40);
             let landed = halt.map(|halt| (halt.at, timeline.drives()[PB5 as usize]));
             assert_eq!(

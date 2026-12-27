@@ -285,7 +285,7 @@ jobs:
             version=${TAG#v}
           fi
           cargo build -p orbe --locked
-          scripts/registry.sh ${version:+--version "$version"} target/debug/orbe "$RUNNER_TEMP/catalog"
+          scripts/registry.sh ${version:+--version "$version"} "$RUNNER_TEMP/catalog"
           mkdir -p .scratch/release
           tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$RUNNER_TEMP/catalog" -cf - . |
             gzip -n >.scratch/release/catalog.tar.gz

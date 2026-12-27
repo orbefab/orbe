@@ -17,8 +17,8 @@ pub const SKILLS: &[Skill] = &[
     },
     Skill {
         name: "arduino",
-        about: "Load for Nano or Uno firmware, or its chip's warnings.",
-        boards: &["nano-board", "uno-board"],
+        about: "Load for Nano, Uno or Pro Mini firmware, or its chip's warnings.",
+        boards: &["nano-board", "pro-mini-board", "uno-board"],
         text: include_str!("../skills/arduino.md"),
     },
     Skill {
@@ -192,6 +192,11 @@ mod tests {
     }
 
     fn check_line(line: &str) {
+        let first = line.split(' ').next().unwrap_or_default();
+        assert!(
+            crate::instead_of(first).is_none(),
+            "`orbe {line}` names a command that is gone"
+        );
         if is_usage(line) {
             let words: Vec<&str> = line.split(' ').collect();
             let name = words[0];
@@ -469,6 +474,7 @@ mod tests {
         let parts = repo_parts();
         for id in [
             "nano-board",
+            "pro-mini-board",
             "uno-board",
             "esp32-devkitc-v4",
             "esp32s3-devkitc-1",
@@ -480,7 +486,7 @@ mod tests {
                 .iter()
                 .filter(|pin| pin.r#ref.chars().filter(|c| *c == '.').count() == 1)
                 .collect();
-            if id == "nano-board" || id == "jc3636k718" {
+            if ["nano-board", "pro-mini-board", "jc3636k718"].contains(&id) {
                 assert!(pins.is_empty(), "{id} still leaves a pin out: {pins:?}");
             } else {
                 assert!(!pins.is_empty(), "{id} reports no unsimulated pin");

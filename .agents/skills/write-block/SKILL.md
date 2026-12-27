@@ -58,14 +58,14 @@ From the repo root, with `<id>` the Block:
 
 ```sh
 scripts/queue.sh cargo nextest run -p orbe-scene blocks::   # layout, card, image paths, NOTICE, licences
-scripts/queue.sh cargo build -p orbe --locked
+scripts/queue.sh cargo build -p orbe -p orbe-registry --locked
 orbe=$PWD/target/debug/orbe repo=$PWD
 $orbe test -v blocks/<id>                                        # `1 passed, 0 failed`, then the build verdict
-$orbe lint blocks/<id>/scene.jsonc                               # ends `no warnings`
-rm -rf .scratch/registry && $orbe registry build . .scratch/registry
+$orbe check blocks/<id>/scene.jsonc                              # prints no warning
+rm -rf .scratch/registry && target/debug/registry . .scratch/registry
 cd "$(mktemp -d)"                                                # outside the repo, or add finds the repo
 ORBE_REGISTRY="file://$repo/.scratch/registry/{name}.json" $orbe add <id>
-$orbe check scene.jsonc && $orbe lint scene.jsonc && $orbe test
+$orbe check scene.jsonc && $orbe test
 ```
 
 `scripts/queue.sh cargo nextest run -p orbe block::` installs every Block the same way. After a firmware change, run `sketches.sh` again and check that `git status` shows no other image changed. CI plays one Block per runtime in the browser.
@@ -74,7 +74,7 @@ A clean run does not prove
 
 - that the image matches the sketch. The tests read the committed image and never compile.
 - that the circuit works, when the test asserts only text the firmware prints about itself.
-- that the breadboard looks right. No lint rule judges how a wire runs, so look at it with `orbe open` and `orbe show`.
+- that the breadboard looks right. No lint rule judges how a wire runs, so look at it with `orbe open --headed`.
 
 ## Habits
 

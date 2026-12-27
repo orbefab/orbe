@@ -2,24 +2,45 @@
 // one never loads three.js.
 import { fetchBytes, type Get, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
 import { useEffect, useRef, useState } from "react";
-import { useHidden } from "./use-hidden";
+import { at } from "../paths";
+import { readPack } from "../pack";
+import { useUnseen } from "./use-hidden";
 
 /** The canvas's live state, for the site's own browser checks, as the viewer page does. */
 const expose: NonNullable<ViewerProps["onCreated"]> = (state) => Object.assign(window, { orbeViewer: { get: state.get } });
+
+/** The files of a pack, by their path in the registry. `arrived` is called for each piece of it. */
+async function fetchPack(url: string, arrived: () => void) {
+  const response = await fetch(url);
+  if (!response.ok || response.body === null) throw new Error(`${url} answered ${response.status}`);
+  const pieces = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+    transform(piece, out) {
+      arrived();
+      out.enqueue(piece);
+    },
+  });
+  return readPack(new Uint8Array(await new Response(response.body.pipeThrough(pieces)).arrayBuffer()));
+}
 
 /** A Block from the registry, live in orbe-wasm's Worker, playing as soon as it opens. The
  * Worker and its object URLs are freed when the view unmounts or shows another Block. */
 export function BlockView({
   id,
   registry,
+  pack,
   wasm,
+  covered,
   onArrived,
   onLive,
   onClosed,
 }: {
   id: string;
   registry: string;
+  /** The address of the Block's pack. */
+  pack: string;
   wasm: string;
+  /** The page's picture still covers the view. */
+  covered: boolean;
   /** Called each time a file, a piece of the simulator or a message of its session arrives. */
   onArrived?: () => void;
   /** Called once the Block is drawn and its first frame is in. */
@@ -35,7 +56,7 @@ export function BlockView({
   useEffect(() => {
     if (drawn && framed) tell.current.onLive?.();
   }, [drawn, framed]);
-  const unseen = useHidden();
+  const unseen = useUnseen();
   const rests = useRef(unseen);
   rests.current = unseen;
   // The page paused the Block, or did not start it, because nobody sees it.
@@ -48,14 +69,19 @@ export function BlockView({
   useEffect(() => {
     const base = new URL(wasm, document.baseURI);
     const arrived = () => tell.current.onArrived?.();
+    const from = new URL(registry, document.baseURI);
+    // A page kept open since before a deploy names a pack that is gone, and then the registry has the files.
+    const packed = fetchPack(pack, arrived).catch(() => null);
     const get: Get = async (url, init) => {
-      const bytes = await fetchBytes(url, init);
+      const bytes = init === undefined ? (await packed)?.get(url.href.slice(from.href.length)) : undefined;
+      if (bytes !== undefined) return bytes;
+      const fetched = await fetchBytes(url, init);
       arrived();
-      return bytes;
+      return fetched;
     };
     const opened = workerSource(
       () => new Worker(new URL("worker.js", base), { type: "module" }),
-      () => loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id, get),
+      () => loadBlock(new URL("index.json", from), id, get),
       arrived
     );
     let started = false;
@@ -84,8 +110,8 @@ export function BlockView({
       off();
       opened.close();
     };
-  }, [id, registry, wasm]);
-  return source === null ? null : <Viewer onCreated={expose} onSceneBuilt={() => setDrawn(true)} pageScroll source={source} />;
+  }, [id, pack, registry, wasm]);
+  return source === null ? null : <Viewer covered={covered} onCreated={expose} onSceneBuilt={() => setDrawn(true)} page={at.block(id)} pageScroll source={source} />;
 }
 
 /** A source that shows one scene and runs nothing. */

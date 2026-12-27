@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add promini-cupboard-light` installs it into a project.
+{
+  "format": 1,
+  "block": "promini-cupboard-light",
+  "version": "0.1.0",
+  "title": "Cupboard light with a motion sensor on a Pro Mini",
+  "summary": "Four AA cells run a Pro Mini and an HC-SR501 motion sensor. Three white LEDs fade up when it sees motion and fade out after it, and the Pro Mini sleeps in between.",
+  "board": "pro-mini-board",
+  "tags": ["cupboard light", "closet light", "battery light", "motion", "pir", "hc-sr501", "aa", "led", "sleep", "low power", "arduino pro mini"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

@@ -590,6 +590,11 @@ impl Probe<'_> {
         self.interpolated
     }
 
+    /// The integral of the column [`Self::get`] reads. `None` where `get` is.
+    pub fn integral(&self, column: &Ref) -> Option<f64> {
+        self.columns.index(column).map(|k| self.integrals[k])
+    }
+
     /// The integral of each column from t = 0 to `at`, in the column's unit times picoseconds,
     /// in `refs` order.
     pub fn integrals(&self) -> &[f64] {
@@ -871,7 +876,7 @@ impl Session {
     /// `trace.row_interpolated` is absent. It names a grid row, and only a recorded trace
     /// has those rows.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
-        let mut found = self.warnings.clone();
+        let mut found = self.kept_warnings();
         found.extend(self.ratings.now(None, None));
         found.extend(
             self.ratings
@@ -882,6 +887,18 @@ impl Session {
         found.extend_from_slice(self.edge_check.findings());
         found.extend(self.actives.warnings(&self.circuit, self.accepted()));
         crate::run_folder::sort_diagnostics(&mut found);
+        found
+    }
+
+    /// The warnings kept so far, less `scene.no_supply` for a chip that has started its program
+    /// since, because it had a supply.
+    fn kept_warnings(&self) -> Vec<Diagnostic> {
+        let waiting = self.never_started();
+        let mut found = self.warnings.clone();
+        found.retain(|warning| match warning {
+            Diagnostic::NoSupply { part, .. } => waiting.contains(part),
+            _ => true,
+        });
         found
     }
 
@@ -1677,10 +1694,11 @@ impl Session {
     /// own.
     pub(crate) fn outcome(self, diagnostics: &mut Vec<Diagnostic>) -> Outcome {
         let near = self.near();
+        let warnings = self.kept_warnings();
         let (State::Ended { at, row, end }, Some(record)) = (self.state, self.record) else {
             unreachable!("a recorded run finishes once it has ended");
         };
-        diagnostics.extend(self.warnings);
+        diagnostics.extend(warnings);
         diagnostics.extend(self.ratings.now(None, None));
         diagnostics.extend(
             self.ratings
@@ -2402,7 +2420,7 @@ impl Session {
         // took at it, so a peak there is in no landing's row. A source's jump across a
         // capacitance is left out, since the hold carries that charge in 1 fs, a current no part
         // carries.
-        self.ratings.restarted();
+        self.ratings.restarted(&self.circuit.netlist, at);
         if !(scheduled && self.jumps_across_capacitance(at)) {
             self.ratings
                 .sample_restart(at, &restart_row, self.actives.cores(), &held.chips);
@@ -2702,7 +2720,6 @@ fn no_time(diagnostic: &mut Diagnostic) {
         Diagnostic::RatingSupplyLow(excursion) => &mut excursion.over_ps,
         Diagnostic::RatingSupplyReversed(excursion) => &mut excursion.over_ps,
         Diagnostic::RegulatorCurrentLimit(excursion) => &mut excursion.over_ps,
-        Diagnostic::MosfetBodyDiode(excursion) => &mut excursion.over_ps,
         _ => return,
     };
     if let Some(over_ps) = over_ps {

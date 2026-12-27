@@ -1,5 +1,6 @@
-//! `orbe facts`, `orbe draw` and `orbe pack`: the facts of every Block rebuild its circuit, the
-//! words a builder needs are in them, and a picture shows what it was asked for.
+//! The wiring section of `orbe sheet`, `orbe draw` and `orbe pack`: the facts of every Block
+//! rebuild its circuit, the words a builder needs are in them, and a picture shows what it was
+//! asked for.
 
 use crate::common;
 
@@ -106,7 +107,7 @@ fn leg(text: &str) -> Option<(&str, Vec<&str>)> {
     (holes.iter().all(|hole| strip(hole).is_some())).then_some((pin, holes))
 }
 
-/// Builds the circuit the text of `orbe facts` tells of, as someone with the page would.
+/// Builds the circuit the text of the wiring section tells of, as someone with the page would.
 fn build(text: &str) -> Circuit {
     let mut circuit = Circuit::default();
     let mut wires = 0;
@@ -152,7 +153,7 @@ fn build(text: &str) -> Circuit {
 
 /// Compares the circuit the facts of `block` tell of with the scene's own nets.
 fn rebuild(block: &str) -> Result<usize, String> {
-    let text = printed(block, &["facts"]);
+    let text = printed(block, &["sheet", "--only", "wiring"]);
     let built = build(&text);
     // A part whose legs differ says how to tell them apart. Makers mark the + of a buzzer in ways
     // of their own, and swapping a motor's wires only turns it the other way.
@@ -169,7 +170,7 @@ fn rebuild(block: &str) -> Result<usize, String> {
             ));
         }
     }
-    let nets = data(block, &["nets", "--json"]);
+    let nets = data(block, &["check", "--nets", "--json"]);
     // The lines of the boards parts plug into, and of the parts that plug into another part,
     // whose plug the facts tell of in words.
     let named = |line: &str| line.trim_start().split(": ").next().unwrap().to_string();
@@ -242,7 +243,7 @@ fn the_facts_of_every_block_rebuild_its_circuit() {
 
 #[test]
 fn the_facts_say_what_a_hand_needs() {
-    let text = printed("nano-shift-leds", &["facts"]);
+    let text = printed("nano-shift-leds", &["sheet", "--only", "wiring"]);
     for says in [
         "bottom + rail: nano.5V, used at columns 11 to 23",
         "bottom - rail: ground, used at columns 13 to 55, on both halves of the board",
@@ -267,23 +268,26 @@ fn out_writes_the_facts_whole_and_prints_the_path() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("facts.txt");
     let block = "nano-9v-regulator";
-    let reply = printed(block, &["facts", "--out", file.to_str().unwrap()]);
+    let reply = printed(
+        block,
+        &["sheet", "--only", "wiring", "--out", file.to_str().unwrap()],
+    );
     let whole = fs::read_to_string(&file).unwrap();
     let lines = whole.lines().count();
     assert_eq!(reply, format!("wrote {}, {lines} lines\n", file.display()));
-    assert_eq!(whole, printed(block, &["facts"]));
+    assert_eq!(whole, printed(block, &["sheet", "--only", "wiring"]));
 }
 
 #[test]
 fn the_facts_say_which_tab_is_live_and_when_a_link_shows_another_value() {
-    let text = printed("nano-9v-regulator", &["facts"]);
+    let text = printed("nano-9v-regulator", &["sheet", "--only", "wiring"]);
     assert!(text.contains("reg's metal tab is live: "), "{text}");
     assert!(
         text.contains(", on ground. Keep it off other metal."),
         "{text}"
     );
     assert!(text.contains("The link shows 220 ohm, so order "), "{text}");
-    let text = printed("nano-dc-motor-mosfet", &["facts"]);
+    let text = printed("nano-dc-motor-mosfet", &["sheet", "--only", "wiring"]);
     assert!(
         text.contains("q1's metal tab is live: it is joined to its drain pin, wired to "),
         "{text}"
@@ -319,7 +323,7 @@ fn an_older_copy_of_a_part_says_what_it_lacks() {
         fs::remove_file(&path).unwrap();
         fs::write(&path, kept.join("\n")).unwrap();
     }
-    let run = orbe(&block, &["facts"]);
+    let run = orbe(&block, &["sheet", "--only", "wiring"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     for says in [
         "Each of the rows W, X, Y, Z is a rail. This copy of `breadboard-400` does not say which is + or -. `orbe update breadboard-400`",
@@ -386,6 +390,18 @@ fn a_wire_under_another_is_named_with_the_one_over_it() {
     assert_eq!(hidden[0]["by"], "w9", "{hidden}");
     let alone = drawn("nano-shift-leds", &["--show", "w8", "--no-labels"]);
     assert_eq!(alone["hidden"].as_array().unwrap().len(), 0, "{alone}");
+}
+
+/// A picture at an angle has room for the whole part, the far corner of its top too.
+#[test]
+fn a_tall_part_is_whole_at_an_angle() {
+    for (block, part) in [("nano-servo-sweep", "servo"), ("nano-lcd-st7789", "lcd")] {
+        let args = ["--view", "angle", "--crop", part, "--number", part];
+        let data = drawn(block, &args);
+        // The number points at the middle of the part's top, so half the top lies over it.
+        let y = data["labels"][0]["at"][1].as_f64().unwrap();
+        assert!(y > 200.0, "{part}: {data}");
+    }
 }
 
 /// A crop puts the same two holes further apart in the picture.
@@ -501,7 +517,7 @@ const ACROSS: &str = r#"{
 #[test]
 fn a_contact_is_told_of_apart_from_the_wires() {
     let dir = folder(ACROSS);
-    let text = orbe(dir.path(), &["facts"]).stdout;
+    let text = orbe(dir.path(), &["sheet", "--only", "wiring"]).stdout;
     for says in [
         "Wires, 2\n  w2 orange: bat.pos to bb1 e30, carries 9 V from bat.pos\n  w4 yellow: ",
         "Touching with no wire, 2\n  r1.a touches bb1 a30, carries 9 V from bat.pos\n  r1.b touches bb2 a1, carries ground\n",
@@ -513,11 +529,6 @@ fn a_contact_is_told_of_apart_from_the_wires() {
     assert_eq!(built.root("r1.b"), built.root("bat.neg"));
     assert_ne!(built.root("r1.a"), built.root("r1.b"));
 
-    let sheet = orbe(dir.path(), &["sheet", "--only", "wiring"]).stdout;
-    let (touching, wires) = sheet.split_once("| From | To |").expect(&sheet);
-    assert!(wires.contains("| `bat.pos` | `bb1.e30` |"), "{sheet}");
-    assert!(!wires.contains("`r1.a` | `bb1.a30`"), "{sheet}");
-    assert!(touching.contains("- `r1.a` touches `bb1.a30`"), "{sheet}");
     let sheet = orbe(dir.path(), &["sheet", "--only", "wiring", "--json"]).stdout;
     let sheet: Value = serde_json::from_str(&sheet).unwrap();
     let from = |key: &str| -> Vec<Value> {
@@ -550,11 +561,53 @@ fn a_contact_is_told_of_apart_from_the_wires() {
     assert_eq!(data["not_labelled"].as_array().unwrap().len(), 0, "{data}");
 }
 
+/// A knob turned round, on the rail of a regulator.
+const TURNED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "bat": { "type": "battery-9v" },
+    "knob": { "type": "potentiometer-wh148", "resistance": "10k" },
+    "reg": { "type": "lm7805-to220" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "bat": { "at": [-100, 0, 0] },
+    "knob": { "on": { "a": "bb.a30" }, "rotate": [0, 0, 180] },
+    "reg": { "on": { "IN": "bb.f5" } },
+  },
+  "ground": "bat.neg",
+  "wires": [
+    ["bat.pos", "bb.j5"], ["bat.neg", "bb.j6"], ["bb.j7", "bb.e30"], ["bat.neg", "bb.e26"],
+  ],
+}"#;
+
+/// A regulator's rail goes by the regulator, whatever other pin is on it.
+#[test]
+fn a_rail_goes_by_its_regulator() {
+    let text = orbe(folder(TURNED).path(), &["sheet", "--only", "wiring"]).stdout;
+    assert!(
+        text.contains("j7 (reg.OUT) to e30 (knob.a), carries reg.OUT"),
+        "{text}"
+    );
+}
+
+/// A knob's own left leg lies to the right when the knob is turned round, so no label says left.
+#[test]
+fn a_turned_knobs_label_names_no_side() {
+    let dir = folder(TURNED);
+    let args = ["draw", "--json", "--out", "a.png", "--show", "knob"];
+    let data: Value = serde_json::from_str(&orbe(dir.path(), &args).stdout).unwrap();
+    let mut labels = texts(&data["data"]);
+    labels.sort_unstable();
+    assert_eq!(labels, ["a26", "a28 middle", "a30"]);
+}
+
 /// Only a full-size board with each rail in one strip may have a cut the scene does not show.
 #[test]
 fn only_a_full_size_rail_in_one_piece_is_used_on_both_halves() {
     for block in ["devkitc-ds18b20", "nano-9v-regulator"] {
-        let text = printed(block, &["facts"]);
+        let text = printed(block, &["sheet", "--only", "wiring"]);
         assert!(!text.contains("both halves"), "{block}:\n{text}");
     }
     // A full-size board whose file cuts one rail in two, used at both ends of its left half.
@@ -579,7 +632,7 @@ fn only_a_full_size_rail_in_one_piece_is_used_on_both_halves() {
     let cut = part.replacen("\"W31\", \"W33\"", "\"W31\"], [\"W33\"", 1);
     assert_ne!(cut, part);
     fs::write(&path, cut).unwrap();
-    let run = orbe(dir.path(), &["facts"]);
+    let run = orbe(dir.path(), &["sheet", "--only", "wiring"]);
     for says in [
         "bottom + rail, columns 3 to 31: 9 V from bat.pos, used at columns 3 to 25\n",
         "bottom - rail: ground, used at columns 3 to 53, on both halves of the board\n",
@@ -629,7 +682,7 @@ fn a_part_whose_3d_file_is_wrong_is_not_said_to_have_no_place() {
 /// A bare motor's two wires need no right way round, and a knob's three legs do.
 #[test]
 fn the_facts_tell_a_motors_wires_and_a_knobs_legs() {
-    let text = printed("nano-dc-motor-mosfet", &["facts"]);
+    let text = printed("nano-dc-motor-mosfet", &["sheet", "--only", "wiring"]);
     let says = "swapping its two wires only turns it the other way";
     assert!(text.contains(says), "{text}");
     let dir = folder(
@@ -643,7 +696,7 @@ fn the_facts_tell_a_motors_wires_and_a_knobs_legs() {
           "ground": "knob.b",
         }"#,
     );
-    let run = orbe(dir.path(), &["facts"]);
+    let run = orbe(dir.path(), &["sheet", "--only", "wiring"]);
     let says = "(left leg with the shaft toward you and the legs down), wiper in j7 (middle leg)";
     assert!(run.stdout.contains(says), "{}{}", run.stdout, run.stderr);
     // No part here has a note to look at, and the facts leave the heading out.
@@ -701,7 +754,7 @@ fn a_projects_own_part_says_which_field_it_lacks() {
             .collect();
         fs::write(&path, kept.join("\n")).unwrap();
     }
-    let run = orbe(dir.path(), &["facts"]);
+    let run = orbe(dir.path(), &["sheet", "--only", "wiring"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     for says in [
         "`my-bb/part.jsonc` has no `rails`",
@@ -726,6 +779,10 @@ fn a_part_on_loose_wires_says_what_marks_its_pins_or_that_orbe_does_not_know() {
         ("devkitc-ds18b20", "usb: plugs into board.j2, marked UART"),
         (
             "nano-aa-pack",
+            "bat: in no board; pos is the red wire; neg is the black wire",
+        ),
+        (
+            "nano-aa-pack",
             "servo: in no board; GND is the brown wire; VCC is the red wire; SIGNAL is the orange wire",
         ),
         (
@@ -741,17 +798,11 @@ fn a_part_on_loose_wires_says_what_marks_its_pins_or_that_orbe_does_not_know() {
             "relay: in no board; orbe does not say what marks its pins on the real part",
         ),
     ] {
-        let text = printed(block, &["facts"]);
+        let text = printed(block, &["sheet", "--only", "wiring"]);
         assert!(text.contains(says), "{block}: no `{says}`:\n{text}");
     }
-    // The build sheet says the same of a part in no board.
-    let text = printed("nano-aa-pack", &["sheet", "--only", "wiring"]);
-    assert!(
-        text.contains("| `bat` | on its own; pos is the red wire; neg is the black wire |"),
-        "{text}"
-    );
     // Neither end of a plain resistor needs a mark.
-    let text = orbe(folder(ACROSS).path(), &["facts"]).stdout;
+    let text = orbe(folder(ACROSS).path(), &["sheet", "--only", "wiring"]).stdout;
     assert!(!text.contains("orbe does not say"), "{text}");
 }
 
@@ -767,7 +818,7 @@ fn a_part_with_one_pin_marked_says_that_the_others_are_not() {
               "wires": [["bat.neg", "rgb.COM"]],
             }}"#
         ));
-        let run = orbe(dir.path(), &["facts"]);
+        let run = orbe(dir.path(), &["sheet", "--only", "wiring"]);
         let says = "rgb: in no board; COM is the longest leg; orbe does not say what marks its other pins on the real part\n";
         assert!(run.stdout.contains(says), "{}{}", run.stdout, run.stderr);
         // Each of a battery's two wires has its mark.
@@ -783,13 +834,10 @@ fn a_part_with_one_pin_marked_says_that_the_others_are_not() {
 #[test]
 fn a_folder_with_no_project_says_that_a_test_keeps_no_record_there() {
     let dir = folder(ACROSS);
-    for command in ["facts", "sheet"] {
-        let run = orbe(dir.path(), &[command]);
-        let says =
-            "No test record, since `orbe test` keeps one only in a project with `orbe.jsonc`.";
-        assert!(run.stdout.contains(says), "{command}: {}", run.stdout);
-        assert!(!run.stdout.contains("Run `orbe test`"), "{}", run.stdout);
-    }
+    let run = orbe(dir.path(), &["sheet"]);
+    let says = "No test record, since `orbe test` keeps one only in a project with `orbe.jsonc`.";
+    assert!(run.stdout.contains(says), "{}", run.stdout);
+    assert!(!run.stdout.contains("Run `orbe test`"), "{}", run.stdout);
 }
 
 #[test]

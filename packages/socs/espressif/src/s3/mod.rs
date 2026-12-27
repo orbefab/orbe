@@ -84,7 +84,7 @@ use soc::{Ending, Soc};
 use timers::{Action, Watchdogs};
 
 pub use boot::Segment;
-pub use bridge::{Bridge, PINS};
+pub use bridge::{Bridge, I2cTargetWatches, I2cWatches, PINS};
 pub use clock::{TICK_HZ, Tick};
 pub use cores::CoreId;
 pub use draw::{Load, Modulation, Speed};
@@ -1549,10 +1549,38 @@ impl Esp32s3 {
     }
 
     /// Arms the I2C buses on `pads`, each a pair of `SCL` and `SDA` GPIO numbers, to run as
-    /// records, held to `hold`. A transfer a port starts on one of those pairs moves no pad and
-    /// sends each bus event a target acts on as a record. A chip reset keeps the arming.
+    /// records, held to `hold`. What a port starts on one of those pairs moves no pad while they
+    /// are fed, as [`Esp32s3::feed_i2c`] says, and sends each bus event a target acts on as a
+    /// record. A chip reset keeps the arming.
     pub fn hold_i2c(&mut self, pads: Vec<(u8, u8)>, hold: orbe_mcu::I2cHold) {
-        self.soc.i2c_armed = Some(Box::new(i2c::Armed { pads, hold }));
+        let unfed = Vec::new();
+        self.soc.i2c_armed = Some(Box::new(i2c::Armed { pads, hold, unfed }));
+    }
+
+    /// Says whether the pull-ups of the I2C bus on `pads`, a pair [`Esp32s3::hold_i2c`] armed,
+    /// have a supply from now on. While they have none a port moves those pads, also for the rest
+    /// of a transfer that began with one. No target loses a byte to that.
+    pub fn feed_i2c(&mut self, pads: (u8, u8), fed: bool) {
+        let Some(armed) = &mut self.soc.i2c_armed else {
+            return;
+        };
+        if armed.unfed.contains(&pads) != fed {
+            return;
+        }
+        armed.unfed.retain(|&unfed| unfed != pads);
+        if !fed {
+            armed.unfed.push(pads);
+        }
+        for port in &mut self.soc.i2c {
+            port.feed(pads, fed);
+        }
+    }
+
+    /// The I2C target at `address` on `pads` lost its supply at `at`, and no other answers there.
+    pub fn lose_i2c_target(&mut self, at: Tick, pads: (u8, u8), address: u8) {
+        for port in &mut self.soc.i2c {
+            port.lose_target(at, pads, address);
+        }
     }
 
     /// The `SCL` and `SDA` GPIO pairs [`Esp32s3::hold_i2c`] armed.
@@ -1573,9 +1601,7 @@ impl Esp32s3 {
     pub(crate) fn take_i2c(&mut self) -> Vec<(usize, Option<u8>, Option<u8>, i2c::Out)> {
         let mut all = Vec::new();
         for port in 0..2 {
-            let (scl, sda) = self.soc.i2c[port].signals();
-            let scl = self.soc.gpio.routed(scl);
-            let sda = self.soc.gpio.routed(sda);
+            let [scl, sda] = self.soc.i2c[port].pads();
             for out in self.soc.i2c[port].take_records() {
                 all.push((port, scl, sda, out));
             }
@@ -2320,11 +2346,6 @@ mod tests {
         let refused = [
             (SPI2 + 0x34, 1 << 10, Refused::Interrupt("SPI2")),
             (SPI3 + 0x34, 1 << 10, Refused::Interrupt("SPI3")),
-            (
-                USB_SERIAL_JTAG + 0x10,
-                1 << 0,
-                Refused::Interrupt("USB_SERIAL_JTAG"),
-            ),
             (gdma + 0x10, 1 << 3, Refused::Interrupt("GDMA")),
             (out + 0x10, 1 << 2, Refused::Interrupt("GDMA")),
             (0x6003_b028, 1 << 1, Refused::Interrupt("SHA")),
@@ -2564,6 +2585,9 @@ mod tests {
             assert!(Soc::access_moves_lines(base + 0x1c), "{base:#x}");
         }
         assert!(!Soc::load_moves_lines(USB_SERIAL_JTAG + 0x04));
+        assert!(!Soc::load_moves_lines(rng::WDEV_RND_REG));
+        assert!(!Soc::load_moves_lines(RTC_CNTL + sar::SENS + 0x0c));
+        assert!(Soc::load_moves_lines(RTC_CNTL + sar::SENS - 4));
         assert!(Soc::load_moves_lines(USB_SERIAL_JTAG));
         assert!(Soc::access_moves_lines(USB_SERIAL_JTAG + 0x04));
         assert!(Soc::load_moves_lines(USB_SERIAL_JTAG + 0x08));

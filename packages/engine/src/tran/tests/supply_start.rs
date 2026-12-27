@@ -10,7 +10,7 @@ use jsonc_parser::{ParseOptions, parse_to_serde_value};
 use serde_json::{Value, json};
 
 use super::spi::jedec_id_program;
-use crate::active::{Actives, Powered};
+use crate::active::{Actives, SupplyGate};
 use crate::blob::Blobs;
 use crate::chip::State;
 use crate::diagnostic::Diagnostic;
@@ -67,9 +67,10 @@ fn start(kind: &str) -> Option<Start> {
         "st7789" | "ili9341" | "gc9a01" => Start::Watches(&[tft::model::WATCH_VCC]),
         "ws2812" => Start::Gate(&[ws2812::model::WATCH_SUPPLY]),
         "cst816" | "st77916" | "quadrature_encoder" | "detent_knob" => Start::Always,
-        "analog_temp_sensor" | "capacitor" | "contact" | "dc_motor" | "diode" | "inductor"
-        | "led" | "linear_regulator" | "nmos" | "npn" | "op_amp" | "pmos" | "pnp"
-        | "potentiometer" | "relay" | "resistor" | "switch" | "voltage_source" | "zener" => {
+        "analog_temp_sensor" | "capacitor" | "changeover_switch" | "contact" | "dc_motor"
+        | "diode" | "inductor" | "led" | "linear_regulator" | "nmos" | "npn" | "op_amp"
+        | "pmos" | "pnp" | "potentiometer" | "relay" | "resistor" | "switch" | "voltage_source"
+        | "zener" => {
             return None;
         }
         _ => panic!("say how a {kind} starts"),
@@ -273,7 +274,9 @@ fn settled(netlist: &Value, blobs: &Blobs, start: Start) -> (bool, Vec<String>) 
     let on = |watches: &[usize]| watches.iter().all(|&watch| levels[watch]);
     let started = match start {
         Start::Always => true,
-        Start::Gate(watches) => gate == Some(State::Supply(Powered::On)) && on(watches),
+        Start::Gate(watches) => {
+            matches!(gate, Some(State::Supply(SupplyGate { on: true, .. }))) && on(watches)
+        }
         Start::Watches(watches) => gate.is_none() && on(watches),
         Start::Last(count) => levels[levels.len() - count..].iter().all(|&level| level),
         Start::Sampled(floor) => {
@@ -394,8 +397,9 @@ const WEAK_PS: u64 = 200_000;
 /// 50, and a chip that runs from power-on stops for its own work.
 const WEAK_STEPS: usize = 1_000;
 
-/// On a supply behind each decade of resistance, bare and with 1 uF, no chip switches on and off
-/// at the solver's pace, and one its supply cannot carry says so.
+/// On a supply behind each decade of resistance up to an open switch's 100 Mohm, bare and with
+/// 1 uF, every chip starts, none switches on and off at the solver's pace, and one its supply
+/// cannot carry says so.
 #[test]
 fn no_chip_chatters_on_a_supply_too_weak_for_it() {
     let mut blobs = Blobs::new();
@@ -406,7 +410,7 @@ fn no_chip_chatters_on_a_supply_too_weak_for_it() {
         }
         let supplies = supply_mins(&chip, &blobs);
         for (pin, min) in &supplies {
-            let ohms = (0..=6).map(|exponent| libm::exp10(f64::from(exponent)));
+            let ohms = (0..=8).map(|exponent| libm::exp10(f64::from(exponent)));
             let cases = ohms.flat_map(|ohm| {
                 [1.002, 1.05, 1.5].map(|over| [(ohm, over * min, 0.0), (ohm, over * min, 1e-6)])
             });
@@ -416,10 +420,10 @@ fn no_chip_chatters_on_a_supply_too_weak_for_it() {
                     .unwrap_or_else(|found| panic!("{part}: {found:?}\n{netlist}"));
                 let found = crate::simulate_steps(&netlist);
                 let codes = || found.diagnostics().iter().map(Diagnostic::code);
+                let case = format!("{part} {pin} at {volts:.4} V through {ohm} ohm, {farad} F");
                 let Some(trace) = found.trace() else {
-                    // A supply gate with no state to settle in at t = 0.
-                    assert!(codes().eq(["chip.unsettled"]), "{part}: {found:?}");
-                    return None;
+                    let codes: Vec<_> = codes().collect();
+                    return Some(format!("{case}: does not start, {codes:?}"));
                 };
                 let rail = format!("#net.{}", pin.to_lowercase());
                 let rail = (trace.columns().iter())
@@ -431,7 +435,6 @@ fn no_chip_chatters_on_a_supply_too_weak_for_it() {
                 // A supply at 0.1 V or less counts as switched off, and is silent.
                 let low = least > SUPPLY_UNPOWERED_V && least < least_quiet_supply(*min) - 1e-5;
                 let steps = trace.time().len();
-                let case = format!("{part} {pin} at {volts:.4} V through {ohm} ohm, {farad} F");
                 if steps > WEAK_STEPS {
                     Some(format!("{case}: {steps} steps"))
                 } else if low && !said {

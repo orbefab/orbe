@@ -117,7 +117,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32, radio: bool) -> Chip {
             },
             fall: over_gnd(chip_pu, CHIP_PU_LOW_V),
             // Like a pad, it reads low while the chip has no supply.
-            gate: Some(over_gnd(vcc, SUPPLY_OFF_V)),
+            gate: Some(vec![over_gnd(vcc, SUPPLY_OFF_V)]),
             guaranteed: None,
         });
     }
@@ -193,7 +193,9 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
             });
             frames.extend(pins.map(|(_, &net)| net));
         }
-        if let Some(din) = chip.takes.pulses_pin {
+        // A part that samples its supply, such as a servo, acts while a level lasts, so it takes
+        // the edges.
+        if let Some(din) = chip.takes.pulses_pin.filter(|_| !chip.core.tracks_supply()) {
             strips.push((part, din));
         }
     }

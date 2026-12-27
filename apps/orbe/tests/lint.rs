@@ -1,4 +1,4 @@
-//! `orbe lint`: the check's errors when a scene does not check, else warnings that never fail.
+//! The warnings `orbe check` prints on a scene that reads, which never fail it.
 
 use crate::common;
 #[cfg(target_os = "linux")]
@@ -27,7 +27,7 @@ fn orbe(dir: &Path, args: &[&str]) -> Run {
         stdout: String::from_utf8(output.stdout).unwrap(),
         stderr: String::from_utf8(output.stderr).unwrap(),
     };
-    if args[0] == "lint" {
+    if args[0] == "check" {
         for line in run.stdout.lines().chain(run.stderr.lines()) {
             assert_eq!(engine_name(line), None, "an engine name in\n{line}");
         }
@@ -37,7 +37,7 @@ fn orbe(dir: &Path, args: &[&str]) -> Run {
 
 /// The first name in a warning or error line that is the engine's and not the scene's, such as
 /// `nano__5V` for `nano.5V`. A net's own name has the `__` and prints after `#net.`, as in
-/// `orbe nets`.
+/// `orbe check --nets`.
 fn engine_name(line: &str) -> Option<&str> {
     if !line.contains("warning[") && !line.contains("error[") {
         return None;
@@ -50,7 +50,7 @@ fn json(run: &Run) -> Value {
     serde_json::from_str(&run.stdout).unwrap()
 }
 
-/// Each warning line's line number and code, as `orbe lint` prints them.
+/// Each warning line's line number and code, as `orbe check` prints them.
 fn warned(stdout: &str) -> Vec<(usize, String)> {
     stdout
         .lines()
@@ -104,20 +104,14 @@ fn lint_warns_on_the_nano_block_exits_zero_and_writes_nothing() {
     let repo = common::repo();
     let block = repo.join("blocks/nano-button-led");
     let before = files(&block);
-    let run = orbe(&repo, &["lint", "blocks/nano-button-led/scene.jsonc"]);
+    let run = orbe(&repo, &["check", "blocks/nano-button-led/scene.jsonc"]);
     assert_eq!(files(&block), before, "lint wrote nothing");
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stdout
-            .ends_with("blocks/nano-button-led/scene.jsonc: no warnings\n"),
-        "{}",
-        run.stdout
-    );
     assert!(!run.stdout.contains("warning["), "{}", run.stdout);
 
     let envelope = json(&orbe(
         &repo,
-        &["lint", "blocks/nano-button-led/scene.jsonc", "--json"],
+        &["check", "blocks/nano-button-led/scene.jsonc", "--json"],
     ));
     assert_eq!(envelope["ok"], true);
     let found = envelope["data"]["diagnostics"].as_array().unwrap();
@@ -130,46 +124,40 @@ fn lint_warns_on_the_nano_block_exits_zero_and_writes_nothing() {
 fn lint_on_the_uno_block_warns_only_as_the_nano_block_does() {
     let repo = common::repo();
     for block in common::block_ids() {
-        let run = orbe(&repo, &["lint", &format!("blocks/{block}/scene.jsonc")]);
+        let run = orbe(&repo, &["check", &format!("blocks/{block}/scene.jsonc")]);
         assert_eq!(run.code, 0, "{block}: {}{}", run.stdout, run.stderr);
-        assert!(
-            run.stdout
-                .ends_with(&format!("blocks/{block}/scene.jsonc: no warnings\n")),
-            "{block}: {}",
-            run.stdout
-        );
         assert!(!run.stdout.contains("warning["), "{block}: {}", run.stdout);
     }
 }
 
 /// A pin a part lists in `open` is left out of `net.floating` when no scene wire reaches it.
-/// A wire from AREF to an open pin still warns, and so does a wire from AREF to a hole, and a
-/// wire that joins two boards' AREF pins.
+/// A wire from A6 to an open pin still warns, and so does a wire from A6 to a hole, and a wire
+/// that joins A6 and A7.
 #[test]
 fn a_board_net_with_no_scene_wire_is_quiet_and_a_wire_to_it_still_warns() {
     let nano = r#""type": "nano-board", "firmware": "build/button.ino.hex""#;
     let bare = project(&format!(
         "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }} }}\n"
     ));
-    let run = orbe(bare.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(bare.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("net.floating"), "{}", run.stdout);
 
     let uno = project(
         "{ \"format\": 1, \"parts\": { \"uno\": { \"type\": \"uno-board\", \"firmware\": \"build/button.ino.hex\" } }, \"nets\": { \"GND\": \"uno.GND\" } }\n",
     );
-    let run = orbe(uno.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(uno.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("net.floating"), "{}", run.stdout);
 
     let wired = project(&format!(
-        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"wires\": [[\"nano.AREF\", \"r.a\"]] }}\n"
+        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"wires\": [[\"nano.A6\", \"r.a\"]] }}\n"
     ));
-    let run = orbe(wired.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(wired.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("warning[net.floating]: #net.nano__AREF has no DC path to ground"),
+            .contains("warning[net.floating]: #net.nano__A6 has no DC path to ground"),
         "{}",
         run.stdout
     );
@@ -179,27 +167,32 @@ fn a_board_net_with_no_scene_wire_is_quiet_and_a_wire_to_it_still_warns() {
         "{}",
         run.stdout
     );
+    // A test fails on a floating net, so the count holds it.
+    assert!(
+        run.stdout.contains("\n3 build problems; "),
+        "{}",
+        run.stdout
+    );
 
     let holed = project(&format!(
-        "{{ \"format\": 1, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }} }}, \"wires\": [[\"nano.AREF\", \"bb.a1\"]] }}\n"
+        "{{ \"format\": 1, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }} }}, \"wires\": [[\"nano.A6\", \"bb.a1\"]] }}\n"
     ));
-    let run = orbe(holed.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(holed.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("warning[net.floating]: #net.nano__AREF has no DC path to ground"),
+            .contains("warning[net.floating]: #net.nano__A6 has no DC path to ground"),
         "{}",
         run.stdout
     );
 
     let shared = project(
-        "{ \"format\": 1, \"parts\": { \"nano\": { \"type\": \"nano-board\", \"firmware\": \"build/button.ino.hex\" }, \"uno\": { \"type\": \"uno-board\", \"firmware\": \"build/button.ino.hex\" } }, \"nets\": { \"GND\": \"nano.GND\" }, \"wires\": [[\"nano.GND\", \"uno.GND\"], [\"nano.AREF\", \"uno.AREF\"]] }\n",
+        "{ \"format\": 1, \"parts\": { \"nano\": { \"type\": \"nano-board\", \"firmware\": \"build/button.ino.hex\" }, \"uno\": { \"type\": \"uno-board\", \"firmware\": \"build/button.ino.hex\" } }, \"nets\": { \"GND\": \"nano.GND\" }, \"wires\": [[\"nano.GND\", \"uno.GND\"], [\"nano.A6\", \"nano.A7\"]] }\n",
     );
-    let run = orbe(shared.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(shared.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout
-            .contains("warning[net.floating]: #net.nano__AREF"),
+        run.stdout.contains("warning[net.floating]: #net.nano__A6"),
         "{}",
         run.stdout
     );
@@ -207,7 +200,7 @@ fn a_board_net_with_no_scene_wire_is_quiet_and_a_wire_to_it_still_warns() {
     let apart = project(
         "{ \"format\": 1, \"parts\": { \"nano\": { \"type\": \"nano-board\", \"firmware\": \"build/button.ino.hex\" }, \"uno\": { \"type\": \"uno-board\", \"firmware\": \"build/button.ino.hex\" } }, \"nets\": { \"GND\": \"nano.GND\" }, \"wires\": [[\"nano.GND\", \"uno.GND\"]] }\n",
     );
-    let run = orbe(apart.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(apart.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("net.floating"), "{}", run.stdout);
 }
@@ -220,21 +213,21 @@ fn unwired_relay_contacts_are_quiet_and_a_floating_load_still_warns() {
     let module = project(&format!(
         "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"relay\": {{ \"type\": \"relay-module-1ch\" }} }}, \"wires\": [[\"nano.D2\", \"relay.IN\"], [\"nano.5V\", \"relay.VCC\"], [\"nano.GND\", \"relay.GND\"]] }}\n"
     ));
-    let run = orbe(module.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(module.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("net.floating"), "{}", run.stdout);
 
     let bare = project(&format!(
         "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"k\": {{ \"type\": \"relay-srd-05vdc-sl-c\" }} }}, \"wires\": [[\"nano.5V\", \"k.coil_a\"], [\"nano.GND\", \"k.coil_b\"]] }}\n"
     ));
-    let run = orbe(bare.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(bare.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("net.floating"), "{}", run.stdout);
 
     let floating_load = project(&format!(
         "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"relay\": {{ \"type\": \"relay-module-1ch\" }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"1k\" }} }}, \"wires\": [[\"nano.D2\", \"relay.IN\"], [\"nano.5V\", \"relay.VCC\"], [\"nano.GND\", \"relay.GND\"], [\"relay.COM\", \"r.a\"]] }}\n"
     ));
-    let run = orbe(floating_load.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(floating_load.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
@@ -242,6 +235,35 @@ fn unwired_relay_contacts_are_quiet_and_a_floating_load_still_warns() {
         "{}",
         run.stdout
     );
+}
+
+/// A battery and the load a relay switches share no ground with the board, and work. A battery
+/// with one lead loose, and a servo on its own battery with its signal on the board, do not.
+#[test]
+fn a_circuit_on_its_own_battery_is_quiet_until_it_shares_a_signal() {
+    let nano = r#""nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "bat": { "type": "battery-aa-4x" }"#;
+    let relay = r#""k": { "type": "relay-module-1ch" }, "r": { "type": "resistor-axial", "resistance": "220" }"#;
+    let coil = r#"["nano.D2", "k.IN"], ["nano.5V", "k.VCC"], ["nano.GND", "k.GND"], ["bat.pos", "k.COM"], ["k.NO", "r.a"]"#;
+    let servo = r#""s": { "type": "servo-sg90" }"#;
+    let power = r#"["nano.D9", "s.SIGNAL"], ["bat.pos", "s.VCC"], ["bat.neg", "s.GND"]"#;
+    for (parts, wires, floats) in [
+        (relay, format!(r#"{coil}, ["r.b", "bat.neg"]"#), false),
+        (relay, coil.to_string(), true),
+        (servo, power.to_string(), true),
+        (servo, format!(r#"{power}, ["bat.neg", "nano.GND"]"#), false),
+    ] {
+        let dir = project(&format!(
+            r#"{{ "format": 1, "parts": {{ {nano}, {parts} }}, "nets": {{ "GND": "nano.GND" }}, "wires": [{wires}] }}"#
+        ));
+        let run = orbe(dir.path(), &["check", "scene.jsonc"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(
+            run.stdout.contains("warning[net.floating]"),
+            floats,
+            "{wires}: {}",
+            run.stdout
+        );
+    }
 }
 
 /// The ground net is named `GND` when `nets` leaves that name free. A scene net that already
@@ -255,7 +277,7 @@ fn the_ground_net_is_gnd_unless_a_scene_net_has_that_name() {
     let run = orbe(plain.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(run.stdout.contains(", ground GND\n"), "{}", run.stdout);
-    let run = orbe(plain.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(plain.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("net.floating"), "{}", run.stdout);
 
@@ -288,7 +310,7 @@ fn a_ground_pointed_at_a_hole_or_a_lead_is_named_gnd() {
             r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }} }}, "wires": [["nano.GND", "bb.a5"]], "ground": "bb.a5" }}"#
         ),
         format!(
-            r#"{{ "format": 1, "parts": {{ "nano": {{ {nano} }}, "r1": {{ "type": "resistor-axial", "resistance": "10k" }} }}, "ground": "r1.b" }}"#
+            r#"{{ "format": 1, "parts": {{ "nano": {{ {nano} }}, "r1": {{ "type": "resistor-axial", "resistance": "10k" }} }}, "wires": [["nano.GND", "r1.b"]], "ground": "r1.b" }}"#
         ),
         format!(
             r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }} }}, "wires": [["nano.GND", "bb.X1"]], "ground": "bb.X1" }}"#
@@ -317,7 +339,7 @@ fn a_part_drawn_over_a_hole_warns_until_it_is_seated() {
         r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }}, "r1": {{ {resistor} }}, "r_far": {{ {resistor} }}, "r_high": {{ {resistor} }}, "r_on": {{ {resistor} }} }}, "nets": {{ "GND": "nano.GND" }}, "layout": {{ "bb": {{ "at": [0, 0, 0] }}, "nano": {{ "at": [200, 0, 0] }}, "r1": {{ "at": [-31.75, -13.97, 8.5] }}, "r_far": {{ "at": [200, 0, 8.5] }}, "r_high": {{ "at": [-31.75, -13.97, 100] }}, "r_on": {{ "on": {{ "a": "bb.a10" }} }} }} }}"#
     );
     let dir = project(&scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.contains(
@@ -345,7 +367,7 @@ fn a_part_drawn_over_a_hole_warns_until_it_is_seated() {
         "{}",
         run.stdout
     );
-    let envelope = json(&orbe(dir.path(), &["lint", "scene.jsonc", "--json"]));
+    let envelope = json(&orbe(dir.path(), &["check", "scene.jsonc", "--json"]));
     let codes: Vec<&str> = envelope["data"]["diagnostics"]
         .as_array()
         .unwrap()
@@ -358,7 +380,7 @@ fn a_part_drawn_over_a_hole_warns_until_it_is_seated() {
     let loose = project(&format!(
         r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }}, "r1": {{ {resistor} }} }}, "nets": {{ "GND": "nano.GND" }}, "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "r1": {{ "at": [-31.75, -13.97, 8.5] }} }} }}"#
     ));
-    let run = orbe(loose.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(loose.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("drawn in"), "{}", run.stdout);
 }
@@ -372,7 +394,7 @@ fn an_unseated_leg_hint_keeps_a_nonzero_rotate() {
         r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }}, "r1": {{ {resistor} }} }}, "nets": {{ "GND": "nano.GND" }}, "layout": {{ "bb": {{ "at": [0, 0, 0] }}, "nano": {{ "at": [200, 0, 0] }}, "r1": {{ "at": [-31.75, -13.97, 8.5], "rotate": [0, 0, 180] }} }} }}"#
     );
     let dir = project(&scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let hint = "hint: seat it with \"on\", as \"r1\": { \"on\": { \"a\": \"bb.a5\" }, \"rotate\": [0, 0, 180] }";
     assert!(run.stdout.contains(hint), "{}", run.stdout);
@@ -381,7 +403,7 @@ fn an_unseated_leg_hint_keeps_a_nonzero_rotate() {
         r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }}, "r1": {{ {resistor} }} }}, "nets": {{ "GND": "nano.GND" }}, "layout": {{ "bb": {{ "at": [0, 0, 0] }}, "nano": {{ "at": [200, 0, 0] }}, "r1": {{ "on": {{ "a": "bb.a5" }}, "rotate": [0, 0, 180] }} }} }}"#
     );
     let dir = project(&seated);
-    let run = orbe(dir.path(), &["nets", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "--nets", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let row = |pin: &str| {
         run.stdout
@@ -397,7 +419,7 @@ fn an_unseated_leg_hint_keeps_a_nonzero_rotate() {
         r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }}, "r1": {{ {resistor} }} }}, "nets": {{ "GND": "nano.GND" }}, "layout": {{ "bb": {{ "at": [0, 0, 0] }}, "nano": {{ "at": [200, 0, 0] }}, "r1": {{ "at": [-31.75, -13.97, 8.5], "rotate": [0, 0, 0] }} }} }}"#
     );
     let dir = project(&flat);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
@@ -418,7 +440,7 @@ fn a_leg_already_on_the_holes_net_is_not_an_unseated_leg() {
         r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }}, "r1": {{ {resistor} }} }}, "nets": {{ "GND": "nano.GND" }}, "wires": [["r1.a", "bb.a1", {{ "kind": "contact" }}]], "layout": {{ "bb": {{ "at": [0, 0, 0] }}, "nano": {{ "at": [200, 0, 0] }}, "r1": {{ "at": [-31.75, -13.97, 8.5] }} }} }}"#
     );
     let dir = project(&scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.contains(
@@ -463,7 +485,7 @@ fn a_leg_already_on_the_holes_net_is_not_an_unseated_leg() {
         r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }}, "r1": {{ {resistor} }} }}, "nets": {{ "GND": "nano.GND" }}, "wires": [["r1.a", "bb.a1", {{ "kind": "contact" }}], ["r1.b", "bb.a5", {{ "kind": "contact" }}]], "layout": {{ "bb": {{ "at": [0, 0, 0] }}, "nano": {{ "at": [200, 0, 0] }}, "r1": {{ "at": [-31.75, -13.97, 8.5] }} }} }}"#
     );
     let dir = project(&both);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         !run.stdout.contains("joins nothing there"),
@@ -476,7 +498,7 @@ fn a_leg_already_on_the_holes_net_is_not_an_unseated_leg() {
         r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }}, "r1": {{ {resistor} }} }}, "nets": {{ "GND": "nano.GND" }}, "wires": [["r1.a", "bb.a30", {{ "kind": "contact" }}]], "layout": {{ "bb": {{ "at": [0, 0, 0] }}, "nano": {{ "at": [200, 0, 0] }}, "r1": {{ "at": [-31.75, -13.97, 8.5] }} }} }}"#
     );
     let dir = project(&elsewhere);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
@@ -569,7 +591,7 @@ fn a_held_hole_hints_a_free_hole_and_following_the_hints_checks() {
     ];
     for (mut scene, warning, hint, wires) in cases {
         let dir = project(&serde_json::to_string(&scene).unwrap());
-        let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        let run = orbe(dir.path(), &["check", "scene.jsonc"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         assert!(
             run.stdout
@@ -585,7 +607,7 @@ fn a_held_hole_hints_a_free_hole_and_following_the_hints_checks() {
         );
         let mut applied = Vec::new();
         for _ in 0..8 {
-            let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+            let run = orbe(dir.path(), &["check", "scene.jsonc"]);
             assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
             let Some(wire) = drawn_contact(&run.stdout) else {
                 break;
@@ -607,7 +629,7 @@ fn a_held_hole_hints_a_free_hole_and_following_the_hints_checks() {
             .unwrap();
         }
         assert_eq!(applied, wires, "{}", warning);
-        let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        let run = orbe(dir.path(), &["check", "scene.jsonc"]);
         assert!(
             !run.stdout.contains("joins nothing there"),
             "{}",
@@ -626,7 +648,7 @@ fn a_part_below_the_board_is_not_an_unseated_leg() {
         r#"{{ "format": 1, "parts": {{ "bb": {{ "type": "breadboard-400" }}, "nano": {{ {nano} }}, "r1": {{ "type": "resistor-axial", "resistance": "10k" }} }}, "nets": {{ "GND": "nano.GND" }}, "layout": {{ "bb": {{ "at": [0, 0, 0] }}, "nano": {{ "at": [200, 0, 0] }}, "r1": {{ "at": [-31.75, -13.97, -30] }} }} }}"#
     );
     let dir = project(&scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(!run.stdout.contains("drawn in"), "{}", run.stdout);
     assert!(
@@ -644,46 +666,42 @@ fn a_hole_that_only_seats_an_open_pin_is_quiet_and_another_part_in_the_strip_war
     let seated = project(&format!(
         "{{ \"format\": 4, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }}, \"usb\": {{ \"type\": \"usb-cable-mini-b\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }}, \"nano\": {{ \"on\": {{ \"D13\": \"bb.d1\" }} }}, \"usb\": {{ \"mate\": \"nano.usb\" }} }} }}\n"
     ));
-    let run = orbe(seated.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(seated.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stdout.ends_with("scene.jsonc: no warnings\n"),
-        "{}",
-        run.stdout
-    );
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
 
     let shared = project(&format!(
-        "{{ \"format\": 4, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }}, \"usb\": {{ \"type\": \"usb-cable-mini-b\" }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }}, \"nano\": {{ \"on\": {{ \"D13\": \"bb.d1\" }} }}, \"usb\": {{ \"mate\": \"nano.usb\" }}, \"r\": {{ \"on\": {{ \"a\": \"bb.b3\" }}, \"rotate\": [0, 0, -90] }} }} }}\n"
+        "{{ \"format\": 4, \"parts\": {{ \"bb\": {{ \"type\": \"breadboard-400\" }}, \"nano\": {{ {nano} }}, \"usb\": {{ \"type\": \"usb-cable-mini-b\" }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"layout\": {{ \"bb\": {{ \"at\": [0, 0, 0] }}, \"nano\": {{ \"on\": {{ \"D13\": \"bb.d1\" }} }}, \"usb\": {{ \"mate\": \"nano.usb\" }}, \"r\": {{ \"on\": {{ \"a\": \"bb.b10\" }}, \"rotate\": [0, 0, -90] }} }} }}\n"
     ));
-    let run = orbe(shared.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(shared.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("warning[net.floating]: #net.nano__AREF has no DC path to ground"),
+            .contains("warning[net.floating]: #net.nano__A6 has no DC path to ground"),
         "{}",
         run.stdout
     );
 }
 
 /// A homemade board that holds a USB source and an ATmega, and leaves `AVCC` open, still warns.
-/// Listing `AREF` in `open` quiets AREF only.
+/// Listing `SPARE` in `open` quiets SPARE only.
 #[test]
-fn an_open_avcc_inside_a_board_warns_and_a_listed_aref_does_not() {
+fn an_open_avcc_inside_a_board_warns_and_a_listed_pin_does_not() {
     let dir = project(
         "{ \"format\": 1, \"parts\": { \"board\": { \"type\": \"./home.jsonc\", \"firmware\": \"build/button.ino.hex\" } }, \"nets\": { \"GND\": \"board.GND\" } }\n",
     );
     fs::write(dir.path().join("home.jsonc"), home_part(false)).unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.contains("warning[net.floating]:") && run.stdout.contains("AVCC"),
         "{}",
         run.stdout
     );
-    assert!(run.stdout.contains("AREF"), "{}", run.stdout);
+    assert!(run.stdout.contains("SPARE"), "{}", run.stdout);
 
     fs::write(dir.path().join("home.jsonc"), home_part(true)).unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.contains("warning[net.floating]:") && run.stdout.contains("AVCC"),
@@ -691,15 +709,15 @@ fn an_open_avcc_inside_a_board_warns_and_a_listed_aref_does_not() {
         run.stdout
     );
     assert!(
-        !run.stdout.contains("AREF"),
-        "AREF is listed in open: {}",
+        !run.stdout.contains("SPARE"),
+        "SPARE is listed in open: {}",
         run.stdout
     );
 }
 
-fn home_part(open_aref: bool) -> String {
-    let open = if open_aref {
-        "\n  \"open\": [\"AREF\"],"
+fn home_part(open_spare: bool) -> String {
+    let open = if open_spare {
+        "\n  \"open\": [\"SPARE\"],"
     } else {
         ""
     };
@@ -712,9 +730,11 @@ fn home_part(open_aref: bool) -> String {
     "usb": {{ "type": "usb-micro-b" }},
     "mcu": {{ "type": "atmega328p-dip28", "firmware": {{ "param": "firmware" }} }},
     "hi": {{ "type": "resistor-axial", "resistance": "10k" }},
-    "lo": {{ "type": "resistor-axial", "resistance": "10k" }}
+    "lo": {{ "type": "resistor-axial", "resistance": "10k" }},
+    "cap": {{ "type": "capacitor-ceramic-disc", "capacitance": "100nF" }}
   }},
   "wires": [
+    ["cap.b", "usb.GND"],
     ["usb.VBUS", "mcu.VCC"],
     ["usb.GND", "mcu.GND"],
     ["usb.VBUS", "hi.a"],
@@ -722,14 +742,14 @@ fn home_part(open_aref: bool) -> String {
     ["mcu.PC0", "lo.a"],
     ["lo.b", "usb.GND"]
   ],
-  "pins": {{ "GND": "usb.GND", "AREF": "mcu.AREF" }},{open}
+  "pins": {{ "GND": "usb.GND", "SPARE": "cap.a" }},{open}
 }}
 "#
     )
 }
 
 /// `orbe open` reports the same `net.floating` nets lint does: an open `AVCC` warns, a bare
-/// Nano's AREF does not, and a wire to AREF warns.
+/// Nano's A6 does not, and a wire to A6 warns.
 #[cfg(target_os = "linux")]
 #[test]
 fn open_reports_the_same_floating_nets_lint_does() {
@@ -743,11 +763,11 @@ fn open_reports_the_same_floating_nets_lint_does() {
     assert!(!text.contains("net.floating"), "{text}");
 
     let wired = project(&format!(
-        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"wires\": [[\"nano.AREF\", \"r.a\"]] }}\n"
+        "{{ \"format\": 1, \"parts\": {{ \"nano\": {{ {nano} }}, \"r\": {{ \"type\": \"resistor-axial\", \"resistance\": \"10k\" }} }}, \"nets\": {{ \"GND\": \"nano.GND\" }}, \"wires\": [[\"nano.A6\", \"r.a\"]] }}\n"
     ));
     let text = opened(&runtime, wired.path());
     assert!(
-        text.contains("warning[net.floating]") && text.contains("nano.AREF"),
+        text.contains("warning[net.floating]") && text.contains("nano.A6"),
         "{text}"
     );
 
@@ -766,7 +786,7 @@ fn open_reports_the_same_floating_nets_lint_does() {
         text.contains("warning[net.floating]") && text.contains("AVCC"),
         "{text}"
     );
-    assert!(!text.contains("AREF"), "{text}");
+    assert!(!text.contains("SPARE"), "{text}");
 }
 
 #[cfg(target_os = "linux")]
@@ -807,7 +827,7 @@ fn a_board_alone_is_not_unconnected_and_a_resistor_alone_is() {
             dir.path().join("build/blink.hex"),
         )
         .unwrap();
-        let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        let run = orbe(dir.path(), &["check", "scene.jsonc"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         assert_eq!(
             !lines_warned(&run, "scene.unconnected").is_empty(),
@@ -819,20 +839,12 @@ fn a_board_alone_is_not_unconnected_and_a_resistor_alone_is() {
 }
 
 #[test]
-fn lint_on_a_scene_that_does_not_check_prints_and_exits_as_check_does() {
+fn a_scene_that_does_not_read_prints_no_warning() {
     let dir = project("{ \"format\": 1, \"parts\": { \"led1\": { \"type\": \"led-5mm\" } } }\n");
-    for json in [false, true] {
-        let flag: &[&str] = if json { &["--json"] } else { &[] };
-        let check = orbe(dir.path(), &[&["check", "scene.jsonc"], flag].concat());
-        let lint = orbe(dir.path(), &[&["lint", "scene.jsonc"], flag].concat());
-        assert_eq!(check.code, 1);
-        assert_eq!(
-            (lint.code, &lint.stdout, &lint.stderr),
-            (check.code, &check.stdout, &check.stderr)
-        );
-        assert!(!lint.stdout.contains("warning["), "{}", lint.stdout);
-    }
-    let missing = orbe(dir.path(), &["lint", "nope.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
+    assert_eq!(run.code, 1);
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
+    let missing = orbe(dir.path(), &["check", "nope.jsonc"]);
     assert_eq!(missing.code, 3);
     assert_eq!(
         missing.stderr,
@@ -873,7 +885,7 @@ fn each_rule_warns_where_the_scene_goes_wrong() {
 }
 "#;
     let dir = project(scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let at = |text: &str| line_of(scene, text);
     let want = [
@@ -896,7 +908,7 @@ fn each_rule_warns_where_the_scene_goes_wrong() {
     }
 }
 
-/// A warning about a maker's wiring names the pins as the scene does. Every other `orbe lint` in
+/// A warning about a maker's wiring names the pins as the scene does. Every other `orbe check` in
 /// this file is held to the same by [`orbe`].
 #[test]
 fn a_led_across_the_supply_is_named_by_the_scenes_pins() {
@@ -913,7 +925,7 @@ fn a_led_across_the_supply_is_named_by_the_scenes_pins() {
 }
 "#;
     let dir = project(scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     let line = (run.stdout.lines())
         .find(|line| line.contains("warning[scene.led_no_resistor]"))
         .unwrap_or_else(|| panic!("no warning about the LED in\n{}", run.stdout));
@@ -959,7 +971,7 @@ fn a_part_with_few_nets_warns_of_an_open_one_counted_by_net_not_by_pin() {
 "#,
     )
     .unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.unconnected"),
@@ -1005,7 +1017,7 @@ fn a_part_that_only_joins_wires_has_no_model_warning_and_each_hint_checks() {
     let jumper =
         "{ \"format\": 1, \"pins\": { \"a\": [1], \"b\": [2] }, \"wires\": [[\"a\", \"b\"]] }\n";
     fs::write(dir.path().join("jumper.jsonc"), jumper).unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.no_model"),
@@ -1030,7 +1042,7 @@ fn a_part_that_only_joins_wires_has_no_model_warning_and_each_hint_checks() {
         "\"spare\": { \"type\": \"./jumper.jsonc\", \"not_simulated\": \"a spare\" }",
     );
     fs::write(dir.path().join("scene.jsonc"), &marked).unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.no_model"),
@@ -1081,7 +1093,7 @@ fn an_led_fed_through_a_resistor_or_a_pot_stays_quiet_when_a_chip_pin_reads_its_
 }
 "#;
     let dir = project(scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.led_no_resistor"),
@@ -1130,7 +1142,7 @@ fn an_led_on_a_transistor_switch_warns_with_no_collector_resistor() {
 }
 "#;
     let dir = project(scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.led_no_resistor"),
@@ -1141,6 +1153,69 @@ fn an_led_on_a_transistor_switch_warns_with_no_collector_resistor() {
     assert!(run.stdout.contains(
         "nothing limits the current through `held_on`: it joins `GND` and `nano.5V` with no resistor in series"
     ), "{}", run.stdout);
+}
+
+/// Two LEDs with one leg in common, as the segments and digits of a display have. The path of one
+/// does not run backward through the other, so a resistor in the shared leg limits both. With no
+/// resistor each names its own pins alone.
+#[test]
+fn a_resistor_in_the_leg_two_leds_share_limits_both() {
+    let scene = r#"{
+  "format": 1,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "digit1": { "type": "led-5mm" },
+    "digit2": { "type": "led-5mm" },
+    "r_segment": { "type": "resistor-axial", "resistance": "220" },
+    "row1": { "type": "led-5mm" },
+    "row2": { "type": "led-5mm" },
+    "r_common": { "type": "resistor-axial", "resistance": "220" },
+    "bare1": { "type": "led-5mm" },
+    "bare2": { "type": "led-5mm" },
+    "d1": { "type": "diode-1n4007" },
+    "behind": { "type": "led-5mm" },
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["nano.D2", "r_segment.a"],
+    ["r_segment.b", "digit1.anode"],
+    ["r_segment.b", "digit2.anode"],
+    ["digit1.cathode", "nano.D3"],
+    ["digit2.cathode", "nano.D4"],
+    ["nano.D5", "row1.anode"],
+    ["nano.D6", "row2.anode"],
+    ["row1.cathode", "r_common.a"],
+    ["row2.cathode", "r_common.a"],
+    ["r_common.b", "nano.GND"],
+    ["nano.D7", "bare1.anode"],
+    ["nano.D8", "bare2.anode"],
+    ["bare1.cathode", "nano.D9"],
+    ["bare2.cathode", "nano.D9"],
+    ["nano.5V", "d1.anode"],
+    ["d1.cathode", "behind.anode"],
+    ["behind.cathode", "nano.GND"],
+  ],
+}
+"#;
+    let dir = project(scene);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let bare = ["\"bare1\":", "\"bare2\":", "\"behind\":"].map(|led| line_of(scene, led));
+    assert_eq!(
+        lines_warned(&run, "scene.led_no_resistor"),
+        bare,
+        "{}",
+        run.stdout
+    );
+    for (led, pin) in [("bare1", "D7"), ("bare2", "D8")] {
+        assert!(
+            run.stdout.contains(&format!(
+                "through `{led}`: it joins `nano.{pin}` and `nano.D9` with no resistor in series"
+            )),
+            "{}",
+            run.stdout
+        );
+    }
 }
 
 #[test]
@@ -1173,7 +1248,7 @@ fn a_resistor_beside_an_led_limits_nothing_and_one_in_series_on_either_side_does
 }
 "#;
     let dir = project(scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.led_no_resistor"),
@@ -1228,7 +1303,7 @@ fn a_diode_back_to_the_supply_does_not_hide_a_resistor_in_series_with_the_led() 
 }
 "#;
     let dir = project(scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.led_no_resistor"),
@@ -1244,15 +1319,9 @@ fn a_diode_back_to_the_supply_does_not_hide_a_resistor_in_series_with_the_led() 
 #[test]
 fn a_relay_contact_into_an_led_warns_without_a_series_resistor() {
     let repo = common::repo();
-    let shipped = orbe(&repo, &["lint", "blocks/nano-relay-led/scene.jsonc"]);
+    let shipped = orbe(&repo, &["check", "blocks/nano-relay-led/scene.jsonc"]);
     assert_eq!(shipped.code, 0, "{}{}", shipped.stdout, shipped.stderr);
-    assert!(
-        shipped
-            .stdout
-            .ends_with("blocks/nano-relay-led/scene.jsonc: no warnings\n"),
-        "{}",
-        shipped.stdout
-    );
+    assert!(!shipped.stdout.contains("warning["), "{}", shipped.stdout);
 
     let scene = fs::read_to_string(repo.join("blocks/nano-relay-led/scene.jsonc")).unwrap();
     let dropped = scene
@@ -1268,7 +1337,7 @@ fn a_relay_contact_into_an_led_warns_without_a_series_resistor() {
         "{dropped}"
     );
     let dir = project(&dropped);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.led_no_resistor"),
@@ -1310,7 +1379,7 @@ fn a_relay_contact_into_an_led_warns_without_a_series_resistor() {
 "#
         );
         let dir = project(&bare);
-        let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        let run = orbe(dir.path(), &["check", "scene.jsonc"]);
         assert_eq!(
             run.code, 0,
             "{supply}->{load}: {}{}",
@@ -1362,13 +1431,9 @@ fn an_led_on_the_other_relay_contact_from_the_supply_stays_quiet() {
 }
 "#;
     let dir = project(scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stdout.ends_with("scene.jsonc: no warnings\n"),
-        "{}",
-        run.stdout
-    );
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
 }
 
 /// Twenty-four relays with their contacts tied to limited LEDs lint in polynomial time,
@@ -1413,14 +1478,10 @@ fn lint_stays_fast_with_twenty_four_relays() {
     );
     let dir = project(&scene);
     let start = std::time::Instant::now();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     let elapsed = start.elapsed();
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stdout.ends_with("scene.jsonc: no warnings\n"),
-        "{}",
-        run.stdout
-    );
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
     assert!(
         elapsed < std::time::Duration::from_secs(2),
         "24 relays took {elapsed:?}"
@@ -1455,7 +1516,7 @@ fn two_pins_of_a_part_in_one_breadboard_strip_warn_shorted() {
 "#
         );
         let dir = project(&scene);
-        let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        let run = orbe(dir.path(), &["check", "scene.jsonc"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         let codes: Vec<String> = warned(&run.stdout).into_iter().map(|(_, c)| c).collect();
         let want: &[&str] = if shorted {
@@ -1518,7 +1579,7 @@ fn a_wire_or_lead_in_a_covered_breadboard_hole_warns() {
 
     let covered = scene_with("bb.b21", "", "");
     let dir = project(&covered);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.covered_hole"),
@@ -1543,13 +1604,9 @@ fn a_wire_or_lead_in_a_covered_breadboard_hole_warns() {
 
     let clear = scene_with("bb.e21", "", "");
     let dir = project(&clear);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stdout.ends_with("scene.jsonc: no warnings\n"),
-        "{}",
-        run.stdout
-    );
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
 
     // A seated part whose lead sits in a hole covered by the DHT22's body warns too.
     let under_lead = scene_with(
@@ -1560,7 +1617,7 @@ fn a_wire_or_lead_in_a_covered_breadboard_hole_warns() {
     "r2": { "on": { "a": "bb.d23" } }"#,
     );
     let dir = project(&under_lead);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.covered_hole"),
@@ -1575,12 +1632,47 @@ fn a_wire_or_lead_in_a_covered_breadboard_hole_warns() {
         "{}",
         run.stdout
     );
-    assert!(
-        run.stdout
-            .contains("hint: move `r2` or `dht` so `dht` does not cover `bb.d23`"),
-        "{}",
-        run.stdout
-    );
+    let hint = "hint: move `r2` so `r2.a` sits in `bb.e23`, a clear hole in the same strip, or move `dht` so it does not cover `bb.d23`";
+    assert!(run.stdout.contains(hint), "{}", run.stdout);
+}
+
+/// Two resistors in one row lie over each other's legs. The hint names the nearest hole each may
+/// move to, and with one of them there nothing warns.
+#[test]
+fn a_covered_leg_is_told_of_a_clear_hole() {
+    let scene = |hole: &str, other: &str| {
+        format!(
+            r#"{{
+  "format": 4,
+  "parts": {{
+    "bb": {{ "type": "breadboard-400" }},
+    "bat": {{ "type": "battery-9v" }},
+    "r1": {{ "type": "resistor-axial", "resistance": "330" }},
+    "r2": {{ "type": "resistor-axial", "resistance": "10k" }}
+  }},
+  "layout": {{
+    "bb": {{ "at": [0, 0, 0] }},
+    "bat": {{ "at": [-100, 0, 0] }},
+    "r1": {{ "on": {{ "a": "{hole}" }} }},
+    "r2": {{ "on": {{ "a": "bb.f20" }} }}
+  }},
+  "ground": "bat.neg",
+  "wires": [
+    ["bat.pos", "bb.j22"], ["bat.neg", "bb.j26"], ["bat.pos", "bb.{other}20"], ["bat.neg", "bb.{other}24"]
+  ]
+}}
+"#
+        )
+    };
+    let hint = |hole: &str, other: &str| {
+        let dir = project(&scene(hole, other));
+        orbe(dir.path(), &["check", "scene.jsonc"]).stdout
+    };
+    let text = hint("bb.f22", "j");
+    let to = "hint: move `r1` so `r1.a` sits in `bb.g22`, a clear hole in the same strip, or move `r2` so it does not cover `bb.f22`";
+    assert!(text.contains(to), "{text}");
+    let text = hint("bb.g22", "j");
+    assert!(!text.contains("warning["), "{text}");
 }
 
 /// A DevKitC-1 placed with `at: [-80, 0, 0]` sits half inside an 830-tie breadboard at the
@@ -1632,7 +1724,7 @@ fn overlapping_placed_parts_warn_until_moved_apart() {
 
     let bad = devkit(-80);
     fs::write(dir.path().join("scene.jsonc"), &bad).unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.overlap"),
@@ -1655,13 +1747,9 @@ fn overlapping_placed_parts_warn_until_moved_apart() {
     );
 
     fs::write(dir.path().join("scene.jsonc"), devkit(-100)).unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stdout.ends_with("scene.jsonc: no warnings\n"),
-        "{}",
-        run.stdout
-    );
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
 
     // Two parts placed with `at` overlapping each other warn; touching edges within tolerance do not.
     let two_at = |x2: f64| {
@@ -1694,7 +1782,7 @@ fn overlapping_placed_parts_warn_until_moved_apart() {
 
     let colliding = two_at(43.0);
     fs::write(dir.path().join("scene.jsonc"), &colliding).unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         lines_warned(&run, "scene.overlap"),
@@ -1711,13 +1799,9 @@ fn overlapping_placed_parts_warn_until_moved_apart() {
 
     // Touching edges (6 mm wide switches 6 mm apart) stay clean.
     fs::write(dir.path().join("scene.jsonc"), two_at(46.0)).unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stdout.ends_with("scene.jsonc: no warnings\n"),
-        "{}",
-        run.stdout
-    );
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
 }
 
 /// Tight valid placements stay clean: an LED next to its resistor, adjacent-row resistors, an IC
@@ -1769,19 +1853,15 @@ fn tight_valid_placements_and_good_fixtures_stay_clean() {
 }
 "#;
     let dir = project(tight);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stdout.ends_with("scene.jsonc: no warnings\n"),
-        "{}",
-        run.stdout
-    );
+    assert!(!run.stdout.contains("warning["), "{}", run.stdout);
 
     // Every good fixture that lays out parts on a breadboard stays clean.
     let fixture = common::overlaid(
         &common::repo().join("packages/scene/tests/good/ldr_and_trimmer_on_a_breadboard"),
     );
-    let run = orbe(fixture.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(fixture.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         !run.stdout.contains("scene.covered_hole") && !run.stdout.contains("scene.overlap"),
@@ -1790,7 +1870,7 @@ fn tight_valid_placements_and_good_fixtures_stay_clean() {
     );
 }
 
-/// The unconnected warnings `orbe lint` prints, one message each.
+/// The unconnected warnings `orbe check` prints, one message each.
 fn unconnected_messages(run: &Run) -> Vec<String> {
     run.stdout
         .lines()
@@ -1809,7 +1889,7 @@ fn a_lead_alone_in_a_breadboard_strip_warns_unconnected() {
         r#"{ "format": 4, "parts": { "bb": { "type": "breadboard-400" }, "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" }, "r1": { "type": "resistor-axial", "resistance": "10k" }, "r2": { "type": "resistor-axial", "resistance": "10k" } }, "nets": { "GND": "nano.GND" }, "layout": { "bb": { "at": [0, 0, 0] }, "nano": { "on": { "D13": "bb.d1" } }, "usb": { "mate": "nano.usb" }, "r1": { "on": { "a": "bb.a1" }, "rotate": [0, 0, -90] }, "r2": { "on": { "a": "bb.a20" } } } }
 "#,
     );
-    let run = orbe(alone.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(alone.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         unconnected_messages(&run),
@@ -1822,7 +1902,7 @@ fn a_lead_alone_in_a_breadboard_strip_warns_unconnected() {
         r#"{ "format": 4, "parts": { "bb": { "type": "breadboard-400" }, "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" }, "r2": { "type": "resistor-axial", "resistance": "10k" }, "r3": { "type": "resistor-axial", "resistance": "10k" } }, "nets": { "GND": "nano.GND" }, "wires": [["nano.D13", "bb.e20"], ["nano.GND", "bb.e28"]], "layout": { "bb": { "at": [0, 0, 0] }, "nano": { "on": { "D13": "bb.d1" } }, "usb": { "mate": "nano.usb" }, "r2": { "on": { "a": "bb.a20" } }, "r3": { "on": { "a": "bb.b24" } } } }
 "#,
     );
-    let run = orbe(shared.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(shared.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(unconnected_messages(&run).is_empty(), "{}", run.stdout);
 }
@@ -1859,7 +1939,7 @@ fn a_chip_with_no_power_wire_warns_unconnected() {
         (shift(r#", ["u.GND", "nano.GND"]"#), vec![]),
     ] {
         let dir = project(&scene);
-        let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        let run = orbe(dir.path(), &["check", "scene.jsonc"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         let mut found = unconnected_messages(&run);
         found.retain(|message| message != "nothing is wired to `hdr`");
@@ -1867,7 +1947,7 @@ fn a_chip_with_no_power_wire_warns_unconnected() {
     }
 }
 
-/// Two boards with no firmware built yet share one hint, so `lint` prints it once, after the
+/// Two boards with no firmware built yet share one hint, so `check` prints it once, after the
 /// last error that gives it.
 #[test]
 fn lint_prints_a_hint_two_missing_firmwares_share_once() {
@@ -1876,7 +1956,7 @@ fn lint_prints_a_hint_two_missing_firmwares_share_once() {
 "#,
     );
     fs::remove_file(dir.path().join("build/button.ino.hex")).unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         run.stdout.matches("error[firmware_missing]").count(),
@@ -1894,9 +1974,9 @@ fn lint_prints_a_hint_two_missing_firmwares_share_once() {
     );
 }
 
-/// With the firmware not built yet, `lint` still reads the wiring: it prints the missing file
+/// With the firmware not built yet, `check` still reads the wiring. It prints the missing file
 /// with the skill that builds the board, warns of a lead alone in a strip, and says which rules
-/// wait for the chip. `nets` prints the nets after the same error. Both exit as `check` does.
+/// wait for the chip. `--nets` prints the nets after the same error. Both exit 1.
 #[test]
 fn lint_and_nets_read_the_wiring_while_the_firmware_is_missing() {
     let dir = project(
@@ -1904,7 +1984,7 @@ fn lint_and_nets_read_the_wiring_while_the_firmware_is_missing() {
 "#,
     );
     fs::remove_file(dir.path().join("build/button.ino.hex")).unwrap();
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.contains(
@@ -1926,7 +2006,7 @@ fn lint_and_nets_read_the_wiring_while_the_firmware_is_missing() {
         "{}",
         run.stdout
     );
-    let linted = orbe(dir.path(), &["lint", "scene.jsonc", "--json"]);
+    let linted = orbe(dir.path(), &["check", "scene.jsonc", "--json"]);
     assert_eq!(linted.code, 1, "{}{}", linted.stdout, linted.stderr);
     let envelope = json(&linted);
     assert_eq!(envelope["error"]["code"], "firmware_missing", "{envelope}");
@@ -1936,7 +2016,7 @@ fn lint_and_nets_read_the_wiring_while_the_firmware_is_missing() {
         serde_json::json!(["net.floating", "scene.led_no_resistor", "scene.no_supply"])
     );
 
-    let nets = orbe(dir.path(), &["nets", "scene.jsonc"]);
+    let nets = orbe(dir.path(), &["check", "--nets", "scene.jsonc"]);
     assert_eq!(nets.code, 1, "{}{}", nets.stdout, nets.stderr);
     assert!(
         nets.stdout.contains("error[firmware_missing]"),
@@ -1965,7 +2045,7 @@ fn glb(json: &str) -> Vec<u8> {
 }
 
 /// A part of the project's own whose files do not agree reads, and then draws nothing, joins no
-/// hole or names a source nobody can open. `orbe lint` says which file and which lead.
+/// hole or names a source nobody can open. `orbe check` says which file and which lead.
 #[test]
 fn a_part_whose_files_do_not_agree_is_named() {
     let dir = common::project("nano-button");
@@ -1993,7 +2073,7 @@ fn a_part_whose_files_do_not_agree_is_named() {
         put("mine.anchors.json", anchors.map(str::as_bytes));
     };
     let said = || -> Vec<String> {
-        let run = orbe(dir.path(), &["lint"]);
+        let run = orbe(dir.path(), &["check"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         (run.stdout.lines())
             .filter_map(|line| {
@@ -2103,7 +2183,7 @@ fn a_modules_own_model_is_checked_when_it_is_there() {
     let text = fs::read_to_string(&scene).unwrap();
     fs::write(&scene, text.replace("\"led-5mm\"", "\"./mod\"")).unwrap();
     let said = || -> Vec<String> {
-        let run = orbe(dir.path(), &["lint"]);
+        let run = orbe(dir.path(), &["check"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         (run.stdout.lines())
             .filter_map(|line| Some(line.split_once("warning[scene.part_file]: ")?.1.to_string()))
@@ -2147,7 +2227,7 @@ fn warnings_with(wires: &str) -> Vec<String> {
 /// Each warning of `scene` with its hint.
 fn warnings_in(scene: &str) -> Vec<String> {
     let dir = project(scene);
-    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let run = orbe(dir.path(), &["check", "scene.jsonc"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     (run.stdout.split("scene.jsonc:").skip(1))
         .filter_map(|found| Some(found.split_once("warning[")?.1))
@@ -2209,7 +2289,7 @@ fn a_wire_under_the_edge_of_a_board_warns_as_one_further_in_does() {
         scene.replace(r#""wires": ["#, wires),
     )
     .unwrap();
-    let run = orbe(&block, &["lint", "scene.jsonc"]);
+    let run = orbe(&block, &["check", "scene.jsonc"]);
     let covered: Vec<&str> = (run.stdout.split("wire end `").skip(1))
         .map(|found| found.split('`').next().unwrap())
         .collect();

@@ -4,10 +4,12 @@
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsLeft, ChevronsRight, Ellipsis, House, Minus, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { BackgroundChoice } from "./background-choice";
 import type { CameraMode } from "./camera-frame";
 import type { CameraPad } from "./camera-rig";
 import { Badge } from "./cards";
 import { type CardId, CARDS, type Desk, type DeskAction, pressed } from "./desk";
+import { type Full, FullButton } from "./full";
 import { useRepeat } from "./hooks";
 import { menuPlace, type Size } from "./overlay";
 import { PANEL } from "./play-bar";
@@ -77,6 +79,8 @@ export interface ViewProps {
   readonly printed: boolean;
   readonly seeThrough: boolean;
   readonly setSeeThrough: (on: boolean) => void;
+  /** Full screen, on a touch screen, or null for no button. */
+  readonly full: Full | null;
 }
 
 const SEGMENT = "grid min-h-7 place-items-center rounded-full px-2.5 text-orbe-muted hover:text-orbe-fg data-[checked]:bg-orbe-lift data-[checked]:text-orbe-fg";
@@ -164,14 +168,15 @@ export function MoreMenu({
       window.removeEventListener("keydown", onKey, { capture: true });
     };
   }, [open]);
-  const { mode, setMode, pad, desk, dispatch, printed, seeThrough, setSeeThrough } = view;
+  const { mode, setMode, pad, desk, dispatch, printed, seeThrough, setSeeThrough, full } = view;
   const then = (act: () => void) => () => {
     act();
     close();
   };
   const key = (name: string) => !touch && name;
   return (
-    <div className="ml-auto shrink-0" ref={box}>
+    <div className="ml-auto flex shrink-0" ref={box}>
+      {full === null ? null : <FullButton className={TOOL} full={full} />}
       <button aria-expanded={open} aria-label="More" className={TOOL} data-testid="more" onClick={() => setOpen((was) => !was)} ref={button} title="More" type="button">
         <Ellipsis aria-hidden="true" className="size-5" />
       </button>
@@ -193,6 +198,7 @@ export function MoreMenu({
           <Row act={then(() => dispatch({ type: "pad", open: !desk.pad }))} label="Camera buttons" on={desk.pad} testid="pad" />
           {printed ? <Row act={then(() => setSeeThrough(!seeThrough))} label="See through the case" on={seeThrough} testid="see-through" /> : null}
           {live ? <Row act={then(() => dispatch({ type: "sceneOnly", on: !desk.sceneOnly }))} hint={key("H")} label="Only the circuit" on={desk.sceneOnly} testid="scene-only" /> : null}
+          <BackgroundChoice />
         </div>
       ) : null}
     </div>

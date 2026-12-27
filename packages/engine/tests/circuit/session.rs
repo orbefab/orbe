@@ -1,6 +1,6 @@
 use orbe_model::Time;
 
-use orbe_engine::netlist::{self, Analysis, Model, Netlist};
+use orbe_engine::netlist::{self, Analysis, Netlist};
 
 use crate::common;
 
@@ -355,23 +355,6 @@ fn first_edges(netlist: &Netlist, stop: u64, n: usize) -> Vec<u64> {
             }
         }
     }
-    if !edges.is_empty() {
-        return edges;
-    }
-    for (_, part) in netlist.parts() {
-        let Model::Switch(switch) = &part.model else {
-            continue;
-        };
-        for event in switch.schedule.events() {
-            let at = event.at.as_ps();
-            if at > 0 && at < stop {
-                edges.push(at);
-            }
-        }
-    }
-    edges.sort_unstable();
-    edges.dedup();
-    edges.truncate(n);
     assert!(!edges.is_empty(), "no edge before {stop}");
     edges
 }

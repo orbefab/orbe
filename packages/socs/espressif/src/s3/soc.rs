@@ -1557,13 +1557,18 @@ impl Soc {
     /// the last poll found, so it moves no line either. `esp_timer_get_time`, under Arduino's
     /// `millis()` and `micros()`, reads `UNIT0_OP` and the value registers on every call. A load
     /// of a SHA or SPI1 register reads what the block keeps and changes nothing. PBKDF2 reads
-    /// `SHA_H_MEM` after each block, and the flash driver polls SPI1 through each write.
+    /// `SHA_H_MEM` after each block, and the flash driver polls SPI1 through each write. A load of
+    /// the random number register shifts only its own generator, and one of SENS reads what the
+    /// ADC and the temperature sensor hold. `random()` waits on the first and `analogRead` on a
+    /// done bit in the second.
     pub(crate) fn load_moves_lines(addr: u32) -> bool {
         let word = addr & !3;
         let base = word & !(BLOCK - 1);
         let status = uart::BASES.iter().any(|&base| word == base + uart::STATUS);
         !status
             && word != USB_SERIAL_JTAG + usb::EP1_CONF
+            && word != rng::WDEV_RND_REG
+            && !(base == RTC_CNTL && word >= RTC_CNTL + sar::SENS)
             && !matches!(base, SYSTIMER | SHA | SPI1)
             && Self::access_moves_lines(addr)
     }
@@ -1894,7 +1899,7 @@ impl Soc {
             .or_else(|| (base == SENSITIVE).then_some(0))
     }
 
-    fn write_kept(&mut self, now: Tick, addr: u32, value: u32) -> bool {
+    pub(crate) fn write_kept(&mut self, now: Tick, addr: u32, value: u32) -> bool {
         if let Some(radio) = &mut self.radio {
             let sram = &self.sram;
             let byte = |at| Self::sram_offset(at, false).map(|k| sram.read(k, Width::Byte) as u8);
@@ -2160,8 +2165,8 @@ impl Soc {
                 self.sha.settle(now);
                 self.rsa.settle(now);
                 self.usb.poll(now);
-                let i2c0 = self.i2c[0].runs();
-                let i2c1 = self.i2c[1].runs();
+                let i2c0 = self.i2c[0].runs() && !self.i2c[0].pulses();
+                let i2c1 = self.i2c[1].runs() && !self.i2c[1].pulses();
                 let rmt_sends = self.rmt.sending(now);
                 let sending0 = self.spi[0].busy(now);
                 let sending1 = self.spi[1].busy(now);
@@ -2275,18 +2280,18 @@ impl Soc {
                         "reset_while_running",
                     ),
                     (
-                        i2c0 && held.contains(&Block::I2c0),
+                        held.contains(&Block::I2c0) && self.i2c[0].target_moves(now),
                         "I2C0",
-                        "reset_while_sending",
+                        "records_reset",
+                    ),
+                    (
+                        held.contains(&Block::I2c1) && self.i2c[1].target_moves(now),
+                        "I2C1",
+                        "records_reset",
                     ),
                     (
                         i2c0 && !gates.clocked(Block::I2c0),
                         "I2C0",
-                        "reset_while_sending",
-                    ),
-                    (
-                        i2c1 && held.contains(&Block::I2c1),
-                        "I2C1",
                         "reset_while_sending",
                     ),
                     (
@@ -2327,6 +2332,11 @@ impl Soc {
                     return true;
                 }
                 self.gates = gates;
+                for (port, block) in [Block::I2c0, Block::I2c1].into_iter().enumerate() {
+                    if !self.gates.clocked(block) {
+                        self.i2c[port].freeze_pulses();
+                    }
+                }
                 for block in held {
                     self.reset(now, block);
                 }
@@ -2500,6 +2510,9 @@ impl Soc {
             }
             _ => false,
         };
+        if matches!(base, GPIO | IO_MUX) {
+            self.check_i2c_pads();
+        }
         let raw_value = value;
         let value = if base == EXTMEM {
             extmem::written(offset, value)
@@ -2531,61 +2544,117 @@ impl Soc {
         kept
     }
 
-    /// The interrupt sources' levels at `now`.
+    /// The interrupt sources' levels at `now`. The GPIO matrix, I2C, GDMA, the watchdogs and the
+    /// cores' own sources read what they hold, and the rest come from [`Self::settle`].
     fn sources(&mut self, now: Tick) -> u128 {
-        self.systimer.settle(now);
-        let spi = [self.spi[0].line(now), self.spi[1].line(now)];
-        let gpio = self.gpio.pending() != 0;
-        let lines = self.watchdogs.lines();
-        let timers = self.watchdogs.timer_lines(now);
-        let rmt = self.rmt.line(now);
+        let settled = self.settle(now);
+        settled
+            | self.gdma.interrupt_sources()
+            | self.matrix.sources(
+                self.watchdogs.lines(),
+                self.gpio.pending() != 0,
+                [self.i2c[0].line(), self.i2c[1].line()],
+            )
+    }
+
+    /// Settles each peripheral of [`Peripheral`] at `now` and returns the sources they hold high.
+    /// [`Events`] keeps each one's until it is due or an access can move it, since a settle
+    /// before then changes nothing.
+    #[inline]
+    fn settle(&mut self, now: Tick) -> u128 {
+        #[cfg(debug_assertions)]
+        self.check_settled(now);
+        match self.events.lines(now) {
+            Some(lines) => lines,
+            None => self.settle_moved(now),
+        }
+    }
+
+    fn settle_moved(&mut self, now: Tick) -> u128 {
+        for peripheral in Peripheral::ALL {
+            if self.events.settled(peripheral, now).is_none() {
+                let (lines, due) = self.settle_one(peripheral, now);
+                self.events.keep_lines(peripheral, lines, due);
+            }
+        }
+        self.events.keep_all_lines()
+    }
+
+    /// Settles every peripheral whose lines [`Events`] keeps at `now`, which must change none.
+    #[cfg(debug_assertions)]
+    fn check_settled(&mut self, now: Tick) {
+        for peripheral in Peripheral::ALL {
+            if let Some(kept) = self.events.settled(peripheral, now) {
+                let settled = self.settle_one(peripheral, now);
+                assert_eq!(kept, settled, "the kept lines of {peripheral:?} at {now:?}");
+            }
+        }
+    }
+
+    /// Settles `peripheral` at `now`. Returns the sources it holds high, and the first tick after
+    /// `now` at which another settle can change it.
+    fn settle_one(&mut self, peripheral: Peripheral, now: Tick) -> (u128, Option<Tick>) {
         let apb = self.clock.source.apb();
-        self.uart.settle(now, &self.gpio, apb);
-        self.pcnt.settle(now);
-        self.settle_aes(now);
-        self.sha.settle(now);
-        self.rsa.settle(now);
-        let mut sources = self.matrix.sources(
-            self.systimer.lines(),
-            spi,
-            lines,
-            gpio,
-            [self.i2c[0].line(), self.i2c[1].line()],
-            rmt,
-        ) | Matrix::timer_levels(timers)
-            | self.gdma.interrupt_sources();
-        if self.usb.poll(now) {
-            sources |= 1 << usb::SOURCE;
-        }
-        if self.ledc.line(now, apb) {
-            sources |= 1 << ledc::SOURCE;
-        }
-        if self.pcnt.line() {
-            sources |= 1 << pcnt::SOURCE;
-        }
-        if self.rsa.line() {
-            sources |= 1 << rsa::SOURCE;
-        }
-        if self.aes.line() {
-            sources |= 1 << aes::SOURCE;
-        }
-        if self.sha.line() {
-            sources |= 1 << sha::SOURCE;
-        }
-        for index in 0..3 {
-            if self.uart.line(index) {
-                sources |= 1 << uart::SOURCES[index];
+        let source = |high: bool, source: u32| u128::from(high) << source;
+        match peripheral {
+            Peripheral::Systimer => {
+                self.systimer.settle(now);
+                let lines = u128::from(self.systimer.lines()) << matrix::SYSTIMER_TARGET0;
+                (lines, self.systimer.next_event(now))
             }
-        }
-        if let Some(radio) = self.radio.as_mut() {
-            if radio.line(now) {
-                sources |= 1 << wifi::SOURCE;
+            Peripheral::Timers => {
+                let lines = Matrix::timer_levels(self.watchdogs.timer_lines(now));
+                (lines, self.watchdogs.next_alarm(now))
             }
-            if radio.pwr_line(now) {
-                sources |= 1 << wifi::PWR_SOURCE;
+            Peripheral::Spi => {
+                let [two, three] = &mut self.spi;
+                let lines =
+                    source(two.line(now), matrix::SPI[0]) | source(three.line(now), matrix::SPI[1]);
+                (
+                    lines,
+                    [two.done(), three.done()].into_iter().flatten().min(),
+                )
             }
+            Peripheral::Usb => (source(self.usb.poll(now), usb::SOURCE), self.usb.latches()),
+            Peripheral::Rmt => {
+                let lines = source(self.rmt.line(now), matrix::RMT);
+                (lines, self.rmt.moves())
+            }
+            Peripheral::Uart => {
+                // A settle that ends a frame can move the wire, which the next one senses.
+                let moves = self.uart.upcoming().filter(|&at| at <= now);
+                self.uart.settle(now, &self.gpio, apb);
+                let lines = (0..3)
+                    .map(|index| source(self.uart.line(index), uart::SOURCES[index]))
+                    .fold(0, |lines, line| lines | line);
+                (lines, moves.or_else(|| self.uart.upcoming()))
+            }
+            Peripheral::Ledc => {
+                let lines = source(self.ledc.line(now, apb), ledc::SOURCE);
+                (lines, self.ledc.next_int_event(now, apb))
+            }
+            Peripheral::Pcnt => {
+                self.pcnt.settle(now);
+                (source(self.pcnt.line(), pcnt::SOURCE), self.pcnt.commits())
+            }
+            Peripheral::Aes => {
+                self.settle_aes(now);
+                (source(self.aes.line(), aes::SOURCE), self.aes.next_event())
+            }
+            Peripheral::Sha => {
+                self.sha.settle(now);
+                (source(self.sha.line(), sha::SOURCE), self.sha.done())
+            }
+            Peripheral::Rsa => {
+                self.rsa.settle(now);
+                (source(self.rsa.line(), rsa::SOURCE), self.rsa.moves())
+            }
+            Peripheral::Radio => self.radio.as_mut().map_or((0, None), |radio| {
+                let lines = source(radio.line(now), wifi::SOURCE)
+                    | source(radio.pwr_line(now), wifi::PWR_SOURCE);
+                (lines, radio.due())
+            }),
         }
-        sources
     }
 
     /// Runs the CPU from the clock the SYSTEM registers now pick, from core cycle `at` on, which
@@ -2711,8 +2780,8 @@ impl Soc {
             Block::Sha => self.sha = Sha::new(),
             Block::Aes => self.aes = Aes::new(),
             Block::Rsa => self.rsa = Rsa::new(),
-            Block::I2c0 => self.reset_i2c(0),
-            Block::I2c1 => self.reset_i2c(1),
+            Block::I2c0 => self.reset_i2c(now, 0),
+            Block::I2c1 => self.reset_i2c(now, 1),
             Block::Rmt => {
                 self.rmt = Rmt::new();
                 self.idle_rmt();
@@ -2737,9 +2806,31 @@ impl Soc {
         }
     }
 
-    fn reset_i2c(&mut self, port: usize) {
-        self.i2c[port] = I2c::new(port);
+    fn reset_i2c(&mut self, now: Tick, port: usize) {
+        self.i2c[port].reset(now, port);
         self.idle_i2c(port);
+        // A record the release sent ends here, so the core stops.
+        self.started |= self.i2c[port].unreported_end().is_some();
+    }
+
+    /// Ends the run where a store takes the pads of a bus of records from their I2C port while a
+    /// target holds SDA low, or drives one low by hand while a target is inside a transfer. They
+    /// are plain pads then, which neither show what the target does nor reach it.
+    fn check_i2c_pads(&mut self) {
+        for port in 0..2 {
+            let Some((pads, sda_low)) = self.i2c[port].target_inside() else {
+                continue;
+            };
+            let (scl, sda) = self.i2c[port].signals();
+            let left = pads.into_iter().zip([scl, sda]).any(|(pad, signal)| {
+                self.gpio.routed(signal) != Some(pad)
+                    && (sda_low || self.gpio.drive(usize::from(pad)) == PadDrive::Low)
+            });
+            if left {
+                let refused = Refused::Register(i2c::NAMES[port], "records_pins");
+                self.ending = Some(Ending::Refused(refused));
+            }
+        }
     }
 
     fn reset_uart(&mut self, index: usize) {
@@ -3579,48 +3670,49 @@ impl Soc {
     /// [`Events`] while it holds there, and from the peripheral when not.
     fn next_event(&mut self, cycle: Cycle) -> Option<Cycle> {
         let now = self.stamp(cycle);
-        self.rmt.settle(now);
-        let apb = self.clock.source.apb();
-        self.uart.settle(now, &self.gpio, apb);
-        self.pcnt.settle(now);
-        self.settle_aes(now);
-        self.sha.settle(now);
-        self.rsa.settle(now);
-        let mut next: Option<Tick> = None;
+        self.settle(now);
+        #[cfg(debug_assertions)]
         for peripheral in Peripheral::ALL {
-            let at = self.events.kept(peripheral, now).unwrap_or_else(|| {
-                let at = self.ask(peripheral, now);
-                self.events.keep(peripheral, at);
-                at
-            });
-            #[cfg(debug_assertions)]
-            {
-                let asked = match peripheral {
-                    Peripheral::Timers => self.watchdogs.clone().next_alarm(now),
-                    _ => self.ask(peripheral, now),
-                };
-                assert_eq!(at, asked, "the kept event of {peripheral:?} at {now:?}");
+            if let Some(kept) = self.events.kept(peripheral, now) {
+                let asked = self.ask(peripheral, now);
+                assert_eq!(kept, asked, "the kept event of {peripheral:?} at {now:?}");
             }
-            next = next.into_iter().chain(at).min();
         }
+        let next = match self.events.next(now) {
+            Some(next) => next,
+            None => self.ask_moved(now),
+        };
         Some(self.clock.cycle_after(next?))
     }
 
-    /// The first tick after `now` at which `peripheral` can move a line.
+    fn ask_moved(&mut self, now: Tick) -> Option<Tick> {
+        for peripheral in Peripheral::ALL {
+            if self.events.kept(peripheral, now).is_none() {
+                let at = self.ask(peripheral, now);
+                self.events.keep(peripheral, at);
+            }
+        }
+        self.events.keep_next()
+    }
+
+    /// The first tick after `now` at which `peripheral`, settled at `now`, can move a line.
     fn ask(&mut self, peripheral: Peripheral, now: Tick) -> Option<Tick> {
         match peripheral {
-            Peripheral::Systimer => self.systimer.next_event(now),
-            Peripheral::Timers => self.watchdogs.next_alarm(now),
+            // Their event is the tick they are due, enabled or not.
+            Peripheral::Systimer | Peripheral::Timers | Peripheral::Ledc | Peripheral::Aes => {
+                self.events.due(peripheral)
+            }
             Peripheral::Spi => [self.spi[0].next_event(), self.spi[1].next_event()]
                 .into_iter()
                 .flatten()
                 .min(),
             Peripheral::Usb => self.usb.next_event(now),
             Peripheral::Rmt => self.rmt.next_event(),
-            Peripheral::Uart => self.uart.next_event(now),
-            Peripheral::Ledc => self.ledc.next_int_event(now, self.clock.source.apb()),
+            Peripheral::Uart => match self.events.due(peripheral) {
+                Some(due) if due <= now => self.uart.next_event(now),
+                due => due,
+            },
             Peripheral::Pcnt => self.pcnt.next_event(now),
-            Peripheral::Aes => self.aes.next_event(),
             Peripheral::Sha => self.sha.next_event(),
             Peripheral::Rsa => self.rsa.next_event(),
             Peripheral::Radio => self.radio.as_mut().and_then(|radio| radio.next_event(now)),

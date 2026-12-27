@@ -1,4 +1,4 @@
-// Reads the registry `orbe registry build` wrote into what the pages render from, and draws each
+// Reads the registry `orbe-registry`'s tool wrote into what the pages render from, and draws each
 // part's scene with orbe-wasm's `partScene`. Runs in Node, at build time only.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +33,7 @@ export interface Catalog {
   readonly record: (name: string, version: string) => ItemRecord | undefined;
 }
 
-/** The catalog in a registry folder `orbe registry build` wrote. */
+/** The catalog in a registry folder `orbe-registry`'s tool wrote. */
 export function readCatalog(dir: string): Catalog {
   const read = (path: string) => JSON.parse(readFileSync(join(dir, path), "utf8")) as unknown;
   const index = read("index.json") as { format: number; name: string; items: readonly IndexRow[] };
@@ -102,14 +102,16 @@ export function siteData(
   sheets: Readonly<Record<string, Sheet>>,
   described: Readonly<Record<string, PartText>>,
   pictures: SiteData["pictures"] = { parts: [], blocks: [], rows: [], links: [] },
+  scenePictures: SiteData["scenePictures"] = {},
   speeds: SiteData["speeds"] = {},
+  packs: SiteData["packs"] = {},
 ): SiteData {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const texts: Record<string, string> = {};
   for (const { record } of catalog.blocks) {
     for (const file of record.files) if (isText(file.path)) texts[file.sha256] = decoder.decode(catalog.bytes(file.sha256));
   }
-  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, sheets, shown, described, cards: partCards(catalog), pictures, speeds, wireCounts: wireCounts(catalog) };
+  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, sheets, shown, described, cards: partCards(catalog), pictures, scenePictures, speeds, packs, wireCounts: wireCounts(catalog) };
 }
 
 /** How many wires each Block's scene lists, which are the ones a person puts in. */

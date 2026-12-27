@@ -1,0 +1,49 @@
+// A cupboard light on four AA cells. The Pro Mini straddles the center channel over columns 2 to
+// 13, its TXO to 9 row in row d and its RAW to 10 row in row h, with the programming header at
+// column 1. The pack feeds RAW and the motion sensor from the + rail beside row j. Each LED's
+// resistor starts at row b, and the first one stands in the D9 column itself.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "mini": { "type": "pro-mini-board", "firmware": "build/light.ino.hex" },
+    "bat": { "type": "battery-aa-4x" },
+    // A real module takes about a minute to warm up after power-up. This one takes 2 s, so the
+    // demo and its test start sooner. `orbe set @pir.motion true` is someone opening the door.
+    "pir": { "type": "hc-sr501", "warmup": "2s" },
+    "r1": { "type": "resistor-axial", "resistance": "100" },
+    "led1": { "type": "led-5mm-white" },
+    "r2": { "type": "resistor-axial", "resistance": "100" },
+    "led2": { "type": "led-5mm-white" },
+    "r3": { "type": "resistor-axial", "resistance": "100" },
+    "led3": { "type": "led-5mm-white" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "mini": { "on": { "D2": "bb.d6" } },
+    "bat": { "at": [109, 22.86, 0] }, // its lead faces the + and - rails beside row j
+    "pir": { "on": { "VCC": "bb.j22" }, "rotate": [0, 0, 180] }, // OUT in j21, GND in j20
+    "r1": { "on": { "a": "bb.b13" } }, // b in column 17
+    "led1": { "on": { "anode": "bb.d17" } }, // cathode in column 18
+    "r2": { "on": { "a": "bb.b19" } }, // b in column 23
+    "led2": { "on": { "anode": "bb.d23" } }, // cathode in column 24
+    "r3": { "on": { "a": "bb.b25" } }, // b in column 29
+    "led3": { "on": { "anode": "bb.d29" } }, // cathode in column 30
+  },
+  "nets": { "GND": "mini.GND" },
+  "wires": [
+    ["bat.pos", "bb.Y29", { "color": "#d12b2b" }], // the pack's 6 V to the + rail beside j
+    ["bat.neg", "bb.Z29", { "color": "#161616" }], // the pack's GND to the - rail beside j
+    ["bb.Y2", "bb.j2", { "color": "#d12b2b" }], // 6 V to RAW
+    ["bb.Z3", "bb.j3", { "color": "#161616" }], // GND
+    ["bb.Y14", "bb.f22", { "color": "#d12b2b" }], // 6 V to pir.VCC
+    ["bb.Z13", "bb.f20", { "color": "#161616" }], // pir.GND
+    ["bb.f21", "bb.j11", { "color": "#e0c224" }], // pir.OUT to 12
+    ["bb.a5", "bb.X5", { "color": "#161616" }], // GND to the - rail beside a
+    ["bb.a10", "bb.a19", { "color": "#2e8b57" }], // 6 to r2
+    ["bb.a9", "bb.a25", { "color": "#2b62d1" }], // 5 to r3
+    ["bb.a18", "bb.X19", { "color": "#161616" }], // led1.cathode to GND
+    ["bb.a24", "bb.X25", { "color": "#161616" }], // led2.cathode to GND
+    ["bb.a30", "bb.X29", { "color": "#161616" }], // led3.cathode to GND
+  ],
+}

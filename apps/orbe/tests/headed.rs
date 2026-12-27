@@ -1,4 +1,4 @@
-//! `orbe show`: the viewer page and the `/session` WebSocket a live session serves, with a
+//! The page `orbe open` names: the viewer page and the `/session` WebSocket a live session serves, with a
 //! hand-built page folder in `ORBE_VIEWER_DIR` and never a browser.
 
 #![cfg(target_os = "linux")]
@@ -29,17 +29,18 @@ fn page() -> TempDir {
     dir
 }
 
-/// `orbe show --no-browser` with `page` as the page folder.
-fn show(runtime: &Runtime, dir: &Path, page: &Path) -> Run {
+/// The page's URL, which ends `orbe get`, with `page` as the page folder.
+fn url(runtime: &Runtime, dir: &Path, page: &Path) -> String {
     let output = runtime
-        .command(dir, &["show", "--no-browser"])
+        .command(dir, &["get"])
         .env("ORBE_VIEWER_DIR", page)
         .output()
         .unwrap();
-    Run::new(output)
+    let run = Run::new(output).ok();
+    run.stdout.lines().next_back().unwrap().to_string()
 }
 
-/// The address, as `127.0.0.1:<port>`, and the token of a URL `show` printed.
+/// The address, as `127.0.0.1:<port>`, and the token of a URL `orbe get` printed.
 fn split(url: &str) -> (String, String) {
     let url = url.trim();
     let (base, token) = url.split_once("/#t=").expect("a URL with a token");
@@ -173,6 +174,9 @@ impl Viewer {
 /// `value` without its `session` field, which differs between two projects.
 fn unnamed(mut value: Value) -> Value {
     value.as_object_mut().unwrap().remove("session");
+    if let Some(data) = value["data"].as_object_mut() {
+        data.retain(|key, _| key != "url" && key != "viewers");
+    }
     value
 }
 
@@ -180,27 +184,12 @@ fn opened(runtime: &Runtime) -> (TempDir, TempDir, String) {
     let dir = project("open\n");
     let page = page();
     runtime.orbe(dir.path(), &["open"]).ok();
-    let url = show(runtime, dir.path(), page.path()).ok().stdout;
+    let url = url(runtime, dir.path(), page.path());
     (dir, page, url)
 }
 
 #[test]
-fn show_with_no_session_says_which_open_to_run() {
-    let dir = project("open\n");
-    let page = page();
-    let runtime = Runtime::new();
-    let run = show(&runtime, dir.path(), page.path());
-    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stderr.starts_with("error[no_session]"),
-        "{}",
-        run.stderr
-    );
-    assert!(runtime.daemons().is_empty());
-}
-
-#[test]
-fn open_headed_whose_show_fails_says_the_session_is_open() {
+fn open_headed_with_no_page_says_the_session_is_open() {
     let runtime = Runtime::new();
     let dir = project("open\n");
     let empty = tempfile::tempdir().unwrap();
@@ -214,7 +203,7 @@ fn open_headed_whose_show_fails_says_the_session_is_open() {
             .unwrap();
         Run::new(output)
     };
-    let hint = "build the page into that folder, or unset ORBE_VIEWER_DIR; the session stays open, so run `orbe show` to try again, or `orbe close` to end it";
+    let hint = "build the page into that folder, or unset ORBE_VIEWER_DIR; the session stays open, so run `orbe open --headed` to try again, or `orbe close` to end it";
 
     let text = headed(false);
     assert_eq!(text.code, 3, "{}{}", text.stdout, text.stderr);
@@ -244,8 +233,16 @@ fn open_headed_whose_show_fails_says_the_session_is_open() {
     assert_eq!(envelope["error"]["code"], "io_error");
     assert_eq!(envelope["error"]["hint"], hint);
 
-    let get = runtime.orbe(dir.path(), &["get", "@led1", "--json"]).ok();
-    assert_eq!(get.json()["state"], "paused", "the session is open");
+    // `open` and `get` asked for no page, so with none they print no address and pass.
+    for args in [&["get"][..], &["open"]] {
+        let run = runtime
+            .command(dir.path(), args)
+            .env("ORBE_VIEWER_DIR", empty.path())
+            .output();
+        let run = Run::new(run.unwrap()).ok();
+        assert!(!run.stdout.contains("http"), "{}", run.stdout);
+        assert_eq!(run.stderr, "", "{args:?}");
+    }
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
@@ -295,6 +292,50 @@ fn the_server_refuses_a_wrong_token_host_or_origin() {
 fn dropped(mut stream: &TcpStream, within: Duration) -> bool {
     stream.set_read_timeout(Some(within)).unwrap();
     matches!(stream.read(&mut [0; 64]), Ok(0))
+}
+
+/// The page of a scene in a subfolder of its project loads each model its `scene` message names,
+/// as the page of a scene at the top does.
+#[test]
+fn a_scene_in_a_subfolder_serves_its_parts_models() {
+    let runtime = Runtime::new();
+    let dir = project("open\n");
+    let room = dir.path().join("rooms/kitchen");
+    fs::create_dir_all(&room).unwrap();
+    let scene = fs::read_to_string(dir.path().join("scene.jsonc")).unwrap();
+    let moved = scene.replace("build/button", "../../build/button");
+    assert_ne!(scene, moved);
+    fs::write(room.join("scene.jsonc"), moved).unwrap();
+    fs::write(
+        dir.path().join("orbe.jsonc"),
+        r#"{ "format": 1, "orbe": "1.0.0", "parts": {} }"#,
+    )
+    .unwrap();
+    let page = page();
+    for scene in ["rooms/kitchen/scene.jsonc", "scene.jsonc"] {
+        runtime.orbe(dir.path(), &["open", scene]).ok();
+        let url = url(&runtime, dir.path(), page.path());
+        let (host, _) = split(&url);
+        let mut viewer = Viewer::connect(&url);
+        let message = viewer.until("scene", &mut Vec::new());
+        let models: Vec<&str> = message["parts"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(|part| part["model"].as_str())
+            .collect();
+        assert!(models.len() >= 4, "{models:?}");
+        for model in models {
+            let request = format!("GET {model} HTTP/1.1\r\nHost: {host}\r\n\r\n");
+            assert_eq!(
+                status(&host, &request),
+                "HTTP/1.1 200 OK",
+                "{scene}: {model}"
+            );
+        }
+        viewer.leave();
+        runtime.orbe(dir.path(), &["close"]).ok();
+    }
 }
 
 #[test]
@@ -439,7 +480,7 @@ fn a_viewer_press_is_a_cli_press() {
 
     for args in [
         &["step", "50ms", "--json"][..],
-        &["snapshot", "--json"],
+        &["get", "--json"],
         &["get", "@led1", "--json"],
     ] {
         let a = runtime.orbe(watched.path(), args).ok().json();
@@ -604,6 +645,36 @@ fn play_then_pause_advances_time_at_wall_speed() {
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
+/// A session slower than real time has its next tick due when one ends. What queued during that
+/// tick still all runs before the next, so a round of reads waits one tick and not one each.
+#[test]
+fn what_queued_during_a_slow_tick_all_runs_before_the_next() {
+    let (runtime, dir, page) = (Runtime::new(), project("open\n"), page());
+    let mut open = runtime.command(dir.path(), &["open"]);
+    // A tick of 16 to 20 slices takes about 300 ms.
+    let open = open.env("ORBE_TEST_SLICE_WALL", "15ms").output().unwrap();
+    Run::new(open).ok();
+    let url = url(&runtime, dir.path(), page.path());
+    let mut viewer = Viewer::connect(&url);
+    let mut seen = Vec::new();
+    viewer.run(0, "play", None, &mut seen);
+    while viewer.until("frame", &mut seen)["ratio"].is_null() {}
+
+    for id in 1..=10 {
+        viewer.send(json!({"id": id, "cmd": "get", "ref": "@led1"}));
+    }
+    seen.clear();
+    while viewer.until("reply", &mut seen)["id"] != 10 {}
+    let first = seen.iter().position(|m| m["type"] == "reply").unwrap();
+    let ticks = seen[first..]
+        .iter()
+        .filter(|m| m["type"] == "frame")
+        .count();
+    // One, when a tick ends while the reads arrive.
+    assert!(ticks <= 1, "{ticks} ticks between 10 reads");
+    runtime.orbe(dir.path(), &["close"]).ok();
+}
+
 /// Presses `@btn1` for 500 ms, then steps 50 ms past its release, and returns `get @led1`.
 fn pulse(runtime: &Runtime, dir: &Path) -> Value {
     for args in [
@@ -688,7 +759,7 @@ fn a_session_plays_on_while_a_page_is_open_and_ends_a_while_after_the_last_one()
         .env("ORBE_TEST_LEFT_TIMEOUT", "1s")
         .env("ORBE_TEST_SLICE_WALL", "15ms");
     Run::new(open.output().unwrap()).ok();
-    let url = show(&runtime, dir.path(), page.path()).ok().stdout;
+    let url = url(&runtime, dir.path(), page.path());
     let past_the_wait = || std::thread::sleep(Duration::from_millis(1500));
     let (killed, reloaded) = (Viewer::connect(&url), Viewer::connect(&url));
     runtime.orbe(dir.path(), &["play"]).ok();
@@ -724,8 +795,8 @@ fn a_viewer_that_dies_lets_go_of_what_only_it_held() {
     let dies = |viewer: Viewer, left: u64| {
         drop(viewer);
         wait_until("the session sees the viewer go", || {
-            let shown = runtime.orbe(dir.path(), &["show", "--no-browser", "--json"]);
-            shown.ok().json()["data"]["viewers"] == left
+            let got = runtime.orbe(dir.path(), &["get", "--json"]);
+            got.ok().json()["data"]["viewers"] == left
         });
     };
 
@@ -765,7 +836,7 @@ fn the_log_keeps_each_gesture_on_a_page_once() {
     runtime.orbe(dir.path(), &["log", "on"]).ok();
     runtime.orbe(dir.path(), &["open"]).ok();
     let page = page();
-    let url = show(&runtime, dir.path(), page.path()).ok().stdout;
+    let url = url(&runtime, dir.path(), page.path());
     let (mut one, mut two) = (Viewer::connect(&url), Viewer::connect(&url));
     let seen = &mut Vec::new();
     one.run(1, "press", Some("@btn1"), seen);
@@ -892,8 +963,14 @@ fn open_headed_opens_a_browser_only_when_no_viewer_is_connected() {
         "a connected viewer opens no browser"
     );
 
-    let shown = headed(&["show", "--no-browser"]).ok();
-    assert!(shown.stdout.contains(&url), "{}", shown.stdout);
+    for args in [&["open"][..], &["get"]] {
+        let named = headed(args).ok();
+        assert!(
+            named.stdout.ends_with(&format!("\n{url}\n")),
+            "{}",
+            named.stdout
+        );
+    }
     assert_eq!(fs::read_to_string(&log).unwrap(), opened);
     viewer.leave();
     runtime.orbe(dir.path(), &["close"]).ok();
@@ -922,7 +999,7 @@ impl Watched {
         live::common::copy_dir(&linked, &parts);
         fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
         runtime.orbe(dir.path(), &["open"]).ok();
-        let url = show(&runtime, dir.path(), page.path()).ok().stdout;
+        let url = url(&runtime, dir.path(), page.path());
         let viewer = Viewer::connect(&url);
         let mut watched = Watched {
             runtime,
@@ -1010,7 +1087,7 @@ fn a_page_says_tested_only_while_the_project_is_as_it_was() {
     let mut page = Watched::new();
     page.write("libraries/Debounce/Debounce.h", "int a;\n");
     page.build();
-    let tested = page.test(&[], "tested");
+    let tested = page.test(&[], "1 test passed");
     assert_eq!(tested["state"], "tested");
     let files = json!([{ "file": "tests/a.test", "outcome": "passed" }]);
     assert_eq!(tested["tests"], files);
@@ -1025,12 +1102,12 @@ fn a_page_says_tested_only_while_the_project_is_as_it_was() {
         page.write(file, &before.replacen('\n', "\n\n", 1));
         assert_eq!(page.says(CHANGED)["state"], "unsure", "{file}");
         page.write(file, &before);
-        assert_eq!(page.says("tested")["tests"], files, "{file}");
+        assert_eq!(page.says("1 test passed")["tests"], files, "{file}");
     }
     page.write("tests/b.test", "open\n");
     page.says(CHANGED);
     fs::remove_file(page.at("tests/b.test")).unwrap();
-    page.says("tested");
+    page.says("1 test passed");
     fs::remove_file(page.at("orbe.jsonc")).unwrap();
     page.says("");
 }
@@ -1058,7 +1135,7 @@ fn a_page_says_tested_only_after_a_whole_run_that_passed() {
     page.test(&["tests/b.test"], "test not finished");
     page.test(&["tests/a.test"], "1 of 2 tests run");
     fs::remove_file(page.at("tests/b.test")).unwrap();
-    page.test(&[], "tested");
+    page.test(&[], "1 test passed");
 
     let mut run = page.start();
     run.kill().unwrap();
@@ -1066,7 +1143,7 @@ fn a_page_says_tested_only_after_a_whole_run_that_passed() {
     page.says("test not finished");
     let (mut first, mut second) = (page.start(), page.start());
     assert!(first.wait().unwrap().success() && second.wait().unwrap().success());
-    page.says("tested");
+    page.says("1 test passed");
     for (file, text) in [
         ("button/button.ino", "int a;\n"),
         ("tests/a.test", READS_ALL),
@@ -1085,7 +1162,7 @@ fn a_page_says_when_the_sketch_was_not_built() {
     page.build();
     page.write("button/pins.h", "int a;\n");
     // No test ran yet, as after `git clone`, so only the dates tell.
-    let close = page.test(&[], "tested, with notes");
+    let close = page.test(&[], "1 test passed, with notes");
     assert!(
         close["next"]
             .as_str()
@@ -1093,7 +1170,7 @@ fn a_page_says_when_the_sketch_was_not_built() {
             .starts_with("Build the sketch")
     );
     page.build();
-    page.test(&[], "tested");
+    page.test(&[], "1 test passed");
     // The program is the one of the last run, and its sketch is not.
     fs::remove_file(page.at("button/pins.h")).unwrap();
     let older = page.test(
@@ -1103,15 +1180,15 @@ fn a_page_says_when_the_sketch_was_not_built() {
     assert_eq!(older["label"], CHANGED);
     // Put back, it is the sketch the program is known to come from.
     page.write("button/pins.h", "int a;\n");
-    page.test(&[], "tested");
+    page.test(&[], "1 test passed");
     page.write("button/pins.h", "int b;\n");
     page.build();
-    page.test(&[], "tested");
+    page.test(&[], "1 test passed");
     let shared = page.dir.path().with_extension("h");
     fs::write(&shared, "int a;\n").unwrap();
     let include = format!("#include \"{}\"\n", shared.display());
     page.write("button/button.ino", &include);
     page.build();
-    page.test(&[], "tested, with notes");
+    page.test(&[], "1 test passed, with notes");
     fs::remove_file(shared).unwrap();
 }

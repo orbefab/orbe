@@ -120,6 +120,8 @@ pub struct Cpu {
     /// The host's own reading of `VCC` against the brown-out window, from
     /// [`Self::set_brown_out`]: `true` below it. `None` reads `vcc_mv`.
     bod_low: Option<bool>,
+    /// `VCC` fell through `VBOT-` less than `tBOD` ago, as [`Self::note_low_vcc`] says.
+    bod_waits: bool,
     /// The power-on reset holds the chip: `VCC` fell through `VPOT` and has not risen through
     /// it since (§11.3).
     por_held: bool,
@@ -155,6 +157,7 @@ clone_fields!(Cpu {
     reset_held,
     bod_held,
     bod_low,
+    bod_waits,
     por_held,
     por_low,
     bootloader,
@@ -196,6 +199,7 @@ impl Cpu {
             reset_held: false,
             bod_held: false,
             bod_low: None,
+            bod_waits: false,
             por_held: false,
             por_low: None,
             bootloader: Bootloader::None,
@@ -318,6 +322,7 @@ impl Cpu {
         self.vcc_mv = (f64::from(volts) * 1000.0).round() as i32;
         self.por_low = None;
         self.bod_low = None;
+        self.bod_waits = false;
         self.consider_por();
         self.consider_bod();
     }
@@ -420,6 +425,7 @@ fn merged_status(kind: ResetKind, old: u8) -> u8 {
 impl Cpu {
     pub fn load_words(&mut self, words: &[u16]) {
         self.core.load_words(words);
+        self.watch_loaded();
     }
 
     /// Little-endian program image. A trailing odd byte is padded with zero.
@@ -429,6 +435,14 @@ impl Cpu {
             .map(|pair| u16::from_le_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]))
             .collect();
         self.core.set_flash(words);
+        self.watch_loaded();
+    }
+
+    /// The checks a host turned on before it loaded the program watch this one's variables.
+    fn watch_loaded(&mut self) {
+        if self.bus.gaps().on {
+            self.watch_gaps();
+        }
     }
 
     pub fn reg(&self, index: u8) -> u8 {
@@ -477,7 +491,7 @@ impl Cpu {
     /// instruction or setting, which [`Self::refusal`] gives, and lists in [`Self::noted`] the
     /// registers it keeps without running. A reset keeps it on.
     pub fn watch_gaps(&mut self) {
-        self.bus.watch_gaps();
+        self.bus.watch_gaps(self.core.data_end());
     }
 
     /// What stopped the chip: an instruction or a setting the model does not run. A run ends
@@ -490,7 +504,12 @@ impl Cpu {
 
     /// The first store with the stack run out of SRAM, which an in-run reset keeps.
     pub fn stack_overflow(&self) -> Option<StackOverflow> {
-        self.bus.gaps().stack_overflow
+        self.bus.gaps().stack.sram
+    }
+
+    /// The first push over the sketch's variables, which an in-run reset keeps.
+    pub fn data_overwritten(&self) -> Option<StackOverflow> {
+        self.bus.gaps().stack.data
     }
 
     /// The registers the firmware reached that the model keeps without running, each once, in
@@ -557,6 +576,13 @@ impl Cpu {
     /// stretch that just ended. [`Self::peek`] does not count.
     pub fn pin_read_at(&self, pin: u32) -> Option<u64> {
         self.bus.pin_read_at(pin)
+    }
+
+    /// The pins [`Self::pin_read_at`] is asked of, one bit per pin id, every one until this says
+    /// so. A load of `PINx` that can tell nothing new of them is not looked at, so the answer for
+    /// any other pin may leave a read out.
+    pub fn ask_reads(&mut self, pins: u64) {
+        self.bus.ask_reads(pins);
     }
 
     pub fn flash_word(&self, addr: u16) -> u16 {
@@ -876,7 +902,7 @@ impl Cpu {
         let old_flags = self.bus.mcusr();
         let fuses = self.bus.fuses().bytes;
         let vcc = self.vcc_mv;
-        let bod_low = self.bod_low;
+        let (bod_low, bod_waits) = (self.bod_low, self.bod_waits);
         let reset_held = self.reset_held;
         let bod_held = self.bod_held;
         let (por_held, por_low) = (self.por_held, self.por_low);
@@ -890,6 +916,7 @@ impl Cpu {
         let asks = self.bus.asks_for_samples();
         let pins = self.bus.pin_levels();
         let off_reads = self.bus.off_reads();
+        let asked = self.bus.asked_reads();
         let pads = self.bus.host_levels();
         let sent = self.bus.take_sent_across_reset();
         let i2c = self.bus.take_i2c_across_reset();
@@ -904,8 +931,10 @@ impl Cpu {
         self.bootloader = bootloader;
         self.started = started;
         self.bus.set_osc_hz(clock);
+        self.bus.ask_reads(asked);
         self.vcc_mv = vcc;
         self.bod_low = bod_low;
+        self.bod_waits = bod_waits;
         self.reset_held = reset_held;
         self.bod_held = bod_held;
         self.por_held = por_held;
@@ -1025,7 +1054,7 @@ impl Cpu {
             return;
         };
         match (self.bod_held, self.below_bod(window)) {
-            (false, Some(true)) => {
+            (false, Some(true)) if !self.bod_waits => {
                 self.bod_held = true;
                 self.perform_reset(ResetKind::BrownOut, ResetWhen::Hold);
             }
@@ -1458,6 +1487,17 @@ impl Cpu {
     pub fn hold_i2c(&mut self, hold: Option<orbe_mcu::I2cHold>) {
         let rec = hold.map(|hold| Box::new(crate::periph::twi::Records::new(hold, self.clock_hz)));
         self.bus.set_twi_records(rec);
+    }
+
+    /// Has the TWI armed by [`Cpu::hold_i2c`] send a record with no event at each START's SDA
+    /// fall, and where a store clears `TWEN` with a line low, so a host sees its lows from there.
+    pub(crate) fn mark_i2c_starts(&mut self) {
+        self.bus.mark_i2c_starts();
+    }
+
+    /// The TWI.
+    pub(crate) fn twi(&self) -> &crate::periph::twi::Twi {
+        self.bus.twi().expect("a chip with a TWI")
     }
 
     /// Whether the SPI module drives `SCK` and `MOSI` as a master now, with `SPE` and `MSTR`

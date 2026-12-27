@@ -1,6 +1,7 @@
 //! The build verdict `orbe test` ends with: each warning its tests saw, judged by its group,
 //! with what the tests drove and read.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use orbe_engine::diagnostic::Group;
@@ -55,7 +56,7 @@ pub struct Seen {
     /// Each board pin the sketch drove with nothing wired to it, such as `nano.D8`.
     #[serde(default)]
     pub unwired: Vec<String>,
-    /// Each supply or ground the wiring leaves in doubt, as its pin and what `orbe lint` says.
+    /// Each supply or ground the wiring leaves in doubt, as its pin and what `orbe check` says.
     #[serde(default)]
     pub doubts: Vec<(Vec<String>, String)>,
 }
@@ -262,6 +263,19 @@ pub fn kind(d: &Diagnostic) -> Kind {
             _ => Kind::Problem,
         }
     }
+}
+
+/// The order of a list of problems, by how much each explains. A missing wire can cause every
+/// other line, so it comes first. Then comes a reversed supply, which overloads what feeds it. Of
+/// two reversed pins the lower one is nearer the supply that is wired backwards.
+pub fn by_cause(a: &Diagnostic, b: &Diagnostic) -> Ordering {
+    let rank = |d: &Diagnostic| match d.code.as_str() {
+        "scene.unconnected" => (0, 0.0),
+        "rating.supply_reversed" => (1, d.json["data"]["voltage"].as_f64().unwrap_or(0.0)),
+        _ => (2, 0.0),
+    };
+    let ((first, low), (second, high)) = (rank(a), rank(b));
+    first.cmp(&second).then(low.total_cmp(&high))
 }
 
 /// `warnings` counted by where the verdict files them, such as `1 problem, 1 accepted`, or

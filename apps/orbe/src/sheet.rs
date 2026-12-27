@@ -1,14 +1,14 @@
-//! `orbe sheet`: a Markdown build sheet from the scene, with the parts list and buy links, the
-//! wiring, the power and the bench checklist. `--only` prints one section and `--json` carries
-//! the same facts. `--pictures <folder>` draws the layout and
-//! the wiring there, and the sheet links them.
+//! `orbe sheet`: a Markdown build sheet from the scene, with the parts list and buy links, what a
+//! hand needs to wire it, the power and the bench checklist. `--only` prints one section and
+//! `--json` carries the same facts. `--pictures <folder>` draws the layout and the wiring there,
+//! and the sheet links them.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use orbe_scene::{Code, Diagnostic, Files, Place, Rank, Sheet, SheetWire, Text, WrittenValue};
+use orbe_scene::{Code, Diagnostic, Facts, Files, Rank, Sheet, SheetWire, Text, WrittenValue};
 use serde_json::{Value, json};
 
 /// A section of the sheet, in the order the whole sheet prints them.
@@ -28,9 +28,9 @@ const SECTIONS: [Section; 4] = [
 ];
 
 impl Section {
-    /// The section reads the warnings `orbe lint` gives the scene, which leave out those that
+    /// The section reads the warnings `orbe check` gives the scene, which leave out those that
     /// read the chips while the firmware is not built: the bench list, and the power section
-    /// of a scene with no supply of its own, which says whether lint warns of it.
+    /// of a scene with no supply of its own, which says whether it warns of it.
     fn reads_warnings(self, sheet: &Sheet) -> bool {
         match self {
             Section::Bench => true,
@@ -52,7 +52,7 @@ impl Section {
 /// The section `--only` names.
 pub(crate) fn section(name: &str) -> Result<Section, String> {
     if name == "steps" {
-        return Err("the sheet has no build steps. `orbe facts` gives what they need, and `orbe skills get instructions` how to write them".into());
+        return Err("the sheet has no build steps. `orbe sheet --only wiring` gives what they need, and `orbe skills get instructions` how to write them".into());
     }
     (SECTIONS.into_iter().find(|section| section.key() == name))
         .ok_or_else(|| "write parts, wiring, power or bench".into())
@@ -75,10 +75,11 @@ pub(crate) fn sheet(
     if let Some(exit) = crate::no_scene(scene, json) {
         return exit;
     }
-    let sheet = match orbe_scene::sheet(&Files::disk(), scene) {
-        Ok(sheet) => sheet,
+    let facts = match orbe_scene::facts(&Files::disk(), scene) {
+        Ok(facts) => facts,
         Err(errors) => return crate::invalid(scene, errors, json),
     };
+    let sheet = &facts.sheet;
     let warnings = crate::placed(scene, sheet.warnings.clone());
     // The margin warnings and near readings the last fresh `orbe test` saw.
     let record = crate::verdict::last_record(scene).unwrap_or_default();
@@ -97,14 +98,14 @@ pub(crate) fn sheet(
         None => SECTIONS.to_vec(),
     };
     let drawn = match pictures {
-        Some(folder) => match draw(scene, &sheet, folder, &sections) {
+        Some(folder) => match draw(scene, sheet, folder, &sections) {
             Ok(drawn) => drawn,
             Err(message) => return crate::io_exit(&message, json),
         },
         None => Vec::new(),
     };
     // The note on firmware not built yet goes only with a section it changes.
-    let unbuilt = if sections.iter().any(|s| s.reads_warnings(&sheet)) {
+    let unbuilt = if sections.iter().any(|s| s.reads_warnings(sheet)) {
         crate::built_hints(scene, sheet.unbuilt.clone())
     } else {
         Vec::new()
@@ -115,7 +116,10 @@ pub(crate) fn sheet(
             data["verdict"] = crate::verdict::last(scene).into();
         }
         for section in &sections {
-            data[section.key()] = section_json(*section, &sheet, &warnings, &record, &simplified);
+            data[section.key()] = section_json(*section, sheet, &warnings, &record, &simplified);
+            if *section == Section::Wiring {
+                data["build"] = crate::facts::json(scene, &facts);
+            }
             if *section == Section::Parts {
                 data["jumpers"] = json!(sheet.jumpers);
             }
@@ -160,7 +164,12 @@ pub(crate) fn sheet(
             text.push_str("\n");
         }
         let start = text.as_str().len();
-        section_text(&mut text, *section, &sheet, &warnings, &record, &simplified);
+        match section {
+            Section::Parts => parts_text(&mut text, sheet),
+            Section::Wiring => wiring_text(&mut text, scene, &facts),
+            Section::Power => power_text(&mut text, sheet, &warnings),
+            Section::Bench => bench_text(&mut text, sheet, &warnings, &record, &simplified),
+        }
         // A picture goes under its section's heading.
         for picture in drawn.iter().filter(|p| p.section == *section) {
             let at = text.as_str()[start..]
@@ -297,45 +306,6 @@ fn refs(names: &[String]) -> String {
         .join(", ")
 }
 
-fn place_text(place: &Place) -> String {
-    match place {
-        Place::On { pin, hole, turn } if *turn != 0.0 => {
-            format!(
-                "{pin} in `{hole}`, turned {} degrees",
-                orbe_session::number(*turn)
-            )
-        }
-        Place::On { pin, hole, .. } => format!("{pin} in `{hole}`"),
-        Place::Mate { into } => format!("plugged into `{into}`"),
-        Place::Mount { on } => format!("mounted on `{on}`"),
-        Place::Free => "on its own".to_string(),
-    }
-}
-
-fn pins_text(pins: &[String]) -> String {
-    if pins.is_empty() {
-        "no pin".to_string()
-    } else {
-        refs(pins)
-    }
-}
-
-fn section_text(
-    text: &mut Text,
-    section: Section,
-    sheet: &Sheet,
-    warnings: &[Diagnostic],
-    record: &Value,
-    simplified: &[String],
-) {
-    match section {
-        Section::Parts => parts_text(text, sheet),
-        Section::Wiring => wiring_text(text, sheet),
-        Section::Power => power_text(text, sheet, warnings),
-        Section::Bench => bench_text(text, sheet, warnings, record, simplified),
-    }
-}
-
 /// A value a part is bought by, such as `2.2 kohm`. A part bought by several values names each.
 fn value_text(values: &[WrittenValue]) -> String {
     let one = |value: &WrittenValue| -> String {
@@ -457,49 +427,11 @@ fn parts_text(text: &mut Text, sheet: &Sheet) {
     }
 }
 
-fn wiring_text(text: &mut Text, sheet: &Sheet) {
-    let _ = writeln!(text, "## Wiring\n");
-    let _ = writeln!(text, "| Part | Where |");
-    let _ = writeln!(text, "| --- | --- |");
-    for placed in &sheet.placed {
-        let marks = (placed.marks.iter())
-            .map(|mark| format!("; {} is the {}", mark.pin, mark.mark))
-            .collect::<String>();
-        let place = place_text(&placed.at);
-        let _ = writeln!(text, "| `{}` | {place}{marks} |", placed.r#ref);
-    }
-    text.push_str("\n");
-    let (wires, touching) = sheet.split_wires();
-    if !touching.is_empty() {
-        let _ = writeln!(text, "Touching with no wire to run:\n");
-        for (_, touch) in touching {
-            let _ = writeln!(text, "- `{}` touches `{}`", touch.from, touch.to);
-        }
-        text.push_str("\n");
-    }
-    if wires.is_empty() {
-        let _ = writeln!(text, "The scene runs no wires.");
-        return;
-    }
-    let _ = writeln!(text, "| From | To | Colour | Net | Pins at each end |");
-    let _ = writeln!(text, "| --- | --- | --- | --- | --- |");
-    for (_, wire) in wires {
-        let _ = writeln!(
-            text,
-            "| `{}` | `{}` | {} | {} | {} to {} |",
-            wire.from,
-            wire.to,
-            wire.color.as_deref().map(cell).unwrap_or_default(),
-            wire.net.as_deref().unwrap_or(""),
-            pins_text(&wire.from_pins),
-            pins_text(&wire.to_pins)
-        );
-    }
-    text.push_str("\n");
-    let _ = writeln!(
-        text,
-        "A hole joins the pins seated in its strip, and \"no pin\" means none is. `orbe nets` lists every net with its pins."
-    );
+/// What a hand needs, each line as [`crate::facts`] lays it out, so it prints as it is.
+fn wiring_text(text: &mut Text, scene: &Path, facts: &Facts) {
+    let _ = writeln!(text, "## Wiring\n\n```text");
+    text.push_str(crate::facts::text(scene, facts).trim_start_matches('\n'));
+    text.push_str("```\n");
 }
 
 fn power_text(text: &mut Text, sheet: &Sheet, warnings: &[Diagnostic]) {
@@ -508,7 +440,7 @@ fn power_text(text: &mut Text, sheet: &Sheet, warnings: &[Diagnostic]) {
         if warnings.iter().any(|w| w.code == Code::NoSupply) {
             let _ = writeln!(
                 text,
-                "No part in the scene supplies the build, and `orbe lint` warns that a board has no supply."
+                "No part in the scene supplies the build, and `orbe check` warns that a board has no supply."
             );
         } else {
             let _ = writeln!(
@@ -564,8 +496,15 @@ fn power_text(text: &mut Text, sheet: &Sheet, warnings: &[Diagnostic]) {
         .collect();
     let _ = writeln!(
         text,
-        "Ground is net {}. In a session, {} reads the current a supply gives; a source's current reads negative while it supplies.",
+        "Ground is net {}{}. In a session, {} reads the current a supply gives; a source's current reads negative while it supplies.",
         sheet.ground,
+        match &sheet.own_grounds[..] {
+            [] => String::new(),
+            own => format!(
+                ", and {} for each circuit that shares nothing with it",
+                own.join(", ")
+            ),
+        },
         reads.join(" or ")
     );
 }
@@ -644,14 +583,9 @@ fn tested_text(text: &mut Text, sheet: &Sheet, record: &Value) {
         text.push_str("\n");
         if margin.is_object() {
             let _ = writeln!(text, "  - Fix: {}", orbe_session::fix_text(margin));
-            let _ = writeln!(
-                text,
-                "  - Odds: {}.",
-                margin["odds"]
-                    .as_str()
-                    .unwrap_or(orbe_session::NO_ODDS)
-                    .trim_end_matches('.')
-            );
+            if let Some(odds) = margin["odds"].as_str() {
+                let _ = writeln!(text, "  - Odds: {}.", odds.trim_end_matches('.'));
+            }
             let _ = writeln!(
                 text,
                 "  - First sign: {}",
@@ -759,7 +693,7 @@ fn bench_text(
     if !warnings.is_empty() {
         let _ = writeln!(
             text,
-            "`orbe lint` warns of these. Fix each one, or check it on the bench:\n"
+            "`orbe check` warns of these. Fix each one, or check it on the bench:\n"
         );
         for warning in crate::once(warnings) {
             text.push_str("- ");
@@ -771,7 +705,7 @@ fn bench_text(
     if sheet.network {
         let _ = writeln!(
             text,
-            "The image you flash differs from the one tested in its Wi-Fi settings. Check that the board joins the maker's network.\n"
+            "The image you flash differs from the one tested in its Wi-Fi settings. Check that the board joins your network.\n"
         );
     }
     if sheet.bench.is_empty() {
@@ -840,7 +774,13 @@ fn section_json(
             };
             json!({ "placed": sheet.placed, "wires": list(wires), "touching": list(touching) })
         }
-        Section::Power => json!({ "ground": sheet.ground, "supplies": sheet.supplies }),
+        Section::Power => {
+            let mut power = json!({ "ground": sheet.ground, "supplies": sheet.supplies });
+            if !sheet.own_grounds.is_empty() {
+                power["own_grounds"] = json!(sheet.own_grounds);
+            }
+            power
+        }
         Section::Bench => json!({
             "warnings": warnings.iter().map(crate::diagnostic_json).collect::<Vec<_>>(),
             "parts": sheet.bench,

@@ -1,4 +1,5 @@
 pub(crate) mod capacitor;
+pub(crate) mod changeover_switch;
 pub(crate) mod current_source;
 pub(crate) mod inductor;
 pub(crate) mod potentiometer;
@@ -7,6 +8,7 @@ pub(crate) mod switch;
 pub(crate) mod voltage_source;
 
 pub use capacitor::Capacitor;
+pub use changeover_switch::ChangeoverSwitch;
 pub use current_source::CurrentSource;
 pub use inductor::Inductor;
 pub use potentiometer::{PositionRule, Potentiometer, position_rule};

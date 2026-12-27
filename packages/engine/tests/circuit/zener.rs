@@ -147,7 +147,6 @@ fn zener_examples_solve() {
     let voltage = read("#dz1.v");
     let current = read("#dz1.i");
     let power = read("#dz1.p");
-    eprintln!("zener-shunt #net.vz {cathode} #dz1.v {voltage} #dz1.i {current} #dz1.p {power}");
     // Within 0.01%, which any solver that holds the accuracy bar reads.
     let near = |got: f64, want: f64| (got - want).abs() <= 1e-4 * want.abs();
     assert!(near(cathode, 4.996964), "{cathode}");
@@ -162,10 +161,6 @@ fn zener_examples_solve() {
         sweep_results.diagnostics().is_empty(),
         "{:?}",
         sweep_results.diagnostics()
-    );
-    eprintln!(
-        "zener-sweep landings {} stops {}",
-        stats.landings, stats.stops
     );
     // The solver takes 190 steps today. Fewer is no loss, and many more is a slower run.
     assert!(stats.landings <= 200, "{} landings", stats.landings);

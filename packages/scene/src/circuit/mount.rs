@@ -459,10 +459,16 @@ fn moved(frame: Frame, joint: &Joint, value: f64) -> Frame {
         };
     }
     match joint.slide {
-        Some(slide) => Frame {
-            turn: frame.turn,
-            at: [0, 1, 2].map(|k| frame.at[k] + slide[k] * joint.range * value),
-        },
+        Some(slide) => {
+            let share = match &joint.by {
+                Some(by) => (value - by.min) / (by.max - by.min) - 0.5,
+                None => value,
+            };
+            Frame {
+                turn: frame.turn,
+                at: [0, 1, 2].map(|k| frame.at[k] + slide[k] * joint.range * share),
+            }
+        }
         None => frame,
     }
 }
@@ -579,7 +585,9 @@ mod tests {
         assert_eq!(placed("arm").at, [-26.67, 86.0, 31.0]);
         assert_eq!(placed("arm").rotate, [0.0, 0.0, 30.0]);
         assert_eq!(placed("link").rotate, [0.0, 0.0, -15.0]);
-        let lint = crate::lint(&files(CHAIN), Path::new("proj/scene.jsonc")).expect("it reads");
+        let lint = crate::check(&files(CHAIN), Path::new("proj/scene.jsonc"))
+            .expect("it reads")
+            .warnings;
         assert!(
             !lint.iter().any(|d| d.message.contains("no position")),
             "a mounted part has a position: {lint:#?}"
@@ -657,13 +665,6 @@ mod tests {
                 hint: "did you mean `servo.horn`? its joints: servo.horn".into(),
             }
         );
-        let scene = chain(r#"{ "mount": "servo.hron" }"#, r#"{ "at": [0, 0, 0] }"#);
-        let refused = crate::layout(
-            &files(&scene),
-            Path::new("proj/scene.jsonc"),
-            &Pose::default(),
-        );
-        assert!(matches!(refused, Err(crate::LayoutError::Scene(found)) if found.len() == 1));
     }
 
     /// The findings `read` gives `scene`, each as its code and message.

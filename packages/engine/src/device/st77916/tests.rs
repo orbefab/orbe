@@ -15,23 +15,11 @@ use crate::netlist::NetId;
 const OPCODE_PIXELS: u32 = 0x32;
 const ROW_BYTES: usize = WIDTH as usize * 2;
 
-/// A pixel write the panel closed, with its time.
-#[derive(Clone, Debug, PartialEq)]
-struct Closed {
-    at: Time,
-    x0: u16,
-    y0: u16,
-    x1: u16,
-    y1: u16,
-    bytes: u64,
-    hash: [u8; 8],
-}
-
 /// The panel behind its SPI engine and its PWM pin, with every data lane on one net, and the
-/// pixel writes it closed so far.
+/// bytes of each pixel write it closed so far.
 struct Core {
     native: Native<St77916, Port>,
-    closed: Vec<Closed>,
+    closed: Vec<u64>,
 }
 
 fn panel(native: &Native<St77916, Port>) -> Panel {
@@ -71,17 +59,8 @@ impl Core {
             &mut Answers::default(),
         );
         let closed = &mut self.closed;
-        self.native.drain_rows(&mut |at, drawn: Drawn| {
-            closed.push(Closed {
-                at,
-                x0: drawn.x0,
-                y0: drawn.y0,
-                x1: drawn.x1,
-                y1: drawn.y1,
-                bytes: drawn.bytes,
-                hash: drawn.hash,
-            });
-        });
+        self.native
+            .drain_rows(&mut |_, drawn: Drawn| closed.push(drawn.bytes));
     }
 
     fn panel(&self) -> Panel {
@@ -490,7 +469,7 @@ fn a_pixel_split_on_an_odd_byte_joins_across_two_records() {
     assert_eq!(pixel(&image, 0, 0), &[0x11, 0x22]);
     assert_eq!(pixel(&image, 1, 0), &[0x33, 0x44]);
     assert_eq!(pixel(&image, 2, 0), &[0x55, 0x66]);
-    assert_eq!(core.closed[0].bytes, 6);
+    assert_eq!(core.closed[0], 6);
 }
 
 #[test]
@@ -579,7 +558,7 @@ fn a_continuation_on_the_wrong_lanes_drops_its_bytes() {
     assert_eq!(pixel(&image, 1, 0), &[0x55, 0x66]);
     assert_eq!(pixel(&image, 2, 0), &[0, 0]);
     assert_eq!(core.closed.len(), 1);
-    assert_eq!(core.closed[0].bytes, 4);
+    assert_eq!(core.closed[0], 4);
     assert_eq!(
         core.broke_rules().collect::<Vec<_>>(),
         [(ProtocolRule::Command, Time::from_ps(2))]

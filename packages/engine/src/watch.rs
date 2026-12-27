@@ -43,8 +43,9 @@ impl Signal {
 /// chip's supply, so a dead rail a few nanovolts under the chip's ground turns its band inside
 /// out. Read with one form, its pads would flip at every read of the same solution.
 ///
-/// A `gate` at or below 0 holds the level low, whatever the forms read: an input whose chip
-/// has no supply reads nothing. While the gate is above 0 the forms alone decide.
+/// A `gate` form at or below 0 holds the level low, whatever the forms read: an input whose chip
+/// has no supply reads nothing, and a line of an I2C bus that runs as records reads low while
+/// nothing feeds its pull-ups. While each is above 0 the forms alone decide.
 ///
 /// An input whose `rise` and `fall` are where a typical part switches, inside the sheet's
 /// guaranteed band, carries that band in `guaranteed`. While nothing but leakage holds its net,
@@ -54,7 +55,7 @@ impl Signal {
 pub(crate) struct Watch {
     pub(crate) rise: Signal,
     pub(crate) fall: Signal,
-    pub(crate) gate: Option<Signal>,
+    pub(crate) gate: Option<Vec<Signal>>,
     pub(crate) guaranteed: Option<Box<Guaranteed>>,
 }
 
@@ -148,10 +149,11 @@ impl Watch {
     /// with its own value, at or below 0. An `undriven` input with a guaranteed band reads
     /// against that band.
     fn decider(&self, x: &Solution, high: bool, undriven: bool) -> f64 {
-        if let Some(gate) = self.gate.as_ref().map(|gate| gate.at(x))
-            && gate <= 0.0
-        {
-            return gate;
+        for gate in self.gate.iter().flatten() {
+            let gate = gate.at(x);
+            if gate <= 0.0 {
+                return gate;
+            }
         }
         let (rise, fall) = match &self.guaranteed {
             Some(band) if undriven => (band.rise.at(x), band.fall.at(x)),
@@ -431,10 +433,10 @@ mod tests {
         let watch = Watch {
             rise: against(0.52),
             fall: against(0.42),
-            gate: Some(Signal {
+            gate: Some(vec![Signal {
                 terms: vec![(Node::Row(1), 1.0)],
                 offset: 1.3,
-            }),
+            }]),
             guaranteed: None,
         };
         let watches = Watches::new(vec![vec![watch]]);
