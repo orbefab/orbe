@@ -21,6 +21,7 @@
       "power": { "value": 0.454545, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "closed_form": { "note": "(125 C - 25 C) / 220 C/W, the temperature table, SOT-23-5 junction to ambient, ambient 25 C" } } },
       "input_voltage": { "value": 20, "unit": "V", "source": { "datasheet": { "doc": "Microchip DS20005785A", "at": "Absolute Maximum Ratings, supply input voltage 20 V", "basis": "absolute_max" } } },
       "input_max": { "value": 16, "unit": "V", "source": { "datasheet": { "doc": "Microchip DS20005785A", "at": "Operating Ratings, supply input voltage 2.5 V to 16 V", "basis": "max" } } },
+      "reverse_voltage": null, // the sheet gives no most for the output over the input
     },
     "pins": { "in": "IN", "out": "OUT", "gnd": "GND" },
   },
