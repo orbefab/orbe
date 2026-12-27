@@ -24,7 +24,7 @@ These cost much and nobody sees them. Leave out rounded edges, pointed pins, rid
 ## Where it comes from
 
 - Take sizes from the sheet's drawing, and mark a guessed size `# verify`.
-- Take names and places from the maker's drawing, or from two photos of the same version from different sellers. A photo is only looked at and never goes into the repo.
+- Take names and places from the maker's own files first, since they are exact. Many makers publish a board's design files or a drawing with sizes. Read sizes, places and names from them, and draw the board yourself. With no such file, use two photos of the same version from different sellers. Neither a photo nor a maker's file goes into the repo.
 - Leave out a name you can't read or place. A wrong name sends a wire to the wrong pin, and a missing one doesn't.
 - Write a name as the board prints it. Where that differs from the name in `pins`, keep both as they are.
 
