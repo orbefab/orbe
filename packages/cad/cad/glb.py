@@ -198,10 +198,10 @@ def _refuse_touching(shape, part: str) -> None:
         x, y, _ = (sum(axis) / 4.0 for axis in zip(*word.box, strict=True))
         return f"{word.text!r} at ({x:.1f}, {y:.1f})"
 
-    rows = "\n".join(f"  {named(a)} and {named(b)}: {gap:.2f} mm apart" for a, b, gap in pairs)
+    rows = "\n".join(f"  {named(a)} and {named(b)}: {gap:.2f} mm apart, {need:.2f} needed" for a, b, gap, need in pairs)
     raise ValueError(
         f"{part}: printed names touch, or are too close to read as two:\n{rows}\n"
-        f"Leave {mark.CLEAR} of the smaller name's height between them, with a smaller `fit` or `size`."
+        "Draw them with a smaller `fit` or `size`, or where the board prints them."
     )
 
 

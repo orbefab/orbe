@@ -36,6 +36,12 @@ def test_two_names_with_a_gap_pass(tmp_path, rotation):
     assert (tmp_path / "board.glb").is_file()
 
 
+def test_two_lines_may_stand_closer_than_two_names_on_one(tmp_path):
+    glb.write(board(lines(0, 0, 0.0, "GND", 0.9), lines(0, 1.35, 0.0, "VIN", 0.9)), "board", None, tmp_path)
+    with pytest.raises(ValueError, match="'GND' at .* and 'VIN' at"):
+        glb.write(board(lines(0, 0, 0.0, "GND", 0.9), lines(0, 1.15, 0.0, "VIN", 0.9)), "board", None, tmp_path)
+
+
 def test_a_name_over_another_is_refused(tmp_path):
     names = lines(0, 0, 0.0, "RESET", 1.0), lines(0, 0.2, 0.0, "I", 0.5)
     with pytest.raises(ValueError, match="'RESET' at .* and 'I' at .*0.00 mm apart"):

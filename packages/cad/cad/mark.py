@@ -82,7 +82,10 @@ _STROKES = {
 }
 _GAP = 1.7  # between two letters, on the same grid
 _WEIGHT = 0.15  # a stroke's width, of the letter's height
-CLEAR = 0.4  # the least gap between two words, of the smaller one's height, or they read as one
+# The least gap between two words, of the smaller one's height. On one line a smaller gap reads as
+# one word. On two lines it only has to be seen.
+CLEAR = 0.4
+CLEAR_LINES = 0.2
 
 
 @dataclass(frozen=True)
@@ -242,8 +245,8 @@ def _placed(shape):
 
 
 def _gap(one, other):
-    """The least distance between two flat boxes seen along the first one's normal, or None when
-    they don't lie on one surface."""
+    """The least distance between the boxes of two words, and the least they need, or None when they
+    don't lie on one surface."""
     a, b, _, d = (bd.Vector(*corner) for corner in one.box)
     right, up = (b - a).normalized(), (d - a).normalized()
     out = right.cross(up)
@@ -268,14 +271,13 @@ def _gap(one, other):
             for x, y in second:
                 along = min(max(((x - px) * ux + (y - py) * uy) / length**2, 0.0), 1.0)
                 least = min(least, math.hypot(x - px - along * ux, y - py - along * uy))
-    return least if apart else 0.0
+    ups = [[v for _, v in box] for box in boxes]
+    one_line = max(map(min, ups)) < min(map(max, ups))
+    need = (CLEAR if one_line else CLEAR_LINES) * min(one.size, other.size)
+    return (least if apart else 0.0), need
 
 
 def touching(shape):
-    """Each pair of words of `lines` in `shape` with less than `CLEAR` between them, and its gap."""
-    pairs = []
-    for one, other in combinations(_placed(shape), 2):
-        gap = _gap(one, other)
-        if gap is not None and gap < CLEAR * min(one.size, other.size):
-            pairs.append((one, other, gap))
-    return pairs
+    """Each pair of words of `lines` in `shape` that is too close, with its gap and the gap it needs."""
+    pairs = ((one, other, _gap(one, other)) for one, other in combinations(_placed(shape), 2))
+    return [(one, other, *gap) for one, other, gap in pairs if gap is not None and gap[0] < gap[1]]
