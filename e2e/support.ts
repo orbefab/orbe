@@ -245,7 +245,7 @@ export function skyPoints(page: Page): Promise<{ x: number; y: number }[]> {
   });
 }
 
-/** The colour each background a page starts with fades into. */
+/** The colour the background a page starts with fades into, on a light page and on a dark one. */
 export const BACKS = { light: "#c3ad8b", dark: "#1f1610" } as const;
 
 /** Turns the page light or dark, as the site's button does, and waits until the canvas draws the

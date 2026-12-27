@@ -13,12 +13,14 @@ import {
   type Object3D,
   PCFShadowMap,
   PMREMGenerator,
+  RGFormat,
   type Texture,
+  Vector3,
   Vector4,
   type WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import type { Background } from "./backgrounds";
+import type { Background, Print } from "./backgrounds";
 import { type Box, union } from "./camera-frame";
 import type { DrawnScene } from "./draw";
 import { SHADE_LAYER, Shade, shaded } from "./shade";
@@ -142,103 +144,195 @@ export function StageLights({ built, on, shade }: { built: Pick<DrawnScene, "box
 
 const FLOOR = {
   pars: `
-uniform vec3 uBack; uniform vec3 uMat; uniform vec3 uLine; uniform vec4 uSheet; uniform vec4 uCell; uniform vec4 uWide; uniform vec4 uFar; uniform sampler2D uPrint;
+uniform vec3 uBack; uniform vec3 uMat; uniform vec3 uLine; uniform vec3 uInk; uniform vec3 uFar; uniform vec4 uSheet; uniform vec4 uField; uniform vec4 uCell; uniform vec4 uWide; uniform vec4 uEdge; uniform sampler2D uPrint;
 float line(vec2 p, float cell, float wide) {
   vec2 g = abs(fract(p / cell - 0.5) - 0.5) * cell; vec2 px = fwidth(p);
   vec2 on = (1.0 - smoothstep(vec2(wide * 0.5), vec2(wide * 0.5) + px, g)) * clamp(wide / px, 0.0, 1.0);
   return max(on.x, on.y);
 }
+float spot(vec2 p, float wide, float px) { return (1.0 - smoothstep(wide * 0.5, wide * 0.5 + px, length(p))) * clamp(wide / px, 0.0, 1.0); }
+float slab(vec2 p, vec4 box, float corner) { vec2 q = abs(p - box.xy) - box.zw + corner; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner; }
 float wood(vec2 p) {
   p.y += 2.2 * sin(p.x * 0.021 + p.y * 0.05); float sum = 0.0;
   for (float k = 1.0; k < 7.0; k++) sum += sin(p.y * k * k * 0.13 + 1.7 * sin(p.x * 0.013 * k + k) + k * 2.4) / (1.0 + 0.4 * k);
   return sum;
+}
+// How strong the lines are at p from the zero, over the field and none past its edge at off.
+float lines(vec2 p, float off, float edge, float px) {
+  float bold = uCell.x * uCell.y;
+  if (uCell.w > 1.5) {
+    float far = length(p);
+    float ring = max(line(vec2(far), uCell.x, uWide.x) * uWide.y, line(vec2(far), bold, uWide.z) * uWide.w);
+    // A bold ring carries a dot where orbe's ring has its own.
+    ring = max(ring, spot(p - vec2(0.616, -0.788) * bold * max(1.0, floor(far / bold + 0.5)), 2.6, px) * uWide.w);
+    return ring * step(uCell.x * 0.5, far) * (1.0 - smoothstep(0.0, px, max(edge, max(-p.x, p.y))));
+  }
+  float inside = mix(1.0, 1.0 - smoothstep(0.0, px, off - 3.0 * uCell.w), uCell.z);
+  if (uCell.w < 0.5) return inside * max(line(p, uCell.x, uWide.x) * uWide.y, line(p, bold, uWide.z) * uWide.w);
+  vec2 dot_ = (fract(p / uCell.x - 0.5) - 0.5) * uCell.x; vec2 arm = abs(fract(p / bold - 0.5) - 0.5) * bold;
+  return inside * max(spot(dot_, uWide.x, px) * uWide.y, line(p, bold, uWide.z) * uWide.w * step(max(arm.x, arm.y), 2.0) * step(5.0, min(p.x, -p.y)));
 }`,
   colour: `
-vec2 at = vShadeAt.xz; vec2 from = abs(at - uSheet.xy) - uSheet.zw + uCell.z; float px = fwidth(at.x) + fwidth(at.y);
-float edge = length(max(from, 0.0)) + min(max(from.x, from.y), 0.0) - uCell.z;
-float mat_ = uCell.w * (1.0 - smoothstep(-0.5 * px, 0.5 * px, edge));
+vec2 at = vShadeAt.xz; float px = max(fwidth(at.x), fwidth(at.y)); float edge = slab(at, uSheet, uEdge.x); float off = slab(at, uField, 0.0);
+float mat_ = uCell.z * (1.0 - smoothstep(-px, px, edge));
 if (uFar.z > 0.0 && mat_ < 1.0) diffuseColor.rgb *= 1.0 + uFar.z * 0.13 * wood(at);
-diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.5 * uCell.w * smoothstep(6.0, 0.0, edge)), uMat, mat_);
-vec2 grid = at - uSheet.xy + uSheet.zw;
-if (uWide.x > 0.0) {
-float inner = edge + max(uCell.z * 0.5, 2.5);
-float lines = max(line(grid, uCell.x, uWide.x) * uWide.y, line(grid, uCell.x * uCell.y, uWide.z) * uWide.w) * mix(1.0, step(inner, 0.0), uCell.w);
-lines = max(lines, uCell.w * uWide.w * (1.0 - smoothstep(uWide.z * 0.5, uWide.z * 0.5 + px, abs(inner))));
-diffuseColor.rgb = mix(diffuseColor.rgb, uLine, lines);
-}
-if (uFar.w > 0.0) { vec4 print = texture2D(uPrint, grid / (2.0 * uSheet.zw)); diffuseColor.rgb = mix(diffuseColor.rgb, print.rgb, print.a * mat_); }`,
+diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.5 * uCell.z * smoothstep(6.0, 0.0, edge)), uMat, mat_);
+if (uCell.x > 0.0 && (uCell.z < 1.0 || edge < px)) diffuseColor.rgb = mix(diffuseColor.rgb, uLine, lines(at - uField.xy + uField.zw * vec2(1.0, -1.0), off, edge, px));
+if (uEdge.y > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, uLine, uEdge.z * (1.0 - smoothstep(uEdge.y * 0.5, uEdge.y * 0.5 + px, abs(off))));
+if (uEdge.w > 0.0 && edge < 0.0) { vec2 print = texture2D(uPrint, (at - uSheet.xy) / (2.0 * uSheet.zw) + 0.5).rg; diffuseColor.rgb = mix(mix(diffuseColor.rgb, uInk, print.r), vec3(${new Color("#e85d04").toArray()}), print.g); }`,
   // It ends in the colour behind it, so the floor has no edge.
   last: "float away = length(at - uSheet.xy) / uFar.x; outgoingLight = mix(uBack, outgoingLight, exp(-uFar.y * away * away));",
 };
 
-/** The most pixels a mat's print is wide or deep. */
-const PRINT_PX = 4096;
+/** A rectangle on the floor: its middle, and half its size, in mm. */
+type Slab = readonly [x: number, z: number, wide: number, deep: number];
 
-/** What is printed on a mat `wide` by `deep` mm, as a picture. */
-function printed(mat: Background["mat"], wide: number, deep: number): CanvasTexture {
-  const canvas = document.createElement("canvas");
-  const prints = mat?.prints ?? [];
-  const scale = prints.length === 0 ? 0 : Math.min(16, PRINT_PX / Math.max(wide, deep));
-  canvas.width = Math.max(1, wide * scale);
-  canvas.height = Math.max(1, deep * scale);
-  const context = canvas.getContext("2d");
-  for (const { path, colour, corner } of prints) {
-    if (context === null) break;
-    context.setTransform(scale, 0, 0, scale, corner[0] < 0 ? 0 : canvas.width, corner[1] < 0 ? 0 : canvas.height);
-    context.fillStyle = colour;
-    context.fill(new Path2D(path));
+const CLEAR_MM = 20;
+
+/** Where the lines and the mat lie under a build that fills `box`. The field of the lines is a whole
+ * number of cm, and its zero is at the front left, as far from the build each way as the clear strip
+ * is wide, so the edges of the build lie on lines. */
+export function matUnder({ min, max }: Box, rim: Background["rim"] = [6, 6, 6]): { sheet: Slab; field: Slab } {
+  const half = (axis: 0 | 2) => Math.ceil((max[axis] - min[axis] + 2 * CLEAR_MM) / 10) * 5;
+  const [wide, deep] = [half(0), half(2)];
+  const [x, z] = [min[0] - CLEAR_MM + wide, max[2] + CLEAR_MM - deep];
+  const [side, front, back] = rim;
+  return { sheet: [x, z + (front - back) / 2, wide + side, deep + (front + back) / 2], field: [x, z, wide, deep] };
+}
+
+/** Draws a print on `canvas`, which covers the sheet: the ink in red and the orange dot in green. */
+function draw(canvas: HTMLCanvasElement, { ticks, numbers, angles, mark }: Print, { sheet, field }: ReturnType<typeof matUnder>): void {
+  const scale = Math.min(12, 4096 / Math.max(sheet[2], sheet[3]));
+  Object.assign(canvas, { width: sheet[2] * 2 * scale, height: sheet[3] * 2 * scale });
+  const pen = canvas.getContext("2d");
+  if (pen === null) return;
+  const [left, right, back, front] = [field[0] - field[2], field[0] + field[2], field[1] - field[3], field[1] + field[3]];
+  pen.setTransform(scale, 0, 0, scale, (sheet[2] - sheet[0]) * scale, (sheet[3] - sheet[1]) * scale);
+  Object.assign(pen, { strokeStyle: "#f00", fillStyle: "#f00", textAlign: "center" });
+  const stroke = (wide: number, strength: number, path: () => void) => {
+    Object.assign(pen, { lineWidth: wide, globalAlpha: strength });
+    pen.beginPath();
+    path();
+    pen.stroke();
+    pen.globalAlpha = 1;
+  };
+  const write = (n: number, high: number, x: number, z: number) => {
+    // A digit of the page's face is 0.703 of its size high.
+    pen.font = `400 ${high / 0.703}px "Schibsted Grotesk", sans-serif`;
+    pen.fillText(String(n), x, z + high / 2);
+  };
+  // Each side's length, and the point `n` mm along it and `off` mm out.
+  const sides: readonly (readonly [number, (n: number, off: number) => [number, number]])[] = [
+    [right - left, (n, off) => [left + n, front + off]],
+    [front - back, (n, off) => [left - off, front - n]],
+    [right - left, (n, off) => [left + n, back - off]],
+    [front - back, (n, off) => [right + off, front - n]],
+  ];
+  const start = mark?.in === "zero" ? mark.high * 0.55 : 0;
+  for (const [long, point] of numbers?.around === true ? sides : sides.slice(0, 2)) {
+    if (ticks !== undefined)
+      stroke(0.13, ticks, () => {
+        for (let n = Math.ceil(start); n <= long; n += 1) {
+          pen.moveTo(...point(n, 0));
+          pen.lineTo(...point(n, n % 10 === 0 ? 2.6 : n % 5 === 0 ? 1.9 : 1.2));
+        }
+      });
+    if (numbers === undefined) continue;
+    const { high, every = 1 } = numbers;
+    for (let n = 0; n * 10 <= long; n += every) if (n * 10 >= start) write(n, high, ...point(n * 10, (ticks === undefined ? 1.6 : 3.4) + high * 0.6));
   }
-  const texture = new CanvasTexture(canvas);
-  texture.colorSpace = "srgb";
-  texture.flipY = false;
-  texture.anisotropy = 4;
-  return texture;
+  if (angles !== undefined) {
+    const way = (turn: number, far: number): [number, number] => [left + Math.cos((turn * Math.PI) / 180) * far, back + Math.sin((turn * Math.PI) / 180) * far];
+    stroke(0.16, 0.7, () => {
+      pen.arc(left, back, angles, 0, Math.PI / 2);
+      for (let turn = 1; turn < 90; turn += 1) {
+        pen.moveTo(...way(turn, turn % 15 === 0 ? 10 : angles - (turn % 5 === 0 ? 2.2 : 1.2)));
+        pen.lineTo(...way(turn, angles));
+      }
+    });
+    for (let turn = 15; turn < 90; turn += 15) write(turn, 2, ...way(turn, angles + 3.6));
+  }
+  if (mark !== undefined) {
+    // In the mark's own drawing the ring is 232 wide.
+    const unit = mark.high / 232;
+    const [x, z] = mark.in === "zero" ? [left, front] : [right - mark.high / 2, sheet[1] - sheet[3] + mark.in];
+    stroke(32 * unit, 1, () => pen.arc(x, z, 100 * unit, 0, 2 * Math.PI));
+    pen.fillStyle = "#0f0";
+    pen.beginPath();
+    pen.arc(x + 61.6 * unit, z - 78.8 * unit, 32 * unit, 0, 2 * Math.PI);
+    pen.fill();
+  }
 }
 
 /** The floor in one plane. Its values are uniforms, so another background compiles nothing. */
 export function StageFloor({ boxes, on, shade }: { boxes: readonly Box[]; on: Background; shade: Shade }) {
-  const { x, y, z, wide, deep } = useMemo(() => {
-    const { min, max } = union(boxes);
-    // The mat is a whole number of bold lines around the build, with a border.
-    const span = (axis: 0 | 2) => Math.ceil((max[axis] - min[axis] + 36) / 20) * 20 + 12;
-    return { x: (min[0] + max[0]) / 2, y: min[1] - FLOOR_MM, z: (min[2] + max[2]) / 2, wide: span(0), deep: span(2) };
-  }, [boxes]);
+  const box = useMemo(() => union(boxes), [boxes]);
+  const lies = useMemo(() => matUnder(box, on.rim), [box, on]);
   const { material, values } = useMemo(() => {
     const material = new MeshLambertMaterial({ dithering: true });
     const values = {
       uBack: { value: new Color() },
       uMat: { value: new Color() },
       uLine: { value: new Color() },
-      /** The mat's middle and half its size. */
+      uInk: { value: new Color() },
+      /** How far the desk reaches, how soon it fades, and its grain. */
+      uFar: { value: new Vector3() },
       uSheet: { value: new Vector4() },
-      /** A line's cell and how many make a bold one, the mat's corner, and 1 with a mat. */
+      uField: { value: new Vector4() },
+      /** A line's cell, how many make a bold one, 1 with a mat, and 1 for crosses or 2 for rings. */
       uCell: { value: new Vector4() },
       uWide: { value: new Vector4() },
-      /** How far the desk reaches, how soon it fades, its grain, and 1 with a print on the mat. */
-      uFar: { value: [1, 0, 0, 0] },
+      /** The mat's corner, the line around the field and how strong it is, and 1 with a print. */
+      uEdge: { value: new Vector4() },
       uPrint: { value: null as Texture | null },
     };
     shaded(material, shade, FLOOR, values);
     return { material, values };
   }, [shade]);
   useEffect(() => () => material.dispose(), [material]);
-  const far = Math.max(150, Math.hypot(wide, deep));
+  const { sheet, field } = lies;
+  const far = Math.max(150, 2 * Math.hypot(sheet[2], sheet[3]));
   useLayoutEffect(() => {
-    const { mat, lines } = on;
-    material.color.set(on.desk);
+    const { mat, lines, print, desk } = on;
+    material.color.set(desk);
     values.uBack.value.set(on.back);
-    values.uMat.value.set(mat?.colour ?? on.desk);
-    values.uLine.value.set(lines?.colour ?? on.desk);
-    values.uSheet.value.set(x, z, wide / 2, deep / 2);
-    values.uCell.value.set(lines?.cell ?? 1, lines?.bold ?? 1, mat?.corner ?? 0, mat === undefined ? 0 : 1);
+    values.uMat.value.set(mat?.colour ?? desk);
+    values.uLine.value.set(lines?.colour ?? desk);
+    values.uInk.value.set(print?.ink ?? desk);
+    values.uFar.value.set(far, on.fade, on.wood ?? 0);
+    values.uSheet.value.set(...sheet);
+    values.uField.value.set(...field);
+    values.uCell.value.set(lines?.cell ?? 0, lines?.bold ?? 1, mat === undefined ? 0 : 1, ["lines", "crosses", "rings"].indexOf(lines?.as ?? "lines"));
     values.uWide.value.set(...(lines?.thin ?? ([0, 0] as const)), ...(lines?.thick ?? ([0, 0] as const)));
-    values.uFar.value = [far, on.fade, on.wood ?? 0, mat?.prints === undefined ? 0 : 1];
-    const print = printed(mat, wide, deep);
-    values.uPrint.value = print;
-    return () => print.dispose();
-  }, [deep, far, material, on, values, wide, x, z]);
+    values.uEdge.value.set(mat?.corner ?? 0, ...(mat?.border ?? ([0, 0] as const)), print === undefined ? 0 : 1);
+  }, [far, field, material, on, sheet, values]);
+  const invalidate = useThree((state) => state.invalidate);
+  const { print } = on;
+  useLayoutEffect(() => {
+    if (print === undefined) return;
+    const canvas = document.createElement("canvas");
+    const picture = new CanvasTexture(canvas);
+    Object.assign(picture, { format: RGFormat, flipY: false, anisotropy: 8 });
+    const again = () => {
+      draw(canvas, print, lies);
+      picture.needsUpdate = true;
+      invalidate();
+    };
+    again();
+    values.uPrint.value = picture;
+    // The numbers are in the page's own face, which may come later than the first picture.
+    let gone = false;
+    if (print.numbers !== undefined)
+      void document.fonts?.load('12px "Schibsted Grotesk"', "0123456789").then((faces) => {
+        if (!gone && faces.length > 0) again();
+      });
+    return () => {
+      gone = true;
+      picture.dispose();
+    };
+  }, [invalidate, lies, print, values]);
   return (
-    <mesh material={material} name="stage-mat" position={[x, y, z]} receiveShadow renderOrder={-20} rotation={[-Math.PI / 2, 0, 0]}>
+    <mesh material={material} name="stage-mat" position={[sheet[0], box.min[1] - FLOOR_MM, sheet[1]]} receiveShadow renderOrder={-20} rotation={[-Math.PI / 2, 0, 0]}>
       <planeGeometry args={[far * 8, far * 8]} />
     </mesh>
   );

@@ -1269,12 +1269,13 @@ test.describe("viewer page", () => {
           const parts: string[] = [];
           for (const name of ["@bb", "@nano", "@led1", "stage-wires"])
             scene.getObjectByName(name).traverse(({ material, matrixWorld }) => parts.push(JSON.stringify([matrixWorld.elements, material?.color, material?.emissiveIntensity])));
-          return { kept: JSON.stringify([camera.matrixWorld.elements, camera.projectionMatrix.elements, parts]), back: scene.background.getHexString(), programs: gl.info.programs.length };
+          return { kept: JSON.stringify([camera.matrixWorld.elements, camera.projectionMatrix.elements, parts]), programs: gl.info.programs.length };
         });
       const time = await textOf(page, "time");
       const first = await now();
       const drawn = () => page.evaluate(() => window.orbeViewer.get().gl.info.render.frame as number);
-      const backs = new Set([first.back]);
+      // The floor on the left, under no card.
+      const floors = new Set<string>();
       await page.getByTestId("more").click();
       const choices = page.getByTestId("backgrounds").getByRole("button");
       for (let k = await choices.count(); k > 0; k -= 1) {
@@ -1294,10 +1295,10 @@ test.describe("viewer page", () => {
         expect(next.kept).toBe(first.kept);
         // Another background compiles nothing.
         expect(next.programs).toBe(first.programs);
-        backs.add(next.back);
+        floors.add((await page.screenshot({ clip: { x: 0, y: 250, width: 160, height: 160 } })).toString("base64"));
         await shot(page, `background-${k}`);
       }
-      expect(backs.size).toBe(await choices.count());
+      expect(floors.size).toBe(await choices.count());
       expect(await textOf(page, "time")).toBe(time);
       await page.getByTestId("background-blueprint").click();
       await page.reload();

@@ -2033,7 +2033,7 @@ test("More's menu is whole on a phone and in larger text, on a Block's page and 
   await context.close();
 });
 
-test("a view starts on the light or the dark bench as its page is, and every page keeps the background a person picks", async ({ browser, host }) => {
+test("a view starts light or dark as its page is, and every page keeps the background a person picks", async ({ browser, host }) => {
   test.setTimeout(180_000);
   const context = await browser.newContext({ viewport: VIEW, colorScheme: "light" });
   const page = await context.newPage();
