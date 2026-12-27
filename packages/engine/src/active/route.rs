@@ -1394,8 +1394,9 @@ impl NetLines {
 pub(crate) struct PulseLink {
     pub(crate) slot: usize,
     /// Its output's line holds nothing but that output, pins of other parts that take `Pulses`
-    /// records, and resistors, and so does the output's line of each of those parts. So no part
-    /// on it or past it needs an edge, which a record would bring too late.
+    /// records, and resistors that go to no supply, and so does the output's line of each of
+    /// those parts. So no part on it or past it needs an edge, which a record would bring too
+    /// late, and the line falls when the output lets go of it.
     pub(crate) carries: bool,
     /// Its own line is one of those, so it brings records alone.
     pub(crate) linked: bool,
@@ -1446,7 +1447,8 @@ pub(crate) fn pulse_chain(netlist: &Netlist, actives: &[Chip]) -> Vec<PulseLink>
             } else if actives[k].part == Some(part) && model.pins()[pin] == out {
                 drivers += 1;
             } else {
-                plain &= matches!(model, Model::Resistor(_));
+                plain &= matches!(model, Model::Resistor(resistor) if (resistor.pins.iter())
+                    .all(|&end| end == NetId::GROUND || !lines.fixed(end)));
             }
         }
         feeds.insert(k, (fed, plain && drivers == 1));

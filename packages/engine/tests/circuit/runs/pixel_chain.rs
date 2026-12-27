@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 const US: u64 = 1_000_000;
 /// A low longer than this latches.
 const RES: u64 = 280 * US;
+/// A chip's hardware ends a record at each edge of a level this long, and goes on in the next.
+const LONG: u64 = orbe_model::Pulses::LONG_PS;
 
 /// How the bits go.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +61,8 @@ struct Chain {
     supplies: Vec<(f64, Vec<(u64, f64)>)>,
     /// The resistor from one part to the next, when there is one.
     ohms: Option<f64>,
+    /// The part whose output 10 kohm pulls up to the steady supply, when one is.
+    pulled: Option<usize>,
     stop: u64,
 }
 
@@ -148,6 +152,13 @@ impl Chain {
                         "pins": { "p": next, "n": "gnd" }, "current": { "value": 0.0, "unit": "A" },
                     }));
                 }
+                if self.pulled == Some(k) {
+                    parts.push(json!({
+                        "name": "pull", "kind": "resistor", "pins": { "a": out, "b": "v5" },
+                        "resistance": { "value": 10_000.0, "unit": "ohm" },
+                        "ratings": { "power": null },
+                    }));
+                }
                 part["pins"]["DOUT"] = out.into();
                 part["dout"] =
                     json!({ "output": stage, "delay": { "value": 500_000, "unit": "ps" } });
@@ -213,8 +224,8 @@ impl Chain {
         shows
     }
 
-    /// The lines that differ between the chain on edges and on records.
-    fn differs(&self) -> Vec<String> {
+    /// The lines that differ between the chain on edges and on records sent each of `ways`.
+    fn differs(&self, ways: &[Way]) -> Vec<String> {
         let edges = self.shows(Way::Edges);
         assert!(!edges.contains("unsupported"), "{edges}");
         // A chip's own record past the first pin's rating warns as a record, not as a voltage.
@@ -223,7 +234,7 @@ impl Chain {
                 && (line.contains("rating.voltage") || line.contains("chip.link_levels")))
         };
         let mut differs = Vec::new();
-        for way in [Way::Records, Way::RecordsFromTheChip] {
+        for &way in ways {
             let records = self.shows(way);
             let lines = |shows: &str| -> Vec<String> {
                 (shows
@@ -276,7 +287,7 @@ impl Random {
 }
 
 /// `bits` bits in their sheet times, but one in `odd` of them has a high or a low at the edge of
-/// its window, or past it.
+/// its window, or past it, up to one that splits the train into records.
 fn train(random: &mut Random, bits: u64, odd: u64) -> Vec<(bool, u64)> {
     let mut train = Vec::new();
     for _ in 0..bits {
@@ -284,11 +295,11 @@ fn train(random: &mut Random, bits: u64, odd: u64) -> Vec<(bool, u64)> {
         let mut low = 1_250_000 - high;
         if random.below(odd) == 0 {
             high = random.one_of(&[
-                219_999, 220_000, 400_000, 400_001, 579_999, 580_000, 1_000_000, 1_000_001,
+                219_999, 220_000, 400_000, 400_001, 579_999, 580_000, 1_000_000, 1_000_001, LONG,
             ]);
         }
         if random.below(odd) == 0 {
-            low = random.one_of(&[300_000, 20 * US, RES, RES + 1, RES + 5, RES + 500_000]);
+            low = random.one_of(&[300_000, 20 * US, RES, RES + 1, RES + 5, RES + 500_000, LONG]);
         }
         train.extend([(true, high), (false, low)]);
     }
@@ -340,6 +351,7 @@ fn random_chain(seed: u64) -> (Chain, Random) {
         trains,
         supplies,
         ohms,
+        pulled: None,
         stop: at + 100 * US,
     };
     (chain, random)
@@ -353,7 +365,29 @@ fn a_chain_shows_the_same_on_records_as_on_edges() {
     let count = std::env::var("CHAINS").map_or(40, |n| n.parse().unwrap());
     let wrong: Vec<String> = (1..=count)
         .flat_map(|seed| {
-            let differs = random_chain(seed).0.differs();
+            let ways = [Way::Records, Way::RecordsFromTheChip];
+            let differs = random_chain(seed).0.differs(&ways);
+            differs
+                .into_iter()
+                .map(move |line| format!("chain {seed}, {line}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// A pull-up lifts the line of a part that lost its power, so the part after it hears a high that
+/// no message brings, and the chain shows what it shows on edges.
+#[test]
+fn a_pulled_up_line_rises_when_the_part_before_it_loses_its_power() {
+    let wrong: Vec<String> = (1..=12)
+        .flat_map(|seed| {
+            let (mut chain, mut random) = random_chain(seed);
+            let k = random.below(chain.leds.len() as u64 - 1) as usize;
+            let (start, frame) = &chain.trains[1];
+            let off = start + random.below(width(frame));
+            chain.supplies[k] = (5.0, vec![(off, 0.0), (off + 30 * US, 5.0)]);
+            chain.pulled = Some(k);
+            let differs = chain.differs(&[Way::Records]);
             differs
                 .into_iter()
                 .map(move |line| format!("chain {seed}, {line}"))
