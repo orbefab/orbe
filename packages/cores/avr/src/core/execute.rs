@@ -269,7 +269,7 @@ impl Core {
             Op::Std { r, ptr, q } => {
                 let addr = self.ptr_val(ptr).wrapping_add(u16::from(q));
                 let value = self.at(r);
-                bus.store_indirect(self, addr, value, 2);
+                bus.store_indirect(self, addr, value, 2, false);
                 self.finish(next, 2);
             }
             Op::In { d, addr } => {
@@ -482,7 +482,7 @@ impl Core {
     fn store_ptr<B: Bus>(&mut self, bus: &mut B, pc: u16, r: u8, ptr: Ptr, update: Update) {
         let value = self.at(r);
         let addr = self.ptr_addr(ptr, update);
-        bus.store_indirect(self, addr, value, 2);
+        bus.store_indirect(self, addr, value, 2, false);
         if update == Update::Post {
             self.set_ptr(ptr, addr.wrapping_add(1));
         }
