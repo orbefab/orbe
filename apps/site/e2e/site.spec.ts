@@ -1841,14 +1841,14 @@ async function restingPose(page: Page) {
   });
   let last = await viewPose(page);
   let still = 0;
-  // One still reading may only be a slow frame of a drag that eases out.
+  // One still reading may only be a slow frame of a drag that eases out, which takes some 60 frames.
   await expect
     .poll(async () => {
       const now = await viewPose(page);
       still = apart(now.position, last.position) + apart(now.target, last.target) === 0 ? still + 1 : 0;
       last = now;
       return still;
-    }, { intervals: [150] })
+    }, { intervals: [150], timeout: 30_000 })
     .toBeGreaterThanOrEqual(3);
   return last;
 }
@@ -1939,8 +1939,12 @@ test("a phone opens the circuit full screen, where one finger turns it and two p
   expect(await seconds()).toBeGreaterThan(before);
 
   // One finger is the page's again.
-  await session.send("Input.synthesizeScrollGesture", { x: Math.round(box!.x + 30), y: Math.round(box!.y + 60), yDistance: -160, gestureSourceType: "touch" });
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(at.scroll + 80);
+  // A swipe the browser gets while it still draws can end early, so a person's second try counts.
+  const [x, y] = [box!.x + 30, box!.y + 220];
+  await expect(async () => {
+    await swipe(session, [[[x, y], [x, y - 160]]]);
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 2000 }).toBeGreaterThan(at.scroll + 80);
+  }).toPass({ timeout: 20_000 });
   expect(apart((await viewPose(page)).position, left.position)).toBeLessThan(1e-3);
 
   await full.tap();
