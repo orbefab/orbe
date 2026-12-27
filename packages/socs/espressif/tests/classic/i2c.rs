@@ -227,7 +227,7 @@ impl<R: Registers> Device for Target<R> {
                     self.log.push("stop".into());
                     self.turn = Turn::Rests;
                 }
-                I2cOp::ToPins { .. } => {
+                I2cOp::ToPins { .. } | I2cOp::Cut { .. } => {
                     unreachable!("this chip's transfers end the way they began")
                 }
             }

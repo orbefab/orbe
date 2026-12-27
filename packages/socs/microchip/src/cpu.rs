@@ -922,7 +922,7 @@ impl Cpu {
         let i2c = self.bus.take_i2c_across_reset();
         let hold = self.bus.take_spi_hold();
         let reset_at = self.bus.oscillator_cycles(now);
-        let records = self.bus.take_twi_records();
+        let records = self.bus.take_twi_records(reset_at);
         *self = Self::new();
         self.bus
             .set_spi_hold(hold.map(|hold| Hold::after_reset(hold, reset_at)));
@@ -1519,15 +1519,19 @@ impl Cpu {
         self.bus.peripheral_drives(pin)
     }
 
-    /// Whether the TWI drives `SCL` and `SDA` now, with `TWEN` set. Otherwise they are plain
-    /// port pins.
-    pub fn twi_drives_pins(&self) -> bool {
-        self.bus.twi_drives_pins()
+    /// Whether the TWI, with `TWEN` set, runs its bus as records now.
+    pub fn runs_i2c_records(&self) -> bool {
+        self.bus.twi_runs_records()
     }
 
     /// The oscillator cycle of the TWI's first record not taken.
     pub(crate) fn i2c_record_due(&self) -> Option<u64> {
         self.bus.i2c_record_due()
+    }
+
+    /// See [`crate::periph::twi::Twi::cut_from`].
+    pub(crate) fn cut_i2c_from(&mut self, floor: u64) {
+        self.bus.cut_twi_from(floor);
     }
 
     /// The TWI's records that end at or before oscillator cycle `through`.
