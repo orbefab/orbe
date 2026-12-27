@@ -1,6 +1,6 @@
 ---
 name: write-part
-description: Add or fix a catalog part in parts/, with its part.jsonc values, ratings and text such as summary and not_simulated notes, a simpler stand-in inside a board, its model.py, version and site listing. Use before editing parts/, registry.jsonc or apps/site/src/sections.ts. Not for Blocks (write-block) or engine kinds and chip models (engine-model).
+description: Add or fix a catalog part in parts/, with its part.jsonc values, ratings and text such as summary and not_simulated notes, a simpler stand-in inside a board, version and site listing. Use before editing parts/, registry.jsonc or apps/site/src/sections.ts. Not for Blocks (write-block), a part's 3D model (draw-part) or engine kinds and chip models (engine-model).
 metadata:
   internal: "true"
 ---
@@ -91,12 +91,4 @@ Inside a board or module is detail with no bar. Its header pins, connectors and 
 
 ## The 3D model
 
-Someone who holds the real part should recognize the model at once and find the right pin on it.
-
-- Build only with `scripts/model.sh <id>`, since running `model.py` alone writes nothing the checks accept. Rebuild only the parts you changed, so other parts keep their bytes. It runs `model.py` in `packages/cad/.venv`, checks the result, and writes the GLB, the anchors and `asset.json` only when every check passes. CI never builds a model, so commit what it writes. It never installs. When it stops, it prints the command it needs, such as `uv sync --project packages/cad --frozen` or `pnpm install --frozen-lockfile`. [A part's 3D model](../../../docs/registry.md#a-parts-3d-model) lists the checks.
-- Reuse `packages/cad` before drawing by hand, so shared outlines stay the same in every part. `tht`, `ic`, `chip` and `header` hold the common bodies and leads, `color` the finishes, `mark` printed text, and `glb.write` the export. A colour is a `color` surface such as `plastic("#EEEDE6")`, given with `paint`. A bare tuple is refused.
-- Draw in the part frame, in mm with +Z up and the seating plane at z = 0. Only the leads go below z = 0, because a body below it would sink into the board, and the seating check fails it.
-- Write one `glb.Anchor` per lead in `pins`, numbered from 1, at the lead's tip, with `kind` `leg`, `socket` or `pad`. The viewer seats and wires the part by these tips. Name each node that `view` and `joints` name, since the merge drops every other name.
-- Take sizes from the sheet's drawing and mark a guessed size `# verify`. Put lead 1 where the drawing puts it, and say in the docstring which lead sits on which side. The checks cannot see a mirrored part.
-- Look at the result before you commit, since no check sees the shape. `scripts/part-pictures.sh <id>` draws main's model and yours in one picture, from an angle, close up and from above. It shows no underside. Compare it with the sheet's drawing and photos of the real part. Print only the names a photo or the maker's drawing shows, on the side they are on. Someone else's photo never goes into the repo.
-- After a change in `packages/cad`, commit and run `scripts/check-assets.sh`, since a helper change can move every part that uses it. It rebuilds every model and fails when any file under `parts/` changes.
+[draw-part](../draw-part/SKILL.md) says what to draw, how, and how to check it. Load it before any change to `model.py`.
