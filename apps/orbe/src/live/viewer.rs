@@ -412,9 +412,11 @@ fn relay(
 
 /// `next` in place of `waiting`, a frame not yet written, with each screen's glass from
 /// `waiting` where `next` has none. A frame carries only the screens that changed, so the page
-/// would keep showing an older glass than the one `waiting` brought.
+/// would keep showing an older glass than the one `waiting` brought. It keeps the currents of
+/// `waiting` too where `next` has none over any time, as the frame that ends a step does.
 fn newest(waiting: Option<Arc<str>>, next: Arc<str>) -> Arc<str> {
-    let Some(waiting) = waiting.filter(|text| text.contains("\"screens\":")) else {
+    let carries = |text: &Arc<str>| ["\"screens\":", "\"currents\":"].map(|key| text.contains(key));
+    let Some(waiting) = waiting.filter(|text| carries(text).contains(&true)) else {
         return next;
     };
     let (Ok(mut waiting), Ok(mut merged)) = (
@@ -423,24 +425,29 @@ fn newest(waiting: Option<Arc<str>>, next: Arc<str>) -> Arc<str> {
     ) else {
         return next;
     };
-    let Some(older) = waiting.get_mut("screens").map(serde_json::Value::take) else {
+    let Some(frame) = merged.as_object_mut() else {
         return next;
     };
-    let screens = merged
-        .as_object_mut()
-        .map(|frame| frame.entry("screens").or_insert(serde_json::Value::Null));
-    match screens {
-        Some(screens) if screens.is_null() => *screens = older,
-        Some(serde_json::Value::Array(newer)) => {
-            if let serde_json::Value::Array(older) = older {
+    let mut older = |key| waiting.get_mut(key).map(serde_json::Value::take);
+    let over = |currents: &serde_json::Value| currents["over_ps"].as_u64().unwrap_or(0) > 0;
+    if let Some(older) = older("currents").filter(over)
+        && !frame.get("currents").is_some_and(over)
+    {
+        frame.insert("currents".into(), older);
+    }
+    if let Some(older) = older("screens") {
+        let screens = frame.entry("screens").or_insert(serde_json::Value::Null);
+        match (screens, older) {
+            (screens, older) if screens.is_null() => *screens = older,
+            (serde_json::Value::Array(newer), serde_json::Value::Array(older)) => {
                 for (screen, glass) in newer.iter_mut().zip(older) {
                     if screen.is_null() {
                         *screen = glass;
                     }
                 }
             }
+            _ => return next,
         }
-        _ => return next,
     }
     merged.to_string().into()
 }
@@ -712,5 +719,24 @@ mod tests {
             ]
         );
         assert_eq!(got.last().map(String::as_str), Some("last"));
+    }
+
+    /// The frame that ends a step comes right after the one that carries the step's currents and
+    /// covers no time of its own.
+    #[test]
+    fn currents_over_no_time_never_replace_currents_over_some() {
+        let frame = |t: u64, over: Option<u64>| -> Arc<str> {
+            let mut frame = serde_json::json!({"type": "frame", "t_ps": t});
+            if let Some(over) = over {
+                frame["currents"] = serde_json::json!({"over_ps": over, "mean": [t], "rms": [t]});
+            }
+            frame.to_string().into()
+        };
+        for (next, kept) in [(None, 1), (Some(0), 1), (Some(5), 2)] {
+            let sent = newest(Some(frame(1, Some(9))), frame(2, next));
+            let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+            assert_eq!(sent["t_ps"], 2);
+            assert_eq!(sent["currents"]["mean"][0], kept, "{next:?}");
+        }
     }
 }

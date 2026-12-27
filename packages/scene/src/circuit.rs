@@ -309,6 +309,13 @@ pub struct OwnGround {
     nets: BTreeSet<String>,
 }
 
+impl OwnGround {
+    /// Whether `pin`, such as `lamp_b.GND`, is on it.
+    pub fn holds(&self, pin: &str) -> bool {
+        self.pins.contains(pin)
+    }
+}
+
 /// What the reader made of a scene that reads.
 pub struct Netlist {
     /// Netlist v1, pretty-printed.
@@ -369,7 +376,7 @@ impl Netlist {
         let net = self.refs.parts.get(part)?.pins.get(pin)?.as_deref()?;
         let own = (self.own_grounds.iter())
             .filter(|_| net == self.ground)
-            .find(|own| own.pins.contains(&format!("{part}.{pin}")));
+            .find(|own| own.holds(&format!("{part}.{pin}")));
         Some(own.map_or(net, |own| &own.name))
     }
 

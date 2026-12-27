@@ -119,6 +119,8 @@ pub struct EnginePart {
     pub name: String,
     pub kind: String,
     pub pins: BTreeMap<String, String>,
+    /// The instance's own pin each engine pin is.
+    pub own_pins: BTreeMap<String, String>,
 }
 
 /// A reading a part states, such as `lit` while `i` is above 2 mA.
@@ -275,6 +277,9 @@ impl Circuit<'_> {
                             name,
                             kind: body.kind.clone(),
                             pins,
+                            own_pins: (body.pins.iter())
+                                .map(|(engine, pin)| (engine.to_string(), pin.to_string()))
+                                .collect(),
                         });
                     }
                 }

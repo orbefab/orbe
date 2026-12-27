@@ -21,8 +21,9 @@ export function wrapAngle(radians: number): number {
 /** Scratch for a turn joint's pose, so a frame allocates nothing. */
 const turned = new Quaternion();
 
-/** What a frame carries that the scene does not show: the time, what the cards read, and the LED
- * currents and screens, which {@link changes} compares with what is drawn. */
+/** What a frame carries that the scene does not show: the time, what the cards read, the current
+ * in each wire, and the LED currents and screens, which {@link changes} compares with what is
+ * drawn. */
 const UNDRAWN: ReadonlySet<string> = new Set<keyof FrameMessage>([
   "seq",
   "t_ps",
@@ -31,6 +32,7 @@ const UNDRAWN: ReadonlySet<string> = new Set<keyof FrameMessage>([
   "world",
   "serial",
   "network",
+  "currents",
   "diagnostics",
   "warning",
   "fault",
