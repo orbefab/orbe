@@ -588,3 +588,63 @@ fn a_picofarad_behind_an_ohm_steps_within_three_times_ngspice() {
         stats.landings
     );
 }
+
+/// `atmega-fade` for 40 ms, with its chip and its PWM LED on a rail 0.5 ohm from the supply, with
+/// 300 nF and 47 uF on it as an Uno has.
+fn fade_on_a_rail(max_step_ps: u64) -> String {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/circuits/atmega-fade/netlist.json"
+    );
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    json["analysis"]["transient"] = serde_json::json!({
+        "stop_ps": 40_000_000_000u64, "max_step_ps": max_step_ps, "grid_ps": 1_000_000,
+    });
+    json["nets"].as_array_mut().unwrap().push("five".into());
+    let parts = json["parts"].as_array_mut().unwrap();
+    let supply = parts.iter_mut().find(|part| part["name"] == "v1").unwrap();
+    supply["pins"]["p"] = "five".into();
+    let farad = |farad: f64| serde_json::json!({ "value": farad, "unit": "F" });
+    parts.extend([
+        serde_json::from_str(&resistor("rs", "five", "vcc", 0.5)).unwrap(),
+        serde_json::json!({
+            "name": "c_vcc", "kind": "capacitor", "pins": { "a": "vcc", "b": "gnd" },
+            "capacitance": farad(300e-9), "initial": null,
+        }),
+        serde_json::json!({
+            "name": "c_5v", "kind": "capacitor", "pins": { "a": "vcc", "b": "gnd" },
+            "capacitance": farad(47e-6), "initial": null,
+            "series_resistance": { "value": 0.5, "unit": "ohm" },
+        }),
+    ]);
+    json.to_string()
+}
+
+/// A rail's charged capacitors settle after each edge a chip drives in few steps, and the rail
+/// stays inside the share of its own ripple the ngspice references allow. The ripple is
+/// millivolts at 5 V, and steps held to 1e-7 of it take more than twice as many.
+#[test]
+fn a_rail_with_charged_capacitors_settles_after_a_chip_s_edge_in_few_steps() {
+    let run = |max_step_ps: u64| {
+        let json = fade_on_a_rail(max_step_ps);
+        let netlist = orbe_engine::netlist::parse(json.as_bytes()).unwrap();
+        orbe_engine::simulate_stats(&netlist)
+    };
+    let (own, stats) = run(1_000_000_000);
+    let (fine, _) = run(500_000);
+    let (own, fine) = (trace(&own), trace(&fine));
+    let (own, fine) = (column(own, "#net.vcc"), column(fine, "#net.vcc"));
+    let ripple = span(&fine[1..]);
+    assert!((1e-3..0.1).contains(&ripple), "{ripple} V of ripple");
+    let worst = own
+        .iter()
+        .zip(fine)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max);
+    assert!(
+        worst <= 1e-3 * ripple,
+        "{worst:e} V off a {ripple} V ripple"
+    );
+    assert!(stats.landings <= 2_000, "{} steps", stats.landings);
+}
