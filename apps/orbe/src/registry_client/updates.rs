@@ -29,7 +29,10 @@ fn outdated(dir: Option<&Path>) -> Outcome {
         let opened = with_project_file(dir)?;
         let project = opened.project.clone().unwrap_or_default();
         let mut client = Client::new();
-        let index = client.index()?;
+        let index = client.index_with(|catalog| {
+            (project.parts.iter())
+                .all(|(id, entry)| newer_than(catalog, id, &entry.version).is_some())
+        })?;
         let catalog = Catalog::new(&index);
         let mut lines = Vec::new();
         let mut rows = Vec::new();
@@ -138,7 +141,18 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
         clear_staging(&opened.root)?;
         let project = opened.project.clone().unwrap_or_default();
         let mut client = Client::new();
-        let index = client.index()?;
+        // A kept index is enough only when it holds a newer version of each part to look at.
+        let index = client.index_with(|catalog| {
+            let newer = |id: &String| match project.parts.get(id) {
+                Some(entry) => newer_than(catalog, id, &entry.version).is_some(),
+                None => catalog.best.contains_key(id),
+            };
+            if ids.is_empty() {
+                project.parts.keys().all(newer)
+            } else {
+                ids.iter().all(newer)
+            }
+        })?;
         let catalog = Catalog::new(&index);
         let root = opened.root.clone();
 
@@ -538,7 +552,7 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
             (files, format!("{id} {version} from parts/{id}"))
         } else {
             let mut client = Client::new();
-            let index = client.index()?;
+            let index = client.index_with(|catalog| catalog.best.contains_key(id))?;
             let catalog = Catalog::new(&index);
             match catalog.best.get(id) {
                 None => {

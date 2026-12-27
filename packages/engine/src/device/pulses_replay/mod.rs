@@ -51,23 +51,24 @@ pub(crate) fn chip(part: PartId, replay: &PulsesReplay) -> Chip {
         pull_down: None,
         leakage: None,
     };
-    let records: Arc<[Record]> = (0u64..)
-        .zip(&replay.events)
-        .map(|(seq, event)| Record {
-            seq,
-            start: event.at,
-            end: event.end,
+    let mut records: Vec<Record> = Vec::new();
+    for (start, end, pulses) in replay.events.iter().flat_map(|event| parts(replay, event)) {
+        // A train that starts as the last one ends has no record of its first edge alone.
+        if records.last().is_some_and(|last| last.end == end) {
+            continue;
+        }
+        records.push(Record {
+            seq: records.len() as u64,
+            start,
+            end,
             peripheral: "pulses_replay",
             pin: PulsesReplay::PINS[OUT],
             kind: RecordKind::Pulses {
-                pulses: Pulses {
-                    idle: replay.idle,
-                    pulses: event.pulses.clone(),
-                },
+                pulses,
                 net: pins[OUT],
             },
-        })
-        .collect();
+        });
+    }
     Chip {
         part: Some(part),
         outputs: vec![output],
@@ -83,16 +84,44 @@ pub(crate) fn chip(part: PartId, replay: &PulsesReplay) -> Chip {
         core: Core::Device(Box::new(Native::new(
             model::PulsesReplay::new(&Fields::new(&[("idle", FieldValue::Bool(replay.idle))]))
                 .expect("a pulses_replay's idle is a bool"),
-            Replay::new(records),
+            Replay::new(records.into()),
             model::OUTPUTS,
         ))),
     }
 }
 
+/// `event` as its records, cut where [`Pulses::splits`] says, as a chip sends it: the start, the
+/// end and the levels of each.
+fn parts(replay: &PulsesReplay, event: &PulseTrain) -> Vec<(Time, Time, Pulses)> {
+    let mut parts = Vec::new();
+    let (mut start, mut now, mut first) = (event.at, event.at, 0);
+    let (mut level, mut since) = (replay.idle, event.at);
+    let long = |ps: u64| ps >= Pulses::LONG_PS;
+    let mut part = |start, end, idle, pulses: &[(bool, u64)]| {
+        let pulses = pulses.into();
+        parts.push((start, end, Pulses { idle, pulses }));
+    };
+    for (k, &(next, ps)) in event.pulses.iter().enumerate() {
+        if next != level {
+            let same = event.pulses[k..].iter().take_while(|pulse| pulse.0 == next);
+            let lasts = || long(same.map(|pulse| pulse.1).sum());
+            let held = long(now.as_ps() - since.as_ps());
+            if Pulses::splits(replay.idle, held, next, lasts) {
+                part(start, now, next, &event.pulses[first..k]);
+                (start, first) = (now, k);
+            }
+            (level, since) = (next, now);
+        }
+        now = Time::from_ps(now.as_ps() + ps);
+    }
+    part(start, now, replay.idle, &event.pulses[first..]);
+    parts
+}
+
 /// A replay of pulse trains, an active chip with no clock of its own. It drives `OUT` at
 /// `idle` through `output` from `VCC` and into `GND` for the whole run, and sends each of
-/// `events` as a `Pulses` record at the event's end. Only parse builds one, so the events
-/// start in order and none starts before the one before it ends.
+/// `events` as `Pulses` records, cut as [`parts`] says, each at its end. Only parse builds one,
+/// so the events start in order and none starts before the one before it ends.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PulsesReplay {
     pub pins: [NetId; 3],
