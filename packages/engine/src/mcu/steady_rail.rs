@@ -3,18 +3,22 @@
 //! An I2C bus that runs as records loads its rails by the share of the time its lines are low,
 //! not low by low. A few hundred microvolts lie between the two. On a rail that holds still or
 //! steps, that moves nothing. On one that slopes past a pin's limit, or a regulator at the edge of
-//! its range, it moves when the limit is passed by microseconds. So [`Rails::steady`] takes only
+//! its range, it moves when the limit is passed by microseconds. So [`Rails::span`] takes only
 //! what it can tell from the netlist, and any part it doesn't know makes a rail unsteady.
 //!
 //! - One steady source feeds the rail: a grounded voltage source, or a diode or a linear
 //!   regulator from a rail that is steady itself. The load stays under half of what any current
 //!   limit on the way gives, and a regulator's input clears its dropout.
+//! - The code can name the most each part on the rail draws. A part it can't, such as NeoPixels or
+//!   a display, is no load of 0 A, so its rail isn't steady.
 //! - Nothing that takes time to charge shares the rail with something that switches. A capacitor
 //!   right on the rail needs a regulator or an ideal source there, since a diode or a fuse lets
 //!   the rail slope with it.
 
-use crate::active::Chip;
+use super::i2c_records::rail_volts;
 use crate::active::route::NetLines;
+use crate::active::{Chip, Output};
+use crate::device::bmp280::model::{Bme280Sensor, Bmp280Sensor, Load, Sensor};
 use crate::netlist::{Chip as ChipModel, Model, NetId, Netlist, PartId};
 use crate::passive::{Capacitor, VoltageSource};
 
@@ -31,9 +35,6 @@ const SIGNAL_OHMS: f64 = 100.0;
 
 /// Farad, a load a chip's pin charges in a few nanoseconds, such as a crystal's 22 pF.
 const SMALL_FARADS: f64 = 100e-12;
-
-/// Ampere, the most all of a chip's pins give together, an ATmega328P's rating on `VCC`.
-const PINS_AMPS: f64 = 0.2;
 
 /// Ampere, a load too small to look behind the resistor that takes it.
 const SMALL_AMPS: f64 = 1e-3;
@@ -52,9 +53,11 @@ pub(super) struct Rails<'a> {
 }
 
 impl Rails<'_> {
-    /// Whether `rail` and what feeds it hold still or move only in steps.
-    pub(super) fn steady(&self, rail: NetId) -> bool {
-        self.feed(rail, 0).is_some()
+    /// Volt, the least and the most `rail` sits at, when it and what feeds it hold still or move
+    /// only in steps. The least is under all its loads at once, each low of the bus among them,
+    /// and the most is under none.
+    pub(super) fn span(&self, rail: NetId) -> Option<[f64; 2]> {
+        self.feed(rail, 0)
     }
 
     fn on(&self, net: NetId) -> impl Iterator<Item = (PartId, &Model)> {
@@ -63,8 +66,13 @@ impl Rails<'_> {
             .map(|(id, part)| (id, &part.model))
     }
 
-    /// Volt, the least `rail` sits at under its load, when it is steady.
-    fn feed(&self, rail: NetId, depth: usize) -> Option<f64> {
+    /// Ampere, the most what is on `rail` draws from it at `volts`. `None` when a part doesn't tell.
+    fn drawn(&self, rail: NetId, volts: f64) -> Option<f64> {
+        Some(self.load(rail, volts, None, &mut Vec::new())).filter(|amps| amps.is_finite())
+    }
+
+    /// [`Rails::span`] of `rail`, `depth` rails down from the one asked for.
+    fn feed(&self, rail: NetId, depth: usize) -> Option<[f64; 2]> {
         if depth > DEPTH || rail == NetId::GROUND {
             return None;
         }
@@ -79,12 +87,12 @@ impl Rails<'_> {
                         return None;
                     }
                     let volts = source.voltage.as_steps()?.initial().si.get();
-                    let amps = self.load(rail, volts, None, &mut Vec::new());
+                    let amps = self.drawn(rail, volts)?;
                     if over_limit(source, amps) {
                         return None;
                     }
                     stiff = ohms == 0.0;
-                    feeds.push(volts - ohms * amps);
+                    feeds.push([volts - ohms * amps, volts]);
                 }
                 Model::LinearRegulator(reg) if reg.pins[1] == rail => {
                     let input = reg.pins[0];
@@ -92,19 +100,19 @@ impl Rails<'_> {
                         continue;
                     }
                     let volts = reg.output_voltage.si.get();
-                    let amps = self.load(rail, volts, None, &mut Vec::new());
+                    let amps = self.drawn(rail, volts)?;
                     let least = volts
                         + reg.dropout_voltage.si.get()
                         + reg.dropout_resistance.si.get() * amps
                         + DROPOUT_MARGIN;
                     if reg.pins[2] != NetId::GROUND
                         || amps > LIMIT_SHARE * reg.current_limit.si.get()
-                        || self.feed(input, depth + 1)? < least
+                        || self.feed(input, depth + 1)?[0] < least
                     {
                         return None;
                     }
                     stiff = true;
-                    feeds.push(volts - reg.output_resistance.si.get() * amps);
+                    feeds.push([volts - reg.output_resistance.si.get() * amps, volts]);
                 }
                 _ => {}
             }
@@ -114,18 +122,19 @@ impl Rails<'_> {
         if feeds.is_empty()
             && let Some(volts) = self.lines.fed_volts(rail)
         {
-            let amps = self.load(rail, volts, None, &mut Vec::new());
+            let amps = self.drawn(rail, volts)?;
             let limited = self.netlist.parts().any(|(_, part)| match &part.model {
                 Model::VoltageSource(source) if source.pins[1] == NetId::GROUND => {
-                    let from = self.load(source.pins[0], volts, None, &mut Vec::new());
-                    self.lines.fed_volts(source.pins[0]).is_some() && over_limit(source, from)
+                    let from = self.drawn(source.pins[0], volts);
+                    self.lines.fed_volts(source.pins[0]).is_some()
+                        && from.is_none_or(|amps| over_limit(source, amps))
                 }
                 _ => false,
             });
             if limited {
                 return None;
             }
-            feeds.push(volts - amps);
+            feeds.push([volts - amps, volts]);
         }
         if feeds.is_empty() {
             for (id, model) in self.on(rail) {
@@ -134,13 +143,13 @@ impl Rails<'_> {
                 if cathode != rail || self.dead(anode, id) {
                     continue;
                 }
-                let volts = self.feed(anode, depth + 1)?;
-                let amps = self.load(rail, volts, None, &mut Vec::new());
-                feeds.push(volts - diode.drop_at(amps));
+                let [least, volts] = self.feed(anode, depth + 1)?;
+                let amps = self.drawn(rail, volts)?;
+                feeds.push([least - diode.drop_at(amps), volts]);
             }
         }
-        let [volts] = feeds[..] else { return None };
-        self.quiet(rail, stiff, depth).then_some(volts)
+        let [span] = feeds[..] else { return None };
+        (self.quiet(rail, stiff, depth) && !self.lifted(rail, span[1])).then_some(span)
     }
 
     /// Whether nothing feeds `net` past part `from`: only capacitors and resistors to ground are
@@ -170,8 +179,11 @@ impl Rails<'_> {
         if self.actives.iter().any(pulls) {
             return f64::INFINITY;
         }
+        // The set voltage of the source that feeds the rail the walk began at, past it.
+        let fed = (path.first()).map(|&rail| self.lines.fed_volts(rail));
         path.push(net);
-        let mut through = |ohms: f64, to: NetId, driver: Option<PartId>| {
+        // What `ohms` to `to` passes, with `volts` across it at most.
+        let mut through = |ohms: f64, volts: f64, to: NetId, driver: Option<PartId>| {
             let most = volts / ohms;
             if most < SMALL_AMPS {
                 most
@@ -183,29 +195,43 @@ impl Rails<'_> {
         for (id, model) in self.on(net) {
             let other = |pins: [NetId; 2]| if pins[0] == net { pins[1] } else { pins[0] };
             amps += match model {
-                Model::Capacitor(_) => 0.0,
+                // One that charges through a resistor takes all it passes.
+                Model::Capacitor(c) => {
+                    let still = self.lines.fixed(net) || c.capacitance.si.get() <= SMALL_FARADS;
+                    if still { 0.0 } else { f64::INFINITY }
+                }
                 Model::Resistor(r) => match r.resistance.fixed() {
-                    Some(ohms) => through(ohms.si.get(), other(r.pins), None),
+                    Some(ohms) => through(ohms.si.get(), volts, other(r.pins), None),
                     None => f64::INFINITY,
                 },
-                Model::Switch(switch) => {
-                    through(switch.on_resistance.si.get(), other(switch.pins), None)
-                }
+                Model::Switch(switch) => through(
+                    switch.on_resistance.si.get(),
+                    volts,
+                    other(switch.pins),
+                    None,
+                ),
                 Model::Diode(d) | Model::Led(d) if d.pins[0] == net => {
-                    through(d.series_resistance.si.get(), d.pins[1], None)
+                    through(d.series_resistance.si.get(), volts, d.pins[1], None)
                 }
                 Model::Diode(_) | Model::Led(_) => 0.0,
                 Model::LinearRegulator(reg) if reg.pins[0] == net => {
-                    let out = through(reg.dropout_resistance.si.get(), reg.pins[1], None)
+                    let out = through(reg.dropout_resistance.si.get(), volts, reg.pins[1], None)
                         .min(reg.current_limit.si.get());
                     out * (1.0 + reg.ground_current_ratio.si.get()) + reg.quiescent_current.si.get()
                 }
                 Model::LinearRegulator(reg) if reg.pins[1] == net => 0.0,
-                Model::VoltageSource(source) if source.pins == [net, NetId::GROUND] => 0.0,
-                Model::VoltageSource(source) if series(source) >= SIGNAL_OHMS => {
-                    volts / series(source)
+                // The rail's own source feeds it. Any other may sink all that gets there.
+                Model::VoltageSource(source) if source.pins == [net, NetId::GROUND] => {
+                    let set = (source.voltage.as_steps()).map(|steps| steps.initial().si.get());
+                    let own = fed.is_none_or(|fed| fed.is_some() && fed == set);
+                    if own { 0.0 } else { f64::INFINITY }
                 }
-                Model::Chip(_) => {
+                Model::VoltageSource(source) if series(source) >= SIGNAL_OHMS => {
+                    // Its other end sits at most its own voltage over this one.
+                    let to = other(source.pins);
+                    through(series(source), volts + most_volts(source), to, None)
+                }
+                Model::Chip(kind) => {
                     let Some(chip) = self.actives.iter().find(|chip| chip.part == Some(id)) else {
                         path.pop();
                         return f64::INFINITY;
@@ -213,20 +239,67 @@ impl Rails<'_> {
                     let own = (chip.supply.iter().filter(|supply| supply.vcc == net))
                         .flat_map(|supply| supply.conductances.iter())
                         .fold(0.0, |most: f64, siemens| most.max(volts * siemens));
-                    // The bus's pins only pull low, but for the master's weak pull-ups, and its reset
-                    // pin only up through its own.
+                    let device = match chip.draw {
+                        Some((vcc, _)) if vcc == net => most_drawn(kind),
+                        _ => 0.0,
+                    };
+                    // The bus's pins only pull low, and the reset pin only up, so those give what a
+                    // low takes through the chip's own pull-ups there.
                     let pins: f64 = (chip.outputs.iter())
-                        .filter(|output| output.vcc == net && !self.bus.contains(&output.pin))
-                        .filter(|output| Some(output.pin) != self.reset)
-                        .map(|output| through(output.high.resistance, output.pin, Some(id)))
+                        .filter(|output| output.vcc == net)
+                        .map(|output| {
+                            if self.bus.contains(&output.pin) || Some(output.pin) == self.reset {
+                                volts / strongest_pull_up(output).unwrap_or(f64::INFINITY)
+                            } else {
+                                through(output.high.resistance, volts, output.pin, Some(id))
+                            }
+                        })
                         .sum();
-                    own + pins.min(PINS_AMPS)
+                    own + device + pins
                 }
                 _ => f64::INFINITY,
             };
         }
         path.pop();
         amps
+    }
+
+    /// Whether something on `rail` but what feeds it may lift it over `volts`: a resistor, a switch or
+    /// a diode from a fixed rail that isn't known to sit no higher, or a source that adds to it.
+    fn lifted(&self, rail: NetId, volts: f64) -> bool {
+        let higher = |net: NetId| {
+            net != NetId::GROUND
+                && self.lines.fixed(net)
+                && rail_volts(self.netlist, self.lines, net).is_none_or(|from| from > volts)
+        };
+        self.on(rail).any(|(_, model)| match model {
+            Model::VoltageSource(source) if source.pins != [rail, NetId::GROUND] => {
+                source.pins[0] == rail || most_volts(source) > 0.0
+            }
+            // A diode to the rail is what feeds it.
+            Model::Diode(diode) if diode.pins[1] == rail => false,
+            Model::VoltageSource(_) => false,
+            model => (self.link(model, rail)).is_some_and(|(to, _)| {
+                let mut nets = vec![to];
+                let mut k = 0;
+                while let Some(&net) = nets.get(k) {
+                    k += 1;
+                    if net == rail || net == NetId::GROUND || self.bus.contains(&net) {
+                        continue;
+                    }
+                    if higher(net) {
+                        return true;
+                    }
+                    if !self.lines.fixed(net) {
+                        for (_, model) in self.on(net) {
+                            let to = self.link(model, net).map(|(to, _)| to);
+                            nets.extend(to.filter(|to| !nets.contains(to)));
+                        }
+                    }
+                }
+                false
+            }),
+        })
     }
 
     /// Whether what is on `rail` draws from it in steps or not at all.
@@ -366,6 +439,37 @@ impl Rails<'_> {
 struct Seen {
     stores: bool,
     switches: bool,
+}
+
+/// Ampere, the most a chip of `kind` draws from its supply by its device's own draw. Infinite for a
+/// kind not named here.
+fn most_drawn(kind: &ChipModel) -> f64 {
+    match kind {
+        ChipModel::Bmp280(_) => Bmp280Sensor::amps(Load::Pressure),
+        ChipModel::Bme280(_) => Bme280Sensor::amps(Load::Pressure),
+        _ => f64::INFINITY,
+    }
+}
+
+/// Ohm, the strongest pull-up `output`'s chip holds its pin up with.
+pub(super) fn strongest_pull_up(output: &Output) -> Option<f64> {
+    [output.pull_up, output.strong_pull_up]
+        .into_iter()
+        .flatten()
+        .reduce(f64::min)
+}
+
+/// Volt, the most `source` puts its first pin over its second. Infinite for a waveform that is
+/// neither steps nor serial.
+fn most_volts(source: &VoltageSource) -> f64 {
+    if let Some(steps) = source.voltage.as_steps() {
+        let events = steps.events().iter().map(|event| event.to.si.get());
+        events.fold(steps.initial().si.get(), f64::max)
+    } else if let Some(serial) = source.voltage.as_serial() {
+        serial.mark().si.get().max(serial.space().si.get())
+    } else {
+        f64::INFINITY
+    }
 }
 
 /// Ohm, what `source` holds in series.

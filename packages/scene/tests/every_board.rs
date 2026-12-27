@@ -150,10 +150,11 @@ const DIFFERENCES: &[Difference] = &[
     (&["pulse of an hc-sr04"], &[DEVKIT, N16R8], &["warns rating.voltage@b__mod__u1.pin.GPIO5"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
     (&["i2c pressure sensor"], &[NANO, UNO], &["warns rating.voltage@m__u__sensor.pin.SCK", "warns rating.voltage@m__u__sensor.pin.SDI"], Real("the ATmega328P's pull-ups lift the bus over the 3.3 V sensor's supply")),
     (&["i2c pressure sensor"], &[UNO], &["runs as edges"], Real("nothing on the Uno loads its 3.3 V rail, so a bus over a pin's limit stays on its edges there")),
+    (&["i2c pressure sensor"], &[NANO], &["runs as edges"], Real("the case's strap from D2 to ground could draw 0.2 A from the Nano's 5 V, which brings the lines too close to the limit for whole messages to tell")),
     (&["i2c pressure sensor"], &[PRO_MINI], &["has no 3.3 V pin"], Real("the board makes 5 V alone")),
     (&["i2c pressure sensor"], &[UNO], &["warns rating.voltage@m__u__sensor.pin.VDD"], Real("nothing on the Uno loads its 3.3 V rail, which the bus then lifts, and the Nano's USB chip does")),
     (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SCL"], Real("the ATmega328P's 5 V lifts the bus just past the unpowered sensor's limit, and 3.3 V does not")),
-    (&["i2c motion sensor without power"], &[UNO], &["warns rating.voltage@m__u.pin.SDA"], Real("its 5 V is 0.2 V over the Nano's, which comes through a diode, and lifts this line too")),
+    (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SDA"], Real("after a wire timeout the chip holds SCL low while SDA is free, which takes the unpowered sensor's limit under SDA")),
     (&["spi display", "spi display with 22 pF on its clock"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
 
     (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends pixels no message, and the note says it does")),

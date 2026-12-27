@@ -113,16 +113,18 @@ fn a_part_that_is_no_target_or_pull_up_keeps_the_bus_on_its_edges() {
 }
 
 /// The ATmega328P on 3.3 V takes 3.8 V on a pin, its 0.5 V rail margin over its supply, and is
-/// near from 3.75 V. Pull-ups to a rail past that arm the bus too, since the ratings take each low
-/// off the time the line is over.
+/// near from 3.75 V. Pull-ups to a rail clearly past that arm the bus too, since the ratings take
+/// each low off the time the line is over. A line is over once both are rounded to 10 mV, so from
+/// even up to that far apart, with 1 mV to spare, the bus keeps its edges.
 #[test]
-fn pull_ups_past_or_near_a_pins_ceiling_arm_the_bus() {
+fn pull_ups_clearly_past_or_under_a_pins_ceiling_arm_the_bus() {
     let on = |volts: f64| {
         let rails = [source("v2", "v33", 3.3), source("v3", "vp", volts)];
         armed(&bus_on("vp", "v33", 2200.0, &rails, TOGGLE))
     };
-    assert!(on(3.7));
-    assert!(on(3.8));
+    for (volts, records) in [(3.7, true), (3.798, true), (3.803, false), (3.81, false)] {
+        assert_eq!(on(volts), records, "{volts}");
+    }
     assert!(on(5.0));
 }
 
