@@ -5,7 +5,7 @@ import { useFrame } from "@react-three/fiber";
 import { Hand } from "lucide-react";
 import { Box3, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes } from "./draw";
-import { union } from "./camera-frame";
+import type { Box } from "./camera-frame";
 import type { Grip } from "./grips";
 import { unstack } from "./readings";
 import { objectOf, type Room } from "./room";
@@ -13,8 +13,9 @@ import { objectOf, type Room } from "./room";
 export interface Hint {
   readonly kind: Grip["kind"];
   readonly words: string;
-  /** Where it points, on the build as it lies flat, or on the bench. */
-  readonly at: () => Vector3;
+  /** Where it points, on the build as it lies flat, or on the bench: the lowest of these in the
+   * picture. */
+  readonly at: () => readonly Vector3[];
   readonly onBuild: boolean;
   /** It hangs under its point, and not over it. */
   readonly below: boolean;
@@ -22,29 +23,32 @@ export interface Hint {
 
 const top = (box: Box3) => new Vector3((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2);
 
-/** One hint for each kind of thing in `grips`, as two buttons need no two hints. */
+/** A hint for each kind of thing in `grips`, as two buttons need no two. The first that applies shows. */
 export function hintsOf(built: DrawnScene, room: Room, grips: readonly Grip[]): readonly Hint[] {
   const hints: Hint[] = [];
   const has = (kind: Grip["kind"]) => hints.some((hint) => hint.kind === kind);
   for (const grip of grips) {
     if (has(grip.kind)) continue;
     if (grip.kind === "lean") {
-      const { min, max } = union(drawnBoxes(built));
-      const at = new Vector3((min[0] + max[0]) / 2, min[1], max[2]);
+      // The breadboard or the base plate, which covers the most of the bench.
+      const wide = ({ min, max }: Box) => (max[0] - min[0]) * (max[2] - min[2]);
+      const { min, max } = drawnBoxes(built).reduce((most, each) => (wide(each) > wide(most) ? each : most));
+      const [x, z] = [(min[0] + max[0]) / 2, (min[2] + max[2]) / 2];
+      const at = [new Vector3(x, min[1], max[2]), new Vector3(x, min[1], min[2]), new Vector3(min[0], min[1], z), new Vector3(max[0], min[1], z)];
       hints.push({ kind: "lean", words: "Drag the board to tilt it", at: () => at, onBuild: true, below: true });
     } else if (grip.kind === "block") {
-      hints.push({ kind: "block", words: "Slide the block", at: () => top(new Box3().setFromObject(room.offcut)), onBuild: false, below: false });
+      hints.push({ kind: "block", words: "Slide the block", at: () => [top(new Box3().setFromObject(room.offcut))], onBuild: false, below: false });
     } else if (grip.kind === "knob" || grip.kind === "button") {
       const part = objectOf(built, grip.ref);
       if (part === null) continue;
-      const at = room.build.worldToLocal(top(new Box3().setFromObject(part)));
+      const at = [room.build.worldToLocal(top(new Box3().setFromObject(part)))];
       hints.push({ kind: grip.kind, words: grip.kind === "knob" ? "Turn" : "Press", at: () => at, onBuild: true, below: false });
     }
   }
   return hints;
 }
 
-const point = new Vector3();
+const [point, each] = [new Vector3(), new Vector3()];
 const AWAY_PX = 12;
 
 /** Moves each hint to its thing, each frame, clear of the others. */
@@ -54,9 +58,13 @@ export function HintPlaces({ hints, nodes, room }: { hints: readonly Hint[]; nod
     for (const { kind, at, onBuild, below } of hints) {
       const node = nodes.get(kind);
       if (node === undefined) continue;
-      point.copy(at());
-      if (onBuild) point.applyMatrix4(room.build.matrixWorld);
-      point.project(camera);
+      point.set(0, 2, 2);
+      for (const from of at()) {
+        each.copy(from);
+        if (onBuild) each.applyMatrix4(room.build.matrixWorld);
+        each.project(camera);
+        if (each.y < point.y) point.copy(each);
+      }
       const { offsetWidth: width, offsetHeight: height } = node;
       const [x, y] = [((point.x + 1) / 2) * size.width - width / 2, ((1 - point.y) / 2) * size.height + (below ? AWAY_PX : -AWAY_PX - height)];
       if (point.z > 1 || x + width < 0 || x > size.width || y + height < 0 || y > size.height) {

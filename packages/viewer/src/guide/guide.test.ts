@@ -9,6 +9,7 @@ import { layout } from "./tags";
 
 const wire = (between: [string, string]) => ({ between, colour: "#d12b2b", called: "Red", ends: [{ say: "a1" }, { on: "screen", say: "VCC" }] as const });
 const scene = {
+  instances: [],
   wires: [],
   built: {
     instances: [{ path: "nano" }, { path: "lcd" }],
@@ -27,7 +28,7 @@ const scene = {
 const guide = {
   title: "Test",
   steps: [
-    { title: "The board", parts: ["nano"], wires: [] },
+    { title: "The board", parts: ["nano", "lcd"], wires: [] },
     { title: "Power", parts: [], wires: [wire(["bb.a1", "lcd.VCC"])] },
   ],
 } as unknown as Guide;
@@ -69,6 +70,9 @@ test("the step a person left at is kept, and one the guide no longer has is not"
   expect(keptStep(guide)).toBe(0);
   keepStep(guide, 2);
   expect(keptStep(guide)).toBe(2);
+  // One past the last step is a build that is done.
+  keepStep(guide, 3);
+  expect(keptStep(guide)).toBe(3);
   expect(keptStep({ ...guide, steps: guide.steps.slice(0, 1) })).toBe(0);
 });
 

@@ -1074,7 +1074,7 @@ export function SceneView({
       {look.traits.has("light") ? <LookLight boxes={covered} built={built} look={look} on={on} relief={relief} /> : <StageLights background={colours.background} boxes={covered} />}
       {!look.traits.has("light") && look.traits.has("contact") ? <ReliefOnly boxes={covered} built={built} relief={relief} /> : null}
       <RoomRunner frame={frame} room={room} send={send} />
-      <BlockOnBench accent={colours.accent} always={trying} grab={takeBlock} hovering={overBlock} room={room} />
+      <BlockOnBench accent={colours.accent} always={false} grab={takeBlock} hovering={overBlock} room={room} />
       <primitive object={room.build}>
       <primitive
         object={built.root}

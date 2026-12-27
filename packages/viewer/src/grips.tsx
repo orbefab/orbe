@@ -61,7 +61,8 @@ export function gripsOf(scene: SceneMessage, room: Room, holds: readonly Ref[]):
   if (room.tilts !== null) grips.push({ kind: "turn", ref: TURN, name: "Turn" });
   for (const [channel, quantity] of (scene.world ?? []).entries()) {
     const control = worldControl(quantity);
-    grips.push({ kind: "value", ref: `@${control.id}`, name: control.label, control, world: true, channel });
+    // The room around the build has no part to be named after.
+    grips.push({ kind: "value", ref: `@${control.id}`, name: control.label.charAt(0).toUpperCase() + control.label.slice(1), control, world: true, channel });
   }
   for (const [channel, param] of params.entries()) {
     if (covered.has(param.ref)) continue;
@@ -78,6 +79,8 @@ export const blockText = ({ distance, placed }: RoomState) => (distance !== null
 const valueOf = (grip: Of<"value"> | Of<"knob">, frame: FrameMessage | null) =>
   (grip.kind === "value" && grip.world ? frame?.world?.[grip.channel] : frame?.params?.[grip.channel]) ?? (grip.kind === "knob" ? grip.param.start : grip.control.start);
 
+const unitOf = ({ unit }: Control) => (unit === "degC" ? "°C" : unit);
+
 /** What `grip` stands at, as the list says it. */
 function textOf(grip: Grip, room: RoomState, frame: FrameMessage | null): string {
   switch (grip.kind) {
@@ -91,7 +94,8 @@ function textOf(grip: Grip, room: RoomState, frame: FrameMessage | null): string
       return knobText(grip.param, valueOf(grip, frame));
     case "value": {
       const value = valueOf(grip, frame);
-      const { kind, unit } = grip.control;
+      const { kind } = grip.control;
+      const unit = unitOf(grip.control);
       return kind === "toggle" ? (value === 0 ? "off" : "on") : `${formatValue(value)}${unit === "" ? "" : ` ${unit}`}`;
     }
     case "button":
@@ -174,7 +178,7 @@ function Keep({ room }: { room: Room }) {
 }
 
 /** A value to read, and to type over. Enter or leaving it sets it, and Escape drops it. */
-function Exact({ label, text, unit, before, put, wide = "w-9", step, testid }: { label: string; text: string; unit: string; before?: string; put: (value: number) => void; wide?: string; step?: (by: -1 | 1) => void; testid: string }) {
+function Exact({ label, text, unit, before, put, wide = "w-9", step, testid, low = false }: { low?: boolean; label: string; text: string; unit: string; before?: string; put: (value: number) => void; wide?: string; step?: (by: -1 | 1) => void; testid: string }) {
   const [typed, setTyped] = useState<string | null>(null);
   const commit = () => {
     const next = typed === null || typed.trim() === "" ? Number.NaN : Number(typed.replace(",", "."));
@@ -187,7 +191,7 @@ function Exact({ label, text, unit, before, put, wide = "w-9", step, testid }: {
       <span className="flex items-center">
         <input
           aria-label={label}
-          className={`h-8 ${wide} bg-transparent text-right font-semibold tabular-nums text-orbe-fg outline-none`}
+          className={`${low ? "h-7" : "h-8"} ${wide} bg-transparent text-right font-semibold tabular-nums text-orbe-fg outline-none`}
           data-testid={testid}
           inputMode="decimal"
           onBlur={commit}
@@ -225,6 +229,7 @@ function LeanValue({ room, stacked }: { room: Room; stacked: boolean }) {
     return (
       <Exact
         before={sign < 0 ? less : more}
+        low={stacked}
         label={`Degrees down at the ${sign < 0 ? less : more}`}
         put={(typed) => put({ [key]: sign * typed })}
         step={(by) => put({ [key]: value + sign * by })}
@@ -320,7 +325,7 @@ function BlockRow({ room }: { room: Room }) {
           {blockText(state)}
         </button>
       ) : (
-        <Exact label="How far the block is, in cm" put={put} step={(by) => put(distance / 10 + by / 2)} testid="exact-block" text={(distance / 10).toFixed(1)} unit="cm" wide="w-8" />
+        <Exact label="How far the block is, in cm" put={put} step={(by) => put(distance / 10 + by / 2)} testid="exact-block" text={(distance / 10).toFixed(1)} unit="cm" wide="w-10" />
       )}
     </>
   );
@@ -358,7 +363,8 @@ function ValueRow({ grip, source, send }: { grip: Of<"value">; source: SessionSo
       </Switch>
     );
   }
-  const { unit, stops } = control;
+  const { stops } = control;
+  const unit = unitOf(control);
   const text = formatValue(value);
   const near = stops.reduce((best, stop, k) => (Math.abs(stop - value) < Math.abs((stops[best] as number) - value) ? k : best), 0);
   const step = (by: -1 | 1) => put(control.kind === "slider" ? (stops[Math.max(0, Math.min(stops.length - 1, near + by))] as number) : value + by * (control.step ?? 1));
@@ -492,7 +498,7 @@ export function GripPill({ grips, at, choose, phone, ...works }: Works & { grips
           <span className="truncate">{grip.name}</span>
         </span>
       )}
-      <div className="flex min-h-11 min-w-0 flex-1 items-center justify-end gap-1.5" key={grip.ref} onPointerDownCapture={() => setHeld(grip.ref)} ref={row}>
+      <div className="flex min-h-10 min-w-0 flex-1 items-center justify-end gap-1.5" key={grip.ref} onPointerDownCapture={() => setHeld(grip.ref)} ref={row}>
         {grip.kind === "button" ? <PressGrip className="min-h-9 flex-1 bg-orbe-lift px-3" grip={grip} send={works.send} words="Hold to press" /> : <Row {...works} grip={grip} pad={40} />}
       </div>
       {open ? <GripList close={close} grips={grips} now={grip.ref} pick={pick} room={works.room} source={works.source} /> : null}
@@ -515,7 +521,7 @@ function Felt({ room }: { room: Room }) {
     </div>
   );
   return (
-    <div className="grid content-center gap-0.5 text-sm" data-testid="felt">
+    <div className="mt-1 grid gap-0.5 border-orbe-line border-t pt-2 text-sm" data-testid="felt">
       {row("The sensor feels", accel, 2, "g")}
       {row("and turns at", gyro, 0, "°/s")}
     </div>
@@ -532,7 +538,7 @@ export function TryTray({ grips, phone, ...works }: Works & { grips: readonly Gr
   const leans = grips.some(({ kind }) => kind === "lean");
   const named = "w-14 shrink-0 truncate text-sm font-semibold";
   return (
-    <div className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${phone ? "order-first w-full px-1" : "px-1.5"}`} data-testid="tray">
+    <div className={`relative flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${phone ? "order-first w-full px-1" : "px-1.5"}`} data-testid="tray">
       {main.map((grip) =>
         grip.kind === "button" ? (
           <PressGrip className={`bg-orbe-field px-4 ${phone ? "min-h-12 flex-1" : "min-h-11"}`} grip={grip} key={grip.ref} send={works.send} words={grip.name} />
@@ -549,11 +555,11 @@ export function TryTray({ grips, phone, ...works }: Works & { grips: readonly Gr
       )}
       {rest.length === 0 || (phone && leans) ? null : <MoreOf open={more} toggle={() => setMore(!more)} />}
       {more ? (
-        <div className={`order-first grid w-full gap-x-6 border-orbe-line border-b px-1 pb-1.5 ${phone ? "" : "grid-cols-2"}`} data-testid="tray-more">
+        <div className="absolute bottom-full left-0 z-30 mb-3 grid w-[21rem] max-w-full rounded-orbe-card bg-orbe-panel px-4 py-2.5 shadow-orbe" data-testid="tray-more">
           {rest.map((grip) =>
             grip.kind === "button" ? null : (
               <div className="flex min-w-0 items-center gap-2" key={grip.ref}>
-                <span className="max-w-32 shrink-0 truncate text-sm font-semibold">{grip.name}</span>
+                <span className="w-24 shrink-0 truncate text-sm font-semibold">{grip.name}</span>
                 <Row {...works} grip={grip} pad={56} />
               </div>
             ),

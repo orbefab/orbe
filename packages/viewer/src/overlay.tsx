@@ -15,8 +15,9 @@ export const ROOMY_PX = 900;
 const CARD_SHARE = 0.44;
 /** The height of the row of views over the board and the gap under it, in CSS px. */
 export const ROW_PX = 48;
-/** The camera keeps the board this far from the lower edge by itself, in CSS px. */
-const CLEAR_PX = 64;
+/** The camera keeps the board clear of a bar this high by itself, in CSS px, so a bar that grows by
+ * a dial does not make the build small. */
+const CLEAR_PX = 82;
 /** The gap between two things that stack, in CSS px. */
 const GAP = 8;
 

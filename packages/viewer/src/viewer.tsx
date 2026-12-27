@@ -790,10 +790,14 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   /** The scene that {@link built} draws. */
   const [drawnOf, setDrawnOf] = useState<SceneMessage | null>(null);
   const [changed, setChanged] = useState(0);
-  useEffect(
-    () =>
-      room.subscribe(() => {
-        const { inHand, blockHeld } = room.get();
+  useEffect(() => {
+    let last = room.get();
+    return room.subscribe(() => {
+        const { inHand, blockHeld, kept, distance } = room.get();
+        // A value typed in the bar has been worked too, and is in the bar already.
+        if (kept && !last.kept) work("lean");
+        if (distance !== null && distance !== last.distance) work("block");
+        last = room.get();
         if (inHand && room.tilts !== null) {
           setTouched(room.tilts);
           work("lean");
@@ -801,9 +805,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           setTouched(room.hears.ref);
           work("block");
         }
-      }),
-    [room, work],
-  );
+      });
+  }, [room, work]);
 
   const sceneBuilt = useRef(onSceneBuilt);
   sceneBuilt.current = onSceneBuilt;
@@ -817,7 +820,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
     const { hears } = room;
     if (hears !== null) {
       // The block beside the beam, and the part of the bench it mostly stands on.
-      for (const [ahead, side] of [[120, 58 + BLOCK[0]], [120, 0], [0, 0]] as const) {
+      for (const [ahead, side] of [[80, 58 + BLOCK[0]], [80, 0], [0, 0]] as const) {
         const at = hears.from.clone().addScaledVector(hears.along, ahead).addScaledVector(hears.across, side);
         boxes.push({ min: [at.x, hears.floor, at.z], max: [at.x, hears.floor + 2 * BLOCK[1], at.z] });
       }
@@ -1137,6 +1140,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   useLayoutEffect(() => {
     if (!building) return;
     room.flat();
+    // The block is no part of the build.
+    room.offcut.visible = false;
     setMode("tilted");
     setProbing(false);
     setPointed(null);
@@ -1145,6 +1150,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
       void source.send({ cmd: "pause" }).catch(() => {});
     }
     return () => {
+      room.offcut.visible = true;
       if (runs.current) void source.send({ cmd: "play" }).catch(() => {});
     };
   }, [building, room, source]);
@@ -1247,7 +1253,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   const hintNodes = useMemo(() => new Map<Grip["kind"], HTMLElement>(), []);
   const finger = scrolls && touch;
   const allHints = useMemo(() => (built === null ? [] : hintsOf(built, room, grips)), [built, grips, room]);
-  const hints = working && live && !probing && !desk.sceneOnly && closed === null ? allHints.filter(({ kind }) => !worked.has(kind) && !(kind === "lean" && finger && buildPage !== undefined)) : [];
+  // One at a time: the rings on the knobs and the buttons say the rest.
+  const hints = working && live && !probing && !desk.sceneOnly && closed === null ? allHints.filter(({ kind }) => !(kind === "lean" && finger && buildPage !== undefined)).slice(0, 1).filter(({ kind }) => !worked.has(kind)) : [];
   const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
   const errors = [...partErrors, ...sendErrors];
   const toast = (
@@ -1354,7 +1361,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
                 under={under && soldered}
                 selected={desk.selected}
                 send={act}
-                used={used}
+                used={used || (!together && view === "look")}
               />
             </Suspense>
           )}
