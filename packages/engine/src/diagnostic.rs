@@ -148,7 +148,6 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("rating.supply_reversed", Group::BuildProblem),
     ("regulator.current_limit", Group::BuildProblem),
     ("rating.temperature", Group::BuildProblem),
-    ("mosfet.body_diode", Group::OrbeLimit),
     ("capacitor.power_on_surge", Group::OrbeLimit),
     ("network.http", Group::BuildProblem),
     ("network.tls", Group::BuildProblem),
@@ -277,6 +276,8 @@ pub enum ValueRule {
     NonNegative,
     /// Not inside `(0, 1)`.
     Fraction,
+    /// A changeover switch's position is neither 1 nor 3.
+    Position,
     /// Not at least 0 and below 1. Zero is allowed. One is not.
     BelowOne,
     /// A threshold's `low` is above its `high`.
@@ -326,6 +327,7 @@ impl ValueRule {
             ValueRule::BounceRoom => "bounce_room",
             ValueRule::NonNegative => "non_negative",
             ValueRule::Fraction => "fraction",
+            ValueRule::Position => "position",
             ValueRule::BelowOne => "below_one",
             ValueRule::AboveHigh => "above_high",
             ValueRule::Hysteresis => "hysteresis",
@@ -879,7 +881,7 @@ pub enum Diagnostic {
     /// Refs is the part. `t_ps` is `null`.
     ///
     /// `rule` is `positive`, `finite_reciprocal`, `finite_junction`, `bounce_room`, `non_negative`,
-    /// `fraction`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
+    /// `fraction`, `position`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`,
     /// `unsupported`, `span`, `leds`, `delay`, `range`, `finite`, `distinct`, `serial`, `detents`,
     /// `no_host`, or `square`. Resistance must be positive, and its reciprocal must be finite. A
     /// value that breaks both reports `positive`. A potentiometer's `resistance` follows those
@@ -1091,9 +1093,9 @@ pub enum Diagnostic {
     ///
     /// The message names the event by its index in `field`. `field` is `events` for a switch,
     /// `voltage.events` or `current.events` for a `steps` or `serial` source, `position.events` for
-    /// a potentiometer, `events` on `#world.<quantity>` for a world quantity, `touches` for a
-    /// `cst816`, and `console` for an `esp32s3`. Only the message reads `field`. `data` holds
-    /// `event` and `rule`.
+    /// a potentiometer or a changeover switch, `events` on `#world.<quantity>` for a world
+    /// quantity, `touches` for a `cst816`, and `console` for an `esp32s3`. Only the message reads
+    /// `field`. `data` holds `event` and `rule`.
     ///
     /// A switch that is too close says, for example:
     ///
@@ -1187,8 +1189,8 @@ pub enum Diagnostic {
     /// linear regulator joins `in` to `gnd` and `out` to `gnd`. An inductor joins them through its
     /// series resistance, because its inductance is a short at DC. A relay joins `coil_a` to
     /// `coil_b` through its coil, and `com` to `no` and `com` to `nc` in either state, so a net on
-    /// a contact's open side is not floating. A potentiometer joins `a` to `wiper` and `wiper` to
-    /// `b`. An `npn` or a `pnp` joins `collector` to `base` and `base` to `emitter`, through its
+    /// a contact's open side is not floating. A changeover switch joins `com` to `a` and to `b` in
+    /// either position. A potentiometer joins `a` to `wiper` and `wiper` to `b`. An `npn` or a `pnp` joins `collector` to `base` and `base` to `emitter`, through its
     /// junctions. An `nmos` or a `pmos` joins `drain` to `source`. Its gate joins nothing, so a net
     /// reached only through gates and capacitors is `net.floating`. A switch joins its pins open or
     /// closed. An NE555 joins VCC to CONT, CONT to GND, VCC to GND, OUT to VCC, OUT to GND, and
@@ -1222,7 +1224,7 @@ pub enum Diagnostic {
     /// `orbe-run run` exits 0.
     NetFloating { net: Ref },
     /// A chip that runs firmware whose supply pins reach no voltage or current source, so it
-    /// stays off for the whole run. `pins` are its supply pins, as its kind names them.
+    /// stays off. `pins` are its supply pins, as its kind names them.
     ///
     /// Refs is the chip's part. `t_ps` is `null`.
     ///
@@ -1234,8 +1236,10 @@ pub enum Diagnostic {
     /// `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like
     /// `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always
     /// `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws
-    /// nothing and runs none of its firmware. `orbe check` prints the same condition with the
-    /// scene's names and a hint that lists the inputs that would feed the chip.
+    /// nothing and runs none of its firmware. A supply can still come in a way the walk does not
+    /// cross, such as back through a regulator's diode, so the warning goes once the chip has
+    /// started its program. `orbe check` prints the same condition with the scene's names and a
+    /// hint that lists the inputs that would feed the chip.
     NoSupply { part: Ref, pins: Vec<&'static str> },
     /// A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
     ///
@@ -1631,12 +1635,20 @@ pub enum Diagnostic {
     ChipLinkLevels(Box<LinkLevels>),
     /// `pin` floats at `at`: it is an input with its pull-up off, no DC path joins `net` to a
     /// supply or to ground but the chip's own leakage, and its firmware has taken in its level
-    /// since it last became such an input, alone or with the rest of its port. Once per pin.
+    /// since it last became such an input, alone or with the rest of its port. Once per pin, and
+    /// only once the pin has floated for more than 50 ms without a break.
     ///
     /// Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first accepted
-    /// step that found it.
+    /// step of that float where all three below hold, not the later step where the 50 ms are up.
     ///
-    /// The run reports each pin once, at the first accepted step where all three hold:
+    /// A contact that changes over leaves its net open while it moves, and that is no mistake in
+    /// the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel,
+    /// about half of it between the contacts. The time counts from when the net came loose, read
+    /// or not, runs on while the chip sleeps, and starts over whenever something holds the net.
+    ///
+    /// A pin read only in floats of 50 ms or less, or in a run that ends sooner, stays unnamed.
+    ///
+    /// All three hold on a step where the pin floats:
     ///
     /// - The pin's drive is off: an input with its pull-up off, and with no pull-down.
     /// - Its firmware has read the pin at or before that step, since its drive last turned off. A
@@ -1672,11 +1684,10 @@ pub enum Diagnostic {
     ///
     /// A static check cannot tell this: a sketch sets `INPUT` or `INPUT_PULLUP` as it runs, and a
     /// pin the sketch never reads may float harmlessly. A net that holds only the pin, with no
-    /// other part, is not checked. A button from the pin to 5V with no pull-down warns at the first
-    /// read while the button is open. With a pull-down, an external pull-up, `INPUT_PULLUP`, or a
+    /// other part, is not checked. A button from the pin to 5V with no pull-down warns once the
+    /// button has been open that long. With a pull-down, an external pull-up, `INPUT_PULLUP`, or a
     /// pin the firmware never reads, it does not. A sketch that calls `digitalRead` under
-    /// `INPUT_PULLUP` and then sets `INPUT` without reading again does not warn. One that reads
-    /// first and sets `INPUT_PULLUP` after warns at the step where the pull-up comes on.
+    /// `INPUT_PULLUP` and then sets `INPUT` without reading again does not warn.
     ChipFloatingInput { pin: Ref, net: Ref, at: Time },
     /// A chip's core reached `op` at `pc`, which the model does not run there. `reason` says
     /// what is missing. It ends the run.
@@ -2603,7 +2614,10 @@ pub enum Diagnostic {
     /// A rating is a peak rating, or a [sustained rating](#sustained-ratings), RMS or mean as its
     /// basis says, which can also be [over now](#over-now). When the rating sets `"characterized":
     /// true`, the warning names the load its sheet characterizes rather than a rating, and `data`
-    /// includes `"characterized": true`.
+    /// includes `"characterized": true`. For a voltage source with a `current_limit` the warning
+    /// says what the current means for the supply, and `data.supply` is `"at_limit"` when the
+    /// source's voltage falls by 5% at any time over the rating, `"holds"` when it does not, and
+    /// `"pushed_back"` when another supply drives the current into it.
     ///
     /// `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample`
     /// and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the
@@ -2639,8 +2653,8 @@ pub enum Diagnostic {
     /// or power, and a voltage window, on a pin, on a resistor's drive or at a supply's operating
     /// ceiling. A peak there counts, and a quantity over there went over at the edge, so a spike
     /// that has decayed by the first step after the edge still warns. A rating judged on a span
-    /// takes nothing from it. That is a sustained rating's filter, a supply's low episode, a
-    /// regulator's current limit and a body diode's spell. The next step's value holds back to the
+    /// takes nothing from it. That is a sustained rating's filter, a supply's low episode and a
+    /// regulator's current limit. The next step's value holds back to the
     /// edge in the filter, since the step's own row holds the state before the edge. A restart at a
     /// jump of a voltage source with no `series_resistance`, whose pins capacitances and other such
     /// sources join, is not a sample. That jump moves a capacitance's voltage at once, and the hold
@@ -2714,10 +2728,10 @@ pub enum Diagnostic {
     ///
     /// A voltage source with `ratings.current` names its current, `#<part>.i`, over that rating.
     /// The host source inside each of the catalog's USB cables carries 0.5 A, the most a high-power
-    /// USB 2.0 function draws (Table 7-7, `ICCHPF`). A 2.5 ohm load from a Nano's 5V to its GND
-    /// draws 1.8 A through the board's USB Schottky from a cable `usb` mated into the board's
-    /// socket, so `#usb__host.i` is over, and so is `#nano__diode.i`, the Schottky's own 0.5 A
-    /// average forward current.
+    /// USB 2.0 function draws (Table 7-7, `ICCHPF`), and holds its `current_limit` under a heavier
+    /// load. A 2.5 ohm load from a Nano's 5V to its GND draws that much through the board's USB
+    /// Schottky from a cable `usb` mated into the board's socket, so `#usb__host.i` is over, and so
+    /// is `#nano__diode.i`, the Schottky's own 0.5 A average forward current.
     ///
     /// An `atmega328p` with `ratings.pin_current` names each port pin whose RMS reading is over it,
     /// such as `#u1.pin.PB1`. A pin's current is the current out of the pin into the circuit,
@@ -2945,20 +2959,24 @@ pub enum Diagnostic {
     /// A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its
     /// `low` here is that floor.
     ///
+    /// A `linear_regulator` with `ratings.reverse_voltage` checks `out` over `in` while a source
+    /// feeds `out` past the regulator, through resistors under 1 kohm and through contacts and
+    /// transistors that are on. A supply on a board's 3.3 V pin with nothing on its 5 V does. One
+    /// behind an open button does not. It warns after 1 ms, so a dip of the input stays quiet.
+    ///
     /// A transistor rates each pair of its pins. A bipolar transistor has
     /// `ratings.collector_emitter_voltage`, `ratings.collector_base_voltage` and
     /// `ratings.emitter_base_voltage`, and a MOSFET `ratings.drain_source_voltage`,
     /// `ratings.gate_source_voltage` and `ratings.drain_gate_voltage`. Each limit is the voltage
     /// the pair blocks, so an `npn`'s collector warns above it and a `pnp`'s below its negative,
     /// and a gate warns on both sides. One accepted step past it counts, so the kick of a coil with
-    /// no diode warns. The models conduct no breakdown current, so `peak` is higher than a real
-    /// transistor lets it go, and once a transistor's collector or drain is past its limit, its
-    /// other pairs do not warn. While a MOSFET on one of the pair's nets is reverse-biased past its
-    /// body diode, the pair is not checked, because the model has no such diode and
-    /// [`mosfet.body_diode`](#mosfetbody_diode) says so.
+    /// no diode warns. An emitter's junction breaks down 1 V past its limit. No other pair
+    /// conducts breakdown current, so `peak` is higher there than a real transistor lets it go, and
+    /// once a transistor's collector or drain is past its limit, its other pairs do not warn.
     ///
     /// A relay's open contact warns when it holds more than `ratings.contact_voltage` for 1 ms, on
-    /// `no` or `nc` over `com`. A shorter kick as a contact opens on a coil is an arc on a real
+    /// `no` or `nc` over `com`, and a changeover switch's when it holds more than `ratings.voltage`
+    /// for 1 ms, on `a` or `b` over `com`. A shorter kick as a contact opens on a coil is an arc on a real
     /// contact, which the model does not have.
     RatingVoltage(Box<VoltageExcursion>),
     /// A chip's supply pin dropped between unpowered and its datasheet minimum.
@@ -3007,15 +3025,26 @@ pub enum Diagnostic {
     /// [`rating.voltage`](#ratingvoltage) checks a pin. A supply between the floor and 0.1 V is
     /// off, and does not warn. A part whose supply and ground share a net has no supply here.
     ///
+    /// Each chip but one behind a series diode has a diode from its ground to its supply, part of
+    /// its protection, which holds a supply pulled under its ground near -0.6 V. It takes a short
+    /// dip without harm, such as the one a transistor's own charge gives a module's supply as it
+    /// switches off. So a reversal warns once that diode has carried 10 nC in one go, or conducts at
+    /// an operating point, the one a run starts from too. No sheet of a catalog part gives the
+    /// diode's figures, so orbe assumes 0.6 V, 1 ohm and 10 nC. An `hc_sr501` has the series diode,
+    /// and its supply warns once it is more than 2.5 V under its ground, a figure orbe assumes too.
+    ///
     /// A chip whose two supply wires are swapped has every signal under its ground pin, so this one
-    /// warning stands for the rest. It covers the other supply pins of the same chip and of the chips
-    /// behind the same input of its scene part, so a module's regulator input stands for the chip
-    /// behind it, and a ring of LEDs gives one warning. It covers a [`rating.voltage`](#ratingvoltage)
-    /// under the ground of such a chip, or across a capacitor on that supply, and between two pins of
-    /// a transistor there that are no further apart than the reversal. It covers a pin only when every
-    /// reading outside its window fell while the supply was reversed. A pin over its ceiling, a chip
-    /// on another supply, a coil's kick and a pin that went outside again later each give their own
-    /// warning.
+    /// warning stands for the rest. It covers the other supply pins of the same chip and of the
+    /// chips behind the same input of its scene part, so a module's regulator input stands for the
+    /// chip behind it, and a ring of LEDs gives one warning. It covers a
+    /// [`rating.voltage`](#ratingvoltage) under the ground of such a chip, or across a capacitor on
+    /// that supply, and between two pins of a transistor there that are no further apart than the
+    /// reversal. It covers a pin only when every reading outside its window fell while the supply
+    /// was more than 0.1 V under its ground, however often that happened. A dip that harms nothing
+    /// covers its pins the same way, as long as none goes further past the supply in that dip than
+    /// its part lets it sit past its ground. A pin rated to -0.5 V may read -1.1 V while its supply
+    /// dips to -0.6 V. A pin over its ceiling, a chip on another supply, a coil's kick and a pin
+    /// that is outside at any other time each give their own warning.
     ///
     /// `data` holds `blocked`, `low`, `over_ps`, `peak_ps`, `rated` and `voltage`, unrounded. `low`
     /// is the floor, `rated` whether the part rates it, and `voltage` the lowest voltage the pin reached, at `peak_ps`. `blocked` is true for a
@@ -3092,35 +3121,6 @@ pub enum Diagnostic {
     /// #dht__sensor sits at 110 degC, outside its -40 degC to 80 degC operating temperature for 2000000000000 ps
     /// ```
     RatingTemperature(TemperatureExcursion),
-    /// A MOSFET was reverse-biased past its body diode's forward voltage, which the model omits.
-    ///
-    /// Refs is the MOSFET part, `#<part>`. `t_ps` is the first time the MOSFET's reverse bias
-    /// exceeded its `body_diode_forward_voltage` in the triggering episode, 0 for the operating
-    /// point.
-    ///
-    /// `data` holds `channel`, `forward_voltage`, `over_ps`, `peak`, and `peak_ps`, unrounded.
-    /// `channel` is `"nmos"` or `"pmos"`. `forward_voltage` is the part's
-    /// `body_diode_forward_voltage`. `peak` is the largest reverse bias across the omitted body
-    /// diode (`V(source) - V(drain)` for `nmos`, `V(drain) - V(source)` for `pmos`) seen across
-    /// warning episodes, and `peak_ps` is when it occurred. `over_ps` is `null` for an operating
-    /// point and sums the time spent past `forward_voltage` across warning episodes in the run,
-    /// merged into one warning per MOSFET.
-    ///
-    /// The Level-1 `nmos` and `pmos` models omit the intrinsic body diode, so an off MOSFET
-    /// reverse-biased past its datasheet diode knee shows no diode current where a real part
-    /// conducts freely (such as in H-bridges, reverse-polarity wiring, or inductive kickback
-    /// through a switch). A MOSFET without `body_diode_forward_voltage` is not checked. Reverse
-    /// bias is past the threshold when, rounded to 3 significant digits, it is strictly greater
-    /// than the rounded `body_diode_forward_voltage`; unpowered devices (0 V) and reverse voltages
-    /// at or below the threshold stay quiet. An operating point warns at once. In a transient,
-    /// reverse bias must hold continuously for at least 1 us before warning, so single solver steps
-    /// and nanosecond switching edges (such as a bidirectional level shifter pulling low) stay
-    /// quiet. The bias passing the threshold and falling back are found inside their steps, as
-    /// [`rating.current`](#ratingcurrent) finds a crossing, so a spell that held 1 us warns though
-    /// no accepted step fell 1 us into it. The part keeps running as its model behaves; add an
-    /// external `diode` from source to drain (for `nmos`) or drain to source (for `pmos`) if the
-    /// circuit relies on the body diode path.
-    MosfetBodyDiode(BodyDiodeExcursion),
     /// A capacitor placed in the scene starts the run charged, so what it draws as a supply
     /// charges it from empty is not in the run.
     ///
@@ -3362,6 +3362,50 @@ pub struct Excursion {
     /// True when the sheet states no absolute maximum and `limit` is the largest load the sheet
     /// characterizes (such as a primary alkaline battery's plotted test drains).
     pub characterized: bool,
+    /// What the peak does to a `voltage_source` with a `current_limit`, such as a USB port. The
+    /// message then says it. `None` for any other quantity.
+    pub supply: Option<SupplyLoad>,
+}
+
+/// What a current over its rating does to the supply it is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupplyLoad {
+    /// It gives all it can, and its voltage falls.
+    AtLimit,
+    /// It still holds its voltage.
+    Holds,
+    /// Another supply drives the current into it.
+    PushedBack,
+}
+
+impl SupplyLoad {
+    const ALL: [SupplyLoad; 3] = [Self::AtLimit, Self::Holds, Self::PushedBack];
+
+    /// Its text in `data.supply`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AtLimit => "at_limit",
+            Self::Holds => "holds",
+            Self::PushedBack => "pushed_back",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<SupplyLoad> {
+        Self::ALL.into_iter().find(|load| load.as_str() == text)
+    }
+
+    /// What a rating message ends with.
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::AtLimit => {
+                "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds"
+            }
+            Self::Holds => "; this port still holds its voltage, but others may switch off",
+            Self::PushedBack => {
+                "; another supply pushes this current back into the port. Use one supply at a time"
+            }
+        }
+    }
 }
 
 /// One pin outside its rated voltage window, merged over the whole run. Volts are over the
@@ -3485,28 +3529,6 @@ pub struct CurrentLimitExcursion {
     /// First sample held at the current limit.
     pub first: Time,
     /// Total time held at the current limit. `None` for an operating point, which has no duration.
-    pub over_ps: Option<u64>,
-}
-
-/// One MOSFET reverse-biased past its intrinsic body diode's forward voltage, merged over the
-/// whole run.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BodyDiodeExcursion {
-    /// `#<part>`.
-    pub part: Ref,
-    /// `"nmos"` or `"pmos"`.
-    pub channel: &'static str,
-    /// Datasheet body diode forward voltage (positive magnitude), in V.
-    pub forward_voltage: f64,
-    /// Largest reverse bias across the body diode (`V(source) - V(drain)` for `nmos`,
-    /// `V(drain) - V(source)` for `pmos`), in V.
-    pub peak: f64,
-    /// When `peak` occurred.
-    pub peak_at: Time,
-    /// First sample past `forward_voltage` in the triggering episode.
-    pub first: Time,
-    /// Total time held past `forward_voltage` across warning episodes. `None` for an operating
-    /// point, which has no duration.
     pub over_ps: Option<u64>,
 }
 
@@ -3641,7 +3663,6 @@ impl Diagnostic {
             Diagnostic::RatingSupplyReversed(_) => "rating.supply_reversed",
             Diagnostic::RegulatorCurrentLimit(_) => "regulator.current_limit",
             Diagnostic::RatingTemperature(_) => "rating.temperature",
-            Diagnostic::MosfetBodyDiode(_) => "mosfet.body_diode",
             Diagnostic::CapacitorPowerOnSurge { .. } => "capacitor.power_on_surge",
             Diagnostic::NetworkHttp { .. } => "network.http",
             Diagnostic::NetworkTls { .. } => "network.tls",
@@ -3705,7 +3726,6 @@ impl Diagnostic {
             | Diagnostic::RatingSupplyReversed(_)
             | Diagnostic::RegulatorCurrentLimit(_)
             | Diagnostic::RatingTemperature(_)
-            | Diagnostic::MosfetBodyDiode(_)
             | Diagnostic::NetworkHttp { .. }
             | Diagnostic::NetworkTls { .. }
             | Diagnostic::NetworkDns { .. }
@@ -3804,7 +3824,6 @@ impl Diagnostic {
             Diagnostic::RatingSupplyReversed(excursion) => Some(excursion.first),
             Diagnostic::RegulatorCurrentLimit(excursion) => Some(excursion.first),
             Diagnostic::RatingTemperature(excursion) => Some(excursion.first),
-            Diagnostic::MosfetBodyDiode(excursion) => Some(excursion.first),
             Diagnostic::NetworkHttp { at, .. }
             | Diagnostic::NetworkTls { at, .. }
             | Diagnostic::NetworkDns { at, .. }
@@ -3915,7 +3934,6 @@ impl Diagnostic {
             Diagnostic::RatingSupplyReversed(excursion) => vec![excursion.pin.clone()],
             Diagnostic::RegulatorCurrentLimit(excursion) => vec![excursion.pin.clone()],
             Diagnostic::RatingTemperature(excursion) => vec![excursion.part.clone()],
-            Diagnostic::MosfetBodyDiode(excursion) => vec![excursion.part.clone()],
             Diagnostic::NetworkHttp { .. } | Diagnostic::NetworkTls { .. } => Vec::new(),
             Diagnostic::NetworkDns { part, .. }
             | Diagnostic::NetworkJoin { part, .. }
@@ -4091,6 +4109,9 @@ impl Diagnostic {
                     ),
                     ValueRule::Fraction => {
                         format!("{part} {field} is {value}; it must be between 0 and 1")
+                    }
+                    ValueRule::Position => {
+                        format!("{part} {field} is {value}; it must be 1 or 3")
                     }
                     ValueRule::BelowOne => {
                         format!("{part} {field} is {value}; it must be at least 0 and below 1")
@@ -5366,7 +5387,6 @@ impl Diagnostic {
             Diagnostic::RatingSupplyReversed(excursion) => supply_reversed(excursion, namer, time),
             Diagnostic::RegulatorCurrentLimit(excursion) => regulator_limit(excursion, namer, time),
             Diagnostic::RatingTemperature(excursion) => outside_temperature(excursion, namer, time),
-            Diagnostic::MosfetBodyDiode(excursion) => mosfet_body_diode(excursion, namer, time),
             Diagnostic::NetUndriven(undriven) => undriven_net(undriven, namer, time),
             Diagnostic::CapacitorPowerOnSurge {
                 part,
@@ -5741,6 +5761,9 @@ impl Diagnostic {
                 {
                     map.insert("characterized".into(), serde_json::json!(true));
                 }
+                if let Some(supply) = excursion.supply {
+                    data["supply"] = serde_json::json!(supply.as_str());
+                }
                 data
             }
             Diagnostic::RatingVoltage(excursion) => {
@@ -5795,15 +5818,6 @@ impl Diagnostic {
                 serde_json::json!({
                     "high": excursion.high,
                     "low": excursion.low,
-                    "over_ps": excursion.over_ps,
-                    "peak": excursion.peak,
-                    "peak_ps": excursion.peak_at,
-                })
-            }
-            Diagnostic::MosfetBodyDiode(excursion) => {
-                serde_json::json!({
-                    "channel": excursion.channel,
-                    "forward_voltage": excursion.forward_voltage,
                     "over_ps": excursion.over_ps,
                     "peak": excursion.peak,
                     "peak_ps": excursion.peak_at,
@@ -5915,6 +5929,7 @@ fn over_rating(
         sample,
         held_ps,
         characterized,
+        supply,
         ..
     } = excursion;
     let quantity = namer(quantity);
@@ -5924,7 +5939,8 @@ fn over_rating(
     } else {
         format!("over its {} rating", value(*limit))
     };
-    let rating = format!("{bound}{}", for_time(time, *over_ps));
+    let advice = supply.map_or("", SupplyLoad::advice);
+    let rating = format!("{bound}{}{advice}", for_time(time, *over_ps));
     match (basis, held_ps) {
         (_, Some(held)) => format!(
             "{quantity} is {} now, {bound}; it warns if held about {}",
@@ -6278,33 +6294,6 @@ fn undriven_net(
             "the firmware measured against {pin}{on} at {at} with nothing driving it for {over} by then, so its analog readings mean nothing; wire {pin} to a reference voltage, or measure against the supply with `analogReference(DEFAULT)`"
         ),
     }
-}
-
-fn mosfet_body_diode(
-    excursion: &BodyDiodeExcursion,
-    namer: &dyn Fn(&Ref) -> String,
-    time: &dyn Fn(u64) -> String,
-) -> String {
-    let BodyDiodeExcursion {
-        part,
-        channel,
-        forward_voltage,
-        peak,
-        over_ps,
-        ..
-    } = excursion;
-    let part = namer(part);
-    let (high, low) = if *channel == "pmos" {
-        ("drain", "source")
-    } else {
-        ("source", "drain")
-    };
-    format!(
-        "{part} {high} sits {} V above {low}, past its {} V body diode forward voltage; the body diode is not simulated, so a real part would conduct from {high} to {low}{}",
-        significant_text(*peak),
-        significant_text(*forward_voltage),
-        for_time(time, *over_ps),
-    )
 }
 
 fn name_problem(problem: NameError) -> &'static str {

@@ -3,19 +3,23 @@ use crate::netlist::json::WireRating;
 use orbe_model::Time;
 use serde::Deserialize;
 
-use crate::diagnostic::Diagnostic;
-use crate::element::{Observed, OwnedCapacitor, OwnedInductor, TWO_PIN, Update};
-use crate::mna::{Probe, Stamp, Unknowns};
+use crate::chip::{sigmoid, softplus};
+use crate::diagnostic::{Diagnostic, SupplyLoad};
+use crate::element::{Observed, OwnedCapacitor, OwnedInductor, StoreEnd, TWO_PIN, Update};
+use crate::mna::{Node, Probe, Stamp, Unknowns};
 use crate::name::Quantity;
 use crate::name::{Name, Ref};
 use crate::netlist::json::waveform::{VOLT, VOLTAGE, WireWaveform, resolve_waveform};
 use crate::netlist::json::{
-    ParseCtx, PinMap, WireValue, resolve_pins, resolve_rating, resolve_value,
+    ParseCtx, PinMap, WireValue, resolve_limit, resolve_pins, resolve_rating,
 };
 use crate::netlist::{
     Conduction, Kind, LevelField, NetId, Schedule, Serial, SerialField, Value, Waveform,
 };
-use crate::newton::Side;
+use crate::newton::{RELTOL, Side, VNTOL, current_settled};
+
+use super::Capacitor;
+use super::capacitor::stamp_capacitor;
 
 /// Voltage source, with an optional series resistance. With none, `V(p) - V(n) = voltage`.
 /// With one, `V(p) - V(n) = voltage + series_resistance * i`, where `i` enters `p` and leaves `n`.
@@ -29,6 +33,15 @@ pub struct VoltageSource {
     /// Ohm, greater than 0. Output/series resistance in series with `voltage`. `None` is an ideal
     /// voltage source.
     pub series_resistance: Option<Value>,
+    /// Ampere, greater than 0. The current out of `p` that the source holds under a heavier load,
+    /// while its voltage falls, as a USB port's power switch does. `None` gives any current.
+    pub current_limit: Option<Value>,
+    /// Farad, greater than 0. The limit takes time to act: the current past it first charges this
+    /// capacitance, and the source's voltage falls by the charge over it. `None` acts at once.
+    pub limit_capacitance: Option<Value>,
+    /// The capacitor across `p` and `n` that the supply holds inside. Its current is not the
+    /// source's, so no quantity or rating counts it.
+    pub output_capacitor: Option<Capacitor>,
     /// Ampere, greater than 0: the most the supply delivers, which bounds `i`. `None` when the
     /// part has no `ratings` object or its `current` is `null`.
     pub max_current: Option<Rating>,
@@ -36,7 +49,64 @@ pub struct VoltageSource {
 
 impl VoltageSource {
     pub const PINS: [&'static str; 2] = ["p", "n"];
+
+    /// The branch whose current the limit holds, after the capacitors'.
+    fn limit_branch(&self) -> usize {
+        usize::from(self.output_capacitor.is_some()) + usize::from(self.limit_capacitance.is_some())
+    }
+
+    /// The branch that carries all of `i`: the limit's and what `limit_capacitance` takes.
+    fn branch(&self) -> usize {
+        self.limit_branch() + usize::from(self.limit_capacitance.is_some())
+    }
+
+    /// `limit_capacitance`, from the node between the source and its limit to `n`. It reads 0 V
+    /// there until the limit acts, where one at `p` would read the rounding of the source's volts.
+    fn lag(&self) -> Option<OwnedCapacitor> {
+        let k = usize::from(self.output_capacitor.is_some());
+        (self.limit_capacitance.as_ref()).map(|farad| OwnedCapacitor {
+            k,
+            ends: [StoreEnd::Internal(k), StoreEnd::Net(self.pins[1])],
+            farad: farad.si.get(),
+        })
+    }
+
+    /// How far `V(p) - V(n)` sits over `voltage` at `i` into `p`, and its slope in ohm.
+    fn rise(&self, i: f64) -> (f64, f64) {
+        let rs = self.series_resistance.as_ref().map_or(0.0, |r| r.si.get());
+        let Some(limit) = &self.current_limit else {
+            return (rs * i, rs);
+        };
+        let limit = limit.si.get();
+        let knee = LIMIT_KNEE * limit;
+        let slope = LIMIT_VOLTS / limit;
+        let over = (-i - limit) / knee;
+        (
+            rs * i - slope * knee * softplus(over),
+            rs + slope * sigmoid(over),
+        )
+    }
 }
+
+/// What the current `i` into `p` does to a source that is to hold `level` and holds `v`.
+pub(crate) fn supply_load(level: f64, v: f64, i: f64) -> SupplyLoad {
+    if i > 0.0 {
+        SupplyLoad::PushedBack
+    } else if v > level * (1.0 - SUPPLY_SAG) {
+        SupplyLoad::Holds
+    } else {
+        SupplyLoad::AtLimit
+    }
+}
+
+/// How far a supply's voltage falls before it is too low, as a share of it: USB 2.0, Table 7-7,
+/// lets a high-power port's 5 V fall to 4.75 V.
+const SUPPLY_SAG: f64 = 0.05;
+/// The current limit's knee, as a share of the limit.
+const LIMIT_KNEE: f64 = 1e-3;
+/// Volt. The source's voltage falls by this for each further limit's worth of current, so a short
+/// across 5 V draws 1% over the limit.
+const LIMIT_VOLTS: f64 = 500.0;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,9 +117,23 @@ pub(crate) struct WireVoltageSource {
     /// Absent on an ideal voltage source.
     #[serde(default)]
     series_resistance: Option<WireValue>,
+    /// Absent on a source that gives any current.
+    #[serde(default)]
+    current_limit: Option<WireValue>,
+    #[serde(default)]
+    limit_capacitance: Option<WireValue>,
+    #[serde(default)]
+    output_capacitor: Option<WireOutputCapacitor>,
     /// Optional, so a source written before sources had ratings keeps its meaning.
     #[serde(default)]
     ratings: Option<WireVoltageSourceRatings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireOutputCapacitor {
+    capacitance: WireValue,
+    series_resistance: WireValue,
 }
 
 /// The key is required, and `null` leaves the source unrated.
@@ -75,6 +159,9 @@ pub(crate) fn resolve_voltage_source(
         pins,
         voltage,
         series_resistance,
+        current_limit,
+        limit_capacitance,
+        output_capacitor,
         ratings,
         ..
     } = wire;
@@ -95,27 +182,39 @@ pub(crate) fn resolve_voltage_source(
         None
     });
     let voltage = resolve_waveform(part_ref, &VOLTAGE, voltage, out);
-    let series_resistance = match series_resistance {
-        None => Some(None),
-        Some(ohms) => {
-            resolve_value(part_ref, "series_resistance", "ohm", true, ohms, out).map(Some)
-        }
-    };
+    let mut positive =
+        |field: &'static str, unit, value| resolve_limit(part_ref, field, unit, value, out);
+    let series_resistance = positive("series_resistance", "ohm", series_resistance);
+    let current_limit = positive("current_limit", "A", current_limit);
+    let limit_capacitance = positive("limit_capacitance", "F", limit_capacitance);
+    let (farad, esr) = output_capacitor.map_or((None, None), |capacitor| {
+        (
+            Some(capacitor.capacitance),
+            Some(capacitor.series_resistance),
+        )
+    });
+    let farad = positive("output_capacitor.capacitance", "F", farad);
+    let esr = positive("output_capacitor.series_resistance", "ohm", esr);
     let max_current = match ratings {
         None => Some(None),
         Some(ratings) => resolve_rating(part_ref, "ratings.current", "A", ratings.current, out),
     };
-    match (pins, voltage, series_resistance, max_current) {
-        (Some(pins), Some(voltage), Some(series_resistance), Some(max_current)) => {
-            Some(VoltageSource {
-                pins,
-                voltage,
-                series_resistance,
-                max_current,
-            })
-        }
-        _ => None,
-    }
+    let (pins, esr) = (pins?, esr?);
+    Some(VoltageSource {
+        pins,
+        voltage: voltage?,
+        series_resistance: series_resistance?,
+        current_limit: current_limit?,
+        limit_capacitance: limit_capacitance?,
+        output_capacitor: farad?.map(|capacitance| Capacitor {
+            pins,
+            capacitance,
+            initial: None,
+            reverse_voltage: None,
+            series_resistance: esr,
+        }),
+        max_current: max_current?,
+    })
 }
 
 impl Kind for VoltageSource {
@@ -124,40 +223,81 @@ impl Kind for VoltageSource {
     }
     fn unknowns(&self) -> Unknowns {
         Unknowns {
-            branches: 1,
+            internal_nodes: self.limit_branch(),
+            branches: 1 + self.branch(),
+            shared: usize::from(self.limit_capacitance.is_some()),
             ..Unknowns::default()
         }
     }
     fn charges(&self) -> Vec<OwnedCapacitor> {
-        Vec::new()
+        let mut charges = (self.output_capacitor.as_ref()).map_or_else(Vec::new, Kind::charges);
+        charges.extend(self.lag());
+        charges
     }
     fn inductors(&self) -> Vec<OwnedInductor> {
         Vec::new()
     }
     #[inline]
     fn stamp(&self, stamp: &mut Stamp<'_>) {
-        let volts = stamp.conditions.level(&self.voltage);
-        match &self.series_resistance {
-            None => stamp.voltage_source(self.pins[0], self.pins[1], 0, volts),
-            Some(r) => {
-                stamp.branch_current(self.pins[0], self.pins[1], 0);
-                stamp.branch_row(
-                    self.pins[0],
-                    self.pins[1],
-                    0,
-                    -r.si.get(),
-                    1.0,
-                    volts * stamp.conditions.source_scale,
-                );
-            }
+        if let Some(capacitor) = &self.output_capacitor {
+            capacitor.stamp(stamp);
         }
+        let volts = stamp.conditions.level(&self.voltage);
+        let volts = volts * stamp.conditions.source_scale;
+        let [p, n] = self.pins.map(Node::from);
+        let branch = self.limit_branch();
+        // The limit runs from the source's far end to `n`. One that acts at once is the source.
+        let (from, volts) = match self.lag() {
+            None => (p, volts),
+            Some(lag) => {
+                let inner = stamp.internal(lag.k);
+                stamp_capacitor(stamp, lag.k, lag.ends, lag.farad, None);
+                stamp.branch_current(p, inner, self.branch());
+                stamp.branch_row(p, inner, self.branch(), 0.0, 1.0, volts);
+                (inner, 0.0)
+            }
+        };
+        // A straight line has no use for the last current, which a linear circuit may lack.
+        let i = match self.current_limit {
+            None => 0.0,
+            Some(_) => stamp.prior().branch(branch),
+        };
+        let (rise, ohm) = self.rise(i);
+        stamp.branch_current(from, n, branch);
+        stamp.branch_row(from, n, branch, -ohm, 1.0, volts + (rise - ohm * i));
     }
     fn reads_iterate(&self) -> bool {
-        false
+        self.current_limit.is_some()
     }
     fn initial(&self, _out: &mut [f64]) {}
-    fn update(&self, _probe: &Probe<'_>, _prior: &[f64], _next: &mut [f64]) -> Update {
-        Update::default()
+    /// A step whose current crossed the limit's knee left the line it was solved on. The check of
+    /// how far the current moved sees that, but for a current shared with `limit_capacitance`,
+    /// whose law is checked here.
+    fn update(&self, probe: &Probe<'_>, _prior: &[f64], _next: &mut [f64]) -> Update {
+        let Some(lag) = self.lag() else {
+            return Update::default();
+        };
+        let volts = probe.internal(lag.k) - probe.v(self.pins[1]);
+        let (rise, _) = self.rise(probe.branch(self.limit_branch()));
+        Update {
+            limited: false,
+            mismatch: (volts - rise).abs() / (RELTOL * volts.abs().max(rise.abs()) + VNTOL),
+        }
+    }
+    fn stamp_settled(
+        &self,
+        before: &Probe<'_>,
+        after: &Probe<'_>,
+        _prior: &[f64],
+        _next: &[f64],
+    ) -> bool {
+        let [old, new] = [before, after].map(|probe| probe.branch(self.limit_branch()));
+        // Under the limit the law is a straight line, so the stamp stands however far the current
+        // moved.
+        let ((was, slope), (now, ohm)) = (self.rise(old), self.rise(new));
+        current_settled(old, new)
+            || (now - (was + slope * (new - old))).abs() <= 1e-12 * now.abs() + 1e-14
+                && (ohm - slope).abs() <= 1e-12 * ohm.abs().max(slope.abs()) + 1e-12
     }
     fn dc_paths(&self) -> &'static [(usize, usize)] {
         &[(0, 1)]
@@ -169,7 +309,11 @@ impl Kind for VoltageSource {
         (self.max_current.as_ref().map(|v| (Quantity::I, v)), None)
     }
     fn observe(&self, probe: &Probe<'_>, _at: Time, _side: Side) -> Option<Observed> {
-        Some(Observed::two_pin(self.pins, probe.branch(0), probe))
+        Some(Observed::two_pin(
+            self.pins,
+            probe.branch(self.branch()),
+            probe,
+        ))
     }
     fn conduction(&self) -> Conduction {
         Conduction::Fixes

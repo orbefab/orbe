@@ -2180,6 +2180,19 @@ impl Radio {
         self.pwr & self.word(PWR_ENABLE) != 0
     }
 
+    /// The first tick at which a settle ends a frame or raises a bit, enabled or not.
+    pub(crate) fn due(&self) -> Option<Tick> {
+        [
+            self.pending.map(|pending| pending.at),
+            self.rx_at,
+            self.beacon_at,
+            self.tbtt_due(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
     /// The first tick after `now` at which the MAC or the power interrupt can rise.
     pub(crate) fn next_event(&mut self, now: Tick) -> Option<Tick> {
         self.settle(now);

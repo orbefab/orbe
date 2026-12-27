@@ -1565,6 +1565,16 @@ fn unconnected(s: &Scope, out: &mut Findings) {
         if bare && open.contains_key(name) {
             continue;
         }
+        // A changeover switch that turns a supply on and off leaves one of its two ends free.
+        if let ([body], [(_, pin)]) = (&part.bodies[..], &alone[..])
+            && body.kind == "changeover_switch"
+            && !body
+                .pins
+                .iter()
+                .any(|(engine, on)| *engine == "com" && on == pin)
+        {
+            continue;
+        }
         let alone: Vec<&str> = alone
             .into_iter()
             .filter(|&(root, _)| bare || (few && !said(root)))

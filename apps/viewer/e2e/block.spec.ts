@@ -107,7 +107,7 @@ test.describe("speed indicator", () => {
           parts: {},
           wires: [],
           channels: { horns: [], leds: [], pins: [], pixels: [], switches: [] },
-          built: { instances: [], slides: [], turns: [], wires: [], boxes: [] },
+          built: { instances: [], slides: [], sliders: [], turns: [], wires: [], boxes: [] },
         });
       });
       // The page reads wall time from performance.now, which the fake clock drives. Paused, it
@@ -217,7 +217,7 @@ test.describe("live param controls", () => {
           parts: {},
           wires: [],
           channels: { horns: [], leds: [], pins: [], pixels: [], switches: [] },
-          built: { instances: [], slides: [], turns: [], wires: [], boxes: [] },
+          built: { instances: [], slides: [], sliders: [], turns: [], wires: [], boxes: [] },
           params,
         });
         pushFrame();
