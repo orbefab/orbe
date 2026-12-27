@@ -249,13 +249,14 @@ pub struct SheetFile {
 
 /// The engine kinds a supply may hold. A part that holds any other kind, such as a board with
 /// its chips and regulators, is fed rather than a supply.
-const SUPPLY_KINDS: [&str; 9] = [
+const SUPPLY_KINDS: [&str; 10] = [
     "voltage_source",
     "current_source",
     "resistor",
     "capacitor",
     "inductor",
     "switch",
+    "changeover_switch",
     "diode",
     "led",
     "zener",

@@ -33,9 +33,8 @@ fn catalog(root: &Path) -> Vec<(String, Vec<u8>)> {
 /// A Nano with an LED across 5V and GND with no resistor, its current and power accepted,
 /// and a 3-pin header plugged in along one breadboard strip.
 fn session() -> Live {
-    let root = repo();
-    let block = root.join("blocks/nano-button-led");
-    let scene = r#"{
+    session_of(
+        r#"{
   "format": 4,
   "parts": {
     "bb": { "type": "breadboard-400" },
@@ -55,7 +54,14 @@ fn session() -> Live {
   },
   "nets": { "GND": "nano.GND" },
   "wires": [["bb.a14", "bb.X14"], ["bb.d18", "bb.X17"], ["nano.5V", "led3.anode"], ["led3.cathode", "nano.GND"]]
-}"#;
+}"#,
+    )
+}
+
+/// `scene` with the sketch of `nano-button-led`, which reads D2 with no pull-up.
+fn session_of(scene: &str) -> Live {
+    let root = repo();
+    let block = root.join("blocks/nano-button-led");
     let files = Files::memory([
         ("block.jsonc", fs::read(block.join("block.jsonc")).unwrap()),
         ("scene.jsonc", scene.as_bytes().to_vec()),
@@ -121,4 +127,51 @@ fn open_snapshot_and_close_agree_on_what_the_session_saw() {
         panic!("{}", closed.text());
     };
     assert!(saw.starts_with("2 problems,"), "{saw}");
+}
+
+/// D2 floats once its button opens at 100 ms, which takes 50 ms more to be sure of. A short made
+/// as it opens warns before that, and the step still lists them in the order of their times.
+#[test]
+fn a_step_lists_a_loose_input_in_the_order_of_its_time() {
+    let mut live = session_of(
+        r#"{
+  "format": 4,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "btn1": { "type": "tactile-switch-6mm", "bounce": null },
+    "short": { "type": "tactile-switch-6mm", "bounce": null },
+    "r1": { "type": "resistor-axial", "resistance": "20" }
+  },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
+  "ground": "nano.GND",
+  "wires": [
+    ["nano.D2", "btn1.a"], ["btn1.b", "nano.5V"],
+    ["nano.5V", "short.a"], ["short.b", "r1.a"], ["r1.b", "nano.GND"]
+  ]
+}"#,
+    );
+    for line in [
+        "open",
+        "press @btn1",
+        "step 100ms",
+        "release @btn1",
+        "press @short",
+    ] {
+        let reply = run(&mut live, line);
+        assert!(reply.ok(), "{line}: {}", reply.text());
+    }
+    let reply = run(&mut live, "step 60ms");
+    let Data::Stepped(stepped) = &reply.data else {
+        panic!("{}", reply.text());
+    };
+    let codes: Vec<&str> = (reply.warnings().iter()).map(|d| d.code.as_str()).collect();
+    for code in ["chip.floating_input", "rating.current"] {
+        assert!(codes.contains(&code), "{}", reply.text());
+    }
+    assert!(
+        stepped.changes.is_sorted_by_key(orbe_session::Change::ps),
+        "{}",
+        reply.text()
+    );
 }

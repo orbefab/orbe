@@ -793,6 +793,7 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
             "supply_voltage",
         ],
     ),
+    ("changeover_switch", &["current", "voltage"]),
     ("dc_motor", &["current", "voltage"]),
     ("detent_knob", &["current", "voltage"]),
     ("diode", &["current", "power"]),
