@@ -112,6 +112,17 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn runs_held(&self) -> bool {
         false
     }
+    /// Whether a transfer is open on an I2C bus its host armed to run as records and asked for the
+    /// lows of. A chip that holds no such bus says `false`.
+    fn i2c_open(&self) -> bool {
+        false
+    }
+    /// The share of the time from `from` to `to`, a later one, that `SCL` and `SDA` of that bus
+    /// would be low on their edges. `from` is at or after the stop before the last, and `to` at or
+    /// before the time it reached.
+    fn i2c_lows(&self, _from: Time, _to: Time) -> [f64; 2] {
+        [0.0; 2]
+    }
     /// Whether the maker's program has run by the last time it reached: past the reset, and past
     /// the bootloader or the system start-up that comes before it. It stays `true` through a
     /// later reset. A chip with nothing before its program returns the default, `true`.

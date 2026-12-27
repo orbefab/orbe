@@ -11,7 +11,7 @@ use orbe_engine::Session;
 use orbe_engine::coverage::{Covering, coverage};
 use orbe_engine::display::lit_count;
 use orbe_engine::name::{Name, Ref};
-use orbe_engine::netlist::parse;
+use orbe_engine::netlist::{parse, parse_with};
 use orbe_model::Time;
 use orbe_scene::Files;
 
@@ -396,4 +396,128 @@ fn a_module_that_loses_its_supply_is_told_from_its_neighbor() {
 fn a_module_its_capacitor_holds_up_loses_nothing() {
     let [bme] = two_buses("bme_k", &[30_000, 48_430], ["76"]);
     assert_eq!(bme, reads(&[("0 24 30c91cc5", 18)]));
+}
+
+/// The `nano-oled` Block with an Uno in the Nano's place. Its 5 V sits behind its USB fuse and
+/// switch, and its bus runs as records as the Nano's does. The display comes up with its `VCC`
+/// wired and stays off with the wire missing or an open button in it.
+#[test]
+fn an_uno_runs_its_bus_as_records_and_an_unfed_module_stays_off() {
+    let path = common::repo().join("blocks/nano-oled/scene.jsonc");
+    let mut uno = std::fs::read_to_string(&path).unwrap();
+    for (nano, uno_has) in [
+        ("nano-board", "uno-board"),
+        ("usb-cable-mini-b", "usb-cable-b"),
+        (
+            r#"{ "on": { "D13": "bb.d1" } }"#,
+            r#"{ "at": [-110, 0, 0] }"#,
+        ),
+        (r#""bb.b14""#, r#""nano.GND""#),
+        (r#""bb.b12""#, r#""nano.5V""#),
+        (r#""bb.b9""#, r#""nano.A5""#),
+        (r#""bb.b8""#, r#""nano.A4""#),
+    ] {
+        assert!(uno.contains(nano), "{nano}");
+        uno = uno.replace(nano, uno_has);
+    }
+    let wire = r#"["nano.5V", "bb.b21"],"#;
+    let button = uno
+        .replace(wire, r#"["nano.5V", "k.a"], ["k.b", "bb.b21"],"#)
+        .replacen(
+            r#""parts": {"#,
+            r#""parts": { "k": { "type": "tactile-switch-6mm" },"#,
+            1,
+        );
+    for (scene, comes_up) in [
+        (uno.clone(), true),
+        (uno.replace(wire, ""), false),
+        (button, false),
+    ] {
+        let files = Files::over_disk([(&path, scene.into_bytes().into())]);
+        let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
+        let netlist = parse_with(read.json.as_bytes(), &read.blobs).unwrap();
+        assert!(armed(&netlist));
+        let mut session = Session::open(netlist).unwrap_or_else(|e| panic!("{e:?}"));
+        session.advance_to(Time::from_ps(290_000_000_000));
+        let (volts, lit) = shows(&session);
+        assert_eq!((volts > 3.0, lit), (comes_up, comes_up), "{volts} V");
+    }
+}
+
+/// A GY-BMP280 on an Uno's `3V3` with a second pair of pull-ups there, wired right. The chip's
+/// own pull-ups to 5 V push into that rail, which only the sleeping sensor loads, and the lows
+/// of each transfer pull it back, so the sensor stays under its 4.25 V. So do those of a sketch
+/// that asks for a missing module at 0x11 every 3 ms, whose address byte is mostly lows, just
+/// under 4.25 V: the rail passes it if the pull-ups push through a low line. A transfer with no
+/// STOP pulls only until the sketch turns the TWI off, and the rail then rises past the rating. Each is the run's answer on its edges too, however the run is split.
+#[test]
+fn an_unos_transfers_hold_a_lightly_loaded_3v3_down() {
+    for (sketch, rises) in [
+        ("bmp280", false),
+        ("i2c_missing", false),
+        ("i2c_cut_off", true),
+    ] {
+        let found = uno_warns(
+            r#""m": { "type": "gy-bmp280" },
+                "r1": { "type": "resistor-axial", "resistance": "4.7k" },
+                "r2": { "type": "resistor-axial", "resistance": "4.7k" }"#,
+            r#"["b.3V3", "m.VCC"], ["r1.a", "b.3V3"], ["r1.b", "b.A5"], ["r2.a", "b.3V3"],
+                ["r2.b", "b.A4"]"#,
+            sketch,
+        );
+        let over = |d: &String| d.contains("rating.voltage");
+        assert_eq!(found.iter().any(over), rises, "{found:?}");
+    }
+}
+
+/// A GY-521 with no supply on an Uno, and a scan whose first address starts with a 0. The rail in
+/// the module follows the lines down, and `SDA` is low whenever `SCL` is, so `SCL` alone passes
+/// that rail by more than its rating, as on the edges.
+#[test]
+fn an_unfed_modules_low_line_never_passes_its_rail_on_an_uno() {
+    let found = uno_warns(r#""m": { "type": "gy-521" }"#, "", "i2c_scan");
+    let over = |pin: &str| {
+        let on = |d: &&String| d.contains("rating.voltage") && d.contains(pin);
+        found.iter().filter(on).count()
+    };
+    assert_eq!((over("pin.SCL"), over("pin.SDA")), (1, 0), "{found:?}");
+}
+
+/// What a run of `sketch` on an Uno warns, the same in one call and in steps of 1 ms, with module
+/// `m` among `parts` on its `GND`, `A4` and `A5`, and `wires` besides.
+fn uno_warns(parts: &str, wires: &str, sketch: &str) -> Vec<String> {
+    let sketch = format!("packages/engine/tests/firmware/sketch/{sketch}.hex");
+    let block = common::repo().join("blocks/nano-oled");
+    let comma = if wires.is_empty() { "" } else { "," };
+    let scene = format!(
+        r#"{{ "format": 4, "parts": {{
+        "b": {{ "type": "uno-board", "firmware": "build/bmp280.hex" }},
+        "usb": {{ "type": "usb-cable-b" }}, {parts} }},
+        "layout": {{ "b": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "b.usb" }} }},
+        "nets": {{ "GND": "b.GND" }},
+        "wires": [["b.GND", "m.GND"], ["b.A5", "m.SCL"], ["b.A4", "m.SDA"]{comma} {wires}] }}"#
+    );
+    let path = block.join("scene.jsonc");
+    let files = Files::over_disk([
+        (&path, scene.into_bytes().into()),
+        (
+            &block.join("build/bmp280.hex"),
+            std::fs::read(common::repo().join(sketch)).unwrap().into(),
+        ),
+    ]);
+    let read = orbe_scene::read(&files, &path).unwrap_or_else(|e| panic!("{e:#?}"));
+    let netlist = parse_with(read.json.as_bytes(), &read.blobs).unwrap();
+    assert!(armed(&netlist));
+    let run = |step_ms: u64| {
+        let mut session = Session::open(netlist.clone()).unwrap_or_else(|e| panic!("{e:?}"));
+        for ms in (step_ms..=250).step_by(step_ms as usize) {
+            session.advance_to(Time::from_ps(ms * 1_000_000_000));
+        }
+        (session.diagnostics().iter())
+            .map(|d| serde_json::to_string(d).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let found = run(250);
+    assert_eq!(run(1), found);
+    found
 }

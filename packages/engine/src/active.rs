@@ -93,9 +93,26 @@ pub(crate) struct Supply {
     /// The LED loads on the lines its core holds while they run as records, each drawn by its
     /// line's share in [`Core::held_level`]. Empty on a chip that holds none.
     pub(crate) held: Arc<[route::HeldLoad]>,
+    /// For `SCL` and `SDA` of its I2C bus of records, the output, its pull-ups' rail and the
+    /// siemens from there to ground through them and a low pad. The lines stay high as records,
+    /// so what each low changes at that rail is stamped here, by the line's share in
+    /// [`Core::lows`].
+    pub(crate) lows: [Option<(usize, NetId, f64)>; 2],
 }
 
 impl Supply {
+    /// A supply from `vcc` to `gnd` that draws nothing of its own at any of an ATmega328P's loads.
+    pub(crate) fn idle(vcc: NetId, gnd: NetId) -> Supply {
+        Supply {
+            vcc,
+            gnd,
+            conductances: [0.0, 0.0].into(),
+            ramp: 0,
+            held: Arc::from([]),
+            lows: [None; 2],
+        }
+    }
+
     /// The conductance in force for `core` at `at`, which is at or after its last stop.
     pub(crate) fn conductance(&self, core: &Core, at: Time) -> f64 {
         let g = &self.conductances;
@@ -612,6 +629,15 @@ impl Core {
     fn settle_held(&mut self, at: Time) {
         if let Core::Mcu(ref mut mcu) = *self {
             mcu.settle_held(at, Time::from_ps(at.as_ps().saturating_add(HELD_LOOK_PS)));
+        }
+    }
+
+    /// The share of the time up to its next stop that `SCL` and `SDA` of its I2C bus of records
+    /// would be low, which its supply draws for.
+    pub(crate) fn lows(&self) -> [f64; 2] {
+        match *self {
+            Core::Mcu(ref mcu) => mcu.lows(),
+            _ => [0.0; 2],
         }
     }
 
@@ -1138,6 +1164,19 @@ pub(crate) fn stamp(
         sys.conductance(supply.vcc, supply.gnd, supply.conductance(core, at));
         if !released {
             supply.stamp_held(core.held_level(), sys, x);
+            for (low, share) in supply.lows.iter().zip(core.lows()) {
+                // A pad that pulls its line low itself draws as the circuit has it.
+                if let &Some((k, rail, siemens)) = low
+                    && drive[k] != Drive::Low
+                {
+                    sys.conductance(rail, NetId::GROUND, share * siemens);
+                    // Through a low line the chip's own pull-up pushes nothing into the rail.
+                    if let (Drive::PullUp, Some(ohm)) = (drive[k], chip.outputs[k].pull_up) {
+                        let push = 1.0 / (ohm + 1.0 / siemens);
+                        sys.conductance(rail, chip.outputs[k].vcc, -share * push);
+                    }
+                }
+            }
         }
     }
     if let Some((vcc, gnd)) = chip.draw {
@@ -1543,6 +1582,33 @@ impl Ahead {
         self.reach = Reach::Twin(at);
         self.kept = at;
         self.drop_snapshots();
+    }
+
+    /// After a commit at `at`, with every answer in, sets [`Core::lows`] to the shares up to the
+    /// chip's next stop, to which its copy runs on now. So the pull-ups' rail loses what the lows
+    /// of that stretch take in all, at one level. A bus with no stop within [`HELD_LOOK_PS`]
+    /// stands still, as `SCL` held low after a byte does, or runs a slow clock, and the second
+    /// half of the look gives its shares. Returns whether they changed.
+    fn settle_lows(&mut self, env: Env<'_>, committed: &mut Core, at: Time) -> bool {
+        let mut lows = [0.0; 2];
+        if matches!(&self.core, Core::Mcu(mcu) if mcu.i2c_open()) {
+            let past = |ps| Time::from_ps(at.as_ps().saturating_add(ps));
+            let to = self.run_to(env, past(HELD_LOOK_PS));
+            let from = match self.reach {
+                Reach::Stopped(_) => at,
+                _ => past(HELD_LOOK_PS / 2),
+            };
+            if let Core::Mcu(mcu) = &self.core {
+                lows = mcu.i2c_lows(from, to);
+            }
+        }
+        let before = committed.lows();
+        for core in [committed, &mut self.core] {
+            if let Core::Mcu(mcu) = core {
+                mcu.set_lows(lows);
+            }
+        }
+        lows != before
     }
 
     fn drop_snapshots(&mut self) {
@@ -2296,6 +2362,14 @@ impl Actives {
                 ),
                 "an answer never changes an image"
             );
+        }
+        for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
+            let draws = |supply: &Supply| supply.lows != [None; 2];
+            if circuit.actives[k].supply.as_ref().is_some_and(draws)
+                && matches!(ahead.reach, Reach::Twin(twin) if twin == at)
+            {
+                changed |= ahead.settle_lows(env(circuit, k), committed, at);
+            }
         }
         (changed, stops)
     }
