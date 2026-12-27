@@ -136,10 +136,9 @@
     "D10": "right.4", "GPIO9": "right.4", "D9": "right.5", "GPIO8": "right.5", "D8": "right.6", "GPIO7": "right.6", "D7": "right.7", "RX": "right.7", "GPIO44": "right.7",
   },
   "marks": [{ "what": "USB", "socket": "usb" }],
-  "load": { "fqbn": "esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc", "arduino_ide": "XIAO_ESP32S3, with USB Mode \"Hardware CDC and JTAG\"", "if_it_fails": "Hold the button marked B while you plug in the USB cable, let go, and upload again. Press R once it is done." },
+  "load": { "fqbn": "esp32:esp32:XIAO_ESP32S3", "arduino_ide": "XIAO_ESP32S3", "if_it_fails": "Hold the button marked B while you plug in the USB cable, let go, and upload again. Press R once it is done." },
   "not_simulated": [
     { "what": "the antenna", "look": true, "why": "The real antenna comes loose in the bag. Press it onto the round connector beside D6, since Wi-Fi is weak without it." },
-    { "what": "USB Mode", "why": "The board's default sends Serial through USB OTG, which the simulation does not run. Build with USBMode=hwcdc, which works on the real board too." },
     { "what": "a battery", "look": true, "pins": ["VUSB", "3V3"], "why": "The real board runs from a 3.7 V cell on its BAT pads and charges it from USB, and VUSB is dead then. The simulated one has no BAT pads or charge LED." },
     { "what": "the 3.3 V converter", "pins": ["3V3", "VUSB"], "why": "A linear regulator stands in for the real board's buck and takes more USB current for the same load, so the USB rating warns early. Seeed rates 3V3 at 700 mA." },
     { "what": "the USB diode", "pins": ["VUSB"], "why": "A 500 mA MBR0520 stands in for the board's 1 A LMBR4010, so a load of over 500 mA warns early." },

@@ -37,7 +37,7 @@ void loop() {
 arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build blink
 ```
 
-For `jc3636k718`, build with `--fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB`. Its 3 MB app partition fits an app with Wi-Fi and LVGL, which the default 1.25 MB one does not. For `xiao-esp32s3`, build with `--fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc`.
+For `jc3636k718`, build with `--fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB`. Its 3 MB app partition fits an app with Wi-Fi and LVGL, which the default 1.25 MB one does not. For `xiao-esp32s3`, build with `--fqbn esp32:esp32:XIAO_ESP32S3`.
 
 `build/blink.ino.bin` is the app, and `build/blink.ino.partitions.bin` is the partition table. orbe starts the chip where the bootloader leaves the app, so it needs neither the bootloader nor the merged image.
 

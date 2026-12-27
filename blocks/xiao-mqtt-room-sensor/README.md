@@ -6,7 +6,7 @@ For your own room, press on the antenna and change the three names at the top of
 
 ```sh
 # Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
-arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3:USBMode=hwcdc --output-dir build firmware/room
+arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3 --output-dir build firmware/room
 ```
 
-In the Arduino IDE, pick XIAO_ESP32S3 and set USB Mode to "Hardware CDC and JTAG". Check the Block with `orbe check scene.jsonc` and run its tests with `orbe test`.
+In the Arduino IDE, pick XIAO_ESP32S3. Check the Block with `orbe check scene.jsonc` and run its tests with `orbe test`.
