@@ -78,7 +78,7 @@ function useTyped(control: Control, frame: { readonly current: { readonly frame:
   const [typed, setTyped] = useState<string | null>(null);
   const [why, setWhy] = useState<Refusal | null>(null);
   const seq = useRef(0);
-  // The text already sent, so leaving the field after Enter, or after a refusal, sends nothing more.
+  // The text already sent, so leaving the field after Enter sends nothing more, whatever the reply.
   const sent = useRef<string | null>(null);
   const reset = useCallback(() => {
     seq.current += 1;
@@ -108,7 +108,6 @@ function useTyped(control: Control, frame: { readonly current: { readonly frame:
           setWhy({ message: reply.error.message, hint: reply.error.hint });
           return;
         }
-        sent.current = null;
         setTyped(null);
         const accepted = acceptedValue(reply);
         if (accepted !== null) apply({ type: "land", value: accepted, frame: frame.current.frame });
