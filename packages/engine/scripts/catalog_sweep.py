@@ -53,6 +53,7 @@ EXCLUSIONS = {
     "dc-motor-rf300fa": "dc_motor is checked against ngspice in circuits dc-motor-start and dc-motor-pwm",
     "ec11-encoder": "quadrature encoder contacts stepping on a live input, which a SPICE deck cannot",
     "sscm110100": "detent knob contacts stepping on a live input, which a SPICE deck cannot",
+    "slide-switch-ss12d00": "changeover_switch is compared with two switch parts in tests/circuit/changeover_switch.rs",
     "hc-sr501": "digital PIR module behavioral model, not an analog SPICE device",
     "ahct125-dip14": "digital buffer behavioral model, not an analog SPICE device",
     "hc595-dip16": "digital shift-register behavioral model, not an analog SPICE device",

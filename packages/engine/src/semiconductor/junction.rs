@@ -86,6 +86,36 @@ impl Shockley {
     }
 }
 
+/// How far past its drop a [`knee`] takes to reach its slope, about two thermal voltages.
+const KNEE_V: f64 = 0.05;
+
+/// The current and the slope, in siemens, of a diode that a part has beside its own law, `past`
+/// volts over its drop. It passes nothing up to there, so it costs a circuit nothing while it is
+/// off. A parabola leads into the line of `slope`. With a corner there instead, a supply that
+/// nothing else holds asks for less current than a solve rounds off, and Newton would step from
+/// one side of the corner to the other for ever.
+#[inline]
+pub(crate) fn knee(past: f64, slope: f64) -> (f64, f64) {
+    if past <= 0.0 {
+        (0.0, 0.0)
+    } else if past < KNEE_V {
+        let g = slope * past / KNEE_V;
+        (g * past / 2.0, g)
+    } else {
+        (slope * (past - KNEE_V / 2.0), slope)
+    }
+}
+
+/// Whether a [`knee`] that a solve took at `before` still holds at `after`. At the foot of the
+/// parabola a step only halves the way back to the drop, so steps get too short to count while the
+/// diode still holds up a net it should have let go of. A quarter tells that from the last steps
+/// of a solve that has its answer, and from what rounding does to the picoampere of an off part.
+#[inline]
+pub(crate) fn knee_holds(before: f64, after: f64) -> bool {
+    let [was, is] = [before, after].map(|past| past.clamp(0.0, KNEE_V));
+    (is - was).abs() <= (was / 4.0).min(RELTOL * KNEE_V)
+}
+
 fn shockley(junction: &Junction) -> Shockley {
     junction.law
 }

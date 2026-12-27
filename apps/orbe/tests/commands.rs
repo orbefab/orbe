@@ -1166,7 +1166,10 @@ fn expect_no_diagnostics_names_how_late_a_chip_warning_can_show() {
     let dir = project.path();
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
     let runtime = Runtime::new();
-    for (sim, max_step) in [("", "10ms"), ("\"sim\": { \"max_step\": \"1ms\" },", "1ms")] {
+    for (sim, max_step, floating) in [
+        ("", "10ms", "60ms"),
+        ("\"sim\": { \"max_step\": \"1ms\" },", "1ms", "51ms"),
+    ] {
         let set = scene.replacen("\"format\": 4,", &format!("\"format\": 4, {sim}"), 1);
         fs::write(dir.join("scene.jsonc"), set).unwrap();
         runtime.orbe(dir, &["open"]).ok();
@@ -1176,7 +1179,9 @@ fn expect_no_diagnostics_names_how_late_a_chip_warning_can_show() {
             .json();
         assert_eq!(
             reply["data"]["actual"],
-            format!("no diagnostics; a chip warning can show up to {max_step} late")
+            format!(
+                "no diagnostics; a chip warning can show up to {max_step} late, a floating input's {floating}"
+            )
         );
         runtime.orbe(dir, &["close"]).ok();
     }

@@ -23,7 +23,7 @@ use crate::common;
 const MS: u64 = 1_000_000_000;
 
 /// A board, its cable and the socket that takes it, its chip's build of the sketch, and its own
-/// pin for each of `ROLES`.
+/// pin for each of `ROLES`. A board with no socket takes 5 V from `HOST` on its own 5 V pin.
 struct Board(
     &'static str,
     &'static str,
@@ -35,19 +35,26 @@ struct Board(
 type Program = fn() -> Vec<(&'static str, Vec<u8>)>;
 
 /// What the wires of `CASES` call a board's pins. `C0` to `C3` choose the sketch's function, and
-/// `IO` is the supply of the chip's own pins.
-const ROLES: &str = "C0 C1 C2 C3 P1 P2 P3 SPARE AN CS MO CK SDA SCL IO";
-const ATMEGA328P: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D13 A4 A5 5V";
-const ESP32S3: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO12 GPIO8 GPIO9 3V3";
+/// `IO` is the supply of the chip's own pins, `5V` the pin that gives USB's 5 V and
+/// `3V3` the one that gives 3.3 V, or `NONE`.
+const ROLES: &str = "C0 C1 C2 C3 P1 P2 P3 SPARE AN CS MO CK SDA SCL IO 5V 3V3";
+const ATMEGA328P: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D13 A4 A5 5V 5V 3V3";
+const PRO_MINI_PINS: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D13 A4 A5 VCC VCC NONE";
+const ESP32S3: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO12 GPIO8 GPIO9 3V3 5V 3V3";
 
 const NANO: &str = "nano-board";
 const UNO: &str = "uno-board";
+const PRO_MINI: &str = "pro-mini-board";
 const DEVKIT: &str = "esp32s3-devkitc-1";
+
+/// The 5 V inside each USB cable.
+const HOST: &str = "usb-host-5v";
 
 #[rustfmt::skip]
 const BOARDS: &[Board] = &[
     Board(NANO, "usb-cable-mini-b", "usb", atmega328p, ATMEGA328P),
     Board(UNO, "usb-cable-b", "usb", atmega328p, ATMEGA328P),
+    Board(PRO_MINI, HOST, "", atmega328p, PRO_MINI_PINS),
     Board(DEVKIT, "usb-cable-micro-b", "j2", esp32s3, ESP32S3),
 ];
 
@@ -132,18 +139,19 @@ const DIFFERENCES: &[Difference] = &[
     (&["pulse of an hc-sr04"], &[DEVKIT], &["warns rating.voltage@b__mod__u1.pin.GPIO5"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
     (&["i2c pressure sensor"], &[NANO, UNO], &["warns rating.voltage@m__u__sensor.pin.SCK", "warns rating.voltage@m__u__sensor.pin.SDI"], Real("the ATmega328P's pull-ups lift the bus over the 3.3 V sensor's supply")),
     (&["i2c pressure sensor"], &[NANO, UNO], &["runs as edges"], Real("a bus over a pin's limit stays on its edges, so the warning counts the time it is over")),
+    (&["i2c pressure sensor"], &[PRO_MINI], &["has no 3.3 V pin"], Real("the board makes 5 V alone")),
     (&["i2c pressure sensor"], &[UNO], &["warns rating.voltage@m__u__sensor.pin.VDD"], Real("nothing on the Uno loads its 3.3 V rail, which the bus then lifts, and the Nano's USB chip does")),
-    (&["i2c motion sensor without power"], &[NANO, UNO], &["warns rating.voltage@m__u.pin.SCL"], Real("the ATmega328P's 5 V lifts the bus just past the unpowered sensor's limit, and 3.3 V does not")),
+    (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SCL"], Real("the ATmega328P's 5 V lifts the bus just past the unpowered sensor's limit, and 3.3 V does not")),
     (&["i2c motion sensor without power"], &[UNO], &["warns rating.voltage@m__u.pin.SDA"], Real("its 5 V is 0.2 V over the Nano's, which comes through a diode, and lifts this line too")),
-    (&["spi display", "spi display with 22 pF on its clock"], &[NANO, UNO], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
+    (&["spi display", "spi display with 22 pF on its clock"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
 
-    (&["neopixels"], &[NANO, UNO], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends pixels no message, and the note says it does")),
-    (&["neopixels behind a level shifter"], &[NANO, UNO], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends pixels no message, and the note says it does")),
+    (&["neopixels behind a level shifter"], &[NANO, UNO, PRO_MINI], &[FALSE_NOTE], Fault("the note does not look at what ran")),
     (&["neopixels behind a level shifter"], &[DEVKIT], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends pixels as messages alone")),
-    (&["servo"], &[NANO, UNO, DEVKIT], &[FALSE_NOTE], Fault("the note does not look at what ran")),
-    (&["spi 74hc595"], &[NANO, UNO], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
+    (&["servo"], &[NANO, UNO, PRO_MINI, DEVKIT], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["spi 74hc595"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
     (&["spi 74hc595"], &[DEVKIT], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends SPI as messages alone, and a 74HC595 takes none from it")),
-    (&["spi display with 22 pF on its clock"], &[NANO, UNO], &["reads 0 bytes lit", "warns chip.unmodeled_feature@m__display"], Fault("the display reads no edges, and its warning says the sketch uses no SPI hardware")),
+    (&["spi display with 22 pF on its clock"], &[NANO, UNO, PRO_MINI], &["reads 0 bytes lit", "warns chip.unmodeled_feature@m__display"], Fault("the display reads no edges, and its warning says the sketch uses no SPI hardware")),
     (&["spi display with 22 pF on its clock"], &[DEVKIT], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends SPI as messages alone")),
     (&["shiftOut max7219"], &[DEVKIT], &["runs as edges", FALSE_NOTE], Fault("only an ATmega328P's shiftOut is read as messages, and the note says this one is")),
     (&["shiftOut 74hc595"], &[DEVKIT], &["runs as edges"], Fault("only an ATmega328P's shiftOut is read as messages")),
@@ -213,8 +221,69 @@ fn every_board_of_the_catalog_is_here() {
     assert_eq!(boards, known.map(str::to_string).collect());
 }
 
+/// The sketch reads `P1`. A slide switch that moves it between ground and the supply leaves it open
+/// for a moment and is quiet. A button with no resistor, a switch with one end leg open and a
+/// resistor whose other wire was forgotten leave it loose, and each warns.
+#[test]
+fn an_input_warns_when_it_stays_loose_and_not_while_a_switch_moves() {
+    let parts = orbe_scene::folders_in(&common::repo().join("parts"));
+    let catalog: Vec<(String, Vec<u8>)> = (parts.into_iter())
+        .flat_map(|(id, folder)| {
+            (folder.into_iter()).map(move |(path, bytes)| (format!("{id}/{path}"), bytes))
+        })
+        .collect();
+    let slide = "s=slide-switch-ss12d00";
+    #[rustfmt::skip]
+    let cases = [
+        ("moving switch", slide, "b.GND-s.1 b.P1-s.2 b.IO-s.3", false),
+        ("end leg left open", slide, "b.GND-s.1 b.P1-s.2", true),
+        ("button without its resistor", "s=tactile-switch-6mm", "b.IO-s.a b.P1-s.b", true),
+        ("forgotten wire", "s=resistor-axial/resistance/10k", "b.P1-s.a", true),
+    ];
+    for (name, parts, wires, warns) in cases {
+        for board in BOARDS {
+            let case = Case {
+                name,
+                choice: 10,
+                parts,
+                wires,
+                line: "",
+                way: "",
+                want: "",
+                warns: "",
+            };
+            let (_, mut session, _) = open(&case, board, &catalog);
+            session.advance_to(Time::from_ps(500 * MS));
+            let (bytes, _) = session.serial_since(Default::default()).unwrap();
+            assert!(!bytes.is_empty(), "{name} on {} never read", board.0);
+            if parts == slide {
+                for leg in [3.0, 1.0, 3.0] {
+                    let (field, value) = ("position".into(), Finite::new(leg).unwrap());
+                    let setting = Setting::Level { field, value };
+                    let (part, at) = (Name::new("s").unwrap(), session.now());
+                    session.apply(&Input { part, at, setting }).unwrap();
+                    session.advance_to(Time::from_ps(at.as_ps() + 100 * MS));
+                }
+            }
+            let found: Vec<_> = (session.diagnostics().iter())
+                .filter(|warning| warning.code() == "chip.floating_input")
+                .map(|warning| (warning.at(), warning.refs()))
+                .collect();
+            assert_eq!(
+                found.len(),
+                usize::from(warns),
+                "{name} on {}: {found:?}",
+                board.0
+            );
+        }
+    }
+}
+
 /// How `case` on `board` differs from what it says of every board.
 fn differences(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> Vec<String> {
+    if board.4.ends_with(" NONE") && case.wires.contains("b.3V3") {
+        return vec!["has no 3.3 V pin".into()];
+    }
     let (netlist, mut session, accepted) = open(case, board, catalog);
     let mut printed = String::new();
     let mut turned = false;
@@ -233,7 +302,8 @@ fn differences(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> Vec
             turned = true;
         }
     }
-    session.advance_to(Time::from_ps(session.now().as_ps() + 20 * MS));
+    // Long enough that an input left loose warns.
+    session.advance_to(Time::from_ps(session.now().as_ps() + 60 * MS));
     if let Some(fault) = session.fault() {
         return vec![format!("stops at {}", fault.code())];
     }
@@ -365,10 +435,16 @@ fn open(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> (Value, Se
         .map(|wire| wire.split_once('-').unwrap()))
     .map(|(a, b)| [pin(a), pin(b)])
     .chain(choice.map(|(a, b)| [pin(&a), pin(b)]))
+    .chain((socket.is_empty()).then(|| ["usb.VBUS".into(), pin("b.5V")]))
+    .chain((socket.is_empty()).then(|| ["usb.GND".into(), "b.GND".into()]))
     .collect();
+    let place = match *socket {
+        "" => json!({ "at": [100, 0, 0] }),
+        socket => json!({ "mate": format!("b.{socket}") }),
+    };
     let scene = json!({
         "format": 4, "parts": parts, "wires": wires, "ground": "b.GND", "world": { "temperature": 25 },
-        "layout": { "b": { "at": [0, 0, 0] }, "usb": { "mate": format!("b.{socket}") } },
+        "layout": { "b": { "at": [0, 0, 0] }, "usb": place },
     });
     files.push(("scene.jsonc".into(), scene.to_string().into_bytes()));
     let files = Files::memory(files).with_catalog(catalog.to_vec());

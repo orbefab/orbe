@@ -38,6 +38,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "joystick-ky023": "Buttons, knobs and keys",
   "ky-040": "Buttons, knobs and keys",
   "keypad-4x4": "Buttons, knobs and keys",
+  "slide-switch-ss12d00": "Buttons, knobs and keys",
   "tactile-switch-6mm": "Buttons, knobs and keys",
 
   bmp280: "Sensors",
@@ -78,6 +79,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "esp32s3-devkitc-1": "Boards",
   jc3636k718: "Boards",
   "nano-board": "Boards",
+  "pro-mini-board": "Boards",
   "uno-board": "Boards",
 
   "atmega328p-dip28": "Small parts",
@@ -101,8 +103,10 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "breadboard-400": "Small parts",
   "breadboard-830": "Small parts",
   "dip-socket-28": "Small parts",
+  "pin-header-1x12": "Small parts",
   "pin-header-1x15": "Small parts",
   "pin-header-1x16": "Small parts",
+  "pin-header-1x2": "Small parts",
   "pin-header-1x22": "Small parts",
   "pin-header-1x3": "Small parts",
   "pin-header-1x4": "Small parts",

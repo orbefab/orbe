@@ -627,9 +627,14 @@ export interface ViewerProps {
   /** The Block's own page. With it, a touch screen gets a button that shows the view full screen,
    * where one finger turns it and two pan and zoom. A frame that may not do that opens this page. */
   readonly page?: string;
+  /** The page's picture still covers the view. Until it goes the board stays where the camera frames
+   * it, as the picture shows it, and then it eases into the room the bar and the cards leave. */
+  readonly covered?: boolean;
 }
 
 const HINT_MS = 1600;
+/** With no room to move to, the board stays where the camera frames it. */
+const NO_ROOMS: readonly Rect[] = [];
 /** A view lower than this, in CSS px, has a small cube. */
 const LOW_PX = 480;
 
@@ -647,7 +652,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `H` shows the scene alone and `P` is the probe. The keys that
  * turn the view are in turn/hands.ts. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page, covered = false }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const on = useBackground();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -1031,7 +1036,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           first={holding ?? null}
           frame={frame}
           framing={framing}
-          free={free}
+          free={covered ? NO_ROOMS : free}
           hover={hover}
           landed={landed}
           ledPeak={ledPeak}

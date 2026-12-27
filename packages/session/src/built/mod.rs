@@ -37,6 +37,8 @@ pub(crate) struct Built {
     pub(crate) instances: Vec<BuiltInstance>,
     /// Each node that slides while a switch is closed, such as a button's plunger.
     pub(crate) slides: Vec<BuiltSlide>,
+    /// Each node that slides with a param, such as a slide switch's knob.
+    pub(crate) sliders: Vec<BuiltSlider>,
     /// Each node a param or a servo's horn turns, in the order a frame turns them, so two turns
     /// of one node compose.
     pub(crate) turns: Vec<BuiltTurn>,
@@ -174,6 +176,25 @@ pub(crate) struct BuiltSlide {
     pub(crate) channel: usize,
 }
 
+/// A node that slides with a param, between two ends.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct BuiltSlider {
+    /// The index in `instances` of the instance whose body holds the node.
+    pub(crate) instance: usize,
+    pub(crate) node: String,
+    /// From the node's place at `min` to its place at `max`, in the frame of its parent. The
+    /// model draws it halfway.
+    #[cfg_attr(test, schemars(schema_with = "vec3"))]
+    pub(crate) delta: V3,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    /// The param's index in a frame's `params`, or -1 when none runs it.
+    pub(crate) channel: i64,
+    /// The value that poses the node when no frame says more, the instance's own.
+    pub(crate) value: f64,
+}
+
 /// A node that turns with a param or a servo's horn.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -288,6 +309,17 @@ struct Press {
     channel: usize,
 }
 
+/// A node a param slides, found before the scene is placed.
+struct Slider {
+    instance: usize,
+    node: String,
+    slide: V3,
+    min: f64,
+    max: f64,
+    channel: i64,
+    value: f64,
+}
+
 /// A turn, found before the scene is placed.
 struct Turn {
     /// The instance whose group the axis is in.
@@ -324,6 +356,7 @@ struct Body {
     glows: Vec<BuiltGlow>,
     screens: Vec<BuiltScreen>,
     presses: Vec<Press>,
+    sliders: Vec<Slider>,
     turns: Vec<Turn>,
     child_turns: Vec<ChildTurn>,
     printed: bool,
@@ -352,6 +385,7 @@ struct Builder<'v> {
     by_path: BTreeMap<String, usize>,
     out: Vec<BuiltInstance>,
     presses: Vec<Press>,
+    sliders: Vec<Slider>,
     turns: Vec<Turn>,
     child_turns: Vec<ChildTurn>,
     errors: Vec<String>,
@@ -379,6 +413,7 @@ pub(crate) fn build(view: &View, channels: &Channels, params: &[LiveParam]) -> B
         by_path: BTreeMap::new(),
         out: Vec::new(),
         presses: Vec::new(),
+        sliders: Vec::new(),
         turns: Vec::new(),
         child_turns: Vec::new(),
         errors: Vec::new(),
@@ -640,6 +675,26 @@ impl<'v> Builder<'v> {
             });
         }
         for joint in part.joints.values() {
+            if let (Some(slide), Some(by)) = (joint.slide, &joint.by) {
+                named(&joint.node)?;
+                if by.max <= by.min {
+                    continue;
+                }
+                let param = format!("{ref}.{}", by.param);
+                let own = param_value(instance, &by.param).and_then(Value::as_f64);
+                body.sliders.push(Slider {
+                    instance: index,
+                    node: joint.node.clone(),
+                    slide: math::scale(slide, joint.range),
+                    min: by.min,
+                    max: by.max,
+                    channel: (self.params.iter())
+                        .position(|p| p.r#ref == param || p.inner.contains(&param))
+                        .map_or(-1, |k| k as i64),
+                    value: own.unwrap_or((by.min + by.max) / 2.0),
+                });
+                continue;
+            }
             let (Some(axis), Some(by)) = (joint.turn, &joint.by) else {
                 continue;
             };
@@ -769,6 +824,7 @@ impl<'v> Builder<'v> {
                 out.screens = body.screens;
                 out.printed = body.printed;
                 self.presses.extend(body.presses);
+                self.sliders.extend(body.sliders);
                 self.turns.extend(body.turns);
                 self.child_turns.extend(body.child_turns);
             }
@@ -1118,20 +1174,38 @@ impl<'v> Builder<'v> {
         let diffuse = self.diffused();
         let world = to_world();
 
+        // `slide` of `instance`'s part, in the frame of the parent of `node`.
+        let moved = |instance: usize, node: &str, slide: V3| {
+            let parent = self.node_parent_world(&world, instance, node)?;
+            let owner = world.mul(&self.frame(instance));
+            let into = parent.invert();
+            let from = into.point(owner.point([0.0; 3]));
+            Some(math::sub(into.point(owner.point(slide)), from))
+        };
         let slides = self
             .presses
             .iter()
             .filter_map(|press| {
-                let parent = self.node_parent_world(&world, press.instance, &press.node)?;
-                let owner = world.mul(&self.frame(press.instance));
-                let into = parent.invert();
-                let from = into.point(owner.point([0.0; 3]));
-                let to = into.point(owner.point(press.slide));
                 Some(BuiltSlide {
                     instance: press.instance,
                     node: press.node.clone(),
-                    delta: math::sub(to, from),
+                    delta: moved(press.instance, &press.node, press.slide)?,
                     channel: press.channel,
+                })
+            })
+            .collect();
+        let sliders = self
+            .sliders
+            .iter()
+            .filter_map(|slider| {
+                Some(BuiltSlider {
+                    instance: slider.instance,
+                    node: slider.node.clone(),
+                    delta: moved(slider.instance, &slider.node, slider.slide)?,
+                    min: slider.min,
+                    max: slider.max,
+                    channel: slider.channel,
+                    value: slider.value,
                 })
             })
             .collect();
@@ -1203,6 +1277,7 @@ impl<'v> Builder<'v> {
         Built {
             instances: self.out,
             slides,
+            sliders,
             turns,
             diffuse,
             wires,

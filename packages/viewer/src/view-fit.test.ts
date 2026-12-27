@@ -81,6 +81,10 @@ test("the best fit shows the board largest, in the band between the cards rather
   expect(bestFit(CANVAS, { x: 450, y: 200, width: 300, height: 200 }, rooms)).toEqual(NO_FIT);
 });
 
+test("with no room to go to, a board stays where the camera drew it", () => {
+  expect(bestFit(CANVAS, { x: 300, y: 60, width: 800, height: 600 }, [])).toEqual(NO_FIT);
+});
+
 test("a fit that still shows the board in a room stays, so a card that grows beside the board leaves it be", () => {
   const area = { x: 0, y: 0, width: 1200, height: 640 };
   const board = { x: 300, y: 60, width: 800, height: 300 };

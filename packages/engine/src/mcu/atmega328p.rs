@@ -816,8 +816,8 @@ fn record_bus(
 /// there and checks no rating on it, as it does for each edge. Every net of a line of
 /// resistors sits between the levels of its sources, so with the pin's supply and each rail
 /// at most `volts`, the chip's rated supply, a resistor carries at most `volts` across it, an
-/// LED load at most `volts` over its resistor and its LED's series resistance, and the pin at
-/// most `volts` over its weaker stage and the line's resistance to its rails with each LED
+/// LED load at most what its LED's own law lets through with `volts` over the two, and the pin
+/// at most `volts` over its weaker stage and the line's resistance to its rails with each LED
 /// load shorted. When one of those bounds passes a resistor's power or voltage rating, an
 /// LED's current or power rating, or its reverse voltage where the pin can reverse it, or the
 /// pin's current rating, or a world quantity drives a resistor on the line, or a resistor is a
@@ -841,7 +841,7 @@ fn within_ratings(
     };
     let v = volts.unwrap_or(f64::INFINITY);
     let across = |rating: Option<&Value>| rating.is_none_or(|max| v <= max.si.get());
-    for (_, part) in netlist.parts() {
+    for (id, part) in netlist.parts() {
         let Model::Resistor(resistor) = &part.model else {
             continue;
         };
@@ -853,7 +853,14 @@ fn within_ratings(
             return false;
         };
         let ohm = value.si.get();
-        if !under(v * v / ohm, resistor.max_power.as_ref())
+        // The LED of a load is in series with its resistor and takes its share of `volts`.
+        let load = (loads.iter())
+            .find(|load| load.resistor == id && load.on(output.pin, [output.vcc, output.gnd]));
+        let current = match (load, volts) {
+            (Some(load), Some(volts)) => load.most_current(netlist, ohm, volts),
+            _ => v / ohm,
+        };
+        if !under(current * current * ohm, resistor.max_power.as_ref())
             || !across(resistor.max_voltage.as_ref())
             || resistor.operating.is_some()
         {
@@ -884,13 +891,14 @@ fn within_ratings(
             return false;
         };
         let series = led.series_resistance.si.get();
-        let current = v / (value.si.get() + series);
+        let ohm = value.si.get();
+        let current = volts.map_or(v, |volts| load.most_current(netlist, ohm, volts));
         // The pin can hold it reversed only when it conducts toward the rail the pin rises
         // to, or away from the one it falls to.
         let forward = led.pins[1] == load.to;
         let reversed = (forward && load.to == output.vcc) || (!forward && load.to == output.gnd);
         if !under(current, led.max_current.as_ref())
-            || !under(current * v, led.max_power.as_ref())
+            || !under(current * (v - current * ohm), led.max_power.as_ref())
             || (reversed && !across(led.reverse_voltage.as_ref()))
         {
             return false;

@@ -102,6 +102,25 @@ export interface SlideBinding {
   readonly channel: number;
 }
 
+/** A node that slides with a param, such as a slide switch's knob with its `position`. */
+export interface SliderBinding {
+  readonly node: Object3D;
+  /** The group of the instance that draws the node. */
+  readonly body: Object3D;
+  /** Where the model draws it, halfway. */
+  readonly rest: Vector3;
+  /** From its place at `min` to its place at `max`. */
+  readonly delta: Vector3;
+  readonly min: number;
+  readonly max: number;
+  /** The param's index in a frame's `params`, or -1 when none runs it. */
+  readonly channel: number;
+  /** The param a click sets, or undefined when none is live. */
+  readonly param: LiveParam | undefined;
+  /** The instance's own value of the param, which poses the node when no frame says more. */
+  readonly value: number;
+}
+
 /** A node that turns with a param, such as a potentiometer's shaft with its `position`. */
 export interface TurnBinding {
   readonly node: Object3D;
@@ -303,6 +322,7 @@ export interface DrawnScene {
   /** Each screen node the session sends a glass for. */
   readonly screens: readonly ScreenBinding[];
   readonly slides: readonly SlideBinding[];
+  readonly sliders: readonly SliderBinding[];
   readonly turns: readonly TurnBinding[];
   /** Each turn joint a drag turns, a subset of `turns`. */
   readonly dials: readonly DialBinding[];
@@ -547,6 +567,12 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
     if (node === undefined) continue;
     slides.push({ node, rest: node.position.clone(), delta: new Vector3(...slide.delta), channel: slide.channel });
   }
+  const sliders: SliderBinding[] = [];
+  for (const { instance, node: name, delta, ...slider } of built.sliders) {
+    const node = nodeOf(instance, name);
+    if (node === undefined) continue;
+    sliders.push({ ...slider, node, body: groups[instance] as Group, rest: node.position.clone(), delta: new Vector3(...delta), param: scene.params?.[slider.channel] });
+  }
   const turns: TurnBinding[] = [];
   const dials: DialBinding[] = [];
   const dialed: Omit<Turned, "spring" | "per">[] = [];
@@ -622,6 +648,7 @@ export function drawScene(scene: SceneMessage, models: ReadonlyMap<string, Group
     diffused,
     screens: drawing.screens,
     slides,
+    sliders,
     turns,
     dials,
     sticks,

@@ -2416,7 +2416,7 @@ impl Session {
         // took at it, so a peak there is in no landing's row. A source's jump across a
         // capacitance is left out, since the hold carries that charge in 1 fs, a current no part
         // carries.
-        self.ratings.restarted();
+        self.ratings.restarted(&self.circuit.netlist, at);
         if !(scheduled && self.jumps_across_capacitance(at)) {
             self.ratings
                 .sample_restart(at, &restart_row, self.actives.cores(), &held.chips);
@@ -2716,7 +2716,6 @@ fn no_time(diagnostic: &mut Diagnostic) {
         Diagnostic::RatingSupplyLow(excursion) => &mut excursion.over_ps,
         Diagnostic::RatingSupplyReversed(excursion) => &mut excursion.over_ps,
         Diagnostic::RegulatorCurrentLimit(excursion) => &mut excursion.over_ps,
-        Diagnostic::MosfetBodyDiode(excursion) => &mut excursion.over_ps,
         _ => return,
     };
     if let Some(over_ps) = over_ps {

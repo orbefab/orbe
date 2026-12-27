@@ -462,6 +462,31 @@ The contact on the interval that ends at time `t` is the state after every edge 
 
 A detent knob whose two lines each pull low on their own is two switches. On a round display board's knob, each detent pulled exactly one of its two lines low and then released it, and the two lines were never low at the same time. So that knob is not a quadrature encoder, which is its own kind, [Quadrature encoder](#quadrature-encoder). Over two captures sampled about every 100 us, line A was low for 51.2 ms to 130.4 ms over 13 detents and line B for 29.4 ms to 331.7 ms over 18, and the idle time from one release to the next press was 41.7 ms to 9185.6 ms, each to 0.1 ms. Those times are board observations, and they follow how fast a hand turned the knob. Model each line as a `switch` from its pin to `gnd`, beside a 10 kohm pull-up from the pin to the supply. The 10 kohm is read from the board's schematic, R52 and R53, not measured. A detent is one switch's `closed` event and its `open` event the low time later, with `bounce` `null`. Those captures did not record which way the knob turned, so the lines are A and B. A later measurement on the board, a Guition JC3636K718, showed a clockwise detent pulling EC1_B on GPIO1 low and a counter-clockwise one EC1_A on GPIO2, one long low a detent while the other line bounced for only microseconds. Swapping them is swapping the two switches' pins. In a session a detent is two contact inputs on one switch, closed at its time and open at its time plus the low time. An input may ask for a time after now, so both can go in before the detent starts. `packages/engine/tests/circuits/atmega-board-knob` is this model. The [Detent knob](#detent-knob) kind models the same knob as one part that a session turns by detents, with one fixed low time a detent.
 
+### Changeover switch
+
+`kind` is `changeover_switch`. Pins are `a`, `com` and `b`, the legs of a slide or toggle switch in their order along the row. `com` meets one of the other two and stays there until it is moved.
+
+```json
+{
+  "name": "sw1",
+  "kind": "changeover_switch",
+  "pins": { "a": "off", "com": "bat", "b": "vin" },
+  "on_resistance": { "value": 0.03, "unit": "ohm" },
+  "off_resistance": { "value": 100000000.0, "unit": "ohm" },
+  "position": { "value": 1, "unit": "1" },
+  "open_time": { "value": 1000000000, "unit": "ps" },
+  "bounce": { "window": { "value": 2000000000, "unit": "ps" }, "max_bounces": { "value": 2, "unit": "1" } }
+}
+```
+
+`position` is the leg that `com`, leg 2, meets: 1 for `a` or 3 for `b`. It is a value in `1` or a `steps` waveform in `1`, as a potentiometer's is, and a session's input moves it. Any other value is `netlist.value` with rule `position`.
+
+It opens before it closes, so `a` and `b` never meet. A move opens the old contact at once. The new one closes `open_time` later, a positive integer in `ps`, with the [switch](#switch)'s bounce from there. The next move starts after `open_time` and `bounce.window` have passed, and an earlier `steps` event is `netlist.schedule` with rule `too_close`. Each contact is `on_resistance` closed and `off_resistance` open, by the switch's rules.
+
+Its one quantity is `i`, the current into `com`. `ratings` is optional. When present it holds `current`, a rating in `A` or `null` on `i`, and `voltage`, a value in `V` or `null` on the voltage either way across an open contact, held for 1 ms or more, which warns on `a` or `b` over `com`. It is a DC path from `com` to `a` and to `b` in either position.
+
+It has no ngspice deck. `packages/engine/tests/circuit/changeover_switch.rs` holds it to two `switch` parts with the same times, which `rc-switch` holds to ngspice.
+
 ### DC motor
 
 `kind` is `dc_motor`, a brushed DC motor and its shaft. Pins are `a` and `b`. Current into `a` turns the shaft forward.
@@ -710,7 +735,7 @@ The model leaves out these effects.
 - There is no reverse Early voltage. Only reverse-active operation sees it.
 - The capacitances do not depend on voltage, and there is no transit time. So a saturated switch has no storage time and turns off early, by up to 200 ns for the 2N3904 row of 2N3903/D and 225 ns for 2N3906/D. At MCU and relay timescales that does not show.
 - The device is at 25 C, as the diode is.
-- A junction does not break down. A b-e junction reversed past `VEBO`, 6 V for the 2N3904 and 5 V for the 2N3906, conducts nothing more, and neither does a collector past `VCEO`. The limits between two pins under `ratings` are checked, and a voltage past one warns `rating.voltage`.
+- A collector does not break down. Past `VCEO` it conducts nothing more. A b-e junction breaks down 1 V past `ratings.emitter_base_voltage` through 1 ohm, both assumed, and never when the part rates none. The limits between two pins under `ratings` are checked, and a voltage past one warns `rating.voltage`.
 
 The engine's 1e-12 S from every net to ground is not on `c'`, `b'` and `e'`. As in ngspice-42, whose default substrate junction is vertical for an `npn` and lateral for a `pnp`, `GMIN` runs from ground to `c'` in an `npn` and to `b'` in a `pnp`. With the junction `GMIN`, an off NPN with 5 V on its collector takes 10 pA into the collector, as ngspice's does, and an off PNP draws what ngspice's does from its emitter supply.
 
@@ -752,7 +777,7 @@ The NPN is the 2N3904 row of 2N3903/D Rev. 8, and the PNP is 2N3906/D Rev. 4. `N
 
 `kind` is `nmos`. Pins are `drain`, `gate` and `source`. The bulk is the source pin.
 
-The part is ngspice's level 1 MOSFET with the bulk on the source, no body diode, and `W/L` folded into `KP`. `vgs` is `V(gate) - V(source)` and `vds` is `V(drain) - V(source)`. For `vds >= 0`:
+The part is ngspice's level 1 MOSFET with the bulk on the source, `W/L` folded into `KP`, and a body diode. `vgs` is `V(gate) - V(source)` and `vds` is `V(drain) - V(source)`. For `vds >= 0`:
 
 ```text
 cutoff     vgs - VTO <= 0     id = 0
@@ -760,7 +785,7 @@ saturation vds >= vgs - VTO   id = KP/2 * (vgs - VTO)^2 * (1 + LAMBDA*vds)
 linear     otherwise          id = KP * vds * (vgs - VTO - vds/2) * (1 + LAMBDA*vds)
 ```
 
-For `vds < 0` the drain and source swap roles, so `id = -f(vgs - vds, -vds)`, where `f` is the table above. `GMIN * vds` is then added to `id`. `GMIN` is 1e-12 S. The gate draws no DC current.
+For `vds < 0` the drain and source swap roles, so `id = -f(vgs - vds, -vds)`, where `f` is the table above. Below `vds = -VSD` the body diode adds `(vds + VSD) / 0.1 ohm` to `id`, with a parabola over the first 0.05 V. The 0.1 ohm is assumed. The sheets of the catalog's power parts put it between 0.03 and 0.12 ohm. `VSD` is 1 V when the part states none. `GMIN * vds` is then added to `id`. `GMIN` is 1e-12 S. The gate draws no DC current.
 
 `CGS`, `CGD` and `CDS` are constant capacitances from gate to source, gate to drain, and drain to source. The step's error control holds each one as it holds a capacitor part. The part has no internal node.
 
@@ -780,7 +805,7 @@ For `vds < 0` the drain and source swap roles, so `id = -f(vgs - vds, -vds)`, wh
 
 The model leaves out these effects.
 
-- The body diode. A discrete MOSFET conducts from source to drain when the drain goes below the source. This part does not. When `body_diode_forward_voltage` is set, reverse bias past it held for at least 1 us (or at an operating point) warns [`mosfet.body_diode`](diagnostics.md#mosfetbody_diode). A circuit that needs that path adds a `diode` from source to drain.
+- The body diode's recovery. It stops conducting at once.
 - Body effect. The bulk is the source pin.
 - Series resistance at the drain and the source. The fit folds it into `KP`.
 - Subthreshold conduction. Below `VTO` the current is `GMIN * vds`.
@@ -1487,7 +1512,7 @@ Every timing is the HC-SR501 product description's, the makers' sheet with no re
 
 A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` with the same field. `parts/hc-sr501` carries the sheet's 3.3 V output, R14's 1 kohm from the schematic (p. 2), a 60 s warm-up, the shortest 5 s delay and the retriggering jumper. Its `warmup` and `delay` params set the last two.
 
-An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
+An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. The module has a diode in series with `VCC`, so a supply under its ground warns [`rating.supply_reversed`](diagnostics.md#ratingsupply_reversed) only past -2 V, a figure orbe assumes. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
 
 ### BMP280
 
@@ -1822,7 +1847,7 @@ A blob the document names that no folder has, a name whose every file hashes to 
 
 ## Ratings
 
-A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050`, `ahct125` and `atmega328p`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer` and `switch`, where it is optional.
+A rating bounds the stress on a part. Every key of a kind's `ratings` object is required, except a resistor's `voltage`, a diode or LED's `reverse_voltage`, an op-amp's and an analog temperature sensor's keys, every relay key, a transistor's limits between two pins, `supply_min` (`io_supply_min` on `bmp280`, `bme280` and `mpu6050`), `temperature` on `dht22`, `bmp280`, `bme280` and `mpu6050`, `supply_max` on `mpu6050`, `ahct125` and `atmega328p`, and every `dc_motor`, `ds18b20`, `hc_sr04`, `hc_sr501`, `quadrature_encoder` and `detent_knob` key, which may be left out. Each value is a value object, or `null` for a part that is deliberately unrated. The `ratings` object is required on every kind but `atmega328p`, `esp32`, `esp32s3`, `ssd1306`, `sh1106`, `st7789`, `ili9341`, `gc9a01`, `hd44780`, `hd44780_i2c`, `ws2812`, `max7219`, `op_amp`, `dc_motor`, `dht22`, `ds18b20`, `hc_sr04`, `hc_sr501`, `sg90`, `ne555`, `cst816`, `st77916`, `quadrature_encoder`, `voltage_source`, `capacitor`, `potentiometer`, `switch` and `changeover_switch`, where it is optional.
 
 | Kind | Keys | Checked quantity |
 | --- | --- | --- |
@@ -1857,6 +1882,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
 | `sg90` | optional `supply_min`, `supply_max`, `supply_voltage` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `relay` | optional `current`, `power`, `contact_current`, `contact_voltage` | `#<part>.i`, `#<part>.p`, and the current through and the voltage across `no` and `nc` over `com`, each named `#<part>.pin.<pin>` |
+| `changeover_switch` | `current`, `voltage` | `#<part>.i`, and the voltage across `a` and `b` over `com`, each named `#<part>.pin.<pin>` |
 | `cst816`, `st77916` | optional `supply_min` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `quadrature_encoder`, `detent_knob` | optional `current`, `voltage` | each closed contact's current, and `A` and `B` over `C`, each named `#<part>.pin.<pin>` |
 | `ne555` | optional `supply_min` | `vcc` over `gnd`, named `#<part>.pin.vcc` |

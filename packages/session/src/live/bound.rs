@@ -1155,10 +1155,15 @@ impl Open {
                     return Ok((false, listed("", &found)));
                 }
                 let of = rule.as_ref().map(|rule| format!(" rule {rule}"));
+                let floats = if code == "chip.floating_input" {
+                    orbe_engine::FLOAT_HOLD_PS
+                } else {
+                    0
+                };
                 let actual = format!(
                     "no {code}{} warning; a chip warning can show up to {} late",
                     of.unwrap_or_default(),
-                    t(self.max_step_ps)
+                    t(self.max_step_ps + floats)
                 );
                 (false, actual)
             }
@@ -1176,8 +1181,11 @@ impl Open {
                 if !limits.is_empty() {
                     return Ok((true, listed("only what orbe did not check: ", &limits)));
                 }
-                let late = t(self.max_step_ps);
-                let actual = format!("no diagnostics; a chip warning can show up to {late} late");
+                let actual = format!(
+                    "no diagnostics; a chip warning can show up to {} late, a floating input's {}",
+                    t(self.max_step_ps),
+                    t(self.max_step_ps + orbe_engine::FLOAT_HOLD_PS)
+                );
                 (true, actual)
             }
         };

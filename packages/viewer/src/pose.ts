@@ -1,5 +1,5 @@
 // Poses a drawn scene as one frame of its session shows it: each LED's glow, each screen's
-// glass and its light, each switch's slide and each turn joint, such as a servo horn or a knob.
+// glass and its light, each switch's slide and each joint a value moves, such as a servo horn or a knob.
 // The viewer runs it on every drawn frame, and the site's Block pictures run it once on the frame
 // they draw.
 import { Quaternion } from "three";
@@ -106,6 +106,10 @@ export function poseFrame(
   for (const slide of built.slides) {
     slide.node.position.copy(slide.rest);
     if (live?.switches[slide.channel] === 1) slide.node.position.add(slide.delta);
+  }
+  for (const { node, rest, delta, channel, min, max, value } of built.sliders) {
+    const at = (live?.params?.[channel] ?? value) - min;
+    node.position.copy(rest).addScaledVector(delta, at / (max - min) - 0.5);
   }
   // Reset each turned node to its rest orientation first, then premultiply each joint's turn so
   // multiple turn joints on the same node (such as 2-axis tilt) compose instead of overwriting.

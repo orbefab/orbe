@@ -344,7 +344,9 @@ impl Esp32 {
     /// the chip has both pads, and a record that reads waits for [`Esp32::answered`]. In any other
     /// use the pads move as ever.
     pub fn hold_i2c(&mut self, pads: Vec<(u8, u8)>, hold: orbe_mcu::I2cHold) {
-        self.soc.hold_i2c(Armed { pads, hold });
+        // Its pads read an unfed line low themselves.
+        let unfed = Vec::new();
+        self.soc.hold_i2c(Armed { pads, hold, unfed });
     }
 
     /// The pads of each bus [`Esp32::hold_i2c`] armed.

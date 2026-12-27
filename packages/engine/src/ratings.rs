@@ -5,7 +5,9 @@ use std::sync::Arc;
 use orbe_model::{Drive, Time};
 
 use crate::active::{self, Output, Stage};
-use crate::netlist::{Average, Basis, Model, NetId, Netlist, Rating, RatingKind, Waveform};
+use crate::netlist::{
+    Average, Basis, Contact, Model, NetId, Netlist, PartId, Rating, RatingKind, Waveform,
+};
 use crate::semiconductor::{Bjt, Mosfet, Nmos, Npn, Pmos, Pnp};
 
 use crate::chip::{
@@ -17,15 +19,16 @@ use crate::chip::{
     },
 };
 use crate::diagnostic::{
-    BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion, ReversedExcursion,
-    SupplyExcursion, SupplyLoad, VoltageExcursion, VoltageLimit, exceeds_rounded, significant,
+    CurrentLimitExcursion, Diagnostic, Excursion, ReversedExcursion, SupplyExcursion, SupplyLoad,
+    VoltageExcursion, VoltageLimit, exceeds_rounded, significant,
 };
 use crate::finite::Finite;
 use crate::name::{Name, Quantity, Ref};
 use crate::near::{Approach, Limit, Near, Reading};
 use crate::newton::Side;
-use crate::passive::DRIVE_REST_PS;
+use crate::package_diode::{self, HARMLESS_C};
 use crate::passive::voltage_source::supply_load;
+use crate::passive::{ChangeoverSwitch, DRIVE_REST_PS};
 
 use crate::observe::Columns;
 use crate::topology::{Inflow, Inlet, scene_part};
@@ -81,14 +84,14 @@ pub(crate) struct Ratings {
     timing: Timing,
     watches: Vec<Watch>,
     windows: Vec<Window>,
+    /// Each window a reversed supply may explain, with that supply's own.
+    behind: Vec<Behind>,
     supplies: Vec<SupplyWatch>,
     limits: Vec<RegulatorLimit>,
     /// A resistor's operating voltage, checked on the peak of a drive that leaves zero.
     drives: Vec<CoilDrive>,
     /// A powered analog part's maximum operating supply voltage.
     supply_ceilings: Vec<SupplyCeiling>,
-    /// MOSFETs whose intrinsic body diode is omitted by the Level-1 model.
-    body_diodes: Vec<BodyDiode>,
     chips: Vec<Gauge>,
     contacts: Vec<Contacts>,
     /// Each part's operating temperature, read against the world's schedule rather than a row.
@@ -162,12 +165,6 @@ pub(crate) fn least_quiet_supply(min: f64) -> f64 {
 /// reported voltage (1 us), matching [`LIMIT_HOLD_PS`]. Nanosecond single-clock or switching dips
 /// inside a longer low-supply episode do not replace the voltage the rail held.
 pub(crate) const SUPPLY_HOLD_PS: u64 = 1_000_000;
-
-/// Minimum picoseconds a MOSFET's body diode must stay forward-biased past its datasheet forward
-/// voltage before `mosfet.body_diode` warns (1 us), matching [`LIMIT_HOLD_PS`] and
-/// [`SUPPLY_HOLD_PS`]. Single solver steps and nanosecond switching edges stay quiet while
-/// reverse-polarity faults, H-bridge dead-time, and inductive kickback warn.
-pub(crate) const BODY_DIODE_HOLD_PS: u64 = 1_000_000;
 
 /// A probe to sample: its time, the row there, and the cores and chip states the row was solved
 /// with.
@@ -383,24 +380,32 @@ enum Read {
     Given(usize),
     /// Entry `k` of a gauge's currents.
     Gauge { gauge: usize, k: usize },
-    /// Entry `k` of a relay's contact currents.
-    Contact { relay: usize, k: usize },
+    /// The current from `com` into contact `k` of the [`Contacts`] at index `pair`.
+    Contact { pair: usize, k: usize },
 }
 
-/// One relay's contact currents, worked out from each row and the contact's state there.
+/// The two contacts of a relay or a changeover switch, and which one is closed.
 #[derive(Clone)]
 struct Contacts {
-    /// The relay's index in a row's chip states.
-    slot: usize,
-    relay: Arc<Relay>,
-    /// The columns of `com`, `no` and `nc`.
+    part: PartId,
+    /// A relay's index in a row's chip states.
+    slot: Option<usize>,
+    /// The columns of `com` and of each contact, in the order of [`contact_pins`].
     nets: [usize; 3],
-    /// From `com` into `no` and into `nc`. Set by the last sample.
-    currents: [f64; 2],
+    /// Ohm, a closed contact and an open one.
+    ohms: [f64; 2],
+    /// `None` while both are open.
+    closed: Option<usize>,
 }
 
-/// A relay's `no` and `nc`, in the order of [`Contacts::currents`].
-const CONTACT_PINS: [usize; 2] = [Relay::NO, Relay::NC];
+/// The contacts that meet `com` in a relay, `no` and `nc`, or in a changeover switch, `a` and `b`.
+fn contact_pins(model: &Model) -> Option<[usize; 2]> {
+    match model {
+        Model::Relay(_) => Some([Relay::NO, Relay::NC]),
+        Model::ChangeoverSwitch(_) => Some([ChangeoverSwitch::A, ChangeoverSwitch::B]),
+        _ => None,
+    }
+}
 
 /// One rated chip's currents, worked out from each row.
 #[derive(Clone)]
@@ -488,6 +493,14 @@ struct SupplyCeiling {
     near: Approach,
 }
 
+/// The least current at an operating point, or as a run starts from one, that counts, in ampere.
+const DIODE_STEADY_A: f64 = 1e-6;
+
+/// Assumed: how far a supply behind a series diode goes under its ground before it counts as
+/// reversed. A transistor that lets go of a module leaves such a supply up to 1.8 V under, and a
+/// module wired backwards on the lowest common rail sits at 3.3 V.
+const BLOCKED_REVERSED_V: f64 = 2.5;
+
 #[derive(Clone)]
 struct Window {
     pin: Ref,
@@ -505,16 +518,99 @@ struct Window {
     /// The floor is printed beside the ceiling and a [`Role::Reversed`] window on the same pin
     /// judges it, so one reversed supply gives one warning.
     floor_elsewhere: bool,
+    /// What it reads.
+    volts: f64,
+    /// When its present spell outside began, or its last one.
+    began: Time,
     /// When it was last outside.
     until: Time,
+    /// The last sample ended a spell outside.
+    ended: bool,
     /// It was once over its ceiling and its ground, or outside while its chip had its supply,
     /// which no reversed supply causes.
     own_fault: bool,
+    /// What a [`Role::Reversed`] window's supply diode carries.
+    diode: DiodeLoad,
+    /// A [`Role::Reversed`] window's supply under its ground, whether past its floor or not.
+    under: Under,
     /// How long the voltage stays outside before it counts, 0 to count at once.
     hold_ps: u64,
     /// The spell outside not yet held for `hold_ps`.
     spell: Option<Spell>,
     near: WindowNear,
+}
+
+/// A supply's spells under its ground. One starts past the band around 0 V where a supply is off,
+/// so before the supply reaches its floor, and holds each pin that the supply takes with it.
+#[derive(Clone)]
+struct Under {
+    now: bool,
+    /// When the present spell began, or the last one.
+    began: Time,
+    /// When the last spell ended.
+    until: Time,
+    /// The last sample ended a spell.
+    ended: bool,
+    flips: Flips,
+}
+
+/// A window that a supply under its ground takes outside with it, and how far it followed that
+/// supply. Each spell outside is judged on its own, so it does not matter how often the supply
+/// went under.
+#[derive(Clone)]
+struct Behind {
+    /// The window's index.
+    window: usize,
+    /// The index of the supply's [`Role::Reversed`] window.
+    supply: usize,
+    /// How far past its supply the window's own part lets it sit, in volts.
+    margin: f64,
+    /// The most volts the supply read in its present spell, as a magnitude.
+    dip: f64,
+    /// The most volts the window read in that spell, as a magnitude.
+    most: f64,
+    /// The window was once outside while the supply was not under its ground.
+    apart: bool,
+    /// The window once went further past the supply than `margin` in the same spell.
+    past: bool,
+}
+
+impl Behind {
+    fn went_past(&self) -> bool {
+        exceeds_rounded(self.most, significant(self.dip + self.margin))
+    }
+
+    /// Follows both windows through the sample they just took.
+    fn follow(&mut self, windows: &[Window]) {
+        let [window, supply] = [&windows[self.window], &windows[self.supply]];
+        let under = &supply.under;
+        // A spell of the window starts and ends within one of the supply.
+        if window.over {
+            self.apart |= !under.now || window.began < under.began;
+            self.most = self.most.max(window.volts.abs());
+        } else if window.ended {
+            let within = under.now || under.ended && window.until <= under.until;
+            self.apart |= !within || window.began < under.began;
+        }
+        if under.now {
+            self.dip = self.dip.max(supply.volts.abs());
+        } else if under.ended {
+            self.past |= self.went_past();
+            self.most = 0.0;
+            self.dip = 0.0;
+        }
+    }
+}
+
+/// What a chip's own diode carries while its supply is under its ground.
+#[derive(Clone, Default)]
+struct DiodeLoad {
+    /// Its current at the last sample.
+    amps: f64,
+    /// What it carried since the supply went under its floor.
+    coulombs: f64,
+    /// It carried more than a chip takes without harm, so the supply counts as reversed.
+    harmed: bool,
 }
 
 /// What a window's voltage is, which its warning says.
@@ -538,15 +634,11 @@ enum Role {
     Between {
         /// The pin the voltage is over.
         over: Ref,
-        /// The body diodes of the MOSFETs on the pair's nets, but for ground and the nets a
-        /// source holds, which no missing diode moves. The model leaves these diodes out, so
-        /// while one would conduct, the voltage here is not one the circuit has, and
-        /// `mosfet.body_diode` says so.
-        diodes: Arc<[MissingDiode]>,
         /// A transistor's collector or drain, which breaks down past its limit. The model does
         /// not, so what the transistor's other pins read from then on is not the circuit's.
         breaks_down: bool,
-        /// A relay's contact, which switches another circuit than the part's own.
+        /// A relay's or a changeover switch's contact, which switches another circuit than the
+        /// part's own.
         contact: bool,
         /// A regulator's output counts only while another supply feeds it.
         feed: Option<Arc<Feed>>,
@@ -594,15 +686,15 @@ impl Feed {
                 columns.index(&quantity).map(Read::Column)
             };
             let (read, enters_first) = match &part.model {
-                Model::Relay(_) => {
+                model if let Some(pins) = contact_pins(model) => {
                     let before = netlist.parts().take_while(|&(id, _)| id != inlet.part);
-                    let relay = before.filter(|(_, p)| matches!(p.model, Model::Relay(_)));
-                    let relay = relay.count();
-                    let k = CONTACT_PINS
+                    let pair = before.filter(|(_, p)| contact_pins(&p.model).is_some());
+                    let pair = pair.count();
+                    let k = pins
                         .iter()
                         .position(|pin| inlet.pins.contains(pin))
-                        .expect("a way through a relay is one of its contacts");
-                    (Some(Read::Contact { relay, k }), enters == Relay::COM)
+                        .expect("a way through a relay or a switch is one of its contacts");
+                    (Some(Read::Contact { pair, k }), enters != pins[k])
                 }
                 Model::LinearRegulator(_) => (column(Quantity::Iout), false),
                 Model::Nmos(_) | Model::Pmos(_) => (column(Quantity::Id), enters < leaves),
@@ -629,7 +721,7 @@ impl Feed {
     fn on(&self, row: &[Finite], contacts: &[Contacts]) -> bool {
         let carries = |step: &FeedStep| {
             let amps = match step.read {
-                Some(Read::Contact { relay, k }) => contacts[relay].currents[k],
+                Some(Read::Contact { pair, k }) => contacts[pair].current(k, row),
                 Some(Read::Column(column)) => row[column].get(),
                 _ => return true,
             };
@@ -652,23 +744,12 @@ impl Feed {
     }
 }
 
-/// A MOSFET's body diode, which its model leaves out.
-#[derive(Clone, Copy)]
-struct MissingDiode {
-    anode: usize,
-    cathode: usize,
-    vf: f64,
-}
-
 /// A spell outside a window with a `hold_ps`, not yet held that long.
 #[derive(Clone)]
 struct Spell {
     excursion: VoltageExcursion,
     worst: f64,
 }
-
-/// A body diode conducts past this forward voltage when its part names none.
-const BODY_DIODE_V: f64 = 1.0;
 
 /// How far under its ground a supply pin may sit when its part rates no floor of its own, the
 /// usual absolute minimum of a CMOS part's sheet.
@@ -833,32 +914,6 @@ struct PendingLimit {
     progress_at: Time,
 }
 
-#[derive(Clone)]
-struct BodyDiode {
-    part: Ref,
-    channel: &'static str,
-    /// Net column of the intrinsic diode's anode (`source` for `nmos`, `drain` for `pmos`).
-    anode: usize,
-    /// Net column of the intrinsic diode's cathode (`drain` for `nmos`, `source` for `pmos`).
-    cathode: usize,
-    vf: f64,
-    vf_rounded: f64,
-    /// Reverse-bias spell not yet held for [`BODY_DIODE_HOLD_PS`].
-    pending: Option<PendingBodyDiode>,
-    /// True while the current continuous reverse-bias spell has passed [`BODY_DIODE_HOLD_PS`]
-    /// and is accumulating into `excursion`.
-    active: bool,
-    excursion: Option<BodyDiodeExcursion>,
-    flips: Flips,
-}
-
-#[derive(Clone)]
-struct PendingBodyDiode {
-    first: Time,
-    peak: f64,
-    peak_at: Time,
-}
-
 /// The basis a sustained rating with no basis of its own takes.
 const fn sustained(average: Average) -> Basis {
     Basis::Sustained {
@@ -939,41 +994,6 @@ pub fn rated_quantities(netlist: &Netlist) -> Vec<(&'static str, Ref)> {
         .subjects()
         .into_iter()
         .filter(|(_, r)| matches!(r, Ref::Quantity(..)))
-        .collect()
-}
-
-/// Ground and each net a voltage source holds over it.
-fn held_nets(netlist: &Netlist, columns: &Columns) -> Vec<usize> {
-    let ground = NetId::GROUND;
-    let sources = netlist.parts().filter_map(|(_, part)| match &part.model {
-        Model::VoltageSource(source) if source.pins.contains(&ground) => Some(source.pins),
-        _ => None,
-    });
-    std::iter::once(ground)
-        .chain(sources.flatten())
-        .map(|net| columns.net(net))
-        .collect()
-}
-
-/// The body diode of each MOSFET, which its model leaves out.
-fn missing_diodes(netlist: &Netlist, columns: &Columns) -> Vec<MissingDiode> {
-    netlist
-        .parts()
-        .filter_map(|(_, part)| {
-            let (fet, [anode, cathode]) = match &part.model {
-                Model::Nmos(Nmos(fet)) => (fet, [fet.pins[2], fet.pins[0]]),
-                Model::Pmos(Pmos(fet)) => (fet, [fet.pins[0], fet.pins[2]]),
-                _ => return None,
-            };
-            Some(MissingDiode {
-                anode: columns.net(anode),
-                cathode: columns.net(cathode),
-                vf: fet
-                    .body_diode_forward_voltage
-                    .as_ref()
-                    .map_or(BODY_DIODE_V, |vf| vf.si.get()),
-            })
-        })
         .collect()
 }
 
@@ -1153,6 +1173,11 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
                     rated: false,
                     feeds: feeds(name.as_str(), *net),
                 },
+                // No chip's diode takes a dip here, so any reversal counts.
+                diode: DiodeLoad {
+                    harmed: true,
+                    ..DiodeLoad::default()
+                },
                 ..Window::new(
                     Ref::Pin(name.clone(), pin.clone()),
                     [columns.net(*net), gnd, gnd],
@@ -1164,6 +1189,61 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
     }
     // A window left with neither side to judge.
     windows.retain(|window| !window.floor_elsewhere || window.above.is_some());
+}
+
+/// Each window with each reversed supply that takes it outside too: on the same chip or behind the
+/// same input of its scene part, another supply pin, a pin or a pair of a transistor's pins.
+fn behind(windows: &[Window]) -> Vec<Behind> {
+    let mut found = Vec::new();
+    for (supply, reversed) in windows.iter().enumerate() {
+        let (Role::Reversed { feeds, .. }, Ref::Pin(chip, _)) = (&reversed.role, &reversed.pin)
+        else {
+            continue;
+        };
+        for (k, window) in windows.iter().enumerate() {
+            let Ref::Pin(part, _) = &window.pin else {
+                continue;
+            };
+            if k == supply || scene_part(chip) != scene_part(part) {
+                continue;
+            }
+            // A capacitor across the supply has no supply of its own.
+            let across = feeds.contains(&window.column) && window.gnd == reversed.gnd;
+            let reached = match &window.role {
+                Role::Reversed { .. } => reversed.takes_down(window) || window.takes_down(reversed),
+                Role::Rated | Role::InputRange { .. } => {
+                    chip == part || feeds.contains(&window.vcc) || across
+                }
+                // A relay's contacts switch another circuit.
+                Role::Between { contact, .. } => {
+                    !contact
+                        && [window.column, window.gnd]
+                            .iter()
+                            .any(|net| feeds.contains(net) || *net == reversed.gnd)
+                }
+                Role::Operating => false,
+            };
+            // A sheet lets a pin sit so far past the rails, and a supply under its ground is the
+            // lower rail. A capacitor and a pair of a transistor's pins rate the voltage across
+            // them, which no rail moves, so they get no margin.
+            let margin = match &window.role {
+                Role::Rated if window.vcc != window.gnd => window.below.unwrap_or(0.0),
+                _ => 0.0,
+            };
+            if reached {
+                found.push(Behind {
+                    window: k,
+                    supply,
+                    margin,
+                    dip: 0.0,
+                    most: 0.0,
+                    apart: false,
+                    past: false,
+                });
+            }
+        }
+    }
+    found
 }
 
 impl Ratings {
@@ -1431,28 +1511,21 @@ impl Ratings {
         // The pairs of a transistor's pins, an open relay contact, and a regulator's output over
         // its input. The last counts only while a supply feeds the output. On a module that is off,
         // the pull-ups push a harmless fraction of a milliamp back through the regulator.
-        let diodes = missing_diodes(netlist, columns);
-        let held = held_nets(netlist, columns);
         for (_, part) in netlist.parts() {
             let pin =
                 |name: &str| Ref::Pin(part.name.clone(), Name::new(name).expect("a pin name"));
             let mut between =
                 |names: [&str; 2], nets: [NetId; 2], low, high: Option<f64>, hold_ps, feed| {
                     let [a, b] = nets.map(|net| columns.net(net));
-                    let near = diodes
-                        .iter()
-                        .filter(|d| {
-                            let shared = |n| [a, b].contains(&n) && !held.contains(&n);
-                            shared(d.anode) || shared(d.cathode)
-                        })
-                        .copied()
-                        .collect();
                     windows.push(Window {
                         role: Role::Between {
                             over: pin(names[1]),
-                            diodes: near,
                             breaks_down: ["collector", "drain"].contains(&names[0]),
-                            contact: names[1] == Relay::PINS[Relay::COM],
+                            contact: [
+                                Relay::PINS[Relay::COM],
+                                ChangeoverSwitch::PINS[ChangeoverSwitch::COM],
+                            ]
+                            .contains(&names[1]),
                             feed,
                         },
                         hold_ps,
@@ -1508,7 +1581,7 @@ impl Ratings {
                         continue;
                     };
                     let limit = Some(limit.si.get());
-                    for k in CONTACT_PINS {
+                    for k in [Relay::NO, Relay::NC] {
                         let ends = [k, Relay::COM];
                         between(
                             ends.map(|k| Relay::PINS[k]),
@@ -1520,40 +1593,69 @@ impl Ratings {
                         );
                     }
                 }
+                Model::ChangeoverSwitch(switch) => {
+                    let limit = switch.max_voltage.as_ref().map(|limit| limit.si.get());
+                    for k in [ChangeoverSwitch::A, ChangeoverSwitch::B] {
+                        let ends = [k, ChangeoverSwitch::COM];
+                        if limit.is_some() {
+                            between(
+                                ends.map(|k| ChangeoverSwitch::PINS[k]),
+                                ends.map(|k| switch.pins[k]),
+                                limit,
+                                limit,
+                                CONTACT_HOLD_PS,
+                                None,
+                            );
+                        }
+                    }
+                }
                 _ => {}
             }
         }
         let mut contacts = Vec::new();
-        let passives = netlist
-            .parts()
-            .filter(|(_, part)| chip::passive(&part.model).is_some());
-        for (slot, (_, part)) in passives.enumerate() {
-            let Model::Relay(relay) = &part.model else {
+        let mut slots = 0..;
+        for (id, part) in netlist.parts() {
+            let slot = chip::passive(&part.model).and_then(|_| slots.next());
+            let Some(pins) = contact_pins(&part.model) else {
                 continue;
             };
-            if let Some(rating) = &relay.max_contact_current {
-                for (k, pin) in CONTACT_PINS.into_iter().enumerate() {
-                    let pin = Name::new(Relay::PINS[pin]).expect("a pin name");
-                    watch(
-                        &mut watches,
-                        RatingKind::Current,
-                        Ref::Pin(part.name.clone(), pin),
-                        Read::Contact {
-                            relay: contacts.len(),
-                            k,
-                        },
-                        rating,
-                        sustained(Average::Rms),
-                        true,
-                    );
+            let (slot, com, nets, on, off) = match &part.model {
+                Model::Relay(relay) => {
+                    if let Some(rating) = &relay.max_contact_current {
+                        for (k, pin) in pins.into_iter().enumerate() {
+                            let pin = Name::new(Relay::PINS[pin]).expect("a pin name");
+                            watch(
+                                &mut watches,
+                                RatingKind::Current,
+                                Ref::Pin(part.name.clone(), pin),
+                                Read::Contact {
+                                    pair: contacts.len(),
+                                    k,
+                                },
+                                rating,
+                                sustained(Average::Rms),
+                                true,
+                            );
+                        }
+                    }
+                    let (on, off) = (&relay.on_resistance, &relay.off_resistance);
+                    (slot, Relay::COM, &relay.pins[..], on, off)
                 }
-            }
-            contacts.push(Contacts {
+                Model::ChangeoverSwitch(switch) => {
+                    let (on, off) = (&switch.on_resistance, &switch.off_resistance);
+                    (None, ChangeoverSwitch::COM, &switch.pins[..], on, off)
+                }
+                _ => unreachable!("only these two have contacts"),
+            };
+            let mut pair = Contacts {
+                part: id,
                 slot,
-                relay: Arc::new(relay.clone()),
-                nets: [Relay::COM, Relay::NO, Relay::NC].map(|k| columns.net(relay.pins[k])),
-                currents: [0.0; 2],
-            });
+                nets: [com, pins[0], pins[1]].map(|k| columns.net(nets[k])),
+                ohms: [on, off].map(|ohms| ohms.si.get()),
+                closed: None,
+            };
+            pair.slide(netlist, Time::ZERO);
+            contacts.push(pair);
         }
         reversed_supplies(netlist, columns, &mut windows);
         let mut limits = Vec::new();
@@ -1781,30 +1883,6 @@ impl Ratings {
                 _ => {}
             }
         }
-        let mut body_diodes = Vec::new();
-        for (_, part) in netlist.parts() {
-            let (channel, mosfet, anode, cathode) = match &part.model {
-                Model::Nmos(nmos) => ("nmos", &nmos.0, nmos.0.pins[2], nmos.0.pins[0]),
-                Model::Pmos(pmos) => ("pmos", &pmos.0, pmos.0.pins[0], pmos.0.pins[2]),
-                _ => continue,
-            };
-            let Some(vf) = &mosfet.body_diode_forward_voltage else {
-                continue;
-            };
-            let vf = vf.si.get();
-            body_diodes.push(BodyDiode {
-                part: Ref::Part(part.name.clone()),
-                channel,
-                anode: columns.net(anode),
-                cathode: columns.net(cathode),
-                vf,
-                vf_rounded: significant(vf),
-                pending: None,
-                active: false,
-                excursion: None,
-                flips: Flips::default(),
-            });
-        }
         for watch in watches.iter().filter(|watch| watch.heat.is_none()) {
             if let Read::Gauge { gauge, .. } = watch.read {
                 chips[gauge].instant = true;
@@ -1813,12 +1891,12 @@ impl Ratings {
         Ratings {
             timing,
             watches,
+            behind: behind(&windows),
             windows,
             supplies,
             limits,
             drives,
             supply_ceilings,
-            body_diodes,
             chips,
             contacts,
             temperatures: temperature::watches(netlist, columns),
@@ -1840,10 +1918,14 @@ impl Ratings {
         }
     }
 
-    /// The step sampled last restarted at an edge. Its row holds the state before the edge, so
-    /// the next sample holds back to the edge in each filter.
-    pub(crate) fn restarted(&mut self) {
+    /// The step sampled last restarted at an edge at `at`. Its row holds the state before the edge,
+    /// so the next sample holds back to the edge in each filter. A changeover switch of `netlist`
+    /// moves at such an edge alone, so every row until the next one reads the contact it has now.
+    pub(crate) fn restarted(&mut self, netlist: &Netlist, at: Time) {
         self.restarted = true;
+        for contacts in &mut self.contacts {
+            contacts.slide(netlist, at);
+        }
     }
 
     /// The restart solve's `row` at an edge at `at`, the step sampled last, after
@@ -1851,9 +1933,8 @@ impl Ratings {
     /// from before it, does not. It lasts no time, so only a rating judged on one instant reads
     /// it. That is a peak current or power, and a voltage window, on a pin, on a resistor's drive
     /// or at a supply's operating ceiling. A peak there counts, and one that goes over there went
-    /// over at the edge. A sustained rating's filter, a supply episode, a regulator's limit and a
-    /// body diode's spell each need a span, and leave it alone. The next sample still holds back
-    /// to the edge in each filter.
+    /// over at the edge. A sustained rating's filter, a supply episode and a regulator's limit each
+    /// need a span, and leave it alone. The next sample still holds back to the edge in each filter.
     pub(crate) fn sample_restart(
         &mut self,
         at: Time,
@@ -1869,12 +1950,14 @@ impl Ratings {
             gauge.read(at, row, &cores[gauge.active], states);
         }
         for contacts in &mut self.contacts {
-            contacts.read(row, states);
+            contacts.read(states);
         }
         let (families, mut step) = self.families_mut(at, None);
         for family in families {
             family.sample_restart(&mut step, row);
         }
+        let outside = step.outside;
+        self.follow(outside);
     }
 
     /// Over means a magnitude above the limit, a sustained rating's filter reading above it, or
@@ -1924,7 +2007,7 @@ impl Ratings {
             gauge.read(at, row, &cores[gauge.active], states);
         }
         for contacts in &mut self.contacts {
-            contacts.read(row, states);
+            contacts.read(states);
         }
         self.decays.known.clear();
         let inside = rows.map(|rows| Inside {
@@ -1936,8 +2019,19 @@ impl Ratings {
         for family in families {
             family.sample(&mut step, row);
         }
+        let outside = step.outside;
+        self.follow(outside);
         self.last = Some(at);
         self.restarted = false;
+    }
+
+    /// Follows each window behind a reversed supply, when [`Step::outside`] says one may have moved.
+    fn follow(&mut self, outside: bool) {
+        if outside {
+            for behind in &mut self.behind {
+                behind.follow(&self.windows);
+            }
+        }
     }
 
     /// Each family [`Self::sample`] checks on a row, and the step they share. A new field of
@@ -1951,11 +2045,11 @@ impl Ratings {
             timing,
             watches,
             windows,
+            behind: _,
             supplies,
             limits,
             drives,
             supply_ceilings,
-            body_diodes,
             chips,
             contacts,
             temperatures: _,
@@ -1972,17 +2066,10 @@ impl Ratings {
             contacts,
             decays,
             inside,
+            outside: false,
         };
         (
-            [
-                watches,
-                windows,
-                supplies,
-                limits,
-                drives,
-                supply_ceilings,
-                body_diodes,
-            ],
+            [watches, windows, supplies, limits, drives, supply_ceilings],
             step,
         )
     }
@@ -1992,11 +2079,11 @@ impl Ratings {
         let Ratings {
             watches,
             windows,
+            behind: _,
             supplies,
             limits,
             drives,
             supply_ceilings,
-            body_diodes,
             timing: _,
             chips: _,
             contacts: _,
@@ -2005,15 +2092,7 @@ impl Ratings {
             restarted: _,
             decays: _,
         } = self;
-        [
-            watches,
-            windows,
-            supplies,
-            limits,
-            drives,
-            supply_ceilings,
-            body_diodes,
-        ]
+        [watches, windows, supplies, limits, drives, supply_ceilings]
     }
 
     /// Each warning a rating here can raise, by its code and the ref it would be about, whether
@@ -2029,8 +2108,7 @@ impl Ratings {
     }
 
     /// One `rating.*` diagnostic per quantity that went over, plus one `regulator.current_limit`
-    /// per regulator held at its current limit and one `mosfet.body_diode` per reverse-biased
-    /// MOSFET, through the last sample.
+    /// per regulator held at its current limit, through the last sample.
     pub(crate) fn findings(&self) -> Vec<Diagnostic> {
         let currents = self.watches.iter().filter_map(|watch| {
             let excursion = watch.excursion.clone()?;
@@ -2067,17 +2145,12 @@ impl Ratings {
                 ceiling.excursion.clone()?,
             )))
         });
-        let body_diodes = self
-            .body_diodes
-            .iter()
-            .filter_map(|diode| Some(Diagnostic::MosfetBodyDiode(diode.excursion.clone()?)));
         currents
             .chain(voltages)
             .chain(supplies)
             .chain(limits)
             .chain(drives)
             .chain(ceilings)
-            .chain(body_diodes)
             .collect()
     }
 
@@ -2122,55 +2195,40 @@ impl Ratings {
     }
 
     /// Whether window `k` was outside only because a supply is reversed, which that supply's own
-    /// warning says. It was outside only while the supply was under its ground, on the same chip
-    /// or behind the same input of its scene part, and in the way a reversal causes: another
-    /// supply pin reversed with it, a pin under the ground of a chip with no supply, or a pair of
-    /// a transistor's pins no further apart than the reversal. One window that saw more than that
-    /// is not silenced.
+    /// warning says. Each of its spells outside fell within one where the supply was under its
+    /// ground, and it read what a reversal causes: another supply pin reversed with it, a pin
+    /// under the ground of a chip with no supply, or a pair of a transistor's pins no further
+    /// apart than the reversal. One window that saw more than that is not silenced.
     fn behind_reversal(&self, k: usize) -> bool {
         let window = &self.windows[k];
-        let (Some(own), Ref::Pin(part, _)) = (&window.excursion, &window.pin) else {
+        if window.excursion.is_none() {
             return false;
-        };
-        self.windows.iter().enumerate().any(|(r, reversed)| {
-            let (Role::Reversed { feeds, .. }, Some(cause), Ref::Pin(chip, _)) =
-                (&reversed.role, &reversed.excursion, &reversed.pin)
-            else {
-                return false;
-            };
-            let spell = reversed.until.as_ps() - cause.first.as_ps();
-            let during = cause.over_ps.is_none_or(|over| over == spell)
-                && cause.first <= own.first
-                && window.until <= reversed.until;
-            if r == k || !during || scene_part(chip) != scene_part(part) {
+        }
+        let explained = |b: &&Behind| !b.apart;
+        self.behind.iter().filter(explained).any(|b| {
+            if b.window != k {
                 return false;
             }
+            let past = b.past || b.went_past();
+            let harmed = self.windows[b.supply].diode.harmed;
             match &window.role {
-                // Of two reversed together the lower one warns, since each part between them and the
-                // supply takes them closer to ground. Of two at one voltage the first one warns.
-                Role::Reversed { feeds: back, .. } => {
-                    let down = chip == part || feeds.contains(&window.column);
-                    let up = chip == part || back.contains(&reversed.column);
-                    let together = (cause.first, reversed.until) == (own.first, window.until);
-                    window.gnd == reversed.gnd
-                        && match together && (up || down) {
-                            true => (cause.peak, r) < (own.peak, k),
-                            false => down,
+                // Of two reversed together the lower one warns, since each part between them and
+                // the supply takes them closer to ground. Of two at one voltage the first one warns.
+                Role::Reversed { .. } => {
+                    let reversed = &self.windows[b.supply];
+                    let together = (self.behind.iter().filter(explained))
+                        .any(|back| (back.window, back.supply) == (b.supply, k));
+                    let peak = |w: &Window| w.excursion.as_ref().map_or(0.0, |found| found.peak);
+                    harmed
+                        && match together {
+                            true => (peak(reversed), b.supply) < (peak(window), k),
+                            false => reversed.takes_down(window),
                         }
                 }
-                // A capacitor across the supply has none of its own.
-                Role::Rated | Role::InputRange { .. } => {
-                    let across = feeds.contains(&window.column) && window.gnd == reversed.gnd;
-                    (chip == part || feeds.contains(&window.vcc) || across) && !window.own_fault
-                }
-                // A relay's contacts switch another circuit.
-                Role::Between { contact, .. } => {
-                    !contact
-                        && [window.column, window.gnd]
-                            .iter()
-                            .any(|net| feeds.contains(net) || *net == reversed.gnd)
-                        && !exceeds_rounded(own.peak.abs(), significant(cause.peak.abs()))
-                }
+                // One that only a dip caused went no further past the dip than its part allows.
+                Role::Rated => !window.own_fault && (harmed || !past),
+                Role::InputRange { .. } => !window.own_fault,
+                Role::Between { .. } => !past,
                 Role::Operating => false,
             }
         })
@@ -2334,7 +2392,7 @@ impl Ratings {
         }
         let mut contacts = self.contacts.clone();
         for contacts in &mut contacts {
-            contacts.read(row, states);
+            contacts.read(states);
         }
         let mut step = Step {
             at,
@@ -2345,6 +2403,7 @@ impl Ratings {
             contacts: &contacts,
             decays: &mut Decays::default(),
             inside: None,
+            outside: false,
         };
         self.families()
             .into_iter()
@@ -2363,7 +2422,7 @@ enum Through {
 }
 
 /// How many families [`Ratings::families`] lists.
-const FAMILIES: usize = 7;
+const FAMILIES: usize = 6;
 
 /// What one sample's families read besides the row.
 struct Step<'a> {
@@ -2375,12 +2434,14 @@ struct Step<'a> {
     timing: Timing,
     /// Each rated chip's currents in the row.
     chips: &'a [Gauge],
-    /// Each relay's contact currents in the row.
+    /// Each relay's and changeover switch's contacts at the row.
     contacts: &'a [Contacts],
     decays: &'a mut Decays,
     /// The rows inside the step. `None` at an operating point, in a quiet check, and for a
     /// sample with nothing to solve them on.
     inside: Option<Inside<'a>>,
+    /// A window is outside at this sample, or a supply under its ground, or was at the one before.
+    outside: bool,
 }
 
 /// The rows inside a step, and the cores and chip states a gauge reads them with.
@@ -2576,8 +2637,8 @@ impl Watch {
                 Read::Gauge { gauge, k } => {
                     gauges.map_or(0.0, |gauges| gauges.current(gauge, k, at, row))
                 }
-                Read::Contact { relay, k } => {
-                    gauges.map_or(0.0, |gauges| gauges.contact(relay, k, row))
+                Read::Contact { pair, k } => {
+                    gauges.map_or(0.0, |gauges| gauges.contacts[pair].current(k, row).abs())
                 }
             };
             (exceeds_rounded(magnitude, limit), magnitude - edge)
@@ -2714,6 +2775,26 @@ impl Rated for Watch {
     }
 }
 
+impl DiodeLoad {
+    /// The supply sits `volts` over its ground, `under` its floor or not, `blocked` by a series
+    /// diode or not.
+    fn sample(&mut self, step: &Step, volts: f64, under: bool, blocked: bool) {
+        let before = std::mem::replace(&mut self.amps, package_diode::amps(volts));
+        let ps = step.last.map_or(0, |last| step.at.as_ps() - last.as_ps());
+        self.coulombs = if under {
+            self.coulombs + (before + self.amps) / 2.0 * ps as f64 / 1e12
+        } else {
+            0.0
+        };
+        self.harmed |= if blocked {
+            volts < -BLOCKED_REVERSED_V
+        } else {
+            // The first sample reads the operating point, whose current is steady.
+            self.coulombs > HARMLESS_C || step.last.is_none() && self.amps > DIODE_STEADY_A
+        };
+    }
+}
+
 impl Window {
     /// `nets` are the columns of the pin, of the supply [`Ceiling::OverSupply`] reads, and of
     /// the pin the voltage is over.
@@ -2732,8 +2813,19 @@ impl Window {
             flips: Flips::default(),
             role: Role::Rated,
             floor_elsewhere: false,
+            volts: 0.0,
+            began: Time::ZERO,
             until: Time::ZERO,
+            ended: false,
             own_fault: false,
+            diode: DiodeLoad::default(),
+            under: Under {
+                now: false,
+                began: Time::ZERO,
+                until: Time::ZERO,
+                ended: false,
+                flips: Flips::default(),
+            },
             hold_ps: 0,
             spell: None,
             near: WindowNear::default(),
@@ -2750,6 +2842,7 @@ impl Window {
     fn finding(&self) -> Option<Diagnostic> {
         let excursion = self.excursion.clone()?;
         Some(match self.role {
+            Role::Reversed { .. } if !self.diode.harmed => return None,
             Role::Reversed { blocked, rated, .. } => {
                 Diagnostic::RatingSupplyReversed(ReversedExcursion {
                     pin: excursion.pin,
@@ -2786,6 +2879,44 @@ impl Window {
                 .high
                 .sample(at, reading.v, high, high - reading.v, scale);
         }
+    }
+
+    /// Follows the supply's spells under its ground, at `volts` in `row`.
+    fn sample_under(&mut self, step: &mut Step, row: &[Finite], volts: f64) {
+        let past = |volts: f64| -SUPPLY_UNPOWERED_V - volts;
+        let was = self.under.now;
+        let now = past(volts) > 0.0;
+        self.under.now = now;
+        self.under.ended = was && !now;
+        step.outside |= was || now;
+        if was == now {
+            return;
+        }
+        let contacts = step.contacts;
+        let mut flips = self.under.flips;
+        let change = step.cross(&mut flips, row, now, |_, row| {
+            let past = past(self.read(row, contacts).v);
+            (past > 0.0, past)
+        });
+        self.under.flips = flips;
+        let change = change.unwrap_or(step.at);
+        if now {
+            self.under.began = change;
+        } else {
+            self.under.until = change;
+        }
+    }
+
+    /// Whether this supply takes `other` under ground with it: a supply pin of the same chip, or
+    /// one it feeds inside its scene part.
+    fn takes_down(&self, other: &Window) -> bool {
+        let same_chip = match (&self.pin, &other.pin) {
+            (Ref::Pin(own, _), Ref::Pin(part, _)) => own == part,
+            _ => false,
+        };
+        let feeds =
+            matches!(&self.role, Role::Reversed { feeds, .. } if feeds.contains(&other.column));
+        self.gnd == other.gnd && (same_chip || feeds)
     }
 
     /// Ends the spell not yet held, and keeps it when it held for `hold_ps` by `at`.
@@ -2873,6 +3004,16 @@ impl Rated for Window {
             counted.and_then(|excursion| excursion.over_ps.as_mut()),
         );
         self.over = over;
+        self.ended = was && !over;
+        self.volts = reading.v;
+        step.outside |= was || over;
+        if over && !was {
+            self.began = first;
+        }
+        if let Role::Reversed { blocked, .. } = self.role {
+            self.diode.sample(step, reading.v, over, blocked);
+            self.sample_under(step, row, reading.v);
+        }
         if over {
             self.until = step.at;
             let supply = row[self.vcc].get() - row[self.gnd].get();
@@ -3394,139 +3535,6 @@ impl Rated for SupplyCeiling {
     }
 }
 
-impl BodyDiode {
-    /// Forward bias across the missing intrinsic body diode (`V(source) - V(drain)` for `nmos`,
-    /// `V(drain) - V(source)` for `pmos`) and whether it exceeds `vf` after rounding.
-    fn read(&self, row: &[Finite]) -> (f64, bool) {
-        let v = row[self.anode].get() - row[self.cathode].get();
-        (v, exceeds_rounded(v, self.vf_rounded))
-    }
-
-    /// Where inside the step the bias turns past `vf`, `want`, or back under it.
-    fn cross(&mut self, step: &mut Step, row: &[Finite], want: bool) -> Option<Time> {
-        let mut flips = self.flips;
-        let edge = rounded_up(self.vf_rounded);
-        let change = step.cross(&mut flips, row, want, |_, row| {
-            let (v, over) = self.read(row);
-            (over, v - edge)
-        });
-        self.flips = flips;
-        change
-    }
-
-    /// Records a spell held past [`BODY_DIODE_HOLD_PS`], `held_ps` long, into the finding.
-    fn found(&mut self, pending: &PendingBodyDiode, held_ps: u64) {
-        match &mut self.excursion {
-            None => {
-                self.excursion = Some(BodyDiodeExcursion {
-                    part: self.part.clone(),
-                    channel: self.channel,
-                    forward_voltage: self.vf,
-                    peak: pending.peak,
-                    peak_at: pending.peak_at,
-                    first: pending.first,
-                    over_ps: Some(held_ps),
-                });
-            }
-            Some(excursion) => {
-                if let Some(over_ps) = &mut excursion.over_ps {
-                    *over_ps += held_ps;
-                }
-                if pending.peak > excursion.peak {
-                    excursion.peak = pending.peak;
-                    excursion.peak_at = pending.peak_at;
-                }
-            }
-        }
-    }
-}
-
-impl Rated for BodyDiode {
-    fn subject(&self) -> (&'static str, Ref) {
-        ("mosfet.body_diode", self.part.clone())
-    }
-
-    fn sample(&mut self, step: &mut Step, row: &[Finite]) {
-        let (v, over) = self.read(row);
-        if step.timing == Timing::Point {
-            if over {
-                self.excursion = Some(BodyDiodeExcursion {
-                    part: self.part.clone(),
-                    channel: self.channel,
-                    forward_voltage: self.vf,
-                    peak: v,
-                    peak_at: step.at,
-                    first: step.at,
-                    over_ps: None,
-                });
-            }
-            return;
-        }
-        if !over {
-            if self.active
-                && let Some(last) = step.last
-            {
-                let held = if step.restarted { last } else { step.at };
-                let left = self.cross(step, row, false).unwrap_or(held);
-                if let Some(over_ps) = self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()) {
-                    *over_ps += left.as_ps() - last.as_ps();
-                }
-            }
-            self.active = false;
-            // A spell that ended inside this step may have held long enough, though no sample
-            // over it came that late.
-            if let Some(pending) = self.pending.take()
-                && step.at.as_ps() - pending.first.as_ps() >= BODY_DIODE_HOLD_PS
-                && let Some(left) = self.cross(step, row, false)
-                && left.as_ps() - pending.first.as_ps() >= BODY_DIODE_HOLD_PS
-            {
-                self.found(&pending, left.as_ps() - pending.first.as_ps());
-            }
-            return;
-        }
-        if self.active {
-            if let Some(excursion) = &mut self.excursion {
-                if let (Some(last), Some(over_ps)) = (step.last, &mut excursion.over_ps) {
-                    *over_ps += step.at.as_ps() - last.as_ps();
-                }
-                if v > excursion.peak {
-                    excursion.peak = v;
-                    excursion.peak_at = step.at;
-                }
-            }
-            return;
-        }
-        if self.pending.is_none() {
-            let first = self
-                .cross(step, row, true)
-                .unwrap_or(step.back().unwrap_or(step.at));
-            self.pending = Some(PendingBodyDiode {
-                first,
-                peak: v,
-                peak_at: step.at,
-            });
-        }
-        let pending = self.pending.as_mut().expect("a spell is pending");
-        if v > pending.peak {
-            pending.peak = v;
-            pending.peak_at = step.at;
-        }
-        let held_ps = step.at.as_ps().saturating_sub(pending.first.as_ps());
-        if held_ps >= BODY_DIODE_HOLD_PS {
-            let pending = self.pending.take().expect("a spell is pending");
-            self.active = true;
-            self.found(&pending, held_ps);
-        }
-    }
-
-    fn sample_restart(&mut self, _: &mut Step, _: &[Finite]) {}
-
-    /// A pending spell is not quiet: a sample that ends it may find it held long enough.
-    fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
-        self.excursion.is_none() && self.pending.is_none() && !self.read(row).1
-    }
-}
-
 impl Timing {
     fn over_ps(self) -> Option<u64> {
         match self {
@@ -3621,7 +3629,7 @@ fn magnitude(watch: &Watch, step: &Step, row: &[Finite]) -> f64 {
         Read::Column(column) => row[column].get(),
         Read::Given(column) => row[column].get().min(0.0),
         Read::Gauge { gauge, k } => step.chips[gauge].currents[k],
-        Read::Contact { relay, k } => step.contacts[relay].currents[k],
+        Read::Contact { pair, k } => step.contacts[pair].current(k, row),
     }
     .abs()
 }
@@ -3813,7 +3821,7 @@ impl WindowReading {
 }
 
 impl Window {
-    /// `contacts` hold each relay's contact currents, whose contacts do not move inside a step.
+    /// `contacts` do not move inside a step.
     fn read(&self, row: &[Finite], contacts: &[Contacts]) -> WindowReading {
         let ground = row[self.gnd].get();
         let mut v = row[self.column].get() - ground;
@@ -3837,9 +3845,6 @@ impl Window {
             Ceiling::Fixed(volts) => volts,
         });
         let real = match &self.role {
-            Role::Between { diodes, .. } => !diodes
-                .iter()
-                .any(|d| row[d.anode].get() - row[d.cathode].get() > d.vf),
             Role::InputRange { powered, .. } => row[self.vcc].get() - ground >= *powered,
             _ => true,
         };
@@ -4298,28 +4303,29 @@ impl Gauges<'_> {
         gauge.read(at, row, &self.cores[gauge.active], self.states);
         gauge.currents[k].abs()
     }
-
-    /// Entry `k` of relay `relay`'s contact currents in `row`.
-    fn contact(&self, relay: usize, k: usize, row: &[Finite]) -> f64 {
-        let mut contacts = self.contacts[relay].clone();
-        contacts.read(row, self.states);
-        contacts.currents[k].abs()
-    }
 }
 
 impl Contacts {
-    /// Each contact's current in `row`, through the resistance the contact's state there gives
-    /// it.
-    fn read(&mut self, row: &[Finite], states: &[chip::State]) {
-        let Some(chip::State::Relay(state)) = states.get(self.slot) else {
-            debug_assert!(states.is_empty(), "a relay's slot holds its contact");
-            return;
-        };
-        let com = row[self.nets[0]].get();
-        for (k, pin) in CONTACT_PINS.into_iter().enumerate() {
-            let volts = com - row[self.nets[k + 1]].get();
-            self.currents[k] = crate::chip::relay::contact_current(&self.relay, *state, pin, volts);
+    /// Takes a relay's contact from the chip states of a row.
+    fn read(&mut self, states: &[chip::State]) {
+        if let Some(chip::State::Relay(state)) = self.slot.and_then(|slot| states.get(slot)) {
+            self.closed = Some(usize::from(state.contact == Contact::Open));
         }
+    }
+
+    /// Takes a changeover switch's contact from its schedule, from `at` on.
+    fn slide(&mut self, netlist: &Netlist, at: Time) {
+        if let Model::ChangeoverSwitch(switch) = &netlist.part(self.part).model {
+            let joined = switch.joined.after(at);
+            self.closed = joined.map(|pin| usize::from(pin == ChangeoverSwitch::B));
+        }
+    }
+
+    /// The current from `com` into contact `k` in `row`. An open one passes only its leakage.
+    fn current(&self, k: usize, row: &[Finite]) -> f64 {
+        let [on, off] = self.ohms;
+        let volts = row[self.nets[0]].get() - row[self.nets[k + 1]].get();
+        volts / if self.closed == Some(k) { on } else { off }
     }
 }
 
@@ -4843,7 +4849,7 @@ mod tests {
         for k in 0..=50 {
             ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
         }
-        ratings.restarted();
+        ratings.restarted(&netlist(), Time::from_ps(50 * MS));
         ratings.sample_restart(Time::from_ps(50 * MS), &values(0.989), &[], &[]);
         assert!(
             over_now(&ratings).is_empty(),
@@ -4868,7 +4874,7 @@ mod tests {
         for k in 0..=50 {
             ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
         }
-        ratings.restarted();
+        ratings.restarted(&netlist(), Time::from_ps(50 * MS));
         ratings.sample(Time::from_ps(51 * MS), &values(0.989), &[], &[]);
         let [excursion] = over_now(&ratings).try_into().unwrap();
         assert_eq!(excursion.first, Time::from_ps(50 * MS));
@@ -5147,21 +5153,24 @@ mod tests {
         assert_eq!(json["data"]["peak"], 3.606);
         assert_eq!(json["data"]["high"], 3.600019);
 
-        // -0.301 V rounds to -0.301 V < -0.3 V: warns below floor.
+        // -0.301 V rounds to -0.301 V < -0.3 V: under the floor, where the supply's own diode
+        // passes nothing yet and harms nothing. It conducts at -0.7 V, and then the floor warns.
         let mut under = Ratings::new(&netlist, &[], &[], &columns, Timing::Point);
         under.sample(Time::ZERO, &row_vin(-0.301), &[], &[]);
+        assert_eq!(under.findings(), []);
+        let mut under = Ratings::new(&netlist, &[], &[], &columns, Timing::Point);
+        under.sample(Time::ZERO, &row_vin(-0.7), &[], &[]);
         let found = under.findings();
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(
             serde_json::to_value(&found[0]).unwrap()["message"],
-            "#u1.pin.in supply is reversed, at -0.301 V over its ground, below its -0.3 V floor"
+            "#u1.pin.in supply is reversed, at -0.7 V over its ground, below its -0.3 V floor"
         );
     }
 
     /// A part in every family: a diode's peak current and a resistor's sustained power are
     /// watches, that resistor's maximum voltage is a window, then a sensor's supply minimum, a
-    /// regulator's current limit, a coil's operating drive, the sensor's operating ceiling, and
-    /// a MOSFET's body diode.
+    /// regulator's current limit, a coil's operating drive, and the sensor's operating ceiling.
     fn every_family() -> (Ratings, Columns) {
         let netlist = crate::netlist::parse(
             br#"{
@@ -5226,19 +5235,6 @@ mod tests {
                 "supply_max": { "value": 5.5, "unit": "V" },
                 "supply_voltage": { "value": 7.0, "unit": "V" }
               }
-            },
-            {
-              "name": "m1",
-              "kind": "nmos",
-              "pins": { "drain": "md", "gate": "gnd", "source": "ms" },
-              "transconductance_parameter": { "value": 0.3236, "unit": "A/V^2" },
-              "threshold_voltage": { "value": 1.3, "unit": "V" },
-              "channel_length_modulation": { "value": 0.0, "unit": "1/V" },
-              "gate_source_capacitance": { "value": 2.1e-11, "unit": "F" },
-              "gate_drain_capacitance": { "value": 6e-12, "unit": "F" },
-              "drain_source_capacitance": { "value": 7e-12, "unit": "F" },
-              "body_diode_forward_voltage": { "value": 0.8, "unit": "V" },
-              "ratings": { "current": null, "power": null }
             }
           ]
         }"#,
@@ -5298,7 +5294,7 @@ mod tests {
         let held = [("#net.vin", 5.0), ("#net.vout", 3.3), ("#u1.iout", -0.01)];
         let clamped = [("#net.vin", 5.0), ("#net.vout", 1.0), ("#u1.iout", -2.0)];
         // Each family's index in `families`, its rows, and the ref its warning names.
-        let scenarios: [(usize, Vec<Vec<Finite>>, &str); 8] = [
+        let scenarios: [(usize, Vec<Vec<Finite>>, &str); 7] = [
             (0, vec![row(&[("#d1.i", 0.05)]), idle.clone()], "#d1.i"),
             (
                 0,
@@ -5337,15 +5333,6 @@ mod tests {
                 vec![row(&[("#net.vs", 6.0)]), idle.clone()],
                 "#s1.pin.vs",
             ),
-            (
-                6,
-                vec![
-                    row(&[("#net.ms", 2.0)]),
-                    row(&[("#net.ms", 2.0)]),
-                    idle.clone(),
-                ],
-                "#m1",
-            ),
         ];
         let covered: std::collections::BTreeSet<usize> =
             scenarios.iter().map(|(family, ..)| *family).collect();
@@ -5369,151 +5356,6 @@ mod tests {
                 "family {family} names {named}: {found:?}"
             );
         }
-    }
-
-    /// A MOSFET body diode warning waits for `BODY_DIODE_HOLD_PS` (1 us) in a transient so brief
-    /// switching spikes and single solver steps stay quiet, while unpowered or below-knee reverse
-    /// bias never warns and sustained reverse bias warns with the right time and peak.
-    #[test]
-    fn mosfet_body_diode_hold_and_threshold_rules() {
-        let netlist = crate::netlist::parse(
-            br#"{
-          "version": 1,
-          "seed": 0,
-          "analysis": { "op": {} },
-          "ground": "gnd",
-          "nets": ["gnd", "nd", "ns", "pd", "ps"],
-          "parts": [
-            {
-              "name": "mn",
-              "kind": "nmos",
-              "pins": { "drain": "nd", "gate": "gnd", "source": "ns" },
-              "transconductance_parameter": { "value": 0.3236, "unit": "A/V^2" },
-              "threshold_voltage": { "value": 1.3, "unit": "V" },
-              "channel_length_modulation": { "value": 0.0, "unit": "1/V" },
-              "gate_source_capacitance": { "value": 2.1e-11, "unit": "F" },
-              "gate_drain_capacitance": { "value": 6e-12, "unit": "F" },
-              "drain_source_capacitance": { "value": 7e-12, "unit": "F" },
-              "body_diode_forward_voltage": { "value": 0.8, "unit": "V" },
-              "ratings": { "current": null, "power": null }
-            },
-            {
-              "name": "mp",
-              "kind": "pmos",
-              "pins": { "drain": "pd", "gate": "gnd", "source": "ps" },
-              "transconductance_parameter": { "value": 4.579, "unit": "A/V^2" },
-              "threshold_voltage": { "value": 0.8, "unit": "V" },
-              "channel_length_modulation": { "value": 0.0, "unit": "1/V" },
-              "gate_source_capacitance": { "value": 7.23e-10, "unit": "F" },
-              "gate_drain_capacitance": { "value": 5.6e-11, "unit": "F" },
-              "drain_source_capacitance": { "value": 6.5e-11, "unit": "F" },
-              "body_diode_forward_voltage": { "value": 0.7, "unit": "V" },
-              "ratings": { "current": null, "power": null }
-            }
-          ]
-        }"#,
-        )
-        .unwrap();
-        let columns = Columns::new(&netlist);
-        let row = |set: &[(&str, f64)]| row_of(&columns, set);
-
-        // Operating point warns at once on either polarity, and stays quiet at or below Vf.
-        let mut op = Ratings::new(&netlist, &[], &[], &columns, Timing::Point);
-        op.sample(
-            Time::ZERO,
-            &row(&[("#net.ns", 0.8), ("#net.pd", 0.7)]),
-            &[],
-            &[],
-        );
-        assert_eq!(op.findings(), []);
-        op.sample(
-            Time::ZERO,
-            &row(&[("#net.ns", 2.5), ("#net.pd", 1.9)]),
-            &[],
-            &[],
-        );
-        let found = op.findings();
-        assert_eq!(found.len(), 2, "{found:?}");
-
-        // Transient: brief spike under BODY_DIODE_HOLD_PS stays quiet, then held reverse bias
-        // warns with first at the start of the held spell.
-        let mut run = Ratings::new(&netlist, &[], &[], &columns, Timing::Run);
-        run.sample(Time::from_ps(1_000), &row(&[]), &[], &[]);
-        // Sub-1us spike on both devices (500 ns).
-        run.sample(
-            Time::from_ps(1_000_000),
-            &row(&[("#net.ns", 3.3), ("#net.pd", 3.3)]),
-            &[],
-            &[],
-        );
-        run.sample(
-            Time::from_ps(1_500_000),
-            &row(&[("#net.ns", 3.3), ("#net.pd", 3.3)]),
-            &[],
-            &[],
-        );
-        run.sample(Time::from_ps(1_600_000), &row(&[]), &[], &[]);
-        assert_eq!(run.findings(), [], "brief spike must stay quiet");
-
-        // Below-knee reverse voltage held for 10 ms stays quiet.
-        run.sample(
-            Time::from_ps(2_000_000),
-            &row(&[("#net.ns", 0.5), ("#net.pd", 0.4)]),
-            &[],
-            &[],
-        );
-        run.sample(
-            Time::from_ps(12_000_000_000),
-            &row(&[("#net.ns", 0.5), ("#net.pd", 0.4)]),
-            &[],
-            &[],
-        );
-        assert_eq!(
-            run.findings(),
-            [],
-            "below-knee reverse bias must stay quiet"
-        );
-
-        // Edge restart at 20 ms followed by sustained reverse bias on mn (2.5 V) and mp (1.8 V).
-        run.sample(Time::from_ps(20_000_000_000), &row(&[]), &[], &[]);
-        run.restarted();
-        run.sample_restart(
-            Time::from_ps(20_000_000_000),
-            &row(&[("#net.ns", 2.5), ("#net.pd", 1.8)]),
-            &[],
-            &[],
-        );
-        run.sample(
-            Time::from_ps(20_000_001_000),
-            &row(&[("#net.ns", 2.5), ("#net.pd", 1.8)]),
-            &[],
-            &[],
-        );
-        assert_eq!(run.findings(), [], "1 ns after edge is still under 1 us");
-        run.sample(
-            Time::from_ps(20_001_000_000),
-            &row(&[("#net.ns", 2.5), ("#net.pd", 1.8)]),
-            &[],
-            &[],
-        );
-        let found = run.findings();
-        assert_eq!(found.len(), 2, "{found:?}");
-        let Diagnostic::MosfetBodyDiode(nmos) = &found[0] else {
-            panic!("expected MosfetBodyDiode: {found:?}");
-        };
-        assert_eq!(nmos.part.to_string(), "#mn");
-        assert_eq!(nmos.channel, "nmos");
-        assert_eq!(nmos.first, Time::from_ps(20_000_000_000));
-        assert_eq!(nmos.over_ps, Some(1_000_000));
-        close(nmos.peak, 2.5);
-        let Diagnostic::MosfetBodyDiode(pmos) = &found[1] else {
-            panic!("expected MosfetBodyDiode: {found:?}");
-        };
-        assert_eq!(pmos.part.to_string(), "#mp");
-        assert_eq!(pmos.channel, "pmos");
-        assert_eq!(pmos.first, Time::from_ps(20_000_000_000));
-        assert_eq!(pmos.over_ps, Some(1_000_000));
-        close(pmos.peak, 1.8);
     }
 
     /// `samples` of one supply pin, already in the low band: the warning's `peak_ps` and `voltage`.
@@ -5549,6 +5391,7 @@ mod tests {
                 contacts: &[],
                 decays: &mut decays,
                 inside: None,
+                outside: false,
             };
             Rated::sample(&mut watch, &mut step, &row);
             last = Some(Time::from_ps(at));
