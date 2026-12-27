@@ -401,6 +401,27 @@ fn an_led_load_that_could_pass_a_rating_keeps_the_edges() {
     }
 }
 
+/// A 0.1 W resistor of 330 ohm and a 75 mW LED, as on a Pro Mini, share the 6 V. Neither gets all
+/// of it, which would pass the rating of each, so the bus sends records. A resistor of 140 ohm
+/// passes its rating on its share too, so the bus keeps its edges.
+#[test]
+fn an_led_and_its_resistor_are_each_held_to_their_share() {
+    for (ohm, records) in [(330.0, true), (140.0, false)] {
+        let mut rled: serde_json::Value =
+            serde_json::from_str(&resistor("rled", "pb3", "l", ohm)).unwrap();
+        rled["ratings"] = serde_json::json!({ "power": { "value": 0.1, "unit": "W" } });
+        let mut ledm: serde_json::Value = serde_json::from_str(&led("ledm", "l", "gnd")).unwrap();
+        ledm["ratings"] = serde_json::json!({
+            "current": { "value": 0.03, "unit": "A" }, "power": { "value": 0.075, "unit": "W" }
+        });
+        let parts = [rled.to_string(), ledm.to_string()];
+        let netlist = divided_panel("gnd", &["l"], &parts, rated_atmega());
+        let (trace, _) = run_panel(&netlist);
+        let sck = edges(&trace, "PB5").len();
+        assert_eq!(sck <= 1, records, "{ohm} ohm: {sck} SCK edges");
+    }
+}
+
 /// A 5 V `st7789` straight on the pins, with an LED through 330 ohm on `MOSI`, and a high
 /// stage of 400 ohm, so the LED's current pulls the high down under the panel's VIH. The
 /// record's level check solves the LED with its own law, so it warns at the high the pin

@@ -91,6 +91,7 @@ const CASES: &[Case] = &[
     case("lmv358-msop8", 5.0, VCC, GND),
     case("lp2985-sot23-5", 5.0, &["IN"], GND),
     case("max7219-8x8", 5.0, VCC, GND),
+    case("mic5205-sot23-5", 7.0, &["IN"], GND),
     case("max7219-matrix-4in1", 5.0, VCC, GND),
     case("max7219-matrix-8x8", 5.0, VCC, GND),
     case("mpu6050", 3.3, &["VDD", "VLOGIC"], GND),
@@ -161,6 +162,10 @@ const NOT_CASES: &[(&str, &str)] = &[
         "it runs firmware, which has scene.no_supply",
     ),
     ("nano-board", "it runs firmware, which has scene.no_supply"),
+    (
+        "pro-mini-board",
+        "it runs firmware, which has scene.no_supply",
+    ),
     ("uno-board", "it runs firmware, which has scene.no_supply"),
 ];
 
