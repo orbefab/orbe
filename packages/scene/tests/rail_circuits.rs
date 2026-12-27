@@ -430,8 +430,8 @@ fn devkitc_pairs(from: u64, lasts: u64) -> impl Iterator<Item = Base> {
     })
 }
 
-/// The first circuit of two modules.
-const FIRST_PAIR: u64 = 1;
+/// The first circuit of two modules. Of the 40 from here 19 send whole bytes.
+const FIRST_PAIR: u64 = 161;
 
 #[test]
 fn two_modules_with_a_rail_each_tell_the_same_as_on_their_edges() {
