@@ -685,10 +685,10 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
     let (code, stdout, stderr) = orbe(&["part", "esp32s3-devkitc-1"]);
     assert_eq!(code, 0, "{stderr}");
     let gaps = not_simulated_of(&stdout);
-    assert!(gaps.starts_with("  GPIO35, GPIO36 and GPIO37 ("), "{gaps}");
-    assert!(!gaps.contains("RST (RST)"), "{gaps}");
+    assert!(gaps.starts_with("  GPIO35, GPIO36 and GPIO37: "), "{gaps}");
+    assert!(gaps.contains("\n  download boot (GPIO0): "), "{gaps}");
     assert!(
-        gaps.contains("\n  mod  esp32s3-wroom-1-n16r8\n    IO35, IO36 and IO37 ("),
+        gaps.contains("\n  mod  esp32s3-wroom-1-n16r8\n    IO35, IO36 and IO37\n"),
         "{gaps}"
     );
     assert!(
@@ -751,7 +751,7 @@ fn a_board_prints_what_the_chip_inside_its_module_does_not_simulate() {
     assert!(gaps.contains("    clamp diodes: "), "{gaps}");
     assert!(gaps.contains("    power-on restart: "), "{gaps}");
     assert!(
-        gaps.contains("    LNA_IN (LNA_IN): The real chip's radio works through this pin"),
+        gaps.contains("    LNA_IN: The real chip's radio works through this pin"),
         "{gaps}"
     );
     assert_eq!(gaps.matches("esp32s3-qfn56").count(), 1, "{gaps}");
