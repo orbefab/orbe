@@ -35,10 +35,7 @@ const PAGE =
         how: "The HC-SR04 measures how far away the thing in front of it stands, and the stick of lights fills as it comes closer. The knob sets how far it looks.",
         sources: [file("firmware/reach/reach.ino", reachSketch, "Sketch"), file("scene.jsonc", reachScene, "Scene")],
       };
-const IDEAS = [
-  { words: "a marble game that keeps my best time" },
-  { words: "" },
-];
+const IDEAS = [{ name: "Best time", text: "a marble game that keeps my best time", picture: "" }] as const;
 
 function Page() {
   return (
@@ -54,7 +51,7 @@ function Page() {
             <CircuitStage sources={PAGE.sources} steps tries>
               {(shown) => <LiveCircuit alt={PAGE.title} name={project} picture={null} registry="registry/" shown={shown} wasm="orbe-wasm/" />}
             </CircuitStage>
-            <MessageCard block="level" ideas={IDEAS as never}>
+            <MessageCard block="level" ideas={IDEAS}>
               <h2 className="font-[650] text-[23px] leading-[1.15] tracking-[-0.025em]">Make it yours</h2>
               <p className="mt-[5px] mb-4 text-[15.5px] text-muted-foreground leading-[1.45]">Paste this into your agent. It installs orbe, a free simulator, and starts from this circuit.</p>
             </MessageCard>

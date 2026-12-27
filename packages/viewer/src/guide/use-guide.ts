@@ -45,6 +45,8 @@ export function useGuide({ guide, open, box, scrolls, reframe, finish }: { guide
   const [has, setHas] = useState(NOTHING);
   const [run, setRun] = useState({ playing: false, played: false, plays: false });
   const [turned, setTurned] = useState(false);
+  /** The guide the person is in, and where. */
+  const last = useRef<{ guide: Guide; kept: number } | null>(null);
   const play = useRef<Play>({ step: 0, t: 0, playing: false, long: 0, still: false });
   const filling = useRef<HTMLElement | null>(null);
   const count = guide?.steps.length ?? 0;
@@ -74,6 +76,7 @@ export function useGuide({ guide, open, box, scrolls, reframe, finish }: { guide
       if (next > 0) {
         keepStep(guide, next);
         setKept(next);
+        last.current = { guide, kept: next };
       }
       if (next > count) end.current();
       else show(next, false);
@@ -85,7 +88,6 @@ export function useGuide({ guide, open, box, scrolls, reframe, finish }: { guide
     go(1);
   }, [go]);
   // Steps for a changed circuit go on with what the person has on the desk by now.
-  const last = useRef<{ guide: Guide; kept: number } | null>(null);
   useEffect(() => {
     if (guide === undefined) return;
     const was = last.current;
@@ -99,9 +101,6 @@ export function useGuide({ guide, open, box, scrolls, reframe, finish }: { guide
     setKept(at);
     last.current = { guide, kept: at };
   }, [guide]);
-  useEffect(() => {
-    if (last.current !== null && last.current.guide === guide) last.current.kept = kept;
-  }, [guide, kept]);
   // Opened, it stands where the person left it, with nothing moving until they ask.
   const shown = useRef<Guide | null>(null);
   useEffect(() => {

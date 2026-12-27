@@ -517,7 +517,7 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
   const open = hide ? [] : trying ? (seen.printed ? (["serial"] as const) : []) : chips(desk, surface, seen);
   const own = surface === "cli";
   const roomy = size.width >= ROOMY_PX;
-  const pill = grips.length > 0 ? <GripPill at={touched} choose={choose} grips={grips} phone={phone} room={room} send={act} source={source} /> : null;
+  const pill = grips.length > 0 ? <GripPill at={touched} choose={choose} grips={grips} low={compact} phone={phone} room={room} send={act} source={source} /> : null;
   return (
     <>
       {probes.map(({ ref }, k) => {
