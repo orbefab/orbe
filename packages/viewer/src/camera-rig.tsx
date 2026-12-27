@@ -16,7 +16,7 @@ import {
   tiltedOffset,
   union,
 } from "./camera-frame";
-import { across, EDGE, edgeAt, heightOver, LOWEST, pushFor, SWING_S, swingAt } from "./below";
+import { across, EDGE, heightOver, LOWEST, lowestFrom, SWING_S, swingAt } from "./below";
 import { useLook } from "./look";
 import { bestFit, easeFit, type Fit, NO_FIT, type Rect, viewOffset } from "./view-fit";
 
@@ -230,7 +230,7 @@ export function CameraRig({
   free?: readonly Rect[] | null;
   /** The camera belongs below the table. It swings there and back as this changes. */
   below?: boolean;
-  /** The build has something to see from below, so a drag may push past the table's edge. */
+  /** The build has something to see from below, so a drag goes on through the table. */
   passable?: boolean;
   /** The person took the camera to the other side of the table. */
   onBelow?: (below: boolean) => void;
@@ -250,8 +250,6 @@ export function CameraRig({
   // The pad's moves still to make. The frame loop spends them as the controls spend a drag.
   const padMove = useRef<PadMove>({ theta: 0, phi: 0, shift: new Vector3() });
 
-  // The way past the table: how far a drag has pushed on its edge, and whether it is open.
-  const way = useRef({ open: false, push: 0, need: Number.POSITIVE_INFINITY, held: false });
   const swing = useRef<{ from: Spherical; to: Spherical; since: number; rested: boolean } | null>(null);
   const side = useRef(false);
   const told = useRef(onBelow);
@@ -280,7 +278,6 @@ export function CameraRig({
     const [px, py, pz] = cameraPosition(view);
     if (over) {
       camera.position.set(px, y - py, z - pz);
-      way.current.open = true;
       controls.maxPolarAngle = LOWEST;
     } else camera.position.set(px, py, pz);
     if (camera instanceof OrthoImpl && view.mode === "top") camera.zoom = view.zoom;
@@ -356,56 +353,24 @@ export function CameraRig({
     stepPad(camera, controls, move, controls.enableDamping ? controls.dampingFactor : 1);
   }, -2);
 
-  // A drag that keeps pushing at the table's edge opens the way below.
+  // A hand on the view stops the swing where it is.
   useEffect(() => {
     const element = controls?.domElement;
     if (controls === null || mode !== "tilted" || !(element instanceof HTMLElement)) return;
-    const pointers = new Set<number>();
-    let last = { x: 0, y: 0 };
-    const down = (event: PointerEvent) => {
-      pointers.add(event.pointerId);
-      last = { x: event.clientX, y: event.clientY };
-      // A hand on the view stops the swing where it is.
-      if (swing.current !== null) {
-        swing.current = null;
-        told.current?.(side.current);
-      }
-      const fromEdge = controls.getPolarAngle() > EDGE - 0.03;
-      Object.assign(way.current, { held: true, push: 0, need: passable ? pushFor(event.pointerType === "touch", fromEdge, pageScroll) : Number.POSITIVE_INFINITY });
-    };
-    const move = (event: PointerEvent) => {
-      const now = way.current;
-      if (!pointers.has(event.pointerId)) return;
-      // Only a drag that goes up the screen pushes. One that turns the build along the edge does not.
-      const by = last.y - event.clientY - Math.abs(last.x - event.clientX);
-      last = { x: event.clientX, y: event.clientY };
-      const turns = pointers.size === 1 && controls.enabled && (event.pointerType === "touch" ? controls.touches.ONE === TOUCH.ROTATE : (event.buttons & 1) === 1 && !event.ctrlKey && !event.metaKey && !event.shiftKey);
-      if (now.open || !turns || controls.getPolarAngle() < EDGE - 0.02) return;
-      now.push = Math.max(0, now.push + by);
-      if (now.push >= now.need) now.open = true;
-    };
-    const up = (event: PointerEvent) => {
-      pointers.delete(event.pointerId);
-      if (pointers.size === 0) Object.assign(way.current, { held: false, push: 0 });
+    const down = () => {
+      if (swing.current === null) return;
+      swing.current = null;
+      told.current?.(side.current);
     };
     element.addEventListener("pointerdown", down, { capture: true });
-    window.addEventListener("pointermove", move, { capture: true });
-    window.addEventListener("pointerup", up, { capture: true });
-    window.addEventListener("pointercancel", up, { capture: true });
-    return () => {
-      element.removeEventListener("pointerdown", down, { capture: true });
-      window.removeEventListener("pointermove", move, { capture: true });
-      window.removeEventListener("pointerup", up, { capture: true });
-      window.removeEventListener("pointercancel", up, { capture: true });
-    };
-  }, [controls, mode, pageScroll, passable]);
+    return () => element.removeEventListener("pointerdown", down, { capture: true });
+  }, [controls, mode]);
 
   // The control swings the camera to the other side of the table.
   useEffect(() => {
     if (controls === null || mode !== "tilted" || framed.current?.camera !== camera || side.current === below) return;
     const from = new Spherical().setFromVector3(offset.copy(camera.position).sub(controls.target));
     clearPad(padMove.current);
-    way.current.open = true;
     controls.maxPolarAngle = LOWEST;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     swing.current = { from, to: across(from), since: still ? Number.NEGATIVE_INFINITY : performance.now(), rested: samePose(framed.current.pose, poseOf(camera, controls)) };
@@ -430,11 +395,10 @@ export function CameraRig({
         if (now.rested && framed.current !== null) framed.current.pose = poseOf(camera, controls);
       }
     }
-    const past = way.current;
-    if (past.open && !past.held && swing.current === null && !below && controls.getPolarAngle() <= EDGE + 1e-3) past.open = false;
-    const edge = past.open ? LOWEST : edgeAt(past.push, past.need);
-    // The edge gives and comes back softly. Once open it lets go at once.
-    controls.maxPolarAngle = past.open ? edge : controls.maxPolarAngle > edge + 0.2 ? edge : controls.maxPolarAngle + (edge - controls.maxPolarAngle) * 0.25;
+    // Only a build with something to see from below opens its table to a drag, and only where a
+    // drag does not also scroll the page. The way back up is always open.
+    const open = (passable && !pageScroll) || side.current || swing.current !== null;
+    controls.maxPolarAngle = lowestFrom(controls.getPolarAngle(), open);
   }, -3);
 
   // Which side the camera is on, for the control, whoever took it there.

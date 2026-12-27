@@ -1,30 +1,18 @@
-// Looking at a build from below its table: which way the camera takes there, how hard a drag has to
-// push to pass the table's edge, and how far along that way the picture is.
+// Looking at a build from below its table: which way the camera takes there, how low a drag may go,
+// and how far along that way the picture is.
 import { useSyncExternalStore } from "react";
 import { MathUtils, Spherical, Vector3 } from "three";
 import type { Box } from "./camera-frame";
 
-/** The lowest a drag takes the camera before it meets the table, from straight up, in radians. */
+/** The lowest the camera goes over a table that is closed, from straight up, in radians. */
 export const EDGE = Math.PI / 2.2;
-/** The lowest it goes once it is past the table: almost straight up at the build. */
+/** The lowest it goes through one that is open: almost straight up at the build. */
 export const LOWEST = Math.PI - 0.08;
-/** How far the edge gives while a drag pushes on it, in radians. The table starts to fade there,
- * which says that there is a way through. */
-const GIVE = 0.07;
+/** The lowest a camera at `polar` may go now. An open table never stops it, whichever way it comes.
+ * A closed one eases it back up to the edge. */
+export const lowestFrom = (polar: number, open: boolean): number => (open ? LOWEST : EDGE + Math.max(0, polar - EDGE) * 0.8);
 /** How long the control takes from one side to the other, in seconds. */
 export const SWING_S = 1.1;
-
-/** How many px of drag past the edge open the way. A drag that comes from above has a long way to
- * go with a mouse and never gets through with a finger, whose swipes are long. One that starts at
- * the edge means it. A page that scrolls has only the control. */
-export function pushFor(finger: boolean, fromEdge: boolean, page: boolean): number {
-  if (page) return Number.POSITIVE_INFINITY;
-  if (fromEdge) return finger ? 60 : 40;
-  return finger ? Number.POSITIVE_INFINITY : 160;
-}
-
-/** Where the edge stands while a drag has pushed `push` of the `need` px that open it. */
-export const edgeAt = (push: number, need: number): number => EDGE + (Number.isFinite(need) ? GIVE * Math.sqrt(Math.min(1, push / need)) : 0);
 
 /** Where the camera stands on the other side: as low as it stood high, and round the build's back, so
  * the far side stays at the top of the picture and left and right change places. That is how a

@@ -1,6 +1,6 @@
 import { Spherical, Vector3 } from "three";
 import { expect, test } from "vitest";
-import { across, EDGE, edgeAt, heightOver, pushFor, roomTurn, swingAt } from "./below";
+import { across, EDGE, heightOver, LOWEST, lowestFrom, roomTurn, swingAt } from "./below";
 
 const board = { min: [-40, 0, -25], max: [40, 12, 25] } as const;
 const at = (place: Spherical) => new Vector3().setFromSpherical(place);
@@ -25,18 +25,17 @@ test("a swing starts and ends where it should, takes the nearer side and never n
   expect(Math.abs(middle.theta - from.theta)).toBeLessThan(Math.PI / 2);
 });
 
-test("a finger from above and any drag on a page that scrolls stay above the table", () => {
-  expect(pushFor(true, false, false)).toBe(Number.POSITIVE_INFINITY);
-  expect(pushFor(true, true, true)).toBe(Number.POSITIVE_INFINITY);
-  expect(pushFor(false, true, true)).toBe(Number.POSITIVE_INFINITY);
-  expect(pushFor(true, true, false)).toBeLessThan(pushFor(false, false, false));
-});
-
-test("the edge gives a little under a drag that may pass, and not at all under one that may not", () => {
-  expect(edgeAt(200, Number.POSITIVE_INFINITY)).toBe(EDGE);
-  expect(edgeAt(0, 40)).toBe(EDGE);
-  expect(edgeAt(40, 40)).toBeGreaterThan(EDGE);
-  expect(edgeAt(40, 40)).toBeLessThan(Math.PI / 2);
+test("an open table stops no drag at any height, and a closed one eases the camera up to its edge", () => {
+  for (const polar of [0.5, EDGE, Math.PI / 2, 2.5]) expect(lowestFrom(polar, true)).toBe(LOWEST);
+  expect(lowestFrom(0.5, false)).toBe(EDGE);
+  let polar = Math.PI / 2;
+  for (let frame = 0; frame < 30; frame++) {
+    const next = lowestFrom(polar, false);
+    expect(next).toBeLessThan(polar);
+    expect(polar - next).toBeLessThan(0.04);
+    polar = next;
+  }
+  expect(polar).toBeCloseTo(EDGE, 2);
 });
 
 test("the room stays put above the table and has turned right over below it", () => {
