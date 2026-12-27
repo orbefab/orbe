@@ -1,0 +1,53 @@
+// A weather house on a Nano. The GY-BME280 hangs off the front edge, VCC in a27 down to SDO in a22,
+// and runs from 3V3. The RGB LED stands in row c, its three resistors bridge the channel, and the
+// servo lies on the bench behind the board.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/weather.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "env": { "type": "gy-bme280" },
+    "arm": { "type": "servo-sg90" },
+    "r_red": { "type": "resistor-axial", "resistance": "220" },
+    "r_blue": { "type": "resistor-axial", "resistance": "150" },
+    "r_green": { "type": "resistor-axial", "resistance": "150" },
+    "damp": { "type": "led-5mm-rgb-cc" },
+    "r_rain": { "type": "resistor-axial", "resistance": "220" },
+    "rain": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "env": { "on": { "VCC": "bb.a27" }, "rotate": [0, 0, 180] },
+    "arm": { "at": [-28, 76, 0], "rotate": [0, 0, 90] },
+    "r_red": { "on": { "a": "bb.f17" }, "rotate": [0, 0, -90] }, // b in d17
+    "r_blue": { "on": { "a": "bb.f19" }, "rotate": [0, 0, -90] },
+    "r_green": { "on": { "a": "bb.f20" }, "rotate": [0, 0, -90] },
+    "damp": { "on": { "R": "bb.c17" } }, // COM in c18, B in c19, G in c20
+    "r_rain": { "on": { "a": "bb.f29" }, "rotate": [0, 0, -90] }, // b in d29
+    "rain": { "on": { "anode": "bb.c29" } }, // cathode in c30
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 21, "humidity": 45, "pressure": 101300 },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
+    ["bb.b2", "bb.b27", { "color": "#e07b24" }], // 3V3 to env.VCC
+    ["bb.b14", "bb.b26", { "color": "#161616" }],
+    ["bb.b9", "bb.b25", { "color": "#e0c020" }], // A5 to SCL
+    ["bb.b8", "bb.b24", { "color": "#2b7bd1" }], // A4 to SDA
+    ["bb.a18", "bb.X17", { "color": "#161616" }], // damp.COM
+    ["bb.i4", "bb.i17", { "color": "#d12b2b" }], // D9 to r_red
+    ["bb.j3", "bb.j20", { "color": "#2e8b57" }], // D10 to r_green
+    ["bb.i2", "bb.i19", { "color": "#2563eb" }], // D11 to r_blue
+    ["bb.g10", "bb.g29", { "color": "#8b5cf6" }], // D3 to r_rain
+    ["bb.a30", "bb.X29", { "color": "#161616" }],
+    ["bb.W9", "bb.Y9", { "color": "#d12b2b" }], // + rail across
+    ["bb.j12", "bb.Z11", { "color": "#161616" }], // GND to the back - rail
+    ["bb.Z5", "arm.GND", { "color": "#161616" }],
+    ["bb.Y4", "arm.VCC", { "color": "#d12b2b" }],
+    ["bb.j7", "arm.SIGNAL", { "color": "#f28c1c" }], // D6
+  ],
+}

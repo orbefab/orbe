@@ -1,0 +1,65 @@
+// A boat watch on a Nano, with six things to feel. The bow's HC-SR04 looks out over the back edge.
+// The bilge's lies on the bench at its own cable and looks up. The LDR and the TMP36 stand side by
+// side in row g, and the GY-521 hangs off the front edge.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/boat.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "sonar1": { "type": "hc-sr04", "distance": 5 },
+    "sonar2": { "type": "hc-sr04", "distance": 5 },
+    "ldr": { "type": "ldr-5mm" },
+    "r_ldr": { "type": "resistor-axial", "resistance": "10k" },
+    "tmp": { "type": "tmp36" },
+    "imu": { "type": "gy-521" },
+    "stick": { "type": "neopixel-stick-8" },
+    "r_anchor": { "type": "resistor-axial", "resistance": "220" },
+    "anchor": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "sonar1": { "on": { "VCC": "bb.j27" }, "rotate": [0, 0, 180] }, // GND in j24
+    "sonar2": { "at": [84, -8, 2.3], "rotate": [-90, 0, -90] },
+    "ldr": { "on": { "a": "bb.g16" } }, // b in g17
+    "r_ldr": { "on": { "a": "bb.f17" }, "rotate": [0, 0, -90] }, // b in d17
+    "tmp": { "on": { "VS": "bb.g19" } }, // GND in g21
+    "imu": { "on": { "VCC": "bb.a27" }, "rotate": [0, 0, 180] },
+    "r_anchor": { "on": { "a": "bb.f29" }, "rotate": [0, 0, -90] }, // b in d29
+    "anchor": { "on": { "anode": "bb.c29" } }, // cathode in c30
+    "stick": { "at": [-8, -52, 0] },
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 21, "light": 300 },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
+    ["bb.W9", "bb.Y9", { "color": "#d12b2b" }], // + rail across
+    ["bb.j12", "bb.Z11", { "color": "#161616" }], // GND to the back - rail
+    ["bb.Y21", "bb.i27", { "color": "#d12b2b" }], // sonar1
+    ["bb.Z21", "bb.i24", { "color": "#161616" }],
+    ["bb.j4", "bb.i26", { "color": "#e07b24" }], // D9 to TRIG
+    ["bb.j3", "bb.i25", { "color": "#2563eb" }], // D10 to ECHO
+    ["bb.W28", "sonar2.VCC", { "color": "#d12b2b" }],
+    ["bb.X28", "sonar2.GND", { "color": "#161616" }],
+    ["bb.i9", "sonar2.TRIG", { "color": "#e07b24" }], // D4
+    ["bb.i8", "sonar2.ECHO", { "color": "#2563eb" }], // D5
+    ["bb.Y15", "bb.i16", { "color": "#d12b2b" }], // ldr.a
+    ["bb.b5", "bb.h17", { "color": "#2e8b57" }], // A1 to the light sensor's node
+    ["bb.a17", "bb.X17", { "color": "#161616" }],
+    ["bb.Y17", "bb.i19", { "color": "#d12b2b" }], // tmp.VS
+    ["bb.b4", "bb.h20", { "color": "#e0c020" }], // A0 to tmp.VOUT
+    ["bb.Z20", "bb.i21", { "color": "#161616" }],
+    ["bb.b12", "bb.b27", { "color": "#d12b2b" }], // imu
+    ["bb.b14", "bb.b26", { "color": "#161616" }],
+    ["bb.b9", "bb.b25", { "color": "#e0c020" }],
+    ["bb.b8", "bb.b24", { "color": "#2b7bd1" }],
+    ["bb.g10", "bb.g29", { "color": "#8b5cf6" }], // D3 to the anchor light
+    ["bb.a30", "bb.X29", { "color": "#161616" }],
+    ["bb.X2", "stick.GND", { "color": "#161616" }],
+    ["bb.W2", "stick.5V", { "color": "#d12b2b" }],
+    ["bb.a6", "stick.DIN", { "color": "#2563eb" }], // A2
+  ],
+}

@@ -5,7 +5,8 @@ import { type ThreeEvent, useFrame } from "@react-three/fiber";
 import { type RefObject, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { type Camera, CanvasTexture, Color, Group, type Matrix4, type Mesh, type MeshBasicMaterial, Plane, Quaternion, Raycaster, SphereGeometry, type Sprite, SRGBColorSpace, TubeGeometry, CatmullRomCurve3, Vector2, Vector3 } from "three";
 import type { Command, FrameMessage, Reply } from "./protocol";
-import { type Arc, caught, drawnAt, LIGHT, type Lean, luxAt, MARKS_CM, MOST, type Reach, type Room, type RoomState, shareOf, sunAt } from "./room";
+import { type AirName, airAt, airShare, type Gauge } from "./station";
+import { airRef, type Arc, caught, drawnAt, LIGHT, type Lean, luxAt, MARKS_CM, MOST, type Reach, type Room, type RoomState, shareOf, sunAt } from "./room";
 
 export function useRoom(room: Room): RoomState {
   return useSyncExternalStore(room.subscribe, room.get);
@@ -190,12 +191,68 @@ function Sun({ arc, room, accent, held, grab, hovering }: { arc: Arc; room: Room
   );
 }
 
-/** What goes with the build: each distance sensor's line and the thing on it. */
-export function Reaches({ room, accent, grab, hovering }: { room: Room; accent: string; grab: (event: ThreeEvent<PointerEvent>, reach: Reach) => void; hovering: (event: ThreeEvent<PointerEvent> | null, reach: Reach) => void }) {
+/** Where a hand waves in front of a motion sensor: a ring, and nothing that says how far the lens sees. */
+function Spot({ reach, on, held, accent }: { reach: Reach; on: boolean; held: boolean; accent: string }) {
+  const { from, along, end } = reach;
+  const turn = useMemo(() => new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), along), [along]);
+  const at = useMemo(() => from.clone().addScaledVector(along, end - 3), [along, end, from]);
+  return (
+    <mesh position={at} quaternion={turn} raycast={NO_HIT} renderOrder={6}>
+      <torusGeometry args={[25, held ? 0.55 : 0.4, 8, 72]} />
+      <meshBasicMaterial color={on ? accent : INK} depthWrite={false} opacity={held ? 0.95 : on ? 0.8 : 0.4} toneMapped={false} transparent />
+    </mesh>
+  );
+}
+
+/** The board that shows the air, on the bench. */
+export function Weather({ room, grab, hovering }: { room: Room; grab: (event: ThreeEvent<PointerEvent>, gauge: Gauge) => void; hovering: (event: ThreeEvent<PointerEvent> | null, gauge: Gauge) => void }) {
+  useRoom(room);
+  const { station } = room;
+  const shown = useRef(new Map<AirName, number>());
+  useEffect(() => shown.current.clear(), [station]);
+  useFrame((_, delta) => {
+    const { weather, held } = room.get();
+    for (const gauge of station?.gauges ?? []) {
+      const want = airShare(gauge, weather[gauge.name] ?? 0);
+      const was = shown.current.get(gauge.name);
+      if (was === want) continue;
+      const now = was === undefined || Math.abs(want - was) < 1e-4 ? want : was + (want - was) * (1 - Math.exp(-delta / (held === airRef(gauge.name) ? 0.03 : 0.12)));
+      shown.current.set(gauge.name, now);
+      gauge.show(now);
+    }
+  });
+  if (station === null || room.away) return null;
+  const over = (event: ThreeEvent<PointerEvent>) => station.gauges.find(({ pick }) => pick === event.object);
+  return (
+    <primitive
+      object={station.object}
+      onPointerDown={(event: ThreeEvent<PointerEvent>) => {
+        const gauge = over(event);
+        if (gauge !== undefined) grab(event, gauge);
+      }}
+      onPointerMove={(event: ThreeEvent<PointerEvent>) => {
+        const gauge = over(event);
+        if (gauge !== undefined) hovering(event, gauge);
+      }}
+      onPointerOut={(event: ThreeEvent<PointerEvent>) => {
+        const gauge = over(event);
+        if (gauge !== undefined) hovering(null, gauge);
+      }}
+    />
+  );
+}
+
+/** What goes with the build: what each sensor sees along its line, and the thing there. `apart` is for
+ * the sensors that lie on the bench by themselves. */
+export function Reaches({ room, apart, accent, grab, hovering }: { room: Room; apart: boolean; accent: string; grab: (event: ThreeEvent<PointerEvent>, reach: Reach) => void; hovering: (event: ThreeEvent<PointerEvent> | null, reach: Reach) => void }) {
   const { far, held } = useRoom(room);
-  return room.reaches.map((reach) => (
+  return room.reaches.filter((reach) => reach.apart === apart).map((reach) => (
     <group key={reach.ref} visible={!room.away}>
-      <Line accent={accent === "" ? "#ff6a13" : accent} held={held === reach.ref} mm={far[reach.ref] ?? null} reach={reach} />
+      {reach.senses === "motion" ? (
+        <Spot accent={accent === "" ? "#ff6a13" : accent} held={held === reach.ref} on={(far[reach.ref] ?? null) !== null} reach={reach} />
+      ) : (
+        <Line accent={accent === "" ? "#ff6a13" : accent} held={held === reach.ref} mm={far[reach.ref] ?? null} reach={reach} />
+      )}
       <primitive name="stage-prop" object={reach.prop} onPointerDown={(event: ThreeEvent<PointerEvent>) => grab(event, reach)} onPointerMove={(event: ThreeEvent<PointerEvent>) => hovering(event, reach)} onPointerOut={() => hovering(null, reach)} />
     </group>
   ));
@@ -238,7 +295,7 @@ export function reachBy(camera: Camera, canvas: HTMLElement, build: Matrix4, rea
   const box = canvas.getBoundingClientRect();
   const { from, along, end, prop } = reach;
   const point = (mm: number) => from.clone().addScaledVector(along, mm).applyMatrix4(build);
-  const path = Array.from({ length: 41 }, (_, k) => pageAt(camera, box, point((k / 40) * end)));
+  const path = Array.from({ length: 41 }, (_, k) => pageAt(camera, box, point(reach.senses === "motion" ? end : (k / 40) * end)));
   const start = prop.getWorldPosition(new Vector3());
   const slip = pageAt(camera, box, start).sub(new Vector2(x, y));
   // A line that points at the eye has no length in the picture, so up is away from the sensor.
@@ -270,7 +327,20 @@ export function sunBy(camera: Camera, canvas: HTMLElement, arc: Arc, lux: number
   return (clientX, clientY) => luxAt(arc, nearestOn(path, new Vector2(clientX, clientY).add(slip)).share);
 }
 
+/** A drag of a gauge's column or needle, as the value it comes to. */
+export function gaugeBy(camera: Camera, canvas: HTMLElement, board: Matrix4, gauge: Gauge, value: number, x: number, y: number): (clientX: number, clientY: number) => number {
+  const box = canvas.getBoundingClientRect();
+  const spot = (share: number) => pageAt(camera, box, gauge.at(share).applyMatrix4(board));
+  const path = Array.from({ length: 81 }, (_, k) => spot(k / 80));
+  const slip = spot(airShare(gauge, value)).sub(new Vector2(x, y));
+  return (clientX, clientY) => airAt(gauge, nearestOn(path, new Vector2(clientX, clientY).add(slip)).share);
+}
+
 /** Centimetres as fine as the sensor's part takes them, which is whole ones for the HC-SR04. */
 export const cmText = (mm: number): string => String(Math.round(mm) / 10);
 export const reachText = (mm: number | null): string => (mm === null ? "nothing there" : mm >= 1000 ? `${(mm / 1000).toFixed(2)} m` : `${cmText(mm)} cm`);
+export const motionText = (moving: boolean): string => (moving ? "moving" : "nobody there");
+export const seenText = ({ senses }: Reach, mm: number | null): string => (senses === "motion" ? motionText(mm !== null) : reachText(mm));
+export const AIR_UNIT: Readonly<Record<AirName, string>> = { temperature: "°C", humidity: "%RH", pressure: "Pa" };
+export const airText = (name: AirName, value: number): string => `${value} ${AIR_UNIT[name]}`;
 export const luxText = (lux: number): string => `${lux.toLocaleString("en-US").replaceAll(",", "\u202f")} lx`;

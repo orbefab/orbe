@@ -1,0 +1,11 @@
+{
+  "say": "Bring the block to the bow, as a boat that comes in",
+  "first": ["@sonar1", "@sonar2", "@imu", "temperature", "light"],
+  "things": {
+    "@sonar1": { "name": "quay", "from": 5, "to": 200 },
+    "@sonar2": { "name": "water in the bilge", "from": 3, "to": 40, "hold": "cup" },
+    "@imu": { "name": "heel" },
+    "temperature": { "name": "engine room", "from": -10, "to": 80 },
+    "light": { "name": "daylight", "from": 1, "to": 5000 }
+  }
+}

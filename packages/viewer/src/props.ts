@@ -37,7 +37,7 @@ function woodGrain(ground: string): CanvasTexture {
 }
 
 let made: { readonly pale: MeshStandardMaterial; readonly dark: MeshStandardMaterial } | undefined;
-const wood = () => (made ??= { pale: new MeshStandardMaterial({ map: woodGrain("#e0b67c"), roughness: 0.6 }), dark: new MeshStandardMaterial({ map: woodGrain("#b98250"), roughness: 0.6 }) });
+export const wood = () => (made ??= { pale: new MeshStandardMaterial({ map: woodGrain("#e0b67c"), roughness: 0.6 }), dark: new MeshStandardMaterial({ map: woodGrain("#b98250"), roughness: 0.6 }) });
 
 /** A capsule from `a` to `b`. */
 function bone(a: Vector3, b: Vector3, radius: number): Mesh {

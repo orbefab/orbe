@@ -1,0 +1,9 @@
+{
+  "say": "Drag the red column down until it freezes",
+  "first": ["temperature", "humidity", "pressure"],
+  "things": {
+    "temperature": { "name": "outside", "from": -10, "to": 40 },
+    "humidity": { "name": "damp air" },
+    "pressure": { "name": "air pressure", "from": 97000, "to": 104000 }
+  }
+}

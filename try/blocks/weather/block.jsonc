@@ -1,0 +1,11 @@
+// A build for trying the air by hand. It is not in the catalog.
+{
+  "format": 1,
+  "block": "weather",
+  "version": "0.1.0",
+  "title": "Weather house with a BME280, on a Nano",
+  "summary": "An arm points at how warm it is, a light says how damp the air is, and a red one warns of rain.",
+  "board": "nano-board",
+  "tags": ["bme280", "servo", "weather"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

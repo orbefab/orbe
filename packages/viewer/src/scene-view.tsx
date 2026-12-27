@@ -8,6 +8,7 @@ import {
   Color,
   type Group,
   type Intersection,
+  Matrix4,
   Mesh,
   MeshStandardMaterial,
   type Object3D,
@@ -45,8 +46,9 @@ import { Develop, LookFloor, LookLight, lookRoom, setRoom } from "./stage-look";
 import type { StageTheme } from "./stage-theme";
 import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
 import { seat } from "./joints";
-import { LIGHT, objectOf, type Reach, type Room, type Story } from "./room";
-import { Daylight, leanBy, leanWords, luxText, reachBy, reachText, Reaches, RoomRunner, sunBy } from "./room-view";
+import { type Gauge } from "./station";
+import { airRef, LIGHT, objectOf, type Reach, type Room, type Story } from "./room";
+import { airText, Daylight, gaugeBy, leanBy, leanWords, luxText, reachBy, Reaches, RoomRunner, seenText, sunBy, Weather } from "./room-view";
 import { CutMesh, JointMesh, SolderMesh, WireMesh } from "./wire-mesh";
 
 /** The outline of what the pointer is over, thin and grey so the part's own colours still read. */
@@ -446,7 +448,7 @@ export function SceneView({
     dress(built.root, look, texture, relief, glows, 1000);
     const wires = stage.getObjectByName("stage-wires");
     if (wires !== undefined) dress(wires, look, texture, relief, glows, 1);
-    for (const { prop } of room.reaches) dress(prop, look, texture, relief, glows, 1);
+    for (const prop of room.things()) dress(prop, look, texture, relief, glows, 1);
     relief.also = [room.build];
     if (!plain) return;
     const visit = (object: Object3D) => {
@@ -473,7 +475,7 @@ export function SceneView({
     relight(built.root, light, on.roomLight * shared.uDay.value);
     const wires = stage.getObjectByName("stage-wires");
     if (wires !== undefined) relight(wires, light, on.roomLight * shared.uDay.value);
-    for (const { prop } of room.reaches) relight(prop, light, on.roomLight * shared.uDay.value);
+    for (const prop of room.things()) relight(prop, light, on.roomLight * shared.uDay.value);
   }, [built, gl, look, on, stage, story]);
 
   // The light on the bench is the light the sensor sees, so a lamp shows more in the dark.
@@ -491,7 +493,7 @@ export function SceneView({
     stage.background = shown ?? stage.background;
     const texture = look.tier === "full" ? lookRoom(gl, on.room) : null;
     const wires = stage.getObjectByName("stage-wires");
-    for (const each of [built.root, wires, ...room.reaches.map(({ prop }) => prop)]) if (each !== undefined) relight(each, texture, on.roomLight * now);
+    for (const each of [built.root, wires, ...room.things()]) if (each !== undefined) relight(each, texture, on.roomLight * now);
   }, -1);
   useEffect(() => () => void (shared.uDay.value = 1), []);
 
@@ -877,11 +879,22 @@ export function SceneView({
   };
   const takeReach = (at: Landing, reach: Reach) => {
     const { ref } = reach;
-    const put = reachBy(camera, canvas, room.build.matrixWorld, reach, (room.get().far[ref] ?? null) !== null, at.x, at.y);
+    const put = reachBy(camera, canvas, reach.apart ? new Matrix4() : room.build.matrixWorld, reach, (room.get().far[ref] ?? null) !== null, at.x, at.y);
     takeThing(at, ref, room.story.things?.[ref]?.name ?? ref.slice(1), (x, y) => {
       const { along, loose } = put(x, y);
       room.moveReach(reach, along, loose);
-      return reachText(room.get().far[ref] ?? null);
+      return seenText(reach, room.get().far[ref] ?? null);
+    });
+  };
+  const takeGauge = (at: Landing, gauge: Gauge) => {
+    const { station } = room;
+    if (station === null) return;
+    const { name } = gauge;
+    const put = gaugeBy(camera, canvas, station.object.matrixWorld, gauge, room.get().weather[name] ?? 0, at.x, at.y);
+    takeThing(at, airRef(name), room.story.things?.[name]?.name ?? name, (x, y) => {
+      const value = put(x, y);
+      room.setWeather(gauge, value);
+      return airText(name, value);
     });
   };
   const takeSun = (at: Landing) => {
@@ -901,7 +914,9 @@ export function SceneView({
     else if (what === LIGHT) takeSun(at);
     else {
       const reach = room.reach(what);
+      const gauge = room.station?.gauges.find(({ name }) => airRef(name) === what);
       if (reach !== undefined) takeReach(at, reach);
+      else if (gauge !== undefined) takeGauge(at, gauge);
     }
   };
   useEffect(() => () => void (takes.current = null), [takes]);
@@ -956,6 +971,8 @@ export function SceneView({
     clicking.current = stop;
   };
 
+  /** A drag on the part `ref` leans the build. A wire goes with the board. */
+  const leansOn = (ref: Ref | undefined) => room.tilts !== null && (ref === undefined || room.moves(ref));
   // A press or a hover is on the mesh `hitOn` picks of all those under the pointer.
   const hitOf = (event: ThreeEvent<PointerEvent>): Intersection => hitOn(event.intersections) ?? event;
   // React Three Fiber never calls an object's onPointerCancel or onLostPointerCapture, so
@@ -1002,7 +1019,7 @@ export function SceneView({
       if (finger && hand.gesture !== null) claim.current = true;
       return;
     }
-    if (control?.kind === "lean" || (whole && !(finger && pageFinger) && room.tilts !== null && instance?.tag.instance?.pressable !== true)) {
+    if (control?.kind === "lean" || (whole && !(finger && pageFinger) && leansOn(instance?.tag.ref) && instance?.tag.instance?.pressable !== true)) {
       takeBuild(landing(event), trying ? undefined : picked());
       if (finger && hand.gesture !== null) claim.current = true;
       return;
@@ -1053,7 +1070,7 @@ export function SceneView({
     const found = nearest(hit.object, () => true);
     const control = probing ? undefined : controlAt(controls, hit.object);
     const presses = !probing && nearest(hit.object, (tag) => tag.instance !== undefined)?.tag.instance?.pressable === true;
-    const leans = !probing && !presses && (control?.kind === "lean" || (control === undefined && whole && room.tilts !== null));
+    const leans = !probing && !presses && (control?.kind === "lean" || (control === undefined && whole && leansOn(nearest(hit.object, (tag) => tag.instance !== undefined)?.tag.ref)));
     canvas.style.cursor = probing ? "crosshair" : leans || control?.kind === "dial" || control?.kind === "stick" ? GRAB : control !== undefined || presses ? POINT : "";
     if (found === undefined) {
       hover.set(null);
@@ -1137,10 +1154,17 @@ export function SceneView({
       // Held up, the build throws its shadow farther.
       return [...built.boxes, { min: [all.min[0] - 20, all.min[1], all.min[2] - 45], max: [all.max[0] + 95, all.max[1] + 90, all.max[2] + 45] } as Box];
     }
+    if (room.station !== null) {
+      const { object: { position: at }, size: [wide, tall, deep] } = room.station;
+      return [...built.boxes, { min: [at.x - wide, at.y, at.z - deep], max: [at.x + wide, at.y + tall, at.z + deep] } as Box, ...room.reaches.map(({ rest: { x, y, z } }): Box => ({ min: [x - 24, y, z - 24], max: [x + 24, y + 90, z + 24] }))];
+    }
     if (room.reaches.length === 0) return built.boxes;
     // The things on the lines throw their shadow too, as far as a hand mostly takes them.
     return [...built.boxes, ...room.reaches.flatMap(({ from, along, rest, end }) => [from.clone().addScaledVector(along, Math.min(end, 120)), rest].map(({ x, y, z }): Box => ({ min: [x - 24, Math.max(all.min[1], y - 20), z - 24], max: [x + 24, y + 24, z + 24] })))];
   }, [built, room]);
+  const reaches = (apart: boolean) => (
+    <Reaches accent={colours.accent} apart={apart} grab={(event, reach) => grabThing(event, (at) => takeReach(at, reach))} hovering={(event, reach) => overThing(event, reach.ref, `Move the ${reach.hold}`, reach.prop)} room={room} />
+  );
   return (
     <>
       {look.tier === "full" || !look.traits.has("light") ? <StageRoom /> : null}
@@ -1148,8 +1172,10 @@ export function SceneView({
       {!look.traits.has("light") && look.traits.has("contact") ? <ReliefOnly boxes={covered} built={built} relief={relief} /> : null}
       <RoomRunner frame={frame} room={room} send={send} />
       <Daylight accent={colours.accent} grab={(event) => grabThing(event, takeSun)} hovering={(event) => overThing(event, LIGHT, "Move the sun")} room={room} />
+      <Weather grab={(event, gauge) => grabThing(event, (at) => takeGauge(at, gauge))} hovering={(event, gauge) => overThing(event, airRef(gauge.name), `Drag to change the ${gauge.name}`)} room={room} />
+      {reaches(true)}
       <primitive object={room.build}>
-      <Reaches accent={colours.accent} grab={(event, reach) => grabThing(event, (at) => takeReach(at, reach))} hovering={(event, reach) => overThing(event, reach.ref, `Move the ${reach.hold}`, reach.prop)} room={room} />
+      {reaches(false)}
       <primitive
         object={built.root}
         onPointerDown={press}

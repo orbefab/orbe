@@ -835,10 +835,11 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   useEffect(() => {
     let last = room.get();
     return room.subscribe(() => {
-      const { inHand, held, kept, far, light } = room.get();
+      const { inHand, held, kept, far, light, weather } = room.get();
       // A value typed in the bar has been worked too, and is in the bar already.
       if (kept && !last.kept) work("lean");
-      if (held !== null && far !== last.far) work("reach");
+      if (held !== null && far !== last.far) work(room.reach(held as Ref)?.senses === "motion" ? "motion" : "reach");
+      if (held !== null && weather !== last.weather) work("air");
       if (held === LIGHT && light !== last.light) work("light");
       last = room.get();
       if (inHand && room.tilts !== null) {
@@ -859,11 +860,12 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
     const boxes: Boxed[] = [...flat.current.boxes];
     const point = ({ x, y, z }: Vector3, [wide, tall, deep = wide]: readonly number[]): Boxed => ({ min: [x - (wide as number), y, z - (deep as number)], max: [x + (wide as number), y + (tall as number), z + (deep as number)] });
     // Where a hand mostly has the thing in front of a sensor, and where it waits beside.
-    for (const { from, along, rest, end, hold } of room.reaches) {
+    for (const { senses, from, along, rest, end, hold } of room.reaches) {
       const [half, deep] = SPAN[hold];
-      boxes.push(point(from.clone().addScaledVector(along, Math.min(end, drawnAt(HAND_MM))), [half, 8]), point(rest, [half, 14, deep]));
+      boxes.push(point(from.clone().addScaledVector(along, senses === "motion" ? end : Math.min(end, drawnAt(HAND_MM))), [half, 8]), point(rest, [half, 14, deep]));
     }
-    const { arc } = room;
+    const { arc, station } = room;
+    if (station !== null) boxes.push(point(station.object.position, station.size));
     if (arc !== null) for (const share of [0, 0.5, 0.75, 1]) boxes.push(point(sunAt(arc, share), [6, 8]));
     // One place for every view, so going from one to the next moves nothing.
     framing.set(boxes, "look");

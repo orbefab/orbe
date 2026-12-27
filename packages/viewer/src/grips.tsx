@@ -12,8 +12,9 @@ import { Figures } from "./figures";
 import { HoldButton } from "./hold-button";
 import { useLatest } from "./hooks";
 import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage } from "./protocol";
+import { type AirName, type Gauge, airAt, airShare } from "./station";
 import { caught, FLAT, type Lean, leanAngle, MOST, type Reach, type Room, type RoomState, drawnAt, luxAt, shareOf } from "./room";
-import { cmText, leanWords, luxText, reachText, useRoom } from "./room-view";
+import { AIR_UNIT, airText, cmText, leanWords, luxText, motionText, reachText, seenText, useRoom } from "./room-view";
 import type { SessionSource } from "./session";
 import { type Control, formatValue, paramControl, stepOf, worldControl } from "./world";
 
@@ -24,6 +25,8 @@ export type Grip = { readonly ref: Ref; readonly name: string } & (
   | { readonly kind: "lean" }
   | { readonly kind: "turn" }
   | { readonly kind: "reach"; readonly reach: Reach }
+  | { readonly kind: "motion"; readonly reach: Reach }
+  | { readonly kind: "air"; readonly control: Control; readonly gauge: Gauge }
   | { readonly kind: "knob"; readonly param: LiveParam; readonly channel: number }
   | { readonly kind: "light"; readonly control: Control; readonly channel: number }
   | { readonly kind: "value"; readonly control: Control; readonly world: boolean; readonly channel: number }
@@ -48,8 +51,8 @@ export function gripsOf(scene: SceneMessage, room: Room, holds: readonly Ref[]):
     cover(room.tilts, /^(accel|gyro)_[xyz]$/);
   }
   for (const reach of room.reaches) {
-    grips.push({ kind: "reach", ref: reach.ref, name: named(reach.ref, reach.ref.slice(1)), reach });
-    cover(reach.ref, /^distance$/);
+    grips.push({ kind: reach.senses === "motion" ? "motion" : "reach", ref: reach.ref, name: named(reach.ref, reach.ref.slice(1)), reach });
+    cover(reach.ref, /^(distance|motion)$/);
   }
   for (const [channel, param] of params.entries()) {
     if (knobRange(param) === null) continue;
@@ -63,6 +66,11 @@ export function gripsOf(scene: SceneMessage, room: Room, holds: readonly Ref[]):
     if (!room.air.has(quantity.name)) continue;
     const control = worldControl(quantity);
     const ref = `@${control.id}` as Ref;
+    const gauge = room.station?.gauges.find(({ name }) => name === quantity.name);
+    if (gauge !== undefined) {
+      grips.push({ kind: "air", ref, name: named(quantity.name, control.label), control, gauge });
+      continue;
+    }
     grips.push(quantity.name === "light" && room.arc !== null ? { kind: "light", ref, name: named("light", "light"), control, channel } : { kind: "value", ref, name: named(quantity.name, control.label), control, world: true, channel });
   }
   for (const [channel, param] of params.entries()) {
@@ -92,7 +100,10 @@ function textOf(grip: Grip, room: RoomState, frame: FrameMessage | null): string
     case "turn":
       return `${Math.round(room.lean.turn)}°`;
     case "reach":
-      return reachText(room.far[grip.ref] ?? null);
+    case "motion":
+      return seenText(grip.reach, room.far[grip.ref] ?? null);
+    case "air":
+      return airText(grip.gauge.name, room.weather[grip.gauge.name] ?? 0);
     case "light":
       return luxText(room.light ?? 0);
     case "knob":
@@ -351,6 +362,42 @@ function ReachRow({ grip, room }: { grip: Of<"reach">; room: Room }) {
   );
 }
 
+const SWITCH = "flex shrink-0 cursor-pointer items-center rounded-full bg-orbe-lift p-0.75 data-[checked]:bg-orbe-accent";
+
+/** Whether something moves in front of a sensor. */
+function MotionRow({ grip, room, low = false }: { grip: Of<"motion">; room: Room; low?: boolean }) {
+  const { far } = useRoom(room);
+  const moving = (far[grip.ref] ?? null) !== null;
+  return (
+    <>
+      <Switch aria-label={`${grip.name}, something moves`} checked={moving} className={`${SWITCH} ${low ? "h-6 w-10" : "h-8 w-13"}`} data-testid={`exact-${grip.ref.slice(1)}`} onCheckedChange={(on) => room.setFar(grip.reach, on ? 0 : null)}>
+        <SwitchThumb className={`block rounded-full bg-white shadow-sm ${low ? "size-4.5 data-[checked]:translate-x-4" : "size-6.5 data-[checked]:translate-x-5"}`} />
+      </Switch>
+      <span className="w-22 shrink-0 whitespace-nowrap text-sm font-semibold">{motionText(moving)}</span>
+    </>
+  );
+}
+
+function AirExact({ grip, room, wide }: { grip: Of<"air">; room: Room; wide?: string }) {
+  const { gauge, control, name } = grip;
+  const value = useRoom(room).weather[gauge.name] ?? 0;
+  const { min = value, max = value } = control;
+  const put = (next: number) => room.setWeather(gauge, Math.max(min, Math.min(max, next)));
+  return <Exact label={`${name} in ${AIR_UNIT[gauge.name]}`} put={put} step={(by) => put(value + by * gauge.step)} testid={`exact-${gauge.name}`} text={String(value)} unit={AIR_UNIT[gauge.name]} wide={wide ?? (WIDEST[gauge.name])} />;
+}
+const WIDEST: Readonly<Record<AirName, string>> = { temperature: "w-9", humidity: "w-8", pressure: "w-14" };
+
+function AirRow({ grip, room }: { grip: Of<"air">; room: Room }) {
+  const { gauge, name } = grip;
+  const value = useRoom(room).weather[gauge.name] ?? 0;
+  return (
+    <>
+      <Slide label={name} max={1} min={0} onChange={(at) => room.setWeather(gauge, airAt(gauge, at))} step={0.005} text={airText(gauge.name, value)} value={airShare(gauge, value)} />
+      <AirExact grip={grip} room={room} />
+    </>
+  );
+}
+
 function LightExact({ grip, room, wide }: { grip: Of<"light">; room: Room; wide?: string }) {
   const lux = useRoom(room).light ?? 0;
   const { stops, min = 0, max = 100000 } = grip.control;
@@ -453,6 +500,10 @@ function Row({ grip, room, source, send, pad, stacked = false }: Works & { grip:
       return <TurnRow room={room} />;
     case "reach":
       return <ReachRow grip={grip} room={room} />;
+    case "motion":
+      return <MotionRow grip={grip} room={room} />;
+    case "air":
+      return <AirRow grip={grip} room={room} />;
     case "light":
       return <LightRow grip={grip} room={room} />;
     case "knob":
@@ -550,7 +601,7 @@ export function GripPill({ grips, at, choose, low, fold, ...works }: Works & { g
 }
 
 /** How wide each kind stands in the tray, in CSS px, with the gap after it. */
-const WIDE: Readonly<Record<Grip["kind"], number>> = { lean: 212, reach: 104, knob: 72, light: 88, button: 96, turn: 64, value: 236 };
+const WIDE: Readonly<Record<Grip["kind"], number>> = { lean: 212, reach: 104, motion: 152, air: 92, knob: 72, light: 88, button: 96, turn: 64, value: 236 };
 
 /** As many of `grips` as fit `room` px side by side, in their own order. The one touched last is
  * always among them. */
@@ -584,6 +635,10 @@ export function TryTray({ grips, at, choose, width, fold, ...works }: Works & { 
         );
       case "reach":
         return <ReachExact grip={grip} room={room} wide="fit" />;
+      case "motion":
+        return <MotionRow grip={grip} low room={room} />;
+      case "air":
+        return <AirExact grip={grip} room={room} wide="fit" />;
       case "light":
         return <LightExact grip={grip} room={room} wide="fit" />;
       case "knob":

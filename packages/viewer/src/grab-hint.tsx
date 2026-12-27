@@ -9,7 +9,7 @@ import type { Box } from "./camera-frame";
 import type { Grip } from "./grips";
 import type { Ref } from "./protocol";
 import { unstack } from "./readings";
-import { LIGHT, objectOf, type Room, shareOf, sunAt } from "./room";
+import { airRef, LIGHT, objectOf, type Room, shareOf, sunAt } from "./room";
 import type { Takes } from "./scene-view";
 
 export interface Hint {
@@ -37,18 +37,29 @@ export function hintsOf(built: DrawnScene, room: Room, grips: readonly Grip[]): 
     if (has(grip.kind)) continue;
     if (grip.kind === "lean") {
       // The breadboard or the base plate, which covers the most of the bench.
+      if (room.alone !== null) {
+        // Only the sensor is in the hand, so the words go over it.
+        const { min, max } = room.alone;
+        const at = [new Vector3((min.x + max.x) / 2, max.y, min.z)];
+        hints.push({ kind: "lean", words: say("Drag the sensor to tilt it"), takes: "lean", at: () => at, onBuild: true, below: false });
+        continue;
+      }
       const wide = ({ min, max }: Box) => (max[0] - min[0]) * (max[2] - min[2]);
       const { min, max } = drawnBoxes(built).reduce((most, each) => (wide(each) > wide(most) ? each : most));
       const [x, z] = [(min[0] + max[0]) / 2, (min[2] + max[2]) / 2];
       const at = [new Vector3(x, min[1], max[2]), new Vector3(x, min[1], min[2]), new Vector3(min[0], min[1], z), new Vector3(max[0], min[1], z)];
       hints.push({ kind: "lean", words: say("Drag the board to tilt it"), takes: "lean", at: () => at, onBuild: true, below: true });
-    } else if (grip.kind === "reach") {
+    } else if (grip.kind === "air") {
+      const { name } = grip.gauge;
+      const at = [room.station?.object.localToWorld(new Vector3(0, room.station.size[1], 0)) ?? new Vector3()];
+      hints.push({ kind: "air", words: say(name === "temperature" ? "Drag the red column" : "Drag the needle"), takes: airRef(name), at: () => at, onBuild: false, below: false });
+    } else if (grip.kind === "reach" || grip.kind === "motion") {
       const { prop, hold, ref } = grip.reach;
       const corners = () => {
         const { min, max } = new Box3().setFromObject(prop);
         return [new Vector3(min.x, max.y, min.z), new Vector3(max.x, max.y, min.z), new Vector3(min.x, max.y, max.z), new Vector3(max.x, max.y, max.z)];
       };
-      hints.push({ kind: "reach", words: say(`Move the ${hold}`), takes: ref, at: corners, onBuild: false, below: false });
+      hints.push({ kind: grip.kind, words: say(`Move the ${hold}`), takes: ref, at: corners, onBuild: false, below: false });
     } else if (grip.kind === "light" && room.arc !== null) {
       const { arc } = room;
       hints.push({ kind: "light", words: say("Move the sun"), takes: LIGHT, at: () => [sunAt(arc, shareOf(arc, room.get().light ?? 0)).add(new Vector3(0, 8, 0))], onBuild: false, below: false });

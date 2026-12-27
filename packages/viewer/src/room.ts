@@ -9,7 +9,8 @@
 import { Box3, type BufferGeometry, Group, Matrix4, Mesh, type Object3D, Quaternion, Raycaster, Vector3 } from "three";
 import { type DrawnScene, tagOf } from "./draw";
 import { type Prop, propOf, SPAN } from "./props";
-import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, Vec3 } from "./protocol";
+import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, Vec3, WorldName } from "./protocol";
+import { type AirName, type Gauge, type Station, stationOf } from "./station";
 
 const UP = new Vector3(0, 1, 0);
 const DEG = Math.PI / 180;
@@ -103,14 +104,19 @@ export class Gyro {
  * where its face lies and which way it looks, in its part frame. A part file would say this itself. */
 interface Senses {
   readonly tilt?: true;
-  readonly distance?: { readonly face: Vec3; readonly looks: Vec3; readonly most: number };
+  readonly distance?: Eye & { readonly most: number };
+  readonly motion?: Eye;
   readonly air?: readonly WorldName[];
 }
-type WorldName = "temperature" | "humidity" | "light" | "pressure";
+interface Eye {
+  readonly face: Vec3;
+  readonly looks: Vec3;
+}
 const SENSES: Readonly<Record<string, Senses>> = {
   "gy-521": { tilt: true },
   mpu6050: { tilt: true },
   "hc-sr04": { distance: { face: [0, -12, 12.6], looks: [0, -1, 0], most: 4000 } },
+  "hc-sr501": { motion: { face: [0, 0, 19.2], looks: [0, 0, 1] } },
   "ldr-5mm": { air: ["light"] },
   tmp36: { air: ["temperature"] },
   "thermistor-ntc-10k": { air: ["temperature"] },
@@ -129,16 +135,44 @@ const readAt = (along: number): number => (along <= TRUE_MM ? along : TRUE_MM * 
 export const MARKS_CM = [2, 5, 10, 20, 50, 100, 200, 400] as const;
 /** The closest a thing comes to a sensor's face, in mm. */
 const NEAREST = 20;
+/** How far in front of a motion sensor's lens a hand waves, in mm. It is a place to put it, and says
+ * nothing of how far the lens sees. */
+const WAVE_MM = 44;
 /** How high a hand lifts the build off the bench. */
 const LIFT_MM = 16;
 /** Leaned this far when the hand lets go, the build has fallen over and stays there. */
 const FALLEN = 80;
 
 const SEND_MS = 33;
+/** How high the sun goes over the board with the thermometer, in mm. */
+const TALLER = 104;
+const LEVEL = new Matrix4();
+
+/** Gives a mesh a geometry of its own to bend, and back the one it had. */
+class Soft {
+  private had: BufferGeometry | null = null;
+  private own: BufferGeometry | null = null;
+  private mesh: Mesh | null = null;
+
+  /** True when `mesh` wears a geometry this has not seen, as when the scene dressed it in another. */
+  take(mesh: Mesh): boolean {
+    if (mesh.geometry === this.own) return false;
+    this.mesh = mesh;
+    this.had = mesh.geometry;
+    this.own = mesh.geometry.clone();
+    mesh.geometry = this.own;
+    return true;
+  }
+  free(): void {
+    if (this.mesh !== null && this.had !== null && this.mesh.geometry === this.own) this.mesh.geometry = this.had;
+    this.own?.dispose();
+    this.own = null;
+  }
+}
 
 /** A cable's soft end: where each of its points lies on the build, and the middle of the cable there. */
 class Tail {
-  private geometry: BufferGeometry | null = null;
+  readonly soft = new Soft();
   private rest = new Float32Array();
   private middles: Vector3[] = [];
 
@@ -147,16 +181,13 @@ class Tail {
   /** Lays what would go through the bench on top of it, as a real cable bends where it lands. */
   lay(floor: number): void {
     const { mesh } = this;
-    // The scene may dress the mesh in another geometry.
-    if (mesh.geometry !== this.geometry) {
-      this.geometry = mesh.geometry.clone();
-      mesh.geometry = this.geometry;
-      this.rest = (this.geometry.getAttribute("position").array as Float32Array).slice();
+    if (this.soft.take(mesh)) {
+      this.rest = (mesh.geometry.getAttribute("position").array as Float32Array).slice();
       const slices = new Map<number, { sum: Vector3; count: number }>();
       const point = new Vector3();
       const at: number[] = [];
-      this.geometry.computeBoundingBox();
-      const { min, max } = this.geometry.boundingBox as Box3;
+      mesh.geometry.computeBoundingBox();
+      const { min, max } = mesh.geometry.boundingBox as Box3;
       for (let k = 0; k < this.rest.length; k += 3) {
         point.fromArray(this.rest, k);
         const slice = Math.round(((point.x - min.x) / (max.x - min.x)) * 20);
@@ -169,7 +200,7 @@ class Tail {
       const means = new Map([...slices].map(([slice, { sum, count }]) => [slice, sum.divideScalar(count)]));
       this.middles = at.map((slice) => means.get(slice) as Vector3);
     }
-    const position = (this.geometry as BufferGeometry).getAttribute("position");
+    const position = mesh.geometry.getAttribute("position");
     mesh.updateWorldMatrix(true, false);
     const world = mesh.matrixWorld;
     const back = world.clone().invert();
@@ -190,9 +221,69 @@ class Tail {
 /** Half the thickness of a USB cable. */
 const CABLE_MM = 2;
 
-/** A sensor that measures how far away something is, and the thing a hand holds in front of it.
- * All of it is on the build as it lies flat, and goes with the build. */
+/** A part's soft wire, from the board in a hand to a part that stays on the bench. */
+class Lead {
+  readonly soft = new Soft();
+  private rest = new Float32Array();
+  /** How far along the wire each point lies, 0 on the board and 1 at the part that stays. */
+  private share: number[] = [];
+
+  constructor(
+    private readonly index: number,
+    private readonly points: readonly Vector3[],
+  ) {}
+
+  /** Bends it between its two ends, with the board leaned by `build` and the bench at `floor`. */
+  bend(wires: Object3D, build: Matrix4, back: Matrix4, floor: number): void {
+    const [mesh, first, last] = (wires.children[this.index]?.children ?? []) as [Mesh?, Object3D?, Object3D?];
+    if (mesh === undefined) return;
+    if (this.soft.take(mesh)) {
+      this.rest = (mesh.geometry.getAttribute("position").array as Float32Array).slice();
+      const at = new Vector3();
+      this.share = [];
+      for (let k = 0; k < this.rest.length; k += 3) {
+        at.fromArray(this.rest, k);
+        let [best, near] = [0, Number.POSITIVE_INFINITY];
+        this.points.forEach((point, n) => {
+          const off = point.distanceToSquared(at);
+          if (off < near) [best, near] = [n, off];
+        });
+        const along = best / (this.points.length - 1);
+        this.share.push(this.still ? 1 : along * along * (3 - 2 * along));
+      }
+    }
+    const position = mesh.geometry.getAttribute("position");
+    const [here, there] = [new Vector3(), new Vector3()];
+    for (let k = 0; k < this.share.length; k += 1) {
+      here.fromArray(this.rest, 3 * k);
+      there.copy(here).applyMatrix4(back);
+      here.lerp(there, this.share[k] as number).applyMatrix4(build);
+      here.y = Math.max(here.y, floor + 0.8);
+      here.applyMatrix4(back);
+      position.setXYZ(k, here.x, here.y, here.z);
+    }
+    position.needsUpdate = true;
+    mesh.geometry.computeBoundingSphere();
+    for (const end of this.still ? [first, last] : [this.turned ? first : last]) {
+      if (end === undefined) continue;
+      end.matrixAutoUpdate = false;
+      end.matrix.copy(back).multiply(new Matrix4().compose(end.position, end.quaternion, end.scale));
+      end.matrixWorldNeedsUpdate = true;
+    }
+  }
+  /** Which end of the drawn wire stays on the bench. */
+  turned = false;
+  /** Both ends stay. */
+  still = false;
+}
+
+/** A sensor that sees what is in front of it, and the thing a hand holds there. All of it is on the
+ * build as it lies flat, and goes with the build unless the sensor lies on the bench by itself. */
 export interface Reach {
+  /** How far away the thing is, or only that something moves there. */
+  readonly senses: "distance" | "motion";
+  /** The sensor lies on the bench beside the board a hand leans. */
+  readonly apart: boolean;
   readonly ref: Ref;
   readonly param: LiveParam;
   readonly channel: number;
@@ -243,12 +334,15 @@ export interface RoomState {
   readonly far: Readonly<Record<Ref, number | null>>;
   /** The light on the bench, in lux, or null when no part here sees light. */
   readonly light: number | null;
-  /** The sensor whose thing a hand holds, or the sun. */
+  /** What the board with the thermometer shows. */
+  readonly weather: Readonly<Partial<Record<AirName, number>>>;
+  /** The sensor whose thing a hand holds, the sun, or a gauge of the air. */
   readonly held: Ref | typeof LIGHT | null;
 }
 
 export const LIGHT = "@world-light" as Ref;
-const REST: RoomState = { lean: FLAT, inHand: false, kept: false, accel: [0, 0, 1], gyro: [0, 0, 0], far: {}, light: null, held: null };
+const REST: RoomState = { lean: FLAT, inHand: false, kept: false, accel: [0, 0, 1], gyro: [0, 0, 0], far: {}, light: null, weather: {}, held: null };
+export const airRef = (name: AirName) => `@world-${name}` as Ref;
 
 /** The light at `share` of the sun's arc, 0 to 1. The same step along it is always the same number
  * of times the light, and a whole bench starts at night. */
@@ -266,6 +360,14 @@ export class Room {
   tilts: Ref | null = null;
   reaches: readonly Reach[] = [];
   arc: Arc | null = null;
+  station: Station | null = null;
+  /** The parts that stay on the bench when a hand leans the board. */
+  private stays = new Map<Ref, { readonly object: Object3D; readonly flat: Matrix4 }>();
+  private leads: Lead[] = [];
+  /** The tilt sensor lies on the bench at its own cable, so a hand takes it and not the board. */
+  alone: Box3 | null = null;
+  /** Whether a hand on `ref` leans the build. */
+  moves = (ref: Ref): boolean => !this.stays.has(`@${ref.slice(1).split(".")[0]}`);
   /** What a hand can change of the air, beside the light. */
   air: ReadonlySet<string> = new Set();
   story: Story = {};
@@ -322,6 +424,7 @@ export class Room {
     const held = this.tilts;
     this.last = { scene, built };
     this.version += 1;
+    for (const { soft } of [...this.tails, ...this.leads]) soft.free();
     this.build.position.set(0, 0, 0);
     this.build.quaternion.identity();
     this.build.updateMatrixWorld();
@@ -337,7 +440,10 @@ export class Room {
     // A cable's soft end bends on the bench, so it does not hold the build up.
     this.tails = [];
     const wires = built.boxes.slice(built.boxes.length - built.wires.length);
-    const stiff: { min: Vec3; max: Vec3 }[] = [...wires];
+    const imu = scene.instances.find((each) => SENSES[each.part]?.tilt === true && settable.has(`@${each.name}.accel_x`));
+    this.tilts = imu === undefined ? null : `@${imu.name}`;
+    const crossing = this.split(scene, built);
+    const stiff: { min: Vec3; max: Vec3; ref?: Ref }[] = wires.filter((_, k) => !crossing.has(k));
     for (const { name, part } of scene.instances) {
       const whole = objectOf(built, `@${name}`);
       if (whole === null) continue;
@@ -347,26 +453,26 @@ export class Room {
         const box = new Box3().copy(mesh.geometry.boundingBox as Box3).applyMatrix4(mesh.matrixWorld);
         const local = new Box3().copy(mesh.geometry.boundingBox as Box3).applyMatrix4(mesh.matrixWorld.clone().premultiply(whole.matrixWorld.clone().invert()));
         if (part.startsWith("usb-cable") && local.min.x < -40) this.tails.push(new Tail(mesh));
-        else stiff.push({ min: box.min.toArray(), max: box.max.toArray() });
+        else stiff.push({ min: box.min.toArray(), max: box.max.toArray(), ref: `@${name}` });
       });
     }
-    this.corners = stiff.flatMap(({ min, max }) =>
+    this.corners = stiff.filter(({ ref }) => ref === undefined || this.moves(ref)).flatMap(({ min, max }) =>
       [0, 1, 2, 3, 4, 5, 6, 7].map((k) => new Vector3(k & 1 ? max[0] : min[0], k & 2 ? max[1] : min[1], k & 4 ? max[2] : min[2]))
     );
     const board = new Box3().setFromPoints(this.corners);
     this.pivot.set((board.min.x + board.max.x) / 2, all.min.y, (board.min.z + board.max.z) / 2);
-    const imu = scene.instances.find((each) => SENSES[each.part]?.tilt === true && settable.has(`@${each.name}.accel_x`));
-    this.tilts = imu === undefined ? null : `@${imu.name}`;
     if (this.tilts !== null) this.sensor.copy(objectOf(built, this.tilts)?.matrixWorld ?? new Matrix4());
 
     const taken = stiff.map(({ min, max }) => new Box3(new Vector3(...min), new Vector3(...max)));
     const reaches: Reach[] = [];
     for (const { name, part } of scene.instances) {
-      const eye = SENSES[part]?.distance;
-      const channel = params.findIndex((param) => param.ref === `@${name}.distance`);
+      const { distance, motion } = SENSES[part] ?? {};
+      const eye = distance ?? motion;
+      const senses = distance === undefined ? "motion" : "distance";
+      const channel = params.findIndex((param) => param.ref === `@${name}.${senses}`);
       const whole = eye === undefined || channel < 0 ? null : objectOf(built, `@${name}`);
       if (eye === undefined || whole === null) continue;
-      const reach = this.reachOf(built, whole, `@${name}`, params[channel] as LiveParam, channel, eye, all.min.y - 0.5, taken);
+      const reach = this.reachOf(built, whole, `@${name}`, params[channel] as LiveParam, channel, { most: WAVE_MM, ...eye }, senses, all.min.y - 0.5, taken);
       if (reach !== null) {
         reaches.push(reach);
         const [x, y] = SPAN[reach.hold];
@@ -378,37 +484,101 @@ export class Room {
     this.air = air;
     const light = (scene.world ?? []).findIndex((each) => each.name === "light");
     const said = this.story.things?.light;
+    const station = stationOf(scene.world ?? [], air, (name) => this.story.things?.[name]);
+    if (station !== null) this.stand(station, board, all, taken);
+    this.station = station;
+    // The sun goes over the board with the thermometer.
+    const behind = station !== null && station.object.position.z < all.min.z;
     const wide = Math.max(62, (board.max.x - board.min.x) * 0.55);
     this.arc =
       light < 0 || !air.has("light")
         ? null
-        : { channel: light, middle: new Vector3(this.pivot.x, all.min.y + 8, all.min.z - 16), wide, high: Math.max(all.max.y - all.min.y + 12, wide * 0.72), from: said?.from ?? 0, to: said?.to ?? scene.world?.[light]?.max ?? 100000 };
+        : { channel: light, middle: new Vector3(this.pivot.x, all.min.y + 8, all.min.z - (behind ? 30 : 16)), wide, high: Math.max(all.max.y - all.min.y + 12, wide * 0.72, behind ? TALLER : 0), from: said?.from ?? 0, to: said?.to ?? scene.world?.[light]?.max ?? 100000 };
 
     const far = Object.fromEntries(reaches.map((reach) => [reach.ref, this.read(reach, this.set.get(reach.param.ref)?.value ?? reach.param.start)])) as Record<Ref, number | null>;
     for (const reach of reaches) this.place(reach, far[reach.ref] ?? null, 1);
+    const weather = Object.fromEntries((station?.gauges ?? []).map(({ name, channel }) => [name, this.set.get(name)?.value ?? scene.world?.[channel]?.start ?? 0]));
     const stays = held !== null && held === this.tilts;
-    this.put({ ...REST, ...(stays ? { lean, kept, inHand } : {}), far, light: this.arc === null ? null : (this.set.get("light")?.value ?? scene.world?.[light]?.start ?? 0) });
+    this.put({ ...REST, ...(stays ? { lean, kept, inHand } : {}), far, light: this.arc === null ? null : (this.set.get("light")?.value ?? scene.world?.[light]?.start ?? 0), weather });
+  }
+
+  /** Tells the parts on the board a hand leans from those that lie on the bench at their own wires,
+   * and gives the wires that go from one to the other. */
+  private split(scene: SceneMessage, built: DrawnScene): ReadonlySet<number> {
+    for (const { object } of this.stays.values()) object.matrixAutoUpdate = true;
+    this.stays.clear();
+    this.leads = [];
+    this.alone = null;
+    const crossing = new Set<number>();
+    if (this.tilts === null) return crossing;
+    const parts = scene.instances.flatMap(({ name }) => {
+      const object = objectOf(built, `@${name}`);
+      return object === null || object.parent !== built.root ? [] : [{ ref: `@${name}` as Ref, object, box: new Box3().setFromObject(object).expandByScalar(-0.1) }];
+    });
+    // What stands in a board, or is plugged into what does, goes with it.
+    const along = new Set(parts.filter(({ ref }) => ref === this.tilts));
+    for (const one of along) for (const each of parts) if (one.box.intersectsBox(each.box)) along.add(each);
+    for (const each of parts) {
+      if (along.has(each)) continue;
+      each.object.updateMatrix();
+      this.stays.set(each.ref, { object: each.object, flat: each.object.matrix.clone() });
+    }
+    if (this.stays.size === 0) return crossing;
+    if (along.size === 1) this.alone = [...along][0]?.box.clone() ?? null;
+    const near = (at: Vector3) => [...along].some(({ box }) => box.distanceToPoint(at) < 4);
+    built.wires.forEach(({ points }, index) => {
+      const path = points.map((point) => new Vector3(...point));
+      const [from, to] = [near(path[0] as Vector3), near(path.at(-1) as Vector3)];
+      if (from && to) return;
+      crossing.add(index);
+      const lead = new Lead(index, from ? path : [...path].reverse());
+      lead.turned = !from;
+      // A wire between two parts that stay does not bend, and stays whole.
+      if (!from && !to) lead.still = true;
+      this.leads.push(lead);
+    });
+    return crossing;
+  }
+
+  /** Stands the board with the thermometer behind the build, or beside it where the lines of the
+   * sensors go behind. */
+  private stand({ object, size: [wide, tall, deep] }: Station, board: Box3, all: Box3, taken: readonly Box3[]): void {
+    const lines = this.reaches.map(({ from, along, end, hold }) => new Box3().setFromPoints([from, from.clone().addScaledVector(along, end)]).expandByScalar(SPAN[hold][0] + 2));
+    const spot = new Box3();
+    const [middle, behind] = [(board.min.x + board.max.x) / 2, all.min.z - deep - 5];
+    const places = [...[0, -30, 30, -60, 60].map((by) => [middle + by, behind] as const), [board.max.x + wide + 12, (board.min.z + board.max.z) / 2] as const, [board.min.x - wide - 40, behind] as const];
+    const [x, z] = places.find(([x, z]) => {
+      spot.min.set(x - wide, all.min.y, z - deep);
+      spot.max.set(x + wide, all.min.y + tall, z + deep);
+      return ![...lines, ...taken].some((box) => box.intersectsBox(spot));
+    }) ?? [board.max.x + wide + 12, behind] as const;
+    object.position.set(x, all.min.y, z);
+    object.updateMatrixWorld(true);
   }
 
   /** Learns what the scene starts at, and which of what a hand had set it must hear again. */
   private startWith(scene: SceneMessage): void {
     this.starts = new Map([...(scene.params ?? []).map(({ ref, start }) => [ref, start] as const), ...(scene.world ?? []).map(({ name, start }) => [name, start] as const)]);
+    this.bools = new Set((scene.params ?? []).filter(({ bool }) => bool === true).map(({ ref }) => ref));
     this.again.clear();
     for (const [key, { value, start }] of this.set) {
       if (this.starts.get(key) !== start) this.set.delete(key);
-      else this.again.set(key, key.startsWith("@") ? { cmd: "set", ref: key as Ref, value } : ({ cmd: "set", quantity: key, value } as Command));
+      else this.again.set(key, key.startsWith("@") ? { cmd: "set", ref: key as Ref, value: this.bools.has(key) ? value !== 0 : value } : ({ cmd: "set", quantity: key, value } as Command));
     }
   }
+
+  private bools: ReadonlySet<string> = new Set();
 
   /** Keeps what a hand set, for the scene that comes after a change. */
   note(command: Command): void {
     if (command.cmd === "set" && "ref" in command && /\.(accel|gyro)_[xyz]$/.test(command.ref)) return;
-    if (command.cmd !== "set" || typeof command.value !== "number" || ("rest" in command && command.rest !== undefined)) return;
+    if (command.cmd !== "set" || typeof command.value === "string" || ("rest" in command && command.rest !== undefined)) return;
     const key = "quantity" in command ? command.quantity : command.ref;
     const start = this.starts.get(key);
     if (start === undefined) return;
-    if (command.value === start) this.set.delete(key);
-    else this.set.set(key, { value: command.value, start });
+    const value = Number(command.value);
+    if (value === start) this.set.delete(key);
+    else this.set.set(key, { value, start });
     this.again.delete(key);
     this.put({});
   }
@@ -420,13 +590,13 @@ export class Room {
 
   /** Where the thing in front of the sensor `whole` goes, or null when it looks into the table or at
    * the build's own parts from too near to put anything there. */
-  private reachOf(built: DrawnScene, whole: Object3D, ref: Ref, param: LiveParam, channel: number, eye: NonNullable<Senses["distance"]>, floor: number, taken: readonly Box3[]): Reach | null {
+  private reachOf(built: DrawnScene, whole: Object3D, ref: Ref, param: LiveParam, channel: number, eye: NonNullable<Senses["distance"]>, senses: Reach["senses"], floor: number, taken: readonly Box3[]): Reach | null {
     const said = this.story.things?.[ref];
     const from = new Vector3(...eye.face).applyMatrix4(whole.matrixWorld);
     const along = new Vector3(...eye.looks).transformDirection(whole.matrixWorld).normalize();
     const hold = said?.hold ?? (along.y > 0.5 ? "hand" : "block");
-    const far = Math.min(eye.most, said?.to === undefined ? eye.most : said.to * 10);
-    let end = drawnAt(far);
+    const far = senses === "motion" ? 0 : Math.min(eye.most, said?.to === undefined ? eye.most : said.to * 10);
+    let end = senses === "motion" ? WAVE_MM : drawnAt(far);
     const table = along.y < -0.05 ? (from.y - floor) / -along.y : Number.POSITIVE_INFINITY;
     const own = new Set<Object3D>();
     whole.traverse((each) => void own.add(each));
@@ -452,7 +622,7 @@ export class Room {
         break search;
       }
     }
-    return { ref, param, channel, hold, from, along, rest, near: Math.max(NEAREST, (said?.from ?? 0) * 10), far, end, prop: this.propFor(ref, hold) };
+    return { senses, apart: !this.moves(ref), ref, param, channel, hold, from, along, rest, near: senses === "motion" ? 0 : Math.max(NEAREST, (said?.from ?? 0) * 10), far, end, prop: this.propFor(ref, hold) };
   }
 
   private readonly props = new Map<string, Group>();
@@ -465,6 +635,7 @@ export class Room {
 
   /** What the thing stands at when the sensor reads `value`. */
   private read(reach: Reach, value: number): number | null {
+    if (reach.senses === "motion") return value === 0 ? null : 0;
     const mm = Math.round(value * 1000);
     return mm > reach.far ? null : mm;
   }
@@ -489,13 +660,20 @@ export class Room {
         turn.identity();
       }
     } else {
-      const face = loose ?? at.copy(from).addScaledVector(along, Math.min(end, drawnAt(Math.max(mm ?? 0, 4))));
+      const face = loose ?? at.copy(from).addScaledVector(along, reach.senses === "motion" ? end : Math.min(end, drawnAt(Math.max(mm ?? 0, 4))));
       at.copy(face);
       if (standing && hold === "block") at.y = rest.y + SPAN.block[1];
       // +Y goes on away from the sensor. The fingers point away from the person, or up.
       const tip = standing ? new Vector3(0, 1, 0) : new Vector3(0, 0, -1);
       const back = tip.addScaledVector(along, -tip.dot(along)).normalize().negate();
-      turn.setFromRotationMatrix(basis.makeBasis(new Vector3().crossVectors(along, back), along, back));
+      const across = new Vector3().crossVectors(along, back);
+      turn.setFromRotationMatrix(basis.makeBasis(across, along, back));
+      if (reach.senses === "motion" && mm !== null) {
+        // It waves by itself, so a hand need not go on moving for somebody to be there.
+        const wave = Math.sin(this.clock / 118);
+        at.addScaledVector(across, 9 * wave);
+        turn.premultiply(new Quaternion().setFromAxisAngle(along, -0.26 * wave));
+      }
     }
     const off = prop.position.distanceTo(at) + 40 * prop.quaternion.angleTo(turn);
     if (off < 0.02) return false;
@@ -507,6 +685,11 @@ export class Room {
       prop.quaternion.slerp(turn, share);
     }
     return true;
+  }
+
+  /** What stands on the bench beside the build, to dress and to light with it. */
+  things(): readonly Object3D[] {
+    return [...this.reaches.map(({ prop }) => prop), ...(this.station === null ? [] : [this.station.object])];
   }
 
   reach(ref: Ref | null): Reach | undefined {
@@ -526,10 +709,11 @@ export class Room {
     this.setFar(reach, along === null ? null : readAt(Math.max(reach.near, Math.min(reach.end, along))));
   }
 
+  private clock = 0;
   setFar(reach: Reach, mm: number | null): void {
     const { step = 0.001 } = reach.param;
     const grain = Math.max(1, Math.round(step * 1000));
-    const to = mm === null ? null : Math.min(reach.far, Math.max(reach.near, Math.round(mm / grain) * grain));
+    const to = mm === null ? null : reach.senses === "motion" ? 0 : Math.min(reach.far, Math.max(reach.near, Math.round(mm / grain) * grain));
     this.touched.add(reach.ref);
     if (this.state.far[reach.ref] !== to) this.put({ far: { ...this.state.far, [reach.ref]: to } });
   }
@@ -538,13 +722,17 @@ export class Room {
     this.touched.add(LIGHT);
     if (this.state.light !== lux) this.put({ light: lux });
   }
+  setWeather({ name }: Gauge, value: number): void {
+    this.touched.add(airRef(name));
+    if (this.state.weather[name] !== value) this.put({ weather: { ...this.state.weather, [name]: value } });
+  }
   /** What a hand moves and the session has not heard of yet. */
   private readonly touched = new Set<Ref>();
 
   /** Takes on what the session says, when something else than this page's hand changed it. */
   private follow(frame: FrameMessage, now: number): void {
     if (this.busy || this.again.size > 0 || now - this.sentAt < 400) return;
-    let { far, light } = this.state;
+    let { far, light, weather } = this.state;
     for (const reach of this.reaches) {
       const value = frame.params?.[reach.channel];
       if (value === undefined || this.touched.has(reach.ref) || this.state.held === reach.ref) continue;
@@ -558,7 +746,13 @@ export class Room {
       light = lux;
       this.sent.delete("light");
     }
-    if (far !== this.state.far || light !== this.state.light) this.put({ far, light });
+    for (const { name, channel } of this.station?.gauges ?? []) {
+      const value = frame.world?.[channel];
+      if (value === undefined || this.touched.has(airRef(name)) || this.state.held === airRef(name) || weather[name] === value) continue;
+      weather = { ...weather, [name]: value };
+      this.sent.delete(name);
+    }
+    if (far !== this.state.far || light !== this.state.light || weather !== this.state.weather) this.put({ far, light, weather });
   }
 
   take(): void {
@@ -600,6 +794,7 @@ export class Room {
   /** Moves the build toward how it is held, `ms` later. True while it moves. */
   step(ms: number): boolean {
     const { lean, inHand, kept, far, held } = this.state;
+    this.clock += ms;
     for (const reach of this.reaches) this.place(reach, far[reach.ref] ?? null, 1 - Math.exp(-ms / (held === reach.ref ? 28 : 110)), held === reach.ref ? this.loose : null);
     const up = inHand || kept;
     const want = leanTurn(lean);
@@ -633,8 +828,25 @@ export class Room {
     return true;
   };
 
-  /** Lets the soft ends of the cables lie where the build has them now. */
+  /** Lets the soft ends of the cables lie where the build has them now, and what is beside the board
+   * stay on the bench. */
   layCable(): void {
+    this.build.updateMatrix();
+    if (this.stays.size > 0) {
+      const back = this.build.matrix.clone().invert();
+      const turn = (this.last as { built: DrawnScene }).built.root.matrix;
+      const local = turn.clone().invert().multiply(back).multiply(turn);
+      const flat = this.build.matrix.equals(LEVEL);
+      for (const { object, flat: at } of this.stays.values()) {
+        // The steps move the parts themselves while the build lies flat.
+        object.matrixAutoUpdate = flat;
+        if (flat) continue;
+        object.matrix.multiplyMatrices(local, at);
+        object.matrixWorldNeedsUpdate = true;
+      }
+      const wires = this.build.getObjectByName("stage-wires");
+      if (wires !== undefined) for (const lead of this.leads) lead.bend(wires, this.build.matrix, back, this.pivot.y);
+    }
     this.build.updateMatrixWorld(true);
     for (const tail of this.tails) tail.lay(this.pivot.y);
   }
@@ -669,12 +881,20 @@ export class Room {
       if (!this.touched.has(reach.ref)) continue;
       const mm = this.state.far[reach.ref] ?? null;
       const { ref, max = 10 } = reach.param;
+      if (reach.senses === "motion") {
+        wants.push({ key: ref, value: mm === null ? 0 : 1, command: { cmd: "set", ref, value: mm !== null } as Command });
+        continue;
+      }
       // Past the sensor's own reach nothing answers it.
       const value = mm === null ? Math.min(max, 5) : mm / 1000;
       wants.push({ key: ref, value, command: { cmd: "set", ref, value } as Command });
     }
     const { light } = this.state;
     if (light !== null && this.touched.has(LIGHT)) wants.push({ key: "light", value: light, command: { cmd: "set", quantity: "light", value: light } as Command });
+    for (const { name } of this.station?.gauges ?? []) {
+      const value = this.state.weather[name];
+      if (value !== undefined && this.touched.has(airRef(name))) wants.push({ key: name, value, command: { cmd: "set", quantity: name, value } as Command });
+    }
     const fresh = wants.filter(({ key, value }) => this.sent.get(key) !== value);
     const again = [...this.again].filter(([key]) => !fresh.some((each) => each.key === key));
     if (this.state.held === null) this.touched.clear();
