@@ -1,6 +1,6 @@
 # orbe: arduino
 
-Load this to build `nano-board` or `uno-board` firmware, or for a chip warning. orbe never compiles. Build with arduino-cli and name the `.hex` in the scene.
+Load this to build `nano-board`, `uno-board` or `pro-mini-board` firmware, or for a chip warning. orbe never compiles. Build with arduino-cli and name the `.hex` in the scene.
 
 ## Install
 
@@ -36,7 +36,7 @@ void loop() {
 }
 ```
 
-The Nano's FQBN is `arduino:avr:nano`. For the Uno, use `arduino:avr:uno`.
+The Nano's FQBN is `arduino:avr:nano`. For the Uno, use `arduino:avr:uno`, and for the Pro Mini `arduino:avr:pro:cpu=16MHzatmega328`.
 
 ```sh
 arduino-cli compile --fqbn arduino:avr:nano --output-dir build button
@@ -62,7 +62,7 @@ arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/fade
 
 ## The boards
 
-`orbe part nano-board` and `orbe part uno-board` print each board's summary, pins, ratings and what it leaves out.
+`orbe part <board>` prints a board's summary, pins, ratings and what it leaves out. The Pro Mini has no USB: power it on RAW or VCC. It runs no bootloader here.
 
 ## The chip
 

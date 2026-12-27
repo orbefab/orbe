@@ -1,0 +1,46 @@
+{
+  "part": "pro-mini-board",
+  "source": {
+    "script": "model.py",
+    "sha256": "ae3a7c06dea9baf685e6dea312699af8af047c2b15d961652df95dbd4bd6a139",
+    "bytes": 1648
+  },
+  "files": {
+    "pro-mini-board.glb": {
+      "sha256": "1ac2adee0e102b44b174cfe84686950767505a00a07ee923c597e2b0e985c5ce",
+      "bytes": 49424
+    }
+  },
+  "box": {
+    "min": [-16.51, -8.89, 2.54],
+    "max": [16.51, 8.89, 4.19]
+  },
+  "kept_nodes": [],
+  "draw_calls": 2,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 0,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 2.54
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 3,
+      "primitives_out": 2
+    },
+    "composition": {
+      "children": 20,
+      "lowest_node": "pcb",
+      "z_mm": 2.54,
+      "draw_calls": 108
+    }
+  }
+}

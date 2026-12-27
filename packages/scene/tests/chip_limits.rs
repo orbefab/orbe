@@ -195,6 +195,7 @@ fn a_supply_over_the_sheet_s_maximum_warns_and_one_inside_it_does_not() {
         ("ams1117-sot223", "IN", "GND", "", 12.0, 16.0),
         ("sgm2212-sot223", "IN", "GND", "", 12.0, 23.0),
         ("lp2985-sot23-5", "IN", "GND", "", 12.0, 17.0),
+        ("mic5205-sot23-5", "IN", "GND", "", 12.0, 21.0),
         ("lm358-dip8", "VCC", "GND", followers, 30.0, 36.0),
         ("lmv358-msop8", "VCC", "GND", followers, 5.0, 6.0),
         ("ch340g", "VCC", "GND", "", 5.3, 5.4),
@@ -308,6 +309,7 @@ fn every_regulator_warns_at_105_and_110_percent_load_and_stays_quiet_at_90_perce
         ("lm7805-to220", "IN", "OUT", "GND", 9.0, 5.0, 2.4),
         ("sgm2212-sot223", "IN", "OUT", "GND", 5.0, 3.3, 1.1),
         ("lp2985-sot23-5", "IN", "OUT", "GND", 5.0, 3.3, 0.35),
+        ("mic5205-sot23-5", "IN", "OUT", "GND", 7.0, 5.0, 0.32),
         ("xc6206-sot23", "VIN", "VOUT", "VSS", 5.0, 3.3, 0.2),
         ("ch340g", "VCC", "V3", "GND", 5.0, 3.3, 0.03),
     ];
@@ -714,6 +716,7 @@ fn pwm_mosfet_under_limit_stays_quiet_and_105_percent_warns_with_pulse_voltage()
         ("lm7805-to220", "IN", "OUT", "GND", 9.0, 5.0, 2.4),
         ("sgm2212-sot223", "IN", "OUT", "GND", 5.0, 3.3, 1.1),
         ("lp2985-sot23-5", "IN", "OUT", "GND", 5.0, 3.3, 0.35),
+        ("mic5205-sot23-5", "IN", "OUT", "GND", 7.0, 5.0, 0.32),
         ("xc6206-sot23", "VIN", "VOUT", "VSS", 5.0, 3.3, 0.2),
         ("ch340g", "VCC", "V3", "GND", 5.0, 3.3, 0.03),
     ];

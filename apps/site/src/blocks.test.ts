@@ -128,7 +128,7 @@ describe("the search over every Block", () => {
   });
 
   it("finds each Block with the thing, and all of a group", () => {
-    expect(find("batteries").sort()).toEqual(["nano-9v-regulator", "nano-aa-pack", "nano-dc-motor-mosfet"]);
+    expect(find("batteries").sort()).toEqual(["nano-9v-regulator", "nano-aa-pack", "nano-dc-motor-mosfet", "promini-cupboard-light"]);
     expect(find("knobs").slice(0, 2)).toEqual(["nano-rotary-encoder", "knob-dial"]);
     for (const id of ["nano-button-led", "nano-keypad", "nano-joystick", "nano-rotary-encoder"]) expect(find("switches")).toContain(id);
     for (const { id, words } of BLOCK_GROUPS) {
@@ -193,7 +193,7 @@ describe("the search over every Block", () => {
 
 it("says what else a Block takes, for Blocks it has and in a sentence", () => {
   const said = repoItems("blocks").existing.flatMap((id) => alsoNeeds(id) ?? []);
-  expect(said).toHaveLength(14);
+  expect(said).toHaveLength(15);
   for (const line of said) expect(line).toMatch(/^You also need (a|four) [^.]*\.$/);
   expect(alsoNeeds("nano-aa-pack")).toBe("You also need four AA cells for the holder.");
   expect(alsoNeeds("nano-button-led")).toBeNull();

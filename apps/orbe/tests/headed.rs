@@ -294,6 +294,50 @@ fn dropped(mut stream: &TcpStream, within: Duration) -> bool {
     matches!(stream.read(&mut [0; 64]), Ok(0))
 }
 
+/// The page of a scene in a subfolder of its project loads each model its `scene` message names,
+/// as the page of a scene at the top does.
+#[test]
+fn a_scene_in_a_subfolder_serves_its_parts_models() {
+    let runtime = Runtime::new();
+    let dir = project("open\n");
+    let room = dir.path().join("rooms/kitchen");
+    fs::create_dir_all(&room).unwrap();
+    let scene = fs::read_to_string(dir.path().join("scene.jsonc")).unwrap();
+    let moved = scene.replace("build/button", "../../build/button");
+    assert_ne!(scene, moved);
+    fs::write(room.join("scene.jsonc"), moved).unwrap();
+    fs::write(
+        dir.path().join("orbe.jsonc"),
+        r#"{ "format": 1, "orbe": "1.0.0", "parts": {} }"#,
+    )
+    .unwrap();
+    let page = page();
+    for scene in ["rooms/kitchen/scene.jsonc", "scene.jsonc"] {
+        runtime.orbe(dir.path(), &["open", scene]).ok();
+        let url = url(&runtime, dir.path(), page.path());
+        let (host, _) = split(&url);
+        let mut viewer = Viewer::connect(&url);
+        let message = viewer.until("scene", &mut Vec::new());
+        let models: Vec<&str> = message["parts"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(|part| part["model"].as_str())
+            .collect();
+        assert!(models.len() >= 4, "{models:?}");
+        for model in models {
+            let request = format!("GET {model} HTTP/1.1\r\nHost: {host}\r\n\r\n");
+            assert_eq!(
+                status(&host, &request),
+                "HTTP/1.1 200 OK",
+                "{scene}: {model}"
+            );
+        }
+        viewer.leave();
+        runtime.orbe(dir.path(), &["close"]).ok();
+    }
+}
+
 #[test]
 fn the_server_serves_32_connections_at_once_and_drops_the_rest() {
     let runtime = Runtime::new();
