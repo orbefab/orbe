@@ -28,7 +28,7 @@ Each code has a group. It says who can act on the finding, and so how a test and
 | Group | What it is | In a test |
 | --- | --- | --- |
 | `build_problem` | The scene or the firmware can fix it, such as no supply, a short, a floating input, a protocol error, a miswired link or damage. | Fails the test unless the scene accepts it or the test expects it with `expect warning`. |
-| `margin` | A reading outside the part's guaranteed range and inside its absolute maximum. | Passes. The verdict lists it to check on the bench. |
+| `margin` | A reading outside the part's guaranteed range and inside its absolute maximum, or a module's own supply that only pull-up resistors lift past its maximum. | Passes. The verdict lists it to check on the bench. |
 | `orbe_limit` | Something orbe does not model or support, such as a register, an instruction, a setting or a clock. | Never fails, and the verdict reads not fully checked. A run it ends reads `STOPPED (orbe cannot run this)` and exits 1. Nothing can accept it. |
 | `solver` | The solver could not go on. | Stops the run, and the test fails. |
 | `input` | The netlist is not one this engine runs. | The run never starts. |
@@ -1072,6 +1072,8 @@ A capacitor with `ratings.reverse_voltage` uses the same code on pin `a`. The fl
 An `analog_temp_sensor` checks `vs` over `gnd` using the same code. When `ratings.supply_max` is set, a supply above it (up to `ratings.supply_voltage`, when set) warns, naming the maximum operating supply. When `ratings.supply_voltage` is set, exceeding it warns as a ceiling. A supply below `ratings.supply_min` is [`rating.supply_low`](#ratingsupply_low). A `ds18b20` checks `VDD` over `GND` the same way, as `#<part>.pin.VDD` against `ratings.supply_max`, and checks `VDD` and `DQ` against the window from `ratings.pin_margin` below `GND` to `ratings.supply_voltage` above it. An `hc_sr501` checks `VCC` over `GND` against `ratings.supply_max` the same way, as `#<part>.pin.VCC`. An `ahct125` checks `VCC` over `GND` against `ratings.supply_max` the same way, as `#<part>.pin.VCC`, up to `ratings.supply_voltage`, and so does an `atmega328p`.
 
 A supply between `ratings.supply_max` and a `ratings.supply_voltage` the part also rates is outside the guarantee and damages nothing, so that warning is in the `margin` group, with `"operating_supply": true` in its `data`. Without `ratings.supply_voltage` nothing says where damage starts, and it stays a build problem. A `linear_regulator`'s `ratings.input_max` and `ratings.input_voltage` are the same two limits on `#<part>.pin.in`.
+
+A module's own supply is the output of a regulator inside it, which takes no current back. Pull-up resistors to a higher voltage, such as an Uno's own on a sleeping 3.3 V display, can lift it past its maximum. While nothing else feeds it, the warning is in the `margin` group, with `"pulled_up": true` in its `data`, and so is one on a pin that only that supply feeds. A pull-up is a chip's own or a resistor of 1 kohm or more to a supply. A supply or a pin that drives high on the same line, a smaller resistor and a pin that something else feeds keep it a build problem.
 
 A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its `low` here is that floor.
 

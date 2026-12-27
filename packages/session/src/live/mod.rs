@@ -214,10 +214,12 @@ pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
 /// on the same quantity is a third. An op-amp input's range and its rating are two, and so are a
-/// supply's operating maximum and its absolute one. Each kind of crash of a chip is its own.
+/// supply's operating maximum and its absolute one, and a rail that pull-ups lift and one that
+/// something else then does. Each kind of crash of a chip is its own.
 type Key = (
     &'static str,
     Vec<EngineRef>,
+    bool,
     bool,
     bool,
     bool,
@@ -233,6 +235,7 @@ fn key(d: &EngineDiagnostic) -> Key {
         d.peak(),
         d.input_range(),
         d.operating_supply(),
+        d.pulled_up(),
         d.crash(),
     )
 }

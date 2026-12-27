@@ -429,6 +429,47 @@ pub(crate) fn feeds_past(netlist: &Netlist, input: NetId, output: NetId) -> Opti
     (!inflow.sources.is_empty()).then_some(inflow)
 }
 
+/// What may feed each net of a netlist.
+pub(crate) struct Feeds {
+    /// Each net a source feeds through no more than [`INPUT_OHM`] at a time.
+    pub(crate) supplies: Vec<NetId>,
+    /// Each way from one net to another but a regulator, with whether it is a resistor of at least
+    /// [`PULL_UP_OHM`].
+    pub(crate) steps: Vec<(NetId, NetId, bool)>,
+}
+
+pub(crate) fn feeds(netlist: &Netlist) -> Feeds {
+    let ways = Ways::new(netlist, |_| 0);
+    let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
+    let mut fed: Vec<usize> = ways.sources.iter().map(|&(net, _)| net).collect();
+    let mut next = 0;
+    while let Some(&net) = fed.get(next) {
+        for way in &ways.downstream[net] {
+            if way.ohm <= INPUT_OHM && !ids[way.to].is_ground() && !fed.contains(&way.to) {
+                fed.push(way.to);
+            }
+        }
+        next += 1;
+    }
+    let mut steps = Vec::new();
+    for (net, into) in ways.upstream.iter().enumerate() {
+        for way in into.iter().filter(|way| !ids[way.to].is_ground()) {
+            let pull_up = match &netlist.part(way.part).model {
+                Model::LinearRegulator(_) => continue,
+                Model::Resistor(resistor) => {
+                    resistor.resistance.fixed().is_some() && way.ohm >= PULL_UP_OHM
+                }
+                _ => false,
+            };
+            steps.push((ids[way.to], ids[net], pull_up));
+        }
+    }
+    Feeds {
+        supplies: fed.into_iter().map(|net| ids[net]).collect(),
+        steps,
+    }
+}
+
 /// Gives the nets that a net feeds inside a scene part, by the part's name, itself the first.
 pub(crate) fn fed_inside(netlist: &Netlist) -> impl Fn(&str, NetId) -> Vec<NetId> {
     let tops: BTreeSet<String> = (netlist.parts())

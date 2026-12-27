@@ -498,7 +498,8 @@ impl Diagnostic {
 
     /// The code's group, which says how a test and the build verdict judge it.
     pub fn group(&self) -> Option<orbe_engine::diagnostic::Group> {
-        if self.json["data"]["operating_supply"] == true {
+        let data = &self.json["data"];
+        if data["operating_supply"] == true || data["pulled_up"] == true {
             return Some(orbe_engine::diagnostic::Group::Margin);
         }
         orbe_engine::diagnostic::Group::of_rule(&self.code, self.rule())
@@ -550,7 +551,8 @@ impl Diagnostic {
 
     /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or the kind of a
     /// `chip.crashed`, or `input_range` of an op-amp input past its range, or
-    /// `operating_supply` of a supply over its operating maximum, or nothing.
+    /// `operating_supply` of a supply over its operating maximum, or `pulled_up` of a module's
+    /// supply that only pull-ups lift, or nothing.
     pub fn about(&self) -> &str {
         let data = &self.json["data"];
         let kind = (self.code == "chip.crashed").then(|| data["kind"].as_str());
@@ -559,6 +561,7 @@ impl Diagnostic {
             .or(kind.flatten())
             .or((data["input_range"] == true).then_some("input_range"))
             .or((data["operating_supply"] == true).then_some("operating_supply"))
+            .or((data["pulled_up"] == true).then_some("pulled_up"))
             .unwrap_or_default()
     }
 

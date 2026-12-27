@@ -29,8 +29,9 @@ pub enum Group {
     /// The scene or the firmware can fix it. It fails a test unless the scene accepts it or the
     /// test expects it.
     BuildProblem,
-    /// A reading outside the part's guaranteed range and inside its absolute maximum. It passes,
-    /// and the verdict lists it to check on the bench.
+    /// A reading outside the part's guaranteed range and inside its absolute maximum, or a
+    /// module's own supply that only pull-up resistors lift past its maximum. It passes, and the
+    /// verdict lists it to check on the bench.
     Margin,
     /// Something orbe does not model or support. It never fails a test, and the verdict reads
     /// not fully checked. A run it ends reads `STOPPED (orbe cannot run this)`.
@@ -2966,6 +2967,14 @@ pub enum Diagnostic {
     /// where damage starts, and it stays a build problem. A `linear_regulator`'s `ratings.input_max`
     /// and `ratings.input_voltage` are the same two limits on `#<part>.pin.in`.
     ///
+    /// A module's own supply is the output of a regulator inside it, which takes no current back.
+    /// Pull-up resistors to a higher voltage, such as an Uno's own on a sleeping 3.3 V display, can
+    /// lift it past its maximum. While nothing else feeds it, the warning is in the `margin` group,
+    /// with `"pulled_up": true` in its `data`, and so is one on a pin that only that supply feeds. A
+    /// pull-up is a chip's own or a resistor of 1 kohm or more to a supply. A supply or a pin that
+    /// drives high on the same line, a smaller resistor and a pin that something else feeds keep it
+    /// a build problem.
+    ///
     /// A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its
     /// `low` here is that floor.
     ///
@@ -3451,6 +3460,9 @@ pub enum VoltageLimit {
     Operating,
     /// The top of a supply's operating range, under the absolute maximum the part also rates.
     OperatingSupply,
+    /// An absolute maximum on a module's own supply, or on a pin that follows it, that only
+    /// pull-up resistors lift the pin past.
+    PulledUp,
     /// The top of an op-amp's input range, where the sheet does not define the output.
     InputRange {
         /// The other input, when the output holds while one input is in range. Both are then
@@ -3684,7 +3696,7 @@ impl Diagnostic {
 
     /// The code's group, from [`GROUPS`], or its rule's own.
     pub fn group(&self) -> Group {
-        if self.operating_supply() {
+        if self.operating_supply() || self.pulled_up() {
             return Group::Margin;
         }
         Group::of_rule(self.code(), self.rule()).expect("GROUPS names every engine code")
@@ -3936,7 +3948,8 @@ impl Diagnostic {
                     VoltageLimit::InputRange { with } => with.as_ref(),
                     VoltageLimit::Rated
                     | VoltageLimit::Operating
-                    | VoltageLimit::OperatingSupply => None,
+                    | VoltageLimit::OperatingSupply
+                    | VoltageLimit::PulledUp => None,
                 })
                 .cloned()
                 .collect(),
@@ -4013,6 +4026,13 @@ impl Diagnostic {
     pub fn operating_supply(&self) -> bool {
         matches!(self, Diagnostic::RatingVoltage(excursion)
             if excursion.limit == VoltageLimit::OperatingSupply)
+    }
+
+    /// Whether this is a module's own supply past its maximum, or a pin that follows it, that only
+    /// pull-up resistors lift.
+    pub fn pulled_up(&self) -> bool {
+        matches!(self, Diagnostic::RatingVoltage(excursion)
+            if excursion.limit == VoltageLimit::PulledUp)
     }
 
     /// `(time, code, refs)`. `Results` sorts by this and then by JSON bytes.
@@ -5790,6 +5810,9 @@ impl Diagnostic {
                 if self.operating_supply() {
                     data["operating_supply"] = serde_json::json!(true);
                 }
+                if self.pulled_up() {
+                    data["pulled_up"] = serde_json::json!(true);
+                }
                 data
             }
             Diagnostic::RatingSupplyLow(excursion) => {
@@ -6122,6 +6145,14 @@ fn outside_window(
             ),
             (_, None) => unreachable!("an operating voltage below a floor is rating.supply_low"),
         };
+    }
+    if let (VoltageLimit::PulledUp, Some(high)) = (limit, high) {
+        return format!(
+            "{pin} reaches {} V over the chip's ground, above its {} V rating{}, because pull-up resistors to a higher voltage lift the module's own supply, and turning them off or moving them to that supply avoids it",
+            significant_text(*peak),
+            significant_text(*high),
+            for_time(time, *over_ps)
+        );
     }
     let window = match (low, high) {
         (Some(low), Some(high)) => format!(
