@@ -51,12 +51,12 @@ function gesture(target: Element, points: readonly { readonly x: number; readonl
 }
 
 function renderCard(moves = true) {
-  const calls = { close: 0, swap: 0, drop: [] as [number, number][] };
+  const calls = { close: 0, swap: 0, drop: [] as number[] };
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  const move = { swap: () => void (calls.swap += 1), drop: (x: number, y: number) => void calls.drop.push([x, y]) };
+  const move = { swap: () => void (calls.swap += 1), drop: (x: number) => void calls.drop.push(x) };
   act(() =>
     root.render(
       <Card id="serial" move={moves ? move : undefined} onClose={() => void (calls.close += 1)} title="Serial">
@@ -76,7 +76,7 @@ test("a drag past the threshold moves the card, and a click or a shorter move on
   act(() => void title.dispatchEvent(pointer("pointermove", DRAG_PX, 0)));
   expect(header.closest("section")?.style.transform).toBe(`translate(${DRAG_PX}px, 0px)`);
   act(() => void title.dispatchEvent(pointer("pointerup", DRAG_PX, 0)));
-  expect(calls).toEqual({ close: 0, swap: 0, drop: [[DRAG_PX, 0]] });
+  expect(calls).toEqual({ close: 0, swap: 0, drop: [DRAG_PX] });
   expect(header.closest("section")?.style.transform).toBe("");
 });
 

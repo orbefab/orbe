@@ -30,30 +30,17 @@ import type { NumberNode } from "./current-numbers";
 import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import { CameraRig, createFramingStore } from "./camera-rig";
-import { Card, NetworkBody, PartBody, ProbesBody, SerialBody, useProbeRead, WarningsBody } from "./cards";
-import {
-  type CardId,
-  CARDS,
-  CHIPS,
-  type Desk,
-  type DeskAction,
-  deskReducer,
-  type Rail,
-  railCards,
-  readDesk,
-  type Seen,
-  type Surface,
-  tucked,
-  without,
-} from "./desk";
+import { Card, NetworkBody, PartBody, SerialBody, useProbeRead } from "./cards";
+import { type CardId, CARDS, type Desk, type DeskAction, deskReducer, EMPTY_DESK, readDesk, type Side, type Surface, without } from "./desk";
 import { Bar, ChipRow, MoreMenu, Rule, type ViewProps } from "./desk-view";
 import { Figures } from "./figures";
 import { FULL_BOX, useFull } from "./full";
 import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
 import { type Input, Inputs, inputsOf } from "./inputs";
-import { cardsShown, Overlay, PHONE_PX, ROOMY_PX, type Size } from "./overlay";
-import { Clock, holdsOf, Notices, openWarnings, PANEL, PlayControls, Project } from "./play-bar";
+import { Overlay, PHONE_PX, ROOMY_PX, TIGHT_PX, type Size } from "./overlay";
+import { Clock, holdsOf, Notices, PANEL, PlayControls, Project } from "./play-bar";
+import { ProbeLabel } from "./probe-label";
 import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage, TestedMessage } from "./protocol";
 import {
   type Box,
@@ -81,6 +68,7 @@ import { useCloser, useTurnKeys } from "./turn/hands";
 import { TurnMarker, useCube } from "./turn/marker";
 import { createTurn, type Turn } from "./turn/turn";
 import type { Rect } from "./view-fit";
+import { Warnings } from "./warnings";
 
 class ShowError extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state = { error: null as Error | null };
@@ -99,11 +87,6 @@ class ShowError extends Component<{ children: ReactNode }, { error: Error | null
 
 /** How often the cards read `get` while the session plays, in ms of wall time. */
 const READ_MS = 100;
-/** A phone shows one card, which its title folds, so the stage folds none. */
-
-/** Once one is true it stays true until a new scene, so a row of More never goes. */
-const NOTHING: Seen = { warned: false, diagnosed: false, networked: false };
-
 /** Clamps a box `width` by `height` placed at `x`, `y` inside `bounds` wide and tall. */
 const inside = (x: number, y: number, width: number, height: number, bounds: { width: number; height: number }) => ({
   x: Math.max(4, Math.min(x, bounds.width - width - 4)),
@@ -254,7 +237,7 @@ function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built:
   const get = useThree((state) => state.get);
   const place = () => {
     const { camera, size } = get();
-    const labels: { label: HTMLElement; box: Box }[] = [];
+    const labels: { label: HTMLElement; top: number; box: Box }[] = [];
     probes.forEach((probe, k) => {
       const node = marks.nodes.get(probe.ref);
       const place = places[k];
@@ -274,13 +257,15 @@ function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built:
       node.style.visibility = "visible";
       const label = node.lastElementChild as HTMLElement | null;
       if (label === null) return;
-      const left = x + LABEL_LEFT + label.offsetWidth > size.width - 4 ? -(label.offsetWidth + 6) : LABEL_LEFT;
+      const [width, height] = [label.offsetWidth, label.offsetHeight];
+      const left = x + LABEL_LEFT + width > size.width - 4 ? Math.max(9 - x, -(width + 6)) : LABEL_LEFT;
+      const top = Math.min(LABEL_TOP, size.height - 4 - height - (y - 5));
       label.style.left = `${left}px`;
-      labels.push({ label, box: { x: x - 5 + left, y: y - 5 + LABEL_TOP, width: label.offsetWidth, height: label.offsetHeight } });
+      labels.push({ label, top, box: { x: x - 5 + left, y: y - 5 + top, width, height } });
     });
     const down = unstack(labels.map(({ box }) => box));
-    labels.forEach(({ label }, k) => {
-      label.style.top = `${LABEL_TOP + (down[k] ?? 0)}px`;
+    labels.forEach(({ label, top }, k) => {
+      label.style.top = `${top + (down[k] ?? 0)}px`;
     });
   };
   useFrame(place);
@@ -415,7 +400,7 @@ interface DeskProps {
   frame: { readonly current: FrameMessage | null };
   desk: Desk;
   dispatch: (action: DeskAction) => void;
-  /** The open cards that have room. */
+  /** The open cards. */
   shown: ReadonlySet<CardId>;
   inputs: readonly Input[];
   phone: boolean;
@@ -429,8 +414,8 @@ interface DeskProps {
   touch: boolean;
   marks: ProbeLabels;
   unread: Readonly<Partial<Record<CardId, number>>>;
-  /** What the circuit has given the cards so far. */
-  seen: Seen;
+  /** A board did something on the network. */
+  networked: boolean;
   /** What the last test run says, or null when nothing does. */
   tested: TestedMessage | null;
   /** The part the Last test card points at. */
@@ -446,9 +431,9 @@ interface DeskProps {
   onFree: (free: readonly Rect[] | null) => void;
 }
 
-/** The bar, the cards and the probe markers of a running session. It reads `get` for the Part and
- * Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, shown, inputs, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, tested, pointed, setPointed, waiting, view, flows, turn, toast, onFree }: DeskProps) {
+/** The bar, the cards and the probe markers of a running session. It reads `get` for the Part card and
+ * the probes, so those reads redraw only this layer. */
+function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, shown, inputs, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, networked, tested, pointed, setPointed, waiting, view, flows, turn, toast, onFree }: DeskProps) {
   const cube = useCube();
   const part = desk.selected;
   const partOpen = part !== null && shown.has("part");
@@ -472,11 +457,10 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, sho
   // A new reading can change a label's width, and the board draws nothing for it.
   useLayoutEffect(() => marks.place());
 
-  const cardNodes = useRef(new Map<CardId, HTMLElement>());
+  /** The scene whose warnings a person made small. A new scene's first warning opens the list again. */
+  const [quiet, setQuiet] = useState<SceneMessage | null>(null);
 
   const pin = useCallback((ref: Ref) => setProbes((list) => pinProbe(list, { ref })), [setProbes]);
-  const unpin = useCallback((ref: Ref) => setProbes((list) => list.filter((probe) => probe.ref !== ref)), [setProbes]);
-  const repin = useCallback((from: Ref, to: Ref) => setProbes((list) => repinProbe(list, from, to)), [setProbes]);
   const toggle = (card: CardId, keys = false) => {
     const open = !shown.has(card);
     dispatch({ type: open ? "open" : "close", card });
@@ -493,54 +477,34 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, sho
         return <Inputs inputs={inputs} now={frame} onClose={() => close("inputs")} scene={scene} send={act} source={source} />;
       case "part":
         return <PartBody part={part} pin={pin} pinList={pinList} reads={reads} scene={scene} source={source} />;
-      case "probes":
-        return <ProbesBody probes={probes} probing={probing} reads={reads} repin={repin} scene={scene} setProbing={setProbing} unpin={unpin} />;
       case "serial":
         return <SerialBody source={source} />;
-      case "warnings":
-        return <WarningsBody source={source} />;
       case "network":
         return <NetworkBody source={source} />;
       case "test":
         return tested === null ? null : <TestBody point={setPointed} pointed={pointed} scene={scene} tested={tested} />;
     }
   };
-  const drop = (card: CardId) => (x: number, y: number) => {
-    const rail: Rail = x - stage.getBoundingClientRect().left < size.width / 2 ? "left" : "right";
-    const before = railCards(desk, rail, shown).find((each) => {
-      if (each === card) return false;
-      const at = cardNodes.current.get(each)?.getBoundingClientRect();
-      return at !== undefined && y < at.top + at.height / 2;
-    });
-    dispatch({ type: "move", card, rail, before: before ?? null });
-  };
-  const card = (id: CardId) => (
-    <Card
-      id={id}
-      key={id}
-      move={phone || id === "inputs" ? undefined : { swap: () => dispatch({ type: "swap", card: id }), drop: drop(id) }}
-      nodeRef={(node) => {
-        if (node === null) cardNodes.current.delete(id);
-        else cardNodes.current.set(id, node);
-      }}
-      onClose={() => close(id)}
-      title={id === "part" && part !== null ? part : CARDS[id].title}
-    >
-      {body(id)}
-    </Card>
-  );
-  // The inputs stand on the bar, and what a phone has beside them on the inputs.
-  const over = [...shown].filter((id) => phone || id === "inputs").sort((a, b) => Number(a === "inputs") - Number(b === "inputs"));
+  const move = (side: Side) => dispatch({ type: "side", side });
+  const card = (id: CardId | undefined) =>
+    id === undefined ? null : (
+      <Card
+        id={id}
+        key={id}
+        move={phone || id === "inputs" ? undefined : { swap: () => move(desk.side === "left" ? "right" : "left"), drop: (x) => move(x - stage.getBoundingClientRect().left < size.width / 2 ? "left" : "right") }}
+        onClose={() => close(id)}
+        title={id === "part" && part !== null ? part : CARDS[id].title}
+      >
+        {body(id)}
+      </Card>
+    );
   const hide = desk.sceneOnly;
   const own = surface === "cli";
   const roomy = size.width >= ROOMY_PX;
   return (
     <>
       {probes.map(({ ref }, k) => {
-        const reading = reads.got.get(ref);
-        const value = probeValue(reading);
-        const colour = PROBE_COLOURS[k % PROBE_COLOURS.length];
-        const offer = pinsToOffer(scene, ref, reading).length > 0;
+        const colour = PROBE_COLOURS[k % PROBE_COLOURS.length] as string;
         return (
           <div
             className="pointer-events-none absolute left-0 top-0 z-[5] font-orbe"
@@ -553,20 +517,15 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, sho
             style={{ visibility: "hidden" }}
           >
             <span className="block h-2.5 w-2.5 rounded-full border-2 border-black/40" style={{ background: colour }} />
-            <span
-              className="absolute left-3.5 top-[-4px] whitespace-nowrap rounded-full bg-orbe-panel px-2.5 text-xs font-semibold leading-6 text-orbe-fg"
-              data-testid="probe-label"
-              style={{ boxShadow: `inset 0 0 0 1.5px ${colour}` }}
-            >
-              {ref}{" "}
-              {offer ? (
-                <span className="text-orbe-muted">pick a pin</span>
-              ) : (
-                <span className={reading !== undefined && value === null ? "text-orbe-warn" : ""}>
-                  <Figures>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</Figures>
-                </span>
-              )}
-            </span>
+            <ProbeLabel
+              colour={colour}
+              place={() => marks.place()}
+              probe={ref}
+              reads={reads}
+              repin={(to) => setProbes((list) => repinProbe(list, ref, to))}
+              scene={scene}
+              unpin={() => setProbes((list) => list.filter((probe) => probe.ref !== ref))}
+            />
           </div>
         );
       })}
@@ -577,40 +536,41 @@ function DeskLayer({ stage, scene, source, send, act, frame, desk, dispatch, sho
               <>
                 <PlayControls clock={own && !phone} send={send} source={source} />
                 {roomy ? <Rule /> : null}
-                <ChipRow cards={CHIPS[surface].filter((card) => card !== "inputs" || inputs.length > 0)} shown={shown} toggle={toggle} unread={unread} />
+                <ChipRow cards={inputs.length > 0 ? ["inputs", "serial"] : ["serial"]} probing={probing} setProbing={setProbing} shown={shown} tight={size.width < TIGHT_PX} toggle={toggle} unread={unread} />
               </>
             )}
-            <MoreMenu cards={hide ? [] : tucked(desk, surface, seen)} live probing={probing} setProbing={setProbing} shown={shown} size={size} toggle={toggle} touch={touch} unread={unread} view={view} />
+            <MoreMenu cards={!hide && (networked || shown.has("network")) ? ["network"] : []} live shown={shown} size={size} toggle={toggle} touch={touch} unread={unread} view={view} />
           </Bar>
         }
         head={
           <>
-            {own && !hide ? (
-              <div className="flex max-w-full items-center gap-3">
-                {/* A name that leaves the word no room has its line to itself. */}
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-                  <Project name={scene.project} />
-                  {tested === null ? null : <TestedWord onPress={() => toggle("test")} open={shown.has("test")} tested={tested} />}
-                </div>
-                {phone ? <Clock source={source} /> : null}
-              </div>
-            ) : null}
-            <Notices
-              onlyFault={hide}
-              onWarning={() => dispatch({ type: "open", card: "warnings" })}
-              source={source}
-              waiting={waiting}
-            />
+            {hide ? null : (
+              <Warnings height={size.height} setSmall={(small) => setQuiet(small ? scene : null)} small={quiet === scene} source={source}>
+                {own ? (
+                  <div className="flex min-w-0 items-center gap-3">
+                    {/* A name that leaves the word no room has its line to itself. */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+                      <Project name={scene.project} />
+                      {tested === null ? null : <TestedWord onPress={() => toggle("test")} open={shown.has("test")} tested={tested} />}
+                    </div>
+                    {phone ? <Clock source={source} /> : null}
+                  </div>
+                ) : null}
+              </Warnings>
+            )}
+            <Notices onlyFault={hide} source={source} waiting={waiting} />
             {flows === null || hide ? null : <CurrentNote end={() => view.setCurrent(false)} flows={flows} phone={phone} />}
-            {probing ? <ProbingNote end={() => setProbing(false)} touch={touch} /> : null}
+            {probing && probes.length === 0 ? <ProbingNote end={() => setProbing(false)} touch={touch} /> : null}
           </>
         }
-        arranged={[desk, probes, probing, view.current, cube]}
+        arranged={[desk, quiet, view.current, cube]}
+        card={hide ? null : card(desk.open.find((id) => id !== "inputs"))}
+        inputs={hide || !shown.has("inputs") ? null : card("inputs")}
         onFree={onFree}
         phone={phone}
-        rails={hide || phone ? null : { left: railCards(desk, "left", shown).map(card), right: railCards(desk, "right", shown).map(card) }}
+        side={desk.side}
+        stream={shown.has("serial") || shown.has("network")}
         size={size}
-        stack={hide ? [] : over.map(card)}
         toast={toast}
         turn={turn}
       />
@@ -687,7 +647,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
   const [free, setFree] = useState<readonly Rect[] | null>(null);
 
   const deskKey = `orbe-viewer-desk-${surface}`;
-  const [kept, dispatch] = useReducer(deskReducer, surface, (from: Surface) => readDesk(stored.get(`orbe-viewer-desk-${from}`), from));
+  const [kept, dispatch] = useReducer(deskReducer, EMPTY_DESK, () => readDesk(stored.get(deskKey)));
   useEffect(() => stored.set(deskKey, JSON.stringify(kept)), [kept, deskKey]);
   const [tested, setTested] = useState<TestedMessage | null>(null);
   const inputs = useMemo(() => (scene === null ? [] : inputsOf(scene)), [scene]);
@@ -697,7 +657,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
   }, [inputs, kept, tested]);
   const deskNow = useRef(desk);
   deskNow.current = desk;
-  const shown = useMemo(() => cardsShown(desk, size), [desk, size]);
+  const shown = useMemo(() => new Set(desk.open), [desk]);
   const shownNow = useRef(shown);
   shownNow.current = shown;
   const probesKey = `orbe-viewer-probes-${surface}`;
@@ -715,7 +675,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
   const [touch, setTouch] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
   const [preview, setPreview] = useState<Pick | null>(null);
   const [unread, setUnread] = useState<Partial<Record<CardId, number>>>({});
-  const [gave, setGave] = useState<Seen>(NOTHING);
+  const [networked, setNetworked] = useState(false);
   const [warned, setWarned] = useState<Ref | null>(null);
   const warnedMark = useRef<HTMLDivElement>(null);
   const [pointed, setPointed] = useState<Ref | null>(null);
@@ -824,7 +784,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           screens.current = [];
           setSendErrors([]);
           setUnread({});
-          setGave(NOTHING);
+          setNetworked(false);
           setWarned(null);
           setPointed(null);
           // The next one follows, unless the session sends none, as a Block's does.
@@ -839,30 +799,18 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           for (const [channel, image] of (message.screens ?? []).entries()) {
             if (image !== null) screens.current[channel] = image;
           }
-          const before = frame.current;
           frame.current = message;
           if (message.currents !== undefined) flowsNow.current?.take(message.currents, performance.now());
           landed.current?.();
           setLive(true);
           setWarned(message.warning?.ref ?? null);
           const printed = (message.serial ?? []).filter((port) => port.text !== "");
-          if (printed.length > 0) dispatch({ type: "printed" });
           // What arrived while its card was out of sight.
           const lines = printed.reduce((sum, port) => sum + (port.replace === true ? 0 : Math.max(1, port.text.split("\n").length - 1)), 0);
           const sent = message.network !== undefined && message.network.replace !== true ? message.network.lines.length : 0;
-          setGave((was) => {
-            const now: Seen = {
-              warned: was.warned || openWarnings(message) > 0,
-              diagnosed: was.diagnosed || message.diagnostics > 0,
-              networked: was.networked || (message.network?.lines.length ?? 0) > 0,
-            };
-            return (Object.keys(now) as (keyof Seen)[]).every((each) => now[each] === was[each]) ? was : now;
-          });
-          // The first frame counts every warning from before the page opened.
-          const fresh = Math.max(0, openWarnings(message) - openWarnings(before));
+          if ((message.network?.lines.length ?? 0) > 0) setNetworked(true);
           const missed: Partial<Record<CardId, number>> = {};
           if (lines > 0 && !shownNow.current.has("serial")) missed.serial = lines;
-          if (fresh > 0 && !shownNow.current.has("warnings")) missed.warnings = fresh;
           if (sent > 0 && !shownNow.current.has("network")) missed.network = sent;
           if (Object.keys(missed).length > 0) {
             setUnread((now) => {
@@ -921,14 +869,12 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
         return;
       }
       setProbes((list) => pinProbe(list, { ref: pick.ref, at: pick.at }));
-      dispatch({ type: "open", card: "probes" });
     },
     [probing, setProbes],
   );
   const pinPreview = () => {
     if (preview === null) return;
     setProbes((list) => pinProbe(list, { ref: preview.ref, at: preview.at }));
-    dispatch({ type: "open", card: "probes" });
     setPreview(null);
   };
   useEffect(() => {
@@ -1130,7 +1076,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           size={size}
           act={act}
           frame={frame}
-          seen={gave}
+          networked={networked}
           pointed={pointed}
           setPointed={setPointed}
           stage={box}
@@ -1149,7 +1095,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
         <Overlay
           bar={
             <Bar>
-              <MoreMenu live={false} probing={probing} size={size} setProbing={setProbing} touch={touch} view={view} />
+              <MoreMenu live={false} size={size} touch={touch} view={view} />
             </Bar>
           }
           onFree={setFree}

@@ -25,27 +25,35 @@ export const Rule = () => <span aria-hidden="true" className="h-6 w-px shrink-0 
 
 const TOOL = "grid size-9 shrink-0 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-expanded:bg-orbe-field aria-expanded:text-orbe-fg";
 
-const CHIP = "relative flex min-h-9 items-center rounded-full px-3 text-sm font-semibold text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg max-[374px]:px-2";
+const CHIP = "relative flex min-h-9 items-center rounded-full text-sm font-semibold text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg";
 /** A count sits on its button's corner, so the bar keeps its shape as it grows. */
 const CORNER = "pointer-events-none absolute -right-1.5 -top-2";
 
-/** One chip per card of `cards`, pressed while its card shows, with what arrived while it did not. A press
- * opens the card or closes it. */
-export function ChipRow({ cards, shown, toggle, unread }: {
+/** The buttons of the bar's panels, each pressed while its panel shows, with what arrived while it did
+ * not, and the one that turns the probe on and off. */
+export function ChipRow({ tight = false, cards, shown, toggle, unread, probing, setProbing }: {
+  /** The view is narrow, so the buttons stand closer to keep the bar one row. */
+  tight?: boolean;
   cards: readonly CardId[];
   shown: ReadonlySet<CardId>;
   /** `keys` is true for a press by the keyboard. */
   toggle: (card: CardId, keys: boolean) => void;
   unread: Readonly<Partial<Record<CardId, number>>>;
+  probing: boolean;
+  setProbing: (on: boolean) => void;
 }) {
+  const chip = `${CHIP} ${tight ? "px-1.5" : "px-3"}`;
   return (
     <div aria-label="Panels" className="flex shrink-0 gap-0.5" data-testid="chips" role="group">
       {cards.map((card) => (
-        <button aria-pressed={shown.has(card)} className={CHIP} data-testid={`chip-${card}`} key={card} onClick={(event) => toggle(card, event.detail === 0)} type="button">
+        <button aria-pressed={shown.has(card)} className={chip} data-testid={`chip-${card}`} key={card} onClick={(event) => toggle(card, event.detail === 0)} type="button">
           {CARDS[card].title}
           <span className={CORNER}>{shown.has(card) ? null : <Badge count={unread[card] ?? 0} />}</span>
         </button>
       ))}
+      <button aria-pressed={probing} className={chip} data-testid="probe" onClick={() => setProbing(!probing)} title="Read a pin or a part (P)" type="button">
+        Probes
+      </button>
     </div>
   );
 }
@@ -91,12 +99,10 @@ export function MoreMenu({
   toggle = () => {},
   unread = {},
   touch,
-  probing,
-  setProbing,
   size,
 }: {
   view: ViewProps;
-  /** A running session, which a probe and the cards need. */
+  /** A running session, which the current and the cards need. */
   live: boolean;
   /** The cards that open and close from here. */
   cards?: readonly CardId[];
@@ -105,8 +111,6 @@ export function MoreMenu({
   unread?: Readonly<Partial<Record<CardId, number>>>;
   /** The last pointer was a finger, so no row names a key. */
   touch: boolean;
-  probing: boolean;
-  setProbing: (on: boolean) => void;
   /** The view's size, which the menu stays inside. */
   size: Size;
 }) {
@@ -148,7 +152,7 @@ export function MoreMenu({
       {full === null ? null : <FullButton className={TOOL} full={full} />}
       <button aria-expanded={open} aria-label="More" className={`${TOOL} relative`} data-testid="more" onClick={() => setOpen((was) => !was)} ref={button} title="More" type="button">
         <Ellipsis aria-hidden="true" className="size-5" />
-        <span className={CORNER}>{open ? null : <Badge count={waits} warn={(unread.warnings ?? 0) > 0} />}</span>
+        <span className={CORNER}>{open ? null : <Badge count={waits} />}</span>
       </button>
       {open ? (
         <div
@@ -159,9 +163,8 @@ export function MoreMenu({
           style={menuPlace(size)}
         >
           {cards.map((card) => (
-            <Row act={then(() => toggle(card))} badge={<Badge count={unread[card] ?? 0} warn={card === "warnings"} />} key={card} label={CARDS[card].title} on={shown.has(card)} testid={`chip-${card}`} />
+            <Row act={then(() => toggle(card))} badge={<Badge count={unread[card] ?? 0} />} key={card} label={CARDS[card].title} on={shown.has(card)} testid={`chip-${card}`} />
           ))}
-          {live ? <Row act={then(() => setProbing(!probing))} hint={key("P")} label="Probe a pin" on={probing} testid="probe" /> : null}
           {live ? <Row act={then(() => setCurrent(!current))} hint={key("C")} label="Show the current" on={current} testid="current" /> : null}
           <Row act={then(() => showCube(!cube))} label="View cube" on={cube} testid="view-cube" />
           {printed ? <Row act={then(() => setSeeThrough(!seeThrough))} label="See through the case" on={seeThrough} testid="see-through" /> : null}

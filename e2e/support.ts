@@ -323,7 +323,7 @@ export function twoFrames(page: Page): Promise<unknown> {
 /** Opens a card from its chip, or from its row in More, unless it shows already. */
 export async function openCard(page: Page, card: string): Promise<void> {
   const more = page.getByTestId("more");
-  if (card === "warnings" || card === "network") await more.click();
+  if (card === "network") await more.click();
   const chip = page.locator(`[data-testid="chip-${card}"]`);
   await chip.waitFor({ timeout: 30_000 });
   if ((await chip.getAttribute("aria-pressed")) !== "true") await chip.click();

@@ -4,7 +4,7 @@
 
 import { Slider, SliderControl, SliderIndicator, SliderThumb, SliderTrack } from "@ui-sdk/react/slider";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
-import { ChevronDown, Minus, MoveHorizontal, MoveVertical, Plus, RotateCcw } from "lucide-react";
+import { ChevronDown, Hand, Minus, MoveHorizontal, MoveVertical, Plus, RotateCcw } from "lucide-react";
 import { type MouseEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { SET_MS } from "./dial";
 import { Figures } from "./figures";
@@ -237,19 +237,27 @@ function keyText(ref: Ref, keys: readonly Ref[]): string {
   return { star: "*", hash: "#" }[own] ?? (keys.every((key) => key.length > shared && key.length <= shared + 4) ? own.toUpperCase() : ref.slice(ref.lastIndexOf(".") + 1));
 }
 
-/** Buttons to hold, each by its own finger. One that is down shows it, whoever pressed it. */
+/** Buttons to hold, each by its own finger, which share the line evenly. One that is down shows it,
+ * whoever pressed it. */
 function Keys({ name, keys, down, send }: { name: string; keys: readonly Ref[]; down: (key: Ref) => boolean; send: Send }) {
   return (
-    <span className={`col-span-3 min-h-9 items-center gap-1.5 py-0.5 pointer-coarse:min-h-11 ${keys.length > 6 ? "grid grid-cols-4" : "flex flex-wrap"}`}>
+    <span className={`col-span-3 mr-2.5 grid min-h-9 items-center gap-1.5 py-0.5 pointer-coarse:min-h-11 ${keys.length > 6 ? "grid-cols-4" : "auto-cols-fr grid-flow-col"}`}>
       {keys.map((ref) => (
         <HoldButton
-          className={`${ROUND} ${down(ref) ? "bg-orbe-accent text-black" : UP}`}
+          className={`grid h-9 min-w-0 place-items-center rounded-full px-2 font-semibold enabled:hover:brightness-110 ${down(ref) ? "bg-orbe-accent text-black" : UP}`}
           key={ref}
-          label={`Press ${keys.length > 1 ? ref.slice(1) : name}`}
+          label={keys.length > 1 ? `Press ${ref.slice(1)}` : `Hold to press ${name}`}
           scope={ref}
           target={{ press: () => void send({ cmd: "press", ref }), release: () => void send({ cmd: "release", ref }) }}
         >
-          {keys.length > 1 ? keyText(ref, keys) : "Press"}
+          {keys.length > 1 ? (
+            <span className="max-w-full truncate">{keyText(ref, keys)}</span>
+          ) : (
+            <span className="flex items-center gap-2">
+              <Hand aria-hidden="true" className="size-4 shrink-0" />
+              Hold to press
+            </span>
+          )}
         </HoldButton>
       ))}
     </span>
@@ -338,8 +346,8 @@ export function Inputs({ scene, inputs, source, now, send, onClose }: { scene: S
       ) : null}
       <span className="col-span-4 h-px" ref={end} />
       {more ? (
-        <span aria-hidden="true" className="pointer-events-none sticky bottom-0 col-span-4 -ml-3.5 -mr-1 -mt-11 grid h-11 place-items-end justify-center bg-linear-to-t from-orbe-panel from-35% to-transparent pb-0.5" data-testid="inputs-more">
-          <ChevronDown className="size-5" />
+        <span aria-hidden="true" className="pointer-events-none sticky bottom-0 col-span-4 -ml-3.5 -mr-1 -mt-7 grid h-7 place-items-end justify-center bg-linear-to-t from-orbe-panel from-35% to-transparent" data-testid="inputs-more">
+          <ChevronDown className="size-4" />
         </span>
       ) : null}
     </div>

@@ -22,7 +22,7 @@ function useNow(ms: number): void {
 export function CurrentNote({ flows, phone, end }: { flows: Flows; phone: boolean; end: () => void }) {
   return (
     <>
-      <div className={`${PANEL} flex w-fit max-w-full items-center gap-2 rounded-orbe-bar py-1 pl-3.5 pr-1.5 text-sm ${phone ? "[[data-testid=newest-warning]~&]:hidden" : ""}`} data-testid="current-note">
+      <div className={`${PANEL} flex w-fit max-w-full items-center gap-2 rounded-orbe-bar py-1 pl-3.5 pr-1.5 text-sm ${phone ? "[[data-testid=warnings]~&]:hidden" : ""}`} data-testid="current-note">
         <span className="min-w-0">Arrows show the current. Bigger and faster is more.</span>
         <button aria-label="Hide the current" className="grid size-8 shrink-0 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg" data-testid="current-end" onClick={end} title="Hide the current" type="button">
           <X aria-hidden="true" className="size-4" />

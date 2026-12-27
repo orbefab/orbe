@@ -3,8 +3,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, expect, test, vi } from "vitest";
-import { holdsOf, Notices, openWarnings, PlayControls, Project } from "./play-bar";
+import { afterEach, expect, test } from "vitest";
+import { holdsOf, Notices, PlayControls, Project } from "./play-bar";
 import type { BuiltInstance, Command, FrameMessage, SceneMessage, ToViewer } from "./protocol";
 import type { SessionSource } from "./session";
 
@@ -33,7 +33,6 @@ interface Props {
 
 function shown(first: FrameMessage, { clock = false, waiting = null, onlyFault = false }: Partial<Props> = {}) {
   const sent: Command[] = [];
-  const onWarning = vi.fn();
   const listeners = new Set<(message: ToViewer) => void>();
   const source: SessionSource = {
     subscribe(listener) {
@@ -51,44 +50,25 @@ function shown(first: FrameMessage, { clock = false, waiting = null, onlyFault =
   act(() =>
     root.render(
       <>
-        <Notices onlyFault={onlyFault} onWarning={onWarning} source={source} waiting={waiting} />
+        <Notices onlyFault={onlyFault} source={source} waiting={waiting} />
         <PlayControls clock={clock} send={(command) => void sent.push(command)} source={source} />
       </>,
     ),
   );
   const next = (message: FrameMessage) => act(() => listeners.forEach((listener) => listener(message)));
-  return { at: (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`), sent, onWarning, next };
+  return { at: (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`), sent, next };
 }
-
-const burning = { count: 2, message: "led1.i averages 54 mA, over its 30 mA rating", ref: "@led1.i" } as const;
-
-test("the newest warning shows with how many more there are, and a click on it opens them", () => {
-  const { at, onWarning } = shown(frame({ diagnostics: 3, warning: burning }));
-  const line = at("newest-warning");
-  expect(line?.textContent).toContain(burning.message);
-  expect(at("more-warnings")?.textContent).toBe("+1");
-  act(() => line?.click());
-  expect(onWarning).toHaveBeenCalledOnce();
-});
-
-test("the count takes every warning nothing accepted, and the fault, from before the page opened", () => {
-  expect(openWarnings(null)).toBe(0);
-  expect(openWarnings(frame({ diagnostics: 5 }))).toBe(0);
-  expect(openWarnings(frame({ diagnostics: 5, warning: burning }))).toBe(2);
-  expect(openWarnings(frame({ diagnostics: 6, warning: burning, state: "faulted", fault: "error[x] y" }))).toBe(3);
-});
 
 test("a stopped run shows the fault with its hint", () => {
   const fault = "error[solver.convergence] Newton did not converge\n  hint: run `get`";
   expect(shown(frame({ state: "faulted", fault })).at("fault")?.textContent).toBe(fault);
 });
 
-test("with only the circuit showing, a fault still shows, and no warning or paused press does", () => {
-  const { at, next } = shown(frame({ diagnostics: 3, warning: burning }), { waiting: 0, onlyFault: true });
-  for (const note of ["newest-warning", "paused-press", "fault"]) expect(at(note), note).toBeNull();
-  next(frame({ diagnostics: 4, warning: burning, state: "faulted", fault: "error[x] y" }));
+test("with only the circuit showing, a fault still shows, and no paused press does", () => {
+  const { at, next } = shown(frame({}), { waiting: 0, onlyFault: true });
+  for (const note of ["paused-press", "fault"]) expect(at(note), note).toBeNull();
+  next(frame({ state: "faulted", fault: "error[x] y" }));
   expect(at("fault")?.textContent).toBe("error[x] y");
-  expect(at("newest-warning")).toBeNull();
 });
 
 test("a press while paused says what to press, and the note goes once time runs", () => {

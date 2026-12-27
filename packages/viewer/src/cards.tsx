@@ -5,9 +5,9 @@ import { ArrowLeftRight, Crosshair, X } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type CardId, CARDS } from "./desk";
 import { Figures } from "./figures";
-import { type Traced, useGets, useLatest, useScenes } from "./hooks";
+import { type Traced, useGets, useLatest } from "./hooks";
 import type { Ref, SceneMessage } from "./protocol";
-import { findPins, fmt, frameReadings, gotField, PART_FIELDS, PIN_ROWS, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, rangeText } from "./readings";
+import { fmt, frameReadings, gotField, PART_FIELDS, PIN_ROWS, rangeText } from "./readings";
 import { instanceAt } from "./refs";
 import { applyNetwork, EMPTY_NETWORK, lineTime, NETWORK_TRIMMED, type NetworkView } from "./network";
 import { PANEL } from "./play-bar";
@@ -15,10 +15,10 @@ import { applyPorts, EMPTY_VIEWS, serialShown, type SerialView, type SerialViews
 import type { SessionSource } from "./session";
 
 /** A count of what arrived while its card was out of sight. */
-export function Badge({ count, warn = false }: { count: number; warn?: boolean }) {
+export function Badge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <span className={`rounded-full px-1.5 text-xs font-bold leading-normal text-black ${warn ? "bg-orbe-warn" : "bg-orbe-accent"}`} data-testid="badge">
+    <span className="rounded-full bg-orbe-accent px-1.5 text-xs font-bold leading-normal text-black" data-testid="badge">
       {count > 99 ? "99+" : count}
     </span>
   );
@@ -28,14 +28,13 @@ export function Badge({ count, warn = false }: { count: number; warn?: boolean }
 export const DRAG_PX = 6;
 
 /** Every panel: one row with its name and the × that closes it, and a body that scrolls. With `move`, a
- * drag on the row past {@link DRAG_PX} moves the card, which snaps to a rail when dropped, and a button
- * takes it to the other rail. */
-export function Card({ id, title, move, onClose, nodeRef, children }: {
+ * drag on the row past {@link DRAG_PX} moves the card, which goes to the side it is dropped on, and a
+ * button takes it to the other side. */
+export function Card({ id, title, move, onClose, children }: {
   id: CardId;
   title: ReactNode;
-  move?: { readonly swap: () => void; readonly drop: (x: number, y: number) => void } | undefined;
+  move?: { readonly swap: () => void; readonly drop: (x: number) => void } | undefined;
   onClose: () => void;
-  nodeRef?: (node: HTMLElement | null) => void;
   children: ReactNode;
 }) {
   const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
@@ -51,7 +50,6 @@ export function Card({ id, title, move, onClose, nodeRef, children }: {
       aria-label={`${name} card`}
       className={`${PANEL} group/card flex min-h-0 shrink flex-col overflow-hidden rounded-orbe-card transition-[translate,opacity] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none ${offset === null ? "" : "relative z-20 opacity-90"}`}
       data-card={id}
-      ref={nodeRef}
       style={{ transform: offset === null ? undefined : `translate(${offset.x}px, ${offset.y}px)` }}
     >
       <header
@@ -72,7 +70,7 @@ export function Card({ id, title, move, onClose, nodeRef, children }: {
         onPointerUp={(event) => {
           if (drag.current?.id !== event.pointerId) return;
           end();
-          if (offset !== null) move?.drop(event.clientX, event.clientY);
+          if (offset !== null) move?.drop(event.clientX);
         }}
       >
         <h2 className="m-0 min-w-0 flex-1 truncate text-sm font-semibold">{title}</h2>
@@ -86,7 +84,7 @@ export function Card({ id, title, move, onClose, nodeRef, children }: {
         </button>
       </header>
       {/* A stream keeps one height whatever text has come, so new lines never move the board. */}
-      <div className={`min-h-0 touch-pan-y overflow-auto overscroll-contain ${CARDS[id].stream ? "flex-[0_1_10rem]" : "flex-1"}`}>{children}</div>
+      <div className={`min-h-0 touch-pan-y overflow-auto overscroll-contain ${CARDS[id].stream ? "flex-[0_1_10rem] max-sm:flex-[0_1_7rem]" : "flex-1"}`}>{children}</div>
     </section>
   );
 }
@@ -147,10 +145,10 @@ function TracedValue({
 const FIELD_COLOURS: Readonly<Record<string, string>> = { v: "var(--color-orbe-warn)", i: "var(--color-orbe-probe)", p: "#c77dff" };
 
 /** How a part's voltage and current are signed, for their labels' tips. */
-const SIGN_NOTE = "From the part's higher pin to its lower one, so a part that takes power reads a positive current. `orbe get` prints the engine's sign, from the first pin to the second.";
+const SIGN_NOTE = "From the part's higher pin to its lower one, so a part that takes power reads a positive current.";
 
 /** A field that narrows a long pin list, with how many pins it holds back. */
-function PinFilter({ total, filter, setFilter, more, shown, label }: { total: number; filter: string; setFilter: (text: string) => void; more: number; shown: number; label: string }) {
+export function PinFilter({ total, filter, setFilter, more, shown, label }: { total: number; filter: string; setFilter: (text: string) => void; more: number; shown: number; label: string }) {
   return (
     <div className="flex flex-col gap-0.5">
       <input
@@ -214,7 +212,7 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
       ) : null}
       {own !== undefined && fields.length === 0 && pinList.total === 0 ? (
         <p className="m-0 rounded-orbe bg-orbe-field/60 px-3 py-2 text-xs text-orbe-muted" data-testid="part-missing">
-          <span className="text-orbe-warn">missing</span> voltage, current and power: {own.ok ? "`orbe get` reads none for this part" : own.message}
+          <span className="text-orbe-warn">missing</span> voltage, current and power: {own.ok ? "this part has none to read" : own.message}
         </p>
       ) : null}
       {fromFrame.length === 0 ? null : (
@@ -259,120 +257,6 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
           })}
         </ul>
       )}
-    </div>
-  );
-}
-
-/** Each pinned probe's colour, its value from `get`, a trace of the values read while it ran,
- * its low to high, and a × that unpins it. A probe on a part with no single reading, such as a
- * trimmer, offers the part's pins, and one of them takes the probe's place. */
-export function ProbesBody({
-  scene,
-  probes,
-  reads,
-  unpin,
-  repin,
-  probing,
-  setProbing,
-}: {
-  scene: SceneMessage;
-  probes: readonly Probe[];
-  reads: Traced;
-  unpin: (ref: Ref) => void;
-  repin: (from: Ref, to: Ref) => void;
-  probing: boolean;
-  setProbing: (on: boolean) => void;
-}) {
-  const { got, trace } = reads;
-  const arm = (
-    <button
-      aria-pressed={probing}
-      className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-semibold ${probing ? "bg-orbe-probe/15 text-orbe-probe" : "bg-orbe-field text-orbe-fg hover:bg-orbe-lift"}`}
-      onClick={() => setProbing(!probing)}
-      type="button"
-    >
-      <Crosshair aria-hidden="true" className="size-4" />
-      {probing ? "Probing (P)" : "Probe (P)"}
-    </button>
-  );
-  if (probes.length === 0) {
-    return (
-      <div className="flex flex-col items-start gap-3 px-3.5 pb-3.5 text-sm leading-snug">
-        <span className="text-orbe-muted">No probes yet. Turn on the probe, then click or tap a pin, a breadboard hole or a part. A pin reads its voltage and a part its current, both from `orbe get`.</span>
-        {arm}
-      </div>
-    );
-  }
-  return (
-    <ul aria-label="Pinned probes" className="m-0 flex list-none flex-col gap-1.5 px-2 pb-2">
-      {probes.map(({ ref }, k) => {
-        const colour = PROBE_COLOURS[k % PROBE_COLOURS.length] ?? "var(--color-orbe-probe)";
-        const reading = got.get(ref);
-        const value = probeValue(reading);
-        const field = value?.field ?? "v";
-        const line = trace(ref, field);
-        const offer = pinsToOffer(scene, ref, reading);
-        return (
-          <li className="flex flex-col gap-0.5 rounded-orbe bg-orbe-field/60 px-3 py-2" data-probe={ref} key={ref} title={reading !== undefined && !reading.ok ? reading.message : undefined}>
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: colour }} />
-              <span className="min-w-0 flex-1 truncate text-xs text-orbe-muted">{ref}</span>
-              {offer.length > 0 ? (
-                <span className="text-sm text-orbe-muted" data-testid="probe-value">
-                  pick a pin
-                </span>
-              ) : (
-                <span className={`text-base ${reading !== undefined && value === null ? "text-orbe-warn" : "text-orbe-fg"}`} data-testid="probe-value">
-                  <Figures>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</Figures>
-                </span>
-              )}
-              <button aria-label={`Unpin ${ref}`} className="grid h-6 w-6 place-items-center rounded-full text-orbe-muted hover:bg-orbe-lift hover:text-orbe-fg" onClick={() => unpin(ref)} type="button">
-                <X aria-hidden="true" className="size-4" />
-              </button>
-            </div>
-            {offer.length > 0 ? (
-              <PinOffer pins={offer} refName={ref} repin={repin} />
-            ) : (
-              <div className="flex items-center gap-2 pl-4.5">
-                <div className="min-w-0 flex-1">
-                  <Trace colour={colour} height={22} values={line} />
-                </div>
-                <span className="shrink-0 whitespace-nowrap text-xs text-orbe-muted">{rangeText(line, value?.unit ?? "V")}</span>
-              </div>
-            )}
-          </li>
-        );
-      })}
-      <li className="flex items-center justify-between gap-2 px-1 pt-0.5 text-xs text-orbe-muted">
-        <span>`orbe get` about every 100 ms of wall time</span>
-        {arm}
-      </li>
-    </ul>
-  );
-}
-
-/** A probe's offer of its part's pins, one of which takes its place. A part with more than
- * {@link PIN_ROWS} pins offers those a filter finds. */
-function PinOffer({ refName, pins, repin }: { refName: Ref; pins: readonly string[]; repin: (from: Ref, to: Ref) => void }) {
-  const [filter, setFilter] = useState("");
-  const { shown, more } = findPins(pins, filter);
-  return (
-    <div className="flex flex-col gap-1 pl-4.5 text-xs">
-      <span className="text-orbe-muted">no single reading, so probe a pin:</span>
-      {pins.length > PIN_ROWS ? <PinFilter filter={filter} label={`Filter ${refName}'s pins`} more={more} setFilter={setFilter} shown={shown.length} total={pins.length} /> : null}
-      <div aria-label={`Pins of ${refName}`} className="flex flex-wrap items-center gap-1" role="group">
-        {shown.map((name) => (
-          <button
-            aria-label={`Probe ${refName}.${name}`}
-            className="rounded-full border border-orbe-probe/50 px-2.5 py-0.5 text-orbe-probe hover:bg-orbe-probe/15"
-            key={name}
-            onClick={() => repin(refName, `${refName}.${name}` as Ref)}
-            type="button"
-          >
-            {name}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }
@@ -454,43 +338,6 @@ export function NetworkBody({ source }: { source: SessionSource }) {
         </>
       )}
     </div>
-  );
-}
-
-interface Diagnostic {
-  readonly severity?: string;
-  readonly code?: string;
-  readonly message?: string;
-}
-
-/** The session's diagnostics, as `orbe get` lists them, read again when the count changes
- * or a new scene opens. */
-export function WarningsBody({ source }: { source: SessionSource }) {
-  const frame = useLatest(source);
-  const count = frame?.diagnostics ?? 0;
-  const scenes = useScenes(source);
-  const [list, setList] = useState<readonly Diagnostic[] | null>(null);
-  useEffect(() => {
-    let current = true;
-    void source.send({ cmd: "snapshot" }).then(
-      (reply) => current && setList(reply.ok ? (((reply.data as { diagnostics?: unknown[] } | undefined)?.diagnostics ?? []) as Diagnostic[]) : []),
-      () => current && setList([]),
-    );
-    return () => {
-      current = false;
-    };
-  }, [count, scenes, source]);
-  if (list === null) return <p className="m-0 px-3.5 pb-3.5 text-sm leading-snug text-orbe-muted">Reading `orbe get`…</p>;
-  if (list.length === 0) return <p className="m-0 px-3.5 pb-3.5 text-sm leading-snug text-orbe-muted">No warnings. A rating exceeded or a pin shorted lists here.</p>;
-  return (
-    <ul className="m-0 flex list-none flex-col gap-1.5 px-2 pb-2 text-sm leading-snug" data-testid="warnings">
-      {list.map((d, k) => (
-        <li className="rounded-orbe bg-orbe-warn/12 px-3 py-2" key={k}>
-          {d.message ?? ""}
-          <div className="mt-0.5 font-orbe-mono text-xs text-orbe-warn">{`${d.severity ?? "warning"}[${d.code ?? "?"}]`}</div>
-        </li>
-      ))}
-    </ul>
   );
 }
 

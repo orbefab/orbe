@@ -522,7 +522,7 @@ test.describe("live session", () => {
     await shot(page, "headed-render-compare-dial");
   });
 
-  test("on a phone, a page opened after a warning shows it under Play, marks the part and counts it, and a press while paused says to press Play", async ({ browser }) => {
+  test("on a phone, a page opened after a warning lists it at the top, marks the part and keeps a small count once closed, and a press while paused says to press Play", async ({ browser }) => {
     const text = readFileSync(join(REPO, SCENE), "utf8")
       .replace('"led1": {', '"r9": { "type": "resistor-axial", "resistance": "47" }, "led9": { "type": "led-5mm" }, "led1": {')
       .replace('"wires": [', '"wires": [["r9.a", "nano.5V"], ["r9.b", "led9.anode"], ["led9.cathode", "nano.GND"],');
@@ -541,9 +541,8 @@ test.describe("live session", () => {
       await late.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@led9") !== undefined, null, { timeout: 30_000 });
       await expect(late.getByTestId("state")).toHaveText("paused", { timeout: 30_000 });
       await expect(late.getByTestId("project")).toHaveText("headed-burning");
-      await expect(late.getByTestId("newest-warning")).toContainText("led9.");
-      await expect(late.getByTestId("newest-warning")).toBeInViewport({ ratio: 1 });
-      await expect(late.locator('[data-testid="more"] [data-testid="badge"]')).toHaveText("2");
+      await expect(late.getByTestId("warning")).toHaveText([/led9 averages 5\d.* mA, over its 30 mA rating$/, /led9 averages .* W, over its 0.075 W rating$/]);
+      await expect(late.getByTestId("warnings")).toBeInViewport({ ratio: 1 });
       await expect(late.getByTestId("more")).toBeInViewport({ ratio: 1 });
       // The mark stands around the LED it names, wherever the camera draws it.
       const mark = late.getByTestId("warned-part");
@@ -567,8 +566,12 @@ test.describe("live session", () => {
       await late.getByTestId("play").click();
       await expect(late.getByTestId("paused-press")).toHaveCount(0);
       await late.getByTestId("chip-inputs").click();
-      await late.getByTestId("newest-warning").click();
-      await expect(late.getByTestId("warnings")).toContainText("led9.");
+      await late.getByRole("button", { name: "Close Warnings" }).click();
+      await expect(late.getByTestId("warnings")).toHaveCount(0);
+      await expect(late.getByTestId("warnings-mark")).toContainText("2");
+      await late.getByTestId("warnings-mark").click();
+      await late.getByTestId("warning").first().click();
+      await expect(late.getByTestId("warning").first()).toContainText("time constant");
       expect(orbe("pause").ok).toBe(true);
     } finally {
       await context.close();

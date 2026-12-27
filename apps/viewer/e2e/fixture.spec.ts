@@ -1088,14 +1088,9 @@ test.describe("viewer page", () => {
     }
   });
 
-  test("a live resize from 1440 to 700 px with every card open and the cube on lands where a fresh load at 700 px does, and no width flips the cards back and forth", async ({ browser, host }) => {
+  test("a live resize from 1440 to 700 px with Inputs, Serial and the cube on keeps both cards, covers no board and lands where a fresh load does", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const left = ["serial", "warnings", "network"];
-    const right = ["part", "probes"];
-    await context.addInitScript(
-      (desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk),
-      JSON.stringify({ cards: Object.fromEntries([...left, ...right].map((card) => [card, "open"])), raised: [...left, ...right], selected: "@nano" }),
-    );
+    await startCards(context, ["inputs", "serial"]);
     await context.addCookies([{ name: "orbe-viewer-cube", value: "on", url: host.base }]);
     const page = await context.newPage();
     try {
@@ -1105,22 +1100,14 @@ test.describe("viewer page", () => {
       await expect(page.getByTestId("turn-cube")).toBeVisible();
       await viewSettled(page);
       expect((await boardCover(page)).share).toBeLessThan(0.02);
-      // The window narrows a step at a time, as a drag on its edge does, across where one rail
-      // hides, at 815 px and below.
-      const widths = [1000, 816, 815, 700];
-      const states: Record<number, string[]> = {};
-      for (const width of widths) {
-        await page.setViewportSize({ width, height: Math.round(900 - ((1440 - width) * 132) / 740) });
-        states[width] = await steadyCards(page);
+      // The window narrows a step at a time, as a drag on its edge does, to a phone's width and back.
+      for (const width of [1100, 1000, 700, 600, 599, 600, 700]) {
+        await page.setViewportSize({ width, height: 768 });
+        expect(await steadyCards(page), `${width} px`).toEqual(["inputs", "serial"]);
+        const [inputs, serial] = await Promise.all(["inputs", "serial"].map((card) => page.locator(`[data-card=${card}]`).boundingBox()));
+        if (inputs === null || serial === null) throw new Error("a card has no box");
+        expect(serial.x + serial.width <= inputs.x || serial.y + serial.height <= inputs.y, `${width} px: ${JSON.stringify({ inputs, serial })}`).toBe(true);
       }
-      // At 816 px the board has room between the rails. From 815 px the left rail, opened longest
-      // ago, hides whole, and its button in the bar reads not pressed.
-      expect(states[816]).toEqual([...left, ...right].sort());
-      expect(states[815]).toEqual(right);
-      expect(states[700]).toEqual(right);
-      await expect(page.getByTestId("chip-serial")).toHaveAttribute("aria-pressed", "false");
-      await expect(page.getByTestId("chip-probes")).toHaveAttribute("aria-pressed", "true");
-      await page.setViewportSize({ width: 700, height: 768 });
       await viewSettled(page);
       const live = await boardCover(page);
       await shot(page, "narrow-700-live-resize");
@@ -1130,20 +1117,10 @@ test.describe("viewer page", () => {
       await waitState(page, "paused");
       await viewSettled(page);
       const fresh = await boardCover(page);
-      expect(await steadyCards(page)).toEqual(states[700]);
       console.log(`board covered after a live resize to 700 x 768: ${(live.share * 100).toFixed(2)} %, ${live.width.toFixed(0)} px wide; after a fresh load: ${(fresh.share * 100).toFixed(2)} %, ${fresh.width.toFixed(0)} px wide`);
       expect(live.share).toBeLessThan(0.02);
       expect(live.width).toBeGreaterThan(200);
       expect(Math.abs(live.width - fresh.width)).toBeLessThan(fresh.width * 0.1);
-      // Across where a phone shows one card, and back, each width settles one way.
-      for (const width of [600, 599, 600, 700]) {
-        await page.setViewportSize({ width, height: 768 });
-        states[width] = await steadyCards(page);
-      }
-      expect(states[599]).toEqual(["probes"]);
-      expect(states[700]).toEqual(right);
-      await viewSettled(page);
-      expect((await boardCover(page)).share).toBeLessThan(0.02);
     } finally {
       await context.close();
     }
@@ -1179,7 +1156,7 @@ test.describe("viewer page", () => {
       await page.keyboard.press("h");
       await expect(page.getByTestId("play")).toHaveCount(0);
       await expect(fault).toBeInViewport({ ratio: 1 });
-      await expect(page.getByTestId("newest-warning")).toHaveCount(0);
+      await expect(page.getByTestId("warnings")).toHaveCount(0);
       await expect(page.locator("[data-testid^=chip-]")).toHaveCount(0);
       await shot(page, "fault-only-the-circuit");
     } finally {
@@ -1189,12 +1166,7 @@ test.describe("viewer page", () => {
 
   test("F pressed as an orbit drag ends swings back to the whole build and holds it there, so a later resize frames it afresh", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const left = ["serial", "warnings", "network"];
-    const right = ["part", "probes"];
-    await context.addInitScript(
-      (desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk),
-      JSON.stringify({ cards: Object.fromEntries([...left, ...right].map((card) => [card, "open"])), raised: [...left, ...right], selected: "@nano" }),
-    );
+    await startCards(context, ["inputs", "serial"]);
     const page = await context.newPage();
     const poseNow = () =>
       page.evaluate(() => {
@@ -1457,16 +1429,15 @@ test.describe("viewer page", () => {
     }
   });
 
-  test("on a phone, the probe's note says tap, covers no control or card, and Done ends it", async ({ browser, host }) => {
+  test("on a phone, the probe's note says tap and covers no control or card, and a probe's label takes its place, opens and goes", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-    // Probes raised last, so a phone shows it as its one card.
-    await startCards(context, ["inputs", "probes"]);
+    await startCards(context, ["inputs", "serial"]);
     const page = await context.newPage();
     try {
       await page.goto(`${host.base}/`);
       await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
       await waitState(page, "paused");
-      await page.getByRole("button", { name: "Probe (P)" }).tap();
+      await page.getByTestId("probe").tap();
       const note = page.getByTestId("probing");
       await expect(note).toContainText("Tap a pin, a hole or a part");
       await expect(note).not.toContainText("Esc");
@@ -1484,6 +1455,26 @@ test.describe("viewer page", () => {
       await shot(page, "probing-note");
       await page.getByTestId("probing-end").tap();
       await expect(note).toHaveCount(0);
+
+      await page.getByTestId("probe").tap();
+      await viewSettled(page);
+      const view = () => page.evaluate(() => JSON.stringify(window.orbeViewer.get().camera.view));
+      const before = await view();
+      const at = await pointOn(page, "@btn1", "stem");
+      await page.touchscreen.tap(at.x, at.y);
+      await page.getByTestId("probe-pin").tap();
+      await expect(note).toHaveCount(0);
+      const label = page.getByTestId("probe-label");
+      await expect(label).toContainText("@btn1");
+      await label.locator("[aria-expanded]").tap();
+      await expect(page.getByTestId("probe-trace")).toBeVisible();
+      await label.locator("[aria-expanded]").tap();
+      await expect(page.getByTestId("probe-trace")).toHaveCount(0);
+      // Nothing moved: the board stands where it stood, and both cards are up.
+      expect(await view()).toBe(before);
+      expect(await steadyCards(page)).toEqual(["inputs", "serial"]);
+      await page.getByRole("button", { name: "Unpin @btn1" }).tap();
+      await expect(label).toHaveCount(0);
     } finally {
       await context.close();
     }

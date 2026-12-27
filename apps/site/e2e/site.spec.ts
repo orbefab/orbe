@@ -2245,7 +2245,7 @@ test("a Block's page has Inputs only when its scene has something to change, and
   await expect.poll(mark).toBe(true);
   const bar = await page.getByTestId("bar").boundingBox();
   await openInputs(page);
-  await expect(page.getByTestId("input")).toHaveText(["ButtonPress"]);
+  await expect(page.getByTestId("input")).toHaveText(["ButtonHold to press"]);
   expect(await page.getByTestId("bar").boundingBox()).toEqual(bar);
   // The page has no clock and no speed.
   for (const id of ["clock", "speed"]) await expect(page.getByTestId(id), id).toHaveCount(0);

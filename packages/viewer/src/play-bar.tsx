@@ -14,9 +14,6 @@ export const PANEL = "pointer-events-auto bg-orbe-panel font-orbe text-orbe-fg s
 /** A note over the view. */
 const NOTE = `${PANEL} max-w-full rounded-orbe-bar px-3.5 py-2 text-sm`;
 
-/** How many warnings nothing accepted a frame has, with the fault as one more. */
-export const openWarnings = (frame: FrameMessage | null): number => (frame?.warning?.count ?? 0) + (frame?.fault === undefined ? 0 : 1);
-
 /** How far apart, in mm, two buttons of one row may stand. */
 const ROW_MM = 6;
 
@@ -126,19 +123,16 @@ export function PlayControls({
   );
 }
 
-/** What a press while paused waits for, the newest warning, and the fault once the session
- * faulted. With only the circuit showing, the fault alone stays, so a run that stopped says why. */
+/** What a press while paused waits for, and the fault once the session faulted. With only the circuit showing, the fault alone stays, so a run that stopped says why. */
 export function Notices({
   source,
   waiting,
   onlyFault,
-  onWarning,
 }: {
   source: SessionSource;
   /** The session's time, in ps, when a part was last pressed while paused, or null. */
   waiting: number | null;
   onlyFault: boolean;
-  onWarning: () => void;
 }) {
   const now = useFrameNow(source);
   if (now === null) return null;
@@ -149,17 +143,6 @@ export function Notices({
           Paused. Press Play first.
         </div>
       ) : null}
-      {onlyFault || now.warning === undefined ? null : (
-        <button className={`${NOTE} flex items-start gap-2 text-left hover:bg-orbe-field`} data-testid="newest-warning" onClick={onWarning} title={now.warning.message} type="button">
-          <span aria-hidden="true" className="mt-px grid size-[1.125rem] shrink-0 place-items-center rounded-full bg-orbe-warn text-xs font-bold leading-none text-black">
-            !
-          </span>
-          <span className="line-clamp-2 min-w-0 break-words">
-            <Figures>{now.warning.message}</Figures>
-          </span>
-          {now.warning.count > 1 ? <span className="shrink-0 font-semibold text-orbe-warn" data-testid="more-warnings">{`+${now.warning.count - 1}`}</span> : null}
-        </button>
-      )}
       {now.fault === undefined ? null : (
         <pre className={`${NOTE} m-0 whitespace-pre-wrap font-orbe-mono text-orbe-bad`} data-testid="fault">
           {now.fault}
