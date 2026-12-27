@@ -1,42 +1,56 @@
-// The studio stage: a room light, a key light with a shadow map, and a floor grid that fades
-// into the page colour so the floor has no edge.
+// The stage: the light of a background, the shade where things touch, and the floor.
 
-import { useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
+  BackSide,
+  CanvasTexture,
   Color,
   type DirectionalLight,
-  PCFShadowMap,
+  Mesh,
+  MeshLambertMaterial,
   MeshStandardMaterial,
+  type Object3D,
+  PCFShadowMap,
   PMREMGenerator,
-  ShaderMaterial,
+  RGFormat,
   type Texture,
+  Vector3,
+  Vector4,
   type WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import type { Background, Print } from "./backgrounds";
 import { type Box, union } from "./camera-frame";
-import type { StageTheme } from "./stage-theme";
+import type { DrawnScene } from "./draw";
+import { SHADE_LAYER, Shade, shaded } from "./shade";
 
-const MAT_CELL_MM = 10;
-const KEY_LIGHT = 1.9;
-// The approved studio lite strengths. Metal is 0.42 and plastic is 0.18. A highlight can pass
-// luminance 1 from some angles. Bloom does not use that: it reads only the LED glow meshes.
-const METAL_ROOM = 0.42;
-const PLASTIC_ROOM = 0.18;
-// The opaque grid sits 0.5 mm under the lowest mesh. A shadow plane 0.01 mm above that grid
-// z-fights, and a large board's shadow breaks into stripes. This clearance stays under the parts.
-const SHADOW_CLEAR_MM = 0.3;
+/** The floor lies this far under the lowest mesh, so the two never share a depth. */
+const FLOOR_MM = 0.5;
+/** Where the lamp stands from the build. */
+const LAMP = [-0.8, 1, -0.1] as const;
+const METAL_ROOM = 0.6;
 
-/** True when `background` is a dark colour. Three stores the hex in linear space. */
-function isDark(background: string): boolean {
-  const color = new Color(background);
-  return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b < 0.18;
+const chips = new WeakMap<WebGLRenderer, boolean>();
+
+/** Whether a graphics card draws the page, by the name the browser gives its renderer. Without one
+ * the edges stay jagged and the shadow is drawn smaller. */
+export function hasCard(gl: WebGLRenderer): boolean {
+  let card = chips.get(gl);
+  if (card === undefined) {
+    const context = gl.getContext();
+    const info = context.getExtension("WEBGL_debug_renderer_info");
+    const name = String(context.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? context.RENDERER));
+    card = !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+    chips.set(gl, card);
+  }
+  return card;
 }
 
 const rooms = new WeakMap<WebGLRenderer, Texture>();
 
-/** The room image, made once per renderer. */
-export function roomTexture(gl: WebGLRenderer): Texture {
+/** The room metal mirrors, made once per renderer. */
+function roomTexture(gl: WebGLRenderer): Texture {
   let texture = rooms.get(gl);
   if (texture === undefined) {
     const pmrem = new PMREMGenerator(gl);
@@ -49,191 +63,275 @@ export function roomTexture(gl: WebGLRenderer): Texture {
   return texture;
 }
 
-/** Each finish carries the room map itself. Three uses `scene.environmentIntensity` while
- * `envMap` is null, so a plastic and a metal would otherwise share one strength. Metalness
- * is the GLB's. */
-export function applyRoom(material: MeshStandardMaterial, texture: Texture): void {
-  material.envMap = texture;
-  material.envMapIntensity = material.metalness >= 0.5 ? METAL_ROOM : PLASTIC_ROOM;
-  material.needsUpdate = true;
+/** Lets each mesh under `root` cast and take shadow and shade, and gives metal its room. A
+ * material's metal and roughness are the GLB's. */
+export function dress(root: Object3D, gl: WebGLRenderer, shade: Shade): void {
+  root.traverse((object) => {
+    if (!(object instanceof Mesh)) return;
+    object.castShadow = true;
+    object.receiveShadow = true;
+    for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+      if (!(material instanceof MeshStandardMaterial)) continue;
+      // What a person sees through shades nothing under it.
+      if (!material.transparent) object.layers.enable(SHADE_LAYER);
+      // A pin or a shell is open. The back faces cast, so the shadow keeps the part's shape.
+      material.shadowSide = BackSide;
+      if (material.metalness >= 0.5) {
+        material.envMap = roomTexture(gl);
+        material.envMapIntensity = METAL_ROOM;
+        // Seen from the top, metal mirrors a wall of the room and not the lamp on its ceiling.
+        material.envMapRotation.set(0.7, 0, 0);
+      }
+      shaded(material, shade);
+    }
+  });
 }
 
-/** The room image lights every standard material. A finish's metal and roughness come from the GLB. */
-export function StageRoom() {
+/** The background's light, and the shadow and the shade under it. The shade is drawn once, and the
+ * shadow again when a joint of `built` moved. */
+export function StageLights({ built, on, shade }: { built: Pick<DrawnScene, "boxes" | "slides" | "turns">; on: Background; shade: Shade }) {
   const gl = useThree((state) => state.gl);
   const scene = useThree((state) => state.scene);
-  useLayoutEffect(() => {
-    const previous = scene.environment;
-    const intensity = scene.environmentIntensity;
-    scene.environment = roomTexture(gl);
-    // A material that never got its own map takes the plastic share.
-    scene.environmentIntensity = PLASTIC_ROOM;
-    return () => {
-      scene.environment = previous;
-      scene.environmentIntensity = intensity;
-    };
-  }, [gl, scene]);
-  return null;
-}
-
-function ShadowMap() {
-  const gl = useThree((state) => state.gl);
-  useLayoutEffect(() => {
-    gl.shadowMap.enabled = true;
-    gl.shadowMap.type = PCFShadowMap;
-    gl.shadowMap.needsUpdate = true;
-    return () => {
-      gl.shadowMap.enabled = false;
-    };
-  }, [gl]);
-  return null;
-}
-
-/** A key light whose shadow covers the whole scene. */
-function ShadowKey({ boxes }: { boxes: readonly Box[] }) {
   const light = useRef<DirectionalLight>(null);
-  const box = useMemo(() => union(boxes), [boxes]);
+  const stands = useRef("");
+  const px = hasCard(gl) ? 2048 : 1024;
   useLayoutEffect(() => {
     const lamp = light.current;
     if (lamp === null) return;
-    const centre: [number, number, number] = [
-      (box.min[0] + box.max[0]) / 2,
-      box.min[1],
-      (box.min[2] + box.max[2]) / 2,
-    ];
-    const reach = Math.max(box.max[0] - box.min[0], box.max[2] - box.min[2], 60) * 0.75;
-    const direction = [-0.64, 1, 0.08] as const;
-    const length = Math.hypot(direction[0], direction[1], direction[2]);
-    const distance = reach * 3;
-    lamp.position.set(
-      centre[0] + (direction[0] / length) * distance,
-      centre[1] + (direction[1] / length) * distance,
-      centre[2] + (direction[2] / length) * distance,
-    );
-    lamp.target.position.set(centre[0], centre[1], centre[2]);
+    gl.shadowMap.enabled = true;
+    gl.shadowMap.type = PCFShadowMap;
+    gl.shadowMap.autoUpdate = false;
+    const box = union(built.boxes);
+    const half = Math.max(Math.hypot(box.max[0] - box.min[0], box.max[2] - box.min[2]) / 2 + 6, 30);
+    lamp.target.position.set((box.min[0] + box.max[0]) / 2, box.min[1], (box.min[2] + box.max[2]) / 2);
     lamp.target.updateMatrixWorld();
-    const camera = lamp.shadow.camera;
-    camera.left = -reach;
-    camera.right = reach;
-    camera.top = reach;
-    camera.bottom = -reach;
-    camera.near = distance * 0.2;
-    camera.far = distance * 2;
-    camera.updateProjectionMatrix();
-    lamp.shadow.mapSize.set(2048, 2048);
-    lamp.shadow.radius = 4;
-    lamp.shadow.bias = -0.0004;
-    lamp.shadow.normalBias = 0.02;
-    lamp.shadow.needsUpdate = true;
-  }, [box]);
-  return <directionalLight castShadow intensity={KEY_LIGHT} ref={light} />;
-}
-
-/** Hemisphere fill, a shadow-mapped key from the front left, and a softer fill from the other side. */
-export function StageLights({ boxes, background }: { boxes: readonly Box[]; background: string }) {
-  const dark = isDark(background);
+    lamp.position.set(...LAMP).setLength(half * 3).add(lamp.target.position);
+    const { shadow } = lamp;
+    Object.assign(shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: half * 0.6, far: half * 6 });
+    shadow.camera.updateProjectionMatrix();
+    // The blur is a length on the floor, so a small board and a large one cast the same soft edge.
+    shadow.radius = Math.min((0.45 * px) / half, 9);
+    shadow.bias = -0.0006;
+    shadow.normalBias = 0.05;
+    shade.cover(box, box.min[1] - FLOOR_MM);
+    const again = () => {
+      stands.current = "";
+    };
+    again();
+    gl.domElement.addEventListener("webglcontextrestored", again);
+    return () => gl.domElement.removeEventListener("webglcontextrestored", again);
+  }, [built, gl, px, shade]);
+  // After the frame's pose, and before the composer draws it.
+  useFrame(() => {
+    const now = JSON.stringify([built.slides.map(({ node }) => node.position), built.turns.map(({ node }) => node.quaternion.toArray())]);
+    if (now === stands.current) return;
+    if (stands.current === "") {
+      // What moves casts its shadow and no shade, or it would leave its shade behind.
+      for (const { node } of [...built.slides, ...built.turns]) node.traverse(({ layers }) => layers.disable(SHADE_LAYER));
+      shade.draw(gl, scene);
+    }
+    stands.current = now;
+    gl.shadowMap.needsUpdate = true;
+  }, 0.5);
+  const [above, below, strength] = on.room;
   return (
     <>
-      <ShadowMap />
-      <hemisphereLight args={["#f2f5fa", dark ? "#1c1d20" : "#9a9ca3", 0.55]} />
-      <ShadowKey boxes={boxes} />
-      <directionalLight intensity={0.55} position={[70, 50, -10]} />
+      <hemisphereLight color={above} groundColor={below} intensity={strength} />
+      <directionalLight castShadow intensity={on.lamp} ref={light} shadow-mapSize={[px, px]} />
     </>
   );
 }
 
-const GRID_VERTEX = `
-  varying vec3 vWorld;
-  void main() {
-    vec4 world = modelMatrix * vec4(position, 1.0);
-    vWorld = world.xyz;
-    gl_Position = projectionMatrix * viewMatrix * world;
-  }`;
+/** How wide orbe's ring is on every background. */
+const RING_MM = 10;
 
-// An unlit floor with an anti-aliased grid in world mm. It fades into the background, so it has no
-// edge, and it never moirés at a grazing angle as a repeated texture does.
-const GRID_FRAGMENT = `
-  uniform vec3 fill;
-  uniform vec3 line;
-  uniform vec3 major;
-  uniform vec3 background;
-  uniform vec2 centre;
-  uniform vec2 radius;
-  uniform float cell;
-  varying vec3 vWorld;
-  float gridLine(vec2 p, float width) {
-    vec2 g = abs(fract(p - 0.5) - 0.5) / (fwidth(p) * width);
-    return 1.0 - min(min(g.x, g.y), 1.0);
+const FLOOR = {
+  pars: `
+uniform vec3 uBack; uniform vec3 uMat; uniform vec3 uLine; uniform vec3 uInk; uniform vec3 uFar; uniform vec4 uSheet; uniform vec4 uField; uniform vec4 uCell; uniform vec4 uWide; uniform vec4 uRing; uniform vec3 uEdge; uniform sampler2D uPrint;
+float line(vec2 p, float cell, float wide) {
+  vec2 g = abs(fract(p / cell - 0.5) - 0.5) * cell; vec2 px = fwidth(p);
+  vec2 on = (1.0 - smoothstep(vec2(wide * 0.5), vec2(wide * 0.5) + px, g)) * clamp(wide / px, 0.0, 1.0);
+  return max(on.x, on.y);
+}
+float slab(vec2 p, vec4 box, float corner) { vec2 q = abs(p - box.xy) - box.zw + corner; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner; }
+float wood(vec2 p) {
+  p.y += 2.2 * sin(p.x * 0.021 + p.y * 0.05); float sum = 0.0;
+  for (float k = 1.0; k < 7.0; k++) sum += sin(p.y * k * k * 0.13 + 1.7 * sin(p.x * 0.013 * k + k) + k * 2.4) / (1.0 + 0.4 * k);
+  return sum;
+}
+// How strong the lines are at p from their zero. A mat's end at its field, whose edge is at off.
+float lines(vec2 p, float off, float edge, float px) {
+  float bold = uCell.x * uCell.y; vec2 q = uCell.w > 1.5 ? vec2(length(p)) : p;
+  float thin = line(q, uCell.x, uWide.x) * uWide.y; float thick = line(q, bold, uWide.z) * uWide.w;
+  if (uCell.w > 0.5 && uCell.w < 1.5) {
+    vec2 dot_ = (fract(p / uCell.x - 0.5) - 0.5) * uCell.x; vec2 arm = abs(fract(p / bold - 0.5) - 0.5) * bold;
+    thin = (1.0 - smoothstep(uWide.x * 0.5, uWide.x * 0.5 + px, length(dot_))) * clamp(uWide.x / px, 0.0, 1.0) * uWide.y;
+    thick *= step(max(arm.x, arm.y), 2.0) * step(5.0, min(p.x, -p.y));
   }
-  void main() {
-    vec2 p = vWorld.xz / cell;
-    float minor = gridLine(p, 1.0);
-    float big = gridLine(p / 5.0, 1.4);
-    vec3 colour = mix(fill, line, minor);
-    colour = mix(colour, major, big);
-    float d = length((vWorld.xz - centre) / radius);
-    colour = mix(colour, background, smoothstep(0.45, 1.0, d));
-    gl_FragColor = vec4(colour, 1.0);
-    #include <colorspace_fragment>
-  }`;
+  float end = uCell.w > 1.5 ? max(edge, max(p.x, -p.y)) : off - 3.0 * uCell.w;
+  return max(thin, thick) * mix(1.0, 1.0 - smoothstep(0.0, px, end), uCell.z);
+}`,
+  colour: `
+vec2 at = vShadeAt.xz; float px = max(fwidth(at.x), fwidth(at.y)); float edge = slab(at, uSheet, uEdge.x); float off = slab(at, uField, 0.0);
+float mat_ = uCell.z * (1.0 - smoothstep(-px, px, edge));
+if (uFar.z > 0.0 && mat_ < 1.0) diffuseColor.rgb *= 1.0 + uFar.z * 0.13 * wood(at);
+diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.5 * uCell.z * smoothstep(6.0, 0.0, edge)), uMat, mat_);
+if (uCell.x > 0.0 && (uCell.z < 1.0 || edge < px)) diffuseColor.rgb = mix(diffuseColor.rgb, uLine, lines(at - uRing.zw, off, edge, px) * smoothstep(${RING_MM * 0.57}, ${RING_MM * 0.57} + px, length(at - uRing.xy)));
+if (uEdge.y > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, uLine, uEdge.z * (1.0 - smoothstep(uEdge.y * 0.5, uEdge.y * 0.5 + px, abs(off))));
+if (edge < 0.0) { vec2 print = texture2D(uPrint, (at - uSheet.xy) / (2.0 * uSheet.zw) + 0.5).rg; diffuseColor.rgb = mix(mix(diffuseColor.rgb, uInk, print.r), vec3(${new Color("#e85d04").toArray()}), print.g); }`,
+  // It ends in the colour behind it, so the floor has no edge.
+  last: "float away = length(at - uSheet.xy) / uFar.x; outgoingLight = mix(uBack, outgoingLight, exp(-uFar.y * away * away));",
+};
 
-const MAJOR_LIGHT = new Color("#000000");
-const MAJOR_DARK = new Color("#ffffff");
+/** A rectangle on the floor: its middle, and half its size, in mm. */
+type Slab = readonly [x: number, z: number, wide: number, deep: number];
 
-/** The fading floor grid, and the plane that receives the shadow map. */
-export function StageFloor({ boxes, colours }: { boxes: readonly Box[]; colours: StageTheme }) {
+const CLEAR_MM = 20;
+
+/** Where things lie under a build that fills `box`: the sheet that a mat covers, the field of the
+ * lines, and the middle of orbe's ring. The field is a whole number of cm and starts as far from the
+ * build as the clear strip is wide, so the edges of the build lie on lines. */
+export function under({ min, max }: Box, { rim: [side, front, back], ring: [left, up] }: Pick<Print, "rim" | "ring">): { sheet: Slab; field: Slab; ring: readonly [x: number, z: number] } {
+  const half = (axis: 0 | 2) => Math.ceil((max[axis] - min[axis] + 2 * CLEAR_MM) / 10) * 5;
+  const [wide, deep] = [half(0), half(2)];
+  const [x, z] = [min[0] - CLEAR_MM + wide, max[2] + CLEAR_MM - deep];
+  return { sheet: [x, z + (front - back) / 2, wide + side, deep + (front + back) / 2], field: [x, z, wide, deep], ring: [x + wide - left, z - deep - up] };
+}
+
+/** Draws a print on `canvas`, which covers the sheet: the ink in red and the orange dot in green. */
+function draw(canvas: HTMLCanvasElement, { ticks, numbers, angles }: Print, { sheet, field, ring }: ReturnType<typeof under>): void {
+  const scale = Math.min(12, 4096 / Math.max(sheet[2], sheet[3]));
+  Object.assign(canvas, { width: sheet[2] * 2 * scale, height: sheet[3] * 2 * scale });
+  const pen = canvas.getContext("2d");
+  if (pen === null) return;
+  const [left, right, back, front] = [field[0] - field[2], field[0] + field[2], field[1] - field[3], field[1] + field[3]];
+  pen.setTransform(scale, 0, 0, scale, (sheet[2] - sheet[0]) * scale, (sheet[3] - sheet[1]) * scale);
+  Object.assign(pen, { strokeStyle: "#f00", fillStyle: "#f00", textAlign: "center" });
+  const stroke = (wide: number, strength: number, path: () => void) => {
+    Object.assign(pen, { lineWidth: wide, globalAlpha: strength });
+    pen.beginPath();
+    path();
+    pen.stroke();
+    pen.globalAlpha = 1;
+  };
+  const write = (n: number, high: number, x: number, z: number) => {
+    // A digit of the page's face is 0.703 of its size high.
+    pen.font = `400 ${high / 0.703}px "Schibsted Grotesk", sans-serif`;
+    pen.fillText(String(n), x, z + high / 2);
+  };
+  const [wide, deep] = [right - left, front - back];
+  // A side's length, and the point `n` mm along it and `off` mm out.
+  type Side = readonly [long: number, point: (n: number, off: number) => [number, number]];
+  const sides: readonly Side[] =
+    numbers?.from === "ring"
+      ? [[wide, (n, off) => [right - n, back - off]], [deep, (n, off) => [right + off, back + n]]]
+      : [[wide, (n, off) => [left + n, front + off]], [deep, (n, off) => [left - off, front - n]]];
+  for (const [long, point] of sides) {
+    if (ticks !== undefined)
+      stroke(0.17, ticks, () => {
+        for (let n = 0; n <= long; n += 1) {
+          pen.moveTo(...point(n, 0));
+          pen.lineTo(...point(n, n % 10 === 0 ? 2.6 : n % 5 === 0 ? 1.9 : 1.2));
+        }
+      });
+    if (numbers === undefined) continue;
+    const { high, every = 1, from } = numbers;
+    for (let n = from === "ring" ? every : 0; n * 10 <= long; n += every) write(n, high, ...point(n * 10, (ticks === undefined ? 1.6 : 3.4) + high * 0.6));
+  }
+  if (angles !== undefined) {
+    const [radius, strength] = angles;
+    const way = (turn: number, far: number): [number, number] => [left + Math.cos((turn * Math.PI) / 180) * far, back + Math.sin((turn * Math.PI) / 180) * far];
+    stroke(0.16, strength, () => {
+      pen.arc(left, back, radius, 0, Math.PI / 2);
+      for (let turn = 1; turn < 90; turn += 1) {
+        pen.moveTo(...way(turn, turn % 15 === 0 ? 10 : radius - (turn % 5 === 0 ? 2.2 : 1.2)));
+        pen.lineTo(...way(turn, radius));
+      }
+    });
+    pen.globalAlpha = strength;
+    for (let turn = 15; turn < 90; turn += 15) write(turn, 2, ...way(turn, radius + 3.6));
+  }
+  // In the ring's own drawing it is 232 wide.
+  const unit = RING_MM / 232;
+  stroke(32 * unit, 1, () => pen.arc(...ring, 100 * unit, 0, 2 * Math.PI));
+  pen.fillStyle = "#0f0";
+  pen.beginPath();
+  pen.arc(ring[0] + 61.6 * unit, ring[1] - 78.8 * unit, 32 * unit, 0, 2 * Math.PI);
+  pen.fill();
+}
+
+/** The floor in one plane. Its values are uniforms, so another background compiles nothing. */
+export function StageFloor({ boxes, on, shade }: { boxes: readonly Box[]; on: Background; shade: Shade }) {
   const box = useMemo(() => union(boxes), [boxes]);
-  const spanX = box.max[0] - box.min[0];
-  const spanZ = box.max[2] - box.min[2];
-  const radiusX = Math.max(140, spanX * 1.6);
-  const radiusZ = Math.max(110, spanZ * 1.6);
-  const centreX = (box.min[0] + box.max[0]) / 2;
-  const centreZ = (box.min[2] + box.max[2]) / 2;
-  const material = useMemo(
-    () =>
-      new ShaderMaterial({
-        uniforms: {
-          fill: { value: new Color() },
-          line: { value: new Color() },
-          major: { value: new Color() },
-          background: { value: new Color() },
-          centre: { value: [0, 0] },
-          radius: { value: [1, 1] },
-          cell: { value: MAT_CELL_MM },
-        },
-        vertexShader: GRID_VERTEX,
-        fragmentShader: GRID_FRAGMENT,
-      }),
-    [],
-  );
+  const lies = useMemo(() => under(box, on.print), [box, on]);
+  const { material, values } = useMemo(() => {
+    const material = new MeshLambertMaterial({ dithering: true });
+    const values = {
+      uBack: { value: new Color() },
+      uMat: { value: new Color() },
+      uLine: { value: new Color() },
+      uInk: { value: new Color() },
+      /** How far the desk reaches, how soon it fades, and its grain. */
+      uFar: { value: new Vector3() },
+      uSheet: { value: new Vector4() },
+      uField: { value: new Vector4() },
+      /** A line's cell, how many make a bold one, 1 with a mat, and 1 for crosses or 2 for rings. */
+      uCell: { value: new Vector4() },
+      uWide: { value: new Vector4() },
+      /** The middle of orbe's ring, and the zero of the lines. */
+      uRing: { value: new Vector4() },
+      /** The mat's corner, and how wide and strong the line around the field is. */
+      uEdge: { value: new Vector3() },
+      uPrint: { value: null as Texture | null },
+    };
+    shaded(material, shade, FLOOR, values);
+    return { material, values };
+  }, [shade]);
   useEffect(() => () => material.dispose(), [material]);
+  const { sheet, field, ring } = lies;
+  const far = Math.max(150, 2 * Math.hypot(sheet[2], sheet[3]));
   useLayoutEffect(() => {
-    const fill = material.uniforms.fill?.value as Color;
-    const line = material.uniforms.line?.value as Color;
-    const major = material.uniforms.major?.value as Color;
-    const background = material.uniforms.background?.value as Color;
-    fill.set(colours.mat);
-    line.set(colours.line);
-    major.set(colours.line).lerp(isDark(colours.background) ? MAJOR_DARK : MAJOR_LIGHT, 0.025);
-    background.set(colours.background);
-    const centre = material.uniforms.centre?.value as [number, number];
-    const radius = material.uniforms.radius?.value as [number, number];
-    centre[0] = centreX;
-    centre[1] = centreZ;
-    radius[0] = radiusX;
-    radius[1] = radiusZ;
-  }, [centreX, centreZ, colours.background, colours.line, colours.mat, material, radiusX, radiusZ]);
-  const y = box.min[1] - 0.5;
-  const shadow = isDark(colours.background) ? 0.55 : 0.28;
+    const { mat, lines, print, desk } = on;
+    material.color.set(desk);
+    values.uBack.value.set(on.back);
+    values.uMat.value.set(mat?.colour ?? desk);
+    values.uLine.value.set(lines?.colour ?? desk);
+    values.uInk.value.set(print.ink);
+    values.uFar.value.set(far, on.fade, on.wood ?? 0);
+    values.uSheet.value.set(...sheet);
+    values.uField.value.set(...field);
+    values.uRing.value.set(...ring, ...(lines?.as === "rings" ? ring : ([field[0] - field[2], field[1] + field[3]] as const)));
+    values.uCell.value.set(lines?.cell ?? 0, lines?.bold ?? 1, mat === undefined ? 0 : 1, ["lines", "crosses", "rings"].indexOf(lines?.as ?? "lines"));
+    values.uWide.value.set(...(lines?.thin ?? ([0, 0] as const)), ...(lines?.thick ?? ([0, 0] as const)));
+    values.uEdge.value.set(mat?.corner ?? 0, ...(mat?.border ?? ([0, 0] as const)));
+  }, [far, field, material, on, ring, sheet, values]);
+  const invalidate = useThree((state) => state.invalidate);
+  const { print } = on;
+  useLayoutEffect(() => {
+    const canvas = document.createElement("canvas");
+    const picture = new CanvasTexture(canvas);
+    Object.assign(picture, { format: RGFormat, flipY: false, anisotropy: 8 });
+    const again = () => {
+      draw(canvas, print, lies);
+      picture.needsUpdate = true;
+      invalidate();
+    };
+    again();
+    values.uPrint.value = picture;
+    // The numbers are in the page's own face, which may come later than the first picture.
+    let gone = false;
+    if (print.numbers !== undefined)
+      void document.fonts?.load('12px "Schibsted Grotesk"', "0123456789").then((faces) => {
+        if (!gone && faces.length > 0) again();
+      });
+    return () => {
+      gone = true;
+      picture.dispose();
+    };
+  }, [invalidate, lies, print, values]);
   return (
-    <>
-      <mesh material={material} name="stage-mat" position={[centreX, y, centreZ]} renderOrder={-20} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[radiusX * 2.2, radiusZ * 2.2]} />
-      </mesh>
-      <mesh position={[centreX, y + SHADOW_CLEAR_MM, centreZ]} receiveShadow rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[radiusX * 2.2, radiusZ * 2.2]} />
-        <shadowMaterial depthWrite={false} opacity={shadow} transparent />
-      </mesh>
-    </>
+    <mesh material={material} name="stage-mat" position={[sheet[0], box.min[1] - FLOOR_MM, sheet[1]]} receiveShadow renderOrder={-20} rotation={[-Math.PI / 2, 0, 0]}>
+      <planeGeometry args={[far * 8, far * 8]} />
+    </mesh>
   );
 }
