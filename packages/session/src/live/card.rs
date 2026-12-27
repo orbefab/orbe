@@ -2,6 +2,7 @@
 //! and put back.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use orbe_engine::Card;
 use orbe_scene::MapPart;
@@ -16,6 +17,8 @@ use crate::target::{Ref, Target};
 const INSERTED: &str = "inserted";
 /// How much of a file's end an `expect` that fails shows.
 const SHOWN: usize = 200;
+/// The largest file `get` prints. A larger one takes `--out`.
+const PRINTED: u32 = 512 * 1024;
 
 /// The engine name of the one SD card `part` is or holds.
 pub(crate) fn engine(part: &MapPart) -> Option<&str> {
@@ -24,8 +27,22 @@ pub(crate) fn engine(part: &MapPart) -> Option<&str> {
     cards.next().is_none().then_some(card.name.as_str())
 }
 
-fn volume(card: &Card) -> Result<Volume<impl Fn(u32) -> std::sync::Arc<[u8; 512]> + '_>, Unread> {
-    Volume::open(card.blocks(), |block| card.read(block))
+/// The file system on a card as it was at one moment.
+type Blocks = Volume<Box<dyn Fn(u32) -> Arc<[u8; 512]>>>;
+
+fn volume(card: Card) -> Result<Blocks, Unread> {
+    Volume::open(card.blocks(), Box::new(move |block| card.read(block)))
+}
+
+/// Files of an SD card for `get --out`, which reads each a piece at a time as it writes it.
+pub struct Taken {
+    /// The card, such as `sd.card`.
+    pub target: String,
+    pub card: Blocks,
+    /// Each folder ahead of what it holds.
+    pub files: Vec<Found>,
+    /// The command named the one file it holds.
+    pub one: bool,
 }
 
 /// The file at `path`, as FAT looks one up: whatever the case, from the top folder.
@@ -109,8 +126,7 @@ impl Open {
         let level = self.engine.part_level(&engine_name(engine), INSERTED);
         let inserted =
             level.is_none_or(|level| level.schedule.before(self.engine.now()).si.get() != 0.0);
-        let card = self.card(engine);
-        let files = volume(&card).and_then(|volume| volume.files());
+        let files = volume(self.card(engine)).and_then(|volume| volume.files());
         let trouble = files.as_ref().err().map(ToString::to_string);
         let files = files.unwrap_or_default().into_iter().map(|found| CardFile {
             path: found.path,
@@ -125,46 +141,56 @@ impl Open {
         }
     }
 
-    /// Reads the bytes of each file of `card`, for `--out`.
-    pub(super) fn fill_card(&self, label: &str, card: &mut CardFiles) -> Result<(), Error> {
-        let unread = |why: String| Error::new(Code::NoReading, format!("{label}: {why}"), "");
-        if let Some(trouble) = &card.trouble {
-            return Err(unread(trouble.clone()));
-        }
-        let (_, engine) = self.card_target(&Ref::parse(&format!("@{label}")).map_err(unread)?)?;
-        let held = self.card(&engine);
-        let volume = volume(&held).map_err(|why| unread(why.to_string()))?;
-        let files = volume.files().map_err(|why| unread(why.to_string()))?;
-        for (file, found) in card.files.iter_mut().zip(&files) {
-            if !found.folder {
-                let bytes = volume.bytes(found).map_err(|why| unread(why.to_string()))?;
-                file.hex = Some(hex(&bytes));
-            }
-        }
-        Ok(())
-    }
-
-    /// The bytes of `file` on the card `engine`, with its path as the card writes it.
-    fn card_bytes(&self, engine: &str, file: &str) -> Result<(String, Vec<u8>), String> {
-        let card = self.card(engine);
-        let volume = volume(&card).map_err(|why| why.to_string())?;
+    /// `file` on the card `engine`.
+    fn card_file(&self, engine: &str, file: &str) -> Result<(Blocks, Found), String> {
+        let volume = volume(self.card(engine)).map_err(|why| why.to_string())?;
         let files = volume.files().map_err(|why| why.to_string())?;
         let found = find(&files, file).ok_or_else(|| format!("no {file}; {}", listed(&files)))?;
-        let bytes = volume.bytes(found).map_err(|why| why.to_string())?;
-        Ok((found.path.clone(), bytes))
+        Ok((volume, found.clone()))
     }
 
     pub(super) fn get_file(&self, r: &Ref, file: &str) -> Result<Data, Error> {
         let (target, engine) = self.card_target(r)?;
-        let (path, bytes) = (self.card_bytes(&engine, file))
-            .map_err(|why| Error::new(Code::NoReading, format!("{target}: {why}"), ""))?;
+        let unread = |why: String| Error::new(Code::NoReading, format!("{target}: {why}"), "");
+        let (volume, found) = self.card_file(&engine, file).map_err(unread)?;
+        let hex = if found.size > PRINTED {
+            None
+        } else {
+            let bytes = volume.bytes(&found);
+            Some(hex(&bytes.map_err(|why| unread(why.to_string()))?))
+        };
         let file = CardFile {
-            path,
+            path: found.path,
             folder: false,
-            size: bytes.len() as u32,
-            hex: Some(hex(&bytes)),
+            size: found.size,
+            hex,
         };
         Ok(Data::File { target, file })
+    }
+
+    /// The files of the card `label`, or the one at `file`, to write elsewhere.
+    pub(super) fn taken(&self, label: &str, file: Option<&str>) -> Result<Taken, Error> {
+        let unread = |why: String| Error::new(Code::NoReading, format!("{label}: {why}"), "");
+        let (_, engine) = self.card_target(&Ref::parse(&format!("@{label}")).map_err(unread)?)?;
+        let (card, files) = if let Some(file) = file {
+            let (card, found) = self.card_file(&engine, file).map_err(unread)?;
+            (card, vec![found])
+        } else {
+            let card = volume(self.card(&engine)).map_err(|why| unread(why.to_string()))?;
+            let files = card.files().map_err(|why| unread(why.to_string()))?;
+            (card, files)
+        };
+        (card.check_files(&files)).map_err(|why| {
+            let others = "no file was written; `get` with a file's name takes that one out";
+            let hint = if file.is_none() { others } else { "" };
+            Error::new(Code::NoReading, format!("{label}: {why}"), hint)
+        })?;
+        Ok(Taken {
+            target: label.to_string(),
+            card,
+            files,
+            one: file.is_some(),
+        })
     }
 
     /// Whether `file` holds `needle`, and what it holds.
@@ -175,7 +201,11 @@ impl Open {
         file: &str,
         needle: &str,
     ) -> (bool, String) {
-        let (path, bytes) = match self.card_bytes(engine, file) {
+        let read = self.card_file(engine, file).and_then(|(card, found)| {
+            let bytes = card.bytes(&found).map_err(|why| why.to_string())?;
+            Ok((found.path, bytes))
+        });
+        let (path, bytes) = match read {
             Ok(read) => read,
             Err(why) => return (false, format!("{label}: {why}")),
         };

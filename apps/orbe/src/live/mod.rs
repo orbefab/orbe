@@ -60,6 +60,9 @@ enum Ask {
     Show { page: Option<PathBuf> },
     /// A picture of the layout as it stands, written to a file.
     Render(Render),
+    /// `get --out`. The process writes an SD card's files to `out` itself, since a reply cannot
+    /// hold them. Anything else comes back in the reply, for the client to write.
+    Out { command: Command, out: PathBuf },
 }
 
 /// The longest line either side reads.
@@ -231,7 +234,7 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                 return client.close_all().map(Answer::All);
             }
             let done = client
-                .run(spec, &invocation.words, invocation.out.is_some())
+                .run(spec, &invocation.words, invocation.out.as_deref())
                 .map_err(|mut refused| {
                     if spec.name == "open"
                         && let Some(note) = client.still_open()
@@ -248,6 +251,7 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             };
             if let (Some(file), Done::Reply(reply)) = (&invocation.out, &done)
                 && reply.ok()
+                && !matches!(reply.data, Data::Taken { .. })
             {
                 let wrote = write_out(reply, Path::new(file))
                     .map_err(|message| client.refuse(Code::IoError, message, ""))?;
@@ -334,8 +338,8 @@ fn with_note(hint: &str, note: &str) -> String {
     }
 }
 
-/// Writes `get --out`'s file: a screen as `.png`, `.rgb565` or `.screen` rows, the serial text
-/// to any file, or an SD card's files. The text says what it wrote, such as `lcd.png, 240x240`.
+/// Writes `get --out`'s file: a screen as `.png`, `.rgb565` or `.screen` rows, or the serial text
+/// to any file. The text says what it wrote, such as `lcd.png, 240x240`.
 fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
     let shown = file.display();
     let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -345,11 +349,7 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
             let size = format!("{} bytes", text.len());
             (text.into_bytes(), size)
         }
-        Data::File { file: found, .. } => return card::one(found, file),
         Data::Got(got) => {
-            if let Reading::Card(held) = &got.value {
-                return card::all(&held.files, file);
-            }
             let Reading::Screen(screen) = &got.value else {
                 return Err(format!("{NO_OUT}, and {} is none of them", got.target));
             };
@@ -911,16 +911,17 @@ impl Client {
         refusal(self.name.as_str(), code, message, hint)
     }
 
-    /// `out` is `get --out`, which asks for a screen's pixels or a card's bytes.
-    fn run(&self, spec: &Spec, words: &[String], out: bool) -> Result<Done, Refusal> {
+    /// `out` is where `get --out` writes.
+    fn run(&self, spec: &Spec, words: &[String], out: Option<&str>) -> Result<Done, Refusal> {
         let command = match spec.command(words, Path::new("")) {
             Ok(command) => command,
             Err(message) => return Err(self.usage(Error::new(Code::Usage, message, ""))),
         };
         let command = match command {
-            Command::Get(r) if out => Command::GetPixels(r),
+            Command::Get(r) if out.is_some() => Command::GetPixels(r),
             command
-                if out && !matches!(command, Command::GetSerial(_) | Command::GetFile { .. }) =>
+                if out.is_some()
+                    && !matches!(command, Command::GetSerial(_) | Command::GetFile { .. }) =>
             {
                 return Err(self.usage(Error::new(
                     Code::Usage,
@@ -935,7 +936,14 @@ impl Client {
             Command::Open(_) => self.open(command).map(Done::Reply),
             _ => match self.find()? {
                 Found::Listening(stream) => {
-                    self.send(stream, Ask::Run(Ok(command))).map(Done::Reply)
+                    let ask = match out {
+                        Some(out) => Ask::Out {
+                            command,
+                            out: out.into(),
+                        },
+                        None => Ask::Run(Ok(command)),
+                    };
+                    self.send(stream, ask).map(Done::Reply)
                 }
                 Found::Missing => Err(self.no_session()),
                 Found::Stale => Err(self.stale_session()),
@@ -1753,6 +1761,8 @@ fn reply_deadline(ask: &Ask) -> Duration {
         Ask::Run(Ok(Command::Play)) => Duration::from_secs(24 * 60 * 60),
         Ask::Run(Err(_)) => Duration::from_secs(1),
         Ask::Render(_) => Duration::from_secs(120),
+        // Files as large as a card, to a disk of any speed. Ctrl-C ends it, and so does `close`.
+        Ask::Out { .. } => Duration::from_secs(24 * 60 * 60),
         _ => Duration::from_secs(30),
     }
 }

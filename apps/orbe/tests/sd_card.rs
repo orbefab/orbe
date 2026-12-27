@@ -204,9 +204,9 @@ fn files_come_out_and_the_card_goes_out_and_in() {
     let again = run(&["get", "@sd.card", "log.csv", "--out", "log.csv"]);
     assert_ne!(again.code, 0);
     assert!(
-        again.stderr.contains("is there already"),
+        again.stdout.contains("is there already"),
         "{}",
-        again.stderr
+        again.stdout
     );
 
     run(&["get", "@sd.card", "--out", "saved/"]).ok();
@@ -223,6 +223,143 @@ fn files_come_out_and_the_card_goes_out_and_in() {
     assert!(shown.contains("out, 2 files"), "{shown}");
     run(&["set", "@sd.card", "in"]).ok();
     until("saved 7,");
+    run(&["close"]).ok();
+}
+
+/// One reply holds 2 MiB, so files past it come out only when no reply carries them.
+#[cfg(target_os = "linux")]
+#[test]
+fn files_larger_than_one_reply_come_out_whole() {
+    let runtime = crate::harness::Runtime::new();
+    let dir = logger("open\n");
+    module(&dir, r#""card": "card""#);
+    let song: Vec<u8> = (0..1_100_000u32)
+        .map(|k| (k.wrapping_mul(k) >> 7) as u8)
+        .collect();
+    let text = "0123456789abcde\n".repeat(200_000);
+    write(dir.path(), "card/song.wav", &song);
+    write(dir.path(), "card/web/big.txt", &text);
+    let run = |args: &[&str]| {
+        crate::harness::Run::new(runtime.command(dir.path(), args).output().unwrap())
+    };
+    run(&["open"]).ok();
+    let shown = run(&["get", "@sd.card", "song.wav", "--out", "o.wav"]).ok();
+    assert!(shown.stdout.contains("wrote o.wav"), "{}", shown.stdout);
+    assert!(fs::read(dir.path().join("o.wav")).unwrap() == song);
+    let shown = run(&["get", "@sd.card", "--out", "all/"]).ok().stdout;
+    assert!(shown.contains("2 files, 4300000 bytes"), "{shown}");
+    assert!(fs::read(dir.path().join("all/song.wav")).unwrap() == song);
+    assert!(fs::read(dir.path().join("all/web/big.txt")).unwrap() == text.as_bytes());
+    let shown = run(&["get", "@sd.card", "web/big.txt"]).ok().stdout;
+    assert!(
+        shown.contains("3200000 bytes, too long to print"),
+        "{shown}"
+    );
+    run(&["close"]).ok();
+}
+
+/// 24 folders, each with two links to the next, are 16 million folders to a walk that follows
+/// each link.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_links_reach_twice_is_refused() {
+    use std::os::unix::fs::symlink;
+    let dir = logger("open\n");
+    module(&dir, r#""card": "card""#);
+    let card = dir.path().join("card");
+    for k in 0..24 {
+        let folder = card.join(format!("f{k:02}"));
+        fs::create_dir_all(&folder).unwrap();
+        for link in ["a", "b"] {
+            symlink(format!("../f{:02}", k + 1), folder.join(link)).unwrap();
+        }
+    }
+    fs::create_dir(card.join("f24")).unwrap();
+    let shown = refused(&dir);
+    assert!(shown.contains("are one folder"), "{shown}");
+    // Once, a folder elsewhere in the project goes on the card.
+    fs::remove_dir_all(&card).unwrap();
+    write(dir.path(), "web/index.html", "hello");
+    fs::create_dir(&card).unwrap();
+    symlink("../web", card.join("web")).unwrap();
+    write(
+        dir.path(),
+        "tests/logger.test",
+        "open\nexpect @sd.card file web/index.html contains \"hello\"\n",
+    );
+    passes(&dir);
+}
+
+/// A card of 15 folders in each other with 15 entries in each, every one of them for the next
+/// folder, as a sketch may write it.
+fn fanned_card() -> Vec<u8> {
+    use orbe_scene::fat32::{Item, Node, format};
+    let mut items = Vec::new();
+    for _ in 0..15 {
+        let mut inner = Some(std::mem::take(&mut items));
+        items = ('A'..='O')
+            .map(|name| Item {
+                name: name.into(),
+                node: Node::Folder(inner.take().unwrap_or_default()),
+            })
+            .collect();
+    }
+    let mut image = format(15_523_840, &items).unwrap();
+    let long = |image: &[u8], at: usize| {
+        u32::from_le_bytes(image[at..at + 4].try_into().unwrap()) as usize
+    };
+    let start = long(&image, 446 + 8) * 512;
+    let fat = long(&image, start + 36);
+    let reserved = usize::from(u16::from_le_bytes([image[start + 14], image[start + 15]]));
+    let data = start + (reserved + 2 * fat) * 512;
+    let cluster = usize::from(image[start + 13]) * 512;
+    let mut folder = 2;
+    loop {
+        let rows = data + (folder - 2) * cluster;
+        let entries: Vec<usize> = (rows..rows + cluster)
+            .step_by(32)
+            .filter(|&at| image[at] != 0 && image[at] != b'.')
+            .collect();
+        let Some(&first) = entries.first() else {
+            return image;
+        };
+        let next = [image[first + 26], image[first + 27]];
+        for at in entries {
+            image[at + 26..at + 28].copy_from_slice(&next);
+        }
+        folder = usize::from(u16::from_le_bytes(next));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_card_whose_folders_fan_out_is_an_error_and_the_session_closes() {
+    let runtime = crate::harness::Runtime::new();
+    let dir = logger("open\n");
+    // A card of the project's own takes the whole card as one file.
+    let part = dir.path().join("parts/microsd-card");
+    let text = fs::read_to_string(part.join("part.jsonc")).unwrap();
+    let own = text.replace(
+        r#""file": "folder", "as": "fat32""#,
+        r#""file": "own", "as": "blob""#,
+    );
+    assert_ne!(own, text);
+    fs::remove_file(&part)
+        .or_else(|_| fs::remove_dir_all(&part))
+        .unwrap();
+    write(&part, "part.jsonc", own);
+    module(&dir, r#""card": "card.img""#);
+    write(dir.path(), "card.img", fanned_card());
+    let run = |args: &[&str]| {
+        crate::harness::Run::new(runtime.command(dir.path(), args).output().unwrap())
+    };
+    run(&["open"]).ok();
+    let shown = run(&["get", "@sd.card"]).ok().stdout;
+    assert!(shown.contains("damaged at `A/A/"), "{shown}");
+    let shown = run(&["get", "@sd.card", "--out", "all/"]);
+    assert_ne!(shown.code, 0);
+    assert!(shown.stdout.contains("damaged at"), "{}", shown.stdout);
+    assert!(!dir.path().join("all").exists());
     run(&["close"]).ok();
 }
 

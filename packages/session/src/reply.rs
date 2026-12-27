@@ -334,6 +334,13 @@ pub enum Data {
         target: String,
         file: CardFile,
     },
+    /// `get --out` of the card `target`: how many files it wrote, their bytes, and where.
+    Taken {
+        target: String,
+        files: usize,
+        bytes: u64,
+        wrote: String,
+    },
     /// What `get network` or a path below it reads: the text the CLI prints and its JSON.
     Network {
         path: String,
@@ -1310,7 +1317,7 @@ pub struct CardFile {
     pub path: String,
     pub folder: bool,
     pub size: u32,
-    /// Its bytes in hex, for `get` of one file and for `--out`.
+    /// Its bytes in hex, for `get` of one file that is not too long to print.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hex: Option<String>,
 }
@@ -2793,14 +2800,19 @@ impl Data {
                 body
             }
             Data::File { target, file } => {
-                let bytes = file.bytes().unwrap_or_default();
                 json!({
                     "refs": [target],
                     "file": file.path,
                     "bytes": file.size,
-                    "text": String::from_utf8(bytes).ok(),
+                    "text": file.bytes().and_then(|bytes| String::from_utf8(bytes).ok()),
                 })
             }
+            Data::Taken {
+                target,
+                files,
+                bytes,
+                wrote,
+            } => json!({ "refs": [target], "files": files, "bytes": bytes, "wrote": wrote }),
             Data::Serial(ports) => {
                 json!({ "ports": ports.iter().map(PortSerial::json).collect::<Vec<_>>() })
             }
@@ -3004,10 +3016,23 @@ impl Data {
             Data::File { file, .. } => {
                 match file.bytes().map(String::from_utf8) {
                     Some(Ok(text)) => out.push_str(&text.replace("\r\n", "\n")),
-                    _ => {
-                        let _ = write!(out, "{}, not text; --out <file> writes it", file.text());
+                    bytes => {
+                        let why = bytes.map_or("too long to print", |_| "not text");
+                        let _ = write!(out, "{}, {why}; --out <file> writes it", file.text());
                     }
                 };
+            }
+            Data::Taken {
+                target,
+                files,
+                bytes,
+                wrote,
+            } => {
+                let s = if *files == 1 { "" } else { "s" };
+                let _ = write!(
+                    out,
+                    "{target}: {files} file{s}, {bytes} bytes\nwrote {wrote}"
+                );
             }
             Data::Serial(ports) => {
                 for port in ports {

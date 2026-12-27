@@ -58,6 +58,7 @@ pub use budget::{
     SPEED_SHOWN_AFTER, STEP_BUDGET, StepTimeoutHint, TEST_STEP_BUDGET, below_real_time,
     real_time_text, speed_note, test_step_budget,
 };
+pub use card::Taken;
 pub use light::BRIGHTNESS_WINDOW;
 
 #[cfg(test)]
@@ -371,6 +372,17 @@ impl Live {
     /// address, with the session's time and state.
     pub fn report(&self, data: Data) -> Reply {
         self.reply(data, None)
+    }
+
+    /// The files on an SD card that `data`, the reply to a `get`, is of. `None` when it is of
+    /// something else.
+    pub fn taken(&self, data: &Data) -> Option<Result<Taken, Error>> {
+        let (label, file) = match data {
+            Data::Got(got) if matches!(got.value, Reading::Card(_)) => (&got.target, None),
+            Data::File { target, file } => (target, Some(file.path.as_str())),
+            _ => return None,
+        };
+        Some(self.open.as_ref()?.taken(label, file))
     }
 
     /// What the open scene showed in all, for the build verdict, with each warning an
@@ -1885,9 +1897,6 @@ impl Open {
         let mut got = self.get(r)?;
         if let Reading::Screen(screen) = &mut got.value {
             screen.pixels = Some(self.glass565(r)?);
-        }
-        if let Reading::Card(card) = &mut got.value {
-            self.fill_card(&got.target, card)?;
         }
         Ok(got)
     }

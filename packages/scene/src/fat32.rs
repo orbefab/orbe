@@ -443,7 +443,8 @@ pub struct Found {
     pub path: String,
     pub folder: bool,
     pub size: u32,
-    first: u32,
+    /// Its first cluster.
+    pub first: u32,
 }
 
 /// The FAT32 volume on a card, whose blocks `read` gives.
@@ -516,54 +517,112 @@ impl<R: Fn(u32) -> Arc<[u8; BLOCK]>> Volume<R> {
         }
     }
 
+    /// The clusters from `first` on, `most` of them at most, each added to `seen`. `Err` where
+    /// one is in `seen` already, since no two files or folders share one, or where the table
+    /// names none. So a walk over a card takes each of its clusters once, whatever is on it.
+    fn chain(&self, first: u32, most: usize, seen: &mut BTreeSet<u32>) -> Result<Vec<u32>, ()> {
+        let mut out = Vec::new();
+        let mut at = (most > 0).then_some(first);
+        while let Some(cluster) = at {
+            if !seen.insert(self.check(cluster)?) {
+                return Err(());
+            }
+            out.push(cluster);
+            at = if out.len() < most {
+                self.next(cluster)?
+            } else {
+                None
+            };
+        }
+        Ok(out)
+    }
+
+    fn cluster_bytes(&self) -> usize {
+        self.per_cluster as usize * BLOCK
+    }
+
+    fn file(&self, found: &Found, seen: &mut BTreeSet<u32>) -> Result<Vec<u32>, Unread> {
+        let need = (found.size as usize).div_ceil(self.cluster_bytes());
+        (self.chain(found.first, need, seen).ok())
+            .filter(|clusters| clusters.len() == need)
+            .ok_or_else(|| Unread::Broken(found.path.clone()))
+    }
+
+    /// Whether each of `files` reads to its end and none shares its bytes with another, so
+    /// together they are no larger than the card.
+    pub fn check_files(&self, files: &[Found]) -> Result<(), Unread> {
+        let mut seen = BTreeSet::new();
+        (files.iter().filter(|found| !found.folder))
+            .try_for_each(|found| self.file(found, &mut seen).map(drop))
+    }
+
+    /// The bytes of the file `found`, a cluster at a time.
+    pub fn pieces(
+        &self,
+        found: &Found,
+    ) -> Result<impl Iterator<Item = Vec<u8>> + use<'_, R>, Unread> {
+        let mut left = found.size as usize;
+        let clusters = self.file(found, &mut BTreeSet::new())?;
+        Ok(clusters.into_iter().map(move |cluster| {
+            let mut piece = Vec::with_capacity(self.cluster_bytes());
+            self.cluster(cluster, &mut piece);
+            piece.truncate(left);
+            left -= piece.len();
+            piece
+        }))
+    }
+
     /// The bytes of the file `found`.
     pub fn bytes(&self, found: &Found) -> Result<Vec<u8>, Unread> {
         if found.size > MOST_FILE_BYTES {
             return Err(Unread::Large(found.path.clone()));
         }
-        let broken = |()| Unread::Broken(found.path.clone());
-        let size = found.size as usize;
         let mut out = Vec::new();
-        let mut at = Some(found.first);
-        while out.len() < size {
-            let cluster = self.check(at.unwrap_or(0)).map_err(broken)?;
-            self.cluster(cluster, &mut out);
-            at = if out.len() < size {
-                self.next(cluster).map_err(broken)?
-            } else {
-                None
-            };
+        for piece in self.pieces(found)? {
+            out.extend(piece);
         }
-        out.truncate(size);
         Ok(out)
     }
 
     /// Every file and folder, each folder ahead of what it holds, in the order the card lists
     /// them.
     pub fn files(&self) -> Result<Vec<Found>, Unread> {
+        let mut seen = BTreeSet::new();
         let mut found = Vec::new();
-        self.list(self.root, "", &mut vec![self.root], &mut found)?;
+        // The rest of the folder under way, after those of the folders around it.
+        let mut left = vec![self.folder(self.root, "", &mut seen)?.into_iter()];
+        while let Some(folder) = left.last_mut() {
+            let Some(item) = folder.next() else {
+                left.pop();
+                continue;
+            };
+            if item.folder {
+                left.push(self.folder(item.first, &item.path, &mut seen)?.into_iter());
+            }
+            found.push(item);
+        }
         Ok(found)
     }
 
-    fn list(
+    /// What the folder at `path`, whose first cluster is `first`, holds itself.
+    fn folder(
         &self,
         first: u32,
         path: &str,
-        around: &mut Vec<u32>,
-        found: &mut Vec<Found>,
-    ) -> Result<(), Unread> {
-        let broken = |()| Unread::Broken(path.trim_end_matches('/').to_string());
-        let mut rows = Vec::new();
-        let mut at = Some(self.check(first).map_err(broken)?);
-        while let Some(cluster) = at {
-            self.cluster(cluster, &mut rows);
-            // FAT takes 65536 entries in a folder, so a chain past them runs in a ring.
-            if rows.len() > 65536 * ENTRY + self.per_cluster as usize * BLOCK {
-                return Err(broken(()));
-            }
-            at = self.next(cluster).map_err(broken)?;
+        seen: &mut BTreeSet<u32>,
+    ) -> Result<Vec<Found>, Unread> {
+        let broken = || Unread::Broken(path.to_string());
+        // FAT takes 65536 entries in a folder.
+        let most = 65536 * ENTRY / self.cluster_bytes() + 1;
+        let clusters = self.chain(first, most + 1, seen).map_err(|()| broken())?;
+        if clusters.len() > most {
+            return Err(broken());
         }
+        let mut rows = Vec::new();
+        for cluster in clusters {
+            self.cluster(cluster, &mut rows);
+        }
+        let mut found = Vec::new();
         let mut long = Long::default();
         for row in rows.as_chunks::<ENTRY>().0 {
             match row[0] {
@@ -582,25 +641,19 @@ impl<R: Fn(u32) -> Arc<[u8; BLOCK]>> Volume<R> {
             if row[0] == b'.' {
                 continue;
             }
-            let at = format!("{path}{name}");
             let folder = row[11] & DIRECTORY != 0;
-            let first = get16(row, 26) | get16(row, 20) << 16;
             found.push(Found {
-                path: at.clone(),
+                path: if path.is_empty() {
+                    name
+                } else {
+                    format!("{path}/{name}")
+                },
                 folder,
                 size: if folder { 0 } else { get32(row, 28) },
-                first,
+                first: get16(row, 26) | get16(row, 20) << 16,
             });
-            if folder {
-                if around.contains(&first) {
-                    return Err(Unread::Broken(at));
-                }
-                around.push(first);
-                self.list(first, &format!("{at}/"), around, found)?;
-                around.pop();
-            }
         }
-        Ok(())
+        Ok(found)
     }
 }
 
@@ -796,11 +849,37 @@ mod tests {
             damaged(4, layout.clusters + 2),
             Err(Unread::Broken("a/b".into()))
         );
-        // `a` lists itself.
+        // `a` lists itself, and then two files share a cluster, which each alone reads.
         let mut image = good.clone();
         let row = layout.data() as usize * BLOCK + layout.cluster_bytes() + 2 * ENTRY;
         let short = *b"A          ";
         image[row..row + ENTRY].copy_from_slice(&entry(&short, DIRECTORY, 3, 0));
         assert_eq!(read(&image), Err(Unread::Broken("a/A".into())));
+        image[row..row + ENTRY].copy_from_slice(&entry(b"B          ", ARCHIVE, 5, 9));
+        let read = read(&image).unwrap();
+        assert_eq!((read[0].len(), read[1].len()), (9, 70_000));
+        let volume = Volume::open(CARD, |at| block(&image, at)).unwrap();
+        let both = volume.check_files(&volume.files().unwrap());
+        assert_eq!(both, Err(Unread::Broken("a/B".into())));
+    }
+
+    /// Folders in each other as deep as a sketch cares to write them take no stack.
+    #[test]
+    fn a_card_of_nested_folders_reads_to_the_last() {
+        let layout = Layout::of(LEAST_BLOCKS).unwrap();
+        let mut image = format(LEAST_BLOCKS, &[]).unwrap();
+        let data = layout.data() as usize * BLOCK;
+        let fat = (PARTITION + RESERVED) as usize * BLOCK;
+        let deep = 5000;
+        image.resize(data + (deep + 1) * BLOCK, 0);
+        for k in 0..deep {
+            let next = k as u32 + 1 + ROOT;
+            let row = data + k * BLOCK;
+            let short = b"A          ";
+            image[row..row + ENTRY].copy_from_slice(&entry(short, DIRECTORY, next, 0));
+            put32(&mut image[fat + next as usize * 4..], END);
+        }
+        assert_eq!(layout.cluster_bytes(), BLOCK);
+        assert_eq!(read_back(LEAST_BLOCKS, &image).len(), deep);
     }
 }

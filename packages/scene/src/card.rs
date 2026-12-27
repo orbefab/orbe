@@ -1,5 +1,6 @@
 //! A project's folder as the files of an SD card, for a file param `"as": "fat32"`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::diagnostic::Code;
@@ -21,12 +22,13 @@ pub(crate) fn items(
     let path = written_in_home(home, dir, rel).ok_or_else(outside)?;
     match files.reach_inside(&path, home) {
         Ok(Some((Kind::Dir, real))) => {
+            let shown = rel.trim_end_matches('/');
             let mut walk = Walk {
                 files,
                 home,
-                around: vec![real],
+                seen: BTreeMap::from([(real, shown.to_string())]),
             };
-            walk.folder(&path, rel.trim_end_matches('/'))
+            walk.folder(&path, shown)
         }
         Ok(Some(_)) => Err(fail(
             format!("`{rel}` is a file, and a card takes a folder"),
@@ -53,8 +55,9 @@ fn unread(shown: &str, error: &std::io::Error) -> Refused {
 struct Walk<'a> {
     files: &'a Files,
     home: &'a Path,
-    /// The folder under way and each around it, so a link to one of them is no endless folder.
-    around: Vec<PathBuf>,
+    /// Each folder so far, every link resolved, and where on the card it is. A folder goes on
+    /// once, so links between folders make no endless card and no needless copies.
+    seen: BTreeMap<PathBuf, String>,
 }
 
 impl Walk<'_> {
@@ -80,11 +83,14 @@ impl Walk<'_> {
                 let bytes = bytes.map_err(|error| unread(&shown, &error))?;
                 Node::File(bytes.ok_or_else(|| fail(outside_message(&shown), OUTSIDE_HINT))?)
             }
-            Some((Kind::Dir, real)) if !self.around.contains(&real) => {
-                self.around.push(real);
-                let items = self.folder(path, &shown)?;
-                self.around.pop();
-                Node::Folder(items)
+            Some((Kind::Dir, real)) => {
+                if let Some(first) = self.seen.insert(real, shown.clone()) {
+                    return Err(fail(
+                        format!("`{first}` and `{shown}` are one folder, and a card takes it once"),
+                        "take out the link to it, or put a copy of the folder there",
+                    ));
+                }
+                Node::Folder(self.folder(path, &shown)?)
             }
             Some(_) => {
                 return Err(fail(
