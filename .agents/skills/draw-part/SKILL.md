@@ -7,20 +7,19 @@ metadata:
 
 # Draw a part
 
-Someone holds the real part next to the screen. They should know at once that it is the same one, and find the right pin or hole. Draw what helps with that and leave out the rest, since every triangle costs time on a computer with no graphics card.
+Someone holds the real part next to the screen. It should look like the same one at once, and they should find the right pin or hole on it.
 
 ## What to draw
 
-| Draw | Leave out |
-| --- | --- |
-| The outline, and each large piece at its true size and place | Copper tracks, vias, printed outlines round small parts |
-| Every printed pin name, where the board prints it | A chip's date code, logos, small print |
-| A chip's number, and its pin 1 mark | Rounded edges, pointed pins |
-| Solder at a header's pins | Ridges on a plug, notches between header pins |
-| Colours of the board, plugs, buttons and LEDs | Photos as textures, see-through plastic |
-| Whatever tells two versions of the board apart | Anything seen only from underneath, unless a pin name is there |
+Look at photos of the real part and draw what you see on it, from above, from the sides and from below, since the view turns under a board too. A module may have 8,000 triangles and 250 kB, and most need less. Use that room. When a part has more to show than fits, this is the order that counts.
 
-A part that already has all of the left column needs no change. Say so and go on.
+1. The outline, and each large piece at its true size and place.
+2. Every printed pin name, where the board prints it, and the pin 1 marks.
+3. Whatever tells two versions of the board apart, and the numbers on the chips.
+4. The true colours, and metal where metal shows, such as solder at the pins and under the small parts, and gold round and inside the holes.
+5. What makes a bare board look made. That is the codes on the small parts, the copper lines that show through the paint, the small drill dots and the maker's other print.
+
+These cost much and nobody sees them. Leave out rounded edges, pointed pins, ridges on a plug, notches between header pins, a chip's date code, photos as textures and see-through plastic.
 
 ## Where it comes from
 
@@ -40,7 +39,7 @@ A part that already has all of the left column needs no change. Say so and go on
 ## Check it
 
 1. `scripts/model.sh <id>` builds the model and checks it, its size limit and names that touch included. Rebuild only the parts you changed, and commit what it writes, since CI never builds a model. [A part's 3D model](../../../docs/registry.md#a-parts-3d-model) lists the checks.
-2. `scripts/part-pictures.sh <id>` puts main's model and the new one in one picture, main's on top. Read the picture next to the drawing or photo, and answer three things: does each name sit at its own pin, is pin 1 at the right corner, can you read the names close up.
+2. `scripts/part-pictures.sh <id>` puts main's model and the new one in one picture, main's on top. It shows no underside. Read the picture next to the photo and write down what the photo shows and yours doesn't. Then draw it or say why not. Each name sits at its own pin, pin 1 is at the right corner, and the names can be read close up.
 3. A change of looks moves no pin. `git diff` shows no change in `<id>.anchors.json`, and `orbe check` says the same as before on every Block that places the part.
 4. After a change in `packages/cad`, commit and run `scripts/check-assets.sh`, since it can move every part.
 5. The version goes up once, when the drawing is finished. [write-part](../write-part/SKILL.md) says how.
