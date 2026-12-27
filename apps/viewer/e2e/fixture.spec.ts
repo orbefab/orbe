@@ -1043,13 +1043,9 @@ test.describe("viewer page", () => {
       await orbit(page, 23, 90);
       expect(await hoverUntil(page, await pointAt(page, "@nano", [3, -6, 4.2]), "@nano")).not.toBeNull();
       await still(page);
-      const metal = await bloomDelta(page, true);
-      // A hovered edge shimmers by a few hundred pixels. Bloom and a stuck outline are far larger.
-      expect(metal.pixels, `with the Nano hovered, something other than an LED bloomed ${JSON.stringify(metal)}`).toBeLessThan(5_000);
+      await expectNoPixels(page, () => bloomDelta(page, true), "with the Nano hovered, something other than an LED bloomed");
       await restPointer(page);
-      await still(page);
-      const outline = await outlineDelta(page);
-      expect(outline.pixels, `the outline stayed after the pointer left ${JSON.stringify(outline)}`).toBeLessThan(5_000);
+      await expectNoPixels(page, () => outlineDelta(page), "the outline stayed after the pointer left");
     } finally {
       await context.close();
     }
