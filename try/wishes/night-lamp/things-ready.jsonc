@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "things": {
+    "sun": { "ready": "sun", "at": "@ldr", "from": 0, "to": 1000 },
+  },
+}

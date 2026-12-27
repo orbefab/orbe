@@ -1,0 +1,7 @@
+// No ready-made thing is a letter or a mailbox, so a box stands in for the letter.
+{
+  "format": 1,
+  "things": {
+    "box": { "ready": "box", "at": "@us", "from": 0.04, "to": 0.12 },
+  },
+}

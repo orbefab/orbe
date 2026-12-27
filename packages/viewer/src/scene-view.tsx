@@ -47,6 +47,8 @@ import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
 import { seat } from "./joints";
 import { LEAN, LIGHT, type Reach, type Room } from "./room";
 import { Daylight, leanBy, leanWords, luxText, reachBy, reachText, Reaches, RoomRunner, sunBy } from "./room-view";
+import type { Placed } from "./thing-set";
+import { type Grip, OwnThings, wayBy } from "./things-view";
 import { CutMesh, JointMesh, SolderMesh, WireMesh } from "./wire-mesh";
 
 /** The outline of what the pointer is over, thin and grey so the part's own colours still read. */
@@ -422,8 +424,8 @@ export function SceneView({
     dress(built.root, look, texture, relief, glows, 1000);
     const wires = stage.getObjectByName("stage-wires");
     if (wires !== undefined) dress(wires, look, texture, relief, glows, 1);
-    for (const { prop } of room.reaches) dress(prop, look, texture, relief, glows, 1);
-    relief.also = [room.build];
+    for (const prop of room.dressed) dress(prop, look, texture, relief, glows, 1);
+    relief.also = [room.build, ...room.movers];
     if (!plain) return;
     const visit = (object: Object3D) => {
       if (!(object instanceof Mesh)) return;
@@ -449,7 +451,7 @@ export function SceneView({
     relight(built.root, light, on.roomLight * shared.uDay.value);
     const wires = stage.getObjectByName("stage-wires");
     if (wires !== undefined) relight(wires, light, on.roomLight * shared.uDay.value);
-    for (const { prop } of room.reaches) relight(prop, light, on.roomLight * shared.uDay.value);
+    for (const prop of room.dressed) relight(prop, light, on.roomLight * shared.uDay.value);
   }, [built, gl, look, on, stage]);
 
   // The light on the bench is the light the sensor sees, so a lamp shows more in the dark.
@@ -467,7 +469,7 @@ export function SceneView({
     stage.background = shown ?? stage.background;
     const texture = look.tier === "full" ? lookRoom(gl, on.room) : null;
     const wires = stage.getObjectByName("stage-wires");
-    for (const each of [built.root, wires, ...room.reaches.map(({ prop }) => prop)]) if (each !== undefined) relight(each, texture, on.roomLight * now);
+    for (const each of [built.root, wires, ...room.dressed]) if (each !== undefined) relight(each, texture, on.roomLight * now);
   }, -1);
   useEffect(() => () => void (shared.uDay.value = 1), []);
 
@@ -815,7 +817,7 @@ export function SceneView({
 
   /** A pointer moves something that is not a part: the hand on a sensor's line, or the sun. `to` puts
    * it where the pointer is, and says what that is. */
-  const takeThing = ({ pointerId, pointerType, x, y }: Landing, ref: Ref, to: (x: number, y: number) => string) => {
+  const takeThing = ({ pointerId, pointerType, x, y }: Landing, ref: Ref, to: (x: number, y: number) => string, tap?: () => void) => {
     if (hand.gesture !== null) return;
     const finger = pointerType === "touch";
     const grace = new Grace(finger);
@@ -823,6 +825,7 @@ export function SceneView({
     const follow = (native: PointerEvent) => {
       if (native.pointerId !== pointerId) return;
       if (endsPress(native)) {
+        if (!dragging && lifts(native)) tap?.();
         hand.end(lifts(native));
         return;
       }
@@ -860,6 +863,13 @@ export function SceneView({
       room.moveReach(reach, along, loose);
       return reachText(room.get().far[ref] ?? null);
     });
+  };
+  const takeOwn = (at: Landing, placed: Placed, by: Grip) => {
+    const { things } = room;
+    if (things === null) return;
+    const put = wayBy(camera, canvas, room.build.matrixWorld, things, placed, by, at.x, at.y);
+    const tap = placed.thing.snaps ? () => void things.put(placed, things.want(placed.ref) < 0.5 ? 1 : 0) : undefined;
+    takeThing(at, placed.ref, (x, y) => things.put(placed, put(x, y)), tap);
   };
   const takeSun = (at: Landing) => {
     const { arc } = room;
@@ -1105,6 +1115,7 @@ export function SceneView({
       // Held up, the build throws its shadow farther.
       return [...built.boxes, { min: [all.min[0] - 20, all.min[1], all.min[2] - 45], max: [all.max[0] + 95, all.max[1] + 90, all.max[2] + 45] } as Box];
     }
+    if (room.things !== null) return [...built.boxes, ...room.things.boxes().map(({ min, max }): Box => ({ min: min.toArray(), max: max.toArray() }))];
     if (room.reaches.length === 0) return built.boxes;
     // The things on the lines throw their shadow too, as far as a hand mostly takes them.
     return [...built.boxes, ...room.reaches.flatMap(({ from, along, rest, end }) => [from.clone().addScaledVector(along, Math.min(end, 120)), rest].map(({ x, y, z }): Box => ({ min: [x - 24, Math.max(all.min[1], y - 20), z - 24], max: [x + 24, y + 24, z + 24] })))];
@@ -1115,8 +1126,9 @@ export function SceneView({
       {look.traits.has("light") ? <LookLight boxes={covered} built={built} look={look} on={on} relief={relief} /> : <StageLights background={colours.background} boxes={covered} />}
       {!look.traits.has("light") && look.traits.has("contact") ? <ReliefOnly boxes={covered} built={built} relief={relief} /> : null}
       <RoomRunner frame={frame} room={room} send={send} />
-      <Daylight accent={colours.accent} grab={(event) => grabThing(event, takeSun)} hovering={(event) => overThing(event, LIGHT, "Move the sun")} room={room} />
+      <Daylight grab={(event) => grabThing(event, takeSun)} hovering={(event) => overThing(event, LIGHT, "Move the sun")} room={room} />
       <primitive object={room.build}>
+      {room.things === null ? null : <OwnThings accent={colours.accent} grab={(event, placed, by) => grabThing(event, (at) => takeOwn(at, placed, by))} hovering={(event, placed) => overThing(event, placed.ref, `${placed.thing.snaps ? "Move or press" : "Move"} the ${placed.thing.name}`, placed.moving)} room={room} things={room.things} />}
       <Reaches accent={colours.accent} grab={(event, reach) => grabThing(event, (at) => takeReach(at, reach))} hovering={(event, reach) => overThing(event, reach.ref, "Move the hand", reach.prop)} room={room} />
       <primitive
         object={built.root}

@@ -46,8 +46,8 @@ export function RoomRunner({ room, frame, send }: { room: Room; frame: RefObject
   return null;
 }
 
-const INK = "#f3f2ee";
-const NO_HIT = () => {};
+export const INK = "#f3f2ee";
+export const NO_HIT = () => {};
 
 const words = new Map<string, CanvasTexture>();
 /** A short word as a picture, light on a dark edge so it reads on any desk. */
@@ -73,7 +73,7 @@ function wordOf(text: string): CanvasTexture {
 }
 
 /** A word that keeps its size on the screen. */
-function Word({ text, at, strong }: { text: string; at: Vector3; strong: boolean }) {
+export function Word({ text, at, strong }: { text: string; at: Vector3; strong: boolean }) {
   const sprite = useRef<Sprite>(null);
   const world = useMemo(() => new Vector3(), []);
   useFrame(({ camera, size }) => {
@@ -140,11 +140,40 @@ function glowOf(): CanvasTexture {
 
 const SUN = { night: new Color("#8fa3c8"), low: new Color("#ff9a4a"), high: new Color("#fff2c4") };
 
-/** The light over the bench: a small sun on its arc. */
-function Sun({ arc, room, accent, held, grab, hovering }: { arc: Arc; room: Room; accent: string; held: boolean; grab: (event: ThreeEvent<PointerEvent>) => void; hovering: (event: ThreeEvent<PointerEvent> | null) => void }) {
-  const ball = useRef<Group>(null);
+/** A small sun, as warm and as large as its light. `lux` is read each frame. */
+export function SunBall({ lux }: { lux: () => number }) {
   const face = useRef<MeshBasicMaterial>(null);
   const halo = useRef<Sprite>(null);
+  const shown = useRef(-1);
+  useFrame(() => {
+    const now = lux();
+    if (now === shown.current) return;
+    shown.current = now;
+    const share = Math.log10(Math.max(1, now)) / 5;
+    const colour = share < 0.3 ? SUN.night.clone().lerp(SUN.low, share / 0.3) : SUN.low.clone().lerp(SUN.high, (share - 0.3) / 0.7);
+    face.current?.color.copy(colour);
+    if (halo.current === null) return;
+    halo.current.scale.setScalar(30 + 46 * share);
+    const { material } = halo.current;
+    material.color.copy(colour);
+    material.opacity = 0.35 + 0.5 * share;
+  });
+  return (
+    <>
+      <mesh>
+        <sphereGeometry args={[6.5, 28, 20]} />
+        <meshBasicMaterial ref={face} toneMapped={false} />
+      </mesh>
+      <sprite raycast={NO_HIT} ref={halo} renderOrder={4}>
+        <spriteMaterial depthWrite={false} map={glowOf()} toneMapped={false} transparent />
+      </sprite>
+    </>
+  );
+}
+
+/** The light over the bench: a small sun on its arc. */
+function Sun({ arc, room, held, grab, hovering }: { arc: Arc; room: Room; held: boolean; grab: (event: ThreeEvent<PointerEvent>) => void; hovering: (event: ThreeEvent<PointerEvent> | null) => void }) {
+  const ball = useRef<Group>(null);
   const bow = useMemo(() => new TubeGeometry(new CatmullRomCurve3(Array.from({ length: 33 }, (_, k) => sunAt(arc, k / 32))), 64, 0.35, 6), [arc]);
   useEffect(() => () => bow.dispose(), [bow]);
   const shown = useRef(-1);
@@ -154,15 +183,6 @@ function Sun({ arc, room, accent, held, grab, hovering }: { arc: Arc; room: Room
     if (Math.abs(now - shown.current) < 1e-5) return;
     shown.current = now;
     if (ball.current !== null) sunAt(arc, now, ball.current.position);
-    const lux = Math.log10(Math.max(1, luxAt(arc, now))) / 5;
-    const colour = lux < 0.3 ? SUN.night.clone().lerp(SUN.low, lux / 0.3) : SUN.low.clone().lerp(SUN.high, (lux - 0.3) / 0.7);
-    face.current?.color.copy(colour);
-    if (halo.current !== null) {
-      halo.current.scale.setScalar(30 + 46 * lux);
-      const { material } = halo.current;
-      material.color.copy(colour);
-      material.opacity = 0.35 + 0.5 * lux;
-    }
   });
   const decades = [1, 10, 100, 1000, 10000, 100000].filter((lux) => lux >= Math.max(1, arc.from) && lux <= arc.to);
   const tick = useMemo(() => new SphereGeometry(1, 10, 8), []);
@@ -178,13 +198,7 @@ function Sun({ arc, room, accent, held, grab, hovering }: { arc: Arc; room: Room
       ))}
       {held ? decades.map((lux) => <Word at={sunAt(arc, shareOf(arc, lux)).add(new Vector3(3, 3, 0))} key={lux} strong text={`${lux >= 1000 ? `${lux / 1000} k` : `${lux} `}lx`} />) : null}
       <group name="stage-sun" onPointerDown={grab} onPointerMove={(event) => hovering(event)} onPointerOut={() => hovering(null)} ref={ball}>
-        <mesh>
-          <sphereGeometry args={[6.5, 28, 20]} />
-          <meshBasicMaterial color={accent} ref={face} toneMapped={false} />
-        </mesh>
-        <sprite raycast={NO_HIT} ref={halo} renderOrder={4}>
-          <spriteMaterial depthWrite={false} map={glowOf()} toneMapped={false} transparent />
-        </sprite>
+        <SunBall lux={() => luxAt(arc, Math.max(0, shown.current))} />
       </group>
     </>
   );
@@ -201,13 +215,13 @@ export function Reaches({ room, accent, grab, hovering }: { room: Room; accent: 
   ));
 }
 
-export function Daylight({ room, accent, grab, hovering }: { room: Room; accent: string; grab: (event: ThreeEvent<PointerEvent>) => void; hovering: (event: ThreeEvent<PointerEvent> | null) => void }) {
+export function Daylight({ room, grab, hovering }: { room: Room; grab: (event: ThreeEvent<PointerEvent>) => void; hovering: (event: ThreeEvent<PointerEvent> | null) => void }) {
   const { held } = useRoom(room);
-  return room.arc === null || room.away ? null : <Sun accent={accent} arc={room.arc} grab={grab} held={held === LIGHT} hovering={hovering} room={room} />;
+  return room.arc === null || room.away ? null : <Sun arc={room.arc} grab={grab} held={held === LIGHT} hovering={hovering} room={room} />;
 }
 
 /** Where a point of the world falls on the page, in CSS px. */
-function pageAt(camera: Camera, box: DOMRect, at: Vector3): Vector2 {
+export function pageAt(camera: Camera, box: DOMRect, at: Vector3): Vector2 {
   const seen = at.clone().project(camera);
   return new Vector2(box.left + ((seen.x + 1) / 2) * box.width, box.top + ((1 - seen.y) / 2) * box.height);
 }
@@ -218,7 +232,7 @@ const ON_PX = 58;
 
 /** The point nearest to a pointer on a path drawn in the picture, as a share of it, and how far off
  * it the pointer is, in CSS px. */
-function nearestOn(path: readonly Vector2[], tip: Vector2): { share: number; off: number } {
+export function nearestOn(path: readonly Vector2[], tip: Vector2): { share: number; off: number } {
   let best = { share: 0, off: Number.POSITIVE_INFINITY };
   const between = new Vector2();
   for (let k = 0; k + 1 < path.length; k += 1) {

@@ -1,0 +1,44 @@
+// What each part senses in the room, in the shape a part file could carry it. A part that is not
+// here senses nothing a thing could change. All of it is in the part's own frame, in mm.
+//
+//   what    what it senses, in a word a person uses
+//   sets    the part's own live param, or `world`, the quantity of the scene it reads
+//   eye     the point it senses from
+//   looks   the way it looks from there
+//   reach   how near and how far it senses, in the unit of the input
+//   reads   `movement` when it answers something that moves and not something that is there
+//   by      `leaning` when it feels how the build is held, so nothing in the room changes it
+{
+  "format": 1,
+  "parts": {
+    // Between the two transducers, at their front.
+    "hc-sr04": { "senses": [{ "what": "distance", "sets": "distance", "eye": [0, -12.8, 12.6], "looks": [0, -1, 0], "reach": [0.02, 4] }] },
+    // The top of the lens.
+    "hc-sr501": { "senses": [{ "what": "motion", "sets": "motion", "eye": [0, 0, 19.2], "looks": [0, 0, 1], "reads": "movement" }] },
+    "ldr-5mm": { "senses": [{ "what": "light", "world": "light", "eye": [0, 0, 2.1], "looks": [0, 0, 1], "reach": [0, 100000] }] },
+    // Warmth comes from the air or from a touch. The top is where a hand gets to.
+    "tmp36": { "senses": [{ "what": "temperature", "world": "temperature", "eye": [0, 0.5, 7.1], "looks": [0, 0, 1], "reach": [-40, 125] }] },
+    "ds18b20": { "senses": [{ "what": "temperature", "world": "temperature", "eye": [0, 0.5, 7.1], "looks": [0, 0, 1], "reach": [-55, 125] }] },
+    "thermistor-ntc-10k": { "senses": [{ "what": "temperature", "world": "temperature", "eye": [0, 0, 5.6], "looks": [0, 0, 1], "reach": [-40, 125] }] },
+    "dht22": {
+      "senses": [
+        { "what": "temperature", "world": "temperature", "eye": [0, 0, 25.3], "looks": [0, 0, 1], "reach": [-40, 80] },
+        { "what": "humidity", "world": "humidity", "eye": [0, 0, 25.3], "looks": [0, 0, 1], "reach": [0, 100] },
+      ],
+    },
+    "bme280": {
+      "senses": [
+        { "what": "temperature", "world": "temperature", "eye": [0, 0, 0.9], "looks": [0, 0, 1], "reach": [-40, 85] },
+        { "what": "humidity", "world": "humidity", "eye": [0, 0, 0.9], "looks": [0, 0, 1], "reach": [0, 100] },
+        { "what": "pressure", "world": "pressure", "eye": [0, 0, 0.9], "looks": [0, 0, 1], "reach": [30000, 110000] },
+      ],
+    },
+    "bmp280": {
+      "senses": [
+        { "what": "temperature", "world": "temperature", "eye": [0, 0, 1], "looks": [0, 0, 1], "reach": [-40, 85] },
+        { "what": "pressure", "world": "pressure", "eye": [0, 0, 1], "looks": [0, 0, 1], "reach": [30000, 110000] },
+      ],
+    },
+    "mpu6050": { "senses": [{ "what": "tilt", "by": "leaning", "eye": [0, 0, 0.9], "looks": [0, 0, 1] }] },
+  },
+}

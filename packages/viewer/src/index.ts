@@ -11,3 +11,4 @@ export { sessionUrl, websocketSource } from "./websocket-source";
 export { type OpenMessage, workerSource } from "./worker-source";
 export { setWays } from "./way";
 export { type Steps, type Tab, type View, ViewTabs } from "./views";
+export { sensesOf, setSenses } from "./senses";

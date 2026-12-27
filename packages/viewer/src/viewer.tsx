@@ -81,6 +81,7 @@ import { drawnAt, Room, sunAt } from "./room";
 import { useRoom } from "./room-view";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
+import { type Problem, problemText } from "./things";
 import { useStageTheme } from "./stage-theme";
 import { TestBody, TestedStatus, TestedWord } from "./tested";
 import type { Rect } from "./view-fit";
@@ -214,6 +215,21 @@ function Errors({ errors }: { errors: readonly string[] }) {
     <pre className={`${PANEL} pointer-events-none m-0 max-h-40 max-w-full overflow-hidden whitespace-pre-wrap break-words rounded-orbe-bar px-3 py-2 font-orbe-mono text-xs text-orbe-bad`} data-testid="errors">
       {errors.join("\n")}
     </pre>
+  );
+}
+
+/** What is wrong with the project's things.jsonc, and what would be right. */
+function ThingNotes({ problems }: { problems: readonly Problem[] }) {
+  if (problems.length === 0) return null;
+  return (
+    <div className={`${PANEL} pointer-events-auto max-h-44 max-w-full overflow-y-auto rounded-orbe-bar px-3.5 py-2.5 text-sm`} data-testid="thing-notes" role="status">
+      <p className="m-0 font-semibold">things.jsonc needs a change</p>
+      {problems.map((problem) => (
+        <p className="m-0 mt-1.5 wrap-anywhere text-orbe-muted" key={problemText(problem)}>
+          {problemText(problem)}
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -806,6 +822,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
     for (const { from, along, rest, end } of room.reaches) {
       boxes.push(point(from.clone().addScaledVector(along, Math.min(end, drawnAt(HAND_MM))), [half, 8]), point(rest, [half, 14, deep]));
     }
+    for (const { min, max } of room.things?.boxes() ?? []) boxes.push({ min: min.toArray(), max: max.toArray() });
     const { arc } = room;
     if (arc !== null) for (const share of [0, 0.5, 0.75, 1]) boxes.push(point(sunAt(arc, share), [6, 8]));
     // One place for every view, so going from one to the next moves nothing.
@@ -912,7 +929,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           setWarned(message.warning?.ref ?? null);
           const printed = (message.serial ?? []).filter((port) => port.text !== "");
           // A card that opens by itself would slide the board from under the hand that reaches for it.
-          if (printed.length > 0 && room.tilts.length === 0 && room.reaches.length === 0 && room.arc === null) dispatch({ type: "printed" });
+          if (printed.length > 0 && room.tilts.length === 0 && room.reaches.length === 0 && room.arc === null && room.things === null) dispatch({ type: "printed" });
           // What arrived while its card was out of sight.
           const wide = (box?.offsetWidth ?? PHONE_PX) >= PHONE_PX;
           const lines = printed.reduce((sum, port) => sum + (port.replace === true ? 0 : Math.max(1, port.text.split("\n").length - 1)), 0);
@@ -1202,7 +1219,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
   }, [tabs]);
   const tools: ViewProps = { pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough, passable, below, setBelow };
   const inputs = useMemo(() => (scene === null || built === null || drawnOf !== scene ? [] : inputsOf(scene, room, built.sticks, holdsOf(scene))), [built, drawnOf, room, scene]);
-  const called = useCallback((ref: Ref) => calledIn(inputs, ref), [inputs]);
+  const called = useCallback((ref: Ref) => room.things?.placed.find((each) => each.ref === ref)?.thing.name ?? calledIn(inputs, ref), [inputs, room]);
   const errors = [...partErrors, ...sendErrors];
   const toast = (
     <>
@@ -1371,7 +1388,12 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, gu
           list={list}
           listed={listed}
           inset={inset}
-          said={news}
+          said={
+            <>
+              {news}
+              <ThingNotes problems={drawnOf === scene ? (room.things?.problems ?? []) : []} />
+            </>
+          }
           desk={desk}
           room={room}
           dispatch={dispatch}

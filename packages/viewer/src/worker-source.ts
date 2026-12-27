@@ -30,7 +30,7 @@ export function workerSource(open: () => Worker, load: () => Promise<BlockFiles>
     let files: BlockFiles | null = null;
     let closed = false;
     const models = new Map<string, string>();
-    const served = (scene: SceneMessage): SceneMessage => {
+    const served = (scene: SceneMessage): SceneMessage & { readonly things?: string } => {
       const parts = Object.fromEntries(
         Object.entries(scene.parts).map(([id, part]) => {
           const bytes = part.model === null ? undefined : files?.files.get(part.model.replace(/^\//, ""));
@@ -43,7 +43,8 @@ export function workerSource(open: () => Worker, load: () => Promise<BlockFiles>
           return [id, { ...part, model: url }];
         })
       );
-      return { ...scene, parts };
+      const things = files?.files.get("things.jsonc");
+      return { ...scene, parts, ...(things === undefined ? {} : { things: new TextDecoder().decode(things) }) };
     };
 
     worker.onmessage = (event: MessageEvent<string>) => {

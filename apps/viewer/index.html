@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>One list for the inputs</title>
+    <title>Things to take hold of</title>
     <style>
       body { margin: 0; background: #17181d; color: #eceae4; font: 17px/1.5 system-ui, sans-serif; }
       main { max-width: 860px; margin: 0 auto; padding: 32px 18px 60px; }
@@ -18,22 +18,16 @@
   </head>
   <body>
     <main>
-      <h1>One list for the inputs</h1>
-      <p>Move things in the picture, and the value shows beside your hand. Or press Inputs in the bar: everything you can change is in one list above it. The bar stays as it is.</p>
+      <h1>Things to take hold of</h1>
+      <p>Each build has something beside it that you move by finger or mouse, and the circuit answers.</p>
       <nav id="builds"></nav>
       <h2>Things to try</h2>
       <ul>
-        <li>Take the wooden hand onto the line above the lamp's sensor. Hold it still for a second, then pull it away. The light stays.</li>
-        <li>Drag the board until it lies on its side, and let go. It stays there with the lamp off.</li>
-        <li>Take the sun up its arc. The bench gets light and the lamp goes off.</li>
-        <li>Open Inputs and do the same there. On a phone, hold a button with one finger and move a slider with another.</li>
+        <li>Move the thing slowly from one end to the other. Its value shows beside your hand.</li>
+        <li>Press a thing that has two places, and it goes to the other one.</li>
+        <li>Open Inputs and move the slider there. The thing goes along.</li>
         <li>Press Reset inputs, and everything is as it was.</li>
       </ul>
-      <h2>In other places</h2>
-      <nav>
-        <a href="host.html">On somebody else's page</a>
-        <a href="block.html">On a Block's page</a>
-      </nav>
     </main>
     <script type="module">
       for (const { id, title } of await fetch("projects.json").then((response) => response.json())) {

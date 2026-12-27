@@ -4,7 +4,7 @@
 usage: python3 add-project.py <project folder, or a scene file in it> [title]
 
 The project is what `orbe open` runs: its scene, the parts/ that `orbe add` wrote and the built
-program. With `orbe` on the PATH, `orbe check` runs first."""
+program, with the things.jsonc beside the scene when it has one. With `orbe` on the PATH, `orbe check` runs first."""
 import hashlib, json, re, shutil, subprocess, sys
 from pathlib import Path
 
@@ -34,6 +34,8 @@ for top in named:
         if path.is_file() and not path.name.startswith("."):
             found[path.resolve().relative_to(project).as_posix()] = path
 found.update({path.relative_to(project).as_posix(): path for path in project.glob("firmware/**/*.ino")})
+if (things := project / "things.jsonc").is_file():
+    found["things.jsonc"] = things
 # `orbe add` keeps the parts of a board inside its folder. The page wants every part side by side.
 for about in sorted(project.glob("parts/**/part.jsonc"), key=lambda path: len(path.parts)):
     part = about.parent

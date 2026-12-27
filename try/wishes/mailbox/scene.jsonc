@@ -1,0 +1,33 @@
+// A mailbox watch: an HC-SR04 looks into the box, and an LED on D6 lights while a letter is there.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/mailbox.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "us": { "type": "hc-sr04", "distance": 0.12 },
+    "rled": { "type": "resistor-axial", "resistance": "220" },
+    "lamp": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "us": { "on": { "VCC": "bb.j27" }, "rotate": [0, 0, 180] },
+    "rled": { "on": { "a": "bb.c20" } }, // b in c24
+    "lamp": { "on": { "anode": "bb.b24" } }, // cathode in b25
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }],
+    ["bb.a14", "bb.X14", { "color": "#161616" }],
+    ["bb.W9", "bb.Y9", { "color": "#d12b2b" }],
+    ["bb.j12", "bb.Z11", { "color": "#161616" }],
+    ["bb.Y14", "bb.i27", { "color": "#d12b2b" }],
+    ["bb.Z13", "bb.i24", { "color": "#161616" }],
+    ["bb.j4", "bb.i26", { "color": "#e07b24" }],
+    ["bb.j3", "bb.i25", { "color": "#2563eb" }],
+    ["bb.j7", "bb.a20", { "color": "#e0c224" }], // D6 to rled
+    ["bb.a25", "bb.X25", { "color": "#161616" }],
+  ],
+}

@@ -1,8 +1,10 @@
-// The wooden hand that goes in front of a distance sensor. It is made around the point the sensor
-// sees: its palm lies at the origin, and it stands back along +Y.
+// What a person takes hold of around the build, drawn: the wooden hand, wall and box, and the simple
+// shapes a scene's own things are made of. The hand is made around the point a sensor sees: its palm
+// lies at the origin, and it stands back along +Y.
 
-import { CanvasTexture, CapsuleGeometry, Group, Mesh, MeshStandardMaterial, RepeatWrapping, SphereGeometry, SRGBColorSpace, Vector3 } from "three";
+import { type BufferGeometry, CanvasTexture, CapsuleGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, RepeatWrapping, SphereGeometry, SRGBColorSpace, Vector3 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import type { Shape } from "./things";
 
 /** Half of what the hand takes up across the line and along its fingers, in mm. */
 export const SPAN = [19, 36] as const;
@@ -85,8 +87,7 @@ function hand(): Group {
   return whole;
 }
 
-export function handProp(): Group {
-  const whole = hand();
+function smooth(whole: Group): Group {
   whole.traverse((each) => {
     if (!(each instanceof Mesh)) return;
     each.castShadow = true;
@@ -94,4 +95,99 @@ export function handProp(): Group {
     each.userData.lookSmooth = true;
   });
   return whole;
+}
+export const handProp = (): Group => smooth(hand());
+
+/** A plank on two feet, `tall` mm high along z, its face toward -Y. */
+export function wallProp(tall: number): Group {
+  const whole = new Group();
+  const board = new Mesh(new RoundedBoxGeometry(66, 6, tall, 4, 1.6), wood().pale);
+  board.position.y = 3;
+  whole.add(board);
+  for (const x of [-22, 22]) {
+    const foot = new Mesh(new RoundedBoxGeometry(7, 13, 5, 3, 1.4), wood().dark);
+    foot.position.set(x, 11, 2.5 - tall / 2);
+    whole.add(foot);
+  }
+  return smooth(whole);
+}
+
+/** A wooden block with a darker band, `tall` mm high along z, its face toward -Y. */
+export function boxProp(tall: number): Group {
+  const whole = new Group();
+  const block = new Mesh(new RoundedBoxGeometry(34, 34, tall, 4, 2.4), wood().pale);
+  const band = new Mesh(new RoundedBoxGeometry(34.6, 34.6, 5, 3, 1.4), wood().dark);
+  for (const each of [block, band]) {
+    each.position.y = 17;
+    whole.add(each);
+  }
+  return smooth(whole);
+}
+
+/** A board with a groove for a slider's knob, `long` mm from end to end, with a name on it. */
+export function railProp(long: number, name: string): { readonly body: Group; readonly plain: Group } {
+  const [body, plain] = [new Group(), new Group()];
+  const board = new Mesh(new RoundedBoxGeometry(long + 14, 17, 4, 4, 1.8), wood().pale);
+  board.position.set(long / 2, 0, 2);
+  const groove = new Mesh(new RoundedBoxGeometry(long + 3, 2.4, 0.8, 2, 0.4), wood().dark);
+  groove.position.set(long / 2, 2.6, 4);
+  body.add(board, groove);
+  const label = letters(name, 4.2, "#5a3a1c");
+  label.position.set(long / 2, -4.6, 4.15);
+  plain.add(label);
+  return { body: smooth(body), plain };
+}
+
+/** Words lying flat, read from -Y, `high` mm tall. */
+function letters(text: string, high: number, ink: string): Mesh {
+  const canvas = document.createElement("canvas");
+  const pen = canvas.getContext("2d") as CanvasRenderingContext2D;
+  const font = "600 96px system-ui, sans-serif";
+  pen.font = font;
+  canvas.width = Math.ceil(pen.measureText(text).width) + 16;
+  canvas.height = 128;
+  pen.font = font;
+  pen.textBaseline = "middle";
+  pen.fillStyle = ink;
+  pen.fillText(text, 8, 68);
+  const map = new CanvasTexture(canvas);
+  map.colorSpace = SRGBColorSpace;
+  map.anisotropy = 8;
+  return new Mesh(new PlaneGeometry((high * canvas.width) / 128, high), new MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }));
+}
+
+/** The shapes of a thing. What is `plain` keeps its own look, such as glass and words. */
+export function shapesProp(shapes: readonly Shape[]): { readonly body: Group; readonly plain: Group } {
+  const [body, plain] = [new Group(), new Group()];
+  for (const { kind, size, at, color, round, text, ink } of shapes) {
+    const [x, y, z] = size;
+    const put = (mesh: Mesh, into: Group, up = 0) => {
+      const holder = new Group();
+      holder.matrixAutoUpdate = false;
+      holder.matrix.copy(at);
+      mesh.position.z = up;
+      holder.add(mesh);
+      into.add(holder);
+    };
+    if (kind !== "text") {
+      let geometry: BufferGeometry;
+      if (kind === "ball") geometry = new SphereGeometry(x / 2, 36, 24);
+      // Three's cylinder stands along y.
+      else if (kind === "cylinder") geometry = new CylinderGeometry(x / 2, x / 2, z, 40).rotateX(Math.PI / 2);
+      else geometry = new RoundedBoxGeometry(x, y, z, 3, round);
+      const glass = color === "glass";
+      const material = glass
+        ? new MeshStandardMaterial({ color: "#cfe3ee", transparent: true, opacity: 0.22, roughness: 0.1, depthWrite: false })
+        : color === "wood"
+          ? wood().pale
+          : color === "dark wood"
+            ? wood().dark
+            : new MeshStandardMaterial({ color, roughness: 0.62 });
+      put(new Mesh(geometry, material), glass ? plain : body);
+    }
+    if (text === undefined) continue;
+    const high = kind === "text" ? y : Math.min(y * 0.7, (x * 0.9) / (text.length * 0.62));
+    put(letters(text, high, kind === "text" ? color : ink), plain, kind === "text" ? 0.1 : z / 2 + 0.08);
+  }
+  return { body: smooth(body), plain };
 }

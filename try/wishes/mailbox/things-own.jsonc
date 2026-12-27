@@ -1,0 +1,23 @@
+// A mailbox with a slot in its roof. The sensor looks in at its open side.
+{
+  "format": 1,
+  "things": {
+    "letter": {
+      "at": "@us",
+      "still": [
+        { "box": [3, 62, 52], "at": [68, 0, 26], "color": "#2f5d8a" },
+        { "box": [60, 3, 52], "at": [38, 31, 26], "color": "#2f5d8a" },
+        { "box": [60, 3, 52], "at": [38, -31, 26], "color": "glass" },
+        { "box": [18, 65, 3], "at": [17, 0, 53], "color": "#2f5d8a" },
+        { "box": [34, 65, 3], "at": [53, 0, 53], "color": "#2f5d8a" },
+        { "text": "MAIL", "size": 13, "at": [53, 0, 54.6], "turn": [0, 0, -90], "color": "#f3f2ee" },
+      ],
+      "moving": [
+        { "box": [1.6, 46, 32], "at": [0, 0, 16], "color": "#f3f2ee", "round": 0.4 },
+        { "box": [0.6, 8, 8], "at": [-0.9, 16, 25], "color": "#b8432f" },
+      ],
+      "moves": { "places": [[31, 0, 60], [31, 0, 2]] },
+      "sets": { "input": "@us.distance", "from": 0.12, "to": 0.04 },
+    },
+  },
+}

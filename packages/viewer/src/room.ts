@@ -10,6 +10,8 @@ import { Box3, type BufferGeometry, Group, Matrix4, Mesh, type Object3D, Quatern
 import { type DrawnScene, tagOf } from "./draw";
 import { handProp, SPAN } from "./props";
 import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, Vec3 } from "./protocol";
+import { sensesNow } from "./senses";
+import { ThingSet } from "./thing-set";
 
 const UP = new Vector3(0, 1, 0);
 const DEG = Math.PI / 180;
@@ -103,8 +105,11 @@ interface Eye {
   readonly looks: Vec3;
   readonly most: number;
 }
-/** The parts that measure a distance, by their id in the catalog. A part file would say this itself. */
-const EYES: Readonly<Record<string, Eye>> = { "hc-sr04": { face: [0, -12, 12.6], looks: [0, -1, 0], most: 4000 } };
+/** Where the part `id` measures a distance from, when it does. */
+const eyeOf = (id: string): Eye | undefined => {
+  const sense = sensesNow()[id]?.senses.find(({ what }) => what === "distance");
+  return sense === undefined ? undefined : { face: sense.eye, looks: sense.looks, most: 1000 * (sense.reach?.[1] ?? 4) };
+};
 
 /** The first 4 cm of a sensor's line are as long as they say. From there each doubling is one more
  * step of 28 mm, so 4 m still fits a bench. */
@@ -246,6 +251,9 @@ export class Room {
   tilts: readonly Tilt[] = [];
   reaches: readonly Reach[] = [];
   arc: Arc | null = null;
+  /** What the project's own things.jsonc puts around the build, in place of the hands and the sun. */
+  things: ThingSet | null = null;
+  private lit = -1;
   /** While the steps show, only the build is there. */
   away = false;
 
@@ -282,7 +290,10 @@ export class Room {
 
   /** Takes a scene just built, flat on its bench. What a hand did to the one before stays, where the
    * new one has the same thing. */
-  open(scene: SceneMessage, built: DrawnScene): void {
+  open(scene: SceneMessage & { readonly things?: string }, built: DrawnScene): void {
+    this.things?.root.removeFromParent();
+    this.things = scene.things === undefined ? null : new ThingSet(scene.things, scene);
+    const own = this.things !== null;
     const { lean, inHand } = this.state;
     const leaned = this.tilts.length > 0;
     this.build.position.set(0, 0, 0);
@@ -324,7 +335,7 @@ export class Room {
     const taken = stiff.map(({ min, max }) => new Box3(new Vector3(...min), new Vector3(...max)));
     const reaches: Reach[] = [];
     for (const { name, part } of scene.instances) {
-      const eye = EYES[part];
+      const eye = own ? undefined : eyeOf(part);
       const channel = params.findIndex((param) => param.ref === `@${name}.distance`);
       const whole = eye === undefined || channel < 0 ? null : objectOf(built, `@${name}`);
       if (eye === undefined || whole === null) continue;
@@ -338,14 +349,15 @@ export class Room {
     this.reaches = reaches;
     const light = (scene.world ?? []).findIndex((each) => each.name === "light");
     const wide = Math.max(62, (board.max.x - board.min.x) * 0.55);
+    this.lit = light;
     this.arc =
-      light < 0
+      light < 0 || own
         ? null
         : { channel: light, middle: new Vector3(this.pivot.x, all.min.y + 8, all.min.z - 16), wide, high: Math.max(all.max.y - all.min.y + 12, wide * 0.72), from: scene.world?.[light]?.min ?? 0, to: scene.world?.[light]?.max ?? 100000 };
 
     const far = Object.fromEntries(reaches.map((reach) => [reach.ref, this.read(reach, this.kept(reach.param.ref) ?? reach.param.start)])) as Record<Ref, number | null>;
     for (const reach of reaches) this.place(reach, far[reach.ref] ?? null, 1);
-    this.put({ ...REST, ...(leaned && this.tilts.length > 0 ? { lean, inHand } : {}), far, light: this.arc === null ? null : (this.kept("light") ?? scene.world?.[light]?.start ?? 0) });
+    this.put({ ...REST, ...(leaned && this.tilts.length > 0 ? { lean, inHand } : {}), far, light: light < 0 ? null : (this.kept("light") ?? scene.world?.[light]?.start ?? 0) });
   }
 
   /** Learns what the scene starts at, and which of what a hand had set it must hear again. */
@@ -390,7 +402,8 @@ export class Room {
     // The frames on their way still show what was.
     this.sentAt = now;
     const far = Object.fromEntries(this.reaches.map((reach) => [reach.ref, this.read(reach, reach.param.start)])) as Record<Ref, number | null>;
-    this.put({ lean: FLAT, far, light: this.arc === null ? null : (this.starts.get("light") ?? 0) });
+    this.put({ lean: FLAT, far, light: this.lit < 0 ? null : (this.starts.get("light") ?? 0) });
+    this.things?.reset(now);
     return back;
   }
 
@@ -471,8 +484,21 @@ export class Room {
     return true;
   }
 
+  /** What a hand moves around the build, so its shadow goes along. */
+  get movers(): readonly Group[] {
+    return [...this.reaches.map(({ prop }) => prop), ...(this.things?.placed.map(({ moving }) => moving) ?? [])];
+  }
+
+  /** Everything drawn around the build that takes the light of the look. */
+  get dressed(): readonly Group[] {
+    return [...this.reaches.map(({ prop }) => prop), ...(this.things?.dressed ?? [])];
+  }
+
   carry(held: RoomState["held"]): void {
-    if (held === null) this.loose = null;
+    if (held === null) {
+      this.loose = null;
+      this.things?.letGo();
+    }
     this.put({ held });
   }
 
@@ -511,7 +537,7 @@ export class Room {
       far = { ...far, [reach.ref]: mm };
       this.sent.delete(reach.param.ref);
     }
-    const lux = this.arc === null ? undefined : frame.world?.[this.arc.channel];
+    const lux = this.lit < 0 ? undefined : frame.world?.[this.lit];
     if (lux !== undefined && !this.touched.has(LIGHT) && this.state.held !== LIGHT && light !== lux) {
       light = lux;
       this.sent.delete("light");
@@ -546,6 +572,7 @@ export class Room {
   step(ms: number): boolean {
     const { lean, inHand, far, held } = this.state;
     for (const reach of this.reaches) this.place(reach, far[reach.ref] ?? null, 1 - Math.exp(-ms / (held === reach.ref ? 28 : 110)), held === reach.ref ? this.loose : null);
+    this.things?.step(ms, held === LIGHT ? null : held);
     const up = inHand || leanAngle(lean) > 0;
     const want = leanTurn(lean);
     const { position, quaternion } = this.build;
@@ -588,6 +615,8 @@ export class Room {
   feel(frame: FrameMessage | null, now: number, send: (command: Command) => Promise<Reply | null>): void {
     if (frame === null || frame.state === "stopped" || frame.state === "faulted") return;
     this.follow(frame, now);
+    const { held } = this.state;
+    this.things?.feel(frame, now, held === LIGHT ? null : held, send);
     if (this.busy || now - this.sentAt < SEND_MS) return;
     const wants: { key: string; value: number; command: Command }[] = [];
     for (const { ref: part, at, gyro } of this.tilts) {

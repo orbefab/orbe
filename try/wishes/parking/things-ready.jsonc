@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "things": {
+    "wall": { "ready": "wall", "at": "@us", "from": 0.03, "to": 1.5 },
+  },
+}

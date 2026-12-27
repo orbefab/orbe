@@ -1,5 +1,5 @@
 // The trial's own strip over each page: which version, project and place. Not part of the viewer.
-import { setBackground, setLook, useBackground } from "@orbe/viewer";
+import { sensesOf, setBackground, setLook, setSenses, useBackground } from "@orbe/viewer";
 import { type ReactNode, useEffect } from "react";
 import "./trial.css";
 
@@ -8,6 +8,9 @@ if (!params().has("look")) setLook({ id: "made" });
 
 // The site's window is dark on any page.
 if (!window.location.pathname.endsWith("viewer.html") && !params().has("background")) setBackground("bench");
+
+// What each part senses in the room. A part file would say it itself.
+setSenses(sensesOf(await fetch("senses.jsonc").then((response) => response.text())));
 
 export const PLACES = [
   ["viewer.html", "orbe open"],

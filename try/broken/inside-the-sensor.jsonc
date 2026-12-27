@@ -1,0 +1,19 @@
+// A car that rolls up to the sensor.
+{
+  "format": 1,
+  "things": {
+    "car": {
+      "at": "@us",
+      "moving": [
+        { "box": [56, 28, 12], "at": [28, 0, 12], "color": "#b8432f", "round": 4 },
+        { "box": [28, 24, 11], "at": [32, 0, 22], "color": "#e9e3d6", "round": 4 },
+        { "cylinder": [12, 4], "at": [12, -14, 6], "turn": [90, 0, 0], "color": "#2a2c31" },
+        { "cylinder": [12, 4], "at": [44, -14, 6], "turn": [90, 0, 0], "color": "#2a2c31" },
+        { "cylinder": [12, 4], "at": [12, 14, 6], "turn": [90, 0, 0], "color": "#2a2c31" },
+        { "cylinder": [12, 4], "at": [44, 14, 6], "turn": [90, 0, 0], "color": "#2a2c31" },
+      ],
+      "moves": { "line": [[-30, 0, 0], [120, 0, 0]] },
+      "sets": { "input": "@us.distance", "from": 0.03, "to": 1.5 },
+    },
+  },
+}

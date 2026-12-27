@@ -1,0 +1,19 @@
+// A roof on two posts that slides over the light sensor.
+{
+  "format": 1,
+  "things": {
+    "roof": {
+      "at": "@ldr",
+      "still": [
+        { "box": [104, 3, 3], "at": [28, -30, 50], "color": "dark wood" },
+        { "cylinder": [4, 49], "at": [-20, -30, 24.5], "color": "dark wood" },
+        { "cylinder": [4, 49], "at": [76, -30, 24.5], "color": "dark wood" },
+      ],
+      "moving": [
+        { "box": [34, 48, 3], "at": [0, -10, 54], "color": "#3c5a78" },
+      ],
+      "moves": { "line": [[0, 0, 0], [58, 0, 0]] },
+      "sets": { "input": "light", "from": 0, "to": 300 },
+    },
+  },
+}

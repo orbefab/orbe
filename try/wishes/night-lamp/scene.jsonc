@@ -1,0 +1,33 @@
+// A night lamp: a photoresistor over 10k on A0, and an LED on D9 that glows as the room gets dark.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/lamp.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "ldr": { "type": "ldr-5mm" },
+    "rbot": { "type": "resistor-axial", "resistance": "10k" },
+    "rled": { "type": "resistor-axial", "resistance": "220" },
+    "lamp": { "type": "led-5mm-yellow" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "ldr": { "on": { "a": "bb.c20" } }, // b in c21
+    "rbot": { "on": { "a": "bb.b21" }, "rotate": [0, 0, -90] }, // b in the - rail
+    "rled": { "on": { "a": "bb.g24" } }, // b in g28
+    "lamp": { "on": { "anode": "bb.i28" } }, // cathode in i29
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "light": 300 },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }],
+    ["bb.a14", "bb.X14", { "color": "#161616" }],
+    ["bb.j12", "bb.Z11", { "color": "#161616" }],
+    ["bb.a20", "bb.W20", { "color": "#d12b2b" }], // ldr.a to 5V
+    ["bb.b4", "bb.d21", { "color": "#2e8b57" }], // A0 to the middle
+    ["bb.j4", "bb.j24", { "color": "#e0c224" }], // D9 to rled
+    ["bb.j29", "bb.Z29", { "color": "#161616" }],
+  ],
+}
