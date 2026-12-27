@@ -215,7 +215,7 @@ fn a_part_with_no_model_only_joins_wires_or_is_never_quiet() {
 }
 
 /// Boards, sockets, headers and terminals.
-const JOINS: [&str; 19] = [
+const JOINS: [&str; 20] = [
     "breadboard-400",
     "breadboard-830",
     "dip-socket-28",
@@ -233,6 +233,7 @@ const JOINS: [&str; 19] = [
     "socket-strip-1x6",
     "socket-strip-1x8",
     "usb-b-socket",
+    "usb-c-socket",
     "usb-micro-b",
     "usb-mini-b",
 ];

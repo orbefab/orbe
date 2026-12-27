@@ -346,6 +346,7 @@ fn search_prints_title_matches_before_the_rest() {
             "led-5mm-blue",
             "led-5mm-rgb-ca",
             "led-5mm-rgb-cc",
+            "n16r8-rgb-thermometer",
             "nano-rgb-led",
         ]
     );
@@ -543,7 +544,7 @@ fn unknown_id_suggestions_skip_unlisted_parts() {
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "error[unknown_part]: no Block or part named `esp32`\n  hint: did you mean `esp32s3-devkitc-1`?\n"
+        "error[unknown_part]: no Block or part named `esp32`\n  hint: did you mean `esp32s3-devkitc-1`, `esp32s3-n16r8-board`?\n"
     );
 
     let (code, stdout, stderr) = orbe(&["part", "esp32s3-qfn56"]);
@@ -1082,8 +1083,14 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let boards = search_parts("board");
     let names = ids(&boards);
     assert_eq!(
-        &names[..4],
-        ["esp32s3-devkitc-1", "jc3636k718", "nano-board", "uno-board"]
+        &names[..5],
+        [
+            "esp32s3-devkitc-1",
+            "esp32s3-n16r8-board",
+            "jc3636k718",
+            "nano-board",
+            "uno-board",
+        ]
     );
     let diode = names
         .iter()

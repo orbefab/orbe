@@ -1,0 +1,13 @@
+{
+  "part": "usb-cable-c",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": "contact-1", "also": [], "at": [5.9, 2.75, 14.78], "axis": [1.0, 0.0, 0.0], "kind": "pad"},
+    {"lead": 2, "node": "contact-2", "also": [], "at": [5.9, 1.25, 14.78], "axis": [1.0, 0.0, 0.0], "kind": "pad"},
+    {"lead": 3, "node": "contact-3", "also": [], "at": [5.9, 0.75, 14.78], "axis": [1.0, 0.0, 0.0], "kind": "pad"},
+    {"lead": 4, "node": "contact-4", "also": [], "at": [5.9, 0.25, 14.78], "axis": [1.0, 0.0, 0.0], "kind": "pad"},
+    {"lead": 5, "node": "contact-5", "also": [], "at": [5.9, -0.25, 14.78], "axis": [1.0, 0.0, 0.0], "kind": "pad"},
+    {"lead": 6, "node": "contact-6", "also": [], "at": [5.9, -1.25, 14.78], "axis": [1.0, 0.0, 0.0], "kind": "pad"},
+    {"lead": 7, "node": "contact-7", "also": [], "at": [5.9, -2.75, 14.78], "axis": [1.0, 0.0, 0.0], "kind": "pad"}
+  ]
+}
