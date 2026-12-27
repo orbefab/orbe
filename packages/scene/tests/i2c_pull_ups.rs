@@ -261,7 +261,7 @@ fn a_reset_button_in_a_transfer_warns_as_on_the_edges() {
         let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand");
         json["analysis"]["transient"]["stop_ps"] = 66_700_000_000u64.into();
         let parts = json["parts"].as_array_mut().unwrap();
-        parts.push(press("b__RESET", us));
+        parts.push(press("b__RESET", us * 1000));
         told_as_on_edges(json, &blobs);
     }
 }
@@ -274,24 +274,24 @@ fn a_reset_button_in_an_esp32s3s_transfer_warns_as_on_the_edges() {
         &[("m", "gy-521")],
         "b.GPIO9-m.SCL b.GPIO8-m.SDA b.3V3-m.VCC b.GND-m.GND",
     );
-    for us in [9_396, 9_440, 9_486] {
+    for ns in [9_396_400, 9_440_000, 9_486_400] {
         let mut json = json.clone();
         json["analysis"]["transient"]["stop_ps"] = 10_000_000_000u64.into();
         json["parts"]
             .as_array_mut()
             .unwrap()
-            .push(press("b__RST", us));
+            .push(press("b__RST", ns));
         told_as_on_the_edges_of(json, &blobs, ["b__GPIO8", "b__GPIO9"]);
     }
 }
 
-/// A button to ground on `net`, pressed at `us`.
-fn press(net: &str, us: u64) -> serde_json::Value {
+/// A button to ground on `net`, pressed at `ns`.
+fn press(net: &str, ns: u64) -> serde_json::Value {
     serde_json::json!({ "name": "press", "kind": "switch", "pins": { "a": net, "b": "GND" },
         "on_resistance": { "value": 0.1, "unit": "ohm" },
         "off_resistance": { "value": 1e9, "unit": "ohm" },
         "initial": "open", "bounce": null,
-        "events": [{ "t_ps": us * 1_000_000, "state": "closed" }] })
+        "events": [{ "t_ps": ns * 1000, "state": "closed" }] })
 }
 
 /// A resistor of `ohms` from `a` to `b`.
@@ -333,8 +333,8 @@ fn a_regulator_near_its_power_keeps_the_bus_on_its_edges_and_warns() {
         r#""m": { "type": "lcd1602-i2c" }, "n": { "type": "gy-521" }"#,
         r#"["b.3V3", "m.VCC"], ["b.5V", "n.VCC"], ["b.GND", "n.GND"], ["b.A5", "n.SCL"], ["b.A4", "n.SDA"]"#,
     );
-    for ((parts, wires), hot) in [(one, 15.0), (two, 13.03)] {
-        let (json, blobs) = module_json("nano", parts, wires, "i2c_display_and_sensor");
+    for ((parts_of, wires), hot) in [(one, 15.0), (two, 13.03)] {
+        let (json, blobs) = module_json("nano", parts_of, wires, "i2c_display_and_sensor");
         for (volts, warns) in [(9.0, false), (hot, true)] {
             let mut json = json.clone();
             let parts = json["parts"].as_array_mut().unwrap();
@@ -343,11 +343,15 @@ fn a_regulator_near_its_power_keeps_the_bus_on_its_edges_and_warns() {
                 "pins": { "p": "b__VIN", "n": "GND" }, "voltage": { "value": volts, "unit": "V" },
                 "series_resistance": { "value": 1.7, "unit": "ohm" } });
             add(&mut json, &[vin, resistor("b__5V", "GND", 60.0)]);
-            json["analysis"]["transient"]["stop_ps"] = 100_000_000_000u64.into();
-            let ((_, warned), records) = told(&json, &blobs);
-            assert_eq!(records, !warns);
-            let power = warned.iter().any(|(code, ..)| code == "rating.power");
-            assert_eq!(power, warns, "{warned:?}");
+            let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
+            assert_eq!(armed(&netlist), !warns);
+            // One module's edges are enough to see the warning on.
+            if parts_of == one.0 {
+                json["analysis"]["transient"]["stop_ps"] = 100_000_000_000u64.into();
+                let ((_, warned), _) = told(&json, &blobs);
+                let power = warned.iter().any(|(code, ..)| code == "rating.power");
+                assert_eq!(power, warns, "{warned:?}");
+            }
         }
     }
 }
@@ -382,6 +386,24 @@ fn capacitor(net: &str, farads: f64) -> serde_json::Value {
     serde_json::json!({ "name": format!("c_{net}"), "kind": "capacitor",
         "pins": { "a": net, "b": "GND" }, "initial": null,
         "capacitance": { "value": farads, "unit": "F" } })
+}
+
+/// 100 uF on the 5 V beside a display and a sensor holds what a transfer's lows took until the
+/// sketch reads an analog voltage against it, 0.8 mV off. 1 uF gives it back in time.
+#[test]
+fn a_large_capacitor_beside_two_modules_keeps_the_bus_on_its_edges() {
+    let (json, blobs) = module_json(
+        "nano",
+        r#""m": { "type": "oled-ssd1306-128x64" }, "n": { "type": "gy-521" }"#,
+        r#"["b.5V", "m.VCC"], ["b.5V", "n.VCC"], ["b.GND", "n.GND"], ["b.A5", "n.SCL"], ["b.A4", "n.SDA"]"#,
+        "i2c_then_analog",
+    );
+    for (farads, records) in [(1e-6, true), (100e-6, false)] {
+        let mut json = json.clone();
+        add(&mut json, &[capacitor("b__5V", farads)]);
+        let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
+        assert_eq!(armed(&netlist), records, "{farads} F");
+    }
 }
 
 /// Capacitors and resistors from a rail to ground may stand beside the module, up to half of what

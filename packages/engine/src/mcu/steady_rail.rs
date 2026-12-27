@@ -60,6 +60,10 @@ const SOURCE_OHMS: f64 = 10.0;
 /// Ohm, the most between a source and a net `NetLines::fed_volts` says it feeds.
 const FUSE_OHMS: f64 = 1.0;
 
+/// Farad on the rails that leave an analog reading after a transfer within 3.5 uV of its edges on a
+/// Nano or an Uno. With 10 uF it is 0.3 mV off, and with 100 uF 0.8 mV.
+const SETTLED_FARADS: f64 = 2.3e-6;
+
 /// Farad, over a crystal's load capacitor.
 const CRYSTAL_FARADS: f64 = 100e-12;
 
@@ -120,6 +124,8 @@ pub(super) struct Rails<'a> {
     from: f64,
     /// The rails with a capacitor to ground.
     held: Vec<NetId>,
+    /// Farad on the chip's own supply and the rails it feeds, all together.
+    farads: f64,
     /// The rail of each [`Role::Strap`].
     straps: BTreeMap<NetId, NetId>,
 }
@@ -211,6 +217,14 @@ impl<'a> Rails<'a> {
             })
             .flatten()
             .collect();
+        let farads = (netlist.parts())
+            .filter_map(|(_, part)| match &part.model {
+                Model::Capacitor(c) if c.pins.iter().any(|net| rails.contains_key(net)) => {
+                    Some(c.capacitance.si.get())
+                }
+                _ => None,
+            })
+            .sum();
         let straps = (board.roles.iter())
             .filter_map(|(&net, &role)| match role {
                 Role::Strap(rail) => Some((net, rail)),
@@ -226,9 +240,16 @@ impl<'a> Rails<'a> {
             amps,
             from,
             held,
+            farads,
             straps,
             board,
         })
+    }
+
+    /// Whether what a transfer's lows took from the rails is back by the time an ATmega328P samples
+    /// an analog voltage against its supply, 12 us after the STOP at the soonest.
+    pub(super) fn settles(&self) -> bool {
+        self.farads <= SETTLED_FARADS
     }
 
     /// Volt, the least and the most `net` sits at, a rail, ground, or a pin of a module that

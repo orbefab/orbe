@@ -67,6 +67,10 @@
 //! feeds them, and a record doesn't say what each low adds there. So a circuit that
 //! [`super::steady_rail`] lists runs so only where no rating of any part is near its limit.
 //!
+//! A large capacitor on a rail also carries a transfer's lows on past its STOP, to what an
+//! ATmega328P reads against its own supply. With pull-ups to several rails such a bus stays on its
+//! edges. With pull-ups to one, the reading is up to 0.5 mV off.
+//!
 //! A bus that runs as records still gets the edge check's verdict. Each record carries the
 //! level changes a pin-level bus would have made on SCL and SDA, at their times, and the run
 //! hands them to `crate::edges` as the edges of those lines. So a clock past a line's I2C mode
@@ -545,6 +549,9 @@ fn bus_qualifies(
                 hangs: &hangs,
             };
             if !(plain || rails.lift(&pulled)) || !rails.all_clear(&bus) {
+                return None;
+            }
+            if several && tells_lows && !rails.settles() {
                 return None;
             }
         }
