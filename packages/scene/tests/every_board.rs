@@ -35,7 +35,7 @@ struct Board(
 type Program = fn() -> Vec<(&'static str, Vec<u8>)>;
 
 /// What the wires of `CASES` call a board's pins. `C0` to `C3` choose the sketch's function, and
-/// `IO` is the supply of the chip's own pins `5V` the pin that gives USB's 5 V and
+/// `IO` is the supply of the chip's own pins, `5V` the pin that gives USB's 5 V and
 /// `3V3` the one that gives 3.3 V, or `NONE`.
 const ROLES: &str = "C0 C1 C2 C3 P1 P2 P3 SPARE AN CS MO CK SDA SCL IO 5V 3V3";
 const ATMEGA328P: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D13 A4 A5 5V 5V 3V3";

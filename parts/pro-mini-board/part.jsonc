@@ -149,7 +149,7 @@
     { "what": "boards that differ", "look": true, "why": "Many makers sell this board. Read your pin names, find where yours has A4 to A7, and check that it is the 5 V, 16 MHz one." },
     { "what": "the regulator (RAW)", "look": true, "pins": ["RAW"], "why": "SparkFun's MIC5205 takes up to 16 V and gives 150 mA. Another maker's board may carry a regulator that takes less, so read the marking on yours." },
     { "what": "the bootloader's wait", "why": "At power-on or reset the real board waits a moment for an upload before the sketch starts, and the simulated one starts the sketch at once." },
-    { "what": "loading a sketch", "why": "A USB serial adapter on the six end pins loads the real board and its DTR pin resets it. The simulated board runs no upload." },
+    { "what": "loading a sketch", "look": true, "why": "You also need a 5 V USB serial adapter for the six end pins. Unplug the battery or other supply before you connect it. The simulation runs no upload." },
     { "what": "supply current asleep", "why": "A real ATmega328P draws far less in a sleep mode, and the simulated one draws its running current all the time, so it cannot tell battery life." },
     { "what": "the green LED during SPI bursts", "pins": ["D13"], "why": "While SPI or shiftOut on D13 sends a burst as records, the green LED shows D13's level from before it, and the real LED flickers." },
     { "what": "hardware SPI edges to a display", "pins": ["D11", "D13"], "why": "A display on wires or resistors alone takes each burst as one record, its levels settled through the resistors into 10 pF a pin plus the scene's wiring." },
