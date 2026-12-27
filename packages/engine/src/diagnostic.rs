@@ -3010,7 +3010,7 @@ pub enum Diagnostic {
     /// switches off. So a reversal warns once that diode has carried 10 nC in one go, or conducts at
     /// an operating point, the one a run starts from too. No sheet of a catalog part gives the
     /// diode's figures, so orbe assumes 0.6 V, 1 ohm and 10 nC. An `hc_sr501` has the series diode,
-    /// and its supply warns once it is more than 2 V under its ground, a figure orbe assumes too.
+    /// and its supply warns once it is more than 2.5 V under its ground, a figure orbe assumes too.
     ///
     /// A chip whose two supply wires are swapped has every signal under its ground pin, so this one
     /// warning stands for the rest. It covers the other supply pins of the same chip and of the
@@ -3020,9 +3020,10 @@ pub enum Diagnostic {
     /// that supply, and between two pins of a transistor there that are no further apart than the
     /// reversal. It covers a pin only when every reading outside its window fell while the supply
     /// was more than 0.1 V under its ground, however often that happened. A dip that harms nothing
-    /// covers its pins the same way, as long as none goes further than the supply does in that dip.
-    /// A pin over its ceiling, a chip on another supply, a coil's kick and a pin that is outside at
-    /// any other time each give their own warning.
+    /// covers its pins the same way, as long as none goes further past the supply in that dip than
+    /// its part lets it sit past its ground. A pin rated to -0.5 V may read -1.1 V while its supply
+    /// dips to -0.6 V. A pin over its ceiling, a chip on another supply, a coil's kick and a pin
+    /// that is outside at any other time each give their own warning.
     ///
     /// `data` holds `blocked`, `low`, `over_ps`, `peak_ps`, `rated` and `voltage`, unrounded. `low`
     /// is the floor, `rated` whether the part rates it, and `voltage` the lowest voltage the pin reached, at `peak_ps`. `blocked` is true for a

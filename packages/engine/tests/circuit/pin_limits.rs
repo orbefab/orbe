@@ -357,8 +357,9 @@ fn a_switched_ground_dips_without_a_reversal() {
 }
 
 /// A sensor's supply dips under its ground each time a transistor lets go of it, and its data
-/// pin's pull-up takes that pin along. However often that happens, the supply explains the pin. It
-/// does not explain a pin that is under ground at another time, or further than the dip.
+/// pin's pull-up takes that pin along. However often that happens, the supply explains the pin, and
+/// a microcontroller's leakage may hold it a little past the supply. It does not explain a pin that
+/// is under ground at another time, or further past the dip than the sheet lets it sit past a rail.
 #[test]
 fn a_pin_that_dips_with_its_supply_is_quiet_however_often() {
     const DIP: u64 = MS / 10;
@@ -397,7 +398,10 @@ fn a_pin_that_dips_with_its_supply_is_quiet_however_often() {
         assert_eq!(build(dips, &[]), [""; 0], "{dips} dips");
     }
     let within = |k: u64, level: f64| (k * MS + DIP / 4, k * MS + DIP / 2, level);
-    assert_eq!(build(3, &[within(1, -0.53), within(3, -0.53)]), [""; 0]);
+    for level in [-0.53, -0.57, -1.05] {
+        let pin = [within(1, level), within(3, level)];
+        assert_eq!(build(3, &pin), [""; 0], "{level} V");
+    }
     let named = ["rating.voltage #s1.pin.DQ"];
     for (what, pin) in [
         (
@@ -407,7 +411,7 @@ fn a_pin_that_dips_with_its_supply_is_quiet_however_often() {
         ("before a dip", (2 * MS - DIP, 2 * MS + DIP / 2, -0.53)),
         ("after a dip", (2 * MS + DIP / 2, 2 * MS + 2 * DIP, -0.53)),
         ("over two dips", (MS + DIP / 2, 2 * MS + DIP / 2, -0.53)),
-        ("further than a dip", within(2, -0.9)),
+        ("further past a dip than its margin", within(2, -1.07)),
     ] {
         assert_eq!(build(3, &[pin]), named, "{what}");
         assert_eq!(build(1, &[pin]), named, "{what}, with one dip");
@@ -480,6 +484,10 @@ fn a_reversed_supply_warns_on_every_part_with_a_supply_pin() {
         message.ends_with("; its series diode blocks the current, so the part does not work"),
         "{message}"
     );
+    // A 3.3 V rail wired backwards counts. The dip a transistor leaves as it lets go does not.
+    let low = build(pir("gnd", "vcc"), 3.3);
+    assert_eq!(text(&low), ["rating.supply_reversed #p1.pin.VCC"]);
+    assert!(build(pir("gnd", "vcc"), 1.82).is_empty());
     // Off, with no wire or with both on ground, is not reversed.
     assert!(build(sensor("vcc", "gnd"), 0.0).is_empty());
     assert!(build(pir("vcc", "gnd"), -0.2).is_empty());

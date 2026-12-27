@@ -481,8 +481,9 @@ struct SupplyCeiling {
 const DIODE_STEADY_A: f64 = 1e-6;
 
 /// Assumed: how far a supply behind a series diode goes under its ground before it counts as
-/// reversed.
-const BLOCKED_REVERSED_V: f64 = 2.0;
+/// reversed. A transistor that lets go of a module leaves such a supply up to 1.8 V under, and a
+/// module wired backwards on the lowest common rail sits at 3.3 V.
+const BLOCKED_REVERSED_V: f64 = 2.5;
 
 #[derive(Clone)]
 struct Window {
@@ -546,19 +547,21 @@ struct Behind {
     window: usize,
     /// The index of the supply's [`Role::Reversed`] window.
     supply: usize,
+    /// How far past its supply the window's own part lets it sit, in volts.
+    margin: f64,
     /// The most volts the supply read in its present spell, as a magnitude.
     dip: f64,
     /// The most volts the window read in that spell, as a magnitude.
     most: f64,
     /// The window was once outside while the supply was not under its ground.
     apart: bool,
-    /// The window once went further than the supply did in the same spell.
+    /// The window once went further past the supply than `margin` in the same spell.
     past: bool,
 }
 
 impl Behind {
     fn went_past(&self) -> bool {
-        exceeds_rounded(self.most, significant(self.dip))
+        exceeds_rounded(self.most, significant(self.dip + self.margin))
     }
 
     /// Follows both windows through the sample they just took.
@@ -1106,10 +1109,18 @@ fn behind(windows: &[Window]) -> Vec<Behind> {
                 }
                 Role::Operating => false,
             };
+            // A sheet lets a pin sit so far past the rails, and a supply under its ground is the
+            // lower rail. A capacitor and a pair of a transistor's pins rate the voltage across
+            // them, which no rail moves, so they get no margin.
+            let margin = match &window.role {
+                Role::Rated if window.vcc != window.gnd => window.below.unwrap_or(0.0),
+                _ => 0.0,
+            };
             if reached {
                 found.push(Behind {
                     window: k,
                     supply,
+                    margin,
                     dip: 0.0,
                     most: 0.0,
                     apart: false,
@@ -2028,7 +2039,7 @@ impl Ratings {
                         .any(|back| (back.window, back.supply) == (b.supply, k));
                     harmed && (b.supply < k || !mutual)
                 }
-                // One that only a dip caused went no further than the dip.
+                // One that only a dip caused went no further past the dip than its part allows.
                 Role::Rated => !window.own_fault && (harmed || !past),
                 Role::InputRange { .. } => !window.own_fault,
                 Role::Between { .. } => !past,

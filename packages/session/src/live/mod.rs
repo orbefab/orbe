@@ -2505,11 +2505,13 @@ impl Open {
             let lines: Vec<&str> = port.text.lines().collect();
             port.text = lines[lines.len().saturating_sub(SERIAL_LINES)..].join("\n");
         }
+        let mut diagnostics = self.diagnostics(&read_probe(&self.engine, &self.refs)?);
+        diagnostics.sort_by_key(crate::verdict::cause_rank);
         Ok(Data::Snapshot(Snapshot {
             scene: self.scene.clone(),
             parts,
             serial,
-            diagnostics: self.diagnostics(&read_probe(&self.engine, &self.refs)?),
+            diagnostics,
             notes,
         }))
     }

@@ -6,6 +6,7 @@ use crate::live;
 
 use std::fs;
 
+use crate::harness::Runtime;
 use live::{common, orbe, project};
 use tempfile::TempDir;
 
@@ -495,6 +496,41 @@ fn a_module_switched_often_is_quiet() {
     }
 }
 
+/// A transistor that switches a sensor's ground dips its supply too. The leakage of the
+/// microcontroller on the signal pin holds that pin a millivolt past the supply, which is no fault.
+#[test]
+fn a_switched_ground_is_quiet_with_its_signals_on_a_microcontroller() {
+    for (module, wires) in [
+        (
+            r#""u": { "type": "ds18b20" }, "pull": { "type": "resistor-axial", "resistance": "4.7k" }"#,
+            r#"["nano.5V", "u.VDD"], ["u.VDD", "pull.a"], ["pull.b", "u.DQ"], ["u.DQ", "nano.D4"]"#,
+        ),
+        (
+            r#""u": { "type": "lcd1602-i2c" }"#,
+            r#"["nano.5V", "u.VCC"], ["u.SDA", "nano.A4"], ["u.SCL", "nano.A5"]"#,
+        ),
+    ] {
+        for (transistor, [from, gate, to]) in [
+            ("npn-2n2222-to92", ["emitter", "base", "collector"]),
+            ("nmos-irlz44n-to220", ["source", "gate", "drain"]),
+        ] {
+            let dir = nano(
+                true,
+                &format!(
+                    r#", {module}, "q": {{ "type": "{transistor}" }}, "k": {{ "type": "tactile-switch-6mm" }}, "rg": {{ "type": "resistor-axial", "resistance": "1k" }}, "down": {{ "type": "resistor-axial", "resistance": "10k" }}"#
+                ),
+                &format!(
+                    r#"{wires}, ["u.GND", "q.{to}"], ["q.{from}", "nano.GND"], ["nano.GND", "down.a"], ["down.b", "q.{gate}"], ["q.{gate}", "rg.a"], ["rg.b", "k.a"], ["k.b", "nano.5V"]"#
+                ),
+            );
+            let presses = "press @k\nstep 10ms\nrelease @k\nstep 10ms\n".repeat(2);
+            let test = format!("open\nstep 10ms\n{presses}expect @nano.GND < 1V\n");
+            fs::write(dir.path().join("tests/a.test"), test).unwrap();
+            assert_eq!(problems(&dir), [""; 0], "{transistor}: {module}");
+        }
+    }
+}
+
 /// A relay whose closed contact feeds its own coil stops the engine at the start, and the test
 /// still names the wire a sensor lacks, first.
 #[test]
@@ -630,8 +666,8 @@ fn a_reversed_module_is_named_once_on_the_pin_the_maker_wired() {
     }
 }
 
-/// A module wired backwards overloads what feeds it. `open`, the `FAIL` list and the verdict each
-/// name the reversal first, as the cause, and the overloads after it.
+/// A module wired backwards overloads what feeds it. `open`, `get`, the `FAIL` list and the verdict
+/// each name the reversal first, as the cause, and the overloads after it.
 #[test]
 fn a_reversed_module_leads_the_overloads_it_causes() {
     let oled = r#", "u": { "type": "oled-ssd1306-128x64" }"#;
@@ -693,6 +729,15 @@ fn a_reversed_module_leads_the_overloads_it_causes() {
             let overload = list[1..].iter().any(|l| l.starts_with("rating.current] "));
             assert!(overload, "{board}: {}", run.stdout);
         }
+        let runtime = Runtime::new();
+        runtime.orbe(dir.path(), &["open"]).ok();
+        runtime.orbe(dir.path(), &["step", "20ms"]).ok();
+        let got = runtime.orbe(dir.path(), &["get", "--json"]).ok().json();
+        let listed: Vec<&str> = (got["data"]["diagnostics"].as_array().unwrap().iter())
+            .map(|d| d["code"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed[0], "rating.supply_reversed", "{board}: {listed:?}");
+        assert!(listed.contains(&"rating.current"), "{board}: {listed:?}");
     }
 }
 
