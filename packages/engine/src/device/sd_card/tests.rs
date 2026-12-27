@@ -197,15 +197,17 @@ fn a_block_cut_off_by_cs_is_dropped() {
 #[test]
 fn an_erase_clears_the_blocks_it_names() {
     let mut host = Host::started();
-    host.write(9, 0x5A);
-    host.wait(WRITE_PS);
+    for block in [8, 9] {
+        host.write(block, 0x5A);
+        host.wait(WRITE_PS);
+    }
     for (index, argument) in [(32, 0), (33, 8), (38, 0)] {
         assert_eq!(host.command(index, argument)[0], 0);
     }
     assert_eq!(host.swap(&[0xFF]), [0], "busy");
     assert_eq!(host.holds(0), b'f');
     host.wait(WRITE_PS);
-    assert_eq!([0, 9].map(|block| host.holds(block)), [0, 0x5A]);
+    assert_eq!([0, 8, 9].map(|block| host.holds(block)), [0, 0, 0x5A]);
 }
 
 /// SD 4.3.5: another command in between resets the sequence and says so, and `CMD13` does not.
@@ -257,6 +259,21 @@ fn a_card_pulled_while_busy_starts_again_when_it_is_back() {
     assert_eq!(host.command(13, 0), [0xFF; 5]);
     host.start();
     assert_eq!(host.holds(0), b'f');
+}
+
+/// A card pulled as its write ends stops after that end, not before it.
+#[test]
+fn a_card_pulled_as_a_write_ends_stops_later_than_the_write() {
+    let mut host = Host::started();
+    host.write(0, 0x5A);
+    host.now += WRITE_PS;
+    let limit = host.at();
+    let mut stop = |inserted| {
+        let cx = &mut Cx::default().with_inputs(Inputs::NONE.with(0, inserted));
+        host.card.run_until(cx, limit).map(|stop| stop.at)
+    };
+    let ended = stop(1.0).unwrap();
+    assert!(stop(0.0).unwrap() > ended);
 }
 
 /// SD 7.3.2.1 and 7.3.3: a first address past the end is the parameter error, and a transfer that
