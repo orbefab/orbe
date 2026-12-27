@@ -4,7 +4,7 @@ import { BackSide, BoxGeometry, CatmullRomCurve3, MeshStandardMaterial, Quaterni
 import type { DrawnWire } from "./draw";
 import type { Vec3, WireEnd } from "./protocol";
 
-const WIRE_RADIUS_MM = 0.5;
+export const WIRE_RADIUS_MM = 0.5;
 /** A female housing's length. The session routes each wire out of its housings, with the same
  * length and `INSERT_MM` in `packages/session/src/built/wire.rs`. */
 const HOUSING_MM = 14;
@@ -35,12 +35,13 @@ function Housing({ end }: { end: WireEnd }) {
   );
 }
 
+/** The line a wire's tube follows, from housing to housing. */
+export function wireCurve(points: readonly Vec3[]): CatmullRomCurve3 {
+  return new CatmullRomCurve3(points.map((point) => new Vector3(...point)), false, "centripetal");
+}
+
 export function WireMesh({ wire }: { wire: DrawnWire }) {
-  const geometry = useMemo(() => {
-    const curve = new CatmullRomCurve3(wire.points.map((point) => new Vector3(...point)));
-    curve.curveType = "centripetal";
-    return new TubeGeometry(curve, Math.max(wire.points.length * 2, 8), WIRE_RADIUS_MM, 8, false);
-  }, [wire]);
+  const geometry = useMemo(() => new TubeGeometry(wireCurve(wire.points), Math.max(wire.points.length * 2, 8), WIRE_RADIUS_MM, 8, false), [wire]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <group>

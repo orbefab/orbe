@@ -6,8 +6,12 @@ use orbe_model::air::{AirFrame, Channel, Rate};
 
 use super::fixtures::open;
 use crate::diagnostic::Diagnostic;
+use crate::finite::Finite;
 use crate::netlist::Netlist;
-use crate::session::{BUDGET, MqttPublishReject, NetworkReject, Session, State, Status};
+use crate::session::{
+    BUDGET, MqttPublishReject, NetworkReject, Planned, Session, State, Status, WorldChange,
+};
+use crate::world::Quantity;
 
 const MS: u64 = 1_000_000_000;
 const BSSID: [u8; 6] = [0x02, 0x6f, 0x72, 0x62, 0x65, 0x01];
@@ -607,6 +611,120 @@ fn a_publish_after_a_keepalive_stays_in_time_order() {
     let want = finish(&[], false);
     assert_eq!(finish(&[1_500 * MS, 1_600 * MS], false), want, "in chunks");
     assert_eq!(finish(&[], true), want, "landed at every step");
+}
+
+/// A declared input at a landing has the rows up to it delivered while the last accepted step is
+/// still before them. A network change there delivers none of them again.
+#[test]
+fn a_network_change_at_a_declared_input_keeps_each_row_once() {
+    let network = r#", "world": { "light": { "value": 300.0, "unit": "lx" } }, "network": { "ssid": "orbe",
+        "bssid": "02:6f:72:62:65:01", "channel": 6, "mqtt": { "host": "mqtt.orbe.test" } }"#;
+    let netlist = circuit(2_000, 7, network);
+    let mut probe = connected(&netlist);
+    probe.advance_to(Time::from_ps(2_000 * MS));
+    let gone = |session: &Session| -> Vec<Time> {
+        (session.network_rows().iter())
+            .filter(|row| matches!(row.event, orbe_net::Event::MqttDisconn { .. }))
+            .map(|row| row.at)
+            .collect()
+    };
+    let want = gone(&probe);
+    assert_eq!(want.len(), 1);
+
+    let changes: [fn(&mut Session); 3] = [
+        |session| assert!(session.set_network_up(false).is_ok()),
+        |session| assert!(session.set_network_rssi(-80).is_ok()),
+        |session| assert!(session.mqtt_publish("cmd/relay", b"on", false).is_ok()),
+    ];
+    for change in changes {
+        let mut session = connected(&netlist);
+        let at = Time::from_ps(want[0].as_ps() + 1);
+        let planned = Planned::World(WorldChange {
+            quantity: Quantity::Light,
+            at,
+            value: Finite::new(10.0).unwrap(),
+        });
+        assert_eq!(session.declare(&[planned]), [Some(at)]);
+        assert_eq!(session.advance_to(at), Status::Running);
+        assert!(session.accepted() < want[0]);
+        assert_eq!(gone(&session), want, "delivered at the declared input");
+        change(&mut session);
+        session.advance_to(Time::from_ps(2_000 * MS));
+        assert_eq!(gone(&session), want);
+        let times: Vec<Time> = session.network_rows().iter().map(|row| row.at).collect();
+        assert!(times.is_sorted(), "{:#?}", rows(&session));
+    }
+}
+
+/// An input declared for the very time a frame ends changes nothing on the network: the rows and the
+/// frames are those of a run that declared none, whether the network changes before the input lands
+/// or after, or not at all.
+#[test]
+fn a_frame_that_ends_at_a_declared_input_is_still_heard() {
+    let network = r#", "world": { "light": { "value": 300.0, "unit": "lx" } }, "network": { "ssid": "orbe",
+        "bssid": "02:6f:72:62:65:01", "channel": 6, "mqtt": { "host": "mqtt.orbe.test" } }"#;
+    let netlist = circuit(2_000, 10, network);
+    let publish = |session: &mut Session| {
+        session
+            .mqtt_publish("cmd/relay", b"on", false)
+            .map(drop)
+            .unwrap();
+    };
+    let start = || {
+        let mut session = connected(&netlist);
+        session.advance_to(Time::from_ps(300 * MS));
+        publish(&mut session);
+        session
+    };
+    let mut probe = start();
+    probe.advance_to(Time::from_ps(2_000 * MS));
+    let sent = segments(&probe, 40000)
+        .into_iter()
+        .find(|segment| segment.end.as_ps() > 300 * MS);
+    let gone = (probe.network_rows().into_iter())
+        .find(|row| matches!(row.event, orbe_net::Event::MqttDisconn { .. }));
+
+    let changes: [&dyn Fn(&mut Session); 3] = [
+        &|_| (),
+        &|session| assert!(session.set_network_up(false).is_ok()),
+        &publish,
+    ];
+    for at in [sent.unwrap().end, gone.unwrap().at] {
+        let light = WorldChange {
+            quantity: Quantity::Light,
+            at,
+            value: Finite::new(10.0).unwrap(),
+        };
+        for (k, change) in changes.iter().enumerate() {
+            let run = |declared: bool, input_first: bool| {
+                let mut session = start();
+                if declared {
+                    let planned = [Planned::World(light)];
+                    assert_eq!(session.declare(&planned), [Some(at)]);
+                }
+                session.advance_to(at);
+                if input_first {
+                    session.set(&light).unwrap();
+                }
+                change(&mut session);
+                if !input_first {
+                    session.set(&light).unwrap();
+                }
+                session.advance_to(Time::from_ps(2_000 * MS));
+                let mut frames: Vec<_> = (session.actives.aired().iter())
+                    .map(|(_, frame)| (frame.start, frame.end, frame.mpdu.to_vec()))
+                    .collect();
+                frames.dedup();
+                (rows(&session), frames)
+            };
+            for input_first in [true, false] {
+                assert!(
+                    run(true, input_first) == run(false, input_first),
+                    "change {k} at {at:?}, input first: {input_first}"
+                );
+            }
+        }
+    }
 }
 
 fn management(subtype: u8, body: &[u8]) -> Vec<u8> {

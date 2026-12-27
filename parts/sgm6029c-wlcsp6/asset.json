@@ -1,0 +1,44 @@
+{
+  "part": "sgm6029c-wlcsp6",
+  "source": {
+    "script": "model.py",
+    "sha256": "f3101a662aa9d3da191fbcf88116667fdfdd182d7d78e7fa9eca3578c57bf517",
+    "bytes": 1594
+  },
+  "files": {
+    "sgm6029c-wlcsp6.glb": {
+      "sha256": "6a7585dc1c29bbd5dba7c4a9b9f7ae3d3166d972cce19ccc881348712ff26e78",
+      "bytes": 38880
+    },
+    "sgm6029c-wlcsp6.anchors.json": {
+      "sha256": "101edf0d1adac53994c0f13cc30d0f3243e8ad8b0f99aae8b8afcf33912d4991",
+      "bytes": 755
+    }
+  },
+  "box": {
+    "min": [-0.3725, -0.5475, 0],
+    "max": [0.3725, 0.5475, 0.41]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 6,
+      "largest_miss_mm": 0.001276
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.151
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 8,
+      "primitives_out": 3
+    }
+  }
+}

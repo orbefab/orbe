@@ -150,6 +150,30 @@ fn a_replay_holds_its_idle_level_and_sends_each_train_at_its_end() {
     assert_eq!(device(&session).len, 1 + TRAIN.len());
 }
 
+/// A line whose train passed as a record moved no level, so a reader hears that the current its
+/// edges take is not in the circuit: on the sender's side of a resistor and on the taker's, and
+/// not on the rail its pull-up goes to.
+#[test]
+fn a_line_whose_train_passed_as_a_record_says_so() {
+    let netlist = circuit(
+        STOP,
+        &["sent", "line"],
+        &[
+            replayed_part().replace("\"line\"", "\"sent\""),
+            resistor("rs", "sent", "line", 330.0),
+            resistor("rp", "line", "vcc", 10_000.0),
+        ],
+    );
+    let mut session = open(&netlist, vec![widths(&netlist, true)], BUDGET);
+    assert!(session.follow(&[]));
+    session.advance_to(Time::from_ps(START));
+    assert_eq!(session.followed().unwrap().passed, []);
+    session.advance_to(Time::from_ps(STOP));
+    let passed = session.followed().unwrap().passed;
+    let names: Vec<&str> = passed.iter().map(|net| net.as_str()).collect();
+    assert_eq!(names, ["line", "sent"]);
+}
+
 /// `TRAIN` as the steps of a source on the line, which rests high.
 fn stepped() -> Netlist {
     let mut t = START;

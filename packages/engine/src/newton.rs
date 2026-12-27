@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use orbe_model::Time;
 
-use crate::netlist::{Contact, Model, Netlist, PartId, Schedule, Waveform};
+use crate::netlist::{Contact, Model, NetId, Netlist, PartId, Schedule, Waveform};
 use crate::package_diode::PackageDiode;
 
 use crate::diagnostic::Diagnostic;
@@ -277,7 +277,7 @@ impl Circuit {
     }
 
     /// Active chip `k`'s supply gate under `chips`, or `None` for a chip that has none.
-    fn gate(&self, chips: &[chip::State], k: usize) -> Option<SupplyGate> {
+    pub(crate) fn gate(&self, chips: &[chip::State], k: usize) -> Option<SupplyGate> {
         self.gate_states[k].map(|slot| gate(&chips[slot]))
     }
 
@@ -402,6 +402,25 @@ pub(crate) struct Conditions<'h> {
     pub(crate) cores: &'h [active::Core],
     /// Whether [`tie`] holds each net near where the last iteration left it.
     pub(crate) damped: bool,
+    /// What the solve has besides the circuit. Only [`crate::flow`] adds any.
+    pub(crate) extras: &'h [Extra],
+}
+
+/// A conductance the circuit has none of, from `a` to `b` through a chip.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Extra {
+    pub(crate) part: Option<PartId>,
+    pub(crate) a: NetId,
+    pub(crate) b: NetId,
+    pub(crate) siemens: f64,
+    /// Ampere it passes from `a` to `b` at 0 V.
+    pub(crate) amps: f64,
+}
+
+impl Extra {
+    pub(crate) fn current(&self, x: &Solution) -> f64 {
+        self.siemens * (x.voltage(self.a) - x.voltage(self.b)) + self.amps
+    }
 }
 
 impl Conditions<'_> {
@@ -457,6 +476,7 @@ impl Conditions<'static> {
         chips: &[],
         cores: &[],
         damped: false,
+        extras: &[],
     };
 }
 
@@ -950,10 +970,21 @@ fn rounded(
 }
 
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.
-fn stamp(circuit: &Circuit, system: &mut System, conditions: &Conditions, iterate: &Iterate) {
+// Always, as `active::stamp` says.
+#[inline(always)]
+pub(crate) fn stamp(
+    circuit: &Circuit,
+    system: &mut System,
+    conditions: &Conditions,
+    iterate: &Iterate,
+) {
     stamp_parts(circuit, system, conditions, iterate);
     for diode in &circuit.package_diodes {
         diode.stamp(system, &iterate.solution);
+    }
+    for extra in conditions.extras {
+        system.conductance(extra.a, extra.b, extra.siemens);
+        system.current(extra.a, extra.b, extra.amps);
     }
     for (k, chip) in circuit.actives.iter().enumerate() {
         active::stamp(

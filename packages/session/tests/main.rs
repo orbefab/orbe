@@ -7,6 +7,7 @@
 
 mod buzzer;
 mod catalog_roles;
+mod currents;
 mod declared_inputs;
 mod edges;
 mod esp32s3;
@@ -38,6 +39,7 @@ mod touch;
 mod two_boards;
 mod undriven_gate;
 mod viewer;
+mod xiao_supply;
 
 /// A file with no `mod` line above would never run.
 #[test]
