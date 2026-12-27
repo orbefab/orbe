@@ -9,7 +9,8 @@ origin, its mouth toward -X. Five pads leave the back at +X on 0.65 along
 Y, lead 1 (VBUS) at +Y to lead 5 (GND) at -Y, as in
 the Micro-USB 1.01 specification, Figure 4-12. Leads 6 to 9 are shell feet,
 6 and 7 beside the mouth and 8 and 9 beside the back, even numbers at -Y.
-The mouth is the specification's Figure 4-10.
+The mouth is the specification's Figure 4-10. The shell's top has the two latch
+windows that Espressif's photo of the DevKitC-1 v1.1 shows.
 """
 
 import sys
@@ -35,6 +36,8 @@ USB_SHELLS = (
     (9, 1, 1),
 )  # lead, end in x, side in y
 
+USB_WINDOW = (1.5, 2.3, 1.3, 0.6)  # x from the mouth, |y|, length, width  # verify
+
 _TIN = tin()
 _DARK = plastic("#2A2E33")
 _TONGUE = plastic("#F2F1EC")
@@ -54,8 +57,12 @@ def usb_micro_b_shape():
     shell = box(0, 0, z, USB_L, USB_W, USB_H)
     depth, mouth_w, mouth_h = USB_MOUTH
     cutter = box(front - 0.2 + depth / 2.0, 0, z + 0.15, depth + 0.4, mouth_w, mouth_h)
+    shell -= cutter
+    x, y, long, wide = USB_WINDOW
+    for sign in (-1.0, 1.0):
+        shell -= box(front + x, sign * y, USB_H, long, wide, 0.4)
     children = [
-        paint(shell - cutter, "body", _TIN),
+        paint(shell, "body", _TIN),
         paint(box(front + depth - 0.3, 0, z + 0.15, 0.35, mouth_w - 0.4, mouth_h - 0.3), "mouth", _DARK),
         paint(box(front + 0.8, 0, z + 0.45, 1.8, 5.2, 0.3), "tongue", _TONGUE),
     ]

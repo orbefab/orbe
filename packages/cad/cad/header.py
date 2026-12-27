@@ -7,6 +7,8 @@ along X and lead 1 at -X, except the 2×3 block, whose pins stand up from
 the top of one housing.
 """
 
+import math
+
 import build123d as bd
 
 from cad import glb, paint
@@ -25,6 +27,9 @@ STRIP_HEIGHT = 8.5
 STRIP_SOCKET = (1.0, 6.0)  # square opening, deep  # verify
 STRIP_WALL = 0.1
 STRIP_TAIL = (0.64, 3.0)  # square, below z = 0  # verify
+
+SOLDER = tin("#D3D6DA")
+SOLDER_CONE = (0.75, 0.42, 0.7)  # radius at the board, at the pin, height  # verify
 
 _BLACK = plastic("#1A1A1A")
 _TIN = tin()
@@ -54,6 +59,19 @@ def row_anchors(count):
         glb.Anchor(lead, f"pin-{lead}", (_x(lead, count), 0.0, -PIN_BELOW), also=(f"housing-{lead}",))
         for lead in range(1, count + 1)
     ]
+
+
+def solder(x, y, z):
+    """The cone of solder round a pin at (x, y), on the board's top at `z`. It has eight sides
+    and no underside, since the board hides it."""
+    base, tip, height = SOLDER_CONE
+    turns = [math.radians(22.5 + 45.0 * k) for k in range(8)]
+    low, high = (
+        [bd.Vector(x + r * math.cos(t), y + r * math.sin(t), at) for t in turns]
+        for r, at in ((base, z), (tip, z + height))
+    )
+    sides = [[low[k - 1], low[k], high[k], high[k - 1]] for k in range(8)]
+    return [bd.Face(bd.Wire.make_polygon(points, close=True)) for points in [*sides, high]]
 
 
 def _icsp_xy(lead):

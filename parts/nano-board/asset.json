@@ -2,21 +2,21 @@
   "part": "nano-board",
   "source": {
     "script": "model.py",
-    "sha256": "da9a2bd95ae75a439de56ca0a829c974e6bb416212ee42c2bc18ea6e3659df16",
-    "bytes": 2448
+    "sha256": "d5e55f6806f6f50e411901ff4743ba78bd357c07fe5acb58170409aacadc9615",
+    "bytes": 3251
   },
   "files": {
     "nano-board.glb": {
-      "sha256": "9de6fef8072a91ca0b9679f9595336672e42a4cffb0717ed4528867904552bf5",
-      "bytes": 59884
+      "sha256": "df1367f12e3ede9df82e6fdd31c0272feb7731d442b7eb0e879076834b9f38ce",
+      "bytes": 102064
     }
   },
   "box": {
     "min": [-21.600001, -9, 2.54],
-    "max": [21.600001, 9, 4.19]
+    "max": [21.600001, 9, 4.84]
   },
   "kept_nodes": [],
-  "draw_calls": 2,
+  "draw_calls": 3,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -33,14 +33,14 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 5,
-      "primitives_out": 2
+      "primitives_in": 3,
+      "primitives_out": 3
     },
     "composition": {
       "children": 28,
       "lowest_node": "usb_serial/(unnamed)",
-      "z_mm": 0.68,
-      "draw_calls": 132
+      "z_mm": 0.77,
+      "draw_calls": 136
     }
   }
 }

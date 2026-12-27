@@ -3,12 +3,13 @@
 
 Part frame: on the board at z = 0, upright, centred on the origin, the pin
 rows along X. Leads count counter-clockwise from the top: 1 to 8 along +Y
-from +X, 9 to 16 back along -Y. The dot marks lead 1. On the Nano it hangs
+from +X, 9 to 16 back along -Y. The round mark is by lead 1, and the print
+reads upright with it at the lower left, as in a photo of the chip on an Uno clone. On the Nano it hangs
 under the board, turned half a turn about X.
 
 SOIC-16 outline: body 9.9 × 3.9, 1.75 tall, leads 0.4 wide and 1.2 long on
 1.27, 6.3 tip to tip. Each lead is a gull wing; the foot stays the pad
-whose underside the anchor names. The pin-1 mark is paint, not the lead metal.
+whose underside the anchor names.
 """
 
 import sys
@@ -16,9 +17,9 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint
+from cad import glb, ic, paint
 from cad.color import plastic, tin
-from cad.geom import box, formed_foot
+from cad.geom import chamfer_box, formed_foot
 
 SOIC_L = 9.9
 SOIC_W = 3.9
@@ -29,7 +30,6 @@ SOIC_LEAD_Y = 2.55
 SOIC_LEAD_Z = 0.12  # lead centre
 
 _BLACK = plastic("#1A1A1A")
-_DOT = plastic("#8A8D93")
 _TIN = tin()
 
 
@@ -42,8 +42,9 @@ def _lead_xy(lead):
 
 def ch340g_shape():
     children = [
-        paint(box(0, 0, SOIC_H / 2.0, SOIC_L, SOIC_W, SOIC_H), "body", _BLACK),
-        paint(box(4.15, 1.15, SOIC_H + 0.05, 0.5, 0.5, 0.12), "dot", _DOT),
+        paint(chamfer_box(0, 0, SOIC_H / 2.0, SOIC_L, SOIC_W, SOIC_H, ic.EDGE), "body", _BLACK),
+        ic.dimple(4.1, 1.1, SOIC_H, 0.4),
+        ic.label(("CH340G",), 0, 0, SOIC_H, 6.0, 1.3, rotation=180),
     ]
     wide, out, thick = SOIC_LEAD
     for lead in range(1, 17):

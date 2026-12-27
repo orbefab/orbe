@@ -8,6 +8,12 @@ def box(cx: float, cy: float, cz: float, sx: float, sy: float, sz: float):
     return bd.Pos(cx, cy, cz) * bd.Box(sx, sy, sz)
 
 
+def chamfer_box(cx: float, cy: float, cz: float, sx: float, sy: float, sz: float, cut: float):
+    """A box whose top edges are cut by `cut`, as a moulded body's or a drawn metal lid's are."""
+    solid = box(cx, cy, cz, sx, sy, sz)
+    return bd.chamfer(solid.edges().group_by(bd.Axis.Z)[-1], cut)
+
+
 def cyl_z(cx: float, cy: float, z0: float, z1: float, radius: float):
     height = z1 - z0
     return bd.Pos(cx, cy, z0 + height / 2.0) * bd.Cylinder(radius, height)

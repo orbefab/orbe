@@ -12,15 +12,39 @@ Each function returns (children, anchors): painted solids, a `body` and a
 is the middle of its underside on z = 0. A DIP leg's anchor is its tip.
 """
 
+import math
+
 import build123d as bd
 
-from cad import glb, paint
+from cad import glb, mark, paint
 from cad.color import plastic, tin
-from cad.geom import box, formed_foot
+from cad.geom import box, chamfer_box, formed_foot
 
 BLACK = plastic("#1A1A1A")
 TIN = tin()
 DOT = plastic("#8A8D93")
+INK = plastic("#A9ADB3")  # a laser's mark on black epoxy
+DIMPLE = plastic("#3A3B3E")  # the round hollow by lead 1
+EDGE = 0.15  # how far a printed chip's top edges are cut
+
+
+def label(words, x, y, z, long, tall, rotation=0.0):
+    """The lines of `words` printed on a chip's top at `z`, centred on (x, y), within `long`
+    along the text and `tall` across it. The longest line is drawn at most a sixth narrower."""
+    size = min(tall / (1.5 * len(words) - 0.5), *(1.2 * long / mark.width(word, 1.0) for word in words))
+    c, s = (round(f(math.radians(rotation)), 9) for f in (math.cos, math.sin))
+    faces = []
+    for k, word in enumerate(words):
+        up = ((len(words) - 1) / 2.0 - k) * 1.5 * size
+        faces += mark.lines(x - up * s, y + up * c, z, word, size, rotation, fit=long)
+    return paint(bd.Compound(faces), "label", INK)
+
+
+def dimple(x, y, z, radius):
+    """The round mark by lead 1."""
+    turns = [math.radians(30.0 * k) for k in range(12)]
+    rim = [bd.Vector(x + radius * math.cos(t), y + radius * math.sin(t), z + mark.PRINT_T) for t in turns]
+    return paint(bd.Face(bd.Wire.make_polygon(rim, close=True)), "dot", DIMPLE)
 
 
 def dual_row(count, pitch):
@@ -73,16 +97,20 @@ def gullwing(body, standoff, span, leads, lead=(0.3, 0.15), dot=True):
     return children, anchors
 
 
-def qfn(count, size, height, pitch, terminal=(0.25, 0.4), thick=0.05, exposed=None):
+def qfn(count, size, height, pitch, terminal=(0.25, 0.4), thick=0.05, exposed=None, words=()):
     """A QFN: a square body `size` on edge with `count` terminals, `count` / 4
     an edge, flush with its sides and under it on z = 0. `exposed` is the
-    side of a square exposed pad, the last lead."""
+    side of a square exposed pad, the last lead. `words` are the lines printed on its top."""
     per = count // 4
     wide, deep = terminal
     half = size / 2.0
     children = [paint(box(0, 0, thick + (height - thick) / 2.0, size, size, height - thick), "body", BLACK)]
     r = size * 0.08
-    children.append(paint(box(-half + 2 * r, half - 2 * r, height + 0.02, r, r, 0.04), "dot", DOT))
+    if words:
+        children.append(dimple(-half + 2 * r, half - 2 * r, height, r * 0.7))
+        children.append(label(words, 0, 0, height, size * 0.76, size * 0.4))
+    else:
+        children.append(paint(box(-half + 2 * r, half - 2 * r, height + 0.02, r, r, 0.04), "dot", DOT))
     anchors = []
     for n in range(1, count + 1):
         edge, k = divmod(n - 1, per)
@@ -109,18 +137,23 @@ def dip(
     lead=(0.46, 0.25),
     shoulder=1.5,
     face=BLACK,
+    words=(),
 ):
     """A DIP: the body (length, width, height) on its standoff above the
     seating plane z = 0, a notch at -X, legs on `pitch` in two rows `row`
-    apart running `below` under z = 0. Leads count like `dual_row`."""
+    apart running `below` under z = 0. Leads count like `dual_row`. `words` are
+    the lines printed on its top."""
     length, width, height = body
     wide, thick = lead
     top = standoff + height
     # A half-round moulded notch at the -X end, in place of a painted mark.
     radius = min(1.0, width * 0.15)
     notch = bd.Pos(-length / 2.0, 0, top) * bd.Rot(90, 0, 0) * bd.Cylinder(radius, width * 0.5)
-    body_solid = box(0, 0, standoff + height / 2.0, length, width, height) - notch
+    whole = (0, 0, standoff + height / 2.0, length, width, height)
+    body_solid = (chamfer_box(*whole, 2 * EDGE) if words else box(*whole)) - notch
     children = [paint(body_solid, "body", face)]
+    if words:
+        children.append(label(words, 0, 0, top, length * 0.6, width * 0.45))
     mid = standoff + height / 2.0
     anchors = []
     y_leg = row / 2.0

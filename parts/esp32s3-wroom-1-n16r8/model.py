@@ -29,6 +29,10 @@ inset on the short edge keeps both the 7.49 mm and the 2.015 mm. The pads
 are 1.5 by 0.9. Lead 41 is the ground pad. Figure 11-1 draws a thermal grid
 (3.7, 7.5, 10.29, 0.9) rather than one rectangle, so lead 41 is a marker at
 the origin, not a measured land.
+
+The two lines of print on the shield and the shape of the antenna are read off
+Espressif's photo and pin layout of the DevKitC-1 v1.1. Their places are measured
+off those pictures. The rest of the shield's print is left out.
 """
 
 import sys
@@ -38,7 +42,8 @@ import build123d as bd
 
 from cad import glb, paint
 from cad.color import gold, nickel, plastic
-from cad.geom import box, fuse
+from cad.geom import box, chamfer_box, fuse
+from cad.mark import lines, track
 
 BODY_X = 18.0
 BODY_Y = 25.5
@@ -62,6 +67,14 @@ EDGE_INSET = 0.25
 PCB = plastic("#1A1A1A")
 SHIELD = nickel("#C9CCD0")
 PLATING = gold()
+PRINT = plastic("#55585D")
+SHIELD_EDGE = 0.3  # the drawn lid's rounded edge  # verify
+COPPER_UNDER_MASK = plastic("#3B3A34")
+# From the feed at the shield to the open end, in mm from the board's middle and its antenna end.  # verify
+ANTENNA = (
+    *((7.6, 5.6), (7.6, 0.8), (5.0, 0.8), (5.0, 5.6), (5.0, 0.8), (1.9, 0.8), (1.9, 3.7), (-0.6, 3.7), (-0.6, 0.8)),
+    *((-3.1, 0.8), (-3.1, 3.7), (-5.6, 3.7), (-5.6, 0.8), (-7.9, 0.8), (-7.9, 5.6)),
+)
 
 
 def _castellations():
@@ -116,8 +129,17 @@ def _parts():
         pcb -= _hole(x, y, inward)
     shield_y = -BODY_Y / 2.0 + SHIELD_FROM_END + SHIELD_Y / 2.0
     shield_z = BODY_Z - PCB_Z
-    shield = box(0, shield_y, PCB_Z + shield_z / 2.0, SHIELD_X, SHIELD_Y, shield_z)
-    children = [paint(pcb, "pcb", PCB), paint(shield, "shield", SHIELD)]
+    shield = chamfer_box(0, shield_y, PCB_Z + shield_z / 2.0, SHIELD_X, SHIELD_Y, shield_z, SHIELD_EDGE)
+    lid_top = shield_y + SHIELD_Y / 2.0
+    words = lines(1.0, lid_top - 2.4, BODY_Z, "ESPRESSIF", 1.5, fit=9.0)
+    words += lines(0.0, lid_top - 4.8, BODY_Z, "ESP32-S3-WROOM-1", 1.1, fit=12.0)
+    antenna = track([(x, BODY_Y / 2.0 - y) for x, y in ANTENNA], PCB_Z, 0.5)
+    children = [
+        paint(pcb, "pcb", PCB),
+        paint(shield, "shield", SHIELD),
+        paint(bd.Compound(words), "print", PRINT),
+        paint(bd.Compound(antenna), "antenna", COPPER_UNDER_MASK),
+    ]
     anchors = []
     for lead, (x, y, inward) in enumerate(holes, start=1):
         ix, iy = inward

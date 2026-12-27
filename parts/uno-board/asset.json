@@ -2,13 +2,13 @@
   "part": "uno-board",
   "source": {
     "script": "model.py",
-    "sha256": "36eef2d317bb1326b75fd92b17f2f2c67f56f97b83a11bf748cd81c6dff1addd",
-    "bytes": 4376
+    "sha256": "7d6cc978d9c431f9fa7aa1bbc4823e0be391906458b8a874c916b1ff7cc6fb2b",
+    "bytes": 5602
   },
   "files": {
     "uno-board.glb": {
-      "sha256": "50de6ef6e6c67582579bb475c8e3bf69582266047441003a5fc771f2567d7f7d",
-      "bytes": 326804
+      "sha256": "87a3b21165bb0c1c7f7f2dc700456b1b0415c9e87f0e877ef9b72dca0c9fe78b",
+      "bytes": 176916
     }
   },
   "box": {
@@ -16,7 +16,7 @@
     "max": [34.290001, 26.67, 1.62]
   },
   "kept_nodes": [],
-  "draw_calls": 2,
+  "draw_calls": 3,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -33,14 +33,14 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 37,
-      "primitives_out": 2
+      "primitives_in": 3,
+      "primitives_out": 3
     },
     "composition": {
       "children": 51,
       "lowest_node": "pcb",
       "z_mm": 0,
-      "draw_calls": 283
+      "draw_calls": 287
     }
   }
 }

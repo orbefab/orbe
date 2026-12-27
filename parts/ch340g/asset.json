@@ -2,13 +2,13 @@
   "part": "ch340g",
   "source": {
     "script": "model.py",
-    "sha256": "a400f87ed058edb14ced5a205d8bf5ced232092649ea06c8d49556c68826e550",
-    "bytes": 2280
+    "sha256": "d043315717f042bb48c57c60fa23862bc29dab767b245f61fdba7f2af1184045",
+    "bytes": 2378
   },
   "files": {
     "ch340g.glb": {
-      "sha256": "293104d34133053eefd989f84f3a7a1c6f75634b809cc1e418a8b93d586f3777",
-      "bytes": 29984
+      "sha256": "edaf257c5827ae8acf3689691f5a8dd5c1762c05421340ec942d3c0884800426",
+      "bytes": 35280
     },
     "ch340g.anchors.json": {
       "sha256": "d0da8323f794331981cae3a5d9a26fd778093d0f90290159533ea0f8083dad29",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-4.95, -3.15, 0],
-    "max": [4.95, 3.15, 1.86]
+    "max": [4.95, 3.15, 1.77]
   },
   "kept_nodes": [],
-  "draw_calls": 3,
+  "draw_calls": 4,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 18,
-      "primitives_out": 3
+      "primitives_in": 19,
+      "primitives_out": 4
     }
   }
 }

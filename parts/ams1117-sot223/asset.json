@@ -2,13 +2,13 @@
   "part": "ams1117-sot223",
   "source": {
     "script": "model.py",
-    "sha256": "24b84b1790f82f61a64116e1f0d8915546c907995042f716b870e90dd3697651",
-    "bytes": 2179
+    "sha256": "671d00ad6916fd3d6ab5c893660955ade265b8eb7294f6659c73723efb8a938b",
+    "bytes": 2334
   },
   "files": {
     "ams1117-sot223.glb": {
-      "sha256": "7ec007017cff145c968833b8e1c7382c3fb3af82195883057d58170505324f29",
-      "bytes": 9180
+      "sha256": "4b69f40680616d28c63c57685fa687c1e6ab7f482658b43cde79eccb4c82bc90",
+      "bytes": 14692
     },
     "ams1117-sot223.anchors.json": {
       "sha256": "68084bb48473f9456504133524ea9adae100333001ade572b817fa7c1eb4b6b7",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-3.5, -3.25, 0.05],
-    "max": [2.725, 3.25, 1.65]
+    "max": [2.725, 3.25, 1.67]
   },
   "kept_nodes": [],
-  "draw_calls": 2,
+  "draw_calls": 3,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 5,
-      "primitives_out": 2
+      "primitives_in": 6,
+      "primitives_out": 3
     }
   }
 }

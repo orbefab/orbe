@@ -2,13 +2,13 @@
   "part": "atmega328p-tqfp32",
   "source": {
     "script": "model.py",
-    "sha256": "7356a14a5746ead3abd0a3263c502a8d1ef86be17e51e7458159df04e821b54d",
-    "bytes": 2112
+    "sha256": "c46b4a98f773d23bf42baf405f35b27d8207230aa45b7430bd2717fa031812ad",
+    "bytes": 2286
   },
   "files": {
     "atmega328p-tqfp32.glb": {
-      "sha256": "0dcd1ee1e5d0503612dec1528f99273443098a7ac4a2b734e642aab85a953d95",
-      "bytes": 24308
+      "sha256": "76b56afd2f82de3aa769c852bfd62d2dbfe5a7fc54d413098d94ea0084b777fd",
+      "bytes": 34572
     },
     "atmega328p-tqfp32.anchors.json": {
       "sha256": "18d213a3d99aed6240e66fb3e6724ef4082dde52d50ba62bfd7e4de41ee27ea7",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-4.5, -4.5, 0.02],
-    "max": [4.5, 4.5, 1.26]
+    "max": [4.5, 4.5, 1.17]
   },
   "kept_nodes": [],
-  "draw_calls": 3,
+  "draw_calls": 4,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 34,
-      "primitives_out": 3
+      "primitives_in": 35,
+      "primitives_out": 4
     }
   }
 }

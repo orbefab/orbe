@@ -151,8 +151,10 @@
     "j1": { "at": [0, 7.62, 0], "rotate": [0, 0, 180] },
     "j2": { "at": [0, -7.62, 0] },
     "usb": { "at": [-19.4, 0, 4.14] },
-    "icsp": { "at": [18.4, 2.2, 4.14] },
-    "mcu": { "at": [-6.03, 0, 4.14], "rotate": [0, 0, 45] },
+    // Where two top photos of the clone show them: the block clear of the TX1 and RX0 names, and
+    // the chip's lead 1 corner away from the USB socket.
+    "icsp": { "at": [18.4, 0.9, 4.14] },
+    "mcu": { "at": [-6.03, 0, 4.14], "rotate": [0, 0, 225] },
     "sw_reset": { "at": [4.76, 0, 4.14] },
     "resonator": { "at": [0.32, -4.76, 4.14] },
     "r_l": { "at": [8.5, -3.3, 4.14] }, "r_pwr": { "at": [8.5, -1.1, 4.14] },

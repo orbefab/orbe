@@ -15,7 +15,7 @@ no rail hole.
 Every hole is a socket, lead n, cut into the body with no node of its own,
 its anchor at the hole's mouth on the top face, axis +Z (out of the hole).
 So the merge keeps no node for a hole, and a breadboard is one mesh per
-material, four draw calls however many holes it has. The asset step checks
+material, five draw calls however many holes it has. The asset step checks
 that each socket has a vertex of the model within 1 mm of its mouth.
 Leads are numbered:
 
@@ -29,7 +29,6 @@ import build123d as bd
 
 from cad import glb, mark, paint
 from cad.color import plastic
-from cad.geom import box
 
 PITCH = 2.54
 ROWS = "abcdefghij"
@@ -43,13 +42,15 @@ RAILS = (("W", -1, RAIL_OUTER, "+"), ("X", -1, RAIL_INNER, "-"), ("Y", 1, RAIL_I
 HOLE = 1.0  # square opening  # verify
 HOLE_DEPTH = 8.0  # how far a leg goes in  # verify
 GROOVE = (2.6, 1.5)  # centre channel wide, deep  # verify
-STRIPE = (0.6, 0.05)  # wide, tall
-PRINT_SIZE = 1.2
+STRIPE = 0.6  # wide
+PRINT_SIZE = 1.6  # the numbers and signs
+LETTER_SIZE = 1.45
 
 _WHITE = plastic("#F2F1EC")
 _RED = plastic("#D0342A")
 _BLUE = plastic("#2F5FD0")
-_PRINT = plastic("#5A5A5A")
+_PRINT = plastic("#3A3A3A")
+_WELL = plastic("#A09E97")
 
 
 def terminal_xy(columns, column, row):
@@ -90,57 +91,74 @@ def anchors(columns, rail_groups, height):
     ]
 
 
-def _print(x, y, z, text, size):
-    """Printed text as one node of flat faces, lying `PRINT_T` above `z` so it never
-    fights the top for depth, in a fixed order: a glyph in two pieces (i, j)
-    otherwise comes out in either order, and the GLB with it."""
-    faces = sorted(mark.print_face(x, y, z + mark.PRINT_T, text, size).faces(), key=lambda f: tuple(f.center()))
-    return bd.Compound(faces) if len(faces) > 1 else faces[0]
+def _face(*points):
+    return bd.Face(_loop(*points))
 
 
-def breadboard(columns, rail_groups, length, width, height):
-    """Raw solids by name: the body with its holes, the stripes and the print.
-    The caller paints them."""
-    body = box(0, 0, height / 2.0, length, width, height)
-    z = height - HOLE_DEPTH / 2.0
-    cuts = [box(x, y, z, HOLE, HOLE, HOLE_DEPTH) for _, _, x, y in holes(columns, rail_groups)]
+def _loop(*points):
+    return bd.Wire.make_polygon([bd.Vector(*p) for p in points], close=True)
+
+
+def _square(x, y, z, sx, sy):
+    """The corners of a rectangle centred on (x, y), counter-clockwise from the top."""
+    hx, hy = sx / 2.0, sy / 2.0
+    return [(x - hx, y - hy, z), (x + hx, y - hy, z), (x + hx, y + hy, z), (x - hx, y + hy, z)]
+
+
+def _walls(top, bottom):
+    """The walls between two loops of corners, facing out where `top` is over `bottom`."""
+    return [_face(bottom[k - 1], bottom[k], top[k], top[k - 1]) for k in range(len(top))]
+
+
+def body(columns, rail_groups, length, width, height):
+    """(shell, wells): the faces of the plastic, its top open at each hole, and the inside of
+    the holes. A hole is four walls that meet at its bottom, which looks like a deep square
+    one from any side and draws a third of its triangles."""
     gw, gd = GROOVE
-    cuts.append(box(0, 0, height - gd / 2.0 + 0.05, length - 6.0, gw, gd + 0.1))
-    shapes = {"body": body.cut(*cuts)}
+    top, bottom = _square(0, 0, height, length, width), _square(0, 0, 0.0, length, width)
+    mouth, floor = (_square(0, 0, z, length - 6.0, gw) for z in (height, height - gd))
+    places = [(x, y) for _, _, x, y in holes(columns, rail_groups)]
+    openings = [_loop(*_square(x, y, height, HOLE, HOLE)) for x, y in places]
+    shell = [bd.Face(_loop(*top), [_loop(*mouth), *openings]), _face(*reversed(bottom)), _face(*floor)]
+    shell += _walls(top, bottom) + _walls(floor, mouth)
+    wells = []
+    for x, y in places:
+        rim = _square(x, y, height, HOLE, HOLE)
+        wells += [_face(rim[k], rim[k - 1], (x, y, height - HOLE_DEPTH)) for k in range(4)]
+    return shell, wells
 
+
+def shape(columns, rail_groups, size, label):
+    """The painted breadboard: white body, red and blue rails, grey print."""
+    length, width, height = size
+    shell, wells = body(columns, rail_groups, length, width, height)
+    ink = {"+": [], "-": []}
     rail = rail_columns(columns, rail_groups)
     first, _ = terminal_xy(columns, rail[0], "a")
     last, _ = terminal_xy(columns, rail[-1], "a")
     middle = (first + last) / 2.0
     span = last - first + 4.0
-    sw, st = STRIPE
-    for row, side, y, polarity in RAILS:
+    for _, side, y, polarity in RAILS:
         away = 1.9 if y == RAIL_OUTER else -1.9
-        color = "red" if polarity == "+" else "blue"
-        shapes[f"stripe-{color}-{row}"] = box(middle, side * (y + away), height + st / 2.0, span, sw, st)
+        ink[polarity].append(_face(*_square(middle, side * (y + away), height + mark.PRINT_T, span, STRIPE)))
         for end in (-1, 1):
             x = middle + end * (span / 2.0 + 1.6)
-            shapes[f"print-{row}{end:+d}"] = _print(x, side * y, height, polarity, PRINT_SIZE * 1.5)
+            ink[polarity] += mark.lines(x, side * y, height, polarity, PRINT_SIZE)
+    print_ = []
     letter_x = (columns + 1) / 2.0 * PITCH + 0.4
     for r in ROWS:
+        _, y = terminal_xy(columns, 1, r)
         for end in (-1, 1):
-            _, y = terminal_xy(columns, 1, r)
-            shapes[f"print-{r}{end:+d}"] = _print(end * letter_x, y, height, r, PRINT_SIZE)
-    numbers = [1, *range(5, columns + 1, 5)]
-    for c in numbers:
-        x, _ = terminal_xy(columns, c, "a")
-        for side, tag in ((-1, "a"), (1, "j")):
-            _, y = terminal_xy(columns, c, tag)
-            shapes[f"print-col{c}-{tag}"] = _print(x, y + side * 2.3, height, str(c), PRINT_SIZE * 0.9)
-    return shapes
-
-
-def shape(columns, rail_groups, size, label):
-    """The painted breadboard: white body, red and blue stripes, grey print."""
-    length, width, height = size
-    colors = {"body": _WHITE, "stripe-red": _RED, "stripe-blue": _BLUE}
-    children = []
-    for name, solid in breadboard(columns, rail_groups, length, width, height).items():
-        color = next((c for prefix, c in colors.items() if name.startswith(prefix)), _PRINT)
-        children.append(paint(solid, name, color))
-    return bd.Compound(children=children, label=label)
+            print_ += mark.lines(end * letter_x, y, height, r, LETTER_SIZE)
+    for c in [1, *range(5, columns + 1, 5)]:
+        for side, r in ((-1, "a"), (1, "j")):
+            x, y = terminal_xy(columns, c, r)
+            print_ += mark.lines(x, y + side * 2.3, height, str(c), PRINT_SIZE)
+    painted = (
+        (shell, "body", _WHITE),
+        (wells, "wells", _WELL),
+        (ink["+"], "plus", _RED),
+        (ink["-"], "minus", _BLUE),
+        (print_, "print", _PRINT),
+    )
+    return bd.Compound(children=[paint(bd.Compound(faces), name, color) for faces, name, color in painted], label=label)

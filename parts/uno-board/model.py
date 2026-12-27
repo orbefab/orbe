@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Orbefab. SPDX-License-Identifier: MIT OR Apache-2.0
-"""The Uno R3 compatible board's bare PCB: the outline, its holes and the pin legend.
+"""The Uno R3 compatible board's bare PCB: the outline, its holes and the printed names.
 
 Part frame: the board's underside on z = 0 and its top at z = UNO_PCB_T, the
 outline's bounding box centred on the origin, seen from the top with the
@@ -18,6 +18,11 @@ the notched end, 7.63 and 35.57, and `MOUNTING` uses those. It does not
 dimension the w of the two jack-end holes or the u of the two notched-end
 holes, the notched edge, or the second row of holes inside each header.
 Those are measured (`# measured`).
+
+The names are the diagram's and those in "Noname clone of Arduino Uno - top.jpg"
+on Wikimedia Commons, which also shows the tinned rings of the second row of holes.
+On this board the DIP socket leaves less room at the power side, so the names there
+are smaller. The board's own name and the makers' are left out.
 """
 
 import sys
@@ -28,12 +33,12 @@ import build123d as bd
 from cad import glb, paint
 from cad.color import plastic
 from cad.geom import cyl_z
-from cad.mark import print_face
+from cad.header import SOLDER
+from cad.mark import PRINT_T, lines, track
 
 UNO_L = 68.58
 UNO_W = 53.34
 UNO_PCB_T = 1.6
-UNO_SILK_LIFT = 0.02
 PITCH = 2.54
 
 OUTLINE = (  # measured: the notched edge's steps and corners
@@ -54,12 +59,26 @@ MOUNTING = ((13.97, 2.54), (15.24, 50.8), (66.04, 7.63), (66.04, 35.57))
 INNER_DIGITAL_W = 48.3  # measured
 INNER_POWER_W = 6.0  # measured
 VIA_D = 1.0
+VIA_RING_D = 1.7  # measured
+VIA_SIDES = 12
 
 DIGITAL_HIGH = ("SCL", "SDA", "AREF", "GND", "13", "12", "~11", "~10", "~9", "8")
-DIGITAL_LOW = ("7", "~6", "~5", "4", "~3", "2", "TX 1", "RX 0")
-POWER = ("", "IOREF", "RESET", "3V3", "5V", "GND", "GND", "VIN")
+DIGITAL_LOW = ("7", "~6", "~5", "4", "~3", "2", "TX>1", "RX<0")
+POWER = (" ", "IOREF", "RESET", "3.3V", "5V", "GND", "GND", "VIN")
 ANALOG = ("A0", "A1", "A2", "A3", "A4", "A5")
-LEGEND_SIZE = 0.9
+NAME_IN = 1.1  # from a hole's centre to the end of its name
+DIGITAL_SIZE = 1.1
+POWER_SIZE = 0.85
+# u, w, word, size, rotation. The words along the pins have a line between them and the names.
+WORDS = (
+    (44.7, 42.7, "DIGITAL (PWM~)", 1.3, 0),
+    (43.2, 10.4, "POWER", 0.95, 0),
+    (57.2, 10.2, "ANALOG IN", 1.1, 0),
+    (12.0, 50.6, "RESET", 0.85, 90),
+    (65.36, 33.0, "ICSP", 0.9, 0),
+)
+RULES = (((27.6, 43.9), (59.5, 43.9)), ((39.4, 9.65), (47.0, 9.65)), ((49.6, 9.1), (64.8, 9.1)))
+RULE_WIDE = 0.2
 LEDS = (("ON", 42.2), ("RX", 35.8), ("TX", 29.4), ("L", 23.2))  # measured, beside the LED column
 LED_LEGEND_U = 27.9
 
@@ -85,41 +104,46 @@ def _board():
     with bd.BuildSketch() as sketch:
         bd.Polygon(*[_xy(u, w) for u, w in OUTLINE], align=None)
     pcb = bd.extrude(sketch.sketch, amount=UNO_PCB_T)
-    holes = [(u, w, MOUNTING_D) for u, w in MOUNTING]
-    for row_w, us in (
-        (INNER_DIGITAL_W, DIGITAL_HIGH_U + DIGITAL_LOW_U),
-        (INNER_POWER_W, POWER_U + ANALOG_U),
-    ):
-        holes += [(u, row_w, VIA_D) for u in us]
-    for u, w, d in holes:
+    for u, w in MOUNTING:
         x, y = _xy(u, w)
-        pcb -= cyl_z(x, y, -0.4, UNO_PCB_T + 0.4, d / 2.0)
+        pcb -= cyl_z(x, y, -0.4, UNO_PCB_T + 0.4, MOUNTING_D / 2.0)
+    via = bd.extrude(bd.RegularPolygon(VIA_D / 2.0, VIA_SIDES), amount=UNO_PCB_T)
+    pcb = pcb.cut(*[bd.Pos(x, y) * via for x, y in _vias()])
     return paint(pcb, "pcb", _BLUE)
 
 
-def _legend():
-    top = UNO_PCB_T + UNO_SILK_LIFT
-    marks = []
+def _vias():
+    rows = ((INNER_DIGITAL_W, DIGITAL_HIGH_U + DIGITAL_LOW_U), (INNER_POWER_W, POWER_U + ANALOG_U))
+    return [_xy(u, w) for w, us in rows for u in us]
 
-    def mark(u, w, word, rotation):
-        x, y = _xy(u, w)
-        shape = print_face(x, y, top, word, LEGEND_SIZE, rotation=rotation)
-        marks.append(paint(shape, f"silk-{len(marks)}", _WHITE))
 
-    digital = zip(DIGITAL_HIGH_U + DIGITAL_LOW_U, DIGITAL_HIGH + DIGITAL_LOW, strict=True)
-    for u, word in digital:
-        mark(u, INNER_DIGITAL_W - 1.0 - len(word) * LEGEND_SIZE * 0.35, word, 90)
+def _names():
+    faces = []
+
+    def name(u, w, word, size, rotation, **how):
+        faces.extend(lines(*_xy(u, w), UNO_PCB_T, word, size, rotation, **how))
+
+    for u, word in zip(DIGITAL_HIGH_U + DIGITAL_LOW_U, DIGITAL_HIGH + DIGITAL_LOW, strict=True):
+        name(u, INNER_DIGITAL_W - NAME_IN, word, DIGITAL_SIZE, 90, start=1.0)
     for u, word in zip(POWER_U + ANALOG_U, POWER + ANALOG, strict=True):
-        if word:
-            mark(u, INNER_POWER_W + 1.0 + len(word) * LEGEND_SIZE * 0.35, word, 90)
+        name(u, INNER_POWER_W + NAME_IN, word, POWER_SIZE, 90, start=0.0, fit=3.2)
     for word, w in LEDS:
-        mark(LED_LEGEND_U, w, word, 0)
-    mark(65.36, 33.0, "ICSP", 0)
-    return marks
+        name(LED_LEGEND_U, w, word, 0.9, 0)
+    for word in WORDS:
+        name(*word)
+    for ends in RULES:
+        faces.extend(track([_xy(*end) for end in ends], UNO_PCB_T, RULE_WIDE))
+    return paint(bd.Compound(faces), "names", _WHITE)
+
+
+def _rings():
+    ring = bd.RegularPolygon(VIA_RING_D / 2.0, VIA_SIDES).face() - bd.RegularPolygon(VIA_D / 2.0, VIA_SIDES).face()
+    faces = [bd.Pos(x, y, UNO_PCB_T + PRINT_T) * ring for x, y in _vias()]
+    return paint(bd.Compound(faces), "rings", SOLDER)
 
 
 def uno_board_shape():
-    return bd.Compound(children=[_board(), *_legend()], label="uno_board")
+    return bd.Compound(children=[_board(), _names(), _rings()], label="uno_board")
 
 
 if __name__ == "__main__":

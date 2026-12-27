@@ -2,13 +2,13 @@
   "part": "esp32s3-wroom-1-n16r8",
   "source": {
     "script": "model.py",
-    "sha256": "88756c135d480969c4fd1c565cb7d044aca5613d070e2a0823617e307780c88c",
-    "bytes": 6211
+    "sha256": "dcb146675a8252d1de16bade4025507850faa6a0a0cc47e2f546edda8e403c0d",
+    "bytes": 7368
   },
   "files": {
     "esp32s3-wroom-1-n16r8.glb": {
-      "sha256": "a5fc321018eb009e331bba1378f4f98b6d42bedd32727c3b9631c22ee40f15e0",
-      "bytes": 141912
+      "sha256": "229835345bdd511fd2f89cfe89c87d9f288e1e6875496eb54843f4c35e25e101",
+      "bytes": 161088
     },
     "esp32s3-wroom-1-n16r8.anchors.json": {
       "sha256": "808575ead72001f9512b737bbf2bfa386b81ce264bf038cb28aa973c8c06867e",
@@ -17,10 +17,10 @@
   },
   "box": {
     "min": [-9.5, -13.25, 0],
-    "max": [9.5, 12.75, 3.1]
+    "max": [9.5, 12.75, 3.12]
   },
   "kept_nodes": [],
-  "draw_calls": 3,
+  "draw_calls": 5,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,14 +37,14 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 43,
-      "primitives_out": 3
+      "primitives_in": 45,
+      "primitives_out": 5
     },
     "composition": {
       "children": 9,
       "lowest_node": "pcb",
       "z_mm": 0,
-      "draw_calls": 22
+      "draw_calls": 24
     }
   }
 }

@@ -4,7 +4,8 @@
 Part frame: on the board's top at z = 0, centred on the origin, edges
 along X and Y. Leads are numbered counter-clockwise from the top: 1 to 8
 down the -X edge from +Y, 9 to 16 along -Y, 17 to 24 up +X, 25 to 32 back
-along +Y. The dot marks the lead-1 corner.
+along +Y. The round mark is at the lead-1 corner, and the print reads upright
+with that corner at the top left, as on the chips of two Nano and Uno clones.
 """
 
 import sys
@@ -12,9 +13,9 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint
+from cad import glb, ic, paint
 from cad.color import plastic, tin
-from cad.geom import box
+from cad.geom import box, chamfer_box
 
 TQFP_BODY = 7.0
 TQFP_SPAN = 9.0  # tip to tip
@@ -25,7 +26,6 @@ TQFP_LEAD = (1.3, 0.22, 0.16)  # out from the body, wide, thick
 TQFP_LEAD_Z = 0.1  # lead centre
 
 _BLACK = plastic("#1A1A1A")
-_DOT = plastic("#8A8D93")
 _TIN = tin()
 
 
@@ -38,8 +38,9 @@ def _lead_xy(lead):
 
 def atmega328p_tqfp32_shape():
     children = [
-        paint(box(0, 0, TQFP_STANDOFF + TQFP_H / 2.0, TQFP_BODY, TQFP_BODY, TQFP_H), "body", _BLACK),
-        paint(box(-2.45, 2.45, TQFP_STANDOFF + TQFP_H + 0.05, 0.55, 0.55, 0.12), "dot", _DOT),
+        paint(chamfer_box(0, 0, TQFP_STANDOFF + TQFP_H / 2.0, TQFP_BODY, TQFP_BODY, TQFP_H, ic.EDGE), "body", _BLACK),
+        ic.dimple(-2.5, 2.5, TQFP_STANDOFF + TQFP_H, 0.4),
+        ic.label(("ATMEL", "MEGA328P", "AU"), 0.2, 0, TQFP_STANDOFF + TQFP_H, 4.6, 3.2),
     ]
     out, wide, thick = TQFP_LEAD
     for lead in range(1, 33):
