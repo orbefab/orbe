@@ -2972,8 +2972,9 @@ pub enum Diagnostic {
     /// lift it past its maximum. While nothing else feeds it, the warning is in the `margin` group,
     /// with `"pulled_up": true` in its `data`, and so is one on a pin that only that supply feeds. A
     /// pull-up is a chip's own or a resistor of 1 kohm or more to a supply. A supply or a pin that
-    /// drives high on the same line, a smaller resistor and a pin that something else feeds keep it
-    /// a build problem.
+    /// drives high on the same line, a smaller resistor, a part that is no resistor, such as an LED,
+    /// a diode, a transistor or a switch, and a pin that something else feeds keep it a build
+    /// problem.
     ///
     /// A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its
     /// `low` here is that floor.

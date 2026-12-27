@@ -6,7 +6,7 @@
 //! says so, not how much: a source or a pin that drives high on the same line is a fault.
 
 use super::*;
-use crate::topology::Feeds;
+use crate::topology::{Feeds, Step};
 
 /// Volt. A net this close under the rail may still push into it, as one on an unloaded rail does.
 const SAME_V: f64 = 1e-3;
@@ -31,11 +31,11 @@ pub(super) struct Lifted {
     fed: [bool; 2],
 }
 
-/// What may feed each net of a circuit, by its columns.
+/// What may feed each net around a module, by its columns.
 struct Lines {
     supplies: Vec<usize>,
-    /// From one net to another, with whether it is a resistor of a pull-up's size.
-    steps: Vec<(usize, usize, bool)>,
+    /// From one net to another, with what is between them.
+    steps: Vec<(usize, usize, Step)>,
     /// Each chip output's net and its supply's, with its chip, its gate and its index there.
     outputs: Vec<(usize, usize, usize, Option<usize>, usize)>,
 }
@@ -49,25 +49,28 @@ pub(super) fn rails(
     windows: &[Window],
 ) -> Vec<Lifted> {
     let net = |id| columns.net(id);
-    let Feeds { supplies, steps } = crate::topology::feeds(netlist);
     let chips = actives.iter().zip(gates).enumerate();
     let outputs = chips.flat_map(|(chip, (active, &gate))| {
         let outputs = active.outputs.iter().enumerate();
         outputs.map(move |(k, out)| (net(out.pin), net(out.vcc), chip, gate, k))
     });
-    let lines = Arc::new(Lines {
-        supplies: supplies.into_iter().map(net).collect(),
-        steps: (steps.into_iter())
-            .map(|(from, to, up)| (net(from), net(to), up))
-            .collect(),
-        outputs: outputs.collect(),
-    });
+    let outputs: Vec<_> = outputs.collect();
+    let powered = actives.iter().flat_map(|active| &active.outputs);
+    let powered: BTreeSet<NetId> = powered.map(|out| out.vcc).collect();
     let mut rails = Vec::new();
     for (_, part) in netlist.parts() {
         let Model::LinearRegulator(reg) = &part.model else {
             continue;
         };
         let module = scene_part(&part.name);
+        let Feeds { supplies, steps } = crate::topology::feeds(netlist, module, &powered);
+        let lines = Arc::new(Lines {
+            supplies: supplies.into_iter().map(net).collect(),
+            steps: (steps.into_iter())
+                .map(|(from, to, step)| (net(from), net(to), step))
+                .collect(),
+            outputs: outputs.clone(),
+        });
         let others = netlist.parts().map(|(_, other)| other);
         let outside: BTreeSet<usize> = others
             .filter(|other| scene_part(&other.name) != module)
@@ -91,7 +94,7 @@ pub(super) fn rails(
                 rail,
                 gnd,
                 raised: set * RAISED,
-                lines: lines.clone(),
+                lines,
                 windows,
                 now: false,
                 fed: [false; 2],
@@ -124,9 +127,10 @@ impl Lines {
     }
 
     /// Whether a pull-up feeds `rail` in `row`, and whether anything else does. The first
-    /// resistor of a pull-up's size on the way is the module's own, and the second is the line's,
-    /// up to a supply. What orbe cannot tell to be a pull-up counts as something else, so an open
-    /// switch to a supply does too.
+    /// resistor of a pull-up's size on the way from the rail is the module's own, and the second is
+    /// the line's. What orbe cannot tell to be a pull-up counts as something else, so any part but
+    /// a resistor on the way does, on or off, such as an open switch or a level shifter's
+    /// transistor.
     fn feed(
         &self,
         rail: usize,
@@ -145,21 +149,23 @@ impl Lines {
             })
         };
         let [mut pulled, mut pushed] = [false; 2];
-        // Each net on a way, and whether the way crossed the module's own pull-up.
-        let mut seen = vec![(rail, false)];
+        // Each net on a way, and how many pull-ups the way crossed, up to two.
+        let mut seen = vec![(rail, 0)];
         let mut next = 0;
         while let Some(&(net, crossed)) = seen.get(next) {
             next += 1;
-            pushed |= drives(net, Drive::High) || lifts(net) && self.supplies.contains(&net);
+            pushed |= drives(net, Drive::High);
             pulled |= drives(net, Drive::PullUp);
-            for &(from, _, pull_up) in self.steps.iter().filter(|step| step.1 == net) {
-                let way = (from, crossed || pull_up);
-                if !lifts(from) || seen.contains(&way) {
-                } else if crossed && pull_up {
-                    let supply = self.supplies.contains(&from) && !drives(from, Drive::High);
-                    pulled |= supply;
-                    pushed |= !supply;
-                } else {
+            if lifts(net) && self.supplies.contains(&net) {
+                pulled |= crossed == 2;
+                pushed |= crossed < 2;
+                continue;
+            }
+            for &(from, _, step) in self.steps.iter().filter(|step| step.1 == net) {
+                let way = (from, 2.min(crossed + usize::from(step == Step::PullUp)));
+                pushed |= step == Step::Other;
+                // The module's own lines count while they are low too, as one a transistor holds is.
+                if (net == rail || lifts(from)) && !seen.contains(&way) {
                     seen.push(way);
                 }
             }

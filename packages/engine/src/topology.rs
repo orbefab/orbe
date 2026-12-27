@@ -431,37 +431,67 @@ pub(crate) fn feeds_past(netlist: &Netlist, input: NetId, output: NetId) -> Opti
 
 /// What may feed each net of a netlist.
 pub(crate) struct Feeds {
-    /// Each net a source feeds through no more than [`INPUT_OHM`] at a time.
+    /// Each net a source feeds through resistors of at most [`INPUT_OHM`] and regulators, and
+    /// through any part of so little to a net that powers a chip or a regulator.
     pub(crate) supplies: Vec<NetId>,
-    /// Each way from one net to another but a regulator, with whether it is a resistor of at least
-    /// [`PULL_UP_OHM`].
-    pub(crate) steps: Vec<(NetId, NetId, bool)>,
+    /// Each way from one net to another but a regulator.
+    pub(crate) steps: Vec<(NetId, NetId, Step)>,
 }
 
-pub(crate) fn feeds(netlist: &Netlist) -> Feeds {
+/// What one way crosses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// A resistor of at least [`PULL_UP_OHM`].
+    PullUp,
+    /// A smaller resistor, or another part inside the module.
+    Through,
+    /// Any other part, on or off.
+    Other,
+}
+
+/// What may feed the nets around the scene part `module`, where `powered` nets power a chip.
+pub(crate) fn feeds(netlist: &Netlist, module: &str, powered: &BTreeSet<NetId>) -> Feeds {
     let ways = Ways::new(netlist, |_| 0);
     let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
-    let mut fed: Vec<usize> = ways.sources.iter().map(|&(net, _)| net).collect();
-    let mut next = 0;
-    while let Some(&net) = fed.get(next) {
-        for way in &ways.downstream[net] {
-            if way.ohm <= INPUT_OHM && !ids[way.to].is_ground() && !fed.contains(&way.to) {
-                fed.push(way.to);
+    let spread = |mut fed: Vec<usize>, any: bool| {
+        let mut next = 0;
+        while let Some(&net) = fed.get(next) {
+            for way in &ways.downstream[net] {
+                let model = &netlist.part(way.part).model;
+                let plain = matches!(model, Model::Resistor(_) | Model::LinearRegulator(_));
+                let on = (any || plain) && way.ohm <= INPUT_OHM && !ids[way.to].is_ground();
+                if on && !fed.contains(&way.to) {
+                    fed.push(way.to);
+                }
             }
+            next += 1;
         }
-        next += 1;
-    }
+        fed
+    };
+    let sources: Vec<usize> = ways.sources.iter().map(|&(net, _)| net).collect();
+    let powers = |&net: &usize| {
+        let into = |way: &Way| matches!(netlist.part(way.part).model, Model::LinearRegulator(_));
+        powered.contains(&ids[net]) || ways.downstream[net].iter().any(into)
+    };
+    let behind = spread(sources.clone(), true).into_iter().filter(powers);
+    let fed = spread(sources.into_iter().chain(behind).collect(), false);
     let mut steps = Vec::new();
     for (net, into) in ways.upstream.iter().enumerate() {
         for way in into.iter().filter(|way| !ids[way.to].is_ground()) {
-            let pull_up = match &netlist.part(way.part).model {
+            let part = netlist.part(way.part);
+            let step = match &part.model {
                 Model::LinearRegulator(_) => continue,
-                Model::Resistor(resistor) => {
-                    resistor.resistance.fixed().is_some() && way.ohm >= PULL_UP_OHM
+                Model::Resistor(resistor) if resistor.resistance.fixed().is_some() => {
+                    if way.ohm >= PULL_UP_OHM {
+                        Step::PullUp
+                    } else {
+                        Step::Through
+                    }
                 }
-                _ => false,
+                _ if scene_part(&part.name) == module => Step::Through,
+                _ => Step::Other,
             };
-            steps.push((ids[way.to], ids[net], pull_up));
+            steps.push((ids[way.to], ids[net], step));
         }
     }
     Feeds {

@@ -1022,6 +1022,17 @@ fn display_module(program: &str) -> serde_json::Value {
     netlist
 }
 
+/// An `led` or a `diode` that drops 0.6 V to 0.9 V at the few microamps a sleeping panel draws.
+fn junction(kind: &str, anode: &str, cathode: &str) -> serde_json::Value {
+    let value = |value: f64, unit: &str| serde_json::json!({ "value": value, "unit": unit });
+    let emission = if kind == "led" { 1.7 } else { 1.0 };
+    serde_json::json!({
+        "name": "d9", "kind": kind, "pins": { "anode": anode, "cathode": cathode },
+        "saturation_current": value(1e-14, "A"), "emission_coefficient": value(emission, "1"),
+        "series_resistance": value(1.0, "ohm"), "ratings": { "current": null, "power": null }
+    })
+}
+
 /// `rjmp .-2`: every pin off.
 const PINS_OFF: &str = ":02000000FFCF30\n:00000001FF\n";
 /// `ldi r16,0x20`, `out PORTB,r16`, `rjmp .-2`: PB5 an input with its pull-up on.
@@ -1059,6 +1070,29 @@ fn a_module_s_rail_that_only_pull_ups_lift_is_a_margin_warning() {
     assert_eq!(rail_group(&outside), Group::Margin);
 }
 
+/// A small resistor in series with the pull-up changes nothing, on either side of it, and neither
+/// does a diode the board's own supply comes in through.
+#[test]
+fn a_pull_up_s_place_on_the_way_to_a_module_s_rail_does_not_matter() {
+    for [first, second] in [[4.7e3, 100.0], [100.0, 4.7e3]] {
+        let mut netlist = display_module(PINS_OFF);
+        let parts = serde_json::json!([
+            resistor("r8", "vcc", "x", first),
+            resistor("r9", "x", "scl", second)
+        ]);
+        add(&mut netlist, &["x"], parts);
+        assert_eq!(rail_group(&netlist), Group::Margin, "{first} ohm first");
+    }
+    let mut behind = display_module(PINS_OFF);
+    part(&mut behind, "v1")["pins"]["p"] = "usb".into();
+    let parts = serde_json::json!([
+        junction("diode", "usb", "vcc"),
+        resistor("r9", "vcc", "scl", 1e3)
+    ]);
+    add(&mut behind, &["usb"], parts);
+    assert_eq!(rail_group(&behind), Group::Margin);
+}
+
 /// A pin that drives high, with or without a resistor, a wire, a smaller
 /// resistor than a pull-up, one straight to the rail and a second supply each stay a build problem, beside the
 /// chip's own pull-up too.
@@ -1084,4 +1118,44 @@ fn a_module_s_rail_that_anything_else_lifts_stays_a_build_problem() {
         add(&mut wrong, &[], serde_json::json!([part]));
         assert_eq!(rail_group(&wrong), Group::BuildProblem, "{part}");
     }
+}
+
+/// An LED, a diode or a transistor on the line stays a build problem on either side of a resistor
+/// of a pull-up's size.
+#[test]
+fn a_module_s_rail_behind_more_than_resistors_stays_a_build_problem() {
+    for kind in ["led", "diode"] {
+        for parts in [
+            [resistor("r9", "vcc", "x", 1e3), junction(kind, "x", "scl")],
+            [junction(kind, "vcc", "x"), resistor("r9", "x", "scl", 1e3)],
+        ] {
+            let mut wrong = display_module(PINS_OFF);
+            add(&mut wrong, &["x"], serde_json::json!(parts));
+            assert_eq!(rail_group(&wrong), Group::BuildProblem, "{parts:?}");
+        }
+    }
+    // On a line below the rail, while the chip's pull-up on the other one lifts it.
+    let mut low = display_module(PB5_PULLED_UP);
+    let parts = serde_json::json!([
+        resistor("r8", "x", "gnd", 1e3),
+        junction("diode", "x", "scl"),
+        resistor("r9", "scl", "gnd", 1e6)
+    ]);
+    add(&mut low, &["x"], parts);
+    assert_eq!(rail_group(&low), Group::BuildProblem);
+    // A level shifter the wrong way round: its own pull-up to 5 V on the module's side.
+    let fixture = "packages/engine/tests/circuit/fixtures/nmos-off/netlist.json";
+    let mut shifter: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(repo(fixture)).unwrap()).unwrap();
+    let mut nmos = part(&mut shifter, "m1").clone();
+    nmos["pins"] = serde_json::json!({ "drain": "x", "gate": "vcc", "source": "scl" });
+    let mut wrong = display_module(PINS_OFF);
+    let parts = serde_json::json!([
+        resistor("r8", "vcc", "scl", 1e4),
+        nmos,
+        resistor("r9", "low", "x", 1e4),
+        source("v9", "low", "gnd", 3.3)
+    ]);
+    add(&mut wrong, &["x", "low"], parts);
+    assert_eq!(rail_group(&wrong), Group::BuildProblem);
 }
