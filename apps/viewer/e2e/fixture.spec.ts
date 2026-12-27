@@ -1351,52 +1351,68 @@ test.describe("viewer page", () => {
     }
   });
 
-  test("More's View cube shows a cube that a press and a drag turn the build with, the page keeps it, and the arrows do the same without it", async ({ browser, host }) => {
-    const { context, page, logs } = await open(browser, host.base);
-    const cube = page.getByTestId("turn-cube");
-    const press = async (act: () => Promise<unknown>) => {
-      await act();
+  /** A swing or a step takes some 40 frames, and each is drawn by the processor here. */
+  const SMALL = { width: 640, height: 480 };
+  const around = (pose: Pose) => Math.atan2(lookFrom(pose)[0], lookFrom(pose)[2]);
+  const far = (pose: Pose) => Math.hypot(...lookFrom(pose));
+
+  test("the arrows turn the build, + comes closer, Shift and an arrow move it, and the house brings the first view back", async ({ browser, host }) => {
+    const { context, page } = await open(browser, host.base);
+    const press = async (key: string) => {
+      await page.keyboard.press(key);
       return rested(page);
     };
-    const around = (pose: Pose) => Math.atan2(lookFrom(pose)[0], lookFrom(pose)[2]);
     try {
+      await page.setViewportSize(SMALL);
       const home = await rested(page);
-      await expect(cube).toHaveCount(0);
-      const right = await press(() => page.keyboard.press("ArrowRight"));
-      const up = await press(() => page.keyboard.press("ArrowUp"));
+      const right = await press("ArrowRight");
       expect(around(right) - around(home)).toBeGreaterThan(0.1);
+      const up = await press("ArrowUp");
       expect(above(up)).toBeGreaterThan(above(right) + 0.05);
-      const closer = await press(() => page.keyboard.press("+"));
-      expect(Math.hypot(...lookFrom(closer)) / Math.hypot(...lookFrom(up))).toBeCloseTo(1 / 1.25, 2);
-      const moved = await press(() => page.keyboard.press("Shift+ArrowLeft"));
+      const closer = await press("+");
+      expect(far(closer) / far(up)).toBeCloseTo(1 / 1.25, 2);
+      const moved = await press("Shift+ArrowLeft");
       expect(Math.hypot(...moved.target.map((value, i) => value - closer.target[i]))).toBeGreaterThan(1);
-      await press(() => page.getByTestId("turn-home").click());
+      await page.getByTestId("turn-home").click();
+      const back = await rested(page);
+      expect(Math.hypot(...back.position.map((value, i) => value - home.position[i]))).toBeLessThan(1e-2);
+    } finally {
+      await context.close();
+    }
+  });
 
+  test("More's View cube shows a cube that a press and a drag turn the build with, and the page keeps it", async ({ browser, host }) => {
+    const { context, page, logs } = await open(browser, host.base);
+    const cube = page.getByTestId("turn-cube");
+    try {
+      await page.setViewportSize(SMALL);
+      await expect(cube).toHaveCount(0);
       await page.getByTestId("more").click();
       await page.getByTestId("view-cube").click();
       await expect(cube).toBeVisible();
-      const front = await press(() => page.getByTestId("turn-front").click());
-      expect(Math.abs(around(front))).toBeLessThan(1e-3);
+      await page.getByTestId("turn-front").click();
+      expect(Math.abs(around(await rested(page)))).toBeLessThan(1e-3);
       await expect(page.getByTestId("turn-front")).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("turn-home")).toHaveCSS("opacity", "1");
       await shot(page, "cube-front");
       const box = await cube.boundingBox();
       if (box === null) throw new Error("the cube has no box");
-      const dragged = await press(async () => {
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2 - 60, { steps: 8 });
-        await page.mouse.up();
-      });
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2 - 60, { steps: 8 });
+      await page.mouse.up();
+      const dragged = await rested(page);
       expect(around(dragged)).toBeGreaterThan(0.3);
       expect(above(dragged)).toBeLessThan(-0.05);
-      const below = await press(() => page.keyboard.press("u"));
-      expect(above(below)).toBeLessThan(-0.999);
+      await page.keyboard.press("u");
+      expect(above(await rested(page))).toBeLessThan(-0.999);
       await shot(page, "cube-below");
-      await press(() => page.getByTestId("turn-home").click());
 
       await page.reload();
-      await expect(cube).toBeVisible({ timeout: 120_000 });
+      // The page that loads has a menu of its own, which goes with it.
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
+      await waitState(page, "paused");
+      await expect(cube).toBeVisible();
       await page.getByTestId("more").click();
       await expect(page.getByTestId("view-cube")).toHaveAttribute("aria-pressed", "true");
       await page.getByTestId("view-cube").click();

@@ -1831,6 +1831,13 @@ async function viewPose(page: Page | Frame): Promise<{ position: number[]; targe
     return { position: camera.position.toArray() as number[], target: controls.target.toArray() as number[] };
   });
 }
+/** How much of the build the camera sees from top to bottom, in mm. Its lens grows longer as it
+ * comes over the build, and it stands further away for the same picture. */
+const seenHigh = (page: Page) =>
+  page.evaluate(() => {
+    const { camera, controls } = window.orbeViewer.get();
+    return 2 * camera.position.distanceTo(controls.target) * Math.tan((camera.fov * Math.PI) / 360);
+  });
 const apart = (a: number[], b: number[]) => Math.hypot(...a.map((value, k) => value - (b[k] ?? 0)));
 
 /** Waits until the canvas has its box's size and the view rests, and gives its pose. */
@@ -1904,11 +1911,12 @@ test("a phone opens the circuit full screen, where one finger turns it and two p
   await full.tap();
   await fills(390, 844);
   const opened = await restingPose(page);
+  const high = await seenHigh(page);
   await swipe(session, [[[60, 130], [160, 170]]]);
   await expect.poll(async () => apart((await viewPose(page)).position, opened.position)).toBeGreaterThan(5);
   const turned = await restingPose(page);
   expect(apart(turned.target, opened.target)).toBeLessThan(1e-3);
-  expect(apart(turned.position, turned.target)).toBeCloseTo(apart(opened.position, opened.target), 2);
+  expect(await seenHigh(page)).toBeCloseTo(high, 1);
   await swipe(session, [[[60, 130], [130, 190]], [[160, 130], [230, 190]]]);
   await expect.poll(async () => apart((await viewPose(page)).target, turned.target)).toBeGreaterThan(5);
   const panned = await restingPose(page);
