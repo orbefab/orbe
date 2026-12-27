@@ -777,7 +777,7 @@ fn each_command_replies_in_text() {
         block(10),
         [
             "12> expect no diagnostics",
-            "  passed no diagnostics (no diagnostics; a chip warning can show up to 10ms late)"
+            "  passed no diagnostics (no diagnostics; a chip warning can show up to 10ms late, a floating input's 60ms)"
         ]
     );
     assert_eq!(
@@ -901,7 +901,7 @@ fn each_command_replies_with_one_json_envelope() {
     assert_eq!(step2["data"]["edges"][0]["level"], "low");
     assert_eq!(
         clean["data"]["actual"],
-        "no diagnostics; a chip warning can show up to 10ms late"
+        "no diagnostics; a chip warning can show up to 10ms late, a floating input's 60ms"
     );
     assert_eq!(
         close["data"],
