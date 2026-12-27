@@ -38,11 +38,21 @@ pub struct OpenPower {
     pub lack: Lack,
     /// The nets of its own pins that would do, any one of them.
     pub nets: BTreeSet<NetId>,
-    /// Nothing outside the part is on `nets`, or nothing at all joins them to a source. Otherwise
-    /// a walk found no way in, which may be wrong.
+    /// Nothing outside the part is on `nets`, or nothing joins them to a source but parts that lack
+    /// a supply themselves. Otherwise a walk found no way in, which may be wrong.
     pub certain: bool,
     /// Its ground pin sits on a net that feeds a part.
     pub on_supply: bool,
+    /// The [`Gap`]s that would bring a supply to `nets` if closed, by their places in the list.
+    pub closes: Vec<usize>,
+}
+
+/// Two nets a part joins through `ohm` when a setting of it closes it, such as two solder pads.
+/// It is open, so the netlist has no part there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gap {
+    pub ends: [NetId; 2],
+    pub ohm: f64,
 }
 
 /// Two circuits that share a signal, with no way found between their grounds.
@@ -254,10 +264,14 @@ impl<'a> Parts<'a> {
 /// chip that runs firmware, which has `scene.no_supply`. A battery is a part whose sources hold a
 /// steady voltage and that has no supply of its own. It is named when exactly one of its leads is
 /// wired.
+///
+/// One of `gaps` would bring a supply when one end is on a net of the pin and the same walk from
+/// the other end meets a source. The rail of a chip that has no supply itself is no source there.
 pub fn open_power(
     netlist: &Netlist,
     pins: &BTreeMap<String, BTreeSet<NetId>>,
     unknown: &BTreeSet<NetId>,
+    gaps: &[Gap],
 ) -> Vec<OpenPower> {
     let parts = Parts::new(netlist, pins.keys().map(String::as_str));
     let ways = &parts.ways;
@@ -275,16 +289,9 @@ pub fn open_power(
             on[net.index()].insert(top);
         }
     }
-    // The nets that anything at all joins, but for ground.
-    let mut joined: Vec<usize> = (0..count).collect();
     for (_, part) in netlist.parts() {
-        let nets: Vec<usize> = part.model.pins().iter().map(|net| net.index()).collect();
-        for &net in &nets {
-            on[net].insert(parts.number(scene_part(&part.name)));
-        }
-        let nets: Vec<usize> = nets.into_iter().filter(|&net| net != ground).collect();
-        for pair in nets.windows(2) {
-            unite(&mut joined, pair[0], pair[1]);
+        for net in part.model.pins() {
+            on[net.index()].insert(parts.number(scene_part(&part.name)));
         }
     }
     let shared = |top: usize, nets: &BTreeSet<usize>| {
@@ -301,13 +308,6 @@ pub fn open_power(
     for supply in (parts.supplies.iter()).filter(|supply| idle.contains(&supply.top)) {
         sources.extend(supply.nets.iter().map(|&net| (net, supply.top)));
     }
-    let live: BTreeSet<usize> = (sources.iter().chain(&ways.returns).map(|&(net, _)| net))
-        .chain(unknown.iter().copied())
-        .filter(|&net| net != ground)
-        .map(|net| find(&mut joined, net))
-        .collect();
-    let mut dead = |net: usize| !live.contains(&find(&mut joined, net));
-
     let ends = |ends: &[(usize, usize)], net: usize| ends.iter().any(|&(end, _)| end == net);
     // A supply pin on the far end of a source, which `rating.supply_reversed` judges.
     let swapped = |supply: &Supply| {
@@ -339,6 +339,33 @@ pub fn open_power(
         parts.supplies_of(top).all(|supply| fed(supply, powered))
     });
 
+    // The nets that anything at all joins, but for ground. A part with no supply of its own is no
+    // supply to another, so its pull-ups and its chips' pins join nothing. What only passes a
+    // supply on inside it, such as a contact or a regulator, does.
+    let mut joined: Vec<usize> = (0..count).collect();
+    for (_, part) in netlist.parts() {
+        if powered[parts.number(scene_part(&part.name))] {
+            let nets = part.model.pins().iter().map(|net| net.index());
+            let nets: Vec<usize> = nets.filter(|&net| net != ground).collect();
+            for pair in nets.windows(2) {
+                unite(&mut joined, pair[0], pair[1]);
+            }
+        }
+    }
+    for (net, up) in ways.upstream.iter().enumerate() {
+        for way in up.iter().filter(|way| way.ohm <= FEED_OHM) {
+            if net != ground && way.to != ground {
+                unite(&mut joined, net, way.to);
+            }
+        }
+    }
+    let live: BTreeSet<usize> = (sources.iter().chain(&ways.returns).map(|&(net, _)| net))
+        .chain(unknown.iter().copied())
+        .filter(|&net| net != ground)
+        .map(|net| find(&mut joined, net))
+        .collect();
+    let mut dead = |net: usize| !live.contains(&find(&mut joined, net));
+
     let grounds: Vec<BTreeSet<usize>> = (parts.grounds.iter().zip(&own))
         .map(|(grounds, own)| grounds & own)
         .collect();
@@ -363,12 +390,37 @@ pub fn open_power(
 
     let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
     let mut open: BTreeSet<OpenPower> = BTreeSet::new();
+    let brings = |net: usize| {
+        let reached = Parts::walk(&ways.upstream, std::iter::once(net), |_, way| {
+            powered[way.top] && way.ohm <= FEED_OHM
+        });
+        (ways.sources.iter()).any(|&(net, top)| {
+            net != ground && reached.contains(&net) && powered[top] && !idle.contains(&top)
+        })
+    };
+    let closes = |nets: &BTreeSet<usize>| {
+        let brings = |gap: &Gap| {
+            let [a, b] = gap.ends.map(NetId::index);
+            gap.ohm <= FEED_OHM
+                && [(a, b), (b, a)]
+                    .iter()
+                    .any(|(here, there)| nets.contains(here) && brings(*there))
+        };
+        (gaps.iter().enumerate())
+            .filter(|(_, gap)| brings(gap))
+            .map(|(place, _)| place)
+            .collect()
+    };
     let mut name = |top: usize, lack: Lack, nets: BTreeSet<usize>, certain: bool| {
         open.insert(OpenPower {
             part: parts.tops[top].to_string(),
             lack,
             certain,
             on_supply: lack == Lack::Ground && nets.iter().any(|&net| parts.rail[net]),
+            closes: match lack {
+                Lack::Supply => closes(&nets),
+                Lack::Ground | Lack::Lead { .. } => Vec::new(),
+            },
             nets: nets.into_iter().map(|net| ids[net]).collect(),
         });
     };

@@ -3262,6 +3262,21 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
                 hint,
             );
         }
+        let no_model = field("choices").map(no_model).unwrap_or_default();
+        if let (Some(choice), None) = (no_model.first(), &part.model) {
+            out.push(
+                Code::Param,
+                prop.key_span,
+                format!(
+                    "choice `{choice}` of `{}` has \"model\": null, and this part has no `model` to leave out",
+                    prop.key
+                ),
+                format!(
+                    "write it in the part file of the child that `{}` sets, or remove it",
+                    prop.key
+                ),
+            );
+        }
         params.push(ParamDecl {
             name: prop.key.clone(),
             span: prop.key_span,
@@ -3269,7 +3284,7 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
             default,
             default_refused,
             sets,
-            no_model: field("choices").map(no_model).unwrap_or_default(),
+            no_model,
             sets_refused: false,
             turns_off: None,
             live,

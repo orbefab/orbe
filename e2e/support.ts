@@ -227,37 +227,49 @@ export function canvasColours(page: Page, points: readonly { x: number; y: numbe
   );
 }
 
-/** Points of the canvas where no mesh is, only the background, from a grid over its top third. */
+/** Hides the floor, and gives points of the canvas that show only the colour the floor fades into,
+ * from a grid over its top third. No part is within 140 px of one, so no LED's halo reaches it. */
 export function skyPoints(page: Page): Promise<{ x: number; y: number }[]> {
   return page.evaluate(() => {
     const { scene, camera, raycaster, size } = window.orbeViewer.get();
+    const floor = scene.getObjectByName("stage-mat");
+    floor.visible = false;
     const sky = [];
+    const clear = (x: number, y: number) => {
+      raycaster.setFromCamera({ x: (x / size.width) * 2 - 1, y: -(y / size.height) * 2 + 1 }, camera);
+      return raycaster.intersectObjects(scene.children, true).every(({ object }) => object === floor);
+    };
+    const around = [-140, -70, 0, 70, 140];
     for (let y = 4; y < size.height / 3; y += 24) {
       for (let x = 4; x < size.width; x += 48) {
-        raycaster.setFromCamera({ x: (x / size.width) * 2 - 1, y: -(y / size.height) * 2 + 1 }, camera);
-        if (raycaster.intersectObjects(scene.children, true).length === 0) sky.push({ x, y });
+        if (around.every((dx) => around.every((dy) => clear(x + dx, y + dy)))) sky.push({ x, y });
       }
     }
     return sky;
   });
 }
 
-/** Sets the page's stage colours, as the site's light or dark theme does, and waits until the
- * canvas draws them. */
-export async function stageTheme(page: Page, theme: "light" | "dark"): Promise<void> {
-  const colours = theme === "light" ? ["#e9e9ec", "#e2e2e6", "#d2d2d8"] : ["#111216", "#16181d", "#262931"];
-  await page.evaluate(
-    ([theme, stage, mat, line]) => {
-      const root = document.documentElement;
-      root.style.setProperty("--stage", stage);
-      root.style.setProperty("--stage-mat", mat);
-      root.style.setProperty("--stage-line", line);
-      root.classList.remove("light", "dark");
-      root.classList.add(theme);
-    },
-    [theme, ...colours],
-  );
-  await page.waitForFunction((hex) => window.orbeViewer.get().scene.background?.getHexString() === hex, colours[0]?.slice(1));
+/** The colour the background a page starts with fades into, on a light page and on a dark one. */
+export const BACKS = { light: "#c3ad8b", dark: "#1f1610" } as const;
+
+/** Turns the page light or dark, as the site's button does, and waits until the canvas draws the
+ * background that goes with it. */
+export async function stageTheme(page: Page, theme: keyof typeof BACKS): Promise<void> {
+  await page.evaluate((theme) => {
+    document.documentElement.classList.remove("light", "dark");
+    document.documentElement.classList.add(theme);
+  }, theme);
+  await page.waitForFunction((hex) => window.orbeViewer.get().scene.background?.getHexString() === hex, BACKS[theme].slice(1));
+}
+
+/** Picks a background in the More menu of a dark page, closes the menu, and waits until the canvas
+ * fades into `back`, that background's far colour. */
+export async function pickBackground(page: Page, id: string, back: string): Promise<void> {
+  await page.getByTestId("more").click();
+  await page.getByTestId(`background-${id}`).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId(`background-${id}`)).toHaveCount(0);
+  await page.waitForFunction((hex) => window.orbeViewer.get().scene.background?.getHexString() === hex, back);
 }
 
 /** The viewer's cards: a page of `context` that has not saved its own layout starts with the
@@ -561,9 +573,13 @@ export interface AgainstPage {
 }
 
 /** Waits for the page's camera to settle, draws the session with `orbe render` at the canvas's
- * size with no labels into `out`, and compares the two pictures. `orbe` runs the CLI on the
+ * size with no labels into `out`, and compares the two pictures. The page is dark and on Grid
+ * meanwhile, and dark and on the background it starts with afterwards. `orbe` runs the CLI on the
  * page's session. */
 export async function renderAgainstPage(page: Page, orbe: (...args: string[]) => OrbeEnvelope, out: string): Promise<AgainstPage> {
+  // `orbe render` draws on Grid as a dark page shows it.
+  await stageTheme(page, "dark");
+  await pickBackground(page, "grid", "0f1013");
   // The camera eases to its frame, so wait until two looks a frame apart agree.
   let before = await cameraOf(page);
   for (let look = 0; look < 100; look += 1) {
@@ -653,5 +669,6 @@ export async function renderAgainstPage(page: Page, orbe: (...args: string[]) =>
     [png, CELL] as const,
   );
   await marks(true);
+  await pickBackground(page, "orbe", BACKS.dark.slice(1));
   return { camera, ...compared };
 }

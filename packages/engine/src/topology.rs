@@ -10,7 +10,7 @@ use crate::name::{Name, Ref};
 
 mod power;
 
-pub use power::{Lack, OpenPower, SplitGround, open_power, split_grounds};
+pub use power::{Gap, Lack, OpenPower, SplitGround, open_power, split_grounds};
 
 /// A `net.floating` warning for each net with no DC path to ground, found from the netlist
 /// alone, before any solve. A net the netlist's `open` lists is left out, and so is each net of
@@ -121,6 +121,8 @@ pub(crate) fn static_warnings(netlist: &Netlist) -> Vec<Diagnostic> {
 /// Ohm. A resistor above this is a pull-up or a load, not the way a supply comes in, so a
 /// chip's list of inputs stops there. A fuse, at a fraction of an ohm, stays on the way.
 const INPUT_OHM: f64 = 10.0;
+/// The smallest resistor a signal is pulled up through. A pull-up is no supply.
+const PULL_UP_OHM: f64 = 1e3;
 
 /// A part whose supply pins no source reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,6 +249,10 @@ struct Way {
     passive: bool,
     /// The scene part it is in.
     top: usize,
+    /// The engine part, and its pins by their place, that the supply's current enters and leaves
+    /// it at.
+    part: PartId,
+    pins: [usize; 2],
 }
 
 impl Ways {
@@ -258,7 +264,7 @@ impl Ways {
             sources: Vec::new(),
             returns: Vec::new(),
         };
-        for (_, part) in netlist.parts() {
+        for (id, part) in netlist.parts() {
             let top = top_of(scene_part(&part.name));
             let nets: Vec<usize> = part.model.pins().iter().map(|net| net.index()).collect();
             let Ways {
@@ -271,11 +277,13 @@ impl Ways {
                 Model::Resistor(_) | Model::Inductor(_) | Model::Diode(_)
             );
             let mut one = |from: usize, to: usize, ohm: f64| {
-                let way = |to| Way {
-                    to,
+                let way = |net| Way {
+                    to: net,
                     ohm,
                     passive,
                     top,
+                    part: id,
+                    pins: [to, from],
                 };
                 let [from, to] = [from, to].map(|pin| nets[pin]);
                 upstream[from].push(way(to));
@@ -368,6 +376,57 @@ pub(crate) fn loops_under(netlist: &Netlist, [from, to]: [NetId; 2], ohm: f64) -
         }
     }
     false
+}
+
+/// The ways a source's current may come to a net by.
+pub(crate) struct Inflow {
+    /// The nets a source feeds.
+    pub(crate) sources: Vec<NetId>,
+    pub(crate) steps: Vec<Inlet>,
+}
+
+/// One part on such a way, on or off, and its pins that the current enters and leaves it at.
+pub(crate) struct Inlet {
+    pub(crate) from: NetId,
+    pub(crate) to: NetId,
+    pub(crate) part: PartId,
+    pub(crate) pins: [usize; 2],
+}
+
+/// The ways a source may feed `output` that do not pass `input`, through resistors under
+/// [`PULL_UP_OHM`], as a supply on a regulator's output does. A chip's pin feeds nothing. `None`
+/// when no source is on them.
+pub(crate) fn feeds_past(netlist: &Netlist, input: NetId, output: NetId) -> Option<Inflow> {
+    let ways = Ways::new(netlist, |_| 0);
+    let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
+    let mut seen = vec![output.index()];
+    let mut inflow = Inflow {
+        sources: Vec::new(),
+        steps: Vec::new(),
+    };
+    let mut next = 0;
+    while let Some(&net) = seen.get(next) {
+        if ways.sources.iter().any(|&(fed, _)| fed == net) {
+            inflow.sources.push(ids[net]);
+        }
+        for way in &ways.upstream[net] {
+            let stop = way.to == input.index() || way.to == NetId::GROUND.index();
+            if way.ohm >= PULL_UP_OHM || stop {
+                continue;
+            }
+            inflow.steps.push(Inlet {
+                from: ids[way.to],
+                to: ids[net],
+                part: way.part,
+                pins: way.pins,
+            });
+            if !seen.contains(&way.to) {
+                seen.push(way.to);
+            }
+        }
+        next += 1;
+    }
+    (!inflow.sources.is_empty()).then_some(inflow)
 }
 
 /// Gives the nets that a net feeds inside a scene part, by the part's name, itself the first.

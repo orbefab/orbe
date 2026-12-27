@@ -69,7 +69,7 @@ pub use session::{
     WorldApplied, WorldChange,
 };
 pub use topology::{
-    Lack, OpenPower, SplitGround, Unsupplied, floating_nets, open_power, split_grounds,
+    Gap, Lack, OpenPower, SplitGround, Unsupplied, floating_nets, open_power, split_grounds,
     unsupplied_chips,
 };
 

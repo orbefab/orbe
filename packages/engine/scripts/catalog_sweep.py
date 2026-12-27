@@ -558,7 +558,7 @@ def circuits_for_entry(eid, kind, fields):
             **fields,
             "ratings": {"current": None, "power": None},
         }
-        return {
+        out = {
             f"{eid}-reg": op_netlist(
                 ["gnd", "vin", "vout"],
                 [vsrc("v1", "vin", "gnd", q(vin_norm, "V")), resistor("rl", "vout", "gnd", rload), u_part],
@@ -572,6 +572,12 @@ def circuits_for_entry(eid, kind, fields):
                 [vsrc("v1", "vin", "gnd", q(vin_norm, "V")), resistor("rl", "vout", "gnd", rshort), u_part],
             ),
         }
+        if "reverse_diode" in fields:
+            out[f"{eid}-back"] = op_netlist(
+                ["gnd", "vin", "vout"],
+                [vsrc("v1", "vout", "gnd", q(vnom, "V")), resistor("rl", "vin", "gnd", 1000.0), u_part],
+            )
+        return out
 
     if kind == "potentiometer":
         out = {}

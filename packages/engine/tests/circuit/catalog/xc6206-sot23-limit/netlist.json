@@ -78,6 +78,20 @@
         "value": 0,
         "unit": "1"
       },
+      "reverse_diode": {
+        "saturation_current": {
+          "value": 1e-13,
+          "unit": "A"
+        },
+        "emission_coefficient": {
+          "value": 1,
+          "unit": "1"
+        },
+        "series_resistance": {
+          "value": 2.5,
+          "unit": "ohm"
+        }
+      },
       "ratings": {
         "current": null,
         "power": null

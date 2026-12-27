@@ -26,6 +26,9 @@ pub(crate) struct Unknowns {
     /// The internal nodes take no node gmin. The part stamps the leakage its ngspice model has.
     pub bare_internal: bool,
     pub branches: usize,
+    /// The branches after the capacitors' that share a current with one of them, which rounding
+    /// splits anew on each solve. Newton checks the part's law in their place.
+    pub shared: usize,
     /// Junction voltages Newton limits. Slots in `Iterate::junctions`, not matrix rows.
     pub junctions: usize,
 }
@@ -47,10 +50,10 @@ pub(crate) struct Layout {
     node_rows: Vec<usize>,
     /// The node rows that take gmin, ascending.
     gmin_rows: Vec<usize>,
-    /// The branch rows that carry a capacitor's current, ascending.
+    /// The branch rows that carry a capacitor's current or share one with it, ascending.
     charge_rows: Vec<usize>,
     /// Each row's floor in Newton's check of how far it moved: `VNTOL` on a node row,
-    /// `ABSTOL` on a branch row, and `None` on a capacitor's current, which is not checked.
+    /// `ABSTOL` on a branch row, and `None` on a charge row, which is not checked.
     floors: Vec<Option<f64>>,
     size: usize,
     junctions: usize,
@@ -167,7 +170,7 @@ fn assemble(netlist: &Netlist, chips: Vec<PartId>) -> Layout {
             row += 1;
         }
         let branch = row;
-        charge_rows.extend(branch..branch + charges);
+        charge_rows.extend(branch..branch + charges + extra.shared);
         row += extra.branches;
         let junctions = junction..junction + extra.junctions;
         junction = junctions.end;
@@ -990,13 +993,6 @@ impl<'a> Stamp<'a> {
     #[inline]
     pub(crate) fn current(&mut self, from: impl Into<Node>, to: impl Into<Node>, amps: f64) {
         self.sys.current(from, to, amps);
-    }
-
-    /// `volts` is the netlist value. The stamp scales it by `conditions.source_scale`.
-    #[inline]
-    pub(crate) fn voltage_source(&mut self, p: NetId, n: NetId, k: usize, volts: f64) {
-        self.branch_current(p, n, k);
-        self.branch_row(p, n, k, 0.0, 1.0, volts * self.conditions.source_scale);
     }
 
     /// Branch `k` carries a current that enters the part at `p` and leaves at `n`.

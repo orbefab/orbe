@@ -131,6 +131,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.restart", Group::BuildProblem),
     ("chip.crashed", Group::BuildProblem),
     ("chip.stack_overflow", Group::BuildProblem),
+    ("chip.data_overwritten", Group::Margin),
     ("chip.fault_restart", Group::BuildProblem),
     ("chip.strap", Group::BuildProblem),
     ("chip.flash_pin", Group::BuildProblem),
@@ -226,6 +227,7 @@ impl Subject {
             | "chip.watchdog"
             | "chip.restart"
             | "chip.stack_overflow"
+            | "chip.data_overwritten"
             | "chip.crashed"
             | "chip.fault_restart"
             | "chip.strap"
@@ -1220,7 +1222,7 @@ pub enum Diagnostic {
     /// `orbe-run run` exits 0.
     NetFloating { net: Ref },
     /// A chip that runs firmware whose supply pins reach no voltage or current source, so it
-    /// stays off for the whole run. `pins` are its supply pins, as its kind names them.
+    /// stays off. `pins` are its supply pins, as its kind names them.
     ///
     /// Refs is the chip's part. `t_ps` is `null`.
     ///
@@ -1232,8 +1234,10 @@ pub enum Diagnostic {
     /// `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like
     /// `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always
     /// `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws
-    /// nothing and runs none of its firmware. `orbe check` prints the same condition with the
-    /// scene's names and a hint that lists the inputs that would feed the chip.
+    /// nothing and runs none of its firmware. A supply can still come in a way the walk does not
+    /// cross, such as back through a regulator's diode, so the warning goes once the chip has
+    /// started its program. `orbe check` prints the same condition with the scene's names and a
+    /// hint that lists the inputs that would feed the chip.
     NoSupply { part: Ref, pins: Vec<&'static str> },
     /// A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
     ///
@@ -2288,6 +2292,29 @@ pub enum Diagnostic {
         pc: u32,
         symbol: Option<String>,
     },
+    /// The sketch ran out of memory. Its stack grew down over its own variables, and a push from
+    /// `pc`, with the stack pointer at `sp`, overwrote one. The run goes on, as the chip does,
+    /// with the wrong values that leaves.
+    ///
+    /// Refs are the chip. `t_ps` is the time of the push.
+    ///
+    /// `data` holds `sp`, the stack pointer, and `pc` and `symbol`, as
+    /// `chip.unsupported_instruction` writes them. An ATmega328P warns, once per run. Its
+    /// variables end where the sketch's start-up code, which avr-libc links in, stops copying
+    /// `.data` and clearing `.bss`. A stack that only comes close does not warn. These stay silent
+    /// even when data is lost: other start-up code, or a loop of the sketch's own in it that fills
+    /// RAM, a sketch with a stack in a variable, `longjmp` or a run-time array in a loop, and a
+    /// stack over `.noinit` data or `malloc` memory. A stack that goes on under `0x0100` warns
+    /// [`chip.stack_overflow`](#chipstack_overflow) in place of this, though the `step` in which
+    /// both happen prints both. It passes a test, since the sketch may still do its job, and it
+    /// keeps the verdict from reading clean.
+    ChipDataOverwritten {
+        part: Ref,
+        at: Time,
+        sp: u32,
+        pc: u32,
+        symbol: Option<String>,
+    },
     /// A chip's firmware reset the chip from the store at `pc` after recording `reason`, or no
     /// reason the model can read. It ends the run.
     ///
@@ -2581,7 +2608,10 @@ pub enum Diagnostic {
     /// A rating is a peak rating, or a [sustained rating](#sustained-ratings), RMS or mean as its
     /// basis says, which can also be [over now](#over-now). When the rating sets `"characterized":
     /// true`, the warning names the load its sheet characterizes rather than a rating, and `data`
-    /// includes `"characterized": true`.
+    /// includes `"characterized": true`. For a voltage source with a `current_limit` the warning
+    /// says what the current means for the supply, and `data.supply` is `"at_limit"` when the
+    /// source's voltage falls by 5% at any time over the rating, `"holds"` when it does not, and
+    /// `"pushed_back"` when another supply drives the current into it.
     ///
     /// `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample`
     /// and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the
@@ -2692,10 +2722,10 @@ pub enum Diagnostic {
     ///
     /// A voltage source with `ratings.current` names its current, `#<part>.i`, over that rating.
     /// The host source inside each of the catalog's USB cables carries 0.5 A, the most a high-power
-    /// USB 2.0 function draws (Table 7-7, `ICCHPF`). A 2.5 ohm load from a Nano's 5V to its GND
-    /// draws 1.8 A through the board's USB Schottky from a cable `usb` mated into the board's
-    /// socket, so `#usb__host.i` is over, and so is `#nano__diode.i`, the Schottky's own 0.5 A
-    /// average forward current.
+    /// USB 2.0 function draws (Table 7-7, `ICCHPF`), and holds its `current_limit` under a heavier
+    /// load. A 2.5 ohm load from a Nano's 5V to its GND draws that much through the board's USB
+    /// Schottky from a cable `usb` mated into the board's socket, so `#usb__host.i` is over, and so
+    /// is `#nano__diode.i`, the Schottky's own 0.5 A average forward current.
     ///
     /// An `atmega328p` with `ratings.pin_current` names each port pin whose RMS reading is over it,
     /// such as `#u1.pin.PB1`. A pin's current is the current out of the pin into the circuit,
@@ -2922,6 +2952,11 @@ pub enum Diagnostic {
     ///
     /// A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its
     /// `low` here is that floor.
+    ///
+    /// A `linear_regulator` with `ratings.reverse_voltage` checks `out` over `in` while a source
+    /// feeds `out` past the regulator, through resistors under 1 kohm and through contacts and
+    /// transistors that are on. A supply on a board's 3.3 V pin with nothing on its 5 V does. One
+    /// behind an open button does not. It warns after 1 ms, so a dip of the input stays quiet.
     ///
     /// A transistor rates each pair of its pins. A bipolar transistor has
     /// `ratings.collector_emitter_voltage`, `ratings.collector_base_voltage` and
@@ -3340,6 +3375,50 @@ pub struct Excursion {
     /// True when the sheet states no absolute maximum and `limit` is the largest load the sheet
     /// characterizes (such as a primary alkaline battery's plotted test drains).
     pub characterized: bool,
+    /// What the peak does to a `voltage_source` with a `current_limit`, such as a USB port. The
+    /// message then says it. `None` for any other quantity.
+    pub supply: Option<SupplyLoad>,
+}
+
+/// What a current over its rating does to the supply it is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupplyLoad {
+    /// It gives all it can, and its voltage falls.
+    AtLimit,
+    /// It still holds its voltage.
+    Holds,
+    /// Another supply drives the current into it.
+    PushedBack,
+}
+
+impl SupplyLoad {
+    const ALL: [SupplyLoad; 3] = [Self::AtLimit, Self::Holds, Self::PushedBack];
+
+    /// Its text in `data.supply`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AtLimit => "at_limit",
+            Self::Holds => "holds",
+            Self::PushedBack => "pushed_back",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<SupplyLoad> {
+        Self::ALL.into_iter().find(|load| load.as_str() == text)
+    }
+
+    /// What a rating message ends with.
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::AtLimit => {
+                "; the supply cannot give this circuit enough. If the wiring is right, power the heavy loads from a supply of their own and join the grounds"
+            }
+            Self::Holds => "; this port still holds its voltage, but others may switch off",
+            Self::PushedBack => {
+                "; another supply pushes this current back into the port. Use one supply at a time"
+            }
+        }
+    }
 }
 
 /// One pin outside its rated voltage window, merged over the whole run. Volts are over the
@@ -3602,6 +3681,7 @@ impl Diagnostic {
             Diagnostic::ChipRestart { .. } => "chip.restart",
             Diagnostic::ChipCrashed { .. } => "chip.crashed",
             Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
+            Diagnostic::ChipDataOverwritten { .. } => "chip.data_overwritten",
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipStrap { .. } => "chip.strap",
             Diagnostic::ChipFlashPin { .. } => "chip.flash_pin",
@@ -3673,6 +3753,7 @@ impl Diagnostic {
             | Diagnostic::ChipRestart { .. }
             | Diagnostic::ChipCrashed { .. }
             | Diagnostic::ChipStackOverflow { .. }
+            | Diagnostic::ChipDataOverwritten { .. }
             | Diagnostic::TraceRowInterpolated { .. }
             | Diagnostic::RatingCurrent(_)
             | Diagnostic::RatingPower(_)
@@ -3758,6 +3839,7 @@ impl Diagnostic {
             | Diagnostic::ChipRestart { at, .. }
             | Diagnostic::ChipCrashed { at, .. }
             | Diagnostic::ChipStackOverflow { at, .. }
+            | Diagnostic::ChipDataOverwritten { at, .. }
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipStrap { at, .. }
             | Diagnostic::ChipFlashPin { at, .. }
@@ -3860,6 +3942,7 @@ impl Diagnostic {
             | Diagnostic::ChipRestart { part, .. }
             | Diagnostic::ChipCrashed { part, .. }
             | Diagnostic::ChipStackOverflow { part, .. }
+            | Diagnostic::ChipDataOverwritten { part, .. }
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipStrap { part, .. }
             | Diagnostic::ChipFlashPin { part, .. }
@@ -5175,6 +5258,13 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::ChipDataOverwritten { part, at, .. } => {
+                let part = namer(part);
+                format!(
+                    "the sketch ran out of memory and overwrote its own data at {}, on {part}",
+                    time(at.as_ps())
+                )
+            }
             Diagnostic::ChipFaultRestart {
                 part,
                 at,
@@ -5619,7 +5709,8 @@ impl Diagnostic {
                 "symbol": symbol,
                 "times": times,
             }),
-            Diagnostic::ChipStackOverflow { sp, pc, symbol, .. } => {
+            Diagnostic::ChipStackOverflow { sp, pc, symbol, .. }
+            | Diagnostic::ChipDataOverwritten { sp, pc, symbol, .. } => {
                 serde_json::json!({ "sp": sp, "pc": pc, "symbol": symbol })
             }
             Diagnostic::ChipFlashCommand {
@@ -5706,6 +5797,9 @@ impl Diagnostic {
                     && let Some(map) = data.as_object_mut()
                 {
                     map.insert("characterized".into(), serde_json::json!(true));
+                }
+                if let Some(supply) = excursion.supply {
+                    data["supply"] = serde_json::json!(supply.as_str());
                 }
                 data
             }
@@ -5881,6 +5975,7 @@ fn over_rating(
         sample,
         held_ps,
         characterized,
+        supply,
         ..
     } = excursion;
     let quantity = namer(quantity);
@@ -5890,7 +5985,8 @@ fn over_rating(
     } else {
         format!("over its {} rating", value(*limit))
     };
-    let rating = format!("{bound}{}", for_time(time, *over_ps));
+    let advice = supply.map_or("", SupplyLoad::advice);
+    let rating = format!("{bound}{}{advice}", for_time(time, *over_ps));
     match (basis, held_ps) {
         (_, Some(held)) => format!(
             "{quantity} is {} now, {bound}; it warns if held about {}",
