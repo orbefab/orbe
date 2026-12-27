@@ -24,7 +24,7 @@
       "interface": {
         "displayName": "orbe",
         "shortDescription": "Test circuits before you build",
-        "longDescription": "Tell your agent what you want to make. With orbe it picks parts or starts from a ready Block, wires the circuit, writes the firmware, and runs both in simulation on Arduino and ESP32-S3 boards. orbe checks the wiring, the power and the parts' limits against each part's datasheet, and says what failed and why. You can watch the circuit live in 3D, and get a build sheet for the bench. orbe is open source and runs on your own computer, on Linux and Apple Macs.",
+        "longDescription": "Tell your agent what you want to make. With orbe it picks parts or starts from a ready Block, wires the circuit, writes the firmware, and runs both in simulation on Arduino and ESP32 boards. orbe checks the wiring, the power and the parts' limits against each part's datasheet, and says what failed and why. You can watch the circuit live in 3D, and get a build sheet for the bench. orbe is open source and runs on your own computer, on Linux and Apple Macs.",
         "developerName": "Orbefab",
         "category": "Developer Tools",
         "websiteURL": "https://orbefab.com/orbe/",

@@ -1,6 +1,6 @@
 # orbe
 
-orbe is a hardware simulator for maker projects, driven by the AI agent you already use. It runs your firmware on simulated Arduino and ESP32-S3 boards and checks the circuit against each part's datasheet, so you can test a project before you buy parts or build it.
+orbe is a hardware simulator for maker projects, driven by the AI agent you already use. It runs your firmware on simulated Arduino and ESP32 boards and checks the circuit against each part's datasheet, so you can test a project before you buy parts or build it.
 
 This plugin gives your agent the orbe skill. The skill uses the orbe program on your computer, on Linux or an Apple Mac. Install it with:
 

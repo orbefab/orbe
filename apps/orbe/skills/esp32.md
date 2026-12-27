@@ -68,7 +68,7 @@ expect @led1 off
 
 ## The boards
 
-`orbe part <board>` prints a board's summary, pins, ratings and what it leaves out. `orbe blocks` lists each Block with its board. An image runs on its own chip only, so build a Block's sketch again for another board.
+`orbe part <board>` prints a board's summary, pins, ratings and what it leaves out. `orbe search esp32-devkitc` lists the Blocks for the ESP32, `orbe search devkitc-1` those for the DevKitC-1 and `orbe search knob` those for the JC3636K718. An image runs on its own chip only, so build a Block's sketch again for another board.
 
 ## Both chips
 
