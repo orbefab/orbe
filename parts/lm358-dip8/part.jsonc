@@ -3,9 +3,10 @@
 // The high swing and the output resistance are the line through figure 5-46 at 0.1 mA and 10 mA.
 // input_headroom is the VCM maximum, (V+) - 1.5 V at 25 °C. The bias current still turns off
 // at a fixed 0.8 V below vcc. Section 7.3.3 keeps the output correct while one input is inside
-// that range, so inputs_in_range is "one" and the run warns when both leave it.
+// that range, so inputs_in_range is "one" and the run warns when both leave it. The input
+// resistances are the LM358B's, p6 section 5.5.
 {
-  "format": 7, "part": "lm358-dip8", "version": "0.2.6", "title": "LM358 dual op-amp, DIP-8", "license": "MIT OR Apache-2.0",
+  "format": 7, "part": "lm358-dip8", "version": "0.2.7", "title": "LM358 dual op-amp, DIP-8", "license": "MIT OR Apache-2.0",
   "summary": "TI LM358P dual op-amp in PDIP-8, with two amplifiers sharing one supply. The notch marks lead 1.",
   "tags": ["op-amp", "opamp", "amplifier", "comparator", "through-hole"],
   "docs": { "TI SLOS068AB": "https://www.ti.com/lit/ds/symlink/lm358.pdf" },
@@ -27,6 +28,8 @@
       "short_circuit_current": { "value": 0.04, "unit": "A", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p10 section 5.7, ISC +/-40 mA typical at VS 10 V, VO = VS / 2", "basis": "typical" } } },
       "supply_current": { "value": 0.00035, "unit": "A", "source": { "closed_form": { "note": "p10 section 5.7 IQ 350 uA typical per amplifier at VO 2.5 V and IO 0 A. The row is already one amplifier" } } },
       "inputs_in_range": "one",
+      "differential_resistance": { "value": 10000000.0, "unit": "ohm", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p6 section 5.5, ZID differential input impedance, 10 Mohm typical of the LM358B. Section 5.7 gives the LM358 none", "basis": "typical" } } },
+      "common_mode_resistance": { "value": 4000000000.0, "unit": "ohm", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p6 section 5.5, ZIC common-mode input impedance, 4 Gohm typical of the LM358B. Section 5.7 gives the LM358 none", "basis": "typical" } } },
       "input_headroom": { "value": 1.5, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p10 section 5.7, VCM MAX (V+) - 1.5 V for the LM358 at 25 C, VS 5 V to 30 V. Over 0 C to 70 C the same row is (V+) - 2 V", "basis": "max" } } },
       "ratings": {
         "supply_voltage": { "value": 32, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p4 section 5.1 Absolute Maximum Ratings, supply voltage VS, 32 V for the LM358. Only this amplifier carries it, since both share the supply pins.", "basis": "absolute_max" } } },
@@ -48,6 +51,8 @@
       "short_circuit_current": { "value": 0.04, "unit": "A", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p10 section 5.7, ISC +/-40 mA typical at VS 10 V, VO = VS / 2", "basis": "typical" } } },
       "supply_current": { "value": 0.00035, "unit": "A", "source": { "closed_form": { "note": "p10 section 5.7 IQ 350 uA typical per amplifier at VO 2.5 V and IO 0 A. The row is already one amplifier" } } },
       "inputs_in_range": "one",
+      "differential_resistance": { "value": 10000000.0, "unit": "ohm", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p6 section 5.5, ZID differential input impedance, 10 Mohm typical of the LM358B. Section 5.7 gives the LM358 none", "basis": "typical" } } },
+      "common_mode_resistance": { "value": 4000000000.0, "unit": "ohm", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p6 section 5.5, ZIC common-mode input impedance, 4 Gohm typical of the LM358B. Section 5.7 gives the LM358 none", "basis": "typical" } } },
       "input_headroom": { "value": 1.5, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p10 section 5.7, VCM MAX (V+) - 1.5 V for the LM358 at 25 C, VS 5 V to 30 V. Over 0 C to 70 C the same row is (V+) - 2 V", "basis": "max" } } },
       "ratings": {
         "input_below_gnd": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p4 section 5.1 Absolute Maximum Ratings, input voltage VI on either input, -0.3 V", "basis": "absolute_max" } } },
