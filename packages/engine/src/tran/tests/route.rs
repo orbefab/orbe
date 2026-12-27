@@ -291,6 +291,50 @@ fn a_taker_behind_a_pull_down_ignores_what_a_taker_on_the_pin_latches() {
     );
 }
 
+/// Two open solder pads leak through 1 Gohm. Into the pixel's 10 pF that is 10 ms, so a 400 ns
+/// pulse moves the input about 0.2 mV, though the same resistor would hold a level that stayed.
+/// Neither level gets there after the other, so each warns once.
+#[test]
+fn pulses_across_two_open_pads_warn_and_latch_nothing() {
+    let train = colour_train([0x12, 0x34, 0x56]);
+    let records = circuit(
+        LATCH_STOP,
+        &["out", "din"],
+        &[
+            colour_replay("out", &train),
+            resistor("pads", "out", "din", 1e9),
+            ws2812("px1", "din", None),
+        ],
+    );
+    let (got, diagnostics) = latched_by(&records, "px1");
+    assert_eq!(got, (vec![[0, 0, 0]], None));
+    let [high, low] = link_levels(&diagnostics)[..] else {
+        panic!("expected two ChipLinkLevels, got {diagnostics:?}");
+    };
+    for levels in [high, low] {
+        assert_eq!(levels.other.to_string(), "#px1.pin.DIN");
+    }
+    assert_eq!((high.level, high.limit), (LinkLevel::High, LinkLimit::Vih));
+    assert_eq!((low.level, low.limit), (LinkLevel::Low, LinkLimit::Vil));
+    assert!(high.volts < 1e-3, "{}", high.volts);
+}
+
+/// The next record may take over 1 ps into the last low, which still lasts as long on the wire, so
+/// the pixel reads the frame.
+#[test]
+fn a_record_cut_1_ps_into_its_last_pulse_still_latches() {
+    let mut train = colour_train([0x12, 0x34, 0x56]);
+    train.last_mut().unwrap().1 = 1;
+    let records = circuit(
+        LATCH_STOP,
+        &["out"],
+        &[colour_replay("out", &train), ws2812("px1", "out", None)],
+    );
+    let (got, diagnostics) = latched_by(&records, "px1");
+    assert_eq!(got.0, vec![[0x12, 0x34, 0x56]]);
+    assert_eq!(link_levels(&diagnostics), Vec::<&LinkLevels>::new());
+}
+
 /// 5 V through the 25 ohm stage into 37.5 ohm to ground: 3.0 V, under the pixels' 3.5 V. Both
 /// inputs on the one net warn, each at the first of the two frames alone.
 #[test]

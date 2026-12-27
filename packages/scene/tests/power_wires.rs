@@ -125,9 +125,11 @@ const NOT_CASES: &[(&str, &str)] = &[
     ("tlv62569-sot23-5", "its model is a source"),
     ("resonator-cstce", "its IN is a clock pin"),
     ("usb-b-socket", "it has no model"),
+    ("usb-c-socket", "it has no model"),
     ("usb-micro-b", "it has no model"),
     ("usb-mini-b", "it has no model"),
     ("usb-cable-b", "it is a source"),
+    ("usb-cable-c", "it is a source"),
     ("usb-cable-micro-b", "it is a source"),
     ("usb-cable-mini-b", "it is a source"),
     ("usb-host-5v", "it is a source"),
@@ -141,6 +143,10 @@ const NOT_CASES: &[(&str, &str)] = &[
     ),
     (
         "esp32s3-devkitc-1",
+        "it runs firmware, which has scene.no_supply",
+    ),
+    (
+        "esp32s3-n16r8-board",
         "it runs firmware, which has scene.no_supply",
     ),
     (

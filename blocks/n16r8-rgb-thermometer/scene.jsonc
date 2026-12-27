@@ -1,0 +1,38 @@
+// A DS18B20 thermometer on GPIO4 of an ESP32-S3 N16R8 board colours the board's own RGB LED. The
+// board's RGB pads are soldered, which joins the LED to GPIO48. The board spans columns 1 to 22,
+// its 3V3 to GND row in row i (GND in i1, 4 in i19, 3V3 in i21 and i22) and the other row in row a,
+// and its antenna reaches over column 25. The sensor stands in row g with its flat face forward,
+// GND, DQ and VDD in columns 26 to 28, and runs from 3V3 so the line never rises past the
+// board's 3.3 V pins. The 4.7 kohm pull-up joins DQ (column 27) to 3V3 at column 23, along row i.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32s3-n16r8-board",
+      "app": "build/thermometer.ino.bin",
+      "partitions": "build/thermometer.ino.partitions.bin",
+      "rgb_jumper": "closed", // the two pads marked RGB, beside the LED, joined with solder
+    },
+    "usb": { "type": "usb-cable-c" }, // a USB cable from the host, in the socket marked COM
+    "s1": { "type": "ds18b20" },
+    "r1": { "type": "resistor-axial", "resistance": "4.7k" }, // the sensor line's pull-up
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO8": "bb.i11" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.com" },
+    "s1": { "on": { "GND": "bb.g26" } }, // DQ in g27, VDD in g28
+    "r1": { "on": { "a": "bb.i27" }, "rotate": [0, 0, 180] }, // b lands in i23
+  },
+  "nets": { "GND": "board.GND" },
+  "world": { "temperature": 21 },
+  "wires": [
+    ["bb.j1", "bb.Z1", { "color": "#161616" }], // GND to the - rail beside j
+    ["bb.j22", "bb.Y22", { "color": "#d12b2b" }], // 3V3 to the + rail beside j
+    ["bb.j19", "bb.j27", { "color": "#e07b24" }], // GPIO4 to s1.DQ along row j
+    ["bb.j23", "bb.Y23", { "color": "#d12b2b" }], // the pull-up's 3V3 end
+    ["bb.j26", "bb.Z26", { "color": "#161616" }], // s1.GND
+    ["bb.j28", "bb.Y28", { "color": "#d12b2b" }], // s1.VDD
+  ],
+}

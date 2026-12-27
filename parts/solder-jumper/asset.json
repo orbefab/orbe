@@ -1,0 +1,44 @@
+{
+  "part": "solder-jumper",
+  "source": {
+    "script": "model.py",
+    "sha256": "22f44877c4565947198f8a10183511b9bf236bf93f8f442afc825b1e66787f58",
+    "bytes": 1156
+  },
+  "files": {
+    "solder-jumper.glb": {
+      "sha256": "23d032d7591421030a7378d28f8ea459db539c3b8a93b2c1a024868435894538",
+      "bytes": 2456
+    },
+    "solder-jumper.anchors.json": {
+      "sha256": "40f8dbddbd953ad7aa88458bceafe59d05778b4332266ef241f2658d3e96fa51",
+      "bytes": 293
+    }
+  },
+  "box": {
+    "min": [-0.925, -0.5, 0],
+    "max": [0.925, 0.5, 0.05]
+  },
+  "kept_nodes": [],
+  "draw_calls": 1,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": null,
+      "z_mm": null
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 2,
+      "primitives_out": 1
+    }
+  }
+}

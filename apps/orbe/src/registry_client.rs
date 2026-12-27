@@ -6,7 +6,8 @@
 //! files that do not depend on each other are fetched together, at most 8 at a time. A file is
 //! fetched only after its path and `url` have been checked. A record and a file are cached by
 //! their SHA-256 and checked against the hash and size named for them.
-//! The index is fetched on every command. Each URL is fetched at most once in one command.
+//! The index of an `https` registry is kept for [`INDEX_SECONDS`], one copy for each index URL.
+//! Each URL is fetched at most once in one command.
 //!
 //! The copy written into the project is the copy orbe reads. The part reader runs on each
 //! fetched part before anything is written, and a part this binary cannot read is not written.
@@ -23,6 +24,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use orbe_registry::budget::{self, Size};
 use orbe_registry::{Index, Item, Kind, OwnPartProblem, Row};
@@ -48,6 +50,8 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// The most bytes one command fetches or reads from the cache. [`budget`] says why.
 const BUDGET: u64 = budget::MOST_BYTES;
 const REDIRECTS: usize = 3;
+/// How many seconds a fetched index is used again before it is fetched anew.
+const INDEX_SECONDS: u64 = 60;
 /// What `orbe add` prints when a fetched part is newer than this binary reads.
 const UPDATE: &str = orbe_scene::UPDATE;
 /// How many registry URLs are fetched at once. An `https` URL is fetched by running `curl`.
@@ -123,7 +127,11 @@ pub fn add(dir: Option<&Path>, ids: &[String], diff: bool) -> Outcome {
     }
     count::command(Cmd::Add);
     let mut client = Client::new();
-    let index = match client.index() {
+    let index = match client.index_with(|catalog| {
+        specs
+            .iter()
+            .all(|(id, version)| catalog.chosen(id, *version).is_ok())
+    }) {
         Ok(index) => index,
         Err(fail) => return Outcome::Fail(fail),
     };
@@ -3114,9 +3122,34 @@ impl Client {
         }
     }
 
+    /// The index, at most [`INDEX_SECONDS`] old.
     fn index(&mut self) -> Result<Index, Fail> {
+        self.index_with(|_| true)
+    }
+
+    /// [`Client::index`] for a command that writes what the index names: a kept copy that does
+    /// not hold all the command needs, as `has` tells, is fetched anew however new it is.
+    fn index_with(&mut self, has: impl Fn(&Catalog) -> bool) -> Result<Index, Fail> {
         let url = index_url();
+        if let Some(kept) = read_index_copy(&url)
+            && let Ok(index) = self.read_index(kept)
+        {
+            let enough = has(&Catalog::new(&index));
+            if enough {
+                return Ok(index);
+            }
+        }
+        // The copy's age counts from before the fetch, since the registry may change during it.
+        let asked = unix_millis();
         let got = self.fetch(&url, MAX_BYTES)?;
+        let index = self.read_index(got.clone())?;
+        if let Some(asked) = asked {
+            write_index_copy(&url, asked, &got);
+        }
+        Ok(index)
+    }
+
+    fn read_index(&mut self, got: Got) -> Result<Index, Fail> {
         self.index_url.clone_from(&got.url);
         let url = got.url;
         let index = orbe_registry::read_index(&got.bytes).map_err(|detail| {
@@ -3963,8 +3996,9 @@ fn sha256(bytes: &[u8]) -> String {
 
 /// `$XDG_CACHE_HOME/orbe` when that is an absolute path. A relative path is ignored, as the
 /// XDG spec says. Otherwise `~/Library/Caches/orbe` on macOS and `~/.cache/orbe` on Linux.
-/// Records and files are stored by their SHA-256 under `files/`. A missing home, or a cache
-/// that cannot be written, means the command fetches without a cache.
+/// Records and files are stored by their SHA-256 under `files/`, and an index by the SHA-256 of
+/// its URL under `index/`. A missing home, or a cache that cannot be written, means the command
+/// fetches without a cache.
 fn cache_dir() -> Option<PathBuf> {
     let nonempty = |key: &str| std::env::var_os(key).filter(|value| !value.is_empty());
     if let Some(dir) = nonempty("XDG_CACHE_HOME") {
@@ -4029,22 +4063,78 @@ fn open_cache(path: &Path) -> Option<fs::File> {
 }
 
 fn write_cache(sha: &str, bytes: &[u8]) {
-    let Some(path) = cache_path(sha) else {
+    if let Some(path) = cache_path(sha) {
+        put_cache(&path, bytes);
+    }
+}
+
+/// Where the index fetched from `url` is kept. A `file` registry is read from disk each time.
+fn index_copy_path(url: &str) -> Option<PathBuf> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    Some(cache_dir()?.join("index").join(sha256(url.as_bytes())))
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the kept index has an age, and no run reads it"
+)]
+fn unix_millis() -> Option<u64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(now.as_millis()).ok()
+}
+
+/// The index last fetched from `url`, when that was less than [`INDEX_SECONDS`] ago. A copy
+/// from the future, as after a clock is set back, is a miss.
+fn read_index_copy(url: &str) -> Option<Got> {
+    let file = open_cache(&index_copy_path(url)?)?;
+    let meta = file.metadata().ok()?;
+    // The first line is far shorter than this spare room.
+    let most = MAX_BYTES + 64 * 1024;
+    if !meta.is_file() || meta.len() > most {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    io::Read::take(file, most).read_to_end(&mut bytes).ok()?;
+    let end = bytes.iter().position(|byte| *byte == b'\n')?;
+    let (asked, landed) = std::str::from_utf8(&bytes[..end]).ok()?.split_once(' ')?;
+    let age = unix_millis()?.checked_sub(asked.parse().ok()?)?;
+    if Duration::from_millis(age) >= Duration::from_secs(INDEX_SECONDS) {
+        return None;
+    }
+    let url = landed.to_string();
+    bytes.drain(..=end);
+    Some(Got { url, bytes })
+}
+
+/// Keeps the index `got` as fetched from `url`: a line with when it was asked for, in
+/// milliseconds since 1970, and the URL it came from after redirects, then its bytes. One file
+/// holds both, so of two commands that write at once the last one wins whole.
+fn write_index_copy(url: &str, asked: u64, got: &Got) {
+    let Some(path) = index_copy_path(url) else {
         return;
     };
+    let mut bytes = format!("{asked} {}\n", got.url).into_bytes();
+    bytes.extend_from_slice(&got.bytes);
+    put_cache(&path, &bytes);
+}
+
+/// Writes a cache file beside `path` and renames it into place. A failure only means no copy.
+fn put_cache(path: &Path, bytes: &[u8]) {
     let Some(parent) = path.parent() else {
         return;
     };
     if fs::create_dir_all(parent).is_err() {
         return;
     }
-    let tmp = temp_beside(&path);
+    let tmp = temp_beside(path);
     let written = (|| -> io::Result<()> {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         file.write_all(bytes)?;
         file.flush()?;
         drop(file);
-        fs::rename(&tmp, &path)
+        fs::rename(&tmp, path)
     })();
     if written.is_err() {
         let _ = fs::remove_file(&tmp);

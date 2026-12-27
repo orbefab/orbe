@@ -1,6 +1,6 @@
 # orbe: esp32
 
-Load this to build `esp32s3-devkitc-1` or `jc3636k718` firmware, or for a chip error. orbe never compiles. Build with arduino-cli and name the app and its partition table in the scene.
+Load this to build firmware for an ESP32-S3 board, `esp32s3-devkitc-1`, `esp32s3-n16r8-board` or `jc3636k718`, or for a chip error. orbe never compiles. Build with arduino-cli and name the app and its partition table in the scene.
 
 ## Install
 
@@ -63,7 +63,7 @@ expect @led1 off
 
 ## The boards
 
-`orbe part esp32s3-devkitc-1` and `orbe part jc3636k718` print each board's summary, pins, ratings and what it leaves out. `orbe search devkitc` lists the Blocks for the DevKitC-1, and `orbe search knob` those for the JC3636K718.
+`orbe part <board>` prints a board's summary, pins, ratings and what it leaves out. `orbe search devkitc` lists the Blocks for the DevKitC-1, `orbe search n16r8` those for the clone with two USB-C sockets, and `orbe search knob` those for the JC3636K718.
 
 ## The chip
 

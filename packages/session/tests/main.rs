@@ -33,6 +33,7 @@ mod pixels;
 mod read_warnings;
 mod sensor_temperature;
 mod serial_stop_bit;
+mod solder_pads;
 mod tft_glass;
 mod touch;
 mod two_boards;

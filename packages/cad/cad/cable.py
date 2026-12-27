@@ -2,7 +2,7 @@
 """A USB cable's plug, its moulded boot and strain relief, and a stub of cable bending down.
 
 `usb_cable_shape(kind, height, stub)` draws the plug end of a cable for a
-``mini-b``, ``micro-b`` or ``b`` socket whose mouth is `height` mm over the
+``mini-b``, ``micro-b``, ``b`` or ``c`` socket whose mouth is `height` mm over the
 table. `usb_cable_mate(kind, height)` gives the `mate` that its part file
 declares, and `usb_cable_anchors(kind, height)` one pad anchor per contact,
 numbered by USB pin.
@@ -25,13 +25,16 @@ with ``rotate: [0, -90, 0]``, so that +Z points out of the mouth, +Y along
 
 The face views of the plugs and sockets put a mini-B or micro-B plug's pin 1
 at +Y, the pins in a row along the shell's wide side, and a B plug's pins 1
-and 2 on top with pin 1 at -Y.
+and 2 on top with pin 1 at -Y. A C plug goes in either way up. It is drawn with
+its A row on top and A1 at +Y, with the seven contacts of that row a USB 2.0
+cable uses, A1, A4, A5, A6, A7, A9 and A12, numbered 1 to 7 in that order.
 
 Shell outlines and depths come from the USB 2.0 specification, revision 2.0
 (27 April 2000), Figures 6-2, 6-8 and 6-10, Table 6-5 and Section 6.5.4.2;
 its ECN #1, Mini-B connector (20 October 2000), Figures 6-3, 6-8, 6-11 and
-6-15; and the Micro-USB Cables and Connectors Specification, revision 1.01
-(4 April 2007), Figures 4-1, 4-2, 4-5, 4-7, 4-8 and 4-10.
+6-15; the Micro-USB Cables and Connectors Specification, revision 1.01
+(4 April 2007), Figures 4-1, 4-2, 4-5, 4-7, 4-8 and 4-10; and the USB Type-C
+Cable and Connector Specification, release 2.0 (August 2019), Figures 3-1 and 3-11.
 """
 
 from __future__ import annotations
@@ -103,6 +106,16 @@ def _chamfered_top(width, height, cut):
     return ((-w, -h), (w, -h), (w, h - cut), (w - cut, h), (-w + cut, h), (-w, h - cut))
 
 
+def _oval(width, height, steps=8):
+    """A rectangle whose two ends are half circles, `steps` chords to a quarter turn."""
+    r = height / 2.0
+    c = width / 2.0 - r
+    turns = [math.pi / 2.0 * i / steps for i in range(steps + 1)]
+    quarter = [(c + r * math.sin(a), r * math.cos(a)) for a in turns]
+    right = quarter + [(y, -z) for y, z in reversed(quarter[:-1])]
+    return tuple(right + [(-y, z) for y, z in reversed(right)])
+
+
 PLUGS: dict[str, Plug] = {
     # ECN #1 Figure 6-15: 6.8 wide, 3.0 high, the sides upright for 1.08 below
     # the top, then in at 45 degrees to 5.67 wide (1.65 below the top), sheet
@@ -171,6 +184,25 @@ PLUGS: dict[str, Plug] = {
         contact_width=1.16,
         insulator="#F2F1EC",
     ),
+    # USB Type-C 2.0 Figure 3-11: 8.25 wide, 2.40 high, its ends round, shell
+    # 6.65 to the boot, contacts on 0.50, each row facing the socket's tongue.
+    # The tongue is 0.7 thick, so a contact's face sits 0.35 from the middle. The
+    # drawing's boot is 12.35 MAX wide, 6.5 MAX high and 35 long, for reference.
+    # A common cable's is smaller, and two of them fit side by side in a board
+    # with two sockets. Figure 3-1: the socket is 6.20 deep to the wall its tongue
+    # stands on, and the plug's tip reaches it.
+    "c": Plug(
+        outline=_oval(8.25, 2.40),
+        wall=0.15,  # verify
+        shell=6.65,
+        seated=6.20,
+        boot=(11.0, 6.0, 22.0),  # verify
+        boot_round=2.4,  # verify
+        relief=6.0,  # verify
+        contacts={n: ((6.5 - a) * 0.5, 0.35, -1) for n, a in enumerate((1, 4, 5, 6, 7, 9, 12), 1)},
+        contact_width=0.25,
+        insulator="#1E1F22",
+    ),
 }
 
 CONTACT_T = 0.12  # thickness of a contact's visible strip  # verify
@@ -183,9 +215,16 @@ def _plug(kind: str) -> Plug:
         raise ValueError(f"{kind!r} is not a USB plug kind; use one of {', '.join(sorted(PLUGS))}") from None
 
 
+def lowest_height(kind: str) -> float:
+    """How low a plug can sit: its boot and cable clear the table, and no bend pinches the cable."""
+    # At 45 degrees a bend is 0.9 * fall / (2 tan(22.5) sin(45)), which must reach the cable's radius.
+    fall = CABLE_D / 2.0 * 2.0 * math.tan(math.pi / 8.0) * math.sin(math.pi / 4.0) / 0.9
+    return max(_plug(kind).boot[1] / 2.0, CABLE_D / 2.0 + fall)
+
+
 def _check_height(kind: str, height: float) -> Plug:
     plug = _plug(kind)
-    low = max(plug.boot[1], CABLE_D) / 2.0
+    low = lowest_height(kind)
     if height < low:
         raise ValueError(f"{kind}: a plug {height} mm over the table puts its boot into it; it needs {low} mm")
     return plug
@@ -267,7 +306,7 @@ def usb_cable_shape(kind: str, height: float, stub: float = 40.0):
 
 
 def usb_cable_mate(kind: str, height: float) -> dict:
-    """The `mate` a cable part declares. Its connector kind is ``usb-mini-b``, ``usb-micro-b`` or ``usb-b``."""
+    """The `mate` a cable part declares. Its connector is ``usb-mini-b``, ``usb-micro-b``, ``usb-b`` or ``usb-c``."""
     _check_height(kind, height)
     return {
         "kind": f"usb-{kind}",

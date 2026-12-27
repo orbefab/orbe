@@ -2,7 +2,7 @@
 //! reads the checked circuit and pushes warnings. None of them blocks.
 
 use orbe_engine::netlist::{Conduction, Model, NetId, Netlist};
-use orbe_engine::{Lack, OpenPower};
+use orbe_engine::{Gap, Lack, OpenPower};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1326,7 +1326,8 @@ fn open_power(s: &Scope) -> (Vec<OpenPower>, BTreeSet<usize>) {
         }
     }
     let on_unknown = net_ids(s.nets, s.engine, unknown.iter().copied());
-    let mut open = orbe_engine::open_power(s.engine, &pins, &on_unknown);
+    let gaps: Vec<Gap> = gaps(s).into_iter().map(|(gap, _)| gap).collect();
+    let mut open = orbe_engine::open_power(s.engine, &pins, &on_unknown, &gaps);
     open.retain(|part| !unbuilt(&part.part));
     (open, unknown)
 }
@@ -1386,6 +1387,38 @@ fn pins_on<'p>(
     Some((!best.0, named.map(|(_, pin)| pin).collect()))
 }
 
+/// Each open resistor, such as two solder pads, whose setting can close it, with that setting and
+/// the choice that does.
+fn gaps<'c>(s: &Scope<'c, '_>) -> Vec<(Gap, &'c (String, String))> {
+    let ids: BTreeMap<&str, NetId> = (s.engine.nets())
+        .map(|(id, name)| (name.as_str(), id))
+        .collect();
+    let mut gaps = Vec::new();
+    for (id, inst) in s.circuit.insts.iter().enumerate() {
+        let closes = inst.open.as_ref().and_then(|open| open.closes.as_ref());
+        let (Some(closes), Some(part)) = (closes, s.circuit.part(id)) else {
+            continue;
+        };
+        for body in part.bodies.iter().filter(|body| body.kind == "resistor") {
+            let model = part.model.as_ref().and_then(|model| match &body.name {
+                Some(name) => model.get(name),
+                None => Some(model),
+            });
+            let ohm = model.and_then(|model| model.get("resistance")?.get("value")?.number());
+            let ends: Vec<NetId> = (body.pins.iter())
+                .filter_map(|(_, pin)| {
+                    let name = s.nets.get(&s.pin_root(id, pin))?;
+                    ids.get(name.as_str()).copied()
+                })
+                .collect();
+            if let (Some(ohm), &[a, b]) = (ohm, &ends[..]) {
+                gaps.push((Gap { ends: [a, b], ohm }, closes));
+            }
+        }
+    }
+    gaps
+}
+
 /// A part with a supply or a ground pin that nothing outside the part joins, or with no source of
 /// any kind on the way, which does nothing on a bench, and a lone signal between two circuits with
 /// no ground wire, which cannot arrive.
@@ -1401,6 +1434,7 @@ fn doubtful_power(s: &Scope, out: &mut Findings) {
 
 fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
     let (open, unknown) = open_power(s);
+    let gaps = gaps(s);
     let [supplies, grounds] = orbe_engine::power_refs(s.engine);
     let code = Code::Lint(Lint::Unconnected);
     let top = |name: &str| {
@@ -1454,8 +1488,11 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
             )
         } else if wired && certain {
             (
-                match open.lack {
-                    Lack::Supply => {
+                match (open.lack, &open.stopped_by) {
+                    (Lack::Supply, Some(by)) => {
+                        format!("`{name}.{pin}` is wired, and `{by}` passes no supply on to it")
+                    }
+                    (Lack::Supply, None) => {
                         format!("`{name}.{pin}` is wired, and no supply reaches that wire")
                     }
                     _ => format!("`{name}.{pin}` is wired, and that wire does not reach ground"),
@@ -1470,6 +1507,16 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
                     _ => format!("wire it, as {at}"),
                 },
             )
+        };
+        // On the maker's own board the pads may be closed.
+        let hint = match open.closes.first() {
+            Some(&gap) => {
+                let (setting, closed) = gaps[gap].1;
+                format!(
+                    "{hint}, or set `{setting}` to \"{closed}\" if it is {closed} on your board"
+                )
+            }
+            None => hint,
         };
         out.push_about(code, instance.name_span, message, hint, s.pin_refs(id, pin));
     }

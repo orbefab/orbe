@@ -193,7 +193,9 @@ pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
             });
             frames.extend(pins.map(|(_, &net)| net));
         }
-        if let Some(din) = chip.takes.pulses_pin {
+        // A part that samples its supply, such as a servo, acts while a level lasts, so it takes
+        // the edges.
+        if let Some(din) = chip.takes.pulses_pin.filter(|_| !chip.core.tracks_supply()) {
             strips.push((part, din));
         }
     }
