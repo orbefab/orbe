@@ -426,7 +426,7 @@ impl Timeline {
     pub(crate) fn i2c_lines(&self) -> ([bool; 2], Vec<crate::TwiEdge>) {
         let (levels, edges) = self.cpu.twi().line_edges();
         let ended = self.i2c_ended.iter().flat_map(|out| &out.edges);
-        (levels, ended.chain(edges).copied().collect())
+        (levels, ended.copied().chain(edges).collect())
     }
 
     /// The I2C records the last halt ended.
@@ -684,7 +684,9 @@ impl Timeline {
     /// What an input caused comes at least one CPU cycle after where it reached.
     fn collect_input(&mut self) {
         let next = self.cpu.cpu_cycle_of(self.reached) + 1;
-        self.collect(self.cpu.oscillator_cycle_of(next));
+        let next = self.cpu.oscillator_cycle_of(next);
+        self.cpu.cut_i2c_from(next);
+        self.collect(next);
     }
 
     fn collect(&mut self, floor: u64) {

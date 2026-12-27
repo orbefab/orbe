@@ -34,6 +34,7 @@ mod mosfet;
 mod nesting;
 mod outside;
 mod power_wires;
+mod rail_circuits;
 mod read;
 mod records;
 mod relay;

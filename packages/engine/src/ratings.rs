@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use orbe_model::{Drive, Time};
 
-use crate::active::{self, Output, Stage};
+use crate::active::{self, Actives, Output, Stage};
 use crate::netlist::{
     Average, Basis, Contact, Model, NetId, Netlist, PartId, Rating, RatingKind, Waveform,
 };
@@ -202,7 +202,13 @@ pub(crate) const SUPPLY_HOLD_PS: u64 = 1_000_000;
 
 /// A probe to sample: its time, the row there, and the cores and chip states the row was solved
 /// with.
-pub(crate) type Sample<'a> = (Time, &'a [Finite], &'a [active::Core], &'a [chip::State]);
+pub(crate) type Sample<'a> = (
+    Time,
+    &'a [Finite],
+    &'a [active::Core],
+    &'a [chip::State],
+    Option<&'a Actives>,
+);
 
 /// A chip's minimum operating supply voltage on one supply pin over its ground.
 pub(crate) struct SupplyMin {
@@ -613,6 +619,12 @@ struct Window {
     /// The spell outside not yet held for `hold_ps`.
     spell: Option<Spell>,
     near: WindowNear,
+    /// The active chip that may run the pin's line as an I2C bus of records, and whether the line
+    /// is `SCL` or `SDA`, 0 or 1. The line then stays high in the solution.
+    line: Option<(usize, usize)>,
+    /// The solution puts that line outside at the last sample, and it has been low on its edges
+    /// since it went there, so it is not outside yet.
+    waits: bool,
 }
 
 /// A supply's spells under its ground. One starts past the band around 0 V where a supply is off,
@@ -1330,6 +1342,12 @@ impl Ratings {
         columns: &Columns,
         timing: Timing,
     ) -> Ratings {
+        let buses: Vec<(usize, [NetId; 2])> = (actives.iter().enumerate())
+            .flat_map(|(slot, chip)| {
+                let lines = crate::mcu::i2c_records::armed_lines(chip);
+                lines.into_iter().map(move |lines| (slot, lines))
+            })
+            .collect();
         let mut watches = Vec::new();
         let mut drives = Vec::new();
         for (_, part) in netlist.parts() {
@@ -1473,12 +1491,19 @@ impl Ratings {
             let delayed = crate::mcu::delayed_reset(netlist, id);
             for window in &rated.windows {
                 let above = (window.above).filter(|_| !(delayed && window.pin == "CHIP_PU"));
-                windows.push(Window::new(
-                    pin(window.pin),
-                    [net(window.net), net(rated.vcc.1), net(rated.gnd.1)],
-                    window.below,
-                    above,
-                ));
+                let line = buses.iter().find_map(|&(slot, lines)| {
+                    let line = lines.iter().position(|&line| line == window.net)?;
+                    Some((slot, line))
+                });
+                windows.push(Window {
+                    line,
+                    ..Window::new(
+                        pin(window.pin),
+                        [net(window.net), net(rated.vcc.1), net(rated.gnd.1)],
+                        window.below,
+                        above,
+                    )
+                });
             }
         }
         // An input below `gnd` past `input_below_gnd` is a window like a chip pin below its
@@ -2023,6 +2048,7 @@ impl Ratings {
         row: &[Finite],
         cores: &[active::Core],
         states: &[chip::State],
+        actives: Option<&Actives>,
     ) {
         debug_assert!(
             self.restarted && self.last == Some(at),
@@ -2035,6 +2061,7 @@ impl Ratings {
             contacts.read(states);
         }
         let (families, mut step) = self.families_mut(at, None);
+        step.actives = actives;
         for family in families {
             family.sample_restart(&mut step, row);
         }
@@ -2066,7 +2093,7 @@ impl Ratings {
         cores: &[active::Core],
         states: &[chip::State],
     ) {
-        self.take(at, row, cores, states, None);
+        self.take(at, row, cores, states, None, None);
     }
 
     /// [`Self::sample`] of the row at the end of an accepted step, whose `rows` solve the step
@@ -2080,9 +2107,10 @@ impl Ratings {
         row: &[Finite],
         cores: &[active::Core],
         states: &[chip::State],
+        actives: &Actives,
         rows: &mut dyn StepRows,
     ) {
-        self.take(at, row, cores, states, Some(rows));
+        self.take(at, row, cores, states, Some(actives), Some(rows));
     }
 
     fn take(
@@ -2091,6 +2119,7 @@ impl Ratings {
         row: &[Finite],
         cores: &[active::Core],
         states: &[chip::State],
+        actives: Option<&Actives>,
         rows: Option<&mut dyn StepRows>,
     ) {
         for gauge in &mut self.chips {
@@ -2106,6 +2135,7 @@ impl Ratings {
             states,
         });
         let (families, mut step) = self.families_mut(at, inside);
+        step.actives = actives;
         for family in families {
             family.sample(&mut step, row);
         }
@@ -2165,6 +2195,7 @@ impl Ratings {
             chips,
             contacts,
             decays,
+            actives: None,
             inside,
             outside: false,
         };
@@ -2462,7 +2493,7 @@ impl Ratings {
     /// they are. When [`Self::quiet_after`] says a sample there would find nothing, nothing is
     /// copied. Otherwise a copy samples it, inside `rows` when given.
     fn through(&self, probe: Option<Sample>, rows: Option<&mut dyn StepRows>) -> Through {
-        let Some((at, row, cores, states)) =
+        let Some((at, row, cores, states, actives)) =
             probe.filter(|&(at, ..)| self.last.is_none_or(|last| at > last))
         else {
             return Through::Last;
@@ -2472,7 +2503,7 @@ impl Ratings {
             return Through::Quiet;
         }
         let mut ratings = self.clone();
-        ratings.take(at, row, cores, states, rows);
+        ratings.take(at, row, cores, states, actives, rows);
         if !quiet {
             return Through::Probed(Box::new(ratings));
         }
@@ -2512,6 +2543,7 @@ impl Ratings {
             chips: &chips,
             contacts: &contacts,
             decays: &mut Decays::default(),
+            actives: None,
             inside: None,
             outside: false,
         };
@@ -2547,6 +2579,9 @@ struct Step<'a> {
     /// Each relay's and changeover switch's contacts at the row.
     contacts: &'a [Contacts],
     decays: &'a mut Decays,
+    /// The active chips, which tell a window when its line of an I2C bus of records would be low.
+    /// `None` in a quiet check.
+    actives: Option<&'a Actives>,
     /// The rows inside the step. `None` at an operating point, in a quiet check, and for a
     /// sample with nothing to solve them on.
     inside: Option<Inside<'a>>,
@@ -2630,17 +2665,24 @@ impl<'a> Step<'a> {
         change: Option<Time>,
         over_ps: Option<&mut u64>,
     ) -> Time {
-        let change = change.unwrap_or(self.at);
-        let (from, to) = match (was, over) {
-            (true, true) => (self.last, self.at),
-            (false, true) => (Some(change), self.at),
-            (true, false) => (self.last, change),
-            (false, false) => (None, self.at),
-        };
-        if let (Some(from), Some(over_ps)) = (from, over_ps) {
+        if let (Some((from, to)), Some(over_ps)) = (self.span(was, over, change), over_ps) {
             *over_ps += to.as_ps().saturating_sub(from.as_ps());
         }
-        if over && !was { change } else { self.at }
+        match change {
+            Some(change) if over && !was => change,
+            _ => self.at,
+        }
+    }
+
+    /// From when to when it was over in this step, as [`Self::count`] says.
+    fn span(&self, was: bool, over: bool, change: Option<Time>) -> Option<(Time, Time)> {
+        let change = change.unwrap_or(self.at);
+        match (was, over) {
+            (true, true) => Some((self.last?, self.at)),
+            (false, true) => Some((change, self.at)),
+            (true, false) => Some((self.last?, change)),
+            (false, false) => None,
+        }
     }
 }
 
@@ -2969,6 +3011,8 @@ impl Window {
             hold_ps: 0,
             spell: None,
             near: WindowNear::default(),
+            line: None,
+            waits: false,
         }
     }
 
@@ -3173,8 +3217,9 @@ impl Rated for Window {
         if step.timing == Timing::Run {
             self.sample_near(step.at, &reading);
         }
-        let over = reading.over();
-        let change = if was == over {
+        let mut over = reading.over();
+        let waits = std::mem::take(&mut self.waits);
+        let mut change = if (was || waits) == over {
             None
         } else {
             let mut flips = self.flips;
@@ -3185,16 +3230,38 @@ impl Rated for Window {
             self.flips = flips;
             change
         };
+        // A line that runs as records stays outside in the solution through its lows, which are no
+        // time over. One that goes outside in a low does so at its next rise.
+        let last = step.last.unwrap_or(step.at);
+        let lows = (self.line.zip(step.actives))
+            .filter(|_| was || over)
+            .map(|((slot, line), actives)| {
+                let [scl, sda] = actives.i2c_low_spans(slot, last, step.at);
+                if line == 0 { scl } else { sda }
+            })
+            .unwrap_or_default();
+        if over && !was {
+            let from = if waits {
+                last
+            } else {
+                change.unwrap_or(step.at)
+            };
+            let low = (lows.iter()).find(|&&(start, end)| start <= from && from < end);
+            let rise = low.map_or(from, |&(_, end)| end);
+            self.waits = rise > step.at;
+            over = !self.waits;
+            change = Some(rise);
+        }
+        let low_ps = |from, to| crate::mcu::low_ps(&lows, from, to);
         let counted = match &mut self.spell {
             Some(spell) => Some(&mut spell.excursion),
             None => self.excursion.as_mut(),
         };
-        let first = step.count(
-            was,
-            over,
-            change,
-            counted.and_then(|excursion| excursion.over_ps.as_mut()),
-        );
+        let mut over_ps = counted.and_then(|excursion| excursion.over_ps.as_mut());
+        let first = step.count(was, over, change, over_ps.as_deref_mut());
+        if let (Some(over_ps), Some((from, to))) = (over_ps, step.span(was, over, change)) {
+            *over_ps -= low_ps(from, to);
+        }
         self.over = over;
         self.ended = was && !over;
         self.volts = reading.v;
@@ -3233,7 +3300,7 @@ impl Rated for Window {
             over_ps: step
                 .timing
                 .over_ps()
-                .map(|_| step.at.as_ps() - first.as_ps()),
+                .map(|_| step.at.as_ps() - first.as_ps() - low_ps(first, step.at)),
             limit: match &self.role {
                 Role::Operating => VoltageLimit::Operating,
                 Role::InputRange { with, .. } => VoltageLimit::InputRange {
@@ -3267,7 +3334,8 @@ impl Rated for Window {
     /// A spell not yet held is not quiet: a sample that ends it may find it held long enough.
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool {
         let over = || self.read(row, step.contacts).over();
-        self.excursion.is_none() && self.spell.is_none() && !over()
+        let idle = self.excursion.is_none() && self.spell.is_none() && !self.waits;
+        idle && !over()
     }
 }
 
@@ -4882,7 +4950,7 @@ mod tests {
         let at = Time::from_ps(at);
         ratings.sample(at, before, &[], &[]);
         ratings.restarted(&netlist(), at);
-        ratings.sample_restart(at, after, &[], &[]);
+        ratings.sample_restart(at, after, &[], &[], None);
     }
 
     fn close(got: f64, want: f64) {
@@ -5210,6 +5278,7 @@ mod tests {
             inside.as_slice(),
             &[][..],
             &[][..],
+            None,
         ));
         assert_eq!(ratings.now(probe, None), []);
         assert_eq!(ratings.now(None, None), []);
@@ -5254,7 +5323,7 @@ mod tests {
             ratings.sample(Time::from_ps(k * MS), &values(0.0), &[], &[]);
         }
         ratings.restarted(&netlist(), Time::from_ps(50 * MS));
-        ratings.sample_restart(Time::from_ps(50 * MS), &values(0.989), &[], &[]);
+        ratings.sample_restart(Time::from_ps(50 * MS), &values(0.989), &[], &[], None);
         assert!(
             over_now(&ratings).is_empty(),
             "the restart alone lasts no time"
@@ -5672,7 +5741,7 @@ mod tests {
             let at = Time::from_ps((k as u64 + 1) * 1_000_000);
             let mut copy = ratings.clone();
             copy.sample(at, row, &[], &[]);
-            let probe = Some((at, row.as_slice(), &[][..], &[][..]));
+            let probe = Some((at, row.as_slice(), &[][..], &[][..], None));
             let now = ratings.now(probe, None);
             assert_eq!(now, copy.found(), "warnings at row {k}");
             assert_eq!(
@@ -5797,6 +5866,7 @@ mod tests {
                 chips,
                 contacts: &[],
                 decays: &mut decays,
+                actives: None,
                 inside: None,
                 outside: false,
             };
