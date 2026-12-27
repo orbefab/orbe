@@ -11,9 +11,6 @@ use serde_json::Value;
 use crate::math::{Box3, M4, V3, hex_linear, luminance, srgb_to_linear, v3};
 use crate::model::{DEFAULT_FINISH, Model};
 
-/// The room image's strength on a metal finish and on any other.
-const METAL_ROOM: f32 = 0.42;
-const PLASTIC_ROOM: f32 = 0.18;
 /// How much of its plastic's colour an unlit LED shows, as the viewer's `UNLIT`.
 const UNLIT: f32 = 0.3;
 /// How opaque a printed part draws in the viewer's see-through look.
@@ -92,8 +89,6 @@ pub(crate) struct Material {
     pub(crate) base: [f32; 3],
     pub(crate) metallic: f32,
     pub(crate) roughness: f32,
-    /// The room image's strength.
-    pub(crate) env: f32,
     pub(crate) emissive: [f32; 3],
     pub(crate) bloom: Bloom,
     /// A screen's glass, and how much of its light it gives.
@@ -109,7 +104,6 @@ impl Material {
             base,
             metallic: 0.0,
             roughness,
-            env: PLASTIC_ROOM,
             emissive: [0.0; 3],
             bloom: Bloom::None,
             screen: None,
@@ -315,7 +309,6 @@ impl<'a> Body<'a> {
                         base: [finish.base[0], finish.base[1], finish.base[2]],
                         metallic: finish.metallic,
                         roughness: finish.roughness,
-                        env: PLASTIC_ROOM,
                         emissive: [0.0; 3],
                         bloom: Bloom::None,
                         screen: None,
@@ -486,13 +479,6 @@ pub(crate) fn draw(
                 Ok(()) => body = applied,
                 Err(why) => errors.push(format!("@{path}: {why}")),
             }
-        }
-        for look in body.looks.values_mut() {
-            look.env = if look.metallic >= 0.5 {
-                METAL_ROOM
-            } else {
-                PLASTIC_ROOM
-            };
         }
         bodies.push(Some(body));
     }

@@ -4,7 +4,6 @@ import { EffectComposer, Outline } from "@react-three/postprocessing";
 import { BlendFunction, type OutlineEffect, SelectiveBloomEffect } from "postprocessing";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
-  BackSide,
   Color,
   type Group,
   type Intersection,
@@ -34,8 +33,9 @@ import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, Screen
 import { changes, poseFrame } from "./pose";
 import { holeAt, instanceAt, refOf, stripText } from "./refs";
 import type { ScreenBinding } from "./screen";
-import { applyRoom, roomTexture, StageFloor, StageLights, StageRoom } from "./stage";
-import type { StageTheme } from "./stage-theme";
+import type { Background } from "./backgrounds";
+import { Shade } from "./shade";
+import { dress, hasCard, StageFloor, StageLights } from "./stage";
 import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
 import { WireMesh } from "./wire-mesh";
 
@@ -175,8 +175,10 @@ function Effects({
   const target = outlines && hovered?.strip === undefined && hovered?.object !== selected ? hovered?.object : undefined;
   const hoverMeshes = useMemo(() => drawn(target), [target]);
   const selectedMeshes = useMemo(() => drawn(outlines ? selected : null), [outlines, selected]);
+  // Without a graphics card, four samples a pixel cost more than the whole picture.
+  const samples = hasCard(useThree((state) => state.gl)) ? 4 : 0;
   return (
-    <EffectComposer autoClear={false} multisampling={0}>
+    <EffectComposer autoClear={false} multisampling={samples}>
       {leds ? <Bloom layer={BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       <Outline
@@ -289,7 +291,7 @@ export function SceneView({
   send,
   hover,
   onBuilt,
-  colours,
+  on,
   selected,
   probing,
   outlines,
@@ -314,8 +316,8 @@ export function SceneView({
   send: (command: Command) => Promise<Reply | null>;
   hover: HoverStore;
   onBuilt: (built: DrawnScene) => void;
-  /** Background, floor fill and grid line, from the page theme. */
-  colours: StageTheme;
+  /** What the build stands on, and its light. */
+  on: Background;
   /** The part outlined as selected. */
   selected: Ref | null;
   /** A press picks a probe instead of pressing, dragging or touching. */
@@ -361,23 +363,13 @@ export function SceneView({
 
   const gl = useThree((state) => state.gl);
   const stage = useThree((state) => state.scene);
+  const shade = useMemo(() => new Shade(hasCard(gl) ? 512 : 256), [gl]);
+  useEffect(() => () => shade.dispose(), [shade]);
   useLayoutEffect(() => {
-    const texture = roomTexture(gl);
-    const visit = (object: Object3D) => {
-      if (!(object instanceof Mesh)) return;
-      object.castShadow = true;
-      object.receiveShadow = true;
-      const materials = Array.isArray(object.material) ? object.material : [object.material];
-      for (const material of materials) {
-        if (!(material instanceof MeshStandardMaterial)) continue;
-        // A pin or a shell is open. The back faces cast, so the shadow keeps the part's shape.
-        material.shadowSide = BackSide;
-        applyRoom(material, texture);
-      }
-    };
-    built.root.traverse(visit);
-    stage.getObjectByName("stage-wires")?.traverse(visit);
-  }, [built, gl, stage]);
+    dress(built.root, gl, shade);
+    const wires = stage.getObjectByName("stage-wires");
+    if (wires !== undefined) dress(wires, gl, shade);
+  }, [built, gl, shade, stage]);
 
   const glowing = useMemo(() => glowMeshes(built), [built]);
   const lit = useMemo(() => new Set<number>(), []);
@@ -894,8 +886,7 @@ export function SceneView({
   const blooms = useMemo(() => bloomsOf(blooming(built)), [built]);
   return (
     <>
-      <StageRoom />
-      <StageLights background={colours.background} boxes={built.boxes} />
+      <StageLights built={built} on={on} shade={shade} />
       <primitive
         object={built.root}
         onPointerDown={press}
@@ -914,8 +905,8 @@ export function SceneView({
           <WireMesh key={index} wire={wire} />
         ))}
       </group>
-      <StageFloor boxes={built.boxes} colours={colours} />
-      {marked && !probing ? <Marks accent={colours.accent} active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
+      <StageFloor boxes={built.boxes} on={on} shade={shade} />
+      {marked && !probing ? <Marks active={active} channels={scene.channels.switches} chosen={chosen} controls={controls} first={first} frame={frame} hover={hover} used={used} /> : null}
       <Effects
         hover={hover}
         leds={blooms.leds}
