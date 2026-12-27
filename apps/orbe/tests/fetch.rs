@@ -1279,7 +1279,7 @@ fn add_and_update_ask_again_for_what_the_kept_index_lacks() {
         ("just-added", &["add", "just-added"][..]),
         ("just-copied", &["part", "copy", "just-copied", "my-led"]),
     ] {
-        publish_part(&reg, id, &part_text(id), &[]);
+        publish_part(&reg, id, &places_nothing(id), &[]);
         let (stdout, asked) = kept.run(args);
         assert!(stdout.contains(id), "{stdout}");
         assert_eq!(asked, 1, "{id}");
