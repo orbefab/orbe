@@ -20,6 +20,7 @@
     display.csv
     display-<part>.<format>
     display-<part>.png
+    card-<part>.blocks
     leds.csv
     network.jsonl
 ```
@@ -491,6 +492,8 @@ An `st7789` or `ili9341` file, `display-<part>.rgb565`, is its whole frame memor
 `packages/engine/scripts/render_st77916.py` plays a replay list into a panel apart from the engine and checks a run's `display.csv`, without `t_ps`, its frame memory file, and the `displays` entry's `registers`, `flags`, `madctl` and `colmod` against it, as [reference.md](reference.md#st77916) says.
 
 `packages/engine/scripts/render_tft.py` plays an `st7789` example's replay and sources into a controller apart from the engine and checks a run's `display.csv` with `t_ps`, its frame memory file, its glass PNG, the `displays` entry and the warnings, as [reference.md](reference.md#st7789) says.
+
+Each `sd_card` adds `card-<part>.blocks`, the blocks the run changed, in order. Each is 516 bytes: the block's number, 4 bytes little-endian, then its 512 bytes. A block the card was still busy with at `end_ps` is not in it.
 
 A netlist with a `ws2812` adds `leds.csv`. The file holds every latch, one row per latch, as ASCII with `\n` line ends. `index.json` has no key for it. A latch is the chain after a low longer than the reset. `packages/engine/tests/circuits/ws2812-replay` latches once, and its file is:
 

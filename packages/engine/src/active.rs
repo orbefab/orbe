@@ -22,7 +22,6 @@ pub(crate) mod route;
 #[cfg(test)]
 pub(crate) mod script;
 pub(crate) mod spi;
-#[cfg(test)]
 pub(crate) mod spi_pins;
 
 use crate::device::{
@@ -923,6 +922,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Ili9341(panel) => tft::chip::<tft::model::Ili9341>(part, panel),
         Active::Gc9a01(panel) => tft::chip::<tft::model::Gc9a01>(part, panel),
         Active::St77916(panel) => st77916::chip(part, panel),
+        Active::SdCard(card) => crate::device::sd_card::chip(part, card, false),
         Active::Ssd1306(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Ssd1306),
         Active::Sh1106(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Sh1106),
         Active::Hd44780I2c(panel) => hd44780_i2c::chip(part, panel),
@@ -2017,6 +2017,16 @@ impl Actives {
         for ahead in &mut self.ahead {
             ahead.core.keep_shown();
         }
+    }
+
+    /// The name of each SD card and what it holds, in part order.
+    pub(crate) fn cards(&self, circuit: &Circuit) -> Vec<(Name, crate::device::sd_card::Disk)> {
+        (circuit.actives.iter().zip(&self.committed))
+            .filter_map(|(chip, core)| {
+                let disk = crate::device::sd_card::disk(core)?;
+                Some((name(circuit, chip), disk.clone()))
+            })
+            .collect()
     }
 
     /// Each display part's committed core, in `displays` order.
