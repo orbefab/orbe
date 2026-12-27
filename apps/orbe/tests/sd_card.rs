@@ -48,7 +48,7 @@ fn refused(dir: &TempDir) -> String {
 #[test]
 fn a_folder_is_on_the_card_and_a_run_leaves_it_as_it_was() {
     let dir = logger(
-        "open\nexpect @sd.card file notes/Read me first.txt contains \"hello\"\nstep 2500ms\n\
+        "open\nexpect @sd.card file \"notes/Read me first.txt\" contains \"hello\"\nstep 2500ms\n\
          expect @sd.card file LOG.CSV contains \"second,celsius\"\n\
          expect @sd file log.csv contains \"2,24.8\"\nget @sd.card\n",
     );
@@ -94,23 +94,28 @@ fn small_card(dir: &TempDir) {
     }
 }
 
-/// The sketch's own error is all a full card gives, as on a bench.
+/// The sketch's own error is all a full card gives, as on a bench. The files here fill the first
+/// cluster of the card's own folder too, so the log cannot even be made, and the sketch looks for
+/// room once.
 #[test]
 fn a_full_card_takes_no_more_and_too_many_files_are_refused() {
     let dir = logger(
-        "open\nstep 2500ms\nexpect serial contains \"not saved 1,\"\n\
-         expect @sd.card file big.bin contains \"x\"\n",
+        "open\nstep --until serial contains \"saved\" --timeout 4s\n\
+         expect serial contains \"not saved 1,\"\nexpect @sd.card file BIG.BIN contains \"x\"\n",
     );
     small_card(&dir);
     module(&dir, r#""card": "card""#);
     // Every cluster of 512 bytes but the one of the card's own folder.
-    let mut big = vec![b'x'; 66_439 * 512 + 1];
-    write(dir.path(), "card/big.bin", &big);
+    for n in 0..15 {
+        write(dir.path(), &format!("card/{n}.TXT"), "x");
+    }
+    let mut big = vec![b'x'; (66_439 - 15) * 512 + 1];
+    write(dir.path(), "card/BIG.BIN", &big);
     let shown = refused(&dir);
     let says = "the files in `card` need 33 MB, and the card holds 32 MB";
     assert!(shown.contains(says), "{shown}");
     big.pop();
-    write(dir.path(), "card/big.bin", &big);
+    write(dir.path(), "card/BIG.BIN", &big);
     passes(&dir);
 }
 

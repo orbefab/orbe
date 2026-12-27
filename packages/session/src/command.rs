@@ -270,7 +270,7 @@ fn parse_get(args: &[String]) -> Result<Command, String> {
             }
             Ref::parse(one).map(Command::Get)
         }
-        [card, file] if card.starts_with('@') => Ok(Command::GetFile {
+        [card, file] if card.starts_with('@') && !file.starts_with('-') => Ok(Command::GetFile {
             target: Ref::parse(card)?,
             file: file.clone(),
         }),
