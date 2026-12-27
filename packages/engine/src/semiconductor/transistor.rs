@@ -22,7 +22,7 @@ use crate::netlist::json::ParseCtx;
 use crate::netlist::{Conduction, Kind};
 use crate::newton::Side;
 use crate::passive::capacitor::stamp_capacitor;
-use crate::semiconductor::junction::{Shockley, mismatch, pnjlim};
+use crate::semiconductor::junction::{Shockley, knee, knee_holds, mismatch, pnjlim};
 
 /// A `Bjt`'s kind. It sets the sign of every junction voltage and pin current.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +67,17 @@ struct Params {
     vaf: f64,
     /// `1 / IKF`, 0 for none.
     inv_ikf: f64,
+    /// The reverse voltage the emitter's junction breaks down at. Infinite when the part rates no
+    /// `emitter_base_voltage`.
+    breakdown: f64,
 }
+
+/// Assumed: how far past its rating an emitter's junction breaks down. A sheet states the least
+/// voltage it blocks.
+const EMITTER_SPARE_V: f64 = 1.0;
+
+/// Assumed: the slope of that breakdown, 1 ohm.
+const EMITTER_BREAKDOWN_S: f64 = 1.0;
 
 /// The terminal currents in the `npn` frame at one bias, and their slopes on `vbe` and `vbc`.
 #[derive(Debug)]
@@ -109,13 +119,15 @@ impl Params {
             br: br.si.get(),
             vaf: vaf.si.get(),
             inv_ikf: ikf.map_or(0.0, |ikf| 1.0 / ikf.si.get()),
+            breakdown: f64::INFINITY,
         }
     }
 
     /// The `Bjt` equations at `vbe` and `vbc`, with `GMIN` across each junction. The
     /// transport current is divided by ngspice's base charge `qb = q1 * (1 + sqrt(1 + 4 *
     /// ibe / IKF)) / 2`, with `1 / q1` the Early factor, so above `IKF` the collector current
-    /// grows as the square root of `ibe` and the gain falls as `BF / (1 + ic / IKF)`.
+    /// grows as the square root of `ibe` and the gain falls as `BF / (1 + ic / IKF)`. Past
+    /// `breakdown` the emitter's junction conducts backwards, which ngspice's leaves out.
     fn point(&self, vbe: f64, vbc: f64) -> Point {
         let (ibe, gbe, be_capped, vbe) = self.be.evaluate(vbe);
         let (ibc, gbc, bc_capped, vbc) = self.bc.evaluate(vbc);
@@ -128,13 +140,14 @@ impl Params {
             0.0
         };
         let early = (1.0 - vbc / self.vaf) / knee;
+        let (broken, broken_be) = self::knee(-vbe - self.breakdown, EMITTER_BREAKDOWN_S);
         let transport = ibe - ibc;
         Point {
             ic: transport * early - ibc / self.br - GMIN * vbc,
-            ib: ibe / self.bf + ibc / self.br + GMIN * (vbe + vbc),
+            ib: ibe / self.bf + ibc / self.br + GMIN * (vbe + vbc) - broken,
             ic_be: gbe * early - transport * early * knee_be / knee,
             ic_bc: -gbc * early - transport / (self.vaf * knee) - gbc / self.br - GMIN,
-            ib_be: gbe / self.bf + GMIN,
+            ib_be: gbe / self.bf + GMIN + broken_be,
             ib_bc: gbc / self.br + GMIN,
             capped: be_capped || bc_capped,
             vbe,
@@ -235,7 +248,11 @@ pub(crate) fn update(
     let collector = mismatch(linear(old.ic, old.ic_be, old.ic_bc), new.ic);
     let base = mismatch(linear(old.ib, old.ib_be, old.ib_bc), new.ib);
     Update {
-        limited: be_limited || bc_limited || old.capped || new.capped,
+        limited: be_limited
+            || bc_limited
+            || old.capped
+            || new.capped
+            || !knee_holds(-old.vbe - params.breakdown, -vbe - params.breakdown),
         mismatch: collector.max(base),
     }
 }
@@ -271,7 +288,17 @@ struct Level1 {
     kp: f64,
     vto: f64,
     lambda: f64,
+    /// The body diode's forward voltage.
+    vsd: f64,
 }
+
+/// Assumed: the forward voltage of a body diode whose part states none.
+const BODY_DIODE_V: f64 = 1.0;
+
+/// Assumed: the slope of a body diode past its forward voltage, 0.1 ohm. The sheets of the
+/// catalog's power parts put it between 0.03 and 0.12 ohm, from the typical voltage at a low
+/// current to the most at the rated one.
+const BODY_DIODE_S: f64 = 10.0;
 
 impl Level1 {
     fn new(mosfet: &Mosfet) -> Level1 {
@@ -279,6 +306,7 @@ impl Level1 {
             kp: mosfet.transconductance_parameter.si.get(),
             vto: mosfet.threshold_voltage.si.get(),
             lambda: mosfet.channel_length_modulation.si.get(),
+            vsd: (mosfet.body_diode_forward_voltage.as_ref()).map_or(BODY_DIODE_V, |v| v.si.get()),
         }
     }
 
@@ -308,7 +336,8 @@ impl Level1 {
     ///
     /// ngspice-42's `mos1load` puts `CKTgmin` on the drain-bulk diode. With the bulk on the
     /// source and `is = 0` that diode is `GMIN` from drain to source, and the source-bulk term
-    /// cancels. There is no internal node, so nothing else is added.
+    /// cancels. There is no internal node. Past `vsd` the body diode conducts from source to drain,
+    /// which `is = 0` leaves out of ngspice's.
     fn id(&self, vgs: f64, vds: f64) -> (f64, f64, f64) {
         let (id, gm, gds) = if vds >= 0.0 {
             self.forward(vgs, vds)
@@ -316,7 +345,8 @@ impl Level1 {
             let (f, gm_s, gds_s) = self.forward(vgs - vds, -vds);
             (-f, -gm_s, gm_s + gds_s)
         };
-        (id + GMIN * vds, gm, gds + GMIN)
+        let (body, slope) = knee(-vds - self.vsd, BODY_DIODE_S);
+        (id - body + GMIN * vds, gm, gds + slope + GMIN)
     }
 }
 
@@ -342,7 +372,8 @@ fn mos_capacitors(mosfet: &Mosfet) -> [OwnedCapacitor; 3] {
 /// Writes the n-frame `vgs` and `vds` through, and checks the n-frame drain current.
 ///
 /// A `pmos` stores `-(Vg - Vs)` and `-(Vd - Vs)`. No limiter. A pass that rebuilt `vds` as
-/// `vgs - vgd` moved the last bit and never converged.
+/// `vgs - vgd` moved the last bit and never converged. A body diode off its knee's slope counts
+/// as limited.
 pub(crate) fn mos_update(
     mosfet: &Mosfet,
     channel: Channel,
@@ -361,7 +392,7 @@ pub(crate) fn mos_update(
     let linear = id + gm * (vgs - prior[VGS]) + gds * (vds - prior[VDS]);
     let (actual, _, _) = model.id(vgs, vds);
     Update {
-        limited: false,
+        limited: !knee_holds(-prior[VDS] - model.vsd, -vds - model.vsd),
         mismatch: mismatch(linear, actual),
     }
 }
@@ -893,7 +924,8 @@ mod tests {
     }
 
     /// `id`, `gm` and `gds` meet across cutoff, across saturation, and across `vds = 0`.
-    /// Reverse mode is the terminal swap, so it equals `-f(vgs - vds, -vds)` plus `GMIN`.
+    /// Reverse mode is the terminal swap, so it equals `-f(vgs - vds, -vds)` plus `GMIN`, and the
+    /// body diode past its forward voltage.
     #[test]
     fn regions_meet_at_their_boundaries() {
         let lambda = 0.05;
@@ -935,9 +967,10 @@ mod tests {
             let neg = -vds;
             let (got_id, got_gm, got_gds) = model.id(vgs, neg);
             let (f, fg, fd) = model.forward(vgs - neg, -neg);
+            let (body, slope) = knee(vds - BODY_DIODE_V, BODY_DIODE_S);
             assert_eq!(
                 (got_id, got_gm, got_gds),
-                (-f + GMIN * neg, -fg, fg + fd + GMIN),
+                (-f - body + GMIN * neg, -fg, fg + fd + slope + GMIN),
                 "reverse at vgs {vgs}, vds {neg}"
             );
         }
@@ -1232,9 +1265,8 @@ pub struct Mosfet {
     pub gate_drain_capacitance: Value,
     /// Farad. From drain to source.
     pub drain_source_capacitance: Value,
-    /// Volt, greater than 0. Datasheet body diode forward voltage (magnitude for `pmos`).
-    /// Reverse bias past this threshold warns `mosfet.body_diode` because the model has no body
-    /// diode.
+    /// Volt, greater than 0. Datasheet body diode forward voltage (magnitude for `pmos`), past
+    /// which the diode conducts from source to drain. `None` takes 1 V.
     pub body_diode_forward_voltage: Option<Value>,
     /// Ampere, greater than 0. Bounds `|id|`. `None` is an explicit `"current": null`.
     pub max_current: Option<Rating>,
@@ -1442,7 +1474,11 @@ fn resolve_bjt(ctx: ParseCtx<'_>, wire: WireBjt) -> Option<Bjt> {
     }
     let (pins, is, bf, br, nf, nr, vaf) = (pins?, is?, bf?, br?, nf?, nr?, vaf?);
     let (rb, rc, re, cje, cjc, ikf) = (rb?, rc?, re?, cje?, cjc?, ikf?);
-    let params = Params::of(&is, &nf, &nr, &bf, &br, &vaf, ikf.as_ref());
+    let pair_limits = pair_limits?;
+    let mut params = Params::of(&is, &nf, &nr, &bf, &br, &vaf, ikf.as_ref());
+    if let Some(limit) = &pair_limits[2] {
+        params.breakdown = limit.si.get() + EMITTER_SPARE_V;
+    }
     Some(Bjt {
         pins,
         saturation_current: is,
@@ -1459,7 +1495,7 @@ fn resolve_bjt(ctx: ParseCtx<'_>, wire: WireBjt) -> Option<Bjt> {
         forward_knee_current: ikf,
         max_current: max_current?,
         max_power: max_power?,
-        pair_limits: pair_limits?,
+        pair_limits,
         params,
     })
 }
@@ -1722,13 +1758,13 @@ macro_rules! mos_kind {
                     return true;
                 }
                 // In cutoff both directions stamp `gm = 0`, `gds = GMIN`, and zero constant
-                // current regardless of terminal voltages.
-                let vto = self.0.threshold_voltage.si.get();
+                // current regardless of terminal voltages, while the body diode is off.
+                let model = Level1::new(&self.0);
                 let cutoff = |vgs: f64, vds: f64| {
                     if vds >= 0.0 {
-                        vgs <= vto
+                        vgs <= model.vto
                     } else {
-                        vgs - vds <= vto
+                        vgs - vds <= model.vto && vds >= -model.vsd
                     }
                 };
                 cutoff(prior[VGS], prior[VDS]) && cutoff(next[VGS], next[VDS])

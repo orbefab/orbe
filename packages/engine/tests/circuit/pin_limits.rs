@@ -239,16 +239,21 @@ fn a_base_pulled_past_the_emitter_limit_warns() {
     };
     let warned = ["rating.voltage #q1.pin.emitter #q1.pin.base"];
     assert_eq!(text(&build("npn", -9.0)), warned);
+    // The junction breaks down a volt past its limit, so a harder pull only adds what its current
+    // drops over the base's 10 ohm.
+    let Diagnostic::RatingVoltage(held) = &build("npn", -30.0)[0] else {
+        panic!("a base at -30 V is past its limit");
+    };
+    assert!((held.peak - 7.28).abs() < 0.01, "{held:?}");
     assert!(build("npn", -5.0).is_empty());
     assert_eq!(text(&build("pnp", 9.0)), warned);
     assert!(build("pnp", 5.0).is_empty());
 }
 
-/// Two MOSFETs switch a motor's coil with a gap where both are off. A real pair's body diodes
-/// carry the coil's current through the gap and hold the node a volt past the rails. The model
-/// has none, so the node flies, which says nothing about the drain's limit.
+/// Two MOSFETs switch a motor's coil with a gap where both are off. Their body diodes carry the
+/// coil's current through the gap and hold the node a volt past the rails.
 #[test]
-fn a_dead_time_kick_the_body_diodes_would_take_is_not_a_drain_limit() {
+fn body_diodes_take_the_kick_of_a_dead_time() {
     let found = run(
         12 * MS,
         vec![
@@ -260,8 +265,7 @@ fn a_dead_time_kick_the_body_diodes_would_take_is_not_a_drain_limit() {
             coil("mid", "gnd"),
         ],
     );
-    let codes: Vec<&str> = found.iter().map(Diagnostic::code).collect();
-    assert_eq!(codes, ["mosfet.body_diode"], "{found:?}");
+    assert_eq!(found, []);
 }
 
 /// A contact that switches 12 V at 10 A is over its 7 A and says so on the contact that is
@@ -311,20 +315,82 @@ fn the_kick_of_a_coil_on_an_opening_contact_is_not_the_contacts_voltage() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// A sensor like the TMP36, whose part rates no reversed supply.
+fn sensor(vs: &str, gnd: &str) -> Value {
+    json!({
+        "name": "s1", "kind": "analog_temp_sensor",
+        "pins": { "vs": vs, "vout": "out", "gnd": gnd },
+        "output_voltage": volts(0.75),
+        "output_resistance": { "value": 60.0, "unit": "ohm" },
+        "quiescent_current": { "value": 5e-5, "unit": "A" },
+        "ratings": { "supply_min": volts(2.7), "supply_max": volts(5.5), "supply_voltage": volts(7.0) }
+    })
+}
+
+/// A MOSFET that switches a sensor's ground pushes that ground over its supply for a moment, as
+/// its gate rises and it does not conduct yet. The sensor's own diode takes the charge. A supply
+/// wired backwards reaches the sensor through the MOSFET's body diode, and that is a reversal.
+#[test]
+fn a_switched_ground_dips_without_a_reversal() {
+    let build = |supply: Value| {
+        run(
+            4 * MS,
+            vec![
+                supply,
+                step("v2", "pin", 0.0, MS, 5.0),
+                resistor("r1", "pin", "gate", 10_000.0),
+                fet("m1", "nmos", "low", "gate", "gnd"),
+                resistor("r2", "out", "low", 1e6),
+                sensor("vcc", "low"),
+            ],
+        )
+    };
+    // Off, the sensor has no supply, and it says so in both.
+    let low = "rating.supply_low #s1.pin.vs";
+    assert_eq!(text(&build(supply("v1", "vcc", 5.0))), [low]);
+    let reversed = text(&build(step("v1", "vcc", 5.0, 3 * MS, -5.0)));
+    assert!(
+        reversed.contains(&"rating.supply_reversed #s1.pin.vs".to_string()),
+        "{reversed:?}"
+    );
+}
+
+/// The ground of a module behind an off transistor rests at its supply. Newton comes to it from
+/// past the drop of the module's own diode, and must not stop at that drop.
+#[test]
+fn a_module_behind_an_off_transistor_rests_at_its_supply() {
+    let module = json!({
+        "name": "u1", "kind": "hc_sr04",
+        "pins": { "VCC": "vcc", "TRIG": "low", "ECHO": "echo", "GND": "low" },
+        "output": {
+            "high_drop": volts(0.0), "high_resistance": { "value": 100.0, "unit": "ohm" },
+            "low_drop": volts(0.0), "low_resistance": { "value": 100.0, "unit": "ohm" }
+        },
+        "input_threshold": { "low": volts(0.8), "high": volts(2.0) },
+        "distance": { "value": 1.0, "unit": "m" },
+        "ratings": { "supply_min": volts(4.5), "supply_max": volts(5.5) }
+    });
+    let doc = json!({
+        "version": 1, "seed": 0, "analysis": { "op": {} }, "ground": "gnd",
+        "nets": ["gnd", "vcc", "base", "low", "echo"],
+        "parts": [
+            supply("v1", "vcc", 5.0),
+            resistor("r1", "base", "gnd", 10_000.0),
+            bjt("npn", "low", "base", "gnd"),
+            module,
+        ]
+    });
+    let netlist = netlist::parse(doc.to_string().as_bytes()).expect("the netlist parses");
+    let results = orbe_engine::simulate(&netlist);
+    let op = results.observations().op().expect("an operating point");
+    let low = op.values[&"#net.low".parse().unwrap()].get();
+    assert!((low - 5.0).abs() < 0.01, "{low} V");
+}
+
 /// A regulator, a temperature sensor and a motion sensor with their supply and ground swapped.
 /// Each says so once. The motion sensor's module has a diode in series, so it only does not work.
 #[test]
 fn a_reversed_supply_warns_on_every_part_with_a_supply_pin() {
-    let sensor = |vs: &str, gnd: &str| {
-        json!({
-            "name": "s1", "kind": "analog_temp_sensor",
-            "pins": { "vs": vs, "vout": "out", "gnd": gnd },
-            "output_voltage": volts(0.75),
-            "output_resistance": { "value": 60.0, "unit": "ohm" },
-            "quiescent_current": { "value": 5e-5, "unit": "A" },
-            "ratings": { "supply_min": volts(2.7), "supply_max": volts(5.5), "supply_voltage": volts(7.0) }
-        })
-    };
     let pir = |vcc: &str, gnd: &str| {
         json!({
             "name": "p1", "kind": "hc_sr501",
