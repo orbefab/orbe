@@ -1,0 +1,27 @@
+// An HC-SR04 on 5 V, its TRIG on GPIO4 and its ECHO through 1k and 2k to GPIO5. The app is the
+// stock sketch packages/engine/tests/firmware/esp32s3/arduino/stock/sonar.
+{
+  "format": 4,
+  "parts": {
+    "board": {
+      "type": "esp32s3-devkitc-1",
+      "app": "app.bin",
+      "partitions": "partitions.bin"
+    },
+    "usb": { "type": "usb-cable-micro-b" },
+    "us": { "type": "hc-sr04" },
+    "r1": { "type": "resistor-axial", "resistance": "1k" },
+    "r2": { "type": "resistor-axial", "resistance": "2k" }
+  },
+  "wires": [
+    ["board.5V", "us.VCC"],
+    ["us.GND", "board.GND"],
+    ["board.GPIO4", "us.TRIG"],
+    ["us.ECHO", "r1.a"],
+    ["r1.b", "board.GPIO5"],
+    ["r1.b", "r2.a"],
+    ["r2.b", "board.GND"]
+  ],
+  "ground": "board.GND",
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j2" } }
+}
