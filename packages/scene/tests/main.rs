@@ -20,6 +20,7 @@ mod dht22_on_3v3;
 mod dout;
 mod engine;
 mod esp32s3_devkit;
+mod every_board;
 mod folder_hash;
 mod good;
 mod i2c_pull_ups;

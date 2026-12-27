@@ -21,7 +21,8 @@
 # Adafruit BusIO, Adafruit Unified Sensor and the runtime's SPI library. A sketch that includes
 # LiquidCrystal.h or LiquidCrystal_I2C.h also links that library, pinned below. A sketch that
 # includes OneWire.h also links OneWire, and one that includes DallasTemperature.h also links
-# DallasTemperature, both pinned below.
+# DallasTemperature, both pinned below. A sketch that includes SPI.h with none of the libraries
+# above that link it links the runtime's SPI library.
 # A clock other than 16 MHz gets its own core and Wire archives.
 # A build of the engine reads only the committed hex.
 #
@@ -356,6 +357,12 @@ for dir in "$repo"/packages/engine/tests/firmware/sketch/*/ "$repo"/blocks/*/fir
       "$onewire/OneWire.cpp" -o "$work/$name-onewire.o"
     library+=(-DARDUINO=10806 -I"$onewire")
     archives+=("$work/$name-onewire.o")
+  fi
+  if grep -q '^#include <SPI.h>' "$dir/$name.ino" && [[ ! -f $work/$name-spi.o ]]; then
+    "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -I"$spi" "$spi/SPI.cpp" \
+      -o "$work/$name-spi.o"
+    library+=(-I"$spi")
+    archives+=("$work/$name-spi.o")
   fi
   if grep -q '^#include <DallasTemperature.h>' "$dir/$name.ino"; then
     "$bin/avr-g++" "${cpp_flags[@]}" "${sketch_target[@]}" -DARDUINO=10806 -I"$dallas" -I"$onewire" \

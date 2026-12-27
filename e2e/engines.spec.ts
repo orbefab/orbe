@@ -64,11 +64,32 @@ async function timeMoves(page: Page): Promise<void> {
   );
 }
 
+/** The page shows the last picture it drew: another draw of the same changes nothing. WebKit holds
+ * a picture back until the next one is drawn. */
+async function lastPictureShows(page: Page): Promise<void> {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const nano = async (visible: boolean) => {
+    await page.evaluate((visible) => {
+      const { scene, invalidate } = window.orbeViewer.get();
+      scene.getObjectByName("@nano").visible = visible;
+      invalidate();
+    }, visible);
+    await page.waitForTimeout(1000);
+    return page.screenshot();
+  };
+  const board = await nano(true);
+  const without = await nano(false);
+  expect(without.equals(board)).toBe(false);
+  expect((await nano(false)).equals(without)).toBe(true);
+  await nano(true);
+}
+
 test("the page runs the Block, and WebKit shows the board", async ({ page }, info) => {
   const errors = collectLogs(page, "errors");
   const response = await page.goto(`${viewer}/`);
   expectLoaded(response, "viewer");
   const outcome = await drawnOrRefused(page);
+  if (outcome === "board") await lastPictureShows(page);
   await timeMoves(page);
   if (outcome === "board") {
     const canvas = page.locator("canvas");

@@ -13,6 +13,8 @@ export interface Built {
   /** In the viewer's world, one box per top-level instance that draws anything, then one per
    * wire, for the camera, the lights and the floor. */
   readonly boxes: readonly Bounds[];
+  /** Each milky body with an LED behind it. */
+  readonly diffuse?: readonly BuiltDiffuse[];
   /** One line per instance or wire that could not be drawn as the scene says, each starting with
    * its ref. The rest of the scene still draws. */
   readonly errors?: readonly string[];
@@ -35,6 +37,18 @@ export interface Built {
 export interface BuiltColour {
   readonly colour: string;
   readonly node: string;
+}
+
+/** A milky body that shows the light of the LEDs behind it. Positions are in mm in the frame of
+ * its instance's group. */
+export interface BuiltDiffuse {
+  /** The index in `instances` of the instance whose body holds the node. */
+  readonly instance: number;
+  readonly lamps: readonly BuiltLamp[];
+  readonly node: string;
+  /** The share of an LED's colour the body shows where its light lands, so that every LED at one
+   * colour gives the body that colour where it is brightest. */
+  readonly share: number;
 }
 
 /** A node that glows, and what lights it. */
@@ -71,6 +85,20 @@ export interface BuiltInstance {
   readonly screens?: readonly BuiltScreen[];
   /** Why the part is not simulated, for hover. */
   readonly why?: string;
+}
+
+/** One LED behind a milky body. */
+export interface BuiltLamp {
+  /** The middle of where its light lands on the body. */
+  readonly at: Vec3;
+  /** The index in `instances` of the LED, and its node that glows. */
+  readonly instance: number;
+  readonly node: string;
+  /** How far from there its light has fallen to 61 percent, in mm: the part's `spread`, and more
+   * the further the LED sits from the body. */
+  readonly reach: number;
+  /** The unit direction its light takes to there. */
+  readonly way: Vec3;
 }
 
 /** The ref a lead's nodes show on hover. */
