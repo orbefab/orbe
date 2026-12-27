@@ -66,12 +66,11 @@ impl Cpu {
     }
 
     /// A pin report, a sample-and-hold the host must answer, a division other than `div`, or
-    /// a byte a USART finished since it had finished `frames`.
+    /// a byte finished since `frames`, as [`Bus::frames`](crate::bus::Bus::frames) counts them.
     pub(super) fn has_news(&self, div: u32, frames: u64) -> bool {
         self.bus.has_pin_reports()
             || self.bus.sample_due().is_some()
             || self.bus.i2c_record_due().is_some()
-            || self.bus.spi_read_due()
             || self.clock_div() != div
             || self.bus.frames() != frames
     }

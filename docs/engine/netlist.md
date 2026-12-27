@@ -1537,7 +1537,7 @@ A block holds its new bytes once the card is no longer busy with it. A card pull
 
 An `sd_card`'s `ratings` object is optional, with optional `rail_margin`, `supply_voltage` and `supply_min`. `VCC` takes from `-rail_margin` to `supply_voltage` over `GND`, and each input from `-rail_margin` to `VCC + rail_margin`.
 
-`VCC` draws 0.3 mA idle, 65 mA while it reads and 76 mA while it is busy, an industrial card's typicals at 3.3 V. The card runs once `VCC` reaches 2.7 V (SD 6.6.1) and is off below 2.43 V, a band the specification does not give, so it is a guess. An `sd_card` has no `i`, `v`, or `p`. Its logic signals are `CS`, `DI` and `SCLK`.
+`VCC` draws 0.3 mA idle, 65 mA while it reads and 76 mA while it is busy, an industrial card's typicals at 3.3 V. The card runs once `VCC` reaches 2.7 V (SD 2) and is off below 2.43 V, a band the specification does not give, so it is a guess. An `sd_card` has no `i`, `v`, or `p`. Its logic signals are `CS`, `DI` and `SCLK`.
 
 ### BMP280
 

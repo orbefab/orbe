@@ -206,17 +206,18 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 /// `SCK` and its `MOSI` is one of those targets, a resistor, or an LED a resistor feeds from the
 /// pin to the chip's own `VCC` or `GND` with nothing else between them. So a series resistor or
 /// a divider that brings the levels down to a target on another supply keeps the records. Each
-/// target's `SCLK` is on the line of `SCK` and its `D0` on the line of `MOSI`, and none but an SD
-/// card, with a `CS` a port pin drives, is on `MISO`. Each target's `CS` is on the line of one port pin of its own, with nothing but
-/// targets' `CS` pins and resistors there, or is tied: on a fixed rail, or on a line of only
-/// targets' `CS` pins and resistors. A tied target takes the bytes no pin selects, framed by its
-/// own `CS` as each record's end reads it. A `CS` with no path to a rail floats, so it is not
-/// tied. Each target reads on the chip's own ground, and on the chip's own supply reads its
-/// highs and lows. A target on another supply, or behind a resistor, takes the records too,
-/// held to their levels at each record's end. Any other part on those lines, such as a
-/// capacitor, a part that reads the edges or another pin of the chip, keeps the edges, and so
-/// does a line whose resistors or LED loads could break a rating at a level the records never
-/// put on it, as [`within_ratings`] says. An SD card on a bus that keeps its edges reads them.
+/// target's `SCLK` is on the line of `SCK` and its `D0` on the line of `MOSI`, and none but an
+/// SD card, with a `CS` a port pin drives, is on `MISO`. Each target's `CS` is on the line of
+/// one port pin of its own, with nothing but targets' `CS` pins and resistors there, or is tied:
+/// on a fixed rail, or on a line of only targets' `CS` pins and resistors. A tied target takes
+/// the bytes no pin selects, framed by its own `CS` as each record's end reads it. A `CS` with
+/// no path to a rail floats, so it is not tied. Each target reads on the chip's own ground, and
+/// on the chip's own supply reads its highs and lows. A target on another supply, or behind a
+/// resistor, takes the records too, held to their levels at each record's end. Any other part on
+/// those lines, such as a capacitor, a part that reads the edges or another pin of the chip,
+/// keeps the edges, and so does a line whose resistors or LED loads could break a rating at a
+/// level the records never put on it, as [`within_ratings`] says. An SD card on a bus that keeps
+/// its edges reads them.
 ///
 /// A bus of shift registers, each of which shifts on every clock whatever its `CS` reads, as a
 /// MAX7219 does, runs as records under [`shift_bus`]'s rules instead. So does a bus of them

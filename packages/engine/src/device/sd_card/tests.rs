@@ -296,6 +296,28 @@ fn a_wrong_crc_is_refused_once_the_host_asks() {
     assert_eq!(host.holds(0), b'f');
 }
 
+/// SD 7.3.1.3 has `CMD6` for SPI mode too, so the run says the model leaves it out. `CMD2` is not
+/// in SPI mode, so its refusal is the card's own.
+#[test]
+fn a_command_the_model_leaves_out_says_so() {
+    let mut host = Host::started();
+    for (index, left_out) in [(6, true), (2, false)] {
+        let cx = &mut Cx::default();
+        let spi = Spi {
+            phases: Vec::new(),
+            lanes: Lanes::One,
+            data: Arc::from([0x40 | index, 0, 0, 0, 0, 1]),
+            clock_hz: 8_000_000,
+            cs: Cs::Held,
+            miso: Miso::None,
+        };
+        host.card.transaction(cx, host.at(), &spi);
+        let named = cx.first_unmodeled().map(|(name, _)| name);
+        assert_eq!(named, left_out.then_some("sd_command"), "CMD{index}");
+        assert_eq!(host.swap(&[0xFF; 2])[1], 0x04);
+    }
+}
+
 /// Its draw is typical of an industrial card: 0.3 mA idle, 65 mA as it reads, 76 mA as it writes.
 #[test]
 fn it_draws_what_it_does() {

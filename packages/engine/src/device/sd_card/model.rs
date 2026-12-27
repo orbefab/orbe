@@ -32,7 +32,7 @@ pub const CAPACITY_STEP: u32 = 1024;
 /// The blocks of 32 GB, the most a high capacity card holds (SD 3.3.2).
 pub const CAPACITY_MAX: u32 = 1 << 26;
 
-/// SD 6.6.1, the operating supply of a high voltage card, 2.7 V to 3.6 V.
+/// The operating supply of a high voltage card is 2.7 V to 3.6 V (SD 2).
 pub const VDD_MIN_V: f64 = 2.7;
 /// The card runs on down to here. The specification gives no such level, so the band is 10 % of
 /// [`VDD_MIN_V`], as on other parts. A guess.
@@ -508,7 +508,7 @@ impl SdCard {
         }
     }
 
-    /// Answers R1 and `rest`. A byte goes by first, the shortest NCR (SD 7.5.1.1).
+    /// Answers R1 and `rest`. A byte goes by first, a guess: this edition gives no time.
     fn answer(&mut self, flags: u8, rest: &[u8]) {
         let idle = if self.phase == Phase::Ready {
             0

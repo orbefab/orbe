@@ -345,11 +345,6 @@ impl Spi {
         self.hold.as_deref_mut()?.done.pop_front()
     }
 
-    /// Whether the last held byte reads and the host has not taken it.
-    pub(crate) fn read_due(&self) -> bool {
-        (self.hold.as_deref()).is_some_and(|hold| hold.done.back().is_some_and(|byte| byte.reads))
-    }
-
     /// What the target shifted out beside the byte that just finished, most significant bit
     /// first.
     pub(crate) fn answered(&mut self, byte: u8) {
@@ -936,12 +931,16 @@ impl Spi {
             self.shift_out
         };
         let end = ctx.oscillator_cycles(at);
+        let reads = cs.is_some_and(|cs| hold.reads >> cs & 1 != 0);
+        if reads {
+            ctx.frame_ended();
+        }
         hold.done.push_back(HeldByte {
             byte,
             cs,
             start,
             end,
-            reads: cs.is_some_and(|cs| hold.reads >> cs & 1 != 0),
+            reads,
         });
         hold.share(end, [0.0; 2]);
         if hold.latches {

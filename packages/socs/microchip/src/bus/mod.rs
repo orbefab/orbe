@@ -54,7 +54,8 @@ struct Slot {
     reg: u8,
 }
 
-/// Pin reports queued for the host, and how many times a USART finished a byte.
+/// Pin reports queued for the host, and how many times a USART or an SPI master with an answer to
+/// wait for finished a byte.
 #[derive(Debug, Clone)]
 struct HostQueues {
     pins: VecDeque<PinReport>,
@@ -69,6 +70,7 @@ impl HostQueues {
             &mut self.pins,
             &mut self.pending,
             &mut self.pin_overflow,
+            &mut self.frames,
             epochs,
         )
     }
@@ -807,11 +809,6 @@ impl Bus {
         self.spi_mut()?.take_held()
     }
 
-    /// See [`crate::periph::Spi::read_due`].
-    pub(crate) fn spi_read_due(&self) -> bool {
-        self.spi().is_some_and(crate::periph::Spi::read_due)
-    }
-
     /// See [`crate::periph::Spi::answered`].
     pub(crate) fn spi_answered(&mut self, byte: u8) {
         if let Some(spi) = self.spi_mut() {
@@ -1024,7 +1021,8 @@ impl Bus {
         }
     }
 
-    /// How many times a USART finished a byte, which only an event does.
+    /// How many times a USART finished a byte, or the SPI master one whose answer the host has,
+    /// which only an event does.
     pub(crate) fn frames(&self) -> u64 {
         self.host.frames
     }
