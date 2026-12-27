@@ -1009,7 +1009,9 @@ impl Session {
 
     /// Accepts every step that lands at or before `to`, and `stop` caps `to`. A step that lands
     /// at `to` itself waits while an input [`Self::declare`] declared there has not landed, so
-    /// that input lands at `to`. A running session
+    /// that input lands at `to`. A step where a frame ends on the air never waits: what the frame
+    /// brings happens before a call at `to` can change the network, and the input then lands 1 ps
+    /// later, as one never declared does. A running session
     /// then stands at `to`, and a time at or before `now` does nothing. A fault ends the session
     /// at its last accepted step. Then the log holds every byte whose stop bit ended by the last
     /// accepted step, and a byte whose stop bit ends at `to` when the call waits there for a
@@ -1020,7 +1022,10 @@ impl Session {
         loop {
             state = match state {
                 State::Running { accepted, next, .. }
-                    if next.at < to || next.at == to && !self.declared.contains_key(&to) =>
+                    if next.at < to
+                        || next.at == to
+                            && (!self.declared.contains_key(&to)
+                                || self.actives.frame_ends(to)) =>
                 {
                     self.accept(accepted, next, to)
                 }
@@ -1200,9 +1205,8 @@ impl Session {
         let accepted = self.accepted();
         let world = self.circuit.netlist.world();
         self.actives
-            .with_network_twin(world, accepted, |net| net.set_up(now, up))
+            .with_network_twin(world, accepted, now, |net| net.set_up(now, up))
             .ok_or(NetworkReject::NoNetwork)?;
-        self.actives.stage_network_rows_already_due();
         Ok(self.resettle(now))
     }
 
@@ -1306,13 +1310,14 @@ impl Session {
             State::Ended { .. } => return Err(MqttPublishReject::Ended),
         };
         let world = self.circuit.netlist.world();
-        let published = self.actives.with_network_twin(world, accepted_at, |net| {
-            net.mqtt_publish(now, topic, payload, retain)
-        });
+        let published = self
+            .actives
+            .with_network_twin(world, accepted_at, now, |net| {
+                net.mqtt_publish(now, topic, payload, retain)
+            });
         let Some(published) = published else {
             return Err(MqttPublishReject::NoNetwork);
         };
-        self.actives.stage_network_rows_already_due();
         let applied = self.resettle(now);
         published.map_err(MqttPublishReject::Broker)?;
         Ok(applied)
