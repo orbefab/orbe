@@ -1634,18 +1634,20 @@ pub enum Diagnostic {
     ChipLinkLevels(Box<LinkLevels>),
     /// `pin` floats at `at`: it is an input with its pull-up off, no DC path joins `net` to a
     /// supply or to ground but the chip's own leakage, and its firmware has taken in its level
-    /// since it last became such an input, alone or with the rest of its port. Once per pin.
+    /// since it last became such an input, alone or with the rest of its port. Once per pin, and
+    /// only once the pin has floated for more than 50 ms without a break.
     ///
     /// Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first accepted
-    /// step where all three below hold.
+    /// step of that float where all three below hold, not the later step where the 50 ms are up.
     ///
-    /// The run reports each pin once, when all three have held for more than 50 ms from that step
-    /// without a break. A contact that changes over leaves its net open while it moves, and that is
-    /// no mistake in the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm
-    /// of travel, about half of it between the contacts. The time runs on while the chip sleeps,
-    /// one read is enough, and it starts over whenever something holds the net.
+    /// A contact that changes over leaves its net open while it moves, and that is no mistake in
+    /// the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel,
+    /// about half of it between the contacts. The time counts from when the net came loose, read
+    /// or not, runs on while the chip sleeps, and starts over whenever something holds the net.
     ///
-    /// A float that ends within 50 ms of its first read, or a run that does, stays unnamed.
+    /// A pin read only in floats of 50 ms or less, or in a run that ends sooner, stays unnamed.
+    ///
+    /// All three hold on a step where the pin floats:
     ///
     /// - The pin's drive is off: an input with its pull-up off, and with no pull-down.
     /// - Its firmware has read the pin at or before that step, since its drive last turned off. A

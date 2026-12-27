@@ -39,12 +39,11 @@ const BAND_LONG_SHARE: f64 = 0.001;
 /// The supply a band check starts at on a chip that rates no minimum.
 const BAND_FLOOR_V: f64 = 1.0;
 
-/// How long a pin its firmware has read floats without a break, at most, before it warns
-/// `chip.floating_input`: 50 ms.
+/// How long a pin floats without a break, at most, before it warns `chip.floating_input`: 50 ms.
 /// A contact on the move leaves its net open, and that is no wiring mistake. The slowest is a
 /// slide switch under a slow hand, 100 ms over 2 mm of travel with about half of it between the
 /// contacts. A small relay's sheet allows it 10 ms.
-const FLOAT_HOLD_PS: u64 = 50_000_000_000;
+pub const FLOAT_HOLD_PS: u64 = 50_000_000_000;
 
 /// One logic input whose threshold gives where a typical part switches, so its guaranteed
 /// `VIL` to `VIH` is checked.
@@ -110,6 +109,8 @@ impl Band {
 #[derive(Clone)]
 pub(crate) struct Inputs {
     candidates: Vec<Candidate>,
+    /// [`Drivers::key`] of the last step, which each candidate's `loose` goes by.
+    key: Vec<(Drive, bool)>,
     /// Logic inputs monitored for driven voltages held in `(VIL, VIH)`.
     bands: Vec<Watched>,
     found: Vec<Diagnostic>,
@@ -331,6 +332,16 @@ impl Drivers {
         self.contacts.iter().map(move |pair| pair.closed(&now))
     }
 
+    /// All that [`Self::state`] depends on: each output's drive and pull-down, by active chip, then
+    /// each contact.
+    fn key<'a>(&'a self, now: Moment<'a>) -> impl Iterator<Item = (Drive, bool)> + 'a {
+        let outputs = now.actives.iter().zip(now.cores).flat_map(|(chip, core)| {
+            (chip.outputs.iter().zip(core.drive()).enumerate())
+                .map(|(n, (out, &drive))| (drive, out.pull_down.is_some() && core.pulls_down(n)))
+        });
+        outputs.chain(self.closed(now).map(|closed| (Drive::Off, closed)))
+    }
+
     /// Whether each net of `nets` reaches ground, or the net it comes with, through a part, a
     /// closed contact or an output's drive or pull. A chip `released` names has no power, and
     /// its pins hold their nets near its ground through its own protection.
@@ -460,7 +471,7 @@ impl DrivenAt {
 /// only when one of them changes.
 #[derive(Clone, Default)]
 pub(crate) struct UndrivenMemo {
-    /// Each output's drive and pull-down, by active chip, then each contact.
+    /// [`Drivers::key`] of that time.
     key: Vec<(Drive, bool)>,
     found: crate::watch::Undriven,
     valid: bool,
@@ -476,17 +487,10 @@ impl UndrivenMemo {
         if circuit.watches.guaranteed_nets().next().is_none() {
             return crate::watch::Undriven::NONE;
         }
-        let mut key = Vec::with_capacity(self.key.len());
-        for (chip, core) in now.actives.iter().zip(now.cores) {
-            for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
-                key.push((drive, out.pull_down.is_some() && core.pulls_down(n)));
-            }
-        }
-        let contacts = circuit.drivers.closed(now);
-        key.extend(contacts.map(|closed| (Drive::Off, closed)));
-        if !self.valid || key != self.key {
+        if !self.valid || !circuit.drivers.key(now).eq(self.key.iter().copied()) {
             self.found = circuit.drivers.undriven(&now, &circuit.watches);
-            self.key = key;
+            self.key.clear();
+            self.key.extend(circuit.drivers.key(now));
             self.valid = true;
         }
         &self.found
@@ -535,8 +539,12 @@ struct Candidate {
     output: usize,
     pin: Ref,
     net: NetId,
-    /// While the pin floats, the first step of that float where its firmware had read it.
+    /// Whether the pin floats, read or not.
+    loose: bool,
+    /// While the pin floats, when it came to.
     since: Option<Time>,
+    /// The first step of that float where its firmware had read it.
+    read: Option<Time>,
 }
 
 /// Each chip input pin a typical part switches on and `chip.input_level` watches, as its
@@ -633,12 +641,15 @@ impl Inputs {
                     output,
                     pin: Ref::Pin(part.name.clone(), Name::new(name).expect("a pin name")),
                     net,
+                    loose: false,
                     since: None,
+                    read: None,
                 });
             }
         }
         Inputs {
             candidates,
+            key: Vec::new(),
             bands,
             found: Vec::new(),
         }
@@ -651,8 +662,9 @@ impl Inputs {
     /// floating as it is now: a read under the pull-up, or before a pull-up came and went,
     /// does not count. A candidate floats while its drive is off, it does not pull down, and its
     /// net reaches ground through neither a closed contact nor another output's drive or
-    /// pull-down. It warns once, when it has floated on for longer than [`FLOAT_HOLD_PS`] from
-    /// the first step it had been read by, and names that step.
+    /// pull-down. It warns once, when it has floated longer than [`FLOAT_HOLD_PS`] without a
+    /// break and its firmware has read it, and names the first step of that float it had been
+    /// read by.
     ///
     /// Also checks each powered chip's driven logic inputs with a guaranteed band: an input
     /// that holds a level strictly inside `(VIL, VIH)`, within [`BAND_HOLD_SHARE`] of its
@@ -681,31 +693,44 @@ impl Inputs {
             ..
         } = *now;
         let mut state: Option<DrivenAt> = None;
+        if !self.candidates.is_empty() && !drivers.key(*now).eq(self.key.iter().copied()) {
+            self.key.clear();
+            self.key.extend(drivers.key(*now));
+            for candidate in &mut self.candidates {
+                let core = &cores[candidate.active];
+                let output = &actives[candidate.active].outputs[candidate.output];
+                let pulled_down = output.pull_down.is_some() && core.pulls_down(candidate.output);
+                candidate.loose = core.drive()[candidate.output] == Drive::Off
+                    && !pulled_down
+                    && !state
+                        .get_or_insert_with(|| drivers.state(now))
+                        .reaches_ground(candidate.net.index());
+            }
+        }
         let found = &mut self.found;
         self.candidates.retain_mut(|candidate| {
-            let core = &cores[candidate.active];
-            let output = &actives[candidate.active].outputs[candidate.output];
-            let pulled_down = output.pull_down.is_some() && core.pulls_down(candidate.output);
-            let off = core.drive()[candidate.output] == Drive::Off && !pulled_down;
-            let read_by_now =
-                read(candidate.active, candidate.output).is_some_and(|first| first <= at);
-            if !off
-                || !read_by_now
-                || state
-                    .get_or_insert_with(|| drivers.state(now))
-                    .reaches_ground(candidate.net.index())
-            {
+            if !candidate.loose {
                 candidate.since = None;
+                candidate.read = None;
                 return true;
             }
-            let since = *candidate.since.get_or_insert(at);
+            // The contacts and drives of a step hold from its start.
+            let since = *candidate.since.get_or_insert(rows.start());
+            if candidate.read.is_none()
+                && read(candidate.active, candidate.output).is_some_and(|first| first <= at)
+            {
+                candidate.read = Some(at);
+            }
+            let Some(first) = candidate.read else {
+                return true;
+            };
             if at.as_ps() - since.as_ps() <= FLOAT_HOLD_PS {
                 return true;
             }
             found.push(Diagnostic::ChipFloatingInput {
                 pin: candidate.pin.clone(),
                 net: Ref::Net(netlist.net_name(candidate.net).clone()),
-                at: since,
+                at: first,
             });
             false
         });
