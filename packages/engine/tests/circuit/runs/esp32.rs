@@ -297,7 +297,8 @@ fn a_floating_input_only_pin_is_not_told_to_turn_on_a_pull_up() {
             "capacitance": { "value": 1e-11, "unit": "F" }, "initial": null,
         }))
         .open();
-    session.advance_to(ms(145));
+    // The sketch reads the pin at about 100 ms, and a pin warns once it has floated 50 ms from there.
+    session.advance_to(ms(190));
     assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
     let diagnostics = session.diagnostics();
     let found: Vec<String> = (diagnostics.iter())
