@@ -425,6 +425,7 @@ fn merged_status(kind: ResetKind, old: u8) -> u8 {
 impl Cpu {
     pub fn load_words(&mut self, words: &[u16]) {
         self.core.load_words(words);
+        self.watch_loaded();
     }
 
     /// Little-endian program image. A trailing odd byte is padded with zero.
@@ -434,6 +435,14 @@ impl Cpu {
             .map(|pair| u16::from_le_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]))
             .collect();
         self.core.set_flash(words);
+        self.watch_loaded();
+    }
+
+    /// The checks a host turned on before it loaded the program watch this one's variables.
+    fn watch_loaded(&mut self) {
+        if self.bus.gaps().on {
+            self.watch_gaps();
+        }
     }
 
     pub fn reg(&self, index: u8) -> u8 {
@@ -482,7 +491,7 @@ impl Cpu {
     /// instruction or setting, which [`Self::refusal`] gives, and lists in [`Self::noted`] the
     /// registers it keeps without running. A reset keeps it on.
     pub fn watch_gaps(&mut self) {
-        self.bus.watch_gaps();
+        self.bus.watch_gaps(self.core.data_end());
     }
 
     /// What stopped the chip: an instruction or a setting the model does not run. A run ends
@@ -495,7 +504,12 @@ impl Cpu {
 
     /// The first store with the stack run out of SRAM, which an in-run reset keeps.
     pub fn stack_overflow(&self) -> Option<StackOverflow> {
-        self.bus.gaps().stack_overflow
+        self.bus.gaps().stack.sram
+    }
+
+    /// The first push over the sketch's variables, which an in-run reset keeps.
+    pub fn data_overwritten(&self) -> Option<StackOverflow> {
+        self.bus.gaps().stack.data
     }
 
     /// The registers the firmware reached that the model keeps without running, each once, in
@@ -1473,6 +1487,17 @@ impl Cpu {
     pub fn hold_i2c(&mut self, hold: Option<orbe_mcu::I2cHold>) {
         let rec = hold.map(|hold| Box::new(crate::periph::twi::Records::new(hold, self.clock_hz)));
         self.bus.set_twi_records(rec);
+    }
+
+    /// Has the TWI armed by [`Cpu::hold_i2c`] send a record with no event at each START's SDA
+    /// fall, and where a store clears `TWEN` with a line low, so a host sees its lows from there.
+    pub(crate) fn mark_i2c_starts(&mut self) {
+        self.bus.mark_i2c_starts();
+    }
+
+    /// The TWI.
+    pub(crate) fn twi(&self) -> &crate::periph::twi::Twi {
+        self.bus.twi().expect("a chip with a TWI")
     }
 
     /// Whether the SPI module drives `SCK` and `MOSI` as a master now, with `SPE` and `MSTR`
