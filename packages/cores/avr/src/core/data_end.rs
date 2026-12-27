@@ -33,10 +33,11 @@ pub(super) fn data_end(ops: &[Op]) -> Option<u16> {
     let startup = ops.get(entry..)?;
     let startup = &startup[..startup.len().min(STARTUP_WORDS)];
     // `call main` and `jmp _exit` end it.
-    let main = startup.windows(3).position(|ops| match ops {
-        [Op::Call(_), _, Op::Jmp(_) | Op::Rjmp(_)] => true,
-        [Op::Rcall(_), Op::Jmp(_) | Op::Rjmp(_), _] => true,
-        _ => false,
+    let main = startup.windows(3).position(|ops| {
+        matches!(
+            ops,
+            [Op::Call(_), _, Op::Jmp(_) | Op::Rjmp(_)] | [Op::Rcall(_), Op::Jmp(_) | Op::Rjmp(_), _]
+        )
     })?;
     let startup = &startup[..main];
     let (at, stack) = (startup.windows(4).enumerate()).find_map(|(at, ops)| match *ops {
