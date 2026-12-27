@@ -2,7 +2,7 @@
 //!
 //! It holds a supply that something pulls under its ground, such as the charge of a transistor
 //! that lets go of a module's rail, near one diode drop. No sheet of a catalog part gives its
-//! figures, so the three here are assumed, and they are the only ones.
+//! figures, so the three here are assumed.
 
 use std::collections::BTreeSet;
 

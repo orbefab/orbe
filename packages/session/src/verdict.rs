@@ -264,6 +264,16 @@ pub fn kind(d: &Diagnostic) -> Kind {
     }
 }
 
+/// Where `d` goes in a list of problems, by how much it explains. A missing wire can cause every
+/// other line, so it comes first. Then comes a reversed supply, which overloads what feeds it.
+pub fn cause_rank(d: &Diagnostic) -> u8 {
+    match d.code.as_str() {
+        "scene.unconnected" => 0,
+        "rating.supply_reversed" => 1,
+        _ => 2,
+    }
+}
+
 /// `warnings` counted by where the verdict files them, such as `1 problem, 1 accepted`, or
 /// `no warnings`.
 pub fn counts(warnings: &[Diagnostic]) -> String {

@@ -132,6 +132,7 @@ fn run(stop_ps: u64, parts: Vec<Value>) -> Vec<Diagnostic> {
     }
     let json = json!({
         "version": 1, "seed": 0, "ground": "gnd", "nets": nets, "parts": parts,
+        "world": { "temperature": { "value": 25.0, "unit": "degC" } },
         "analysis": { "transient": { "stop_ps": stop_ps, "max_step_ps": 100_000_000, "grid_ps": 100_000_000 } }
     });
     let netlist = netlist::parse(json.to_string().as_bytes()).expect("the netlist parses");
@@ -353,6 +354,64 @@ fn a_switched_ground_dips_without_a_reversal() {
         reversed.contains(&"rating.supply_reversed #s1.pin.vs".to_string()),
         "{reversed:?}"
     );
+}
+
+/// A sensor's supply dips under its ground each time a transistor lets go of it, and its data
+/// pin's pull-up takes that pin along. However often that happens, the supply explains the pin. It
+/// does not explain a pin that is under ground at another time, or further than the dip.
+#[test]
+fn a_pin_that_dips_with_its_supply_is_quiet_however_often() {
+    const DIP: u64 = MS / 10;
+    let levels = |name: &str, net: &str, spells: &[(u64, u64, f64)]| {
+        let events: Vec<Value> = (spells.iter())
+            .flat_map(|&(from, to, level)| [(from, level), (to, 0.0)])
+            .map(|(at, level)| json!({ "t_ps": at, "level": volts(level) }))
+            .collect();
+        let wave = json!({ "kind": "steps", "initial": volts(0.0), "events": events });
+        source(name, net, wave)
+    };
+    // The supply dips once a millisecond, and `pin` drives the data pin.
+    let build = |dips: u64, pin: &[(u64, u64, f64)]| {
+        let rail: Vec<_> = (1..=dips).map(|k| (k * MS, k * MS + DIP, -0.56)).collect();
+        let sensor = json!({
+            "name": "s1", "kind": "ds18b20",
+            "pins": { "GND": "gnd", "DQ": "dq", "VDD": "vdd" },
+            "low_resistance": { "value": 100.0, "unit": "ohm" },
+            "input_threshold": { "low": volts(0.8), "high": volts(2.2) },
+            "ratings": {
+                "supply_min": volts(3.0), "supply_max": volts(5.5), "supply_voltage": volts(6.0),
+                "pin_margin": volts(0.5)
+            }
+        });
+        let data = if pin.is_empty() {
+            resistor("r1", "vdd", "dq", 4_700.0)
+        } else {
+            levels("v2", "dq", pin)
+        };
+        text(&run(
+            (dips.max(3) + 1) * MS,
+            vec![levels("v1", "vdd", &rail), data, sensor],
+        ))
+    };
+    for dips in [1, 2, 3, 40] {
+        assert_eq!(build(dips, &[]), [""; 0], "{dips} dips");
+    }
+    let within = |k: u64, level: f64| (k * MS + DIP / 4, k * MS + DIP / 2, level);
+    assert_eq!(build(3, &[within(1, -0.53), within(3, -0.53)]), [""; 0]);
+    let named = ["rating.voltage #s1.pin.DQ"];
+    for (what, pin) in [
+        (
+            "between two dips",
+            (2 * MS + 5 * DIP, 2 * MS + 6 * DIP, -0.53),
+        ),
+        ("before a dip", (2 * MS - DIP, 2 * MS + DIP / 2, -0.53)),
+        ("after a dip", (2 * MS + DIP / 2, 2 * MS + 2 * DIP, -0.53)),
+        ("over two dips", (MS + DIP / 2, 2 * MS + DIP / 2, -0.53)),
+        ("further than a dip", within(2, -0.9)),
+    ] {
+        assert_eq!(build(3, &[pin]), named, "{what}");
+        assert_eq!(build(1, &[pin]), named, "{what}, with one dip");
+    }
 }
 
 /// The ground of a module behind an off transistor rests at its supply. Newton comes to it from

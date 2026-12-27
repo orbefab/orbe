@@ -80,6 +80,8 @@ pub(crate) struct Ratings {
     timing: Timing,
     watches: Vec<Watch>,
     windows: Vec<Window>,
+    /// Each window a reversed supply may explain, with that supply's own.
+    behind: Vec<Behind>,
     supplies: Vec<SupplyWatch>,
     limits: Vec<RegulatorLimit>,
     /// A resistor's operating voltage, checked on the peak of a drive that leaves zero.
@@ -475,10 +477,11 @@ struct SupplyCeiling {
     near: Approach,
 }
 
-/// The least steady current of an operating point that counts, in ampere.
+/// The least current at an operating point, or as a run starts from one, that counts, in ampere.
 const DIODE_STEADY_A: f64 = 1e-6;
 
-/// How far a supply behind a series diode goes under its ground before it counts as reversed.
+/// Assumed: how far a supply behind a series diode goes under its ground before it counts as
+/// reversed.
 const BLOCKED_REVERSED_V: f64 = 2.0;
 
 #[derive(Clone)]
@@ -498,18 +501,86 @@ struct Window {
     /// The floor is printed beside the ceiling and a [`Role::Reversed`] window on the same pin
     /// judges it, so one reversed supply gives one warning.
     floor_elsewhere: bool,
+    /// What it reads.
+    volts: f64,
+    /// When its present spell outside began, or its last one.
+    began: Time,
     /// When it was last outside.
     until: Time,
+    /// The last sample ended a spell outside.
+    ended: bool,
     /// It was once over its ceiling and its ground, or outside while its chip had its supply,
     /// which no reversed supply causes.
     own_fault: bool,
     /// What a [`Role::Reversed`] window's supply diode carries.
     diode: DiodeLoad,
+    /// A [`Role::Reversed`] window's supply under its ground, whether past its floor or not.
+    under: Under,
     /// How long the voltage stays outside before it counts, 0 to count at once.
     hold_ps: u64,
     /// The spell outside not yet held for `hold_ps`.
     spell: Option<Spell>,
     near: WindowNear,
+}
+
+/// A supply's spells under its ground. One starts past the band around 0 V where a supply is off,
+/// so before the supply reaches its floor, and holds each pin that the supply takes with it.
+#[derive(Clone)]
+struct Under {
+    now: bool,
+    /// When the present spell began, or the last one.
+    began: Time,
+    /// When the last spell ended.
+    until: Time,
+    /// The last sample ended a spell.
+    ended: bool,
+    flips: Flips,
+}
+
+/// A window that a supply under its ground takes outside with it, and how far it followed that
+/// supply. Each spell outside is judged on its own, so it does not matter how often the supply
+/// went under.
+#[derive(Clone)]
+struct Behind {
+    /// The window's index.
+    window: usize,
+    /// The index of the supply's [`Role::Reversed`] window.
+    supply: usize,
+    /// The most volts the supply read in its present spell, as a magnitude.
+    dip: f64,
+    /// The most volts the window read in that spell, as a magnitude.
+    most: f64,
+    /// The window was once outside while the supply was not under its ground.
+    apart: bool,
+    /// The window once went further than the supply did in the same spell.
+    past: bool,
+}
+
+impl Behind {
+    fn went_past(&self) -> bool {
+        exceeds_rounded(self.most, significant(self.dip))
+    }
+
+    /// Follows both windows through the sample they just took.
+    fn follow(&mut self, windows: &[Window]) {
+        let [window, supply] = [&windows[self.window], &windows[self.supply]];
+        let under = &supply.under;
+        // A spell of the window starts and ends within one of the supply.
+        if window.over {
+            self.apart |= !under.now || window.began < under.began;
+            self.most = self.most.max(window.volts.abs());
+        } else if window.ended {
+            let within = under.now || under.ended && window.until <= under.until;
+            self.apart |= !within || window.began < under.began;
+        }
+        if under.now {
+            self.dip = self.dip.max(supply.volts.abs());
+        } else if under.ended {
+            self.past |= self.went_past();
+            self.most = 0.0;
+            self.dip = 0.0;
+        }
+    }
 }
 
 /// What a chip's own diode carries while its supply is under its ground.
@@ -1001,6 +1072,53 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
     }
     // A window left with neither side to judge.
     windows.retain(|window| !window.floor_elsewhere || window.above.is_some());
+}
+
+/// Each window with each reversed supply that takes it outside too: on the same chip or behind the
+/// same input of its scene part, another supply pin, a pin or a pair of a transistor's pins.
+fn behind(windows: &[Window]) -> Vec<Behind> {
+    let mut found = Vec::new();
+    for (supply, reversed) in windows.iter().enumerate() {
+        let (Role::Reversed { feeds, .. }, Ref::Pin(chip, _)) = (&reversed.role, &reversed.pin)
+        else {
+            continue;
+        };
+        for (k, window) in windows.iter().enumerate() {
+            let Ref::Pin(part, _) = &window.pin else {
+                continue;
+            };
+            if k == supply || scene_part(chip) != scene_part(part) {
+                continue;
+            }
+            // A capacitor across the supply has no supply of its own.
+            let across = feeds.contains(&window.column) && window.gnd == reversed.gnd;
+            let reached = match &window.role {
+                Role::Reversed { .. } => across || chip == part && window.gnd == reversed.gnd,
+                Role::Rated | Role::InputRange { .. } => {
+                    chip == part || feeds.contains(&window.vcc) || across
+                }
+                // A relay's contacts switch another circuit, and they hold for a while first.
+                Role::Between { .. } => {
+                    window.hold_ps == 0
+                        && [window.column, window.gnd]
+                            .iter()
+                            .any(|net| feeds.contains(net) || *net == reversed.gnd)
+                }
+                Role::Operating => false,
+            };
+            if reached {
+                found.push(Behind {
+                    window: k,
+                    supply,
+                    dip: 0.0,
+                    most: 0.0,
+                    apart: false,
+                    past: false,
+                });
+            }
+        }
+    }
+    found
 }
 
 impl Ratings {
@@ -1587,6 +1705,7 @@ impl Ratings {
         Ratings {
             timing,
             watches,
+            behind: behind(&windows),
             windows,
             supplies,
             limits,
@@ -1647,6 +1766,8 @@ impl Ratings {
         for family in families {
             family.sample_restart(&mut step, row);
         }
+        let outside = step.outside;
+        self.follow(outside);
     }
 
     /// Over means a magnitude above the limit, a sustained rating's filter reading above it, or
@@ -1708,8 +1829,19 @@ impl Ratings {
         for family in families {
             family.sample(&mut step, row);
         }
+        let outside = step.outside;
+        self.follow(outside);
         self.last = Some(at);
         self.restarted = false;
+    }
+
+    /// Follows each window behind a reversed supply, when [`Step::outside`] says one may have moved.
+    fn follow(&mut self, outside: bool) {
+        if outside {
+            for behind in &mut self.behind {
+                behind.follow(&self.windows);
+            }
+        }
     }
 
     /// Each family [`Self::sample`] checks on a row, and the step they share. A new field of
@@ -1723,6 +1855,7 @@ impl Ratings {
             timing,
             watches,
             windows,
+            behind: _,
             supplies,
             limits,
             drives,
@@ -1743,6 +1876,7 @@ impl Ratings {
             contacts,
             decays,
             inside,
+            outside: false,
         };
         (
             [watches, windows, supplies, limits, drives, supply_ceilings],
@@ -1755,6 +1889,7 @@ impl Ratings {
         let Ratings {
             watches,
             windows,
+            behind: _,
             supplies,
             limits,
             drives,
@@ -1870,58 +2005,33 @@ impl Ratings {
     }
 
     /// Whether window `k` was outside only because a supply is reversed, which that supply's own
-    /// warning says. It was outside only while the supply was under its ground, on the same chip
-    /// or behind the same input of its scene part, and in the way a reversal causes: another
-    /// supply pin reversed with it, a pin under the ground of a chip with no supply, or a pair of
-    /// a transistor's pins no further apart than the reversal. One window that saw more than that
-    /// is not silenced.
+    /// warning says. Each of its spells outside fell within one where the supply was under its
+    /// ground, and it read what a reversal causes: another supply pin reversed with it, a pin
+    /// under the ground of a chip with no supply, or a pair of a transistor's pins no further
+    /// apart than the reversal. One window that saw more than that is not silenced.
     fn behind_reversal(&self, k: usize) -> bool {
         let window = &self.windows[k];
-        let (Some(own), Ref::Pin(part, _)) = (&window.excursion, &window.pin) else {
+        if window.excursion.is_none() {
             return false;
-        };
-        self.windows.iter().enumerate().any(|(r, reversed)| {
-            let (Role::Reversed { feeds, .. }, Some(cause), Ref::Pin(chip, _)) =
-                (&reversed.role, &reversed.excursion, &reversed.pin)
-            else {
-                return false;
-            };
-            let spell = reversed.until.as_ps() - cause.first.as_ps();
-            let during = cause.over_ps.is_none_or(|over| over == spell)
-                && cause.first <= own.first
-                && window.until <= reversed.until;
-            if r == k || !during || scene_part(chip) != scene_part(part) {
+        }
+        let explained = |b: &&Behind| !b.apart;
+        self.behind.iter().filter(explained).any(|b| {
+            if b.window != k {
                 return false;
             }
+            let past = b.past || b.went_past();
+            let harmed = self.windows[b.supply].diode.harmed;
             match &window.role {
                 // Of two that each silence the other, the first one warns.
-                Role::Reversed { feeds: back, .. } => {
-                    let mutual = (chip == part || back.contains(&reversed.column))
-                        && (cause.first, reversed.until) == (own.first, window.until);
-                    (chip == part || feeds.contains(&window.column))
-                        && window.gnd == reversed.gnd
-                        && (r < k || !mutual)
+                Role::Reversed { .. } => {
+                    let mutual = (self.behind.iter().filter(explained))
+                        .any(|back| (back.window, back.supply) == (b.supply, k));
+                    harmed && (b.supply < k || !mutual)
                 }
-                // A capacitor across the supply has none of its own.
                 // One that only a dip caused went no further than the dip.
-                Role::Rated
-                    if !reversed.diode.harmed
-                        && exceeds_rounded(own.peak.abs(), significant(cause.peak.abs())) =>
-                {
-                    false
-                }
-                Role::Rated | Role::InputRange { .. } => {
-                    let across = feeds.contains(&window.column) && window.gnd == reversed.gnd;
-                    (chip == part || feeds.contains(&window.vcc) || across) && !window.own_fault
-                }
-                // A relay's contacts switch another circuit, and they hold for a while first.
-                Role::Between { .. } => {
-                    window.hold_ps == 0
-                        && [window.column, window.gnd]
-                            .iter()
-                            .any(|net| feeds.contains(net) || *net == reversed.gnd)
-                        && !exceeds_rounded(own.peak.abs(), significant(cause.peak.abs()))
-                }
+                Role::Rated => !window.own_fault && (harmed || !past),
+                Role::InputRange { .. } => !window.own_fault,
+                Role::Between { .. } => !past,
                 Role::Operating => false,
             }
         })
@@ -2095,6 +2205,7 @@ impl Ratings {
             contacts: &contacts,
             decays: &mut Decays::default(),
             inside: None,
+            outside: false,
         };
         self.families()
             .into_iter()
@@ -2131,6 +2242,8 @@ struct Step<'a> {
     /// The rows inside the step. `None` at an operating point, in a quiet check, and for a
     /// sample with nothing to solve them on.
     inside: Option<Inside<'a>>,
+    /// A window is outside at this sample, or a supply under its ground, or was at the one before.
+    outside: bool,
 }
 
 /// The rows inside a step, and the cores and chip states a gauge reads them with.
@@ -2460,7 +2573,8 @@ impl DiodeLoad {
         self.harmed |= if blocked {
             volts < -BLOCKED_REVERSED_V
         } else {
-            self.coulombs > HARMLESS_C || step.timing == Timing::Point && self.amps > DIODE_STEADY_A
+            // The first sample reads the operating point, whose current is steady.
+            self.coulombs > HARMLESS_C || step.last.is_none() && self.amps > DIODE_STEADY_A
         };
     }
 }
@@ -2483,9 +2597,19 @@ impl Window {
             flips: Flips::default(),
             role: Role::Rated,
             floor_elsewhere: false,
+            volts: 0.0,
+            began: Time::ZERO,
             until: Time::ZERO,
+            ended: false,
             own_fault: false,
             diode: DiodeLoad::default(),
+            under: Under {
+                now: false,
+                began: Time::ZERO,
+                until: Time::ZERO,
+                ended: false,
+                flips: Flips::default(),
+            },
             hold_ps: 0,
             spell: None,
             near: WindowNear::default(),
@@ -2538,6 +2662,31 @@ impl Window {
             self.near
                 .high
                 .sample(at, reading.v, high, high - reading.v, scale);
+        }
+    }
+
+    /// Follows the supply's spells under its ground, at `volts` in `row`.
+    fn sample_under(&mut self, step: &mut Step, row: &[Finite], volts: f64) {
+        let past = |volts: f64| -SUPPLY_UNPOWERED_V - volts;
+        let was = self.under.now;
+        let now = past(volts) > 0.0;
+        self.under.now = now;
+        self.under.ended = was && !now;
+        step.outside |= was || now;
+        if was == now {
+            return;
+        }
+        let mut flips = self.under.flips;
+        let change = step.cross(&mut flips, row, now, |_, row| {
+            let past = past(self.read(row).v);
+            (past > 0.0, past)
+        });
+        self.under.flips = flips;
+        let change = change.unwrap_or(step.at);
+        if now {
+            self.under.began = change;
+        } else {
+            self.under.until = change;
         }
     }
 
@@ -2625,8 +2774,15 @@ impl Rated for Window {
             counted.and_then(|excursion| excursion.over_ps.as_mut()),
         );
         self.over = over;
+        self.ended = was && !over;
+        self.volts = reading.v;
+        step.outside |= was || over;
+        if over && !was {
+            self.began = first;
+        }
         if let Role::Reversed { blocked, .. } = self.role {
             self.diode.sample(step, reading.v, over, blocked);
+            self.sample_under(step, row, reading.v);
         }
         if over {
             self.until = step.at;
@@ -4992,6 +5148,7 @@ mod tests {
                 contacts: &[],
                 decays: &mut decays,
                 inside: None,
+                outside: false,
             };
             Rated::sample(&mut watch, &mut step, &row);
             last = Some(Time::from_ps(at));

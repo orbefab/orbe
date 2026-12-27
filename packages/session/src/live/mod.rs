@@ -578,12 +578,15 @@ impl Live {
             .map(|w| (scene_refs(&w.refs), w.message))
             .collect();
         open.wire_pins = wire_pins;
+        let mut diagnostics =
+            open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?);
+        diagnostics.sort_by_key(crate::verdict::cause_rank);
         let data = Data::Opened {
             scene: shown,
             parts: open.refs.top.clone(),
             engine_parts: netlist.parts,
             nets: netlist.nets.len() + netlist.own_grounds.len(),
-            diagnostics: open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?),
+            diagnostics,
             made_up: netlist.made_up,
             not_checked: (open.not_checked.iter())
                 .filter(|n| !n.records())

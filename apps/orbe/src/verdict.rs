@@ -484,8 +484,7 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
             }
         }
     }
-    // A missing wire can cause every other line of its kind, so it comes first.
-    filed.sort_by_key(|f| (f.kind, f.diagnostic.code != "scene.unconnected"));
+    filed.sort_by_key(|f| (f.kind, judge::cause_rank(f.diagnostic)));
     let mut accepts: Vec<&Accept> = Vec::new();
     for (_, seen) in &mine {
         for accept in &seen.accepts {

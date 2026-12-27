@@ -1475,7 +1475,7 @@ Every timing is the HC-SR501 product description's, the makers' sheet with no re
 
 A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` with the same field. `parts/hc-sr501` carries the sheet's 3.3 V output, R14's 1 kohm from the schematic (p. 2), a 60 s warm-up, the shortest 5 s delay and the retriggering jumper. Its `warmup` and `delay` params set the last two.
 
-An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
+An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. The module has a diode in series with `VCC`, so a supply under its ground warns [`rating.supply_reversed`](diagnostics.md#ratingsupply_reversed) only past -2 V, a figure orbe assumes. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
 
 ### BMP280
 

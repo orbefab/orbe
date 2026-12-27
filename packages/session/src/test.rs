@@ -158,8 +158,9 @@ impl Report {
     }
 
     /// Each build problem its scenes showed that no `accept` covers and no `expect warning`
-    /// line asked for, one per code, rule or kind of crash, and name. A failed line's own reply already prints its
-    /// fault, so a fault is left out.
+    /// line asked for, one per code, rule or kind of crash, and name, in the order of
+    /// [`crate::verdict::cause_rank`]. A failed line's own reply already prints its fault, so a
+    /// fault is left out.
     pub fn problems(&self) -> Vec<&crate::reply::Diagnostic> {
         let fault = self.failure().is_some_and(|line| {
             line.reply
@@ -186,6 +187,7 @@ impl Report {
                 out.push(d);
             }
         }
+        out.sort_by_key(|d| crate::verdict::cause_rank(d));
         out
     }
 
