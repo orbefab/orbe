@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
 import { createCameraPad } from "./camera-rig";
-import { type CardId, defaultDesk, type DeskAction } from "./desk";
+import { defaultDesk, type DeskAction } from "./desk";
 import { ChipRow, MoreMenu, type ViewProps, ViewTools } from "./desk-view";
 
 declare global {
@@ -35,16 +35,15 @@ test("each chip opens its card, reads pressed while it is open, and counts what 
   const base = defaultDesk("cli");
   const desk = { ...base, cards: { ...base.cards, serial: "open" as const }, raised: ["serial" as const] };
   const dispatch = vi.fn<(action: DeskAction) => void>();
-  const cards: CardId[] = ["serial", "warnings"];
-  const host = render(<ChipRow cards={cards} desk={desk} dispatch={dispatch} folds={new Set()} phone={false} unread={{ serial: 4, warnings: 2 }} />);
+  const host = render(<ChipRow desk={desk} dispatch={dispatch} folds={new Set()} phone={false} unread={{ serial: 4, probes: 2 }} />);
   const chip = (card: string) => host.querySelector<HTMLElement>(`[data-testid=chip-${card}]`);
   expect(host.querySelectorAll("[data-testid^=chip-]")).toHaveLength(2);
   expect(chip("serial")?.getAttribute("aria-pressed")).toBe("true");
   expect(chip("serial")?.textContent).toBe("Serial");
-  expect(chip("warnings")?.getAttribute("aria-pressed")).toBe("false");
-  expect(chip("warnings")?.textContent).toBe("Warnings2");
-  act(() => chip("warnings")?.click());
-  expect(dispatch).toHaveBeenCalledWith({ type: "chip", card: "warnings", phone: false, folds: new Set() });
+  expect(chip("probes")?.getAttribute("aria-pressed")).toBe("false");
+  expect(chip("probes")?.textContent).toBe("Probes2");
+  act(() => chip("probes")?.click());
+  expect(dispatch).toHaveBeenCalledWith({ type: "chip", card: "probes", phone: false, folds: new Set() });
 });
 
 function view(more: Partial<ViewProps> = {}): ViewProps {
@@ -52,7 +51,7 @@ function view(more: Partial<ViewProps> = {}): ViewProps {
 }
 
 function menu(props: Partial<Parameters<typeof MoreMenu>[0]> = {}) {
-  const host = render(<MoreMenu live probing={false} size={{ width: 700, height: 400 }} setProbing={() => {}} tools={false} touch={false} view={view()} {...props} />);
+  const host = render(<MoreMenu live probing={false} size={{ width: 700, height: 400 }} setProbing={() => {}} touch={false} view={view()} {...props} />);
   const more = host.querySelector<HTMLElement>("[data-testid=more]");
   act(() => more?.click());
   const open = () => host.querySelector("[data-testid=more-menu]");
@@ -60,23 +59,23 @@ function menu(props: Partial<Parameters<typeof MoreMenu>[0]> = {}) {
   return { more, open, rows, labels: () => rows().map((row) => row.querySelector("span")?.textContent) };
 }
 
-test("More lists the controls the bar has no room for", () => {
-  expect(menu().labels()).toEqual(["Probe a pin", "Only the circuit"]);
-  expect(menu({ tools: true }).labels()).toEqual(["Frame the circuit", "Probe a pin", "Only the circuit"]);
+test("More lists what the bar has no room for", () => {
+  expect(menu().labels()).toEqual(["Frame the circuit", "Probe a pin", "Only the circuit"]);
+  expect(menu({ cards: ["warnings"], unread: { warnings: 2 } }).rows()[0]?.textContent).toBe("Warnings2");
   expect(menu({ view: view({ printed: true }) }).labels()).toContain("See through the case");
   // A part on its own runs no session, so nothing there can be probed or hidden.
   expect(menu({ live: false }).labels()).toEqual([]);
 });
 
 test("a row names its key for a mouse and none for a finger", () => {
-  expect(menu().rows()[0]?.textContent).toBe("Probe a pinP");
-  expect(menu({ touch: true }).rows()[0]?.textContent).toBe("Probe a pin");
+  expect(menu().rows()[1]?.textContent).toBe("Probe a pinP");
+  expect(menu({ touch: true }).rows()[1]?.textContent).toBe("Probe a pin");
 });
 
 test("a choice closes More and gives the focus back", () => {
   const setProbing = vi.fn();
   const { more, open, rows } = menu({ setProbing });
-  act(() => rows()[0]?.click());
+  act(() => rows()[1]?.click());
   expect(setProbing).toHaveBeenCalledWith(true);
   expect(open()).toBeNull();
   expect(document.activeElement).toBe(more);

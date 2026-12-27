@@ -22,7 +22,7 @@ export interface Place {
 interface Common {
   /** The ref hover shows. */
   readonly ref: Ref;
-  /** What a hand does to it, such as `Press btn1`. */
+  /** What a hand does to it, such as `Press`. */
   readonly does: string;
   /** The switch a push on it closes. */
   readonly press: Ref | undefined;
@@ -35,8 +35,7 @@ export type Control =
   | (Common & { readonly kind: "button"; readonly press: Ref })
   | (Common & { readonly kind: "dial"; readonly dial: DialBinding })
   | (Common & { readonly kind: "stick"; readonly stick: StickBinding })
-  | (Common & { readonly kind: "glass"; readonly screen: ScreenBinding })
-  | (Common & { readonly kind: "lean"; readonly body: Object3D });
+  | (Common & { readonly kind: "glass"; readonly screen: ScreenBinding });
 
 /** From this many buttons in one part, one outline goes around them all. */
 const KEYS = 4;
@@ -85,20 +84,15 @@ const outward = (axis: Vector3, node: Object3D, from: Vector3): Vector3 =>
 
 /** Everything a hand can touch in `built`, the scene's own order first. A board's reset and
  * boot buttons have no mark, though a press on them still works. */
-export function controlsOf(scene: SceneMessage, built: DrawnScene, tilts: Object3D | null = null): readonly Control[] {
+export function controlsOf(scene: SceneMessage, built: DrawnScene): readonly Control[] {
   built.root.updateMatrixWorld(true);
   const controls: Control[] = [];
   const add = (control: Control & { place: Place | undefined }) => {
     if (control.place !== undefined) controls.push(control);
   };
-  if (tilts !== null) {
-    const ref = tagOf(tilts)?.ref as Ref;
-    const axis = new Vector3().setFromMatrixColumn(tilts.matrixWorld, 2).normalize();
-    add({ kind: "lean", body: tilts, ref, does: "Tilt the board", press: undefined, group: undefined, place: placeOf(points(tilts), axis, tilts) as Place });
-  }
   /** The switches a push on a knob or a stick closes, which need no mark of their own. */
   const pushed = new Set<Ref>();
-  const verb = (does: string, press: Ref | undefined, name: string) => `${press === undefined ? does : `${does} or press`} ${name}`;
+  const verb = (does: string, press: Ref | undefined) => (press === undefined ? does : `${does} or press`);
   for (const stick of built.sticks) {
     const { node, body, name, press, tilts } = stick;
     if (press !== undefined) pushed.add(press);
@@ -107,7 +101,7 @@ export function controlsOf(scene: SceneMessage, built: DrawnScene, tilts: Object
     const across = new Vector3().crossVectors(a, b).normalize();
     const foot = node.getWorldPosition(new Vector3());
     const axis = outward(across, node, foot);
-    add({ kind: "stick", stick, ref: `@${name}`, does: verb("Tilt", press, name), press, group: undefined, place: placeOf(points(node), axis, frame, foot) as Place });
+    add({ kind: "stick", stick, ref: `@${name}`, does: verb("Tilt", press), press, group: undefined, place: placeOf(points(node), axis, frame, foot) as Place });
   }
   for (const dial of built.dials) {
     const { node, body, name, press } = dial;
@@ -116,7 +110,7 @@ export function controlsOf(scene: SceneMessage, built: DrawnScene, tilts: Object
     const axis = outward(dial.axis.clone().transformDirection(frame.matrixWorld), node, drawnBox(body).getCenter(new Vector3()));
     // A dial that is tagged by itself, such as a knob display's ring, keeps the ref it shows.
     const own = tagOf(node)?.ref;
-    add({ kind: "dial", dial, ref: own ?? `@${name}`, does: verb("Turn", press, name), press, group: undefined, place: placeOf(points(node), axis, frame, node.getWorldPosition(new Vector3())) as Place });
+    add({ kind: "dial", dial, ref: own ?? `@${name}`, does: verb("Turn", press), press, group: undefined, place: placeOf(points(node), axis, frame, node.getWorldPosition(new Vector3())) as Place });
   }
   for (const screen of built.screens) {
     const { glass, touch } = screen;
@@ -124,7 +118,7 @@ export function controlsOf(scene: SceneMessage, built: DrawnScene, tilts: Object
     const frame = glass.parent ?? glass;
     const ref = nearestRef(glass) ?? touch;
     const axis = new Vector3().setFromMatrixColumn(frame.matrixWorld, 2).normalize();
-    add({ kind: "glass", screen, ref, does: `Touch ${ref.slice(1)}`, press: undefined, group: undefined, place: placeOf(points(glass), axis, frame) as Place });
+    add({ kind: "glass", screen, ref, does: "Touch", press: undefined, group: undefined, place: placeOf(points(glass), axis, frame) as Place });
   }
   const slides = new Map(built.slides.map((slide) => [scene.channels.switches[slide.channel], slide]));
   const buttons: Object3D[] = [];
@@ -144,7 +138,7 @@ export function controlsOf(scene: SceneMessage, built: DrawnScene, tilts: Object
     const axis = slide === undefined ? new Vector3().setFromMatrixColumn(object.matrixWorld, 2).normalize() : slide.delta.clone().transformDirection(frame.matrixWorld).negate();
     const owner = ownerOf(ref);
     const group = owner !== undefined && (count.get(owner) ?? 0) >= KEYS ? owner : undefined;
-    add({ kind: "button", ref, press: ref, does: `Press ${ref.slice(1)}`, group, place: placeOf(points(node), axis, frame) as Place });
+    add({ kind: "button", ref, press: ref, does: "Press", group, place: placeOf(points(node), axis, frame) as Place });
   }
   return controls;
 }
@@ -200,8 +194,6 @@ export function controlAt(controls: readonly Control[], object: Object3D): Contr
     });
   const found = on("glass") ?? on("dial") ?? on("stick");
   if (found !== undefined) return found;
-  const leans = controls.find((each) => each.kind === "lean" && within(object, each.body));
-  if (leans !== undefined) return leans;
   let part: Object3D | null = object;
   while (part !== null && tagOf(part) === undefined) part = part.parent;
   const tag = part === null ? undefined : tagOf(part);

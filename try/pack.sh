@@ -4,14 +4,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$1 wasm=$2 boards=$3
-blocks=(lamp lamp-perf level level-button reach)
-rm -rf "$out" && mkdir -p "$out/guides" "$out/stories" "$out/boards"
-node try/registry.mjs "$out/registry" "${blocks[@]}"
-for block in "${blocks[@]}"; do
-  [ -f "try/blocks/$block/guide.json" ] && cp "try/blocks/$block/guide.json" "$out/guides/$block.json"
-  # The words stand beside the scene as JSON with comments, and the page reads plain JSON.
-  [ -f "try/blocks/$block/try.jsonc" ] && sed -E 's@^\s*//.*@@; s@,(\s*)$@,\1@' "try/blocks/$block/try.jsonc" > "$out/stories/$block.json" && node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$out/stories/$block.json"
-done
+rm -rf "$out" && mkdir -p "$out/boards"
+node try/registry.mjs "$out" lamp lamp-perf nano-button-led nano-led-fade nano-keypad devkitc-bme280 nano-joystick nano-light-comparator nano-rotary-encoder nano-pir reach level level-button+
 cp "$boards/look-perf-30x20.glb" "$out/boards/"
+cp try/add-project.py "$out/"
 cp -r apps/viewer/dist/. "$out/" && cp -r "$wasm" "$out/orbe-wasm"
+# An ESP32 starts from its ROM, which orbe has built in and a page loads beside orbe-wasm.
+cp packages/scene/rom/esp32s3_rev0_rom.elf "$out/orbe-wasm/"
 du -sh "$out"

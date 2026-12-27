@@ -2,7 +2,7 @@ import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRe
 import { type HoldGesture, holdGesture, type HoldTarget } from "./hold-gesture";
 
 /** Holds the circuit's button while a pointer, Space or Enter is down on this control, and
- * releases when that gesture ends, the control blurs, the window blurs, the page is hidden or
+ * releases when that gesture ends, a key loses the control, the window blurs, the page is hidden or
  * `scope` changes. A gesture presses the `target` of the latest render, and releases the one it
  * pressed. */
 export function HoldButton({
@@ -90,7 +90,7 @@ export function HoldButton({
       className={`touch-none select-none ${className}`}
       data-testid="hold-to-press"
       ref={button}
-      onBlur={() => gesture.current?.drop()}
+      onBlur={() => gesture.current?.blur()}
       onClick={() => gesture.current?.click()}
       onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}

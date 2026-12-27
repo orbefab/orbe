@@ -4,8 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
-import { type Hold, holdsOf, Notices, openWarnings, PlayControls, Project } from "./play-bar";
-import type { BuiltInstance, Command, FrameMessage, Ref, SceneMessage, ToViewer } from "./protocol";
+import { Clock, holdsOf, Notices, openWarnings, PlayButton, Project } from "./play-bar";
+import type { BuiltInstance, Command, FrameMessage, SceneMessage, ToViewer } from "./protocol";
 import type { SessionSource } from "./session";
 
 declare global {
@@ -26,16 +26,12 @@ afterEach(() => {
 const frame = (more: Partial<FrameMessage>): FrameMessage => ({ type: "frame", seq: 0, t_ps: 0, state: "paused", pins: [], led_a: [], switches: [], pixel_rgb: [], diagnostics: 0, ...more });
 
 interface Props {
-  readonly hold: Hold | null;
   readonly clock: boolean;
   readonly waiting: number | null;
   readonly onlyFault: boolean;
 }
 
-/** The one button of a scene. */
-const one: Hold = { ref: "@btn1", all: ["@btn1"], choose: () => {} };
-
-function shown(first: FrameMessage, { hold = null, clock = false, waiting = null, onlyFault = false }: Partial<Props> = {}) {
+function shown(first: FrameMessage, { clock = false, waiting = null, onlyFault = false }: Partial<Props> = {}) {
   const sent: Command[] = [];
   const onWarning = vi.fn();
   const listeners = new Set<(message: ToViewer) => void>();
@@ -52,18 +48,17 @@ function shown(first: FrameMessage, { hold = null, clock = false, waiting = null
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  const render = (hold: Hold | null, send = (command: Command) => void sent.push(command)) =>
-    act(() =>
-      root.render(
-        <>
-          <Notices onlyFault={onlyFault} onWarning={onWarning} source={source} waiting={waiting} />
-          <PlayControls clock={clock} hold={hold} phone={false} send={send} source={source} />
-        </>,
-      ),
-    );
-  render(hold);
+  act(() =>
+    root.render(
+      <>
+        <Notices onlyFault={onlyFault} onWarning={onWarning} source={source} waiting={waiting} />
+        <PlayButton send={(command) => void sent.push(command)} source={source} />
+        {clock ? <Clock source={source} /> : null}
+      </>,
+    ),
+  );
   const next = (message: FrameMessage) => act(() => listeners.forEach((listener) => listener(message)));
-  return { at: (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`), sent, onWarning, next, hold: render };
+  return { at: (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`), sent, onWarning, next };
 }
 
 const burning = { count: 2, message: "led1.i averages 54 mA, over its 30 mA rating", ref: "@led1.i" } as const;
@@ -132,48 +127,10 @@ test("the clock shows only where the bar has one, to the hundredth while time ru
   expect(shown(frame({ t_ps: 1_234_567_000_000 })).at("time")?.textContent).toBe("t = 1.234567 s");
 });
 
-const pointer = (target: HTMLElement | null, type: string) => act(() => void target?.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1 })));
-
-test("Hold to press can hold every button, read from the board's far left, but never a board's reset or boot", () => {
+test("the list has every button, read from the board's far left, but never a board's reset or boot", () => {
   const scene = (...at: [string, number, number][]) =>
     ({ built: { instances: at.map(([path, x, y]) => ({ path, pressable: path !== "nano", matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, 0, 1] }) as unknown as BuiltInstance) } }) as unknown as SceneMessage;
   expect(holdsOf(scene(["nano", 0, 0], ["nano.sw_reset", 1, 1], ["board.sw_boot", 2, 2]))).toEqual([]);
   // Two rows, 20 mm apart, each a little uneven, and a keypad's keys after them in its own order.
   expect(holdsOf(scene(["pad.k1", 0, 90], ["pad.k2", 9, 90], ["near", 0, 0], ["right", 30, 21], ["left", 5, 20], ["nano.sw_reset", 1, 1]))).toEqual(["@left", "@right", "@near", "@pad.k1", "@pad.k2"]);
-});
-
-test("with more buttons it names the one it holds, and the arrows go round them", () => {
-  const choose = vi.fn();
-  const { at } = shown(frame({}), { hold: { ref: "@btn1", all: ["@btn1", "@btn2", "@btn3"], choose } });
-  expect(at("hold-to-press")?.getAttribute("aria-label")).toBe("Hold to press btn1");
-  act(() => at("hold-next")?.click());
-  act(() => at("hold-previous")?.click());
-  expect(choose.mock.calls).toEqual([["@btn2"], ["@btn3"]]);
-});
-
-test("while it is held it stays on its button, whatever is pressed on the board", () => {
-  const all: readonly Ref[] = ["@btn1", "@btn2"];
-  const choose = vi.fn();
-  const { at, sent, hold } = shown(frame({}), { hold: { ref: "@btn1", all, choose } });
-  pointer(at("hold-to-press"), "pointerdown");
-  hold({ ref: "@btn2", all, choose });
-  expect(at("hold-to-press")?.textContent).toBe("Hold to pressbtn1");
-  act(() => at("hold-next")?.click());
-  expect(choose).not.toHaveBeenCalled();
-  pointer(at("hold-to-press"), "pointerup");
-  expect(sent).toEqual([{ cmd: "press", ref: "@btn1" }, { cmd: "release", ref: "@btn1" }]);
-  expect(at("hold-to-press")?.textContent).toBe("Hold to pressbtn2");
-});
-
-test("a button that moves from under a still pointer stays held, and leaving it releases", () => {
-  const { at, sent } = shown(frame({}), { hold: one });
-  const send = (type: string, x: number, y: number) =>
-    act(() => void at("hold-to-press")?.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y })));
-  send("pointerdown", 40, 20);
-  // React hears `pointerout` for its `onPointerLeave`.
-  send("pointerout", 40, 20);
-  expect(sent).toEqual([{ cmd: "press", ref: "@btn1" }]);
-  send("pointermove", 44, 20);
-  send("pointerout", 90, 20);
-  expect(sent).toEqual([{ cmd: "press", ref: "@btn1" }, { cmd: "release", ref: "@btn1" }]);
 });

@@ -1,9 +1,0 @@
-{
-  "say": "Hold the hand above the lamp, then take it away",
-  "first": ["@hand", "@colour", "@mode"],
-  "things": {
-    "@hand": { "from": 5, "to": 40 },
-    "@tilt": { "name": "knock it over" },
-    "light": { "name": "daylight", "from": 1, "to": 2000 }
-  }
-}

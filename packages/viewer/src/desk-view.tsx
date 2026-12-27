@@ -1,41 +1,46 @@
-// What the bar holds beside Play: the chips that open cards, the way below the table, and More.
+// What the bar holds beside Play: the chips that open the inputs and the cards, and More.
 
 import { Ellipsis, House } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { BackgroundChoice } from "./background-choice";
 import type { CameraPad } from "./camera-rig";
 import { Badge } from "./cards";
-import { type CardId, CARDS, type Desk, type DeskAction, pressed } from "./desk";
+import { type CardId, CARDS, CHIPS, type Desk, type DeskAction, pressed, shows } from "./desk";
 import { menuPlace, type Size } from "./overlay";
 import { PANEL } from "./play-bar";
 
-/** The bar over the view's lower edge. What does not fit its width goes on a second row, so
- * nothing in it is ever cut or scrolled out of sight. `full` spans the view. */
-export function Bar({ full = false, tray, children }: { full?: boolean; tray?: string; children: ReactNode }) {
+/** The bar over the view's lower edge, one row at every width. `full` spans the view. */
+export function Bar({ full = false, children }: { full?: boolean; children: ReactNode }) {
   return (
-    <div className={`${PANEL} relative flex max-w-full flex-wrap items-center gap-1.5 rounded-orbe-bar p-1.5 ${full ? "w-full" : (tray ?? "w-fit")}`} data-testid="bar">
+    <div className={`${PANEL} relative flex max-w-full items-center gap-1 rounded-orbe-bar p-1.5 ${full ? "w-full" : "w-fit"}`} data-testid="bar">
       {children}
     </div>
   );
 }
 
-/** The line between two groups of the bar. */
-export const Rule = () => <span aria-hidden="true" className="h-6 w-px shrink-0 bg-orbe-line" />;
-
 const ICON = "size-[1.125rem]";
 const TOOL = "grid size-9 shrink-0 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-expanded:bg-orbe-field aria-expanded:text-orbe-fg";
 
-/** One chip per card in `cards`, pressed while its card shows open, with what arrived while it was
- * out of sight. `folds` are the cards the stage folds to their titles. */
+const CHIP = "relative flex min-h-9 shrink-0 items-center rounded-full px-3 text-sm font-semibold text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg aria-expanded:bg-orbe-field aria-expanded:text-orbe-fg max-[374px]:px-2.5 max-[340px]:px-1.5";
+
+/** Opens the list of inputs over the bar, and closes it. */
+export function InputsChip({ open, set, nodeRef }: { open: boolean; set: (open: boolean, keys: boolean) => void; nodeRef: Ref<HTMLButtonElement> }) {
+  return (
+    <button aria-expanded={open} className={CHIP} data-testid="chip-inputs" onClick={(event) => set(!open, event.detail === 0)} ref={nodeRef} type="button">
+      Inputs
+    </button>
+  );
+}
+
+/** One chip per card of {@link CHIPS}, pressed while its card shows open, with what arrived while it
+ * was out of sight. `folds` are the cards the stage folds to their titles. */
 export function ChipRow({
-  cards,
   desk,
   dispatch,
   phone,
   folds,
   unread,
 }: {
-  cards: readonly CardId[];
   desk: Desk;
   dispatch: (action: DeskAction) => void;
   phone: boolean;
@@ -43,20 +48,21 @@ export function ChipRow({
   unread: Readonly<Partial<Record<CardId, number>>>;
 }) {
   return (
-    <div aria-label="Panels" className={phone ? "contents" : "flex min-w-0 flex-wrap gap-0.5"} data-testid="chips" role="group">
-      {cards.map((card) => {
+    <div aria-label="Panels" className="contents" data-testid="chips" role="group">
+      {CHIPS.map((card) => {
         const on = pressed(desk, card, phone, folds);
         return (
           <button
             aria-pressed={on}
-            className="flex min-h-9 items-center rounded-full px-3 text-sm font-semibold text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg"
+            className={CHIP}
             data-testid={`chip-${card}`}
             key={card}
             onClick={() => dispatch({ type: "chip", card, phone, folds })}
             type="button"
           >
             {CARDS[card].title}
-            {on ? null : <Badge count={unread[card] ?? 0} warn={card === "warnings"} />}
+            {/* Over the corner, so the bar stays as it is while the count grows. */}
+            <span className="pointer-events-none absolute -top-2 right-0 translate-x-2/5">{on ? null : <Badge count={unread[card] ?? 0} />}</span>
           </button>
         );
       })}
@@ -78,7 +84,8 @@ export interface ViewProps {
   readonly setBelow: (on: boolean) => void;
 }
 
-/** Below the table for a build with a soldered side, and a button that frames the circuit. */
+/** What the bar holds where nothing runs: below the table for a build with a soldered side, and a
+ * button that frames the circuit. */
 export function ViewTools({ pad, passable, below, setBelow }: ViewProps) {
   return (
     <div aria-label="View" className="flex shrink-0 items-center gap-0.5 text-sm" data-testid="view-bar" role="group">
@@ -95,7 +102,7 @@ export function ViewTools({ pad, passable, below, setBelow }: ViewProps) {
 }
 
 /** One row of More: what it does, the key that does it too, and a dot while it is on. */
-function Row({ label, hint, on, act, testid }: { label: string; hint?: string | false; on?: boolean; act: () => void; testid?: string }) {
+function Row({ label, hint, count = 0, on, act, testid }: { label: string; hint?: string | false; /** What arrived unread. */ count?: number; on?: boolean; act: () => void; testid?: string }) {
   return (
     <button
       aria-pressed={on}
@@ -105,6 +112,7 @@ function Row({ label, hint, on, act, testid }: { label: string; hint?: string | 
       type="button"
     >
       <span className="flex-1">{label}</span>
+      <Badge count={count} warn={label === CARDS.warnings.title} />
       {on === true ? <span className="size-2 shrink-0 rounded-full bg-orbe-accent" /> : null}
       {hint ? <kbd className="grid min-h-6 min-w-6 place-items-center rounded-md bg-orbe-field px-1.5 font-orbe text-xs font-semibold text-orbe-muted">{hint}</kbd> : null}
     </button>
@@ -114,18 +122,22 @@ function Row({ label, hint, on, act, testid }: { label: string; hint?: string | 
 /** The controls the bar keeps out of the way. A choice, a press outside or Escape closes it. */
 export function MoreMenu({
   view,
-  tools,
   live,
+  phone = false,
+  cards = [],
+  unread = {},
   touch,
   probing,
   setProbing,
   size,
 }: {
   view: ViewProps;
-  /** The bar has no room for {@link ViewTools}, so its two are here. */
-  tools: boolean;
   /** A running session, which a probe and the cards need. */
   live: boolean;
+  phone?: boolean;
+  /** The cards that open from here. */
+  cards?: readonly CardId[];
+  unread?: Readonly<Partial<Record<CardId, number>>>;
   /** The last pointer was a finger, so no row names a key. */
   touch: boolean;
   probing: boolean;
@@ -177,8 +189,11 @@ export function MoreMenu({
           role="group"
           style={menuPlace(size)}
         >
-          {tools ? <Row act={then(() => pad.reframe())} hint={key("F")} label="Frame the circuit" /> : null}
-          {tools && passable ? <Row act={then(() => setBelow(!below))} hint={key("U")} label={below ? "Back above the table" : "Look from below"} testid="below" /> : null}
+          {cards.map((card) => (
+            <Row act={then(() => dispatch({ type: "chip", card, phone }))} count={unread[card]} key={card} label={CARDS[card].title} on={shows(desk, card, phone)} testid={`chip-${card}`} />
+          ))}
+          {live ? <Row act={then(() => pad.reframe())} hint={key("F")} label="Frame the circuit" /> : null}
+          {live && passable ? <Row act={then(() => setBelow(!below))} hint={key("U")} label={below ? "Back above the table" : "Look from below"} testid="below" /> : null}
           {live ? <Row act={then(() => setProbing(!probing))} hint={key("P")} label="Probe a pin" on={probing} testid="probe" /> : null}
           {printed ? <Row act={then(() => setSeeThrough(!seeThrough))} label="See through the case" on={seeThrough} testid="see-through" /> : null}
           {live ? <Row act={then(() => dispatch({ type: "sceneOnly", on: !desk.sceneOnly }))} hint={key("H")} label="Only the circuit" on={desk.sceneOnly} testid="scene-only" /> : null}

@@ -4,8 +4,8 @@ import { type Arc, caught, drawnAt, FLAT, feltGravity, Gyro, leanTurn, luxAt, MO
 
 /** A part lying flat: its own +Z is the bench's up, and its own +Y the back of the bench. */
 const PART = new Matrix4().makeBasis(new Vector3(1, 0, 0), new Vector3(0, 0, -1), new Vector3(0, 1, 0));
-const held = (side: number, front: number, turn = 0) =>
-  new Matrix4().makeRotationFromQuaternion(leanTurn({ side, front, turn })).multiply(PART);
+const held = (side: number, front: number) =>
+  new Matrix4().makeRotationFromQuaternion(leanTurn({ side, front })).multiply(PART);
 const round = (value: readonly number[]) => value.map((v) => Math.round(v * 100) / 100 + 0);
 
 describe("the lean", () => {
@@ -15,14 +15,10 @@ describe("the lean", () => {
     expect(round(feltGravity(held(0, 90)))).toEqual([0, 1, 0]);
     expect(round(feltGravity(held(30, 0)))).toEqual([-0.5, 0, 0.87]);
   });
-  it("feels the bench's down whichever way the build was turned first", () => {
-    expect(round(feltGravity(held(0, 0, 70)))).toEqual([0, 0, 1]);
-    expect(round(feltGravity(held(90, 0, 90)))).toEqual([0, 1, 0]);
-  });
   it("settles flat, straight and on edge, and goes no further", () => {
-    expect(caught(1, -2, 5)).toEqual({ ...FLAT, turn: 5 });
-    expect(caught(40, 1, 0)).toEqual({ side: 40, front: 0, turn: 0 });
-    expect(caught(0, -200, 0)).toEqual({ side: 0, front: -MOST, turn: 0 });
+    expect(caught(1, -2)).toEqual(FLAT);
+    expect(caught(40, 1)).toEqual({ side: 40, front: 0 });
+    expect(caught(0, -200)).toEqual({ side: 0, front: -MOST });
   });
 });
 
@@ -40,15 +36,15 @@ describe("the gyroscope", () => {
       if (speed.length() > 0) {
         summed.multiply(new Quaternion().setFromAxisAngle(speed.clone().normalize(), (speed.length() * ms) / 1000));
       }
-      rate = gyro.next(leanTurn({ side: Math.min(60, k * 2), front: Math.min(20, k), turn: 0 }), t);
+      rate = gyro.next(leanTurn({ side: Math.min(60, k * 2), front: Math.min(20, k) }), t);
     }
-    expect((summed.angleTo(leanTurn({ side: 60, front: 20, turn: 0 })) * 180) / Math.PI).toBeLessThan(0.2);
+    expect((summed.angleTo(leanTurn({ side: 60, front: 20 })) * 180) / Math.PI).toBeLessThan(0.2);
     expect(rate).toEqual([0, 0, 0]);
   });
   it("reads no turn while the circuit is paused", () => {
     const gyro = new Gyro();
     gyro.next(new Quaternion(), 100);
-    expect(gyro.next(leanTurn({ side: 50, front: 0, turn: 0 }), 100)).toEqual([0, 0, 0]);
+    expect(gyro.next(leanTurn({ side: 50, front: 0 }), 100)).toEqual([0, 0, 0]);
   });
 });
 

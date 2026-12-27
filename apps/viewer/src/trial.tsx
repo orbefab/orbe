@@ -1,5 +1,5 @@
 // The trial's own strip over each page: which version, project and place. Not part of the viewer.
-import { setBackground, setLook, setWays, useBackground, useWays, type Ways } from "@orbe/viewer";
+import { setBackground, setLook, useBackground } from "@orbe/viewer";
 import { type ReactNode, useEffect } from "react";
 import "./trial.css";
 
@@ -9,25 +9,22 @@ if (!params().has("look")) setLook({ id: "made" });
 // The site's window is dark on any page.
 if (!window.location.pathname.endsWith("viewer.html") && !params().has("background")) setBackground("bench");
 
-// The page around a frame passes its switches on, so the frame's circuit runs on.
-window.addEventListener("message", ({ data, origin }) => {
-  if (origin === window.location.origin && data?.trialWays !== undefined) setWays(data.trialWays as Partial<Ways>);
-});
-
 export const PLACES = [
   ["viewer.html", "orbe open"],
   ["block.html", "A Block's page"],
   ["host.html", "Somebody else's page"],
 ] as const;
 
-export const PROJECTS = [
-  ["lamp", "Desk lamp"],
-  ["lamp-perf", "Desk lamp, soldered"],
-  ["level", "Marble game"],
-  ["reach", "Distance bar"],
-] as const;
-export type ProjectId = (typeof PROJECTS)[number][0];
-export const projectNow = (): ProjectId => PROJECTS.find(([id]) => id === params().get("project"))?.[0] ?? "lamp";
+/** A build in this folder. try/registry.mjs and try/add-project.py write the list. */
+export interface Project {
+  readonly id: string;
+  readonly title: string;
+  readonly says: string;
+  /** It has building steps. */
+  readonly guide: boolean;
+}
+export const PROJECTS = (await fetch("projects.json").then((response) => response.json())) as readonly Project[];
+export const projectNow = (): Project => PROJECTS.find(({ id }) => id === params().get("project")) ?? (PROJECTS[0] as Project);
 
 /** Keeps `next` in the page's address, for a reload and for the way to the next page. */
 export function note(next: Readonly<Record<string, string | null>>): string {
@@ -41,42 +38,28 @@ export function note(next: Readonly<Record<string, string | null>>): string {
   return query;
 }
 
-export function Strip({ place, project, setProject, children }: { place: (typeof PLACES)[number][0]; project: ProjectId; setProject?: (project: ProjectId) => void; children?: ReactNode }) {
+export function Strip({ place, project, setProject, children }: { place: (typeof PLACES)[number][0]; project: Project; setProject?: (project: Project) => void; children?: ReactNode }) {
   const { theme } = useBackground();
-  const { level } = useWays();
   useEffect(() => {
     if (place === "viewer.html") document.documentElement.dataset.lookTheme = theme;
   }, [place, theme]);
   if (params().has("bare")) return null;
-  const change = (next: Partial<Ways>) => {
-    note(next as Record<string, string>);
-    setWays(next);
-    for (const frame of document.querySelectorAll("iframe")) frame.contentWindow?.postMessage({ trialWays: next }, window.location.origin);
-  };
   return (
     <div className="trial" data-testid="trial">
       <a href="index.html">Trial</a>
-      <span className="ab" role="group">
-        <button aria-pressed={level === "1"} data-testid="level-1" onClick={() => change({ level: "1" })} title="Every part stands for itself" type="button">
-          1 <i>By itself</i>
-        </button>
-        <button aria-pressed={level === "2"} data-testid="level-2" onClick={() => change({ level: "2" })} title="With a few lines from the agent" type="button">
-          2 <i>With words</i>
-        </button>
-      </span>
       <select
         aria-label="Project"
         data-testid="project-pick"
         onChange={(event) => {
           note({ project: event.target.value, moment: null });
           if (setProject === undefined) window.location.reload();
-          else setProject(event.target.value as ProjectId);
+          else setProject(projectNow());
         }}
-        value={project}
+        value={project.id}
       >
-        {PROJECTS.map(([id, name]) => (
+        {PROJECTS.map(({ id, title }) => (
           <option key={id} value={id}>
-            {name}
+            {title}
           </option>
         ))}
       </select>

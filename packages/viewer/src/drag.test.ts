@@ -86,7 +86,7 @@ test("a joystick's cap follows the drag on both axes at once and stops at its ro
   expect(Math.hypot((both[0] as number) - 0.5, (both[1] as number) - 0.5)).toBeCloseTo(0.5, 1);
   // The cap and the switch under it are one thing to touch, and hover says all it does.
   const controls = controlsOf(message, built);
-  expect(controls.map(({ ref, does, press }) => [ref, does, press])).toEqual([["@joy", "Tilt or press joy", "@joy.sw"]]);
+  expect(controls.map(({ ref, does, press }) => [ref, does, press])).toEqual([["@joy", "Tilt or press", "@joy.sw"]]);
   expect(controlAt(controls, stick.node)?.ref).toBe("@joy");
 });
 

@@ -1,7 +1,6 @@
 import { cn } from "@orbe/brand/classes";
 import { Ring } from "@orbe/brand/mark";
 import { buildTab, type Tab, type View, ViewTabs } from "@orbe/viewer/views";
-import { useWays } from "@orbe/viewer/way";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { SourceFile } from "../circuit";
 import { CopyButton } from "./copy-button";
@@ -19,17 +18,12 @@ export interface Shown {
 
 /** orbe's window: the live circuit, with its sketch, scene and test one tap away. The files are in
  * the page's HTML, and with no script they show under the picture. */
-export function CircuitStage({ sources, steps = false, tries = false, children }: { sources: readonly SourceFile[]; /** The Block has building steps. */ steps?: boolean; /** It has something a hand can work. */ tries?: boolean; children: (shown: Shown) => ReactNode }) {
-  const { views, opens } = useWays();
-  const together = views === "together";
-  const [asked, setView] = useState<View | "code">(tries ? opens : "look");
-  // One view for both has the tab of the first.
-  const view = together && asked === "try" ? "look" : asked;
+export function CircuitStage({ sources, steps = false, children }: { sources: readonly SourceFile[]; /** The Block has building steps. */ steps?: boolean; children: (shown: Shown) => ReactNode }) {
+  const [view, setView] = useState<View | "code">("look");
   // The row stands whole from the start. The live view then says how far the person is with the steps.
   const [tabs, setTabs] = useState<readonly Tab<View>[]>(() => [
-    { id: "look", label: together ? "Circuit" : "Look" },
+    { id: "look", label: "Circuit" },
     ...(steps ? [buildTab({ steps: "ready", step: 0, of: 0, done: false, open: false })] : []),
-    ...(tries && !together ? [{ id: "try", label: "Try" } as const] : []),
   ]);
   // A frame on another page sends a person here to build.
   useEffect(() => {

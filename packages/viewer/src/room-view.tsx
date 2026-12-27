@@ -1,4 +1,4 @@
-// The build in its hand, the things that go along a sensor's line and the light over the bench, drawn,
+// The build in its hand, the hands that go along a sensor's line and the light over the bench, drawn,
 // and the drags that move them.
 
 import { type ThreeEvent, useFrame } from "@react-three/fiber";
@@ -15,7 +15,7 @@ export function useRoom(room: Room): RoomState {
 export function leanWords({ side, front }: Lean): string {
   const say = (value: number, more: string, less: string) => (Math.abs(value) < 0.5 ? [] : [`${Math.round(Math.abs(value))}° ${value > 0 ? more : less}`]);
   const words = [...say(side, "right", "left"), ...say(front, "front", "back")];
-  return words.length === 0 ? "Flat" : words.join(", ");
+  return words.length === 0 ? "0°" : words.join(", ");
 }
 
 /** A drag that leans the build: the side it goes toward on the page goes down, so a marble rolls
@@ -33,7 +33,7 @@ export function leanBy(camera: Camera, from: Lean, x: number, y: number, view: {
   const perPx = MOST / Math.min(260, Math.max(150, Math.min(view.width, view.height) * 0.42));
   return (clientX, clientY) => {
     const [dx, dy] = [(clientX - x) * perPx, (clientY - y) * perPx];
-    return caught(from.side + right.x * dx + near.x * dy, from.front + right.z * dx + near.z * dy, from.turn);
+    return caught(from.side + right.x * dx + near.x * dy, from.front + right.z * dx + near.z * dy);
   };
 }
 
@@ -93,7 +93,7 @@ function Word({ text, at, strong }: { text: string; at: Vector3; strong: boolean
 const say = (mark: number) => (mark >= 100 ? `${mark / 100} m` : `${mark} cm`);
 
 /** The line straight out of a sensor's face, with a mark at each distance. It is faint until a hand
- * has the thing on it. */
+ * is on it. */
 function Line({ reach, mm, held, accent }: { reach: Reach; mm: number | null; held: boolean; accent: string }) {
   const { from, along, end } = reach;
   const turn = useMemo(() => new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), along), [along]);
@@ -190,7 +190,7 @@ function Sun({ arc, room, accent, held, grab, hovering }: { arc: Arc; room: Room
   );
 }
 
-/** What goes with the build: each distance sensor's line and the thing on it. */
+/** What goes with the build: each distance sensor's line and the hand on it. */
 export function Reaches({ room, accent, grab, hovering }: { room: Room; accent: string; grab: (event: ThreeEvent<PointerEvent>, reach: Reach) => void; hovering: (event: ThreeEvent<PointerEvent> | null, reach: Reach) => void }) {
   const { far, held } = useRoom(room);
   return room.reaches.map((reach) => (
@@ -212,7 +212,7 @@ function pageAt(camera: Camera, box: DOMRect, at: Vector3): Vector2 {
   return new Vector2(box.left + ((seen.x + 1) / 2) * box.width, box.top + ((1 - seen.y) / 2) * box.height);
 }
 
-/** How far from its line a thing lets go of it, in CSS px, and how near it catches it again. */
+/** How far from its line a hand lets go of it, in CSS px, and how near it catches it again. */
 const OFF_PX = 84;
 const ON_PX = 58;
 
@@ -231,9 +231,9 @@ function nearestOn(path: readonly Vector2[], tip: Vector2): { share: number; off
   return best;
 }
 
-/** A drag of the thing on a sensor's line. Where the pointer comes nearest to the line is where the
- * thing goes, so the way there and the speed do not matter. Pulled off the line it follows the
- * hand, and nothing is in front of the sensor. */
+/** A drag of the hand on a sensor's line. Where the pointer comes nearest to the line is where the
+ * hand goes, so the way there and the speed do not matter. Pulled off the line it follows the
+ * pointer, and nothing is in front of the sensor. */
 export function reachBy(camera: Camera, canvas: HTMLElement, build: Matrix4, reach: Reach, onLine: boolean, x: number, y: number): (clientX: number, clientY: number) => { along: number | null; loose: Vector3 | null } {
   const box = canvas.getBoundingClientRect();
   const { from, along, end, prop } = reach;

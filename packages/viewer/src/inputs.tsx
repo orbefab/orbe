@@ -1,342 +1,411 @@
-// The Inputs card: each world quantity and live param as a slider under a typed number between −
-// and + buttons, and each bool as a switch. A drag or a held button walks the value and sends one
-// `set` when it lifts. Enter, Tab or leaving the field sends the typed text to the session verbatim, as
-// `orbe set` reads it, so nothing snaps to a grid on the page. Escape drops it.
+// Everything a person can change in a circuit, in one list over the bar. Each input has one line with
+// its name, a slider and its value, under the name the picture gives it. Moving the thing itself on
+// the bench does the same.
 
 import { Slider, SliderControl, SliderIndicator, SliderThumb, SliderTrack } from "@ui-sdk/react/slider";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
-import { Minus, Plus } from "lucide-react";
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Chevron } from "./cards";
+import { Minus, MoveHorizontal, MoveVertical, Plus } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { knobRange, knobText, SET_MS } from "./dial";
+import type { StickBinding } from "./draw";
+import { Figures } from "./figures";
+import { HoldButton } from "./hold-button";
 import { useLatest, useRepeat } from "./hooks";
-import type { Command, Reply, SceneMessage } from "./protocol";
+import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage } from "./protocol";
+import { caught, LEAN, type Lean, leanAngle, LIGHT, MOST, type Reach, type Room } from "./room";
+import { leanWords, luxText, reachText, useRoom } from "./room-view";
 import type { SessionSource } from "./session";
-import {
-  type Control,
-  formatValue,
-  groupParamControls,
-  IDLE,
-  nearest,
-  nextThumb,
-  paramControl,
-  shownValue,
-  stepValue,
-  type Thumb,
-  type ThumbEvent,
-  worldControl,
-} from "./world";
+import { type Control, clean, formatValue, nearest, paramControl, paramKind, stepOf, worldControl } from "./world";
 
-type Send = (command: Command, reportRefusal?: boolean) => Promise<Reply | null>;
+type Send = (command: Command) => Promise<Reply | null>;
 
-/** How long the keys wait after the last press before they send, so a burst or a held arrow
- * sends one `set`. */
-const SETTLE_MS = 300;
-
-/** A control's shown value: the frame's, or the one the person moved to, sent or had accepted
- * until a frame shows it. */
-function useThumb(control: Control, frame: number, send: (command: Command) => Promise<boolean>) {
-  const [thumb, setThumb] = useState<Thumb>(IDLE);
-  // `began` is what the control showed when the person took the thumb.
-  const live = useRef({ thumb, frame, began: frame });
-  live.current.frame = frame;
-  const apply = useCallback(
-    (event: ThumbEvent) => {
-      const before = live.current.thumb;
-      const after = nextThumb(before, event);
-      if (after.kind === "moving" && before.kind !== "moving") live.current.began = shownValue(before, live.current.frame);
-      live.current.thumb = after;
-      setThumb(after);
-      if (after.kind === "sending" && after !== before) {
-        const value = after.value;
-        void send(control.command(value)).then((ok) => apply({ type: "replied", value, ok, frame: live.current.frame }));
-      }
-    },
-    [control, send],
-  );
-  useEffect(() => apply({ type: "frame" }), [apply, frame]);
-  return { thumb, live, apply };
+/** One param of a knob, or one of the two ways a stick tilts. */
+interface Way {
+  readonly param: LiveParam;
+  readonly channel: number;
+  /** Which way of a stick it is, such as `x`. */
+  readonly axis?: string;
+  /** Where a stick springs back to. */
+  readonly rest?: number;
 }
 
-/** The value an ok `set` reply accepted, when it says. */
-function acceptedValue(reply: Reply): number | null {
-  if (!reply.ok || typeof reply.data !== "object" || reply.data === null || !("value" in reply.data)) return null;
-  const value = (reply.data as { value?: unknown }).value;
-  if (typeof value === "number") return value;
-  if (typeof value === "boolean") return value ? 1 : 0;
-  return null;
-}
+type Kind =
+  | { readonly kind: "reach"; readonly reach: Reach }
+  | { readonly kind: "light" }
+  | { readonly kind: "knob"; readonly ways: readonly Way[] }
+  | { readonly kind: "value"; readonly control: Control; readonly world: boolean; readonly channel: number }
+  | { readonly kind: "button"; readonly keys: readonly Ref[] }
+  | { readonly kind: "lean" };
 
-/** Why the session refused typed text: its message and its hint line, as the CLI prints them. */
-interface Refusal {
-  readonly message: string;
-  readonly hint: string;
-}
+/** One thing a person can change, on a line of its own. */
+export type Input = Kind & { readonly ref: Ref; readonly name: string };
 
-/** Typed text, sent verbatim to the session's `set` once, on Enter or when the field loses focus,
- * and its refusal. Text left empty, or as the field shows the frame's value, sends nothing. */
-function useTyped(control: Control, frame: { readonly current: { readonly frame: number } }, apply: (event: ThumbEvent) => void, send: Send) {
-  const [typed, setTyped] = useState<string | null>(null);
-  const [why, setWhy] = useState<Refusal | null>(null);
-  const seq = useRef(0);
-  // The text already sent, so leaving the field after Enter, or after a refusal, sends nothing more.
-  const sent = useRef<string | null>(null);
-  const reset = useCallback(() => {
-    seq.current += 1;
-    sent.current = null;
-    setTyped(null);
-    setWhy(null);
-  }, []);
-  const change = useCallback((value: string) => {
-    seq.current += 1;
-    sent.current = null;
-    setTyped(value);
-    setWhy(null);
-  }, []);
-  const submit = useCallback(
-    (shown: string) => {
-      if (typed === null || typed.trim() === "" || typed.trim() === shown) {
-        reset();
-        return;
-      }
-      if (sent.current === typed) return;
-      sent.current = typed;
-      const id = ++seq.current;
-      setWhy(null);
-      void send(control.commandText(typed), false).then((reply) => {
-        if (reply === null || seq.current !== id) return;
-        if (!reply.ok) {
-          setWhy({ message: reply.error.message, hint: reply.error.hint });
-          return;
-        }
-        sent.current = null;
-        setTyped(null);
-        const accepted = acceptedValue(reply);
-        if (accepted !== null) apply({ type: "land", value: accepted, frame: frame.current.frame });
-      });
-    },
-    [apply, control, frame, reset, send, typed],
-  );
-  return { typed, why, reset, change, submit };
-}
+const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1).replaceAll("_", " ");
+const holder = (ref: Ref) => (ref.includes(".") ? (ref.slice(0, ref.lastIndexOf(".")) as Ref) : ref);
 
-const BIG =
-  "grid size-10 shrink-0 touch-none select-none place-items-center rounded-full enabled:hover:bg-orbe-lift enabled:active:bg-orbe-accent enabled:active:text-black disabled:opacity-35";
-
-function InputRow({ control, frame, off, send, caption }: { control: Control; frame: number; off: boolean; send: Send; caption?: string }) {
-  const set = useCallback((command: Command) => send(command).then((reply) => reply?.ok === true), [send]);
-  const { thumb, live, apply } = useThumb(control, frame, set);
-  const { typed, why, reset, change, submit } = useTyped(control, live, apply, send);
-  const shown = shownValue(thumb, frame);
-  // Enter and leaving the field, by Tab or a click elsewhere, send what was typed alike.
-  const commit = () => submit(formatValue(shown));
-  const { id, label, unit } = control;
-  // A slider's buttons walk its stops, a stepper's its step.
-  const nextOf = (from: number, direction: -1 | 1): number | undefined => {
-    if (control.kind !== "slider") return stepValue(control, from, direction);
-    return control.stops[nearest(control.stops, from) + direction];
-  };
-  const walk = (direction: -1 | 1) => () => {
-    const next = nextOf(shownValue(live.current.thumb, live.current.frame), direction);
-    if (next === undefined) return;
-    reset();
-    apply({ type: "move", value: next });
-  };
-  const settle = () => apply({ type: "settle", frame: live.current.frame });
-  const less = useRepeat(walk(-1), settle, 90);
-  const more = useRepeat(walk(1), settle, 90);
-  // Keys walk the value as the buttons do, and a burst of them, or a held key, sends one `set`
-  // once they stop for SETTLE_MS.
-  const keyTimer = useRef(0);
-  useEffect(() => () => window.clearTimeout(keyTimer.current), []);
-  const key = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    const from = shownValue(live.current.thumb, live.current.frame);
-    let to: number | undefined;
-    // Up to `count` steps, stopping at the end of the range.
-    const steps = (count: number, direction: -1 | 1) => {
-      let at = from;
-      for (let k = 0; k < count; k += 1) {
-        const next = nextOf(at, direction);
-        if (next === undefined) break;
-        at = next;
-      }
-      return at;
-    };
-    if (event.key === "ArrowUp") to = steps(1, 1);
-    else if (event.key === "ArrowDown") to = steps(1, -1);
-    else if (event.key === "PageUp") to = steps(10, 1);
-    else if (event.key === "PageDown") to = steps(10, -1);
-    else if (event.key === "Home" && control.kind === "slider") to = control.stops[0];
-    else if (event.key === "End" && control.kind === "slider") to = control.stops.at(-1);
-    else return;
-    event.preventDefault();
-    if (to === undefined || to === from) return;
-    reset();
-    apply({ type: "move", value: to });
-    window.clearTimeout(keyTimer.current);
-    keyTimer.current = window.setTimeout(settle, SETTLE_MS);
-  };
-  const name = caption ?? label;
-  const named = unit === "" ? label : `${label} in ${unit}`;
-  if (control.kind === "toggle") {
-    const on = shown !== 0;
-    return (
-      <div className="flex items-center gap-2 py-1">
-        <span className="min-w-0 flex-1 break-words text-sm font-semibold">{name}</span>
-        <span className="sr-only" data-frame={String(frame)} data-testid={`${id}-value`}>
-          {on ? "true" : "false"}
-        </span>
-        <Switch
-          aria-label={label}
-          checked={on}
-          className="flex h-8 w-13 shrink-0 cursor-pointer items-center rounded-full bg-orbe-lift p-0.75 transition-colors motion-reduce:transition-none data-[checked]:bg-orbe-accent data-[disabled]:opacity-40"
-          data-testid={id}
-          disabled={off}
-          onCheckedChange={(next) => apply({ type: "send", value: next ? 1 : 0, frame: live.current.frame })}
-        >
-          <SwitchThumb className="block size-6.5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none data-[checked]:translate-x-5" />
-        </Switch>
-      </div>
-    );
+/** All there is to change in `scene`, in the order the list has it. An input is called after what it
+ * is, and two of the same have their names in the scene. */
+export function inputsOf(scene: SceneMessage, room: Pick<Room, "reaches" | "arc" | "tilts">, sticks: readonly StickBinding[], holds: readonly Ref[]): readonly Input[] {
+  const found: Input[] = room.reaches.map((reach) => ({ kind: "reach", ref: reach.ref, name: "Distance", reach }));
+  const taken = new Set<Ref>(room.reaches.map(({ param }) => param.ref));
+  for (const { ref } of room.tilts) for (const axis of ["x", "y", "z"]) taken.add(`${ref}.accel_${axis}`).add(`${ref}.gyro_${axis}`);
+  for (const [channel, quantity] of (scene.world ?? []).entries()) {
+    const control = worldControl(quantity);
+    found.push(quantity.name === "light" ? { kind: "light", ref: LIGHT, name: "Light" } : { kind: "value", ref: `@${control.id}`, name: capital(quantity.name), control, world: true, channel });
   }
+  for (const { name, tilts, spring } of sticks) {
+    found.push({ kind: "knob", ref: `@${name}`, name: "Stick", ways: tilts.map(({ param, channel, middle }) => ({ param, channel, axis: holder(param.ref).split(".").at(-1), ...(spring ? { rest: middle } : {}) })) });
+    for (const { param } of tilts) taken.add(param.ref);
+  }
+  for (const [channel, param] of (scene.params ?? []).entries()) {
+    if (taken.has(param.ref)) continue;
+    const ref = holder(param.ref);
+    const control = paramControl(param);
+    if (knobRange(param) !== null || control.name === "detents") found.push({ kind: "knob", ref, name: "Knob", ways: [{ param, channel }] });
+    else found.push({ kind: "value", ref: param.ref, name: capital(control.name), control, world: false, channel });
+  }
+  // The keys of one part, such as a keypad, share a line.
+  const keysOf = new Map<Ref, Ref[]>();
+  for (const key of holds) keysOf.set(holder(key), [...(keysOf.get(holder(key)) ?? []), key]);
+  for (const [owner, keys] of keysOf) found.push({ kind: "button", ref: owner, name: keys.length > 1 ? "Keys" : "Button", keys });
+  if (room.tilts.length > 0) found.push({ kind: "lean", ref: LEAN, name: "Lean" });
+  const order: readonly Kind["kind"][] = ["reach", "light", "value", "knob", "button", "lean"];
+  const same = (name: string) => found.filter((each) => each.name === name).length > 1;
+  // A part with two things to set, such as warmth and damp, says which one as well.
+  const several = (ref: Ref) => found.filter((each) => each.kind === "value" && holder(each.ref) === ref).length > 1;
+  const own = (each: Input) => {
+    const part = each.kind === "value" ? holder(each.ref) : each.ref;
+    return `${part.slice(1)}${each.kind === "value" && several(part) ? ` ${each.name.toLowerCase()}` : ""}`;
+  };
+  return found
+    .map((each) => (same(each.name) ? { ...each, name: own(each) } : each))
+    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+}
+
+/** What the key `ref` says on itself: its name without what all of them share. */
+function keyText(ref: Ref, keys: readonly Ref[]): string {
+  const names = keys.map((key) => key.slice(key.lastIndexOf(".") + 1));
+  const shared = names.every((name) => name.length > 1 && name[0] === names[0]?.[0]) ? 1 : 0;
+  const own = ref.slice(ref.lastIndexOf(".") + 1 + shared);
+  return { star: "*", hash: "#" }[own] ?? (own.length === 1 ? own.toUpperCase() : own);
+}
+
+/** The name of the input `ref` belongs to, as the list has it, or null for no input. */
+export function calledIn(inputs: readonly Input[], ref: Ref): string | null {
+  const button = inputs.find((each) => each.kind === "button" && each.keys.includes(ref));
+  if (button?.kind === "button") return button.keys.length > 1 ? `${button.name} ${keyText(ref, button.keys)}` : button.name;
+  const own = inputs.find((each) => each.ref === ref && each.kind !== "button");
+  return own?.name ?? (ref.includes(".") ? calledIn(inputs, holder(ref)) : null);
+}
+
+/** What a slider asks for, sent as it moves: the newest value, one `set` at a time. It shows that
+ * value until the session's frames do. */
+function useLive(shown: number, put: (value: number) => Promise<unknown>): readonly [number, (value: number) => void] {
+  const [wanted, setWanted] = useState<number | null>(null);
+  const work = useRef<{ next: number | null; busy: boolean; timer: number }>({ next: null, busy: false, timer: 0 });
+  const latest = useRef(put);
+  latest.current = put;
+  useEffect(() => () => window.clearTimeout(work.current.timer), []);
+  const want = async (value: number) => {
+    const { current } = work;
+    window.clearTimeout(current.timer);
+    setWanted(value);
+    current.next = value;
+    if (current.busy) return;
+    current.busy = true;
+    while (current.next !== null) {
+      const { next } = current;
+      current.next = null;
+      await Promise.all([latest.current(next), new Promise((done) => window.setTimeout(done, SET_MS))]);
+    }
+    current.busy = false;
+    current.timer = window.setTimeout(() => setWanted(null), 200);
+  };
+  return [wanted ?? shown, (value) => void want(value)];
+}
+
+/** Farther than any distance: no hand is in front of the sensor. */
+const NOTHING = 1e6;
+/** Closer steps where a hand's width matters, as the marks on the sensor's line have it, in mm. */
+const reachStops = ({ near, far }: Reach): readonly number[] => {
+  const all: number[] = [];
+  for (let mm = near; mm <= far; mm += mm < 200 ? 10 : mm < 500 ? 20 : mm < 1000 ? 50 : 200) all.push(mm);
+  return [...all, NOTHING];
+};
+const lightStops = ({ min = 0, max = 1e5 }: Partial<Control>, start: number): readonly number[] => {
+  const all = [min, start, max];
+  for (let decade = 1; decade <= max; decade *= 10) for (const digit of [1, 1.5, 2, 3, 4, 5, 6, 8]) all.push(digit * decade);
+  return [...new Set(all.filter((lux) => lux >= min && lux <= max && Number.isInteger(lux)))].sort((a, b) => a - b);
+};
+const LEANS = Array.from({ length: MOST + 1 }, (_, k) => 2 * k - MOST);
+
+/** One slider and its value. `hold` says when a hand takes it and lets go. */
+function Slide({ label, stops, value, text, put, hold, way }: {
+  label: string;
+  stops: readonly number[];
+  value: number;
+  text: (value: number) => string;
+  /** `dragged` is false for a key, which moves one step. */
+  put: (value: number, dragged: boolean) => void;
+  hold: (held: boolean) => void;
+  /** One of the two ways a thing leans. It goes to both sides of a middle, so nothing fills up. */
+  way?: "side" | "front" | undefined;
+}) {
+  const held = useRef<(() => void) | null>(null);
+  useEffect(() => () => held.current?.(), []);
+  const take = (id: number) => {
+    if (held.current !== null) return;
+    const end = (event?: Event) => {
+      if (event instanceof PointerEvent && event.pointerId !== id) return;
+      for (const kind of ["pointerup", "pointercancel", "blur"]) window.removeEventListener(kind, end);
+      held.current = null;
+      hold(false);
+    };
+    for (const kind of ["pointerup", "pointercancel", "blur"]) window.addEventListener(kind, end);
+    held.current = end;
+    hold(true);
+  };
+  const says = text(value);
+  // The value keeps the width of its longest, so the slider never moves under the finger.
+  const widest = [says, ...[0, 1, -2, -1].map((k) => text(stops.at(k) as number))].reduce((most, each) => (each.length > most.length ? each : most));
   return (
-    <div className="flex flex-col gap-1.5" data-testid={id}>
-      <div className="flex flex-col gap-1.5 @xs:flex-row @xs:items-center @xs:justify-between">
-        <label className="min-w-0 break-words text-sm font-semibold" htmlFor={`${id}-value`}>
-          {name}
-          {unit === "" ? "" : ` (${unit})`}
-        </label>
-        <div className={`flex w-full shrink-0 items-center @xs:w-40 rounded-full bg-orbe-field ring-inset focus-within:ring-2 ${why === null ? "focus-within:ring-orbe-accent" : "ring-2 ring-orbe-bad"}`}>
-          <button aria-label={`Less ${label}`} className={BIG} data-testid={`${id}-dec`} disabled={off || nextOf(shown, -1) === undefined} type="button" {...less}>
-            <Minus aria-hidden="true" className="size-4" />
-          </button>
-          <input
-            aria-label={named}
-            className="h-10 min-w-0 flex-1 bg-transparent px-2 text-center text-base font-semibold text-orbe-fg outline-none"
-            data-frame={String(frame)}
-            data-testid={`${id}-value`}
-            disabled={off}
-            id={`${id}-value`}
-            inputMode="decimal"
-            onBlur={commit}
-            onChange={(event) => change(event.currentTarget.value)}
-            onFocus={(event) => event.currentTarget.select()}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") reset();
-              else if (event.key === "Enter") commit();
-              else key(event);
-            }}
-            value={typed ?? formatValue(shown)}
-          />
-          <button aria-label={`More ${label}`} className={BIG} data-testid={`${id}-inc`} disabled={off || nextOf(shown, 1) === undefined} type="button" {...more}>
-            <Plus aria-hidden="true" className="size-4" />
-          </button>
-        </div>
-      </div>
-      {control.kind === "slider" ? (
-        <Slider
-          disabled={off}
-          format={() => (unit === "" ? formatValue(shown) : `${formatValue(shown)} ${unit}`)}
-          max={control.stops.length - 1}
-          min={0}
-          onValueChange={(at) => {
-            const value = control.stops[at];
-            if (value === undefined) return;
-            reset();
-            // A drag that ends where it began commits nothing, so the value it began at comes back.
-            const { thumb: held, began, frame: latest } = live.current;
-            if (held.kind === "moving" && at === nearest(control.stops, began)) apply({ type: "back", value: began, frame: latest });
-            else apply({ type: "move", value });
-          }}
-          onValueCommit={settle}
-          thumbAlignment="edge"
-          value={nearest(control.stops, shown)}
+    <>
+      <span className="flex items-center gap-2.5">
+        {way === undefined ? null : way === "side" ? <MoveHorizontal aria-hidden="true" className={WAY} /> : <MoveVertical aria-hidden="true" className={WAY} />}
+        <Slider className="min-w-0 flex-1" format={() => says} max={stops.length - 1} min={0} onValueChange={(at, { reason }) => put(stops[at as number] as number, reason !== "step-key")} thumbAlignment="edge" value={nearest(stops, value)}>
+        <SliderControl className="flex h-9 w-full cursor-pointer touch-none items-center pointer-coarse:h-11" onPointerDown={(event) => event.button === 0 && take(event.pointerId)}>
+          <SliderTrack className="relative h-1.5 w-full rounded-full bg-orbe-line">
+            {way !== undefined ? <span className="absolute left-1/2 h-full w-0.5 -translate-x-1/2 bg-orbe-muted" /> : <SliderIndicator className="absolute h-full rounded-full bg-orbe-accent" />}
+            <SliderThumb aria-label={label} className="block size-5 rounded-full border-[5px] border-orbe-accent bg-white shadow-md has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-orbe-fg pointer-coarse:size-6" />
+          </SliderTrack>
+        </SliderControl>
+      </Slider>
+      </span>
+      <Value widest={widest}>{says}</Value>
+    </>
+  );
+}
+
+const WAY = "size-4 shrink-0 text-orbe-muted";
+
+/** A number stays with its unit. Words may take two lines, which leaves the slider more room. */
+const glued = (text: string) => (/\d/.test(text) ? text.replaceAll(" ", "\u00a0") : text);
+
+function Value({ children, widest = "" }: { children: string; widest?: string }) {
+  return (
+    <span className="w-min justify-self-end text-right font-medium text-orbe-muted">
+      <span aria-hidden="true" className="block h-0 overflow-hidden">
+        {glued(widest)}
+      </span>
+      <Figures>{glued(children)}</Figures>
+    </span>
+  );
+}
+
+interface Works {
+  readonly room: Room;
+  readonly send: Send;
+  readonly frame: FrameMessage | null;
+  readonly hold: (held: boolean) => void;
+}
+
+function ReachLine({ input: { name, ref, reach }, room, hold }: Works & { input: Extract<Input, { kind: "reach" }> }) {
+  const mm = useRoom(room).far[ref] ?? NOTHING;
+  const far = (value: number) => (value === NOTHING ? null : value);
+  return (
+    <Slide
+      hold={(held) => {
+        room.carry(held ? ref : null);
+        hold(held);
+      }}
+      label={name}
+      put={(value) => room.setFar(reach, far(value))}
+      stops={reachStops(reach)}
+      text={(value) => reachText(far(value))}
+      value={mm}
+    />
+  );
+}
+
+function LightLine({ name, room, hold }: Works & { name: string }) {
+  const lux = useRoom(room).light ?? 0;
+  const { arc } = room;
+  const [start] = useState(lux);
+  return (
+    <Slide
+      hold={(held) => {
+        room.carry(held ? LIGHT : null);
+        hold(held);
+      }}
+      label={name}
+      put={(value) => room.setLight(value)}
+      stops={lightStops({ min: arc?.from, max: arc?.to }, start)}
+      text={luxText}
+      value={lux}
+    />
+  );
+}
+
+/** Leaning goes two ways, so its line has a slider for each. */
+function LeanLines({ name, room, hold }: Works & { name: string }) {
+  const { lean } = useRoom(room);
+  const put = (part: Partial<Lean>, dragged: boolean) => {
+    const next = { ...lean, ...part };
+    // The build goes no farther than on edge, whichever way that is.
+    const over = Math.max(1, leanAngle(next) / MOST);
+    const [side, front] = [next.side / over, next.front / over];
+    room.lean(dragged ? caught(side, front) : { side, front });
+  };
+  const held = (on: boolean) => {
+    if (on) room.take();
+    else room.drop();
+    hold(on);
+  };
+  return (
+    <>
+      <Slide hold={held} label={`${name} to the side`} put={(side, dragged) => put({ side }, dragged)} stops={LEANS} text={(side) => leanWords({ side, front: 0 })} value={lean.side} way="side" />
+      <Slide hold={held} label={`${name} to the front`} put={(front, dragged) => put({ front }, dragged)} stops={LEANS} text={(front) => leanWords({ side: 0, front })} value={lean.front} way="front" />
+    </>
+  );
+}
+
+const ROUND = "grid h-9 min-w-11 place-items-center rounded-full px-4 font-semibold hover:brightness-110 pointer-coarse:h-10";
+
+function KnobLine({ way: { param, channel, axis, rest }, name, frame, send, hold }: Works & { way: Way; name: string }) {
+  const [value, want] = useLive(frame?.params?.[channel] ?? param.start, (value) => send({ cmd: "set", ref: param.ref, value, ...(rest === undefined || value === rest ? {} : { rest }) }));
+  const text = (at: number) => knobText(param, at);
+  const label = axis === undefined ? name : `${name} ${axis}`;
+  // A knob that turns on and on has no slider to fill.
+  if (knobRange(param) === null) return <Steps label={label} put={want} step={stepOf(param)} text={text(value)} value={value} />;
+  return (
+    <Slide
+      hold={(held) => {
+        if (!held && rest !== undefined) want(rest);
+        hold(held);
+      }}
+      label={label}
+      put={want}
+      stops={paramControl(param).stops}
+      text={text}
+      value={value}
+      way={rest === undefined ? undefined : axis === "x" ? "side" : "front"}
+    />
+  );
+}
+
+function Steps({ label, value, step, text, put }: { label: string; value: number; step: number; text: string; put: (value: number) => void }) {
+  const back = useRepeat(() => put(clean(value - step)));
+  const on = useRepeat(() => put(clean(value + step)));
+  return (
+    <>
+      <span className="flex min-h-11 items-center gap-2">
+        <button aria-label={`${label}, one step back`} className={`${ROUND} touch-none bg-orbe-lift`} type="button" {...back}>
+          <Minus aria-hidden="true" className="size-4" />
+        </button>
+        <button aria-label={`${label}, one step on`} className={`${ROUND} touch-none bg-orbe-lift`} type="button" {...on}>
+          <Plus aria-hidden="true" className="size-4" />
+        </button>
+      </span>
+      <Value widest="-000">{text}</Value>
+    </>
+  );
+}
+
+/** What has no place on the bench, such as the air's temperature. */
+function ValueLine({ input: { control, name, world, channel }, frame, send, hold }: Works & { input: Extract<Input, { kind: "value" }> }) {
+  const [value, want] = useLive((world ? frame?.world : frame?.params)?.[channel] ?? control.start, (next) => send(control.command(next)));
+  const text = (at: number) => {
+    const { unit } = control;
+    if (control.kind === "toggle") return at === 0 ? "off" : "on";
+    return unit === "Pa" ? `${Math.round(at / 100)} hPa` : `${formatValue(at)}${unit === "" ? "" : ` ${{ degC: "°C", "%RH": "%" }[unit] ?? unit}`}`;
+  };
+  if (control.kind === "slider") return <Slide hold={hold} label={name} put={want} stops={control.stops} text={text} value={value} />;
+  if (control.kind === "stepper") return <Steps label={name} put={want} step={control.step ?? 1} text={text(value)} value={value} />;
+  return (
+    <>
+      <span className="flex min-h-11 items-center">
+        <Switch aria-label={name} checked={value !== 0} className="flex h-8 w-13 shrink-0 cursor-pointer items-center rounded-full bg-orbe-lift p-0.75 data-[checked]:bg-orbe-accent" onCheckedChange={(on) => want(on ? 1 : 0)}>
+          <SwitchThumb className="block size-6.5 rounded-full bg-white shadow-sm data-[checked]:translate-x-5" />
+        </Switch>
+      </span>
+      <Value widest="off">{text(value)}</Value>
+    </>
+  );
+}
+
+/** Buttons to hold, each by its own finger. One that is down shows it, whoever pressed it. */
+const isDown = (frame: FrameMessage | null, switches: readonly Ref[], key: Ref) => frame?.switches[switches.indexOf(key)] === 1;
+
+function ButtonLine({ input: { name, keys }, frame, send, switches }: Works & { input: Extract<Input, { kind: "button" }>; switches: readonly Ref[] }) {
+  return (
+    <span className={`col-span-2 min-h-11 items-center gap-1.5 py-0.5 ${keys.length > 6 ? "grid grid-cols-4" : "flex flex-wrap"}`}>
+      {keys.map((ref) => (
+        <HoldButton
+          className={`${ROUND} ${isDown(frame, switches, ref) ? "bg-orbe-accent text-black" : "bg-orbe-lift"}`}
+          key={ref}
+          label={`Press ${keys.length > 1 ? `${name} ${keyText(ref, keys)}` : name}`}
+          scope={ref}
+          target={{ press: () => void send({ cmd: "press", ref }), release: () => void send({ cmd: "release", ref }) }}
         >
-          <SliderControl className="flex h-7 cursor-pointer touch-none items-center data-[disabled]:opacity-40">
-            <SliderTrack className="relative h-1.5 w-full rounded-full bg-orbe-lift">
-              <SliderIndicator className="absolute h-full rounded-full bg-orbe-accent" />
-              <SliderThumb
-                aria-label={named}
-                className="block size-5 rounded-full border-[5px] border-orbe-accent bg-white shadow-md has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-orbe-fg"
-                data-testid={`${id}-slider`}
-              />
-            </SliderTrack>
-          </SliderControl>
-        </Slider>
-      ) : null}
-      {why === null ? null : (
-        <div className="px-1 text-xs leading-snug">
-          <div className="text-orbe-bad" data-testid={`${id}-error`}>
-            {why.message}
-          </div>
-          {why.hint === "" ? null : (
-            <div className="text-orbe-muted" data-testid={`${id}-hint`}>
-              hint: {why.hint}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** A part with more than two inputs, such as a 6-axis IMU, folded to its name until opened. */
-function InputGroup({ part, children }: { part: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const slug = part.replaceAll(".", "-");
-  return (
-    <div className="flex flex-col gap-2" data-testid={`param-group-${slug}`}>
-      <button
-        aria-expanded={open}
-        className="flex min-h-9 items-center gap-1.5 text-left text-sm font-semibold"
-        data-testid={`param-group-${slug}-toggle`}
-        onClick={() => setOpen((was) => !was)}
-        type="button"
-      >
-        <span>{part}</span>
-        <Chevron open={open} />
-      </button>
-      {open ? <div className="flex flex-col gap-3 border-l-2 border-orbe-line pl-3">{children}</div> : null}
-    </div>
-  );
-}
-
-/** Every world quantity, then each part's live params, off once the session stopped or faulted,
- * since the session then refuses every `set`. */
-export function InputsBody({ scene, source, send }: { scene: SceneMessage; source: SessionSource; send: Send }) {
-  const frame = useLatest(source);
-  const world = useMemo(() => (scene.world ?? []).map(worldControl), [scene]);
-  const params = useMemo(() => (scene.params ?? []).map(paramControl), [scene]);
-  const groups = useMemo(() => groupParamControls(params), [params]);
-  const off = frame?.state === "stopped" || frame?.state === "faulted";
-  return (
-    <div className="@container flex flex-col gap-4 px-3.5 pb-3.5" data-testid="inputs">
-      {world.map((control, k) => (
-        <InputRow control={control} frame={frame?.world?.[k] ?? control.start} key={control.id} off={off} send={send} />
+          {keys.length > 1 ? keyText(ref, keys) : "Press"}
+        </HoldButton>
       ))}
-      {groups.map((group) => {
-        const rows = group.items.map(({ control, index }) => (
-          <InputRow
-            caption={group.collapsible ? control.name : undefined}
-            control={control}
-            frame={frame?.params?.[index] ?? control.start}
-            key={control.id}
-            off={off}
-            send={send}
-          />
-        ));
-        return group.collapsible ? (
-          <InputGroup key={group.part} part={group.part}>
-            {rows}
-          </InputGroup>
-        ) : (
-          rows
-        );
-      })}
-      {off ? (
-        <p className="m-0 text-sm text-orbe-muted" data-testid="inputs-off">
-          {`The session ${frame?.state}, so every input stays where it is.`}
-        </p>
-      ) : null}
+    </span>
+  );
+}
+
+/** The list. On a phone the other lines fade while a slider moves, so the build shows behind them. */
+export function Inputs({ inputs, room, source, send, switches, fades, onEscape }: { inputs: readonly Input[]; room: Room; source: SessionSource; send: Send; switches: readonly Ref[]; fades: boolean; onEscape: () => void }) {
+  const frame = useLatest(source);
+  const [moving, setMoving] = useState<readonly Ref[]>([]);
+  const faded = fades && moving.length > 0;
+  /** What a finger has stays, a button held beside the slider too. */
+  const stays = (input: Input) => moving.includes(input.ref) || (input.kind === "button" && input.keys.some((key) => isDown(frame, switches, key)));
+  const line = (input: Input): ReactNode => {
+    const works: Works = { room, send, frame, hold: (held) => setMoving((now) => (held ? [...now, input.ref] : now.filter((ref) => ref !== input.ref))) };
+    switch (input.kind) {
+      case "reach":
+        return <ReachLine input={input} {...works} />;
+      case "light":
+        return <LightLine name={input.name} {...works} />;
+      case "lean":
+        return <LeanLines name={input.name} {...works} />;
+      case "knob":
+        return input.ways.map((way) => <KnobLine key={way.param.ref} name={input.name} way={way} {...works} />);
+      case "value":
+        return <ValueLine input={input} {...works} />;
+      case "button":
+        return <ButtonLine input={input} switches={switches} {...works} />;
+    }
+  };
+  return (
+    <div
+      aria-label="Inputs"
+      className={`pointer-events-auto grid max-h-full w-full grid-cols-[fit-content(7.5rem)_minmax(4.5rem,1fr)_max-content] gap-x-3.5 overflow-y-auto overscroll-contain rounded-orbe-bar py-1.5 font-orbe text-[0.9375rem] leading-tight text-orbe-fg transition-colors duration-150 ${faded ? "" : "bg-orbe-panel shadow-orbe"}`}
+      data-faded={faded}
+      data-testid="inputs"
+      // The slider takes a first finger only, and here each finger has its own thing to move.
+      onPointerDownCapture={({ nativeEvent }) => void Object.defineProperty(nativeEvent, "isPrimary", { value: true })}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onEscape();
+      }}
+      role="group"
+    >
+      {inputs.map((input) => (
+        <div
+          className={`col-span-3 grid grid-cols-subgrid items-center px-3.5 transition-opacity duration-150 ${!faded ? "" : stays(input) ? "rounded-orbe-bar bg-orbe-panel shadow-orbe" : "opacity-0"}`}
+          data-kind={input.kind}
+          data-testid="input"
+          key={`${input.kind} ${input.ref}`}
+        >
+          <span className="min-w-0 py-1 wrap-anywhere font-semibold" style={input.kind === "lean" || (input.kind === "knob" && input.ways.length > 1) ? { gridRow: "span 2" } : undefined} title={input.name}>
+            {input.name}
+          </span>
+          {line(input)}
+        </div>
+      ))}
     </div>
   );
 }

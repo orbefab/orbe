@@ -71,8 +71,6 @@ export interface Control {
   readonly below?: number;
   /** The command that sets `value` from a slider, stepper or toggle. */
   readonly command: (value: number) => Command;
-  /** The command that sends typed text verbatim for the session's `set` to parse. */
-  readonly commandText: (text: string) => Command;
 }
 
 export function worldControl(quantity: WorldQuantity): Control {
@@ -88,7 +86,6 @@ export function worldControl(quantity: WorldQuantity): Control {
     min: quantity.min,
     max: quantity.max,
     command: (value) => ({ cmd: "set", quantity: quantity.name, value }),
-    commandText: (text) => ({ cmd: "set", quantity: quantity.name, value: text }),
   };
 }
 
@@ -173,92 +170,5 @@ export function paramControl(param: LiveParam): Control {
     above: param.above,
     below: param.below,
     command: (value) => ({ cmd: "set", ref: param.ref, value: param.bool ? value !== 0 : value }),
-    commandText: (text) => ({ cmd: "set", ref: param.ref, value: text }),
   };
 }
-
-/** The next value when stepping a stepper control by one `direction` (`-1` or `+1`), or
- * `undefined` when that step would cross the control's bounds. */
-export function stepValue(control: Control, current: number, direction: -1 | 1): number | undefined {
-  const step = control.step ?? 1;
-  const next = clean(current + direction * step);
-  if (control.min !== undefined && next < control.min) return undefined;
-  if (control.above !== undefined && next <= control.above) return undefined;
-  if (control.max !== undefined && next > control.max) return undefined;
-  if (control.below !== undefined && next >= control.below) return undefined;
-  return next;
-}
-
-/** One part's live param controls. Parts with more than 2 live inputs render in a collapsible
- * panel collapsed by default (such as a 6-axis IMU). */
-export interface ParamGroup {
-  readonly part: string;
-  readonly collapsible: boolean;
-  readonly items: readonly { readonly control: Control; readonly index: number }[];
-}
-
-export function groupParamControls(controls: readonly Control[]): ParamGroup[] {
-  const byPart = new Map<string, { control: Control; index: number }[]>();
-  controls.forEach((control, index) => {
-    const list = byPart.get(control.part);
-    if (list === undefined) byPart.set(control.part, [{ control, index }]);
-    else list.push({ control, index });
-  });
-  return [...byPart.entries()].map(([part, items]) => ({
-    part,
-    collapsible: items.length > 2,
-    items,
-  }));
-}
-
-/** One slider's state. `idle` shows the frame's value. The others show `value`: `moving` while
- * the person moves the thumb and nothing is sent, `sending` while its `set` has no reply, and
- * `landing` once the session accepted it, until the next frame. */
-export type Thumb =
-  | { readonly kind: "idle" }
-  | { readonly kind: "moving"; readonly value: number }
-  | { readonly kind: "sending"; readonly value: number }
-  | { readonly kind: "landing"; readonly value: number };
-
-/** What happens to a slider. `frame` is the value the latest frame shows. `settle` is the
- * person letting go of the thumb, `back` a drag that is back at the `value` it began at, `send` a toggle or stepper click, and `land` an accepted typed
- * value returned by the session before the next frame arrives. */
-export type ThumbEvent =
-  | { readonly type: "move"; readonly value: number }
-  | { readonly type: "settle"; readonly frame: number }
-  | { readonly type: "back"; readonly value: number; readonly frame: number }
-  | { readonly type: "send"; readonly value: number; readonly frame: number }
-  | { readonly type: "replied"; readonly value: number; readonly ok: boolean; readonly frame: number }
-  | { readonly type: "land"; readonly value: number; readonly frame: number }
-  | { readonly type: "frame" };
-
-export const IDLE: Thumb = { kind: "idle" };
-
-/** The slider after `event`. A value the frame already shows sends nothing, since the session
- * refuses a `set` that changes nothing. */
-export function nextThumb(thumb: Thumb, event: ThumbEvent): Thumb {
-  switch (event.type) {
-    case "move":
-      return { kind: "moving", value: event.value };
-    case "settle":
-      if (thumb.kind !== "moving") return thumb;
-      return thumb.value === event.frame ? IDLE : { kind: "sending", value: thumb.value };
-    case "back":
-      return event.value === event.frame ? IDLE : { kind: "landing", value: event.value };
-    case "send":
-      if (thumb.kind === "idle" && event.value === event.frame) return IDLE;
-      if (thumb.kind === "sending" && thumb.value === event.value) return thumb;
-      return { kind: "sending", value: event.value };
-    case "replied":
-      if (thumb.kind !== "sending" || thumb.value !== event.value) return thumb;
-      return !event.ok || event.frame === event.value ? IDLE : { kind: "landing", value: event.value };
-    case "land":
-      if (thumb.kind === "moving" || thumb.kind === "sending") return thumb;
-      return event.frame === event.value ? IDLE : { kind: "landing", value: event.value };
-    case "frame":
-      return thumb.kind === "landing" ? IDLE : thumb;
-  }
-}
-
-/** The value a slider shows. */
-export const shownValue = (thumb: Thumb, frame: number) => (thumb.kind === "idle" ? frame : thumb.value);

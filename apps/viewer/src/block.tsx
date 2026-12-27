@@ -10,42 +10,25 @@ import { CircuitStage } from "../../site/src/components/circuit-stage";
 import { LiveCircuit } from "../../site/src/components/live-circuit";
 import { Crumb, PageTitle, Section } from "../../site/src/pages/layout";
 import "../../site/src/site.css";
-import scene from "../../../try/blocks/level/scene.jsonc?raw";
-import sketch from "../../../try/blocks/level/firmware/level/level.ino?raw";
-import test from "../../../try/blocks/level/tests/level.test?raw";
-import reachScene from "../../../try/blocks/reach/scene.jsonc?raw";
-import reachSketch from "../../../try/blocks/reach/firmware/reach/reach.ino?raw";
-import lampScene from "../../../try/blocks/lamp/scene.jsonc?raw";
-import lampSketch from "../../../try/blocks/lamp/firmware/lamp/lamp.ino?raw";
-import perfScene from "../../../try/blocks/lamp-perf/scene.jsonc?raw";
 import { projectNow, Strip } from "./trial";
 
-const file = (path: string, text: string, group: SourceFile["group"]): SourceFile => ({ path, text, group, bytes: text.length, license: "MIT", sha256: path });
+/** A file of the build, as its registry has it. */
+interface Entry {
+  readonly path: string;
+  readonly url: string;
+}
+const json = (url: string) => fetch(`registry/${url}`).then((response) => response.json());
 const project = projectNow();
-const PAGE =
-  project === "lamp" || project === "lamp-perf"
-    ? {
-        title: project === "lamp" ? "Desk lamp you set with a hand" : "Desk lamp you set with a hand, soldered",
-        group: "Lights",
-        facts: "Arduino Nano · 25 wires · tested in orbe",
-        how: "The HC-SR04 feels how high a hand is above the lamp, and that is how bright it gets. Hold still for a second and it stays. In a bright room it is off, and it goes off when it falls over.",
-        sources: [file("firmware/lamp/lamp.ino", lampSketch, "Sketch"), file("scene.jsonc", project === "lamp" ? lampScene : perfScene, "Scene")],
-      }
-    : project === "level"
-    ? {
-        title: "Marble game with a tilt sensor",
-        group: "Games",
-        facts: "Arduino Nano · 9 wires · tested in orbe",
-        how: "A GY-521 feels which way is down, and a marble on the 8 x 8 light matrix rolls that way. Roll it onto the blinking hole and the next hole opens.",
-        sources: [file("firmware/level/level.ino", sketch, "Sketch"), file("scene.jsonc", scene, "Scene"), file("tests/level.test", test, "Test")],
-      }
-    : {
-        title: "Distance bar with an HC-SR04",
-        group: "Sensors",
-        facts: "Arduino Nano · 19 wires · tested in orbe",
-        how: "The HC-SR04 measures how far away the thing in front of it stands, and the stick of lights fills as it comes closer. The knob sets how far it looks.",
-        sources: [file("firmware/reach/reach.ino", reachSketch, "Sketch"), file("scene.jsonc", reachScene, "Scene")],
-      };
+const { items } = (await json("index.json")) as { items: { name: string; url: string }[] };
+const { files } = (await json(items.find(({ name }) => name === project.id)?.url ?? "")) as { files: Entry[] };
+const sources = await Promise.all(
+  files
+    .filter(({ path }) => path === "scene.jsonc" || (path.startsWith("firmware/") && path.endsWith(".ino")))
+    .map(async ({ path, url }): Promise<SourceFile> => {
+      const text = await fetch(`registry/${url}`).then((response) => response.text());
+      return { path, text, group: path === "scene.jsonc" ? "Scene" : "Sketch", bytes: text.length, license: "MIT", sha256: path };
+    }),
+);
 const IDEAS = [{ name: "Best time", text: "a marble game that keeps my best time", picture: "" }] as const;
 
 function Page() {
@@ -55,20 +38,19 @@ function Page() {
       <Header github={GITHUB} home="index.html" links={MENU} />
       <main className={cn(COLUMN, "min-w-0 flex-1 pt-5 pb-[84px] lg:pt-11 lg:pb-[120px]")}>
         <article className="min-w-0">
-          <Crumb group={{ href: "#", label: PAGE.group }} list={{ href: "#", label: "Blocks" }} />
-          <PageTitle>{PAGE.title}</PageTitle>
-          <p className="mt-2 text-muted-foreground">{PAGE.facts}</p>
+          <Crumb group={{ href: "#", label: "Builds" }} list={{ href: "#", label: "Blocks" }} />
+          <PageTitle>{project.title}</PageTitle>
           <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-4 lg:mt-6 lg:grid-cols-[minmax(0,1fr)_464px] lg:gap-5">
-            <CircuitStage sources={PAGE.sources} steps={project === "level" || project === "reach"} tries>
-              {(shown) => <LiveCircuit alt={PAGE.title} name={project} picture={null} registry="registry/" shown={shown} wasm="orbe-wasm/" />}
+            <CircuitStage sources={sources} steps={project.guide}>
+              {(shown) => <LiveCircuit alt={project.title} name={project.id} picture={null} registry="registry/" shown={shown} wasm="orbe-wasm/" />}
             </CircuitStage>
-            <MessageCard block="level" ideas={IDEAS}>
+            <MessageCard block={project.id} ideas={IDEAS}>
               <h2 className="font-[650] text-[23px] leading-[1.15] tracking-[-0.025em]">Make it yours</h2>
               <p className="mt-[5px] mb-4 text-[15.5px] text-muted-foreground leading-[1.45]">Paste this into your agent. It installs orbe, a free simulator, and starts from this circuit.</p>
             </MessageCard>
           </div>
           <Section title="How it works">
-            <p className="max-w-[760px]">{PAGE.how}</p>
+            <p className="max-w-[760px]">{project.says}</p>
             <p className="mt-3 max-w-[760px] text-muted-foreground">The rest of the page follows here, so a phone has something to scroll past the circuit.</p>
             <div className="mt-4 h-96 rounded-[20px] bg-card shadow-[inset_0_0_0_1px_var(--border)]" />
           </Section>

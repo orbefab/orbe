@@ -12,12 +12,10 @@ export interface BlockPlayerProps {
   readonly wasm: string;
   /** Where Build opens when the frame is too small for it. */
   readonly buildPage?: string;
-  /** The controls start folded into one button. */
-  readonly folded?: boolean;
 }
 
 /** One Block live in 3D, filling its frame, with its summary under it. */
-export function BlockPlayer({ name, summary: rawSummary, registry, wasm, buildPage = `${at.block(name)}?view=build`, folded = false }: BlockPlayerProps) {
+export function BlockPlayer({ name, summary: rawSummary, registry, wasm, buildPage = `${at.block(name)}?view=build` }: BlockPlayerProps) {
   const [webgl, setWebgl] = useState<boolean | null>(null);
   const summary = rawSummary?.trim() ?? "";
 
@@ -27,7 +25,7 @@ export function BlockPlayer({ name, summary: rawSummary, registry, wasm, buildPa
         <Stage fill label="Loading the Block" onWebgl={setWebgl}>
           {() => (
             <Suspense fallback={null}>
-              <BlockView id={name} key={name} buildPage={buildPage} folded={folded} registry={registry} wasm={wasm} />
+              <BlockView id={name} key={name} buildPage={buildPage} registry={registry} wasm={wasm} />
             </Suspense>
           )}
         </Stage>

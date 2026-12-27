@@ -12,7 +12,9 @@ export interface HoldGesture {
   pointerEnd(id: number, onControl: boolean): void;
   /** The pointer left the control while down. Its pointerup can still land on the control. */
   pointerLeave(id: number): void;
-  /** The control blurred, the window blurred, or the page was hidden. */
+  /** The focus went elsewhere, as when another finger takes a slider. Only a key needs it. */
+  blur(): void;
+  /** The window blurred, or the page was hidden. */
   drop(): void;
   click(): void;
 }
@@ -71,7 +73,7 @@ export function holdGesture(target: HoldTarget): HoldGesture {
     cancelSettle();
   };
 
-  return {
+  const gesture: HoldGesture = {
     keyDown(key, repeat) {
       if (key !== " " && key !== "Enter") return;
       if (repeat || keys.has(key)) return;
@@ -106,6 +108,11 @@ export function holdGesture(target: HoldTarget): HoldGesture {
       oweClick = true;
       releaseOne();
     },
+    blur() {
+      if (pointers.size === 0) return gesture.drop();
+      for (const _ of keys) releaseOne();
+      keys.clear();
+    },
     drop() {
       // A pointer that was still down owns the click that follows. A key does not, and neither
       // does a pointer that had already left.
@@ -131,4 +138,5 @@ export function holdGesture(target: HoldTarget): HoldGesture {
       }, CLICK_MS);
     },
   };
+  return gesture;
 }

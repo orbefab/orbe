@@ -1,5 +1,5 @@
 // Where everything over the board sits. Notes stack at the top left, cards on a rail at each side
-// or one at a time over a phone's bar, and the bar along the bottom. It tells the camera which
+// or one at a time over a phone's bar, the inputs over the bar, and the bar along the bottom. It tells the camera which
 // room that leaves for the board. No other file places anything.
 
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -9,15 +9,12 @@ import { freeRooms, type Rect } from "./view-fit";
 
 /** Narrower than this, in CSS px, the view shows one card at a time over the bar. */
 export const PHONE_PX = 600;
-/** From this width on, the bar has room for 3D, Top and Frame beside the rest. */
-export const ROOMY_PX = 900;
-/** A phone's card takes at most this share of the view's height. */
+/** The list of inputs is at most this wide, in CSS px. */
+const INPUTS_PX = 440;
+/** The list of inputs takes at most this share of the view's height, and a phone's card at most this share of the view's height. */
 const CARD_SHARE = 0.44;
 /** The height of the row of views over the board and the gap under it, in CSS px. */
 export const ROW_PX = 48;
-/** The camera keeps the board clear of a bar this high by itself, in CSS px, so a bar that grows by
- * a dial does not make the build small. */
-const CLEAR_PX = 82;
 /** The gap between two things that stack, in CSS px. */
 const GAP = 8;
 
@@ -62,6 +59,9 @@ export interface OverlayProps {
   readonly onRails?: (heights: Readonly<Record<Rail, number>>) => void;
   /** The one card a phone shows. */
   readonly solo?: ReactNode;
+  /** The list of inputs, and the way back over its corner. */
+  readonly inputs?: ReactNode;
+  readonly back?: ReactNode;
   readonly pad: ReactNode;
   /** What fades by itself, and what went wrong, over the bar. */
   readonly toast: ReactNode;
@@ -70,23 +70,26 @@ export interface OverlayProps {
   readonly onFree: (rooms: readonly Rect[] | null) => void;
 }
 
-export function Overlay({ size, phone, inset = 0, head, rails = null, onRails, solo = null, pad, toast, bar, onFree }: OverlayProps) {
+export function Overlay({ size, phone, inset = 0, head, rails = null, onRails, solo = null, inputs = null, back = null, pad, toast, bar, onFree }: OverlayProps) {
   const root = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState<HTMLElement | null>(null);
   const [barBox, setBarBox] = useState<HTMLElement | null>(null);
   const [padBox, setPadBox] = useState<HTMLElement | null>(null);
+  const [list, setList] = useState<HTMLElement | null>(null);
   const [left, setLeft] = useState<HTMLElement | null>(null);
   const [right, setRight] = useState<HTMLElement | null>(null);
   const topHeight = useSize(top).height;
   const barHeight = useSize(barBox).height;
   const padHeight = useSize(padBox).height;
+  const listHeight = useSize(list).height;
   const leftHeight = useSize(left).height;
   const rightHeight = useSize(right).height;
   useEffect(() => onRails?.({ left: leftHeight, right: rightHeight }), [onRails, leftHeight, rightHeight]);
 
   const edge = gutter(phone);
   const width = railWidth(size);
-  const overBar = edge + barHeight + GAP;
+  // Two rails and the list need not fit side by side. The rails then end over the list.
+  const overBar = edge + barHeight + GAP + (size.width < 2 * width + INPUTS_PX + 4 * edge && listHeight > 0 ? listHeight + GAP : 0);
   const underTop = inset + (topHeight === 0 ? edge : edge + topHeight + GAP);
 
   // The room this leaves, measured after each layout and whenever a piece changes size.
@@ -104,7 +107,7 @@ export function Overlay({ size, phone, inset = 0, head, rails = null, onRails, s
     if (phone && covered.length > 0) {
       const from = inset + (topHeight === 0 ? 0 : edge + topHeight);
       next = [{ x: 0, y: from, width: size.width, height: Math.max(0, Math.min(floor, ...covered.map((at) => at.y)) - from) }];
-    } else if (covered.length > 0 || size.height - floor > CLEAR_PX) {
+    } else if (covered.length > 0) {
       next = freeRooms({ x: 0, y: 0, width: size.width, height: floor }, covered);
     }
     const was = shown.current;
@@ -150,9 +153,17 @@ export function Overlay({ size, phone, inset = 0, head, rails = null, onRails, s
             {solo}
           </div>
         )}
-        <div className={`relative flex max-w-full shrink-0 justify-center ${phone ? "w-full" : ""}`} ref={setBarBox}>
+        <div className="relative flex min-h-0 w-full flex-col items-center gap-2">
           <div className="absolute bottom-full z-10 mb-2 flex w-max max-w-[calc(100vw-1.5rem)] flex-col items-center gap-2 empty:hidden">{toast}</div>
-          {bar}
+          {back === null ? null : <div className="flex w-full shrink-0 justify-end" style={{ maxWidth: phone ? undefined : INPUTS_PX }}>{back}</div>}
+          {inputs === null ? null : (
+            <div className="flex min-h-14 w-full flex-col" data-covers ref={setList} style={{ maxHeight: Math.round(size.height * CARD_SHARE), maxWidth: phone ? undefined : INPUTS_PX }}>
+              {inputs}
+            </div>
+          )}
+          <div className={`flex max-w-full shrink-0 justify-center ${phone ? "w-full" : ""}`} ref={setBarBox}>
+            {bar}
+          </div>
         </div>
       </div>
     </div>

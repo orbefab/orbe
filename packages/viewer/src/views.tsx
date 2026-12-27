@@ -5,8 +5,8 @@
 import { ArrowUpRight, Check } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useRef } from "react";
 
-/** Seeing what the circuit does, building it by hand, and working it as a hand would. */
-export type View = "look" | "build" | "try";
+/** Seeing what the circuit does and working it by hand, and building it. */
+export type View = "look" | "build";
 
 /** What a project has of building steps. `new` is ready and not looked at yet, and `old` were written
  * for a circuit that has changed since. */

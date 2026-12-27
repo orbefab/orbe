@@ -158,6 +158,18 @@ describe("hold gesture", () => {
     expect(events).toEqual(["press", "release", "press", "release"]);
   });
 
+  it("stays down when the focus goes elsewhere under a finger, and a key lets go", () => {
+    const { target, events } = recording();
+    const hold = holdGesture(target);
+    hold.pointerDown(1, 0);
+    hold.blur();
+    expect(events).toEqual(["press"]);
+    hold.pointerEnd(1, false);
+    hold.keyDown(" ", false);
+    hold.blur();
+    expect(events).toEqual(["press", "release", "press", "release"]);
+  });
+
   it("ignores a repeated key and a second pointer with the same id", () => {
     const { target, events } = recording();
     const hold = holdGesture(target);

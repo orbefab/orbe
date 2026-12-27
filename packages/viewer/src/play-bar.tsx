@@ -1,11 +1,10 @@
-// What runs the session, and what it says: the project's name, Play, the time, a button that holds
-// the scene's own button down, and what a person watching must not miss.
+// What runs the session, and what it says: the project's name, Play, the time, and what a person
+// watching must not miss.
 
-import { ChevronLeft, ChevronRight, Hand, Pause, Play } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { Pause, Play } from "lucide-react";
+import { useEffect, useState } from "react";
 import { isBoardButton } from "./controls";
 import { Figures } from "./figures";
-import { HoldButton } from "./hold-button";
 import type { BuiltInstance, Command, FrameMessage, FrameState, Ref, SceneMessage } from "./protocol";
 import type { SessionSource } from "./session";
 import { SpeedMeter } from "./speed";
@@ -21,7 +20,7 @@ export const openWarnings = (frame: FrameMessage | null): number => (frame?.warn
 /** How far apart, in mm, two buttons of one row may stand. */
 const ROW_MM = 6;
 
-/** Each button Hold to press can hold. The scene's own come first, as a person reads the board
+/** Each button the list of inputs holds down. The scene's own come first, as a person reads the board
  * from its far left, row by row, then the ones inside a part, such as a keypad's keys, in that
  * part's own order. A board's reset and boot buttons are not among them. */
 export function holdsOf(scene: SceneMessage): readonly Ref[] {
@@ -37,15 +36,6 @@ export function holdsOf(scene: SceneMessage): readonly Ref[] {
   }
   const inside = all.filter((each) => each.path.includes("."));
   return [...rows.flatMap((row) => row.sort((a, b) => x(a) - x(b))), ...inside].map((each): Ref => `@${each.path}`);
-}
-
-/** What Hold to press holds: the button pressed last, or the first one before any press. */
-export interface Hold {
-  readonly ref: Ref;
-  /** Every button it can hold, in the order ‹ and › reach them. */
-  readonly all: readonly Ref[];
-  /** Holds another one. */
-  readonly choose: (ref: Ref) => void;
 }
 
 /** `t_ps` in seconds, to the microsecond. */
@@ -76,7 +66,7 @@ export function Project({ name }: { name: string | undefined }) {
 
 /** The time, to the hundredth while it runs and to the microsecond, as the CLI prints it, once it
  * stands still. Under it is how fast it runs, or the state. It keeps one width, so Play never
- * moves under the pointer. A screen reader reads the same from {@link PlayControls}. */
+ * moves under the pointer. A screen reader reads the same from {@link PlayButton}. */
 export function Clock({ source }: { source: SessionSource }) {
   const [now, setNow] = useState<{ readonly state: FrameState; readonly t_ps: number; readonly speed: string | null } | null>(null);
   useEffect(() => {
@@ -87,7 +77,7 @@ export function Clock({ source }: { source: SessionSource }) {
   }, [source]);
   if (now === null) return null;
   return (
-    <span aria-hidden="true" className="flex min-w-24 shrink-0 flex-col whitespace-nowrap px-1 font-orbe text-sm leading-tight text-orbe-fg" data-testid="clock">
+    <span aria-hidden="true" className="flex shrink-0 flex-col whitespace-nowrap px-1 max-[599px]:items-end font-orbe text-sm leading-tight text-orbe-fg" data-testid="clock">
       <span className="font-semibold">
         <Figures>{now.state === "playing" ? `${(now.t_ps / 1e12).toFixed(2)} s` : seconds(now.t_ps)}</Figures>
       </span>
@@ -98,37 +88,19 @@ export function Clock({ source }: { source: SessionSource }) {
   );
 }
 
-/** Play or Pause, the clock where the bar has one, and Hold to press. On a phone each one is an item
- * of the bar's own, so a row takes all that fits. */
-export function PlayControls({
-  source,
-  send,
-  hold,
-  clock,
-  phone,
-  follow,
-}: {
-  source: SessionSource;
-  send: (command: Command) => void;
-  /** The part Hold to press drives, or null for no such button. */
-  hold: Hold | null;
-  clock: boolean;
-  phone: boolean;
-  /** Stands in for Hold to press: the control a hand touched last, or null for none at all. */
-  follow?: ReactNode;
-}) {
+/** Play or Pause, with the state and the time for a screen reader. */
+export function PlayButton({ source, send }: { source: SessionSource; send: (command: Command) => void }) {
   const now = useFrameNow(source);
   if (now === null) return null;
   const playing = now.state === "playing";
-  const ended = now.state === "stopped" || now.state === "faulted";
   const name = playing ? "Pause" : "Play";
   return (
-    <div className={phone ? "contents" : "flex min-w-0 max-w-full flex-wrap items-center gap-1.5"} data-testid="controls">
+    <>
       <button
         aria-label={name}
-        className="grid size-9 shrink-0 place-items-center rounded-full bg-orbe-fg text-orbe-ground enabled:hover:opacity-85 disabled:opacity-40"
+        className="mr-1 grid size-9 shrink-0 place-items-center rounded-full bg-orbe-fg text-orbe-ground enabled:hover:opacity-85 disabled:opacity-40"
         data-testid="play"
-        disabled={ended}
+        disabled={now.state === "stopped" || now.state === "faulted"}
         onClick={() => send({ cmd: playing ? "pause" : "play" })}
         title={name}
         type="button"
@@ -141,67 +113,7 @@ export function PlayControls({
       <span className="sr-only" data-testid="time">
         t = {seconds(now.t_ps)}
       </span>
-      {clock ? <Clock source={source} /> : null}
-      {follow !== undefined ? (ended ? null : follow) : hold === null || ended ? null : <HoldControl hold={hold} phone={phone} send={send} />}
-    </div>
-  );
-}
-
-const STEP = "grid h-9 w-7 shrink-0 place-items-center text-orbe-muted hover:text-orbe-fg";
-
-/** Hold to press. With more than one button it names the one it holds, between ‹ and ›. While a
- * hand holds it, it stays on the button it pressed, whatever else is pressed, until a new scene
- * comes with buttons of its own. */
-function HoldControl({ hold, phone, send }: { hold: Hold; phone: boolean; send: (command: Command) => void }) {
-  const [held, setHeld] = useState<Ref | null>(null);
-  const ref = held ?? hold.ref;
-  const target = {
-    press: () => {
-      setHeld(ref);
-      send({ cmd: "press", ref });
-    },
-    release: () => {
-      setHeld(null);
-      send({ cmd: "release", ref });
-    },
-  };
-  const many = hold.all.length > 1;
-  const look = "flex min-h-9 min-w-0 items-center gap-1.5 rounded-full text-sm font-semibold active:bg-orbe-accent active:text-black";
-  if (!many) {
-    return (
-      <HoldButton className={`${look} bg-orbe-field px-3.5 hover:bg-orbe-lift`} scope={hold.all} target={target}>
-        <Hand aria-hidden="true" className="size-4 shrink-0" />
-        Hold to press
-      </HoldButton>
-    );
-  }
-  const step = (by: number) => {
-    if (held !== null) return;
-    const { all } = hold;
-    hold.choose(all[(all.indexOf(ref) + by + all.length) % all.length] as Ref);
-  };
-  const name = ref.slice(1);
-  // As wide as its longest name, so ‹ and › stay under the pointer that steps through them.
-  const longest = hold.all.reduce((most, each) => Math.max(most, each.length - 1), 0);
-  return (
-    <div aria-label="Buttons" className="flex min-w-0 items-center rounded-full bg-orbe-field" role="group">
-      <button aria-label="Previous button" className={STEP} data-testid="hold-previous" onClick={() => step(-1)} title="Previous button" type="button">
-        <ChevronLeft aria-hidden="true" className="size-4" />
-      </button>
-      <HoldButton className={`${look} px-2 hover:bg-orbe-lift`} label={`Hold to press ${name}`} scope={hold.all} target={target}>
-        <Hand aria-hidden="true" className="size-4 shrink-0" />
-        <span className="shrink-0">{phone ? "Hold" : "Hold to press"}</span>
-        <span className="truncate text-left" style={{ minWidth: `min(${longest}ch, 8rem)` }}>
-          {name}
-        </span>
-      </HoldButton>
-      <button aria-label="Next button" className={STEP} data-testid="hold-next" onClick={() => step(1)} title="Next button" type="button">
-        <ChevronRight aria-hidden="true" className="size-4" />
-      </button>
-      <span aria-live="polite" className="sr-only">
-        {name}
-      </span>
-    </div>
+    </>
   );
 }
 

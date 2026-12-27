@@ -1,14 +1,11 @@
-// What a hand holds in front of a sensor, in wood: a jointed hand, a block and a cup. Each is made
-// around the point the sensor sees: its face lies at the origin, and it stands back along +Y.
+// The wooden hand that goes in front of a distance sensor. It is made around the point the sensor
+// sees: its palm lies at the origin, and it stands back along +Y.
 
-import { CanvasTexture, CapsuleGeometry, Group, LatheGeometry, Mesh, MeshStandardMaterial, RepeatWrapping, SphereGeometry, SRGBColorSpace, Vector2, Vector3 } from "three";
+import { CanvasTexture, CapsuleGeometry, Group, Mesh, MeshStandardMaterial, RepeatWrapping, SphereGeometry, SRGBColorSpace, Vector3 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
-export const PROPS = ["hand", "block", "cup"] as const;
-export type Prop = (typeof PROPS)[number];
-
-/** Half of what each takes up across the line, and how far it stands back, in mm. */
-export const SPAN: Readonly<Record<Prop, readonly [across: number, tall: number, back: number]>> = { hand: [19, 36, 9], block: [24, 24, 18], cup: [17, 20, 34] };
+/** Half of what the hand takes up across the line and along its fingers, in mm. */
+export const SPAN = [19, 36] as const;
 
 /** Fine streaks along the wood. */
 function woodGrain(ground: string): CanvasTexture {
@@ -88,29 +85,8 @@ function hand(): Group {
   return whole;
 }
 
-function block(): Group {
-  const whole = new Group();
-  const [x, z, y] = SPAN.block;
-  const mesh = new Mesh(new RoundedBoxGeometry(2 * x, y, 2 * z, 3, 1.4), wood().pale);
-  mesh.position.y = y / 2;
-  whole.add(mesh);
-  return whole;
-}
-
-/** A turned cup, seen by its bottom. */
-function cup(): Group {
-  const whole = new Group();
-  const outline = [[0, 0], [11.5, 0], [12.6, 1], [15.6, 32], [16, 34], [14.8, 34], [14.2, 32], [11.4, 3], [0, 3]].map(([x, y]) => new Vector2(x, y));
-  whole.add(new Mesh(new LatheGeometry(outline, 48), wood().pale));
-  const ring = new Mesh(new LatheGeometry([[14.4, 22], [15, 22.2], [15.3, 25.8], [14.7, 26]].map(([x, y]) => new Vector2(x, y)), 48), wood().dark);
-  whole.add(ring);
-  return whole;
-}
-
-const MAKE: Readonly<Record<Prop, () => Group>> = { hand, block, cup };
-
-export function propOf(kind: Prop): Group {
-  const whole = MAKE[kind]();
+export function handProp(): Group {
+  const whole = hand();
   whole.traverse((each) => {
     if (!(each instanceof Mesh)) return;
     each.castShadow = true;

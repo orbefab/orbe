@@ -3,69 +3,45 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>A hand on the bench</title>
+    <title>One list for the inputs</title>
     <style>
       body { margin: 0; background: #17181d; color: #eceae4; font: 17px/1.5 system-ui, sans-serif; }
       main { max-width: 860px; margin: 0 auto; padding: 32px 18px 60px; }
       h1 { font-size: 30px; line-height: 1.15; margin: 0 0 8px; }
-      h2 { font-size: 20px; margin: 0 0 4px; }
+      h2 { font-size: 20px; margin: 26px 0 4px; }
       p { margin: 0 0 14px; color: #b4b1a9; }
-      .two { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); margin: 22px 0; }
-      section { background: #22242b; border-radius: 16px; padding: 18px; }
-      a { color: #eceae4; }
-      p b { color: #eceae4; }
-      .go a { display: block; margin-top: 8px; padding: 11px 14px; border-radius: 10px; background: #343742; text-decoration: none; font-weight: 600; }
-      .go a:hover { background: #424656; }
+      nav { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
+      a { padding: 11px 14px; border-radius: 10px; background: #343742; color: #eceae4; text-decoration: none; font-weight: 600; }
+      a:hover { background: #424656; }
       li { margin: 6px 0; }
     </style>
   </head>
   <body>
     <main>
-      <h1>A hand on the bench</h1>
-      <p>A desk lamp with everything at once: a hand above it sets how bright it is, a knob the colour, a button the mode. It goes off in a bright room and when it falls over. You move all of it in the picture, and the value shows beside your hand.</p>
-      <div class="two">
-        <section>
-          <h2>The lamp on a breadboard</h2>
-          <div class="go">
-            <a href="viewer.html?project=lamp&level=2">With a few words from the agent</a>
-            <a href="viewer.html?project=lamp&level=1">By itself, with nothing said</a>
-          </div>
-        </section>
-        <section>
-          <h2>The same lamp, soldered</h2>
-          <div class="go">
-            <a href="viewer.html?project=lamp-perf&level=2">From above</a>
-            <a href="viewer.html?project=lamp-perf&level=2&below">From below, with the joints and wires</a>
-          </div>
-        </section>
-      </div>
-      <section>
-        <h2>Things to try</h2>
-        <ul>
-          <li>Take the wooden hand onto the line above the sensor. Hold it still for a second, then pull it away. The light stays.</li>
-          <li>Drag the board far over until it lies on its side, and let go. It stays there with the lamp off. Drag it up again.</li>
-          <li>Take the sun up its arc. The bench gets light and the lamp goes off.</li>
-          <li>Fold the controls away with the small arrow in the bar. A dot on the button says that something is still changed.</li>
-          <li>Turn the soldered board over with Below, and do the same moves there.</li>
-        </ul>
-      </section>
-      <div class="two">
-        <section>
-          <h2>In other places</h2>
-          <div class="go">
-            <a href="host.html?project=lamp">On somebody else's page, folded and not</a>
-            <a href="block.html?project=lamp">On a Block's page</a>
-          </div>
-        </section>
-        <section>
-          <h2>The two from before</h2>
-          <div class="go">
-            <a href="viewer.html?project=level&level=1">Marble game</a>
-            <a href="viewer.html?project=reach&level=1">Distance bar</a>
-          </div>
-        </section>
-      </div>
-      <p>The purple strip on top belongs to the trial. It switches the project, the place, and the agent's words on and off.</p>
+      <h1>One list for the inputs</h1>
+      <p>Move things in the picture, and the value shows beside your hand. Or press Inputs in the bar: everything you can change is in one list above it. The bar stays as it is.</p>
+      <nav id="builds"></nav>
+      <h2>Things to try</h2>
+      <ul>
+        <li>Take the wooden hand onto the line above the lamp's sensor. Hold it still for a second, then pull it away. The light stays.</li>
+        <li>Drag the board until it lies on its side, and let go. It stays there with the lamp off.</li>
+        <li>Take the sun up its arc. The bench gets light and the lamp goes off.</li>
+        <li>Open Inputs and do the same there. On a phone, hold a button with one finger and move a slider with another.</li>
+        <li>Press Reset inputs, and everything is as it was.</li>
+      </ul>
+      <h2>In other places</h2>
+      <nav>
+        <a href="host.html">On somebody else's page</a>
+        <a href="block.html">On a Block's page</a>
+      </nav>
     </main>
+    <script type="module">
+      for (const { id, title } of await fetch("projects.json").then((response) => response.json())) {
+        const link = document.createElement("a");
+        link.href = `viewer.html?project=${id}`;
+        link.textContent = title;
+        document.getElementById("builds").append(link);
+      }
+    </script>
   </body>
 </html>
