@@ -4,8 +4,7 @@ import { look } from "./look";
 
 /** A board on its desk, 60 by 40, seen from the same side as the view. */
 function Small({ of }: { of: Background }) {
-  const { desk, mat, lines, theme } = of;
-  const mark = mat?.print?.mark;
+  const { desk, mat, lines, print, theme } = of;
   // The desk's plane, 100 wide, laid down as the camera sees it.
   const laid = "translate(30 21) scale(1 0.62) rotate(-32)";
   const marks = [-40, -30, -20, -10, 0, 10, 20, 30, 40].filter((at) => mat === undefined || Math.abs(at) < 26);
@@ -18,7 +17,7 @@ function Small({ of }: { of: Background }) {
         {lines?.as === "rings" ? (
           <g fill="none" stroke={lines.colour} strokeOpacity={lines.thick[1]} strokeWidth="0.7">
             {[10, 20, 30, 40, 50].map((r) => (
-              <path d={`M-23 ${21 - r}A${r} ${r} 0 0 1 ${r - 23} 21`} key={r} />
+              <path d={`M${21 - r} -19A${r} ${r} 0 0 0 21 ${r - 19}`} key={r} />
             ))}
           </g>
         ) : lines?.as === "crosses" ? (
@@ -32,9 +31,9 @@ function Small({ of }: { of: Background }) {
             ))}
           </g>
         )}
-        {mark === undefined ? null : (
-          <g transform={mark.in === "zero" ? "translate(-23 21)" : "translate(23 -21)"}>
-            <circle fill="none" r="2.4" stroke={mat?.print?.ink} strokeWidth="0.9" />
+        {print === undefined ? null : (
+          <g transform="translate(21 -19)">
+            <circle fill="none" r="2.4" stroke={print.ink} strokeWidth="0.9" />
             <circle cx="1.5" cy="-1.9" fill="#e85d04" r="1" />
           </g>
         )}

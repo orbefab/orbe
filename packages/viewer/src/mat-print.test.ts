@@ -1,39 +1,33 @@
 import { expect, test } from "vitest";
 import { BACKGROUNDS } from "./backgrounds";
 import type { Box } from "./camera-frame";
-import { MARK_WIDE, spread } from "./mat-print";
-import { matUnder } from "./stage-look";
+import { RING_MM, spread } from "./mat-print";
+import { around } from "./stage-look";
 
-const printed = BACKGROUNDS.filter((each) => each.mat?.print !== undefined);
 const box = (wide: number, deep: number): Box => ({ min: [-7, 0, 3], max: [wide - 7, 20, deep + 3] });
+const both = BACKGROUNDS.flatMap((each) => [each, each.light]);
 
-test("no build stands on the mark, from a small knob to a build half a metre wide", () => {
-  expect(printed.length).toBeGreaterThan(0);
-  for (const each of printed) {
-    const print = each.mat?.print;
-    if (print?.mark === undefined) continue;
+test("every background has the ring, and no build stands on it, from a small knob to half a metre", () => {
+  for (const each of both) {
+    const print = each?.print;
+    expect(print, each?.id).toBeDefined();
     for (const [wide, deep] of [[12, 12], [54, 54], [131.4, 72.2], [520, 90]] as const) {
       const build = box(wide, deep);
-      const { sheet, field } = matUnder(each.mat, build);
-      const { as, high, in: deep_ } = print.mark;
-      // The mark's box: around the field's zero, or in the back rim with its right end on the field's.
-      const [left, right, back, front] =
-        deep_ === "zero"
-          ? [field.x - field.z - high / 2, field.x - field.z + high / 2, field.y + field.w - high / 2, field.y + field.w + high / 2]
-          : [field.x + field.z - high * MARK_WIDE[as], field.x + field.z, sheet.y - sheet.w + deep_ - high / 2, sheet.y - sheet.w + deep_ + high / 2];
-      expect(left).toBeGreaterThanOrEqual(sheet.x - sheet.z);
-      expect(right).toBeLessThanOrEqual(sheet.x + sheet.z);
-      expect(back).toBeGreaterThanOrEqual(sheet.y - sheet.w);
-      expect(front).toBeLessThanOrEqual(sheet.y + sheet.w);
-      expect(front < build.min[2] || back > build.max[2] || right < build.min[0] || left > build.max[0], `${each.id} ${wide}`).toBe(true);
+      const { sheet, ring } = around(print, build);
+      // Behind the build, with room between them, and near its right end.
+      expect(build.min[2] - (ring.y + RING_MM / 2)).toBeGreaterThanOrEqual(15);
+      expect(Math.abs(ring.x - build.max[0])).toBeLessThanOrEqual(30);
+      if (each?.mat === undefined) continue;
+      expect(ring.x + RING_MM / 2).toBeLessThanOrEqual(sheet.x + sheet.z);
+      expect(ring.y - RING_MM / 2).toBeGreaterThanOrEqual(sheet.y - sheet.w);
     }
   }
 });
 
-test("a printed field is a whole number of cm, and its lines start where the build does", () => {
+test("the field is a whole number of cm, and its lines start where the build does", () => {
   const build = box(131.4, 72.2);
-  for (const each of printed) {
-    const { field } = matUnder(each.mat, build);
+  for (const each of both) {
+    const { field } = around(each?.print, build);
     expect((field.z * 2) % 10).toBeCloseTo(0);
     expect((field.w * 2) % 10).toBeCloseTo(0);
     expect((build.min[0] - (field.x - field.z)) % 10).toBeCloseTo(0);

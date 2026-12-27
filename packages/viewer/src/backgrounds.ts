@@ -29,8 +29,8 @@ export interface Lines {
   /** The width and the strength of a thin line, and of a bold one. */
   readonly thin: readonly [mm: number, strength: number];
   readonly thick: readonly [mm: number, strength: number];
-  /** Lines, dots where they would cross, dots with a cross at each bold one, or rings around
-   * the zero of the mat. Lines when left out. */
+  /** Lines, dots where they would cross, dots with a cross at each bold one, or circles around
+   * orbe's ring. Lines when left out. */
   readonly as?: "lines" | "dots" | "crosses" | "rings";
 }
 
@@ -47,7 +47,9 @@ export interface Background {
   /** Streaks as in wood, clouds as in old paper, and fine speckle, each 0 to 1. */
   readonly grain?: { readonly wood?: number; readonly cloud?: number; readonly speck?: number };
   /** A mat or a sheet under the build. */
-  readonly mat?: { readonly colour: string; readonly corner: number; readonly border?: readonly [mm: number, strength: number]; readonly print?: Print };
+  readonly mat?: { readonly colour: string; readonly corner: number; readonly border?: readonly [mm: number, strength: number] };
+  /** Rulers, numbers and orbe's ring, on the mat, or on the desk when there is no mat. */
+  readonly print?: Print;
   readonly lines?: Lines;
   readonly key: { readonly colour: string; readonly strength: number; readonly from: readonly [number, number, number]; readonly soft: number };
   readonly room: Room;
@@ -55,7 +57,7 @@ export interface Background {
   readonly roomLight: number;
   /** How deep the lamp's shadow is on the desk, 0 to 1. */
   readonly shade: number;
-  /** The same background for a light device. A background without one looks alike on every device. */
+  /** The same background for a light device. */
   readonly light?: Background;
 }
 
@@ -82,57 +84,75 @@ const WINDOW: Room = {
 };
 const LAMP = { colour: "#fffaf3", from: [-0.62, 1, 0.12], soft: 5 } as const;
 const SUN = { colour: "#fffaf4", from: [-0.95, 1, -0.35], soft: 6 } as const;
-const MAT_LINES = { cell: 10, bold: 5, thin: [0.16, 0.3], thick: [0.3, 0.62] } as const;
+const MAT_LINES = { cell: 10, bold: 5, thin: [0.16, 0.24], thick: [0.26, 0.5] } as const;
 
-const DARK_WOOD = { theme: "dark", back: "#1f1610", desk: "#543d2b", fade: 0.42, grain: { wood: 1 }, key: { ...SUN, strength: 2.1 }, room: WINDOW, roomLight: 0.58, shade: 0.75 } as const;
-const PALE_WOOD = { theme: "light", back: "#c3ad8b", desk: "#d6c2a2", fade: 0.35, grain: { wood: 0.55 }, key: { ...SUN, strength: 1.8 }, room: WINDOW, roomLight: 0.7, shade: 0.6 } as const;
+/** The bench a mat lies on: dark wood, or oak on a light device. */
+const WOOD = {
+  dark: { theme: "dark", back: "#1f1610", desk: "#543d2b", fade: 0.42, grain: { wood: 1 }, key: { ...SUN, strength: 2.1 }, room: WINDOW, roomLight: 0.58, shade: 0.75 },
+  light: { theme: "light", back: "#c3ad8b", desk: "#d6c2a2", fade: 0.35, grain: { wood: 0.55 }, key: { ...SUN, strength: 1.8 }, room: WINDOW, roomLight: 0.7, shade: 0.6 },
+} as const;
+/** A desk with no mat, in the light of a room with soft lamps. */
+const DESK = {
+  dark: { theme: "dark", key: { ...LAMP, strength: 1.8 }, room: SOFT, roomLight: 0.6, shade: 0.8 },
+  light: { theme: "light", key: { ...LAMP, strength: 1.55 }, room: SOFT, roomLight: 0.74, shade: 0.5 },
+} as const;
 
-type Mat = NonNullable<Background["mat"]>;
-/** A mat on the bench, with the colours of its sheet, its lines and its print on a dark device and on
- * a light one. */
-function onBench(id: string, name: string, dark: readonly [sheet: string, line: string, ink: string], light: readonly [sheet: string, line: string, ink: string], mat: Omit<Mat, "colour" | "print"> & { readonly print: Omit<Print, "ink"> }, lines: Omit<Lines, "colour">): Background {
-  const of = ([sheet, line, ink]: readonly [string, string, string]) => ({ mat: { ...mat, colour: sheet, print: { ...mat.print, ink } }, lines: { ...lines, colour: line } });
-  return { id, name, ...DARK_WOOD, ...of(dark), light: { id, name, ...PALE_WOOD, ...of(light) } };
+/** What a background has in each theme: the sheet or the desk and what it fades into, its lines, and
+ * the ink of its print. The ring has the ink's tone, and its dot is orange everywhere. */
+interface Tones {
+  readonly sheet: string;
+  readonly back?: string;
+  readonly line: string;
+  readonly ink: string;
+}
+interface Drawn {
+  readonly mat?: Omit<NonNullable<Background["mat"]>, "colour">;
+  readonly print: Omit<Print, "ink">;
+  readonly lines?: Omit<Lines, "colour">;
+  readonly fade?: number;
+  readonly grain?: Background["grain"];
 }
 
+/** One background for a dark device, and the same for a light one. */
+function both(id: string, name: string, { mat, print, lines, fade = 0, grain }: Drawn, dark: Tones, light: Tones): Background {
+  const of = (theme: "dark" | "light", { sheet, back = sheet, line, ink }: Tones): Background => ({
+    id,
+    name,
+    ...(mat === undefined ? { ...DESK[theme], desk: sheet, back, fade, ...(grain === undefined ? {} : { grain }) } : { ...WOOD[theme], mat: { ...mat, colour: sheet } }),
+    ...(lines === undefined ? {} : { lines: { ...lines, colour: line } }),
+    print: { ...print, ink },
+  });
+  return { ...of("dark", dark), light: of("light", light) };
+}
+
+/** On a desk with no mat the ring fills one cm of the grid, past the build's back right corner. */
+const ON_DESK = { rim: [0, 0, 10], ring: [5, 5] } as const;
+
 export const BACKGROUNDS: readonly Background[] = [
-  onBench("orbe", "orbe mat", ["#33363c", "#9a9fa9", "#ccd0d6"], ["#bfbeb8", "#605f59", "#2d2d2b"],
-    { corner: 6, print: { rim: [10, 10, 14], ticks: 0.8, numbers: { high: 2.4 }, mark: { as: "ring", high: 10, in: 8 } } }, { cell: 10, bold: 5, thin: [0.7, 0.5], thick: [0.25, 0.8], as: "crosses" }),
-  onBench("quiet", "Quiet", ["#2b343d", "#71828f", "#a9b8c2"], ["#aeb9bd", "#5d6f7a", "#33424d"],
-    { corner: 5, border: [0.3, 0.7], print: { rim: [5, 5, 12], mark: { as: "ring", high: 7, in: 6.4 } } }, MAT_LINES),
-  onBench("cutting", "Cutting mat", ["#1f3f3d", "#7fa79c", "#c4dccf"], ["#a3b5ab", "#456a60", "#234a41"],
-    { corner: 4, border: [0.3, 0.9], print: { rim: [10, 10, 17], ticks: 0.8, numbers: { high: 2.4, around: true }, angles: 50, mark: { as: "word", high: 5.4, in: 5.2 } } }, MAT_LINES),
-  onBench("orbits", "Orbits", ["#292d38", "#8289a0", "#c3c8d8"], ["#c2bfb6", "#77746b", "#3c3b38"],
-    { corner: 6, print: { rim: [9, 9, 5], numbers: { high: 2.2, every: 5 }, mark: { as: "ring", high: 10, in: "zero" } } }, { cell: 10, bold: 5, thin: [0.16, 0.28], thick: [0.3, 0.75], as: "rings" }),
-  {
-    id: "grid", name: "Grid", theme: "dark", back: "#0f1013", desk: "#25272e", fade: 1.5,
-    lines: { colour: "#4a4e59", cell: 10, bold: 5, thin: [0.22, 0.5], thick: [0.34, 0.95] },
-    key: { ...LAMP, strength: 1.8 }, room: SOFT, roomLight: 0.6, shade: 0.85,
-  },
-  {
-    id: "bench", name: "Bench", theme: "dark", back: "#1f1610", desk: "#543d2b", fade: 0.42, grain: { wood: 1 },
-    mat: { colour: "#2b343d", corner: 5, border: [0.3, 0.7] }, lines: { ...MAT_LINES, colour: "#71828f" },
-    key: { ...SUN, strength: 2.1 }, room: WINDOW, roomLight: 0.58, shade: 0.75,
-  },
-  {
-    id: "blueprint", name: "Blueprint", theme: "dark", back: "#0c1c30", desk: "#17375c", fade: 0.7, grain: { cloud: 0.16 },
-    lines: { colour: "#8fb8dc", cell: 5, bold: 10, thin: [0.14, 0.24], thick: [0.26, 0.62] },
-    key: { ...LAMP, strength: 1.8 }, room: SOFT, roomLight: 0.62, shade: 0.75,
-  },
-  {
-    id: "plain", name: "Plain", theme: "light", back: "#dfdedb", desk: "#f3f2ef", fade: 1.6,
-    key: { ...LAMP, strength: 1.55 }, room: SOFT, roomLight: 0.74, shade: 0.5,
-  },
-  {
-    id: "oak", name: "Oak bench", theme: "light", back: "#c3ad8b", desk: "#d6c2a2", fade: 0.35, grain: { wood: 0.55 },
-    mat: { colour: "#5b6b78", corner: 5, border: [0.3, 0.7] }, lines: { ...MAT_LINES, colour: "#b4c2cc" },
-    key: { ...SUN, strength: 1.8 }, room: WINDOW, roomLight: 0.7, shade: 0.6,
-  },
-  {
-    id: "paper", name: "Graph paper", theme: "light", back: "#b08c62", desk: "#c8a67b", fade: 0.4, grain: { wood: 0.7 },
-    mat: { colour: "#f1efe4", corner: 1, border: [0.2, 0.55] }, lines: { colour: "#6fa3b8", cell: 5, bold: 10, thin: [0.14, 0.34], thick: [0.22, 0.75] },
-    key: { ...SUN, strength: 1.7 }, room: WINDOW, roomLight: 0.7, shade: 0.55,
-  },
+  both("orbe", "orbe mat",
+    { mat: { corner: 6 }, print: { rim: [10, 10, 14], ring: [5, 6], ticks: 0.95, numbers: { high: 2.4 } }, lines: { cell: 10, bold: 5, thin: [0.85, 0.62], thick: [0.3, 0.85], as: "crosses" } },
+    { sheet: "#33363c", line: "#9a9fa9", ink: "#ccd0d6" },
+    { sheet: "#bfbeb8", line: "#54534e", ink: "#2d2d2b" }),
+  both("orbits", "Orbits",
+    { mat: { corner: 6 }, print: { rim: [10, 6, 10], ring: [0, 0], numbers: { high: 2.4, every: 5, from: "ring" } }, lines: { cell: 10, bold: 5, thin: [0.16, 0.3], thick: [0.3, 0.75], as: "rings" } },
+    { sheet: "#292d38", line: "#8289a0", ink: "#c3c8d8" },
+    { sheet: "#c2bfb6", line: "#77746b", ink: "#3c3b38" }),
+  both("cutting", "Cutting mat",
+    { mat: { corner: 4, border: [0.26, 0.6] }, print: { rim: [10, 10, 14], ring: [5, 6], ticks: 0.7, numbers: { high: 2.4 }, angles: [50, 0.5] }, lines: MAT_LINES },
+    { sheet: "#2c2f38", line: "#7c818d", ink: "#a4a7b0" },
+    { sheet: "#dddcd6", line: "#8b8d92", ink: "#5d6068" }),
+  both("grid", "Grid",
+    { print: ON_DESK, fade: 1.5, lines: { cell: 10, bold: 5, thin: [0.22, 0.5], thick: [0.34, 0.95] } },
+    { sheet: "#25272e", back: "#0f1013", line: "#4a4e59", ink: "#6b7080" },
+    { sheet: "#dcdcd8", back: "#c3c3bf", line: "#a3a5a8", ink: "#85878c" }),
+  both("blueprint", "Blueprint",
+    { print: ON_DESK, fade: 0.7, grain: { cloud: 0.16 }, lines: { cell: 5, bold: 10, thin: [0.14, 0.24], thick: [0.26, 0.62] } },
+    { sheet: "#17375c", back: "#0c1c30", line: "#8fb8dc", ink: "#5f8db8" },
+    { sheet: "#dbe5ec", back: "#bccddb", line: "#4f86b5", ink: "#6d9cc4" }),
+  both("plain", "Plain",
+    { print: ON_DESK, fade: 1.6 },
+    { sheet: "#2b2d34", back: "#141519", line: "#2b2d34", ink: "#4d515c" },
+    { sheet: "#f3f2ef", back: "#dfdedb", line: "#f3f2ef", ink: "#b9b8b3" }),
 ];
 
 const KEY = "orbe-viewer-background";

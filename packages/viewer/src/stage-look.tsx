@@ -29,7 +29,7 @@ import { type Box, union } from "./camera-frame";
 import type { DrawnScene } from "./draw";
 import { shared } from "./dress";
 import type { Background, Room } from "./backgrounds";
-import { letters, MARK_UNITS, MARK_WIDE, PRINT_GLSL } from "./mat-print";
+import { digits, type Print, PRINT_GLSL, RING_MM } from "./mat-print";
 import type { Look } from "./look";
 import { type Relief, RELIEF_GLSL } from "./relief";
 
@@ -189,22 +189,16 @@ function grain(): DataTexture {
   return texture;
 }
 
-/** Where a mat lies under a build that fills `box`: the sheet, and the field its lines cover, each
- * as its middle and half its size, all in mm. A printed mat's lines start where
- * the build does, so a board's edge lies on a line. */
-export function matUnder(mat: Background["mat"], box: Box): { sheet: Vector4; field: Vector4 } {
-  const [wide, deep] = [box.max[0] - box.min[0], box.max[2] - box.min[2]];
-  const [x, z] = [(box.min[0] + box.max[0]) / 2, (box.min[2] + box.max[2]) / 2];
-  if (mat?.print === undefined) {
-    const half = (span: number) => (Math.ceil((span + 36) / 20) * 20) / 2 + 6;
-    const inset = Math.max((mat?.corner ?? 0) * 0.5, 2.5);
-    return { sheet: new Vector4(x, z, half(wide), half(deep)), field: new Vector4(x, z, half(wide) - inset, half(deep) - inset) };
-  }
-  const { rim: [side, front, back], clear = 20 } = mat.print;
-  const long = (span: number) => (Math.ceil((span + 2 * clear) / 10) * 10) / 2;
-  const [w, d] = [long(wide), long(deep)];
-  const [fx, fz] = [box.min[0] - clear + w, box.max[2] + clear - d];
-  return { sheet: new Vector4(fx, fz + (front - back) / 2, w + side, d + (front + back) / 2), field: new Vector4(fx, fz, w, d) };
+/** What lies around a build that fills `box`: the sheet, and the field its lines cover, each as its
+ * middle and half its size, and the middle of orbe's ring, all in mm. The field keeps 20 mm clear and
+ * starts on a line with the build, so a board's edge lies on a line. */
+export function around(print: Print | undefined, box: Box): { sheet: Vector4; field: Vector4; ring: Vector2 } {
+  const { rim: [side, front, back], ring: [left, up] } = print ?? { rim: [0, 0, 0], ring: [0, 0] };
+  const clear = 20;
+  const half = (span: number) => (Math.ceil((span + 2 * clear) / 10) * 10) / 2;
+  const [w, d] = [half(box.max[0] - box.min[0]), half(box.max[2] - box.min[2])];
+  const [x, z] = [box.min[0] - clear + w, box.max[2] + clear - d];
+  return { sheet: new Vector4(x, z + (front - back) / 2, w + side, d + (front + back) / 2), field: new Vector4(x, z, w, d), ring: new Vector2(x + w - left, z - d - up) };
 }
 
 /** One desk for every background. Its values are uniforms, so another background sets them and
@@ -229,9 +223,9 @@ const FLOOR_GLSL = `
     vec3 desk = uDesk * mix(1.0, (0.72 + 0.62 * slow.r) * (0.94 + 0.12 * fast.r), uGrainBy.x);
     desk *= 1.0 + uGrainBy.y * (0.6 * slow.b + 0.4 * near.b - 0.5) + uGrainBy.z * (near.g - 0.5);
     float px = max(fwidth(at.x), fwidth(at.y)); float edge = lookSlab(at, uSheet, uCorner);
-    float inner = uPrint.w < 0.0 ? edge + max(uCorner * 0.5, 2.5) : lookSlab(at, uField, 0.0); vec2 from = at - uFrom; float lines;
-    // Rings run on to the back and the right edge, and a cross on the field's border stays whole.
-    float within = uCell.z > 2.5 ? max(edge, max(-from.x, from.y)) : uCell.z > 1.5 ? inner - 3.0 : inner;
+    float inner = lookSlab(at, uField, 0.0); vec2 from = at - uFrom; float lines;
+    // Rings run on to the front and the left edge, and a cross on the field's border stays whole.
+    float within = uCell.z > 2.5 ? max(edge, max(from.x, -from.y)) : uCell.z > 1.5 ? inner - 3.0 : inner;
     float inside = 1.0 - smoothstep(0.0, px, within);
     if (uCell.z < 0.5) lines = max(lookLine(from, uCell.x, uWide.x) * uWide.y, lookLine(from, uCell.x * uCell.y, uWide.z) * uWide.w);
     else if (uCell.z < 1.5) lines = lookDot(from, uCell.x, uWide.x) * uWide.y;
@@ -242,15 +236,13 @@ const FLOOR_GLSL = `
       float far = length(from); float bold = uCell.x * uCell.y;
       float thin_ = abs(fract(far / uCell.x - 0.5) - 0.5) * uCell.x; float thick_ = abs(fract(far / bold - 0.5) - 0.5) * bold;
       lines = max(lookStroke(thin_, uWide.x, px) * uWide.y, lookStroke(thick_, uWide.z, px) * uWide.w);
-      // Each bold ring has a dot where the mark has its own.
-      lines = max(lines, lookFill(length(from - vec2(0.616, -0.788) * bold * max(1.0, floor(far / bold + 0.5))) - 1.3, 2.6, px) * uWide.w);
     }
-    if (uMark.w > 0.0 && uMark.w < 1.0) lines *= step(130.0 * uMark.z, length(from));
+    if (uMark.z > 0.0) lines *= smoothstep(132.0 * uMark.z, 132.0 * uMark.z + px, length(at - uMark.xy));
     lines *= uHas.y * mix(1.0, inside, uHas.x);
     lines = max(lines, uHas.x * uBorder.y * (1.0 - smoothstep(uBorder.x * 0.5, uBorder.x * 0.5 + px, abs(inner))));
     vec3 sheet = uMat * (0.97 + 0.06 * near.g);
     float off = smoothstep(-px, px, edge); float hem = edge;
-    if (uPrint.w >= 0.0) {
+    if (uHas.x > 0.5) {
       // The mat is 2 mm thick: its upper edge catches the lamp and it drops a shadow the other way.
       vec2 q = abs(at - uSheet.xy) - uSheet.zw + uCorner; vec2 out_ = normalize(max(q, 0.0) + step(q.yx, q.xy) * 0.001) * sign(at - uSheet.xy);
       vec2 lamp = normalize(uOver.xz);
@@ -259,12 +251,10 @@ const FLOOR_GLSL = `
     }
     vec3 under = mix(sheet, desk * (1.0 - smoothstep(6.0, 0.0, hem) * 0.5), off);
     vec3 floor_ = mix(mix(desk, under, uHas.x), uLine, lines);
-    if (uPrint.w >= 0.0 && edge < 0.0) {
-      vec2 print_ = lookPrint(at, px);
-      floor_ = mix(mix(floor_, uInk, print_.x), uDot, print_.y);
-    }
+    vec2 print_ = uMark.z > 0.0 && (uHas.x < 0.5 || edge < 0.0) ? lookPrint(at, px) : vec2(0.0);
     float away = length(at - uMiddle) / uSpread;
-    return mix(uBack, floor_, exp(-uFade * away * away));
+    // The dot keeps its orange where the desk fades.
+    return mix(mix(uBack, mix(floor_, uInk, print_.x), exp(-uFade * away * away)), uDot, print_.y);
   }
 `;
 
@@ -302,13 +292,14 @@ export function LookFloor({ boxes, look, on, relief }: { boxes: readonly Box[]; 
       uDot: { value: new Color("#e85d04") },
       uOver: { value: new Vector3() },
       uFrom: { value: new Vector2() },
-      uLetters: { value: letters() },
+      uDigits: { value: digits() },
       uField: { value: new Vector4() },
-      /** Ticks, how high a number is, whether they run all around, and the angles' radius. Below 0: no print. */
+      /** Ticks, how high a number is, which sides carry them, and the angles' radius. */
       uPrint: { value: new Vector4() },
       uEach: { value: 1 },
-      /** The middle of the ring, mm for each unit of its drawing, and 1 for the ring, 2 for the word or 0.5 for a ring on the zero. */
-      uMark: { value: new Vector4() },
+      uFan: { value: 0 },
+      /** The middle of the ring, and mm for each unit of its drawing. 0 for no ring. */
+      uMark: { value: new Vector3() },
       uGrain: { value: grain() },
     };
     made.onBeforeCompile = (shader) => {
@@ -331,7 +322,7 @@ export function LookFloor({ boxes, look, on, relief }: { boxes: readonly Box[]; 
   }, [flat, relief]);
   useEffect(() => () => material.dispose(), [material]);
   useLayoutEffect(() => {
-    const { lines, mat, grain: by } = on;
+    const { lines, mat, print, grain: by } = on;
     uniforms.uBack.value.set(on.back);
     uniforms.uDesk.value.set(on.desk);
     uniforms.uMat.value.set(mat?.colour ?? on.desk);
@@ -340,22 +331,20 @@ export function LookFloor({ boxes, look, on, relief }: { boxes: readonly Box[]; 
     uniforms.uSpread.value = spread;
     uniforms.uFade.value = on.fade;
     uniforms.uGrainBy.value.set(by?.wood ?? 0, by?.cloud ?? 0, by?.speck ?? 0);
-    const { sheet, field } = matUnder(mat, box);
+    const { sheet, field, ring } = around(print, box);
     uniforms.uSheet.value.copy(sheet);
     uniforms.uField.value.copy(field);
-    const print = mat?.print;
     uniforms.uInk.value.set(print?.ink ?? on.desk);
     uniforms.uOver.value.set(...on.key.from);
-    uniforms.uPrint.value.set(print?.ticks ?? 0, print?.numbers?.high ?? 0, print?.numbers?.around === true ? 1 : 0, print === undefined ? -1 : (print.angles ?? 0));
-    uniforms.uEach.value = print?.numbers?.every ?? 1;
-    if (print === undefined) uniforms.uFrom.value.set(sheet.x - sheet.z, sheet.y - sheet.w);
+    const { high = 0, every = 1, from = "corner" } = print?.numbers ?? {};
+    const [fan, strong] = print?.angles ?? [0, 0];
+    uniforms.uPrint.value.set(print?.ticks ?? 0, high, ["corner", "around", "ring"].indexOf(from), fan);
+    uniforms.uEach.value = every;
+    uniforms.uFan.value = strong;
+    if (lines?.as === "rings") uniforms.uFrom.value.copy(ring);
     else uniforms.uFrom.value.set(field.x - field.z, field.y + field.w);
-    if (print?.mark === undefined) uniforms.uMark.value.set(0, 0, 1, 0);
-    else {
-      const { as, high, in: deep } = print.mark;
-      if (deep === "zero") uniforms.uMark.value.set(field.x - field.z, field.y + field.w, high / MARK_UNITS, 0.5);
-      else uniforms.uMark.value.set(field.x + field.z - high * MARK_WIDE[as] + high / 2, sheet.y - sheet.w + deep, high / MARK_UNITS, as === "word" ? 2 : 1);
-    }
+    // The mark is drawn in a box of 320, and its ring is 232 wide.
+    uniforms.uMark.value.set(ring.x, ring.y, print === undefined ? 0 : RING_MM / 232);
     uniforms.uHas.value.set(mat === undefined ? 0 : 1, lines === undefined ? 0 : 1);
     uniforms.uCorner.value = mat?.corner ?? 0;
     uniforms.uBorder.value.set(...(mat?.border ?? ([0, 0] as const)));

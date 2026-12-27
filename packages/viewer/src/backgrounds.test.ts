@@ -12,8 +12,7 @@ beforeEach(() => {
 
 test("each background has its own name and a room the shaders have places for", () => {
   expect(new Set(BACKGROUNDS.map((each) => each.id)).size).toBe(BACKGROUNDS.length);
-  for (const { room } of BACKGROUNDS) expect(room.lamps.length).toBeLessThanOrEqual(3);
-  expect(new Set(BACKGROUNDS.map((each) => each.theme))).toEqual(new Set(["dark", "light"]));
+  for (const each of BACKGROUNDS) for (const of of [each, each.light]) expect(of?.room.lamps.length).toBeLessThanOrEqual(3);
 });
 
 test("the page keeps the background a person picks, and passes over one it does not know", async () => {
@@ -29,12 +28,13 @@ test("the page keeps the background a person picks, and passes over one it does 
   expect(BACKGROUNDS.map((each) => each.id)).toContain((await import("./backgrounds")).background().id);
 });
 
-test("one entry follows the device, and keeps its place in the switch", async () => {
+test("each background follows the device, and keeps its place in the switch", async () => {
   const { BACKGROUNDS: all, background, setBackground, setDevice } = await import("./backgrounds");
-  setBackground("orbe");
-  setDevice("dark");
-  expect(background().theme).toBe("dark");
-  setDevice("light");
-  expect(background()).toMatchObject({ id: "orbe", theme: "light" });
-  for (const each of all) if (each.light !== undefined) expect([each.light.id, each.light.name]).toEqual([each.id, each.name]);
+  for (const { id, name } of all) {
+    setBackground(id);
+    setDevice("dark");
+    expect(background()).toMatchObject({ id, name, theme: "dark" });
+    setDevice("light");
+    expect(background()).toMatchObject({ id, name, theme: "light" });
+  }
 });
