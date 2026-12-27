@@ -1,6 +1,6 @@
 # orbe: wifi
 
-A sketch on an ESP32 (`esp32-devkitc-v4`) or an ESP32-S3 (`esp32s3-devkitc-1`, `jc3636k718`) joins Wi-Fi when the scene has `network`. Without it, the sketch's first Wi-Fi call stops the run with `error[chip.unsupported_setting]` and a hint to add one.
+A sketch on an ESP32 or ESP32-S3 board joins Wi-Fi when the scene has `network`. Without it, the sketch's first Wi-Fi call stops the run with `error[chip.unsupported_setting]` and a hint to add one.
 
 ## The scene
 

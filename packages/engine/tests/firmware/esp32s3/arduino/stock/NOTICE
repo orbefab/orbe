@@ -77,7 +77,7 @@ their partition tables are kept in a hard-case pack case instead, named below, i
 folder, each file named by its SHA-256. The chip starts where the bootloader
 leaves the app.
 
-The every-board and two-buses fixtures read the blink fixture's partition table. Each other fixture's partitions.bin is the same file: 3072 bytes,
+The every-board, esp32s3-pin48 and two-buses fixtures read the blink fixture's partition table. Each other fixture's partitions.bin is the same file: 3072 bytes,
 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.
 
 blink        packages/scene/tests/fixtures/esp32s3-stock-blink
@@ -88,6 +88,8 @@ adc          packages/scene/tests/fixtures/esp32s3-stock-adc
              app 287424 84c8ef3a47e9aa81d3f06c255417c187960c6fa6de7103336c817a557d96b934
 button       packages/scene/tests/fixtures/esp32s3-stock-button
              app 278048 7c3c80627cd25d2fbeac49443bbeb381b657a5a1c79af65e793c8b7d6380c0ee
+sonar        packages/scene/tests/fixtures/esp32s3-stock-sonar
+             app 302304 2f4780da24ec4b7ee46cea6c9e604868d8a9a0978ae0e9d29f989f890dc15941
 rgb          packages/scene/tests/fixtures/esp32s3-stock-rgb
              app 298416 d22888507a5cd7c537154cb96e5a588a2079720da32847540941413ab0514fb3
 servo        packages/scene/tests/fixtures/esp32s3-stock-servo
@@ -192,5 +194,7 @@ oledframes   packages/engine/tests/pack/s3-sh1106-redraw
              app 338304 0335ed3c545bfb653fef8bd1d6183cc524b1f21859ac856ff64962c0d529b876
 every_board  packages/scene/tests/fixtures/every-board
              app 354672 ecc8637eaca76c6cf49a46016da077e0173d4cb17bace1dde7752d6c568a4126
+pin48        packages/scene/tests/fixtures/esp32s3-pin48
+             app 306368 ea4ebf6c797508bbc8f43ef1dd9bf2c9550c944d24bb08f85fe279029924fb1b
 wiresupply   packages/scene/tests/fixtures/two-buses
              app 300720 34ba6ce5945bc1cb7a0e37be15e83f2fe62bbbfd355062f7b9c050b2992a789e

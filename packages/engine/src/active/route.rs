@@ -23,6 +23,7 @@
 //! the one the line reaches half a clock period after the other level, into the capacitance of
 //! the chip pins on the taker's net and of its wiring, as the edge check counts them in
 //! `crate::edges`, since the line must settle inside that half period for the taker to read it.
+//! On a pulse line it is the one the line reaches in the train's shortest whole pulse.
 //! A level that fails warns `chip.link_levels`, which names the net, the level and the limit,
 //! and the run goes on. A taker that would not read a level as sent, past its
 //! VIH or VIL, does not take the record, as the part ignores data it cannot read. Nor does a
@@ -42,10 +43,12 @@
 //! levels.
 
 use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orbe_model::{Miso, Time};
 
-use crate::active::{Floor, InputLevels, Output, Takes};
+use crate::active::pulse::Relay;
+use crate::active::{Chip, Core, Floor, InputLevels, Output, Takes};
 use crate::diagnostic::{Diagnostic, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit};
 use crate::link::{Record, RecordKind};
 use crate::mna::Solution;
@@ -135,6 +138,9 @@ pub(crate) struct Checked {
     /// The takers that would not read a level as sent, and the SPI targets framed by their
     /// own `CS` that it does not select. They do not take the record.
     pub(crate) refused: Vec<PartId>,
+    /// The high of a `Pulses` record at each pin that takes one: the pin, its volts over its
+    /// part's ground, and its part's supply.
+    pub(crate) highs: Vec<(Ref, f64, f64)>,
 }
 
 impl Checked {
@@ -279,7 +285,7 @@ impl Routing {
                     at,
                     high: duty.duty > 0,
                     low: u64::from(duty.duty) < 1 << duty.resolution,
-                    clock_hz: None,
+                    settle: None,
                 };
                 let nets = &self.lines[self.line(*net)][..];
                 self.check_levels(netlist, &sent, nets, landed, &mut checked);
@@ -352,7 +358,7 @@ impl Routing {
                     at,
                     high: false,
                     low: true,
-                    clock_hz: None,
+                    settle: None,
                 };
                 let diagnostic = Diagnostic::ChipLinkLevels(Box::new(LinkLevels {
                     pin: sent.pin_ref(netlist),
@@ -383,9 +389,23 @@ impl Routing {
         landed: Option<Landed<'_>>,
         checked: &mut Checked,
     ) -> Option<Diagnostic> {
-        let clock_hz = match &record.kind {
-            RecordKind::Spi { spi, .. } => Some(spi.clock_hz),
-            RecordKind::Pulses { .. } | RecordKind::Duty { .. } | RecordKind::I2c { .. } => None,
+        let settle = match &record.kind {
+            RecordKind::Spi { spi, .. } => Some(0.5 / f64::from(spi.clock_hz)),
+            RecordKind::Pulses { pulses, .. } => {
+                shortest_pulse(&pulses.pulses).map(|ps| ps as f64 * 1e-12)
+            }
+            RecordKind::Duty { .. } | RecordKind::I2c { .. } => None,
+        };
+        // A level the line already stood at when the record began was read when it came.
+        let (high, low) = match &record.kind {
+            RecordKind::Pulses { pulses, .. } => {
+                let comes = |level: bool| {
+                    pulses.pulses.iter().any(|&(at, _)| at == level)
+                        || (pulses.idle == level && !pulses.pulses.is_empty())
+                };
+                (comes(true), comes(false))
+            }
+            _ => (true, true),
         };
         let mut lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
             self.check_line(
@@ -397,9 +417,9 @@ impl Routing {
                     peripheral: record.peripheral,
                     line,
                     at,
-                    high: true,
-                    low: true,
-                    clock_hz: clock_hz.filter(|_| matches!(line, Line::SpiSclk | Line::SpiData)),
+                    high,
+                    low,
+                    settle: settle.filter(|_| !matches!(line, Line::SpiCs)),
                 },
                 through,
                 landed,
@@ -530,6 +550,11 @@ impl Routing {
     /// Whether a netlist part that takes records reads them at levels its line is held to.
     pub(crate) fn has_levels(&self) -> bool {
         !self.levels.is_empty()
+    }
+
+    /// The nets of `net`'s line, `net` among them.
+    pub(crate) fn nets_with(&self, net: NetId) -> &[NetId] {
+        &self.lines[self.line(net)]
     }
 
     /// The index of `net`'s line, or the net's own index before the lines are built.
@@ -670,14 +695,13 @@ impl Routing {
                     pins + netlist.wiring(net)
                 };
                 let (dc_high, dc_low) = (high.volts[k] - gnd, low.volts[k] - gnd);
-                // What the line reaches half a clock period after the other level, through the
+                // What the line reaches in the time it has after the other level, through the
                 // stage that drives it.
                 let settle = |solved: &Solved| {
-                    let (Some(hz), Some(&ohm)) = (sent.clock_hz, solved.ohms.get(k)) else {
+                    let (Some(time), Some(&ohm)) = (sent.settle, solved.ohms.get(k)) else {
                         return 1.0;
                     };
-                    let half = 0.5 / f64::from(hz);
-                    1.0 - libm::exp(-half / (ohm * farads))
+                    1.0 - libm::exp(-time / (ohm * farads))
                 };
                 let (rise, fall) = (settle(high), settle(low));
                 let seen_high = if rise < 1.0 {
@@ -691,6 +715,11 @@ impl Routing {
                     dc_low
                 };
                 let (high, low) = (dc_high, dc_low);
+                if matches!(sent.line, Line::Pulses) {
+                    checked
+                        .highs
+                        .push((pin_ref(netlist, part, pin), high, span));
+                }
                 let (reads_high, reads_low) = (reads && sent.high, reads && sent.low);
                 let breaks = [
                     (reads_high && seen_high <= input.high_at(span)).then_some((
@@ -721,8 +750,10 @@ impl Routing {
                 // A level the typical part reads but the sheet does not guarantee is a margin
                 // case: the record lands, and the pin warns once.
                 if let Some((vil, vih)) = input.band {
+                    // A supply that sags may leave a high the line already stood at in the band.
+                    let stands_high = reads && (sent.high || matches!(sent.line, Line::Pulses));
                     let held = [
-                        (reads_high
+                        (stands_high
                             && seen_high > input.high_at(span)
                             && seen_high < input.at(vih, span))
                         .then_some(seen_high),
@@ -774,7 +805,7 @@ impl Routing {
     /// The voltage of each of the line's `nets` while the sender's pin drives `drive`: a nodal
     /// solve of the line's resistors, with each resistor's far end on a fixed rail held where
     /// `x` has it, and on an SPI line each LED load `output` feeds, with its junction's own law
-    /// and series resistance. Takers draw no current. On a line whose record has a clock, each
+    /// and series resistance. Takers draw no current. On a line whose levels have a time to settle in, each
     /// net's resistance to the sources too, with each LED load left out, which only raises it.
     fn solve(
         &self,
@@ -822,7 +853,7 @@ impl Routing {
                 }
             }
         }
-        let ohms = if sent.clock_hz.is_some() {
+        let ohms = if sent.settle.is_some() {
             (0..n)
                 .map(|k| {
                     let mut g = g.clone();
@@ -898,6 +929,17 @@ impl Routing {
                 }
             })
             .collect()
+    }
+
+    /// The supply and ground nets the levels between `parts` are read against.
+    pub(crate) fn rails(&self, parts: &BTreeSet<PartId>) -> BTreeSet<NetId> {
+        let takers = (self.levels.iter())
+            .filter(|(part, _)| parts.contains(part))
+            .map(|(_, taker)| [taker.input.vcc, taker.input.gnd]);
+        let outputs = (self.outputs.iter())
+            .filter(|(part, _)| parts.contains(part))
+            .map(|(_, output)| [output.vcc, output.gnd]);
+        takers.chain(outputs).flatten().collect()
     }
 
     fn taker(&self, part: PartId) -> Option<&Taker> {
@@ -1187,9 +1229,9 @@ struct Sent {
     /// duty no low.
     high: bool,
     low: bool,
-    /// Hertz of an SPI record's clock on its clock and data lines, whose levels must settle
-    /// inside half its period.
-    clock_hz: Option<u32>,
+    /// Seconds each level has to settle: half the clock's period on an SPI record's clock and
+    /// data lines, and the shortest whole pulse on a pulse record's.
+    settle: Option<f64>,
 }
 
 impl Sent {
@@ -1207,6 +1249,20 @@ impl Sent {
             Line::Duty => LinkKind::Duty,
         }
     }
+}
+
+/// The picoseconds of the shortest pulse `train` holds whole, if any. Its first and last pulses
+/// may be parts of longer ones, which the records before and after it or the end of the run cut.
+fn shortest_pulse(train: &[(bool, u64)]) -> Option<u64> {
+    let mut whole: Vec<(bool, u64)> = Vec::with_capacity(train.len());
+    for &(level, ps) in train.iter().filter(|&&(_, ps)| ps > 0) {
+        match whole.last_mut() {
+            Some(last) if last.0 == level => last.1 += ps,
+            _ => whole.push((level, ps)),
+        }
+    }
+    let inner = whole.get(1..whole.len().saturating_sub(1))?;
+    inner.iter().map(|&(_, ps)| ps).min()
 }
 
 /// The highest minimum supply netlist part `part` rates on `input`'s `VCC` over its `GND`.
@@ -1334,6 +1390,133 @@ impl NetLines {
     /// Whether `a` and `b` are on one line.
     pub(crate) fn same(&self, a: NetId, b: NetId) -> bool {
         self.line_of[a.index()] == self.line_of[b.index()]
+    }
+}
+
+/// One part that takes `Pulses` records, by its slot, and whether its output and its own line run
+/// as records whoever drives the first part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PulseLink {
+    pub(crate) slot: usize,
+    /// Its output's line goes to the input of one other such part, straight or through resistors
+    /// in series, or to nothing. Nothing else is on it, and the same is true of each line after
+    /// it. So no part there needs an edge, which a record would bring too late, and nothing
+    /// there has a rating or a current that a record would not show.
+    pub(crate) carries: bool,
+    /// Its own line is one of those, so it brings records alone.
+    pub(crate) linked: bool,
+}
+
+/// Every part of `actives` that takes `Pulses` records, each after the part that feeds it. The
+/// wiring alone decides it, before the run. A ring of parts that feed one another carries
+/// nothing as records.
+pub(crate) fn pulse_chain(netlist: &Netlist, actives: &[Chip]) -> Vec<PulseLink> {
+    let relay = |k: usize| match &actives[k].core {
+        Core::Device(core) => core.relay().map(Relay::net),
+        _ => None,
+    };
+    let edges = |slot| PulseLink {
+        slot,
+        carries: false,
+        linked: false,
+    };
+    let takers: Vec<usize> = (0..actives.len())
+        .filter(|&k| actives[k].part.is_some() && actives[k].takes.pulses.is_some())
+        .collect();
+    if takers.iter().all(|&k| relay(k).is_none()) {
+        return takers.into_iter().map(edges).collect();
+    }
+    let lines = NetLines::new(netlist);
+    let mut pins = vec![Vec::new(); netlist.nets().len()];
+    for (id, part) in netlist.parts() {
+        for (pin, &net) in part.model.pins().iter().enumerate() {
+            pins[net.index()].push((id, pin));
+        }
+    }
+    let slot_of: BTreeMap<(PartId, usize), usize> = (takers.iter())
+        .filter_map(|&k| Some(((actives[k].part?, actives[k].takes.pulses_pin?), k)))
+        .collect();
+    // The parts each output's line feeds, and whether it is a line of messages.
+    let mut feeds: BTreeMap<usize, (Vec<usize>, bool)> = BTreeMap::new();
+    let mut feeders: BTreeMap<usize, usize> = takers.iter().map(|&k| (k, 0)).collect();
+    for &k in &takers {
+        let Some(out) = relay(k) else {
+            continue;
+        };
+        let line = lines.line(out);
+        let (mut fed, mut others) = (Vec::new(), 0);
+        for &(part, pin) in line.iter().flat_map(|net| &pins[net.index()]) {
+            if let Some(&taker) = slot_of.get(&(part, pin)) {
+                fed.push(taker);
+                *feeders.get_mut(&taker).expect("a taker") += 1;
+            } else if !matches!(&netlist.part(part).model, Model::Resistor(resistor)
+                if !resistor.pins.iter().any(|&end| lines.fixed(end)))
+            {
+                others += 1;
+            }
+        }
+        // With at most two pins on each net and no pin but the output's own, an input's and
+        // resistors', the line runs from the output through each resistor to one input or to
+        // nothing.
+        let row = line.iter().all(|net| pins[net.index()].len() <= 2);
+        feeds.insert(k, (fed, row && others == 1));
+    }
+    let mut order: Vec<usize> = Vec::with_capacity(takers.len());
+    let mut next: Vec<usize> = (takers.iter().rev().copied())
+        .filter(|k| feeders[k] == 0)
+        .collect();
+    while let Some(slot) = next.pop() {
+        order.push(slot);
+        for taker in feeds
+            .get(&slot)
+            .iter()
+            .flat_map(|(fed, _)| fed.iter().rev())
+        {
+            let left = feeders.get_mut(taker).expect("a taker");
+            *left -= 1;
+            if *left == 0 {
+                next.push(*taker);
+            }
+        }
+    }
+    let mut carries: BTreeSet<usize> = BTreeSet::new();
+    let mut linked: BTreeSet<usize> = BTreeSet::new();
+    for slot in order.iter().rev() {
+        if let Some((fed, true)) = feeds.get(slot)
+            && fed
+                .iter()
+                .all(|k| relay(*k).is_none() || carries.contains(k))
+        {
+            carries.insert(*slot);
+            linked.extend(fed);
+        }
+    }
+    // What is left is in a ring, or fed by one.
+    let ring: Vec<usize> = (takers.into_iter()).filter(|k| feeders[k] > 0).collect();
+    (order.into_iter())
+        .map(|slot| PulseLink {
+            slot,
+            carries: carries.contains(&slot),
+            linked: linked.contains(&slot),
+        })
+        .chain(ring.into_iter().map(edges))
+        .collect()
+}
+
+/// Tells each part of `actives` how `chain`, from [`pulse_chain`], runs its line and its output.
+pub(crate) fn link_pulses(chain: &[PulseLink], actives: &mut [Chip]) {
+    for link in chain {
+        let Core::Device(core) = &mut actives[link.slot].core else {
+            continue;
+        };
+        if link.linked {
+            core.link();
+        }
+        if link.carries
+            && let Some(relay) = core.relay_mut()
+        {
+            relay.carry();
+        }
     }
 }
 

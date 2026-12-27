@@ -346,6 +346,7 @@ fn search_prints_title_matches_before_the_rest() {
             "led-5mm-blue",
             "led-5mm-rgb-ca",
             "led-5mm-rgb-cc",
+            "n16r8-rgb-thermometer",
             "nano-rgb-led",
         ]
     );
@@ -1087,14 +1088,16 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let boards = search_parts("board");
     let names = ids(&boards);
     assert_eq!(
-        &names[..6],
+        &names[..8],
         [
             "esp32-devkitc-v4",
             "esp32s3-devkitc-1",
+            "esp32s3-n16r8-board",
             "jc3636k718",
             "nano-board",
             "pro-mini-board",
             "uno-board",
+            "xiao-esp32s3",
         ]
     );
     let diode = names
@@ -1217,6 +1220,8 @@ fn catalog_tags_make_each_part_findable() {
         ("quadrature", "ky-040"),
         ("esp32", "esp32s3-devkitc-1"),
         ("board", "esp32s3-devkitc-1"),
+        ("xiao", "xiao-esp32s3"),
+        ("seeed", "xiao-esp32s3"),
     ] {
         let hits = search_parts(query);
         assert!(

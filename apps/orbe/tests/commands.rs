@@ -14,6 +14,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use harness::{Run, Runtime, wait_until};
+use orbe_scene::{Code, Lint};
 use serde_json::{Value, json};
 use shown::*;
 
@@ -1220,11 +1221,11 @@ fn expect_no_diagnostics_failure_prints_each_diagnostic_text() {
 
 /// The worked example with every lint rule broken once: D13 straight to the LED, a part of its
 /// own with no model, a turn past 180 degrees, the resistor left over plugged into one strip of a
-/// breadboard, and a wire inside another strip. Each code `orbe check` prints is in the scenes skill's warnings table, the table
-/// names no other, and `orbe open` shows `net.floating` and the reader's warnings a test judges,
-/// never a layout lint.
+/// breadboard, and a wire inside another strip. `orbe check` prints every rule's code, each with
+/// a hint, since the skills leave the fix to it. `orbe open` shows `net.floating` and the
+/// reader's warnings a test judges, never a layout lint.
 #[test]
-fn the_warnings_table_lists_the_codes_check_prints_and_open_shows_the_judged_ones() {
+fn check_prints_each_lint_rule_with_a_hint_and_open_shows_the_judged_ones() {
     let project = wired_example();
     let dir = project.path();
     add_parts(dir, &["breadboard-400"]);
@@ -1255,18 +1256,39 @@ fn the_warnings_table_lists_the_codes_check_prints_and_open_shows_the_judged_one
         Some(rest.split(']').next()?.to_string())
     };
     let printed: BTreeSet<String> = lint.lines().filter_map(code).collect();
-    let scenes = skill("scenes");
-    let table: BTreeSet<String> = scenes
-        .split("## Warnings")
-        .nth(1)
-        .and_then(|rest| rest.split("\n## ").next())
-        .unwrap()
-        .lines()
-        .filter_map(|l| l.strip_prefix("| `"))
-        .filter_map(|l| l.split('`').next())
-        .map(str::to_string)
-        .collect();
-    assert_eq!(printed, table, "{lint}");
+    let rules = BTreeSet::from(
+        [
+            Lint::Unplaced,
+            Lint::Unconnected,
+            Lint::NoModel,
+            Lint::Floating,
+            Lint::LedNoResistor,
+            Lint::Shorted,
+            Lint::CoveredHole,
+            Lint::IdleWire,
+            Lint::Overlap,
+            Lint::PartFile,
+        ]
+        .map(|rule| {
+            // The match stops the build when a rule is added, until it is listed here.
+            match rule {
+                Lint::Unplaced
+                | Lint::Unconnected
+                | Lint::NoModel
+                | Lint::Floating
+                | Lint::LedNoResistor
+                | Lint::Shorted
+                | Lint::CoveredHole
+                | Lint::IdleWire
+                | Lint::Overlap
+                | Lint::PartFile => {}
+                // These read a part format no release reads yet.
+                Lint::Keepout | Lint::Fit | Lint::FitUnchecked | Lint::MovingWire => {}
+            }
+            Code::Lint(rule).as_str().to_string()
+        }),
+    );
+    assert_eq!(printed, rules, "{lint}");
     let warnings = lint.lines().filter(|l| l.contains(": warning[")).count();
     assert_eq!(lint.matches("\n  hint: ").count(), warnings, "{lint}");
 

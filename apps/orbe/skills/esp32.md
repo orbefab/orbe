@@ -1,6 +1,6 @@
 # orbe: esp32
 
-Load this to build firmware for an ESP32 (`esp32-devkitc-v4`) or an ESP32-S3 (`esp32s3-devkitc-1`, `jc3636k718`), or for a chip error. The two chips differ in their pins, their files and what runs. orbe never compiles. Build with arduino-cli and name the files it writes in the scene.
+Load this to build firmware for an ESP32 (`esp32-devkitc-v4`) or an ESP32-S3 board (`esp32s3-devkitc-1`, `esp32s3-n16r8-board`, `xiao-esp32s3`, `jc3636k718`), or for a chip error. The two chips differ in their pins, their files and what runs. orbe never compiles. Build with arduino-cli and name the files it writes in the scene.
 
 ## Install
 
@@ -41,6 +41,8 @@ arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir build blink
 | --- | --- | --- |
 | `esp32-devkitc-v4` | `esp32:esp32:esp32` | `bootloader`, `partitions`, `app` |
 | `esp32s3-devkitc-1` | `esp32:esp32:esp32s3` | `partitions`, `app` |
+| `esp32s3-n16r8-board` | `esp32:esp32:esp32s3` | `partitions`, `app` |
+| `xiao-esp32s3` | `esp32:esp32:XIAO_ESP32S3` | `partitions`, `app` |
 | `jc3636k718` | `esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB` | `partitions`, `app` |
 
 The ESP32 starts from its ROM and its bootloader. The ESP32-S3 starts where its bootloader leaves the app. Neither takes the merged image. The 3 MB app partition of the `jc3636k718` line fits an app with Wi-Fi and LVGL, which the default 1.25 MB one does not.
@@ -68,11 +70,11 @@ expect @led1 off
 
 ## The boards
 
-`orbe part <board>` prints a board's summary, pins, ratings and what it leaves out. `orbe search esp32-devkitc` lists the Blocks for the ESP32, `orbe search devkitc-1` those for the DevKitC-1 and `orbe search knob` those for the JC3636K718. An image runs on its own chip only, so build a Block's sketch again for another board.
+`orbe part <board>` prints a board's summary, pins, ratings and what it leaves out. `orbe search esp32-devkitc` lists the Blocks for the ESP32, `orbe search devkitc-1` those for the DevKitC-1, `orbe search n16r8` those for the clone with two USB-C sockets, `orbe search xiao` those for the XIAO, and `orbe search knob` those for the JC3636K718. An image runs on its own chip only, so build a Block's sketch again for another board.
 
 ## Both chips
 
-- `millis()`, `delay()` and the timers use simulated time. A `loop()` that polls `millis()` without sleeping runs slower than real time. End it with `delay(1)` when 1 ms of jitter is fine.
+- `millis()`, `delay()` and the timers use simulated time. A `loop()` that polls `millis()` without sleeping runs slower than real time.
 - `Wire.begin(sda, scl)` and `SPI.begin(sck, miso, mosi, ss)` move a bus to the pins that suit the wiring.
 - Wi-Fi runs when the scene has `network`. Load `orbe skills get wifi`. Read analog inputs on ADC1 in a sketch with Wi-Fi, since the radio shares ADC2.
 - `ledcAttach`, `ledcWrite`, `ledcFade`, `analogWrite`, `tone` and `noTone` drive the pin's PWM edges. `analogWrite` is 1 kHz at 8 bits, and `ledcAttach(pin, 50, 14)` is a 50 Hz servo signal. Each edge costs a circuit solve, so a kHz PWM runs several times slower than real time.
@@ -105,7 +107,7 @@ expect @led1 off
 - PCNT runs all four units from real pin edges, with quadrature counting, the glitch filter, limits, thresholds and interrupts. `ESP32Encoder` works.
 - `temperatureRead()` reads `world` temperature. Chip self-heating is not simulated.
 - Hardware SHA, AES and RSA run through mbedTLS and GDMA.
-- `SPI` runs on SPI2 and `SPIClass(HSPI)` on SPI3. `transfer` returns what an SPI part answers, and `0xFF` when none does. `Wire` runs on I2C0 and `Wire1` on I2C1. `esp_lcd_panel_io_spi` with `flags.quad_mode` runs SPI2 in quad mode for a QSPI panel. Hardware SPI runs only on lines that hold the pin, parts that take SPI and resistors, and an LED fed through a resistor back to the chip's own rail. Any other part on a line, such as a capacitor, a transistor or another chip's pin, ends the run with `error[chip.link_unsupported]`, so use `shiftOut` or bit-banged SPI for it.
+- `SPI` runs on SPI2 and `SPIClass(HSPI)` on SPI3. `transfer` returns what an SPI part answers, and `0xFF` when none does. `Wire` runs on I2C0 and `Wire1` on I2C1. `esp_lcd_panel_io_spi` with `flags.quad_mode` runs SPI2 in quad mode for a QSPI panel. Hardware SPI runs only on lines that hold the pin, parts that take SPI and resistors, and an LED fed through a resistor back to the chip's own rail. Any other part on a line, such as a capacitor, a transistor or another chip's pin, ends the run with `error[chip.link_unsupported]`. That is orbe's limit, not a fault it found in the build. `shiftOut` or bit-banged SPI runs there, but ask before you change the sketch.
 - A stock sketch's boot touches some registers the model does not keep, quietly, so `expect no diagnostics` passes. Another register the model does not keep, in a peripheral it runs, is `warning[chip.unmodeled_register]`.
 - An app built with `PSRAM=opi` needs a chip with PSRAM, as `orbe part <board>` says. On one without, it stops the run at boot with `error[chip.flash_command]`. Keep PSRAM off there, the FQBN's default.
 - `3V3` at 2.44 V or below stops the chip and releases its pins. When it rises back to 3.0 V, the run stops with `error[chip.power_on_restart]`, since power-on restart is not simulated yet.

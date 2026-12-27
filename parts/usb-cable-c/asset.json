@@ -1,0 +1,50 @@
+{
+  "part": "usb-cable-c",
+  "source": {
+    "script": "model.py",
+    "sha256": "8f4d65da9c6a1c021f6ec2ada70e7d5f554b973fcb803bc204a33517526cb2ea",
+    "bytes": 905
+  },
+  "files": {
+    "usb-cable-c.glb": {
+      "sha256": "68b98b77ddcf6effb490f08078d486a0ee90de0e197c8cd87f479d73e858f562",
+      "bytes": 69312
+    },
+    "usb-cable-c.anchors.json": {
+      "sha256": "c2058c2db4947acf23f7a349a9decd7cdc09348e92b7e8e0102f1b45a8444b45",
+      "bytes": 879
+    }
+  },
+  "box": {
+    "min": [-64.199187, -5.5, 0],
+    "max": [6.2, 5.5, 17.37]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 7,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "cable",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 11,
+      "primitives_out": 4
+    },
+    "composition": {
+      "children": 1,
+      "lowest_node": "cable",
+      "z_mm": 0,
+      "draw_calls": 6
+    }
+  }
+}

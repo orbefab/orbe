@@ -48,7 +48,7 @@ orbe runs a maker's firmware on simulated parts and checks the build against eac
 
 ## Outside the guarantee (Dec 16 2026)
 orbe runs what the maker wired.
-- **In spec** means every reading is inside the part's guaranteed range. A **margin case** is outside it and inside the absolute maximum. A **damage case** is past the absolute maximum.
+- **In spec** means every reading is inside the part's guaranteed range. A **margin case** is outside it and inside the absolute maximum. A **damage case** is past the absolute maximum. A module's own supply that only pull-up resistors lift past its maximum is a margin case too, with the pins that follow it.
 - A margin case runs a typical part and warns once per pin per run, with the fix, the odds and the first sign of trouble. It never fails a test on its own, and only `expect no diagnostics` fails on it. The typical value comes from, in order, the sheet's typical value, its graph, a bench measurement named on the card, or the midpoint of the guaranteed limits marked as an estimate.
 - The part's card holds the fix and odds text with its sources, and the warning prints the short form. Odds are given only in words a source supports. With no source, the warning says orbe has no data on how often this fails.
 - A held reading close to a part's limit is marked `near` in the output and in `--json`, and the run stays clean. The limits are a current, power or voltage rating, the top of an operating range, a supply minimum and a logic input's guaranteed level. A board's own part counts only where the maker's wiring loads or feeds it, such as a supply wired to the board's 5V pin. A passing `expect` compare close to its own threshold is `near` too, unless another line of the test bounds the same reading from the other side to make a range, since a bracket pair has no near band.
@@ -67,7 +67,7 @@ The simulation reports, and never stops on a warning. `expect` lines judge behav
 - Each warning code states its group in the generated warning list.
   - A **build problem** is one the scene or the firmware can fix, such as no supply, a short, a floating input, a protocol error, a miswired link or damage.
   - An **orbe limit** is something orbe does not model or support, such as a register, an instruction, a setting, a clock, or a feature of a chip whose bus write the model drops. A code never mixes a maker's mistake with an orbe limit, so `chip.protocol` holds only rules a build can break, and `chip.unmodeled_feature` holds what orbe leaves out.
-  - A **margin** warning is a reading outside the guarantee and inside the absolute maximum.
+  - A **margin** warning is a margin case.
 - A test fails on a failed `expect`, on a solver error, or on a build problem that is neither accepted in the scene nor expected in that test. A solver error stops the run.
 - An orbe limit never fails a test, and `expect no diagnostics` does not fail on one. The test passes as "not fully checked" and names the limit. A run that an orbe limit ends reads `STOPPED (orbe cannot run this)` and exits 1, apart from a failure.
 - A margin warning passes and goes under "check on the bench".
@@ -146,7 +146,7 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 - A part with no model that only joins the wires that reach its pins, such as a pin header, says so with `"joins_only": true`. `orbe check` then asks it for no model.
 - `registry.jsonc`'s `unlisted` names the parts `orbe search` and the site's parts list leave out. A part file's `listed` field is ignored, so hiding a part changes neither its record nor its format.
 - A scene is not a part. We ship parts only.
-- A param is a number, a bool, a choice or a file. A choice picks a named set of values and may tint the 3D model. A param never changes pins or shape. Variants that share one fit take a choice. A variant whose readings or ratings differ is its own part.
+- A param is a number, a bool, a choice or a file. A choice picks a named set of values and may tint the 3D model. A choice can also be an open connection, such as solder pads nobody has soldered. Nothing flows through it, and wires can still go to its pins. The part file writes it as `"model": null`. A param never changes pins or shape. Variants that share one fit take a choice. A variant whose readings or ratings differ is its own part.
 - A part with children passes a param to a child with `{ "param": "<name>" }` on the child, as a prop passes through a component. The whole value passes, with no arithmetic for now.
 - A module's jumpers are part settings, set by default as the module ships. A pin wired against a fitted jumper gets the real pin fight and a warning.
 - Catalog parts name the real object in `real` (maker, part number, datasheet), and every model value cites its source. A value the sheet does not give is an estimate, and its source says what it rests on. The card face shows the values, with an "est." mark on each estimate. Each value's basis sits in a Sources section, collapsed by default on the site and printed by `orbe part <id> --sources`. Sources stay in the published files.

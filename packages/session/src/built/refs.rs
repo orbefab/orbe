@@ -85,6 +85,23 @@ pub(crate) fn leads_of(view: &View, pin_ref: &str) -> Vec<LeadAt> {
         .collect()
 }
 
+/// Every pin with leads that a pin ref such as `nano.GND` names, through labels to any depth.
+pub(crate) fn pins_of(view: &View, pin_ref: &str) -> Vec<String> {
+    let Some((path, pin)) = pin_ref.trim_start_matches('@').rsplit_once('.') else {
+        return Vec::new();
+    };
+    let segments: Vec<String> = path.split('.').map(String::from).collect();
+    let Some((_, part)) = instance_at(view, &segments) else {
+        return Vec::new();
+    };
+    match part.labels.get(pin) {
+        Some(inner) => (inner.iter())
+            .flat_map(|inner| pins_of(view, &format!("{path}.{inner}")))
+            .collect(),
+        None => vec![format!("{path}.{pin}")],
+    }
+}
+
 /// The ref a person sees for a lead, the outermost label that reaches it, such as `@nano.D13`
 /// for lead 1 of `nano.j2`, else the pin itself, such as `@led1.anode`.
 pub(crate) fn lead_ref(view: &View, at: &LeadAt) -> Option<String> {

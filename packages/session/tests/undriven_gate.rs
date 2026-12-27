@@ -82,7 +82,8 @@ fn files() -> Files {
     files_of(SCENE)
 }
 
-fn files_of(scene: &str) -> Files {
+/// A project with `scene`, and the catalog.
+pub(crate) fn files_of(scene: &str) -> Files {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let catalog: Vec<(String, Vec<u8>)> = (orbe_scene::folders_in(&root.join("parts")).into_iter())
         .flat_map(|(id, folder)| {
@@ -98,6 +99,14 @@ fn files_of(scene: &str) -> Files {
         (
             PathBuf::from("proj/build/idle.hex"),
             IDLE.as_bytes().to_vec(),
+        ),
+        (
+            PathBuf::from("proj/build/mpu6050.ino.hex"),
+            std::fs::read(root.join("blocks/nano-mpu6050/build/mpu6050.ino.hex")).unwrap(),
+        ),
+        (
+            PathBuf::from("proj/build/rainbow.ino.hex"),
+            std::fs::read(root.join("blocks/nano-neopixel-stick/build/rainbow.ino.hex")).unwrap(),
         ),
     ])
     .with_catalog(catalog)

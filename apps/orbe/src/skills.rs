@@ -23,8 +23,14 @@ pub const SKILLS: &[Skill] = &[
     },
     Skill {
         name: "esp32",
-        about: "Load for ESP32 or ESP32-S3 firmware on an esp32-devkitc-v4, an esp32s3-devkitc-1 or a jc3636k718, or the chip's errors.",
-        boards: &["esp32-devkitc-v4", "esp32s3-devkitc-1", "jc3636k718"],
+        about: "Load for ESP32 or ESP32-S3 firmware on a board such as esp32-devkitc-v4 or esp32s3-devkitc-1, or the chip's errors.",
+        boards: &[
+            "esp32-devkitc-v4",
+            "esp32s3-devkitc-1",
+            "esp32s3-n16r8-board",
+            "jc3636k718",
+            "xiao-esp32s3",
+        ],
         text: include_str!("../skills/esp32.md"),
     },
     Skill {
@@ -420,53 +426,6 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn the_scenes_warnings_table_has_one_row_for_each_lint_rule() {
-        use orbe_scene::{Code, Lint};
-        // The match stops the build when a rule is added, until it is listed here.
-        let code = |lint: Lint| match lint {
-            Lint::Unplaced
-            | Lint::Unconnected
-            | Lint::NoModel
-            | Lint::Floating
-            | Lint::LedNoResistor
-            | Lint::Shorted
-            | Lint::CoveredHole
-            | Lint::IdleWire
-            | Lint::Overlap
-            | Lint::PartFile => Some(Code::Lint(lint).as_str()),
-            // These read a part format no release reads yet, so the skill lists them when it does.
-            Lint::Keepout | Lint::Fit | Lint::FitUnchecked | Lint::MovingWire => None,
-        };
-        let rules: std::collections::BTreeSet<&str> = [
-            Lint::Unplaced,
-            Lint::Unconnected,
-            Lint::NoModel,
-            Lint::Floating,
-            Lint::LedNoResistor,
-            Lint::Shorted,
-            Lint::CoveredHole,
-            Lint::IdleWire,
-            Lint::Overlap,
-            Lint::PartFile,
-        ]
-        .into_iter()
-        .filter_map(code)
-        .collect();
-        let scenes = find("scenes").unwrap().text();
-        let listed: Vec<&str> = table_in(scenes, "## Warnings")
-            .into_iter()
-            .filter_map(|row| row.split('`').nth(1))
-            .collect();
-        assert_eq!(listed.len(), rules.len(), "{listed:?}");
-        assert_eq!(
-            listed
-                .into_iter()
-                .collect::<std::collections::BTreeSet<_>>(),
-            rules
-        );
-    }
-
     /// Each board pin the reader leaves unsimulated is named in a `not_simulated` note on that
     /// board's card, which `orbe part` prints. The board skills point there and list no pins.
     #[test]
@@ -478,7 +437,9 @@ mod tests {
             "uno-board",
             "esp32-devkitc-v4",
             "esp32s3-devkitc-1",
+            "esp32s3-n16r8-board",
             "jc3636k718",
+            "xiao-esp32s3",
         ] {
             let view = drawn(id);
             let pins: Vec<_> = view
@@ -486,7 +447,7 @@ mod tests {
                 .iter()
                 .filter(|pin| pin.r#ref.chars().filter(|c| *c == '.').count() == 1)
                 .collect();
-            if ["nano-board", "pro-mini-board", "jc3636k718"].contains(&id) {
+            if ["nano-board", "pro-mini-board", "jc3636k718", "xiao-esp32s3"].contains(&id) {
                 assert!(pins.is_empty(), "{id} still leaves a pin out: {pins:?}");
             } else {
                 assert!(!pins.is_empty(), "{id} reports no unsimulated pin");

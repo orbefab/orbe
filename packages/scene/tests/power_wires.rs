@@ -103,6 +103,7 @@ const CASES: &[Case] = &[
     case("relay-module-1ch", 5.0, VCC, GND),
     case("servo-sg90", 5.0, VCC, GND),
     case("sgm2212-sot223", 5.0, &["IN"], GND),
+    case("sgm6029c-wlcsp6", 5.0, &["IN"], GND),
     case("sh1106-oled-132x64", 3.3, &["VDD"], &["VSS"]),
     case("sk68xxmini-hs", 5.0, &["VDD"], GND),
     case("ssd1306-oled-128x64", 3.3, &["VDD"], &["VSS"]),
@@ -126,9 +127,11 @@ const NOT_CASES: &[(&str, &str)] = &[
     ("tlv62569-sot23-5", "its model is a source"),
     ("resonator-cstce", "its IN is a clock pin"),
     ("usb-b-socket", "it has no model"),
+    ("usb-c-socket", "it has no model"),
     ("usb-micro-b", "it has no model"),
     ("usb-mini-b", "it has no model"),
     ("usb-cable-b", "it is a source"),
+    ("usb-cable-c", "it is a source"),
     ("usb-cable-micro-b", "it is a source"),
     ("usb-cable-mini-b", "it is a source"),
     ("usb-host-5v", "it is a source"),
@@ -157,6 +160,10 @@ const NOT_CASES: &[(&str, &str)] = &[
         "it runs firmware, which has scene.no_supply",
     ),
     (
+        "esp32s3-n16r8-board",
+        "it runs firmware, which has scene.no_supply",
+    ),
+    (
         "esp32s3-qfn56",
         "it runs firmware, which has scene.no_supply",
     ),
@@ -171,6 +178,10 @@ const NOT_CASES: &[(&str, &str)] = &[
     ("nano-board", "it runs firmware, which has scene.no_supply"),
     (
         "pro-mini-board",
+        "it runs firmware, which has scene.no_supply",
+    ),
+    (
+        "xiao-esp32s3",
         "it runs firmware, which has scene.no_supply",
     ),
     ("uno-board", "it runs firmware, which has scene.no_supply"),

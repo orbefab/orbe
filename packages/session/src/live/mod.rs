@@ -27,10 +27,11 @@ use orbe_engine::{
     SupplyMark, WorldChange,
 };
 use orbe_model::{Time, Value as FieldValue};
-use orbe_scene::{Files, MapAccept, MapParam, RefMap, View};
+use orbe_scene::{Files, MapAccept, MapParam, OwnGround, RefMap, View};
 
 use crate::command::{Command, ParamSet, Step, Touch, WorldSet};
 use crate::condition::Unit;
+use crate::currents::Link;
 use crate::duration::{Duration, ms_text};
 use crate::reply::{
     Code, Colors, Data, Diagnostic, Error, Finding, Got, LcdText, Level, PartState, Reading, Reply,
@@ -62,7 +63,7 @@ pub use light::BRIGHTNESS_WINDOW;
 pub(crate) use frame::WorldName;
 #[cfg(debug_assertions)]
 pub use frame::scenes_built;
-pub use frame::{Channels, FrameState, Glass, OpenWarning, Pace, Sample};
+pub use frame::{Channels, Currents, FrameState, Glass, OpenWarning, Pace, Sample};
 pub(crate) use frame::{LiveParam, WorldQuantity};
 pub use network::NetworkLines;
 pub use step::{EDGES, EVENTS, Progress};
@@ -90,6 +91,10 @@ struct Open {
     /// The scene pins each wire end reaches, by the end's name, as the build sheet lists them.
     wire_pins: BTreeMap<String, Vec<String>>,
     channels: frame::Bound,
+    /// The ground of each circuit apart from the scene's, which `refs` names as the scene's.
+    own_grounds: Vec<OwnGround>,
+    /// The links whose currents the engine follows, once a viewer asked for them.
+    links: Option<Vec<Link>>,
     /// Each switch's contact edges, as `(at_ps, closed)`, after its initial contact: the
     /// scene's events and each input `apply` landed. Bounce is left out.
     contacts: BTreeMap<String, (bool, Vec<(u64, bool)>)>,
@@ -209,10 +214,12 @@ pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
 /// on the same quantity is a third. An op-amp input's range and its rating are two, and so are a
-/// supply's operating maximum and its absolute one. Each kind of crash of a chip is its own.
+/// supply's operating maximum and its absolute one, and a rail that pull-ups lift and one that
+/// something else then does. Each kind of crash of a chip is its own.
 type Key = (
     &'static str,
     Vec<EngineRef>,
+    bool,
     bool,
     bool,
     bool,
@@ -228,6 +235,7 @@ fn key(d: &EngineDiagnostic) -> Key {
         d.peak(),
         d.input_range(),
         d.operating_supply(),
+        d.pulled_up(),
         d.crash(),
     )
 }
@@ -361,13 +369,15 @@ impl Live {
         self.reply(data, None)
     }
 
-    /// What the open scene showed so far, for the build verdict, with each warning an
-    /// `expect warning` line asked for marked `expected`. `None` when no scene is open.
-    pub fn seen(&self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
-        let open = self.open.as_ref()?;
+    /// What the open scene showed in all, for the build verdict, with each warning an
+    /// `expect warning` line asked for marked `expected`. The scene goes no further, so a
+    /// message still on its way counts up to here. `None` when no scene is open.
+    pub fn seen(&mut self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
+        let open = self.open.as_mut()?;
+        let missed = open.engine.stop_here();
         let (inputs, driven) = open.inputs();
         let (outputs, module_lights, read) = open.outputs();
-        let found = match read_probe(&open.engine, &open.refs) {
+        let mut found = match read_probe(&open.engine, &open.refs) {
             Ok(probe) => open.findings(&probe),
             Err(_) => {
                 let mut found = open.engine.diagnostics();
@@ -375,6 +385,7 @@ impl Live {
                 found
             }
         };
+        found.extend(missed);
         let warnings = open
             .shown(&found)
             .into_iter()
@@ -578,6 +589,7 @@ impl Live {
             .map(|w| (scene_refs(&w.refs), w.message))
             .collect();
         open.wire_pins = wire_pins;
+        open.own_grounds = netlist.own_grounds;
         let mut diagnostics =
             open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?);
         diagnostics.sort_by(crate::verdict::by_cause);
@@ -585,7 +597,7 @@ impl Live {
             scene: shown,
             parts: open.refs.top.clone(),
             engine_parts: netlist.parts,
-            nets: netlist.nets.len() + netlist.own_grounds.len(),
+            nets: netlist.nets.len() + open.own_grounds.len(),
             diagnostics,
             made_up: netlist.made_up,
             not_checked: (open.not_checked.iter())
@@ -933,6 +945,8 @@ impl Open {
             view,
             wire_pins: BTreeMap::new(),
             channels: frame::Bound::default(),
+            own_grounds: Vec::new(),
+            links: None,
             fingers: Fingers::new(),
             contacts,
             playing: false,
@@ -1176,6 +1190,9 @@ impl Open {
             EngineDiagnostic::ChipProtocol { rule, .. } => crate::reply::protocol_margin(rule),
             EngineDiagnostic::RatingVoltage(excursion) if d.operating_supply() => {
                 excursion.high.map(crate::reply::operating_supply_margin)
+            }
+            EngineDiagnostic::RatingVoltage(_) if d.pulled_up() => {
+                Some(crate::reply::pulled_up_margin())
             }
             _ => None,
         });
@@ -2138,7 +2155,21 @@ impl Open {
     /// Why a pin on no engine net has no reading, with a pin of the same part that has a
     /// level, else a voltage.
     fn not_simulated(&self, path: &str, pin: &str) -> Error {
-        let pins = &self.refs.parts[path].pins;
+        let part = &self.refs.parts[path];
+        if let Some(net) = part.loose.get(pin) {
+            let open = (self.refs.parts.iter())
+                .filter(|(_, part)| part.loose.values().any(|on| on == net))
+                .find_map(|(name, part)| Some((name, part.open.as_ref()?)));
+            return Error::new(
+                Code::NoReading,
+                format!("`{path}.{pin}` has no voltage, because nothing on its net sets one"),
+                match open {
+                    Some((name, why)) => format!("`{name}` joins nothing, because {why}"),
+                    None => format!("wire `{path}.{pin}` to a part, or read another pin"),
+                },
+            );
+        }
+        let pins = &part.pins;
         let leveled = pins
             .iter()
             .find(|(_, net)| net.as_ref().is_some_and(|n| self.signals.contains_key(n)));
