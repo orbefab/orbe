@@ -649,9 +649,14 @@ export interface ViewerProps {
   /** The Block's own page. With it, a touch screen gets a button that shows the view full screen,
    * where one finger turns it and two pan and zoom. A frame that may not do that opens this page. */
   readonly page?: string;
+  /** The page's picture still covers the view. Until it goes the board stays where the camera frames
+   * it, as the picture shows it, and then it eases into the room the bar and the cards leave. */
+  readonly covered?: boolean;
 }
 
 const HINT_MS = 1600;
+/** With no room to move to, the board stays where the camera frames it. */
+const NO_ROOMS: readonly Rect[] = [];
 
 /** What lets go of what `command` pressed or moved, or undefined when it holds nothing. */
 function undone(command: Command): Command | undefined {
@@ -667,7 +672,7 @@ const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene, `P` the probe and `C` the current. */
-export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, page, covered = false }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const on = useBackground();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -1086,7 +1091,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
           first={holding ?? null}
           frame={frame}
           framing={framing}
-          free={free}
+          free={covered ? NO_ROOMS : free}
           hover={hover}
           landed={landed}
           ledPeak={ledPeak}

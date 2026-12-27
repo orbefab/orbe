@@ -2,23 +2,25 @@
 // or one Block's scene as the Block runs, with the part page's look, the viewer's room light, key
 // light and materials, on a clear background with no floor, from the part page's camera angle
 // framed tight on what it draws, and returns the picture as WebP. `window.drawPart(viewUrl)`
-// draws a part. `window.drawBlock(id, atMs, press, limitMs, width, title)` runs a Block in orbe-wasm's Worker as
+// draws a part. `window.drawBlock(id, atMs, press, limitMs, look)` runs a Block in orbe-wasm's Worker as
 // the Block page's player does, holding `press` down from the start when it names a part, pauses
 // it on the first frame at or past `atMs` of simulated time, and draws the scene as that frame
-// shows it. With a `title` the picture is the one a link to the Block shows, a JPEG on the site's
-// own background with the title under the circuit.
+// shows it. An `atMs` of 0 draws the Block at rest and never runs it. The look of a `link` is the picture
+// a link to the Block shows, a JPEG on the site's own background with the title under the circuit. That of
+// a `scene` is the live view's own first picture: its background, floor, light and camera, and more floor
+// around the circuit than any box shows.
 import { type FrameMessage, loadBlock, type Ref, type Reply, type SceneMessage, type ScreenImage, workerSource } from "@orbe/viewer";
 import { type Background, BACKGROUNDS } from "@orbe/viewer/backgrounds";
-import { type DrawnScene, drawScene, fromGltf } from "@orbe/viewer/draw";
-import { CAMERA_FOV_DEG, cameraPosition } from "@orbe/viewer/camera-frame";
+import { drawnBoxes, type DrawnScene, drawScene, fromGltf, showPrinted } from "@orbe/viewer/draw";
+import { type Box, CAMERA_FOV_DEG, cameraPosition, corners, frameView, usable, type Viewport } from "@orbe/viewer/camera-frame";
 import { poseFrame } from "@orbe/viewer/pose";
 import { Shade } from "@orbe/viewer/shade";
-import { dress, StageLights } from "@orbe/viewer/stage";
+import { dress, StageFloor, StageLights } from "@orbe/viewer/stage";
 import { WireMesh } from "@orbe/viewer/wire-mesh";
 import { Canvas, useThree } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Box3, type Group, Mesh, type Object3D, PerspectiveCamera, Quaternion, Vector3 } from "three";
+import { Box3, Color, type Group, Mesh, type Object3D, PerspectiveCamera, Quaternion, type Scene, Vector3, type WebGLRenderer } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { at } from "../src/paths.ts";
 
@@ -38,12 +40,27 @@ const QUALITY = 0.86;
 /** The background whose light falls on every picture. The background itself is not drawn. */
 const LIGHT = BACKGROUNDS.find((each) => each.id === "plain")?.light as Background;
 
+/** The box the live view's camera frames the circuit for. A circuit's near side looks larger the closer
+ * the camera is, and this one is in the middle of the boxes the pages have. */
+const STAGE: Viewport = { width: 480, height: 480 };
+/** Boxes from a small phone's to a wide page's. The floor of a scene's picture covers each. */
+const BOXES: readonly Viewport[] = [[288, 360], [360, 640], [430, 720], [760, 620], [1000, 384], [1000, 620]].map(([width = 0, height = 0]) => ({ width, height }));
+/** A scene's picture is drawn in this many columns and rows, since without a graphics card the browser
+ * gives up on a canvas that takes long. */
+const TILES = 3;
+
+/** What a picture shows: a card's circuit alone, `width` pixels wide and three quarters as high, a
+ * link's, or the live view's scene on a dark or a light page. */
+type Look =
+  | { readonly kind: "card"; readonly width: number }
+  | { readonly kind: "link"; readonly title: string }
+  | { readonly kind: "scene"; readonly theme: "dark" | "light"; readonly maxBytes: number };
+
 interface Drawn {
   readonly built: DrawnScene;
-  /** A card's picture's width in pixels. Its height is three quarters of it. */
-  readonly width: number;
-  /** The name under the circuit of a link's picture, or null for a card's. */
-  readonly title: string | null;
+  readonly look: Look;
+  /** The whole drawing, in CSS pixels. */
+  readonly size: Viewport;
   readonly done: (picture: string) => void;
   readonly failed: (error: unknown) => void;
 }
@@ -52,6 +69,8 @@ interface Drawn {
 interface BlockPicture {
   readonly picture: string;
   readonly t_ps: number;
+  /** How wide and how high the circuit is in a scene's picture, as shares of the picture's width. */
+  readonly board: readonly [wide: number, high: number] | null;
 }
 
 const loader = new GLTFLoader();
@@ -136,27 +155,86 @@ function frame(camera: PerspectiveCamera, root: Object3D, size: { width: number;
   camera.updateMatrixWorld(true);
 }
 
-/** A card's picture: the drawing on a clear background. */
-function cardPicture(canvas: HTMLCanvasElement, width: number): string {
+/** Stands the camera where the live view does for a box of {@link STAGE}. It frames `drawnBoxes`, as the viewer does. */
+function frameScene(camera: PerspectiveCamera, boxes: readonly Box[]): void {
+  const view = frameView("tilted", boxes, STAGE);
+  camera.position.set(...cameraPosition(view));
+  camera.lookAt(...view.target);
+  camera.near = Math.max(0.1, camera.position.distanceTo(new Vector3(...view.target)) / 200);
+  camera.far = 4000;
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
+}
+
+/** The scene as far around {@link STAGE} as `size` goes, drawn tile by tile. */
+function wholeScene(gl: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, size: Viewport): HTMLCanvasElement {
+  const tile = gl.domElement;
   const out = document.createElement("canvas");
-  Object.assign(out, { width, height: (width * CARD.height) / CARD.width });
+  Object.assign(out, { width: tile.width * TILES, height: tile.height * TILES });
+  const context = out.getContext("2d");
+  if (context === null) throw new Error("no 2d canvas");
+  const [width, height] = [size.width / TILES, size.height / TILES];
+  for (let row = 0; row < TILES; row += 1) {
+    for (let column = 0; column < TILES; column += 1) {
+      camera.setViewOffset(STAGE.width, STAGE.height, (STAGE.width - size.width) / 2 + column * width, (STAGE.height - size.height) / 2 + row * height, width, height);
+      gl.render(scene, camera);
+      context.drawImage(tile, column * tile.width, row * tile.height);
+    }
+  }
+  return out;
+}
+
+/** How wide and how high the circuit is around the middle of {@link STAGE}, in its pixels. */
+function boardOf(boxes: readonly Box[]): Viewport {
+  const camera = new PerspectiveCamera(CAMERA_FOV_DEG);
+  frameScene(camera, boxes);
+  const at = boxes.flatMap(corners).map((corner) => new Vector3(...corner).project(camera));
+  return { width: Math.max(...at.map(({ x }) => Math.abs(x))) * STAGE.width, height: Math.max(...at.map(({ y }) => Math.abs(y))) * STAGE.height };
+}
+
+/** How much floor covers every one of {@link BOXES} once the circuit has the size it has there. */
+function sceneSize(board: Viewport): Viewport {
+  const around = BOXES.map((box) => {
+    const room = usable(box);
+    const scale = Math.min(room.width / board.width, room.height / board.height);
+    return { width: box.width / scale, height: box.height / scale };
+  });
+  const whole = (lengths: readonly number[]) => Math.ceil(Math.max(...lengths) / TILES) * TILES;
+  return { width: whole(around.map(({ width }) => width)), height: whole(around.map(({ height }) => height)) };
+}
+
+/** The drawing scaled to `width` by `height`, at the best quality `maxBytes` has room for. */
+function webp(canvas: HTMLCanvasElement, width: number, height: number, maxBytes = Infinity): string {
+  const out = document.createElement("canvas");
+  Object.assign(out, { width, height });
   const context = out.getContext("2d");
   if (context === null) throw new Error("no 2d canvas");
   context.imageSmoothingQuality = "high";
   context.drawImage(canvas, 0, 0, out.width, out.height);
-  return out.toDataURL("image/webp", QUALITY);
+  let best = out.toDataURL("image/webp", QUALITY);
+  // Base64 takes four characters for three bytes.
+  const fits = (picture: string) => (picture.length * 3) / 4 <= maxBytes;
+  if (fits(best)) return best;
+  let [low, high] = [0.2, QUALITY];
+  best = out.toDataURL("image/webp", low);
+  while (high - low > 0.02) {
+    const quality = (low + high) / 2;
+    const picture = out.toDataURL("image/webp", quality);
+    if (fits(picture)) [low, best] = [quality, picture];
+    else high = quality;
+  }
+  return best;
 }
+
+/** Loads one of the site's own typefaces. */
+async function face(family: string, file: string, weight: string): Promise<void> {
+  document.fonts.add(await new FontFace(family, `url(${at.asset(`fonts/${file}`)})`, { weight }).load());
+}
+const text = () => face("Schibsted Grotesk", "SchibstedGrotesk-latin-wght.woff2", "400 900");
 
 /** A link's picture: the drawing over the site's background, its name under it, and Orbefab's wordmark. */
 async function linkPicture(canvas: HTMLCanvasElement, title: string): Promise<string> {
-  const face = async (family: string, file: string, weight: string) => {
-    const font = new FontFace(family, `url(${at.asset(`fonts/${file}`)})`, { weight });
-    document.fonts.add(await font.load());
-  };
-  await Promise.all([
-    face("Schibsted Grotesk", "SchibstedGrotesk-latin-wght.woff2", "400 900"),
-    face("Syne", "Syne-VariableFont_wght.woff2", "400 800"),
-  ]);
+  await Promise.all([text(), face("Syne", "Syne-VariableFont_wght.woff2", "400 800")]);
   const out = document.createElement("canvas");
   Object.assign(out, LINK);
   const context = out.getContext("2d");
@@ -207,12 +285,21 @@ function Picture({ drawn }: { drawn: Drawn }) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
   const invalidate = useThree((state) => state.invalidate);
   const all = useRef<Group>(null);
+  const stage = useThree((state) => state.scene);
   const shade = useMemo(() => new Shade(512), []);
+  const { built, look, size } = drawn;
+  const on = look.kind === "scene" ? ((look.theme === "light" ? BACKGROUNDS[0].light : undefined) ?? BACKGROUNDS[0]) : null;
   useLayoutEffect(() => {
     const content = all.current;
     if (content === null) throw new Error("nothing to draw");
     dress(content, gl, shade);
-    frame(camera, content, drawn.title === null ? CARD : LINK_CIRCUIT);
+    if (on === null) frame(camera, content, size);
+    else {
+      frameScene(camera, drawnBoxes(built));
+      // The live view starts with a printed case see-through.
+      showPrinted(built.printed, true);
+      stage.background = new Color(on.back);
+    }
     let frames = 0;
     let handle = 0;
     const wait = () => {
@@ -222,18 +309,21 @@ function Picture({ drawn }: { drawn: Drawn }) {
         handle = requestAnimationFrame(wait);
         return;
       }
-      if (drawn.title === null) drawn.done(cardPicture(gl.domElement, drawn.width));
-      else void linkPicture(gl.domElement, drawn.title).then(drawn.done, drawn.failed);
+      if (gl.getContext().isContextLost()) drawn.failed(new Error("the browser lost the canvas"));
+      else if (look.kind === "card") drawn.done(webp(gl.domElement, look.width, (look.width * CARD.height) / CARD.width));
+      else if (look.kind === "scene") drawn.done(webp(wholeScene(gl, stage, camera, size), size.width * SCALE, size.height * SCALE, look.maxBytes));
+      else void linkPicture(gl.domElement, look.title).then(drawn.done, drawn.failed);
     };
     handle = requestAnimationFrame(wait);
     return () => cancelAnimationFrame(handle);
-  }, [camera, drawn, gl, invalidate, shade]);
+  }, [built, camera, drawn, gl, invalidate, look, on, shade, size, stage]);
   return (
     <>
-      <StageLights built={drawn.built} on={LIGHT} shade={shade} />
+      <StageLights built={built} on={on ?? LIGHT} shade={shade} />
+      {on === null ? null : <StageFloor boxes={built.boxes} on={on} shade={shade} />}
       <group ref={all}>
-        <primitive object={drawn.built.root} />
-        {drawn.built.wires.map((wire, index) => (
+        <primitive object={built.root} />
+        {built.wires.map((wire, index) => (
           <WireMesh key={index} wire={wire} />
         ))}
       </group>
@@ -243,6 +333,8 @@ function Picture({ drawn }: { drawn: Drawn }) {
 
 function App() {
   const [drawn, setDrawn] = useState<Drawn | null>(null);
+  /** The Block whose scene was drawn last, so its light picture takes no second load after its dark one. */
+  const loaded = useRef<{ readonly id: string; readonly of: Pick<Drawn, "built" | "size">; readonly board: BlockPicture["board"]; readonly close: () => void } | null>(null);
   useLayoutEffect(() => {
     const turned = new Quaternion();
     Object.assign(window, {
@@ -258,12 +350,20 @@ function App() {
           turned.setFromAxisAngle(turn.axis, turn.angle(turn.value));
           turn.node.quaternion.copy(turned).multiply(turn.rest);
         }
-        return new Promise<string>((resolve, reject) => setDrawn({ built, width: CARD.width, title: null, done: resolve, failed: reject }));
+        return new Promise<string>((resolve, reject) => setDrawn({ built, look: { kind: "card", width: CARD.width }, size: CARD, done: resolve, failed: reject }));
       },
 
       /** Runs Block `id` until `atMs` of simulated time, or rejects once `limitMs` of wall time
        * passed first, or the Block did not open, or its session faulted or stopped. */
-      drawBlock(id: string, atMs: number, press: Ref | null, limitMs: number, width: number, title: string | null): Promise<BlockPicture> {
+      drawBlock(id: string, atMs: number, press: Ref | null, limitMs: number, look: Look): Promise<BlockPicture> {
+        const kept = loaded.current;
+        if (look.kind === "scene" && kept?.id === id) {
+          return new Promise((resolve, reject) =>
+            setDrawn({ ...kept.of, look, failed: reject, done: (picture) => resolve({ picture, t_ps: 0, board: kept.board }) }),
+          );
+        }
+        kept?.close();
+        loaded.current = null;
         const source = workerSource(
           () => new Worker(new URL(`${at.wasm}worker.js`, document.baseURI), { type: "module" }),
           () => loadBlock(new URL(at.index, document.baseURI), id),
@@ -288,6 +388,34 @@ function App() {
             source.close();
             reject(new Error(why));
           });
+          const draw = (shown: SceneMessage, frame: FrameMessage | null) => finish(() => {
+            void source.send({ cmd: "pause" }).catch(() => {});
+            // The mat's numbers are in the site's own typeface.
+            Promise.all([build(shown), look.kind === "scene" ? text() : null]).then(
+              ([built]) => {
+                // The LEDs glow at the mean current of the frame shown, with no earlier peak.
+                poseFrame(built, frame, [], screens);
+                const board = look.kind === "scene" ? boardOf(drawnBoxes(built)) : null;
+                const size = board === null ? (look.kind === "link" ? LINK_CIRCUIT : CARD) : sceneSize(board);
+                const share = board === null ? null : ([board.width / size.width, board.height / size.width] as const);
+                if (share !== null) loaded.current = { id, of: { built, size }, board: share, close: () => source.close() };
+                setDrawn({
+                  built,
+                  look,
+                  size,
+                  failed: reject,
+                  done: (picture) => {
+                    if (share === null) source.close();
+                    resolve({ picture, t_ps: frame?.t_ps ?? 0, board: share });
+                  },
+                });
+              },
+              (error: unknown) => {
+                source.close();
+                reject(error instanceof Error ? error : new Error(String(error)));
+              },
+            );
+          });
           timer = window.setTimeout(() => {
             const reached = last === null ? "no frame" : `t = ${(last.t_ps / 1e12).toFixed(3)} s`;
             fail(`reached ${reached} of the ${atMs} ms the picture shows in ${limitMs / 1000} s of wall time`);
@@ -301,7 +429,8 @@ function App() {
               };
               const lost = (error: unknown) => fail(String(error));
               if (press !== null) source.send({ cmd: "press", ref: press }).then(refused(`press ${press}`), lost);
-              source.send({ cmd: "play" }).then(refused("play"), lost);
+              if (atMs === 0) draw(message, null);
+              else source.send({ cmd: "play" }).then(refused("play"), lost);
               return;
             }
             if (message.type !== "frame") return;
@@ -309,41 +438,20 @@ function App() {
             for (const [channel, image] of (message.screens ?? []).entries()) if (image !== null) screens[channel] = image;
             if (message.state === "faulted" || message.state === "stopped") return fail(`the session ${message.state}: ${message.fault ?? ""}`);
             if (message.t_ps < atPs || scene === null) return;
-            const shown = scene;
-            finish(() => {
-              void source.send({ cmd: "pause" }).catch(() => {});
-              build(shown).then(
-                (built) => {
-                  // The LEDs glow at the mean current of the frame shown, with no earlier peak.
-                  poseFrame(built, message, [], screens);
-                  setDrawn({
-                    built,
-                    width,
-                    title,
-                    failed: reject,
-                    done: (picture) => {
-                      source.close();
-                      resolve({ picture, t_ps: message.t_ps });
-                    },
-                  });
-                },
-                (error: unknown) => {
-                  source.close();
-                  reject(error instanceof Error ? error : new Error(String(error)));
-                },
-              );
-            });
+            draw(scene, message);
           });
         });
       },
     });
   }, []);
   // A canvas of another size is another canvas, so the camera has its shape from the start.
-  const size = drawn === null || drawn.title === null ? CARD : LINK_CIRCUIT;
+  const scene = drawn?.look.kind === "scene";
+  const { width, height } = drawn?.size ?? CARD;
+  const size = scene ? { width: width / TILES, height: height / TILES } : { width, height };
   return (
     <div style={size}>
       <Canvas
-        key={size.width}
+        key={`${size.width} ${size.height}`}
         camera={new PerspectiveCamera(CAMERA_FOV_DEG, size.width / size.height, 0.1, 4000)}
         dpr={SCALE}
         flat
