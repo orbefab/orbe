@@ -2,6 +2,7 @@
 // measured for `asset.json`, or throws a `CheckFailed` that says why.
 
 import { dedup, join, prune } from '@gltf-transform/functions';
+import { tooLarge } from './limits.mjs';
 import { GLTF_TURN, IDENTITY, apply, box, distance, lowest, mm, multiply, partNodes, placement, tip } from './geometry.mjs';
 
 const TIP_TOLERANCE = 0.01;
@@ -154,6 +155,12 @@ export function seating(anchors, nodes) {
   return seat('seating', nodes, new Set(nodes.flatMap((n, i) => (leads.has(n.name) ? [i] : []))), '');
 }
 
+/** A model within `limits.mjs`. `sizes` holds the ones measured so far. */
+export function size(part, sizes) {
+  const why = tooLarge(part.id, sizes);
+  if (why) fail('size', why);
+}
+
 export function names(part, nodes) {
   const named = [...part.viewNodes, ...part.jointNodes];
   onceEach('names', nodes, named, 'the nodes `view` and `joints` name');
@@ -179,7 +186,8 @@ export async function merge(doc, part, anchors) {
   const kept = [...keep].sort();
   onceEach('merge', nodes, kept, 'the kept nodes');
   const drawCalls = nodes.reduce((sum, n) => sum + n.primitives, 0);
-  return { kept, drawCalls, box: box(nodes), detail: { primitives_in: before, primitives_out: drawCalls } };
+  const triangles = nodes.reduce((sum, n) => sum + n.triangles, 0);
+  return { kept, drawCalls, triangles, box: box(nodes), detail: { primitives_in: before, primitives_out: drawCalls } };
 }
 
 /**
@@ -192,11 +200,13 @@ export function composition(model, models) {
   const placed = [];
   const exempt = new Set();
   let drawCalls = 0;
+  let triangles = 0;
   const place = ({ part, nodes, anchors, drawCalls: calls }, matrix, prefix, holders) => {
     const types = [...holders, part.id];
     const leads = leadNames(anchors);
     for (const n of nodes) {
       if (leads.has(n.name)) exempt.add(placed.length);
+      triangles += n.triangles;
       placed.push({ name: `${prefix}${n.name || '(unnamed)'}`, points: n.points.map((p) => apply(matrix, p)) });
     }
     drawCalls += calls;
@@ -213,5 +223,6 @@ export function composition(model, models) {
   return {
     detail: { children: model.part.children.size, ...seat('composition', placed, exempt, 'placed by the layout, ') },
     drawCalls,
+    triangles,
   };
 }

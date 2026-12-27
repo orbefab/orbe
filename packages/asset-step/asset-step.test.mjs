@@ -9,7 +9,9 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Document, Logger, NodeIO } from '@gltf-transform/core';
-import { GLTF_TURN } from './geometry.mjs';
+import { parse } from 'jsonc-parser';
+import { GLTF_TURN, partNodes } from './geometry.mjs';
+import { LIMITS, OVER, tooLarge } from './limits.mjs';
 
 const STEP = join(dirname(fileURLToPath(import.meta.url)), 'asset-step.mjs');
 const quiet = new Logger(Logger.Verbosity.ERROR);
@@ -18,7 +20,7 @@ const { FORCE_COLOR, NO_COLOR, ...env } = process.env;
 
 /** A GLB whose root carries `turn`, glTF's own unless given, with `nodes` as
  * `{name, points (mm), children}` under it. */
-async function glb(nodes, turn = GLTF_TURN) {
+async function glb(nodes, turn = GLTF_TURN, mode = 0) {
   const doc = new Document().setLogger(quiet);
   const buffer = doc.createBuffer();
   const root = doc.createNode('root').setRotation(turn);
@@ -32,7 +34,7 @@ async function glb(nodes, turn = GLTF_TURN) {
         .setType('VEC3')
         .setArray(new Float32Array(spec.points.flat().map((v) => v / 1000)))
         .setBuffer(buffer);
-      node.setMesh(doc.createMesh().addPrimitive(doc.createPrimitive().setMode(0).setAttribute('POSITION', positions).setMaterial(material)));
+      node.setMesh(doc.createMesh().addPrimitive(doc.createPrimitive().setMode(mode).setAttribute('POSITION', positions).setMaterial(material)));
     }
     parent.addChild(node);
     (spec.children ?? []).forEach((child) => add(node, child));
@@ -79,7 +81,7 @@ async function fixture(t, specs) {
     if (!spec.nodes) continue;
     const raw = join(fx.raw, id);
     mkdirSync(raw, { recursive: true });
-    writeFileSync(join(raw, `${id}.glb`), await glb(spec.nodes, spec.turn));
+    writeFileSync(join(raw, `${id}.glb`), await glb(spec.nodes, spec.turn, spec.mode));
     if (spec.anchors) {
       const text = typeof spec.anchors === 'string' ? spec.anchors : JSON.stringify(spec.anchors);
       writeFileSync(join(raw, `${id}.anchors.json`), text);
@@ -256,6 +258,43 @@ test('two children of one type, and a diamond, are not a cycle', async (t) => {
   assert.equal(out.status, 0, out.stdout);
   assert.match(out.line('twins'), /^ok/);
   assert.match(out.line('diamond'), /^ok/);
+});
+
+test('a model over a limit fails, alone and with the parts on it', async (t) => {
+  const sheet = (id, triangles) => ({
+    part: { format: 1, part: id },
+    nodes: [{ name: 'body', points: Array.from({ length: triangles * 3 }, (_, i) => [i % 7, i % 5, 1]) }],
+    mode: 4,
+  });
+  const at = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`u${i}`, { at: [0, 0, 0] }]));
+  const many = (id, n) => board(id, Object.fromEntries(Object.keys(at(n)).map((role) => [role, 'large'])), at(n));
+  const fx = await fixture(t, { large: sheet('large', LIMITS.with_parts / 5), larger: sheet('larger', LIMITS.triangles + 1), five: many('five', 5), six: many('six', 6) });
+  const out = run(fx, ['large', 'larger', 'five', 'six']);
+  assert.match(out.line('large'), /^ok/);
+  assert.match(out.line('larger'), /^FAIL {2}larger {2}size: the model has 8001 triangles, and may have 8000$/);
+  assert.match(out.line('five'), /^ok/);
+  assert.match(out.line('six'), /^FAIL {2}six {2}size: the model has 30000 triangles with the parts on it, and may have 25000$/);
+  assert.match(tooLarge('any', { bytes: LIMITS.bytes + 1 }), /250001 bytes/);
+});
+
+test('every catalog part is within the limits, and one over them is listed at its size', async () => {
+  const parts = join(dirname(STEP), '../../parts');
+  const own = new Map();
+  for (const id of readdirSync(parts)) {
+    const path = join(parts, id, `${id}.glb`);
+    const bytes = readFileSync(path);
+    const triangles = partNodes((await io.readBinary(bytes)).setLogger(quiet)).reduce((sum, n) => sum + n.triangles, 0);
+    const children = Object.values(parse(readFileSync(join(parts, id, 'part.jsonc'), 'utf8')).parts ?? {});
+    own.set(id, { triangles, bytes: bytes.length, children: children.map((child) => child.type) });
+  }
+  const whole = (id) => own.get(id).children.reduce((sum, child) => sum + whole(child), own.get(id).triangles);
+  for (const [id, { triangles, bytes, children }] of own) {
+    const sizes = { triangles, bytes, ...(children.length ? { with_parts: whole(id) } : {}) };
+    assert.equal(tooLarge(id, sizes), null, id);
+    for (const [key, listed] of Object.entries(OVER[id] ?? {})) {
+      assert.equal(sizes[key], listed, `${id} shrank, so lower its ${key} in limits.mjs, or drop it at ${LIMITS[key]} or less`);
+    }
+  }
 });
 
 test('a part whose body and children are all leads has no lowest node', async (t) => {
