@@ -357,9 +357,12 @@ impl Session {
             return None;
         };
         let (accepted_at, now) = (accepted.at, *now);
-        let result =
-            self.actives
-                .with_network_twin(self.circuit.netlist.world(), accepted_at, |net| f(net, now))?;
+        let result = self.actives.with_network_twin(
+            self.circuit.netlist.world(),
+            accepted_at,
+            now,
+            |net| f(net, now),
+        )?;
         let _ = self.resettle(now);
         Some(result)
     }

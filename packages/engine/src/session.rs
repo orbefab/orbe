@@ -1165,9 +1165,8 @@ impl Session {
         let accepted = self.accepted();
         let world = self.circuit.netlist.world();
         self.actives
-            .with_network_twin(world, accepted, |net| net.set_up(now, up))
+            .with_network_twin(world, accepted, now, |net| net.set_up(now, up))
             .ok_or(NetworkReject::NoNetwork)?;
-        self.actives.stage_network_rows_already_due();
         Ok(self.resettle(now))
     }
 
@@ -1271,13 +1270,14 @@ impl Session {
             State::Ended { .. } => return Err(MqttPublishReject::Ended),
         };
         let world = self.circuit.netlist.world();
-        let published = self.actives.with_network_twin(world, accepted_at, |net| {
-            net.mqtt_publish(now, topic, payload, retain)
-        });
+        let published = self
+            .actives
+            .with_network_twin(world, accepted_at, now, |net| {
+                net.mqtt_publish(now, topic, payload, retain)
+            });
         let Some(published) = published else {
             return Err(MqttPublishReject::NoNetwork);
         };
-        self.actives.stage_network_rows_already_due();
         let applied = self.resettle(now);
         published.map_err(MqttPublishReject::Broker)?;
         Ok(applied)
