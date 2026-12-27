@@ -2,20 +2,20 @@
   "part": "jc3636k718",
   "source": {
     "script": "model.py",
-    "sha256": "e5fc54ae4fc794af92a7e57a40f0c9c4bf6b0e578965c6ed8ceeeee3a286eba1",
-    "bytes": 7661
+    "sha256": "e22b98526235bee5a2e53932e29caa5587d0264769e5d84b7b41a888e02bca33",
+    "bytes": 7587
   },
   "files": {
     "jc3636k718.glb": {
-      "sha256": "19f24569d6f393ff97631b56f4e8db54abe1847958028ae045eaaa8f0710dce6",
-      "bytes": 159332
+      "sha256": "27851757f3e1e96a4d75323eafefc50b31a8ad0c1130e9e171cff56d91017f28",
+      "bytes": 159324
     }
   },
   "box": {
     "min": [-33, -32.999996, 0],
     "max": [33.110496, 32.997426, 26.000001]
   },
-  "kept_nodes": ["ring"],
+  "kept_nodes": ["band", "ring"],
   "draw_calls": 8,
   "checks": {
     "frame": {
@@ -30,7 +30,7 @@
       "z_mm": 0
     },
     "names": {
-      "nodes": ["ring"]
+      "nodes": ["band", "ring"]
     },
     "merge": {
       "primitives_in": 9,

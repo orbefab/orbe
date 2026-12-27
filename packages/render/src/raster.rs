@@ -639,8 +639,17 @@ fn shade(
     };
     let rough = m.roughness.clamp(0.0525, 1.0);
     let metal = m.metallic;
-    let diffuse = m.base.map(|c| c * (1.0 - metal));
-    let f0 = m.base.map(|c| 0.04 * (1.0 - metal) + c * metal);
+    // The room's light on a milky body fades as its own grows, as on an LED's lens.
+    let (base, emissive) = match &m.milky {
+        Some(milky) => {
+            let glow = milky.body(p);
+            let left = 1.0 - glow.iter().fold(0.0f32, |a, &b| a.max(b)).min(1.0);
+            (m.base.map(|c| c * left), glow)
+        }
+        None => (m.base, m.emissive),
+    };
+    let diffuse = base.map(|c| c * (1.0 - metal));
+    let f0 = base.map(|c| 0.04 * (1.0 - metal) + c * metal);
     let mut out = [0.0f32; 3];
     let inv_pi = 1.0 / std::f32::consts::PI;
     let lit_key = sm.lit(p + n * 0.02);
@@ -678,7 +687,7 @@ fn shade(
         let fms = ss * favg / (1.0 - ems * favg);
         let ms = fms * ems;
         out[c] += env_rad * ss + ms * env_irr + diffuse[c] * (1.0 - (ss + ms)) * env_irr;
-        out[c] += m.emissive[c];
+        out[c] += emissive[c];
     }
     if let Some((img, light)) = &m.screen
         && !mesh.uv.is_empty()
@@ -795,11 +804,13 @@ pub(crate) fn render(drawn: &Drawn, cam: &Camera, s: &Settings) -> Vec<u8> {
                 } else {
                     0.0
                 };
+                let light = drawn.milky.iter().map(|milky| milky.table(p));
+                let light = light.fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
                 for i in 0..3 {
                     let a = stage.mat[i] + (stage.line[i] - stage.mat[i]) * minor as f32;
                     let grid = a + (stage.major[i] - a) * big as f32;
                     let g = grid + (stage.background[i] - grid) * fade;
-                    c[i] = g * (1.0 - 0.55 * shadow);
+                    c[i] = g * (1.0 - 0.55 * shadow) + light[i] * (1.0 - fade);
                 }
             }
             return Px {

@@ -14,6 +14,7 @@ function scene(): DrawnScene {
     screens: [{ materials: [], channel: 0, shown: undefined, texture: undefined }],
     slides: [],
     turns: [],
+    diffused: [],
   } as unknown as DrawnScene;
 }
 
