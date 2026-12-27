@@ -525,10 +525,11 @@ impl Mcu for Bridge {
             let mut high = (on().next()).map_or(levels[usize::from(!scl)], |edge| !edge.high);
             let (mut since, mut spans) = (from, Vec::new());
             for edge in on() {
-                let at = Time::from_ps(self.time(edge.cycle).as_ps() + edge.after_ps).max(from);
+                let at = Time::from_ps(self.time(edge.cycle).as_ps() + edge.after_ps);
                 if at >= to {
                     break;
                 }
+                let at = at.max(since);
                 if !high && at > since {
                     spans.push((since, at));
                 }

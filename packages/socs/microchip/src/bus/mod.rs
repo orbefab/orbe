@@ -860,8 +860,12 @@ impl Bus {
     }
 
     /// The TWI's arming and the records that ended, which a reset carries over.
-    pub(crate) fn take_twi_records(&mut self) -> Option<Box<crate::periph::twi::Records>> {
-        self.twi_mut()?.take_records_across_reset()
+    pub(crate) fn take_twi_records(
+        &mut self,
+        at: u64,
+        unpowered: bool,
+    ) -> Option<Box<crate::periph::twi::Records>> {
+        self.twi_mut()?.take_records_across_reset(at, unpowered)
     }
 
     /// See [`crate::Cpu::mark_i2c_starts`].

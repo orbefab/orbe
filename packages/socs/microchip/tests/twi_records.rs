@@ -170,3 +170,78 @@ fn a_reset_keeps_the_arming() {
     assert_eq!(target.ops.len(), 1, "{:?}", target.ops);
     assert!(idle.edges.is_empty(), "{:?}", idle.edges);
 }
+
+/// START, SLA+W 8 and its ACK, then `cut`, 40 cycles, and a START and SLA+W 8 again. A START's
+/// stamp begins at its own SDA fall, not where the target let SDA go after the ACK.
+fn cut_off(cpu: &mut Cpu, cut: impl Fn(&mut Cpu), mut run: impl FnMut(&mut Cpu, u64)) -> Vec<u64> {
+    let mut start = |cpu: &mut Cpu| {
+        cpu.poke(TWBR, 12);
+        for (byte, flags, cycles) in [(None, TWSTA | TWEA, 2 * T), (Some(8 << 1), TWEA, 10 * T)] {
+            if let Some(byte) = byte {
+                cpu.poke(TWDR, byte);
+            }
+            let at = cpu.cycles();
+            cpu.poke(TWCR, TWEN | TWINT | flags);
+            run(cpu, at + cycles);
+        }
+    };
+    start(cpu);
+    cut(cpu);
+    cpu.run_cycles(T);
+    start(cpu);
+    std::iter::from_fn(|| cpu.take_i2c())
+        .map(|stamp| stamp.start)
+        .collect()
+}
+
+fn target() -> Target {
+    Target {
+        ops: Vec::new(),
+        edges: Vec::new(),
+        reads: Vec::new(),
+        addressed: false,
+    }
+}
+
+#[test]
+fn a_start_after_the_twi_was_turned_off_in_a_transfer_begins_at_its_own_edge() {
+    let off = |cpu: &mut Cpu| cpu.poke(TWCR, 0);
+    let mut edges = machine();
+    let mut peer = Peer::at(&mut edges, 8);
+    let on_edges = cut_off(&mut edges, off, |cpu, cycle| peer.run(cpu, cycle));
+    assert_eq!(on_edges.len(), 4);
+
+    let mut records = machine();
+    records.hold_i2c(Some(HOLD));
+    let mut idle = Peer::new(&mut records);
+    let mut target = target();
+    let as_records = cut_off(&mut records, off, |cpu, cycle| {
+        target.run(cpu, &mut idle, cycle);
+    });
+    assert_eq!(as_records, on_edges);
+}
+
+/// A reset with SCL held low after a byte lets it go, so the records tell of a rise there.
+#[test]
+fn a_reset_in_a_transfer_lets_the_lines_go() {
+    let mut cpu = machine();
+    cpu.hold_i2c(Some(HOLD));
+    let mut idle = Peer::new(&mut cpu);
+    let mut target = target();
+    let at = std::cell::Cell::new(0);
+    let reset = |cpu: &mut Cpu| {
+        at.set(cpu.cycles());
+        test_hooks::reset_cpu(cpu, ResetKind::Watchdog);
+    };
+    cut_off(&mut cpu, reset, |cpu, cycle| {
+        target.run(cpu, &mut idle, cycle);
+    });
+    let mut level = true;
+    let mut rises = Vec::new();
+    for edge in target.edges.iter().filter(|edge| edge.scl) {
+        assert_ne!(edge.high, level, "{edge:?} is no change of SCL");
+        level = edge.high;
+        rises.extend(edge.high.then_some(edge.cycle));
+    }
+    assert!(rises.contains(&at.get()), "{rises:?} at {}", at.get());
+}

@@ -422,7 +422,7 @@ impl Timeline {
     pub(crate) fn i2c_lines(&self) -> ([bool; 2], Vec<crate::TwiEdge>) {
         let (levels, edges) = self.cpu.twi().line_edges();
         let ended = self.i2c_ended.iter().flat_map(|out| &out.edges);
-        (levels, ended.chain(edges).copied().collect())
+        (levels, ended.copied().chain(edges).collect())
     }
 
     /// The I2C records the last halt ended.

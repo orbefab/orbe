@@ -1454,8 +1454,11 @@ fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
             )
         } else if wired && certain {
             (
-                match open.lack {
-                    Lack::Supply => {
+                match (open.lack, &open.stopped_by) {
+                    (Lack::Supply, Some(by)) => {
+                        format!("`{name}.{pin}` is wired, and `{by}` passes no supply on to it")
+                    }
+                    (Lack::Supply, None) => {
                         format!("`{name}.{pin}` is wired, and no supply reaches that wire")
                     }
                     _ => format!("`{name}.{pin}` is wired, and that wire does not reach ground"),
