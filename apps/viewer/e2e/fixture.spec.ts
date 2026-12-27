@@ -61,6 +61,11 @@ async function open(browser: Browser, base: string, { touch = false, openHeader 
   );
   await waitState(page, "paused");
   await still(page);
+  // With no graphics card the pictures of the load are still being drawn. Reading a pixel waits for them.
+  await page.evaluate(() => {
+    const gl = window.orbeViewer.get().gl.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  });
   const rest = await pose(page, "@btn1");
   const cdp = await context.newCDPSession(page);
   return { context, page, logs, rest, cdp };
