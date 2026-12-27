@@ -772,7 +772,7 @@ test.describe("parts search", () => {
     const screens = await parts.count();
     expect(screens).toBeGreaterThan(5);
     await expect(page.getByTestId("count")).toHaveText(new RegExp(`^${screens} of \\d+ parts$`));
-    await page.fill('input[name="q"]', "wifi");
+    await page.fill('input[name="q"]', "ntp");
     await expect(page.getByTestId("no-part")).toContainText("orbe does not have this part yet");
     await expect(page.locator('[data-block="devkitc-wifi-ntp-clock"]')).toBeVisible();
   });

@@ -18,7 +18,7 @@
   "version": "0.1.0",
   "title": "ESP32-S3 N16R8 board, 44 pins, two USB-C (YD-ESP32-S3)",
   "summary": "ESP32-S3 N16R8 DevKitC-1 clone. RGB LED on GPIO48 and 5 V out on 5Vin need solder: set rgb_jumper, in_out_jumper. Serial on socket com, or usb with CDCOnBoot=cdc.",
-  "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "n16r8", "devkit", "devkitc", "clone", "yd-esp32-s3", "yd-esp32-23", "vcc-gnd", "usb-c", "44-pin", "ws2812", "ch343"],
+  "tags": ["board", "microcontroller", "esp32-s3", "esp32", "esp32s3", "n16r8", "devkit", "devkitc", "clone", "yd-esp32-s3", "yd-esp32-23", "vcc-gnd", "usb-c", "wifi", "44-pin", "ws2812", "ch343"],
   "license": "MIT OR Apache-2.0",
   "docs": {
     "YD-ESP32-S3-COREBOARD V1.4 schematic, 2022-09-23": "https://github.com/rtek1000/YD-ESP32-23/blob/e71570205213da9a1194bb1f52d7b4f4ff60308a/YD-ESP32-S3-SCH-V1.4.pdf",
