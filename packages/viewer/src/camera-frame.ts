@@ -12,7 +12,6 @@ export interface Box {
 /** The lens and the angle the tilted camera takes. A look may set its own. */
 export const lens = { fov: 30, tilt: 40, azimuth: -35 };
 export const MIN_DISTANCE_MM = 28;
-export const TOP_VIEW_ZOOM = 7;
 // Off straight down, from the front left. A connector's opening faces -X in the part frame,
 // so the camera sits in front of that opening, and lower than an overhead view.
 const CAMERA_DISTANCE_MM = 110;
@@ -21,24 +20,32 @@ const FRAME_INSET_PX = 56;
 // a twentieth of its width clear on each side.
 const PHONE_PX = 480;
 const PHONE_SPAN = 0.9;
-// Top-view zoom treats the whole scene's span as at least this wide, so a small scene stays
-// readable without filling the view. The span is every drawn box together, not one part.
+// A scene counts as at least this wide, so a small one stays readable without filling the view. The
+// span is every drawn box together, not one part.
 const MIN_FRAME_MM = 16;
 
-const tilt = () => (lens.tilt * Math.PI) / 180;
-const azimuth = () => (lens.azimuth * Math.PI) / 180;
-const TOP_CAMERA_Y = 400;
-
-export type CameraMode = "tilted" | "top";
+const radians = (degrees: number) => (degrees * Math.PI) / 180;
 
 export interface Viewport {
   readonly width: number;
   readonly height: number;
 }
 
-export type CameraView =
-  | { readonly mode: "tilted"; readonly target: Vec3; readonly distance: number }
-  | { readonly mode: "top"; readonly target: Vec3; readonly zoom: number };
+/** What the camera looks at and how far it stands. */
+export interface CameraView {
+  readonly target: Vec3;
+  readonly distance: number;
+}
+
+/** The way the camera looks: from straight up and about it, in radians, and its lens in degrees. */
+export interface From {
+  readonly polar: number;
+  readonly azimuth: number;
+  readonly fov: number;
+}
+
+/** The view a scene opens with. */
+export const opening = (): From => ({ polar: radians(lens.tilt), azimuth: radians(lens.azimuth), fov: lens.fov });
 
 interface Basis {
   readonly back: Vec3;
@@ -46,11 +53,9 @@ interface Basis {
   readonly up: Vec3;
 }
 
-function basis(): Basis {
-  const back: Vec3 = [Math.sin(tilt()) * Math.sin(azimuth()), Math.cos(tilt()), Math.sin(tilt()) * Math.cos(azimuth())];
-  const raw: Vec3 = [back[2], 0, -back[0]];
-  const length = Math.hypot(raw[0], raw[1], raw[2]);
-  const right: Vec3 = [raw[0] / length, raw[1] / length, raw[2] / length];
+function basis({ polar, azimuth }: From): Basis {
+  const back: Vec3 = [Math.sin(polar) * Math.sin(azimuth), Math.cos(polar), Math.sin(polar) * Math.cos(azimuth)];
+  const right: Vec3 = [Math.cos(azimuth), 0, -Math.sin(azimuth)];
   const up: Vec3 = [
     back[1] * right[2] - back[2] * right[1],
     back[2] * right[0] - back[0] * right[2],
@@ -75,10 +80,7 @@ function corners(box: Box): Vec3[] {
   return points;
 }
 
-export function tiltedOffset(): Vec3 {
-  const horizontal = CAMERA_DISTANCE_MM * Math.sin(tilt());
-  return [horizontal * Math.sin(azimuth()), CAMERA_DISTANCE_MM * Math.cos(tilt()), horizontal * Math.cos(azimuth())];
-}
+export const tiltedOffset = (): Vec3 => cameraPosition({ target: [0, 0, 0], distance: CAMERA_DISTANCE_MM });
 
 /** The width and height of the picture the scene may fill. */
 function usable({ width, height }: Viewport): Viewport {
@@ -88,16 +90,9 @@ function usable({ width, height }: Viewport): Viewport {
   };
 }
 
-export function cameraPosition(view: CameraView): Vec3 {
-  if (view.mode === "top") {
-    return [view.target[0], TOP_CAMERA_Y, view.target[2]];
-  }
-  const { back } = basis();
-  return [
-    view.target[0] + back[0] * view.distance,
-    view.target[1] + back[1] * view.distance,
-    view.target[2] + back[2] * view.distance,
-  ];
+export function cameraPosition({ target, distance }: CameraView, from = opening()): Vec3 {
+  const { back } = basis(from);
+  return [target[0] + back[0] * distance, target[1] + back[1] * distance, target[2] + back[2] * distance];
 }
 
 /** The box around every box. An empty scene is a point at the origin, so a floor or a light
@@ -112,7 +107,8 @@ export function union(boxes: readonly Box[]): Box {
   };
 }
 
-export function frameView(mode: CameraMode, boxes: readonly Box[], viewport: Viewport): CameraView {
+/** Where the camera stands to show every box, looking `from` its way. */
+export function frameView(boxes: readonly Box[], viewport: Viewport, from = opening()): CameraView {
   const points = boxes.flatMap(corners);
   const all = union(boxes);
   const padX = Math.max(0, MIN_FRAME_MM - (all.max[0] - all.min[0])) / 2;
@@ -121,13 +117,8 @@ export function frameView(mode: CameraMode, boxes: readonly Box[], viewport: Vie
   const max: Vec3 = [all.max[0] + padX, all.max[1], all.max[2] + padZ];
   const target: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
   const { width: usableW, height: usableH } = usable(viewport);
-  if (mode === "top") {
-    const spanX = Math.max(max[0] - min[0], 1);
-    const spanZ = Math.max(max[2] - min[2], 1);
-    return { mode: "top", target, zoom: Math.min(usableW / spanX, usableH / spanZ) };
-  }
-  const { back, right, up } = basis();
-  const tanHalf = Math.tan((lens.fov * Math.PI) / 180 / 2);
+  const { back, right, up } = basis(from);
+  const tanHalf = Math.tan(radians(from.fov) / 2);
   const height = Math.max(viewport.height, 1);
   const tanV = tanHalf * (usableH / height);
   const tanH = tanHalf * (usableW / height);
@@ -137,5 +128,5 @@ export function frameView(mode: CameraMode, boxes: readonly Box[], viewport: Vie
     const ahead = dot(rel, back);
     needed = Math.max(needed, ahead + Math.abs(dot(rel, right)) / tanH, ahead + Math.abs(dot(rel, up)) / tanV);
   }
-  return { mode: "tilted", target, distance: needed };
+  return { target, distance: needed };
 }

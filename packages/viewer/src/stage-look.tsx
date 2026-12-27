@@ -13,7 +13,6 @@ import {
   Mesh,
   MathUtils,
   MeshBasicMaterial,
-  OrthographicCamera,
   PCFShadowMap,
   PlaneGeometry,
   PMREMGenerator,
@@ -140,7 +139,7 @@ export function LookLight({ boxes, look, on, relief, built }: { boxes: readonly 
     };
   }, [all, gl, key, look.tier, reach, relief]);
   useFrame(({ camera }) => {
-    const height = camera instanceof OrthographicCamera ? 1 : heightOver(all, camera.position);
+    const height = heightOver(all, camera.position);
     shared.uHeight.value = height;
     const turn = roomTurn(height);
     if (turn !== roomEuler.x) {
