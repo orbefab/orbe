@@ -699,7 +699,7 @@ fn a_frame_that_ends_at_a_declared_input_is_still_heard() {
             let run = |declared: bool, input_first: bool| {
                 let mut session = start();
                 if declared {
-                    let planned = [Planned::World(light.clone())];
+                    let planned = [Planned::World(light)];
                     assert_eq!(session.declare(&planned), [Some(at)]);
                 }
                 session.advance_to(at);
