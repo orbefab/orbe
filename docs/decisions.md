@@ -48,7 +48,7 @@ orbe runs a maker's firmware on simulated parts and checks the build against eac
 
 ## Outside the guarantee (Dec 16 2026)
 orbe runs what the maker wired.
-- **In spec** means every reading is inside the part's guaranteed range. A **margin case** is outside it and inside the absolute maximum. A **damage case** is past the absolute maximum.
+- **In spec** means every reading is inside the part's guaranteed range. A **margin case** is outside it and inside the absolute maximum. A **damage case** is past the absolute maximum. A module's own supply that only pull-up resistors lift past its maximum is a margin case too, with the pins that follow it.
 - A margin case runs a typical part and warns once per pin per run, with the fix, the odds and the first sign of trouble. It never fails a test on its own, and only `expect no diagnostics` fails on it. The typical value comes from, in order, the sheet's typical value, its graph, a bench measurement named on the card, or the midpoint of the guaranteed limits marked as an estimate.
 - The part's card holds the fix and odds text with its sources, and the warning prints the short form. Odds are given only in words a source supports. With no source, the warning says orbe has no data on how often this fails.
 - A held reading close to a part's limit is marked `near` in the output and in `--json`, and the run stays clean. The limits are a current, power or voltage rating, the top of an operating range, a supply minimum and a logic input's guaranteed level. A board's own part counts only where the maker's wiring loads or feeds it, such as a supply wired to the board's 5V pin. A passing `expect` compare close to its own threshold is `near` too, unless another line of the test bounds the same reading from the other side to make a range, since a bracket pair has no near band.
@@ -67,7 +67,7 @@ The simulation reports, and never stops on a warning. `expect` lines judge behav
 - Each warning code states its group in the generated warning list.
   - A **build problem** is one the scene or the firmware can fix, such as no supply, a short, a floating input, a protocol error, a miswired link or damage.
   - An **orbe limit** is something orbe does not model or support, such as a register, an instruction, a setting, a clock, or a feature of a chip whose bus write the model drops. A code never mixes a maker's mistake with an orbe limit, so `chip.protocol` holds only rules a build can break, and `chip.unmodeled_feature` holds what orbe leaves out.
-  - A **margin** warning is a reading outside the guarantee and inside the absolute maximum.
+  - A **margin** warning is a margin case.
 - A test fails on a failed `expect`, on a solver error, or on a build problem that is neither accepted in the scene nor expected in that test. A solver error stops the run.
 - An orbe limit never fails a test, and `expect no diagnostics` does not fail on one. The test passes as "not fully checked" and names the limit. A run that an orbe limit ends reads `STOPPED (orbe cannot run this)` and exits 1, apart from a failure.
 - A margin warning passes and goes under "check on the bench".
