@@ -17,8 +17,8 @@ pub const SKILLS: &[Skill] = &[
     },
     Skill {
         name: "arduino",
-        about: "Load for Nano or Uno firmware, or its chip's warnings.",
-        boards: &["nano-board", "uno-board"],
+        about: "Load for Nano, Uno or Pro Mini firmware, or its chip's warnings.",
+        boards: &["nano-board", "pro-mini-board", "uno-board"],
         text: include_str!("../skills/arduino.md"),
     },
     Skill {
@@ -479,6 +479,7 @@ mod tests {
         let parts = repo_parts();
         for id in [
             "nano-board",
+            "pro-mini-board",
             "uno-board",
             "esp32s3-devkitc-1",
             "esp32s3-n16r8-board",
@@ -491,7 +492,7 @@ mod tests {
                 .iter()
                 .filter(|pin| pin.r#ref.chars().filter(|c| *c == '.').count() == 1)
                 .collect();
-            if ["nano-board", "jc3636k718", "xiao-esp32s3"].contains(&id) {
+            if ["nano-board", "pro-mini-board", "jc3636k718", "xiao-esp32s3"].contains(&id) {
                 assert!(pins.is_empty(), "{id} still leaves a pin out: {pins:?}");
             } else {
                 assert!(!pins.is_empty(), "{id} reports no unsimulated pin");

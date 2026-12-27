@@ -45,7 +45,7 @@ for card in blocks/*/block.jsonc; do
   notice=$dir/firmware/NOTICE
   board=$(sed -n 's/^ *"board": *"\([^"]*\)".*/\1/p' "$card")
   case $board in
-    nano-board | uno-board)
+    nano-board | pro-mini-board | uno-board)
       names "$notice" "avr-gcc ${pinned[avr-gcc]}"
       names "$notice" "runtime, version ${pinned[arduino-avr]}"
       ;;

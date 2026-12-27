@@ -710,7 +710,7 @@ The model leaves out these effects.
 - There is no reverse Early voltage. Only reverse-active operation sees it.
 - The capacitances do not depend on voltage, and there is no transit time. So a saturated switch has no storage time and turns off early, by up to 200 ns for the 2N3904 row of 2N3903/D and 225 ns for 2N3906/D. At MCU and relay timescales that does not show.
 - The device is at 25 C, as the diode is.
-- A junction does not break down. A b-e junction reversed past `VEBO`, 6 V for the 2N3904 and 5 V for the 2N3906, conducts nothing more, and neither does a collector past `VCEO`. The limits between two pins under `ratings` are checked, and a voltage past one warns `rating.voltage`.
+- A collector does not break down. Past `VCEO` it conducts nothing more. A b-e junction breaks down 1 V past `ratings.emitter_base_voltage` through 1 ohm, both assumed, and never when the part rates none. The limits between two pins under `ratings` are checked, and a voltage past one warns `rating.voltage`.
 
 The engine's 1e-12 S from every net to ground is not on `c'`, `b'` and `e'`. As in ngspice-42, whose default substrate junction is vertical for an `npn` and lateral for a `pnp`, `GMIN` runs from ground to `c'` in an `npn` and to `b'` in a `pnp`. With the junction `GMIN`, an off NPN with 5 V on its collector takes 10 pA into the collector, as ngspice's does, and an off PNP draws what ngspice's does from its emitter supply.
 
@@ -752,7 +752,7 @@ The NPN is the 2N3904 row of 2N3903/D Rev. 8, and the PNP is 2N3906/D Rev. 4. `N
 
 `kind` is `nmos`. Pins are `drain`, `gate` and `source`. The bulk is the source pin.
 
-The part is ngspice's level 1 MOSFET with the bulk on the source, no body diode, and `W/L` folded into `KP`. `vgs` is `V(gate) - V(source)` and `vds` is `V(drain) - V(source)`. For `vds >= 0`:
+The part is ngspice's level 1 MOSFET with the bulk on the source, `W/L` folded into `KP`, and a body diode. `vgs` is `V(gate) - V(source)` and `vds` is `V(drain) - V(source)`. For `vds >= 0`:
 
 ```text
 cutoff     vgs - VTO <= 0     id = 0
@@ -760,7 +760,7 @@ saturation vds >= vgs - VTO   id = KP/2 * (vgs - VTO)^2 * (1 + LAMBDA*vds)
 linear     otherwise          id = KP * vds * (vgs - VTO - vds/2) * (1 + LAMBDA*vds)
 ```
 
-For `vds < 0` the drain and source swap roles, so `id = -f(vgs - vds, -vds)`, where `f` is the table above. `GMIN * vds` is then added to `id`. `GMIN` is 1e-12 S. The gate draws no DC current.
+For `vds < 0` the drain and source swap roles, so `id = -f(vgs - vds, -vds)`, where `f` is the table above. Below `vds = -VSD` the body diode adds `(vds + VSD) / 0.1 ohm` to `id`, with a parabola over the first 0.05 V. The 0.1 ohm is assumed. The sheets of the catalog's power parts put it between 0.03 and 0.12 ohm. `VSD` is 1 V when the part states none. `GMIN * vds` is then added to `id`. `GMIN` is 1e-12 S. The gate draws no DC current.
 
 `CGS`, `CGD` and `CDS` are constant capacitances from gate to source, gate to drain, and drain to source. The step's error control holds each one as it holds a capacitor part. The part has no internal node.
 
@@ -780,7 +780,7 @@ For `vds < 0` the drain and source swap roles, so `id = -f(vgs - vds, -vds)`, wh
 
 The model leaves out these effects.
 
-- The body diode. A discrete MOSFET conducts from source to drain when the drain goes below the source. This part does not. When `body_diode_forward_voltage` is set, reverse bias past it held for at least 1 us (or at an operating point) warns [`mosfet.body_diode`](diagnostics.md#mosfetbody_diode). A circuit that needs that path adds a `diode` from source to drain.
+- The body diode's recovery. It stops conducting at once.
 - Body effect. The bulk is the source pin.
 - Series resistance at the drain and the source. The fit folds it into `KP`.
 - Subthreshold conduction. Below `VTO` the current is `GMIN * vds`.
@@ -1487,7 +1487,7 @@ Every timing is the HC-SR501 product description's, the makers' sheet with no re
 
 A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` with the same field. `parts/hc-sr501` carries the sheet's 3.3 V output, R14's 1 kohm from the schematic (p. 2), a 60 s warm-up, the shortest 5 s delay and the retriggering jumper. Its `warmup` and `delay` params set the last two.
 
-An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
+An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `supply_max` on `VCC`. `parts/hc-sr501` carries the sheet's 4.5 V to 20 V supply (p. 1, p. 3). A supply above `supply_max` keeps the part running and warns `rating.voltage`. The module has a diode in series with `VCC`, so a supply under its ground warns [`rating.supply_reversed`](diagnostics.md#ratingsupply_reversed) only past -2 V, a figure orbe assumes. An `hc_sr501` has no `i`, `v`, or `p`. Its logic signal is `OUT`.
 
 ### BMP280
 

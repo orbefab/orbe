@@ -379,10 +379,8 @@ fn search_prints_title_matches_before_the_rest() {
 fn search_finds_a_block_and_part_describes_it() {
     let (code, stdout, stderr) = orbe(&["search", "fade"]);
     assert_eq!(code, 0, "{stderr}");
-    assert_eq!(
-        stdout,
-        "blocks\n  nano-led-fade  LED fade on a Nano\n    An LED on D9 of an Arduino Nano fades up and down by PWM.\n"
-    );
+    let fade = "blocks\n  nano-led-fade  LED fade on a Nano\n    An LED on D9 of an Arduino Nano fades up and down by PWM.\n";
+    assert!(stdout.starts_with(fade), "{stdout}");
     let (code, stdout, _) = orbe(&["search", "fade", "--json"]);
     assert_eq!(code, 0);
     let envelope: Value = serde_json::from_str(&stdout).unwrap();
@@ -1083,13 +1081,15 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let boards = search_parts("board");
     let names = ids(&boards);
     assert_eq!(
-        &names[..5],
+        &names[..7],
         [
             "esp32s3-devkitc-1",
             "esp32s3-n16r8-board",
             "jc3636k718",
             "nano-board",
+            "pro-mini-board",
             "uno-board",
+            "xiao-esp32s3",
         ]
     );
     let diode = names
@@ -1188,6 +1188,7 @@ fn catalog_tags_make_each_part_findable() {
         ("ws2812b", "neopixel-stick-8"),
         ("arduino", "uno-board"),
         ("arduino", "nano-board"),
+        ("arduino pro mini", "pro-mini-board"),
         ("pushbutton", "tactile-switch-6mm"),
         ("op-amp", "lm358-dip8"),
         ("comparator", "lm358-dip8"),

@@ -128,7 +128,7 @@ describe("the search over every Block", () => {
   });
 
   it("finds each Block with the thing, and all of a group", () => {
-    expect(find("batteries").sort()).toEqual(["nano-9v-regulator", "nano-aa-pack", "nano-dc-motor-mosfet"]);
+    expect(find("batteries").sort()).toEqual(["nano-9v-regulator", "nano-aa-pack", "nano-dc-motor-mosfet", "promini-cupboard-light"]);
     expect(find("knobs").slice(0, 2)).toEqual(["nano-rotary-encoder", "knob-dial"]);
     for (const id of ["nano-button-led", "nano-keypad", "nano-joystick", "nano-rotary-encoder"]) expect(find("switches")).toContain(id);
     for (const { id, words } of BLOCK_GROUPS) {
