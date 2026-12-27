@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, openCard, shot, test, waitState } from "../../../e2e/support";
+import { expect, openCard, shot, stageTheme, test, waitState } from "../../../e2e/support";
 
 test.describe("serial output", () => {
   test("the comparator shows dark at 10 lx and light at 300 lx", async ({ page, host }) => {
@@ -66,7 +66,7 @@ test.describe("serial output", () => {
     await shot(page, `${host.name.replaceAll(" ", "-")}-serial-375`);
   });
 
-  test("the strip is light on dark in both themes, as the circuit is", async ({ page, host }) => {
+  test("the strip is light on dark on a dark page and dark on light on a light one", async ({ page, host }) => {
     const shotName = host.name.replaceAll(" ", "-");
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
     await waitState(page, "playing");
@@ -74,13 +74,10 @@ test.describe("serial output", () => {
     await openCard(page, "serial");
     const strip = page.locator('[data-testid="serial"]');
     await expect(strip).toContainText("light", { timeout: 30_000 });
-    for (const theme of ["light", "dark"]) {
-      await page.evaluate((theme) => {
-        document.documentElement.classList.remove("light", "dark");
-        document.documentElement.classList.add(theme);
-      }, theme);
+    for (const theme of ["light", "dark"] as const) {
+      await stageTheme(page, theme);
       const { color, background } = await ink(strip);
-      expect(luma(color), theme).toBeGreaterThan(luma(background));
+      expect(luma(color) > luma(background), theme).toBe(theme === "dark");
       await shot(page, `${shotName}-serial-theme-${theme}`);
     }
   });

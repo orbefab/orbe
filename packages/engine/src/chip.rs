@@ -38,7 +38,7 @@ pub use relay::Relay;
 
 /// `sp(x) = ln(1 + e^x)`, the smooth step of a soft limit, branched so `exp` is never of a
 /// positive overflow.
-fn softplus(x: f64) -> f64 {
+pub(crate) fn softplus(x: f64) -> f64 {
     if x > 0.0 {
         x + libm::log1p(libm::exp(-x))
     } else {
@@ -47,7 +47,7 @@ fn softplus(x: f64) -> f64 {
 }
 
 /// `1 / (1 + e^-x)`, the derivative of [`softplus`], branched the same way.
-fn sigmoid(x: f64) -> f64 {
+pub(crate) fn sigmoid(x: f64) -> f64 {
     if x >= 0.0 {
         1.0 / (1.0 + libm::exp(-x))
     } else {

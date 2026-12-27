@@ -179,7 +179,7 @@ impl Scene {
             height,
             ss: 2,
             threads: shot.threads.max(1),
-            stage: Some(raster::Stage::paper()),
+            stage: Some(raster::Stage::Paper),
         };
         let mut ink = Ink {
             px: raster::render(&drawn, &cam, &settings),

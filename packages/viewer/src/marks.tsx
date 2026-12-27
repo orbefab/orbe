@@ -173,7 +173,6 @@ export function Marks({
   channels,
   frame,
   hover,
-  accent,
   first,
   active,
   chosen: named,
@@ -184,8 +183,6 @@ export function Marks({
   channels: readonly Ref[];
   frame: RefObject<FrameMessage | null>;
   hover: HoverStore;
-  /** The brand's colour. */
-  accent: string;
   /** The button that asks for a hand until there is one, or null for the first thing to touch. */
   first: Ref | null;
   /** The button the bar holds, when it could hold another. */
@@ -212,7 +209,7 @@ export function Marks({
     },
     [marks],
   );
-  const orange = useMemo(() => new Color(accent === "" ? "#ff6a13" : accent), [accent]);
+  const orange = useMemo(() => new Color(getComputedStyle(document.documentElement).getPropertyValue("--brand").trim() || "#ff6a13"), []);
   const motion = useMemo(lessMotion, []);
   const since = useRef<number | null>(null);
   const invalidate = useThree((state) => state.invalidate);
