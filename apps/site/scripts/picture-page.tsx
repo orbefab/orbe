@@ -157,7 +157,7 @@ function frame(camera: PerspectiveCamera, root: Object3D, size: { width: number;
 
 /** Stands the camera where the live view does for a box of {@link STAGE}. It frames `drawnBoxes`, as the viewer does. */
 function frameScene(camera: PerspectiveCamera, boxes: readonly Box[]): void {
-  const view = frameView("tilted", boxes, STAGE);
+  const view = frameView(boxes, STAGE);
   camera.position.set(...cameraPosition(view));
   camera.lookAt(...view.target);
   camera.near = Math.max(0.1, camera.position.distanceTo(new Vector3(...view.target)) / 200);
