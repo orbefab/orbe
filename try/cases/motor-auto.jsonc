@@ -1,4 +1,4 @@
-// Moved from motor-breadboard.jsonc by place.py: 3 bridges and 9 wires below, 7 cm.
+// Moved from motor-breadboard.jsonc by place.py: 3 bridges and 8 wires below, 6 cm.
 // A motor on four AA cells with a switch in the battery wire, and a Nano on USB.
 {
   "format": 4,
@@ -31,7 +31,6 @@
     ["hb.d17", "hb.d16", { "kind": "bridge" }], // to bat.neg to r_pull.b
     ["hb.d16", "hb.c15", { "kind": "under", "color": "#161616" }], // r_pull.b to q1.source
     ["hb.c15", "hb.e14", { "kind": "under", "color": "#161616" }], // q1.source to nano.GND
-    ["hb.e14", "hb.k12", { "kind": "under", "color": "#161616" }], // nano.GND to nano.GND
     ["hb.e19", "hb.e17", { "kind": "under", "color": "#2563eb" }], // sw.1 to to bat.pos
     ["hb.c17", "hb.c14", { "kind": "under", "color": "#2e8b57" }], // d1.anode to q1.drain
     ["hb.b20", "hb.c17", { "kind": "under", "color": "#2e8b57" }], // to motor.- to d1.anode

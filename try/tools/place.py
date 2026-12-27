@@ -38,8 +38,9 @@ class Part:
             xs, ys = zip(*[turned(c, k) for c in [(box[0], box[1]), (box[2], box[3])]])
             self.shapes.append((legs_k, (min(xs), min(ys), max(xs), max(ys))))
 
-def tree(points):
-    """Kruskal over the holes of a net, by the length of the wire."""
+def tree(points, own=()):
+    """Kruskal over the holes of a net, by the length of the wire. `own` is who holds each hole: two
+    legs of one pin, such as a Nano's two GND, are joined inside the part."""
     n = len(points)
     pairs = sorted((math.dist(points[a], points[b]), a, b) for a in range(n) for b in range(a))
     up = list(range(n))
@@ -48,6 +49,9 @@ def tree(points):
             a = up[a]
         return a
     out = []
+    for a in range(len(own)):
+        for b in range(a):
+            if own[a] == own[b]: up[top(a)] = top(b)
     for d, a, b in pairs:
         ta, tb = top(a), top(b)
         if ta != tb:
@@ -178,7 +182,7 @@ def main():
         colour = "#161616" if net == "GND" else "#d12b2b" if re.search(r"5V|3V3|VIN|VCC", net) else COLOURS[len(tint) % len(COLOURS)]
         if colour not in ("#161616", "#d12b2b"): tint[net] = colour
         holes = sorted(set(holes))
-        for d, i, j in tree(holes):
+        for d, i, j in tree(holes, [name_of[h] for h in holes]):
             p, q = holes[i], holes[j]
             say = f"// {name_of[p]} to {name_of[q]}"
             if d <= 1.01:

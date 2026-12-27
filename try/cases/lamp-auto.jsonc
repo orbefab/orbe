@@ -1,4 +1,4 @@
-// Moved from lamp-breadboard.jsonc by place.py: 1 bridges and 22 wires below, 24 cm.
+// Moved from lamp-breadboard.jsonc by place.py: 1 bridges and 19 wires below, 21 cm.
 // A desk lamp on a Nano. The ring stands in row j as the lamp's head. The GY-521 hangs off the
 // front edge and feels whether the lamp stands. The knob stands at the front edge and the button
 // in the middle. The HC-SR04 lies on its back beside the board and looks up, for a hand above it.
@@ -34,10 +34,8 @@
     ["hb.h14", "hb.g14", { "kind": "bridge" }], // nano.GND to r1.a
     ["hb.o9", "hb.p8", { "kind": "under", "color": "#161616" }], // to hand.GND to ring.GND
     ["hb.q10", "hb.p8", { "kind": "under", "color": "#161616" }], // mode.a to ring.GND
-    ["hb.t10", "hb.q10", { "kind": "under", "color": "#161616" }], // mode.a to mode.a
     ["hb.h17", "hb.h14", { "kind": "under", "color": "#161616" }], // tilt.GND to nano.GND
     ["hb.n12", "hb.o9", { "kind": "under", "color": "#161616" }], // nano.GND to to hand.GND
-    ["hb.h14", "hb.n12", { "kind": "under", "color": "#161616" }], // nano.GND to nano.GND
     ["hb.g14", "hb.b9", { "kind": "under", "color": "#161616" }], // r1.a to colour.a
     ["hb.e11", "hb.f9", { "kind": "under", "color": "#d12b2b" }], // room.a to colour.b
     ["hb.o11", "hb.p9", { "kind": "under", "color": "#d12b2b" }], // to hand.VCC to ring.5V
@@ -49,7 +47,6 @@
     ["hb.g10", "hb.h5", { "kind": "under", "color": "#2e8b57" }], // r1.b to nano.A1
     ["hb.f17", "hb.h8", { "kind": "under", "color": "#e0c020" }], // tilt.SDA to nano.A4
     ["hb.g17", "hb.h9", { "kind": "under", "color": "#8b5cf6" }], // tilt.SCL to nano.A5
-    ["hb.t12", "hb.q12", { "kind": "under", "color": "#e07b24" }], // mode.b to mode.b
     ["hb.q12", "hb.n11", { "kind": "under", "color": "#e07b24" }], // mode.b to nano.D2
     ["hb.p10", "hb.n7", { "kind": "under", "color": "#2b7bd1" }], // ring.DIN to nano.D6
     ["hb.o8", "hb.n5", { "kind": "under", "color": "#c2478a" }], // to hand.ECHO to nano.D8

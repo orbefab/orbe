@@ -1,0 +1,37 @@
+// Moved from thermistor-breadboard.jsonc by place.py: 1 bridges and 6 wires below, 6 cm.
+
+
+
+
+{
+  "format": 4,
+  "parts": {
+    "hb": { "type": "./boards/perf-24x12" },
+    "nano": { "type": "nano-board", "firmware": "build/thermistor.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
+    "ntc": { "type": "thermistor-ntc-10k" },
+    "r1": { "type": "resistor-axial", "resistance": "10k" },
+    "r2": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "hb": { "at": [0, 0, 5] },
+    "nano": { "on": { "D13": "hb.e1" } },
+    "usb": { "mate": "nano.usb" },
+    "ntc": { "on": { "a": "hb.c10" }, "rotate": [0, 0, 180] },
+    "r1": { "on": { "a": "hb.d8" } },
+    "r2": { "on": { "a": "hb.l5" } },
+    "led1": { "on": { "anode": "hb.c14" }, "rotate": [0, 0, 90] },
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 25 },
+  "wires": [
+    ["hb.e14", "hb.d14", { "kind": "bridge" }], // nano.GND to led1.cathode
+    ["hb.d14", "hb.d12", { "kind": "under", "color": "#161616" }], // led1.cathode to r1.b
+    ["hb.c14", "hb.l9", { "kind": "under", "color": "#2563eb" }], // led1.anode to r2.b
+    ["hb.e12", "hb.c10", { "kind": "under", "color": "#d12b2b" }], // nano.5V to ntc.a
+    ["hb.c9", "hb.d8", { "kind": "under", "color": "#2e8b57" }], // ntc.b to r1.a
+    ["hb.d8", "hb.e4", { "kind": "under", "color": "#2e8b57" }], // r1.a to nano.A0
+    ["hb.l5", "hb.k4", { "kind": "under", "color": "#e0c020" }], // r2.a to nano.D9
+  ],
+}

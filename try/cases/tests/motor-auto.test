@@ -6,4 +6,4 @@ expect @motor.i < 800mA
 set @sw.position 3
 step 100ms
 expect @motor.i < 1mA
-expect no diagnostics
+expect warning rating.current @sw.i

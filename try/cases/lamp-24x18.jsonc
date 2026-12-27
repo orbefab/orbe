@@ -1,4 +1,4 @@
-// Moved from lamp-breadboard.jsonc by place.py: 4 bridges and 19 wires below, 20 cm.
+// Moved from lamp-breadboard.jsonc by place.py: 4 bridges and 16 wires below, 17 cm.
 // A desk lamp on a Nano. The ring stands in row j as the lamp's head. The GY-521 hangs off the
 // front edge and feels whether the lamp stands. The knob stands at the front edge and the button
 // in the middle. The HC-SR04 lies on its back beside the board and looks up, for a hand above it.
@@ -34,11 +34,9 @@
     ["hb.h14", "hb.g14", { "kind": "bridge" }], // nano.GND to r1.a
     ["hb.q9", "hb.r8", { "kind": "under", "color": "#161616" }], // mode.a to ring.GND
     ["hb.f15", "hb.g14", { "kind": "under", "color": "#161616" }], // colour.a to r1.a
-    ["hb.q12", "hb.q9", { "kind": "under", "color": "#161616" }], // mode.a to mode.a
     ["hb.q12", "hb.n12", { "kind": "under", "color": "#161616" }], // mode.a to nano.GND
     ["hb.g14", "hb.g11", { "kind": "under", "color": "#161616" }], // r1.a to tilt.GND
     ["hb.r8", "hb.o6", { "kind": "under", "color": "#161616" }], // ring.GND to to hand.GND
-    ["hb.h14", "hb.n12", { "kind": "under", "color": "#161616" }], // nano.GND to nano.GND
     ["hb.h12", "hb.g12", { "kind": "bridge" }], // nano.5V to tilt.VCC
     ["hb.b15", "hb.a14", { "kind": "under", "color": "#d12b2b" }], // colour.b to room.a
     ["hb.r9", "hb.o8", { "kind": "under", "color": "#d12b2b" }], // ring.5V to to hand.VCC
@@ -50,7 +48,6 @@
     ["hb.g9", "hb.h8", { "kind": "under", "color": "#e0c020" }], // tilt.SDA to nano.A4
     ["hb.g10", "hb.h9", { "kind": "under", "color": "#8b5cf6" }], // tilt.SCL to nano.A5
     ["hb.o12", "hb.n11", { "kind": "under", "color": "#e07b24" }], // mode.b to nano.D2
-    ["hb.n11", "hb.o9", { "kind": "under", "color": "#e07b24" }], // nano.D2 to mode.b
     ["hb.r10", "hb.n7", { "kind": "under", "color": "#2b7bd1" }], // ring.DIN to nano.D6
     ["hb.o5", "hb.n5", { "kind": "bridge" }], // to hand.ECHO to nano.D8
     ["hb.o7", "hb.n4", { "kind": "under", "color": "#0aa294" }], // to hand.TRIG to nano.D9
