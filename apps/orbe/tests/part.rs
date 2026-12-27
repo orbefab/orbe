@@ -1081,7 +1081,7 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let boards = search_parts("board");
     let names = ids(&boards);
     assert_eq!(
-        &names[..5],
+        &names[..6],
         [
             "esp32s3-devkitc-1",
             "esp32s3-n16r8-board",
