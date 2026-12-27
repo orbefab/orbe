@@ -507,7 +507,7 @@ impl Cpu {
         self.bus.gaps().stack.sram
     }
 
-    /// The first store the stack made over the sketch's variables, which an in-run reset keeps.
+    /// The first push over the sketch's variables, which an in-run reset keeps.
     pub fn data_overwritten(&self) -> Option<StackOverflow> {
         self.bus.gaps().stack.data
     }

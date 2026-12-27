@@ -238,6 +238,13 @@ impl<B: Bus> Bus for Probed<'_, B> {
 
     /// Watched as [`Bus::store`] is.
     #[inline(always)]
+    fn push(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
+        self.watch_store(core, addr, value);
+        self.bus.push(core, addr, value, cycles);
+    }
+
+    /// Watched as [`Bus::store`] is.
+    #[inline(always)]
     fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
         self.watch_store(core, addr, value);
         self.bus.store_indirect(core, addr, value, cycles);

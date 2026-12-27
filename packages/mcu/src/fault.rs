@@ -76,8 +76,8 @@ pub enum Note {
     /// The stack pointer stood at `sp`, under the chip's RAM, at a store from `pc`: the stack
     /// ran out of RAM. The run goes on, as the chip does.
     StackOverflow { sp: u32, pc: Pc },
-    /// The stack pointer stood at `sp` at a store from `pc` into the stack, over the program's own
-    /// variables: the program ran out of RAM. The run goes on, as the chip does. A chip gives
+    /// The stack pointer stood at `sp` at a push from `pc` over the program's own variables: the
+    /// program ran out of RAM. The run goes on, as the chip does. A chip gives
     /// [`Note::StackOverflow`] in its place once the stack goes on under the RAM.
     DataOverwritten { sp: u32, pc: Pc },
     /// The program crashed `times` times in this way, and its panic handler took each one. The

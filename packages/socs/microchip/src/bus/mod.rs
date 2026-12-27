@@ -186,7 +186,16 @@ impl orbe_avr::Bus for Bus {
         self.store(core, addr, value, cycles);
     }
 
-    /// A push or a store through a pointer, which [`Self::stack_watched`] checks.
+    /// A push under SRAM or over the sketch's variables ran the stack out of RAM.
+    #[inline(always)]
+    fn push(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
+        if addr < self.gaps.stack.floor {
+            self.stack_store(core, addr);
+        }
+        self.store(core, addr, value, cycles);
+    }
+
+    /// A store through a pointer, which [`Self::stack_watched`] checks.
     #[inline(always)]
     fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
         if self.stack_watched(core, addr) {

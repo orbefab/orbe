@@ -785,11 +785,11 @@ Refs are the chip. `t_ps` is the time of the push or store.
 
 Severity `warning`. Group `margin`. `data` holds `pc`, `sp` and `symbol`.
 
-The sketch ran out of memory. Its stack grew down over its own variables, and a push or a frame store from `pc`, with the stack pointer at `sp`, overwrote one. The run goes on, as the chip does, with the wrong values that leaves.
+The sketch ran out of memory. Its stack grew down over its own variables, and a push from `pc`, with the stack pointer at `sp`, overwrote one. The run goes on, as the chip does, with the wrong values that leaves.
 
-Refs are the chip. `t_ps` is the time of the push or store.
+Refs are the chip. `t_ps` is the time of the push.
 
-`data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P warns, once per run. Its variables end where the sketch's start-up code, which avr-libc links in, stops copying `.data` and clearing `.bss`. A stack that only comes close does not warn, and neither does one that runs into memory from `malloc`, whose place the start-up code does not give. A sketch with another start-up code does not warn. Nor does one that moves its stack pointer as no compiled function does, since an RTOS may keep a task's stack in a variable on purpose. A stack that goes on under `0x0100` warns [`chip.stack_overflow`](#chipstack_overflow) in place of this. It passes a test, since the sketch may still do its job, and it keeps the verdict from reading clean.
+`data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P warns, once per run. Its variables end where the sketch's start-up code, which avr-libc links in, stops copying `.data` and clearing `.bss`. A stack that only comes close does not warn. These stay silent even when data is lost: other start-up code, a sketch with a stack in a variable, `longjmp` or a run-time array in a loop, and a stack over `.noinit` data or `malloc` memory. A stack that goes on under `0x0100` warns [`chip.stack_overflow`](#chipstack_overflow) in place of this, though the `step` in which both happen prints both. It passes a test, since the sketch may still do its job, and it keeps the verdict from reading clean.
 
 ## chip.fault_restart
 

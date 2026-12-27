@@ -93,9 +93,9 @@ pub struct Noted {
     pub write: bool,
 }
 
-/// The first push, or store through a pointer, into a stack that ran out of RAM, which the
-/// sketch's build leaves to the maker. It is over the sketch's own variables, or under SRAM, in
-/// the registers and I/O space below `0x0100`. The chip runs on, as it does.
+/// The first push over the sketch's own variables, or the first push or store through a pointer
+/// into a stack under SRAM, in the registers and I/O space below `0x0100`. The stack ran out of
+/// RAM, which the sketch's build leaves to the maker. The chip runs on, as it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StackOverflow {
     /// The oscillator cycle from power-on.
@@ -109,12 +109,11 @@ pub struct StackOverflow {
 /// What the stack has run into so far: the sketch's variables, then the registers under SRAM.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct StackRoom {
-    /// A push, or a store through a pointer into the stack, under this address is one to note.
-    /// It is 0 with nothing left to note.
+    /// A push under this address is one to note. It is 0 with nothing left to note.
     pub floor: u16,
-    /// The first such store over the sketch's variables.
+    /// The first push over the sketch's variables.
     pub data: Option<StackOverflow>,
-    /// The first such store under SRAM.
+    /// The first push, or store into a frame, under SRAM.
     pub sram: Option<StackOverflow>,
 }
 

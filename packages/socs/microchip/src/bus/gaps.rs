@@ -125,27 +125,28 @@ impl Bus {
         self.refuse(what, self.cycle, core.pc());
     }
 
-    /// A push or a store through a pointer at `addr`, at or above the stack pointer and under
-    /// SRAM or over the sketch's variables, before any is noted there. That is a push that ran
-    /// the stack out of RAM, or a store into a frame there. A store at an address its word names, `OUT`, `STS`, `SBI` or `CBI`, writes
-    /// the register on purpose and is not one. avr-gcc moves the stack pointer `SPH` first and
-    /// restores `SREG` before `SPL`, so that `OUT` runs while the stack pointer holds neither
-    /// the old value nor the new. A sketch whose stack is full to `0x0100` leaves the stack
-    /// pointer at `0x00FF`, and its stores to the registers under it are not pushes.
+    /// A store through a pointer at `addr`, under SRAM and at or above the stack pointer, before
+    /// any is noted there, is a store into a frame of a stack that ran out of RAM. Over the
+    /// sketch's variables such a store can be one to a variable, so there only a push tells. A
+    /// store at an address its word names, `OUT`, `STS`, `SBI` or `CBI`, writes the register on
+    /// purpose and is not one. avr-gcc moves the stack pointer `SPH` first and restores `SREG`
+    /// before `SPL`, so that `OUT` runs while the stack pointer holds neither the old value nor
+    /// the new. A sketch whose stack is full to `0x0100` leaves the stack pointer at `0x00FF`,
+    /// and its stores to the registers under it are not pushes.
     #[inline(always)]
     pub(super) fn stack_watched(&self, core: &Core, addr: u16) -> bool {
-        addr < self.gaps.stack.floor && core.sp() <= addr
+        addr < self.gaps.stack.floor.min(SRAM_BASE) && core.sp() <= addr
     }
 
-    /// A store at `addr` that [`Self::stack_watched`] names now or one push later, as the second
-    /// byte of a call's return address. A spin skip asks for both bytes before the call pushes.
+    /// A store at `addr` that can be one to note now or one push later, as the second byte of a
+    /// call's return address. A spin skip asks for both bytes before the call pushes.
     #[inline(always)]
     pub(super) fn stack_near(&self, core: &Core, addr: u16) -> bool {
         addr < self.gaps.stack.floor && core.sp().saturating_sub(1) <= addr
     }
 
-    /// Notes the first store at `addr` over the sketch's variables, and the first under SRAM,
-    /// that [`Self::stack_watched`] names.
+    /// Notes the first push at `addr` over the sketch's variables, and the first push or store
+    /// into a frame under SRAM.
     #[cold]
     pub(super) fn stack_store(&mut self, core: &Core, addr: u16) {
         let store = Some(StackOverflow {

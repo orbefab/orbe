@@ -695,8 +695,18 @@ fn a_push_over_the_sketchs_variables_is_noted_and_one_beside_them_is_not() {
     assert_eq!(overwritten(&sketch(0x0300, &framed(0x08FD - 0x0300))), None);
 }
 
-/// A program that loads its stack pointer from memory, as an RTOS does to switch tasks, may
-/// keep a stack in a variable, so its pushes there overwrite nothing.
+/// A store through a pointer can be one to a variable, so under a frame that reaches over the
+/// variables it says nothing, not even at the stack pointer. No push has overwritten one yet.
+#[test]
+fn a_store_to_a_variable_under_a_large_frame_is_not_noted() {
+    let mut main = framed(0x08FD - 0x02F0);
+    let stores = [ldi(30, 0xF0), ldi(31, 0x02), 0x8300, 0x8301]; // st Z, r16 and std Z+1, r16
+    main.splice(9..10, stores);
+    assert_eq!(overwritten(&sketch(0x0300, &main)), None);
+}
+
+/// A program that loads its stack pointer from memory, as an RTOS does to switch tasks, or takes
+/// it as an argument may keep a stack in a variable, so its pushes there overwrite nothing.
 #[test]
 fn a_stack_a_program_keeps_in_a_variable_is_not_noted() {
     let mut main = vec![ldi(16, 0x80)];
@@ -715,6 +725,25 @@ fn a_stack_a_program_keeps_in_a_variable_is_not_noted() {
         spin(),
     ]);
     assert_eq!(overwritten(&sketch(0x0300, &main)), None);
+
+    let argument = [
+        ldi(24, 0x80),
+        ldi(25, 0x02),
+        0x940E, // call past the next function, which returns the stack pointer
+        SKETCH_MAIN + 7,
+        in_io(24, SPL_IO),
+        in_io(25, SPH_IO),
+        0x9508, // ret
+        in_io(0, SREG_IO),
+        CLI,
+        out(25, SPH_IO),
+        out(0, SREG_IO),
+        out(24, SPL_IO),
+        push(16),
+        ldi(17, 1),
+        spin(),
+    ];
+    assert_eq!(overwritten(&sketch(0x0300, &argument)), None);
 }
 
 /// A stack that runs over the variables and on under SRAM is one fault, told as that alone.

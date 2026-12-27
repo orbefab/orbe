@@ -141,8 +141,8 @@ impl Core {
     }
 
     /// The address past the last of the program's variables, from the start-up code avr-libc
-    /// links in. `None` for a program without that code, and for one that moves its stack
-    /// pointer as no compiled function does, whose stack may belong among its variables.
+    /// links in. `None` for a program without that code, and for one that sets its stack pointer
+    /// to a value that did not come out of it, whose stack may belong among its variables.
     pub fn data_end(&self) -> Option<u16> {
         self.data_end
     }
@@ -494,7 +494,7 @@ impl Core {
     /// length of the instruction that pushes.
     fn push<B: Bus>(&mut self, bus: &mut B, value: u8, cycles: u64) {
         let sp = self.sp;
-        bus.store_indirect(self, sp, value, cycles);
+        bus.push(self, sp, value, cycles);
         self.sp = sp.wrapping_sub(1);
     }
 

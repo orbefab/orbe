@@ -3,17 +3,16 @@
 //! The start-up code copies `.data` out of flash and clears `.bss`, each up to an address it
 //! compares its pointer with. The greater of the two is where the variables end, and the heap and
 //! the stack have the rest of RAM. A program that keeps a stack inside its variables, as an RTOS
-//! with static tasks does, moves the stack pointer in a way no compiled function does. This finds
-//! no end for one, since a stack there overwrites nothing.
+//! with static tasks does, sets the stack pointer to a value that did not come out of it. This
+//! finds no end for one, since a stack there overwrites nothing.
 
 use super::decode::Op;
 use super::execute::{Ptr, Update};
 
-/// The data addresses of the stack pointer and `SREG`, I/O addresses `0x3D` to `0x3F` in the
-/// instruction set.
+/// The data addresses of the stack pointer, I/O addresses `0x3D` and `0x3E` in the instruction
+/// set.
 const SPL: u16 = 0x005D;
 const SPH: u16 = 0x005E;
-const SREG: u16 = 0x005F;
 
 /// How many words the start-up code may take, from the reset vector's target to its call of
 /// `main`. avr-libc's takes about 50, and a sketch can add its own in `.init3`.
@@ -24,7 +23,7 @@ const STARTUP_WORDS: usize = 128;
 const NEAR: usize = 8;
 
 /// The address past the last variable of the program `ops`, or `None` when its start-up code is
-/// not avr-libc's or it moves its stack pointer as no compiled function does.
+/// not avr-libc's or it sets its stack pointer to a value that did not come out of it.
 pub(super) fn data_end(ops: &[Op]) -> Option<u16> {
     let (Op::Jmp(entry) | Op::Rjmp(entry)) = *ops.first()? else {
         return None;
@@ -73,7 +72,7 @@ pub(super) fn data_end(ops: &[Op]) -> Option<u16> {
         })
         .max()?;
     let known = |i: usize| match ops[i] {
-        Op::Out { r, addr: SPL } if i != at => !near_sph(ops, i) || compiled(&ops[..i], r),
+        Op::Out { r, addr: SPL } if i != at => !near_sph(ops, i) || from_stack(&ops[..i], r),
         Op::Sts { addr: SPL, .. } => false,
         _ => true,
     };
@@ -86,27 +85,26 @@ fn near_sph(ops: &[Op], i: usize) -> bool {
         .any(|op| matches!(op, Op::Out { addr: SPH, .. }))
 }
 
-/// Whether the store of `lo` to `SPL` that follows `before` is one avr-gcc writes, to open or
-/// close a frame or a local array of a run-time size. Those put `SREG` back between `SPH` and
-/// `SPL`, but in an interrupt handler, whose frame is always on `Y`. A saved task's stack pointer
-/// comes from memory or a constant, which no frame's does.
-fn compiled(before: &[Op], lo: u8) -> bool {
-    let hi = lo.wrapping_add(1);
-    let guarded = matches!(
-        before,
-        [.., Op::In { d: 0, addr: SREG }, Op::Bclr(7), Op::Out { r, addr: SPH }, Op::Out { r: 0, addr: SREG }]
-            if *r == hi
-    );
-    let in_handler = lo == 28
-        && matches!(
-            before,
-            [.., Op::Out { r: 29, addr: SPH }] | [.., Op::Out { r: 29, addr: SPH }, Op::Sei]
-        );
-    let set = |op: &Op| match *op {
-        Op::Ld { d, .. } | Op::Ldd { d, .. } | Op::Lds { d, .. } | Op::Pop(d) | Op::Ldi(d, _) => {
-            d == lo || d == hi
-        }
+/// Whether the last value `before` left in `lo`, for a store to `SPL`, came out of `SPL`, as it
+/// does where avr-gcc opens or closes a frame. A register a call may change holds a function's
+/// argument from its start, so the search for one ends there. `Y` is popped where another way out
+/// of the function ends.
+fn from_stack(before: &[Op], lo: u8) -> bool {
+    let kept = matches!(lo, 2..=17 | 28);
+    // The second word of a call reads as an op too.
+    let ops = (0..before.len()).filter(|&i| i == 0 || before[i - 1].words() == 1);
+    let source = ops.rev().map(|i| before[i]).find(|op| match *op {
+        Op::In { d, .. }
+        | Op::Ld { d, .. }
+        | Op::Ldd { d, .. }
+        | Op::Lds { d, .. }
+        | Op::Ldi(d, _)
+        | Op::Mov(d, _)
+        | Op::Movw(d, _) => d == lo,
+        Op::Pop(d) => d == lo && lo != 28,
+        Op::Call(_) | Op::Rcall(_) | Op::Icall | Op::SpinCall { .. } => !kept,
+        Op::Jmp(_) | Op::Rjmp(_) | Op::Ijmp | Op::Ret | Op::Reti => !kept,
         _ => false,
-    };
-    (guarded || in_handler) && !before[before.len().saturating_sub(NEAR)..].iter().any(set)
+    });
+    matches!(source, Some(Op::In { addr: SPL, .. }))
 }
