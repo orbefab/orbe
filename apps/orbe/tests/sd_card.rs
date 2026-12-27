@@ -292,6 +292,7 @@ fn a_folder_that_links_reach_twice_is_refused() {
 
 /// A card of 15 folders in each other with 15 entries in each, every one of them for the next
 /// folder, as a sketch may write it.
+#[cfg(target_os = "linux")]
 fn fanned_card() -> Vec<u8> {
     use orbe_scene::fat32::{Item, Node, format};
     let mut items = Vec::new();
