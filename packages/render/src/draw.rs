@@ -140,6 +140,8 @@ pub(crate) struct Of {
     pub(crate) posed: Box3,
     /// Its top-level instance, by its place in [`Drawn::top_names`].
     pub(crate) top: Option<usize>,
+    /// It is a USB cable's, which may run out of the picture.
+    pub(crate) cable: bool,
 }
 
 /// The scene drawn.
@@ -164,13 +166,20 @@ pub(crate) struct Drawn {
 
 impl Drawn {
     /// One box per part's mesh at rest, then one per wire, which the camera frames, as the
-    /// viewer's `drawnBoxes`. With no part's mesh it is the session's boxes.
+    /// viewer's `drawnBoxes`. A USB cable has none, so the build fills the picture. With no
+    /// part's mesh it is the session's boxes.
     pub(crate) fn framed(&self) -> Vec<Box3> {
-        let mut framed: Vec<Box3> = self
-            .meshes
-            .iter()
-            .filter_map(|m| m.of.map(|of| of.rest))
-            .collect();
+        self.frame_of(|of| !of.cable)
+    }
+
+    /// The same with each cable in the picture.
+    pub(crate) fn framed_whole(&self) -> Vec<Box3> {
+        self.frame_of(|_| true)
+    }
+
+    fn frame_of(&self, keep: impl Fn(&Of) -> bool) -> Vec<Box3> {
+        let of = self.meshes.iter().filter_map(|m| m.of);
+        let mut framed: Vec<Box3> = of.filter(keep).map(|of| of.rest).collect();
         if framed.is_empty() {
             return self.boxes.clone();
         }
@@ -635,6 +644,13 @@ pub(crate) fn draw(
             None
         })
         .collect();
+    // A cable is all of its own parts too, such as the computer's end of it.
+    let is_cable = |at: usize| {
+        top_of[at].is_some_and(|top| {
+            let part = instances[tops[top]]["part"].as_str().unwrap_or("");
+            part.starts_with("usb-cable-")
+        })
+    };
     let mut meshes = Vec::new();
     // Each instance's own meshes' box, posed.
     let mut own_boxes = vec![Box3::EMPTY; instances.len()];
@@ -698,6 +714,7 @@ pub(crate) fn draw(
                         rest,
                         posed,
                         top: top_of[index],
+                        cable: is_cable(index),
                     }),
                     wire: None,
                     casts: true,

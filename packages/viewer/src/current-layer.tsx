@@ -4,7 +4,7 @@
 
 import { useFrame, useThree } from "@react-three/fiber";
 import { type RefObject, useEffect, useMemo } from "react";
-import { type Camera, type Object3D, PerspectiveCamera, Vector3 } from "three";
+import { type Camera, type Object3D, Vector3 } from "three";
 import { along, boardsOf, courseOf } from "./current-course";
 import { type Flows, type Line, strength } from "./current-flow";
 import { Light, Solids } from "./current-marks";
@@ -174,7 +174,7 @@ export function CurrentLayer({
         busy = true;
       }
       const first = course.lines[path.steps[0]?.link ?? 0]?.points[0] ?? [0, 0, 0];
-      const far = camera instanceof PerspectiveCamera ? camera.position.distanceTo(at.set(...first)) : 1;
+      const far = camera.position.distanceTo(at.set(...first));
       const long = (path.length * (camera.projectionMatrix.elements[5] as number) * size.height) / 2 / far;
       const clear = Math.max(0, Math.min(1, long / SHORT_PX - 1));
       const phase = less.matches ? gap / 2 : (phases[p] as number);
