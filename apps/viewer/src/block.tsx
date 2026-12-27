@@ -27,7 +27,7 @@ const PAGE =
     ? {
         title: project === "lamp" ? "Desk lamp you set with a hand" : "Desk lamp you set with a hand, soldered",
         group: "Lights",
-        facts: "Arduino Nano · 25 wires · tested in orbe",
+        facts: project === "lamp" ? "Arduino Nano · on a breadboard" : "Arduino Nano · on a perfboard",
         how: "The HC-SR04 feels how high a hand is above the lamp, and that is how bright it gets. Hold still for a second and it stays. In a bright room it is off, and it goes off when it falls over.",
         sources: [file("firmware/lamp/lamp.ino", lampSketch, "Sketch"), file("scene.jsonc", project === "lamp" ? lampScene : perfScene, "Scene")],
       }
@@ -46,7 +46,9 @@ const PAGE =
         how: "The HC-SR04 measures how far away the thing in front of it stands, and the stick of lights fills as it comes closer. The knob sets how far it looks.",
         sources: [file("firmware/reach/reach.ino", reachSketch, "Sketch"), file("scene.jsonc", reachScene, "Scene")],
       };
-const IDEAS = [{ name: "Best time", text: "a marble game that keeps my best time", picture: "" }] as const;
+const IDEAS = project.startsWith("lamp")
+  ? ([{ name: "Good night", text: "a desk lamp that dims by itself when I go to bed", picture: "" }] as const)
+  : ([{ name: "Best time", text: "a marble game that keeps my best time", picture: "" }] as const);
 
 function Page() {
   return (
@@ -62,7 +64,7 @@ function Page() {
             <CircuitStage sources={PAGE.sources} steps={project === "level" || project === "reach"} tries>
               {(shown) => <LiveCircuit alt={PAGE.title} name={project} picture={null} registry="registry/" shown={shown} wasm="orbe-wasm/" />}
             </CircuitStage>
-            <MessageCard block="level" ideas={IDEAS}>
+            <MessageCard block={project} ideas={IDEAS}>
               <h2 className="font-[650] text-[23px] leading-[1.15] tracking-[-0.025em]">Make it yours</h2>
               <p className="mt-[5px] mb-4 text-[15.5px] text-muted-foreground leading-[1.45]">Paste this into your agent. It installs orbe, a free simulator, and starts from this circuit.</p>
             </MessageCard>
