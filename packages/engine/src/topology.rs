@@ -44,6 +44,16 @@ fn dc_joined(netlist: &Netlist, skip: Option<PartId>) -> Vec<usize> {
     joined
 }
 
+/// The nets of a part's pins, a relay's coil apart from its contacts, since it passes nothing to
+/// them.
+fn isolated_sides(model: &Model) -> [&[NetId]; 2] {
+    let pins = model.pins();
+    match model {
+        Model::Relay(_) => pins.split_at(Relay::COM).into(),
+        _ => [pins, &[]],
+    }
+}
+
 /// The net each complete circuit apart from the scene's ground returns to, which stands for its
 /// ground, such as the minus side of a battery whose load a relay switches.
 ///
@@ -67,12 +77,7 @@ pub(crate) fn own_grounds(netlist: &Netlist) -> Vec<NetId> {
     }
     let mut linked: Vec<usize> = (0..netlist.nets().len()).collect();
     for (_, part) in netlist.parts() {
-        let pins = part.model.pins();
-        let sides = match &part.model {
-            Model::Relay(_) => pins.split_at(Relay::COM),
-            _ => (pins, &[][..]),
-        };
-        for side in [sides.0, sides.1] {
+        for side in isolated_sides(&part.model) {
             for pair in side.windows(2) {
                 unite(&mut linked, pair[0].index(), pair[1].index());
             }
