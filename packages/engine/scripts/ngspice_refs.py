@@ -109,6 +109,9 @@ MOS_CAPS = (
 # A chip deck caps ngspice's step at stop/400000 and linearizes the waveform onto stop/2000.
 CHIP_TMAX = 400_000
 CHIP_GRID = 2_000
+# The significant digits a reference keeps of a voltage, a current or a power, as `shortened` says.
+# The tests compare within 1e-3, and more digits than this only make the files bigger.
+DIGITS = 7
 # The engine's conductance from every net to ground.
 ENGINE_GMIN = 1e-12
 # k*T/q at 298.15 K, the same product as Junction::VT.
@@ -492,8 +495,32 @@ def bare_files(example, netlist, netlist_bytes, version):
             "i": summary["i"],
         },
     }
-    text = json.dumps(reference, indent=2, sort_keys=True) + "\n"
-    return {"deck.cir": deck, "ngspice.json": text}
+    return {"deck.cir": deck, "ngspice.json": reference_text(reference)}
+
+
+def reference_text(reference):
+    """The text of `ngspice.json`, whose voltages, currents and powers have `DIGITS` digits."""
+    return json.dumps(shortened(reference), indent=2, sort_keys=True) + "\n"
+
+
+def shortened(value):
+    """`value` with each float to `DIGITS` significant digits, but for two kinds that keep all of
+    theirs. ngspice's own points can sit less than a picosecond apart, so a time does. The tests
+    compare a series within a share of its span, so one that hardly moves does too."""
+    if isinstance(value, float):
+        return float(f"{value:.{DIGITS}g}")
+    if isinstance(value, list):
+        return value if stands_still(value) else [shortened(item) for item in value]
+    if isinstance(value, dict):
+        return {key: item if key == "t_s" else shortened(item) for key, item in value.items()}
+    return value
+
+
+def stands_still(series):
+    """Whether `series` is numbers that move by less than a thousandth of the largest."""
+    if not series or not all(isinstance(item, float) for item in series):
+        return False
+    return max(series) - min(series) < 1e-3 * max(map(abs, series))
 
 
 def generate(example, version):
@@ -587,8 +614,7 @@ def generate(example, version):
             reference["tran"]["logic"] = logic
     else:
         reference["op"] = op_point(netlist, values)
-    text = json.dumps(reference, indent=2, sort_keys=True) + "\n"
-    return {"deck.cir": deck, "ngspice.json": text}
+    return {"deck.cir": deck, "ngspice.json": reference_text(reference)}
 
 
 def has_inductor(netlist):
