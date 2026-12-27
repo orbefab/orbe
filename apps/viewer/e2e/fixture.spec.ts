@@ -570,7 +570,7 @@ async function holdButton(page: Page, rest: number[]) {
 }
 
 /** How much of the breadboard and the Nano on it, as the camera draws them, every card and the
- * camera pad cover, as a share of their box, and the box's width in CSS px. */
+ * cube cover, as a share of their box, and the box's width in CSS px. */
 function boardCover(page: Page) {
   return page.evaluate(() => {
     const { scene, camera, size } = window.orbeViewer.get();
@@ -609,20 +609,15 @@ function boardCover(page: Page) {
   });
 }
 
-/** Each card's state, `open` or `folded`. */
-function cardStates(page: Page): Promise<Record<string, string | null>> {
-  return page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-card]")].map((card) => [card.getAttribute("data-card"), card.getAttribute("data-state")])));
-}
-
-/** The cards' states once they hold for ten drawn frames running, so a layout that flips between
+/** The cards that show, once they hold for ten drawn frames running, so a layout that flips between
  * two ways at one width fails. */
-async function steadyStates(page: Page): Promise<Record<string, string | null>> {
+async function steadyCards(page: Page): Promise<string[]> {
   const seen = await page.evaluate(
     () =>
       new Promise<string[]>((resolve) => {
         const all: string[] = [];
         const look = () => {
-          all.push(JSON.stringify(Object.fromEntries([...document.querySelectorAll("[data-card]")].map((card) => [card.getAttribute("data-card"), card.getAttribute("data-state")]))));
+          all.push([...document.querySelectorAll("[data-card]")].map((card) => card.getAttribute("data-card")).sort().join());
           if (all.length < 20) requestAnimationFrame(look);
           else resolve(all);
         };
@@ -631,7 +626,7 @@ async function steadyStates(page: Page): Promise<Record<string, string | null>> 
   );
   // The first frames may still show the width before; the last ten never change.
   expect(new Set(seen.slice(10)).size).toBe(1);
-  return JSON.parse(seen.at(-1) as string);
+  return (seen.at(-1) as string).split(",");
 }
 
 // Parallel, so CI can shard single tests. A describe that shares one page stays in default
@@ -846,7 +841,7 @@ test.describe("viewer page", () => {
       await expect(below).toHaveCount(0);
       await page.setViewportSize({ width: 640, height: 360 });
       await expect(below).toBeVisible();
-      await page.getByTestId("inputs").evaluate((list) => list.scrollTo(0, list.scrollHeight));
+      await page.getByTestId("inputs").evaluate((list) => list.parentElement?.scrollTo(0, list.scrollHeight));
       await expect(below).toHaveCount(0);
     } finally {
       await context.close();
@@ -1087,7 +1082,7 @@ test.describe("viewer page", () => {
     }
   });
 
-  test("a live resize from 1440 to 700 px with every card open and the cube on lands where a fresh load at 700 px does, and no width flips the rails back and forth", async ({ browser, host }) => {
+  test("a live resize from 1440 to 700 px with every card open and the cube on lands where a fresh load at 700 px does, and no width flips the cards back and forth", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const left = ["serial", "warnings", "network"];
     const right = ["part", "probes"];
@@ -1104,20 +1099,21 @@ test.describe("viewer page", () => {
       await expect(page.getByTestId("turn-cube")).toBeVisible();
       await viewSettled(page);
       expect((await boardCover(page)).share).toBeLessThan(0.02);
-      // The window narrows a step at a time, as a drag on its edge does, across where the rails
-      // fold, at 815 px and below.
+      // The window narrows a step at a time, as a drag on its edge does, across where one rail
+      // hides, at 815 px and below.
       const widths = [1000, 816, 815, 700];
-      const states: Record<number, Record<string, string | null>> = {};
+      const states: Record<number, string[]> = {};
       for (const width of widths) {
         await page.setViewportSize({ width, height: Math.round(900 - ((1440 - width) * 132) / 740) });
-        states[width] = await steadyStates(page);
+        states[width] = await steadyCards(page);
       }
-      // At 816 px the board has room between the rails, so each rail keeps a card open; from
-      // 815 px the left rail, raised longest ago, folds whole.
-      const railsOpen = (state: Record<string, string | null>) => [left, right].map((rail) => rail.some((card) => state[card] === "open"));
-      expect(railsOpen(states[816])).toEqual([true, true]);
-      expect(railsOpen(states[815])).toEqual([false, true]);
-      expect(railsOpen(states[700])).toEqual([false, true]);
+      // At 816 px the board has room between the rails. From 815 px the left rail, opened longest
+      // ago, hides whole, and its button in the bar reads not pressed.
+      expect(states[816]).toEqual([...left, ...right].sort());
+      expect(states[815]).toEqual(right);
+      expect(states[700]).toEqual(right);
+      await expect(page.getByTestId("chip-serial")).toHaveAttribute("aria-pressed", "false");
+      await expect(page.getByTestId("chip-probes")).toHaveAttribute("aria-pressed", "true");
       await page.setViewportSize({ width: 700, height: 768 });
       await viewSettled(page);
       const live = await boardCover(page);
@@ -1128,7 +1124,7 @@ test.describe("viewer page", () => {
       await waitState(page, "paused");
       await viewSettled(page);
       const fresh = await boardCover(page);
-      expect(await cardStates(page)).toEqual(states[700]);
+      expect(await steadyCards(page)).toEqual(states[700]);
       console.log(`board covered after a live resize to 700 x 768: ${(live.share * 100).toFixed(2)} %, ${live.width.toFixed(0)} px wide; after a fresh load: ${(fresh.share * 100).toFixed(2)} %, ${fresh.width.toFixed(0)} px wide`);
       expect(live.share).toBeLessThan(0.02);
       expect(live.width).toBeGreaterThan(200);
@@ -1136,10 +1132,10 @@ test.describe("viewer page", () => {
       // Across where a phone shows one card, and back, each width settles one way.
       for (const width of [600, 599, 600, 700]) {
         await page.setViewportSize({ width, height: 768 });
-        states[width] = await steadyStates(page);
+        states[width] = await steadyCards(page);
       }
-      expect(Object.keys(states[599]).length).toBe(1);
-      expect(railsOpen(states[700])).toEqual([false, true]);
+      expect(states[599]).toEqual(["probes"]);
+      expect(states[700]).toEqual(right);
       await viewSettled(page);
       expect((await boardCover(page)).share).toBeLessThan(0.02);
     } finally {

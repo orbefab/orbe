@@ -166,9 +166,9 @@ test.describe("light divider", () => {
 
   test("Reset puts the light back to the scene's 300 lx, and goes", async () => {
     const from = sets.length;
-    await page.getByTestId("inputs-reset").click();
+    await page.getByTestId("input-reset").click();
     expect(await landed(from, 300)).toEqual({ sent: [300], ...shown("300") });
-    await expect(page.getByTestId("inputs-reset")).toHaveCount(0);
+    await expect(page.getByTestId("input-reset")).toHaveCount(0);
   });
 
   test("the page refused no set", async () => {

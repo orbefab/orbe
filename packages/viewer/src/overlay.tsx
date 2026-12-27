@@ -1,26 +1,31 @@
-// Where everything over the board sits. Notes stack at the top left, cards on a rail at each side
-// or one at a time over a phone's bar, the list of inputs over the bar, and the bar along the bottom. It tells the camera which
-// room that leaves for the board. No other file places anything.
+// Where everything over the board sits, and which open cards have room. Notes stack at the top left,
+// cards on a rail at each side, the inputs over the bar with a phone's one other card on them, and the
+// bar along the bottom. It tells the camera which room that leaves for the board. No other file places
+// anything.
 
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Rail } from "./desk";
+import type { CardId, Desk, Rail } from "./desk";
 import { useSize } from "./hooks";
 import { freeRooms, type Rect } from "./view-fit";
 
-/** Narrower than this, in CSS px, the view shows one card at a time over the bar. */
+/** Narrower than this, in CSS px, the view shows its cards over the bar, one beside the inputs. */
 export const PHONE_PX = 600;
 /** From this width on, the bar has room for a line between its groups. */
 export const ROOMY_PX = 900;
 /** From this width on, the corner beside the bar has room for what turns the view. */
 const WIDE_PX = 1100;
-/** The list of inputs is at most this wide, in CSS px. */
-const INPUTS_PX = 440;
-/** The list of inputs, and a phone's card, each take at most this share of the view's height. */
-const CARD_SHARE = 0.44;
+/** What stands over the bar is at most this wide on a wide view, in CSS px. */
+const STACK_PX = 440;
+/** What stands over the bar takes at most this share of the view's height together. */
+const STACK_SHARE = 0.5;
+/** The least height of a card on a rail, in CSS px. A rail with less for each hides the oldest. */
+const CARD_MIN_PX = 150;
+/** What the note at the top, the bar and the gaps take of a rail, in CSS px. */
+const CHROME_PX = 130;
 /** The camera keeps the board this far from the lower edge by itself, in CSS px. */
 const CLEAR_PX = 64;
 /** How long after a person's change the pieces may still take their size, in ms: a card reads its
- * values, and a rail folds what has no room. */
+ * values, and what has no room hides. */
 const SETTLE_MS = 600;
 /** The gap between two things that stack, in CSS px. */
 const GAP = 8;
@@ -33,6 +38,29 @@ export interface Size {
 /** The width of a rail of cards and the gap at the view's edges, in CSS px. */
 export const railWidth = ({ width }: Size) => Math.round(Math.min(380, Math.max(260, width * 0.3)));
 export const gutter = (phone: boolean) => (phone ? 8 : 12);
+/** Whether what stands over the bar has no place between the two rails, so they end over it. */
+const overRails = (size: Size) => size.width < 2 * railWidth(size) + STACK_PX + 4 * gutter(false);
+
+/** The open cards that have room, the latest first. One without stays open, and shows again once there
+ * is room. A phone has room for the inputs and one more. A wider view fills a rail while each card on it
+ * keeps {@link CARD_MIN_PX}, and shows one rail alone when the room between two is narrower than a rail,
+ * so the board keeps a place. */
+export function cardsShown(desk: Desk, size: Size): ReadonlySet<CardId> {
+  const rail = railWidth(size);
+  const shown = new Set<CardId>();
+  for (const card of [...desk.open].reverse()) {
+    const all = [...shown, card];
+    const left = all.filter((each) => desk.rail[each] === "left").length;
+    const right = all.filter((each) => desk.rail[each] === "right").length;
+    const under = all.includes("inputs") && overRails(size) ? size.height * STACK_SHARE : 0;
+    const fits =
+      size.width < PHONE_PX
+        ? left + right < 2
+        : (left === 0 || right === 0 || size.width >= 3 * (rail + gutter(false))) && Math.max(left, right) * (CARD_MIN_PX + GAP) <= size.height - CHROME_PX - under;
+    if (fits || shown.size === 0) shown.add(card);
+  }
+  return shown;
+}
 
 /** Where More's menu sits, measured from the bar, which stands in the middle of the view. It opens
  * over More, the bar's last button, with their right edges in line. When that would pass the view's
@@ -60,12 +88,8 @@ export interface OverlayProps {
   readonly head?: ReactNode;
   /** Each rail's cards, on a stage wide enough for them. */
   readonly rails?: Readonly<Record<Rail, ReactNode>> | null;
-  /** How tall each rail may grow, for the card that folds when it runs out. */
-  readonly onRails?: (heights: Readonly<Record<Rail, number>>) => void;
-  /** The one card a phone shows. */
-  readonly solo?: ReactNode;
-  /** The list of inputs. */
-  readonly inputs?: ReactNode;
+  /** What stands over the bar: the inputs, and on a phone one more card. */
+  readonly stack?: readonly ReactNode[];
   /** What turns the view, in the corner over the bar, or null for none. */
   readonly turn: ReactNode;
   /** What fades by itself, and what went wrong, over the bar. */
@@ -78,31 +102,25 @@ export interface OverlayProps {
   readonly onFree: (rooms: readonly Rect[] | null) => void;
 }
 
-export function Overlay({ size, phone, head, rails = null, onRails, solo = null, inputs = null, turn, toast, bar, arranged = [], onFree }: OverlayProps) {
+export function Overlay({ size, phone, head, rails = null, stack = [], turn, toast, bar, arranged = [], onFree }: OverlayProps) {
   const root = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState<HTMLElement | null>(null);
   const [barBox, setBarBox] = useState<HTMLElement | null>(null);
   const [turnBox, setTurnBox] = useState<HTMLElement | null>(null);
-  const [list, setList] = useState<HTMLElement | null>(null);
-  const [left, setLeft] = useState<HTMLElement | null>(null);
-  const [right, setRight] = useState<HTMLElement | null>(null);
   const topHeight = useSize(top).height;
   const barHeight = useSize(barBox).height;
   const turnHeight = useSize(turnBox).height;
-  const [soloBox, setSoloBox] = useState<HTMLElement | null>(null);
-  const soloHeight = useSize(soloBox).height;
-  const listHeight = useSize(list).height;
-  const leftHeight = useSize(left).height;
-  const rightHeight = useSize(right).height;
-  useEffect(() => onRails?.({ left: leftHeight, right: rightHeight }), [onRails, leftHeight, rightHeight]);
+  const [spare, setSpare] = useState<HTMLElement | null>(null);
+  const spareHeight = useSize(spare).height;
 
   const edge = gutter(phone);
   const width = railWidth(size);
-  // Where the list does not fit between the two rails, they end over it.
-  const overBar = edge + barHeight + GAP + (listHeight > 0 && size.width < 2 * width + INPUTS_PX + 4 * edge ? listHeight + GAP : 0);
-  // Beside the bar where that leaves room, else over it, and over a phone's card.
-  const turnBottom = size.width >= WIDE_PX ? edge : overBar + (soloHeight === 0 ? 0 : soloHeight + GAP);
   const underTop = topHeight === 0 ? edge : edge + topHeight + GAP;
+  const onBar = edge + barHeight + GAP;
+  const stackHeight = Math.max(0, Math.min(Math.round(size.height * STACK_SHARE), size.height - underTop - onBar));
+  const overBar = onBar + (stack.length > 0 && overRails(size) ? stackHeight - spareHeight : 0);
+  // Beside the bar where that leaves room, else over it and the cards on it.
+  const turnBottom = size.width >= WIDE_PX ? edge : overBar;
 
   // The room this leaves, measured after each layout and whenever a piece changes size.
   // `data-covers` marks what the board keeps clear of, and `data-corner` what only takes a corner.
@@ -159,10 +177,10 @@ export function Overlay({ size, phone, head, rails = null, onRails, solo = null,
       </div>
       {rails === null ? null : (
         <>
-          <div className="pointer-events-none absolute z-10 flex flex-col justify-end" ref={setLeft} style={{ left: edge, top: underTop, bottom: overBar, width }}>
+          <div className="pointer-events-none absolute z-10 flex flex-col justify-end" style={{ left: edge, top: underTop, bottom: overBar, width }}>
             {rail("left")}
           </div>
-          <div className="pointer-events-none absolute z-10 flex flex-col" ref={setRight} style={{ right: edge, top: edge, bottom: turnHeight === 0 ? overBar : Math.max(overBar, turnBottom + turnHeight + GAP), width }}>
+          <div className="pointer-events-none absolute z-10 flex flex-col" style={{ right: edge, top: edge, bottom: turnHeight === 0 ? overBar : Math.max(overBar, turnBottom + turnHeight + GAP), width }}>
             {rail("right")}
           </div>
         </>
@@ -173,14 +191,16 @@ export function Overlay({ size, phone, head, rails = null, onRails, solo = null,
         </div>
       )}
       <div className="pointer-events-none absolute z-20 flex flex-col items-center justify-end gap-2" style={{ left: edge, right: edge, bottom: edge, maxHeight: size.height - underTop - edge }}>
-        {solo === null ? null : (
-          <div className="flex min-h-24 w-full shrink-999 flex-col" data-covers ref={setSoloBox} style={{ maxHeight: Math.round(size.height * CARD_SHARE) }}>
-            {solo}
-          </div>
-        )}
-        {inputs === null ? null : (
-          <div className="relative flex min-h-14 w-full flex-col" ref={setList} style={{ maxHeight: Math.round(size.height * CARD_SHARE), maxWidth: phone ? undefined : INPUTS_PX }}>
-            {inputs}
+        {stack.length === 0 ? null : (
+          // Two cards share the height evenly, and one that needs less leaves the rest to the other. What
+          // neither needs is the spare row on top.
+          <div className="grid w-full shrink-0 auto-rows-[minmax(0,max-content)] grid-rows-[minmax(0,1fr)] gap-2" style={{ height: stackHeight, maxWidth: phone ? undefined : STACK_PX }}>
+            <span ref={setSpare} />
+            {stack.map((card, k) => (
+              <div className="flex min-h-0 flex-col" data-covers key={k}>
+                {card}
+              </div>
+            ))}
           </div>
         )}
         <div className={`relative flex max-w-full shrink-0 justify-center ${phone ? "w-full" : ""}`} ref={setBarBox}>

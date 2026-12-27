@@ -3,9 +3,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
-import { defaultDesk, type DeskAction } from "./desk";
+import { type CardId, defaultDesk } from "./desk";
 import { background } from "./backgrounds";
-import { ChipRow, InputsChip, MoreMenu, type ViewProps } from "./desk-view";
+import { ChipRow, MoreMenu, type ViewProps } from "./desk-view";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -31,33 +31,14 @@ function render(node: React.ReactNode): HTMLElement {
   return host;
 }
 
-test("each chip opens its card, reads pressed while it is open, and counts what its card missed", () => {
-  const base = defaultDesk("cli");
-  const desk = { ...base, cards: { ...base.cards, probes: "open" as const }, raised: ["probes" as const] };
-  const dispatch = vi.fn<(action: DeskAction) => void>();
-  const host = render(<ChipRow desk={desk} dispatch={dispatch} folds={new Set()} phone={false} surface="cli" unread={{ serial: 4 }} />);
-  const chip = (card: string) => host.querySelector<HTMLElement>(`[data-testid=chip-${card}]`);
-  expect(host.querySelectorAll("[data-testid^=chip-]")).toHaveLength(2);
-  expect(chip("probes")?.getAttribute("aria-pressed")).toBe("true");
-  expect(chip("probes")?.textContent).toBe("Probes");
-  expect(chip("serial")?.getAttribute("aria-pressed")).toBe("false");
-  expect(chip("serial")?.textContent).toBe("Serial4");
-  act(() => chip("serial")?.click());
-  expect(dispatch).toHaveBeenCalledWith({ type: "chip", card: "serial", phone: false, folds: new Set() });
-});
-
-test("a phone's one row on the site has no room for Probes, which More opens there", () => {
-  const host = render(<ChipRow desk={defaultDesk("site")} dispatch={vi.fn()} folds={new Set()} phone surface="site" unread={{}} />);
-  expect(host.textContent).toBe("Serial");
-});
-
-test("Inputs says whether its list is open and asks for the other, and whether a key asked", () => {
-  const set = vi.fn<(open: boolean, keys: boolean) => void>();
-  const chip = render(<InputsChip nodeRef={null} open set={set} />).querySelector<HTMLElement>("[data-testid=chip-inputs]");
-  expect(chip?.getAttribute("aria-expanded")).toBe("true");
-  act(() => void chip?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
-  act(() => void chip?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
-  expect(set.mock.calls).toEqual([[false, false], [false, true]]);
+test("each chip is pressed while its card shows, counts what its card missed, and says whether a key pressed it", () => {
+  const toggle = vi.fn<(card: CardId, keys: boolean) => void>();
+  const host = render(<ChipRow cards={["inputs", "serial", "probes"]} shown={new Set<CardId>(["inputs"])} toggle={toggle} unread={{ inputs: 9, serial: 4 }} />);
+  const chips = [...host.querySelectorAll<HTMLElement>("[data-testid^=chip-]")];
+  expect(chips.map((chip) => [chip.textContent, chip.getAttribute("aria-pressed")])).toEqual([["Inputs", "true"], ["Serial4", "false"], ["Probes", "false"]]);
+  act(() => void chips[1]?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+  act(() => void chips[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+  expect(toggle.mock.calls).toEqual([["serial", false], ["inputs", true]]);
 });
 
 function view(more: Partial<ViewProps> = {}): ViewProps {
@@ -95,12 +76,13 @@ test("a row names its key for a mouse and none for a finger", () => {
 });
 
 test("More opens a card, and carries the count of what waits in all of them until it is open", () => {
-  const dispatch = vi.fn<(action: DeskAction) => void>();
-  const { more, rows, open } = menu({ cards: ["warnings", "network"], unread: { warnings: 2, network: 3 }, view: view({ dispatch }) });
+  const toggle = vi.fn<(card: CardId) => void>();
+  const { more, rows, open } = menu({ cards: ["warnings", "network"], shown: new Set<CardId>(["network"]), toggle, unread: { warnings: 2, network: 3 } });
   expect(rows().slice(0, 2).map((row) => row.textContent)).toEqual(["Warnings2", "Network3"]);
+  expect(rows().slice(0, 2).map((row) => row.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
   expect(more?.textContent).toBe("");
   act(() => rows()[0]?.click());
-  expect(dispatch).toHaveBeenCalledWith({ type: "chip", card: "warnings", phone: false });
+  expect(toggle).toHaveBeenCalledWith("warnings");
   expect([open(), more?.textContent]).toEqual([null, "5"]);
 });
 

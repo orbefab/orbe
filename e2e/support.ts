@@ -275,10 +275,8 @@ export async function pickBackground(page: Page, id: string, back: string): Prom
 }
 
 /** The viewer's cards: a page of `context` that has not saved its own layout starts with the
- * cards `open` open and every other card closed, and the list of inputs too, so a test clicks on the scene it expects. The
- * site's stage keeps its layout under `site`, the CLI page under `cli`. */
+ * cards `open` open, the last one latest, and every other card closed, so a test clicks on the scene it expects. The site's stage keeps its layout under `site`, the CLI page under `cli`. */
 export async function startCards(context: BrowserContext, open: readonly string[], surface: "cli" | "site" = "cli"): Promise<void> {
-  const cards = Object.fromEntries(["part", "probes", "serial", "warnings", "network", "test"].map((card) => [card, open.includes(card) ? "open" : "closed"]));
   await context.addInitScript(
     ([key, value]) => {
       try {
@@ -287,7 +285,7 @@ export async function startCards(context: BrowserContext, open: readonly string[
         // A page with no storage starts with the surface's own layout.
       }
     },
-    [`orbe-viewer-desk-${surface}`, JSON.stringify({ cards, raised: open.filter((each) => each !== "inputs"), inputs: open.includes("inputs") })] as const,
+    [`orbe-viewer-desk-${surface}`, JSON.stringify({ open })] as const,
   );
 }
 
@@ -335,10 +333,7 @@ export async function openCard(page: Page, card: string): Promise<void> {
 
 /** Opens the list of inputs over the bar, unless it is open. */
 export async function openInputs(page: Page): Promise<void> {
-  const chip = page.getByTestId("chip-inputs");
-  await chip.waitFor({ timeout: 30_000 });
-  if ((await chip.getAttribute("aria-expanded")) !== "true") await chip.click();
-  await page.getByTestId("inputs").waitFor();
+  await openCard(page, "inputs");
 }
 
 /** The values the light's slider goes through. */

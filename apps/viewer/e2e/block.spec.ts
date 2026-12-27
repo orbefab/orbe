@@ -309,7 +309,7 @@ test.describe("live param controls", () => {
 
       // One line each, called after what it is. The turns the tilt chip feels have none.
       await expect(page.getByTestId("input")).toHaveText([/^Distance.*50 cm$/, /^Motion.*off$/, /^Detents/, /^Lean/]);
-      await expect(page.getByTestId("inputs-reset")).toHaveCount(0);
+      await expect(page.getByTestId("input-reset")).toHaveCount(0);
 
       const distance = page.locator('[data-testid="param-us1-distance-value"]');
       await page.getByRole("slider", { name: "Distance" }).focus();
@@ -351,9 +351,13 @@ test.describe("live param controls", () => {
       await expect(page.getByTestId("lean-side-value")).toHaveText("90° right");
       await expect.poll(() => state.slice(3).map((value) => value + 0)).toEqual([-1, 0, 0, 0, 0, 0]);
 
-      await page.getByTestId("inputs-reset").click();
+      // Each line that changed has a Reset of its own, and the lean one for both ways.
+      await expect(page.getByTestId("input-reset")).toHaveCount(4);
+      await page.getByRole("button", { name: "Reset Lean" }).click();
+      await expect.poll(() => state).toEqual([4, 1, 1, ...params.slice(3).map((p) => p.start)]);
+      for (const name of ["Distance", "Motion", "Detents"]) await page.getByRole("button", { name: `Reset ${name}` }).click();
       await expect.poll(() => state).toEqual(params.map((p) => p.start));
-      await expect(page.getByTestId("inputs-reset")).toHaveCount(0);
+      await expect(page.getByTestId("input-reset")).toHaveCount(0);
       expect(await textOf(page, "errors")).toBeNull();
       expect(logs.some((line) => line.startsWith("pageerror"))).toBe(false);
     } finally {

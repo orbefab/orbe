@@ -1,8 +1,8 @@
 // The floating cards: the shell every card shares, and what each card shows. A reading is a
 // frame's field or the reply to `get`, and "missing" where neither has one.
 
-import { ArrowLeftRight, ChevronDown, ChevronRight, Crosshair, X } from "lucide-react";
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeftRight, Crosshair, X } from "lucide-react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type CardId, CARDS } from "./desk";
 import { Figures } from "./figures";
 import { type Traced, useGets, useLatest, useScenes } from "./hooks";
@@ -10,6 +10,7 @@ import type { Ref, SceneMessage } from "./protocol";
 import { findPins, fmt, frameReadings, gotField, PART_FIELDS, PIN_ROWS, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, rangeText } from "./readings";
 import { instanceAt } from "./refs";
 import { applyNetwork, EMPTY_NETWORK, lineTime, NETWORK_TRIMMED, type NetworkView } from "./network";
+import { PANEL } from "./play-bar";
 import { applyPorts, EMPTY_VIEWS, serialShown, type SerialView, type SerialViews } from "./serial";
 import type { SessionSource } from "./session";
 
@@ -23,52 +24,24 @@ export function Badge({ count, warn = false }: { count: number; warn?: boolean }
   );
 }
 
-/** Whether what follows is folded. */
-export function Chevron({ open }: { open: boolean }) {
-  const Icon = open ? ChevronDown : ChevronRight;
-  return <Icon aria-hidden="true" className="size-4 shrink-0" />;
-}
-
-/** How far a title must move before a press becomes a drag, in CSS px. */
+/** How far a title must move before the card moves with it, in CSS px. */
 export const DRAG_PX = 6;
 
-/** A card: a title bar that folds it, moves it to the other rail or closes it, and a body that
- * scrolls. A click on the bar folds it. On a wide stage a drag past {@link DRAG_PX} moves the
- * card, which snaps to a rail when dropped. A header button keeps its own click. */
-export function Card({
-  id,
-  title,
-  badge,
-  folded,
-  wide,
-  onFold,
-  onClose,
-  onSwap,
-  onDrop,
-  nodeRef,
-  className = "",
-  style,
-  children,
-}: {
+/** Every panel: one row with its name and the × that closes it, and a body that scrolls. With `move`, a
+ * drag on the row past {@link DRAG_PX} moves the card, which snaps to a rail when dropped, and a button
+ * takes it to the other rail. */
+export function Card({ id, title, move, onClose, nodeRef, children }: {
   id: CardId;
   title: ReactNode;
-  badge: number;
-  folded: boolean;
-  /** Two rails, so the card drags and swaps sides. */
-  wide: boolean;
-  onFold: () => void;
+  move?: { readonly swap: () => void; readonly drop: (x: number, y: number) => void } | undefined;
   onClose: () => void;
-  onSwap: () => void;
-  onDrop: (x: number, y: number) => void;
   nodeRef?: (node: HTMLElement | null) => void;
-  className?: string;
-  style?: CSSProperties;
   children: ReactNode;
 }) {
   const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
-  const drag = useRef<{ id: number; x: number; y: number; moving: boolean } | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const name = CARDS[id].title;
-  const icon = "grid h-7 w-7 shrink-0 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg";
+  const icon = "grid size-9 shrink-0 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg";
   const end = () => {
     drag.current = null;
     setOffset(null);
@@ -76,73 +49,44 @@ export function Card({
   return (
     <section
       aria-label={`${name} card`}
-      className={`pointer-events-auto group/card flex min-h-0 shrink flex-col overflow-hidden rounded-orbe-card bg-orbe-panel font-orbe text-orbe-fg shadow-orbe ${offset === null ? "" : "relative z-20 opacity-90"} ${className}`}
+      className={`${PANEL} group/card flex min-h-0 shrink flex-col overflow-hidden rounded-orbe-card transition-[translate,opacity] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none ${offset === null ? "" : "relative z-20 opacity-90"}`}
       data-card={id}
-      data-state={folded ? "folded" : "open"}
       ref={nodeRef}
-      style={{ ...style, transform: offset === null ? undefined : `translate(${offset.x}px, ${offset.y}px)` }}
+      style={{ transform: offset === null ? undefined : `translate(${offset.x}px, ${offset.y}px)` }}
     >
       <header
-        className={`flex shrink-0 select-none items-center gap-0.5 py-1.5 pl-3.5 pr-2 text-sm text-orbe-fg ${wide ? "cursor-grab active:cursor-grabbing" : ""}`}
+        className={`flex shrink-0 select-none items-center py-0.5 pl-3.5 pr-1 text-sm ${move === undefined ? "" : "cursor-grab touch-none active:cursor-grabbing"}`}
         onPointerCancel={end}
         onPointerDown={(event) => {
-          // A narrow header does not capture the pointer, so a release outside it never ends the press.
-          drag.current = null;
-          if (event.button !== 0 || (event.target as HTMLElement).closest("button") !== null) return;
-          if (wide) event.currentTarget.setPointerCapture(event.pointerId);
-          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moving: false };
+          if (move === undefined || event.button !== 0 || (event.target as HTMLElement).closest("button") !== null) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
         }}
         onPointerMove={(event) => {
-          const now = drag.current;
-          if (now === null || now.id !== event.pointerId) return;
-          const x = event.clientX - now.x;
-          const y = event.clientY - now.y;
-          if (!now.moving && x * x + y * y < DRAG_PX * DRAG_PX) return;
-          now.moving = true;
-          if (wide) setOffset({ x, y });
+          const from = drag.current;
+          if (from === null || from.id !== event.pointerId) return;
+          const x = event.clientX - from.x;
+          const y = event.clientY - from.y;
+          if (offset !== null || Math.hypot(x, y) >= DRAG_PX) setOffset({ x, y });
         }}
         onPointerUp={(event) => {
-          const now = drag.current;
-          if (now === null || now.id !== event.pointerId) return;
-          const moved = now.moving;
+          if (drag.current?.id !== event.pointerId) return;
           end();
-          if (moved) {
-            if (wide) onDrop(event.clientX, event.clientY);
-            return;
-          }
-          onFold();
+          if (offset !== null) move?.drop(event.clientX, event.clientY);
         }}
-        style={{ touchAction: wide ? "none" : undefined }}
       >
-        <button
-          aria-expanded={!folded}
-          aria-label={folded ? `Unfold ${name}` : `Fold ${name}`}
-          className="flex min-w-0 items-center gap-1.5 py-0.5 font-semibold"
-          onClick={onFold}
-          type="button"
-        >
-          <span className="truncate">{title}</span>
-          <Badge count={badge} warn={id === "warnings"} />
-          <span className="text-orbe-muted">
-            <Chevron open={!folded} />
-          </span>
-        </button>
-        <span className="flex-1" />
-        {wide ? (
-          <button aria-label={`Move ${name} to the other side`} className={`${icon} opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-100`} onClick={onSwap} title="Move to the other side, or drag the title" type="button">
+        <h2 className="m-0 min-w-0 flex-1 truncate text-sm font-semibold">{title}</h2>
+        {move === undefined ? null : (
+          <button aria-label={`Move ${name} to the other side`} className={`${icon} opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-100`} onClick={move.swap} title="Move to the other side, or drag the title" type="button">
             <ArrowLeftRight aria-hidden="true" className="size-4" />
           </button>
-        ) : null}
+        )}
         <button aria-label={`Close ${name}`} className={icon} onClick={onClose} type="button">
           <X aria-hidden="true" className="size-4" />
         </button>
       </header>
-      {folded ? null : (
-        // A stream keeps one height whatever text has come, so new lines never move the board.
-        <div className={`min-h-14 overflow-auto overscroll-contain ${CARDS[id].stream ? "flex-[0_1_10rem]" : "flex-1"}`} style={{ touchAction: "pan-y" }}>
-          {children}
-        </div>
-      )}
+      {/* A stream keeps one height whatever text has come, so new lines never move the board. */}
+      <div className={`min-h-0 touch-pan-y overflow-auto overscroll-contain ${CARDS[id].stream ? "flex-[0_1_10rem]" : "flex-1"}`}>{children}</div>
     </section>
   );
 }

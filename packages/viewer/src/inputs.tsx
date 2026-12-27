@@ -5,12 +5,12 @@
 import { Slider, SliderControl, SliderIndicator, SliderThumb, SliderTrack } from "@ui-sdk/react/slider";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { ChevronDown, Minus, MoveHorizontal, MoveVertical, Plus, RotateCcw } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { SET_MS } from "./dial";
 import { Figures } from "./figures";
 import { HoldButton } from "./hold-button";
 import { useLatest, useRepeat } from "./hooks";
-import { holdsOf, PANEL } from "./play-bar";
+import { holdsOf } from "./play-bar";
 import type { Command, FrameMessage, Ref, Reply, SceneMessage } from "./protocol";
 import type { SessionSource } from "./session";
 import { FLAT, type Lean, leanTo, MOST, Tilt } from "./tilt";
@@ -240,7 +240,7 @@ function keyText(ref: Ref, keys: readonly Ref[]): string {
 /** Buttons to hold, each by its own finger. One that is down shows it, whoever pressed it. */
 function Keys({ name, keys, down, send }: { name: string; keys: readonly Ref[]; down: (key: Ref) => boolean; send: Send }) {
   return (
-    <span className={`col-span-2 min-h-9 items-center gap-1.5 py-0.5 pointer-coarse:min-h-11 ${keys.length > 6 ? "grid grid-cols-4" : "flex flex-wrap"}`}>
+    <span className={`col-span-3 min-h-9 items-center gap-1.5 py-0.5 pointer-coarse:min-h-11 ${keys.length > 6 ? "grid grid-cols-4" : "flex flex-wrap"}`}>
       {keys.map((ref) => (
         <HoldButton
           className={`${ROUND} ${down(ref) ? "bg-orbe-accent text-black" : UP}`}
@@ -256,84 +256,92 @@ function Keys({ name, keys, down, send }: { name: string; keys: readonly Ref[]; 
   );
 }
 
-/** The list, off once the session stopped or faulted, since the session then refuses every `set`.
- * Reset shows once something is not as the scene starts it. */
+/** Puts what a line changed back as the scene starts it, both ways of a stick or a lean at once. */
+function Reset({ name, act }: { name: string; act: () => void }) {
+  const press = (event: MouseEvent<HTMLButtonElement>) => {
+    act();
+    // It goes with its press, so a keyboard goes on in the same line.
+    if (event.detail === 0) event.currentTarget.closest("[data-testid=input]")?.querySelector<HTMLElement>("input, [role=switch], button")?.focus();
+  };
+  return (
+    <button aria-label={`Reset ${name}`} className="grid size-9 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg pointer-coarse:h-11" data-testid="input-reset" onClick={press} title="Reset" type="button">
+      <RotateCcw aria-hidden="true" className="size-4" />
+    </button>
+  );
+}
+
+/** The list, off once the session stopped or faulted, since the session then refuses every `set`. */
 export function Inputs({ scene, inputs, source, now, send, onClose }: { scene: SceneMessage; inputs: readonly Input[]; source: SessionSource; /** The newest frame, which the list draws ten times a second. */ now: RefObject<FrameMessage | null>; send: Send; onClose: () => void }) {
   const frame = useLatest(source);
   const off = frame?.state === "stopped" || frame?.state === "faulted";
   const tilt = inputs.find((input) => input.tilt !== undefined)?.tilt;
   const felt = tilt?.lean(frame?.params) ?? FLAT;
   const [lean, want] = useLive<Lean>(felt, (to) => (now.current === null ? Promise.resolve(false) : (tilt as Tilt).step(to, now.current, send)));
-  const moved = inputs.flatMap(({ settings = [] }) => settings).filter(({ control, from, channel }) => (frame?.[from]?.[channel] ?? control.start) !== control.start);
-  const leaned = lean.side !== 0 || lean.front !== 0;
-  const reset = () => {
-    for (const { control } of moved) void send(control.command(control.start));
-    if (leaned) want(FLAT);
+  /** What puts a line back, or undefined for one that is as the scene starts it. */
+  const reset = ({ settings = [], tilt }: Input): (() => void) | undefined => {
+    if (tilt !== undefined) return lean.side === 0 && lean.front === 0 ? undefined : () => want(FLAT);
+    const moved = settings.filter(({ control, from, channel }) => (frame?.[from]?.[channel] ?? control.start) !== control.start);
+    return moved.length === 0 ? undefined : () => moved.forEach(({ control }) => void send(control.command(control.start)));
   };
   const list = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLSpanElement>(null);
   /** The list goes on below what shows. */
   const [more, setMore] = useState(false);
   useEffect(() => {
-    const seen = new IntersectionObserver(([entry]) => setMore(entry?.isIntersecting === false), { root: list.current });
+    const seen = new IntersectionObserver(([entry]) => setMore(entry?.isIntersecting === false), { root: list.current?.parentElement });
     seen.observe(end.current as HTMLElement);
     return () => seen.disconnect();
   }, []);
   const { switches } = scene.channels;
   return (
-    <>
-      {off || (moved.length === 0 && !leaned) ? null : (
-        <button className={`${PANEL} mb-2 flex min-h-9 shrink-0 items-center gap-1.5 self-end rounded-full px-3.5 text-sm font-semibold hover:bg-orbe-field`} data-testid="inputs-reset" onClick={reset} type="button">
-          <RotateCcw aria-hidden="true" className="size-4" />
-          Reset
-        </button>
-      )}
-      <div className={`${PANEL} relative flex min-h-0 flex-col overflow-hidden rounded-orbe-bar`} data-covers>
-        <div
-          aria-label="Inputs"
-          className="grid min-h-0 grid-cols-[fit-content(7.5rem)_minmax(4.5rem,1fr)_max-content] gap-x-3.5 overflow-y-auto overscroll-contain px-3.5 py-1.5 text-[0.9375rem] leading-tight"
-          data-testid="inputs"
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.stopPropagation();
-            onClose();
-          }}
-          // A slider takes only the first finger on the page, and here each finger has its own thing to move.
-          onPointerDownCapture={({ nativeEvent }) => void Object.defineProperty(nativeEvent, "isPrimary", { value: true })}
-          ref={list}
-          role="group"
-        >
-          {inputs.filter(({ keys }) => !off || keys === undefined).map(({ ref, name, settings = [], keys, tilt }) => (
-            <div className="col-span-3 grid grid-cols-subgrid items-center" data-testid="input" key={`${name} ${ref}`}>
-              <span className="min-w-0 py-1 font-semibold wrap-anywhere" style={{ gridRow: `span ${tilt === undefined ? Math.max(1, settings.length) : 2}` }}>
-                {name}
-              </span>
-              {settings.map((setting, k) => {
-                const way = settings.length === 1 ? undefined : k === 0 ? "x" : "y";
-                return <SettingRow frame={frame} key={setting.control.id} label={way === undefined ? name : `${name} ${way}`} off={off} send={send} setting={setting} way={way} />;
-              })}
-              {keys === undefined ? null : <Keys down={(key) => frame?.switches[switches.indexOf(key)] === 1} keys={keys} name={name} send={send} />}
-              {tilt === undefined ? null : (
-                <>
-                  <Slide frame={felt.side} id="lean-side" label={`${name} to the side`} off={off} put={(side) => want(leanTo(side, lean.front))} say={(at) => sayLean(at, "right", "left")} stops={LEANS} value={lean.side} way="x" />
-                  <Slide frame={felt.front} id="lean-front" label={`${name} to the front`} off={off} put={(front) => want(leanTo(lean.side, front))} say={(at) => sayLean(at, "front", "back")} stops={LEANS} value={lean.front} way="y" />
-                </>
-              )}
-            </div>
-          ))}
-          {off ? (
-            <p className="col-span-3 m-0 py-1 text-sm text-orbe-muted" data-testid="inputs-off">
-              {`The session ${frame?.state}, so every input stays where it is.`}
-            </p>
-          ) : null}
-          <span className="col-span-3 h-px" ref={end} />
-        </div>
-        {more ? (
-          <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 grid h-11 place-items-end justify-center bg-linear-to-t from-orbe-panel from-35% to-transparent pb-0.5" data-testid="inputs-more">
-            <ChevronDown className="size-5" />
-          </span>
-        ) : null}
-      </div>
-    </>
+    <div
+      className="relative grid grid-cols-[fit-content(7.5rem)_minmax(4.5rem,1fr)_max-content_2.25rem] gap-x-2.5 pb-1.5 pl-3.5 pr-1 text-[0.9375rem] leading-tight"
+      data-testid="inputs"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onClose();
+      }}
+      // A slider takes only the first finger on the page, and here each finger has its own thing to move.
+      onPointerDownCapture={({ nativeEvent }) => void Object.defineProperty(nativeEvent, "isPrimary", { value: true })}
+      ref={list}
+    >
+      {inputs.filter(({ keys }) => !off || keys === undefined).map((input) => {
+        const { ref, name, settings = [], keys, tilt } = input;
+        const back = off ? undefined : reset(input);
+        const rows = tilt === undefined ? Math.max(1, settings.length) : 2;
+        return (
+          <div className="col-span-4 grid grid-cols-subgrid items-center" data-testid="input" key={`${name} ${ref}`} style={{ gridTemplateRows: `repeat(${rows}, auto)` }}>
+            <span className="min-w-0 py-1 font-semibold wrap-anywhere" style={{ gridRow: `span ${rows}` }}>
+              {name}
+            </span>
+            {settings.map((setting, k) => {
+              const way = settings.length === 1 ? undefined : k === 0 ? "x" : "y";
+              return <SettingRow frame={frame} key={setting.control.id} label={way === undefined ? name : `${name} ${way}`} off={off} send={send} setting={setting} way={way} />;
+            })}
+            {keys === undefined ? null : <Keys down={(key) => frame?.switches[switches.indexOf(key)] === 1} keys={keys} name={name} send={send} />}
+            {tilt === undefined ? null : (
+              <>
+                <Slide frame={felt.side} id="lean-side" label={`${name} to the side`} off={off} put={(side) => want(leanTo(side, lean.front))} say={(at) => sayLean(at, "right", "left")} stops={LEANS} value={lean.side} way="x" />
+                <Slide frame={felt.front} id="lean-front" label={`${name} to the front`} off={off} put={(front) => want(leanTo(lean.side, front))} say={(at) => sayLean(at, "front", "back")} stops={LEANS} value={lean.front} way="y" />
+              </>
+            )}
+            {/* Reset's place is there before Reset is. */}
+            {keys === undefined ? <span className="col-start-4 row-start-1 row-end-[-1] self-center">{back === undefined ? null : <Reset act={back} name={name} />}</span> : null}
+          </div>
+        );
+      })}
+      {off ? (
+        <p className="col-span-4 m-0 py-1 text-sm text-orbe-muted" data-testid="inputs-off">
+          {`The session ${frame?.state}, so every input stays where it is.`}
+        </p>
+      ) : null}
+      <span className="col-span-4 h-px" ref={end} />
+      {more ? (
+        <span aria-hidden="true" className="pointer-events-none sticky bottom-0 col-span-4 -ml-3.5 -mr-1 -mt-11 grid h-11 place-items-end justify-center bg-linear-to-t from-orbe-panel from-35% to-transparent pb-0.5" data-testid="inputs-more">
+          <ChevronDown className="size-5" />
+        </span>
+      ) : null}
+    </div>
   );
 }

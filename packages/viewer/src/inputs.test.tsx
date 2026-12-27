@@ -180,19 +180,32 @@ test("a switch says on or off and sends the other", async () => {
   expect([magnet?.getAttribute("aria-checked"), value()]).toEqual(["true", "on"]);
 });
 
-test("Reset shows only once something changed, and puts back just that", async () => {
-  const { sent, all, show } = shown({ params: [position("@pot1.position"), position("@pot2.position")], start: [0.5, 0.5], world: [LIGHT], light: [300] });
-  expect(all("[data-testid=inputs-reset]")).toHaveLength(0);
-  await show({ params: [0.5, 0.8], world: [500] });
-  act(() => all("[data-testid=inputs-reset]")[0]?.click());
-  expect(sent).toEqual([{ cmd: "set", quantity: "light", value: 300 }, { cmd: "set", ref: "@pot2.position", value: 0.5 }]);
-  await show({});
-  expect(all("[data-testid=inputs-reset]")).toHaveLength(0);
+test("a line that changed has a Reset of its own, which puts back just that line", async () => {
+  const { sent, all, show } = shown({ params: [position("@pot1.position"), position("@pot2.position")], start: [0.5, 0.5], world: [LIGHT], light: [300], switches: ["@red"] });
+  const resets = () => all("[data-testid=input-reset]").map((button) => button.getAttribute("aria-label"));
+  expect(resets()).toEqual([]);
+  await show({ params: [0.5, 0.8], world: [500], switches: [1] });
+  expect(resets()).toEqual(["Reset Light", "Reset pot2"]);
+  act(() => all("[data-testid=input-reset]")[1]?.click());
+  expect(sent).toEqual([{ cmd: "set", ref: "@pot2.position", value: 0.5 }]);
+  // The keyboard's click leaves the focus in the line.
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("pot2");
+  await show({ world: [500] });
+  expect(resets()).toEqual(["Reset Light"]);
+});
+
+test("one Reset puts back both ways of a lean", async () => {
+  const start = [0, 0, 1];
+  const { sent, all, show } = shown({ params: ["x", "y", "z"].map((way, k) => axis(`@imu1.accel_${way}`, "g", start[k])), start });
+  await show({ state: "paused", params: [-0.5, 0.5, 0.7] });
+  expect(all("[data-testid=input-reset]").map((button) => button.getAttribute("aria-label"))).toEqual(["Reset Lean"]);
+  await act(async () => all("[data-testid=input-reset]")[0]?.click());
+  expect(sent.map((command) => "value" in command && command.value)).toEqual(start);
 });
 
 test("a session that stopped leaves the values to read and nothing to press", async () => {
   const { all, buttons, show, value } = shown({ switches: ["@red"] });
   await show({ state: "stopped", params: [0.7] });
-  expect([value(), buttons(), all("[data-testid=inputs-reset]")]).toEqual(["70 %", [], []]);
+  expect([value(), buttons(), all("[data-testid=input-reset]")]).toEqual(["70 %", [], []]);
   expect(all("[data-testid=inputs-off]")[0]?.textContent).toBe("The session stopped, so every input stays where it is.");
 });
