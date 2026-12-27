@@ -17,7 +17,7 @@ use orbe_model::{Ack, Dir, Drive, I2cTarget, Talk, Time};
 use super::native::{Env, Hosting, Port};
 use crate::diagnostic::ProtocolRule;
 use crate::link::{Answers, LinkRow, RecordKind};
-use orbe_mcu::{I2cEdge, I2cOp};
+use orbe_mcu::{I2cEdge, I2cOp, I2cSent};
 
 /// Where a target stands in a transfer that comes as records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -399,6 +399,18 @@ impl Engine {
         answer
     }
 
+    /// Whether it came up after the START in `sent`, so it has not heard it, as on its pins.
+    fn missed(&mut self, sent: &I2cSent) -> bool {
+        if sent.ops.contains(&I2cOp::Start)
+            && let Some(up) = self.up
+        {
+            let missed = started(&sent.edges).is_some_and(|start| start < up);
+            self.up = missed.then_some(up);
+            return missed;
+        }
+        false
+    }
+
     /// Where it stands on its pins in a transfer of records, `clocks` into a byte of `bits`.
     fn on_pins(&self, clocks: u8, bits: u8) -> Phase {
         let (kind, next) = match self.rec {
@@ -712,12 +724,7 @@ impl<D: I2cTarget> Port<D> for Engine {
             let RecordKind::I2c { i2c, .. } = &row.record.kind else {
                 continue;
             };
-            // One that came up after the START has not heard it, as on its pins.
-            if i2c.ops.contains(&I2cOp::Start)
-                && let Some(up) = self.up.take()
-                && started(&i2c.edges).is_some_and(|start| start < up)
-            {
-                self.up = Some(up);
+            if self.missed(i2c) {
                 continue;
             }
             let answer = self.take_ops(at, &i2c.ops, &mut Calls { dev, env });
@@ -1042,6 +1049,32 @@ mod tests {
         assert_eq!(edges(&again), None);
         let again = [&again[..], &[(12, sda, false), (13, scl, false)]].concat();
         assert_eq!(edges(&again), Some(Time::from_ps(12)));
+    }
+
+    /// A target whose supply comes up inside a transfer of records answers from the next START on.
+    #[test]
+    fn a_target_that_comes_up_after_a_start_has_not_heard_it() {
+        let mut pins = Pins::new(false);
+        pins.off = true;
+        pins.set(true, true);
+        pins.off = false;
+        pins.set(true, true);
+        let up = pins.t;
+        let start = |ps: u64| I2cSent {
+            ops: vec![I2cOp::Start, I2cOp::Write(0x15 << 1)],
+            edges: [(ps, false), (ps + 1, true)]
+                .map(|(ps, scl)| I2cEdge {
+                    at: Time::from_ps(ps),
+                    scl,
+                    high: false,
+                })
+                .to_vec(),
+        };
+        assert!(pins.engine.missed(&start(up - 1)));
+        assert!(!pins.engine.missed(&start(up + 1)));
+        assert_eq!(pins.engine.up, None);
+        let mut on = Pins::new(false);
+        assert!(!on.engine.missed(&start(on.t - 1)));
     }
 
     struct Step {
