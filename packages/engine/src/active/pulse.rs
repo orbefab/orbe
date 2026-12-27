@@ -274,13 +274,16 @@ impl<D: PulseTarget> Pulse<D> {
         }
     }
 
-    /// Drops the spare, or restores it when `start` is before the idle it undoes.
-    fn restore(&mut self, dev: &mut Hosting<D>, start: Time) {
+    /// Drops the spare, or restores it when `start` is before the idle it undoes. A restored
+    /// device then does what it had due by the landing at `now`, as it would have with no idle,
+    /// so its next stop comes after that landing.
+    fn restore(&mut self, dev: &mut Hosting<D>, env: Env<'_>, start: Time, now: Time) {
         let Some(before) = self.undo.take() else {
             return;
         };
         if before.idle_at.is_some_and(|idle| start < idle) {
             dev.clone_from(&before.dev);
+            while dev.run_until(env, now).is_some() {}
             self.line = before.line;
             self.idle_at = before.idle_at;
         }
@@ -347,7 +350,7 @@ impl<D: PulseTarget> Pulse<D> {
         pulses: &[(bool, u64)],
         until: Time,
     ) {
-        self.restore(dev, start);
+        self.restore(dev, env, start, until);
         if self.line == Line::Fresh {
             self.feed(dev, env, idle, start, true);
         }

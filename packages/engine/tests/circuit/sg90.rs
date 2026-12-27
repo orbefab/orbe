@@ -275,6 +275,10 @@ fn replay_pulses(width_us: u64, count: u64) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ");
+    replay_trains(&events)
+}
+
+fn replay_trains(events: &str) -> String {
     format!(
         r#"{{ "name": "drv", "kind": "pulses_replay",
               "pins": {{ "VCC": "v5", "GND": "gnd", "OUT": "sig" }},
@@ -400,4 +404,62 @@ fn chip_pulses_on_a_weak_supply_do_not_ratchet_or_depend_on_max_step() {
             }
         }
     }
+}
+
+/// The servo on 5 V, taking a 1.5 ms pulse every 20.5 ms and from the fourth on a 2.0 ms one,
+/// each a record that ends `low_us` after its pulse.
+fn open_trains(low_us: u64) -> Session {
+    let events: Vec<String> = (0..12)
+        .map(|k: u64| {
+            let start = 20 * MS + k * 20_500_000_000;
+            let high = if k < 3 { 1_500 } else { 2_000 } * 1_000_000;
+            let low = low_us * 1_000_000;
+            format!(
+                r#"{{ "t_ps": {start}, "pulses": [
+                     {{ "level": true, "ps": {high} }}, {{ "level": false, "ps": {low} }}] }}"#
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{ "version": 1, "seed": 0,
+             "analysis": {{ "transient": {{ "stop_ps": {STOP}, "max_step_ps": {MS}, "grid_ps": {MS} }} }},
+             "ground": "gnd", "nets": ["gnd", "v5", "vservo", "sig"],
+             "parts": [ {supply}, {driver}, {servo} ] }}"#,
+        supply = series(0.1),
+        driver = replay_trains(&events.join(", ")),
+        servo = servo()
+    );
+    Session::open_json(json.as_bytes(), &Blobs::new()).unwrap_or_else(|err| {
+        panic!("the netlist did not open: {err:?}\n{json}");
+    })
+}
+
+/// A train that ends in a low of 2 ms lands after the servo's 22 ms idle, though its pulse began
+/// before it. The servo turns as it does when each train ends soon after its pulse.
+#[test]
+fn a_train_that_lands_after_the_idle_turns_the_shaft_on_time() {
+    let (mut late, mut prompt) = (open_trains(2_000), open_trains(1));
+    let mut moved = None;
+    for ms in 1..=260 {
+        let at = Time::from_ps(ms * MS);
+        assert_eq!(late.advance_to(at), Status::Running);
+        assert_eq!(prompt.advance_to(at), Status::Running);
+        let (late, prompt) = (angle(&late), angle(&prompt));
+        assert!(
+            (late - prompt).abs() < 1.0,
+            "at {ms} ms the shaft is at {late}, and at {prompt} with prompt trains"
+        );
+        if late > 100.0 {
+            moved.get_or_insert(ms);
+        }
+    }
+    // The fourth pulse ends at 83.5 ms with the shaft at 94.7 degrees, and 5.3 degrees at 517
+    // degrees a second take 10.2 ms.
+    let moved = moved.expect("the shaft turned");
+    assert!(
+        (93..=95).contains(&moved),
+        "it passed 100 degrees at {moved} ms"
+    );
+    // (2000 - 500) / 1900 of 180 degrees.
+    assert!((angle(&late) - 142.105).abs() < 0.01, "{}", angle(&late));
 }
