@@ -131,6 +131,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.restart", Group::BuildProblem),
     ("chip.crashed", Group::BuildProblem),
     ("chip.stack_overflow", Group::BuildProblem),
+    ("chip.data_overwritten", Group::Margin),
     ("chip.fault_restart", Group::BuildProblem),
     ("chip.strap", Group::BuildProblem),
     ("chip.flash_pin", Group::BuildProblem),
@@ -225,6 +226,7 @@ impl Subject {
             | "chip.watchdog"
             | "chip.restart"
             | "chip.stack_overflow"
+            | "chip.data_overwritten"
             | "chip.crashed"
             | "chip.fault_restart"
             | "chip.strap"
@@ -2284,6 +2286,29 @@ pub enum Diagnostic {
         pc: u32,
         symbol: Option<String>,
     },
+    /// The sketch ran out of memory. Its stack grew down over its own variables, and a push from
+    /// `pc`, with the stack pointer at `sp`, overwrote one. The run goes on, as the chip does,
+    /// with the wrong values that leaves.
+    ///
+    /// Refs are the chip. `t_ps` is the time of the push.
+    ///
+    /// `data` holds `sp`, the stack pointer, and `pc` and `symbol`, as
+    /// `chip.unsupported_instruction` writes them. An ATmega328P warns, once per run. Its
+    /// variables end where the sketch's start-up code, which avr-libc links in, stops copying
+    /// `.data` and clearing `.bss`. A stack that only comes close does not warn. These stay silent
+    /// even when data is lost: other start-up code, or a loop of the sketch's own in it that fills
+    /// RAM, a sketch with a stack in a variable, `longjmp` or a run-time array in a loop, and a
+    /// stack over `.noinit` data or `malloc` memory. A stack that goes on under `0x0100` warns
+    /// [`chip.stack_overflow`](#chipstack_overflow) in place of this, though the `step` in which
+    /// both happen prints both. It passes a test, since the sketch may still do its job, and it
+    /// keeps the verdict from reading clean.
+    ChipDataOverwritten {
+        part: Ref,
+        at: Time,
+        sp: u32,
+        pc: u32,
+        symbol: Option<String>,
+    },
     /// A chip's firmware reset the chip from the store at `pc` after recording `reason`, or no
     /// reason the model can read. It ends the run.
     ///
@@ -3552,6 +3577,7 @@ impl Diagnostic {
             Diagnostic::ChipRestart { .. } => "chip.restart",
             Diagnostic::ChipCrashed { .. } => "chip.crashed",
             Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
+            Diagnostic::ChipDataOverwritten { .. } => "chip.data_overwritten",
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipStrap { .. } => "chip.strap",
             Diagnostic::ChipFlashPin { .. } => "chip.flash_pin",
@@ -3622,6 +3648,7 @@ impl Diagnostic {
             | Diagnostic::ChipRestart { .. }
             | Diagnostic::ChipCrashed { .. }
             | Diagnostic::ChipStackOverflow { .. }
+            | Diagnostic::ChipDataOverwritten { .. }
             | Diagnostic::TraceRowInterpolated { .. }
             | Diagnostic::RatingCurrent(_)
             | Diagnostic::RatingPower(_)
@@ -3706,6 +3733,7 @@ impl Diagnostic {
             | Diagnostic::ChipRestart { at, .. }
             | Diagnostic::ChipCrashed { at, .. }
             | Diagnostic::ChipStackOverflow { at, .. }
+            | Diagnostic::ChipDataOverwritten { at, .. }
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipStrap { at, .. }
             | Diagnostic::ChipFlashPin { at, .. }
@@ -3807,6 +3835,7 @@ impl Diagnostic {
             | Diagnostic::ChipRestart { part, .. }
             | Diagnostic::ChipCrashed { part, .. }
             | Diagnostic::ChipStackOverflow { part, .. }
+            | Diagnostic::ChipDataOverwritten { part, .. }
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipStrap { part, .. }
             | Diagnostic::ChipFlashPin { part, .. }
@@ -5121,6 +5150,13 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::ChipDataOverwritten { part, at, .. } => {
+                let part = namer(part);
+                format!(
+                    "the sketch ran out of memory and overwrote its own data at {}, on {part}",
+                    time(at.as_ps())
+                )
+            }
             Diagnostic::ChipFaultRestart {
                 part,
                 at,
@@ -5564,7 +5600,8 @@ impl Diagnostic {
                 "symbol": symbol,
                 "times": times,
             }),
-            Diagnostic::ChipStackOverflow { sp, pc, symbol, .. } => {
+            Diagnostic::ChipStackOverflow { sp, pc, symbol, .. }
+            | Diagnostic::ChipDataOverwritten { sp, pc, symbol, .. } => {
                 serde_json::json!({ "sp": sp, "pc": pc, "symbol": symbol })
             }
             Diagnostic::ChipFlashCommand {

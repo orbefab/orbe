@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
 import { createCameraPad } from "./camera-rig";
 import { type CardId, defaultDesk, type DeskAction } from "./desk";
+import { background } from "./backgrounds";
 import { ChipRow, MoreMenu, type ViewProps, ViewTools } from "./desk-view";
 
 declare global {
@@ -48,7 +49,7 @@ test("each chip opens its card, reads pressed while it is open, and counts what 
 });
 
 function view(more: Partial<ViewProps> = {}): ViewProps {
-  return { mode: "tilted", setMode: vi.fn(), pad: createCameraPad(), desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), ...more };
+  return { mode: "tilted", setMode: vi.fn(), pad: createCameraPad(), desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), full: null, ...more };
 }
 
 function menu(props: Partial<Parameters<typeof MoreMenu>[0]> = {}) {
@@ -57,8 +58,17 @@ function menu(props: Partial<Parameters<typeof MoreMenu>[0]> = {}) {
   act(() => more?.click());
   const open = () => host.querySelector("[data-testid=more-menu]");
   const rows = () => [...(open()?.querySelectorAll("button") ?? [])];
-  return { more, open, rows, labels: () => rows().map((row) => row.querySelector("span")?.textContent) };
+  return { more, open, rows, labels: () => rows().flatMap((row) => row.querySelector("span")?.textContent ?? []) };
 }
+
+test("More keeps open while a person tries backgrounds, and marks the one picked", () => {
+  const { open } = menu();
+  const choice = (id: string) => open()?.querySelector<HTMLElement>(`[data-testid=background-${id}]`);
+  act(() => choice("blueprint")?.click());
+  expect(background().id).toBe("blueprint");
+  expect(choice("blueprint")?.getAttribute("aria-pressed")).toBe("true");
+  expect(open()?.querySelectorAll('[data-testid=backgrounds] [aria-pressed="true"]')).toHaveLength(1);
+});
 
 test("More lists the controls the bar has no room for", () => {
   expect(menu().labels()).toEqual(["Probe a pin", "Camera buttons", "Only the circuit"]);

@@ -335,6 +335,12 @@ impl Bridge {
         self.held[1] = true;
     }
 
+    /// Has the TWI [`Bridge::hold_i2c`] armed stop where the lows [`Mcu::i2c_lows`] gives start,
+    /// at each START, and where they end with no STOP, as `TWEN` clears.
+    pub fn mark_i2c_starts(&mut self) {
+        self.timeline.mark_i2c_starts();
+    }
+
     /// The outputs of the TWI's `SCL` and `SDA`.
     pub fn twi_outputs() -> [usize; 2] {
         [
@@ -507,6 +513,28 @@ impl Mcu for Bridge {
         u8::from(self.timeline.held())
     }
 
+    fn i2c_open(&self) -> bool {
+        self.timeline.cpu().twi().open()
+    }
+
+    /// Walks each line's changes back from its level now, so a change outside the stretch counts
+    /// for nothing.
+    fn i2c_lows(&self, from: Time, to: Time) -> [f64; 2] {
+        let (levels, edges) = self.timeline.i2c_lines();
+        [true, false].map(|scl| {
+            let changes = (edges.iter().rev().filter(|edge| edge.scl == scl))
+                .map(|edge| (self.time(edge.cycle).as_ps() + edge.after_ps, !edge.high));
+            let (from, to) = (from.as_ps(), to.as_ps());
+            let (mut high, mut until, mut low) = (levels[usize::from(!scl)], to, 0);
+            for (at, before) in changes.chain([(from, true)]) {
+                let at = at.clamp(from, until);
+                low += if high { 0 } else { until - at };
+                (high, until) = (before, at);
+            }
+            low as f64 / (to - from) as f64
+        })
+    }
+
     fn started(&self) -> bool {
         self.cpu().started()
     }
@@ -635,7 +663,8 @@ impl Mcu for Bridge {
             sent(self.record(burst));
         }
         let [scl, sda] = Self::twi_outputs();
-        for out in self.timeline.take_i2c_records() {
+        let ended = self.timeline.i2c_records().iter();
+        for out in ended.filter(|out| !out.ops.is_empty()) {
             let at = self.time(out.end);
             sent(Sent {
                 start: at,
@@ -644,7 +673,7 @@ impl Mcu for Bridge {
                 pin: NAMES[scl],
                 kind: SentKind::I2c {
                     i2c: orbe_mcu::I2cSent {
-                        ops: out.ops,
+                        ops: out.ops.clone(),
                         edges: (out.edges.iter())
                             .map(|edge| orbe_mcu::I2cEdge {
                                 at: Time::from_ps(self.time(edge.cycle).as_ps() + edge.after_ps),
@@ -699,7 +728,8 @@ impl Mcu for Bridge {
     }
 
     /// Each register the firmware reached by `through` that the model keeps without running
-    /// what it does, once per run, and the first store with the stack run out of RAM.
+    /// what it does, once per run, and the first store with the stack run out of RAM. A stack
+    /// that went on under RAM is told as that alone.
     fn notes(&self, through: Time) -> Vec<(Time, Note)> {
         let pc = |pc: u16| Pc {
             pc: u32::from(pc) * 2,
@@ -715,22 +745,25 @@ impl Mcu for Bridge {
             };
             (noted.at, note)
         });
-        let stack = self.cpu().stack_overflow().map(|overflow| {
-            let note = Note::StackOverflow {
-                sp: u32::from(overflow.sp),
-                pc: pc(overflow.pc),
+        let shown =
+            |at: u64| self.time(at) <= through && self.cpu().refusal().is_none_or(|r| at <= r.at);
+        let sram = self.cpu().stack_overflow().filter(|store| shown(store.at));
+        let stack = sram.or(self.cpu().data_overwritten()).map(|store| {
+            let (sp, pc) = (u32::from(store.sp), pc(store.pc));
+            let note = match sram {
+                Some(_) => Note::StackOverflow { sp, pc },
+                None => Note::DataOverwritten { sp, pc },
             };
-            (overflow.at, note)
+            (store.at, note)
         });
         let mut notes: Vec<(u64, Note)> = registers
             .chain(stack)
-            .filter(|(at, _)| self.cpu().refusal().is_none_or(|r| *at <= r.at))
+            .filter(|(at, _)| shown(*at))
             .collect();
         notes.sort_by_key(|(at, _)| *at);
         notes
             .into_iter()
             .map(|(at, note)| (self.time(at), note))
-            .filter(|&(at, _)| at <= through)
             .collect()
     }
 }

@@ -11,7 +11,7 @@ A scene is JSONC, which is JSON plus `//` comments and trailing commas.
 - `wires` pairs pins, as `["nano.D2", "btn1.a"]`. Wired pins join into nets.
 - `nets` (optional) names a net by one of its pins, as `"GND": "nano.GND"`. The ground net is `GND` unless `nets` gives that name to another net. Every other net takes its smallest pin that is not a breadboard hole, with `.` written `__`.
 - `layout` (optional) seats, places and mates parts, as below.
-- `ground` (optional) is a pin on the ground net, as `"ground": "bb.X1"`, when no board names one.
+- `ground` (optional) is a pin on the ground net, as `"ground": "bb.X1"`, when no board names one. A circuit that shares nothing with it has its own ground, and reads against that.
 - `sim` (optional) is `{ "max_step": "1ms" }`. The engine's largest step is 10 ms by default.
 - `world` (optional) is the room, the same for every part. Each quantity is a number, or `{ "initial": 25, "steps": [{ "at": "2s", "to": 30 }] }`.
 - `network` (optional) is the Wi-Fi access point and the servers behind it. Load `orbe skills get wifi`.
@@ -105,8 +105,6 @@ breadboard.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, grou
 
 `orbe part <id>` prints each rating and whether it is a peak or a filtered mean or RMS, and `orbe part <id> --sources` adds what each rests on. A peak warns on any sample over it. A sustained rating warns when its RMS or mean filter passes it. A load switched on far over a sustained rating is listed at once as over now, with how long it may hold. Over now uses a 2 ms average, so a PWM load under the rating on average stays quiet. `--json` marks it `data.now`. A lasting warning ends with how long it lasted. `expect no diagnostics` fails on any of them.
 
-An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down.
-
 A USB cable's host supply is rated 500 mA peak, and a load past that warns on the cable's host source. `orbe get @usb.i` reads the current the cable gives, which is negative while it supplies. A wire from 5V to GND is `net.short`.
 
 An LED's `brightness` is its average current over the last 20 ms, or since t = 0 when the session is younger. `orbe part` prints the current each state needs. `step` lists a new state once it has held 2 ms, and `step --until` stops where the average crosses. Right after that, `i` is the full current and `brightness` still lags. `step 20ms` fills the window. Under PWM, `brightness` reads the duty. A value near a threshold can read either state.
@@ -121,7 +119,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | --- | --- |
 | `scene.led_no_resistor` | An LED joins two driven nets with no series resistor. Put one in series. |
 | `scene.no_model` | A part has no engine model and no `"joins_only": true`. Use one with a model, or tell the user. |
-| `scene.unconnected` | A part's supply or ground pin has no wire, or its rail no source. Wire it. When a test does not fail on it, orbe found no way to one, a part has no wire, or a small part an open pin. |
+| `scene.unconnected` | A part's supply or ground pin has no wire, or its rail no source, or one signal joins two circuits with no ground wire. Wire it. When a test does not fail on it, orbe found no way to one, a part has no wire, or a small part an open pin. |
 | `net.floating` | A net has no DC path to ground. Fix it when a part reads that net. |
 | `scene.unplaced` | A part has no `layout`, or `at` puts a leg in a hole it does not join. Seat it with `on`. |
 | `scene.shorted` | Two pins of one part share a strip. Turn the part a quarter turn. |

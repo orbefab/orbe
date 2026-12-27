@@ -399,6 +399,13 @@ fn power_text(out: &mut String, facts: &Facts) {
         out.push_str("  no supply in the scene\n");
     }
     let _ = writeln!(out, "  ground: {}", facts.ground.pins.join(", "));
+    for own in &facts.own_grounds {
+        let _ = writeln!(
+            out,
+            "  separate ground, which no wire joins to another: {}",
+            own.pins.join(", ")
+        );
+    }
     for tab in &facts.tabs {
         let on = if tab.carries == "ground" {
             ", on ground".into()

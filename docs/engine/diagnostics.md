@@ -34,7 +34,7 @@ Each code has a group. It says who can act on the finding, and so how a test and
 | `input` | The netlist is not one this engine runs. | The run never starts. |
 | `lint` | A layout rule of the scene reader's that only `orbe check` reports. | No verdict reads it. |
 
-The table at the end of the page gives every code's group, the scene reader's lint codes included. The reader's `scene.shorted`, `scene.led_no_resistor` and `scene.unconnected` are build problems and `scene.no_model` an orbe limit, so `orbe check` and every test report them. They report `scene.unconnected` where nothing outside a part joins its supply or ground pin, or nothing joins its supply to a source. A supply or a ground that orbe only finds no way to is a warning in `orbe check` and a `seen` line in a test, and any other open pin is a warning in `orbe check` alone.
+The table at the end of the page gives every code's group, the scene reader's lint codes included. The reader's `scene.shorted`, `scene.led_no_resistor` and `scene.unconnected` are build problems and `scene.no_model` an orbe limit, so `orbe check` and every test report them. They report `scene.unconnected` where nothing outside a part joins its supply or ground pin, or nothing joins its supply to a source, and where one signal alone joins two circuits that each have their own power. A supply or a ground that orbe only finds no way to is a warning in `orbe check` and a `seen` line in a test, and any other open pin is a warning in `orbe check` alone.
 
 An `accept` entry covers a warning by what the warning is about, its first ref of a kind its code can be about. `rating.current` and `rating.voltage` are about a pin on a chip and about `i` or `v` on a two-terminal part. `rating.supply_low`, `rating.supply_reversed`, `regulator.current_limit`, `chip.floating_input` and `scene.unconnected` are about a pin, and `chip.link_levels` about the taker's pin, whose input the level breaks, so an entry on the sender's pin covers no taker on its line, `rating.power` about a quantity, and `net.floating` about a net. Every other build problem and margin code is about a part, and a network warning that names no station is about the scene's network. `Subject::of` in [diagnostic.rs](../../packages/engine/src/diagnostic.rs) holds the list. Each rating names the code and ref it raises, and `orbe_engine::rated` lists them for a netlist. A test places every catalog part and accepts each rating by the name its warning prints. `net.short` refuses the netlist before a run, so nothing accepts it. `up_to` bounds a rating's peak, or the current a regulator gives at its limit.
 
@@ -781,6 +781,16 @@ Refs are the chip. `t_ps` is the time of the push or store.
 
 `data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P's stack grows down from RAMEND, `0x08FF`, so a sketch that runs out of RAM moves its stack pointer under `0x0100`, and its pushes land in the I/O registers (DS40002061B §7.5). The first push under `0x0100`, or the first store through a pointer into the stack there, at or above the stack pointer, warns, once per run. That is the first push there or the first store into a frame there. A store at an address its instruction names, `OUT`, `STS`, `SBI` or `CBI`, writes a register on purpose and does not warn. So the `OUT` to `SREG` that avr-gcc puts between its stores to `SPH` and `SPL`, while the stack pointer holds neither the old value nor the new, does not warn, and neither does a store to a register under a stack that fills RAM to `0x0100` exactly. The run goes on, as the chip does, so a store into a register the model does not run may then end it with `chip.unsupported_setting`, as a stack that wraps past `0x0000` to the top of the data space does.
 
+## chip.data_overwritten
+
+Severity `warning`. Group `margin`. `data` holds `pc`, `sp` and `symbol`.
+
+The sketch ran out of memory. Its stack grew down over its own variables, and a push from `pc`, with the stack pointer at `sp`, overwrote one. The run goes on, as the chip does, with the wrong values that leaves.
+
+Refs are the chip. `t_ps` is the time of the push.
+
+`data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P warns, once per run. Its variables end where the sketch's start-up code, which avr-libc links in, stops copying `.data` and clearing `.bss`. A stack that only comes close does not warn. These stay silent even when data is lost: other start-up code, or a loop of the sketch's own in it that fills RAM, a sketch with a stack in a variable, `longjmp` or a run-time array in a loop, and a stack over `.noinit` data or `malloc` memory. A stack that goes on under `0x0100` warns [`chip.stack_overflow`](#chipstack_overflow) in place of this, though the `step` in which both happen prints both. It passes a test, since the sketch may still do its job, and it keeps the verdict from reading clean.
+
 ## chip.fault_restart
 
 Severity `error`. Group `build_problem`. `data` holds `pc`, `reason` and `symbol`.
@@ -1252,6 +1262,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.restart` | `build_problem` |
 | `chip.crashed` | `build_problem` |
 | `chip.stack_overflow` | `build_problem` |
+| `chip.data_overwritten` | `margin` |
 | `chip.fault_restart` | `build_problem` |
 | `chip.strap` | `build_problem` |
 | `chip.flash_pin` | `build_problem` |

@@ -67,6 +67,8 @@ uv run packages/engine/scripts/ngspice_refs.py --check [path ...]               
 
 Limit `--run-ignored only` to the test targets the change touches, not every target, because CI's `engine-circuits` job runs the full ignored circuit suite. Run `ngspice_refs.py --check` only when the change touches an analog kind, `ne555`, or a checked circuit under `packages/engine/tests/circuits/`, `packages/engine/tests/circuit/fixtures/` or `packages/engine/tests/circuit/catalog/`. Leave `scripts/core-deps.sh` to CI, which runs it in `lint`.
 
+A new board is one line in `BOARDS` of `packages/scene/tests/every_board.rs`, and a part for a wire one line in `CASES`, so each part is compared on every board.
+
 A new analog kind commits its `deck.cir` and `ngspice.json`, or says why it has none under Skips in `docs/engine/reference.md`.
 
 Diff the run manifest against the merge base once per PR. Run it only when the change reaches circuits or Blocks that already run. An unwired change, which nothing a user runs reaches, skips it.

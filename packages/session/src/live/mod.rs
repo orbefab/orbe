@@ -582,7 +582,7 @@ impl Live {
             scene: shown,
             parts: open.refs.top.clone(),
             engine_parts: netlist.parts,
-            nets: netlist.nets.len(),
+            nets: netlist.nets.len() + netlist.own_grounds.len(),
             diagnostics: open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?),
             made_up: netlist.made_up,
             not_checked: (open.not_checked.iter())

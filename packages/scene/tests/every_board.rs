@@ -1,0 +1,386 @@
+//! Each part a person puts on a wire, with one wiring and one sketch on every board. The part must
+//! read the same, warn the same and have its wire run the same way, as whole messages or as single
+//! edges, whichever board drives it. `DIFFERENCES` lists each difference there is, with its reason.
+//! One that is not listed fails, and so does a listed one that is gone.
+//!
+//! A new board is one line in `BOARDS`, and a new part one line in `CASES`. A part that needs
+//! other calls also gets a function in the sketch, and a new chip a build of it. The sketch is
+//! `packages/engine/tests/firmware/sketch/every_board/every_board.ino`.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use orbe_engine::coverage::Covering;
+use orbe_engine::finite::Finite;
+use orbe_engine::name::{Name, Ref};
+use orbe_engine::{EdgeCursor, Input, Session, Setting, Status};
+use orbe_model::Time;
+use orbe_scene::Files;
+use serde_json::{Value, json};
+
+use crate::common;
+
+const MS: u64 = 1_000_000_000;
+
+/// A board, its cable and the socket that takes it, its chip's build of the sketch, and its own
+/// pin for each of `ROLES`.
+struct Board(
+    &'static str,
+    &'static str,
+    &'static str,
+    Program,
+    &'static str,
+);
+
+type Program = fn() -> Vec<(&'static str, Vec<u8>)>;
+
+/// What the wires of `CASES` call a board's pins. `C0` to `C3` choose the sketch's function, and
+/// `IO` is the supply of the chip's own pins.
+const ROLES: &str = "C0 C1 C2 C3 P1 P2 P3 SPARE AN CS MO CK SDA SCL IO";
+const ATMEGA328P: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D13 A4 A5 5V";
+const ESP32S3: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO12 GPIO8 GPIO9 3V3";
+
+const NANO: &str = "nano-board";
+const UNO: &str = "uno-board";
+const DEVKIT: &str = "esp32s3-devkitc-1";
+
+#[rustfmt::skip]
+const BOARDS: &[Board] = &[
+    Board(NANO, "usb-cable-mini-b", "usb", atmega328p, ATMEGA328P),
+    Board(UNO, "usb-cable-b", "usb", atmega328p, ATMEGA328P),
+    Board(DEVKIT, "usb-cable-micro-b", "j2", esp32s3, ESP32S3),
+];
+
+/// Boards of the catalog this test leaves out, with why.
+const LEFT_OUT: &[(&str, &str)] = &[(
+    "jc3636k718",
+    "its own screen, touch panel and knob hold the pins these parts need",
+)];
+
+fn atmega328p() -> Vec<(&'static str, Vec<u8>)> {
+    let hex = common::repo().join("packages/engine/tests/firmware/sketch/every_board.hex");
+    vec![("firmware", std::fs::read(hex).unwrap())]
+}
+
+fn esp32s3() -> Vec<(&'static str, Vec<u8>)> {
+    let app = orbe_scratch::program(&common::fixture("every-board/app.bin"));
+    let table = common::fixture("esp32s3-stock-blink/partitions.bin");
+    vec![("app", app), ("partitions", std::fs::read(table).unwrap())]
+}
+
+/// One wiring: the sketch's function, the parts, with what sets each, and the wires. `want` is what
+/// the sketch prints and the part `m` then shows. `way` is how `line`, a pin of `m`, runs, and is
+/// empty where no message could carry it. `warns` is each warning every board gives.
+struct Case {
+    name: &'static str,
+    choice: u8,
+    parts: &'static str,
+    wires: &'static str,
+    line: &'static str,
+    way: &'static str,
+    want: &'static str,
+    warns: &'static str,
+}
+
+const PIXELS: &str =
+    "20,0,200 20,16,199 20,32,198 20,48,197 20,64,196 20,80,195 20,96,194 20,112,193";
+
+#[rustfmt::skip]
+const CASES: &[Case] = &[
+    Case { name: "neopixels", choice: 0, parts: "m=neopixel-stick-8", wires: "b.P1-m.DIN b.5V-m.5V b.GND-m.GND", line: "m__px1.logic.DIN", way: "messages", want: PIXELS, warns: "" },
+    Case { name: "neopixels behind a level shifter", choice: 0, parts: "m=neopixel-stick-8 s=ahct125-dip14", wires: "b.P1-s.A1 s.Y1-m.DIN b.5V-m.5V b.GND-m.GND b.5V-s.VCC b.GND-s.GND b.GND-s.OE1 b.GND-s.OE2 b.GND-s.OE3 b.GND-s.OE4 b.GND-s.A2 b.GND-s.A3 b.GND-s.A4", line: "m__px1.logic.DIN", way: "edges", want: PIXELS, warns: "" },
+    Case { name: "i2c motion sensor", choice: 1, parts: "m=gy-521", wires: "b.SDA-m.SDA b.SCL-m.SCL b.5V-m.VCC b.GND-m.GND", line: "m__u.logic.SCL", way: "messages", want: "3C silent, 68 answers 68, 76 silent", warns: "" },
+    Case { name: "i2c motion sensor without power", choice: 1, parts: "m=gy-521", wires: "b.SDA-m.SDA b.SCL-m.SCL b.GND-m.GND", line: "", way: "", want: "3C silent, 68 silent, 76 silent", warns: "rating.supply_low@m__u.pin.VDD rating.supply_low@m__u.pin.VLOGIC" },
+    Case { name: "i2c pressure sensor", choice: 1, parts: "m=gy-bmp280", wires: "b.SDA-m.SDA b.SCL-m.SCL b.3V3-m.VCC b.GND-m.GND", line: "m__u__sensor.logic.SCK", way: "messages", want: "3C silent, 68 silent, 76 answers 58", warns: "" },
+    Case { name: "i2c display", choice: 1, parts: "m=oled-ssd1306-128x64", wires: "b.SDA-m.SDA b.SCL-m.SCL b.5V-m.VCC b.GND-m.GND", line: "m__display.logic.SCL", way: "messages", want: "3C answers, 68 silent, 76 silent, 2 bytes lit", warns: "" },
+    Case { name: "spi max7219", choice: 2, parts: "m=max7219-matrix-8x8", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.5V-m.VCC b.GND-m.GND", line: "m__matrix.logic.CLK", way: "messages", want: "34 bytes lit", warns: "" },
+    Case { name: "spi 74hc595", choice: 2, parts: "m=hc595-dip16", wires: "b.CK-m.SRCLK b.MO-m.SER b.CS-m.RCLK b.IO-m.VCC b.IO-m.SRCLR b.GND-m.GND b.GND-m.OE", line: "m.logic.SRCLK", way: "messages", want: "QA to QH 10100101", warns: "" },
+    Case { name: "spi display", choice: 9, parts: "m=lcd-st7789-240x240", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.P1-m.DC b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND", line: "m__display.logic.SCL", way: "messages", want: "2 bytes lit", warns: "" },
+    Case { name: "spi display with 22 pF on its clock", choice: 9, parts: "m=lcd-st7789-240x240 c=capacitor-ceramic-disc/capacitance/22p", wires: "b.CK-c.a b.GND-c.b b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.P1-m.DC b.IO-m.RST b.GND-m.BL b.IO-m.VCC b.GND-m.GND", line: "", way: "", want: "2 bytes lit", warns: "" },
+    Case { name: "shiftOut max7219", choice: 3, parts: "m=max7219-matrix-8x8", wires: "b.CK-m.CLK b.MO-m.DIN b.CS-m.CS b.5V-m.VCC b.GND-m.GND", line: "m__matrix.logic.CLK", way: "messages", want: "34 bytes lit", warns: "" },
+    Case { name: "shiftOut 74hc595", choice: 3, parts: "m=hc595-dip16", wires: "b.CK-m.SRCLK b.MO-m.SER b.CS-m.RCLK b.IO-m.VCC b.IO-m.SRCLR b.GND-m.GND b.GND-m.OE", line: "m.logic.SRCLK", way: "messages", want: "QA to QH 10100101", warns: "" },
+    Case { name: "one-wire ds18b20", choice: 4, parts: "m=ds18b20 r=resistor-axial/resistance/4.7k", wires: "b.P1-m.DQ b.IO-m.VDD b.GND-m.GND b.IO-r.a b.P1-r.b", line: "m.logic.DQ", way: "edges", want: "present, 25 C", warns: "" },
+    Case { name: "pulse of an hc-sr04", choice: 5, parts: "m=hc-sr04", wires: "b.P1-m.TRIG b.P2-m.ECHO b.5V-m.VCC b.GND-m.GND", line: "m.logic.TRIG", way: "edges", want: "100 cm", warns: "" },
+    Case { name: "analog potentiometer", choice: 6, parts: "m=potentiometer-wh148/resistance/10k", wires: "b.IO-m.a b.AN-m.wiper b.GND-m.b", line: "", way: "", want: "50%", warns: "" },
+    Case { name: "rotary encoder", choice: 7, parts: "m=ky-040", wires: "b.P1-m.CLK b.P2-m.DT b.IO-m.VCC b.GND-m.GND", line: "", way: "", want: "turn, 4", warns: "" },
+    Case { name: "servo", choice: 8, parts: "m=servo-sg90", wires: "b.P3-m.SIGNAL b.5V-m.VCC b.GND-m.GND", line: "m.logic.SIGNAL", way: "edges", want: "123 degrees", warns: "" },
+    Case { name: "open input beside the one read", choice: 10, parts: "r=resistor-axial/resistance/10k s=tactile-switch-6mm", wires: "b.IO-r.a b.P1-r.b b.IO-s.a b.SPARE-s.b", line: "", way: "", want: "high", warns: "" },
+];
+
+/// Why a board differs. `Real` is what the board does on a bench too. `Fault` is orbe's own, and
+/// the change that mends it takes its line out.
+enum Why {
+    Real(&'static str),
+    Fault(&'static str),
+}
+use Why::{Fault, Real};
+
+/// The cases, the boards, what each of those boards shows in each of those cases, and why.
+type Difference = (
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static [&'static str],
+    Why,
+);
+
+const FALSE_NOTE: &str = "notes messages it does not send";
+
+#[rustfmt::skip]
+const DIFFERENCES: &[Difference] = &[
+    (&["neopixels"], &[DEVKIT], &["warns chip.input_level@m__px1.pin.DIN"], Real("its 3.3 V high is under the 3.5 V a pixel on 5 V guarantees to read")),
+    (&["spi max7219", "shiftOut max7219"], &[DEVKIT], &["warns chip.input_level@m__matrix.pin.CLK", "warns chip.input_level@m__matrix.pin.DIN", "warns chip.input_level@m__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
+    (&["pulse of an hc-sr04"], &[DEVKIT], &["warns rating.voltage@b__mod__u1.pin.GPIO5"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
+    (&["i2c pressure sensor"], &[NANO, UNO], &["warns rating.voltage@m__u__sensor.pin.SCK", "warns rating.voltage@m__u__sensor.pin.SDI"], Real("the ATmega328P's pull-ups lift the bus over the 3.3 V sensor's supply")),
+    (&["i2c pressure sensor"], &[NANO, UNO], &["runs as edges"], Real("a bus over a pin's limit stays on its edges, so the warning counts the time it is over")),
+    (&["i2c pressure sensor"], &[UNO], &["warns rating.voltage@m__u__sensor.pin.VDD"], Real("nothing on the Uno loads its 3.3 V rail, which the bus then lifts, and the Nano's USB chip does")),
+    (&["i2c motion sensor without power"], &[UNO], &["warns rating.voltage@m__u.pin.SCL", "warns rating.voltage@m__u.pin.SDA"], Real("its 5 V is 0.2 V over the Nano's, which comes through a diode, and lifts the bus just past the unpowered sensor's limit")),
+    (&["spi display", "spi display with 22 pF on its clock"], &[NANO, UNO], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
+
+    (&["neopixels"], &[NANO, UNO], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends pixels no message, and the note says it does")),
+    (&["neopixels behind a level shifter"], &[NANO, UNO], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["neopixels behind a level shifter"], &[DEVKIT], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends pixels as messages alone")),
+    (&["servo"], &[NANO, UNO, DEVKIT], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["spi 74hc595"], &[NANO, UNO], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
+    (&["spi 74hc595"], &[DEVKIT], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends SPI as messages alone, and a 74HC595 takes none from it")),
+    (&["spi display with 22 pF on its clock"], &[NANO, UNO], &["reads 0 bytes lit", "warns chip.unmodeled_feature@m__display"], Fault("the display reads no edges, and its warning says the sketch uses no SPI hardware")),
+    (&["spi display with 22 pF on its clock"], &[DEVKIT], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends SPI as messages alone")),
+    (&["shiftOut max7219"], &[DEVKIT], &["runs as edges", FALSE_NOTE], Fault("only an ATmega328P's shiftOut is read as messages, and the note says this one is")),
+    (&["shiftOut 74hc595"], &[DEVKIT], &["runs as edges"], Fault("only an ATmega328P's shiftOut is read as messages")),
+    (&["open input beside the one read"], &[DEVKIT], &["warns chip.floating_input@b__mod__u1.pin.GPIO6"], Fault("reading one pin of a port counts as reading them all")),
+];
+
+#[test]
+fn a_part_works_the_same_with_every_board() {
+    let parts = orbe_scene::folders_in(&common::repo().join("parts"));
+    let catalog: Vec<(String, Vec<u8>)> = (parts.into_iter())
+        .flat_map(|(id, folder)| {
+            (folder.into_iter()).map(move |(path, bytes)| (format!("{id}/{path}"), bytes))
+        })
+        .collect();
+    let mut found = BTreeSet::new();
+    for case in CASES {
+        for board in BOARDS {
+            let shows = differences(case, board, &catalog);
+            found.extend(shows.into_iter().map(|shows| (case.name, board.0, shows)));
+        }
+    }
+    let mut wrong = Vec::new();
+    let mut listed = BTreeSet::new();
+    for (cases, boards, shows, why) in DIFFERENCES {
+        let (Real(why) | Fault(why)) = why;
+        for (case, board) in cases
+            .iter()
+            .flat_map(|c| boards.iter().map(move |b| (*c, *b)))
+        {
+            for shows in *shows {
+                let entry = (case, board, shows.to_string());
+                if !found.contains(&entry) {
+                    wrong.push(format!(
+                        "gone, so take it out: {case} on {board} {shows}, {why}"
+                    ));
+                }
+                listed.insert(entry);
+            }
+        }
+    }
+    for (case, board, shows) in found.difference(&listed) {
+        wrong.push(format!("not in DIFFERENCES: {case} on {board} {shows}"));
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// A board that joins the catalog joins this test, or says why not.
+#[test]
+fn every_board_of_the_catalog_is_here() {
+    let mut boards = BTreeSet::new();
+    for (id, folder) in orbe_scene::folders_in(&common::repo().join("parts")) {
+        let card = String::from_utf8(folder["part.jsonc"].clone()).unwrap();
+        let card: Value = jsonc_parser::parse_to_serde_value(&card, &Default::default()).unwrap();
+        let tagged = |tag: &str| {
+            card["tags"]
+                .as_array()
+                .is_some_and(|tags| tags.contains(&tag.into()))
+        };
+        if tagged("board") && tagged("microcontroller") {
+            boards.insert(id);
+        }
+    }
+    let known = BOARDS
+        .iter()
+        .map(|board| board.0)
+        .chain(LEFT_OUT.iter().map(|out| out.0));
+    assert_eq!(boards, known.map(str::to_string).collect());
+}
+
+/// How `case` on `board` differs from what it says of every board.
+fn differences(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> Vec<String> {
+    let (netlist, mut session, accepted) = open(case, board, catalog);
+    let mut printed = String::new();
+    let mut turned = false;
+    for ms in (5..=500).step_by(5) {
+        let status = session.advance_to(Time::from_ps(ms * MS));
+        let (bytes, _) = session.serial_since(Default::default()).unwrap();
+        printed = bytes.iter().map(|sent| char::from(sent.byte)).collect();
+        if status != Status::Running || printed.ends_with("done\r\n") {
+            break;
+        }
+        if printed == "turn\r\n" && !turned {
+            let (field, value) = ("detents".into(), Finite::new(2.0).unwrap());
+            let setting = Setting::Level { field, value };
+            let (part, at) = (Name::new("m__encoder").unwrap(), session.now());
+            session.apply(&Input { part, at, setting }).unwrap();
+            turned = true;
+        }
+    }
+    session.advance_to(Time::from_ps(session.now().as_ps() + 20 * MS));
+    if let Some(fault) = session.fault() {
+        return vec![format!("stops at {}", fault.code())];
+    }
+
+    let mut found = Vec::new();
+    let mut reads: Vec<String> = printed.lines().map(str::to_string).collect();
+    if reads.pop_if(|line| line == "done").is_none() {
+        reads.push("and never ends".into());
+    }
+    reads.extend(shown(&netlist, &session));
+    if reads.join(", ") != case.want {
+        found.push(format!("reads {}", reads.join(", ")));
+    }
+
+    if !case.way.is_empty() {
+        let (changes, _) = session.edges_since(EdgeCursor::default()).unwrap();
+        let line =
+            |signal: usize| session.signals()[signal].to_string() == format!("#{}", case.line);
+        let edges = changes.iter().any(|change| line(change.signal));
+        let sent =
+            session.sent_spi_records() || session.sent_bang_records() || session.sent_i2c_records();
+        let way = if sent || !edges { "messages" } else { "edges" };
+        if way != case.way {
+            found.push(format!("runs as {way}"));
+        }
+        let noted = session.coverage().iter().any(|covered| match covered.kind {
+            Covering::PulseRecords => true,
+            Covering::SpiRecords => session.spi_records_now(),
+            Covering::BangRecords => session.bang_records_now(),
+            _ => false,
+        });
+        if noted && way == "edges" {
+            found.push(FALSE_NOTE.into());
+        }
+    }
+
+    let warned: BTreeSet<String> = (session.diagnostics().iter())
+        .map(|warning| (warning.code(), warning.refs()[0].to_string()))
+        .filter(|warning| !accepted.contains(&(warning.0.to_string(), warning.1.clone())))
+        .map(|(code, part)| format!("{code}@{}", part.trim_start_matches('#')))
+        .collect();
+    let wanted: BTreeSet<String> = case.warns.split_whitespace().map(str::to_string).collect();
+    found.extend(
+        warned
+            .difference(&wanted)
+            .map(|warning| format!("warns {warning}")),
+    );
+    found.extend(
+        wanted
+            .difference(&warned)
+            .map(|warning| format!("misses {warning}")),
+    );
+    found
+}
+
+/// What the part `m` shows: each pixel's red, green and blue, how many bytes of a display's
+/// memory are lit, a servo's
+/// angle or a shift register's outputs.
+fn shown(netlist: &Value, session: &Session) -> Option<String> {
+    let parts = netlist["parts"].as_array().unwrap();
+    let mine = || {
+        parts
+            .iter()
+            .filter(|part| part["name"].as_str().unwrap().starts_with('m'))
+    };
+    let name = |part: &Value| Name::new(part["name"].as_str().unwrap()).unwrap();
+    let pixels: Vec<String> = mine()
+        .filter_map(|part| Some(session.leds(&name(part))?.chain().pixels))
+        .flatten()
+        .map(|[green, red, blue]| format!("{green},{red},{blue}"))
+        .collect();
+    if !pixels.is_empty() {
+        return Some(pixels.join(" "));
+    }
+    mine().find_map(|part| {
+        if let Some(display) = session.display(&name(part)) {
+            let lit = display.image().iter().filter(|byte| **byte > 0).count();
+            return Some(format!("{lit} bytes lit"));
+        }
+        if part["kind"] == "sg90" {
+            return Some(format!("{:.0} degrees", session.angle(&name(part))?));
+        }
+        let probe = session.probe().unwrap();
+        (part["kind"] == "hc595").then(|| {
+            let high = |pin: &str| {
+                let net = Name::new(part["pins"][pin].as_str().unwrap()).unwrap();
+                probe.get(&Ref::Net(net)).unwrap().get() > 1.0
+            };
+            let bits = ["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH"].map(high);
+            let bits: String = bits.map(|bit| if bit { '1' } else { '0' }).iter().collect();
+            format!("QA to QH {bits}")
+        })
+    })
+}
+
+type Accepted = BTreeSet<(String, String)>;
+
+/// `case` on `board`, and each warning a part's own card accepts.
+fn open(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> (Value, Session, Accepted) {
+    let Board(id, cable, socket, program, pins) = board;
+    let block = common::repo().join("blocks/nano-button-led/block.jsonc");
+    let mut files = vec![(PathBuf::from("block.jsonc"), std::fs::read(block).unwrap())];
+    let mut parts = json!({ "b": { "type": id }, "usb": { "type": cable } });
+    for (param, bytes) in program() {
+        parts["b"][param] = param.into();
+        files.push((param.into(), bytes));
+    }
+    for part in case.parts.split(' ') {
+        let (name, set) = part.split_once('=').unwrap();
+        let set: Vec<&str> = set.split('/').collect();
+        parts[name] = json!({ "type": set[0] });
+        if let [_, param, value] = set[..] {
+            parts[name][param] = value.into();
+        }
+    }
+    let pin = |name: &str| {
+        let role = ROLES
+            .split(' ')
+            .zip(pins.split(' '))
+            .find(|(role, _)| name.strip_prefix("b.") == Some(role));
+        role.map_or(name.to_string(), |(_, own)| format!("b.{own}"))
+    };
+    let choice = (0..4)
+        .filter(|bit| case.choice >> bit & 1 == 1)
+        .map(|bit| (format!("b.C{bit}"), "b.GND"));
+    let wires: Vec<[String; 2]> = (case
+        .wires
+        .split(' ')
+        .map(|wire| wire.split_once('-').unwrap()))
+    .map(|(a, b)| [pin(a), pin(b)])
+    .chain(choice.map(|(a, b)| [pin(&a), pin(b)]))
+    .collect();
+    let scene = json!({
+        "format": 4, "parts": parts, "wires": wires, "ground": "b.GND", "world": { "temperature": 25 },
+        "layout": { "b": { "at": [0, 0, 0] }, "usb": { "mate": format!("b.{socket}") } },
+    });
+    files.push(("scene.jsonc".into(), scene.to_string().into_bytes()));
+    let files = Files::memory(files).with_catalog(catalog.to_vec());
+    let read = orbe_scene::read(&files, Path::new("scene.jsonc"))
+        .unwrap_or_else(|found| panic!("{} on {id}: {found:#?}", case.name));
+    let session = Session::open_json(read.json.as_bytes(), &read.blobs).unwrap();
+    let accepted = (read.refs.accepts.iter())
+        .flat_map(|accept| {
+            accept
+                .refs
+                .iter()
+                .map(|part| (accept.warning.clone(), part.clone()))
+        })
+        .collect();
+    (serde_json::from_str(&read.json).unwrap(), session, accepted)
+}
