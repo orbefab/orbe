@@ -333,14 +333,6 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
             ),
             "`bat` has no wire on neg",
         ),
-        // The board on USB and the motor on its battery share a gate and no ground.
-        (
-            block(
-                "nano-dc-motor-mosfet",
-                &[(r##"["bb.j12", "bb.Z13", { "color": "#161616" }],"##, "")],
-            ),
-            "`nano.D9` is wired to a circuit that `bat` powers, and orbe finds no wire that joins their grounds",
-        ),
         (
             block(
                 "nano-dc-motor-mosfet",
@@ -371,15 +363,6 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
                 r#"["nano.5V", "r.a"], ["r.b", "u.VCC"], ["u.GND", "nano.GND"], ["nano.D2", "u.IN"]"#,
             ),
             "orbe finds no supply within 1 kohm of `u.VCC`",
-        ),
-        // A pin on the plus lead of a second supply, whose minus lead reaches no ground of its own.
-        (
-            nano(
-                true,
-                r#", "bat": { "type": "barrel-jack-dc21", "voltage": 5 }, "r": { "type": "resistor-axial", "resistance": "330" }, "led": { "type": "led-5mm" }"#,
-                r#"["nano.D2", "r.a"], ["r.b", "led.anode"], ["led.cathode", "bat.sleeve"], ["bat.center", "r.a"]"#,
-            ),
-            "`nano.D2` is wired to a circuit that `bat` powers, and orbe finds no wire that joins their grounds",
         ),
         // The scene's ground names the loose lead, which is no wire.
         (
@@ -418,6 +401,28 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
         );
         let count = "\nno build problem before a run; ";
         assert!(lint.stdout.contains(count), "{want}: {}", lint.stdout);
+    }
+}
+
+/// The board on USB and the motor on its battery share a gate and no ground, so the motor never
+/// turns, and a test that does not look at it fails too.
+#[test]
+fn a_gate_wire_with_no_ground_wire_is_a_problem() {
+    let ground = r##"["bb.j12", "bb.Z13", { "color": "#161616" }],"##;
+    let dir = block("nano-dc-motor-mosfet", &[(ground, "")]);
+    // Then a pin on the plus lead of a second supply, whose minus lead reaches no ground of its own.
+    let plus = nano(
+        true,
+        r#", "bat": { "type": "barrel-jack-dc21", "voltage": 5 }, "r": { "type": "resistor-axial", "resistance": "330" }, "led": { "type": "led-5mm" }"#,
+        r#"["nano.D2", "r.a"], ["r.b", "led.anode"], ["led.cathode", "bat.sleeve"], ["bat.center", "r.a"]"#,
+    );
+    for (dir, pin) in [(dir, "nano.D9"), (plus, "nano.D2")] {
+        assert_eq!(
+            problems(&dir)[0],
+            format!(
+                "scene.unconnected: `{pin}` goes to a circuit that `bat` powers, and no wire joins their grounds, so the signal cannot arrive"
+            )
+        );
     }
 }
 
