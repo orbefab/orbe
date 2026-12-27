@@ -137,14 +137,6 @@ fn switches_on(drive: Drive, load: Load) {
         results.diagnostics()
     );
     assert!(
-        results
-            .diagnostics()
-            .iter()
-            .all(|d| d.code() != "mosfet.body_diode"),
-        "{label}: unexpected body diode warning: {:?}",
-        results.diagnostics()
-    );
-    assert!(
         stats.landings <= MOST_STEPS,
         "{label}: {} steps, bound {MOST_STEPS}",
         stats.landings
@@ -181,14 +173,22 @@ fn every_gate_drive_switches_every_load_within_the_step_bound() {
     }
 }
 
-/// Every catalog MOSFET carries its datasheet `body_diode_forward_voltage`: reverse-biasing an off
-/// device warns `mosfet.body_diode` with its threshold, while a normally wired P-channel high-side
-/// switch (`pmos-irf9540n-to220`) stays quiet.
+/// Every catalog MOSFET conducts backwards through its body diode at its datasheet's forward
+/// voltage while it is off, and a normally wired P-channel high-side switch
+/// (`pmos-irf9540n-to220`) stays quiet.
 #[test]
-fn catalog_mosfets_warn_when_reverse_biased_and_stay_quiet_in_normal_switching() {
+fn catalog_mosfets_conduct_through_their_body_diodes_and_stay_quiet_in_normal_switching() {
     let cases = [
         ("nmos-bss138-sot23", "nmos", "S", "G", "D", 0.8),
         ("nmos-irf520-to220", "nmos", "source", "gate", "drain", 0.67),
+        (
+            "nmos-irlz44n-to220",
+            "nmos",
+            "source",
+            "gate",
+            "drain",
+            0.86,
+        ),
         ("pmos-fdn340p-sot23", "pmos", "D", "G", "S", 0.7),
         (
             "pmos-irf9540n-to220",
@@ -201,7 +201,7 @@ fn catalog_mosfets_warn_when_reverse_biased_and_stay_quiet_in_normal_switching()
     ];
     for (part_id, channel, high_pin, gate_pin, low_pin, vf) in cases {
         let off_gate_net = if channel == "nmos" {
-            "psu.center"
+            "r1.b"
         } else {
             "psu.sleeve"
         };
@@ -210,10 +210,12 @@ fn catalog_mosfets_warn_when_reverse_biased_and_stay_quiet_in_normal_switching()
               "format": 1,
               "parts": {{
                 "psu": {{ "type": "barrel-jack-dc21", "voltage": "5" }},
-                "m1": {{ "type": "{part_id}" }}
+                "m1": {{ "type": "{part_id}" }},
+                "r1": {{ "type": "resistor-axial", "resistance": "1k" }}
               }},
               "wires": [
-                ["psu.center", "m1.{high_pin}"],
+                ["psu.center", "r1.a"],
+                ["r1.b", "m1.{high_pin}"],
                 ["psu.sleeve", "m1.{low_pin}"],
                 ["{off_gate_net}", "m1.{gate_pin}"]
               ],
@@ -228,16 +230,11 @@ fn catalog_mosfets_warn_when_reverse_biased_and_stay_quiet_in_normal_switching()
         json["analysis"] = serde_json::json!({ "op": {} });
         let parsed = orbe_engine::netlist::parse(json.to_string().as_bytes()).unwrap();
         let results = orbe_engine::simulate(&parsed);
-        let found: Vec<_> = results
-            .diagnostics()
-            .iter()
-            .filter(|d| d.code() == "mosfet.body_diode")
-            .collect();
-        assert_eq!(found.len(), 1, "{part_id}: {:?}", results.diagnostics());
-        let doc = serde_json::to_value(found[0]).unwrap();
-        assert_eq!(doc["refs"], serde_json::json!(["#m1"]));
-        assert_eq!(doc["data"]["channel"], channel);
-        assert_eq!(doc["data"]["forward_voltage"], vf);
+        assert_eq!(results.diagnostics(), [], "{part_id}");
+        let op = results.observations().op().unwrap();
+        let read = |key: &str| op.values[&key.parse().unwrap()].get();
+        let across = 5.0 - read("#r1.v").abs();
+        assert!((across - vf).abs() < 0.01, "{part_id}: {across} V");
     }
 
     // Normal high-side PMOS switch (IRF9540N: source at 12 V, gate at 0 V, drain through 1k to GND).
