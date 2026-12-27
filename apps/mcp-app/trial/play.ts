@@ -1,7 +1,7 @@
 // Plays the trial in a headless browser and stops at the first thing that is wrong. The circuit itself
 // is asked through the `orbe` program, not through the view. Pictures go to .scratch/mcp-play/pictures.
 //
-//   scripts/queue.sh --browser node apps/mcp-app/trial/play.ts [--only <part of a name>]
+//   scripts/queue.sh --browser node apps/mcp-app/trial/play.ts [--only <part of a name>] [--gpu]
 //   scripts/queue.sh --quiet node apps/mcp-app/trial/play.ts --measure
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -15,8 +15,10 @@ import { Orbe } from "../server/orbe.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 const { chromium } = createRequire(join(REPO, "package.json"))("@playwright/test") as typeof import("@playwright/test");
-const { values } = parseArgs({ options: { only: { type: "string", default: "" }, measure: { type: "boolean", default: false }, orbe: { type: "string", default: join(homedir(), ".cache/orbe-release-1.1.0/bin/orbe") } } });
+const { values } = parseArgs({ options: { only: { type: "string", default: "" }, measure: { type: "boolean", default: false }, gpu: { type: "boolean", default: false }, orbe: { type: "string", default: join(homedir(), ".cache/orbe-release-1.1.0/bin/orbe") } } });
 
+/** Drawn in software unless `--gpu`, which a busy computer needs. */
+const DRAWN = values.gpu ? ["--use-angle=gl-egl", "--ignore-gpu-blocklist"] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
 const SESSION = "mcp-play";
 const PORT = 4458;
 const OUT = join(REPO, ".scratch", SESSION, "pictures");
@@ -24,7 +26,7 @@ const orbe = new Orbe({ bin: values.orbe, session: SESSION, projects: [join(REPO
 const DESK = { width: 1280, height: 860 };
 
 const reads = (circuit: string) => orbe.snapshot(orbe.circuit(circuit));
-async function until(what: string, holds: () => Promise<boolean>, ms = 10_000): Promise<void> {
+async function until(what: string, holds: () => Promise<boolean>, ms = 30_000): Promise<void> {
   const end = Date.now() + ms;
   while (!(await holds().catch(() => false))) {
     if (Date.now() > end) throw new Error(`waited ${ms} ms for this: ${what}`);
@@ -43,7 +45,7 @@ interface Chat {
 /** A chat with the circuit's view open and drawn. */
 async function chat(browser: Browser, query: string, faults: string[], viewport: ViewportSize = DESK, touch = false): Promise<Chat> {
   const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch });
-  page.setDefaultTimeout(20_000);
+  page.setDefaultTimeout(60_000);
   page.on("pageerror", (error) => faults.push(error.message));
   page.on("console", (message) => {
     if (message.type() === "error") faults.push(message.text());
@@ -66,16 +68,17 @@ async function chat(browser: Browser, query: string, faults: string[], viewport:
   await open.say("show");
   await view.getByTestId("viewer").waitFor();
   await view.getByTestId("loading").waitFor({ state: "detached" });
-  await until("the view runs", async () => ((await page.getByTestId("pace").textContent()) ?? "").includes("pictures a second"), 15_000);
+  await until("the view runs", async () => ((await page.getByTestId("pace").textContent()) ?? "").includes("pictures a second"));
   return open;
 }
 
 /** Holds a button of the bar, checks the LED while it is down, and lets go. */
-async function hold({ page, view }: Chat, circuit: string, name = "led1"): Promise<void> {
+async function hold({ page, view, picture }: Chat, circuit: string, name = "led1", shot?: string): Promise<void> {
   await led(circuit, name, "off");
   await view.getByTestId("hold-to-press").hover();
   await page.mouse.down();
   await led(circuit, name, "lit");
+  if (shot !== undefined) await picture(shot);
   await page.mouse.up();
   await led(circuit, name, "off");
 }
@@ -127,7 +130,7 @@ const PLAYS: Readonly<Record<string, (browser: Browser, faults: string[]) => Pro
     await view.getByTestId("chip-inputs").click();
     await view.locator("canvas").first().click({ position: { x: 380, y: 200 } });
     await page.getByTestId("selected").waitFor();
-    assert.match((await page.getByTestId("selected").textContent()) ?? "", /@\w+ \([a-z0-9-]+\)/);
+    assert.match((await page.getByTestId("selected").textContent()) ?? "", /@[\w.]+ \([a-z0-9-]+\)/);
     await open.say("this");
     await open.picture("selected-dark");
   },
@@ -135,14 +138,16 @@ const PLAYS: Readonly<Record<string, (browser: Browser, faults: string[]) => Pro
     const open = await chat(browser, "theme=light&circuit=knob-dial&rules=through-app", faults);
     await moves(open);
     await open.view.getByTestId("full").click();
-    await open.page.waitForTimeout(500);
     await until("the board waits at 0", async () => /value=0/.test((await open.view.getByTestId("serial").textContent()) ?? ""));
+    // The camera takes its place first.
+    await open.page.waitForTimeout(1500);
     const box = await open.view.locator("canvas").first().boundingBox();
     assert(box !== null);
-    // Along the front of the ring, where the picture above shows it.
-    await open.page.mouse.move(box.x + box.width * 0.42, box.y + box.height * 0.375);
+    // A quarter turn clockwise along the ring, from its right side to its front, where the camera shows it.
+    const ring = (turn: number) => [box.x + box.width * (0.493 + 0.247 * Math.cos(turn)), box.y + box.height * (0.296 + 0.122 * Math.sin(turn))] as const;
+    await open.page.mouse.move(...ring(0));
     await open.page.mouse.down();
-    await open.page.mouse.move(box.x + box.width * 0.72, box.y + box.height * 0.345, { steps: 12 });
+    for (let k = 1; k <= 12; k += 1) await open.page.mouse.move(...ring((k / 12) * (Math.PI / 2)));
     await open.page.mouse.up();
     await until("the board counts the turn", async () => /value=-?[1-9]/.test((await open.view.getByTestId("serial").textContent()) ?? ""));
     await open.picture("knob-side");
@@ -152,12 +157,15 @@ const PLAYS: Readonly<Record<string, (browser: Browser, faults: string[]) => Pro
     await moves(open);
     await hold(open, "button-led");
     await open.say("change");
-    await hold(open, "button-led", "led2");
-    await open.picture("through-app");
+    await open.page.getByTestId("card").scrollIntoViewIfNeeded();
+    await hold(open, "button-led", "led2", "held");
   },
   async "an app that passes one call at a time, 50 ms late"(browser, faults) {
     const open = await chat(browser, "theme=light&circuit=button-led&rules=through-app&lag=50&in-turn", faults);
     await moves(open);
+    // Calls 50 ms apart carry 20 pictures a second at most, so more would mean the delay is not there.
+    const rate = Number(/^\d+/.exec((await open.page.getByTestId("pace").textContent()) ?? "")?.[0]);
+    assert(rate > 0 && rate <= 21, `${rate} pictures a second`);
     await hold(open, "button-led");
   },
   async "a frame with no origin that may reach this computer"(browser, faults) {
@@ -220,13 +228,11 @@ async function measure(browser: Browser, circuit: string, query: string): Promis
   return `${middle(rates)} pictures a second${waits.length === 0 ? "" : `, press to picture ${middle(waits)} ms (${Math.min(...waits)} to ${Math.max(...waits)}, ${waits.length} presses)`}`;
 }
 
-const OWN_CIRCUIT: ReadonlySet<string> = new Set(["a sensor and a knob in the inputs, and the selected part", "a rotary knob with a screen, in an app that passes everything on"]);
-
 mkdirSync(OUT, { recursive: true });
 const server = spawn(process.execPath, [join(import.meta.dirname, "main.ts"), "--port", String(PORT), "--session", SESSION, "--orbe", values.orbe], { stdio: ["ignore", "pipe", "inherit"] });
 let failed = false;
 async function run(name: string, play: (typeof PLAYS)[string]): Promise<void> {
-  const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  const browser = await chromium.launch({ args: DRAWN });
   const faults: string[] = [];
   const start = Date.now();
   try {
@@ -246,20 +252,16 @@ try {
     server.once("exit", (code) => fail(new Error(`the trial ended with ${code}`)));
   });
   if (values.measure) {
-    const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+    const browser = await chromium.launch({ args: DRAWN });
     for (const [name, query] of Object.entries(ROADS)) console.log(`button-led, ${name}: ${await measure(browser, "button-led", query)}`);
     for (const name of ["straight", "through the app", "through the app, 50 ms late"] as const) console.log(`knob-dial, ${name}: ${await measure(browser, "knob-dial", ROADS[name])}`);
     await browser.close();
   }
   const wanted = Object.entries(values.measure ? {} : PLAYS).filter(([name]) => name.includes(values.only));
-  // Plays of one circuit share its session, so they take turns. The two other circuits have one each.
-  const others = wanted.filter(([name]) => OWN_CIRCUIT.has(name));
-  const lane = async (plays: typeof wanted) => {
-    for (const [name, play] of plays) await run(name, play);
-  };
-  await Promise.all([lane(wanted.filter((each) => !others.includes(each))), lane(others)]);
+  // One at a time: the browser draws in software and fills the computer by itself.
+  for (const [name, play] of wanted) await run(name, play);
 } finally {
   server.kill("SIGTERM");
-  await new Promise((done) => server.once("exit", done));
+  if (server.exitCode === null) await new Promise((done) => server.once("exit", done));
 }
 process.exit(failed ? 1 : 0);

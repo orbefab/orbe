@@ -48,7 +48,7 @@ export const TALKS: readonly Talk[] = [
         id: "change",
         asks: "Make that LED green, and add a blue one that lights with it.",
         runs: [{ edit: "scene.jsonc" }, { tool: "reopen_circuit" }],
-        says: () => "Done. The view above already shows it: hold the button and both light.",
+        says: () => "Done. The open view already shows it: hold the button and both light.",
         after: "show",
       },
       {
@@ -79,7 +79,7 @@ export const TALKS: readonly Talk[] = [
         says: (said) => `orbe reads: ${lineOf(said, "led1")}.`,
         after: "show",
       },
-      { id: "change", asks: "Use a yellow LED, it is warmer.", runs: [{ edit: "scene.jsonc" }, { tool: "reopen_circuit" }], says: () => "Done, the LED is yellow in the view above.", after: "show" },
+      { id: "change", asks: "Use a yellow LED, it is warmer.", runs: [{ edit: "scene.jsonc" }, { tool: "reopen_circuit" }], says: () => "Done, the LED in the open view is yellow.", after: "show" },
       pointing,
     ],
   },

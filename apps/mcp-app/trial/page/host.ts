@@ -87,8 +87,9 @@ export interface Shown {
 
 export async function show(frame: HTMLIFrameElement, client: Client, page: Page, settings: Settings, context: McpUiHostContext, input: Record<string, unknown>, result: CallToolResult, told: Told): Promise<Shown> {
   const csp = settings.rules === "through-app" ? {} : page.meta.csp;
+  // Given the client, the bridge passes tool calls on by itself, without the delay below.
   const bridge = new AppBridge(
-    client,
+    null,
     { name: "orbe-trial-chat", version: "0.0.0" },
     { openLinks: {}, serverTools: {}, logging: {}, updateModelContext: { text: {} }, ...(settings.tells ? { sandbox: { csp } } : {}) },
     { hostContext: { ...context, styles: { variables: VARIABLES } } },
