@@ -1309,9 +1309,11 @@ impl Twi {
         [!self.scl_low, !(self.sda_low || target)]
     }
 
-    /// Whether a transfer is open, or was cut off with a line still low.
+    /// Whether a transfer is open, or was cut off with a line still low, on a bus of records whose
+    /// host asked for the lows.
     pub(crate) fn open(&self) -> bool {
-        self.owns || self.sda_low || self.scl_low
+        (self.rec.as_ref()).is_some_and(|rec| rec.marks_start)
+            && (self.owns || self.sda_low || self.scl_low)
     }
 
     /// The levels of SCL and SDA on a bus of records, and their changes since the last record.

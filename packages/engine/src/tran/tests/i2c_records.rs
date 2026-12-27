@@ -108,17 +108,17 @@ fn a_part_that_is_no_target_or_pull_up_keeps_the_bus_on_its_edges() {
 }
 
 /// The ATmega328P on 3.3 V takes 3.8 V on a pin, its 0.5 V rail margin over its supply, and is
-/// near from 3.75 V. Pull-ups to a rail past that would keep the line over the pin's window for
-/// longer as records, since the line no longer falls, so that bus keeps its edges.
+/// near from 3.75 V. Pull-ups to a rail past that arm the bus too, since the ratings take each low
+/// off the time the line is over.
 #[test]
-fn pull_ups_past_or_near_a_pins_ceiling_keep_the_bus_on_its_edges() {
+fn pull_ups_past_or_near_a_pins_ceiling_arm_the_bus() {
     let on = |volts: f64| {
         let rails = [source("v2", "v33", 3.3), source("v3", "vp", volts)];
         armed(&bus_on("vp", "v33", 2200.0, &rails, TOGGLE))
     };
     assert!(on(3.7));
-    assert!(!on(3.8));
-    assert!(!on(5.0));
+    assert!(on(3.8));
+    assert!(on(5.0));
 }
 
 /// An Uno's 5 V rail sits behind its USB fuse and switch, 0.28 ohm from the host's source. The
