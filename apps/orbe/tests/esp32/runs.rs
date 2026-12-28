@@ -581,7 +581,7 @@ macro_rules! same_every_way {
 
 same_every_way! {
     a_knob_is_the_same_run_every_way: knob, 150;
-    a_sensor_is_the_same_run_every_way: sensor, 170;
+    a_sensor_is_the_same_run_every_way: sensor, 250;
     a_screen_is_the_same_run_every_way: screen, 420;
     servos_are_the_same_run_every_way: servos, 200;
     a_strip_is_the_same_run_every_way: strip, 150;
