@@ -227,6 +227,13 @@ fn search_with_no_words_lists_the_parts_a_scene_can_place() {
     assert!(stdout.contains("led-5mm"), "{stdout}");
     assert!(!stdout.contains("atmega328p-tqfp32"), "{stdout}");
     assert!(!stdout.contains("led-0603"), "{stdout}");
+    // A heading stands over several parts, or over one whose name does not say it.
+    assert!(stdout.contains("\n\nled\nled-3mm  "), "{stdout}");
+    assert!(
+        stdout.contains("\n\nbutton\ntactile-switch-6mm  "),
+        "{stdout}"
+    );
+    assert!(stdout.contains("\n\ndht22  DHT22"), "{stdout}");
     let blocks = stdout
         .rfind("\nblocks\n")
         .unwrap_or_else(|| panic!("{stdout}"));

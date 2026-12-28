@@ -354,7 +354,10 @@ pub fn catalog_text(groups: &[(String, Vec<(String, String)>)]) -> String {
         if index > 0 {
             lines.push(String::new());
         }
-        lines.push(category.clone());
+        // One part whose name starts with the heading says it already.
+        if !matches!(items.as_slice(), [(id, _)] if id.starts_with(category.as_str())) {
+            lines.push(category.clone());
+        }
         for (id, title) in items {
             lines.push(format!("{id}  {title}"));
         }
