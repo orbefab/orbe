@@ -1,7 +1,7 @@
 // Adapted from maker-sandbox (MIT, Copyright 2026 Alwurts).
 import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fiber";
 import { EffectComposer, Outline } from "@react-three/postprocessing";
-import { BlendFunction, type OutlineEffect, SelectiveBloomEffect } from "postprocessing";
+import { BlendFunction, type EffectComposer as Composer, type OutlineEffect, RenderPass, SelectiveBloomEffect } from "postprocessing";
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   Color,
@@ -12,6 +12,7 @@ import {
   type Object3D,
   type PerspectiveCamera,
   Raycaster,
+  RGBFormat,
   type TOUCH,
   Vector2,
   Vector3,
@@ -29,6 +30,7 @@ import { Hand } from "./hand";
 import { PixelBloomEffect, type Shining } from "./pixel-bloom";
 import type { Hovered, HoverStore } from "./hover";
 import { Marks } from "./marks";
+import { useMotionPixels } from "./motion-pixels";
 import type { Command, FrameMessage, LiveParam, Ref, Reply, SceneMessage, ScreenImage, Vec3 } from "./protocol";
 import { changes, poseFrame } from "./pose";
 import { holeAt, instanceAt, refOf, stripText } from "./refs";
@@ -90,11 +92,14 @@ function useBloom(layer: keyof typeof BLOOMS, lit: ReadonlySet<number>, shining:
   const scene = useThree((state) => state.scene);
   const camera = useThree((state) => state.camera);
   const bloom = useMemo(() => {
-    const options = { blendFunction: BlendFunction.ADD, mipmapBlur: true, ...BLOOMS[layer] };
+    const options = { blendFunction: BlendFunction.ADD, mipmapBlur: true, levels: 7, ...BLOOMS[layer] };
     const effect =
       layer === PIXEL_BLOOM_LAYER ? new PixelBloomEffect(scene, camera, shining, options) : new SelectiveBloomEffect(scene, camera, options);
     effect.selection.layer = layer;
     effect.ignoreBackground = true;
+    // The halo is a blur, so it is drawn at half the size, with one level fewer than the usual 8.
+    const size = effect.setSize.bind(effect);
+    effect.setSize = (width, height) => size(Math.ceil(width / 2), Math.ceil(height / 2));
     // The blurred halo the frame adds. Its type leaves the target out, though every instance has it.
     const halo = (effect.mipmapBlurPass as unknown as { renderTarget: WebGLRenderTarget }).renderTarget;
     litOnly(effect, () => lit.has(layer), (renderer) => blank(renderer, halo));
@@ -136,6 +141,16 @@ function drawn(object: Object3D | null | undefined): Object3D[] {
   return meshes;
 }
 
+/** Keeps the picture in 32 bits a pixel in place of 64. They hold light past white too. Its type
+ * stays the composer's, because each pass takes that for buffers of its own, which hold alpha. */
+function thin(composer: Composer | null): void {
+  if (composer?.getRenderer().extensions.has("EXT_color_buffer_float") !== true) return;
+  for (const { texture } of [composer.inputBuffer, composer.outputBuffer]) {
+    texture.format = RGBFormat;
+    texture.internalFormat = "R11F_G11F_B10F";
+  }
+}
+
 /** The outlines and the blooms. `lit` holds the bloom layers with a mesh on them this frame,
  * and `shining` the addressable LEDs lit. An outline is drawn only where its part shows, never
  * through what stands in front of it. A breadboard hole names itself in the label and outlines
@@ -175,10 +190,24 @@ function Effects({
   const target = outlines && hovered?.strip === undefined && hovered?.object !== selected ? hovered?.object : undefined;
   const hoverMeshes = useMemo(() => drawn(target), [target]);
   const selectedMeshes = useMemo(() => drawn(outlines ? selected : null), [outlines, selected]);
+  const composer = useRef<Composer>(null);
+  useFrame(() => {
+    const made = composer.current;
+    if (made == null) return;
+    // Only a bloom and an outline read the picture's depth, and copying it out is slow.
+    const read = lit.size > 0 || hoverMeshes.length > 0 || selectedMeshes.length > 0;
+    made.inputBuffer.resolveDepthBuffer = read;
+    for (const pass of made.passes) if (pass instanceof RenderPass) pass.needsDepthBlit = read;
+  });
+  useMotionPixels(composer);
+  const keep = useCallback((made: Composer | null) => {
+    composer.current = made;
+    thin(made);
+  }, []);
   // Without a graphics card, four samples a pixel cost more than the whole picture.
   const samples = hasCard(useThree((state) => state.gl)) ? 4 : 0;
   return (
-    <EffectComposer autoClear={false} multisampling={samples}>
+    <EffectComposer autoClear={false} multisampling={samples} ref={keep}>
       {leds ? <Bloom layer={BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       <Outline
