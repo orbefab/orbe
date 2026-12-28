@@ -315,7 +315,7 @@ for line in \
   'export function giveBuiltIn(file: string, bytes: Uint8Array): void;' \
   'static open(name: string, block: Block): Session;' \
   'command(text: string): void;' \
-  'tick(wall_ms: number): void;' \
+  'tick(wall_ms: number): boolean;' \
   'playing(): boolean;' \
   'messages(): string[];' \
   'export function tickMs(): number;' \

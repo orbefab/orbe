@@ -13,6 +13,8 @@ import init, { Block, Session, giveBuiltIn, tickMs } from "./orbe_wasm.js";
 const pending = [];
 let receive = (data) => pending.push(data);
 let post;
+// Runs `goOn` once the commands that wait have run.
+let soon;
 // The bytes of a file the package ships beside this Worker, such as a chip's ROM.
 let readBeside;
 // Why the engine did not load, so each `open` is answered with `closed` rather than nothing.
@@ -23,11 +25,18 @@ try {
     const { readFile } = await import("node:fs/promises");
     parentPort.on("message", (data) => receive(data));
     post = (text) => parentPort.postMessage(text);
+    // Node hands a port up to 1000 messages in a row, so a message to itself would go first.
+    soon = () => setImmediate(goOn);
     readBeside = async (name) => new Uint8Array(await readFile(new URL(`./${name}`, import.meta.url)));
     await init({ module_or_path: await readFile(new URL("./orbe_wasm_bg.wasm", import.meta.url)) });
   } else {
     self.onmessage = (event) => receive(event.data);
     post = (text) => self.postMessage(text);
+    // A browser holds a timer back 4 ms once timers follow each other, which would slow a slow
+    // engine further. A message to itself has no such wait.
+    const turn = new MessageChannel();
+    turn.port1.onmessage = goOn;
+    soon = () => turn.port2.postMessage(null);
     readBeside = async (name) => {
       const response = await fetch(new URL(`./${name}`, import.meta.url));
       if (!response.ok) throw new Error(`${name} answered ${response.status}`);
@@ -48,19 +57,37 @@ try {
 
 const tick = failed === null ? tickMs() : 0;
 let session = null;
+// The timer of the next tick, or `SOON` while the rest of a tick waits for its turn, or null.
 let timer = null;
+const SOON = 0;
+// When the last call of `session.tick` was, when the tick that runs began, and whether it ended.
 let last = 0;
+let began = 0;
+let ended = true;
 
 const flush = () => {
   for (const text of session.messages()) post(text);
 };
 
+function goOn() {
+  if (timer === SOON) play();
+}
+
 function play() {
   const now = performance.now();
-  session.tick(now - last);
+  if (ended) began = now;
+  // A tick a slow engine has not ended goes on in the next call, after any command that waits.
+  ended = session.tick(now - last);
   last = now;
   flush();
-  timer = session.playing() ? setTimeout(play, Math.max(0, last + tick - performance.now())) : null;
+  if (!session.playing()) {
+    timer = null;
+  } else if (ended) {
+    timer = setTimeout(play, Math.max(0, began + tick - performance.now()));
+  } else {
+    timer = SOON;
+    soon();
+  }
 }
 
 // A file the Block's chips need, such as a ROM, is fetched once, only for a Block that needs it.
@@ -109,6 +136,7 @@ receive = (data) => {
   flush();
   if (session.playing() && timer === null) {
     last = performance.now();
+    ended = true;
     timer = setTimeout(play, tick);
   } else if (!session.playing() && timer !== null) {
     clearTimeout(timer);
