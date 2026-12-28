@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::common::in_parallel;
 use crate::i2c_pull_ups::{
-    Told, armed, differ, keep_on_edges, module_json, told, turn, two_buses_json,
+    Told, armed, differ, keep_on_edges, module_json, told, told_and_ended, turn, two_buses_json,
 };
 
 /// The first circuit. The 40 from here hold two that a looser rule let send whole bytes. One then
@@ -351,11 +351,21 @@ impl Base {
             .filter(|part| part["name"].as_str().unwrap().starts_with('x'))
             .map(|part| part.to_string())
             .collect();
-        let (found, _): (Told, _) = told(&json, &self.blobs);
+        let mut whole = json.clone();
+        let (mut found, _): (Told, _) = told(&whole, &self.blobs);
         let [sda, scl] = ["b__A4", "b__A5"].map(|line| self.net(line));
         keep_on_edges(&mut json, [&sda, &scl]);
-        let (edges, records) = told(&json, &self.blobs);
+        let (mut edges, records, ended) = told_and_ended(&json, &self.blobs);
         assert!(!records);
+        // An ESP32-S3 refuses a short pulse on a line, except on a bus it knows has no supply. On
+        // edges alone it knows of none, so the two tell the same up to there.
+        if let Some(ended) = ended.filter(|ended| ended["data"]["setting"] == "glitch") {
+            let before = ended["t_ps"].as_u64().unwrap() - 1;
+            for (json, told_before) in [(&mut whole, &mut found), (&mut json, &mut edges)] {
+                json["analysis"]["transient"]["stop_ps"] = before.into();
+                *told_before = told(json, &self.blobs).0;
+            }
+        }
         let differs = differ(&found, &edges);
         Some(differs.map(|by| format!("circuit {seed}, {by}\n  {}", beside.join("\n  "))))
     }

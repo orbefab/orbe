@@ -174,6 +174,15 @@ pub(crate) type Told = (String, Vec<(String, serde_json::Value, u64, Option<f64>
 
 /// What the run of `json` tells, and whether its bus sent records.
 pub(crate) fn told(json: &serde_json::Value, blobs: &orbe_engine::blob::Blobs) -> (Told, bool) {
+    let (told, records, _) = told_and_ended(json, blobs);
+    (told, records)
+}
+
+/// As [`told`], with what ended the run early.
+pub(crate) fn told_and_ended(
+    json: &serde_json::Value,
+    blobs: &orbe_engine::blob::Blobs,
+) -> (Told, bool, Option<serde_json::Value>) {
     let netlist =
         parse_with(json.to_string().as_bytes(), blobs).unwrap_or_else(|e| panic!("{e:?}"));
     let mut session = Session::open(netlist).unwrap_or_else(|e| panic!("{e:?}"));
@@ -190,7 +199,8 @@ pub(crate) fn told(json: &serde_json::Value, blobs: &orbe_engine::blob::Blobs) -
             (code, d["refs"].clone(), start, over)
         })
         .collect();
-    ((printed, warned), session.sent_i2c_records())
+    let ended = session.fault().map(|d| serde_json::to_value(d).unwrap());
+    ((printed, warned), session.sent_i2c_records(), ended)
 }
 
 /// Keeps the bus of `json` on its edges, by 10 Tohm to ground on each of `lines`.
