@@ -286,7 +286,7 @@ export interface CurrentsNow {
 /** The circuit at `t_ps`, indexed by the scene's `channels`. */
 export interface FrameMessage {
   /** What each link carries, while a viewer shows it. Absent until the circuit moves on from the
-   * frame before. */
+   * frame before, and in the middle of a `play` tick. */
   readonly currents?: CurrentsNow;
   /** How many diagnostics the session has, warnings and the fault. */
   readonly diagnostics: number;
@@ -297,7 +297,8 @@ export interface FrameMessage {
   /** The shaft angle in degrees, per `channels.horns`. Absent when the scene has no servo. */
   readonly horn_deg?: readonly number[];
   /** Mean current in amperes since the previous frame, per `channels.leds`. The frame after a
-   * page joins carries the present current. */
+   * page joins carries the present current. A frame sent in the middle of a `play` tick repeats
+   * the one before, and the tick's own frame gives the mean over the whole tick. */
   readonly led_a: readonly number[];
   /** Network lines new since the previous frame, at most 256, or the bounded log a join shows.
    * Absent when none arrived and this frame is not a join's view of lines the session already

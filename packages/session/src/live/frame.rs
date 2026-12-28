@@ -283,6 +283,8 @@ impl OpenWarning {
 pub struct Sample {
     pub t_ps: u64,
     pub state: FrameState,
+    /// A `play` tick is broken off here and goes on in the next call.
+    pub mid_tick: bool,
     pub pins: Vec<u8>,
     /// Each LED's current in amperes, and its integral from t = 0 in ampere picoseconds.
     pub leds: Vec<(f64, f64)>,
@@ -457,6 +459,11 @@ impl Live {
 
     pub fn sample(&self) -> Option<Sample> {
         self.open.as_ref().and_then(Open::sample)
+    }
+
+    /// [`Sample::switches`] alone.
+    pub(crate) fn switches(&self) -> Option<Vec<u8>> {
+        self.open.as_ref().map(Open::switches)
     }
 
     /// Follows the current of each link of the open scene from now on, or stops. Following again
@@ -762,6 +769,13 @@ impl Open {
         glass
     }
 
+    /// 1 for closed, 0 for open, per `channels.switches`.
+    fn switches(&self) -> Vec<u8> {
+        (self.channels.switches.iter())
+            .map(|engine| u8::from(self.closed(engine)))
+            .collect()
+    }
+
     /// A switch's contact at `now`: the state after every edge strictly before it.
     fn closed(&self, engine: &str) -> bool {
         let now = self.engine.now().as_ps();
@@ -817,6 +831,7 @@ impl Open {
                 Status::Stopped => FrameState::Stopped,
                 Status::Faulted => FrameState::Faulted,
             },
+            mid_tick: self.playing && self.broken_off.is_some(),
             pins: bound
                 .pins
                 .iter()
@@ -827,11 +842,7 @@ impl Open {
                 .iter()
                 .map(|&k| (probe.values()[k].get(), probe.integrals()[k]))
                 .collect(),
-            switches: bound
-                .switches
-                .iter()
-                .map(|engine| u8::from(self.closed(engine)))
-                .collect(),
+            switches: self.switches(),
             pixels: bound
                 .pixels
                 .iter()

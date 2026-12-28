@@ -842,6 +842,136 @@ fn a_slow_engine_plays_in_slow_motion_and_never_past_real_time() {
     );
 }
 
+/// A tick broken off goes on in the next calls, so a viewer gets what whole ticks give it, frame by
+/// frame, past a press and up to the stop. Only wall time goes by.
+#[test]
+fn a_tick_broken_off_goes_on_with_the_next_call_and_loses_nothing() {
+    let playing = || {
+        let mut live = Live::new("t", Files::disk());
+        live.stop_at(Some((Duration::from_ms(200), "ORBE_TEST_STOP".into())));
+        assert!(live.run(&command("open")).ok());
+        assert!(live.run(&Command::Play).ok());
+        live
+    };
+    let (mut whole, mut parts) = (playing(), playing());
+    let (mut of_whole, mut of_parts) = (Feed::default(), Feed::default());
+    let mut broken_off = 0;
+    for (tick, ms) in [16, 40, 16, 17, 100, 3, 16].into_iter().cycle().enumerate() {
+        if !whole.playing() {
+            break;
+        }
+        let mut wall = std::time::Duration::from_millis(ms);
+        let pace = whole.tick(wall);
+        let wanted = of_whole.now(&whole, pace);
+        let pace = loop {
+            let mut slices = 0;
+            let pace = parts.tick_with(std::mem::take(&mut wall), &mut |_| {
+                slices += 1;
+                if slices < 3 {
+                    ControlFlow::Continue(())
+                } else {
+                    ControlFlow::Break(())
+                }
+            });
+            if pace.is_some() || !parts.playing() {
+                break pace;
+            }
+            broken_off += 1;
+        };
+        assert_eq!(of_parts.now(&parts, pace), wanted, "tick {tick}");
+        if tick == 2 {
+            for live in [&mut whole, &mut parts] {
+                assert!(live.run(&command("press @btn1")).ok());
+            }
+        }
+    }
+    assert!(broken_off > 40, "{broken_off}");
+    assert!(!parts.playing(), "the stop ends play");
+    let ended = [&mut whole, &mut parts].map(|live| live.run(&command("step 1ms")).text());
+    assert!(ended[0].contains(" led1 lit"), "{}", ended[0]);
+    assert_eq!(ended[0], ended[1]);
+}
+
+/// A command in the middle of a tick shows what it did at once and leaves every mean alone. Each
+/// tick's own frame is then the one a session that sent nothing in between gives.
+#[test]
+fn a_command_in_the_middle_of_a_tick_changes_no_mean() {
+    const WALL: std::time::Duration = std::time::Duration::from_millis(16);
+    let fade = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-led-fade");
+    let playing = || {
+        let mut live = Live::new("t", Files::disk());
+        let open = Command::parse("open", &fade).unwrap().unwrap();
+        assert!(live.run(&open).ok());
+        let mut feed = Feed::default();
+        feed.join(&live);
+        for text in [r#"{"cmd": "currents", "on": true}"#, r#"{"cmd": "play"}"#] {
+            let (reply, _) = viewer::answer(&mut live, text);
+            feed.after(&live, &reply);
+        }
+        (live, feed)
+    };
+    // One slice of the tick, or all that is left of it.
+    let run = |live: &mut Live, wall, whole: bool| {
+        live.tick_with(wall, &mut |_| match whole {
+            true => ControlFlow::Continue(()),
+            false => ControlFlow::Break(()),
+        })
+    };
+    let ((mut quiet, mut of_quiet), (mut asked, mut of_asked)) = (playing(), playing());
+    let (mut shown, mut between) = (Value::Null, 0);
+    for tick in 0..60 {
+        for slice in 0..5 {
+            let wall = if slice == 0 { WALL } else { Default::default() };
+            let text = match (tick, slice) {
+                (40, 2) => r#"{"cmd": "press", "ref": "@nano.sw_reset"}"#,
+                (50, 2) => r#"{"cmd": "release", "ref": "@nano.sw_reset"}"#,
+                _ => r#"{"cmd": "get", "ref": "@led1"}"#,
+            };
+            for live in [&mut quiet, &mut asked] {
+                assert!(run(live, wall, false).is_none());
+            }
+            assert!(viewer::answer(&mut quiet, text).0.ok());
+            let (reply, _) = viewer::answer(&mut asked, text);
+            let sent = of_asked.after(&asked, &reply);
+            if (tick, slice) == (40, 3) {
+                assert!(sent[0]["switches"].as_array().unwrap().contains(&json!(1)));
+                assert_eq!(sent[0]["t_ps"], json!(asked.sample().unwrap().t_ps));
+            }
+            for frame in sent {
+                between += 1;
+                assert!(frame.get("currents").is_none(), "tick {tick}: {frame}");
+                if tick > 0 {
+                    assert_eq!(frame["led_a"], shown, "tick {tick}");
+                }
+            }
+        }
+        let mut ends =
+            [(&mut quiet, &mut of_quiet), (&mut asked, &mut of_asked)].map(|(live, feed)| {
+                let pace = run(live, Default::default(), true);
+                assert!(pace.is_some());
+                feed.now(live, pace).remove(0)
+            });
+        for frame in &mut ends {
+            frame["seq"].take();
+        }
+        assert_eq!(ends[1], ends[0], "tick {tick}");
+        shown = ends[1]["led_a"].take();
+    }
+    assert!(between > 20, "{between}");
+
+    // A pause ends the tick there, so its frame gives the means of the part that ran.
+    let (mut live, mut feed) = playing();
+    for _ in 0..30 {
+        let pace = run(&mut live, WALL, true);
+        feed.now(&live, pace);
+    }
+    run(&mut live, WALL, false);
+    let (reply, _) = viewer::answer(&mut live, r#"{"cmd": "pause"}"#);
+    let paused = feed.after(&live, &reply).remove(0);
+    let over_ps = paused["currents"]["over_ps"].as_u64().unwrap();
+    assert!((1..2_000_000_000).contains(&over_ps), "{over_ps}");
+}
+
 #[test]
 fn time_owed_does_not_carry_past_a_pause() {
     let mut live = opened();

@@ -150,8 +150,9 @@ pub(crate) struct FrameMessage<'a> {
     #[cfg_attr(test, schemars(extend("items" = { "enum": [0, 1] })))]
     pins: &'a [u8],
     /// Mean current in amperes since the previous frame, per `channels.leds`. The frame after a
-    /// page joins carries the present current.
-    led_a: Vec<f64>,
+    /// page joins carries the present current. A frame sent in the middle of a `play` tick repeats
+    /// the one before, and the tick's own frame gives the mean over the whole tick.
+    led_a: &'a [f64],
     /// 1 for closed, 0 for open, per `channels.switches`.
     #[cfg_attr(test, schemars(extend("items" = { "enum": [0, 1] })))]
     switches: &'a [u8],
@@ -186,7 +187,7 @@ pub(crate) struct FrameMessage<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     ratio: Option<f64>,
     /// What each link carries, while a viewer shows it. Absent until the circuit moves on from
-    /// the frame before.
+    /// the frame before, and in the middle of a `play` tick.
     #[serde(skip_serializing_if = "Option::is_none")]
     currents: Option<CurrentsNow>,
     /// How many diagnostics the session has, warnings and the fault.
@@ -844,7 +845,10 @@ pub(crate) fn models_of(view: &View) -> BTreeMap<String, Arc<[u8]>> {
 #[derive(Default)]
 pub struct Feed {
     seq: u64,
+    /// What the last frame showed. Its time, LEDs and currents are where the next means begin.
     last: Option<Sample>,
+    /// Each LED's current in the last frame.
+    led_a: Vec<f64>,
     /// How much of each port's text it has sent, in the session's order.
     sent: Vec<Sent>,
     /// Index of the next network line to send.
@@ -937,24 +941,30 @@ impl Feed {
         }
     }
 
+    /// What every viewer gets where a tick is broken off: the frame of a switch that moved since
+    /// the last one, so a press shows at once. Everything else waits for the tick's own frame.
+    pub fn moved(&mut self, live: &Live) -> Vec<Value> {
+        match &self.last {
+            Some(last) if live.switches().is_some_and(|now| now != last.switches) => {
+                self.now(live, None)
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Every frame [`Feed::frame`] would send for this sample, so a continuation longer than
     /// [`SERIAL_FRAME`] bytes or [`NETWORK_FRAME`] lines arrives whole, one chunk a frame.
     /// Later chunks keep the first frame's LED means.
     pub fn burst(
         &mut self,
-        sample: Sample,
+        mut sample: Sample,
         serial: &[PortText<'_>],
         network: &NetworkLines,
         pace: Option<Pace>,
     ) -> Vec<Value> {
         let mut out = Vec::new();
-        let mut led_a: Option<Value> = None;
-        while let Some(mut frame) = self.frame(sample.clone(), serial, network, pace) {
-            if let Some(led) = &led_a {
-                frame["led_a"] = led.clone();
-            } else {
-                led_a = Some(frame["led_a"].clone());
-            }
+        while let Some(frame) = self.frame(sample.clone(), serial, network, pace) {
+            sample.mid_tick = true;
             let unread = |(port, sent): (&PortText<'_>, &Sent)| {
                 port.start + port.text.len() as u64 > sent.end
             };
@@ -970,16 +980,29 @@ impl Feed {
     /// The `frame` message for `sample`, or `None` when it shows what the last one did and
     /// `serial` is still the text the previous frame ended on and no network line is new. An
     /// LED's current is its mean since the last frame, or its present current when no time
-    /// passed. `serial` is the text of each of the session's serial ports. `network` is every
-    /// network line since `open`. The frame carries at most [`SERIAL_FRAME`] unread bytes of
-    /// each port and [`NETWORK_FRAME`] unread lines. [`Feed::burst`] sends the rest.
+    /// passed. In the middle of a tick it is the last frame's again, and the means go on to the
+    /// tick's end, so a command there changes none of them. `serial` is the text of each of the
+    /// session's serial ports. `network` is every network line since `open`. The frame carries at
+    /// most [`SERIAL_FRAME`] unread bytes of each port and [`NETWORK_FRAME`] unread lines.
+    /// [`Feed::burst`] sends the rest.
     pub fn frame(
         &mut self,
-        sample: Sample,
+        mut sample: Sample,
         serial: &[PortText<'_>],
         network: &NetworkLines,
         pace: Option<Pace>,
     ) -> Option<Value> {
+        let t_ps = sample.t_ps;
+        let mid_tick = std::mem::take(&mut sample.mid_tick);
+        if let Some(last) = self.last.as_ref().filter(|_| mid_tick) {
+            sample.t_ps = last.t_ps;
+            sample.leds.clone_from(&last.leds);
+            // Currents a viewer began to show within the tick begin here.
+            let begins = |currents: &Option<Currents>| currents.as_ref().map(|c| c.from_ps);
+            if begins(&sample.currents) == begins(&last.currents) {
+                sample.currents.clone_from(&last.currents);
+            }
+        }
         self.sent.resize(serial.len(), Sent::default());
         let update: Vec<SerialText> = serial
             .iter()
@@ -991,6 +1014,7 @@ impl Feed {
             return None;
         }
         let led_a: Vec<f64> = match &self.last {
+            Some(_) if mid_tick => self.led_a.clone(),
             Some(last) if sample.t_ps > last.t_ps && last.leds.len() == sample.leds.len() => {
                 let span = (sample.t_ps - last.t_ps) as f64;
                 sample
@@ -1006,10 +1030,10 @@ impl Feed {
         let frame = FrameMessage {
             r#type: FrameTag::Tag,
             seq: self.seq,
-            t_ps: sample.t_ps,
+            t_ps,
             state: sample.state,
             pins: &sample.pins,
-            led_a,
+            led_a: &led_a,
             switches: &sample.switches,
             pixel_rgb: &sample.pixels,
             horn_deg: (!sample.horns.is_empty()).then_some(sample.horns.as_slice()),
@@ -1030,6 +1054,7 @@ impl Feed {
         };
         let frame = serde_json::to_value(frame).expect("a frame serializes");
         self.seq += 1;
+        self.led_a = led_a;
         self.last = Some(sample);
         Some(frame)
     }
@@ -1252,6 +1277,7 @@ mod tests {
 
     fn paused() -> Sample {
         Sample {
+            mid_tick: false,
             t_ps: 0,
             state: FrameState::Paused,
             pins: vec![],
