@@ -51,7 +51,7 @@ _TIN = tin()
 _WHITE = plastic("#F4F1E8")
 
 NAMES = ("GND", "VCC", "VRX", "VRY", "SW")
-NAME_X = -13.0  # each name starts beside the header, clear of where its pin goes down
+NAME_X = -12.3  # each name starts where the header does not hide its first letter
 # Where the legs of the two pots and the switch come through the board.
 LEGS = (
     *((STICK[0] + dx, 10.45) for dx in (-2.54, 0.0, 2.54)),

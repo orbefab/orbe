@@ -2,12 +2,12 @@
   "part": "joystick-ky023",
   "source": {
     "script": "model.py",
-    "sha256": "cf9e8c340e1eeaceb13ac4118ed9fb1eacada45404ae16fc39defe1fdab2dac9",
-    "bytes": 4901
+    "sha256": "20839d06a3ec84a37a5815ce40cf37b7ca41a9724330d228d3c512d04aad6577",
+    "bytes": 4897
   },
   "files": {
     "joystick-ky023.glb": {
-      "sha256": "9a91b7404086e76b22c84770019203f5e74c960a55837ff61cbf404e0e61c0f4",
+      "sha256": "845dc019f741169b901135e52c94b3eddb168a5114595f74d7ec42d1f3610221",
       "bytes": 95708
     },
     "joystick-ky023.anchors.json": {
