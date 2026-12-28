@@ -29,7 +29,7 @@ use super::{
     Transfer, adc_pad,
 };
 use crate::host::{
-    Drove, Program, crashed, flash_refused, fold_crashes, pad_drive, pc, tick, tick_at_or_after,
+    Drove, Program, crashed, driven, flash_refused, fold_crashes, pad_drive, pc, tick, tick_at_or_after,
     time, unsupported,
 };
 
@@ -64,6 +64,8 @@ pub struct Bridge {
     levels: Vec<bool>,
     /// The watches the host added for each armed I2C bus, from this index on.
     i2c_watches: (usize, Vec<I2cWatches>),
+    /// The outputs whose drive takes the armed I2C buses to their pads for good, one bit each.
+    i2c_inputs: u64,
     /// Completed serial frames from before a `CHIP_PU` reset that `deliver` has not drained yet.
     archived_frames: VecDeque<Frame>,
     /// Notes recorded before a `CHIP_PU` reset.
@@ -137,6 +139,7 @@ impl Clone for Bridge {
             strong_pull_up: self.strong_pull_up.clone(),
             levels: self.levels.clone(),
             i2c_watches: self.i2c_watches.clone(),
+            i2c_inputs: self.i2c_inputs,
             archived_frames: self.archived_frames.clone(),
             archived_notes: self.archived_notes.clone(),
             cut_i2c: self.cut_i2c.clone(),
@@ -165,6 +168,7 @@ impl Clone for Bridge {
             strong_pull_up,
             levels,
             i2c_watches,
+            i2c_inputs,
             archived_frames,
             archived_notes,
             cut_i2c,
@@ -189,6 +193,7 @@ impl Clone for Bridge {
         strong_pull_up.clone_from(&source.strong_pull_up);
         levels.clone_from(&source.levels);
         i2c_watches.clone_from(&source.i2c_watches);
+        *i2c_inputs = source.i2c_inputs;
         archived_frames.clone_from(&source.archived_frames);
         archived_notes.clone_from(&source.archived_notes);
         cut_i2c.clone_from(&source.cut_i2c);
@@ -279,6 +284,7 @@ impl Bridge {
             gpios,
             levels: Vec::new(),
             i2c_watches: (usize::MAX, Vec::new()),
+            i2c_inputs: 0,
             archived_frames: VecDeque::new(),
             archived_notes: Vec::new(),
             cut_i2c: Vec::new(),
@@ -603,8 +609,8 @@ impl Bridge {
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
     /// as records, held to `hold`, as [`Esp32s3::hold_i2c`] says, with the watches of each in
-    /// `watches`, from index `first` on. In each of `moves`, around a move of a switch
-    /// that may change a supply, they run on their pads.
+    /// `watches`, from index `first` on. In each of `moves`, around a move of a switch that may
+    /// change a supply, and from the first drive of an output of `inputs` on, they run on their pads.
     pub fn hold_i2c(
         &mut self,
         buses: &[(usize, usize)],
@@ -612,7 +618,9 @@ impl Bridge {
         first: usize,
         watches: Vec<I2cWatches>,
         moves: &[Range<Time>],
+        inputs: &[usize],
     ) {
+        self.i2c_inputs = inputs.iter().fold(0, |bits, &output| bits | 1 << output);
         let pads = buses
             .iter()
             .map(|&(scl, sda)| (self.gpios[scl], self.gpios[sda]))
@@ -828,6 +836,11 @@ impl Bridge {
             .zip(&mut self.strong_pull_up);
         for (((drive, pulled_down), strong_pull_up), &gpio) in outputs.zip(&self.gpios) {
             (*drive, *pulled_down, *strong_pull_up) = pad_drive(self.chip.drive(gpio));
+        }
+        if driven(&self.image) & self.i2c_inputs != 0
+            && let Some(armed) = self.chip.soc.i2c_armed.as_mut()
+        {
+            armed.moves = vec![Tick(0)..Tick(u64::MAX)];
         }
     }
 

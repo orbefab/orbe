@@ -179,6 +179,34 @@ impl Beside {
         }
     }
 
+    /// A weak supply on `VIN` that one button pulls down, and a load on 5 V that another one turns on,
+    /// past the most the regulator may turn to heat, so it warns some time after that press. Pressed
+    /// together, each takes less than alone.
+    fn sags(&mut self, random: &mut Random) {
+        let (inside, ohms) = (random.value(8.0, 20.0), random.value(28.0, 60.0));
+        let amps = 5.0 / ohms + 0.04;
+        let watts = random.value(1.12, 1.4);
+        let volts = format!("{:.3}", 5.0 + watts / amps + inside * amps);
+        self.source("b__VIN", "GND", volts.parse().unwrap(), inside);
+        self.resistor("b__VIN", "sag", random.value(10.0, 60.0));
+        self.resistor("b__5V", "load", ohms);
+        let before = 8_000_000_000 + random.below(32_000) as u64 * 1_000_000;
+        self.press("load", self.from - before);
+        // After the run.
+        self.press("sag", 2 * self.from);
+    }
+
+    /// Something straight on a pin the sketch drives high: a button to ground, a capacitor or a
+    /// source, with the board fed near what its regulator may turn to heat.
+    fn shorts(&mut self, random: &mut Random) {
+        self.source("b__VIN", "GND", random.value(9.0, 10.5), 1.7);
+        match random.below(3) {
+            0 => self.press("b__D3", self.from + 500_000_000),
+            1 => self.capacitor("b__D3", random.value(1e-5, 1e-3)),
+            _ => self.source("b__D3", "GND", random.value(3.0, 4.5), 1.7),
+        }
+    }
+
     /// A button from `net` to ground, pressed at `at`.
     fn press(&mut self, net: &str, at: u64) {
         let rest = json!({ "on_resistance": value(0.1, "ohm"), "off_resistance": value(1e9, "ohm"),
@@ -723,13 +751,15 @@ fn a_limit_that_one_state_of_the_pins_or_a_button_reaches_tells_the_same_as_on_t
             parts: Vec::new(),
             from: base.from,
         };
-        let limit = random.below(10);
+        let limit = random.below(16);
         match limit {
             0..=4 => beside.loads(&mut random),
             5..=8 => beside.divider(&mut random),
+            10..=12 => beside.sags(&mut random),
+            13.. => beside.shorts(&mut random),
             _ => {}
         }
-        let mut json = base.with(beside, limit < 5);
+        let mut json = base.with(beside, !(5..10).contains(&limit));
         if limit < 3 {
             rate_the_input(&mut json, &base.blobs, base.from, random.share());
         }

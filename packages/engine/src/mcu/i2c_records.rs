@@ -168,10 +168,13 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         let mut armed = Vec::new();
         let mut gates = Vec::new();
         let mut lows = [None; 2];
+        let mut inputs = Vec::new();
         for (scl, sda) in buses {
-            let Some(lanes) = bus_qualifies(netlist, &lines, actives, k, [scl, sda]) else {
+            let Some((lanes, taken)) = bus_qualifies(netlist, &lines, actives, k, [scl, sda])
+            else {
                 continue;
             };
+            inputs.extend(taken);
             armed.push((scl, sda));
             lows = [lanes[0].low, lanes[1].low];
             let feeds = || lanes.iter().filter_map(|lane| lane.feed.as_ref());
@@ -225,7 +228,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             Core::Mcu(Mcu::Atmega328p(host)) => {
                 host.mcu.hold_i2c(HOLD);
                 let fed = watches.iter().find_map(|watches| watches.fed);
-                host.mcu.watch_i2c_supply(fed, &windows(netlist));
+                host.mcu.watch_i2c_supply(fed, &windows(netlist), &inputs);
                 if lows != [None; 2] {
                     host.mcu.mark_i2c_starts();
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
@@ -233,10 +236,10 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                     supply.lows = lows;
                 }
             }
-            Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD),
+            Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD, &inputs),
             Core::Mcu(Mcu::Esp32s3(host)) => {
                 host.mcu
-                    .hold_i2c(&armed, HOLD, first, watches, &windows(netlist));
+                    .hold_i2c(&armed, HOLD, first, watches, &windows(netlist), &inputs);
             }
             _ => unreachable!("only a master has an I2C bus"),
         }
@@ -425,14 +428,15 @@ pub(crate) fn qualify(
     bus_qualifies(netlist, lines, actives, k, outputs).is_some()
 }
 
-/// What each line of that bus does to its rail, when it qualifies.
+/// What each line of that bus does to its rail, when it qualifies, and the master's outputs that
+/// end that once the sketch drives one.
 fn bus_qualifies(
     netlist: &Netlist,
     lines: &NetLines,
     actives: &[Chip],
     k: usize,
     outputs: [usize; 2],
-) -> Option<[Lane; 2]> {
+) -> Option<([Lane; 2], Vec<usize>)> {
     let chip = &actives[k];
     let master = chip.part?;
     let nets = outputs.map(|o| chip.outputs[o].pin);
@@ -584,10 +588,12 @@ fn bus_qualifies(
             }
         }
     }
-    if (close || several) && !lows_decide_nothing(netlist, master, nets, several, tells_lows) {
-        return None;
-    }
-    Some(lanes)
+    let inputs = if close || several {
+        lows_decide_nothing(netlist, master, nets, several, tells_lows)?
+    } else {
+        Vec::new()
+    };
+    Some((lanes, inputs))
 }
 
 /// Whether `model` is a source that feeds something and changes in the run.

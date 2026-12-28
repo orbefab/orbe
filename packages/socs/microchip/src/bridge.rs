@@ -144,6 +144,8 @@ pub struct Bridge {
     held: [bool; 2],
     /// The watch that tells whether the I2C lines' pull-ups have a supply.
     fed: Option<usize>,
+    /// The outputs whose drive takes the I2C bus to its pins for good, one bit each.
+    inputs: u32,
     /// The SPI record it last handed over reads, and has no answer yet.
     awaits_miso: bool,
     /// What the sketch drove in the whole run.
@@ -199,6 +201,7 @@ clone_fields!(Bridge {
     refused,
     held,
     fed,
+    inputs,
     awaits_miso,
     drove,
     since_reset,
@@ -230,6 +233,7 @@ impl Bridge {
             refused: None,
             held: [false; 2],
             fed: None,
+            inputs: 0,
             awaits_miso: false,
             drove: Drove::default(),
             since_reset: Drove::default(),
@@ -358,9 +362,15 @@ impl Bridge {
     }
 
     /// Has the TWI [`Bridge::hold_i2c`] armed run its bus on its pins while the lines' pull-ups have
-    /// no supply, as the level of watch `fed` says, and in each of `moves`, around a
-    /// move of a switch that may change a supply.
-    pub fn watch_i2c_supply(&mut self, fed: Option<usize>, moves: &[Range<Time>]) {
+    /// no supply, as the level of watch `fed` says, in each of `moves`, around a move of a switch
+    /// that may change a supply, and from the first drive of an output of `inputs` on.
+    pub fn watch_i2c_supply(
+        &mut self,
+        fed: Option<usize>,
+        moves: &[Range<Time>],
+        inputs: &[usize],
+    ) {
+        self.inputs = inputs.iter().fold(0, |bits, &output| bits | 1 << output);
         let cycles = |moves: &Range<Time>| self.cycle(moves.start)..self.cycle(moves.end);
         self.timeline.i2c_records_mut().moves = moves.iter().map(cycles).collect();
         self.fed = fed;
@@ -499,6 +509,13 @@ impl Bridge {
                 PinDrive::PullUp => Drive::PullUp,
                 PinDrive::Off => Drive::Off,
             };
+        }
+        let driven = |(k, drive): (usize, &Drive)| {
+            self.inputs >> k & 1 == 1 && matches!(drive, Drive::High | Drive::Low)
+        };
+        if self.image.iter().enumerate().any(driven) {
+            self.inputs = 0;
+            self.timeline.i2c_records_mut().moves = [0..u64::MAX].into();
         }
         self.note_drives();
     }
