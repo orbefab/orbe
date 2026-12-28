@@ -127,11 +127,12 @@ fn a_test_reads_each_part_that_lights_shows_moves_or_sounds() {
 /// Each light on a catalog board or module that says it has power or repeats a pin, so no test
 /// has to read it. A light that is what its module is for belongs in [`SHOWN`], and
 /// `find_outputs` in `src/live/exercise.rs` has to tell it apart first.
-const MODULE_LIGHTS: [&str; 5] = [
+const MODULE_LIGHTS: [&str; 6] = [
     "gy-521: x.led",
     "nano-board: x.led_l x.led_pwr",
     "pro-mini-board: x.led_13 x.led_pwr",
     "relay-module-1ch: x.led",
+    "soil-moisture-resistive: x.d1 x.d2",
     "uno-board: x.led_l x.led_on",
 ];
 
