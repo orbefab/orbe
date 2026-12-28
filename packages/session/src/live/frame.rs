@@ -769,7 +769,6 @@ impl Open {
         glass
     }
 
-    /// A switch's contact at `now`: the state after every edge strictly before it.
     /// 1 for closed, 0 for open, per `channels.switches`.
     fn switches(&self) -> Vec<u8> {
         (self.channels.switches.iter())
@@ -777,6 +776,7 @@ impl Open {
             .collect()
     }
 
+    /// A switch's contact at `now`: the state after every edge strictly before it.
     fn closed(&self, engine: &str) -> bool {
         let now = self.engine.now().as_ps();
         let (initial, edges) = &self.contacts[engine];
