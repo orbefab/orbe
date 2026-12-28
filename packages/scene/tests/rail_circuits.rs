@@ -182,14 +182,16 @@ impl Beside {
     /// A weak supply on `VIN` that one button pulls into dropout, and a load on 5 V that another one
     /// turns on. Pressed together, the load takes less than alone. Only the load's is pressed.
     fn sags(&mut self, random: &mut Random) {
-        self.source(
-            "b__VIN",
-            "GND",
-            random.value(11.0, 13.5),
-            random.value(10.0, 20.0),
-        );
-        self.resistor("b__VIN", "sag", random.value(8.0, 20.0));
-        self.resistor("b__5V", "load", random.value(28.0, 60.0));
+        let (inside, ohms) = (random.value(5.0, 12.0), random.value(12.0, 30.0));
+        let alone = 5.0 / ohms + 0.07;
+        let volts = 6.5 + 2.5 * random.share() + inside * alone;
+        // `VIN` with both pressed, and what the regulator takes from it then.
+        let low = 5.2 + 0.8 * random.share();
+        let sagged = (low - 1.1) / ohms + 0.07;
+        let sag = low / ((volts - low) / inside - sagged);
+        self.source("b__VIN", "GND", volts, inside);
+        self.resistor("b__VIN", "sag", sag);
+        self.resistor("b__5V", "load", ohms);
         self.press("load", 1_000_000_000);
         // After the run.
         self.press("sag", 2 * self.from);
