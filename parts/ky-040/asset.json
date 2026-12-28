@@ -2,13 +2,13 @@
   "part": "ky-040",
   "source": {
     "script": "model.py",
-    "sha256": "3f665b704379fc14925547cddb235853663b27ad25e8ead41ad4cdad0b62897c",
-    "bytes": 3387
+    "sha256": "eb8576a5653ad56a3d7caaa7240baa4f199f381ba3b465596fff7749dc894199",
+    "bytes": 4956
   },
   "files": {
     "ky-040.glb": {
-      "sha256": "e5dbff89ec572cc0a1b435658533642c60b6a053ad9703879a9a95ce59bf2754",
-      "bytes": 41312
+      "sha256": "6b0b3a6cd415151cb53ddb8fda039e82c9e36508b89120a3b4e7c00e8ac68e00",
+      "bytes": 57092
     },
     "ky-040.anchors.json": {
       "sha256": "a97c825e34907d3978c7d2389b0d30f349cd56e526e618dd00ec7e713f7ee922",
@@ -20,7 +20,7 @@
     "max": [17.8, 9.315, 4.14]
   },
   "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "housing-5", "pin-1", "pin-2", "pin-3", "pin-4", "pin-5"],
-  "draw_calls": 12,
+  "draw_calls": 14,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,14 +37,14 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 12,
-      "primitives_out": 12
+      "primitives_in": 15,
+      "primitives_out": 14
     },
     "composition": {
       "children": 4,
       "lowest_node": "pcb",
       "z_mm": 0,
-      "draw_calls": 26
+      "draw_calls": 28
     }
   }
 }
