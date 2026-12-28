@@ -1,7 +1,8 @@
 //! A watch on the thread that runs the engine, for a step that stops finishing its slices.
 //!
 //! A `step` checks its wall-time limit, a `close` and a hang-up between its 1 ms slices, and a
-//! session answers `pause` and every other command between steps and `play`'s ticks. A slice
+//! session answers `pause` and every other command between steps and the parts of `play`'s ticks.
+//! A slice
 //! the engine never finishes holds all of them off. The watch runs on a thread of its own, so it
 //! still reads the clock then. Each look it asks `judge` what the run is, says once when the run
 //! is starved, and calls `then` once when the run must end.

@@ -6,7 +6,8 @@
 //!
 //! Viewers' commands, their comings and goings, and `play`'s ticks reach the same thread on the
 //! same channel, so a viewer's `press` runs between two commands or two ticks, never inside a
-//! `step`, and nothing needs a lock.
+//! `step`, and nothing needs a lock. A tick that takes longer than its 16 ms is broken off, and
+//! what queued meanwhile runs before the rest of it.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -70,8 +71,8 @@ const STALL: Duration = Duration::from_secs(20);
 
 /// How long a `step` or a `play` tick that a `close` waits on may go without finishing a slice
 /// before the process ends. A running step stops at its next slice once it reads `close`, and a
-/// tick ends within its 16 ms, so one that has finished none for this long never will, and the
-/// session was to end anyway.
+/// tick at its first slice past 16 ms, so one that has finished none for this long never will, and
+/// the session was to end anyway.
 const CLOSE_STALL: Duration = Duration::from_secs(2);
 
 /// A request, or why it did not read as one, with the connection its reply goes back on.
@@ -89,7 +90,8 @@ pub(super) enum Event {
     /// A `tested` message, with the number of the look it is from.
     Tested(u64, Arc<str>),
     Unopened,
-    /// Queued as a tick ends. Its turn comes once every command that queued before it has run.
+    /// Queued as a tick ends or is broken off. Its turn comes once every command that queued
+    /// before it has run.
     Caught,
 }
 
@@ -126,8 +128,8 @@ struct Held {
 }
 
 /// When `play` began and the session's time then, and when the last tick began and the time
-/// it reached. A tick runs the wall time since the one before, so the two spans are equal when
-/// the engine keeps up.
+/// it reached, or its last part when it was broken off. A tick runs the wall time since the one
+/// before, so the two spans are equal when the engine keeps up.
 struct PlayClock {
     began: Instant,
     from_ps: u64,
@@ -531,31 +533,51 @@ impl Held {
         }
     }
 
-    /// One `play` tick, the wall time since the last.
+    /// One `play` tick, the wall time since the last, or the rest of one. A call that has run for
+    /// [`TICK`] breaks the tick off at the end of its slice, so a command that waits runs before
+    /// the next call goes on with it. The tick's frame comes at its end. Before that only a switch
+    /// that moved sends one.
     fn tick(&mut self) {
         let Some(ticked) = self.ticked else { return };
         let now = wall();
+        // The time a broken-off tick takes counts for the tick after it, from where this one began.
+        let began = if self.live.mid_tick() { ticked } else { now };
         let t_ps = self.live.report(Data::None).t_ps;
         let (watch, seams) = (&self.watch, self.seams);
         watch.arm("`play`", t_ps);
         seams.hang(t_ps, true);
         let pace = self
             .live
-            .tick_with(now.duration_since(ticked), &mut |progress| {
+            .tick_with(began.duration_since(ticked), &mut |progress| {
                 seams.work();
                 watch.beat(progress.t_ps());
                 seams.hang(progress.t_ps(), true);
-                ControlFlow::Continue(())
+                if wall().duration_since(now) < TICK {
+                    ControlFlow::Continue(())
+                } else {
+                    ControlFlow::Break(())
+                }
             });
         watch.disarm();
-        self.ticked = pace.is_some().then_some(now);
-        if let Some(clock) = &mut self.played {
+        self.ticked = self.live.playing().then_some(began);
+        let mid_tick = self.live.mid_tick();
+        // The first part of a tick alone has not run the wall time it is for.
+        if let Some(clock) = &mut self.played
+            && !(mid_tick && began == now)
+        {
             clock.last = Some((now, self.live.report(Data::None).t_ps));
+        }
+        if mid_tick {
+            if !self.watchers.viewers.is_empty() {
+                let moved = self.watchers.feed.moved(&self.live);
+                self.watchers.send_all(moved);
+            }
+            return;
         }
         self.frame(pace);
     }
 
-    /// When the next tick is due, while `play` runs.
+    /// When the next tick is due, while `play` runs. The rest of one broken off is due at once.
     fn next_tick(&self) -> Option<Instant> {
         self.ticked.map(|at| at + TICK)
     }
@@ -563,6 +585,10 @@ impl Held {
     fn viewer(&mut self, event: Viewer) {
         match event {
             Viewer::Joined(id, out) => {
+                // A page that joins starts every LED's mean over, so it joins between two ticks.
+                while self.live.mid_tick() {
+                    self.tick();
+                }
                 let (scene, frame): (Vec<Value>, Vec<Value>) = self
                     .watchers
                     .feed
@@ -975,7 +1001,8 @@ fn remove_state_if_empty(state: &Path) {
 /// clean. A session at its stop stays, so reads still answer there.
 ///
 /// An engine slower than real time has its next tick due as soon as one ends. So a tick that ends
-/// queues `Caught`, and the next one waits for it: what queued while the tick ran goes first.
+/// queues `Caught`, and the next one waits for it: what queued while the tick ran goes first. So
+/// does one that is broken off, and the rest of it waits.
 ///
 /// Returns why it ended, for the viewers, and the `close` or the failed `open` that ended it,
 /// still unanswered.
