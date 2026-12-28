@@ -2,13 +2,13 @@
   "part": "joystick-ky023",
   "source": {
     "script": "model.py",
-    "sha256": "52f6f9d7fc4fa74a261d10654548827218bf160da3ca1585f76578077310c277",
-    "bytes": 3500
+    "sha256": "20839d06a3ec84a37a5815ce40cf37b7ca41a9724330d228d3c512d04aad6577",
+    "bytes": 4897
   },
   "files": {
     "joystick-ky023.glb": {
-      "sha256": "8cf1c9b1bb478ed7b06090c042d1d5d182863a0b839b93de038240b141faa211",
-      "bytes": 72632
+      "sha256": "845dc019f741169b901135e52c94b3eddb168a5114595f74d7ec42d1f3610221",
+      "bytes": 95708
     },
     "joystick-ky023.anchors.json": {
       "sha256": "7f793c90eef6c821ecb8538648f255dfa42d38bf4a47d35b3def1a2e2bd97800",
@@ -20,7 +20,7 @@
     "max": [17.000001, 13, 13.1]
   },
   "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "housing-5", "pin-1", "pin-2", "pin-3", "pin-4", "pin-5"],
-  "draw_calls": 13,
+  "draw_calls": 15,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,14 +37,14 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 13,
-      "primitives_out": 13
+      "primitives_in": 15,
+      "primitives_out": 15
     },
     "composition": {
       "children": 3,
       "lowest_node": "pcb",
       "z_mm": 0,
-      "draw_calls": 24
+      "draw_calls": 26
     }
   }
 }

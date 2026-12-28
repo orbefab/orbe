@@ -1,10 +1,12 @@
 // GY-BMP280-3.3. Seated frame: z = 0 is the header plastic's underside, so the board's
 // underside is at z = 2.54 and its top at z = 4.14. Outline 15.0 x 11.5 mm and 2.54 mm pin
 // pitch are from https://domoticx.net/docs/bmp280-information/ (whose size photo labels the
-// board 15.5 x 12 mm). PCB thickness (1.6 mm), mounting-hole size and centres, and on-board
-// part positions are not dimensioned in either source and follow the module photos there and
-// at https://startingelectronics.org/pinout/GY-BMP280-pressure-sensor-module/ .
-// Pin order and the four 10 kΩ resistors are from those two sources: SCL, SDA and CSB pull up
+// board 15.5 x 12 mm). PCB thickness (1.6 mm) is not dimensioned there. Mounting-hole size and
+// centres and on-board part positions are read off the board photos at
+// https://ampere-electronics.com/product/gy-bmp280-3-3-pressure-module/ and
+// https://docs.sunfounder.com/projects/umsk/en/latest/01_components_basic/20-component_bmp280.html .
+// Pin order and the four 10 kΩ resistors are from the domoticx.net page and
+// https://startingelectronics.org/pinout/GY-BMP280-pressure-sensor-module/ : SCL, SDA and CSB pull up
 // to VCC, and SDO pulls down to GND, so the I2C address is 0x76 unless SDO is tied high. The
 // module has no regulator and no level shifter: VCC is the BMP280's VDD and VDDIO, 1.71 V to
 // 3.6 V, and the pull-ups hold SDA and SCL at VCC. The two supply capacitors are 100 nF, the
@@ -13,7 +15,7 @@
 {
   "format": 7,
   "part": "gy-bmp280",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "title": "GY-BMP280-3.3 pressure module",
   "summary": "BMP280 pressure and temperature breakout for 3.3 V, with I2C pull-ups and a 6-pin header on 2.54 mm but no regulator or level shifter. It answers at I2C address 0x76.",
   "tags": ["bmp280", "gy-bmp280", "temperature", "thermometer", "pressure", "barometer", "altimeter", "sensor", "i2c", "breakout"],
@@ -71,13 +73,13 @@
   ],
   "layout": {
     "j": { "at": [0, -4.48, 0] },
-    "u": { "at": [0, 2.3, 4.14], "rotate": [0, 0, 180] },
-    "c_vdd": { "at": [0, 4.6, 4.14] },
-    "c_io": { "at": [-3.8, -1.1, 4.14], "rotate": [0, 0, 90] },
-    "r_scl": { "at": [-1.9, -1.1, 4.14], "rotate": [0, 0, 90] },
-    "r_sda": { "at": [0, -1.1, 4.14], "rotate": [0, 0, 90] },
-    "r_csb": { "at": [1.9, -1.1, 4.14], "rotate": [0, 0, 90] },
-    "r_sdo": { "at": [3.8, -1.1, 4.14], "rotate": [0, 0, 90] }
+    "u": { "at": [-0.1, 1.95, 4.14], "rotate": [0, 0, 180] },
+    "c_vdd": { "at": [-0.2, 4.55, 4.14] },
+    "c_io": { "at": [-3.8, -1.75, 4.14], "rotate": [0, 0, 90] },
+    "r_scl": { "at": [-2.0, -1.75, 4.14], "rotate": [0, 0, 90] },
+    "r_sda": { "at": [-0.2, -1.75, 4.14], "rotate": [0, 0, 90] },
+    "r_csb": { "at": [1.7, -1.75, 4.14], "rotate": [0, 0, 90] },
+    "r_sdo": { "at": [3.5, -1.75, 4.14], "rotate": [0, 0, 90] }
   },
   "pins": {
     "VCC": "j.1",

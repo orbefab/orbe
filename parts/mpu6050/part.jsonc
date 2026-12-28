@@ -5,7 +5,7 @@
 {
   "format": 8,
   "part": "mpu6050",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "MPU-6050 six-axis accelerometer and gyroscope",
   "summary": "InvenSense MPU-6050 accelerometer, gyroscope and thermometer in a 4 x 4 mm QFN-24. It powers up asleep. It talks I2C: AD0 low is 0x68, AD0 high is 0x69.",
   "tags": ["mpu6050", "mpu-6050", "imu", "accelerometer", "gyroscope", "gyro", "motion", "tilt", "temperature", "sensor", "i2c", "qfn"],

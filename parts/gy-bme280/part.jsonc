@@ -7,11 +7,11 @@
 // and names no capacitors, so the values here are the schematic's. The board has no regulator
 // and no level shifter. The header order, VCC, GND, SCL, SDA, CSB, SDO, is the silkscreen in
 // both sources. The 15.5 x 11.5 mm outline is the ProtoSupplies listing's. Hole and part
-// positions are this model's own: no source dimensions them.
+// positions follow photos of the board, which no source dimensions.
 {
   "format": 13,
   "part": "gy-bme280",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "GY-BME280-3.3 humidity, pressure and temperature module",
   "summary": "BME280 humidity, pressure and temperature breakout for 3.3 V, with I2C pull-ups and a 6-pin header but no regulator or level shifter. It answers at I2C address 0x76.",
   "tags": ["bme280", "gy-bme280", "humidity", "hygrometer", "temperature", "thermometer", "pressure", "barometer", "altimeter", "weather", "sensor", "i2c", "breakout", "module"],
@@ -69,13 +69,13 @@
   ],
   "layout": {
     "j": { "at": [0, -4.48, 0] },
-    "u": { "at": [0, 2.3, 4.14], "rotate": [0, 0, 180] },
-    "c1": { "at": [0, 4.6, 4.14] },
-    "c2": { "at": [-3.8, -1.1, 4.14], "rotate": [0, 0, 90] },
-    "r_scl": { "at": [-1.9, -1.1, 4.14], "rotate": [0, 0, 90] },
-    "r_sda": { "at": [0, -1.1, 4.14], "rotate": [0, 0, 90] },
-    "r_csb": { "at": [1.9, -1.1, 4.14], "rotate": [0, 0, 90] },
-    "r_sdo": { "at": [3.8, -1.1, 4.14], "rotate": [0, 0, 90] }
+    "u": { "at": [-0.1, 1.95, 4.14], "rotate": [0, 0, 180] },
+    "c1": { "at": [-0.2, 4.55, 4.14] },
+    "c2": { "at": [-3.8, -1.75, 4.14], "rotate": [0, 0, 90] },
+    "r_scl": { "at": [-2.0, -1.75, 4.14], "rotate": [0, 0, 90] },
+    "r_sda": { "at": [-0.2, -1.75, 4.14], "rotate": [0, 0, 90] },
+    "r_csb": { "at": [1.7, -1.75, 4.14], "rotate": [0, 0, 90] },
+    "r_sdo": { "at": [3.5, -1.75, 4.14], "rotate": [0, 0, 90] }
   },
   "pins": {
     "VCC": "j.1",

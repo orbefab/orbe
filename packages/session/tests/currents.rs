@@ -613,10 +613,10 @@ fn a_wire_in_a_loop_and_a_bus_that_passes_whole_bytes_have_no_number() {
     near(shown.mean("@v1.sleeve", "@v1"), 2e-3);
     near(shown.mean("@v1.center", "@bb.c1"), 2e-3);
 
-    // SCL and SDA, then DIN, CLK and CS.
+    // SCL and SDA, then DIN, CS and the two jumpers that take CLK past the Nano.
     for (block, sent, lines) in [
         ("nano-oled", "step 300ms", 2),
-        ("nano-lcd-st7789", "step 700ms", 3),
+        ("nano-lcd-st7789", "step 700ms", 4),
     ] {
         let mut shown = Shown::block(block);
         shown.run(sent);

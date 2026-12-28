@@ -2,13 +2,13 @@
   "part": "mpu6050",
   "source": {
     "script": "model.py",
-    "sha256": "a2aba1d7d07a578732e1df3f1c375420f4037e590bf20a47aa696845a88b8775",
-    "bytes": 1258
+    "sha256": "75b70fdd573a1ab0f2fab1ee55ba8db81c882c9fb35b4508a89c7cae13d4b7b8",
+    "bytes": 1592
   },
   "files": {
     "mpu6050.glb": {
-      "sha256": "91cbd8c1f488251dd6057988562a01230e0f22c860fbf34d9ae88a144ff73bd6",
-      "bytes": 19108
+      "sha256": "f7ef8dca92cb476cfd920ddfc61ccf2457f62abf1109c52a36d24c3982a278e6",
+      "bytes": 30024
     },
     "mpu6050.anchors.json": {
       "sha256": "79f14cca63f4ea44f8aa7827f1adaaf05192f3fe5835d442f076109ab590822d",
@@ -20,7 +20,7 @@
     "max": [2, 2, 0.94]
   },
   "kept_nodes": [],
-  "draw_calls": 3,
+  "draw_calls": 4,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -37,8 +37,8 @@
       "nodes": []
     },
     "merge": {
-      "primitives_in": 26,
-      "primitives_out": 3
+      "primitives_in": 27,
+      "primitives_out": 4
     }
   }
 }

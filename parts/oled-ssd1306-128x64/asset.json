@@ -2,21 +2,21 @@
   "part": "oled-ssd1306-128x64",
   "source": {
     "script": "model.py",
-    "sha256": "e170c05e58996be9823110811ba638dbaff13314eebb017a4be8d6b56a305f62",
-    "bytes": 1599
+    "sha256": "e7018563ddf3f26cda1cf68ed75ea3c16ca7642f51fa5e4d50a7c686de28dffb",
+    "bytes": 2644
   },
   "files": {
     "oled-ssd1306-128x64.glb": {
-      "sha256": "3d01bf107da82af9daad15dc7db094ec315fde6757a744f1afeb245526aa67a7",
-      "bytes": 22212
+      "sha256": "ca2a28c1cc5e4489d29cb4b85352e9eb378249eaeed7385a8c70d5418a331651",
+      "bytes": 141548
     }
   },
   "box": {
-    "min": [-13.65, -13.9, 2.54],
-    "max": [13.65, 13.9, 4.14]
+    "min": [-13.65, -13.9, 1.71],
+    "max": [13.65, 13.9, 4.59]
   },
   "kept_nodes": [],
-  "draw_calls": 1,
+  "draw_calls": 10,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "extra-1-lead-1",
+      "z_mm": 1.71
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 1,
-      "primitives_out": 1
+      "primitives_in": 32,
+      "primitives_out": 10
     },
     "composition": {
       "children": 11,
       "lowest_node": "u1/(unnamed)",
       "z_mm": 1.495,
-      "draw_calls": 32
+      "draw_calls": 41
     }
   }
 }

@@ -3,8 +3,9 @@
 // D5 is j8, D4 is j9, D3 is j10, D2 is j11). Rows (header pins 1..4) use PORTB
 // (D11..D8) and columns (header pins 5..8) use PORTD (D5..D2) so reading PINB never
 // samples the hi-Z column pins.
-// The keypad sits directly above the Nano's digital edge with its 8-pin header facing
-// the breadboard so all eight jumpers run straight and parallel with no crossings.
+// The keypad sits above the Nano's digital edge with its 8-pin header facing the breadboard,
+// far enough that each jumper can be followed from its hole to its pin. No two cross, and each
+// one's end is a row apart from its neighbour's.
 {
   "format": 4,
   "parts": {
@@ -17,17 +18,17 @@
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
     "usb": { "mate": "nano.usb" },
-    "pad": { "at": [-23, 98, 0] },
+    "pad": { "at": [-23, 118, 0] },
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
     ["bb.j2", "pad.R1", { "color": "#d12b2b" }], // D11 -> R1 (pin 1)
-    ["bb.j3", "pad.R2", { "color": "#e07b24" }], // D10 -> R2 (pin 2)
+    ["bb.i3", "pad.R2", { "color": "#e07b24" }], // D10 -> R2 (pin 2)
     ["bb.j4", "pad.R3", { "color": "#eab308" }], // D9  -> R3 (pin 3)
-    ["bb.j5", "pad.R4", { "color": "#2e8b57" }], // D8  -> R4 (pin 4)
+    ["bb.i5", "pad.R4", { "color": "#2e8b57" }], // D8  -> R4 (pin 4)
     ["bb.j8", "pad.C1", { "color": "#2563eb" }], // D5  -> C1 (pin 5)
-    ["bb.j9", "pad.C2", { "color": "#7c3aed" }], // D4  -> C2 (pin 6)
+    ["bb.i9", "pad.C2", { "color": "#7c3aed" }], // D4  -> C2 (pin 6)
     ["bb.j10", "pad.C3", { "color": "#6b7280" }], // D3  -> C3 (pin 7)
-    ["bb.j11", "pad.C4", { "color": "#f4f4f4" }], // D2  -> C4 (pin 8)
+    ["bb.i11", "pad.C4", { "color": "#f4f4f4" }], // D2  -> C4 (pin 8)
   ],
 }
