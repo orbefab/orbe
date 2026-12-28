@@ -49,7 +49,7 @@
 # with a floor there and none in FLOORS lost it. --shard times every <m>th Block from the <n>th,
 # so <m> machines share the Blocks, and each measures its own ruler.
 #
-# --floors prints a floors file from tables of runs on two days or more, such as the block timing
+# --floors prints a floors file from the tables of three runs or more, such as the block timing
 # workflow's. It takes the median of each Block's runs in each table and scales it to the lowest
 # ruler score among the tables, which its ruler line holds. A Block's floor is the lowest of those
 # scaled medians, or SPREAD of the highest when that is more. So a speed 40% lower fails on every

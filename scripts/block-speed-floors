@@ -9,7 +9,7 @@
 # lowest of the tables' scaled medians, or 0.9 of the highest when that is more. A card speed is
 # the median of the slowest runner's table, a speed that runner measured. Both have four
 # significant digits.
-# Set the floors again from the `block timing` workflow's runs on main on two days or more,
+# Set the floors again from the `block timing` workflow's runs on main, three or more,
 # `gh workflow run block-timing.yml -R orbefab/orbe --ref main`, and best on each runner CPU seen.
 # A new Block gets its floor that way after it merges. Until then CI passes it as `no floor`, and
 # scripts/release-checks.sh refuses a release.
