@@ -1109,7 +1109,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pa
         <Overlay
           bar={
             <Bar full={starting && phone}>
-              {starting ? <Starting /> : null}
+              {/* Not before the board is drawn: a sign turning under the page's picture still costs every frame. */}
+              {starting && built !== null ? <Starting /> : null}
               <MoreMenu live={false} size={size} touch={touch} view={view} />
             </Bar>
           }
