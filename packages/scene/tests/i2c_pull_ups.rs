@@ -444,6 +444,20 @@ fn a_large_capacitor_beside_two_modules_keeps_the_bus_on_its_edges() {
     }
 }
 
+/// A timer starts conversions of the 1.1 V reference against the 5 V supply at any moment of a
+/// transfer. Each low takes about 1 mV from that supply, which at 4.771 V turns some codes over, so
+/// the bus moves its pads while the chip may measure.
+#[test]
+fn an_analog_reading_inside_a_transfer_is_the_one_the_edges_give() {
+    let module = (r#""m": { "type": "gy-521" }"#, r#"["b.5V", "m.VCC"]"#);
+    let (mut json, blobs) = module_json("nano", module.0, module.1, "i2c_while_analog");
+    json["analysis"]["transient"]["stop_ps"] = 85_000_000_000u64.into();
+    let mut parts = json["parts"].as_array_mut().unwrap().iter_mut();
+    let host = parts.find(|part| part["name"] == "usb__host").unwrap();
+    host["voltage"]["value"] = 4.771.into();
+    told_as_on_edges(json, &blobs);
+}
+
 /// Capacitors and resistors on a rail or a pin may stand beside the module, up to what the rail's
 /// regulator gives.
 #[test]

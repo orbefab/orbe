@@ -1179,6 +1179,10 @@ impl Bus {
         // (comparator → Timer1 capture, then `ICF1` → ADC) is fired by
         // `advance_to` after `note_schedule` sees the new event.
         self.latch_samples(at);
+        let measures = self.adc().is_some_and(|adc| adc.measures());
+        if let Some(records) = self.twi_mut().and_then(|twi| twi.records_mut()) {
+            records.measures = measures;
+        }
         if self.host_side.master.due(at) {
             self.fire_host_spi(at);
         }

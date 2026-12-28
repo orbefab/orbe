@@ -297,6 +297,8 @@ pub(crate) struct Records {
     pub(crate) marks_start: bool,
     /// Whether the lines' pull-ups have a supply.
     pub(crate) fed: bool,
+    /// Whether the ADC measures against the rail the lows move.
+    pub(crate) measures: bool,
     /// Oscillator cycles around each move of a switch that may change a supply.
     pub(crate) moves: Arc<[Range<u64>]>,
 }
@@ -326,13 +328,15 @@ impl Records {
             let_go: 0,
             marks_start: false,
             fed: true,
+            measures: false,
             moves: Arc::default(),
         }
     }
 
-    /// Whether the lows count at oscillator cycle `at`, with a supply that is off or changes.
+    /// Whether the lows count at oscillator cycle `at`, with a supply that is off or changes, or a
+    /// reading of the ADC under way.
     fn away(&self, at: u64) -> bool {
-        !self.fed || self.moves.iter().any(|moves| moves.contains(&at))
+        !self.fed || self.measures || self.moves.iter().any(|moves| moves.contains(&at))
     }
 
     /// The arming and the records that ended, which an in-run reset keeps.
