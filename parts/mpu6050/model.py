@@ -26,7 +26,12 @@ QFN_TERMINAL = (0.25, 0.35)  # b, L, nominal
 
 
 def _parts():
-    return ic.qfn(24, QFN_SIZE, QFN_HEIGHT, QFN_PITCH, QFN_TERMINAL)
+    children, anchors = ic.qfn(24, QFN_SIZE, QFN_HEIGHT, QFN_PITCH, QFN_TERMINAL)
+    # The first two lines of the mark on the chip, from a photo of the GY-521. The lot and date
+    # lines under them change from chip to chip and are left off.
+    words = ("INVENSENSE", "MPU-6050")
+    children.append(ic.label(words, 0, -0.2, QFN_HEIGHT, QFN_SIZE * 0.86, QFN_SIZE * 0.4))
+    return children, anchors
 
 
 def mpu6050_shape():
