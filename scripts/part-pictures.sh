@@ -10,8 +10,9 @@ usage: scripts/part-pictures.sh <id>...
 
 Write .scratch/part-pictures/<id>.png for each part: main's model on top and this checkout's
 below it. Each shows the viewer's usual view, a close-up of its middle and the view on a phone
-416 px wide, and under them the part from above. A part much longer from front to back than it
-is wide shows its far half on the left and its near half on the right.
+416 px wide, under them the part from above, and under that its underside, turned over left to
+right. A part much longer from front to back than it is wide shows its far half on the left and
+its near half on the right.
 
 main is origin/main as this checkout last fetched it. A part it does not have shows only the new
 model. Build a changed part with scripts/model.sh <id> first.
