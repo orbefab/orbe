@@ -2,21 +2,21 @@
   "part": "lcd-st7789-240x240",
   "source": {
     "script": "model.py",
-    "sha256": "856e59bfddb7a08d054b3b9311e30b56c51f3f965466e43962a865ad4d54607b",
-    "bytes": 1612
+    "sha256": "18ab3d95f532a6e0ef2089c5da9f3e2be9539cf275dace9f325008746d8a2c16",
+    "bytes": 5088
   },
   "files": {
     "lcd-st7789-240x240.glb": {
-      "sha256": "0c2fc6e8a48570cfb1830611efbde82635b1d0051351a3d29111f11e8cddcdb9",
-      "bytes": 22208
+      "sha256": "3d4238d6bf0374c3f32bd89852bb05d81ae2d5a565fba6b4565b8ed93c413ba5",
+      "bytes": 132856
     }
   },
   "box": {
-    "min": [-15.5, -22.500001, 2.54],
-    "max": [15.5, 22.500001, 4.14]
+    "min": [-15.5, -22.500001, 2.39],
+    "max": [15.5, 22.500001, 4.59]
   },
   "kept_nodes": [],
-  "draw_calls": 1,
+  "draw_calls": 7,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "flex-fold",
+      "z_mm": 2.39
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 1,
-      "primitives_out": 1
+      "primitives_in": 9,
+      "primitives_out": 7
     },
     "composition": {
       "children": 9,
       "lowest_node": "u2/(unnamed)",
       "z_mm": 1.495,
-      "draw_calls": 38
+      "draw_calls": 44
     }
   }
 }
