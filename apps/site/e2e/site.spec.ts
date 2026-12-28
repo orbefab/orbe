@@ -674,12 +674,17 @@ test("a Block's picture covers it while it loads, and a file that never comes en
 
 /** Holds the simulator back until the function it gives is called, with whether it comes at all. The
  * page's limit on a load that brings nothing is ten times as long, since a drawing with no graphics
- * card is slow. */
-async function holdSimulator(context: BrowserContext): Promise<(comes: boolean) => void> {
-  await context.addInitScript(() => {
+ * card is slow. `card` is what the page finds when it asks for a graphics card, before it draws. */
+async function holdSimulator(context: BrowserContext, card = true): Promise<(comes: boolean) => void> {
+  await context.addInitScript((card) => {
+    const read = WebGL2RenderingContext.prototype.getParameter;
+    WebGL2RenderingContext.prototype.getParameter = function (this: WebGL2RenderingContext, name: number) {
+      const asks = name === 0x9246 && !(this.canvas as HTMLCanvasElement).isConnected;
+      return asks ? (card ? "A graphics card" : "SwiftShader") : read.call(this, name);
+    };
     const plain = window.setTimeout.bind(window);
     window.setTimeout = ((run: () => void, ms?: number) => plain(run, ms === 30_000 ? 300_000 : ms)) as typeof window.setTimeout;
-  });
+  }, card);
   let answer: (comes: boolean) => void = () => {};
   const held = new Promise<boolean>((done) => (answer = done));
   await context.route("**/orbe-wasm/orbe_wasm_bg.wasm", async (route) => ((await held) ? route.continue() : route.abort()));
@@ -779,15 +784,16 @@ test("a board whose simulator never comes gives its place back to the picture", 
   await context.close();
 });
 
-test("a Block whose stored scene is missing or broken keeps its picture until it runs", async ({ browser, host }) => {
+test("a Block keeps its picture until it runs with no graphics card, and when its stored scene is missing or broken", async ({ browser, host }) => {
   const changes: Record<string, (scene: string) => string | null> = {
+    "no card": (scene) => scene,
     missing: () => null,
     "nothing built": (scene) => JSON.stringify({ ...JSON.parse(scene), built: undefined }),
     "no wires": (scene) => JSON.stringify({ ...JSON.parse(scene), built: { ...JSON.parse(scene).built, wires: null } }),
   };
   for (const [what, change] of Object.entries(changes)) {
     const context = await browser.newContext({ viewport: { width: 416, height: 572 } });
-    const answer = await holdSimulator(context);
+    const answer = await holdSimulator(context, what !== "no card");
     await context.route("**/assets/nano-button-led-*.txt", async (route) => {
       const response = await route.fetch();
       const files = new Map([...readPack(new Uint8Array(await response.body()))].map(([path, bytes]) => [path, Buffer.from(bytes)]));

@@ -1,5 +1,11 @@
 import { cn } from "@orbe/brand/classes";
+import { drawnByCard } from "@orbe/viewer/card";
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+let card = false;
+
+/** Whether a graphics card draws the page, as `hasWebgl` last found. */
+export const hasCard = () => card;
 
 /** True when this browser can create a WebGL 2 context. The current three.js needs WebGL 2, so a
  * WebGL 1 context is a blank view, not a scene that is still loading. */
@@ -8,6 +14,7 @@ export function hasWebgl(): boolean {
     const canvas = document.createElement("canvas");
     const gl = canvas.getContext("webgl2");
     if (gl === null) return false;
+    card = drawnByCard(gl);
     gl.getExtension("WEBGL_lose_context")?.loseContext();
     return true;
   } catch {

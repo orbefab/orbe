@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { at } from "../paths";
 import { readPack, SCENE } from "../pack";
 import { Guard } from "./guard";
+import { hasCard } from "./stage";
 import { useUnseen } from "./use-hidden";
 
 /** The canvas's live state, for the site's own browser checks, as the viewer page does. */
@@ -91,7 +92,8 @@ export function BlockView({
       () => new Worker(new URL("worker.js", base), { type: "module" }),
       async () => {
         const block = await loadBlock(new URL("index.json", from), id, get);
-        const scene = (await packed)?.get(SCENE);
+        // Without a graphics card a drawing holds the page up for seconds, so it waits for the simulator.
+        const scene = hasCard() ? (await packed)?.get(SCENE) : undefined;
         return { ...block, scene: scene === undefined ? undefined : new TextDecoder().decode(scene) };
       },
       arrived
