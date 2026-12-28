@@ -158,6 +158,46 @@ impl Beside {
         self.resistor("b__5V", "GND", ohms);
     }
 
+    /// A weak supply on `VIN`, and loads that only the sketch or the user turns on together: between
+    /// high and low pins, or from two high pins and from a button to ground.
+    fn loads(&mut self, random: &mut Random) {
+        self.source("b__VIN", "GND", 9.8, 12.0);
+        let button = random.below(2) == 0;
+        let ends = if button {
+            ["GND", "GND"]
+        } else {
+            ["b__D6", "b__D7"]
+        };
+        for (pin, end) in ["b__D3", "b__D4"].into_iter().zip(ends) {
+            let ohms = random.value(120.0, 250.0);
+            self.resistor(pin, end, ohms);
+        }
+        if button {
+            let ohms = random.value(100.0, 200.0);
+            self.resistor("b__5V", "load", ohms);
+            self.press("load", self.from + 500_000_000);
+        }
+    }
+
+    /// A button from `net` to ground, pressed at `at`.
+    fn press(&mut self, net: &str, at: u64) {
+        let rest = json!({ "on_resistance": value(0.1, "ohm"), "off_resistance": value(1e9, "ohm"),
+            "initial": "open", "bounce": null, "events": [{ "t_ps": at, "state": "closed" }] });
+        self.add("switch", json!({ "a": net, "b": "GND" }), rest);
+    }
+
+    /// A divider on `A0` within a sixth of a count of where its reading turns, some of the times
+    /// with a capacitor.
+    fn divider(&mut self, random: &mut Random) {
+        let down = random.value(3e3, 3e4);
+        let count = 400.0 + random.below(300) as f64 + (random.share() - 0.5) / 3.0;
+        self.resistor("b__5V", "b__A0", down * (1024.0 / count - 1.0));
+        self.resistor("b__A0", "GND", down);
+        if random.below(2) == 0 {
+            self.capacitor("b__A0", random.one_of(&[1e-7, 1e-6, 1e-5]));
+        }
+    }
+
     /// The reset button, pressed while the sketch runs and let go some of the times.
     fn reset(&mut self, random: &mut Random, lasts: u64) {
         let at = self.from + (random.share() * 0.9 * lasts as f64) as u64;
@@ -623,5 +663,79 @@ fn a_regulator_near_its_power_a_reset_and_an_analog_reading_tell_the_same_as_on_
             beside.parts.retain(|part| part["kind"] != "capacitor");
         }
         base.differs(seed, base.with(beside, event == 0))
+    }));
+}
+
+/// Rates the input of the Nano's regulator at a voltage it passes both ways on the edges between 1
+/// and 3 ms after `from`, `share` of the way up.
+fn rate_the_input(json: &mut Value, blobs: &orbe_engine::blob::Blobs, from: u64, share: f64) {
+    let mut edges = json.clone();
+    keep_on_edges(&mut edges, ["b__A4", "b__A5"]);
+    let netlist = parse_with(edges.to_string().as_bytes(), blobs).unwrap();
+    let mut session = orbe_engine::Session::open(netlist).unwrap();
+    let [mut least, mut most] = [f64::INFINITY, 0.0];
+    for at in (from + 1_000_000_000..from + 3_000_000_000).step_by(50_000_000) {
+        session.advance_to(orbe_model::Time::from_ps(at));
+        let probe = session.probe().unwrap();
+        let input = probe
+            .refs()
+            .iter()
+            .position(|of| of.to_string() == "#net.b__VIN");
+        let volts = probe.values()[input.unwrap()].get();
+        (least, most) = (least.min(volts), most.max(volts));
+    }
+    let mut parts = json["parts"].as_array_mut().unwrap().iter_mut();
+    let regulator = parts.find(|part| part["name"] == "b__regulator").unwrap();
+    regulator["ratings"]["input_voltage"] = value(least + share * (most - least), "V");
+}
+
+/// Puts a switch `k` between the ground of module `m` and the board's.
+fn switch_the_ground(json: &mut Value, random: &mut Random, from: u64) {
+    let parts = json["parts"].as_array_mut().unwrap();
+    let own = |part: &&mut Value| part["name"].as_str().unwrap().starts_with("m__");
+    for part in parts.iter_mut().filter(own) {
+        for net in part["pins"].as_object_mut().unwrap().values_mut() {
+            if net == "GND" {
+                *net = "m_ground".into();
+            }
+        }
+    }
+    let at = from + random.below(2_000_000) as u64 * 1000;
+    let back = at + random.below(1_500_000) as u64 * 1000 + 1000;
+    parts.push(json!({ "name": "k", "kind": "switch", "pins": { "a": "m_ground", "b": "GND" },
+        "on_resistance": value(0.1, "ohm"), "off_resistance": value(1e9, "ohm"), "initial": "closed",
+        "bounce": null, "events": [{ "t_ps": at, "state": "open" }, { "t_ps": back, "state": "closed" }] }));
+    json["nets"].as_array_mut().unwrap().push("m_ground".into());
+}
+
+/// Two modules on a Nano whose sketch holds two pins high and two low, with what only one state of
+/// the pins and the buttons brings to a limit: the regulator's input, the edge of an analog reading,
+/// or a module with no ground. Before the build solved every such state, 6 of the 24 from 0 differed.
+#[test]
+fn a_limit_that_one_state_of_the_pins_or_a_button_reaches_tells_the_same_as_on_the_edges() {
+    let displays = pairs("i2c_with_pins", 4_000_000_000);
+    let bases = [&displays[0], &displays[4], &displays[12]];
+    let seeds: Vec<u64> = (0..count(24)).collect();
+    assert_same(in_parallel(&seeds, |&seed| {
+        let mut random = Random(seed);
+        let base = random.one_of(&bases);
+        let mut beside = Beside {
+            parts: Vec::new(),
+            from: base.from,
+        };
+        let limit = random.below(10);
+        match limit {
+            0..=4 => beside.loads(&mut random),
+            5..=8 => beside.divider(&mut random),
+            _ => {}
+        }
+        let mut json = base.with(beside, limit < 5);
+        if limit < 3 {
+            rate_the_input(&mut json, &base.blobs, base.from, random.share());
+        }
+        if limit == 9 {
+            switch_the_ground(&mut json, &mut random, base.from);
+        }
+        base.differs(seed, json)
     }));
 }

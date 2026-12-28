@@ -12,7 +12,7 @@
 //! as they are while the bus runs. [`farads`] lists those, each with all its fields. A new kind or
 //! field compiles only once it is there.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use orbe_model::Drive;
 
@@ -272,12 +272,16 @@ type Drawn = ([NetId; 2], [[f64; 2]; 2]);
 /// The most states of one [`Group`] the build solves.
 const MOST_STATES: usize = 64;
 
-/// A stage of a pin, a pull-up, a contact or an empty capacitor.
+/// What one part or pin of a group does: a stage of a pin, a pull-up, a contact or an empty
+/// capacitor, or nothing.
 #[derive(Clone, Copy)]
 struct Put {
     extra: Extra,
-    /// For a stage of one of the master's pins, its output, and whether a source is on its net.
-    pin: Option<(usize, bool)>,
+    /// The output of the master's pin whose stage it is.
+    pin: Option<usize>,
+    /// The net it drives high, or the one it takes to ground.
+    high: Option<NetId>,
+    shorted: Option<NetId>,
 }
 
 /// Nets that meet off the rails, with the parts on them other than chips, and each state the
@@ -285,12 +289,6 @@ struct Put {
 struct Group {
     parts: BTreeSet<PartId>,
     states: Vec<Vec<Put>>,
-}
-
-impl Group {
-    fn state(&self, round: usize) -> &[Put] {
-        &self.states[round % self.states.len()]
-    }
 }
 
 /// What a solve tells: each warning with what it is about, and each level a chip reads.
@@ -313,10 +311,12 @@ struct Extremes {
     lines: [NetId; 2],
     /// The pins on each line, and the watches that read it.
     own: [(BTreeSet<Ref>, Vec<usize>); 2],
+    rated: Option<PinRatings>,
     drawn: Vec<Drawn>,
+    rails: Vec<NetId>,
     groups: Vec<Group>,
-    /// Ampere the groups draw from each rail in each round.
-    taken: Vec<BTreeMap<NetId, f64>>,
+    /// Ampere the groups draw from each of `rails`, by round.
+    taken: Vec<Vec<f64>>,
 }
 
 impl Extremes {
@@ -363,19 +363,34 @@ impl Extremes {
             (pins.collect(), reads)
         });
         let slot = (circuit.actives.iter()).position(|chip| chip.part == Some(master))?;
-        let rails = rails(&circuit);
+        let mut rails: BTreeSet<NetId> = drawn.iter().flat_map(|&(nets, _)| nets).collect();
+        for (_, part) in netlist.parts() {
+            match &part.model {
+                Model::LinearRegulator(reg) => rails.extend(reg.pins),
+                Model::VoltageSource(source) if source.voltage.as_serial().is_none() => {
+                    rails.extend(source.pins);
+                }
+                _ => {}
+            }
+        }
+        rails.remove(&NetId::GROUND);
+        let Model::Chip(chip) = &netlist.part(master).model else {
+            return None;
+        };
         let mut extremes = Extremes {
             columns,
             ratings,
             master: slot,
             lines,
             own,
+            rated: crate::chip::pin_ratings(chip),
             drawn,
             groups: groups(&circuit, slot, lines, &rails, measures)?,
+            rails: rails.into_iter().collect(),
             taken: Vec::new(),
             circuit,
         };
-        extremes.measure(&rails)?;
+        extremes.measure()?;
         Some(extremes)
     }
 
@@ -384,84 +399,68 @@ impl Extremes {
         states.max().unwrap_or(1)
     }
 
-    /// Finds what the groups draw from `rails` in each round, and adds the ends of it to what is
-    /// drawn from them.
-    fn measure(&mut self, rails: &BTreeSet<NetId>) -> Option<()> {
-        // By group, the least and the most from each rail, and the most its pins pass.
-        let mut ends = vec![(BTreeMap::<NetId, [f64; 2]>::new(), 0.0f64); self.groups.len()];
+    /// What the parts and pins of each group do in round `round`.
+    fn states(&self, round: usize) -> impl Iterator<Item = &[Put]> {
+        (self.groups.iter()).map(move |group| &group.states[round % group.states.len()][..])
+    }
+
+    /// Finds what the groups draw from each rail in each round, and adds the ends of it to
+    /// [`Self::drawn`].
+    fn measure(&mut self) -> Option<()> {
+        let circuit = &self.circuit;
+        let rows: Vec<Node> = self.rails.iter().map(|&net| Node::from(net)).collect();
+        // By group, the least and the most from each rail, and then what its pins pass.
+        let none = [f64::INFINITY, f64::NEG_INFINITY];
+        let mut ends = vec![vec![none; rows.len() + 1]; self.groups.len()];
+        let mut system = System::new(&circuit.layout);
         for round in 0..self.rounds() {
             let extras = self.extras(round, false, [false; 2], 0);
             let base = Conditions {
                 extras: &extras,
                 ..Conditions::NOMINAL
             };
-            let settled = Walk::new(&self.circuit).settle(&self.circuit, base)?;
-            let mut taken = BTreeMap::new();
-            for (group, (ends, passed)) in self.groups.iter().zip(&mut ends) {
-                let state = group.state(round);
-                let by_net = self.drawn_by(group, state, &base, &settled.iterate);
-                for &net in rails {
-                    let Node::Row(row) = Node::from(net) else {
-                        continue;
-                    };
-                    let amps = by_net[row];
-                    *taken.entry(net).or_insert(0.0) += amps;
-                    let [least, most] = ends.entry(net).or_insert([amps; 2]);
-                    (*least, *most) = (least.min(amps), most.max(amps));
+            let now = settle(circuit, &mut walk(circuit), base)?.iterate;
+            let mut taken = vec![0.0; rows.len() + 1];
+            for (k, state) in self.states(round).enumerate() {
+                for &id in &self.groups[k].parts {
+                    let mut stamp = Stamp::new(&mut system, &circuit.layout, id, &now, &base);
+                    element::Device::stamp(&circuit.netlist.part(id).model, &mut stamp);
                 }
-                let pins = state.iter().filter(|put| put.pin.is_some());
-                let amps = pins.map(|put| put.extra.current(&settled.iterate.solution).abs());
-                *passed = passed.max(amps.sum());
+                let mut passed = 0.0;
+                for put in state {
+                    let on = put.extra;
+                    system.conductance(on.a, on.b, on.siemens);
+                    system.current(on.a, on.b, on.amps);
+                    passed += put.pin.map_or(0.0, |_| on.current(&now.solution).abs());
+                }
+                let mut by_row = vec![0.0; circuit.layout.size()];
+                system.take_terms(&now.solution, &mut by_row);
+                let from = rows.iter().map(|&node| match node {
+                    Node::Row(row) => by_row[row],
+                    Node::Ground => 0.0,
+                });
+                let amps = from.chain([passed]).zip(&mut taken).zip(&mut ends[k]);
+                amps.for_each(|((amps, sum), ends)| {
+                    *sum += amps;
+                    *ends = [ends[0].min(amps), ends[1].max(amps)];
+                });
             }
             self.taken.push(taken);
         }
-        let most = self.pin_ratings().and_then(|rated| rated.supply_current);
-        let passed: f64 = ends.iter().map(|(_, passed)| passed).sum();
-        if most.is_some_and(|most| passed > most.si.get()) {
-            return None;
-        }
-        for &net in rails {
-            let ends = ends.iter().filter_map(|(ends, _)| ends.get(&net));
-            let [least, most] = ends.fold([0.0; 2], |[a, b], [c, d]| [a + c, b + d]);
+        let sum = |k: usize, end: usize| ends.iter().map(|ends| ends[k][end]).sum::<f64>();
+        for (k, &net) in self.rails.iter().enumerate() {
             // Read with the rails at their highest, where a group draws the most.
-            if most - least > 1e-9 {
-                let ends = [[0.0, least], [0.0, most]];
-                draw(&mut self.drawn, [net, NetId::GROUND], ends);
+            let more = [[0.0, sum(k, 0)], [0.0, sum(k, 1)]];
+            if more[1][1] - more[0][1] > 1e-9 {
+                draw(&mut self.drawn, [net, NetId::GROUND], more);
             } else {
-                // Every state draws the same there, as the circuit does by itself.
-                self.taken.iter_mut().for_each(|taken| {
-                    taken.remove(&net);
-                });
+                // The circuit draws the same by itself.
+                self.taken.iter_mut().for_each(|taken| taken[k] = 0.0);
             }
         }
-        Some(())
-    }
-
-    /// Ampere that `group` in `state` takes from each net in the solve `iterate`, by row.
-    fn drawn_by(
-        &self,
-        group: &Group,
-        state: &[Put],
-        base: &Conditions<'_>,
-        iterate: &Iterate,
-    ) -> Vec<f64> {
-        let layout = &self.circuit.layout;
-        let mut system = System::new(layout);
-        for &id in &group.parts {
-            let mut stamp = Stamp::new(&mut system, layout, id, iterate, base);
-            element::Device::stamp(&self.circuit.netlist.part(id).model, &mut stamp);
-        }
-        let mut by_net = vec![0.0; layout.size()];
-        system.take_terms(&iterate.solution, &mut by_net);
-        for put in state {
-            let amps = put.extra.current(&iterate.solution);
-            for (net, amps) in [(put.extra.a, amps), (put.extra.b, -amps)] {
-                if let Node::Row(row) = Node::from(net) {
-                    by_net[row] += amps;
-                }
-            }
-        }
-        by_net
+        let rated = self.rated.as_ref();
+        let limit = rated.and_then(|rated| Some(rated.supply_current.as_ref()?.si.get()));
+        (limit.is_none_or(|limit| sum(rows.len(), 1) <= limit)).then_some(())
     }
 
     fn tell_the_same(&self) -> bool {
@@ -476,7 +475,7 @@ impl Extremes {
     /// the bus as `pull_ups` says. `None` when a solve fails.
     fn same_in(&self, round: usize, pull_ups: bool) -> Option<bool> {
         let circuit = &self.circuit;
-        let mut walk = Walk::new(circuit);
+        let mut walk = walk(circuit);
         let mut first: Option<Told> = None;
         // The most each regulator has at its input, drops and gives.
         let mut regulated = vec![[0.0f64; 3]; circuit.netlist.parts().count()];
@@ -487,7 +486,7 @@ impl Extremes {
                 extras: &extras,
                 ..Conditions::NOMINAL
             };
-            let settled = walk.settle(circuit, base)?;
+            let settled = settle(circuit, &mut walk, base)?;
             if first.is_some() && !settled.switched.is_empty() {
                 return Some(false);
             }
@@ -495,7 +494,7 @@ impl Extremes {
             let at = base.at;
             let row = observe::observe(circuit, &self.columns, x, at, Side::Before).ok()?;
             let mut ratings = self.ratings.clone();
-            ratings.sample(at, &row, &walk.cores, &settled.chips);
+            ratings.sample(at, &row, &walk.3, &settled.chips);
             let findings = ratings.findings();
             let warned: BTreeSet<_> = (findings.iter())
                 .flat_map(|found| found.refs().into_iter().map(|of| (found.code(), of)))
@@ -548,8 +547,7 @@ impl Extremes {
     /// [`Self::drawn`] whose bit of `most` is set at its most.
     fn extras(&self, round: usize, pull_ups: bool, low: [bool; 2], most: usize) -> Vec<Extra> {
         let outputs = &self.circuit.actives[self.master].outputs;
-        let states = self.groups.iter().flat_map(|group| group.state(round));
-        let mut extras: Vec<Extra> = states.map(|put| put.extra).collect();
+        let mut extras: Vec<Extra> = self.states(round).flatten().map(|put| put.extra).collect();
         for (line, low) in self.lines.into_iter().zip(low) {
             let own = outputs.iter().filter(|output| output.pin == line);
             extras.extend(own.filter(|_| low).map(|output| stage(output, false)));
@@ -562,39 +560,28 @@ impl Extremes {
             extras.push(extra(nets, siemens, amps));
         }
         let taken = self.taken.get(round).into_iter().flatten();
+        let taken = self.rails.iter().zip(taken);
         extras.extend(taken.map(|(&net, &amps)| extra([net, NetId::GROUND], 0.0, -amps)));
         extras
     }
 
-    fn pin_ratings(&self) -> Option<PinRatings> {
-        let id = self.circuit.actives[self.master].part?;
-        match &self.circuit.netlist.part(id).model {
-            Model::Chip(model) => crate::chip::pin_ratings(model),
-            _ => None,
-        }
-    }
-
-    /// The stages of the master's pins in round `round`, each with its output and whether a source
-    /// is on its net.
-    fn driven(&self, round: usize) -> impl Iterator<Item = (Extra, usize, bool)> {
-        let states = (self.groups.iter()).flat_map(move |group| group.state(round));
-        states.filter_map(|put| put.pin.map(|(k, sent)| (put.extra, k, sent)))
-    }
-
-    /// Whether one of the master's pins passes more than it may in `x`. One against a source is the
-    /// user's own mistake.
+    /// Whether one of the master's pins passes more than it may in `x`.
     fn passes_a_pin(&self, round: usize, x: &Solution) -> bool {
-        let Some(limits) = self.pin_ratings().and_then(|rated| rated.pin_current) else {
-            return false;
-        };
-        self.driven(round).any(|(stage, k, sent)| {
+        let limits = self
+            .rated
+            .as_ref()
+            .and_then(|rated| rated.pin_current.as_ref());
+        self.states(round).flatten().any(|put| {
             // From the pin into the chip.
-            let amps = stage.current(x);
-            let limit = match &limits {
-                PinCurrent::Each(most) => Some(most),
-                PinCurrent::Ways(ways) => ways[k][usize::from(amps > 0.0)].as_ref(),
+            let amps = put.extra.current(x);
+            let limit = match (limits, put.pin) {
+                (Some(PinCurrent::Each(most)), Some(_)) => Some(most),
+                (Some(PinCurrent::Ways(ways)), Some(k)) => {
+                    ways[k][usize::from(amps > 0.0)].as_ref()
+                }
+                _ => None,
             };
-            !sent && limit.is_some_and(|most| amps.abs() > most.si.get())
+            limit.is_some_and(|most| amps.abs() > most.si.get())
         })
     }
 
@@ -608,8 +595,8 @@ impl Extremes {
         let outputs = &self.circuit.actives[self.master].outputs;
         // Nothing but leakage may hold one while the master's pin on it is off.
         let loose = |net| {
-            let driven = self.driven(round).any(|(stage, ..)| stage.a == net);
-            !driven && outputs.iter().any(|output| output.pin == net)
+            let mut stages = self.states(round).flatten().filter(|put| put.pin.is_some());
+            !stages.any(|put| put.extra.a == net) && outputs.iter().any(|output| output.pin == net)
         };
         chips.flat_map(crate::chip::input_bands).any(|band| {
             let volts = |net| x.voltage(net) - x.voltage(band.gnd);
@@ -620,44 +607,39 @@ impl Extremes {
     }
 }
 
-/// Solves of one circuit, each from the last.
-struct Walk {
-    solver: Solver,
-    start: Iterate,
-    chips: Vec<crate::chip::State>,
-    cores: Vec<Core>,
+/// Where a solve starts: from the last one, or from power-on.
+type Walk = (Solver, Iterate, Vec<crate::chip::State>, Vec<Core>);
+
+fn walk(circuit: &Circuit) -> Walk {
+    let (solver, start) = (Solver::new(&circuit.layout), Iterate::initial(circuit));
+    (
+        solver,
+        start,
+        circuit.power_on(),
+        Actives::power_on(circuit),
+    )
 }
 
-impl Walk {
-    fn new(circuit: &Circuit) -> Walk {
-        Walk {
-            solver: Solver::new(&circuit.layout),
-            start: Iterate::initial(circuit),
-            chips: circuit.power_on(),
-            cores: Actives::power_on(circuit),
-        }
-    }
-
-    fn settle(&mut self, circuit: &Circuit, base: Conditions<'_>) -> Option<Settled> {
-        let settled = op::settle(
-            circuit,
-            &mut self.solver,
-            base,
-            self.start.clone(),
-            None,
-            self.chips.clone(),
-            &self.cores,
-            &[],
-            None,
-            OP_BUDGET,
-        );
-        let settled = settled.ok()?;
-        let switched = settled.switched.iter();
-        switched.for_each(|&(k, switch)| self.cores[k].apply_gate_switch(switch));
-        self.start.clone_from(&settled.iterate);
-        self.chips.clone_from(&settled.chips);
-        Some(settled)
-    }
+fn settle(circuit: &Circuit, walk: &mut Walk, base: Conditions<'_>) -> Option<Settled> {
+    let (solver, start, chips, cores) = walk;
+    let from = (start.clone(), chips.clone());
+    let settled = op::settle(
+        circuit,
+        solver,
+        base,
+        from.0,
+        None,
+        from.1,
+        cores,
+        &[],
+        None,
+        OP_BUDGET,
+    );
+    let settled = settled.ok()?;
+    let switched = settled.switched.iter();
+    switched.for_each(|&(k, switch)| cores[k].apply_gate_switch(switch));
+    (*start, *chips) = (settled.iterate.clone(), settled.chips.clone());
+    Some(settled)
 }
 
 /// Adds `more` to what `drawn` has between `nets`.
@@ -691,39 +673,11 @@ fn pulled_up(output: &Output) -> Option<Extra> {
     strongest_pull_up(output).map(|ohms| extra([output.pin, output.vcc], 1.0 / ohms, 0.0))
 }
 
-/// The nets a source, a regulator or a chip's supply pin is on, other than ground.
-fn rails(circuit: &Circuit) -> BTreeSet<NetId> {
-    let mut rails = BTreeSet::new();
-    for chip in &circuit.actives {
-        rails.extend(
-            chip.outputs
-                .iter()
-                .flat_map(|output| [output.vcc, output.gnd]),
-        );
-        rails.extend(
-            chip.supply
-                .iter()
-                .flat_map(|supply| [supply.vcc, supply.gnd]),
-        );
-        rails.extend(chip.draw.iter().flat_map(|&(vcc, gnd)| [vcc, gnd]));
-    }
-    for (_, part) in circuit.netlist.parts() {
-        match &part.model {
-            Model::LinearRegulator(reg) => rails.extend(reg.pins),
-            Model::VoltageSource(source) if source.voltage.as_serial().is_none() => {
-                rails.extend(source.pins);
-            }
-            _ => {}
-        }
-    }
-    rails.remove(&NetId::GROUND);
-    rails
-}
-
 /// The groups of nets off `rails` and `lines`, each with every state it can be in: each of the
 /// master's pins off, pulled up, low or high, each button pressed or not, and each capacitor behind
 /// a resistor as it is or empty, as at power-on. A pin isn't driven high where a button takes it to
 /// ground, nor into an empty capacitor straight on it, which its own stage fills in microseconds.
+/// One with a source straight on it isn't driven, since that is the user's own mistake.
 ///
 /// `None` when a group has more than [`MOST_STATES`], when a button is on a rail, when another chip
 /// drives parts on its own pin, or, for a master that `measures`, when one of its analog inputs
@@ -736,142 +690,115 @@ fn groups(
     measures: bool,
 ) -> Option<Vec<Group>> {
     let (netlist, chip) = (&circuit.netlist, &circuit.actives[master]);
-    let model = |id: PartId| &netlist.part(id).model;
     let mut seen: BTreeSet<NetId> = rails.iter().copied().chain(lines).collect();
     seen.insert(NetId::GROUND);
     let mut groups = Vec::new();
+    let mut buttons = 0;
     for (net, _) in netlist.nets() {
         let mut nets: Vec<NetId> = seen.insert(net).then_some(net).into_iter().collect();
         let mut parts = BTreeSet::new();
+        let mut choices: Vec<Vec<Put>> = Vec::new();
+        let (mut reads, mut foreign, mut capacitors) = (false, false, 0);
         let mut next = 0;
         while let Some(&net) = nets.get(next) {
             next += 1;
-            let here = on(netlist, net).filter(|(_, model)| !matches!(model, Model::Chip(_)));
-            for (id, model) in here {
-                parts.insert(id);
-                nets.extend(model.pins().iter().filter(|&&pin| seen.insert(pin)));
-            }
-        }
-        let empties = |id: &PartId| match model(*id) {
-            Model::Capacitor(c) => !c.pins.iter().any(|&net| charges(netlist, net)),
-            _ => false,
-        };
-        let capacitors = (parts.iter()).filter(|&&id| matches!(model(id), Model::Capacitor(_)));
-        let capacitors = capacitors.count();
-        let mut states: Vec<Vec<Put>> = vec![Vec::new()];
-        let mut choose = |choices: Vec<Vec<Put>>| {
-            let with =
-                |state: &Vec<Put>| choices.iter().map(|c| [&state[..], c].concat()).collect();
-            states = states
-                .iter()
-                .flat_map(|state| -> Vec<_> { with(state) })
-                .collect();
-            states.len() <= MOST_STATES
-        };
-        for &net in &nets {
-            let read =
-                |signal: &Signal| (signal.terms.iter()).any(|&(node, _)| node == Node::from(net));
-            let mut stages = vec![Vec::new()];
-            for (slot, other) in circuit.actives.iter().enumerate() {
-                for (k, output) in other.outputs.iter().enumerate() {
-                    if output.pin != net {
-                        continue;
-                    }
-                    if slot != master {
-                        if !parts.is_empty() {
-                            return None;
-                        }
-                        continue;
-                    }
-                    // One it drives from power-on, such as a serial port's, idles so.
-                    let alone = on(netlist, net).count() == 1;
-                    if alone || chip.core.drive()[k] != Drive::Off {
-                        continue;
-                    }
-                    let source = |(_, model): (_, &Model)| matches!(model, Model::VoltageSource(_));
-                    let sent = on(netlist, net).any(source);
-                    let pull_up = pulled_up(output).map(|extra| Put { extra, pin: None });
-                    let drive = |high| Put {
-                        extra: stage(output, high),
-                        pin: Some((k, sent)),
-                    };
-                    stages.extend(
-                        pull_up
-                            .into_iter()
-                            .chain([false, true].map(drive))
-                            .map(|p| vec![p]),
-                    );
+            for (id, model) in on(netlist, net) {
+                if !matches!(model, Model::Chip(_)) && parts.insert(id) {
+                    nets.extend(model.pins().iter().filter(|&&pin| seen.insert(pin)));
+                    choices.extend(contact(netlist, model));
+                    capacitors += usize::from(matches!(model, Model::Capacitor(_)));
+                    buttons += usize::from(matches!(model, Model::Switch(_)));
                 }
             }
-            if measures
-                && capacitors > 0
-                && chip.samples.iter().any(read)
-                && (parts.len() > capacitors || stages.len() > 1)
-            {
-                return None;
-            }
-            let shorts: Vec<PartId> = (parts.iter().copied())
-                .filter(|&id| {
-                    [net, NetId::GROUND]
-                        .iter()
-                        .all(|on| model(id).pins().contains(on))
-                })
-                .filter(|id| matches!(model(*id), Model::Switch(_)) || empties(id))
-                .collect();
-            let mut choices = Vec::new();
-            for shorted in std::iter::once(None).chain(shorts.iter().copied().map(Some)) {
-                let contacts: Vec<Put> = (shorts.iter())
-                    .filter_map(|&id| short(model(id), shorted == Some(id)))
-                    .collect();
-                let high = |stage: &&Vec<Put>| {
-                    stage
-                        .iter()
-                        .any(|put| put.pin.is_some() && put.extra.b == chip.outputs[0].vcc)
-                };
-                let stages = stages
+            let at = |signal: &Signal| {
+                signal
+                    .terms
                     .iter()
-                    .filter(|stage| shorted.is_none() || !high(stage));
-                choices.extend(stages.map(|stage| [&contacts[..], stage].concat()));
+                    .any(|&(node, _)| node == Node::from(net))
+            };
+            reads |= chip.samples.iter().any(at);
+            // Alone on its net, or with a source.
+            let idle = on(netlist, net).count() == 1
+                || on(netlist, net).any(|(_, model)| matches!(model, Model::VoltageSource(_)));
+            for (slot, other) in circuit.actives.iter().enumerate() {
+                let outputs = other.outputs.iter().enumerate();
+                for (k, output) in outputs.filter(|(_, output)| output.pin == net) {
+                    foreign |= slot != master;
+                    // One it drives from power-on, such as a serial port's, idles so.
+                    if slot == master && !idle && chip.core.drive()[k] == Drive::Off {
+                        choices.push(stages(output, k));
+                    }
+                }
             }
-            if !choose(choices) {
+        }
+        if foreign && !parts.is_empty()
+            || measures && reads && (1..parts.len()).contains(&capacitors)
+        {
+            return None;
+        }
+        let mut states: Vec<Vec<Put>> = vec![Vec::new()];
+        for choice in choices {
+            let with = |state: Vec<Put>| {
+                let one = move |&put: &Put| [&state[..], &[put]].concat();
+                choice.iter().map(one).collect::<Vec<_>>()
+            };
+            states = states.into_iter().flat_map(with).collect();
+            states.retain(|state| {
+                let shorted =
+                    |put: &Put| put.high.is_some() && state.iter().any(|on| on.shorted == put.high);
+                !state.iter().any(shorted)
+            });
+            if states.len() > MOST_STATES {
                 return None;
             }
         }
-        for id in parts.iter().filter(|id| empties(id)) {
-            let grounded = model(*id).pins().contains(&NetId::GROUND);
-            if !grounded
-                && !choose(vec![
-                    Vec::new(),
-                    short(model(*id), true).into_iter().collect(),
-                ])
-            {
-                return None;
-            }
-        }
-        if !nets.is_empty() {
-            groups.push(Group { parts, states });
-        }
+        groups.push(Group { parts, states });
     }
-    let grouped = |id| groups.iter().any(|group: &Group| group.parts.contains(&id));
-    let mut switches = netlist
+    let switches = netlist
         .parts()
         .filter(|(_, part)| matches!(part.model, Model::Switch(_)));
-    switches.all(|(id, _)| grouped(id)).then_some(groups)
+    (switches.count() == buttons).then_some(groups)
 }
 
-/// Switch `model` as `closed` says, or an empty capacitor, past what it is at power-on.
-fn short(model: &Model, closed: bool) -> Option<Put> {
-    let extra = match model {
+/// A pin off, pulled up, low and high.
+fn stages(output: &Output, k: usize) -> Vec<Put> {
+    let put = |extra, pin, high| Put {
+        extra,
+        pin,
+        high,
+        shorted: None,
+    };
+    let off = put(extra([output.pin, output.gnd], 0.0, 0.0), None, None);
+    let up = pulled_up(output).map(|extra| put(extra, None, None));
+    let low = put(stage(output, false), Some(k), None);
+    let high = put(stage(output, true), Some(k), Some(output.pin));
+    [off, low, high].into_iter().chain(up).collect()
+}
+
+/// A button open and closed, or a capacitor behind a resistor as it is and empty, past what the
+/// circuit has at power-on. `None` for any other part.
+fn contact(netlist: &Netlist, model: &Model) -> Option<Vec<Put>> {
+    let (pins, siemens) = match model {
         Model::Switch(switch) => {
             let siemens = |contact| 1.0 / switch.resistance(contact).si.get();
-            let now = Side::Before.read(&switch.schedule, Conditions::NOMINAL.at);
-            let to = [Contact::Open, Contact::Closed][usize::from(closed)];
-            extra(switch.pins, siemens(to) - siemens(*now), 0.0)
+            let now = siemens(*Side::Before.read(&switch.schedule, Conditions::NOMINAL.at));
+            let ends = [Contact::Open, Contact::Closed];
+            (switch.pins, ends.map(|to| siemens(to) - now))
         }
-        Model::Capacitor(c) if closed => extra(c.pins, 1.0, 0.0),
+        Model::Capacitor(c) if !c.pins.iter().any(|&net| charges(netlist, net)) => {
+            (c.pins, [0.0, 1.0])
+        }
         _ => return None,
     };
-    Some(Put { extra, pin: None })
+    let to_ground = pins.contains(&NetId::GROUND);
+    let other = pins.into_iter().find(|&net| net != NetId::GROUND);
+    let put = |k: usize| Put {
+        extra: extra(pins, siemens[k], 0.0),
+        pin: None,
+        high: None,
+        shorted: other.filter(|_| k == 1 && to_ground),
+    };
+    Some([0, 1].map(put).to_vec())
 }
 
 #[cfg(test)]
