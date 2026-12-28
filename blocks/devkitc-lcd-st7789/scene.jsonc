@@ -2,7 +2,8 @@
 // DevKitC-1 spans columns 1 to 22 with J1 in row h: GND in h1, GPIO12 (SCK) in h5, GPIO11
 // (MOSI) in h6, GPIO10 in h7, GPIO6 in h17, GPIO5 in h18, GPIO4 in h19, and 3V3 in h21 and h22.
 // The module's header, VCC, GND, DIN, CLK, CS, DC, RST and BL, plugs into j23 to j30, and its
-// board hangs off that edge of the breadboard. GPIO10 is CS, GPIO4 DC, GPIO5 RST and GPIO6 BL.
+// board hangs off that edge of the breadboard. No wire crosses the middle of the board, and each
+// has its own colour. GPIO10 is CS, GPIO4 DC, GPIO5 RST and GPIO6 BL.
 {
   "format": 4,
   "parts": {
@@ -23,13 +24,13 @@
   },
   "nets": { "GND": "board.GND" },
   "wires": [
-    ["bb.i21", "bb.h23", { "color": "#d12b2b" }], // 3V3 to VCC
-    ["bb.j1", "bb.h24", { "color": "#161616" }], // GND to GND
-    ["bb.j6", "bb.h25", { "color": "#e67e22" }], // GPIO11 (MOSI) to DIN
-    ["bb.j5", "bb.g26", { "color": "#2980b9" }], // GPIO12 (SCK) to CLK
+    ["bb.i22", "bb.i23", { "color": "#d12b2b" }], // 3V3 to VCC
+    ["bb.j1", "bb.h24", { "color": "#161616" }], // GND
+    ["bb.i6", "bb.i25", { "color": "#e67e22" }], // GPIO11 (MOSI) to DIN
+    ["bb.j5", "bb.i26", { "color": "#2980b9" }], // GPIO12 (SCK) to CLK
     ["bb.j7", "bb.h27", { "color": "#f1c40f" }], // GPIO10 to CS
-    ["bb.j19", "bb.h28"], // GPIO4 to DC
-    ["bb.j18", "bb.h29"], // GPIO5 to RST
-    ["bb.j17", "bb.h30"], // GPIO6 to BL
+    ["bb.j19", "bb.g28", { "color": "#8e44ad" }], // GPIO4 to DC
+    ["bb.i18", "bb.g29", { "color": "#ecf0f1" }], // GPIO5 to RST
+    ["bb.j17", "bb.g30", { "color": "#27ae60" }], // GPIO6 to BL
   ],
 }
