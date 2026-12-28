@@ -9,6 +9,11 @@ metal gimbal housing (16 x 16 x 11.5 mm), and a 1x5 right-angle
 lead 1 (GND), lead 2 (VCC / +5V), lead 3 (VRX), lead 4 (VRY), lead 5 (SW).
 The holes and the stick are where the Aus Electronics Direct drawing TA0051, page 3,
 puts them: neither is centred on the board.
+
+The names beside the header are what the board prints: GND and VCC are read off Joy-IT's photo,
+and VRX, VRY and SW, which its stick hides, off SunFounder's top view of the common KY-023, which
+prints +5V for VCC. "KY023" along the far edge is Joy-IT's. Joy-IT numbers the pins from SW, while
+the lead numbers here count from GND, the same pins in the same places.
 """
 
 import sys
@@ -16,9 +21,10 @@ from pathlib import Path
 
 import build123d as bd
 
-from cad import glb, paint
-from cad.color import gold, plastic, steel, tin
+from cad import board, glb, mark, paint
+from cad.color import plastic, steel, tin
 from cad.geom import box, cyl_z, fuse
+from cad.header import SOLDER, solder
 
 PCB_L = 34.0
 PCB_W = 26.0
@@ -39,10 +45,20 @@ PIN_TIP_X = HDR_X_OUTER - 5.5  # -22.5 mm (~39.5 mm total length matching 39 mm)
 PIN_BEND_X = HDR_X_OUTER + HDR_W + 0.8  # -13.66 mm
 
 _PCB = plastic("#181A1E")
-_GOLD = gold("#C8A850")
 _METAL = steel("#B8BDC4")
 _HOUSING = plastic("#1A1A1A")
 _TIN = tin()
+_WHITE = plastic("#F4F1E8")
+
+NAMES = ("GND", "VCC", "VRX", "VRY", "SW")
+NAME_X = -13.0  # each name starts beside the header, clear of where its pin goes down
+# Where the legs of the two pots and the switch come through the board.
+LEGS = (
+    *((STICK[0] + dx, 10.45) for dx in (-2.54, 0.0, 2.54)),
+    *((9.5, STICK[1] + dy) for dy in (-2.54, 0.0, 2.54)),
+    (-1.9, -6.45),
+    (2.1, -6.45),
+)
 
 
 def _pin_y(lead):
@@ -78,6 +94,21 @@ def _mounting_rings():
     return fuse(rings).clean()
 
 
+def _print():
+    z = PCB_T + 0.02
+    words = []
+    for lead, name in enumerate(NAMES, start=1):
+        words += mark.lines(NAME_X, _pin_y(lead), z, name, 1.3, fit=3.2, start=0.0)
+    words += mark.lines(15.5, 0.0, z, "KY023", 1.5, 270.0, fit=7.0)
+    return bd.Compound(words)
+
+
+def _joints():
+    """The pad and solder round each leg of the pots and the switch."""
+    cones = [face for x, y in LEGS for face in solder(x, y, PCB_T)]
+    return bd.Compound(cones + [board.disc(x, y, PCB_T + 0.01, 0.85, 10) for x, y in LEGS])
+
+
 def _gimbal():
     # Hollow metal gimbal cage sitting on the PCB top (z = PCB_T..PCB_T + GIMBAL_H).
     outer = box(*STICK, PCB_T + GIMBAL_H / 2.0, GIMBAL_W, GIMBAL_W, GIMBAL_H)
@@ -95,7 +126,9 @@ def _ra_pin(y):
 def joystick_ky023_shape():
     children = [
         paint(_pcb(), "pcb", _PCB),
-        paint(_mounting_rings(), "pads", _GOLD),
+        paint(_mounting_rings(), "pads", _TIN),
+        paint(_print(), "print", _WHITE),
+        paint(_joints(), "solder", SOLDER),
         paint(_gimbal(), "gimbal", _METAL),
     ]
     for lead in range(1, 6):

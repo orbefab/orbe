@@ -21,11 +21,16 @@ from cad import glb, paint
 from cad.color import plastic, tin
 from cad.geom import box, cyl_z, fuse
 
-CAP_D = 24.0
-CAP_Z0 = 16.0
+# The cap's shape follows the photo in Joy-IT's datasheet  # verify: the diameters and heights
+CAP_D = 18.0
+CAP_Z0 = 20.6
 CAP_Z1 = 24.4  # + 1.6 mm PCB = 26.0 mm overall height (Joy-IT COM-KY023JM p1)
-SKIRT_D = 21.0
-SKIRT_Z0 = 10.5
+SKIRT_D = 24.0
+SKIRT_Z0 = 11.0
+SKIRT_Z1 = 18.6
+DOME_R = 12.6
+DOME_Z = 9.6  # the sphere the skirt is cut from
+NECK_D = 9.0
 SHAFT_D = 5.0
 PIVOT_Z = 5.6  # joystick-ky023-pot ROTOR_Z: the pots' axis, where the gimbal turns
 
@@ -35,21 +40,23 @@ _TIN = tin()
 
 
 def _cap():
-    # Stem + flared lower dome skirt + concave thumb cap.
-    stem = cyl_z(0, 0, 5.0, CAP_Z0 + 1.0, SHAFT_D / 2.0)
-    skirt = bd.Pos(0, 0, SKIRT_Z0) * bd.Cone(SKIRT_D / 2.0, 7.5, CAP_Z0 - SKIRT_Z0 + 0.5)
+    # The real cap is a wide domed skirt, a neck, and a smaller thumb pad on top.
+    stem = cyl_z(0, 0, 5.0, SKIRT_Z0 + 0.5, SHAFT_D / 2.0)
+    dome = bd.Pos(0, 0, DOME_Z) * bd.Sphere(DOME_R)
+    skirt = dome & cyl_z(0, 0, SKIRT_Z0, SKIRT_Z1, SKIRT_D / 2.0)
+    neck = cyl_z(0, 0, SKIRT_Z1 - 0.5, CAP_Z0 + 0.5, NECK_D / 2.0)
     head = cyl_z(0, 0, CAP_Z0, CAP_Z1, CAP_D / 2.0)
-    head = bd.fillet(head.edges(), 1.4)
+    head = bd.fillet(head.edges(), 1.2)
     # Dish out the top slightly so it reads immediately as a thumbstick cap.
-    dish = bd.Pos(0, 0, CAP_Z1 + 12.5) * bd.Sphere(14.5)
+    dish = bd.Pos(0, 0, CAP_Z1 + 16.0) * bd.Sphere(16.8)
     head = head - dish
-    return fuse([stem, skirt, head]).clean()
+    return fuse([stem, skirt, neck, head]).clean()
 
 
 def _ring():
     # Subtle grip ring around the concave thumb pad.
-    return cyl_z(0, 0, CAP_Z1 - 0.5, CAP_Z1 + 0.15, CAP_D / 2.0 - 1.5) - cyl_z(
-        0, 0, CAP_Z1 - 0.7, CAP_Z1 + 0.3, CAP_D / 2.0 - 3.0
+    return cyl_z(0, 0, CAP_Z1 - 0.5, CAP_Z1 + 0.15, CAP_D / 2.0 - 1.4) - cyl_z(
+        0, 0, CAP_Z1 - 0.7, CAP_Z1 + 0.3, CAP_D / 2.0 - 2.6
     )
 
 
