@@ -677,7 +677,8 @@ fn pulled_up(output: &Output) -> Option<Extra> {
 /// master's pins off, pulled up, low or high, each button pressed or not, and each capacitor behind
 /// a resistor as it is or empty, as at power-on. A pin isn't driven high where a button takes it to
 /// ground, nor into an empty capacitor straight on it, which its own stage fills in microseconds.
-/// One with a source straight on it isn't driven, since that is the user's own mistake.
+/// A pin straight on a rail or on ground is a group of its own. What one passes against a source
+/// alone on its net is the user's own mistake, so there only what it draws from the rails counts.
 ///
 /// `None` when a group has more than [`MOST_STATES`], when a button is on a rail, when another chip
 /// drives parts on its own pin, or, for a master that `measures`, when one of its analog inputs
@@ -692,7 +693,23 @@ fn groups(
     let (netlist, chip) = (&circuit.netlist, &circuit.actives[master]);
     let mut seen: BTreeSet<NetId> = rails.iter().copied().chain(lines).collect();
     seen.insert(NetId::GROUND);
-    let mut groups = Vec::new();
+    // One it drives from power-on, such as a serial port's, idles so.
+    let free = |k: usize| chip.core.drive()[k] == Drive::Off;
+    let sourced = |net| {
+        let source = |(_, model): (_, &Model)| matches!(model, Model::VoltageSource(_));
+        on(netlist, net).count() == 2 && on(netlist, net).any(source)
+    };
+    let driven =
+        |(k, output): (usize, &Output)| stages(output, (!sourced(output.pin)).then_some(k));
+    let mut groups: Vec<Group> = (chip.outputs.iter().enumerate())
+        .filter(|&(k, output)| {
+            free(k) && (output.pin == NetId::GROUND || rails.contains(&output.pin))
+        })
+        .map(|pin| Group {
+            parts: BTreeSet::new(),
+            states: driven(pin).into_iter().map(|put| vec![put]).collect(),
+        })
+        .collect();
     let mut buttons = 0;
     for (net, _) in netlist.nets() {
         let mut nets: Vec<NetId> = seen.insert(net).then_some(net).into_iter().collect();
@@ -717,16 +734,13 @@ fn groups(
                     .any(|&(node, _)| node == Node::from(net))
             };
             reads |= chip.samples.iter().any(at);
-            // Alone on its net, or with a source.
-            let idle = on(netlist, net).count() == 1
-                || on(netlist, net).any(|(_, model)| matches!(model, Model::VoltageSource(_)));
+            let alone = on(netlist, net).count() == 1;
             for (slot, other) in circuit.actives.iter().enumerate() {
                 let outputs = other.outputs.iter().enumerate();
                 for (k, output) in outputs.filter(|(_, output)| output.pin == net) {
                     foreign |= slot != master;
-                    // One it drives from power-on, such as a serial port's, idles so.
-                    if slot == master && !idle && chip.core.drive()[k] == Drive::Off {
-                        choices.push(stages(output, k));
+                    if slot == master && !alone && free(k) {
+                        choices.push(driven((k, output)));
                     }
                 }
             }
@@ -760,8 +774,8 @@ fn groups(
     (switches.count() == buttons).then_some(groups)
 }
 
-/// A pin off, pulled up, low and high.
-fn stages(output: &Output, k: usize) -> Vec<Put> {
+/// A pin off, pulled up, low and high. `pin` is its output, if what its stage passes counts.
+fn stages(output: &Output, pin: Option<usize>) -> Vec<Put> {
     let put = |extra, pin, high| Put {
         extra,
         pin,
@@ -770,8 +784,8 @@ fn stages(output: &Output, k: usize) -> Vec<Put> {
     };
     let off = put(extra([output.pin, output.gnd], 0.0, 0.0), None, None);
     let up = pulled_up(output).map(|extra| put(extra, None, None));
-    let low = put(stage(output, false), Some(k), None);
-    let high = put(stage(output, true), Some(k), Some(output.pin));
+    let low = put(stage(output, false), pin, None);
+    let high = put(stage(output, true), pin, Some(output.pin));
     [off, low, high].into_iter().chain(up).collect()
 }
 
