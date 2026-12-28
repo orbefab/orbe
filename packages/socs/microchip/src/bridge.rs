@@ -366,6 +366,14 @@ impl Bridge {
         self.fed = fed;
     }
 
+    /// Keeps the bus on its pads through `window` too, around a move a person makes.
+    pub fn i2c_supply_moves(&mut self, window: &Range<Time>) {
+        let window = self.cycle(window.start)..self.cycle(window.end);
+        let moves = &mut self.timeline.i2c_records_mut().moves;
+        let ahead = moves.iter().filter(|other| other.end > window.start);
+        *moves = ahead.cloned().chain([window.clone()]).collect();
+    }
+
     /// The outputs of the TWI's `SCL` and `SDA`.
     pub fn twi_outputs() -> [usize; 2] {
         [

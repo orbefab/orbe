@@ -625,6 +625,15 @@ impl Bridge {
         self.i2c_watches = (first, watches);
     }
 
+    /// Keeps the armed buses on their pads through `window` too, around a move a person makes.
+    pub fn i2c_supply_moves(&mut self, window: &Range<Time>) {
+        let window = self.to_tick(window.start)..self.to_tick(window.end);
+        if let Some(armed) = self.chip.soc.i2c_armed.as_mut() {
+            armed.moves.retain(|other| other.end > window.start);
+            armed.moves.push(window);
+        }
+    }
+
     /// The `SCL` and `SDA` outputs of each bus [`Bridge::hold_i2c`] armed.
     pub fn i2c_armed(&self) -> Vec<(usize, usize)> {
         self.outputs_of(self.chip.i2c_armed())

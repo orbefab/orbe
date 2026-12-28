@@ -83,7 +83,7 @@ pub(crate) struct Law {
     vo: f64,
     dvo_di: f64,
     dvo_dvi: f64,
-    ig: f64,
+    pub(crate) ig: f64,
     dig_di: f64,
     dig_dvi: f64,
 }

@@ -174,13 +174,14 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             };
             armed.push((scl, sda));
             lows = [lanes[0].low, lanes[1].low];
-            let mut fed = (lanes.iter())
-                .filter_map(|lane| lane.feed.as_ref())
-                .filter_map(|feed| feed.lifts(chip));
+            let feeds = || lanes.iter().filter_map(|lane| lane.feed.as_ref());
+            let lifts = feeds().filter_map(|feed| feed.lifts(chip));
             if !s3 && !avr {
-                gates.extend(fed);
+                gates.extend(lifts);
                 continue;
             }
+            let forward = feeds().map(Feed::forward);
+            let mut fed = lifts.map(|(_, form)| form).chain(forward);
             // Those two read whether a bus has a supply after their own watches, and an ESP32-S3 its
             // targets' supplies too.
             let mut add = |watch: Watch| {
@@ -189,8 +190,8 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             };
             let nets = [scl, sda].map(|o| chip.outputs[o].pin);
             watches.push(I2cWatches {
-                fed: fed.next().map(|(_, form)| {
-                    let gate = Some(fed.map(|(_, form)| form).collect());
+                fed: fed.next().map(|form| {
+                    let gate = Some(fed.collect());
                     let form = Watch::comparator(form);
                     add(Watch { gate, ..form })
                 }),
@@ -220,7 +221,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             Core::Mcu(Mcu::Atmega328p(host)) => {
                 host.mcu.hold_i2c(HOLD);
                 let fed = watches.iter().find_map(|watches| watches.fed);
-                host.mcu.watch_i2c_supply(fed, &moves(netlist));
+                host.mcu.watch_i2c_supply(fed, &windows(netlist));
                 if lows != [None; 2] {
                     host.mcu.mark_i2c_starts();
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
@@ -231,7 +232,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD),
             Core::Mcu(Mcu::Esp32s3(host)) => {
                 host.mcu
-                    .hold_i2c(&armed, HOLD, first, watches, &moves(netlist));
+                    .hold_i2c(&armed, HOLD, first, watches, &windows(netlist));
             }
             _ => unreachable!("only a master has an I2C bus"),
         }
@@ -243,25 +244,50 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
 /// `Wire` at 100 kHz lasts longer, and a module's rail settles in less.
 const AROUND_PS: u64 = 5_000_000_000;
 
-/// The time around each move of a switch that isn't a button to ground.
-fn moves(netlist: &Netlist) -> Vec<Range<Time>> {
-    let mut moves = Vec::new();
-    let mut around = |at: Time| {
+/// The time around each move `netlist` has of a switch that may be in a supply.
+fn windows(netlist: &Netlist) -> Vec<Range<Time>> {
+    let around = |at: Time| {
         let from = at.as_ps().saturating_sub(AROUND_PS);
-        moves.push(Time::from_ps(from)..Time::from_ps(at.as_ps() + AROUND_PS));
+        Time::from_ps(from)..Time::from_ps(at.as_ps() + AROUND_PS)
     };
-    for (_, part) in netlist.parts() {
-        match &part.model {
-            Model::Switch(switch) if !switch.pins.contains(&NetId::GROUND) => {
-                (switch.schedule.events().iter()).for_each(|event| around(event.at));
-            }
-            Model::ChangeoverSwitch(switch) => {
-                (switch.joined.events().iter()).for_each(|event| around(event.at));
-            }
-            _ => {}
+    let parts = netlist.parts();
+    (parts.flat_map(|(_, part)| moves(&part.model)).map(around)).collect()
+}
+
+/// When `model` moves, for a switch that isn't a button to ground.
+fn moves(model: &Model) -> Vec<Time> {
+    match model {
+        Model::Switch(switch) if !switch.pins.contains(&NetId::GROUND) => {
+            let events = switch.schedule.events().iter();
+            events.map(|event| event.at).collect()
         }
+        Model::ChangeoverSwitch(switch) => {
+            let events = switch.joined.events().iter();
+            events.map(|event| event.at).collect()
+        }
+        _ => Vec::new(),
     }
-    moves
+}
+
+/// The time from a move of `model` that a person makes at `at` on. Its bounces come after it.
+pub(crate) fn moved(model: &Model, at: Time) -> Option<Range<Time>> {
+    let last = moves(model).into_iter().max().filter(|&last| last >= at)?;
+    Some(at..Time::from_ps(last.as_ps() + AROUND_PS))
+}
+
+/// Keeps the I2C bus of `core` on its edges through `window` too, when it runs as records.
+/// Returns whether it does. A classic ESP32 can't leave records inside a transfer.
+pub(crate) fn keep_on_edges(core: &mut Core, window: &Range<Time>) -> bool {
+    match core {
+        Core::Mcu(Mcu::Atmega328p(host)) if host.mcu.holds_i2c() => {
+            host.mcu.i2c_supply_moves(window);
+        }
+        Core::Mcu(Mcu::Esp32s3(host)) if !host.mcu.i2c_armed().is_empty() => {
+            host.mcu.i2c_supply_moves(window);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// The `SCL` and `SDA` nets of each bus the build armed `chip` to run as records, whether or
@@ -312,6 +338,7 @@ struct Lane {
 /// What feeds the pull-ups of a line whose rail is a linear regulator's output.
 struct Feed {
     line: NetId,
+    rail: NetId,
     /// The regulator's input, and volt it drops from there at no load.
     input: NetId,
     drop: f64,
@@ -338,7 +365,19 @@ impl Feed {
         let offset = offset + weight * self.share * self.drop;
         Some((k, Signal { terms, offset }))
     }
+
+    /// A form that is above 0 unless the rail feeds the regulator's input back through its diode, as
+    /// a charged capacitor on a module that lost its supply does.
+    fn forward(&self) -> Signal {
+        Signal {
+            terms: vec![(Node::from(self.input), 1.0), (Node::from(self.rail), -1.0)],
+            offset: -BACK_V,
+        }
+    }
 }
+
+/// Volt, less than a regulator's reverse diode drops at what an open switch leaks, 0.26 V at 1 nA.
+const BACK_V: f64 = 0.15;
 
 /// Ohm, more than any resistor a supply runs through, such as a battery's 1.7 ohm, and less than
 /// any pull-up.
@@ -473,6 +512,11 @@ fn bus_qualifies(
                 } else if !targets.iter().any(|&(t, _, _)| t == j) {
                     return None;
                 }
+                // Behind a switch or a MOSFET in its ground, a module without it rises to its
+                // supply, and then each low is under its ground.
+                if output.gnd != NetId::GROUND {
+                    return None;
+                }
                 if let Some(ohms) = strongest_pull_up(output) {
                     amps += rail_volts(netlist, lines, output.vcc)? / ohms;
                     siemens += 1.0 / ohms;
@@ -489,6 +533,7 @@ fn bus_qualifies(
             [rail] => {
                 lanes[lane].feed = sole_feed(netlist, actives, rail).map(|(input, drop)| Feed {
                     line: net,
+                    rail,
                     input,
                     drop,
                     share: to_rail / siemens,
