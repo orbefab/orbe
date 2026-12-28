@@ -311,3 +311,48 @@ fn a_steps_level_leg_uses_the_resistor_rule_on_field_resistance() {
         [r##""netlist.value" ["#rv1"] {"field":"resistance","rule":"positive","value":0.0}"##]
     );
 }
+
+fn spanned(span: &str, position: &str) -> String {
+    document(&format!(
+        r#"{}, "span": {}"#,
+        fields(&value("10000.0", "ohm"), position),
+        value(span, "1")
+    ))
+}
+
+#[test]
+fn a_span_takes_both_ends_and_refuses_past_them() {
+    for number in ["0", "0.5", "1"] {
+        assert!(
+            netlist::parse(spanned("0.74", &value(number, "1")).as_bytes()).is_ok(),
+            "{number}"
+        );
+    }
+    let ends = steps_position("0", &level_event("2000", "1", "1"));
+    assert!(netlist::parse(spanned("0.74", &ends).as_bytes()).is_ok());
+    for (number, text) in [("-0.1", "-0.1"), ("1.1", "1.1")] {
+        assert_eq!(
+            errors(&spanned("0.74", &value(number, "1"))),
+            [format!(
+                r##""netlist.value" ["#rv1"] {{"field":"position","rule":"range","value":{text}}}"##
+            )]
+        );
+    }
+    let past = netlist::parse(spanned("0.74", &value("1.1", "1")).as_bytes()).unwrap_err();
+    assert_eq!(
+        serde_json::to_value(&past[0]).unwrap()["message"],
+        "#rv1 position is 1.1; it must be from 0.0 to 1.0"
+    );
+}
+
+#[test]
+fn a_span_is_an_open_fraction_reported_once() {
+    for (number, text) in [("0", "0.0"), ("1", "1.0")] {
+        assert_eq!(
+            errors(&spanned(number, &value("0", "1"))),
+            [format!(
+                r##""netlist.value" ["#rv1"] {{"field":"span","rule":"fraction","value":{text}}}"##
+            )]
+        );
+    }
+}

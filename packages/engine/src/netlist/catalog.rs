@@ -507,12 +507,13 @@ pub fn pair_limits(kind: &str) -> Vec<PairLimit> {
 }
 
 /// The fields of every part of `kind` that a session's input changes while it runs, the ones
-/// [`Model::level`] holds: a potentiometer's or a changeover switch's `position`, and any live inputs a device kind
-/// declares. A source has a settable level only on a `steps` waveform, so it has none here.
+/// [`Model::level`] holds: a potentiometer's or a changeover switch's `position`, a switch's
+/// `closed`, and any live inputs a device kind declares. A source has a settable level only on a `steps` waveform, so it has none here.
 /// Empty for a kind no input changes this way.
 pub fn live_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "potentiometer" => &[crate::passive::Potentiometer::LEVEL],
+        "switch" => &[crate::passive::Switch::LEVEL],
         "changeover_switch" => &[crate::passive::ChangeoverSwitch::LEVEL],
         "hc_sr04" => <crate::device::hc_sr04::model::HcSr04 as orbe_model::Device>::INPUTS,
         "hc_sr501" => <crate::device::hc_sr501::model::HcSr501 as orbe_model::Device>::INPUTS,

@@ -1,0 +1,44 @@
+{
+  "part": "dht11",
+  "source": {
+    "script": "model.py",
+    "sha256": "07142c704c0c01f7fb54f776de59aaae3ef58e7bbfe46fe35cc052cdfcddcc57",
+    "bytes": 2209
+  },
+  "files": {
+    "dht11.glb": {
+      "sha256": "0147f0e6b1f3614f168b1d7b05ceb68e3eae9f4fb354d1123716f139aaf52305",
+      "bytes": 34288
+    },
+    "dht11.anchors.json": {
+      "sha256": "d2b31b08a84771ac6de6b52a5365c6a5c7b975d4d5586c17ca09225e31d5416a",
+      "bytes": 512
+    }
+  },
+  "box": {
+    "min": [-6.25, -3.45, -7.2],
+    "max": [6.25, 2.55, 16.000001]
+  },
+  "kept_nodes": ["lead-1", "lead-2", "lead-3", "lead-4"],
+  "draw_calls": 6,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "case",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 6,
+      "primitives_out": 6
+    }
+  }
+}

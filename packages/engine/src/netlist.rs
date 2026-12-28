@@ -252,14 +252,9 @@ impl Netlist {
         let Model::Switch(switch) = &mut part.model else {
             panic!("{} is not a switch", part.name.as_str());
         };
-        let edge = Edge { at, to };
-        debug_assert_eq!(switch.earliest(edge.at), Some(edge.at));
-        debug_assert_ne!(*switch.schedule.after(edge.at), edge.to);
-        let index = switch.events.events().len() as u64;
-        switch.events.events.push(edge);
-        let bounce = switch.bounce.as_ref();
-        let edges = bounce::expand_event(seed, &part.name, index, edge, bounce);
-        switch.schedule.events.extend(edges);
+        debug_assert_eq!(switch.earliest(at), Some(at));
+        debug_assert_ne!(*switch.schedule.after(at), to);
+        switch.push(seed, &part.name, at, to);
     }
 
     fn append_level(&mut self, id: PartId, at: Time, field: &str, level: Finite) {
@@ -268,8 +263,14 @@ impl Netlist {
             panic!("{} takes no level `{field}`", part.name.as_str());
         };
         schedule.append_level(at, level);
-        if let Model::ChangeoverSwitch(switch) = &mut part.model {
-            switch.settle_last(self.seed, &part.name);
+        match &mut part.model {
+            Model::ChangeoverSwitch(switch) => switch.settle_last(self.seed, &part.name),
+            Model::Switch(switch) => {
+                let to = crate::passive::switch::contact_at(level.get())
+                    .expect("the session refuses a level that is no contact");
+                switch.push(self.seed, &part.name, at, to);
+            }
+            _ => {}
         }
     }
 

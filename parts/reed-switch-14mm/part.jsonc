@@ -1,0 +1,41 @@
+// Bare glass reed switch, normally open. A magnet near the glass pulls the two blades together.
+// The engine's switch takes the contact from `magnet`, which a person sets while the project runs.
+{
+  "format": 14,
+  "part": "reed-switch-14mm",
+  "version": "0.1.0",
+  "title": "Reed switch, 14 mm glass",
+  "summary": "Glass reed switch, normally open. A magnet beside it closes it. Set @<id>.magnet to true or false.",
+  "tags": ["reed", "reed switch", "magnet", "magnetic", "door", "window", "contact", "alarm", "mka-14103", "sensor", "through-hole"],
+  "license": "MIT OR Apache-2.0",
+  "docs": { "MKA-14103 reed switch": "https://www.100y.com.tw/pdf_file/MKA-Reed%20Switch.pdf" },
+  "real": { "generic": true, "maker": null, "number": "MKA-14103", "datasheet": "MKA-14103 reed switch" },
+  "buy": [
+    { "seller": "VXB", "url": "https://vxb.com/products/model-mka-14103-2-by-14mm-reed-normally-open-magne", "checked": "2026-12-27" },
+  ],
+  "pins": { "a": [1], "b": [2] },
+  "params": {
+    "magnet": { "bool": true, "default": false, "sets": "/closed", "live": true },
+    "bounce": { "unit": "s", "default": "0.1ms", "sets": "/bounce/window" },
+    "max_bounces": { "unit": "1", "default": 2, "sets": "/bounce/max_bounces" },
+  },
+  "model": {
+    "kind": "switch",
+    "on_resistance": { "value": 0.1, "unit": "ohm", "source": { "datasheet": { "doc": "MKA-14103 reed switch", "at": "p1 electrical characteristics, contact resistance 100 mohm max", "basis": "max" } } },
+    "off_resistance": { "value": 1e10, "unit": "ohm", "source": { "datasheet": { "doc": "MKA-14103 reed switch", "at": "p1 electrical characteristics, insulation resistance 10^10 ohm min", "basis": "min" } } },
+    "closed": { "value": 0, "unit": "1", "source": "user" },
+    "bounce": null,
+    "ratings": {
+      "current": { "value": 0.5, "unit": "A", "basis": "peak", "source": { "datasheet": { "doc": "MKA-14103 reed switch", "at": "p1 electrical characteristics, switching current 0.5 A max. The 1.0 A row is for a contact that is already closed", "basis": "max" } } },
+      "voltage": { "value": 100, "unit": "V", "source": { "datasheet": { "doc": "MKA-14103 reed switch", "at": "p1 electrical characteristics, switching voltage 100 V DC max", "basis": "max" } } },
+    },
+  },
+  "facts": {
+    "bounce_time": { "value": 0.1, "unit": "ms", "source": { "datasheet": { "doc": "MKA-14103 reed switch", "at": "p1 operating characteristics, bounce time 0.1 ms max", "basis": "max" } } },
+  },
+  "not_simulated": [
+    { "what": "the magnet's distance", "why": "How near a magnet must come depends on its strength and which way it lies. Try yours, often 1 to 2 cm, before you mount it.", "look": true },
+    { "what": "breaking the glass", "why": "Bending a lead right at the glass cracks it. Hold the lead with pliers beside the glass and bend it 3 mm or more away.", "look": true },
+    { "what": "switched power", "why": "A real one may switch at most 10 W, and the simulation checks its 0.5 A and its 100 V, not the two together." },
+  ],
+}

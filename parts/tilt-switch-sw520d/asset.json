@@ -1,0 +1,44 @@
+{
+  "part": "tilt-switch-sw520d",
+  "source": {
+    "script": "model.py",
+    "sha256": "287baa0b7a5f4ab8f8f03e1ceb89509d594652a98ffed0eacea1d3bd5a81567d",
+    "bytes": 1845
+  },
+  "files": {
+    "tilt-switch-sw520d.glb": {
+      "sha256": "e2d8244f9e1c1f9db2323c5ca07733c24fa0b1078b9a6f6fe57c7551d9863e68",
+      "bytes": 37288
+    },
+    "tilt-switch-sw520d.anchors.json": {
+      "sha256": "197c87928013451c17090aa75834994cb540092a30b2fd705a233173422c048b",
+      "bytes": 298
+    }
+  },
+  "box": {
+    "min": [-2.6, -2.59273, -8],
+    "max": [2.6, 2.59273, 11.5]
+  },
+  "kept_nodes": ["lead-1", "lead-2"],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0.003529
+    },
+    "seating": {
+      "lowest_node": "rim",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 4,
+      "primitives_out": 4
+    }
+  }
+}
