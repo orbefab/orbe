@@ -889,6 +889,7 @@ const BJT_LIMITS: &[&str] = &[
 const NO_DAMAGE_LIMIT: &[&str] = &[
     "capacitor",
     "cst816",
+    "dht22",
     "hc_sr04",
     "hc_sr501",
     "inductor",

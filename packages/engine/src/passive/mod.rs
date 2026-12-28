@@ -11,7 +11,7 @@ pub use capacitor::Capacitor;
 pub use changeover_switch::ChangeoverSwitch;
 pub use current_source::CurrentSource;
 pub use inductor::Inductor;
-pub use potentiometer::{PositionRule, Potentiometer, position_rule};
+pub use potentiometer::Potentiometer;
 pub use resistor::{DRIVE_REST_PS, Resistor};
 pub use switch::Switch;
 pub use voltage_source::VoltageSource;

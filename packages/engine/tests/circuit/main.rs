@@ -19,6 +19,7 @@ mod regulator;
 mod relay;
 mod runs;
 mod session;
+mod set_switch;
 mod sg90;
 mod solver;
 mod sources;

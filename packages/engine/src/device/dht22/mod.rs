@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use serde::Deserialize;
 
-use orbe_model::{Device, Fields};
+use orbe_model::{Device, Fields, Value as FieldValue};
 
 use super::Row;
 use crate::active::native::Native;
@@ -89,7 +89,11 @@ pub(crate) fn chip(part: PartId, dev: &Dht22) -> Chip {
         draw: Some((pins[VCC], pins[GND])),
         takes: Takes::default(),
         core: Core::Device(Box::new(Native::new(
-            model::Dht22::new(&Fields::NONE).expect("a dht22 takes no params"),
+            model::Dht22::new(&Fields::new(&[(
+                "dht11",
+                FieldValue::Bool(dev.sensor == Sensor::Dht11),
+            )]))
+            .expect("a dht22 takes any params"),
             Pulse::new().with_supply(model::WATCH_SUPPLY),
             0,
         ))),
@@ -135,11 +139,21 @@ pub(crate) fn pin_ratings(dev: &Dht22) -> Option<PinRatings> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dht22 {
     pub pins: [NetId; 3],
+    pub sensor: Sensor,
     /// Ohm.
     pub low_resistance: Value,
     pub input_threshold: Threshold,
     /// Optional supply and temperature ratings. `None` leaves the sensor unrated.
     pub ratings: Option<Dht22Ratings>,
+}
+
+/// Which sensor of the family the part is. A DHT11 has its own times, bytes, range and currents.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sensor {
+    #[default]
+    Dht22,
+    Dht11,
 }
 
 /// A DHT22's ratings.
@@ -170,6 +184,8 @@ impl Dht22 {
 pub(crate) struct WireDht22 {
     pub(crate) name: String,
     pins: PinMap,
+    #[serde(default)]
+    sensor: Sensor,
     low_resistance: WireValue,
     input_threshold: WireThreshold,
     #[serde(default)]
@@ -235,6 +251,7 @@ pub(crate) fn resolve_dht22(ctx: ParseCtx<'_>, wire: WireDht22) -> Option<Dht22>
     }
     let dht22 = Dht22 {
         pins: pins?,
+        sensor: wire.sensor,
         low_resistance: low_resistance?,
         input_threshold: input_threshold?,
         ratings: ratings?,

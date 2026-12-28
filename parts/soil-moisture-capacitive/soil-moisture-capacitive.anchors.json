@@ -1,0 +1,9 @@
+{
+  "part": "soil-moisture-capacitive",
+  "units": "mm",
+  "anchors": [
+    {"lead": 1, "node": null, "also": [], "at": [86.0, 4.04, 1.25], "axis": [1.0, 0.0, 0.0], "kind": "socket"},
+    {"lead": 2, "node": null, "also": [], "at": [86.0, 1.5, 1.25], "axis": [1.0, 0.0, 0.0], "kind": "socket"},
+    {"lead": 3, "node": null, "also": [], "at": [86.0, -1.04, 1.25], "axis": [1.0, 0.0, 0.0], "kind": "socket"}
+  ]
+}

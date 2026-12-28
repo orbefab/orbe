@@ -1497,10 +1497,16 @@ impl Open {
         }
         let (path, input) = self.contact_input(r, pressed, at).map_err(fail)?;
         let engine = input.part.as_str().to_string();
-        let applied = self
-            .engine
-            .apply(&input)
-            .map_err(|e| fail(rejected(e, &path)))?;
+        let applied = self.engine.apply(&input).map_err(|e| {
+            fail(match (&e, live_params(&self.refs.parts[&path]).first()) {
+                (Rejected::WrongSetting, Some(param)) => Error::new(
+                    Code::WrongSetting,
+                    format!("`{path}` is not pressed, its `{param}` is set"),
+                    format!("set it, as in `set @{path}.{param} <value>`"),
+                ),
+                _ => rejected(e, &path),
+            })
+        })?;
         self.note_moved(&engine);
         if let Some((_, edges)) = self.contacts.get_mut(&engine) {
             edges.push((applied.at.as_ps(), pressed));

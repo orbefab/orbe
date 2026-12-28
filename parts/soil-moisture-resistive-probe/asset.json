@@ -1,0 +1,44 @@
+{
+  "part": "soil-moisture-resistive-probe",
+  "source": {
+    "script": "model.py",
+    "sha256": "d591f48cb1c3535863dcaf9955de243249c8d7ccaf51b5d75063ef625f6eb47f",
+    "bytes": 3702
+  },
+  "files": {
+    "soil-moisture-resistive-probe.glb": {
+      "sha256": "8ba7091e4cabd487923b310308263e0773ecd4d2bce43b31b36a50edb00b2692",
+      "bytes": 38568
+    },
+    "soil-moisture-resistive-probe.anchors.json": {
+      "sha256": "ef45cab026818c6ef5ad2836ad243db8ec177dfc979a0accfc3ba526a53048fd",
+      "bytes": 416
+    }
+  },
+  "box": {
+    "min": [-29.999999, -10, -0.01],
+    "max": [36.5, 10, 4.14]
+  },
+  "kept_nodes": ["pin-1", "pin-2"],
+  "draw_calls": 7,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "head",
+      "z_mm": -0.01
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 7,
+      "primitives_out": 7
+    }
+  }
+}

@@ -227,6 +227,8 @@ Two nets, or two parts, with the same name are `netlist.duplicate`. The ref is `
 
 A `steps` position follows the `steps` schedule rules on field `position.events`. An event moves the wiper, and the row at that time holds the position from before it.
 
+`span` is optional, a value in `1`, greater than 0 and less than 1. It makes the part a sensing element fed through a fixed resistor, such as a soil fork under its pull-up. `a` to `wiper` is then all of `resistance`, whatever the position. `wiper` to `b` is `resistance * (1 / (position * span) - 1)`, which puts an unloaded wiper `position * span` of the way from `a` to `b`, and is open at position 0. The position runs from 0 to 1 with both ends included, and one outside is `netlist.value` with rule `range`. A `span` outside its own range is rule `fraction` on field `span`.
+
 Each leg must be positive, and its reciprocal must be finite, the same check as `resistance`. A leg that breaks it is `netlist.value` on field `resistance`, and `value` is that leg.
 
 `ratings` is optional. When present it holds `voltage`, a positive value object in `V` or `null`, which bounds `|V(b) - V(a)|` on every sample and warns `rating.voltage` past it. It has no `i`, `v`, or `p`. Both legs are DC paths.
@@ -450,6 +452,8 @@ A relay's `ratings` are optional. `current` and `power` bound its coil. `contact
 - `too_close`: `t_ps` is less than 2000 ps after the event before it. With bounce, it is less than 2000 ps after that event's `t_ps` plus `window`.
 - `overflow`: `t_ps` plus `window` does not fit in an unsigned 64-bit integer. Later events of that switch are not checked.
 
+A contact that follows something other than a finger, such as the way a tilt switch leans, has `closed` in place of `initial` and `events`: a value in `1`, 0 for open and 1 for closed. It holds for the whole run, and a session moves it with a `set`, never with a press, with the bounce below at each change. Any other level is `netlist.value` with rule `range`. `closed` beside `initial` or `events` is `netlist.syntax`.
+
 Edges of one switch are always at least 2 ns apart. The oracle's control ramps are 1 ns long, so they never overlap.
 
 `bounce` is `null`, or adds seeded contact bounce after every event. `window` is in `ps`. `max_bounces` is a count in `1`, from 1 to 255. Both take a JSON integer and a source. A float, or a count above 255, is `netlist.syntax`. A value of 0 is `netlist.value` with rule `positive`. `window` must be at least `2 * max_bounces * 2000` ps, room for every drawn edge 2 ns apart. Less is `netlist.value` with rule `bounce_room`.
@@ -666,6 +670,15 @@ The output current is drawn from `vcc` when the part sources and returned to `gn
 The stamp reads the last solution, as the regulator's does. Each input's bias current is linearised at a limited headroom, as a junction is, because it falls by `e` each 0.05 V. Convergence compares the solved `vo` with the law at the solved `u`, `s` and `i`. The internal node takes no node gmin.
 
 `out` joins `vcc` and `gnd`, and `vcc` joins `gnd`. These are DC paths. An input is not: a net reached only through an input is `net.floating`.
+
+`open_collector` is optional and `false` by default. At `true` the output only sinks, as a comparator's does, and the output row becomes:
+
+```text
+q * vo = -Ro * i - Rl * d * sp((i - Isc) / d) + Rl * d * sp((-i - Isc) / d)
+q      = sg((s/2 - u) / 0.05) * sg((s - 1) / 0.05)
+```
+
+`q` is how far the output is on. With `in_n` the higher input it is 1, and `out` sits at the voltage the sunk current makes across `Ro`. With `in_p` the higher one it is 0, no current flows, and `out` goes where its pull-up takes it, which may be over `vcc`. Under a 1 V supply the output stays off. `swing_high` and `swing_low` are still required and are not read. `out` joins only `gnd`, so without a pull-up nothing holds its net while the output is off. `parts/lm393-soic8` is two such parts.
 
 | Field | Symbol | Unit |
 | --- | --- | --- |
@@ -1424,6 +1437,8 @@ A read sends the last measurement, and the end of each reply starts the next one
 It draws 500 uA while measuring and 15 uA while dormant, the typicals of v1.1 table 4. The older V1.0 table 2 gives 1.2 mA measuring. Neither sheet gives the warm-up's current, so the model assumes the measuring current through the whole 2 s warm-up. Neither gives how long a measurement draws either, so the model takes it from v1.1 table 4's 300 uA average when read every 2 s. Measuring for `t` of each `T = 2 s` gives `500 t + 15 (T - t) = 300 T`, so `t = T (300 - 15) / (500 - 15) = 1.1753 s`. The sensor draws 500 uA for that long from each start it answers, which covers its reply of about 5 ms, and 15 uA otherwise. Every draw holds at or above 3.3 V and fades below it as `3 x^2 - 2 x^3`, with `x` the supply over 3.3 V, to none at 0 V.
 
 While off it draws what it draws on powering up, the 500 uA faded the same way. Neither sheet gives a draw below 3.3 V. Drawing nothing while off would let a supply too weak for the warm-up current, such as one through 10 kohm, rise over 3.0 V while the sensor is off and fall under 2.7 V once it is on, with no point to settle at. With the same load on both sides of the gate, such a supply settles below 3.0 V, warns [`rating.supply_low`](diagnostics.md#ratingsupply_low), and every read times out, as a `ws2812`'s idle current does for its rail. A `VCC` left unwired settles the same way, fed only through the part's 45 kohm pull-up from `DATA`.
+
+`sensor` is optional: `dht22`, the default, or `dht11`, the DHT11 of Aosong's product manual, version 1.3. A `dht11` answers as above with its own numbers. A start is a low of at least 10 ms, the `Tbe` minimum of table 10, where the text asks a sketch for 18 ms. The reply comes 13 us after the line rises, 83 us low and 87 us released, and each bit is 54 us low, then released for 24 us for a 0 or 71 us for a 1. The last low is 54 us. The bytes are the humidity in whole %RH, 0, the temperature's whole degrees, its tenths with the sign as their top bit, and the sum. It reads 5 to 95 %RH and -20 to 60 degC. It warms up for 1 s, answers a start at most every 2 s, and draws 1 mA while measuring and 60 uA otherwise (section 5.3). The manual gives no length for a measurement. The model takes 0.25 s, from the 0.5 mA measuring, 0.1 mA standby and 0.2 mA average at one read a second of D-Robotics' older DHT11 sheet.
 
 `packages/engine/tests/circuits/atmega-dht22` is a Nano with a DHT22 on `D2`, the part's 45 kohm pull-up and 5.1 kohm more. `AREF` sits on `5V`, so no net floats. It runs `packages/engine/tests/firmware/sketch/dht22.hex`, which reads the sensor every 2 s and prints `n=1 t=23.4 h=61.7`. The world steps from 23.4 degC and 61.7 %RH to -10.1 degC and 40 %RH at 3 s, and the third read prints `n=3 t=-10.1 h=40.0`. The part is:
 

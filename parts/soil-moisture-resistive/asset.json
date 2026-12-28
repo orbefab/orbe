@@ -1,0 +1,50 @@
+{
+  "part": "soil-moisture-resistive",
+  "source": {
+    "script": "model.py",
+    "sha256": "5199d23ebf0f0a58faecf827aec8f01429c289863af9c36be392012591c7bddb",
+    "bytes": 5060
+  },
+  "files": {
+    "soil-moisture-resistive.glb": {
+      "sha256": "dacab27eaae94a7190d78bbb07e7d9e79f57c2e3893b31fa36e0f48bb23ade0d",
+      "bytes": 52180
+    },
+    "soil-moisture-resistive.anchors.json": {
+      "sha256": "2735faff0d323b4ab9a1038e25386f2a8a1e8cedc71616415e53a2fa2049093d",
+      "bytes": 570
+    }
+  },
+  "box": {
+    "min": [-54.000002, -7, 0],
+    "max": [22.1, 7, 4.14]
+  },
+  "kept_nodes": ["housing-1", "housing-2", "housing-3", "housing-4", "pin-1", "pin-2", "pin-3", "pin-4"],
+  "draw_calls": 15,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 4,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "fork-pins",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 18,
+      "primitives_out": 15
+    },
+    "composition": {
+      "children": 10,
+      "lowest_node": "probe/(unnamed)",
+      "z_mm": -0.01,
+      "draw_calls": 49
+    }
+  }
+}

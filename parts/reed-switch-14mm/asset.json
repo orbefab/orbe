@@ -1,0 +1,44 @@
+{
+  "part": "reed-switch-14mm",
+  "source": {
+    "script": "model.py",
+    "sha256": "ed44d1f8cd740016dd67ff0676a371a7e80a3ddf211ba54aef159206acf81ea4",
+    "bytes": 2568
+  },
+  "files": {
+    "reed-switch-14mm.glb": {
+      "sha256": "5da841fd7c7a075f0e504eff681fa55d4ab2e0ea1ec89b787693fcdf374af80c",
+      "bytes": 69492
+    },
+    "reed-switch-14mm.anchors.json": {
+      "sha256": "4ae39f1944f4d512cfed0f43080fb53789bd014ca8a7f07479ed285c7407476e",
+      "bytes": 298
+    }
+  },
+  "box": {
+    "min": [-10.435, -1.146784, -8],
+    "max": [10.435, 1.146784, 2.3]
+  },
+  "kept_nodes": ["lead-1", "lead-2"],
+  "draw_calls": 5,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0.003235
+    },
+    "seating": {
+      "lowest_node": "glass",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 6,
+      "primitives_out": 5
+    }
+  }
+}

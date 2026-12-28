@@ -1586,9 +1586,8 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
                     row.categories
                         .as_ref()
                         .and_then(|list| list.first().cloned()),
-                    row.title.clone(),
                 )),
-                Kind::Block => blocks.push((row.name.clone(), row.title.clone())),
+                Kind::Block => blocks.push(row.name.clone()),
             }
         }
         let unreadable = Unreadable::new(
@@ -1599,10 +1598,10 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
         let groups = part::catalog_groups(&parts, &blocks);
         let json_groups: Vec<Value> = groups
             .iter()
-            .map(|(category, items)| {
+            .map(|(category, ids)| {
                 json!({
                     "category": category,
-                    "items": items.iter().map(|(id, _)| hit(rows[id])).collect::<Vec<_>>(),
+                    "items": ids.iter().map(|id| hit(rows[id.as_str()])).collect::<Vec<_>>(),
                 })
             })
             .collect();

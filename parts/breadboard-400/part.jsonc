@@ -2,7 +2,7 @@
 {
   "format": 1,
   "part": "breadboard-400",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "Breadboard, 400 points",
   "summary": "Half-size solderless breadboard: 30 columns of two 5-hole strips across a center channel, and four 25-hole power rails.",
   "tags": ["breadboard", "prototyping", "solderless"],

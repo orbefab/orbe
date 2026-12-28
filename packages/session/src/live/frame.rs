@@ -522,7 +522,8 @@ impl Progress<'_> {
     }
 }
 
-/// Each switch's initial contact and its scheduled events, by engine name, from the netlist.
+/// Each pressed switch's initial contact and its scheduled events, by engine name, from the
+/// netlist.
 pub(super) fn contacts(json: &str) -> BTreeMap<String, (bool, Vec<(u64, bool)>)> {
     let netlist: Value = serde_json::from_str(json).expect("the reader writes JSON");
     let closed = |state: &Value| state.as_str() == Some("closed");
@@ -530,7 +531,7 @@ pub(super) fn contacts(json: &str) -> BTreeMap<String, (bool, Vec<(u64, bool)>)>
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|part| part["kind"] == "switch")
+        .filter(|part| part["kind"] == "switch" && part.get("closed").is_none())
         .filter_map(|part| {
             let events = part["events"]
                 .as_array()

@@ -73,8 +73,8 @@ pub(super) fn lows_decide_nothing(
 
 /// Farad of every capacitor a rail charges, a supply's own input too. With pull-ups to one rail,
 /// `several` is false and one on a regulator's output doesn't count. `None` when `netlist` holds a
-/// part that isn't one of these: a switch other than a button to ground, a source that changes, a
-/// transistor, a coil, or a chip [`most_drawn`] doesn't know.
+/// part that isn't one of these: a switch other than a contact to ground, a source that changes, a
+/// transistor, a coil, a sensing element, or a chip [`most_drawn`] doesn't know.
 fn farads(netlist: &Netlist, master: PartId, several: bool) -> Option<f64> {
     let mut farads = 0.0;
     for (id, part) in netlist.parts() {
@@ -158,6 +158,7 @@ fn farads(netlist: &Netlist, master: PartId, several: bool) -> Option<f64> {
                 on_resistance: _,
                 off_resistance: _,
                 events: _,
+                closed: _,
                 bounce: _,
                 schedule: _,
                 max_current: _,
@@ -171,8 +172,13 @@ fn farads(netlist: &Netlist, master: PartId, several: bool) -> Option<f64> {
                 pins,
                 resistance: _,
                 position: _,
+                span,
                 max_voltage: _,
             }) => {
+                // A sensing element under a fixed feed draws by where it stands.
+                if span.is_some() {
+                    return None;
+                }
                 // Its ends draw the same wherever it stands when only chips read its wiper.
                 let reads = |model: &Model| matches!(model, Model::Chip(_));
                 let mut others = on(netlist, pins[1]).filter(|&(other, _)| other != id);
