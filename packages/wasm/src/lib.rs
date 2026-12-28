@@ -102,6 +102,8 @@ impl Session {
             }
         });
         if pace.is_none() && self.live.playing() {
+            let moved = self.feed.moved(&self.live);
+            self.queue(moved);
             return false;
         }
         let frame = self.feed.now(&self.live, pace);
@@ -153,8 +155,8 @@ impl Session {
     /// than one frame is several frames. A paused session does not move.
     ///
     /// A tick that has not ended after 16 ms of wall time returns false at the end of the 1 ms of
-    /// simulated time it is in, with no frame. The next call runs the rest of it, so the Worker
-    /// can run a command in between.
+    /// simulated time it is in, with a frame only when a switch moved. The next call runs the
+    /// rest of it, so the Worker can run a command in between.
     pub fn tick(&mut self, wall_ms: f64) -> bool {
         self.tick_by(wall_ms, now)
     }

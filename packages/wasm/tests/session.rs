@@ -160,7 +160,8 @@ fn a_press_lights_the_led_while_it_plays() {
 }
 
 /// On a slow device one tick takes many times its 16 ms. Each call then returns after 16 ms of
-/// wall time, so the Worker runs a press in between, and the tick's one frame comes at its end.
+/// wall time, so the Worker runs a press in between. The button shows at the end of the next call,
+/// and the rest in the tick's one frame at its end.
 #[test]
 fn a_press_is_heard_while_a_tick_runs() {
     let mut session = Session::start("t", block("nano-button-led", "")).unwrap();
@@ -182,6 +183,10 @@ fn a_press_is_heard_while_a_tick_runs() {
     assert_eq!(answered[0]["reply"]["t_ms"].as_f64(), Some(4.0));
 
     assert!(!session.tick_by(20.0, now));
+    let down = messages(&mut session);
+    assert_eq!(down.len(), 1);
+    assert_eq!(down[0]["t_ps"].as_u64(), Some(8_000_000_000));
+    assert_eq!(down[0]["switches"][button], 1);
     assert!(!session.tick_by(20.0, now));
     assert!(messages(&mut session).is_empty());
     assert!(session.tick_by(20.0, now));

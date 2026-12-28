@@ -564,6 +564,7 @@ mod tests {
         Sample {
             t_ps: 0,
             state: FrameState::Paused,
+            mid_tick: false,
             pins: vec![],
             leds: vec![],
             switches: vec![],

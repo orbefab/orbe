@@ -13,6 +13,8 @@ import init, { Block, Session, giveBuiltIn, tickMs } from "./orbe_wasm.js";
 const pending = [];
 let receive = (data) => pending.push(data);
 let post;
+// Runs `goOn` once the commands that wait have run.
+let soon;
 // The bytes of a file the package ships beside this Worker, such as a chip's ROM.
 let readBeside;
 // Why the engine did not load, so each `open` is answered with `closed` rather than nothing.
@@ -23,11 +25,18 @@ try {
     const { readFile } = await import("node:fs/promises");
     parentPort.on("message", (data) => receive(data));
     post = (text) => parentPort.postMessage(text);
+    // Node hands a port up to 1000 messages in a row, so a message to itself would go first.
+    soon = () => setImmediate(goOn);
     readBeside = async (name) => new Uint8Array(await readFile(new URL(`./${name}`, import.meta.url)));
     await init({ module_or_path: await readFile(new URL("./orbe_wasm_bg.wasm", import.meta.url)) });
   } else {
     self.onmessage = (event) => receive(event.data);
     post = (text) => self.postMessage(text);
+    // A browser holds a timer back 4 ms once timers follow each other, which would slow a slow
+    // engine further. A message to itself has no such wait.
+    const turn = new MessageChannel();
+    turn.port1.onmessage = goOn;
+    soon = () => turn.port2.postMessage(null);
     readBeside = async (name) => {
       const response = await fetch(new URL(`./${name}`, import.meta.url));
       if (!response.ok) throw new Error(`${name} answered ${response.status}`);
@@ -60,12 +69,9 @@ const flush = () => {
   for (const text of session.messages()) post(text);
 };
 
-// A browser holds a timer back 4 ms once timers follow each other, which would slow a slow engine
-// further. A message to itself comes as soon as the commands that wait have run.
-const turn = new MessageChannel();
-turn.port1.onmessage = () => {
+function goOn() {
   if (timer === SOON) play();
-};
+}
 
 function play() {
   const now = performance.now();
@@ -80,7 +86,7 @@ function play() {
     timer = setTimeout(play, Math.max(0, began + tick - performance.now()));
   } else {
     timer = SOON;
-    turn.port2.postMessage(null);
+    soon();
   }
 }
 
