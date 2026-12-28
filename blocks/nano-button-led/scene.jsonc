@@ -26,8 +26,8 @@
     ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the + rail
     ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the - rail
     ["bb.a20", "bb.W20", { "color": "#d12b2b" }], // btn1.b to 5V
-    ["bb.j11", "bb.j22"], // D2 to btn1.a
-    ["bb.c1", "bb.c25"], // D13 to r1.a
+    ["bb.j11", "bb.j22", { "color": "#f1c40f" }], // D2 to btn1.a
+    ["bb.a1", "bb.c25", { "color": "#2980b9" }], // D13 to r1.a
     ["bb.a30", "bb.X29", { "color": "#161616" }], // led1.cathode to GND
   ],
 }
