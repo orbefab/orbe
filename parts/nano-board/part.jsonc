@@ -152,11 +152,12 @@
     "j2": { "at": [0, -7.62, 0] },
     "usb": { "at": [-19.4, 0, 4.14] },
     // Where two top photos of the clone show them: the block clear of the TX1 and RX0 names with its
-    // pin 1 at the board's end on the VIN side, and the chip's lead 1 corner away from the USB socket.
+    // pin 1 at the board's end on the VIN side, the chip's lead 1 corner away from the USB socket, and
+    // the resonator where their 16 MHz crystal sits.
     "icsp": { "at": [18.4, 0.9, 4.14], "rotate": [0, 0, 180] },
     "mcu": { "at": [-6.03, 0, 4.14], "rotate": [0, 0, 225] },
     "sw_reset": { "at": [4.76, 0, 4.14] },
-    "resonator": { "at": [0.32, -4.76, 4.14] },
+    "resonator": { "at": [-0.3, 4.1, 4.14], "rotate": [0, 0, 135] },
     "r_l": { "at": [8.5, -3.3, 4.14] }, "r_pwr": { "at": [8.5, -1.1, 4.14] },
     "r_tx": { "at": [8.5, 1.1, 4.14] }, "r_rx": { "at": [8.5, 3.3, 4.14] },
     "led_l": { "at": [11.3, -3.3, 4.14] }, "led_pwr": { "at": [11.3, -1.1, 4.14] },
