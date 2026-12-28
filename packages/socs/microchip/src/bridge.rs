@@ -377,6 +377,12 @@ impl Bridge {
         self.i2c_watches = Arc::new(watches);
     }
 
+    /// Has the bus run on its pads until the supply [`I2cWatches::fed`] tells of has been there for
+    /// `settles`.
+    pub fn settle_i2c_supply(&mut self, settles: Time) {
+        self.timeline.i2c_records_mut().settles = self.cycle(settles);
+    }
+
     /// Keeps the bus on its pads through `window` too, around a move a person makes.
     pub fn i2c_supply_moves(&mut self, window: &Range<Time>) {
         let window = self.cycle(window.start)..self.cycle(window.end);
@@ -636,7 +642,11 @@ impl Mcu for Bridge {
                 continue;
             }
             match DIE.get(k) {
-                _ if self.i2c_watches.fed == Some(k) => self.timeline.i2c_records_mut().fed = level,
+                _ if self.i2c_watches.fed == Some(k) => {
+                    let cycle = self.cycle(at);
+                    let rec = self.timeline.i2c_records_mut();
+                    (rec.fed, rec.fed_at) = (level, cycle);
+                }
                 Some(&pin) => self.timeline.set_pad_inside(pin, level, inside),
                 None if brown_out && k == DIE.len() => self.timeline.set_brown_out(!level),
                 None if k == DIE.len() + usize::from(brown_out) => {

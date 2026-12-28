@@ -62,13 +62,62 @@ pub(super) fn lows_decide_nothing(
     lines: [NetId; 2],
     several: bool,
     measures: bool,
-) -> Option<Vec<usize>> {
+    regulators: &[Held],
+) -> Option<(Vec<usize>, Vec<Signal>)> {
     let farads = farads(netlist, master, several)?;
     if measures && farads > SETTLED_FARADS {
         return None;
     }
-    let (extremes, inputs) = Extremes::new(netlist, master, lines, measures)?;
-    extremes.tell_the_same().then_some(inputs)
+    let (mut extremes, inputs) = Extremes::new(netlist, master, lines, measures)?;
+    // As few regulators as will do, since the bus runs on its edges while one of them is off.
+    let none = std::iter::once(Vec::new());
+    let one = regulators.iter().map(|held| vec![held.clone()]);
+    let all = (regulators.len() > 1).then(|| regulators.to_vec());
+    for held in none.chain(one).chain(all) {
+        extremes.held = held;
+        extremes.tops = vec![f64::MIN; extremes.rails.len()];
+        let same = extremes.tell_the_same();
+        if std::env::var_os("WHY").is_some() { eprintln!("why: {} regulators held: {same}", extremes.held.len()); } // WHY
+        if same {
+            return Some((inputs, extremes.forms(regulators)));
+        }
+    }
+    None
+}
+
+/// Ampere, the least a regulator gives that counts as holding its rail. It keeps the rail 16 uV or
+/// more under where the regulator lets go, several times what a solve resolves.
+const HOLDS_A: f64 = 50e-6;
+
+/// Siemens. A load this stiff leaves a rail up to 0.1 mV over where its regulator holds it, so it
+/// draws a little less than the least the bus may run as records with. A solve is good to a few
+/// microvolts, so its current is good to a few microampere.
+const CLAMP: f64 = 1.0;
+
+/// A linear regulator that holds a rail while it gives [`HOLDS_A`] or more. A rail that is held
+/// forgets a low within a few times its resistance times the capacitors on it, a microsecond or so.
+/// One whose regulator is off keeps what each low took for milliseconds.
+#[derive(Clone, Debug)]
+pub(super) struct Held {
+    rail: NetId,
+    /// Above 0 while the regulator holds the rail.
+    pub(super) form: Signal,
+}
+
+impl Held {
+    /// `None` for one whose ground is not the circuit's.
+    pub(super) fn new(reg: &LinearRegulator) -> Option<Held> {
+        let [input, rail, gnd] = reg.pins;
+        let (volts, share) = (reg.output_voltage.si.get(), reg.line_regulation.si.get());
+        let drop = HOLDS_A * reg.output_resistance.si.get();
+        (gnd == NetId::GROUND).then(|| Held {
+            rail,
+            form: Signal {
+                terms: vec![(Node::from(input), share), (Node::from(rail), -1.0)],
+                offset: drop - volts * (1.0 - share),
+            },
+        })
+    }
 }
 
 /// Farad of every capacitor a rail charges, a supply's own input too. With pull-ups to one rail,
@@ -325,9 +374,33 @@ struct Extremes {
     drawn: Vec<Drawn>,
     rails: Vec<NetId>,
     groups: Vec<Group>,
+    /// The regulators that hold their rails whenever the bus runs as records.
+    held: Vec<Held>,
+    /// The highest each of [`Self::rails`] is in the solves with both lines high.
+    tops: Vec<f64>,
 }
 
 impl Extremes {
+    /// What is above 0 while the solves stand for the circuit: each of [`Self::held`] holds its
+    /// rail, and every other rail of `regulators` is no higher than they have it. A rail that is not
+    /// held keeps for milliseconds what lifted it before.
+    fn forms(&self, regulators: &[Held]) -> Vec<Signal> {
+        if self.held.is_empty() {
+            return Vec::new();
+        }
+        let holds = |rail| self.held.iter().any(|held| held.rail == rail);
+        let others = regulators.iter().filter(|other| !holds(other.rail));
+        let under = others.map(|other| {
+            let top = self.rails.iter().position(|&rail| rail == other.rail);
+            Signal {
+                terms: vec![(Node::from(other.rail), -1.0)],
+                offset: -self.tops[top.expect("a regulator's output is a rail")],
+            }
+        });
+        let held = self.held.iter().map(|held| held.form.clone());
+        held.chain(under).collect()
+    }
+
     /// `None` when a group is not one the solves can stand for, as [`groups`] says, when the
     /// master's pins together may pass more than its supply pins may, or when a solve fails.
     fn new(
@@ -395,16 +468,13 @@ impl Extremes {
             rated: crate::chip::pin_ratings(chip),
             drawn,
             groups,
+            held: Vec::new(),
+            tops: Vec::new(),
             rails: rails.into_iter().collect(),
             circuit,
         };
         extremes.measure()?;
         Some((extremes, inputs))
-    }
-
-    fn rounds(&self) -> usize {
-        let states = self.groups.iter().map(|group| group.states.len());
-        states.max().unwrap_or(1)
     }
 
     /// What the parts and pins of each group do in round `round`.
@@ -457,9 +527,11 @@ impl Extremes {
     }
 
     /// Whether every load and every low tell the same in every round.
-    fn tell_the_same(&self) -> bool {
-        let tells = |round, pull_ups| self.same_in(round, pull_ups) == Some(true);
-        (0..self.rounds()).all(|round| tells(round, false) && tells(round, true))
+    fn tell_the_same(&mut self) -> bool {
+        let states = self.groups.iter().map(|group| group.states.len());
+        let rounds = states.max().unwrap_or(1);
+        let mut tells = |round, pull_ups| self.same_in(round, pull_ups) == Some(true);
+        (0..rounds).all(|round| tells(round, false) && tells(round, true))
     }
 
     /// [`Self::drawn`], and what all the groups draw past what they draw in round `round`.
@@ -484,17 +556,30 @@ impl Extremes {
 
     /// Whether every load and every low tell the same in round `round`, with the chips' pull-ups on
     /// the bus as `pull_ups` says. `None` when a solve fails.
-    fn same_in(&self, round: usize, pull_ups: bool) -> Option<bool> {
+    fn same_in(&mut self, round: usize, pull_ups: bool) -> Option<bool> {
+        let mut tops = std::mem::take(&mut self.tops);
+        let same = self.solves(round, pull_ups, &mut tops);
+        self.tops = tops;
+        same
+    }
+
+    fn solves(&self, round: usize, pull_ups: bool, tops: &mut [f64]) -> Option<bool> {
         let circuit = &self.circuit;
         let drawn = self.drawn_in(round);
         let mut walk = walk(circuit);
         let mut first: Option<Told> = None;
         // The most each regulator has at its input, drops and gives.
         let mut regulated = vec![[0.0f64; 3]; circuit.netlist.parts().count()];
+        let mut least: Vec<Vec<Extra>> = Vec::new();
+        for most in 0..1usize << drawn.len() {
+            let extras = self.extras(round, pull_ups, [false; 2], &drawn, most);
+            least.push(self.held_by(extras)?);
+        }
         for low in [[false, false], [true, false], [false, true], [true, true]] {
             let mut solves: Vec<Settled> = Vec::new();
             for most in 0..1usize << drawn.len() {
-                let extras = self.extras(round, pull_ups, low, &drawn, most);
+                let mut extras = self.extras(round, pull_ups, low, &drawn, most);
+                extras.extend(&least[most]);
                 let base = Conditions {
                     extras: &extras,
                     ..Conditions::NOMINAL
@@ -507,6 +592,11 @@ impl Extremes {
             }
             for (x, chips) in past_the_ends(&solves) {
                 let x = &x;
+                if low == [false; 2] {
+                    for (top, &rail) in tops.iter_mut().zip(&self.rails) {
+                        *top = top.max(x.voltage(rail));
+                    }
+                }
                 let at = Conditions::NOMINAL.at;
                 let row = observe::observe(circuit, &self.columns, x, at, Side::Before).ok()?;
                 let mut ratings = self.ratings.clone();
@@ -516,6 +606,7 @@ impl Extremes {
                     .collect();
                 let heats = warned.iter().any(|(code, _)| HEATS.contains(code));
                 if heats || self.passes_a_pin(round, x) || self.reads_between(round, x) {
+                    if std::env::var_os("WHY").is_some() { eprintln!("why: held {} round {round} pull_ups {pull_ups} low {low:?} {warned:?} pin {} between {}", self.held.len(), self.passes_a_pin(round, x), self.reads_between(round, x)); } // WHY
                     return Some(false);
                 }
                 for ((_, part), most) in circuit.netlist.parts().zip(&mut regulated) {
@@ -548,11 +639,47 @@ impl Extremes {
                     }
                 }
                 if first != told {
+                    if std::env::var_os("WHY").is_some() { eprintln!("why: held {} round {round} pull_ups {pull_ups} low {low:?} now {:?} first {:?} levels {}", self.held.len(), told.0, first.0, first.1 != told.1); for (id, net) in circuit.netlist.nets() { let n = format!("{net:?}"); if ["b__3V3", "A4", "A5", "BS1", "VBAT"].iter().any(|k| n.contains(k)) { eprint!("   {n} {:.4}", x.voltage(id)); } } eprintln!(); } // WHY
                     return Some(false);
                 }
             }
         }
         Some(true)
+    }
+
+    /// The least that has to be drawn past `extras`, which has both lines high, for each of
+    /// [`Self::held`] to hold its rail. Every load that lets the bus run as records draws that or
+    /// more, and a low only makes a regulator give more. `None` when a solve fails.
+    fn held_by(&self, extras: Vec<Extra>) -> Option<Vec<Extra>> {
+        let circuit = &self.circuit;
+        let mut walk = walk(circuit);
+        let mut off: Vec<(usize, Extra)> = Vec::new();
+        for _ in 0..=self.held.len() {
+            let clamps = off.iter().map(|&(_, clamp)| clamp);
+            let with: Vec<Extra> = extras.iter().copied().chain(clamps).collect();
+            let base = Conditions {
+                extras: &with,
+                ..Conditions::NOMINAL
+            };
+            let x = settle(circuit, &mut walk, base)?.iterate.solution;
+            let more: Vec<(usize, Extra)> = (self.held.iter().enumerate())
+                .filter(|&(k, held)| held.form.at(&x) < 0.0 && off.iter().all(|&(o, _)| o != k))
+                .map(|(k, held)| {
+                    let volts = x.voltage(held.rail) + held.form.at(&x);
+                    let nets = [held.rail, NetId::GROUND];
+                    (k, extra(nets, CLAMP, -CLAMP * volts))
+                })
+                .collect();
+            if std::env::var_os("WHY").is_some() { for (k, h) in self.held.iter().enumerate() { eprintln!("why: hold {k} V {:.6} form {:.6} clamps {:?}", x.voltage(h.rail), h.form.at(&x), off.iter().map(|(o, c)| (*o, c.siemens, c.amps, c.current(&x))).collect::<Vec<_>>()); } } // WHY
+            if more.is_empty() {
+                let draws = off.iter().map(|&(_, clamp)| {
+                    extra([clamp.a, clamp.b], 0.0, clamp.current(&x).max(0.0))
+                });
+                return Some(draws.collect());
+            }
+            off.extend(more);
+        }
+        None
     }
 
     /// What the circuit has besides itself in round `round` with the lines `low`, and each of
