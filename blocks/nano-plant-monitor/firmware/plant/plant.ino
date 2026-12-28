@@ -18,6 +18,8 @@ int lastPercent = -1;
 void setup() {
   Serial.begin(115200);
   pinMode(ledPin, OUTPUT);
+  // The sensor's output climbs for about 1 s after power-on and reads too wet until then.
+  delay(2000);
 }
 
 void loop() {
