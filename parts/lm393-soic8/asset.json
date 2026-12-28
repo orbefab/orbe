@@ -1,0 +1,44 @@
+{
+  "part": "lm393-soic8",
+  "source": {
+    "script": "model.py",
+    "sha256": "0047e901178d6c79f9712396974dc63dc26acd107a80a57fb7d200e366b18528",
+    "bytes": 1264
+  },
+  "files": {
+    "lm393-soic8.glb": {
+      "sha256": "ef361bd3195ea162f36c95d982c1af41f4254b0d27c3fceb41ff14f3a708a27b",
+      "bytes": 20788
+    },
+    "lm393-soic8.anchors.json": {
+      "sha256": "1130d42b5a7ee73573a3ab8dea83c5e459e2b1dfa604d947935e5fa9a647e34b",
+      "bytes": 992
+    }
+  },
+  "box": {
+    "min": [-2.45, -3, 0],
+    "max": [2.45, 3, 1.67]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 8,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.15
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 11,
+      "primitives_out": 4
+    }
+  }
+}

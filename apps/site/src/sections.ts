@@ -50,6 +50,8 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "hc-sr501": "Sensors",
   "gy-521": "Sensors",
   "ldr-5mm": "Sensors",
+  "soil-moisture-capacitive": "Sensors",
+  "soil-moisture-resistive": "Sensors",
   "thermistor-ntc-10k": "Sensors",
   tmp36: "Sensors",
 

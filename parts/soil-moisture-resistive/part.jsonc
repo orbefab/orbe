@@ -1,0 +1,103 @@
+// Resistive soil moisture sensor: the YL-69 fork (sold as FC-28 too) and its LM393 board. The
+// Components101 schematic gives the board: R5 (10k) feeds the fork and AO, the trimmer sets the
+// level the LM393 compares AO with, and DO goes low with its LED on once AO is under that level.
+//
+// `probe` is R5 and the fork together, and `low`, which is not on the real board and lies inside
+// it, sets how low AO goes. AO is VCC in dry air and 0.26 of VCC in the wettest soil, where
+// Almeida et al. 2025, Figure 2, measured about 1000 and 260 of 1023 counts on three YL-69.
+{
+  "format": 14,
+  "part": "soil-moisture-resistive",
+  "version": "0.1.0",
+  "title": "Soil moisture sensor, resistive (FC-28, YL-69)",
+  "summary": "Two-prong soil fork with an LM393 board. AO falls from VCC as the soil gets wetter, DO goes low past the trimmer's level. Set @<id>.moisture.",
+  "tags": ["soil", "moisture", "soil moisture", "resistive", "hygrometer", "plant", "garden", "water", "humidity", "fc-28", "yl-69", "yl-38", "hl-69", "lm393", "analog", "digital", "sensor", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Components101 soil moisture sensor module": "https://components101.com/modules/soil-moisture-sensor-module",
+    "Almeida et al., Irriga 2025, 30, 117-125": "https://revistas.fca.unesp.br/index.php/irriga/article/view/4962",
+  },
+  "real": { "generic": true, "maker": null, "number": "FC-28 / YL-69", "datasheet": "Components101 soil moisture sensor module" },
+  "uses": {
+    "capacitor-0603": "0.2.0",
+    "led-0603": "0.2.4",
+    "lm393-soic8": "0.1.0",
+    "resistor-0603": "0.2.0",
+    "soil-moisture-resistive-probe": "0.1.0",
+    "trimmer-3362p": "0.2.4",
+  },
+  "pins": { "AO": [1], "DO": [2], "GND": [3], "VCC": [4] },
+  // The Components101 photos, the parts up and the four pins on the right.
+  "marks": [
+    { "what": "pin nearest the PWR LED, with the parts up", "pin": "AO" },
+    { "what": "pin nearest the OUT LED, with the parts up", "pin": "VCC" },
+  ],
+  "params": {
+    // The share of the way from the dry reading to the wet one, as a sketch's map() gives it.
+    "moisture": { "default": 0.5 },
+    // The trimmer. Higher, DO goes low in drier soil.
+    "trim": { "default": 0.5 },
+  },
+  "parts": {
+    "probe": { "type": "soil-moisture-resistive-probe", "position": { "param": "moisture" } },
+    "low": { "type": "resistor-0603", "resistance": 3500 },
+    "rv1": { "type": "trimmer-3362p", "resistance": 10000, "position": { "param": "trim" } },
+    "u1": { "type": "lm393-soic8" },
+    "c1": { "type": "capacitor-0603", "capacitance": "100nF" },
+    "c2": { "type": "capacitor-0603", "capacitance": "100nF" },
+    "r3": { "type": "resistor-0603", "resistance": 10000 },
+    "r1": { "type": "resistor-0603", "resistance": 1000 },
+    "r4": { "type": "resistor-0603", "resistance": 1000 },
+    "d1": { "type": "led-0603", "color": "green" },
+    "d2": { "type": "led-0603", "color": "red" },
+  },
+  "wires": [
+    ["VCC", "probe.FEED", { "kind": "trace" }],
+    ["probe.SIG", "AO", { "kind": "trace" }],
+    ["probe.LOW", "low.a", { "kind": "trace" }],
+    ["GND", "low.b", { "kind": "trace" }],
+    ["AO", "c2.a", { "kind": "trace" }],
+    ["GND", "c2.b", { "kind": "trace" }],
+    ["GND", "rv1.a", { "kind": "trace" }],
+    ["VCC", "rv1.b", { "kind": "trace" }],
+    ["rv1.wiper", "u1.IN1_N", { "kind": "trace" }],
+    ["u1.IN1_N", "c1.a", { "kind": "trace" }],
+    ["GND", "c1.b", { "kind": "trace" }],
+    ["AO", "u1.IN1_P", { "kind": "trace" }],
+    ["VCC", "u1.VCC", { "kind": "trace" }],
+    ["GND", "u1.GND", { "kind": "trace" }],
+    // The second comparator is unused, its inputs held.
+    ["GND", "u1.IN2_P", { "kind": "trace" }],
+    ["VCC", "u1.IN2_N", { "kind": "trace" }],
+    ["u1.OUT1", "DO", { "kind": "trace" }],
+    ["VCC", "r3.a", { "kind": "trace" }],
+    ["r3.b", "DO", { "kind": "trace" }],
+    ["VCC", "r1.a", { "kind": "trace" }],
+    ["r1.b", "d1.anode", { "kind": "trace" }],
+    ["d1.cathode", "DO", { "kind": "trace" }],
+    ["VCC", "r4.a", { "kind": "trace" }],
+    ["r4.b", "d2.anode", { "kind": "trace" }],
+    ["d2.cathode", "GND", { "kind": "trace" }],
+  ],
+  "layout": {
+    "probe": { "at": [-84, -0.95, 0] },
+    "low": { "at": [-6, 0, 0.6] },
+    "rv1": { "at": [-1.7, 3.3, 1.6] },
+    "u1": { "at": [-1.7, -3.9, 1.6], "rotate": [0, 0, 90] },
+    "c1": { "at": [-9.2, 4.7, 1.6] },
+    "c2": { "at": [-9.2, 1.5, 1.6] },
+    "r3": { "at": [-9.2, -4.8, 1.6] },
+    "r1": { "at": [4.6, -4.1, 1.6], "rotate": [0, 0, 90] },
+    "r4": { "at": [4.6, 4.1, 1.6], "rotate": [0, 0, 90] },
+    "d1": { "at": [9.3, -5.0, 1.6] },
+    "d2": { "at": [9.3, 5.2, 1.6] },
+  },
+  "open": ["DO", "AO"],
+  "not_simulated": [
+    { "what": "your own dry and wet values", "why": "Forks and soils differ. Read your sensor in dry soil and in wet soil and use those two numbers in your sketch.", "look": true },
+    { "what": "corrosion", "why": "Current eats the prongs within weeks in wet soil. Feed VCC from a pin and turn it on only while you read.", "look": true },
+    { "what": "water content", "why": "A real reading bends with the soil, its salt and how deep the fork sits, and `moisture` here is only the share of the way from dry to wet." },
+    { "what": "the two kinds", "why": "This one has two bare metal prongs and a separate blue board with DO. The capacitive one is one solid black blade with 3 wires.", "look": true },
+    { "what": "a 5 V AO", "why": "On 5 V, AO reaches 5 V in dry soil, too much for a 3.3 V board such as an ESP32. Feed the sensor from 3V3 there.", "look": true },
+  ],
+}

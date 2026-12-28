@@ -1,0 +1,50 @@
+{
+  "part": "soil-moisture-capacitive",
+  "source": {
+    "script": "model.py",
+    "sha256": "3fc5e1641a93fadbd2af70bfe6e4053c360939fa46d236c9362269e4f5adf0dd",
+    "bytes": 7930
+  },
+  "files": {
+    "soil-moisture-capacitive.glb": {
+      "sha256": "b61bfcfa5b79601b5d933b7512afe463ef42e24537ffd9ebe45d514022b3b468",
+      "bytes": 104236
+    },
+    "soil-moisture-capacitive.anchors.json": {
+      "sha256": "328dd450c02a5c86ecbff42eda749befdbaded8b527afc5fb6ea8d42d8582534",
+      "bytes": 413
+    }
+  },
+  "box": {
+    "min": [-48.999999, -11.5, 0],
+    "max": [86.000003, 11.5, 6]
+  },
+  "kept_nodes": [],
+  "draw_calls": 12,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 3,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "blade",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 14,
+      "primitives_out": 12
+    },
+    "composition": {
+      "children": 9,
+      "lowest_node": "blade",
+      "z_mm": 0,
+      "draw_calls": 34
+    }
+  }
+}

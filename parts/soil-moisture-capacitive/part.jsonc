@@ -1,0 +1,89 @@
+// Capacitive soil moisture sensor v1.2, the black blade with a 555 timer and a 3-pin connector.
+// Placidi et al., Sensors 2020, 20, 3585, Figure 4 draws the circuit: a 3.3 V regulator feeds a
+// 555 that swings at about 1.5 MHz through R1 (10k) into the blade. Wetter soil holds the blade's
+// voltage down, and a diode with C4 (1 uF) and R4 (1 M) keeps the peak that AOUT shows.
+//
+// U1 stands for the 555 and the blade together: a voltage that falls in a straight line from the
+// regulator's 3.3 V in air to 1.8 V in the wettest soil. The diode, R1, R4 and C4 are the board's
+// own. AOUT then reads 2.8 V dry and 1.3 V wet, as Figure 7a and the Cave Pearl Project measured.
+// `low` and `load` have no place on the real board, so they lie inside the blade: `low` sets the
+// wettest level and `load` is the 555's 5 mA.
+{
+  "format": 14,
+  "part": "soil-moisture-capacitive",
+  "version": "0.1.0",
+  "title": "Soil moisture sensor, capacitive (v1.2)",
+  "summary": "Black soil blade with a 3-wire cable. AOUT falls from about 2.8 V dry to 1.3 V wet. Set @<id>.moisture from 0 to 1.",
+  "tags": ["soil", "moisture", "soil moisture", "capacitive", "plant", "garden", "water", "humidity", "v1.2", "v2.0", "sen0193", "tlc555", "analog", "sensor", "module"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Placidi et al., Sensors 2020, 20, 3585": "https://www.mdpi.com/1424-8220/20/12/3585",
+    "Cave Pearl Project, capacitive soil moisture sensors": "https://thecavepearlproject.org/2020/10/27/hacking-a-capacitive-soil-moisture-sensor-for-frequency-output/",
+    "DFRobot SEN0193": "https://wiki.dfrobot.com/Capacitive_Soil_Moisture_Sensor_SKU_SEN0193",
+  },
+  "real": { "generic": true, "maker": null, "number": "Capacitive Soil Moisture Sensor v1.2", "datasheet": "Placidi et al., Sensors 2020, 20, 3585" },
+  "uses": {
+    "capacitor-0603": "0.2.0",
+    "diode-cd1206": "0.2.2",
+    "resistor-0603": "0.2.0",
+    "soil-moisture-capacitive-timer": "0.1.0",
+    "xc6206-sot23": "0.1.4",
+  },
+  "pins": { "GND": [1], "VCC": [2], "AOUT": [3] },
+  "marks": [
+    { "what": "black wire", "pin": "GND" },
+    { "what": "red wire", "pin": "VCC" },
+    { "what": "yellow wire", "pin": "AOUT" },
+  ],
+  "params": {
+    // The share of the way from the dry reading to the wet one, as a sketch's map() gives it.
+    "moisture": { "default": 0.5 },
+  },
+  "parts": {
+    "u2": { "type": "xc6206-sot23" },
+    "c5": { "type": "capacitor-0603", "capacitance": "10uF" },
+    "load": { "type": "resistor-0603", "resistance": 680 },
+    "u1": { "type": "soil-moisture-capacitive-timer", "position": { "param": "moisture" } },
+    "low": { "type": "resistor-0603", "resistance": 12000 },
+    "r1": { "type": "resistor-0603", "resistance": 10000 },
+    "t4": { "type": "diode-cd1206" },
+    "r4": { "type": "resistor-0603", "resistance": 1000000 },
+    "c4": { "type": "capacitor-0603", "capacitance": "1uF" },
+  },
+  "wires": [
+    ["VCC", "u2.VIN", { "kind": "trace" }],
+    ["GND", "u2.VSS", { "kind": "trace" }],
+    ["VCC", "c5.a", { "kind": "trace" }],
+    ["GND", "c5.b", { "kind": "trace" }],
+    ["u2.VOUT", "load.a", { "kind": "trace" }],
+    ["GND", "load.b", { "kind": "trace" }],
+    ["u2.VOUT", "u1.VDD", { "kind": "trace" }],
+    ["u1.DISCH", "low.a", { "kind": "trace" }],
+    ["GND", "low.b", { "kind": "trace" }],
+    ["u1.OUT", "r1.a", { "kind": "trace" }],
+    ["r1.b", "t4.anode", { "kind": "trace" }],
+    ["t4.cathode", "AOUT", { "kind": "trace" }],
+    ["AOUT", "r4.a", { "kind": "trace" }],
+    ["GND", "r4.b", { "kind": "trace" }],
+    ["AOUT", "c4.a", { "kind": "trace" }],
+    ["GND", "c4.b", { "kind": "trace" }],
+  ],
+  "layout": {
+    "u2": { "at": [31.7, 8.1, 1.2] },
+    "c5": { "at": [36.3, 8.9, 1.2] },
+    "u1": { "at": [35.6, 1.0, 1.2] },
+    "r1": { "at": [28.3, 2.3, 1.2] },
+    "t4": { "at": [28.3, 0.2, 1.2] },
+    "c4": { "at": [33.5, -6.7, 1.2] },
+    "r4": { "at": [38.0, -6.4, 1.2] },
+    "low": { "at": [35.6, 2.5, 0.4] },
+    "load": { "at": [35.6, -1.0, 0.4] },
+  },
+  "not_simulated": [
+    { "what": "your own dry and wet values", "why": "Boards and soils differ. Read your sensor in dry soil and in wet soil and use those two numbers in your sketch.", "look": true },
+    { "what": "water content", "why": "A real reading bends with the soil, its salt and how deep the blade sits, and `moisture` here is only the share of the way from dry to wet." },
+    { "what": "wet electronics", "why": "Water on the chips at the top kills a real sensor. Keep the soil and the water below the line across the blade.", "look": true },
+    { "what": "NE555 copies", "why": "Some boards carry an NE555, which needs 4.5 V and gives no steady reading from a 3.3 V supply. This part follows the TLC555.", "look": true },
+    { "what": "the two kinds", "why": "This one is a solid black blade with 3 wires and no DO. The resistive one has two bare metal prongs and a separate board.", "look": true },
+  ],
+}

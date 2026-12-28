@@ -1,0 +1,44 @@
+{
+  "part": "soil-moisture-capacitive-timer",
+  "source": {
+    "script": "model.py",
+    "sha256": "8842d3db2fcb638be129be809ad91b3da8c775ccf6612d0b208f8ef74406c0c0",
+    "bytes": 1462
+  },
+  "files": {
+    "soil-moisture-capacitive-timer.glb": {
+      "sha256": "3028e3c291a98a4cec649062f9c7d679eb477a0d6494e3234c5c12a32689b91b",
+      "bytes": 21864
+    },
+    "soil-moisture-capacitive-timer.anchors.json": {
+      "sha256": "53ac3a176af43827d3ca13562d28caeb34209866bc24155ee0a9ec20f08ec383",
+      "bytes": 1011
+    }
+  },
+  "box": {
+    "min": [-2.45, -3, 0],
+    "max": [2.45, 3, 1.67]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 8,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.15
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 11,
+      "primitives_out": 4
+    }
+  }
+}

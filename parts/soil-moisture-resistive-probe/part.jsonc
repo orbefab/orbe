@@ -1,0 +1,30 @@
+// Unlisted fork inside soil-moisture-resistive, with R5, the 10k from VCC that feeds it. The two
+// together are one straight line from VCC down, because the three YL-69 forks measured by Almeida
+// et al. 2025 follow a straight line. The board's `low` sets where the line ends.
+{
+  "format": 14,
+  "part": "soil-moisture-resistive-probe",
+  "version": "0.1.0",
+  "title": "Fork of the resistive soil moisture sensor (internal)",
+  "summary": "Unlisted two-prong soil fork with its 10 kohm feed, inside soil-moisture-resistive.",
+  "tags": ["soil", "probe", "internal"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "Almeida et al., Irriga 2025, 30, 117-125": "https://revistas.fca.unesp.br/index.php/irriga/article/view/4962",
+    "Components101 soil moisture sensor module": "https://components101.com/modules/soil-moisture-sensor-module",
+  },
+  "real": { "generic": true, "maker": null, "number": "YL-69", "datasheet": "Components101 soil moisture sensor module" },
+  "pins": { "SIG": [1], "LOW": [2], "FEED": [3] },
+  "params": {
+    "position": { "unit": "1", "default": 0.5, "min_exclusive": 0, "max_exclusive": 1, "sets": "/position", "live": true },
+  },
+  "model": {
+    "kind": "potentiometer",
+    "resistance": { "value": 10000, "unit": "ohm", "source": { "estimate": { "note": "R5 on the module's schematic is 10 kohm. With 3.5 kohm under LOW, SIG runs from VCC down to 0.26 of VCC, the 260 of 1023 counts Almeida et al. 2025, Figure 2, reads in the wettest soil." } } },
+    "pins": { "a": "FEED", "wiper": "SIG", "b": "LOW" },
+    "ratings": { "voltage": null },
+  },
+  "not_simulated": [
+    { "what": "the soil's own resistance", "why": "A real fork is a resistance that changes with water, salt and depth, and the simulated one is a straight line between dry and wet." },
+  ],
+}
