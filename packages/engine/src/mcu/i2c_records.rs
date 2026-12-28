@@ -25,6 +25,9 @@
 //!   decide nothing, as [`super::extremes`] finds by solving the circuit.
 //! - No source that feeds something changes in the run.
 //!
+//! The solves take a pin that sits straight on a button, a capacitor, a source, a rail or ground
+//! for an input. So the bus goes to its edges for good once the sketch drives one.
+//!
 //! A line whose pull-ups go to a rail only a regulator feeds is up while the regulator is fed, and
 //! that can change in the run, with a switch or a MOSFET in the module's supply. On its edges
 //! each low pulls an unfed rail down, but no line moves here, so the pull-ups alone would lift
@@ -41,8 +44,8 @@
 //! in its byte it is, and a target still up takes the rest on its pins. One that began without
 //! stays on the pads up to its STOP. The form reads the regulator's input, since the rail behind it
 //! can't tell. No low loads the rail while the bus runs as records, so a capacitor there would
-//! never run down. The ESP32-S3 also reads each target's supplies and address pin, since a target
-//! that loses its own supply forgets the byte it was in and lets go of `SDA`.
+//! never run down. Both also read each target's supplies and address pin, since a target that loses
+//! its own supply forgets the byte it was in and lets go of `SDA`.
 //!
 //! A regulator gives current and takes none back, so its rail is fixed only while something draws
 //! what the lines push into it. An ATmega328P's own pull-ups to 5 V push into a 3.3 V module's
@@ -76,8 +79,7 @@
 
 use std::ops::Range;
 
-use orbe_espressif::s3::{I2cTargetWatches, I2cWatches};
-use orbe_mcu::I2cHold;
+use orbe_mcu::{I2cHold, I2cTargetWatches, I2cWatches};
 use orbe_model::Time;
 
 use super::Mcu;
@@ -189,8 +191,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                 .filter(|feed| set_volts(netlist, feed.input).is_none())
                 .map(Feed::forward);
             let mut fed = lifts.map(|(_, form)| form).chain(forward);
-            // Those two read whether a bus has a supply after their own watches, and an ESP32-S3 its
-            // targets' supplies too.
+            // Those two read whether a bus has a supply after their own watches, and its targets'.
             let mut add = |watch: Watch| {
                 added.push(watch);
                 first + added.len() - 1
@@ -203,7 +204,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                     add(Watch { gate, ..form })
                 }),
                 targets: (actives.iter())
-                    .filter(|t| s3 && t.takes.i2c.is_some_and(|take| [take.scl, take.sda] == nets))
+                    .filter(|t| t.takes.i2c.is_some_and(|take| [take.scl, take.sda] == nets))
                     .filter_map(|target| Some((target, target.core.i2c_bus()?)))
                     .map(|(target, bus)| {
                         let mut add = |&watch: &usize| add(target.watches[watch].clone());
@@ -227,8 +228,9 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         match &mut chip.core {
             Core::Mcu(Mcu::Atmega328p(host)) => {
                 host.mcu.hold_i2c(HOLD);
-                let fed = watches.iter().find_map(|watches| watches.fed);
-                host.mcu.watch_i2c_supply(fed, &windows(netlist), &inputs);
+                let watches = watches.pop().expect("its one bus");
+                host.mcu
+                    .watch_i2c_supply(watches, &windows(netlist), &inputs);
                 if lows != [None; 2] {
                     host.mcu.mark_i2c_starts();
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);

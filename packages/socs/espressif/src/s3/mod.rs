@@ -84,7 +84,7 @@ use soc::{Ending, Soc};
 use timers::{Action, Watchdogs};
 
 pub use boot::Segment;
-pub use bridge::{Bridge, I2cTargetWatches, I2cWatches, PINS};
+pub use bridge::{Bridge, PINS};
 pub use clock::{TICK_HZ, Tick};
 pub use cores::CoreId;
 pub use draw::{Load, Modulation, Speed};

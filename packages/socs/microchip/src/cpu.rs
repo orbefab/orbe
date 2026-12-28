@@ -1501,6 +1501,11 @@ impl Cpu {
         self.bus.i2c_records_mut()
     }
 
+    /// See [`Twi::lose_target`](crate::periph::twi::Twi::lose_target).
+    pub(crate) fn lose_i2c_target(&mut self, at: u64, address: u8) -> bool {
+        (self.bus.twi_mut()).is_some_and(|twi| twi.lose_target(at, address))
+    }
+
     /// The TWI.
     pub(crate) fn twi(&self) -> &crate::periph::twi::Twi {
         self.bus.twi().expect("a chip with a TWI")

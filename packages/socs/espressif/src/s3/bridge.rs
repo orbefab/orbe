@@ -19,7 +19,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 
-use orbe_mcu::{self as mcu, Frame, Mcu, Note, Phase, Sent, SentKind, SpiPins};
+use orbe_mcu::{self as mcu, Frame, I2cWatches, Mcu, Note, Phase, Sent, SentKind, SpiPins};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Cs, Drive, Lanes, Pulses, Quantity, Readings, Spi, SpiPhase, Stop, Time};
 
@@ -29,8 +29,8 @@ use super::{
     Transfer, adc_pad,
 };
 use crate::host::{
-    Drove, Program, crashed, driven, flash_refused, fold_crashes, pad_drive, pc, tick, tick_at_or_after,
-    time, unsupported,
+    Drove, Program, crashed, driven, flash_refused, fold_crashes, pad_drive, pc, tick,
+    tick_at_or_after, time, unsupported,
 };
 
 /// The supply pins, the GPIOs a board can wire, and the optional `CHIP_PU` chip-enable/reset pin.
@@ -100,32 +100,6 @@ pub struct Bridge {
 /// to say so, as a program with no FreeRTOS runs. A stock Arduino or ESP-IDF program starts its
 /// tick about 9 ms after the reset.
 const START_UP: u64 = 20_000_000_000;
-
-/// The watches the host adds after the chip's own for one I2C bus it armed, by their index.
-#[derive(Clone, Debug, Default)]
-pub struct I2cWatches {
-    /// High while something feeds the regulator that feeds the bus's pull-ups, when one does.
-    pub fed: Option<usize>,
-    pub targets: Vec<I2cTargetWatches>,
-}
-
-/// The watches of one target on an armed bus.
-#[derive(Clone, Debug)]
-pub struct I2cTargetWatches {
-    /// Its address, and the watch of the pin that adds 1 to it while high.
-    pub address: u8,
-    pub address_high: Option<usize>,
-    /// Its supplies, all high while it is on.
-    pub power: Vec<usize>,
-}
-
-impl I2cTargetWatches {
-    /// The address it answers on `levels`, while it is on.
-    fn answers(&self, levels: &[bool]) -> Option<u8> {
-        let on = self.power.iter().all(|&watch| levels[watch]);
-        on.then(|| self.address + u8::from(self.address_high.is_some_and(|watch| levels[watch])))
-    }
-}
 
 impl Clone for Bridge {
     fn clone(&self) -> Self {
@@ -1111,13 +1085,8 @@ impl Mcu for Bridge {
             if self.levels.is_empty() || !matches!(self.power, Power::On { .. }) {
                 continue;
             }
-            for target in &watches.targets {
-                if let Some(address) = target.answers(&self.levels)
-                    && target.answers(levels).is_none()
-                    && !(watches.targets.iter()).any(|t| t.answers(levels) == Some(address))
-                {
-                    (self.chip).lose_i2c_target(self.to_tick(at), pads, address);
-                }
+            for address in watches.lost(&self.levels, levels) {
+                (self.chip).lose_i2c_target(self.to_tick(at), pads, address);
             }
         }
         self.levels = levels.to_vec();

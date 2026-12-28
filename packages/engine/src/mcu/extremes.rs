@@ -5,8 +5,8 @@
 //! warning or a level hangs on. So the build solves the circuit itself at the ends of what the
 //! run can do to its rails: each chip at its least and its most, and each line high and low. The
 //! run's own rating checks judge each solve. The lows decide nothing when all of them tell the
-//! same, and none of them shows a current or a power over its limit, since how much it is over
-//! says when it warns.
+//! same with [`MARGIN`] to spare, and none of them shows a current or a power over its limit, since
+//! how much it is over says when it warns.
 //!
 //! That holds only for parts whose currents go one way with the voltages on them, and that stay
 //! as they are while the bus runs. [`farads`] lists those, each with all its fields. A new kind or
@@ -452,10 +452,8 @@ impl Extremes {
 
     /// Whether every load and every low tell the same in every round.
     fn tell_the_same(&self) -> bool {
-        let rounds = (0..self.rounds()).flat_map(|round| [(round, false), (round, true)]);
-        rounds
-            .into_iter()
-            .all(|(round, pull_ups)| self.same_in(round, pull_ups) == Some(true))
+        let tells = |round, pull_ups| self.same_in(round, pull_ups) == Some(true);
+        (0..self.rounds()).all(|round| tells(round, false) && tells(round, true))
     }
 
     /// [`Self::drawn`], and what all the groups draw past what they draw in round `round`.
@@ -471,11 +469,8 @@ impl Extremes {
             };
             let [least, most] = [past(f64::min), past(f64::max)];
             if most - least > 1e-9 {
-                draw(
-                    &mut drawn,
-                    [net, NetId::GROUND],
-                    [[0.0, least], [0.0, most]],
-                );
+                let more = [[0.0, least], [0.0, most]];
+                draw(&mut drawn, [net, NetId::GROUND], more);
             }
         }
         drawn
@@ -610,11 +605,9 @@ impl Extremes {
         let outputs = &self.circuit.actives[self.master].outputs;
         // Nothing but leakage may hold one while the master's pin on it is off.
         let loose = |net| {
-            let mut stages = self
-                .states(round)
-                .flatten()
-                .filter(|(_, pin)| pin.is_some());
-            !stages.any(|(put, _)| put.a == net) && outputs.iter().any(|output| output.pin == net)
+            let mut puts = self.states(round).flatten();
+            !puts.any(|(put, pin)| pin.is_some() && put.a == net)
+                && outputs.iter().any(|output| output.pin == net)
         };
         chips.flat_map(crate::chip::input_bands).any(|band| {
             let volts = |net| x.voltage(net) - x.voltage(band.gnd);
@@ -742,12 +735,8 @@ fn groups(
             || rails.contains(&net)
             || on(netlist, net).any(|(_, model)| holds(model))
     };
-    let mut inputs: Vec<usize> = Vec::new();
-    inputs.extend(
-        outputs()
-            .filter(|(_, output)| straight(output.pin))
-            .map(|(k, _)| k),
-    );
+    let shorted = outputs().filter(|(_, output)| straight(output.pin));
+    let inputs: Vec<usize> = shorted.map(|(k, _)| k).collect();
     let mut groups = Vec::new();
     let mut buttons = 0;
     for (net, _) in netlist.nets() {
@@ -836,11 +825,8 @@ fn contact(netlist: &Netlist, model: &Model) -> Option<Vec<Put>> {
         }
         _ => return None,
     };
-    Some(
-        siemens
-            .map(|siemens| (extra(pins, siemens, 0.0), None))
-            .to_vec(),
-    )
+    let put = |siemens| (extra(pins, siemens, 0.0), None);
+    Some(siemens.map(put).to_vec())
 }
 
 #[cfg(test)]

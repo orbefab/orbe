@@ -276,6 +276,8 @@ pub(crate) struct Records {
     awaiting: Option<Ask>,
     /// The targets' answer to the last record that read.
     answer: u8,
+    /// The address of the last transfer.
+    called: u8,
     /// Whether the targets hold SDA low.
     target_low: bool,
     /// A targets' SDA change, low or released, that lands at this oscillator cycle, and the
@@ -319,6 +321,7 @@ impl Records {
             outbox: VecDeque::new(),
             awaiting: None,
             answer: 0xFF,
+            called: 0,
             target_low: false,
             due: None,
             edges: Vec::new(),
@@ -460,6 +463,30 @@ impl Twi {
             ops: start.into_iter().chain([cut]).collect(),
             edges: std::mem::take(&mut rec.edges),
         });
+    }
+
+    /// The target at `address` lost its supply at oscillator cycle `at` and lets go of SDA. With SCL
+    /// high that is a STOP inside a byte, which ends the records, and this returns whether it is.
+    pub(crate) fn lose_target(&mut self, at: u64, address: u8) -> bool {
+        if self.records_now().is_none_or(|rec| rec.called != address) {
+            return false;
+        }
+        self.land_target(at);
+        let before = self.lines();
+        let rec = self.rec.as_deref_mut().expect("a bus of records");
+        (rec.answer, rec.target_low, rec.due) = (0xFF, false, None);
+        self.note_lines(before, at);
+        if !before[0] || before == self.lines() {
+            return false;
+        }
+        let rec = self.rec.as_deref_mut().expect("a bus of records");
+        rec.pins = true;
+        rec.outbox.push_back(I2cOut {
+            end: at,
+            ops: vec![I2cOp::Stop],
+            edges: std::mem::take(&mut rec.edges),
+        });
+        true
     }
 
     /// Takes the transfer to its pins as SCL falls at CPU cycle `at`. The record says where in its
@@ -614,6 +641,9 @@ impl Twi {
         let mut ops = Vec::with_capacity(2);
         if std::mem::take(&mut rec.pending_start) {
             ops.push(I2cOp::Start);
+            if let I2cOp::Write(byte) = op {
+                rec.called = byte >> 1;
+            }
         }
         ops.push(op);
         if matches!(op, I2cOp::Write(_) | I2cOp::Read) {

@@ -928,7 +928,7 @@ impl Bus {
         }
     }
 
-    fn twi_mut(&mut self) -> Option<&mut crate::periph::twi::Twi> {
+    pub(crate) fn twi_mut(&mut self) -> Option<&mut crate::periph::twi::Twi> {
         let slot = self.index.twi?;
         match self.devices.get_mut(usize::from(slot)) {
             Some(Device::Twi(twi)) => Some(twi),

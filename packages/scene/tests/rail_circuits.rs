@@ -737,8 +737,10 @@ fn switch_the_ground(json: &mut Value, random: &mut Random, from: u64) {
 }
 
 /// Two modules on a Nano whose sketch holds two pins high and two low, with what only one state of
-/// the pins and the buttons brings to a limit: the regulator's input, the edge of an analog reading,
-/// or a module with no ground. Before the build solved every such state, 6 of the 24 from 0 differed.
+/// the pins and the buttons brings to a limit: the regulator's input, a weak `VIN` that one button
+/// pulls down while another loads 5 V, the edge of an analog reading, or a module with no ground. Or
+/// a button, a capacitor or a source sits straight on a pin. Before the build solved every such
+/// state, 6 of the 24 from 0 differed.
 #[test]
 fn a_limit_that_one_state_of_the_pins_or_a_button_reaches_tells_the_same_as_on_the_edges() {
     let displays = pairs("i2c_with_pins", 4_000_000_000);
