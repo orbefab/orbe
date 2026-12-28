@@ -2,21 +2,21 @@
   "part": "gy-bmp280",
   "source": {
     "script": "model.py",
-    "sha256": "4bb27916636c3872d40e8686c05f6fa8babbde760e070abb35d8ab363e2f80ef",
-    "bytes": 2315
+    "sha256": "e43c782d28fa4add23dc466d66888fd81bfe25f3aee3d71f28e6fe5d63137a97",
+    "bytes": 10014
   },
   "files": {
     "gy-bmp280.glb": {
-      "sha256": "0fdb6a3682c435c2e24696ada7cc68ff974e9b0d4b8b4b85ce526e872c796ef9",
-      "bytes": 33096
+      "sha256": "e03754f3f58d47f7aaa2db9b6cbb85fb4c097fedc89feaa73f68a02027251a4e",
+      "bytes": 229872
     }
   },
   "box": {
-    "min": [-7.5, -5.75, 2.54],
-    "max": [7.5, 5.75, 4.18]
+    "min": [-7.5, -5.75, 2.504],
+    "max": [7.5, 5.75, 4.61]
   },
   "kept_nodes": [],
-  "draw_calls": 2,
+  "draw_calls": 6,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "print",
+      "z_mm": 2.504
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 2,
-      "primitives_out": 2
+      "primitives_in": 7,
+      "primitives_out": 6
     },
     "composition": {
       "children": 8,
-      "lowest_node": "pcb",
-      "z_mm": 2.54,
-      "draw_calls": 30
+      "lowest_node": "print",
+      "z_mm": 2.504,
+      "draw_calls": 34
     }
   }
 }
