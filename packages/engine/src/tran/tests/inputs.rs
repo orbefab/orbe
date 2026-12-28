@@ -2,7 +2,7 @@ use crate::device::Mismatch;
 use crate::netlist::{
     self, Appended, Baud, Chip, Contact, Frame, Model, Netlist, Part, Schedule, SerialSend, Value,
 };
-use crate::passive::{Switch, position_rule};
+use crate::passive::Switch;
 
 use std::collections::BTreeMap;
 
@@ -527,7 +527,7 @@ fn ruling(session: &Session, input: &Input) -> Result<Time, Rejected> {
             if field != crate::passive::Potentiometer::LEVEL {
                 return Err(Rejected::WrongSetting);
             }
-            if let Some(rule) = position_rule(value.get(), pot.resistance.si.get()).first() {
+            if let Some(rule) = pot.level_rule(value.get()) {
                 return Err(Rejected::Value(rule));
             }
             level_ruling(&pot.position, *value, from, stop)

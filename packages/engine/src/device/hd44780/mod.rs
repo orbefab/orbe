@@ -200,7 +200,7 @@ fn knob_supply(netlist: &Netlist, lcd: &Hd44780) -> Option<f64> {
                 continue;
             }
             match &part.model {
-                Model::Potentiometer(pot) if track.is_none() => {
+                Model::Potentiometer(pot) if track.is_none() && pot.span.is_none() => {
                     let [a, wiper, b] = pot.pins;
                     let joins = (wiper == net && [a, b].contains(&vss))
                         || (wiper == vss && [a, b].contains(&net));

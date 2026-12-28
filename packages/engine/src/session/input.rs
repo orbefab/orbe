@@ -6,7 +6,6 @@ use crate::device::Mismatch;
 use crate::netlist::{
     Appended, Baud, Contact, Frame, MIN_GAP_PS, Model, Netlist, PartId, Schedule, SerialSend, Value,
 };
-use crate::passive::position_rule;
 
 use crate::diagnostic::{Bounds, ValueRule};
 use crate::finite::Finite;
@@ -489,7 +488,7 @@ fn decision(
             if field != crate::passive::Potentiometer::LEVEL {
                 return Err(Rejected::WrongSetting);
             }
-            if let Some(rule) = position_rule(value.get(), pot.resistance.si.get()).first() {
+            if let Some(rule) = pot.level_rule(value.get()) {
                 return Err(Rejected::Value(rule));
             }
             Ok(level_decision(&pot.position, field, *value, from))

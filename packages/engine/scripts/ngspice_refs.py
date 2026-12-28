@@ -922,8 +922,15 @@ def translate_shape(title, netlist):
                 position = position["initial"]
             position = float(position["value"])
             ohms = float(part["resistance"]["value"])
-            lines.append(f"r{name}_a {a} {wiper} {position * ohms!r}")
-            lines.append(f"r{name}_b {wiper} {b} {(1.0 - position) * ohms!r}")
+            if (span := part.get("span")) is not None:
+                # `a` to `wiper` is all of the resistance, and `wiper` to `b` is open at 0.
+                lines.append(f"r{name}_a {a} {wiper} {ohms!r}")
+                if position > 0:
+                    share = position * float(span["value"])
+                    lines.append(f"r{name}_b {wiper} {b} {ohms * (1.0 / share - 1.0)!r}")
+            else:
+                lines.append(f"r{name}_a {a} {wiper} {position * ohms!r}")
+                lines.append(f"r{name}_b {wiper} {b} {(1.0 - position) * ohms!r}")
         elif kind == "voltage_source":
             if (bulk := part.get("output_capacitor")) is not None:
                 p_node, n_node = (node(net) for net in pin_list)

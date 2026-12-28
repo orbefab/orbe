@@ -227,6 +227,8 @@ Two nets, or two parts, with the same name are `netlist.duplicate`. The ref is `
 
 A `steps` position follows the `steps` schedule rules on field `position.events`. An event moves the wiper, and the row at that time holds the position from before it.
 
+`span` is optional, a value in `1`, greater than 0 and less than 1. It makes the part a sensing element fed through a fixed resistor, such as a soil fork under its pull-up. `a` to `wiper` is then all of `resistance`, whatever the position. `wiper` to `b` is `resistance * (1 / (position * span) - 1)`, which puts an unloaded wiper `position * span` of the way from `a` to `b`, and is open at position 0. The position runs from 0 to 1 with both ends included, and one outside is `netlist.value` with rule `range`. A `span` outside its own range is rule `fraction` on field `span`.
+
 Each leg must be positive, and its reciprocal must be finite, the same check as `resistance`. A leg that breaks it is `netlist.value` on field `resistance`, and `value` is that leg.
 
 `ratings` is optional. When present it holds `voltage`, a positive value object in `V` or `null`, which bounds `|V(b) - V(a)|` on every sample and warns `rating.voltage` past it. It has no `i`, `v`, or `p`. Both legs are DC paths.

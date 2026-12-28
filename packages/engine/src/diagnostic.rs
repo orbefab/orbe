@@ -400,7 +400,11 @@ impl Bounds {
             ),
             Bounds::Bool => format!("{}; it must be 0 or 1", number_text(value)),
             Bounds::Span { unit, min, max } => {
-                let end = |v: f64| format!("{} {unit}", number_text(v));
+                // A share, whose unit is `1`, reads as a bare number.
+                let end = |v: f64| match unit {
+                    "1" => number_text(v),
+                    _ => format!("{} {unit}", number_text(v)),
+                };
                 let requirement = match (min, max) {
                     (Some(min), Some(max)) => {
                         format!("from {} to {}", number_text(min), end(max))
