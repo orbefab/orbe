@@ -3,7 +3,8 @@
 import { fetchBytes, type Get, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
 import { useEffect, useRef, useState } from "react";
 import { at } from "../paths";
-import { readPack } from "../pack";
+import { readPack, SCENE } from "../pack";
+import { Guard } from "./guard";
 import { useUnseen } from "./use-hidden";
 
 /** The canvas's live state, for the site's own browser checks, as the viewer page does. */
@@ -29,8 +30,9 @@ export function BlockView({
   registry,
   pack,
   wasm,
-  covered,
+  starting,
   onArrived,
+  onDrawn,
   onLive,
   onClosed,
 }: {
@@ -39,23 +41,29 @@ export function BlockView({
   /** The address of the Block's pack. */
   pack: string;
   wasm: string;
-  /** The page's picture still covers the view. */
-  covered: boolean;
+  /** The page still waits for the Block to run. */
+  starting: boolean;
   /** Called each time a file, a piece of the simulator or a message of its session arrives. */
   onArrived?: () => void;
+  /** Called once the Block is drawn, which may be before the simulator is in. */
+  onDrawn?: () => void;
   /** Called once the Block is drawn and its first frame is in. */
   onLive?: () => void;
   /** Called when its session ends, as when its files do not load. */
   onClosed?: () => void;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
-  const tell = useRef({ onArrived, onLive, onClosed });
-  tell.current = { onArrived, onLive, onClosed };
+  const tell = useRef({ onArrived, onDrawn, onLive, onClosed });
+  tell.current = { onArrived, onDrawn, onLive, onClosed };
   const [drawn, setDrawn] = useState(false);
   const [framed, setFramed] = useState(false);
   useEffect(() => {
+    if (drawn) tell.current.onDrawn?.();
     if (drawn && framed) tell.current.onLive?.();
   }, [drawn, framed]);
+  // A stored scene that does not draw waits for the session's own, which gets a fresh viewer.
+  const [tries, setTries] = useState(0);
+  const now = useRef({ drawn: false, framed: false, broken: false });
   const unseen = useUnseen();
   const rests = useRef(unseen);
   rests.current = unseen;
@@ -81,7 +89,11 @@ export function BlockView({
     };
     const opened = workerSource(
       () => new Worker(new URL("worker.js", base), { type: "module" }),
-      () => loadBlock(new URL("index.json", from), id, get),
+      async () => {
+        const block = await loadBlock(new URL("index.json", from), id, get);
+        const scene = (await packed)?.get(SCENE);
+        return { ...block, scene: scene === undefined ? undefined : new TextDecoder().decode(scene) };
+      },
       arrived
     );
     let started = false;
@@ -91,11 +103,16 @@ export function BlockView({
           started = true;
           if (rests.current) waits.current = true;
           else opened.send({ cmd: "play" }).catch(() => {});
+        } else if (!now.current.drawn) {
+          now.current.broken = false;
+          setTries((count) => count + 1);
         }
       }
       if (message.type === "closed") tell.current.onClosed?.();
       if (message.type === "frame") {
         setFramed(true);
+        now.current.framed = true;
+        if (now.current.broken) tell.current.onClosed?.();
         if (message.state === "playing" && rests.current && !waits.current) {
           waits.current = true;
           opened.send({ cmd: "pause" }).catch(() => {});
@@ -111,7 +128,19 @@ export function BlockView({
       opened.close();
     };
   }, [id, pack, registry, wasm]);
-  return source === null ? null : <Viewer covered={covered} onCreated={expose} onSceneBuilt={() => setDrawn(true)} page={at.block(id)} pageScroll source={source} />;
+  const onSceneBuilt = () => {
+    now.current.drawn = true;
+    setDrawn(true);
+  };
+  const onFail = () => {
+    now.current.broken = true;
+    if (now.current.framed) tell.current.onClosed?.();
+  };
+  return source === null ? null : (
+    <Guard key={tries} onFail={onFail}>
+      <Viewer onCreated={expose} onSceneBuilt={onSceneBuilt} page={at.block(id)} pageScroll source={source} starting={starting} />
+    </Guard>
+  );
 }
 
 /** A source that shows one scene and runs nothing. */

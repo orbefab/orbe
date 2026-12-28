@@ -14,6 +14,11 @@ export interface OpenMessage {
   readonly files: readonly (readonly [string, Uint8Array])[];
 }
 
+/** A Block's files, with the text of the `scene` message its session will send, where the page has it. */
+export interface StoredBlock extends BlockFiles {
+  readonly scene?: string | undefined;
+}
+
 /** A Block's live session, in a Worker running orbe-wasm's `worker.js`. `load` gives the Block's
  * files, and commands sent before they reach the Worker wait for them. The Worker has no server,
  * so each part model the scene names, a path in the Block's files such as
@@ -22,14 +27,18 @@ export interface OpenMessage {
  * with why, and frees it as `close` does. `close` terminates the Worker and revokes the object
  * URLs, and a message the Worker sent before it ended is dropped unread. `arrived` is called on
  * every message, and the Worker posts a `loading` one for each piece of the simulator it reads, so
- * a page can tell a slow line from a dead one. */
-export function workerSource(open: () => Worker, load: () => Promise<BlockFiles>, arrived?: () => void): SessionSource {
+ * a page can tell a slow line from a dead one. A stored `scene` shows as soon as the files are in,
+ * before the Worker can send one. The Worker's own is then dropped when it is the same, and takes
+ * its place when it is not. A stored one that does not read is left out. */
+export function workerSource(open: () => Worker, load: () => Promise<StoredBlock>, arrived?: () => void): SessionSource {
   return channelSource((inbox) => {
     const worker = open();
     const queued: string[] = [];
     let files: BlockFiles | null = null;
     let closed = false;
     const models = new Map<string, string>();
+    /** The stored scene that shows, until the Worker's own first message. */
+    let early: string | undefined;
     const served = (scene: SceneMessage): SceneMessage => {
       const parts = Object.fromEntries(
         Object.entries(scene.parts).map(([id, part]) => {
@@ -50,6 +59,9 @@ export function workerSource(open: () => Worker, load: () => Promise<BlockFiles>
       if (closed) return;
       arrived?.();
       if (event.data === LOADING) return;
+      const same = event.data === early;
+      early = undefined;
+      if (same) return;
       receive(
         { ...inbox, message: (message) => inbox.message(message.type === "scene" ? served(message) : message) },
         event.data,
@@ -60,6 +72,17 @@ export function workerSource(open: () => Worker, load: () => Promise<BlockFiles>
       event.preventDefault();
       inbox.drop(`the session's Worker failed: ${event.message}`);
     };
+    const showEarly = (text: string) => {
+      let scene: SceneMessage;
+      try {
+        scene = served(JSON.parse(text) as SceneMessage);
+      } catch {
+        return;
+      }
+      if (scene.type !== "scene") return;
+      early = text;
+      inbox.message(scene);
+    };
     load().then(
       (block) => {
         if (closed) return;
@@ -68,6 +91,7 @@ export function workerSource(open: () => Worker, load: () => Promise<BlockFiles>
         worker.postMessage(opening);
         for (const text of queued) worker.postMessage(text);
         queued.length = 0;
+        if (block.scene !== undefined) showEarly(block.scene);
       },
       (error: unknown) => inbox.drop(`the Block did not load: ${error instanceof Error ? error.message : String(error)}`)
     );

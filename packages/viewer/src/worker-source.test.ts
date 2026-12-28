@@ -85,6 +85,44 @@ describe("workerSource", () => {
     expect((got[2] as SceneMessage).parts["led-5mm"]?.model).toBe(url);
   });
 
+  /** A source whose Block has `text` as its stored scene, and all it sent its listener. */
+  const withStored = async (text: string) => {
+    const worker = new FakeWorker();
+    const source = workerSource(
+      () => worker as unknown as Worker,
+      async () => ({ ...block, scene: text })
+    );
+    const got: ToViewer[] = [];
+    source.subscribe((message) => got.push(message));
+    await settle();
+    return { worker, got };
+  };
+
+  test("shows the stored scene before the Worker speaks, and drops the Worker's own when it is the same", async () => {
+    const { worker, got } = await withStored(JSON.stringify(scene));
+    expect((worker.posted[0] as OpenMessage).type).toBe("open");
+    expect(got.map((message) => message.type)).toEqual(["scene"]);
+    expect((got[0] as SceneMessage).parts["led-5mm"]?.model).toMatch(/^blob:/);
+    worker.receive({ type: "loading" });
+    worker.receive(scene);
+    worker.receive(frame);
+    expect(got.map((message) => message.type)).toEqual(["scene", "frame"]);
+  });
+
+  test("the Worker's scene takes the place of a stored one that differs", async () => {
+    const { worker, got } = await withStored(JSON.stringify({ ...scene, session: "older" }));
+    worker.receive(scene);
+    expect(got.map((message) => (message as SceneMessage).session)).toEqual(["older", "nano-button-led"]);
+  });
+
+  test.each(["", "{not json", "null", "{}", '{"type":"scene"}', '{"type":"closed","parts":{}}'])("a stored scene %j is left out", async (text) => {
+    const { worker, got } = await withStored(text);
+    expect(got).toEqual([]);
+    worker.receive(scene);
+    worker.receive(frame);
+    expect(got.map((message) => message.type)).toEqual(["scene", "frame"]);
+  });
+
   test("ends with why when the Block does not load, and rejects commands", async () => {
     const worker = new FakeWorker();
     const source = workerSource(

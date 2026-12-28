@@ -20,6 +20,14 @@ export function Bar({ full = false, children }: { full?: boolean; children: Reac
   );
 }
 
+/** Stands where Play will, until the simulator is in. */
+export const Starting = () => (
+  <span className="flex min-h-9 items-center gap-2.5 px-2.5 text-sm font-semibold" data-testid="starting" role="status">
+    <span aria-hidden="true" className="size-4 shrink-0 animate-spin rounded-full border-2 border-orbe-lift border-t-orbe-fg motion-reduce:animate-none" />
+    Loading the simulator…
+  </span>
+);
+
 /** The line between two groups of the bar. */
 export const Rule = () => <span aria-hidden="true" className="h-6 w-px shrink-0 bg-orbe-line" />;
 

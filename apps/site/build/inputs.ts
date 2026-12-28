@@ -13,7 +13,7 @@ import { blockMarkdown, partMarkdown } from "../src/markdown.ts";
 import { at, ORIGIN } from "../src/paths.ts";
 import type { SiteData } from "../src/records.ts";
 import { blockPack } from "./pack.ts";
-import { blockScenes, blockSheets, blockSpeeds, type Catalog, partTexts, partViews, readCatalog, siteData } from "./catalog.ts";
+import { blockScenes, blockSheets, blockSpeeds, blockStarts, type Catalog, partTexts, partViews, readCatalog, siteData } from "./catalog.ts";
 import { blockPicture, linkPicture, listedBlocks, listedParts, pictureFile, readScenes, rowPicture, scenePicture, THEMES } from "./pictures.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
@@ -136,6 +136,7 @@ async function assemble(install: boolean): Promise<SiteData> {
     initSync(options: { module: Uint8Array }): void;
     Block: new () => { add(path: string, bytes: Uint8Array): void; builtInsNeeded(): string[] };
     giveBuiltIn(file: string, bytes: Uint8Array): void;
+    Session: { open(name: string, block: unknown): { messages(): string[]; free(): void } };
     partScene(id: string, block: unknown): string;
     sceneParts(block: unknown): string;
     sheetParts(block: unknown): string;
@@ -151,10 +152,17 @@ async function assemble(install: boolean): Promise<SiteData> {
   };
   const views = partViews(catalog, (id, files) => orbeWasm.partScene(id, open(files)));
   const scenes = blockScenes(catalog, (files) => orbeWasm.sceneParts(open(files)));
-  const sheets = blockSheets(catalog, (files) => {
+  const whole = (files: readonly (readonly [string, Uint8Array])[]) => {
     const block = open(files);
     for (const file of block.builtInsNeeded()) orbeWasm.giveBuiltIn(file, readFileSync(join(wasm, file)));
-    return orbeWasm.sheetParts(block);
+    return block;
+  };
+  const sheets = blockSheets(catalog, (files) => orbeWasm.sheetParts(whole(files)));
+  const starts = blockStarts(catalog, (files, name) => {
+    const session = orbeWasm.Session.open(name, whole(files));
+    const [first = ""] = session.messages();
+    session.free();
+    return first;
   });
   const described = partTexts(catalog, (record) => orbeWasm.partText(record));
 
@@ -194,7 +202,7 @@ async function assemble(install: boolean): Promise<SiteData> {
   const packs: Record<string, string> = {};
   mkdirSync(join(PUBLIC, "assets"), { recursive: true });
   for (const { record } of catalog.blocks) {
-    const pack = blockPack(registry, record);
+    const pack = blockPack(registry, record, starts[record.name] as string);
     writeFileSync(join(PUBLIC, pack.path), pack.bytes);
     packs[record.name] = at.asset(pack.path);
   }

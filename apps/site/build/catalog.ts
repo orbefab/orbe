@@ -245,11 +245,26 @@ export function blockScenes(catalog: Catalog, read: ReadScene): Record<string, S
 
 /** Reads what one Block takes to build: orbe-wasm's `sheetParts` on the Block's own files and every file
  * of the parts it uses, at the versions it names, each part's at `parts/<id>/<path>`. */
-export type ReadSheet = (files: readonly (readonly [string, Uint8Array])[]) => string;
+export type ReadSheet = (files: readonly (readonly [string, Uint8Array])[], name: string) => string;
 
 /** What each Block takes to build, as `orbe sheet` lists it. A finding fails the build. */
 export function blockSheets(catalog: Catalog, read: ReadSheet): Record<string, Sheet> {
-  const sheets: Record<string, Sheet> = {};
+  return readBlocks(catalog, (files, name) => JSON.parse(read(files, name)) as Sheet);
+}
+
+/** The scene message each Block's session sends first, as its text, from the engine the page runs. A
+ * Block that does not open fails the build. */
+export function blockStarts(catalog: Catalog, read: ReadSheet): Record<string, string> {
+  return readBlocks(catalog, (files, name) => {
+    const text = read(files, name);
+    if ((JSON.parse(text) as { type?: unknown }).type !== "scene") throw new Error("its session sends no scene first");
+    return text;
+  });
+}
+
+/** What `read` gives for each Block's own files and every file of the parts it uses. */
+function readBlocks<T>(catalog: Catalog, read: (files: readonly (readonly [string, Uint8Array])[], name: string) => T): Record<string, T> {
+  const found: Record<string, T> = {};
   for (const { record } of catalog.blocks) {
     const files = record.files.map((file): [string, Uint8Array] => [file.path, catalog.bytes(file.sha256)]);
     const seen = new Set<string>();
@@ -266,13 +281,13 @@ export function blockSheets(catalog: Catalog, read: ReadSheet): Record<string, S
     };
     add(record.registryDependencies);
     try {
-      sheets[record.name] = JSON.parse(read(files)) as Sheet;
+      found[record.name] = read(files, record.name);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`${record.name}: ${message}`);
     }
   }
-  return sheets;
+  return found;
 }
 
 /** Draws one part on its own: orbe-wasm's `partScene` on the part's files and those of every

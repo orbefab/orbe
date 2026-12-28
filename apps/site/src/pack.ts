@@ -1,3 +1,6 @@
+/** Where a pack keeps the Block's scene message, which the page draws while the simulator loads. */
+export const SCENE = "scene.json";
+
 /** The files in a pack build/pack.ts wrote, by their path in the registry. The first line lists each path
  * and its size, and the files follow in that order. */
 export function readPack(pack: Uint8Array<ArrayBuffer>): ReadonlyMap<string, Uint8Array<ArrayBuffer>> {
