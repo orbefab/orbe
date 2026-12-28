@@ -1,0 +1,13 @@
+# The room is at 21.5 °C, and the glass shows it.
+open
+step --until serial contains "21.5 C" --timeout 2s
+step 20ms
+expect @oled.display.screen shows tests/room.screen
+expect @mod.VCC >= 1.71V
+expect @mod.VCC <= 3.6V
+# The room warms up, and the next reading replaces the first on the glass.
+set temperature 23.4
+step --until serial contains "23.4 C" --timeout 2s
+step 20ms
+expect @oled.display.screen shows tests/warmer.screen
+expect no diagnostics

@@ -1,0 +1,54 @@
+// An ESP32-DevKitC V4 on four AA cells wakes every ten minutes, reads a GY-BME280-3.3, joins the
+// WPA2 network "orbe-lab", POSTs the reading to api.orbe.test and goes back to deep sleep. The
+// app is firmware/sleeper/sleeper.ino.
+// The pack's 6 V goes to the 5V pin, and the board's regulator makes 3.3 V from it. Asleep, the
+// pack gives 7.2 mA: 5 mA for the regulator, 2.1 mA for the red power LED and 10 uA for the chip.
+// The board's USB chip draws from 3V3 too, which this figure leaves out.
+// The board spans columns 1 to 19 of a half-size breadboard, its 5V pin at i1 and its 3V3 pin at
+// i19. Its other row of pins is in row a, so row j is the only free row beside the board, and
+// every wire to it starts there. GPIO21 and GPIO22 are on the covered side, so the sketch puts I2C
+// on GPIO32 (SDA) and GPIO33 (SCL). The + rail beside j carries 3.3 V.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32-devkitc-v4",
+      "bootloader": "build/sleeper.ino.bootloader.bin",
+      "partitions": "build/sleeper.ino.partitions.bin",
+      "app": "build/sleeper.ino.bin",
+    },
+    "bat": { "type": "battery-aa-4x" },
+    "mod": { "type": "gy-bme280" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO27": "bb.i9" }, "rotate": [0, 0, 270] },
+    "bat": { "at": [-110, 36, 0], "rotate": [0, 0, 180] },
+    "mod": { "on": { "VCC": "bb.h30" }, "rotate": [0, 0, 180] }, // GND in h29, SCL in h28, SDA in h27, CSB in h26, SDO in h25
+  },
+  "nets": { "GND": "board.GND" },
+  "wires": [
+    ["bat.pos", "bb.j1", { "color": "#d12b2b" }], // the pack's red lead to 5V
+    ["bat.neg", "bb.Z1", { "color": "#161616" }], // its black lead to the - rail beside j
+    ["bb.j6", "bb.Z7", { "color": "#161616" }], // GND to the - rail
+    ["bb.j19", "bb.Y19", { "color": "#d12b2b" }], // 3V3 to the + rail beside j
+    ["bb.Y29", "bb.j30", { "color": "#d12b2b" }], // the + rail to mod.VCC
+    ["bb.Z28", "bb.j29", { "color": "#161616" }], // the - rail to mod.GND
+    ["bb.j12", "bb.j28", { "color": "#2e8b57" }], // GPIO33 to SCL
+    ["bb.j13", "bb.i27", { "color": "#3a7bd5" }], // GPIO32 to SDA
+  ],
+  "world": { "temperature": 21.5, "humidity": 48, "pressure": 101325 },
+  "network": {
+    "aps": {
+      "home": { "ssid": "orbe-lab", "password": "breadboard" },
+    },
+    "hosts": {
+      "api.orbe.test": {
+        "routes": {
+          "POST /readings": { "status": 201, "body": "ok" },
+        },
+      },
+    },
+  },
+}

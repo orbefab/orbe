@@ -1,0 +1,46 @@
+// A GY-BMP280-3.3 and a 0.96 inch SSD1306 OLED module share one I2C bus: GPIO32 (SDA) and GPIO33
+// (SCL). The app is firmware/thermometer/thermometer.ino.
+// The board spans columns 1 to 19 of a half-size breadboard, its 5V pin at i1 and its 3V3 pin at
+// i19. Its other row of pins is in row a, so row j is the only free row beside the board, and
+// every wire to it starts there. GPIO21 and GPIO22, the pins Wire uses when a sketch names none,
+// are on the covered side. The antenna reaches over columns 20 and 21.
+// Both modules plug in past the antenna and share columns 25 to 28. The screen's header is in row
+// a, so the screen hangs off the front edge and reads upright from there. The sensor's header is
+// in row j, so the sensor sits over the rails at the back.
+// A USB cable in the board's socket powers it. Both modules run at 3.3 V.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "board": {
+      "type": "esp32-devkitc-v4",
+      "bootloader": "build/thermometer.ino.bootloader.bin",
+      "partitions": "build/thermometer.ino.partitions.bin",
+      "app": "build/thermometer.ino.bin",
+    },
+    "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j1`
+    "oled": { "type": "oled-ssd1306-128x64" },
+    "mod": { "type": "gy-bmp280" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "board": { "on": { "GPIO27": "bb.i9" }, "rotate": [0, 0, 270] },
+    "usb": { "mate": "board.j1" },
+    "oled": { "on": { "GND": "bb.a25" } }, // VCC in a26, SCL in a27, SDA in a28
+    "mod": { "on": { "VCC": "bb.j25" } }, // GND in j26, SCL in j27, SDA in j28, CSB in j29, SDO in j30
+  },
+  "nets": { "GND": "board.GND" },
+  "world": { "temperature": 21.5, "pressure": 101325 },
+  "wires": [
+    ["bb.j6", "bb.Z7", { "color": "#161616" }], // GND to the - rail beside j
+    ["bb.j19", "bb.Y19", { "color": "#d12b2b" }], // 3V3 to the + rail beside j
+    ["bb.Y22", "bb.i25", { "color": "#d12b2b" }], // the + rail to mod.VCC
+    ["bb.Z22", "bb.i26", { "color": "#161616" }], // the - rail to mod.GND
+    ["bb.j12", "bb.i27", { "color": "#2e8b57" }], // GPIO33 to SCL
+    ["bb.j13", "bb.i28", { "color": "#3a7bd5" }], // GPIO32 to SDA
+    ["bb.f25", "bb.e26", { "color": "#d12b2b" }], // mod.VCC to oled.VCC
+    ["bb.f26", "bb.e25", { "color": "#161616" }], // mod.GND to oled.GND
+    ["bb.f27", "bb.e27", { "color": "#2e8b57" }], // SCL
+    ["bb.f28", "bb.e28", { "color": "#3a7bd5" }], // SDA
+  ],
+}

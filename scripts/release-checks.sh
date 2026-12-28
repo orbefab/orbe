@@ -29,9 +29,9 @@
 #      packages/wasm/tests/.
 #   7. Another check's harness:
 #
-#   esp32s3-diff  scripts/diff-esp32s3.sh. Its harness is that and scripts/diff_esp32s3.py.
-#   replay        the WPA2-PSK replay test, `cargo nextest run -p orbe-net --test induction`. Its
-#                 harness is packages/net/tests/.
+#   qemu-diff  scripts/diff-qemu.sh. Its harness is that and scripts/diff_qemu.py.
+#   replay     the WPA2-PSK replay test, `cargo nextest run -p orbe-net --test induction`. Its
+#              harness is packages/net/tests/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
@@ -74,9 +74,9 @@ if [[ -n $rev ]] && ! git rev-parse -q --verify "${rev}^{commit}" >/dev/null; th
   exit 1
 fi
 
-checks=(esp32s3-diff replay)
+checks=(qemu-diff replay)
 declare -A harness=(
-  [esp32s3-diff]='^scripts/(diff-esp32s3\.sh|diff_esp32s3\.py)$'
+  [qemu-diff]='^scripts/(diff-qemu\.sh|diff_qemu\.py)$'
   [replay]='^packages/net/tests/'
 )
 
@@ -119,14 +119,14 @@ for check in "${checks[@]}"; do
     fi
   done
   if ((${#hit[@]} == 0)); then
-    printf '%-13s no\n' "$check"
+    printf '%-10s no\n' "$check"
     continue
   fi
   more=""
   if ((${#hit[@]} > 3)); then
     more=" and $((${#hit[@]} - 3)) more"
   fi
-  printf '%-13s yes  %s%s\n' "$check" "${hit[*]:0:3}" "$more"
+  printf '%-10s yes  %s%s\n' "$check" "${hit[*]:0:3}" "$more"
 done
 
 # A Block with no floor stops the release. Its card would show no speed, and no regression gate
@@ -147,6 +147,6 @@ for id in "${ids[@]}"; do
     missing+=("$id")
 done
 if ((${#missing[@]})); then
-  echo "scripts/release-checks.sh: no speed floor for $(printf '%s, ' "${missing[@]}" | sed 's/, $//') in scripts/block-speed-floors. Run the block timing workflow on main on two days with gh workflow run block-timing.yml -R orbefab/orbe --ref main, add each floor as that file's header says, and merge it before the tag." >&2
+  echo "scripts/release-checks.sh: no speed floor for $(printf '%s, ' "${missing[@]}" | sed 's/, $//') in scripts/block-speed-floors. Run the block timing workflow three times on the release's branch with gh workflow run block-timing.yml -R orbefab/orbe --ref <branch>, add each floor as that file's header says, and merge it before the tag." >&2
   exit 1
 fi

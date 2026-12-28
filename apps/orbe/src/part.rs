@@ -479,11 +479,20 @@ fn has_sources(card: &Card, from_children: &[(String, Vec<Rating>)]) -> bool {
             .any(|rating| !rating_sources(rating).is_empty())
 }
 
+/// The pins of `gap` in brackets, or nothing when its `what` names the first and the last of
+/// them, as `GPIO33 to GPIO37` does.
 fn gap_pins(gap: &NotSimulated) -> String {
-    gap.pins
-        .as_ref()
-        .map(|pins| format!(" ({})", pins.join(", ")))
-        .unwrap_or_default()
+    let named = |pin: &String| {
+        gap.what
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|word| word == pin)
+    };
+    match gap.pins.as_deref() {
+        Some([first, .., last]) if named(first) && named(last) => String::new(),
+        Some([only]) if named(only) => String::new(),
+        Some(pins) => format!(" ({})", pins.join(", ")),
+        None => String::new(),
+    }
 }
 
 fn gap_line(gap: &NotSimulated, indent: &str) -> String {

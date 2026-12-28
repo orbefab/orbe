@@ -39,6 +39,8 @@ const AT_480: u8 = 0xc3;
 const TUNES: u8 = 1;
 
 const PART: &str = "the radio and clock tuning bus";
+/// IDF tunes the audio PLL through host 3, one of the PHY's.
+const APLL_USE: Refused = Refused::Setting("the audio PLL (APLL)", "any use");
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Analog {
@@ -92,6 +94,9 @@ impl Analog {
                 let rf = self.rf.as_mut()?;
                 let host = (offset / 4) as u8;
                 let [block, register, data, _] = value.to_le_bytes();
+                if block == APLL {
+                    return Some(Err(APLL_USE));
+                }
                 let kept = rf.bytes.entry([host, block, register]).or_default();
                 if value & WRITE != 0 {
                     *kept = data;
@@ -112,7 +117,7 @@ impl Analog {
         let [block, register, data, _] = value.to_le_bytes();
         match block {
             BBPLL => {}
-            APLL => return Err(Refused::Setting("the audio PLL (APLL)", "any use")),
+            APLL => return Err(APLL_USE),
             _ => return Err(Refused::Setting(PART, "a use of a block other than a PLL")),
         }
         let Some(kept) = self.bbpll.get_mut(usize::from(register)) else {
@@ -163,5 +168,6 @@ mod tests {
         assert_eq!(analog.read(0x8), Some(0x0762));
         analog.write(COMMAND, WRITE | 0xc2_0b66).unwrap().unwrap();
         assert_eq!(analog.pll(), Some(480));
+        assert_eq!(analog.write(0xc, 0x026d), Some(Err(APLL_USE)));
     }
 }

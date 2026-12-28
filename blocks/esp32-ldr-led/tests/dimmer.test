@@ -1,0 +1,27 @@
+# At 300 lx, a lit living room, the LED is off. Each brightness is a mean over 20 ms.
+open
+step --until serial contains "light 3" --timeout 2s
+expect @board.GPIO34 > 2.6V
+expect @board.GPIO34 < 2.9V
+expect @led1 off
+# Dusk, and the LED glows at a third.
+set light 30
+step 60ms
+expect @led1.brightness > 1.5mA
+expect @led1.brightness < 2.3mA
+# Darker still, and it glows brighter.
+set light 10
+step 60ms
+expect @led1 lit
+expect @led1.brightness > 2.9mA
+expect @led1.brightness < 3.7mA
+# In the dark it is fully on.
+set light 0
+step 60ms
+expect @led1.brightness > 5.2mA
+expect @led1.brightness < 6.4mA
+# Morning, and it goes out.
+set light 1000
+step 60ms
+expect @led1 off
+expect no diagnostics

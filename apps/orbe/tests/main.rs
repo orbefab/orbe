@@ -5,6 +5,7 @@
 // What the tests share. A file takes one with `use crate::live;`.
 #[path = "../../../packages/scene/tests/common/mod.rs"]
 mod common;
+mod files;
 #[cfg(target_os = "linux")]
 #[path = "session/harness.rs"]
 mod harness;
@@ -18,6 +19,7 @@ mod cli;
 mod commands;
 mod count;
 mod digit;
+mod esp32;
 mod facts;
 mod fetch;
 mod headed;
