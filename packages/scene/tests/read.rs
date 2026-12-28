@@ -716,10 +716,18 @@ fn both_atmega328p_packages_give_the_engine_the_same_chip() {
     assert_eq!(chip("tqfp"), chip("dip"));
 }
 
+/// Another job on the machine can slow any one reading, so the fastest of each size counts. Two
+/// that look too far apart are read again for up to 20 s. A slow search stays as far apart.
+#[expect(clippy::disallowed_methods, reason = "the clock is the measurement")]
 #[test]
 fn a_bad_item_at_the_end_of_a_long_list_is_placed_quickly() {
-    let short = bad_item_at_the_end_of(4_000);
-    let long = bad_item_at_the_end_of(32_000);
+    let started = std::time::Instant::now();
+    let mut short = bad_item_at_the_end_of(4_000);
+    let mut long = bad_item_at_the_end_of(32_000);
+    while long >= short * 16 && started.elapsed().as_secs() < 20 {
+        short = short.min(bad_item_at_the_end_of(4_000));
+        long = long.min(bad_item_at_the_end_of(32_000));
+    }
     assert!(
         long < short * 16,
         "8 times the bytes took {long:?} against {short:?}; a search that grows with the square of the list is back"
