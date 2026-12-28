@@ -93,6 +93,8 @@ pub(crate) fn text(scene: &Path, facts: &Facts) -> String {
     }
     let look: Vec<(&PartRow, &orbe_scene::Look)> = (facts.parts.iter())
         .flat_map(|row| row.look.iter().map(move |look| (row, look)))
+        // The sheet opens with the ones that say how to tell.
+        .filter(|(_, look)| look.tell.is_none())
         .collect();
     if !look.is_empty() {
         out.push_str("\nLook at the real part before you wire it\n");

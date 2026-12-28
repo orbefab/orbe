@@ -218,6 +218,34 @@ pub enum Way {
 pub struct Look {
     pub what: String,
     pub why: String,
+    /// How to tell whether the real part differs as `why` says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tell: Option<String>,
+    /// What to do when it does. A note has both or neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#do: Option<String>,
+}
+
+/// The notes of a `part.jsonc` it says to check on the real part. A file that does not parse
+/// has none.
+pub fn part_looks(text: &str) -> Vec<Look> {
+    crate::outline::tree(text).map_or_else(Vec::new, |tree| looks(&tree))
+}
+
+fn looks(tree: &Node) -> Vec<Look> {
+    (tree.get("not_simulated").and_then(Node::items))
+        .into_iter()
+        .flatten()
+        .filter(|note| note.get("look").and_then(Node::bool) == Some(true))
+        .filter_map(|note| {
+            Some(Look {
+                what: text(note, "what")?,
+                why: text(note, "why")?,
+                tell: text(note, "tell"),
+                r#do: text(note, "do"),
+            })
+        })
+        .collect()
 }
 
 /// A shop link, and what it shows when that is not the value the build takes.
@@ -758,19 +786,7 @@ impl<'a> Reader<'a> {
 
     /// The notes of `part` its file says to check on the real part.
     fn look(&self, part: &str) -> Vec<Look> {
-        (self.trees.get(part))
-            .and_then(|tree| tree.get("not_simulated"))
-            .and_then(Node::items)
-            .into_iter()
-            .flatten()
-            .filter(|note| note.get("look").and_then(Node::bool) == Some(true))
-            .filter_map(|note| {
-                Some(Look {
-                    what: text(note, "what")?,
-                    why: text(note, "why")?,
-                })
-            })
-            .collect()
+        self.trees.get(part).map(looks).unwrap_or_default()
     }
 
     /// What is printed beside the socket `child` of `instance`.

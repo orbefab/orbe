@@ -293,6 +293,14 @@ pub struct NotSimulated {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
     pub pins: Option<Vec<String>>,
+    /// How to tell whether the real part differs as `why` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub tell: Option<String>,
+    /// What to do when it does. A note has both or neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub r#do: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1464,6 +1472,8 @@ fn gaps(tree: &Node) -> Vec<NotSimulated> {
                 what: item.get("what")?.str()?.to_string(),
                 why: item.get("why")?.str()?.to_string(),
                 pins: (!pins.is_empty()).then_some(pins),
+                tell: text(item, "tell"),
+                r#do: text(item, "do"),
             })
         })
         .collect();
@@ -1480,6 +1490,8 @@ fn gaps(tree: &Node) -> Vec<NotSimulated> {
                 },
                 why: why.to_string(),
                 pins: None,
+                tell: None,
+                r#do: None,
             });
         }
     }

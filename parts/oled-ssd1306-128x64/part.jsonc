@@ -9,7 +9,7 @@
 {
   "format": 7,
   "part": "oled-ssd1306-128x64",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "title": "OLED display module, 0.96 inch 128 x 64, SSD1306, I2C",
   "summary": "0.96 inch 128 x 64 white OLED module with an SSD1306 on I2C at address 0x3C, for 3.3 V or 5 V. Adafruit SSD1306 and U8g2 drive it.",
   "tags": ["oled", "display", "screen", "ssd1306", "128x64", "i2c", "0.96"],
@@ -101,8 +101,15 @@
       "why": "The real module's diode empties the reset capacitor at power-off, and without it a quick power cycle gives a shorter reset pulse, though the panel still resets."
     },
     {
-      "what": "the supply jumper and the header order",
-      "why": "Real modules also come with VCC first on the header, and this model has GND first and always uses its 3.3 V regulator, so check the board in hand.",
+      "what": "the header order",
+      "why": "Some boards have VCC as the first pin, others GND. This one has GND first.",
+      "look": true,
+      "tell": "Read the four names printed beside the pins.",
+      "do": "Wire by the names, not by the position."
+    },
+    {
+      "what": "the supply jumper",
+      "why": "Some real modules have a jumper past the regulator for a 3.3 V supply, and this model always uses its 3.3 V regulator, so check the board in hand.",
       "look": true
     },
     {

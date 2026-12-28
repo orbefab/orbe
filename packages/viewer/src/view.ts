@@ -120,6 +120,9 @@ export interface NotSimulated {
   readonly why: string;
   /** The part's own pins the entry covers. */
   readonly pins?: readonly string[];
+  /** How to tell whether the real part differs as `why` says, and what to do when it does. */
+  readonly tell?: string;
+  readonly do?: string;
 }
 
 /** What the viewer needs of one part, keyed by part id in `SceneMessage.parts`. */

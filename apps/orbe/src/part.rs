@@ -37,6 +37,15 @@ pub fn text(
     let mut lines = Vec::new();
     lines.push(format!("{}  {}", card.name, card.version));
     lines.push(card.title.clone());
+    let checks: Vec<Vec<String>> = (card.not_simulated.iter())
+        .filter_map(|gap| check_lines(&gap.why, gap.tell.as_deref(), gap.r#do.as_deref()))
+        .collect();
+    if !checks.is_empty() {
+        lines.push(String::new());
+        lines.push("look at the real part before you wire it".into());
+        lines.extend(checks.into_iter().flatten().map(|line| format!("  {line}")));
+        lines.push(String::new());
+    }
     if let Some(line) = maker_line(card) {
         lines.push(line);
     }
@@ -181,11 +190,12 @@ pub fn text(
     }
     lines.push(String::new());
     lines.push("not simulated".into());
-    push_or_none(
-        &mut lines,
-        card.not_simulated.is_empty() && child_notes.is_empty(),
-    );
-    for gap in &card.not_simulated {
+    // The card opens with the notes that say how to tell.
+    let gaps: Vec<_> = (card.not_simulated.iter())
+        .filter(|gap| gap.tell.is_none())
+        .collect();
+    push_or_none(&mut lines, gaps.is_empty() && child_notes.is_empty());
+    for gap in gaps {
         lines.push(gap_line(gap, "  "));
     }
     for child in child_notes {
@@ -497,6 +507,20 @@ fn gap_pins(gap: &NotSimulated) -> String {
 
 fn gap_line(gap: &NotSimulated, indent: &str) -> String {
     format!("{indent}{}{}: {}", gap.what, gap_pins(gap), gap.why)
+}
+
+/// A note on what may differ on the real part, as `orbe add`, `orbe part` and the sheet print
+/// it. `None` for one that does not say how to tell and what to do.
+pub(crate) fn check_lines(
+    why: &str,
+    tell: Option<&str>,
+    action: Option<&str>,
+) -> Option<Vec<String>> {
+    Some(vec![
+        format!("may differ: {why}"),
+        format!("how to tell: {}", tell?),
+        format!("what to do: {}", action?),
+    ])
 }
 
 fn push_or_none(lines: &mut Vec<String>, empty: bool) {

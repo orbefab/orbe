@@ -159,6 +159,9 @@ pub(crate) fn sheet(
         }
         text.push_str("\n");
     }
+    if only.is_none_or(|section| section == Section::Wiring) {
+        look_text(&mut text, &facts);
+    }
     for (index, section) in sections.iter().enumerate() {
         if index > 0 {
             text.push_str("\n");
@@ -423,6 +426,26 @@ fn parts_text(text: &mut Text, sheet: &Sheet) {
         let _ = writeln!(
             text,
             "{unlinked} {has} no link yet. Search a shop for the words in the row."
+        );
+    }
+}
+
+/// The notes that say how to tell whether the real part differs, before anything is wired.
+fn look_text(text: &mut Text, facts: &Facts) {
+    let mut notes = String::new();
+    for row in &facts.parts {
+        let names: Vec<&str> = row.uses.iter().map(|part| part.r#ref.as_str()).collect();
+        for look in &row.look {
+            let lines =
+                crate::part::check_lines(&look.why, look.tell.as_deref(), look.r#do.as_deref());
+            let Some(lines) = lines else { continue };
+            let _ = writeln!(notes, "{}\n  {}", names.join(", "), lines.join("\n  "));
+        }
+    }
+    if !notes.is_empty() {
+        let _ = writeln!(
+            text,
+            "## Look at the real part before you wire it\n\n```text\n{notes}```\n"
         );
     }
 }

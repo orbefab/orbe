@@ -568,14 +568,15 @@ fn note_lengths(path: &Path) -> Vec<(String, usize)> {
         let JsonValue::Object(entry) = entry else {
             continue;
         };
-        let Some(why) = entry.get_string("why") else {
-            continue;
-        };
         let what = entry
             .get_string("what")
             .map(|text| text.to_string())
             .unwrap_or_else(|| format!("entry {index}"));
-        notes.push((what, why.chars().count()));
+        for key in ["why", "tell", "do"] {
+            if let Some(text) = entry.get_string(key) {
+                notes.push((what.clone(), text.chars().count()));
+            }
+        }
     }
     notes
 }
@@ -610,6 +611,28 @@ fn warning_lengths(path: &Path) -> Vec<(String, String, usize)> {
         warnings.push((code, pin, why.chars().count()));
     }
     warnings
+}
+
+/// How to tell and what to do go together, on a note to check on the real part.
+#[test]
+fn a_note_says_how_to_tell_and_what_to_do_or_neither() {
+    let refused = |keys: &str| {
+        let text = format!(
+            r#"{{ "format": 14, "part": "p", "version": "0.1.0", "title": "P", "license": "MIT",
+                "pins": {{ "a": [1] }},
+                "not_simulated": [{{ "what": "x", "why": "Some differ."{keys} }}] }}"#
+        );
+        let files = orbe_scene::Folder::from([("part.jsonc".to_string(), text.into_bytes())]);
+        (orbe_scene::part_findings("p", &files).iter())
+            .any(|found| found.message.contains("`tell` and `do` together"))
+    };
+    assert!(!refused(""));
+    assert!(!refused(r#", "look": true"#));
+    assert!(!refused(
+        r#", "look": true, "tell": "Look.", "do": "Turn it.""#
+    ));
+    assert!(refused(r#", "look": true, "tell": "Look.""#));
+    assert!(refused(r#", "tell": "Look.", "do": "Turn it.""#));
 }
 
 #[test]

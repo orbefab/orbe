@@ -655,8 +655,15 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
     let (code, stdout, stderr) = orbe(&["part", "relay-module-1ch", "--notes"]);
     assert_eq!(code, 0, "{stderr}");
     let gaps = not_simulated_of(&stdout);
+    // The note that says how to tell opens the card, and is not said twice.
+    let top = "\n\nlook at the real part before you wire it\n  may differ: ";
     assert!(
-        gaps.starts_with("  boards that switch on with IN low: "),
+        stdout.lines().nth(3) == Some("look at the real part before you wire it"),
+        "{stdout}"
+    );
+    assert!(stdout.contains(top), "{stdout}");
+    assert!(
+        gaps.starts_with("  the silkscreen and the screw heads: "),
         "{gaps}"
     );
     assert!(

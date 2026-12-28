@@ -644,6 +644,39 @@ fn a_scene_id_the_registry_lacks_is_named_in_the_add_command() {
     assert!(stderr.contains("did you mean `led-5mm`"), "{stderr}");
 }
 
+/// The notes on what may differ print when the part is added, and not when it is there already.
+/// A Block prints those of its parts too.
+#[test]
+fn add_prints_what_may_differ_on_the_real_part_once() {
+    let (_workspace, proj) = first_target();
+    let (output, stdout, stderr) = orbe_in(&proj, &["add", "relay-module-1ch"]);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(
+        lines[0].starts_with("wrote parts/relay-module-1ch "),
+        "{stdout}"
+    );
+    assert!(lines[1].starts_with("  may differ: "), "{stdout}");
+    assert!(lines[2].starts_with("  how to tell: "), "{stdout}");
+    assert!(lines[3].starts_with("  what to do: "), "{stdout}");
+    let (_, stdout, stderr) = orbe_in(&proj, &["add", "relay-module-1ch"]);
+    assert!(stdout.contains("already"), "{stdout}{stderr}");
+    assert!(!stdout.contains("may differ"), "{stdout}");
+
+    let block = tempfile::tempdir().unwrap();
+    let (_, stdout, _) = orbe_in(block.path(), &["add", "relay-module-1ch", "--json"]);
+    let said: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(
+        said["data"]["wrote"][0]["look"][0]["tell"].is_string(),
+        "{stdout}"
+    );
+
+    let block = tempfile::tempdir().unwrap();
+    let (output, stdout, stderr) = orbe_in(block.path(), &["add", "nano-oled"]);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(stdout.matches("  may differ: ").count(), 1, "{stdout}");
+}
+
 #[test]
 fn add_writes_into_the_project_above_or_starts_one_here() {
     let (_workspace, proj) = first_target();

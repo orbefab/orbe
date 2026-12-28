@@ -114,7 +114,7 @@ pub fn names_ground(text: &str) -> bool {
     root.get("ground").and_then(Node::str).is_some()
 }
 
-fn tree(text: &str) -> Option<Node> {
+pub(crate) fn tree(text: &str) -> Option<Node> {
     let mut sources = Sources::new(Path::new(""));
     let file = sources.add(Path::new("part.jsonc"), text.to_string());
     let mut findings = Findings::default();

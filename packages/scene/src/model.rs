@@ -2596,6 +2596,17 @@ fn decode_not_simulated(node: &Node, out: &mut Findings) -> Vec<(String, Vec<Str
                 "say why it is left out, as \"why\": \"The engine has no temperature.\"".into(),
             );
         }
+        let look = item.get("look").and_then(Node::bool) == Some(true);
+        let (tell, action) = (item.get("tell").is_some(), item.get("do").is_some());
+        if tell != action || (tell && !look) {
+            out.push(
+                Code::Syntax,
+                item.span,
+                "a not_simulated entry gives `tell` and `do` together, with \"look\": true",
+                "say how to tell the board in hand in `tell`, and what to do about it in `do`"
+                    .into(),
+            );
+        }
         let Some(why) = item.get("why").and_then(Node::str) else {
             continue;
         };

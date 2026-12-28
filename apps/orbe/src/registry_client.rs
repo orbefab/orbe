@@ -648,11 +648,12 @@ fn install(
     let wrote_file = record(catalog, opened, None, &recorded, &recorded_hashes)?;
     let wrote: Vec<Value> = write_ids
         .iter()
-        .map(|id| json!({ "id": id, "version": versions[id], "path": format!("parts/{id}") }))
+        .map(|id| wrote_json(id, &versions[id], &forest))
         .collect();
     for (id, pinned) in &wanted {
         lines.push(format!("wrote parts/{id} {}", versions[id]));
         written(id, &mut lines);
+        lines.extend(check_lines(id, &versions[id], &forest));
         if pinned.is_none()
             && let Some(note) = newer_note(catalog.index, id, &versions[id])
         {
@@ -668,6 +669,37 @@ fn install(
         text: ended(lines, &notices),
         json: json!({ "ok": true, "data": data }),
     })
+}
+
+/// The notes on the real part `id` that say how to tell and what to do.
+fn checks(id: &str, version: &str, forest: &Forest) -> Vec<orbe_scene::Look> {
+    let file = (forest.nodes.get(id))
+        .and_then(|versions| versions.get(version))
+        .and_then(|node| node.files.get("part.jsonc"));
+    let mut looks = file.map_or_else(Vec::new, |bytes| {
+        orbe_scene::part_looks(&String::from_utf8_lossy(bytes))
+    });
+    looks.retain(|look| look.tell.is_some());
+    looks
+}
+
+/// [`checks`] as `orbe add` prints them under the part it wrote.
+fn check_lines(id: &str, version: &str, forest: &Forest) -> Vec<String> {
+    (checks(id, version, forest).iter())
+        .filter_map(|look| part::check_lines(&look.why, look.tell.as_deref(), look.r#do.as_deref()))
+        .flatten()
+        .map(|line| format!("  {line}"))
+        .collect()
+}
+
+/// A part `orbe add` wrote, as `--json` gives it, with its [`checks`] when it has any.
+fn wrote_json(id: &str, version: &str, forest: &Forest) -> Value {
+    let mut wrote = json!({ "id": id, "version": version, "path": format!("parts/{id}") });
+    let looks = checks(id, version, forest);
+    if !looks.is_empty() {
+        wrote["look"] = json!(looks);
+    }
+    wrote
 }
 
 /// A copy in `parts/` that `orbe.jsonc` does not list and whose files are a published
@@ -1049,7 +1081,8 @@ fn install_block(
     for id in &part_ids {
         let version = &versions[id];
         lines.push(format!("wrote parts/{id} {version}"));
-        wrote.push(json!({ "id": id, "version": version, "path": format!("parts/{id}") }));
+        lines.extend(check_lines(id, version, &forest));
+        wrote.push(wrote_json(id, version, &forest));
     }
     lines.extend(notices.iter().map(Notice::line));
     lines.push(record(catalog, opened, Some(row), &placed, &hashes)?);

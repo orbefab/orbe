@@ -707,6 +707,31 @@ fn the_facts_tell_a_motors_wires_and_a_knobs_legs() {
     );
 }
 
+/// A note that says how to tell opens the sheet and its wiring. One without stays below it.
+#[test]
+fn the_sheet_opens_with_how_to_tell_a_real_part_that_differs() {
+    let heading = "## Look at the real part before you wire it\n";
+    let wiring = printed("nano-relay-led", &["sheet", "--only", "wiring"]);
+    assert!(wiring.starts_with(heading), "{wiring}");
+    assert_eq!(
+        wiring.matches("Look at the real part").count(),
+        1,
+        "{wiring}"
+    );
+    let whole = printed("nano-relay-led", &["sheet"]);
+    let first = whole.lines().find(|line| line.starts_with("## "));
+    assert_eq!(first, Some(heading.trim_end()), "{whole}");
+    assert_eq!(whole.matches("  how to tell: ").count(), 1, "{whole}");
+    let oled = printed("nano-oled", &["sheet", "--only", "wiring"]);
+    assert!(oled.starts_with(heading), "{oled}");
+    let below = oled
+        .split_once("\nLook at the real part before you wire it\n")
+        .unwrap();
+    assert!(below.1.contains("the supply jumper. "), "{oled}");
+    let parts = printed("nano-relay-led", &["sheet", "--only", "parts"]);
+    assert!(!parts.contains("Look at the real part"), "{parts}");
+}
+
 #[test]
 fn a_picture_of_nothing_is_refused() {
     let dir = folder(

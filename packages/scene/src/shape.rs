@@ -247,6 +247,8 @@ const NOT_SIMULATED: Shape = Shape::Obj(
         ("why", Shape::Str),
         ("pins", Shape::List(&Shape::Str)),
         ("look", Shape::Bool),
+        ("tell", Shape::Str),
+        ("do", Shape::Str),
     ],
 );
 
