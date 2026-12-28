@@ -1,74 +1,53 @@
 // The floating cards: the shell every card shares, and what each card shows. A reading is a
 // frame's field or the reply to `get`, and "missing" where neither has one.
 
-import { ArrowLeftRight, ChevronDown, ChevronRight, Crosshair, X } from "lucide-react";
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeftRight, Crosshair, X } from "lucide-react";
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type CardId, CARDS } from "./desk";
 import { Figures } from "./figures";
-import { type Traced, useGets, useLatest, useScenes } from "./hooks";
+import { type Traced, useGets, useLatest } from "./hooks";
 import type { Ref, SceneMessage } from "./protocol";
-import { findPins, fmt, frameReadings, gotField, PART_FIELDS, PIN_ROWS, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, rangeText } from "./readings";
+import { fmt, frameReadings, gotField, PART_FIELDS, PIN_ROWS, rangeText } from "./readings";
 import { instanceAt } from "./refs";
 import { applyNetwork, EMPTY_NETWORK, lineTime, NETWORK_TRIMMED, type NetworkView } from "./network";
+import { PANEL } from "./play-bar";
 import { applyPorts, EMPTY_VIEWS, serialShown, type SerialView, type SerialViews } from "./serial";
 import type { SessionSource } from "./session";
 
 /** A count of what arrived while its card was out of sight. */
-export function Badge({ count, warn = false }: { count: number; warn?: boolean }) {
+export function Badge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <span className={`ml-1.5 rounded-full px-1.5 text-xs font-bold leading-normal text-black ${warn ? "bg-orbe-warn" : "bg-orbe-accent"}`} data-testid="badge">
+    <span className="rounded-full bg-orbe-accent px-1.5 text-xs font-bold leading-normal text-black" data-testid="badge">
       {count > 99 ? "99+" : count}
     </span>
   );
 }
 
-/** Whether what follows is folded. */
-export function Chevron({ open }: { open: boolean }) {
-  const Icon = open ? ChevronDown : ChevronRight;
-  return <Icon aria-hidden="true" className="size-4 shrink-0" />;
-}
-
-/** How far a title must move before a press becomes a drag, in CSS px. */
+/** How far a title must move before the card moves with it, in CSS px. */
 export const DRAG_PX = 6;
 
-/** A card: a title bar that folds it, moves it to the other rail or closes it, and a body that
- * scrolls. A click on the bar folds it. On a wide stage a drag past {@link DRAG_PX} moves the
- * card, which snaps to a rail when dropped. A header button keeps its own click. */
-export function Card({
-  id,
-  title,
-  badge,
-  folded,
-  wide,
-  onFold,
-  onClose,
-  onSwap,
-  onDrop,
-  nodeRef,
-  className = "",
-  style,
-  children,
-}: {
+/** How tall a stream's body is. Network keeps one height, and Serial takes what its text needs up to
+ * the same. The body of any other card is as tall as what it holds. */
+const STREAMS: Partial<Record<CardId, string>> = {
+  network: "flex-[0_1_10rem] max-sm:flex-[0_1_7rem]",
+  serial: "flex max-h-40 shrink flex-col max-sm:max-h-28",
+};
+
+/** Every panel: one row with its name and the × that closes it, and a body that scrolls. With `move`, a
+ * drag on the row past {@link DRAG_PX} moves the card, which goes to the side it is dropped on, and a
+ * button takes it to the other side. */
+export function Card({ id, title, move, onClose, children }: {
   id: CardId;
   title: ReactNode;
-  badge: number;
-  folded: boolean;
-  /** Two rails, so the card drags and swaps sides. */
-  wide: boolean;
-  onFold: () => void;
+  move?: { readonly swap: () => void; readonly drop: (x: number) => void } | undefined;
   onClose: () => void;
-  onSwap: () => void;
-  onDrop: (x: number, y: number) => void;
-  nodeRef?: (node: HTMLElement | null) => void;
-  className?: string;
-  style?: CSSProperties;
   children: ReactNode;
 }) {
   const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
-  const drag = useRef<{ id: number; x: number; y: number; moving: boolean } | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const name = CARDS[id].title;
-  const icon = "grid h-7 w-7 shrink-0 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg";
+  const icon = "grid size-9 shrink-0 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg";
   const end = () => {
     drag.current = null;
     setOffset(null);
@@ -76,73 +55,42 @@ export function Card({
   return (
     <section
       aria-label={`${name} card`}
-      className={`pointer-events-auto group/card flex min-h-0 shrink flex-col overflow-hidden rounded-orbe-card bg-orbe-panel font-orbe text-orbe-fg shadow-orbe ${offset === null ? "" : "relative z-20 opacity-90"} ${className}`}
+      className={`${PANEL} group/card flex min-h-0 shrink flex-col overflow-hidden rounded-orbe-card transition-[translate,opacity] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none ${offset === null ? "" : "relative z-20 opacity-90"}`}
       data-card={id}
-      data-state={folded ? "folded" : "open"}
-      ref={nodeRef}
-      style={{ ...style, transform: offset === null ? undefined : `translate(${offset.x}px, ${offset.y}px)` }}
+      style={{ transform: offset === null ? undefined : `translate(${offset.x}px, ${offset.y}px)` }}
     >
       <header
-        className={`flex shrink-0 select-none items-center gap-0.5 py-1.5 pl-3.5 pr-2 text-sm text-orbe-fg ${wide ? "cursor-grab active:cursor-grabbing" : ""}`}
+        className={`flex shrink-0 select-none items-center py-0.5 pl-3.5 pr-1 text-sm ${move === undefined ? "" : "cursor-grab touch-none active:cursor-grabbing"}`}
         onPointerCancel={end}
         onPointerDown={(event) => {
-          // A narrow header does not capture the pointer, so a release outside it never ends the press.
-          drag.current = null;
-          if (event.button !== 0 || (event.target as HTMLElement).closest("button") !== null) return;
-          if (wide) event.currentTarget.setPointerCapture(event.pointerId);
-          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moving: false };
+          if (move === undefined || event.button !== 0 || (event.target as HTMLElement).closest("button") !== null) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
         }}
         onPointerMove={(event) => {
-          const now = drag.current;
-          if (now === null || now.id !== event.pointerId) return;
-          const x = event.clientX - now.x;
-          const y = event.clientY - now.y;
-          if (!now.moving && x * x + y * y < DRAG_PX * DRAG_PX) return;
-          now.moving = true;
-          if (wide) setOffset({ x, y });
+          const from = drag.current;
+          if (from === null || from.id !== event.pointerId) return;
+          const x = event.clientX - from.x;
+          const y = event.clientY - from.y;
+          if (offset !== null || Math.hypot(x, y) >= DRAG_PX) setOffset({ x, y });
         }}
         onPointerUp={(event) => {
-          const now = drag.current;
-          if (now === null || now.id !== event.pointerId) return;
-          const moved = now.moving;
+          if (drag.current?.id !== event.pointerId) return;
           end();
-          if (moved) {
-            if (wide) onDrop(event.clientX, event.clientY);
-            return;
-          }
-          onFold();
+          if (offset !== null) move?.drop(event.clientX);
         }}
-        style={{ touchAction: wide ? "none" : undefined }}
       >
-        <button
-          aria-expanded={!folded}
-          aria-label={folded ? `Unfold ${name}` : `Fold ${name}`}
-          className="flex min-w-0 items-center gap-1.5 py-0.5 font-semibold"
-          onClick={onFold}
-          type="button"
-        >
-          <span className="truncate">{title}</span>
-          <Badge count={badge} warn={id === "warnings"} />
-          <span className="text-orbe-muted">
-            <Chevron open={!folded} />
-          </span>
-        </button>
-        <span className="flex-1" />
-        {wide ? (
-          <button aria-label={`Move ${name} to the other side`} className={`${icon} opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-100`} onClick={onSwap} title="Move to the other side, or drag the title" type="button">
+        <h2 className="m-0 min-w-0 flex-1 truncate text-sm font-semibold">{title}</h2>
+        {move === undefined ? null : (
+          <button aria-label={`Move ${name} to the other side`} className={`${icon} opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-100`} onClick={move.swap} title="Move to the other side, or drag the title" type="button">
             <ArrowLeftRight aria-hidden="true" className="size-4" />
           </button>
-        ) : null}
+        )}
         <button aria-label={`Close ${name}`} className={icon} onClick={onClose} type="button">
           <X aria-hidden="true" className="size-4" />
         </button>
       </header>
-      {folded ? null : (
-        // A stream keeps one height whatever text has come, so new lines never move the board.
-        <div className={`min-h-14 overflow-auto overscroll-contain ${CARDS[id].stream ? "flex-[0_1_10rem]" : "flex-1"}`} style={{ touchAction: "pan-y" }}>
-          {children}
-        </div>
-      )}
+      <div className={`min-h-0 touch-pan-y overflow-auto overscroll-contain ${STREAMS[id] ?? "flex-1"}`}>{children}</div>
     </section>
   );
 }
@@ -203,10 +151,10 @@ function TracedValue({
 const FIELD_COLOURS: Readonly<Record<string, string>> = { v: "var(--color-orbe-warn)", i: "var(--color-orbe-probe)", p: "#c77dff" };
 
 /** How a part's voltage and current are signed, for their labels' tips. */
-const SIGN_NOTE = "From the part's higher pin to its lower one, so a part that takes power reads a positive current. `orbe get` prints the engine's sign, from the first pin to the second.";
+const SIGN_NOTE = "From the part's higher pin to its lower one, so a part that takes power reads a positive current.";
 
 /** A field that narrows a long pin list, with how many pins it holds back. */
-function PinFilter({ total, filter, setFilter, more, shown, label }: { total: number; filter: string; setFilter: (text: string) => void; more: number; shown: number; label: string }) {
+export function PinFilter({ total, filter, setFilter, more, shown, label }: { total: number; filter: string; setFilter: (text: string) => void; more: number; shown: number; label: string }) {
   return (
     <div className="flex flex-col gap-0.5">
       <input
@@ -270,7 +218,7 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
       ) : null}
       {own !== undefined && fields.length === 0 && pinList.total === 0 ? (
         <p className="m-0 rounded-orbe bg-orbe-field/60 px-3 py-2 text-xs text-orbe-muted" data-testid="part-missing">
-          <span className="text-orbe-warn">missing</span> voltage, current and power: {own.ok ? "`orbe get` reads none for this part" : own.message}
+          <span className="text-orbe-warn">missing</span> voltage, current and power: {own.ok ? "this part has none to read" : own.message}
         </p>
       ) : null}
       {fromFrame.length === 0 ? null : (
@@ -319,125 +267,28 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
   );
 }
 
-/** Each pinned probe's colour, its value from `get`, a trace of the values read while it ran,
- * its low to high, and a × that unpins it. A probe on a part with no single reading, such as a
- * trimmer, offers the part's pins, and one of them takes the probe's place. */
-export function ProbesBody({
-  scene,
-  probes,
-  reads,
-  unpin,
-  repin,
-  probing,
-  setProbing,
-}: {
-  scene: SceneMessage;
-  probes: readonly Probe[];
-  reads: Traced;
-  unpin: (ref: Ref) => void;
-  repin: (from: Ref, to: Ref) => void;
-  probing: boolean;
-  setProbing: (on: boolean) => void;
-}) {
-  const { got, trace } = reads;
-  const arm = (
-    <button
-      aria-pressed={probing}
-      className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-semibold ${probing ? "bg-orbe-probe/15 text-orbe-probe" : "bg-orbe-field text-orbe-fg hover:bg-orbe-lift"}`}
-      onClick={() => setProbing(!probing)}
-      type="button"
-    >
-      <Crosshair aria-hidden="true" className="size-4" />
-      {probing ? "Probing (P)" : "Probe (P)"}
-    </button>
-  );
-  if (probes.length === 0) {
-    return (
-      <div className="flex flex-col items-start gap-3 px-3.5 pb-3.5 text-sm leading-snug">
-        <span className="text-orbe-muted">No probes yet. Turn on the probe, then click or tap a pin, a breadboard hole or a part. A pin reads its voltage and a part its current, both from `orbe get`.</span>
-        {arm}
-      </div>
-    );
-  }
-  return (
-    <ul aria-label="Pinned probes" className="m-0 flex list-none flex-col gap-1.5 px-2 pb-2">
-      {probes.map(({ ref }, k) => {
-        const colour = PROBE_COLOURS[k % PROBE_COLOURS.length] ?? "var(--color-orbe-probe)";
-        const reading = got.get(ref);
-        const value = probeValue(reading);
-        const field = value?.field ?? "v";
-        const line = trace(ref, field);
-        const offer = pinsToOffer(scene, ref, reading);
-        return (
-          <li className="flex flex-col gap-0.5 rounded-orbe bg-orbe-field/60 px-3 py-2" data-probe={ref} key={ref} title={reading !== undefined && !reading.ok ? reading.message : undefined}>
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: colour }} />
-              <span className="min-w-0 flex-1 truncate text-xs text-orbe-muted">{ref}</span>
-              {offer.length > 0 ? (
-                <span className="text-sm text-orbe-muted" data-testid="probe-value">
-                  pick a pin
-                </span>
-              ) : (
-                <span className={`text-base ${reading !== undefined && value === null ? "text-orbe-warn" : "text-orbe-fg"}`} data-testid="probe-value">
-                  <Figures>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</Figures>
-                </span>
-              )}
-              <button aria-label={`Unpin ${ref}`} className="grid h-6 w-6 place-items-center rounded-full text-orbe-muted hover:bg-orbe-lift hover:text-orbe-fg" onClick={() => unpin(ref)} type="button">
-                <X aria-hidden="true" className="size-4" />
-              </button>
-            </div>
-            {offer.length > 0 ? (
-              <PinOffer pins={offer} refName={ref} repin={repin} />
-            ) : (
-              <div className="flex items-center gap-2 pl-4.5">
-                <div className="min-w-0 flex-1">
-                  <Trace colour={colour} height={22} values={line} />
-                </div>
-                <span className="shrink-0 whitespace-nowrap text-xs text-orbe-muted">{rangeText(line, value?.unit ?? "V")}</span>
-              </div>
-            )}
-          </li>
-        );
-      })}
-      <li className="flex items-center justify-between gap-2 px-1 pt-0.5 text-xs text-orbe-muted">
-        <span>`orbe get` about every 100 ms of wall time</span>
-        {arm}
-      </li>
-    </ul>
-  );
-}
+/** A card's title row, a line of serial text and the room under the last one, in CSS px. */
+const TITLE_PX = 40;
+const LINE_PX = 20;
+const UNDER_PX = 4;
 
-/** A probe's offer of its part's pins, one of which takes its place. A part with more than
- * {@link PIN_ROWS} pins offers those a filter finds. */
-function PinOffer({ refName, pins, repin }: { refName: Ref; pins: readonly string[]; repin: (from: Ref, to: Ref) => void }) {
-  const [filter, setFilter] = useState("");
-  const { shown, more } = findPins(pins, filter);
-  return (
-    <div className="flex flex-col gap-1 pl-4.5 text-xs">
-      <span className="text-orbe-muted">no single reading, so probe a pin:</span>
-      {pins.length > PIN_ROWS ? <PinFilter filter={filter} label={`Filter ${refName}'s pins`} more={more} setFilter={setFilter} shown={shown.length} total={pins.length} /> : null}
-      <div aria-label={`Pins of ${refName}`} className="flex flex-wrap items-center gap-1" role="group">
-        {shown.map((name) => (
-          <button
-            aria-label={`Probe ${refName}.${name}`}
-            className="rounded-full border border-orbe-probe/50 px-2.5 py-0.5 text-orbe-probe hover:bg-orbe-probe/15"
-            key={name}
-            onClick={() => repin(refName, `${refName}.${name}` as Ref)}
-            type="button"
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
+/** How tall a stream's card is with `lines` of text. */
+export const streamPx = (lines: number) => TITLE_PX + lines * LINE_PX + UNDER_PX;
 
 /** What the firmware printed, the text of each serial port on its own. A port is named once a
- * second one has sent. */
-export function SerialBody({ source }: { source: SessionSource }) {
+ * second one has sent. It starts `lines` tall and grows with its text, and never shrinks while it
+ * stays open, so nothing beside it jumps. */
+export function SerialBody({ source, lines }: { source: SessionSource; lines: number }) {
   const [views, setViews] = useState<SerialViews>(EMPTY_VIEWS);
-  useEffect(
+  const body = useRef<HTMLDivElement>(null);
+  const [tall, setTall] = useState(0);
+  useLayoutEffect(() => {
+    let need = 0;
+    for (const each of body.current?.querySelectorAll("h3, pre") ?? []) need += each.scrollHeight;
+    setTall((now) => Math.max(now, need));
+  }, [views]);
+  // What it missed while closed is there from the first paint.
+  useLayoutEffect(
     () =>
       source.subscribe((message) => {
         if (message.type === "scene") setViews(EMPTY_VIEWS);
@@ -450,8 +301,14 @@ export function SerialBody({ source }: { source: SessionSource }) {
   );
   const sent = [...views].filter(([, view]) => view.text !== "");
   return (
-    <div className="flex h-full flex-col text-[0.8125rem] leading-normal text-orbe-fg" data-testid="serial">
-      {sent.length === 0 ? <p className="m-0 px-3.5 pb-3 pt-1 font-orbe-mono text-orbe-muted">No serial output yet.</p> : null}
+    // The ports share the height evenly, and one that needs less leaves the rest to the others.
+    <div
+      className="grid min-h-0 shrink auto-rows-[minmax(0,max-content)] text-[0.8125rem] leading-5 text-orbe-fg"
+      data-testid="serial"
+      ref={body}
+      style={{ height: Math.max(lines * LINE_PX + UNDER_PX, tall) }}
+    >
+      {sent.length === 0 ? <p className="m-0 px-3.5 font-orbe-mono text-orbe-muted">No serial output yet.</p> : null}
       {sent.map(([port, view]) => (
         <SerialPort key={port} name={sent.length > 1 ? port : null} view={view} />
       ))}
@@ -467,9 +324,9 @@ function SerialPort({ name, view }: { name: string | null; view: SerialView }) {
     if (node !== null) node.scrollTop = node.scrollHeight;
   }, [view.text, view.trimmed]);
   return (
-    <section className="flex min-h-0 flex-1 flex-col" aria-label={name ?? undefined}>
-      {name === null ? null : <h3 className="m-0 px-3.5 pt-1 font-orbe-mono text-xs font-normal text-orbe-muted">{name}</h3>}
-      <pre className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all px-3.5 pb-3 pt-1 font-orbe-mono" ref={box}>
+    <section className="flex min-h-0 flex-col" aria-label={name ?? undefined}>
+      {name === null ? null : <h3 className="m-0 shrink-0 px-3.5 pt-1 font-orbe-mono text-xs font-normal text-orbe-muted">{name}</h3>}
+      <pre className="m-0 min-h-0 overflow-auto whitespace-pre-wrap break-all px-3.5 pb-1 font-orbe-mono" ref={box}>
         {serialShown(view)}
       </pre>
     </section>
@@ -510,43 +367,6 @@ export function NetworkBody({ source }: { source: SessionSource }) {
         </>
       )}
     </div>
-  );
-}
-
-interface Diagnostic {
-  readonly severity?: string;
-  readonly code?: string;
-  readonly message?: string;
-}
-
-/** The session's diagnostics, as `orbe get` lists them, read again when the count changes
- * or a new scene opens. */
-export function WarningsBody({ source }: { source: SessionSource }) {
-  const frame = useLatest(source);
-  const count = frame?.diagnostics ?? 0;
-  const scenes = useScenes(source);
-  const [list, setList] = useState<readonly Diagnostic[] | null>(null);
-  useEffect(() => {
-    let current = true;
-    void source.send({ cmd: "snapshot" }).then(
-      (reply) => current && setList(reply.ok ? (((reply.data as { diagnostics?: unknown[] } | undefined)?.diagnostics ?? []) as Diagnostic[]) : []),
-      () => current && setList([]),
-    );
-    return () => {
-      current = false;
-    };
-  }, [count, scenes, source]);
-  if (list === null) return <p className="m-0 px-3.5 pb-3.5 text-sm leading-snug text-orbe-muted">Reading `orbe get`…</p>;
-  if (list.length === 0) return <p className="m-0 px-3.5 pb-3.5 text-sm leading-snug text-orbe-muted">No warnings. A rating exceeded or a pin shorted lists here.</p>;
-  return (
-    <ul className="m-0 flex list-none flex-col gap-1.5 px-2 pb-2 text-sm leading-snug" data-testid="warnings">
-      {list.map((d, k) => (
-        <li className="rounded-orbe bg-orbe-warn/12 px-3 py-2" key={k}>
-          {d.message ?? ""}
-          <div className="mt-0.5 font-orbe-mono text-xs text-orbe-warn">{`${d.severity ?? "warning"}[${d.code ?? "?"}]`}</div>
-        </li>
-      ))}
-    </ul>
   );
 }
 

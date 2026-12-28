@@ -1,18 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { LiveParam, WorldQuantity } from "./protocol";
 import {
-  groupParamControls,
-  IDLE,
   nearest,
-  nextThumb,
   paramControl,
   paramKind,
   paramStops,
-  shownValue,
+  sayValue,
   stepValue,
   stops,
-  type Thumb,
-  type ThumbEvent,
   worldControl,
 } from "./world";
 
@@ -49,85 +44,25 @@ describe("stops", () => {
   });
 });
 
-describe("worldControl", () => {
-  test("sends numbers from the slider and typed text verbatim for the session to parse", () => {
-    const control = worldControl(light);
+describe("what a control says", () => {
+  const control = (more: Partial<LiveParam>) => paramControl({ ref: "@a.b", unit: "1", start: 0, ...more });
+  test("a fraction is a share, a near distance is in cm, and the air has its everyday units", () => {
+    const far = control({ unit: "m", min: 0, max: 4, step: 0.01 });
     expect([
-      control.command(300),
-      control.commandText("300"),
-      control.commandText("200000"),
-      control.commandText("dark"),
-      control.commandText(""),
-    ]).toEqual([
-      { cmd: "set", quantity: "light", value: 300 },
-      { cmd: "set", quantity: "light", value: "300" },
-      { cmd: "set", quantity: "light", value: "200000" },
-      { cmd: "set", quantity: "light", value: "dark" },
-      { cmd: "set", quantity: "light", value: "" },
-    ]);
-  });
-});
-
-const run = (events: readonly ThumbEvent[], from: Thumb = IDLE) => events.reduce(nextThumb, from);
-
-describe("nextThumb", () => {
-  test("a drag sends once, when it settles, and holds the value until a frame follows the reply", () => {
-    const moved = run([
-      { type: "move", value: 1000 },
-      { type: "move", value: 2000 },
-      { type: "move", value: 10_000 },
-    ]);
-    const sent = nextThumb(moved, { type: "settle", frame: 300 });
-    const again = nextThumb(sent, { type: "settle", frame: 300 });
-    const accepted = nextThumb(again, { type: "replied", value: 10_000, ok: true, frame: 300 });
-    const framed = nextThumb(accepted, { type: "frame" });
-    expect([sent, again, accepted, framed].map((thumb) => [thumb.kind, shownValue(thumb, 300)])).toEqual([
-      ["sending", 10_000],
-      ["sending", 10_000],
-      ["landing", 10_000],
-      ["idle", 300],
-    ]);
+      sayValue(control({ above: 0, below: 1 }), 0.07),
+      sayValue(far, 0.07),
+      sayValue(far, 1.5),
+      sayValue(control({ bool: true }), 1),
+      sayValue(control({ step: 1 }), -3),
+      sayValue(worldControl(light), 437),
+      sayValue(worldControl(temperature), 21.5),
+      sayValue(worldControl(humidity), 40),
+      sayValue({ ...worldControl(light), unit: "Pa" }, 101_325),
+    ]).toEqual(["7 %", "7 cm", "1.5 m", "on", "-3", "437 lx", "21.5 °C", "40 %", "1013 hPa"]);
   });
 
-  test("a frame that already shows the value ends the wait at the reply", () => {
-    expect(run([{ type: "send", value: 50, frame: 300 }, { type: "replied", value: 50, ok: true, frame: 50 }])).toEqual(IDLE);
-  });
-
-  test("a refused set returns the thumb to the frame", () => {
-    expect(run([{ type: "send", value: 50, frame: 300 }, { type: "replied", value: 50, ok: false, frame: 300 }])).toEqual(IDLE);
-  });
-
-  test("letting go where the frame already is sends nothing", () => {
-    expect(run([{ type: "move", value: 300 }, { type: "settle", frame: 300 }])).toEqual(IDLE);
-    expect(run([{ type: "send", value: 300, frame: 300 }])).toEqual(IDLE);
-  });
-
-  test("a move while a set waits keeps the new position, and the old reply does not take it back", () => {
-    const thumb = run([
-      { type: "send", value: 50, frame: 300 },
-      { type: "move", value: 1000 },
-      { type: "replied", value: 50, ok: true, frame: 300 },
-      { type: "frame" },
-    ]);
-    expect(thumb).toEqual({ kind: "moving", value: 1000 });
-  });
-  test("a rapid revert back to the frame value while an earlier set is in flight still sends", () => {
-    const thumb = run([
-      { type: "send", value: 1, frame: 0 },
-      { type: "send", value: 0, frame: 0 },
-    ]);
-    expect(thumb).toEqual({ kind: "sending", value: 0 });
-  });
-
-  test("an accepted typed value lands until the next frame, unless the frame already matches or a gesture is active", () => {
-    expect(run([{ type: "land", value: 0.5, frame: 1.5 }])).toEqual({ kind: "landing", value: 0.5 });
-    expect(run([{ type: "land", value: 0.5, frame: 1.5 }, { type: "frame" }])).toEqual(IDLE);
-    expect(run([{ type: "land", value: 0.5, frame: 0.5 }])).toEqual(IDLE);
-    expect(run([{ type: "move", value: 2 }, { type: "land", value: 0.5, frame: 1.5 }])).toEqual({ kind: "moving", value: 2 });
-    expect(run([{ type: "send", value: 2, frame: 1.5 }, { type: "land", value: 0.5, frame: 1.5 }])).toEqual({
-      kind: "sending",
-      value: 2,
-    });
+  test("a world quantity is set by its name", () => {
+    expect(worldControl(light).command(300)).toEqual({ cmd: "set", quantity: "light", value: 300 });
   });
 });
 
@@ -144,45 +79,31 @@ describe("a live param", () => {
     expect(paramStops({ ...position, start: 0.333 })).toContain(0.333);
   });
 
-  test("sends set with its ref, numbers from the slider, and typed text verbatim", () => {
+  test("sends set with its ref and a number", () => {
     const control = paramControl(position);
-    expect([
-      control.id,
-      control.kind,
-      control.label,
-      control.part,
-      control.name,
-      control.unit,
-      control.command(0.8),
-      control.commandText("0.8"),
-      control.commandText("half"),
-    ]).toEqual([
+    expect([control.id, control.kind, control.name, control.unit, control.command(0.8)]).toEqual([
       "param-pot1-position",
       "slider",
-      "pot1.position",
-      "pot1",
       "position",
       "",
       { cmd: "set", ref: "@pot1.position", value: 0.8 },
-      { cmd: "set", ref: "@pot1.position", value: "0.8" },
-      { cmd: "set", ref: "@pot1.position", value: "half" },
     ]);
   });
 
-  test("handles inclusive min/max with step snapping and sends raw typed text to the session", () => {
+  test("a distance is fine close by and coarser far away, on its own steps, both ends included", () => {
     const distance: LiveParam = { ref: "@us1.distance", unit: "m", min: 0.02, max: 4, step: 0.01, start: 0.5 };
-    const control = paramControl(distance);
-    expect([control.kind, control.unit, control.stops[0], control.stops.at(-1), control.stops.length]).toEqual([
-      "slider",
-      "m",
-      0.02,
-      4,
-      399,
-    ]);
-    const typed = ["0.0250", "5.0", "2.5e-2", "50cm", "+1", ".5", "1.", "0x10", "abc"];
-    expect(typed.map((text) => control.commandText(text))).toEqual(
-      typed.map((value) => ({ cmd: "set", ref: "@us1.distance", value }))
-    );
+    const { stops: values, kind, unit } = paramControl(distance);
+    const gaps = values.slice(1).map((value, k) => Math.round((value - (values[k] as number)) * 100));
+    expect({ kind, unit, first: values.slice(0, 3), last: values.at(-1), near: Math.max(...gaps.slice(0, 18)), far: Math.max(...gaps), few: values.length < 100 }).toEqual({
+      kind: "slider",
+      unit: "m",
+      first: [0.02, 0.03, 0.04],
+      last: 4,
+      near: 1,
+      far: 20,
+      few: true,
+    });
+    expect(values).toContain(0.5);
 
     // An inclusive slider without an explicit step still reaches its inclusive max.
     const uneven: LiveParam = { ref: "@s1.gain", unit: "g", min: 0, max: 0.3335, start: 0.1 };
@@ -222,47 +143,5 @@ describe("a live param", () => {
     // A non-dimensionless integer-step slider (such as deg/s on an IMU gyro) stays a slider.
     const gyro: LiveParam = { ref: "@imu1.gz", unit: "deg/s", min: -250, max: 250, step: 1, start: 0 };
     expect([paramKind(gyro), paramControl(gyro).unit]).toEqual(["slider", "deg/s"]);
-  });
-
-  test("groups parts with more than 2 inputs into collapsible panels and leaves 1-2 inputs flat", () => {
-    const flat = groupParamControls([
-      paramControl({ ref: "@pot1.position", unit: "1", above: 0, below: 1, start: 0.5 }),
-      paramControl({ ref: "@joy.x.position", unit: "1", above: 0, below: 1, start: 0.5 }),
-      paramControl({ ref: "@joy.y.position", unit: "1", above: 0, below: 1, start: 0.5 }),
-      paramControl({ ref: "@pair.distance", unit: "m", min: 0.02, max: 4, step: 0.01, start: 0.5 }),
-      paramControl({ ref: "@pair.motion", unit: "", bool: true, start: 0 }),
-    ]);
-    expect(flat.map((g) => ({ part: g.part, collapsible: g.collapsible, count: g.items.length }))).toEqual([
-      { part: "pot1", collapsible: false, count: 1 },
-      { part: "joy.x", collapsible: false, count: 1 },
-      { part: "joy.y", collapsible: false, count: 1 },
-      { part: "pair", collapsible: false, count: 2 },
-    ]);
-
-    const mixed = groupParamControls([
-      paramControl({ ref: "@us1.distance", unit: "m", min: 0.02, max: 4, step: 0.01, start: 0.5 }),
-      paramControl({ ref: "@imu1.ax", unit: "g", min: -16, max: 16, step: 0.01, start: 0 }),
-      paramControl({ ref: "@imu1.ay", unit: "g", min: -16, max: 16, step: 0.01, start: 0 }),
-      paramControl({ ref: "@imu1.az", unit: "g", min: -16, max: 16, step: 0.01, start: 1 }),
-      paramControl({ ref: "@imu1.gx", unit: "deg/s", min: -250, max: 250, step: 0.5, start: 0 }),
-      paramControl({ ref: "@imu1.gy", unit: "deg/s", min: -250, max: 250, step: 0.5, start: 0 }),
-      paramControl({ ref: "@imu1.gz", unit: "deg/s", min: -250, max: 250, step: 0.5, start: 0 }),
-    ]);
-    expect(
-      mixed.map((g) => ({
-        part: g.part,
-        collapsible: g.collapsible,
-        names: g.items.map((item) => item.control.name),
-        indices: g.items.map((item) => item.index),
-      }))
-    ).toEqual([
-      { part: "us1", collapsible: false, names: ["distance"], indices: [0] },
-      {
-        part: "imu1",
-        collapsible: true,
-        names: ["ax", "ay", "az", "gx", "gy", "gz"],
-        indices: [1, 2, 3, 4, 5, 6],
-      },
-    ]);
   });
 });

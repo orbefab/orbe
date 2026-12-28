@@ -1,0 +1,41 @@
+// A Nano logs a TMP36's temperature to a blue 5 V microSD module. The Nano straddles columns 1 to
+// 15. On the a to e side D13 (SCK) is column 1, A0 column 4, 5V column 12 and GND column 14. On
+// the f to j side D12 (MISO) is column 1, D11 (MOSI) column 2 and D10 column 3. The TMP36 sits in
+// columns 19 to 21 on row c with its flat face forward. The module sits past the board's j edge
+// with its header facing it, on jumper wires with a socket on that end.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/logger.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
+    "tmp": { "type": "tmp36" },
+    // The card starts empty. `"card": "card"` puts the files of a folder named card on it, and
+    // `"write_time": "250ms"` tries the slowest card.
+    "sd": { "type": "microsd-module-5v" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "tmp": { "on": { "VS": "bb.c19" } }, // VOUT lands in c20, GND in c21
+    "sd": { "at": [-30.48, 60, 0], "rotate": [0, 0, -90] }, // header pins point -Y, toward the board
+  },
+  "nets": { "GND": "nano.GND" },
+  "world": { "temperature": 25 },
+  "wires": [
+    ["bb.a12", "bb.W11", { "color": "#d12b2b" }], // 5V to the W + rail
+    ["bb.a14", "bb.X14", { "color": "#161616" }], // GND to the X - rail
+    ["bb.W25", "bb.Y25", { "color": "#d12b2b" }], // both + rails
+    ["bb.X26", "bb.Z26", { "color": "#161616" }], // both - rails
+    ["bb.a19", "bb.W19", { "color": "#d12b2b" }], // tmp.VS to 5V
+    ["bb.a21", "bb.X21", { "color": "#161616" }], // tmp.GND to GND
+    ["bb.b20", "bb.b4", { "color": "#2e8b57" }], // tmp.VOUT to A0 along row b
+    ["bb.Z1", "sd.GND", { "color": "#161616" }],
+    ["bb.Y2", "sd.VCC", { "color": "#d12b2b" }],
+    ["bb.j1", "sd.MISO", { "color": "#2563eb" }], // D12
+    ["bb.j2", "sd.MOSI", { "color": "#e07b24" }], // D11
+    ["bb.b1", "sd.SCK", { "color": "#f1c40f" }], // D13
+    ["bb.j3", "sd.CS", { "color": "#8e44ad" }], // D10
+  ],
+}

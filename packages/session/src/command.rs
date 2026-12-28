@@ -27,9 +27,14 @@ pub enum Command {
     /// A part's live param, such as `set @pot1.position 0.8`.
     SetParam(ParamSet),
     Get(Ref),
-    /// `get <ref> --out <file>` of a screen: `Get`, with each pixel, so the client can write
-    /// the image.
+    /// `get <ref> --out <file>` of a screen or an SD card: `Get`, with each pixel or each file's
+    /// bytes, so the client can write them.
     GetPixels(Ref),
+    /// `get @sd.card log.csv`: one file on an SD card, by its path there.
+    GetFile {
+        target: Ref,
+        file: String,
+    },
     /// `get serial`: the text the session keeps of each serial port, or of the ports of one
     /// part, as `get @left.serial` asks.
     GetSerial(Option<Ref>),
@@ -143,13 +148,13 @@ pub const COMMANDS: &[Spec] = &[
     Spec {
         name: "set",
         usage: "set <quantity> <value> | set <ref> <value> | set network.<path> <value> | set network.mqtt.publish <topic> <payload> | set network.mqtt.retain <topic> <payload>",
-        about: "Sets a world quantity the scene declares, from now on: temperature in degC, humidity in %RH, light in lx or pressure in Pa, such as `set light 50`. Or turns a part's live param, such as a potentiometer's position, as in `set @pot1.position 0.8`. A param takes the same quantity text a scene does, such as `9V` or `10k`. Or takes the access point down or up, or sets its signal, as in `set network.aps.home.up false`, or has the broker publish, as in `set network.mqtt.publish cmd/relay on`. `network.mqtt.retain` publishes with the retain flag, so the payload also replaces the retained one each new subscriber is given, and an empty payload clears it.",
+        about: "Sets a world quantity the scene declares, from now on: temperature in degC, humidity in %RH, light in lx or pressure in Pa, such as `set light 50`. Or turns a part's live param, such as a potentiometer's position, as in `set @pot1.position 0.8`. `set @sd.card out` pulls an SD card and `in` puts it back. A param takes the same quantity text a scene does, such as `9V` or `10k`. Or takes the access point down or up, or sets its signal, as in `set network.aps.home.up false`, or has the broker publish, as in `set network.mqtt.publish cmd/relay on`. `network.mqtt.retain` publishes with the retain flag, so the payload also replaces the retained one each new subscriber is given, and an empty payload clears it.",
         parse: |args, _| parse_set(args),
     },
     Spec {
         name: "get",
-        usage: "get | get <ref> | get <quantity> | get serial | get <ref>.serial | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>",
-        about: "Shows each part's state, serial and diagnostics now. Or reads one part, pin or quantity, the text each serial port sent, one board's own as `@left.serial`, or the network, such as `get network.http.last.body`. `network.mqtt <topic>` is the topic's last payload, and `network.mqtt.retained <topic>` is the one each new subscriber is given. A screen prints a summary. `--out <file>` writes it as PNG, `.screen` or `.rgb565` by the file's name, or writes the serial text, and `--art` prints a screen as text.",
+        usage: "get | get <ref> | get <quantity> | get serial | get <ref>.serial | get <card> <file> | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>",
+        about: "Shows each part's state, serial and diagnostics now. Or reads one part, pin or quantity, the text each serial port sent, one board's own as `@left.serial`, or the network, such as `get network.http.last.body`. `network.mqtt <topic>` is the topic's last payload, and `network.mqtt.retained <topic>` is the one each new subscriber is given. A screen prints a summary. An SD card lists its files, and `get @sd.card log.csv` prints one. `--out saved/` writes them all into a folder, and with a file named that one, and neither writes over a file that is there. For a screen `--out <file>` writes it as PNG, `.screen` or `.rgb565` by the file's name, or writes the serial text, and `--art` prints a screen as text.",
         parse: |args, _| parse_get(args),
     },
     Spec {
@@ -265,6 +270,10 @@ fn parse_get(args: &[String]) -> Result<Command, String> {
             }
             Ref::parse(one).map(Command::Get)
         }
+        [card, file] if card.starts_with('@') && !file.starts_with('-') => Ok(Command::GetFile {
+            target: Ref::parse(card)?,
+            file: file.clone(),
+        }),
         _ => Err("takes one ref, such as `@btn1`, or a world quantity, such as `light`".into()),
     }
 }
@@ -343,7 +352,7 @@ fn parse_set(args: &[String]) -> Result<Command, String> {
     let world = world_name(name);
     if let Some(r) = name.strip_prefix('@').filter(|_| world.is_none()) {
         let target = Ref::parse(name)?;
-        if !r.contains('.') {
+        if !r.contains('.') && !matches!(value.as_str(), "in" | "out") {
             return Err(format!(
                 "`{name}` is a part; name its param, such as `{name}.position`"
             ));
@@ -407,7 +416,7 @@ fn condition_takes_text(words: &[&str]) -> bool {
     matches!(
         words,
         [_, "contains"] | ["network.mqtt"] | ["network.mqtt", _] | ["network.mqtt", _, "contains"]
-    ) || matches!(words, [r, "line", _] if r.starts_with('@'))
+    ) || matches!(words, [r, "line", _] | [r, "file"] | [r, "file", _, "contains"] if r.starts_with('@'))
 }
 
 /// The `set` paths that publish, each followed by a topic and a payload.

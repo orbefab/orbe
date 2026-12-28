@@ -7,7 +7,6 @@ use std::fs;
 use std::path::Path;
 
 use orbe_engine::Session;
-use orbe_engine::blob::Blobs;
 use orbe_model::Time;
 use orbe_scene::Files;
 
@@ -95,6 +94,10 @@ const CASES: &[Case] = &[
     case("mic5205-sot23-5", 7.0, &["IN"], GND),
     case("max7219-matrix-4in1", 5.0, VCC, GND),
     case("max7219-matrix-8x8", 5.0, VCC, GND),
+    case("microsd-card", 3.3, VCC, GND),
+    case("microsd-module-3v3", 3.3, &["3V3"], GND),
+    case("microsd-module-5v", 5.0, VCC, GND),
+    case("microsd-module-5v-shared-bus", 5.0, VCC, GND),
     case("mpu6050", 3.3, &["VDD", "VLOGIC"], GND),
     case("neopixel-ring-16", 5.0, &["5V"], GND),
     case("neopixel-stick-8", 5.0, &["5V"], GND),
@@ -316,7 +319,7 @@ fn unconnected(scene: &Path) -> Vec<String> {
 fn voltages(scene: &Path) -> Vec<String> {
     let netlist =
         orbe_scene::read(&Files::disk(), scene).unwrap_or_else(|found| panic!("{found:#?}"));
-    let mut session = Session::open_json(netlist.json.as_bytes(), &Blobs::new()).unwrap();
+    let mut session = Session::open_json(netlist.json.as_bytes(), &netlist.blobs).unwrap();
     session.advance_to(Time::from_ps(2_000_000_000));
     session
         .diagnostics()

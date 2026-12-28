@@ -949,7 +949,9 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Ili9341(panel) => tft::chip::<tft::model::Ili9341>(part, panel),
         Active::Gc9a01(panel) => tft::chip::<tft::model::Gc9a01>(part, panel),
         Active::St77916(panel) => st77916::chip(part, panel),
-        Active::SdCard(card) => crate::device::sd_card::chip(part, card, false),
+        Active::SdCard(card) => {
+            crate::device::sd_card::chip(part, card, crate::device::sd_card::On::Records)
+        }
         Active::Ssd1306(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Ssd1306),
         Active::Sh1106(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Sh1106),
         Active::Hd44780I2c(panel) => hd44780_i2c::chip(part, panel),
@@ -3302,6 +3304,9 @@ impl Actives {
                     && spi.reads() > 0
                 {
                     answers.open(slot, ahead.delivered.sender, record.seq, spi.reads());
+                    if checked.miso_held {
+                        answers.hold_low();
+                    }
                 }
                 if let RecordKind::I2c { i2c, .. } = &record.kind
                     && i2c.reads()

@@ -329,6 +329,18 @@ pub enum Data {
         quantity: Quantity,
         value: f64,
     },
+    /// `get @sd.card log.csv`: that file of the card `target`, with its bytes.
+    File {
+        target: String,
+        file: CardFile,
+    },
+    /// `get --out` of the card `target`: how many files it wrote, their bytes, and where.
+    Taken {
+        target: String,
+        files: usize,
+        bytes: u64,
+        wrote: String,
+    },
     /// What `get network` or a path below it reads: the text the CLI prints and its JSON.
     Network {
         path: String,
@@ -1255,6 +1267,8 @@ pub enum Reading {
     Text(LcdText),
     /// Whether a character LCD's backlight is lit.
     Backlight(bool),
+    /// What an SD card holds.
+    Card(CardFiles),
     /// A live param's value, in the param's unit as the part file writes it, such as `1`.
     Param {
         unit: String,
@@ -1285,6 +1299,83 @@ pub enum Reading {
         contact: Option<bool>,
         quantities: Vec<(String, Unit, f64)>,
     },
+}
+
+/// What an SD card holds, whether or not it is in its socket.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CardFiles {
+    pub inserted: bool,
+    /// Each folder ahead of what it holds.
+    pub files: Vec<CardFile>,
+    /// Why the files do not read, such as after a write that was cut off.
+    pub trouble: Option<String>,
+}
+
+/// A file or a folder on an SD card, by its path there.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CardFile {
+    pub path: String,
+    pub folder: bool,
+    pub size: u32,
+    /// Its bytes in hex, for `get` of one file that is not too long to print.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hex: Option<String>,
+}
+
+impl CardFile {
+    /// The bytes `hex` holds.
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        let digit = |d: u8| char::from(d).to_digit(16);
+        let (pairs, []) = self.hex.as_ref()?.as_bytes().as_chunks::<2>() else {
+            return None;
+        };
+        (pairs.iter())
+            .map(|&[high, low]| Some((digit(high)? << 4 | digit(low)?) as u8))
+            .collect()
+    }
+
+    fn text(&self) -> String {
+        if self.folder {
+            format!("{}/", self.path)
+        } else {
+            format!("{} {} bytes", self.path, self.size)
+        }
+    }
+}
+
+impl CardFiles {
+    /// `in, 2 files`.
+    fn brief(&self) -> String {
+        let place = if self.inserted { "in" } else { "out" };
+        match &self.trouble {
+            Some(trouble) => format!("{place}, {trouble}"),
+            None => {
+                let files = self.files.iter().filter(|file| !file.folder).count();
+                let s = if files == 1 { "" } else { "s" };
+                format!("{place}, {files} file{s}")
+            }
+        }
+    }
+
+    fn text(&self) -> String {
+        let files = self.files.iter().map(|file| format!("\n  {}", file.text()));
+        self.brief() + &files.collect::<String>()
+    }
+
+    fn json(&self) -> Value {
+        let files = self
+            .files
+            .iter()
+            .map(|file| json!({ "path": file.path, "folder": file.folder, "bytes": file.size }));
+        let mut body = json!({
+            "state": if self.inserted { "in" } else { "out" },
+            "files": files.collect::<Vec<_>>(),
+        });
+        if let Some(trouble) = &self.trouble {
+            body["trouble"] = json!(trouble);
+        }
+        body
+    }
 }
 
 /// What an addressable LED part last latched: one `[red, green, blue]` per LED, LED 0 first, and
@@ -2197,6 +2288,7 @@ impl Reading {
             Reading::Text(lcd) => lcd.json(),
             Reading::Backlight(on) => json!({ "state": if *on { "lit" } else { "off" }, "on": on }),
             Reading::Shown(text) => json!({ "shown": text }),
+            Reading::Card(card) => card.json(),
             Reading::Wifi {
                 connected,
                 ap,
@@ -2257,6 +2349,7 @@ impl Reading {
             Reading::Text(_) => "text",
             Reading::Backlight(_) => "backlight",
             Reading::Shown(_) => "shown",
+            Reading::Card(_) => "card",
             Reading::Wifi { .. } => "wifi",
             Reading::Address(_) => "address",
             Reading::Param { .. } => "param",
@@ -2273,6 +2366,7 @@ impl Reading {
             Reading::Pin { level: None, v } => format!("{}V", number(*v)),
             Reading::Screen(screen) => screen.brief(),
             Reading::Text(lcd) => lcd.brief(),
+            Reading::Card(card) => card.brief(),
             Reading::Backlight(on) => if *on { "lit" } else { "off" }.to_string(),
             Reading::Quantity { .. }
             | Reading::Brightness { .. }
@@ -2322,6 +2416,7 @@ impl Reading {
             Reading::Text(lcd) => lcd.text(),
             Reading::Backlight(on) => if *on { "lit" } else { "off" }.to_string(),
             Reading::Shown(text) => text.clone(),
+            Reading::Card(card) => card.text(),
             Reading::Wifi {
                 connected: false, ..
             } => "disconnected".to_string(),
@@ -2704,6 +2799,20 @@ impl Data {
                 }
                 body
             }
+            Data::File { target, file } => {
+                json!({
+                    "refs": [target],
+                    "file": file.path,
+                    "bytes": file.size,
+                    "text": file.bytes().and_then(|bytes| String::from_utf8(bytes).ok()),
+                })
+            }
+            Data::Taken {
+                target,
+                files,
+                bytes,
+                wrote,
+            } => json!({ "refs": [target], "files": files, "bytes": bytes, "wrote": wrote }),
             Data::Serial(ports) => {
                 json!({ "ports": ports.iter().map(PortSerial::json).collect::<Vec<_>>() })
             }
@@ -2902,6 +3011,27 @@ impl Data {
                     out,
                     "published {payload:?}{retained} on {topic} at t={}",
                     exact(*at_ps)
+                );
+            }
+            Data::File { file, .. } => {
+                match file.bytes().map(String::from_utf8) {
+                    Some(Ok(text)) => out.push_str(&text.replace("\r\n", "\n")),
+                    bytes => {
+                        let why = bytes.map_or("too long to print", |_| "not text");
+                        let _ = write!(out, "{}, {why}; --out <file> writes it", file.text());
+                    }
+                };
+            }
+            Data::Taken {
+                target,
+                files,
+                bytes,
+                wrote,
+            } => {
+                let s = if *files == 1 { "" } else { "s" };
+                let _ = write!(
+                    out,
+                    "{target}: {files} file{s}, {bytes} bytes\nwrote {wrote}"
                 );
             }
             Data::Serial(ports) => {

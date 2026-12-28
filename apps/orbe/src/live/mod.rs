@@ -8,6 +8,7 @@
 //! `orbe open`, and `orbe get` with nothing after it, also ask the process for the page's URL.
 //! `open --headed` opens it in the default browser.
 
+mod card;
 mod daemon;
 mod gestures;
 mod page;
@@ -59,6 +60,9 @@ enum Ask {
     Show { page: Option<PathBuf> },
     /// A picture of the layout as it stands, written to a file.
     Render(Render),
+    /// `get --out`. The process writes an SD card's files to `out` itself, since a reply cannot
+    /// hold them. Anything else comes back in the reply, for the client to write.
+    Out { command: Command, out: PathBuf },
 }
 
 /// The longest line either side reads.
@@ -132,7 +136,7 @@ struct Invocation {
     browser: bool,
     /// `step --edges` and `get --art`: what the reply prints beyond its default.
     show: Show,
-    /// `get --out <file>`: where the screen or the serial text goes.
+    /// `get --out <file>`: where the screen, the serial text or an SD card's files go.
     out: Option<String>,
 }
 
@@ -230,7 +234,7 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                 return client.close_all().map(Answer::All);
             }
             let done = client
-                .run(spec, &invocation.words, invocation.out.is_some())
+                .run(spec, &invocation.words, invocation.out.as_deref())
                 .map_err(|mut refused| {
                     if spec.name == "open"
                         && let Some(note) = client.still_open()
@@ -247,6 +251,7 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             };
             if let (Some(file), Done::Reply(reply)) = (&invocation.out, &done)
                 && reply.ok()
+                && !matches!(reply.data, Data::Taken { .. })
             {
                 let wrote = write_out(reply, Path::new(file))
                     .map_err(|message| client.refuse(Code::IoError, message, ""))?;
@@ -333,8 +338,8 @@ fn with_note(hint: &str, note: &str) -> String {
     }
 }
 
-/// Writes `get --out`'s file: a screen as `.png`, `.rgb565` or `.screen` rows, or the serial
-/// text to any file. The text says what it wrote, such as `lcd.png, 240x240`.
+/// Writes `get --out`'s file: a screen as `.png`, `.rgb565` or `.screen` rows, or the serial text
+/// to any file. The text says what it wrote, such as `lcd.png, 240x240`.
 fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
     let shown = file.display();
     let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -346,10 +351,7 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
         }
         Data::Got(got) => {
             let Reading::Screen(screen) = &got.value else {
-                return Err(format!(
-                    "`--out` writes a screen or the serial text, and {} is neither",
-                    got.target
-                ));
+                return Err(format!("{NO_OUT}, and {} is none of them", got.target));
             };
             let Some(glass) = &screen.pixels else {
                 return Err(format!("{} sent no pixels", got.target));
@@ -399,7 +401,7 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
             };
             (bytes, size)
         }
-        _ => return Err("`--out` writes a screen or the serial text".into()),
+        _ => return Err(NO_OUT.into()),
     };
     fs::write(file, bytes).map_err(|error| format!("cannot write `{shown}`: {error}"))?;
     if matches!(reply.data, Data::Got(_)) {
@@ -407,6 +409,9 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
     }
     Ok(format!("{shown}, {what}"))
 }
+
+/// What `--out` writes.
+const NO_OUT: &str = "`--out` writes a screen, the serial text or the files of an SD card";
 
 enum Answer {
     /// The reply, and for `open` of a scene's own session beside another of the project's,
@@ -906,19 +911,22 @@ impl Client {
         refusal(self.name.as_str(), code, message, hint)
     }
 
-    /// `out` is `get --out`, which asks for a screen's pixels.
-    fn run(&self, spec: &Spec, words: &[String], out: bool) -> Result<Done, Refusal> {
+    /// `out` is where `get --out` writes.
+    fn run(&self, spec: &Spec, words: &[String], out: Option<&str>) -> Result<Done, Refusal> {
         let command = match spec.command(words, Path::new("")) {
             Ok(command) => command,
             Err(message) => return Err(self.usage(Error::new(Code::Usage, message, ""))),
         };
         let command = match command {
-            Command::Get(r) if out => Command::GetPixels(r),
-            command if out && !matches!(command, Command::GetSerial(_)) => {
+            Command::Get(r) if out.is_some() => Command::GetPixels(r),
+            command
+                if out.is_some()
+                    && !matches!(command, Command::GetSerial(_) | Command::GetFile { .. }) =>
+            {
                 return Err(self.usage(Error::new(
                     Code::Usage,
-                    "`--out` writes a screen or the serial text",
-                    "use `get <screen> --out <file>.png` or `get serial --out <file>`",
+                    NO_OUT,
+                    "use `get <screen> --out <file>.png`, `get serial --out <file>` or `get @sd.card --out <folder>`",
                 )));
             }
             command => command,
@@ -928,7 +936,14 @@ impl Client {
             Command::Open(_) => self.open(command).map(Done::Reply),
             _ => match self.find()? {
                 Found::Listening(stream) => {
-                    self.send(stream, Ask::Run(Ok(command))).map(Done::Reply)
+                    let ask = match out {
+                        Some(out) => Ask::Out {
+                            command,
+                            out: out.into(),
+                        },
+                        None => Ask::Run(Ok(command)),
+                    };
+                    self.send(stream, ask).map(Done::Reply)
                 }
                 Found::Missing => Err(self.no_session()),
                 Found::Stale => Err(self.stale_session()),
@@ -1746,6 +1761,8 @@ fn reply_deadline(ask: &Ask) -> Duration {
         Ask::Run(Ok(Command::Play)) => Duration::from_secs(24 * 60 * 60),
         Ask::Run(Err(_)) => Duration::from_secs(1),
         Ask::Render(_) => Duration::from_secs(120),
+        // Files as large as a card, to a disk of any speed. Ctrl-C ends it, and so does `close`.
+        Ask::Out { .. } => Duration::from_secs(24 * 60 * 60),
         _ => Duration::from_secs(30),
     }
 }

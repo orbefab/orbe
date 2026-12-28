@@ -610,10 +610,12 @@ pub enum ProtocolRule {
     /// A TFT controller took a transaction it cannot read on 4-wire SPI: a phase on more than
     /// one lane, data on more than one lane, or bits that are not whole bytes.
     Bus,
+    /// An SD card module drove `MISO` while its `CS` was high, on a line another chip answers on.
+    MisoHeld,
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 21] = [
+    pub(crate) const ALL: [ProtocolRule; 22] = [
         ProtocolRule::Command,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
@@ -635,6 +637,7 @@ impl ProtocolRule {
         ProtocolRule::TriggerWidth,
         ProtocolRule::Timing,
         ProtocolRule::Bus,
+        ProtocolRule::MisoHeld,
     ];
 
     /// Its place in [`ALL`](Self::ALL).
@@ -664,6 +667,7 @@ impl ProtocolRule {
             ProtocolRule::InitBusy => "init_busy",
             ProtocolRule::Converting => "converting",
             ProtocolRule::TriggerWidth => "trigger_width",
+            ProtocolRule::MisoHeld => "miso_held",
             ProtocolRule::Timing => "timing",
             ProtocolRule::Bus => "bus",
         }
@@ -1401,6 +1405,7 @@ pub enum Diagnostic {
     /// | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
     /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than 9 us and ignored it. Its sheet asks for at least 10 us. |
+    /// | `miso_held` | An `sd_card` with `holds_output` was clocked while its `CS` was high, and another chip has an output on the net of its `DO`. It drives that net low, so the other chip's bytes read 0. |
     ChipProtocol {
         part: Ref,
         at: Time,
@@ -4766,6 +4771,18 @@ impl Diagnostic {
                 format!(
                     "{part} answered Read Scratchpad with stale data while a temperature conversion was in progress, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Converting),
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::MisoHeld,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} drives MISO while its CS is high, so no other chip on that line can answer, breaking rule {} at {}, the first time",
+                    rule_text(&ProtocolRule::MisoHeld),
                     time(at.as_ps())
                 )
             }

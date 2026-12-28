@@ -171,4 +171,17 @@ describe("hold gesture", () => {
     hold.pointerEnd(1, false);
     expect(events).toEqual(["press", "release"]);
   });
+
+  it("keeps a finger's hold when the focus goes to another control, and ends a key's", () => {
+    const { target, events } = recording();
+    const hold = holdGesture(target);
+    hold.pointerDown(1, 0);
+    hold.blur();
+    expect(events).toEqual(["press"]);
+    hold.pointerEnd(1, true);
+    expect(events).toEqual(["press", "release"]);
+    hold.keyDown(" ", false);
+    hold.blur();
+    expect(events).toEqual(["press", "release", "press", "release"]);
+  });
 });

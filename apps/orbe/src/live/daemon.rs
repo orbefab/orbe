@@ -36,7 +36,7 @@ use super::page::Page;
 use super::place::{Name, Place, project_folder};
 use super::tested::Tested;
 use super::viewer::{self, Models, Out, Viewer};
-use super::{Ask, Request, read_line};
+use super::{Ask, Request, card, read_line};
 use crate::render::{Render, RenderLabels, RenderPieces, RenderView};
 use crate::stall::{Look, Seams, Watch, Why};
 
@@ -242,7 +242,7 @@ impl Held {
             }) => return self.render(render),
             Ok(Request {
                 cwd,
-                ask: Ask::Run(Ok(command)),
+                ask: Ask::Run(Ok(command)) | Ask::Out { command, .. },
                 stop,
                 step_budget,
             }) => (
@@ -309,6 +309,21 @@ impl Held {
                 }
             },
         );
+        if let Ok(Request {
+            ask: Ask::Out { out, .. },
+            ..
+        }) = &job.request
+            && reply.ok()
+            && let Some(taken) = self.live.taken(&reply.data)
+        {
+            let stopped =
+                || self.closing.load(Ordering::Relaxed) || job.hung_up.load(Ordering::Relaxed);
+            let wrote = taken.and_then(|taken| card::save(&taken, cwd, out, &stopped));
+            return match wrote {
+                Ok(data) => self.live.report(data),
+                Err(error) => self.live.refuse(error),
+            };
+        }
         self.hands.ran(command, &reply);
         if stepping {
             self.watch.disarm();

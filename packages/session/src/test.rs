@@ -522,6 +522,7 @@ fn ahead(lines: &[Result<Option<Command>, String>], now_ps: u64) -> Vec<(Command
             Ok(Some(
                 Command::Get(_)
                 | Command::GetPixels(_)
+                | Command::GetFile { .. }
                 | Command::GetSerial(_)
                 | Command::GetWorld(_)
                 | Command::GetNetwork { .. }

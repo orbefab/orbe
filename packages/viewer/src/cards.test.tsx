@@ -42,118 +42,56 @@ function gesture(target: Element, points: readonly { readonly x: number; readonl
   const [first, ...rest] = points;
   if (first === undefined) throw new Error("a gesture needs a point");
   const last = rest.at(-1) ?? first;
+  act(() => void target.dispatchEvent(pointer("pointerdown", first.x, first.y)));
+  for (const point of rest) act(() => void target.dispatchEvent(pointer("pointermove", point.x, point.y)));
   act(() => {
-    target.dispatchEvent(pointer("pointerdown", first.x, first.y));
-    for (const point of rest) target.dispatchEvent(pointer("pointermove", point.x, point.y));
     target.dispatchEvent(pointer("pointerup", last.x, last.y));
     target.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, cancelable: true, clientX: last.x, clientY: last.y }));
   });
 }
 
-function renderCard(wide = true) {
-  const calls = { fold: 0, close: 0, swap: 0, drop: [] as [number, number][] };
+function renderCard(moves = true) {
+  const calls = { close: 0, swap: 0, drop: [] as number[] };
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  act(() => {
+  const move = { swap: () => void (calls.swap += 1), drop: (x: number) => void calls.drop.push(x) };
+  act(() =>
     root.render(
-      <Card
-        badge={0}
-        folded={false}
-        id="serial"
-        onClose={() => {
-          calls.close += 1;
-        }}
-        onDrop={(x, y) => {
-          calls.drop.push([x, y]);
-        }}
-        onFold={() => {
-          calls.fold += 1;
-        }}
-        onSwap={() => {
-          calls.swap += 1;
-        }}
-        title="Serial"
-        wide={wide}
-      >
+      <Card id="serial" move={moves ? move : undefined} onClose={() => void (calls.close += 1)} title="Serial">
         log
       </Card>,
-    );
-  });
-  const header = host.querySelector("header");
-  if (header === null) throw new Error("the card has no title bar");
-  return { calls, header };
+    ),
+  );
+  const header = host.querySelector("header") as HTMLElement;
+  return { calls, header, title: header.querySelector("h2") as HTMLElement };
 }
 
-const barOf = (header: HTMLElement) => {
-  const bar = header.querySelector("span.flex-1");
-  if (bar === null) throw new Error("the title bar has no space beside the title");
-  return bar;
-};
-
-test("a drag past the threshold moves the card and does not fold it", () => {
-  const { calls, header } = renderCard();
-  const bar = barOf(header);
-  const end = { x: DRAG_PX, y: 0 };
-  act(() => {
-    bar.dispatchEvent(pointer("pointerdown", 0, 0));
-    bar.dispatchEvent(pointer("pointermove", end.x, end.y));
-  });
-  expect(header.closest("section")?.style.transform).toBe(`translate(${end.x}px, ${end.y}px)`);
-  act(() => {
-    bar.dispatchEvent(pointer("pointerup", end.x, end.y));
-    bar.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, cancelable: true, clientX: end.x, clientY: end.y }));
-  });
-  expect(calls.fold).toBe(0);
-  expect(calls.drop).toEqual([[end.x, end.y]]);
+test("a drag past the threshold moves the card, and a click or a shorter move on its title does nothing", () => {
+  const { calls, header, title } = renderCard();
+  gesture(title, [{ x: 40, y: 8 }, { x: 40 + DRAG_PX - 1, y: 8 }]);
+  expect(calls).toEqual({ close: 0, swap: 0, drop: [] });
+  act(() => void title.dispatchEvent(pointer("pointerdown", 0, 0)));
+  act(() => void title.dispatchEvent(pointer("pointermove", DRAG_PX, 0)));
+  expect(header.closest("section")?.style.transform).toBe(`translate(${DRAG_PX}px, 0px)`);
+  act(() => void title.dispatchEvent(pointer("pointerup", DRAG_PX, 0)));
+  expect(calls).toEqual({ close: 0, swap: 0, drop: [DRAG_PX] });
+  expect(header.closest("section")?.style.transform).toBe("");
 });
 
-test("a short move on the title bar still folds, and the title button folds once", () => {
-  const { calls, header } = renderCard();
-  gesture(barOf(header), [
-    { x: 40, y: 8 },
-    { x: 40 + DRAG_PX - 1, y: 8 },
-  ]);
-  expect(calls.fold).toBe(1);
-  expect(calls.drop).toEqual([]);
-
-  const title = header.querySelector("button");
-  if (title === null) throw new Error("the title is not a button");
-  gesture(title, [{ x: 12, y: 8 }]);
-  expect(calls.fold).toBe(2);
-  expect(title.getAttribute("aria-expanded")).toBe("true");
-});
-
-test("the title button folds from its click, which is what the keyboard sends", () => {
-  const { calls, header } = renderCard();
-  const title = header.querySelector("button");
-  if (title === null || title.tagName !== "BUTTON") throw new Error("the title is not a button");
-  act(() => title.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, cancelable: true })));
-  expect(calls.fold).toBe(1);
-});
-
-test("a click on a narrow card's title bar folds it, and a drag does not", () => {
-  const { calls, header } = renderCard(false);
-  gesture(barOf(header), [{ x: 80, y: 8 }]);
-  expect(calls.fold).toBe(1);
-  expect(calls.drop).toEqual([]);
-  gesture(barOf(header), [
-    { x: 0, y: 0 },
-    { x: DRAG_PX, y: 0 },
-  ]);
-  expect({ fold: calls.fold, drop: calls.drop }).toEqual({ fold: 1, drop: [] });
-  expect(header.closest("section")?.style.transform ?? "").toBe("");
+test("a card with one place has a name and a × alone, and stays where it is", () => {
+  const { calls, header, title } = renderCard(false);
+  gesture(title, [{ x: 0, y: 0 }, { x: 5 * DRAG_PX, y: 0 }]);
+  expect(calls).toEqual({ close: 0, swap: 0, drop: [] });
+  expect([...header.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Close Serial"]);
 });
 
 test("move and close keep their own clicks", () => {
   const { calls, header } = renderCard();
-  const move = header.querySelector('[aria-label="Move Serial to the other side"]');
-  const close = header.querySelector('[aria-label="Close Serial"]');
-  if (move === null || close === null) throw new Error("the title bar is missing a button");
-  gesture(move, [{ x: 300, y: 8 }]);
-  gesture(close, [{ x: 340, y: 8 }]);
-  expect({ fold: calls.fold, swap: calls.swap, close: calls.close, drop: calls.drop }).toEqual({ fold: 0, swap: 1, close: 1, drop: [] });
+  gesture(header.querySelector('[aria-label="Move Serial to the other side"]') as Element, [{ x: 300, y: 8 }]);
+  gesture(header.querySelector('[aria-label="Close Serial"]') as Element, [{ x: 340, y: 8 }]);
+  expect(calls).toEqual({ close: 1, swap: 1, drop: [] });
 });
 
 test("the Network card lists each line with its time, follows new lines and starts again on a new scene", () => {
@@ -198,7 +136,7 @@ test("the serial card names each port once two have printed", () => {
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(<SerialBody source={source} />));
+  act(() => root.render(<SerialBody lines={2} source={source} />));
   expect(host.textContent).toBe("No serial output yet.");
   say([{ ref: "left", port: "USART0", from: 0, text: "hello from left" }]);
   expect(host.textContent).toBe("hello from left");
@@ -207,4 +145,27 @@ test("the serial card names each port once two have printed", () => {
     ["left USART0", "hello from left"],
     ["right USART0", "hello from right"],
   ]);
+});
+
+test("Serial starts at its first lines, grows with its text and never shrinks while it stays open", () => {
+  // One line of text is 20 px tall here, and happy-dom lays nothing out.
+  const real = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight") as PropertyDescriptor;
+  Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: function (this: Element) { return 20 * (this.textContent ?? "").split("\n").length + 4; } });
+  try {
+    let say: (message: ToViewer) => void = () => {};
+    const source = { subscribe: (listener: typeof say) => ((say = listener), () => {}) } as unknown as SessionSource;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(<SerialBody lines={2} source={source} />));
+    const tall = (text?: string) => {
+      if (text !== undefined) act(() => say({ type: "frame", serial: [{ ref: "nano", port: "USART0", from: 0, text, replace: true }] } as unknown as FrameMessage));
+      return host.querySelector<HTMLElement>("[data-testid=serial]")?.style.height;
+    };
+    expect([tall(), tall("ready"), tall("a\nb\nc\nd"), tall("ready")]).toEqual(["44px", "44px", "84px", "84px"]);
+    act(() => say({ type: "scene" } as ToViewer));
+    expect(tall()).toBe("84px");
+  } finally {
+    Object.defineProperty(Element.prototype, "scrollHeight", real);
+  }
 });

@@ -45,6 +45,7 @@ use crate::target::{
 
 mod bound;
 mod budget;
+pub(crate) mod card;
 mod exercise;
 mod frame;
 mod light;
@@ -57,6 +58,7 @@ pub use budget::{
     SPEED_SHOWN_AFTER, STEP_BUDGET, StepTimeoutHint, TEST_STEP_BUDGET, below_real_time,
     real_time_text, speed_note, test_step_budget,
 };
+pub use card::Taken;
 pub use light::BRIGHTNESS_WINDOW;
 
 #[cfg(test)]
@@ -306,6 +308,9 @@ impl Live {
             (Command::SetParam(set), Some(open)) => open.set_param(set),
             (Command::Get(r), Some(open)) => open.get(r).map(Data::Got).map_err(fail),
             (Command::GetPixels(r), Some(open)) => open.get_pixels(r).map(Data::Got).map_err(fail),
+            (Command::GetFile { target, file }, Some(open)) => {
+                open.get_file(target, file).map_err(fail)
+            }
             (Command::GetSerial(r), Some(open)) => open
                 .serial_ports(r.as_ref())
                 .map(|on| Data::Serial(open.serial.texts(&on)))
@@ -367,6 +372,17 @@ impl Live {
     /// address, with the session's time and state.
     pub fn report(&self, data: Data) -> Reply {
         self.reply(data, None)
+    }
+
+    /// The files on an SD card that `data`, the reply to a `get`, is of. `None` when it is of
+    /// something else.
+    pub fn taken(&self, data: &Data) -> Option<Result<Taken, Error>> {
+        let (label, file) = match data {
+            Data::Got(got) if matches!(got.value, Reading::Card(_)) => (&got.target, None),
+            Data::File { target, file } => (target, Some(file.path.as_str())),
+            _ => return None,
+        };
+        Some(self.open.as_ref()?.taken(label, file))
     }
 
     /// What the open scene showed in all, for the build verdict, with each warning an
@@ -1656,6 +1672,7 @@ impl Open {
     /// moves the field in place, so the next step solves with it.
     /// The input `set` makes at `at`, and the param it turns.
     fn param_input(&self, set: &ParamSet, at: Time) -> Result<(ParamInput, Input), Error> {
+        let set = &*self.card_moved(set);
         let (label, engine, spec) = self.live_param(&set.target, Code::NotSettable)?;
         let value = self.param_value(set, &label, &spec)?;
         let field = spec.field.expect("a live param names its field");
@@ -2400,6 +2417,9 @@ impl Open {
         let screens = self.ordered_screen_engines(path);
         if !screens.is_empty() {
             return Ok(Some(Reading::Screen(self.screens(&screens))));
+        }
+        if let Some(engine) = card::engine(part) {
+            return Ok(Some(Reading::Card(self.card_files(engine))));
         }
         let contact = self.contact_closed(path);
         let engine = one_engine(path, part, Code::NoReading).ok();
