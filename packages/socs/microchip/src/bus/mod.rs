@@ -653,7 +653,7 @@ impl Bus {
 
     /// Marks each pin the firmware keeps of a load at `addr`, I/O `index`, read, as
     /// [`PinMux::note_read`] says, when a `PINx` sits there with a pin still unread since its
-    /// drive turned off. A steady load in a free run is marked at the cycle the run began on.
+    /// drive turned off. It is marked at the core's cycle, since the bus's lags in a free run.
     /// Every load and peek passes here, so any other load costs one bit test.
     #[inline(always)]
     fn note_read(&self, core: &Core, addr: u16, index: usize) {
@@ -677,7 +677,7 @@ impl Bus {
                     .contains(&addr)
                     .then(|| self.peek(core, addr))
             });
-            let now = self.epochs.oscillator_cycles(self.cycle);
+            let now = self.epochs.oscillator_cycles(core.cycles());
             self.mux.note_read(u64::from(kept) << port, now);
         }
     }
