@@ -2,13 +2,13 @@
   "part": "led-5mm-yellow",
   "source": {
     "script": "model.py",
-    "sha256": "930d77a491af6e544553d2c4e17783467f84caf3789622342759f33068bce686",
-    "bytes": 629
+    "sha256": "fc6c6eaf654c88964adf42c2dd987e9ba519e1dc89d33a37e282b354e3277eb4",
+    "bytes": 644
   },
   "files": {
     "led-5mm-yellow.glb": {
-      "sha256": "352dba8a55a74688e4503056738b41104a1c617cea17b05387876b8a136e8e39",
-      "bytes": 20960
+      "sha256": "fc8688f0c6eb1dea84146240111421f09785ec043e66009cf15818c36b9a6330",
+      "bytes": 20956
     },
     "led-5mm-yellow.anchors.json": {
       "sha256": "3767e9ae5b61bc42a920ab647d5fed793f371022ffa6fa362c6102ca50e5833e",

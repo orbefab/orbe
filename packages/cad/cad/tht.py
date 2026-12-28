@@ -91,16 +91,16 @@ LED_3MM = (
 )
 
 
-def round_led(part, size, color):
+def round_led(part, size, color, roughness=None):
     """A round through-hole LED. `size` is `LED_5MM` or `LED_3MM`.
 
-    The body is painted `color`, a hex string. The leads are tin. Returns
+    The body is painted `color`, a hex string, as glossy as `roughness` says. The leads are tin. Returns
     the compound and the lead table `(lead, x, below)` the anchors use.
     Each colour's part calls this and sets its own tint.
     """
     body, flat_x, lead_w, leads = size
     d, fd, fh, h = body
-    children = [paint(led_body(d, fd, fh, h, flat_x=flat_x), "body", plastic(color))]
+    children = [paint(led_body(d, fd, fh, h, flat_x=flat_x), "body", plastic(color, roughness=roughness))]
     for lead, x, below in leads:
         children.append(paint(square_lead(x, 0, -below, 0.0, lead_w), f"lead-{lead}", tin()))
     return bd.Compound(children=children, label=part.replace("-", "_")), leads
