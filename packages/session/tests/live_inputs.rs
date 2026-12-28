@@ -335,3 +335,54 @@ fn reads_and_viewer_scene_order_by_device_inputs_and_deduplicate_composites() {
     assert!(!reply.ok());
     assert_eq!(msg["reply"]["error"]["code"], "value");
 }
+
+/// The catalog's tilt and reed switches follow a set, never a press, and a press says so.
+#[test]
+fn a_switch_that_senses_something_is_set_and_not_pressed() {
+    let parts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parts");
+    let local = |id: &str| std::fs::read(parts.join(id).join("part.jsonc")).unwrap();
+    let scene = r#"{
+      "format": 1,
+      "parts": {
+        "vcc": { "type": "./supply.jsonc" },
+        "r0": { "type": "./resistor.jsonc" },
+        "r1": { "type": "./resistor.jsonc" },
+        "reed": { "type": "./reed.jsonc" },
+        "tilt": { "type": "./tilt.jsonc" }
+      },
+      "wires": [
+        ["vcc.pos", "r0.a"], ["r0.b", "reed.a"], ["reed.b", "vcc.neg"],
+        ["vcc.pos", "r1.a"], ["r1.b", "tilt.a"], ["tilt.b", "vcc.neg"]
+      ],
+      "ground": "vcc.neg"
+    }"#;
+    let files = Files::memory([
+        ("scene.jsonc".to_string(), scene.as_bytes().to_vec()),
+        ("supply.jsonc".to_string(), SUPPLY_PART.as_bytes().to_vec()),
+        (
+            "resistor.jsonc".to_string(),
+            RESISTOR_PART.as_bytes().to_vec(),
+        ),
+        ("reed.jsonc".to_string(), local("reed-switch-14mm")),
+        ("tilt.jsonc".to_string(), local("tilt-switch-sw520d")),
+    ]);
+    let mut live = Live::new("sensed-switches", files);
+    let reply = live.run(&Command::Open(PathBuf::from("scene.jsonc")));
+    assert!(reply.ok(), "{}", reply.text());
+
+    ok(&mut live, "expect @reed.a > 4.9V");
+    ok(&mut live, "expect @tilt.a < 0.1V");
+    ok(&mut live, "set @reed.magnet true");
+    ok(&mut live, "set @tilt.upright false");
+    ok(&mut live, "step 20ms");
+    ok(&mut live, "expect @reed.a < 0.1V");
+    ok(&mut live, "expect @tilt.a > 4.9V");
+
+    let refused = live.run(&command("press @reed"));
+    assert_eq!(
+        refused.error.as_ref().map(|e| e.code.clone()),
+        Some(Code::WrongSetting)
+    );
+    let text = refused.text();
+    assert!(text.contains("set @reed.magnet"), "{text}");
+}
