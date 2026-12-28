@@ -1,7 +1,7 @@
 // Adapted from maker-sandbox (MIT, Copyright 2026 Alwurts).
 import { type ThreeEvent, useFrame, useLoader, useThree } from "@react-three/fiber";
 import { EffectComposer, Outline } from "@react-three/postprocessing";
-import { BlendFunction, type OutlineEffect, SelectiveBloomEffect } from "postprocessing";
+import { BlendFunction, type EffectComposer as Composer, type OutlineEffect, SelectiveBloomEffect } from "postprocessing";
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   Color,
@@ -12,7 +12,9 @@ import {
   type Object3D,
   type PerspectiveCamera,
   Raycaster,
+  RGBFormat,
   type TOUCH,
+  UnsignedInt101111Type,
   Vector2,
   Vector3,
   type WebGLRenderer,
@@ -38,6 +40,9 @@ import { Shade } from "./shade";
 import { dress, hasCard, StageFloor, StageLights } from "./stage";
 import { type Finger, Grace, glassPixel, TouchPacer } from "./touch";
 import { WireMesh } from "./wire-mesh";
+
+/** Trial switches, from the page around this one. */
+const TRY: { readonly depth?: boolean; readonly small?: boolean; readonly glow?: number } = (globalThis as { orbeTry?: object }).orbeTry ?? {};
 
 /** The outline of what the pointer is over, thin and grey so the part's own colours still read. */
 const HOVER = "#8d939c";
@@ -94,6 +99,10 @@ function useBloom(layer: keyof typeof BLOOMS, lit: ReadonlySet<number>, shining:
     const effect =
       layer === PIXEL_BLOOM_LAYER ? new PixelBloomEffect(scene, camera, shining, options) : new SelectiveBloomEffect(scene, camera, options);
     effect.selection.layer = layer;
+    // The halo is blurred, so its light is drawn on fewer pixels.
+    const size = effect.setSize.bind(effect);
+    const share = TRY.glow ?? 1;
+    effect.setSize = (width, height) => size(Math.ceil(width * share), Math.ceil(height * share));
     effect.ignoreBackground = true;
     // The blurred halo the frame adds. Its type leaves the target out, though every instance has it.
     const halo = (effect.mipmapBlurPass as unknown as { renderTarget: WebGLRenderTarget }).renderTarget;
@@ -172,13 +181,30 @@ function Effects({
     planes.current = { near, far, outlines };
     for (const outline of outlines) if (outline !== null) outline.mainCamera = camera;
   });
+  // The picture is kept in 32 bits a pixel, which hold light past white as 64 do. Its depth is
+  // copied out only for an effect that reads it: a glow, or an outline.
+  const composer = useRef<Composer>(null);
+  const cheap = useRef<Composer | null>(null);
+  useFrame(() => {
+    const made = composer.current;
+    if (made === null) return;
+    const { inputBuffer } = made;
+    if (TRY.small && cheap.current !== made) {
+      cheap.current = made;
+      for (const { texture } of [inputBuffer, made.outputBuffer]) Object.assign(texture, { format: RGBFormat, type: UnsignedInt101111Type });
+      inputBuffer.dispose();
+    }
+    const reads = !TRY.depth || lit.size > 0 || hoverMeshes.length > 0 || selectedMeshes.length > 0;
+    inputBuffer.resolveDepthBuffer = reads;
+    for (const pass of made.passes) if (pass.name === "RenderPass") pass.needsDepthBlit = reads;
+  });
   const target = outlines && hovered?.strip === undefined && hovered?.object !== selected ? hovered?.object : undefined;
   const hoverMeshes = useMemo(() => drawn(target), [target]);
   const selectedMeshes = useMemo(() => drawn(outlines ? selected : null), [outlines, selected]);
   // Without a graphics card, four samples a pixel cost more than the whole picture.
   const samples = hasCard(useThree((state) => state.gl)) ? 4 : 0;
   return (
-    <EffectComposer autoClear={false} multisampling={samples}>
+    <EffectComposer autoClear={false} multisampling={samples} ref={composer}>
       {leds ? <Bloom layer={BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       {pixels ? <Bloom layer={PIXEL_BLOOM_LAYER} lit={lit} shining={shining} /> : null}
       <Outline
