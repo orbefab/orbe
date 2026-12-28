@@ -10,7 +10,11 @@ cd "$(dirname "$0")/.."
 unset CI ORBE_CHECK_LOCK_HELD
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+  # The queue logs a job in the background, up to a second after the job ends.
+  rm -rf "$work" 2>/dev/null || { sleep 1 && rm -rf "$work"; }
+}
+trap cleanup EXIT
 repo=$work/repo
 base=$work/baseline
 export ORBE_BASELINE_DIR=$base
