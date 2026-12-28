@@ -3,6 +3,7 @@
 //! carries. It reads no clock: the Worker says how much wall time passed at each `play` tick.
 //! `docs/wasm.md` is the guide.
 
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::time::Duration;
 
@@ -95,6 +96,13 @@ impl Session {
 }
 
 #[wasm_bindgen]
+extern "C" {
+    /// The Worker's clock, which only says when a tick has taken its share of wall time.
+    #[wasm_bindgen(js_namespace = performance)]
+    fn now() -> f64;
+}
+
+#[wasm_bindgen]
 impl Session {
     /// Opens the Block's `scene.jsonc` as `orbe open` does in its folder, in a session named
     /// `name`. Its `scene` message and first `frame` wait in `messages`. Throws an `Error` whose
@@ -119,7 +127,10 @@ impl Session {
     /// than one frame is several frames. A paused session does not move.
     pub fn tick(&mut self, wall_ms: f64) {
         let wall = Duration::try_from_secs_f64(wall_ms / 1000.0).unwrap_or_default();
-        let pace = self.live.tick(wall);
+        let end = now() + tick_ms();
+        let pace = self.live.tick_with(wall, &mut |_| {
+            if now() < end { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
+        });
         let frame = self.feed.now(&self.live, pace);
         self.queue(frame);
     }

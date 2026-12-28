@@ -509,14 +509,15 @@ impl Live {
     /// real time, and simulated time since play began never passes the wall time. Play ends at
     /// the stop or a fault. Returns the tick's pace while it still plays.
     pub fn tick(&mut self, wall: std::time::Duration) -> Option<Pace> {
-        self.tick_with(wall, &mut |_| {})
+        self.tick_with(wall, &mut |_| ControlFlow::Continue(()))
     }
 
-    /// [`Self::tick`], calling `during` after each 1 ms slice it finishes.
+    /// [`Self::tick`], calling `during` after each 1 ms slice it finishes. When that breaks, the
+    /// tick ends there, and the time it did not run is lost to slow motion.
     pub fn tick_with(
         &mut self,
         wall: std::time::Duration,
-        during: &mut dyn FnMut(&Progress),
+        during: &mut dyn FnMut(&Progress) -> ControlFlow<()>,
     ) -> Option<Pace> {
         use crate::viewer::{CATCH_UP, OWED, TICK};
         let open = self.open.as_mut().filter(|open| open.playing)?;
@@ -526,18 +527,22 @@ impl Live {
         let ps = simulated.as_nanos() as u64 * 1000;
         let length = ps.min(open.stop_ps - open.engine.now().as_ps());
         let step = Step::For(Duration::from_ps(length));
+        let from = open.engine.now().as_ps();
+        let mut ended = false;
         let ran = open.step(&step, &mut |progress| {
-            during(progress);
-            ControlFlow::Continue(())
+            let next = during(progress);
+            ended = next.is_break();
+            next
         });
-        open.playing = ran.is_ok() && open.engine.status() == Status::Running;
+        let simulated = Duration::from_ps(open.engine.now().as_ps() - from);
+        open.playing = (ran.is_ok() || ended) && open.engine.status() == Status::Running;
         if let Ok(Data::Stepped(stepped)) | Err(Data::Stepped(stepped)) =
             ran.map_err(|failed| failed.data)
         {
             open.hold(stepped);
         }
         open.playing.then(|| Pace {
-            ratio: simulated.as_secs_f64() / wall.as_secs_f64().max(f64::EPSILON),
+            ratio: simulated.as_ps() as f64 / 1e12 / wall.as_secs_f64().max(f64::EPSILON),
         })
     }
 
