@@ -2,9 +2,9 @@
 // Components101 schematic gives the board: R5 (10k) feeds the fork and AO, the trimmer sets the
 // level the LM393 compares AO with, and DO goes low with its LED on once AO is under that level.
 //
-// `probe` is R5 and the fork together, and `low`, which is not on the real board and lies inside
-// it, sets how low AO goes. AO is VCC in dry air and 0.26 of VCC in the wettest soil, where
-// Almeida et al. 2025, Figure 2, measured about 1000 and 260 of 1023 counts on three YL-69.
+// `probe` is R5 and the fork together. AO is VCC in dry air, through R5 alone, and 0.26 of VCC in
+// the wettest soil, where Almeida et al. 2025, Figure 2, measured about 1000 and 260 of 1023
+// counts on three YL-69.
 {
   "format": 14,
   "part": "soil-moisture-resistive",
@@ -43,7 +43,6 @@
   },
   "parts": {
     "probe": { "type": "soil-moisture-resistive-probe", "position": { "param": "moisture" } },
-    "low": { "type": "resistor-0603", "resistance": 3500 },
     "rv1": { "type": "trimmer-3362p", "resistance": 10000, "position": { "param": "trim" } },
     "u1": { "type": "lm393-soic8" },
     "c1": { "type": "capacitor-0603", "capacitance": "100nF" },
@@ -57,8 +56,7 @@
   "wires": [
     ["VCC", "probe.FEED", { "kind": "trace" }],
     ["probe.SIG", "AO", { "kind": "trace" }],
-    ["probe.LOW", "low.a", { "kind": "trace" }],
-    ["GND", "low.b", { "kind": "trace" }],
+    ["GND", "probe.GND", { "kind": "trace" }],
     ["AO", "c2.a", { "kind": "trace" }],
     ["GND", "c2.b", { "kind": "trace" }],
     ["GND", "rv1.a", { "kind": "trace" }],
@@ -84,7 +82,6 @@
   ],
   "layout": {
     "probe": { "at": [-84, -0.95, 0] },
-    "low": { "at": [-6, 0, 0.6] },
     "rv1": { "at": [-1.7, 3.3, 1.6] },
     "u1": { "at": [-1.7, -3.9, 1.6], "rotate": [0, 0, 90] },
     "c1": { "at": [-9.2, 4.7, 1.6] },
