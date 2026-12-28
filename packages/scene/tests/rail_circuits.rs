@@ -179,19 +179,18 @@ impl Beside {
         }
     }
 
-    /// A weak supply on `VIN` that one button pulls down, and a load on 5 V that another one turns on,
-    /// past the most the regulator may turn to heat, so it warns some time after that press. Pressed
-    /// together, each takes less than alone.
+    /// A weak supply on `VIN` that one button pulls into dropout, and a load on 5 V that another one
+    /// turns on. Pressed together, the load takes less than alone. Only the load's is pressed.
     fn sags(&mut self, random: &mut Random) {
-        let (inside, ohms) = (random.value(8.0, 20.0), random.value(28.0, 60.0));
-        let amps = 5.0 / ohms + 0.04;
-        let watts = random.value(1.12, 1.4);
-        let volts = format!("{:.3}", 5.0 + watts / amps + inside * amps);
-        self.source("b__VIN", "GND", volts.parse().unwrap(), inside);
-        self.resistor("b__VIN", "sag", random.value(10.0, 60.0));
-        self.resistor("b__5V", "load", ohms);
-        let before = 8_000_000_000 + random.below(32_000) as u64 * 1_000_000;
-        self.press("load", self.from - before);
+        self.source(
+            "b__VIN",
+            "GND",
+            random.value(11.0, 13.5),
+            random.value(10.0, 20.0),
+        );
+        self.resistor("b__VIN", "sag", random.value(8.0, 20.0));
+        self.resistor("b__5V", "load", random.value(28.0, 60.0));
+        self.press("load", 1_000_000_000);
         // After the run.
         self.press("sag", 2 * self.from);
     }
@@ -694,9 +693,15 @@ fn a_regulator_near_its_power_a_reset_and_an_analog_reading_tell_the_same_as_on_
     }));
 }
 
-/// Rates the input of the Nano's regulator at a voltage it passes both ways on the edges between 1
+/// Sets `rating` of the Nano's regulator where its `reading` passes both ways on the edges between 1
 /// and 3 ms after `from`, `share` of the way up.
-fn rate_the_input(json: &mut Value, blobs: &orbe_engine::blob::Blobs, from: u64, share: f64) {
+fn rate_the_regulator(
+    json: &mut Value,
+    blobs: &orbe_engine::blob::Blobs,
+    from: u64,
+    share: f64,
+    [reading, rating]: [&str; 2],
+) {
     let mut edges = json.clone();
     keep_on_edges(&mut edges, ["b__A4", "b__A5"]);
     let netlist = parse_with(edges.to_string().as_bytes(), blobs).unwrap();
@@ -705,16 +710,13 @@ fn rate_the_input(json: &mut Value, blobs: &orbe_engine::blob::Blobs, from: u64,
     for at in (from + 1_000_000_000..from + 3_000_000_000).step_by(50_000_000) {
         session.advance_to(orbe_model::Time::from_ps(at));
         let probe = session.probe().unwrap();
-        let input = probe
-            .refs()
-            .iter()
-            .position(|of| of.to_string() == "#net.b__VIN");
-        let volts = probe.values()[input.unwrap()].get();
-        (least, most) = (least.min(volts), most.max(volts));
+        let input = probe.refs().iter().position(|of| of.to_string() == reading);
+        let now = probe.values()[input.unwrap()].get();
+        (least, most) = (least.min(now), most.max(now));
     }
     let mut parts = json["parts"].as_array_mut().unwrap().iter_mut();
     let regulator = parts.find(|part| part["name"] == "b__regulator").unwrap();
-    regulator["ratings"]["input_voltage"] = value(least + share * (most - least), "V");
+    regulator["ratings"][rating]["value"] = (least + share * (most - least)).into();
 }
 
 /// Puts a switch `k` between the ground of module `m` and the board's.
@@ -763,7 +765,12 @@ fn a_limit_that_one_state_of_the_pins_or_a_button_reaches_tells_the_same_as_on_t
         }
         let mut json = base.with(beside, !(5..10).contains(&limit));
         if limit < 3 {
-            rate_the_input(&mut json, &base.blobs, base.from, random.share());
+            let input = ["#net.b__VIN", "input_voltage"];
+            rate_the_regulator(&mut json, &base.blobs, base.from, random.share(), input);
+        }
+        if (10..=12).contains(&limit) {
+            let (share, power) = (3.0 * random.share() - 1.0, ["#b__regulator.p", "power"]);
+            rate_the_regulator(&mut json, &base.blobs, base.from, share, power);
         }
         if limit == 9 {
             switch_the_ground(&mut json, &mut random, base.from);
