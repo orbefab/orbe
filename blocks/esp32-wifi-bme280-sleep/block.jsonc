@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add esp32-wifi-bme280-sleep` installs it into a project.
+{
+  "format": 1,
+  "block": "esp32-wifi-bme280-sleep",
+  "version": "0.1.0",
+  "title": "Battery sensor that sleeps on an ESP32-DevKitC",
+  "summary": "An ESP32-DevKitC V4 on four AA cells wakes every ten minutes, reads a GY-BME280-3.3, posts temperature and humidity over Wi-Fi and goes back to deep sleep.",
+  "board": "esp32-devkitc-v4",
+  "tags": ["wifi", "http", "deep-sleep", "battery", "bme280", "temperature", "humidity", "esp32"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

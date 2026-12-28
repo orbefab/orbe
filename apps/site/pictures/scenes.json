@@ -39,8 +39,32 @@
     0.3618,
     0.2717
   ],
+  "esp32-bmp280-oled": [
+    0.3529,
+    0.2714
+  ],
+  "esp32-button-led": [
+    0.276,
+    0.272
+  ],
+  "esp32-ldr-led": [
+    0.276,
+    0.272
+  ],
+  "esp32-wifi-bme280-sleep": [
+    0.4752,
+    0.2712
+  ],
+  "esp32-wifi-mqtt-relay": [
+    0.2752,
+    0.272
+  ],
   "knob-dial": [
     0.2961,
+    0.272
+  ],
+  "n16r8-rgb-thermometer": [
+    0.2977,
     0.272
   ],
   "nano-7seg-count": [
@@ -163,8 +187,16 @@
     0.2929,
     0.272
   ],
+  "promini-cupboard-light": [
+    0.2951,
+    0.272
+  ],
   "uno-button-led": [
     0.3582,
     0.2716
+  ],
+  "xiao-mqtt-room-sensor": [
+    0.2887,
+    0.272
   ]
 }

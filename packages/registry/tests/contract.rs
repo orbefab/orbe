@@ -328,6 +328,7 @@ fn record_to_card(record: &Value) -> Value {
 
 /// Part ids `registry.jsonc` leaves out of search: the parts a jumper wire cannot land on.
 const HIDDEN: &[&str] = &[
+    "ams1117-3v3-sot223",
     "ams1117-sot223",
     "atmega16u2-qfn32",
     "atmega328p-tqfp32",
@@ -343,12 +344,15 @@ const HIDDEN: &[&str] = &[
     "cp2102n-qfn28",
     "crystal-3215",
     "cst816s-qfn20",
+    "diode-bat760-sod323",
     "diode-cd1206",
     "diode-do41-flush",
     "diode-m7-sma",
     "diode-sod123",
     "ec11-encoder",
     "ec11-switch",
+    "esp32-d0wd-v3-qfn48",
+    "esp32-wroom-32e",
     "esp32s3-qfn56",
     "esp32s3-wroom-1-n16r8",
     "esp32s3r8-qfn56",
@@ -386,6 +390,7 @@ const HIDDEN: &[&str] = &[
     "sk68xxmini-hs",
     "solder-jumper",
     "tactile-switch-ntc013",
+    "tactile-switch-pts820",
     "tactile-switch-skta",
     "tactile-switch-smd",
     "tactile-switch-ts42",

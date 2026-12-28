@@ -34,6 +34,18 @@ pub use esp32s3::{Esp32s3, Esp32s3Firmware};
 pub(crate) use espressif::delayed_reset;
 pub(crate) use report::{fault, note, symbolize};
 
+/// The chip `image` was built for and the chip a part of `kind` has, when they are two. An ESP-IDF
+/// image names its chip in its header, and any other file says nothing.
+pub fn other_chip(kind: &str, image: &[u8]) -> Option<(&'static str, &'static str)> {
+    let has = match kind {
+        "esp32" => "ESP32",
+        "esp32s3" => "ESP32-S3",
+        _ => return None,
+    };
+    let built_for = orbe_espressif::built_for(image)?;
+    (built_for != has).then_some((built_for, has))
+}
+
 /// A chip, and the net of each of its outputs, the records it sent that it still holds and the
 /// frame it put on the air that ended at its last stop.
 #[derive(Debug)]
@@ -713,6 +725,12 @@ impl Mcu {
         each!(self, host => host.mcu.reads_asked(outputs))
     }
 
+    /// Whether its ROM and its bootloader run for longer than a pin may float before
+    /// `chip.floating_input` names it. An ESP32 starts its program about 105 ms after a reset.
+    pub(crate) fn boots_long(&self) -> bool {
+        matches!(self, Mcu::Esp32(_))
+    }
+
     /// Whether it has a radio, which makes it a station on the air.
     pub(crate) fn radio(&self) -> bool {
         each!(self, host => host.mcu.radio())
@@ -720,6 +738,11 @@ impl Mcu {
 
     pub(crate) fn tuned(&self) -> Option<Channel> {
         each!(self, host => host.mcu.tuned())
+    }
+
+    /// Whether it can use a network its radio joined.
+    pub(crate) fn linked(&self) -> bool {
+        each!(self, host => host.mcu.linked())
     }
 
     /// The frame it put on the air that ended at its stop, until the landing there.

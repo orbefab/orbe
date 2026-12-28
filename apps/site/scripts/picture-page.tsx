@@ -309,6 +309,8 @@ function Picture({ drawn }: { drawn: Drawn }) {
         handle = requestAnimationFrame(wait);
         return;
       }
+      // The stage's own frame hooks turn off the canvas's drawing, which the live view's effects do instead.
+      gl.render(stage, camera);
       if (gl.getContext().isContextLost()) drawn.failed(new Error("the browser lost the canvas"));
       else if (look.kind === "card") drawn.done(webp(gl.domElement, look.width, (look.width * CARD.height) / CARD.width));
       else if (look.kind === "scene") drawn.done(webp(wholeScene(gl, stage, camera, size), size.width * SCALE, size.height * SCALE, look.maxBytes));

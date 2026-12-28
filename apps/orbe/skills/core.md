@@ -18,7 +18,7 @@ orbe simulates a circuit and the firmware on its microcontroller. `orbe <command
 
 ## Commands and the check loop
 
-`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that work. When the user names a Block, start from it, keep what fits and say what you changed. Otherwise start from one only when it is close and the user did not ask to build from parts, and say which. If nothing has to change, edit nothing. Show it, run `orbe test` and `orbe sheet`, then make the build page. After a change, rewrite its `README.md`. Its `firmware/NOTICE` describes the shipped build, not yours. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet --out sheet.md` before the user buys parts. When it passes and a person will build it, load `orbe skills get instructions`, make the page, and give its path with the parts to buy.
+`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that work. When the user names a Block, start from it, keep what fits and say what you changed. Otherwise start from one only when it is close and the user did not ask to build from parts, and say which. If nothing has to change, edit nothing. Show it, run `orbe test` and `orbe sheet`, then make the build page. After a change, rewrite its `README.md`. Its `firmware/NOTICE` describes the shipped build, not yours. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get` and `expect`. Save checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet --out sheet.md` before the user buys parts. When it passes and a person will build it, load `orbe skills get instructions`, make the page, and give its path with the parts to buy.
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ An error prints `error[<code>]: <message>` and usually a `hint:`. Follow it. Exi
 | Load | When you need |
 | --- | --- |
 | `orbe skills get arduino` | Nano, Uno or Pro Mini firmware, or its chip's warnings |
-| `orbe skills get esp32` | ESP32-S3 firmware for a board such as `esp32s3-devkitc-1`, or the chip's warnings |
+| `orbe skills get esp32` | ESP32 or ESP32-S3 firmware for a board such as `esp32-devkitc-v4`, or the chip's warnings |
 | `orbe skills get scenes` | A scene key, `world`, layout and seating, the copy in `parts/`, a rating, or what is not simulated |
 | `orbe skills get parts` | A part orbe does not have, or a part you change |
 | `orbe skills get testing` | A test file, when a step or a set lands, a session, the page, or a session error |

@@ -13,7 +13,7 @@ void setup() {
   pinMode(35, INPUT);
   pinMode(34, INPUT_PULLUP);
   Serial.printf("35 reads %d, 32 reads %u mV\n", digitalRead(35), analogReadMilliVolts(32));
-  delay(50);
+  delay(100);
   pinMode(6, OUTPUT);
 }
 

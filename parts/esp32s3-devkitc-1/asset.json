@@ -37,10 +37,10 @@
       "primitives_out": 1
     },
     "composition": {
-      "children": 30,
+      "children": 31,
       "lowest_node": "pcb",
       "z_mm": 2.54,
-      "draw_calls": 173
+      "draw_calls": 175
     }
   }
 }

@@ -10,7 +10,7 @@ The CLI and the Worker share one implementation of what a viewer sees. `orbe_ses
 scripts/wasm.sh [OUT_DIR]
 ```
 
-It builds the package into `OUT_DIR`, by default `.scratch/wasm/pkg` in the repo. The folder holds `orbe_wasm.js`, `orbe_wasm_bg.wasm`, `orbe_wasm.d.ts`, `orbe_wasm_bg.wasm.d.ts`, `worker.js`, `package.json`, `LICENSE-MIT`, `LICENSE-APACHE`, `THIRD_PARTY_LICENSES`, `esp32s3_rev0_rom.elf`, `LICENSE-esp32s3-rom` and `NOTICE-esp32s3-rom`. It needs bash 4.2 or later and rustup with the `wasm32-unknown-unknown` target, which `rust-toolchain.toml` lists.
+It builds the package into `OUT_DIR`, by default `.scratch/wasm/pkg` in the repo. The folder holds `orbe_wasm.js`, `orbe_wasm_bg.wasm`, `orbe_wasm.d.ts`, `orbe_wasm_bg.wasm.d.ts`, `worker.js`, `package.json`, `LICENSE-MIT`, `LICENSE-APACHE`, `THIRD_PARTY_LICENSES`, `esp32_rev300_rom.elf`, `LICENSE-esp32-rom`, `NOTICE-esp32-rom`, `esp32s3_rev0_rom.elf`, `LICENSE-esp32s3-rom` and `NOTICE-esp32s3-rom`. It needs bash 4.2 or later and rustup with the `wasm32-unknown-unknown` target, which `rust-toolchain.toml` lists.
 
 It also needs the `wasm-bindgen` CLI at the version `Cargo.lock` holds for the `wasm-bindgen` crate, 0.2.129 today. `Cargo.toml` pins the crate with `=`, so a `cargo update` cannot move it away from the CLI. The script uses `WASM_TOOLS_DIR/wasm-bindgen-<version>/bin/wasm-bindgen` when it is there, then a `wasm-bindgen` on `PATH` at that version, and ignores a `PATH` copy at another version with a line that says so. `WASM_TOOLS_DIR` defaults to `${XDG_CACHE_HOME:-$HOME/.cache}/orbe/wasm-tools`. The script installs nothing. Without the CLI it exits 2 and prints the command that installs it where the script looks:
 
@@ -22,7 +22,7 @@ That script downloads the prebuilt CLI. On Linux x86_64, the platform CI runs on
 
 Without the target it exits 2 and prints `rustup target add wasm32-unknown-unknown`.
 
-A wasm32 build of `orbe-scene` embeds no catalog and no Blocks, so the package holds none of `parts/` or `blocks/`. A page hands it the parts a Block runs, from a registry. It embeds no chip ROM either. The package ships `esp32s3_rev0_rom.elf`, the ESP32-S3 ROM, beside `worker.js`, with its licence `LICENSE-esp32s3-rom` and notices `NOTICE-esp32s3-rom`, and the Worker reads it only for a Block whose parts need it, so a page that runs no ESP32-S3 never loads it.
+A wasm32 build of `orbe-scene` embeds no catalog and no Blocks, so the package holds none of `parts/` or `blocks/`. A page hands it the parts a Block runs, from a registry. It embeds no chip ROM either. The package ships `esp32_rev300_rom.elf`, the ESP32 ROM, and `esp32s3_rev0_rom.elf`, the ESP32-S3 ROM, beside `worker.js`, each with its licence and notices, such as `LICENSE-esp32-rom` and `NOTICE-esp32-rom`. The Worker reads a ROM only for a Block whose parts need it, so a page loads the ROM of the chip it runs and no other.
 
 ### Reproducible
 
@@ -116,7 +116,7 @@ The page's headed check, `scripts/check-block.sh`, runs one Block per runtime fr
 scripts/check-speed.sh [--profile BLOCK] [PKG_DIR REGISTRY_DIR]
 ```
 
-It reports how fast every AVR Block in the registry plays in a browser. It is a report and holds no Block to a bar. CI's `block speed` job holds each Block to its floor, from its session on the CI runner, as [decisions.md](decisions.md#speed-dec-16-2026) says. An ESP32-S3 Block is not timed here. With no directories it builds the package and the registry under `.scratch/speed` and removes them after. It needs node 24 or later, the repo's Node dependencies, and the Chromium Playwright expects under `~/.cache/ms-playwright` or the binary in `ORBE_CHROMIUM`, as `scripts/check-viewer-e2e.sh` does. It installs nothing.
+It reports how fast every AVR Block in the registry plays in a browser. It is a report and holds no Block to a bar. CI's `block speed` job holds each Block to its floor, from its session on the CI runner, as [decisions.md](decisions.md#speed-dec-16-2026) says. A Block on an ESP32 or an ESP32-S3 is not timed here. With no directories it builds the package and the registry under `.scratch/speed` and removes them after. It needs node 24 or later, the repo's Node dependencies, and the Chromium Playwright expects under `~/.cache/ms-playwright` or the binary in `ORBE_CHROMIUM`, as `scripts/check-viewer-e2e.sh` does. It installs nothing.
 
 `packages/wasm/tests/speed.mjs` serves the package and a test page from `packages/wasm/tests/speed`, loads each Block with the viewer's registry client, and opens a fresh page in headless Chromium for each run. A run opens the Block in the package's own `worker.js` in a dedicated Worker, plays it, and times the wall clock from the first `frame` at or past 200 ms of simulated time to the first at or past 2.2 s, or until 2 s of wall time have passed, so a Block far below real time still reports. It fails only when a run does, such as when the session leaves `playing`.
 

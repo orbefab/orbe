@@ -51,12 +51,13 @@ pub(crate) fn chip_pu(pins: &[NetId], names: &[&str]) -> Option<NetId> {
 /// Power-up and Reset Timing"). Its own ESP32-S3-DevKitC-1 has both.
 const RESET_DELAY_F: f64 = 1e-6;
 
-/// Whether nothing but the chip's own supply can charge `CHIP_PU`, through resistors, into at
-/// most [`RESET_DELAY_F`]. A supply that falls faster than that capacitor empties leaves
-/// the pin over `VCC` for a few milliseconds, at each switch-off of Espressif's own circuit, so
-/// the pin's ceiling over `VCC` is not judged there. Any other part on the net, such as a source,
-/// another chip or a larger capacitor, keeps the ceiling, and so do another pin of this chip and
-/// any resistor to another net.
+/// Whether nothing but the chip's own supply can charge `CHIP_PU`, through resistors or a diode
+/// that points at the pin, into at most [`RESET_DELAY_F`]. The transistor that resets a board for
+/// an upload is such a diode while it idles, as on the ESP32-DevKitC V4. A supply that falls
+/// faster than that capacitor empties leaves the pin over `VCC` for a few milliseconds, at each
+/// switch-off of Espressif's own circuit, so the pin's ceiling over `VCC` is not judged there. Any
+/// other part on the net, such as a source, another chip or a larger capacitor, keeps the ceiling,
+/// and so do another pin of this chip, any resistor to another net and any other diode.
 pub(crate) fn delayed_reset(netlist: &Netlist, id: PartId) -> bool {
     let (pins, names) = match &netlist.part(id).model {
         Model::Chip(netlist::Chip::Esp32(mcu)) => (&mcu.pins, &mcu.names),
@@ -74,6 +75,7 @@ pub(crate) fn delayed_reset(netlist: &Netlist, id: PartId) -> bool {
         .filter(|&(other, part)| other != id && part.model.pins().contains(&reset))
         .all(|(_, part)| match &part.model {
             Model::Resistor(part) => across(part.pins, vcc) || across(part.pins, gnd),
+            Model::Diode(part) => part.pins == [vcc, reset],
             Model::Switch(part) => across(part.pins, gnd),
             Model::Capacitor(part) => {
                 farads += part.capacitance.si.get();
