@@ -165,7 +165,7 @@ def _top():
     for y in (-3.3, -1.1, 1.1, 3.3):
         names += strokes(8.5, y, top + NANO_CODE_Z, "102", 0.48)
     # The USB socket's four tabs, the reset button's four legs and the chip's thirty-two.
-    pads += [rect(x, side * 4.45, pad_z, 2.6, 1.5) for x in (-21.6, -16.4) for side in (-1.0, 1.0)]
+    pads += [rect(x, side * 4.45, pad_z, long, 1.5) for x, long in ((-20.6, 2.0), (-16.4, 2.6)) for side in (-1.0, 1.0)]
     pads += [rect(4.76 + sx * 1.1, sy * 2.75, pad_z, 1.0, 1.1) for sx in (-1, 1) for sy in (-1, 1)]
     for edge in range(4):
         turn = 45.0 + 90.0 * edge
@@ -181,26 +181,21 @@ def _top():
 
 
 def _underside():
-    """The pads, joints and codes underneath, drawn as they are seen, the USB socket on the right."""
+    """The pads underneath, drawn as they are seen, the USB socket on the right. They lie flat, so the
+    board's own model stays as thin as the board and its parts."""
     pads = _pads(NANO_UNDER_CHIPS, 0.03, -1.0)
     # The USB serial chip's sixteen legs and the regulator's four.
     pads += [rect(10.48 + (k - 3.5) * 1.27, side * 2.9, 0.03, 0.6, 1.1) for side in (-1, 1) for k in range(8)]
     pads += [rect(-11.4 + 2.45, 2.3, 0.03, 2.4, 3.7)]
     pads += [rect(-11.4 - 2.15, 2.3 + dy, 0.03, 1.4, 0.95) for dy in (-2.3, 0.0, 2.3)]
-    joints = []
-    for x, y in NANO_ICSP_JOINTS:
-        pads += ring(-x, y, 0.03, 0.6, 0.95)
-        joints += solder(-x, y, 0.0)
-    codes = []
-    for x, y, turn, word in ((-2.86, 2.6, 0, "102"), (-2.86, 1.08, 0, "102"), (7.3, 5.15, 90, "103")):
-        codes += strokes(-x, y, NANO_CODE_Z, word, 0.48, turn)
-    return pads, joints, codes
+    pads += [disc(-x, y, 0.03, 0.95) for x, y in NANO_ICSP_JOINTS]
+    return pads
 
 
 def nano_board_shape():
     top = NANO_BOARD_Z + NANO_PCB_T
     names, joints, pads = _top()
-    under_pads, under_joints, under_codes = _underside()
+    under_pads = _underside()
     copper = [f for run in NANO_TRACES for f in track(run, top, 0.3)]
     drills = []
     for x, y in NANO_VIAS:
@@ -212,8 +207,8 @@ def nano_board_shape():
         _board(),
         paint(bd.Compound(copper), "copper", _COPPER),
         paint(bd.Compound(drills), "drills", _DRILL),
-        paint(bd.Compound([*names, under(under_codes, NANO_BOARD_Z)]), "names", _WHITE),
-        paint(bd.Compound([*joints, *pads, under([*under_pads, *under_joints], NANO_BOARD_Z)]), "solder", SOLDER),
+        paint(bd.Compound(names), "names", _WHITE),
+        paint(bd.Compound([*joints, *pads, under(under_pads, NANO_BOARD_Z)]), "solder", SOLDER),
     ]
     return bd.Compound(children=children, label="nano_board")
 

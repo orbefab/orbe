@@ -2,17 +2,17 @@
   "part": "nano-board",
   "source": {
     "script": "model.py",
-    "sha256": "c8b5b89b4af67a24ae7bf7d9c5cf9283f54da7f06fb1137b0f510b6a6b53f498",
-    "bytes": 9640
+    "sha256": "9a18a58c2d42cf6df68adad4cea9064debf2a394cbc7570d620a8eb56a36e2be",
+    "bytes": 9386
   },
   "files": {
     "nano-board.glb": {
-      "sha256": "822f3d99b3db36fa26862eaae0290d07af498893be6d08920e87f5dcd40182e9",
-      "bytes": 202768
+      "sha256": "27b1ac2ca19b207857980bff20b73422bc680cc07c7892a0465d542eee6cbd3d",
+      "bytes": 185816
     }
   },
   "box": {
-    "min": [-22.9, -9, 2.03],
+    "min": [-21.600001, -9, 2.51],
     "max": [21.600001, 9, 4.65]
   },
   "kept_nodes": [],
@@ -26,8 +26,8 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "names",
-      "z_mm": 2.03
+      "lowest_node": "solder",
+      "z_mm": 2.51
     },
     "names": {
       "nodes": []

@@ -38,9 +38,9 @@ SWITCH_LEG_X = 3.25  # verify, legs just outside the ±X faces
 SWITCH_LEG_L = 3.5  # verify
 SWITCH_LEG_W = 0.7
 SWITCH_LEG_T = 0.3
-# A leg from the body to its tip: how far out from SWITCH_LEG_X, and at what height. The kink is in
-# the board's hole.  # verify
-SWITCH_LEG_RUN = ((0.0, 1.2), (0.0, -0.6), (0.4, -1.3), (0.4, -1.8), (0.0, -2.5))
+# A leg from the body to its tip: how far out from SWITCH_LEG_X, and at what height. It steps in to a
+# kink in the board's hole.  # verify
+SWITCH_LEG_RUN = ((0.0, 1.2), (0.0, -0.6), (-0.4, -1.3), (-0.4, -1.8), (0.0, -2.5))
 SWITCH_LEGS = ((1, 1, -1), (2, -1, -1), (3, 1, 1), (4, -1, 1))  # lead, side in x, side in y
 
 _BLACK = plastic("#1F1F22")
