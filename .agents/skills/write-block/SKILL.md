@@ -46,7 +46,7 @@ The test drives the circuit and asserts what a user would see, because a test th
 
 A Block finishes its own tests inside the step limits on the CI runner, or it does not ship. A slow Block gets a lighter test, not heavy code.
 
-CI's `block speed` job holds each Block's session to its floor in `scripts/block-speed-floors`. A new Block has none yet, so the job passes it as `no floor`. After it merges, set its floor from the `block timing` workflow's runs on main, three or more, as the header of `scripts/block-speed-floors` says. A release refuses a Block with no floor.
+CI's `block speed` job holds each Block's session to its floor in `scripts/block-speed-floors`. A new Block has none yet, so the job passes it as `no floor`. Set its floor before the release, from three or more runs of the `block timing` workflow on the code that ships, as the header of `scripts/block-speed-floors` says. A release refuses a Block with no floor.
 
 ## Versions
 
