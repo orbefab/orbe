@@ -1,0 +1,30 @@
+// A capacitive soil moisture sensor on A0 of an Arduino Nano, and an LED on D2 that lights when the
+// plant needs water. The Nano straddles columns 1 to 15: A0 is a4, 5V is a12, GND is a14 and j12,
+// and D2 is j11.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/plant.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // a USB cable from the host, its mini-B plug in `nano.usb`
+    "soil": { "type": "soil-moisture-capacitive", "moisture": 0.7 }, // 0 is dry soil, 1 is wet soil
+    "r1": { "type": "resistor-axial", "resistance": "220" },
+    "led1": { "type": "led-5mm" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
+    "usb": { "mate": "nano.usb" },
+    "soil": { "at": [-75, -70, 0] },
+    "r1": { "on": { "a": "bb.g18" } }, // b in column 22
+    "led1": { "on": { "anode": "bb.h22" } }, // cathode in column 23
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [
+    ["soil.VCC", "bb.a12", { "color": "#d12b2b" }], // to 5V
+    ["soil.GND", "bb.a14", { "color": "#161616" }], // to GND
+    ["soil.AOUT", "bb.a4", { "color": "#d9b310" }], // to A0
+    ["bb.j11", "bb.j18"], // D2 to r1.a
+    ["bb.j12", "bb.j23", { "color": "#161616" }], // led1.cathode to GND
+  ],
+}
