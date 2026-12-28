@@ -336,21 +336,6 @@ impl Flow {
         }
     }
 
-    /// [`Self::read`] at an accepted step or the restart after it, which also tells whether the
-    /// run draws the lows of an I2C bus from there on.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn land(
-        &mut self,
-        circuit: &Circuit,
-        conditions: &Conditions<'_>,
-        iterate: &Iterate,
-    ) -> Vec<f64> {
-        let (cores, at) = (conditions.cores, conditions.at);
-        self.lows.note(circuit, cores, &iterate.solution, at);
-        self.read(circuit, conditions, iterate)
-    }
-
     /// Adds the step that ends at `to` with the sums `landed`.
     pub(crate) fn step(&mut self, to: Time, landed: Vec<f64>) {
         let h = (to.as_ps() - self.at.as_ps()) as f64;

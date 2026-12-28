@@ -71,6 +71,19 @@ impl Circuit {
         netlist: Netlist,
         extra: Vec<active::Chip>,
     ) -> Result<Circuit, Diagnostic> {
+        Circuit::build(netlist, extra, true)
+    }
+
+    /// The circuit with every I2C bus on its edges.
+    pub(crate) fn on_edges(netlist: Netlist) -> Result<Circuit, Diagnostic> {
+        Circuit::build(netlist, Vec::new(), false)
+    }
+
+    fn build(
+        netlist: Netlist,
+        extra: Vec<active::Chip>,
+        records: bool,
+    ) -> Result<Circuit, Diagnostic> {
         let mut passives = Vec::new();
         let mut actives = Vec::new();
         let radio = netlist.network().is_some();
@@ -86,7 +99,9 @@ impl Circuit {
         actives.extend(extra);
         crate::mcu::atmega328p::hold_spi(&netlist, &mut actives);
         crate::mcu::i2c_records::take_i2c(&netlist, &mut actives);
-        crate::mcu::i2c_records::hold_i2c(&netlist, &mut actives);
+        if records {
+            crate::mcu::i2c_records::hold_i2c(&netlist, &mut actives);
+        }
         crate::mcu::esp32::tell(&netlist, &mut actives);
         let pulses = active::route::pulse_chain(&netlist, &actives);
         active::route::link_pulses(&pulses, &mut actives);
@@ -402,7 +417,8 @@ pub(crate) struct Conditions<'h> {
     pub(crate) cores: &'h [active::Core],
     /// Whether [`tie`] holds each net near where the last iteration left it.
     pub(crate) damped: bool,
-    /// What the solve has besides the circuit. Only [`crate::flow`] adds any.
+    /// What the solve has besides the circuit. Only [`crate::flow`] and the build of an I2C bus add
+    /// any.
     pub(crate) extras: &'h [Extra],
 }
 

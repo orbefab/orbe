@@ -322,38 +322,36 @@ fn add(json: &mut serde_json::Value, parts: &[serde_json::Value]) {
     }
 }
 
-/// A Nano on `volts` at its `VIN` with 60 ohm on its 5 V, and one module or two on its bus. At 9 V
-/// its regulator turns half a watt to heat, and at 13 V to 15 V the 1.1 W it may. No whole byte shows
-/// what each low adds, which decides whether and when the warning comes, so there the bus keeps its
-/// edges.
+/// A Nano on `volts` at its `VIN` with 60 ohm on its 5 V, and two modules on its bus. At 9 V its
+/// regulator turns half a watt to heat, and at 24 V twice the 1.1 W it may. No whole byte shows what
+/// each low adds, which decides whether and when the warning comes, so there the bus keeps its edges.
 #[test]
 fn a_regulator_near_its_power_keeps_the_bus_on_its_edges_and_warns() {
-    let one = (r#""m": { "type": "gy-521" }"#, r#"["b.5V", "m.VCC"]"#);
-    let two = (
+    let (json, blobs) = module_json(
+        "nano",
         r#""m": { "type": "lcd1602-i2c" }, "n": { "type": "gy-521" }"#,
-        r#"["b.3V3", "m.VCC"], ["b.5V", "n.VCC"], ["b.GND", "n.GND"], ["b.A5", "n.SCL"], ["b.A4", "n.SDA"]"#,
+        r#"["b.5V", "m.VCC"], ["b.5V", "n.VCC"], ["b.GND", "n.GND"], ["b.A5", "n.SCL"], ["b.A4", "n.SDA"]"#,
+        "i2c_display_and_sensor",
     );
-    for ((parts_of, wires), hot) in [(one, 15.0), (two, 13.03)] {
-        let (json, blobs) = module_json("nano", parts_of, wires, "i2c_display_and_sensor");
-        for (volts, warns) in [(9.0, false), (hot, true)] {
-            let mut json = json.clone();
-            let parts = json["parts"].as_array_mut().unwrap();
-            parts.retain(|part| part["name"] != "usb__host");
-            let vin = serde_json::json!({ "name": "vin", "kind": "voltage_source",
-                "pins": { "p": "b__VIN", "n": "GND" }, "voltage": { "value": volts, "unit": "V" },
-                "series_resistance": { "value": 1.7, "unit": "ohm" } });
-            add(&mut json, &[vin, resistor("b__5V", "GND", 60.0)]);
-            let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
-            assert_eq!(armed(&netlist), !warns);
-            // One module's edges are enough to see the warning on.
-            if parts_of == one.0 {
-                json["analysis"]["transient"]["stop_ps"] = 100_000_000_000u64.into();
-                let ((_, warned), _) = told(&json, &blobs);
-                let power = warned.iter().any(|(code, ..)| code == "rating.power");
-                assert_eq!(power, warns, "{warned:?}");
-            }
-        }
+    for (volts, warns) in [(9.0, false), (24.0, true)] {
+        let mut json = json.clone();
+        let parts = json["parts"].as_array_mut().unwrap();
+        parts.retain(|part| part["name"] != "usb__host");
+        add(&mut json, &[battery(volts), resistor("b__5V", "GND", 60.0)]);
+        json["analysis"]["transient"]["stop_ps"] = 67_000_000_000u64.into();
+        let netlist = parse_with(json.to_string().as_bytes(), &blobs).unwrap();
+        assert_eq!(armed(&netlist), !warns);
+        let ((_, warned), _) = told(&json, &blobs);
+        let power = warned.iter().any(|(code, ..)| code == "rating.power");
+        assert_eq!(power, warns, "{warned:?}");
     }
+}
+
+/// A battery of `volts` on the Nano's `VIN`.
+fn battery(volts: f64) -> serde_json::Value {
+    serde_json::json!({ "name": "battery", "kind": "voltage_source",
+        "pins": { "p": "b__VIN", "n": "GND" }, "voltage": { "value": volts, "unit": "V" },
+        "series_resistance": { "value": 1.7, "unit": "ohm" } })
 }
 
 /// A resistor on `3V3` that may take 0.1 W does nothing to the bus, and one that may take 0.2 mW
@@ -367,19 +365,6 @@ fn any_part_near_its_own_limit_keeps_the_bus_on_its_edges() {
     };
     assert!(armed(&nano_beside(&[rated(0.1)])));
     assert!(!armed(&nano_beside(&[rated(0.2e-3)])));
-}
-
-/// A display that sleeps while the bus runs takes less than the Nano's own pull-ups push into its
-/// rail, and only the lows hold that rail under the display's 3.6 V.
-#[test]
-fn a_sleeping_displays_rail_climbs_no_faster_than_on_the_edges() {
-    let module = (
-        r#""m": { "type": "oled-sh1106-128x64" }"#,
-        r#"["b.5V", "m.VCC"]"#,
-    );
-    let (mut json, blobs) = module_json("nano", module.0, module.1, "i2c_display_and_sensor");
-    json["analysis"]["transient"]["stop_ps"] = 95_000_000_000u64.into();
-    told_as_on_edges(json, &blobs);
 }
 
 fn capacitor(net: &str, farads: f64) -> serde_json::Value {
@@ -406,21 +391,21 @@ fn a_large_capacitor_beside_two_modules_keeps_the_bus_on_its_edges() {
     }
 }
 
-/// Capacitors and resistors from a rail to ground may stand beside the module, up to half of what
-/// the rail's regulator gives. Anything on a pin, or behind a resistor, keeps the bus on its edges.
+/// Capacitors and resistors on a rail or a pin may stand beside the module, up to what the rail's
+/// regulator gives.
 #[test]
-fn only_capacitors_and_resistors_to_ground_may_share_the_rails() {
+fn capacitors_and_resistors_may_share_the_rails() {
     let on = |parts: &[serde_json::Value]| armed(&nano_beside(parts));
     // The CH340G behind a Nano's `3V3` gives 34.8 mA.
     assert!(on(&[resistor("b__3V3", "GND", 1000.0)]));
     assert!(!on(&[resistor("b__3V3", "GND", 100.0)]));
     assert!(on(&[capacitor("b__3V3", 100e-6), capacitor("b__5V", 1e-6)]));
-    assert!(!on(&[
+    assert!(on(&[
         resistor("b__5V", "out", 47e3),
         capacitor("out", 470e-6)
     ]));
-    for net in ["b__D9", "b__A0", "b__D0", "b__D13", "b__VIN", "b__3V3"] {
-        assert!(!on(&[resistor(net, "b__5V", 100e3)]), "{net}");
+    for net in ["b__D9", "b__A0"] {
+        assert!(on(&[resistor(net, "b__5V", 100e3)]), "{net}");
     }
 }
 
@@ -461,10 +446,10 @@ fn a_part_whose_draw_the_build_cannot_name_keeps_the_bus_on_its_edges() {
     assert!(!armed(&module_on("nano", &parts, &wires, "bmp280", 100)));
 }
 
-/// A second supply keeps the bus on its edges, wherever it is: behind a resistor or a diode, far
-/// below ground, or hung from the 5 V rail.
+/// With a second supply the bus tells what its edges do, wherever that supply is: behind a resistor
+/// or a diode, far below ground, or hung from the 5 V rail.
 #[test]
-fn a_second_supply_keeps_the_bus_on_its_edges() {
+fn a_second_supply_tells_the_same_as_on_the_edges() {
     let source = |n: &str, volts: f64, ohms: f64| {
         serde_json::json!({ "name": "battery", "kind": "voltage_source",
             "pins": { "p": "pack", "n": n }, "voltage": { "value": volts, "unit": "V" },
@@ -492,23 +477,27 @@ fn a_second_supply_keeps_the_bus_on_its_edges() {
             diode,
         ],
     ] {
-        assert!(!armed(&nano_beside(&parts)), "{parts:?}");
+        let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand");
+        json["analysis"]["transient"]["stop_ps"] = 66_900_000_000u64.into();
+        add(&mut json, &parts);
+        let (found, records) = told(&json, &blobs);
+        println!("{records} {parts:?}");
+        keep_on_edges(&mut json, ["b__A4", "b__A5"]);
+        assert_eq!(differ(&found, &told(&json, &blobs).0), None, "{parts:?}");
     }
 }
 
-/// A 9 V battery on the Nano's `VIN`, and nothing in its USB socket, feeds the board as well.
+/// A 9 V battery on the Nano's `VIN` feeds the board, with nothing in its USB socket or beside it.
 #[test]
-fn a_nano_on_a_battery_sends_whole_bytes_and_one_on_both_supplies_does_not() {
-    let battery = serde_json::json!({ "name": "battery", "kind": "voltage_source",
-        "pins": { "p": "b__VIN", "n": "GND" }, "voltage": { "value": 9.0, "unit": "V" },
-        "series_resistance": { "value": 1.7, "unit": "ohm" } });
-    assert!(!armed(&nano_beside(std::slice::from_ref(&battery))));
-    let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand");
-    json["analysis"]["transient"]["stop_ps"] = 66_900_000_000u64.into();
-    let parts = json["parts"].as_array_mut().unwrap();
-    parts.retain(|part| part["name"] != "usb__host");
-    parts.push(battery);
-    told_as_on_edges(json, &blobs);
+fn a_nano_on_a_battery_sends_whole_bytes() {
+    for usb in [false, true] {
+        let (mut json, blobs) = module_json("nano", GY_BMP280.0, GY_BMP280.1, "i2c_by_hand");
+        json["analysis"]["transient"]["stop_ps"] = 66_900_000_000u64.into();
+        let parts = json["parts"].as_array_mut().unwrap();
+        parts.retain(|part| usb || part["name"] != "usb__host");
+        parts.push(battery(9.0));
+        told_as_on_edges(json, &blobs);
+    }
 }
 
 /// Nothing on an Uno loads its `3V3`, so the lines lift that rail between their lows, and it could

@@ -98,9 +98,6 @@ pub(crate) struct Supply {
     /// so what each low changes at that rail is stamped here, by the line's share in
     /// [`Core::lows`].
     pub(crate) lows: [Option<(usize, NetId, f64)>; 2],
-    /// Ampere the released lines push into that rail, a module's own. While the chips on it draw
-    /// more, its regulator takes up each low, and none is stamped. `None` where each always is.
-    pub(crate) push: Option<f64>,
 }
 
 impl Supply {
@@ -113,7 +110,6 @@ impl Supply {
             ramp: 0,
             held: Arc::from([]),
             lows: [None; 2],
-            push: None,
         }
     }
 
@@ -1258,23 +1254,6 @@ pub(crate) fn stamp(
     }
 }
 
-/// Whether the lows of `supply`'s bus take anything from the rail in `x`, as [`Supply::push`] says.
-pub(crate) fn lows_draw(circuit: &Circuit, cores: &[Core], supply: &Supply, x: &Solution) -> bool {
-    let (Some(push), Some(&(_, rail, _))) = (supply.push, supply.lows.iter().flatten().next())
-    else {
-        return true;
-    };
-    let drawn = circuit
-        .actives
-        .iter()
-        .zip(cores)
-        .filter_map(|(chip, core)| {
-            let (vcc, gnd) = chip.draw.filter(|&(vcc, _)| vcc == rail)?;
-            Some(core.draw().at(x.voltage(vcc) - x.voltage(gnd)).0)
-        });
-    drawn.sum::<f64>() < push
-}
-
 /// What `chip`'s supply draws while line `lane` of its I2C bus of records is low, as
 /// [`Supply::lows`] says: each conductance, in siemens, and the nets it runs between.
 #[inline(always)]
@@ -1731,11 +1710,10 @@ impl Ahead {
     /// chip's next stop, to which its copy runs on now. So the pull-ups' rail loses what the lows
     /// of that stretch take in all, at one level. A bus with no stop within [`HELD_LOOK_PS`]
     /// stands still, as `SCL` held low after a byte does, or runs a slow clock, and the second
-    /// half of the look gives its shares. They are 0 where no low `draws`. Returns whether they
-    /// changed.
-    fn settle_lows(&mut self, env: Env<'_>, committed: &mut Core, at: Time, draws: bool) -> bool {
+    /// half of the look gives its shares. Returns whether they changed.
+    fn settle_lows(&mut self, env: Env<'_>, committed: &mut Core, at: Time) -> bool {
         let mut lows = [0.0; 2];
-        if draws && matches!(&self.core, Core::Mcu(mcu) if mcu.i2c_open()) {
+        if matches!(&self.core, Core::Mcu(mcu) if mcu.i2c_open()) {
             let past = |ps| Time::from_ps(at.as_ps().saturating_add(ps));
             let to = self.run_to(env, past(HELD_LOOK_PS));
             let from = match self.reach {
@@ -2563,14 +2541,12 @@ impl Actives {
                 "an answer never changes an image"
             );
         }
-        for k in 0..self.ahead.len() {
-            let supply = circuit.actives[k].supply.as_ref();
-            if let Some(supply) = supply.filter(|supply| supply.lows != [None; 2])
-                && matches!(self.ahead[k].reach, Reach::Twin(twin) if twin == at)
+        for (k, (committed, ahead)) in self.committed.iter_mut().zip(&mut self.ahead).enumerate() {
+            let draws = |supply: &Supply| supply.lows != [None; 2];
+            if circuit.actives[k].supply.as_ref().is_some_and(draws)
+                && matches!(ahead.reach, Reach::Twin(twin) if twin == at)
             {
-                let draws = lows_draw(circuit, &self.committed, supply, x);
-                let (committed, ahead) = (&mut self.committed[k], &mut self.ahead[k]);
-                changed |= ahead.settle_lows(env(circuit, k), committed, at, draws);
+                changed |= ahead.settle_lows(env(circuit, k), committed, at);
             }
         }
         (changed, stops)

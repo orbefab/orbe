@@ -166,6 +166,36 @@ impl Beside {
         self.add("switch", json!({ "a": "b__RESET", "b": "GND" }), rest);
     }
 
+    /// What a maker puts on the module's own pins, the board's supply input and its free pins, some
+    /// of the times: a strap pulled by one resistor or a divider, a capacitor on `VIN`, a button
+    /// from a pin to ground, or a switch from a rail to a pin or a load.
+    fn more(&mut self, random: &mut Random, straps: &[String]) {
+        let rail = random.one_of(&["b__3V3", "b__5V"]);
+        match random.below(8) {
+            0 | 1 if !straps.is_empty() => {
+                let strap = &straps[random.below(straps.len())];
+                let up = random.value(200.0, 1e5);
+                self.resistor(rail, strap, up);
+                if random.below(3) > 0 {
+                    let down = random.value(200.0, 1e5);
+                    self.resistor(strap, "GND", down);
+                }
+            }
+            2 => {
+                let farads = random.value(1e-7, 1e-3);
+                self.capacitor("b__VIN", farads);
+            }
+            3 => self.switch(random, "b__D2", "GND"),
+            4 => {
+                let free = format!("n{}", self.parts.len());
+                let ohms = random.value(100.0, 1e5);
+                self.switch(random, rail, &free);
+                self.resistor(&free, random.one_of(&["GND", "b__D2"]), ohms);
+            }
+            _ => {}
+        }
+    }
+
     /// Something else on a rail, or between a rail and somewhere.
     fn other(&mut self, random: &mut Random) {
         let rail = random.one_of(&["b__3V3", "b__5V"]);
@@ -274,6 +304,18 @@ impl Base {
         own.map_or(net, |[_, own]| own).to_string()
     }
 
+    /// The modules' pins that set an address or a bus, by net.
+    fn straps(&self) -> Vec<String> {
+        let nets = self.json["nets"].as_array().unwrap().iter();
+        let nets = nets.map(|net| net.as_str().unwrap().to_string());
+        let straps = |net: &String| {
+            ["__AD0", "__SDO", "__CSB"]
+                .iter()
+                .any(|pin| net.ends_with(pin))
+        };
+        nets.filter(straps).collect()
+    }
+
     /// The circuit with `beside` it.
     fn with(&self, mut beside: Beside, vin: bool) -> Value {
         let mut json = self.json.clone();
@@ -357,6 +399,7 @@ fn circuit(seed: u64, bases: &[Base]) -> (Value, usize) {
     if random.below(2) == 0 {
         beside.other(&mut random);
     }
+    beside.more(&mut random, &bases[base].straps());
     (bases[base].with(beside, vin), base)
 }
 
@@ -454,6 +497,7 @@ fn two_modules_with_a_rail_each_tell_the_same_as_on_their_edges() {
         if random.below(3) == 0 {
             beside.other(&mut random);
         }
+        beside.more(&mut random, &base.straps());
         base.differs(seed, base.with(beside, false))
     }));
 }
@@ -476,15 +520,15 @@ fn singles(sketch: &str, lasts: u64) -> impl Iterator<Item = Base> {
 /// at a regulator's power, some of the 40 from here sent whole bytes and warned about it 20 us late.
 const FIRST_EVENT: u64 = 90;
 
-/// One module or two on a board from `VIN` that takes the regulator near its power, with a reset
-/// pressed at any moment of the sketch, or with a sketch that reads an analog voltage after its
-/// transfers.
+/// Two modules on a board from `VIN` that takes the regulator near its power, or one or two with a
+/// reset pressed at any moment of the sketch, or with a sketch that reads an analog voltage after
+/// its transfers. One module's bus has one rail, and its lows don't count toward that power.
 #[test]
 fn a_regulator_near_its_power_a_reset_and_an_analog_reading_tell_the_same_as_on_the_edges() {
     let displays = pairs("i2c_display_and_sensor", 1_400_000_000);
     let one: Vec<Base> = singles("i2c_display_and_sensor", 1_400_000_000).collect();
     // Every other board of a pair is a Nano.
-    let from_vin: Vec<&Base> = displays.iter().step_by(2).chain(&one).collect();
+    let from_vin: Vec<&Base> = displays.iter().step_by(2).collect();
     let devkitcs: Vec<Base> = devkitc_pairs(9_300_000_000, 1_000_000_000).collect();
     // As many DevKitCs as Nanos and Unos.
     let resets = (displays.iter().chain(&one)).chain(devkitcs.iter().cycle().take(displays.len()));
@@ -506,14 +550,15 @@ fn a_regulator_near_its_power_a_reset_and_an_analog_reading_tell_the_same_as_on_
         if random.below(2) == 0 {
             beside.plain(&mut random);
         }
-        // Beside a large capacitor, one module's bus leaves such a reading up to 0.5 mV off.
-        if event == 2 && at >= displays.len() {
-            beside.parts.retain(|part| part["kind"] != "capacitor");
-        }
         match event {
             0 => beside.near_power(&mut random),
             1 => beside.reset(&mut random, base.lasts),
             _ => {}
+        }
+        beside.more(&mut random, &base.straps());
+        // Beside a large capacitor, one module's bus leaves such a reading up to 0.5 mV off.
+        if event == 2 && at >= displays.len() {
+            beside.parts.retain(|part| part["kind"] != "capacitor");
         }
         base.differs(seed, base.with(beside, event == 0))
     }));

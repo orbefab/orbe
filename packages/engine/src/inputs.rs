@@ -91,7 +91,7 @@ impl Band {
     }
 
     /// `[low, high, fall, rise]` in volts over ground at `supply`.
-    fn volts_at(&self, supply: f64) -> [f64; 4] {
+    pub(crate) fn volts_at(&self, supply: f64) -> [f64; 4] {
         let scale = if self.volts { 1.0 } else { supply };
         [self.low, self.high, self.fall, self.rise].map(|x| x * scale)
     }

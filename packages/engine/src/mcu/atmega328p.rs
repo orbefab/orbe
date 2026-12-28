@@ -196,7 +196,6 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         ramp: 0,
         held: std::sync::Arc::from([]),
         lows: [None; 2],
-        push: None,
     });
     chip
 }
