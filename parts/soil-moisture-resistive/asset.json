@@ -2,8 +2,8 @@
   "part": "soil-moisture-resistive",
   "source": {
     "script": "model.py",
-    "sha256": "6eac4a44b356b1a07f5ca31e0299bc23223e755848dbf545f3464d6f7b861ec2",
-    "bytes": 5049
+    "sha256": "5199d23ebf0f0a58faecf827aec8f01429c289863af9c36be392012591c7bddb",
+    "bytes": 5060
   },
   "files": {
     "soil-moisture-resistive.glb": {
