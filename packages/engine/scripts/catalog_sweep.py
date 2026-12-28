@@ -30,6 +30,7 @@ CATALOG_DIR = ROOT / "packages/engine/tests/circuit/catalog"
 EXCLUSIONS = {
     # Op-amps: behavioural macromodel checked against datasheet bands and closed forms in runs/op_amp.rs.
     "lm358-dip8": "op_amp macromodel checked against datasheet bands and closed forms in runs/op_amp.rs",
+    "lm393-soic8": "op_amp macromodel with an open collector, checked in chip/op_amp.rs",
     "lmv358-msop8": "op_amp macromodel checked against datasheet bands and closed forms in runs/op_amp.rs",
     # Analog temperature sensor and world-driven curves: ngspice has no world-schedule curve model.
     "tmp36": "analog_temp_sensor uses world temperature curves, which ngspice has no model for",
@@ -50,6 +51,7 @@ EXCLUSIONS = {
     "cst816s-qfn20": "digital I2C touch controller behavioral model, not an analog SPICE device",
     "ds18b20": "digital 1-Wire sensor behavioral model, not an analog SPICE device",
     "mpu6050": "digital I2C motion sensor behavioral model, not an analog SPICE device",
+    "dht11": "digital single-wire sensor behavioral model, not an analog SPICE device",
     "dht22": "digital single-wire sensor behavioral model, not an analog SPICE device",
     "dc-motor-rf300fa": "dc_motor is checked against ngspice in circuits dc-motor-start and dc-motor-pwm",
     "ec11-encoder": "quadrature encoder contacts stepping on a live input, which a SPICE deck cannot",

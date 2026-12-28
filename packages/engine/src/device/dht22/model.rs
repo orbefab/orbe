@@ -34,6 +34,10 @@
 //! [`SLEEP_CURRENT_A`] (15 uA typical) otherwise (AM2302 product manual v1.1, table 4). While its
 //! supply gate is off it draws what it draws on powering up, faded below [`MIN_SUPPLY_V`], so a
 //! supply too weak to hold it up settles below the gate instead of switching it on and off.
+//!
+//! The DHT11 answers the same way with the numbers of [`DHT11`], from Aosong's DHT11 product
+//! manual, version 1.3 (2017-03-31). Its bytes are the humidity in whole %RH and 0, then the
+//! temperature's whole degrees and its tenths, whose top bit is the sign, and the checksum.
 
 use std::sync::Arc;
 
@@ -111,6 +115,76 @@ pub const INTERVAL_PS: u64 = 2 * S;
 const HUMIDITY_TENTHS: (f64, f64) = (0.0, 1000.0);
 const TEMPERATURE_TENTHS: (f64, f64) = (-400.0, 800.0);
 
+/// What one sensor of the family does in its own way: the times of a read, its currents, and
+/// what it reports.
+#[derive(Debug, PartialEq)]
+pub struct Sheet {
+    pub start_min_ps: u64,
+    pub go_ps: u64,
+    pub response_low_ps: u64,
+    pub response_high_ps: u64,
+    pub bit_low_ps: u64,
+    pub zero_high_ps: u64,
+    pub one_high_ps: u64,
+    pub end_low_ps: u64,
+    pub warm_up_ps: u64,
+    pub interval_ps: u64,
+    pub measuring_a: f64,
+    pub sleep_a: f64,
+    pub measuring_ps: u64,
+    humidity_tenths: (f64, f64),
+    temperature_tenths: (f64, f64),
+    /// Whether the bytes are whole units and tenths, a DHT11's, or 16-bit tenths.
+    whole_units: bool,
+}
+
+pub static DHT22: Sheet = Sheet {
+    start_min_ps: START_MIN_PS,
+    go_ps: GO_PS,
+    response_low_ps: RESPONSE_LOW_PS,
+    response_high_ps: RESPONSE_HIGH_PS,
+    bit_low_ps: BIT_LOW_PS,
+    zero_high_ps: ZERO_HIGH_PS,
+    one_high_ps: ONE_HIGH_PS,
+    end_low_ps: END_LOW_PS,
+    warm_up_ps: WARM_UP_PS,
+    interval_ps: INTERVAL_PS,
+    measuring_a: MEASURING_CURRENT_A,
+    sleep_a: SLEEP_CURRENT_A,
+    measuring_ps: MEASURING_PS,
+    humidity_tenths: HUMIDITY_TENTHS,
+    temperature_tenths: TEMPERATURE_TENTHS,
+    whole_units: false,
+};
+
+/// Aosong's DHT11 product manual v1.3. The times are table 10's typicals and the ranges tables 1
+/// and 2 and the 60 C of the change record.
+pub static DHT11: Sheet = Sheet {
+    // Table 10's `Tbe` minimum. The text asks for 18 ms, which a sketch should send.
+    start_min_ps: 10_000 * US,
+    go_ps: 13 * US,
+    response_low_ps: 83 * US,
+    response_high_ps: 87 * US,
+    bit_low_ps: 54 * US,
+    zero_high_ps: 24 * US,
+    one_high_ps: 71 * US,
+    end_low_ps: 54 * US,
+    // "Peripheral reading step", step one: no command in the first 1 s after power-on.
+    warm_up_ps: S,
+    // Section 5.3, sampling period over 2 s.
+    interval_ps: 2 * S,
+    // Section 5.3: 1.0 mA measuring, 0.06 mA standby.
+    measuring_a: 1e-3,
+    sleep_a: 60e-6,
+    // The v1.3 manual gives no average. D-Robotics' DHT11 sheet (2010-07-30, section 6) has
+    // at least 0.5 mA measuring, 0.1 mA standby and 0.2 mA average at one read a second, so a
+    // quarter of that second.
+    measuring_ps: S / 4,
+    humidity_tenths: (50.0, 950.0),
+    temperature_tenths: (-200.0, 600.0),
+    whole_units: true,
+};
+
 /// One measurement, in tenths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Measured {
@@ -119,19 +193,29 @@ pub struct Measured {
 }
 
 impl Measured {
-    /// What the sensor reads of the world in `cx`, rounded to its 0.1 resolution.
-    fn of(cx: &Cx) -> Measured {
-        let tenths =
-            |quantity, (min, max): (f64, f64)| (cx.world(quantity) * 10.0).round().clamp(min, max);
+    /// What the sensor reads of the world in `cx`, rounded to its resolution: 0.1, or a DHT11's
+    /// 1 %RH.
+    fn of(cx: &Cx, sheet: &Sheet) -> Measured {
+        let tenths = |quantity, step: f64, (min, max): (f64, f64)| {
+            ((cx.world(quantity) * 10.0 / step).round() * step).clamp(min, max)
+        };
+        let step = if sheet.whole_units { 10.0 } else { 1.0 };
         Measured {
-            humidity: tenths(Quantity::Humidity, HUMIDITY_TENTHS) as u16,
-            temperature: tenths(Quantity::Temperature, TEMPERATURE_TENTHS) as i16,
+            humidity: tenths(Quantity::Humidity, step, sheet.humidity_tenths) as u16,
+            temperature: tenths(Quantity::Temperature, 1.0, sheet.temperature_tenths) as i16,
         }
     }
 
     /// The five bytes a reply sends: humidity, temperature in sign and magnitude, and the
     /// checksum.
-    pub fn frame(self) -> [u8; 5] {
+    pub fn frame(self, sheet: &Sheet) -> [u8; 5] {
+        if sheet.whole_units {
+            let magnitude = self.temperature.unsigned_abs();
+            let sign = if self.temperature < 0 { 0x80 } else { 0 };
+            let (h, t) = ((self.humidity / 10) as u8, (magnitude / 10) as u8);
+            let tenths = sign | (magnitude % 10) as u8;
+            return [h, 0, t, tenths, h.wrapping_add(t).wrapping_add(tenths)];
+        }
         let temperature = if self.temperature < 0 {
             0x8000 | self.temperature.unsigned_abs()
         } else {
@@ -146,27 +230,31 @@ impl Measured {
     }
 
     /// The reply's levels from its first low: a low pulls the line, a high releases it.
-    fn reply(self) -> Vec<(bool, u64)> {
-        let mut levels = vec![(false, RESPONSE_LOW_PS), (true, RESPONSE_HIGH_PS)];
-        for byte in self.frame() {
+    fn reply(self, sheet: &Sheet) -> Vec<(bool, u64)> {
+        let mut levels = vec![
+            (false, sheet.response_low_ps),
+            (true, sheet.response_high_ps),
+        ];
+        for byte in self.frame(sheet) {
             for bit in (0..8).rev() {
                 let high = if byte >> bit & 1 == 1 {
-                    ONE_HIGH_PS
+                    sheet.one_high_ps
                 } else {
-                    ZERO_HIGH_PS
+                    sheet.zero_high_ps
                 };
-                levels.extend([(false, BIT_LOW_PS), (true, high)]);
+                levels.extend([(false, sheet.bit_low_ps), (true, high)]);
             }
         }
-        levels.push((false, END_LOW_PS));
+        levels.push((false, sheet.end_low_ps));
         levels
     }
 }
 
 /// The sensor: its supply state, what it measured last, when it measures next, and when it next
 /// answers a start.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dht22 {
+    sheet: &'static Sheet,
     /// Whether the host supply gate is on (`VCC - GND >= START_SUPPLY_V` until below
     /// `RELEASE_SUPPLY_V`).
     gated: bool,
@@ -196,8 +284,14 @@ impl Device for Dht22 {
     const MIN_SUPPLY_V: Option<f64> = Some(START_SUPPLY_V);
     const RELEASE_SUPPLY_V: Option<f64> = Some(RELEASE_SUPPLY_V);
 
-    fn new(_params: &Params<'_>) -> Result<Dht22, Error> {
+    /// `dht11` is true for a DHT11 and absent or false for a DHT22.
+    fn new(params: &Params<'_>) -> Result<Dht22, Error> {
         Ok(Dht22 {
+            sheet: if params.bool("dht11") == Some(true) {
+                &DHT11
+            } else {
+                &DHT22
+            },
             gated: false,
             powered_since: None,
             held: None,
@@ -220,7 +314,7 @@ impl Device for Dht22 {
         };
         let at = next.filter(|&at| at <= limit)?;
         if self.measure_at == Some(at) {
-            self.held = Some(Measured::of(cx));
+            self.held = Some(Measured::of(cx, self.sheet));
             self.measure_at = None;
         }
         if self.measuring_until == Some(at) {
@@ -242,9 +336,9 @@ impl Device for Dht22 {
             return Draw::NONE;
         }
         let amps = if self.held.is_none() || self.measuring_until.is_some() {
-            MEASURING_CURRENT_A
+            self.sheet.measuring_a
         } else {
-            SLEEP_CURRENT_A
+            self.sheet.sleep_a
         };
         Draw {
             amps,
@@ -259,7 +353,7 @@ impl Device for Dht22 {
     /// `ws2812`'s idle current does.
     fn released_draw(&self) -> Draw {
         Draw {
-            amps: MEASURING_CURRENT_A,
+            amps: self.sheet.measuring_a,
             holds_above_v: MIN_SUPPLY_V,
         }
     }
@@ -281,7 +375,7 @@ impl Device for Dht22 {
         }
         if self.powered_since.is_none() {
             self.powered_since = Some(at);
-            let ready = Time::from_ps(at.as_ps().saturating_add(WARM_UP_PS));
+            let ready = Time::from_ps(at.as_ps().saturating_add(self.sheet.warm_up_ps));
             self.held = None;
             self.measure_at = Some(ready);
             self.ready_at = Some(ready);
@@ -297,13 +391,13 @@ impl PulseTarget for Dht22 {
     };
     const OPEN_DRAIN: bool = true;
 
-    /// A low of at least [`START_MIN_PS`] that ends at `at` is a start. The sensor's own lows
+    /// A low of at least the sheet's `start_min_ps` that ends at `at` is a start. The sensor's own lows
     /// are shorter, so it never takes its reply for one.
     fn pulse(&mut self, cx: &mut Cx, at: Time, level: bool, width: u64) {
         if !self.gated {
             return;
         }
-        if level || width < START_MIN_PS {
+        if level || width < self.sheet.start_min_ps {
             return;
         }
         let Some(ready_at) = self.ready_at else {
@@ -316,8 +410,8 @@ impl PulseTarget for Dht22 {
         let held = self
             .held
             .expect("the sensor measures by the end of its warm-up");
-        let reply = held.reply();
-        let start = at.as_ps() + GO_PS;
+        let reply = held.reply(self.sheet);
+        let start = at.as_ps() + self.sheet.go_ps;
         let end = start + reply.iter().map(|&(_, ps)| ps).sum::<u64>();
         cx.pulses(
             Time::from_ps(start),
@@ -326,8 +420,8 @@ impl PulseTarget for Dht22 {
                 pulses: Arc::from(reply),
             },
         );
-        self.ready_at = Some(Time::from_ps(at.as_ps() + INTERVAL_PS));
+        self.ready_at = Some(Time::from_ps(at.as_ps() + self.sheet.interval_ps));
         self.measure_at = Some(Time::from_ps(end));
-        self.measuring_until = Some(Time::from_ps(at.as_ps() + MEASURING_PS));
+        self.measuring_until = Some(Time::from_ps(at.as_ps() + self.sheet.measuring_ps));
     }
 }

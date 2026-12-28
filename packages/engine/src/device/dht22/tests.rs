@@ -2,9 +2,9 @@
 //! host pulls `DATA` low and releases it, and the test decodes the reply from the drive the
 //! core plays on `DATA`, as a host reading the line would.
 
-use orbe_model::{Device, Draw, Drive, Fields, Levels, Time};
+use orbe_model::{Device, Draw, Drive, Fields, Levels, Time, Value as FieldValue};
 
-use super::model::{self, Dht22};
+use super::model::{self, Dht22, Sheet};
 use crate::active::native::{Env, Hosted, Native};
 use crate::active::pulse::Pulse;
 use crate::diagnostic::ProtocolRule;
@@ -65,11 +65,16 @@ impl Host {
     }
 
     fn with_power(world: World, powered: bool) -> Host {
-        let mut core = Native::new(
-            Dht22::new(&Fields::NONE).unwrap(),
-            Pulse::new().with_supply(model::WATCH_SUPPLY),
-            0,
-        );
+        Self::with_sensor(world, powered, Dht22::new(&Fields::NONE).unwrap())
+    }
+
+    fn dht11(world: World) -> Host {
+        let dht11 = Fields::new(&[("dht11", FieldValue::Bool(true))]);
+        Self::with_sensor(world, true, Dht22::new(&dht11).unwrap())
+    }
+
+    fn with_sensor(world: World, powered: bool, sensor: Dht22) -> Host {
+        let mut core = Native::new(sensor, Pulse::new().with_supply(model::WATCH_SUPPLY), 0);
         if powered {
             core.supply_powered(Levels::from_slice(&[true, true]));
         }
@@ -164,6 +169,10 @@ struct Reply {
 /// The reply in `edges` from the host's release at `released`. A bit's high over 48 us is a 1,
 /// halfway between the sheet's 26 us and 70 us.
 fn decode(edges: &[(u64, bool)], released: u64) -> Reply {
+    decode_as(edges, released, &model::DHT22)
+}
+
+fn decode_as(edges: &[(u64, bool)], released: u64, sheet: &Sheet) -> Reply {
     let edges: Vec<(u64, bool)> = edges
         .iter()
         .copied()
@@ -178,10 +187,10 @@ fn decode(edges: &[(u64, bool)], released: u64) -> Reply {
     );
     let mut bytes = [0u8; 5];
     for bit in 0..40 {
-        assert_eq!(spans[2 + 2 * bit], model::BIT_LOW_PS, "bit {bit}'s low");
+        assert_eq!(spans[2 + 2 * bit], sheet.bit_low_ps, "bit {bit}'s low");
         let high = spans[3 + 2 * bit];
         assert!(
-            high == model::ZERO_HIGH_PS || high == model::ONE_HIGH_PS,
+            high == sheet.zero_high_ps || high == sheet.one_high_ps,
             "bit {bit}'s high {high}"
         );
         bytes[bit / 8] |= u8::from(high > 48 * US) << (7 - bit % 8);
@@ -395,4 +404,67 @@ fn the_measuring_window_averages_the_sheets_300_ua() {
     let average =
         (model::MEASURING_CURRENT_A * measuring + model::SLEEP_CURRENT_A * (2.0 - measuring)) / 2.0;
     assert!((average - 300e-6).abs() < 1e-12, "{average}");
+}
+
+/// A DHT11 in `t` C and `rh` %RH, read once with a 20 ms start 1 s after power-on.
+fn read_dht11(t: f64, rh: f64) -> Reply {
+    let mut host = Host::dht11(world(t, None, rh));
+    host.start(S, 20 * MS);
+    host.run(2 * S);
+    assert!(host.broke().is_empty(), "{:?}", host.broke());
+    decode_as(&host.edges, S + 20 * MS, &model::DHT11)
+}
+
+/// Aosong's DHT11 manual v1.3: whole %RH and 0, then whole degrees and tenths with the sign in the
+/// low byte's top bit, with table 10's typical times.
+#[test]
+fn a_dht11_answers_with_its_own_bytes_and_timing() {
+    assert_eq!(
+        read_dht11(24.4, 53.2),
+        Reply {
+            go: 13 * US,
+            response: (83 * US, 87 * US),
+            bytes: [53, 0, 24, 4, 81],
+            end_low: 54 * US,
+        }
+    );
+    assert_eq!(read_dht11(-10.1, 40.0).bytes, [40, 0, 10, 0x81, 0xB3]);
+}
+
+/// Tables 1 and 2: 5 to 95 %RH and -20 to 60 C. Past either end it reads that end.
+#[test]
+fn a_dht11_reads_its_own_range() {
+    assert_eq!(read_dht11(70.0, 100.0).bytes, [95, 0, 60, 0, 155]);
+    assert_eq!(read_dht11(-30.0, 2.0).bytes, [5, 0, 20, 0x80, 0x99]);
+}
+
+/// The 1 ms start a DHT22 library sends is no start for a DHT11, and a second read waits 2 s.
+#[test]
+fn a_dht11_needs_a_long_start_and_two_seconds() {
+    let mut host = Host::dht11(world(25.0, None, 50.0));
+    host.start(S, MS);
+    host.run(S + 100 * MS);
+    assert!(host.edges.is_empty() && host.broke().is_empty());
+    host.start(2 * S, 20 * MS);
+    host.run(2 * S + 100 * MS);
+    assert_eq!(host.edges.len(), 84);
+    host.start(3 * S, 20 * MS);
+    host.run(3 * S + 100 * MS);
+    assert_eq!(host.edges.len(), 84);
+    assert_eq!(host.broke(), [(ProtocolRule::Interval, 3 * S + 20 * MS)]);
+}
+
+/// Section 5.3: 1.0 mA while it measures and 0.06 mA between reads.
+#[test]
+fn a_dht11_draws_its_own_current() {
+    let mut host = Host::dht11(world(25.0, None, 50.0));
+    let amps = |host: &Host| host.core.draw().amps;
+    assert_eq!(amps(&host), 1e-3);
+    host.run(S + MS);
+    assert_eq!(amps(&host), 60e-6);
+    host.start(2 * S, 20 * MS);
+    host.run(2 * S + 20 * MS + 1);
+    assert_eq!(amps(&host), 1e-3);
+    host.run(2 * S + 300 * MS);
+    assert_eq!(amps(&host), 60e-6);
 }
