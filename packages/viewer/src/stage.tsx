@@ -7,6 +7,10 @@ import {
   CanvasTexture,
   Color,
   type DirectionalLight,
+  DoubleSide,
+  Euler,
+  type HemisphereLight,
+  MathUtils,
   Mesh,
   MeshLambertMaterial,
   MeshStandardMaterial,
@@ -21,15 +25,21 @@ import {
 } from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { Background, Print } from "./backgrounds";
+import { floorOf, heightOver, roomTurn } from "./below";
 import { type Box, union } from "./camera-frame";
 import type { DrawnScene } from "./draw";
 import { SHADE_LAYER, Shade, shaded } from "./shade";
 
-/** The floor lies this far under the lowest mesh, so the two never share a depth. */
-const FLOOR_MM = 0.5;
 /** Where the lamp stands from the build. */
 const LAMP = [-0.8, 1, -0.1] as const;
 const METAL_ROOM = 0.6;
+/** How the room that metal mirrors is turned. Seen from the top, metal then mirrors a wall of the
+ * room and not the lamp on its ceiling. */
+const METAL_TURN = 0.7;
+const metalRoom = new Euler(METAL_TURN, 0, 0);
+
+/** The line from left to right, which the room turns about. */
+const ACROSS = new Vector3(1, 0, 0);
 
 const chips = new WeakMap<WebGLRenderer, boolean>();
 
@@ -79,21 +89,24 @@ export function dress(root: Object3D, gl: WebGLRenderer, shade: Shade): void {
       if (material.metalness >= 0.5) {
         material.envMap = roomTexture(gl);
         material.envMapIntensity = METAL_ROOM;
-        // Seen from the top, metal mirrors a wall of the room and not the lamp on its ceiling.
-        material.envMapRotation.set(0.7, 0, 0);
+        material.envMapRotation = metalRoom;
       }
       shaded(material, shade);
     }
   });
 }
 
-/** The background's light, and the shadow and the shade under it. The shade is drawn once, and the
- * shadow again when a joint of `built` moved. */
+/** The background's light, and the shadow and the shade under it. The shade is drawn once for each
+ * side of the floor the camera comes to, and the shadow again when a joint of `built` moved. Under
+ * the floor the light has turned right over, so what faces the camera is lit there too. */
 export function StageLights({ built, on, shade }: { built: Pick<DrawnScene, "boxes" | "slides" | "turns">; on: Background; shade: Shade }) {
   const gl = useThree((state) => state.gl);
   const scene = useThree((state) => state.scene);
   const light = useRef<DirectionalLight>(null);
+  const sky = useRef<HemisphereLight>(null);
   const stands = useRef("");
+  const all = useMemo(() => union(built.boxes), [built]);
+  const side = useRef({ below: false, turn: 0 });
   const px = hasCard(gl) ? 2048 : 1024;
   useLayoutEffect(() => {
     const lamp = light.current;
@@ -101,11 +114,11 @@ export function StageLights({ built, on, shade }: { built: Pick<DrawnScene, "box
     gl.shadowMap.enabled = true;
     gl.shadowMap.type = PCFShadowMap;
     gl.shadowMap.autoUpdate = false;
-    const box = union(built.boxes);
+    const box = all;
     const half = Math.max(Math.hypot(box.max[0] - box.min[0], box.max[2] - box.min[2]) / 2 + 6, 30);
     lamp.target.position.set((box.min[0] + box.max[0]) / 2, box.min[1], (box.min[2] + box.max[2]) / 2);
     lamp.target.updateMatrixWorld();
-    lamp.position.set(...LAMP).setLength(half * 3).add(lamp.target.position);
+    side.current.turn = Number.NaN;
     const { shadow } = lamp;
     Object.assign(shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: half * 0.6, far: half * 6 });
     shadow.camera.updateProjectionMatrix();
@@ -113,21 +126,36 @@ export function StageLights({ built, on, shade }: { built: Pick<DrawnScene, "box
     shadow.radius = Math.min((0.45 * px) / half, 9);
     shadow.bias = -0.0006;
     shadow.normalBias = 0.05;
-    shade.cover(box, box.min[1] - FLOOR_MM);
     const again = () => {
       stands.current = "";
     };
     again();
     gl.domElement.addEventListener("webglcontextrestored", again);
     return () => gl.domElement.removeEventListener("webglcontextrestored", again);
-  }, [built, gl, px, shade]);
+  }, [all, built, gl, px]);
   // After the frame's pose, and before the composer draws it.
-  useFrame(() => {
+  useFrame(({ camera }) => {
+    const height = heightOver(all, camera.position);
+    const [lamp, turn, below] = [light.current, roomTurn(height), height < 0];
+    if (turn !== side.current.turn && lamp !== null) {
+      side.current.turn = turn;
+      metalRoom.x = METAL_TURN + turn;
+      sky.current?.position.set(0, Math.cos(turn), Math.sin(turn));
+      const from = lamp.shadow.camera.right * 3;
+      lamp.position.set(...LAMP).setLength(from).applyAxisAngle(ACROSS, turn).add(lamp.target.position);
+      gl.shadowMap.needsUpdate = true;
+    }
+    // The shade is seen from one side at a time. It lifts while the camera is in the floor's plane,
+    // where nobody sees it change sides.
+    shade.uniforms.uShadeRise.value.z = MathUtils.smoothstep(Math.abs(height), 0, 0.12);
+    if (below !== side.current.below) stands.current = "";
+    side.current.below = below;
     const now = JSON.stringify([built.slides.map(({ node }) => node.position), built.turns.map(({ node }) => node.quaternion.toArray())]);
     if (now === stands.current) return;
     if (stands.current === "") {
       // What moves casts its shadow and no shade, or it would leave its shade behind.
       for (const { node } of [...built.slides, ...built.turns]) node.traverse(({ layers }) => layers.disable(SHADE_LAYER));
+      shade.cover(all, floorOf(all), below);
       shade.draw(gl, scene);
     }
     stands.current = now;
@@ -136,7 +164,7 @@ export function StageLights({ built, on, shade }: { built: Pick<DrawnScene, "box
   const [above, below, strength] = on.room;
   return (
     <>
-      <hemisphereLight color={above} groundColor={below} intensity={strength} />
+      <hemisphereLight color={above} groundColor={below} intensity={strength} ref={sky} />
       <directionalLight castShadow intensity={on.lamp} ref={light} shadow-mapSize={[px, px]} />
     </>
   );
@@ -146,8 +174,10 @@ export function StageLights({ built, on, shade }: { built: Pick<DrawnScene, "box
 const RING_MM = 10;
 
 const FLOOR = {
+  // Seen from below, it lies behind everything.
+  place: "\nif (uHeight < 0.0) gl_Position.z = gl_Position.w * 0.99999;",
   pars: `
-uniform vec3 uBack; uniform vec3 uMat; uniform vec3 uLine; uniform vec3 uInk; uniform vec3 uFar; uniform vec4 uSheet; uniform vec4 uField; uniform vec4 uCell; uniform vec4 uWide; uniform vec4 uRing; uniform vec3 uEdge; uniform sampler2D uPrint;
+uniform float uHeight; uniform vec3 uBack; uniform vec3 uMat; uniform vec3 uLine; uniform vec3 uInk; uniform vec3 uFar; uniform vec4 uSheet; uniform vec4 uField; uniform vec4 uCell; uniform vec4 uWide; uniform vec4 uRing; uniform vec3 uEdge; uniform sampler2D uPrint;
 float line(vec2 p, float cell, float wide) {
   vec2 g = abs(fract(p / cell - 0.5) - 0.5) * cell; vec2 px = fwidth(p);
   vec2 on = (1.0 - smoothstep(vec2(wide * 0.5), vec2(wide * 0.5) + px, g)) * clamp(wide / px, 0.0, 1.0);
@@ -172,15 +202,22 @@ float lines(vec2 p, float off, float edge, float px) {
   return max(thin, thick) * mix(1.0, 1.0 - smoothstep(0.0, px, end), uCell.z);
 }`,
   colour: `
-vec2 at = vShadeAt.xz; float px = max(fwidth(at.x), fwidth(at.y)); float edge = slab(at, uSheet, uEdge.x); float off = slab(at, uField, 0.0);
+vec2 at = vShadeAt.xz; float px = max(fwidth(at.x), fwidth(at.y)); float edge = slab(at, uSheet, uEdge.x); float ink = 0.0; float off = slab(at, uField, 0.0);
 float mat_ = uCell.z * (1.0 - smoothstep(-px, px, edge));
 if (uFar.z > 0.0 && mat_ < 1.0) diffuseColor.rgb *= 1.0 + uFar.z * 0.13 * wood(at);
 diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.5 * uCell.z * smoothstep(6.0, 0.0, edge)), uMat, mat_);
-if (uCell.x > 0.0 && (uCell.z < 1.0 || edge < px)) diffuseColor.rgb = mix(diffuseColor.rgb, uLine, lines(at - uRing.zw, off, edge, px) * smoothstep(${RING_MM * 0.57}, ${RING_MM * 0.57} + px, length(at - uRing.xy)));
+if (uCell.x > 0.0 && (uCell.z < 1.0 || edge < px)) ink = lines(at - uRing.zw, off, edge, px) * smoothstep(${RING_MM * 0.57}, ${RING_MM * 0.57} + px, length(at - uRing.xy));
+diffuseColor.rgb = mix(diffuseColor.rgb, uLine, ink);
 if (uEdge.y > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, uLine, uEdge.z * (1.0 - smoothstep(uEdge.y * 0.5, uEdge.y * 0.5 + px, abs(off))));
 if (edge < 0.0) { vec2 print = texture2D(uPrint, (at - uSheet.xy) / (2.0 * uSheet.zw) + 0.5).rg; diffuseColor.rgb = mix(mix(diffuseColor.rgb, uInk, print.r), vec3(${new Color("#e85d04").toArray()}), print.g); }`,
-  // It ends in the colour behind it, so the floor has no edge.
-  last: "float away = length(at - uSheet.xy) / uFar.x; outgoingLight = mix(uBack, outgoingLight, exp(-uFar.y * away * away));",
+  // It ends in the colour behind it, so the floor has no edge. It fades as the camera comes to its
+  // plane, and from below only its lines show, faintly, in a pool of the desk's own colour.
+  last: `float away = length(at - uSheet.xy) / uFar.x; outgoingLight = mix(uBack, outgoingLight, exp(-uFar.y * away * away));
+diffuseColor.a = smoothstep(0.0, 0.13, uHeight);
+if (uHeight < 0.0) {
+  float near = exp(-1.2 * away * away); ink *= 0.55; float both = ink + 0.4 * near * (1.0 - ink);
+  outgoingLight = mix(diffuse, uLine, ink / max(both, 1e-4)); diffuseColor.a = both * near * smoothstep(0.02, 0.24, -uHeight);
+}`,
 };
 
 /** A rectangle on the floor: its middle, and half its size, in mm. */
@@ -265,8 +302,10 @@ export function StageFloor({ boxes, on, shade }: { boxes: readonly Box[]; on: Ba
   const box = useMemo(() => union(boxes), [boxes]);
   const lies = useMemo(() => under(box, on.print), [box, on]);
   const { material, values } = useMemo(() => {
-    const material = new MeshLambertMaterial({ dithering: true });
+    const material = new MeshLambertMaterial({ dithering: true, transparent: true, side: DoubleSide, forceSinglePass: true });
     const values = {
+      /** How high the camera stands over the floor, as {@link heightOver} says. */
+      uHeight: { value: 1 },
       uBack: { value: new Color() },
       uMat: { value: new Color() },
       uLine: { value: new Color() },
@@ -288,6 +327,9 @@ export function StageFloor({ boxes, on, shade }: { boxes: readonly Box[]; on: Ba
     return { material, values };
   }, [shade]);
   useEffect(() => () => material.dispose(), [material]);
+  useFrame(({ camera }) => {
+    values.uHeight.value = heightOver(box, camera.position);
+  }, 0.5);
   const { sheet, field, ring } = lies;
   const far = Math.max(150, 2 * Math.hypot(sheet[2], sheet[3]));
   useLayoutEffect(() => {
@@ -330,7 +372,7 @@ export function StageFloor({ boxes, on, shade }: { boxes: readonly Box[]; on: Ba
     };
   }, [invalidate, lies, print, values]);
   return (
-    <mesh material={material} name="stage-mat" position={[sheet[0], box.min[1] - FLOOR_MM, sheet[1]]} receiveShadow renderOrder={-20} rotation={[-Math.PI / 2, 0, 0]}>
+    <mesh material={material} name="stage-mat" position={[sheet[0], floorOf(box), sheet[1]]} receiveShadow renderOrder={-20} rotation={[-Math.PI / 2, 0, 0]}>
       <planeGeometry args={[far * 8, far * 8]} />
     </mesh>
   );

@@ -214,10 +214,12 @@ pub const PAGE_PRESS: Duration = Duration::from_ms(80);
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
 /// on the same quantity is a third. An op-amp input's range and its rating are two, and so are a
-/// supply's operating maximum and its absolute one. Each kind of crash of a chip is its own.
+/// supply's operating maximum and its absolute one, and a rail that pull-ups lift and one that
+/// something else then does. Each kind of crash of a chip is its own.
 type Key = (
     &'static str,
     Vec<EngineRef>,
+    bool,
     bool,
     bool,
     bool,
@@ -233,6 +235,7 @@ fn key(d: &EngineDiagnostic) -> Key {
         d.peak(),
         d.input_range(),
         d.operating_supply(),
+        d.pulled_up(),
         d.crash(),
     )
 }
@@ -366,13 +369,15 @@ impl Live {
         self.reply(data, None)
     }
 
-    /// What the open scene showed so far, for the build verdict, with each warning an
-    /// `expect warning` line asked for marked `expected`. `None` when no scene is open.
-    pub fn seen(&self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
-        let open = self.open.as_ref()?;
+    /// What the open scene showed in all, for the build verdict, with each warning an
+    /// `expect warning` line asked for marked `expected`. The scene goes no further, so a
+    /// message still on its way counts up to here. `None` when no scene is open.
+    pub fn seen(&mut self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
+        let open = self.open.as_mut()?;
+        let missed = open.engine.stop_here();
         let (inputs, driven) = open.inputs();
         let (outputs, module_lights, read) = open.outputs();
-        let found = match read_probe(&open.engine, &open.refs) {
+        let mut found = match read_probe(&open.engine, &open.refs) {
             Ok(probe) => open.findings(&probe),
             Err(_) => {
                 let mut found = open.engine.diagnostics();
@@ -380,6 +385,7 @@ impl Live {
                 found
             }
         };
+        found.extend(missed);
         let warnings = open
             .shown(&found)
             .into_iter()
@@ -1184,6 +1190,9 @@ impl Open {
             EngineDiagnostic::ChipProtocol { rule, .. } => crate::reply::protocol_margin(rule),
             EngineDiagnostic::RatingVoltage(excursion) if d.operating_supply() => {
                 excursion.high.map(crate::reply::operating_supply_margin)
+            }
+            EngineDiagnostic::RatingVoltage(_) if d.pulled_up() => {
+                Some(crate::reply::pulled_up_margin())
             }
             _ => None,
         });
@@ -2889,16 +2898,24 @@ mod tests {
         parts
     }
 
-    /// A value for `param`, a required param: the first choice, a build of the Blocks for a
-    /// firmware file, or a number inside its range.
-    fn required_value(param: &orbe_scene::Param) -> String {
+    /// A value for `param`, a required param of `card`: the first choice, a build of the Blocks for
+    /// a firmware file, or a number inside its range. A part that takes a bootloader is an ESP32,
+    /// whose files an ESP32-S3 does not run.
+    fn required_value(card: &orbe_scene::Card, param: &orbe_scene::Param) -> String {
         if let Some(choices) = &param.choices {
             return serde_json::to_string(&choices[0].name).unwrap();
         }
         match (param.file.as_deref(), param.name.as_str()) {
             (Some("hex"), _) => return "\"build/button.ino.hex\"".into(),
-            (Some(_), "partitions") => return "\"build/button.ino.partitions.bin\"".into(),
-            (Some(_), _) => return "\"build/button.ino.bin\"".into(),
+            (Some(_), name) => {
+                let esp32 = card.params.iter().any(|param| param.name == "bootloader");
+                let build = if esp32 { "build/esp32" } else { "build" };
+                return match name {
+                    "bootloader" => format!("\"{build}/button.ino.bootloader.bin\""),
+                    "partitions" => format!("\"{build}/button.ino.partitions.bin\""),
+                    _ => format!("\"{build}/button.ino.bin\""),
+                };
+            }
             (None, _) => {}
         }
         if param.is_bool {
@@ -2929,7 +2946,11 @@ mod tests {
             let name = format!("u{i}");
             let mut fields = format!("\"type\": \"{}\"", card.name);
             for param in card.params.iter().filter(|param| param.required) {
-                fields.push_str(&format!(", \"{}\": {}", param.name, required_value(param)));
+                fields.push_str(&format!(
+                    ", \"{}\": {}",
+                    param.name,
+                    required_value(card, param)
+                ));
             }
             if let Some(entries) = accepts.get(&name) {
                 let entries: Vec<String> = entries
@@ -2949,8 +2970,13 @@ mod tests {
         let scene =
             format!("{{ \"format\": 4, \"parts\": {{ {parts} }}, \"ground\": \"u{ground}.GND\" }}");
         let build = |block: &str, file: &str| {
+            let to = if block == "esp32-button-led" {
+                "build/esp32"
+            } else {
+                "build"
+            };
             (
-                format!("build/{file}"),
+                format!("{to}/{file}"),
                 std::fs::read(root.join("blocks").join(block).join("build").join(file)).unwrap(),
             )
         };
@@ -2963,6 +2989,9 @@ mod tests {
             build("nano-button-led", "button.ino.hex"),
             build("devkitc-button-led", "button.ino.bin"),
             build("devkitc-button-led", "button.ino.partitions.bin"),
+            build("esp32-button-led", "button.ino.bin"),
+            build("esp32-button-led", "button.ino.partitions.bin"),
+            build("esp32-button-led", "button.ino.bootloader.bin"),
         ])
         .with_catalog(catalog(&root))
     }

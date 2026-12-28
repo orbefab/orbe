@@ -1,0 +1,44 @@
+{
+  "part": "diode-bat760-sod323",
+  "source": {
+    "script": "model.py",
+    "sha256": "786e57e1389612f14aca79e706e2681c5dd975fb369cc8b9722edcdc51769774",
+    "bytes": 1920
+  },
+  "files": {
+    "diode-bat760-sod323.glb": {
+      "sha256": "6e3730cdda75f9941b94116afd92b8792783e1247cdee2587dd1f57678c350e8",
+      "bytes": 6776
+    },
+    "diode-bat760-sod323.anchors.json": {
+      "sha256": "adf234d4b479c76e5ac4841c97f24ddf7d258b279dff452446ab4f8c74d4d002",
+      "bytes": 299
+    }
+  },
+  "box": {
+    "min": [-1.25, -0.65, 0],
+    "max": [1.25, 0.65, 1.06]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 4,
+      "primitives_out": 3
+    }
+  }
+}

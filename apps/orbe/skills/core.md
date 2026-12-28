@@ -5,12 +5,12 @@ orbe simulates a circuit and the firmware on its microcontroller. `orbe <command
 ## Rules
 
 - For a part, run `orbe part <id>`. It prints pins, params, ratings and what it does not simulate.
-- If orbe cannot simulate or check what was asked, stop and say what is not simulated and why. A test that checks only text the firmware prints about itself does not prove the circuit works. Expect a pin, an LED or another output.
+- If orbe cannot simulate or check part of what was asked, say so first, with what and why. Then build the whole project and test the rest. A pass never covers the part orbe left out. A test that checks only text the firmware prints about itself does not prove the circuit works. Expect a pin, an LED or another output.
 - Show first. When a person is there, run `orbe open --headed` at the first clean `orbe check` with built firmware, then `orbe play`, only then test. In an app with its own browser pane, run `orbe open` without `--headed`, open the address it prints there, bring the pane forward, then play. Leave `--headed` out in a script or remote shell too. The address holds a local key, so give it only to this machine's user.
 - Leave the watched session playing. Never step, pause or close it. Test with `orbe test`, or by hand in a second session, with `--session hand` on every command. Close that one at the end.
 - After an edit, `orbe open` reloads the scene and firmware on a fresh chip, at t = 0 and the same address. Then `orbe play`. Never `orbe close` to restart.
 - Write the person one plain line when something is ready to look at and one before a long wait, not one a minute.
-- Quote only numbers orbe printed.
+- Never invent a number, and give one as orbe's only when orbe printed it. Say which ones come from a datasheet and which you worked out.
 - If a person asks for a log of the work, run `orbe log on`.
 - Never design a damage case, a part past its absolute maximum, unasked. When the scene holds one, say so first, with the fix.
 - Never change the circuit or firmware to make orbe faster.
@@ -18,7 +18,7 @@ orbe simulates a circuit and the firmware on its microcontroller. `orbe <command
 
 ## Commands and the check loop
 
-`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that work. When the user names a Block, start from it, keep what fits and say what you changed. Otherwise start from one only when it is close and the user did not ask to build from parts, and say which. If nothing has to change, edit nothing. Show it, run `orbe test` and `orbe sheet`, then make the build page. After a change, rewrite its `README.md`. Its `firmware/NOTICE` describes the shipped build, not yours. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet --out sheet.md` before the user buys parts. When it passes and a person will build it, load `orbe skills get instructions`, make the page, and give its path with the parts to buy.
+`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that work. When the user names a Block, start from it, keep what fits and say what you changed. Otherwise start from one only when it is close and the user did not ask to build from parts, and say which. If nothing has to change, edit nothing. Show it, run `orbe test` and `orbe sheet`, then make the build page. After a change, rewrite its `README.md`. Its `firmware/NOTICE` describes the shipped build, not yours. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get` and `expect`. Save checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet --out sheet.md` before the user buys parts. When it passes and a person will build it, load `orbe skills get instructions`, make the page, and give its path with the parts to buy.
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |
@@ -46,20 +46,20 @@ A button on D2 lights an LED on D13 of a Nano on a breadboard. Nobody watches, s
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
-    "nano": { "on": { "D13": "bb.d1" } },
+    "nano": { "on": { "D13": "bb.d1" } }, // D2 lands in h11, 5V in d12, GND in d14
     "usb": { "mate": "nano.usb" },
-    "btn1": { "on": { "a": "bb.f22" }, "rotate": [0, 0, 90] },
-    "r2": { "on": { "a": "bb.b22" }, "rotate": [0, 0, -90] },
-    "r1": { "on": { "a": "bb.d25" } },
-    "led1": { "on": { "anode": "bb.c29" } },
+    "btn1": { "on": { "a": "bb.f22" }, "rotate": [0, 0, 90] }, // a in f22 and e22, b in f20 and e20
+    "r2": { "on": { "a": "bb.b22" }, "rotate": [0, 0, -90] }, // b in X22, the - rail
+    "r1": { "on": { "a": "bb.d25" } }, // b in d29
+    "led1": { "on": { "anode": "bb.c29" } }, // cathode in c30
   },
   "wires": [
     ["bb.a12", "bb.W11"], // 5V to the + rail
     ["bb.a14", "bb.X14"], // GND to the - rail
-    ["bb.a20", "bb.W20"],
-    ["bb.j11", "bb.j22"],
-    ["bb.c1", "bb.c25"],
-    ["bb.a30", "bb.X29"],
+    ["bb.a20", "bb.W20"], // btn1.b to 5V
+    ["bb.j11", "bb.j22"], // D2 to btn1.a
+    ["bb.c1", "bb.c25"], // D13 to r1.a
+    ["bb.a30", "bb.X29"], // led1.cathode to GND
   ],
 }
 ```
@@ -119,18 +119,12 @@ A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` a
 
 An error prints `error[<code>]: <message>` and usually a `hint:`. Follow it. Exit codes: 0 ok, 1 failed, 2 usage, 3 file or system.
 
-| You see | What to do |
-| --- | --- |
-| `warning[rating.<kind>]` | A part or a pin went past its rating. Past an absolute maximum, say so first, with the fix. Load `orbe skills get scenes`. |
-| `warning[chip.floating_input]` | An input nothing drives. Add a pull-down, or use `INPUT_PULLUP` to GND. Load `orbe skills get arduino`. |
-| `warning[scene.no_supply]` | The board has no power. Mate the cable the hint names, or wire a supply. |
-
 ## Load more when you need it
 
 | Load | When you need |
 | --- | --- |
 | `orbe skills get arduino` | Nano, Uno or Pro Mini firmware, or its chip's warnings |
-| `orbe skills get esp32` | ESP32-S3 firmware for a board such as `esp32s3-devkitc-1`, or the chip's warnings |
+| `orbe skills get esp32` | ESP32 or ESP32-S3 firmware for a board such as `esp32-devkitc-v4`, or the chip's warnings |
 | `orbe skills get scenes` | A scene key, `world`, layout and seating, the copy in `parts/`, a rating, or what is not simulated |
 | `orbe skills get parts` | A part orbe does not have, or a part you change |
 | `orbe skills get testing` | A test file, when a step or a set lands, a session, the page, or a session error |

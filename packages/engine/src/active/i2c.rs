@@ -192,14 +192,23 @@ enum Phase {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pending {
-    Level { at: Time, low: bool },
-    ResetRelease { at: Time },
+    Level {
+        at: Time,
+        low: bool,
+    },
+    ResetRelease {
+        at: Time,
+    },
+    /// Its pad takes over the low it held in a transfer of records that was cut off.
+    Hold {
+        at: Time,
+    },
 }
 
 impl Pending {
     fn at(self) -> Time {
         match self {
-            Pending::Level { at, .. } | Pending::ResetRelease { at } => at,
+            Pending::Level { at, .. } | Pending::ResetRelease { at } | Pending::Hold { at } => at,
         }
     }
 
@@ -207,11 +216,12 @@ impl Pending {
         match self {
             Pending::Level { low, .. } => low,
             Pending::ResetRelease { .. } => false,
+            Pending::Hold { .. } => true,
         }
     }
 
     fn forced(self) -> bool {
-        matches!(self, Pending::ResetRelease { .. })
+        matches!(self, Pending::ResetRelease { .. } | Pending::Hold { .. })
     }
 }
 
@@ -229,6 +239,8 @@ pub(crate) struct Engine {
     sda_low: bool,
     /// Drive SDA low, or release it, at this time.
     due: Option<Pending>,
+    /// What comes due after a [`Pending::Hold`].
+    after_hold: Option<Pending>,
     sda_blocked_at: Option<Time>,
     release_on_fall: bool,
     rec: Rec,
@@ -249,6 +261,7 @@ impl Engine {
             sda: true,
             sda_low: false,
             due: None,
+            after_hold: None,
             sda_blocked_at: None,
             release_on_fall: false,
             rec: Rec::Idle,
@@ -346,7 +359,10 @@ impl Engine {
         let mut answer = None;
         for &op in ops {
             match op {
-                I2cOp::Start => self.rec = Rec::Address,
+                I2cOp::Start => {
+                    self.phase = Phase::Idle;
+                    self.rec = Rec::Address;
+                }
                 I2cOp::Write(byte) => match self.rec {
                     Rec::Address => {
                         let address = byte >> 1;
@@ -394,9 +410,53 @@ impl Engine {
                     self.phase = self.on_pins(clocks, bits);
                     self.rec = Rec::Idle;
                 }
+                I2cOp::Cut {
+                    clocks,
+                    bits,
+                    sda,
+                    low,
+                    fell,
+                } => {
+                    self.phase = self.on_pins(clocks, bits);
+                    let mine = self.rec != Rec::Idle;
+                    self.rec = Rec::Idle;
+                    self.cut_off(at, (fell, sda), (low, mine), dev);
+                }
             }
         }
         answer
+    }
+
+    /// The master lets both lines go at `at`, inside a transfer of records, with this target in its
+    /// phase for the clocks so far. The lines read as `(fell, sda)` of [`I2cOp::Cut`] until then,
+    /// and SDA low where a target held it, this one if `mine`. From here it stands as its pins
+    /// would have left it.
+    fn cut_off(
+        &mut self,
+        at: Time,
+        (fell, sda): (Option<Time>, bool),
+        (low, mine): (bool, bool),
+        dev: &mut impl Target,
+    ) {
+        (self.sda_low, self.due) = (low && mine, None);
+        if let Some(fell) = fell {
+            if let Phase::Recv { .. } = self.phase {
+                self.want(fell, false);
+            }
+            self.on_fall(fell, dev);
+        }
+        // A change that came due before `at` is in `low`.
+        self.due = self.due.filter(|due| due.at() >= at);
+        self.note(fell.is_none(), sda && !low);
+        self.edge(at, true, !low, false, dev);
+        // Its pad moves 1 ps later at the soonest, as after any input, and what is due then after it.
+        let [next, after] = [1, 2].map(|ps| Time::from_ps(at.as_ps() + ps));
+        if let Some(Pending::Level { at, .. }) = &mut self.due {
+            *at = after.max(*at);
+        }
+        if std::mem::take(&mut self.sda_low) {
+            self.after_hold = self.due.replace(Pending::Hold { at: next });
+        }
     }
 
     /// Whether it came up after the START in `sent`, so it has not heard it, as on its pins.
@@ -446,7 +506,7 @@ impl Engine {
         if pending.at() != at {
             return None;
         }
-        self.due = None;
+        self.due = self.after_hold.take();
         let low = pending.low();
         if !pending.forced() && self.scl && low != self.sda_low {
             if self.sda_blocked_at.is_none() {
@@ -1022,6 +1082,42 @@ mod tests {
             pins.clocks([true].into_iter());
             let whole = [Ev::StartRead, Ev::Read(0xb4), Ev::MasterAck(false)];
             assert_eq!(pins.dev.events, whole, "{clocks}");
+        }
+    }
+
+    /// A transfer of records cut off inside a byte this target sends leaves it holding SDA low on
+    /// its pad, 1 ps later. It holds on through a START, which is no fall of SDA, until the clocks it
+    /// has not had yet and a bit it sends as 1. One that sends a 1 there holds nothing.
+    #[test]
+    fn a_transfer_of_records_cut_off_in_a_read_byte_leaves_sda_held() {
+        let at = Time::from_ps(9_000_000);
+        for (byte, clocks, held) in [(0x01, 3, true), (0x01, 0, true), (0xFF, 3, false)] {
+            let mut pins = Pins::new(false);
+            (pins.t, pins.dev.mem[0]) = (at.as_ps(), byte);
+            let cut = I2cOp::Cut {
+                clocks,
+                bits: 0,
+                sda: true,
+                low: held,
+                fell: Some(Time::from_ps(8_000_000)),
+            };
+            let ops = [I2cOp::Start, I2cOp::Write(0x15 << 1 | 1), I2cOp::Read, cut];
+            pins.engine.take_ops(at, &ops, &mut pins.dev);
+            assert!(!pins.engine.sda_low, "no pad moves at the cut");
+            let next = Time::from_ps(at.as_ps() + 1);
+            assert_eq!(pins.engine.take_due(next), held.then_some(true));
+            if !held {
+                continue;
+            }
+            // The cut let SCL go, which was one clock.
+            let left = 8 - clocks - 1;
+            for k in 0..left {
+                pins.set(false, false);
+                let due = pins.engine.due_at();
+                let low = due.map_or(Some(true), |at| pins.engine.take_due(at));
+                assert_eq!(low, Some(k + 1 != left), "{clocks} clocks, {k} more");
+                pins.set(true, k + 1 == left);
+            }
         }
     }
 

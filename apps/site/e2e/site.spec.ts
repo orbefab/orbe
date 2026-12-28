@@ -371,6 +371,7 @@ const BROWSER_PART_IDS = [
   "resistor-axial",
   "led-5mm",
   "trimmer-3362p",
+  "esp32-devkitc-v4",
   "esp32s3-devkitc-1",
   "neopixel-stick-8",
   ...DISPLAY_CANDIDATES.filter((id) => PART_IDS.includes(id)),
@@ -583,11 +584,11 @@ function scenePictures(page: Page): string[] {
 
 /** The circuit in the picture is as large as the live view's camera frames it in the same box. */
 async function pictureFits(page: Page, id: string): Promise<void> {
-  const { width, height, size } = await page.getByTestId("block-stage").getByRole("img").evaluate((node) => ({
-    width: node.clientWidth,
-    height: node.clientHeight,
-    size: Number.parseFloat(getComputedStyle(node).backgroundSize),
-  }));
+  const { width, height, size } = await page.getByTestId("block-stage").getByRole("img").evaluate((node) => {
+    // `clientHeight` drops the part of a pixel, which the CSS keeps.
+    const { width, height } = node.getBoundingClientRect();
+    return { width, height, size: Number.parseFloat(getComputedStyle(node).backgroundSize) };
+  });
   const [wide = 0, high = 0] = readScenes()[id] ?? [];
   const room = usable({ width, height });
   expect(size).toBeCloseTo(Math.min(room.width / wide, room.height / high), 0);
@@ -733,7 +734,7 @@ test("with no script, every kind of page shows its lists and its text", async ({
   await expect(page.locator("[data-block]")).toHaveCount(cardIds().length);
   for (const control of ['input[name="q"]', "select", "[aria-label=Board] button"]) await expect(page.locator(control).first()).toBeHidden();
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
-  await expect(page.getByRole("navigation", { name: "Board" }).getByRole("link")).toHaveCount(3);
+  await expect(page.getByRole("navigation", { name: "Board" }).getByRole("link")).toHaveCount(4);
   await expect(page.locator('[data-need="nano-board"]')).toBeVisible();
   await page.goto(`${host.base}/orbe/parts/`);
   await expect(page.locator('[data-part="led-5mm"]')).toBeVisible();
@@ -1397,7 +1398,7 @@ test.describe("Blocks search", () => {
         const boards = await page.getByRole("group", { name: "Board" }).evaluate((group) => group.getBoundingClientRect().right);
         expect(right, at).toBeLessThanOrEqual(column + 0.5);
         expect(boards, at).toBeLessThanOrEqual(column + 0.5);
-        for (const name of ["All", "Arduino", "ESP32-S3"]) {
+        for (const name of ["All", "Arduino", "ESP32", "ESP32-S3"]) {
           const button = page.getByRole("group", { name: "Board" }).getByRole("button", { name, exact: true });
           const box = await button.boundingBox();
           expect(box !== null && box.x >= 0 && box.x + box.width <= width && box.width >= 40 && box.height >= 32, `${name} at ${at}: ${JSON.stringify(box)}`).toBe(true);
@@ -1433,7 +1434,7 @@ test.describe("Blocks search", () => {
     await pick("Arduino");
     await page.getByRole("combobox", { name: "Kind of Block" }).selectOption("Wi-Fi");
     const answer = page.getByTestId("no-block");
-    await expect(answer).toContainText(/An Arduino Nano or Uno has no Wi-Fi\. There are \d+ for ESP32-S3, which has it\./);
+    await expect(answer).toContainText(/An Arduino Nano or Uno has no Wi-Fi\. There are \d+ for ESP32 and ESP32-S3, which have it\./);
     await expect(answer).not.toContainText("adapt");
     // A browser breaks a line at a hyphen, so the word is kept whole at every phone width.
     const before = page.viewportSize() ?? VIEW;
@@ -1748,7 +1749,7 @@ test("a touch drag on empty stage space does not press the button", async ({ bro
   ).toBe(true);
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { hintSeen?: string }).hintSeen))
-    .toBe("Use two fingers to move the view");
+    .toBe("Use two fingers to turn the view");
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   const hold = page.getByTestId("hold-to-press");
   await hold.scrollIntoViewIfNeeded();
@@ -1879,6 +1880,13 @@ async function viewPose(page: Page | Frame): Promise<{ position: number[]; targe
     return { position: camera.position.toArray() as number[], target: controls.target.toArray() as number[] };
   });
 }
+/** How much of the build the camera sees from top to bottom, in mm. Its lens grows longer as it
+ * comes over the build, and it stands further away for the same picture. */
+const seenHigh = (page: Page) =>
+  page.evaluate(() => {
+    const { camera, controls } = window.orbeViewer.get();
+    return 2 * camera.position.distanceTo(controls.target) * Math.tan((camera.fov * Math.PI) / 360);
+  });
 const apart = (a: number[], b: number[]) => Math.hypot(...a.map((value, k) => value - (b[k] ?? 0)));
 
 /** Waits until the canvas has its box's size and the view rests, and gives its pose. */
@@ -1888,18 +1896,24 @@ async function restingPose(page: Page) {
     const box = document.querySelector("[data-testid=viewer]")!.getBoundingClientRect();
     return Math.abs(size.width - box.width) < 1 && Math.abs(size.height - box.height) < 1;
   });
-  let last = await viewPose(page);
-  let still = 0;
-  // One still reading may only be a slow frame of a drag that eases out, which takes some 60 frames.
-  await expect
-    .poll(async () => {
-      const now = await viewPose(page);
-      still = apart(now.position, last.position) + apart(now.target, last.target) === 0 ? still + 1 : 0;
-      last = now;
-      return still;
-    }, { intervals: [150], timeout: 30_000 })
-    .toBeGreaterThanOrEqual(3);
-  return last;
+  // A drag eases out by a step in each of some 60 frames, however slow, so frames tell rest and time does not.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let last = "";
+        let still = 0;
+        const look = () => {
+          const { camera, controls } = window.orbeViewer.get();
+          const now = JSON.stringify([camera.position.toArray(), controls.target.toArray()]);
+          still = now === last ? still + 1 : 0;
+          last = now;
+          if (still >= 3) resolve();
+          else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+  );
+  return viewPose(page);
 }
 
 /** Moves each finger from its first point to its second, in ten steps. */
@@ -1952,11 +1966,12 @@ test("a phone opens the circuit full screen, where one finger turns it and two p
   await full.tap();
   await fills(390, 844);
   const opened = await restingPose(page);
+  const high = await seenHigh(page);
   await swipe(session, [[[60, 130], [160, 170]]]);
   await expect.poll(async () => apart((await viewPose(page)).position, opened.position)).toBeGreaterThan(5);
   const turned = await restingPose(page);
   expect(apart(turned.target, opened.target)).toBeLessThan(1e-3);
-  expect(apart(turned.position, turned.target)).toBeCloseTo(apart(opened.position, opened.target), 2);
+  expect(await seenHigh(page)).toBeCloseTo(high, 1);
   await swipe(session, [[[60, 130], [130, 190]], [[160, 130], [230, 190]]]);
   await expect.poll(async () => apart((await viewPose(page)).target, turned.target)).toBeGreaterThan(5);
   const panned = await restingPose(page);

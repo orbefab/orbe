@@ -117,11 +117,11 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn i2c_open(&self) -> bool {
         false
     }
-    /// The share of the time from `from` to `to`, a later one, that `SCL` and `SDA` of that bus
-    /// would be low on their edges. `from` is at or after the stop before the last, and `to` at or
-    /// before the time it reached.
-    fn i2c_lows(&self, _from: Time, _to: Time) -> [f64; 2] {
-        [0.0; 2]
+    /// When `SCL` and `SDA` of an I2C bus its host armed to run as records would be low on their
+    /// edges from `from` to `to`, as spans in order. One still low at `to` ends at `u64::MAX` ps.
+    /// `from` is at or after the stop before the last, and `to` at or before the time it reached.
+    fn i2c_low_spans(&self, _from: Time, _to: Time) -> [Vec<(Time, Time)>; 2] {
+        [Vec::new(), Vec::new()]
     }
     /// Whether the maker's program has run by the last time it reached: past the reset, and past
     /// the bootloader or the system start-up that comes before it. It stays `true` through a
@@ -191,6 +191,13 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     /// radio keeps the default, which never listens.
     fn tuned(&self) -> Option<Channel> {
         None
+    }
+    /// Whether it can use a network its radio joined. An access point keeps a station that went to
+    /// sleep, lost its supply or started over without a word, and such a chip has no link of its
+    /// own. A radio that rests between beacons keeps its link. A chip with no radio keeps the
+    /// default.
+    fn linked(&self) -> bool {
+        false
     }
     /// Hands over the frame it put on the air that ended at the stop `run_until` last returned
     /// with `record` set, if one did. A radio sends one frame at a time, so at most one ends at a

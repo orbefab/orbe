@@ -64,6 +64,7 @@ const VCC: &[&str] = &["VCC"];
 
 const CASES: &[Case] = &[
     case("ahct125-dip14", 5.0, VCC, GND),
+    case("ams1117-3v3-sot223", 5.0, &["IN"], GND),
     case("ams1117-sot223", 5.0, &["IN"], GND),
     case("bme280", 3.3, &["VDD", "VDDIO"], GND),
     case("bmp280", 3.3, &["VDD", "VDDIO"], GND),
@@ -147,6 +148,18 @@ const NOT_CASES: &[(&str, &str)] = &[
     ),
     (
         "atmega328p-tqfp32",
+        "it runs firmware, which has scene.no_supply",
+    ),
+    (
+        "esp32-d0wd-v3-qfn48",
+        "it runs firmware, which has scene.no_supply",
+    ),
+    (
+        "esp32-devkitc-v4",
+        "it runs firmware, which has scene.no_supply",
+    ),
+    (
+        "esp32-wroom-32e",
         "it runs firmware, which has scene.no_supply",
     ),
     (

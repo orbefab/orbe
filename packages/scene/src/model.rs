@@ -339,6 +339,8 @@ pub(crate) struct Part {
     pub(crate) holes: Option<Holes>,
     /// A finding in this part file, which the engine's findings on the part may repeat.
     pub(crate) reported: Option<Reported>,
+    /// The board `arduino-cli --fqbn` takes, from `load`, when this part is a board.
+    pub(crate) fqbn: Option<String>,
     /// The oldest orbe that runs this part, when the part file names one.
     pub(crate) orbe: Option<String>,
     /// The connector this part mates with, when it is one.
@@ -696,6 +698,7 @@ pub(crate) fn decode_part(
         open: Vec::new(),
         holes: None,
         reported: None,
+        fqbn: None,
         orbe: None,
         mate: None,
         mech: Mechanics::default(),
@@ -794,6 +797,9 @@ pub(crate) fn decode_part(
     if let Some(node) = root.get("marks") {
         check_marks(node, &part, out);
     }
+    part.fqbn = (root.get("load").and_then(|load| load.get("fqbn")))
+        .and_then(|fqbn| fqbn.str())
+        .map(str::to_string);
     if let Some(node) = root.get("load")
         && node.props().is_some()
         && (node.get("fqbn").is_none() || node.get("arduino_ide").is_none())
@@ -3946,11 +3952,11 @@ fn kinds_near(word: &str) -> Vec<&'static str> {
     kinds.into_iter().map(|(_, kind)| kind).collect()
 }
 
-/// Whether `kind` has not launched, a screen `SCREEN_KINDS` lacks, the classic ESP32 or an SD card,
-/// which only a preview build takes.
+/// Whether `kind` has not launched, a screen `SCREEN_KINDS` lacks or an SD card, which only a
+/// preview build takes.
 fn waits_for_launch(kind: &str) -> bool {
     let screen = orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind);
-    !preview::OPEN && (screen || matches!(kind, "esp32" | "sd_card"))
+    !preview::OPEN && (screen || kind == "sd_card")
 }
 
 fn refuse_test_kinds(model: &Node, out: &mut Findings) {

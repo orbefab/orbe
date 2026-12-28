@@ -42,12 +42,14 @@ type Program = fn() -> Vec<(&'static str, Vec<u8>)>;
 const ROLES: &str = "C0 C1 C2 C3 P1 P2 P3 SPARE AN CS MO CK SDA SCL IO 5V 3V3";
 const ATMEGA328P: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D13 A4 A5 5V 5V 3V3";
 const PRO_MINI_PINS: &str = "D2 D3 D4 D5 D6 D7 D9 D8 A0 D10 D11 D13 A4 A5 VCC VCC NONE";
+const ESP32: &str = "GPIO13 GPIO16 GPIO17 GPIO32 GPIO4 GPIO18 GPIO19 GPIO25 GPIO34 GPIO26 GPIO23 GPIO27 GPIO21 GPIO22 3V3 5V 3V3";
 const ESP32S3: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO12 GPIO8 GPIO9 3V3 5V 3V3";
 const N16R8_PINS: &str = "GPIO15 GPIO16 GPIO17 GPIO18 GPIO4 GPIO5 GPIO7 GPIO6 GPIO1 GPIO10 GPIO11 GPIO12 GPIO8 GPIO9 3V3 5Vin 3V3";
 
 const NANO: &str = "nano-board";
 const UNO: &str = "uno-board";
 const PRO_MINI: &str = "pro-mini-board";
+const CLASSIC: &str = "esp32-devkitc-v4";
 const DEVKIT: &str = "esp32s3-devkitc-1";
 const N16R8: &str = "esp32s3-n16r8-board";
 
@@ -59,6 +61,7 @@ const BOARDS: &[Board] = &[
     Board(NANO, "usb-cable-mini-b", "usb", atmega328p, ATMEGA328P, &[]),
     Board(UNO, "usb-cable-b", "usb", atmega328p, ATMEGA328P, &[]),
     Board(PRO_MINI, HOST, "", atmega328p, PRO_MINI_PINS, &[]),
+    Board(CLASSIC, "usb-cable-micro-b", "j1", esp32, ESP32, &[]),
     Board(DEVKIT, "usb-cable-micro-b", "j2", esp32s3, ESP32S3, &[]),
     Board(N16R8, "usb-cable-c", "com", esp32s3, N16R8_PINS, &["in_out_jumper"]),
 ];
@@ -78,6 +81,17 @@ const LEFT_OUT: &[(&str, &str)] = &[
 fn atmega328p() -> Vec<(&'static str, Vec<u8>)> {
     let hex = common::repo().join("packages/engine/tests/firmware/sketch/every_board.hex");
     vec![("firmware", std::fs::read(hex).unwrap())]
+}
+
+fn esp32() -> Vec<(&'static str, Vec<u8>)> {
+    let app = orbe_scratch::program(&common::fixture("every-board/esp32.bin"));
+    let built = common::repo().join("packages/socs/espressif/tests/fixtures/esp32");
+    let read = |file: &str| std::fs::read(built.join(file)).unwrap();
+    vec![
+        ("bootloader", read("bootloader.bin")),
+        ("partitions", read("partitions.bin")),
+        ("app", app),
+    ]
 }
 
 fn esp32s3() -> Vec<(&'static str, Vec<u8>)> {
@@ -102,11 +116,19 @@ struct Case {
 
 const PIXELS: &str =
     "20,0,200 20,16,199 20,32,198 20,48,197 20,64,196 20,80,195 20,96,194 20,112,193";
+const SIXTEEN: &str = "20,0,200 20,16,199 20,32,198 20,48,197 20,64,196 20,80,195 20,96,194 20,112,193 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0";
+const FOUR: &str = "20,0,200 20,16,199 20,32,198 20,48,197";
 
 #[rustfmt::skip]
 const CASES: &[Case] = &[
     Case { name: "neopixels", choice: 0, parts: "m=neopixel-stick-8", wires: "b.P1-m.DIN b.5V-m.5V b.GND-m.GND", line: "m__px1.logic.DIN", way: "messages", want: PIXELS, warns: "" },
     Case { name: "neopixels behind a level shifter", choice: 0, parts: "m=neopixel-stick-8 s=ahct125-dip14", wires: "b.P1-s.A1 s.Y1-m.DIN b.5V-m.5V b.GND-m.GND b.5V-s.VCC b.GND-s.GND b.GND-s.OE1 b.GND-s.OE2 b.GND-s.OE3 b.GND-s.OE4 b.GND-s.A2 b.GND-s.A3 b.GND-s.A4", line: "m__px1.logic.DIN", way: "edges", want: PIXELS, warns: "" },
+    Case { name: "single neopixels in a row", choice: 0, parts: "m1=sk68xxmini-hs m2=sk68xxmini-hs m3=sk68xxmini-hs m4=sk68xxmini-hs", wires: "b.P1-m1.DIN b.5V-m1.VDD b.GND-m1.GND m1.DOUT-m2.DIN b.5V-m2.VDD b.GND-m2.GND m2.DOUT-m3.DIN b.5V-m3.VDD b.GND-m3.GND m3.DOUT-m4.DIN b.5V-m4.VDD b.GND-m4.GND", line: "m4.logic.DIN", way: "messages", want: FOUR, warns: "" },
+    Case { name: "single neopixels with a resistor between two", choice: 0, parts: "m1=sk68xxmini-hs m2=sk68xxmini-hs m3=sk68xxmini-hs m4=sk68xxmini-hs r=resistor-axial/resistance/470", wires: "b.P1-m1.DIN b.5V-m1.VDD b.GND-m1.GND m1.DOUT-m2.DIN b.5V-m2.VDD b.GND-m2.GND b.5V-m3.VDD b.GND-m3.GND m3.DOUT-m4.DIN b.5V-m4.VDD b.GND-m4.GND m2.DOUT-r.a r.b-m3.DIN", line: "m3.logic.DIN", way: "messages", want: FOUR, warns: "" },
+    Case { name: "single neopixels with a level shifter between two", choice: 0, parts: "m1=sk68xxmini-hs m2=sk68xxmini-hs m3=sk68xxmini-hs m4=sk68xxmini-hs s=ahct125-dip14", wires: "b.P1-m1.DIN b.5V-m1.VDD b.GND-m1.GND m1.DOUT-m2.DIN b.5V-m2.VDD b.GND-m2.GND b.5V-m3.VDD b.GND-m3.GND m3.DOUT-m4.DIN b.5V-m4.VDD b.GND-m4.GND m2.DOUT-s.A1 s.Y1-m3.DIN b.5V-s.VCC b.GND-s.GND b.GND-s.OE1 b.GND-s.OE2 b.GND-s.OE3 b.GND-s.OE4 b.GND-s.A2 b.GND-s.A3 b.GND-s.A4", line: "m3.logic.DIN", way: "edges", want: FOUR, warns: "" },
+    Case { name: "single neopixels on two supplies", choice: 0, parts: "m1=sk68xxmini-hs m2=sk68xxmini-hs m3=sk68xxmini-hs m4=sk68xxmini-hs hub=usb-host-5v", wires: "b.P1-m1.DIN b.5V-m1.VDD b.GND-m1.GND m1.DOUT-m2.DIN b.5V-m2.VDD b.GND-m2.GND m2.DOUT-m3.DIN hub.VBUS-m3.VDD b.GND-m3.GND m3.DOUT-m4.DIN hub.VBUS-m4.VDD b.GND-m4.GND hub.GND-b.GND", line: "m3.logic.DIN", way: "messages", want: FOUR, warns: "" },
+    Case { name: "single neopixels, one without its ground", choice: 0, parts: "m1=sk68xxmini-hs m2=sk68xxmini-hs m3=sk68xxmini-hs m4=sk68xxmini-hs", wires: "b.P1-m1.DIN b.5V-m1.VDD b.GND-m1.GND m1.DOUT-m2.DIN b.5V-m2.VDD b.GND-m2.GND m2.DOUT-m3.DIN b.5V-m3.VDD m3.DOUT-m4.DIN b.5V-m4.VDD b.GND-m4.GND", line: "m3.logic.DIN", way: "messages", want: "20,0,200 20,16,199 0,0,0 0,0,0", warns: "rating.voltage@m3.pin.DIN" },
+    Case { name: "more neopixels than the sketch sends", choice: 0, parts: "m=neopixel-ring-16", wires: "b.P1-m.DIN b.5V-m.5V b.GND-m.GND", line: "m__px8.logic.DIN", way: "messages", want: SIXTEEN, warns: "" },
     Case { name: "i2c motion sensor", choice: 1, parts: "m=gy-521", wires: "b.SDA-m.SDA b.SCL-m.SCL b.5V-m.VCC b.GND-m.GND", line: "m__u.logic.SCL", way: "messages", want: "3C silent, 68 answers 68, 76 silent", warns: "" },
     Case { name: "i2c motion sensor without power", choice: 1, parts: "m=gy-521", wires: "b.SDA-m.SDA b.SCL-m.SCL b.GND-m.GND", line: "", way: "", want: "3C silent, 68 silent, 76 silent", warns: "rating.supply_low@m__u.pin.VDD rating.supply_low@m__u.pin.VLOGIC" },
     Case { name: "i2c pressure sensor", choice: 1, parts: "m=gy-bmp280", wires: "b.SDA-m.SDA b.SCL-m.SCL b.3V3-m.VCC b.GND-m.GND", line: "m__u__sensor.logic.SCK", way: "messages", want: "3C silent, 68 silent, 76 answers 58", warns: "" },
@@ -146,26 +168,32 @@ const FALSE_NOTE: &str = "notes messages it does not send";
 #[rustfmt::skip]
 const DIFFERENCES: &[Difference] = &[
     (&["neopixels"], &[DEVKIT, N16R8], &["warns chip.input_level@m__px1.pin.DIN"], Real("its 3.3 V high is under the 3.5 V a pixel on 5 V guarantees to read")),
-    (&["spi max7219", "shiftOut max7219"], &[DEVKIT, N16R8], &["warns chip.input_level@m__matrix.pin.CLK", "warns chip.input_level@m__matrix.pin.DIN", "warns chip.input_level@m__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
+    (&["single neopixels in a row", "single neopixels with a resistor between two", "single neopixels on two supplies", "single neopixels, one without its ground"], &[DEVKIT, N16R8], &["warns chip.input_level@m1.pin.DIN"], Real("its 3.3 V high is under the 3.5 V a pixel on 5 V guarantees to read")),
+    (&["spi max7219", "shiftOut max7219"], &[CLASSIC, DEVKIT, N16R8], &["warns chip.input_level@m__matrix.pin.CLK", "warns chip.input_level@m__matrix.pin.DIN", "warns chip.input_level@m__matrix.pin.LOAD"], Real("its 3.3 V high is under the 3.5 V the MAX7219 guarantees to read")),
     (&["pulse of an hc-sr04"], &[DEVKIT, N16R8], &["warns rating.voltage@b__mod__u1.pin.GPIO5"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
+    (&["pulse of an hc-sr04"], &[CLASSIC], &["warns rating.voltage@b__mod__u1.pin.GPIO18"], Real("the sensor answers with 5 V, over what a 3.3 V pin takes")),
     (&["i2c pressure sensor"], &[NANO, UNO], &["warns rating.voltage@m__u__sensor.pin.SCK", "warns rating.voltage@m__u__sensor.pin.SDI"], Real("the ATmega328P's pull-ups lift the bus over the 3.3 V sensor's supply")),
-    (&["i2c pressure sensor"], &[NANO, UNO], &["runs as edges"], Real("a bus over a pin's limit stays on its edges, so the warning counts the time it is over")),
+    (&["i2c pressure sensor"], &[UNO], &["runs as edges"], Real("nothing on the Uno loads its 3.3 V rail, so a bus over a pin's limit stays on its edges there")),
+    (&["i2c pressure sensor"], &[NANO], &["runs as edges"], Real("the case's strap from D2 to ground could draw 0.2 A from the Nano's 5 V, which brings the lines too close to the limit for whole messages to tell")),
     (&["i2c pressure sensor"], &[PRO_MINI], &["has no 3.3 V pin"], Real("the board makes 5 V alone")),
     (&["i2c pressure sensor"], &[UNO], &["warns rating.voltage@m__u__sensor.pin.VDD"], Real("nothing on the Uno loads its 3.3 V rail, which the bus then lifts, and the Nano's USB chip does")),
     (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SCL"], Real("the ATmega328P's 5 V lifts the bus just past the unpowered sensor's limit, and 3.3 V does not")),
-    (&["i2c motion sensor without power"], &[UNO], &["warns rating.voltage@m__u.pin.SDA"], Real("its 5 V is 0.2 V over the Nano's, which comes through a diode, and lifts this line too")),
+    (&["i2c motion sensor without power"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__u.pin.SDA"], Real("after a wire timeout the chip holds SCL low while SDA is free, which takes the unpowered sensor's limit under SDA")),
     (&["spi display", "spi display with 22 pF on its clock"], &[NANO, UNO, PRO_MINI], &["warns rating.voltage@m__display.pin.VCC"], Real("the supply of a 5 V board's pins is over the panel's 4.6 V")),
 
-    (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends pixels no message, and the note says it does")),
-    (&["neopixels behind a level shifter"], &[NANO, UNO, PRO_MINI], &[FALSE_NOTE], Fault("the note does not look at what ran")),
-    (&["neopixels behind a level shifter"], &[DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends pixels as messages alone")),
-    (&["servo"], &[NANO, UNO, PRO_MINI, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["neopixels"], &[NANO, UNO, PRO_MINI], &["runs as edges", FALSE_NOTE], Fault("an ATmega328P sends the first pixel no message, and the note says it does")),
+    (&["neopixels behind a level shifter", "single neopixels with a level shifter between two"], &[NANO, UNO, PRO_MINI, CLASSIC], &[FALSE_NOTE], Fault("the note does not look at what ran")),
+    (&["neopixels behind a level shifter", "single neopixels with a level shifter between two"], &[DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends pixels as messages alone")),
+    (&["servo"], &[NANO, UNO, PRO_MINI, CLASSIC, DEVKIT, N16R8], &[FALSE_NOTE], Fault("the note does not look at what ran")),
     (&["spi 74hc595"], &[NANO, UNO, PRO_MINI], &["runs as edges"], Fault("an ATmega328P's SPI hardware sends a 74HC595 no message, and its shiftOut does")),
+    (&["spi 74hc595"], &[CLASSIC], &["runs as edges"], Fault("an ESP32's SPI hardware sends a 74HC595 no message")),
+    (&["spi max7219"], &[CLASSIC], &["runs as edges", FALSE_NOTE], Fault("an ESP32's SPI hardware sends a MAX7219 no message, and the note says it does")),
     (&["spi 74hc595"], &[DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends SPI as messages alone, and a 74HC595 takes none from it")),
     (&["spi display with 22 pF on its clock"], &[NANO, UNO, PRO_MINI], &["reads 0 bytes lit", "warns chip.unmodeled_feature@m__display"], Fault("the display reads no edges, and its warning says the sketch uses no SPI hardware")),
-    (&["spi display with 22 pF on its clock"], &[DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("an ESP32-S3 sends SPI as messages alone")),
-    (&["shiftOut max7219"], &[DEVKIT, N16R8], &["runs as edges", FALSE_NOTE], Fault("only an ATmega328P's shiftOut is read as messages, and the note says this one is")),
-    (&["shiftOut 74hc595"], &[DEVKIT, N16R8], &["runs as edges"], Fault("only an ATmega328P's shiftOut is read as messages")),
+    (&["spi display with 22 pF on its clock"], &[CLASSIC, DEVKIT, N16R8], &["stops at chip.link_unsupported"], Fault("a display takes messages alone, and the capacitor lets none through")),
+    (&["shiftOut max7219"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges", FALSE_NOTE], Fault("only an ATmega328P's shiftOut is read as messages, and the note says this one is")),
+    (&["shiftOut 74hc595"], &[CLASSIC, DEVKIT, N16R8], &["runs as edges"], Fault("only an ATmega328P's shiftOut is read as messages")),
+    (&["open input beside the one read"], &[CLASSIC], &["warns chip.floating_input@b__mod__u1.pin.GPIO25"], Fault("reading one pin of a port counts as reading them all")),
     (&["open input beside the one read"], &[DEVKIT, N16R8], &["warns chip.floating_input@b__mod__u1.pin.GPIO6"], Fault("reading one pin of a port counts as reading them all")),
 ];
 
@@ -302,6 +330,10 @@ fn differences(case: &Case, board: &Board, catalog: &[(String, Vec<u8>)]) -> Vec
         let status = session.advance_to(Time::from_ps(ms * MS));
         let (bytes, _) = session.serial_since(Default::default()).unwrap();
         printed = bytes.iter().map(|sent| char::from(sent.byte)).collect();
+        // An ESP32's ROM prints how it starts, and ends with the bootloader's entry.
+        if let Some((_, rest)) = printed.split_once("\r\nentry 0x") {
+            printed = rest.split_once("\r\n").map_or("", |(_, own)| own).into();
+        }
         if status != Status::Running || printed.ends_with("done\r\n") {
             break;
         }

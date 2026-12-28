@@ -10,6 +10,7 @@ use orbe_model::{
     Shifted, Shows, Stop, Time, View,
 };
 
+use super::pulse::Relay;
 use crate::device::{LiveInputs, NO_INPUTS};
 use crate::diagnostic::{Feature, LowSupplyWork, ProtocolRule};
 use crate::link::{Answers, LinkRow, Record};
@@ -60,9 +61,19 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     /// One call per landing. The port walks each record on the concrete device, and drives
     /// each byte the device answers into `answers`.
     fn take(&mut self, env: Env<'_>, at: Time, records: &[LinkRow], answers: &mut Answers);
-    /// The part of one record sent by `at`, where the run ends inside it, and the part of the
-    /// record its port relays on from it that is sent by `at`.
-    fn cut(&mut self, env: Env<'_>, at: Time, record: &Record) -> Option<Record>;
+    /// The part sent by `by`, no later than `at`, of one record that is still coming. The rest
+    /// of it is taken when it lands, or by a later cut.
+    fn cut(&mut self, env: Env<'_>, at: Time, by: Time, record: &Record);
+    /// What its port passes on from its line to the device's output, when it passes edges on.
+    fn relay(&self) -> Option<&Relay>;
+    fn relay_mut(&mut self) -> Option<&mut Relay>;
+    /// Only another device's relay feeds its line, which then brings records alone.
+    fn link(&mut self);
+    /// Idles such a line at `at`, a stop of this device, if it still rests there. The records
+    /// the device before it sends by `at` come first, since an edge in them ends the rest.
+    fn idle_linked(&mut self, env: Env<'_>, at: Time);
+    /// Such a line stands at `level`, after a record its port did not take.
+    fn stands_at(&mut self, level: bool);
     /// The world quantities the device reads.
     fn reads(&self) -> &'static [Quantity];
     /// The live inputs the device reads, in index order.
@@ -215,8 +226,8 @@ pub(crate) struct Hosting<D> {
     /// The train a call queued that its port has not taken. The port takes it in the same
     /// call on the core, so a copy holds none.
     queued: Option<(Time, Pulses)>,
-    /// The edge a replayed call passed that its port has not taken. The port takes it after
-    /// that call, so a copy holds none.
+    /// The edge a call passed that its port has not taken. The port takes it after that call,
+    /// so a copy holds none.
     passed: Option<(Time, bool)>,
 }
 
@@ -316,15 +327,15 @@ impl<D: Device> Hosting<D> {
         out
     }
 
-    /// [`call`](Self::call), in a `Cx` that says it replays a record.
+    /// [`call`](Self::call), in a `Cx` that says the device's output runs as records.
     #[inline]
-    pub(crate) fn replay<R>(
+    pub(crate) fn passing<R>(
         &mut self,
         env: Env<'_>,
         at: Time,
         call: impl FnOnce(&mut D, &mut Cx) -> R,
     ) -> R {
-        let mut cx = Self::cx(env, at).replaying();
+        let mut cx = Self::cx(env, at).passing();
         let out = call(&mut self.device, &mut cx);
         self.read(at, cx);
         out
@@ -345,7 +356,7 @@ impl<D: Device> Hosting<D> {
         self.queued.take()
     }
 
-    /// The edge a replayed call passed, which only its port takes.
+    /// The edge a call passed, which only its port takes.
     pub(crate) fn take_passed(&mut self) -> Option<(Time, bool)> {
         self.passed.take()
     }
@@ -459,7 +470,7 @@ pub(crate) trait Port<D>: Clone + Send + 'static {
     /// next due.
     fn due_at(&self) -> Option<Time>;
     /// Applies what is due at `at`: a drive, a call on the device, or a record's end. Returns
-    /// whether a record it sent ends there.
+    /// whether a record it sent ends there, or edges it passed on are to go to the next part.
     fn take_due(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time) -> bool;
     /// The chip's watch levels from `at`. The port reads them before the device does.
     fn input(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time, levels: &[bool]);
@@ -481,17 +492,23 @@ pub(crate) trait Port<D>: Clone + Send + 'static {
         _answers: &mut Answers,
     ) {
     }
-    /// The part of `record` sent by `at`, and the part sent by `at` of the record it relays on
-    /// from it. A port with no record pin does nothing.
-    fn cut_record(
-        &mut self,
-        _dev: &mut Hosting<D>,
-        _env: Env<'_>,
-        _at: Time,
-        _record: &Record,
-    ) -> Option<Record> {
+    /// The part of `record` sent by `by`. A port with no pulse line does nothing.
+    fn cut_record(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _by: Time, _record: &Record) {}
+    /// What it passes on to the device's output. A port that passes nothing on has none.
+    fn relay(&self) -> Option<&Relay> {
         None
     }
+    fn relay_mut(&mut self) -> Option<&mut Relay> {
+        None
+    }
+    /// Only another device's relay feeds its line. A port with no pulse line does nothing.
+    fn link(&mut self) {}
+    /// Idles such a line, if it still rests at `at`. Returns whether it did.
+    fn idle_linked(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time) -> bool {
+        false
+    }
+    /// Such a line stands at `level`, after a record it did not take.
+    fn stands_at(&mut self, _level: bool) {}
     /// The records it sent that it still holds. A port that sends none holds none.
     fn records(&self) -> &[Record] {
         &[]
@@ -568,17 +585,31 @@ impl<D, A: Port<D>, B: Port<D>> Port<D> for (A, B) {
         self.1.take_records(dev, env, at, records, answers);
     }
 
-    fn cut_record(
-        &mut self,
-        dev: &mut Hosting<D>,
-        env: Env<'_>,
-        at: Time,
-        record: &Record,
-    ) -> Option<Record> {
-        let a = self.0.cut_record(dev, env, at, record);
-        let b = self.1.cut_record(dev, env, at, record);
-        debug_assert!(a.is_none() || b.is_none(), "one bus of a device sends");
-        a.or(b)
+    fn cut_record(&mut self, dev: &mut Hosting<D>, env: Env<'_>, by: Time, record: &Record) {
+        self.0.cut_record(dev, env, by, record);
+        self.1.cut_record(dev, env, by, record);
+    }
+
+    fn relay(&self) -> Option<&Relay> {
+        self.0.relay().or(self.1.relay())
+    }
+
+    fn relay_mut(&mut self) -> Option<&mut Relay> {
+        self.0.relay_mut().or(self.1.relay_mut())
+    }
+
+    fn link(&mut self) {
+        self.0.link();
+        self.1.link();
+    }
+
+    fn idle_linked(&mut self, dev: &mut Hosting<D>, env: Env<'_>, at: Time) -> bool {
+        self.0.idle_linked(dev, env, at) | self.1.idle_linked(dev, env, at)
+    }
+
+    fn stands_at(&mut self, level: bool) {
+        self.0.stands_at(level);
+        self.1.stands_at(level);
     }
 
     fn records(&self) -> &[Record] {
@@ -802,12 +833,34 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
         self.follow_draw(at);
     }
 
-    fn cut(&mut self, env: Env<'_>, at: Time, record: &Record) -> Option<Record> {
-        let relayed = self.port.cut_record(&mut self.dev, env, at, record);
+    fn cut(&mut self, env: Env<'_>, at: Time, by: Time, record: &Record) {
+        self.port.cut_record(&mut self.dev, env, by, record);
         self.claim(at);
         assert!(self.held(), "a record never changes the drives");
         self.follow_draw(at);
-        relayed
+    }
+
+    fn relay(&self) -> Option<&Relay> {
+        self.port.relay()
+    }
+
+    fn relay_mut(&mut self) -> Option<&mut Relay> {
+        self.port.relay_mut()
+    }
+
+    fn link(&mut self) {
+        self.port.link();
+    }
+
+    fn idle_linked(&mut self, env: Env<'_>, at: Time) {
+        if self.port.idle_linked(&mut self.dev, env, at) {
+            self.claim(at);
+            self.refresh();
+        }
+    }
+
+    fn stands_at(&mut self, level: bool) {
+        self.port.stands_at(level);
     }
 
     fn reads(&self) -> &'static [Quantity] {

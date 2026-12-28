@@ -1,0 +1,11 @@
+// A Block: a small circuit that works. `orbe add esp32-ldr-led` installs it into a project.
+{
+  "format": 1,
+  "block": "esp32-ldr-led",
+  "version": "0.1.0",
+  "title": "Light sensor that dims an LED on an ESP32-DevKitC",
+  "summary": "A night light on an ESP32-DevKitC V4: a photoresistor on GPIO34 sets the brightness of an LED on GPIO26, full in the dark and off in good light.",
+  "board": "esp32-devkitc-v4",
+  "tags": ["ldr", "photoresistor", "light", "led", "pwm", "adc", "esp32"],
+  "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
+}

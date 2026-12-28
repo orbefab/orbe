@@ -869,8 +869,15 @@ impl Bus {
     }
 
     /// The TWI's arming and the records that ended, which a reset carries over.
-    pub(crate) fn take_twi_records(&mut self) -> Option<Box<crate::periph::twi::Records>> {
-        self.twi_mut()?.take_records_across_reset()
+    pub(crate) fn take_twi_records(&mut self, at: u64) -> Option<Box<crate::periph::twi::Records>> {
+        self.twi_mut()?.take_records_across_reset(at)
+    }
+
+    /// See [`crate::periph::twi::Twi::cut_from`].
+    pub(crate) fn cut_twi_from(&mut self, floor: u64) {
+        if let Some(twi) = self.twi_mut() {
+            twi.cut_from(floor);
+        }
     }
 
     /// See [`crate::Cpu::mark_i2c_starts`].
@@ -893,8 +900,9 @@ impl Bus {
         self.mux.peripheral_drives(pin)
     }
 
-    pub(crate) fn twi_drives_pins(&self) -> bool {
-        self.twi().is_some_and(crate::periph::twi::Twi::drives_pins)
+    pub(crate) fn twi_runs_records(&self) -> bool {
+        self.twi()
+            .is_some_and(crate::periph::twi::Twi::runs_records)
     }
 
     /// The TWI's records that end at or before oscillator cycle `through`.

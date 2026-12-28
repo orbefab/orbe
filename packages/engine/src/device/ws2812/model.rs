@@ -9,11 +9,11 @@
 //! rests low, and a rest past RES is idle: the chain latches there.
 //!
 //! Once every LED holds its 24 bits, each high on `DIN` goes on to `DOUT` `delay` later, its
-//! rise and its fall alike, until the chain latches. `DOUT` is low otherwise. A high a record
-//! carried has already ended when the record lands, so the device passes its rise and its fall,
-//! each `delay` later, and the host sends them on `DOUT`'s net as a record of its own. The next
-//! chain takes that record as this one took the first, so a chain of parts each keeps its own
-//! bits whether they came edge by edge or in a record.
+//! rise and its fall alike, until the chain latches. `DOUT` is low otherwise. Where the host says
+//! a call passes, because `DOUT`'s line holds nothing but parts that take messages or because a
+//! record carried the high, the device hands both edges to the host and drives no pin, and the
+//! host sends them on as a record. Elsewhere it queues them and drives `DOUT`. The next chain
+//! times the same levels either way, so a chain of parts each keeps its own bits.
 
 use orbe_model::{
     Cx, Device, Draw, Drive, Drives, Error, Idle, Levels, Params, PulseTarget, Shows, State, Stop,
@@ -322,7 +322,7 @@ impl<const N: usize> PulseTarget for Ws2812<N> {
             }
             if self.delay > 0 && self.index >= self.count {
                 let rise = at.as_ps().saturating_add(self.delay);
-                if cx.replayed() {
+                if cx.passes() {
                     cx.pass(Time::from_ps(rise), true);
                     self.passing = true;
                 } else {
@@ -334,7 +334,7 @@ impl<const N: usize> PulseTarget for Ws2812<N> {
         if self.passing {
             self.passing = false;
             let fall = at.as_ps().saturating_add(self.delay);
-            if cx.replayed() {
+            if cx.passes() {
                 cx.pass(Time::from_ps(fall), false);
             } else {
                 self.queue_fall(fall.max(self.reached.as_ps() + 1));

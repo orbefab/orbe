@@ -275,20 +275,19 @@ fn each_block_notice_names_the_runtime_sketches_sh_pins_and_where_the_site_serve
             .as_str()
             .unwrap()
             .to_string();
-        // An ESP32-S3 board's image links the Arduino-ESP32 core, not the AVR runtime.
-        if matches!(
-            board.as_str(),
-            "esp32s3-devkitc-1" | "esp32s3-n16r8-board" | "jc3636k718" | "xiao-esp32s3"
-        ) {
-            let name = if board == "xiao-esp32s3" {
-                "XIAO_ESP32S3"
-            } else {
-                "esp32s3"
-            };
+        // An ESP32 board's image links the Arduino-ESP32 core, not the AVR runtime.
+        let fqbn = match board.as_str() {
+            "esp32-devkitc-v4" => Some("`esp32:esp32:esp32`"),
+            "esp32s3-devkitc-1" | "esp32s3-n16r8-board" | "jc3636k718" => {
+                Some("esp32:esp32:esp32s3")
+            }
+            "xiao-esp32s3" => Some("esp32:esp32:XIAO_ESP32S3"),
+            _ => None,
+        };
+        if let Some(fqbn) = fqbn {
             assert!(
-                notice.contains("esp32:esp32 3.3.12")
-                    && notice.contains(&format!("esp32:esp32:{name}")),
-                "{} notice does not name the esp32:esp32 core and an {name} fqbn",
+                notice.contains("esp32:esp32 3.3.12") && notice.contains(fqbn),
+                "{} notice does not name the esp32:esp32 core and {fqbn}",
                 dir.display()
             );
             continue;
