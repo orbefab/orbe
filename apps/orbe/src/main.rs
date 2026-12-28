@@ -201,7 +201,8 @@ enum Command {
     },
     /// Finds parts and Blocks in the registry whose id, title, summary or tags hold every word.
     /// A part also matches its maker and number. A part the registry's `unlisted` names is left out.
-    /// With no words, lists every offered part, grouped by its first category, then the Blocks.
+    /// With no words, lists the id of every offered part, a line for each first category, then the
+    /// Blocks' ids.
     Search {
         /// Words to match. Every word must appear. With no words, lists every offered part and the Blocks.
         words: Vec<String>,
