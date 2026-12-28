@@ -154,14 +154,14 @@ fn a_missing_supply_or_ground_wire_is_a_problem() {
         (
             block(
                 "nano-mpu6050",
-                &[(r##"["bb.b12", "bb.b27", { "color": "#d12b2b" }],"##, "")],
+                &[(r##"["bb.b12", "bb.c30", { "color": "#d12b2b" }],"##, "")],
             ),
             "`imu` has no wire on VCC",
         ),
         (
             block(
                 "nano-mpu6050",
-                &[(r##"["bb.b14", "bb.b26", { "color": "#161616" }],"##, "")],
+                &[(r##"["bb.a14", "bb.b29", { "color": "#161616" }],"##, "")],
             ),
             "`imu` has no wire on GND",
         ),
@@ -206,8 +206,8 @@ fn a_missing_supply_or_ground_wire_is_a_problem() {
 /// A module on its two signal wires alone gets its missing wires named, also as the sketch calls it.
 #[test]
 fn a_module_on_its_signal_wires_alone_misses_its_power() {
-    let vcc = r##"["bb.b12", "bb.b27", { "color": "#d12b2b" }],"##;
-    let gnd = r##"["bb.b14", "bb.b26", { "color": "#161616" }],"##;
+    let vcc = r##"["bb.b12", "bb.c30", { "color": "#d12b2b" }],"##;
+    let gnd = r##"["bb.a14", "bb.b29", { "color": "#161616" }],"##;
     let dir = block("nano-mpu6050", &[(vcc, ""), (gnd, "")]);
     fs::write(dir.path().join("tests/a.test"), CLEAN.replace("20ms", "1s")).unwrap();
     let want = ["GND", "VCC"].map(|pin| format!("scene.unconnected: `imu` has no wire on {pin}"));
