@@ -2,13 +2,13 @@
   "part": "tactile-switch-6mm",
   "source": {
     "script": "model.py",
-    "sha256": "ad861f4405c0e5e0793479b1bf4ac7eb40f304ab5b9f7446143251b73cdc42fa",
-    "bytes": 2790
+    "sha256": "50fb8dedc8fc3e29257ea2fae6c11374013af2a00b17f9b089b1410e4b779de7",
+    "bytes": 4505
   },
   "files": {
     "tactile-switch-6mm.glb": {
-      "sha256": "2bae93a2e71051dac54e2d703cd70f0536b1bbee7e1df404412ea66bca0e9719",
-      "bytes": 15348
+      "sha256": "065ba4c6d4b0bd5c4f9d0e5637fd65221e7f2329e355daaecd895a08ed4b6cee",
+      "bytes": 33220
     },
     "tactile-switch-6mm.anchors.json": {
       "sha256": "6b2dc31ca5103063c9c06f53258f474741ae18ec82d3d7f3bb6f62c2a6905eda",
@@ -16,8 +16,8 @@
     }
   },
   "box": {
-    "min": [-3.4, -3, -3.5],
-    "max": [3.4, 3, 7]
+    "min": [-3.8, -3, -3.5],
+    "max": [3.8, 3, 7]
   },
   "kept_nodes": ["leg-1", "leg-2", "leg-3", "leg-4", "stem"],
   "draw_calls": 7,
@@ -37,7 +37,7 @@
       "nodes": ["stem"]
     },
     "merge": {
-      "primitives_in": 7,
+      "primitives_in": 11,
       "primitives_out": 7
     }
   }
