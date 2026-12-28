@@ -2,21 +2,21 @@
   "part": "pro-mini-board",
   "source": {
     "script": "model.py",
-    "sha256": "ae3a7c06dea9baf685e6dea312699af8af047c2b15d961652df95dbd4bd6a139",
-    "bytes": 1648
+    "sha256": "7704d4b0c6a3a4085f29c1810303bec2b76bc289d3bcc01e8517777589356486",
+    "bytes": 10471
   },
   "files": {
     "pro-mini-board.glb": {
-      "sha256": "1ac2adee0e102b44b174cfe84686950767505a00a07ee923c597e2b0e985c5ce",
-      "bytes": 49424
+      "sha256": "fac8471448875afb0a2301f324350903e5f155573e115e6af567c0a574eaaf40",
+      "bytes": 217432
     }
   },
   "box": {
-    "min": [-16.51, -8.89, 2.54],
-    "max": [16.51, 8.89, 4.19]
+    "min": [-16.51, -8.89, 2.09],
+    "max": [16.51, 8.89, 5.36]
   },
   "kept_nodes": [],
-  "draw_calls": 2,
+  "draw_calls": 8,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "solder",
+      "z_mm": 2.09
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 3,
-      "primitives_out": 2
+      "primitives_in": 9,
+      "primitives_out": 8
     },
     "composition": {
       "children": 20,
-      "lowest_node": "pcb",
-      "z_mm": 2.54,
-      "draw_calls": 109
+      "lowest_node": "solder",
+      "z_mm": 2.09,
+      "draw_calls": 115
     }
   }
 }

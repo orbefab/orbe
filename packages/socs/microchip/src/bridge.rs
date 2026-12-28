@@ -4,9 +4,12 @@
 //! and notes. A host that arms [`Bridge::hold_spi`] takes each SPI master burst as one `Spi`
 //! record.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use orbe_mcu::{
-    BangClock, Fault, Frame, I2cPhase, Mcu, Note, Pc, Phase, Sent, SentKind, Setting, SpiPins,
-    Unsupported,
+    BangClock, Fault, Frame, I2cPhase, I2cWatches, Mcu, Note, Pc, Phase, Sent, SentKind, Setting,
+    SpiPins, Unsupported,
 };
 use orbe_model::{Cs, Drive, Lanes, Miso, Quantity, Readings, Spi, SpiPhase, Stop, Time};
 
@@ -140,6 +143,10 @@ pub struct Bridge {
     refused: Option<Time>,
     /// Whether [`Bridge::hold_spi`] armed its SPI master, and [`Bridge::hold_i2c`] its TWI.
     held: [bool; 2],
+    /// The watches the host added for the I2C bus.
+    i2c_watches: Arc<I2cWatches>,
+    /// The outputs whose drive takes the I2C bus to its pins for good, one bit each.
+    inputs: u32,
     /// The SPI record it last handed over reads, and has no answer yet.
     awaits_miso: bool,
     /// What the sketch drove in the whole run.
@@ -194,6 +201,8 @@ clone_fields!(Bridge {
     phases,
     refused,
     held,
+    i2c_watches,
+    inputs,
     awaits_miso,
     drove,
     since_reset,
@@ -224,6 +233,8 @@ impl Bridge {
             phases: 0,
             refused: None,
             held: [false; 2],
+            i2c_watches: Arc::default(),
+            inputs: 0,
             awaits_miso: false,
             drove: Drove::default(),
             since_reset: Drove::default(),
@@ -348,7 +359,30 @@ impl Bridge {
     /// Has the TWI [`Bridge::hold_i2c`] armed stop where the lows [`Mcu::i2c_low_spans`] gives
     /// start, at each START.
     pub fn mark_i2c_starts(&mut self) {
-        self.timeline.mark_i2c_starts();
+        self.timeline.i2c_records_mut().marks_start = true;
+    }
+
+    /// Has the TWI [`Bridge::hold_i2c`] armed run its bus on its pins while the lines' pull-ups have
+    /// no supply, in each of `moves`, around a move of a switch that may change a supply, and from
+    /// the first drive of an output of `inputs` on. A target that `watches` says is off lets go.
+    pub fn watch_i2c_supply(
+        &mut self,
+        watches: I2cWatches,
+        moves: &[Range<Time>],
+        inputs: &[usize],
+    ) {
+        self.inputs = inputs.iter().fold(0, |bits, &output| bits | 1 << output);
+        let cycles = |moves: &Range<Time>| self.cycle(moves.start)..self.cycle(moves.end);
+        self.timeline.i2c_records_mut().moves = moves.iter().map(cycles).collect();
+        self.i2c_watches = Arc::new(watches);
+    }
+
+    /// Keeps the bus on its pads through `window` too, around a move a person makes.
+    pub fn i2c_supply_moves(&mut self, window: &Range<Time>) {
+        let window = self.cycle(window.start)..self.cycle(window.end);
+        let moves = &mut self.timeline.i2c_records_mut().moves;
+        let ahead = moves.iter().filter(|other| other.end > window.start);
+        *moves = ahead.cloned().chain([window.clone()]).collect();
     }
 
     /// The outputs of the TWI's `SCL` and `SDA`.
@@ -477,6 +511,13 @@ impl Bridge {
                 PinDrive::Off => Drive::Off,
             };
         }
+        let driven = |(k, drive): (usize, &Drive)| {
+            self.inputs >> k & 1 == 1 && matches!(drive, Drive::High | Drive::Low)
+        };
+        if self.image.iter().enumerate().any(driven) {
+            self.inputs = 0;
+            self.timeline.i2c_records_mut().moves = std::iter::once(0..u64::MAX).collect();
+        }
         self.note_drives();
     }
 
@@ -595,9 +636,22 @@ impl Mcu for Bridge {
                 continue;
             }
             match DIE.get(k) {
+                _ if self.i2c_watches.fed == Some(k) => self.timeline.i2c_records_mut().fed = level,
                 Some(&pin) => self.timeline.set_pad_inside(pin, level, inside),
                 None if brown_out && k == DIE.len() => self.timeline.set_brown_out(!level),
-                None => self.timeline.set_power_on_reset(!level),
+                None if k == DIE.len() + usize::from(brown_out) => {
+                    self.timeline.set_power_on_reset(!level);
+                }
+                None => {}
+            }
+        }
+        if !self.levels.is_empty() {
+            for address in self.i2c_watches.lost(&self.levels, levels) {
+                if self.timeline.lose_i2c_target(address) {
+                    let sda = DIE[Bridge::twi_outputs()[1]];
+                    self.timeline.set_pad_inside(sda, false, inside);
+                    self.timeline.set_pad_inside(sda, true, inside);
+                }
             }
         }
         self.levels = levels.to_vec();

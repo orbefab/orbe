@@ -2,13 +2,13 @@
   "part": "capacitor-tantalum-3216",
   "source": {
     "script": "model.py",
-    "sha256": "3b00e97b95a984ff8bbce69242df91a0cfdc31577795617011b25db28fe89c71",
-    "bytes": 1575
+    "sha256": "cd43b1bc48d6d691ae7b03f9c28e385de9825c5318f51d885dbdcdd433841e0a",
+    "bytes": 1577
   },
   "files": {
     "capacitor-tantalum-3216.glb": {
-      "sha256": "5498d2be5258e3fa9d330a3a1dc1527cede7f2dead0070ac152df069ce87550d",
-      "bytes": 4824
+      "sha256": "60304d1a0b2e75ade78beeac424eda0937b7d14908cdf1435da85a9c83cc0fb0",
+      "bytes": 4828
     },
     "capacitor-tantalum-3216.anchors.json": {
       "sha256": "b4f2571c0ae6aca703b3be324ff39d03bf157043ef3cc3938f1690aaf8ea4c5d",

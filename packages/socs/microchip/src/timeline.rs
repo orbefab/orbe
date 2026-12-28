@@ -451,9 +451,14 @@ impl Timeline {
         Some(first.end)
     }
 
-    /// See [`Cpu::mark_i2c_starts`].
-    pub(crate) fn mark_i2c_starts(&mut self) {
-        self.cpu.mark_i2c_starts();
+    /// See [`Cpu::i2c_records_mut`].
+    pub(crate) fn i2c_records_mut(&mut self) -> &mut crate::periph::twi::Records {
+        self.cpu.i2c_records_mut()
+    }
+
+    /// See [`Twi::lose_target`](crate::periph::twi::Twi::lose_target), on the next cycle.
+    pub(crate) fn lose_i2c_target(&mut self, address: u8) -> bool {
+        self.cpu.lose_i2c_target(self.next_cycle(), address)
     }
 
     /// See [`Cpu::hold_i2c`].
@@ -681,10 +686,14 @@ impl Timeline {
         self.collect(0);
     }
 
+    /// The oscillator cycle the next CPU cycle starts at.
+    fn next_cycle(&self) -> u64 {
+        (self.cpu).oscillator_cycle_of(self.cpu.cpu_cycle_of(self.reached) + 1)
+    }
+
     /// What an input caused comes at least one CPU cycle after where it reached.
     fn collect_input(&mut self) {
-        let next = self.cpu.cpu_cycle_of(self.reached) + 1;
-        let next = self.cpu.oscillator_cycle_of(next);
+        let next = self.next_cycle();
         self.cpu.cut_i2c_from(next);
         self.collect(next);
     }

@@ -1,0 +1,74 @@
+// A microSD card in its socket, as an SPI host sees it: a high capacity card (SDHC), formatted
+// FAT32. The limits are an industrial card's sheet. The commands and times are the SD Physical
+// Layer Simplified Specification's, 3.01.
+{
+  "format": 14,
+  "part": "microsd-card",
+  "version": "0.1.0",
+  "title": "microSD card in its socket, 8 GB",
+  "summary": "8 GB microSDHC card on SPI, FAT32, with a project folder as its files. `write_time` sets how long it is busy after each block.",
+  "tags": ["microsd", "sd-card", "sd", "tf", "storage", "spi"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "ADTEC microSD 4-8GB data sheet, Rev 1.4": "https://www.adtec.co.jp/file/industry/Datasheet_microSD_SLC_2.pdf",
+    "TI SN74LVC125A, SCAS290T": "https://www.ti.com/lit/ds/symlink/sn74lvc125a.pdf",
+  },
+  "real": { "generic": true, "maker": "ADTEC", "number": "EMH08GSITDBECC", "datasheet": "ADTEC microSD 4-8GB data sheet, Rev 1.4" },
+  // The card's pins 2 to 7 in SPI mode, table 2. Its pins 1 and 8 are reserved, so they have none here.
+  "pins": { "CS": [1], "DI": [2], "VCC": [3], "SCLK": [4], "GND": [5], "DO": [6] },
+  "params": {
+    // A folder of the project. With none the card is formatted and empty.
+    "card": { "file": "folder", "as": "fat32", "default": null, "sets": "/image" },
+    "write_time": { "unit": "s", "default": 0.004, "min_exclusive": 0, "max": 0.5, "sets": "/write_time" },
+    "inserted": { "bool": true, "default": true, "sets": "/inserted", "live": true },
+    // The 74LVC125A a module puts between the card and its header. Its inputs take 5.5 V whatever
+    // its supply is, and 6.5 V at most, where the bare card's follow its supply. A buffer that is
+    // always on drives DO with CS high too.
+    "buffer": {
+      "default": "none",
+      "choices": {
+        "none": { "sets": {} },
+        "frees_miso": {
+          "sets": {
+            "/ratings/input_voltage": { "value": 6.5, "unit": "V", "source": { "datasheet": { "doc": "TI SN74LVC125A, SCAS290T", "at": "5.1 Absolute Maximum Ratings, VI, 6.5 V", "basis": "absolute_max" } } },
+          },
+        },
+        "holds_miso": {
+          "sets": {
+            "/ratings/input_voltage": { "value": 6.5, "unit": "V", "source": { "datasheet": { "doc": "TI SN74LVC125A, SCAS290T", "at": "5.1 Absolute Maximum Ratings, VI, 6.5 V", "basis": "absolute_max" } } },
+            "/holds_output": true,
+          },
+        },
+      },
+    },
+  },
+  "model": {
+    "kind": "sd_card",
+    "output": {
+      "high_drop": { "value": 0, "unit": "V", "source": { "estimate": { "note": "A CMOS driver, which reaches its rail with no load. The sheet gives one point, table 5." } } },
+      "high_resistance": { "value": 50, "unit": "ohm", "source": { "estimate": { "note": "The sheet's timing tables use driver type B, a 50 ohm driver by the SD specification. Table 5 asks for 0.75 VDD at 2 mA, so 337 ohm at most at 2.7 V." } } },
+      "low_drop": { "value": 0, "unit": "V", "source": { "estimate": { "note": "A CMOS driver, which reaches its rail with no load. The sheet gives one point, table 5." } } },
+      "low_resistance": { "value": 50, "unit": "ohm", "source": { "estimate": { "note": "Driver type B, as for high_resistance. Table 5 asks for 0.125 VDD at 2 mA, so 168 ohm at most at 2.7 V." } } },
+    },
+    "input_threshold": {
+      "low": { "value": 0.25, "unit": "1", "source": { "datasheet": { "doc": "ADTEC microSD 4-8GB data sheet, Rev 1.4", "at": "Table 5, Input Low Voltage, 0.25 VDD. A 74LVC125A in front of the card takes 0.8 V, 0.24 of 3.3 V (SCAS290T, 5.3).", "basis": "max" } }, "typical": { "value": 0.4375, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.25 of the supply and high of 0.625 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.625, "unit": "1", "source": { "datasheet": { "doc": "ADTEC microSD 4-8GB data sheet, Rev 1.4", "at": "Table 5, Input High Voltage, 0.625 VDD. A 74LVC125A in front of the card takes 2 V, 0.61 of 3.3 V (SCAS290T, 5.3).", "basis": "min" } }, "typical": { "value": 0.4375, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.25 of the supply and high of 0.625 of the supply, rising and falling alike." } } } },
+    },
+    "blocks": 15523840, // 7.9 GB, what cards sold as 8 GB hold, give or take a few percent
+    "write_time": { "value": 0.004, "unit": "s", "source": { "closed_form": { "note": "SD 4.6.2.2 and 5.3.3: the read access time of 1 ms times R2W_FACTOR, 4 on a high capacity card. The same section allows 250 ms." } } },
+    "inserted": { "value": 1, "unit": "1", "source": { "estimate": { "note": "The card starts in its socket." } } },
+    "holds_output": false,
+    "ratings": {
+      "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "ADTEC microSD 4-8GB data sheet, Rev 1.4", "at": "Table 6, Peak voltage on all lines, -0.3 V to VDD + 0.3 V", "basis": "absolute_max" } } },
+      "input_voltage": null,
+      "supply_voltage": { "value": 3.6, "unit": "V", "source": { "datasheet": { "doc": "ADTEC microSD 4-8GB data sheet, Rev 1.4", "at": "Table 5, Supply Voltage, 3.6 V", "basis": "max" } } },
+      "supply_min": { "value": 2.7, "unit": "V", "source": { "datasheet": { "doc": "ADTEC microSD 4-8GB data sheet, Rev 1.4", "at": "Table 5, Supply Voltage, 2.7 V", "basis": "min" } }, "typical": { "value": 2.7, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
+    },
+    "pins": { "VCC": "VCC", "GND": "GND", "CS": "CS", "SCLK": "SCLK", "DI": "DI", "DO": "DO" },
+  },
+  "not_simulated": [
+    { "what": "write pauses", "why": "A real card pauses now and then, up to 250 ms, and the simulated one takes `write_time` for every block." },
+    { "what": "other cards", "why": "A real card may be 2 GB or less, or over 32 GB with exFAT. The simulated one is always SDHC with FAT32." },
+    { "what": "peak current", "why": "A real card may draw 200 mA, and the simulated one draws a typical 65 mA as it reads and 76 mA as it writes." },
+  ],
+}

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, openCard, shot, stageTheme, test, waitState } from "../../../e2e/support";
+import { expect, openCard, setLight, shot, stageTheme, test, waitState } from "../../../e2e/support";
 
 test.describe("serial output", () => {
   test("the comparator shows dark at 10 lx and light at 300 lx", async ({ page, host }) => {
@@ -13,17 +13,12 @@ test.describe("serial output", () => {
     await expect(strip).not.toContainText("dark");
     await shot(page, `${shotName}-serial-300-light`);
 
-    await setLight(page, "10");
-    await expect(page.locator('[data-testid="world-light-value"]')).toHaveAttribute("data-frame", "10", { timeout: 15_000 });
-    // The Block page's window holds one side's cards at a time, so Inputs folded Serial.
-    await openCard(page, "serial");
+    await setLight(page, 10);
     await expect(strip).toContainText("dark", { timeout: 30_000 });
     await shot(page, `${shotName}-serial-10-dark`);
 
     const dark = await strip.innerText();
-    await setLight(page, "300");
-    await expect(page.locator('[data-testid="world-light-value"]')).toHaveAttribute("data-frame", "300", { timeout: 15_000 });
-    await openCard(page, "serial");
+    await setLight(page, 300);
     await expect.poll(async () => strip.innerText(), { timeout: 30_000 }).toMatch(/dark[\s\S]*light/);
     expect(await strip.innerText()).not.toBe(dark);
     await shot(page, `${shotName}-serial-300-again`);
@@ -32,7 +27,7 @@ test.describe("serial output", () => {
   test("a reload shows the new session's text", async ({ page, host }) => {
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
     await waitState(page, "playing");
-    await setLight(page, "10");
+    await setLight(page, 10);
     await openCard(page, "serial");
     await expect(page.locator('[data-testid="serial"]')).toContainText("dark", { timeout: 30_000 });
     await page.reload();
@@ -82,14 +77,6 @@ test.describe("serial output", () => {
     }
   });
 });
-
-async function setLight(page: Page, value: string) {
-  await openCard(page, "inputs");
-  const field = page.locator('[data-testid="world-light-value"]');
-  await field.click();
-  await field.fill(value);
-  await field.press("Enter");
-}
 
 function ink(strip: ReturnType<Page["locator"]>) {
   return strip.evaluate((element) => {

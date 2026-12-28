@@ -112,6 +112,8 @@ pub struct Bridge {
     ran: bool,
     /// What its program drove up to some stop. What it drives now joins when it changes.
     drove: Drove,
+    /// The outputs whose drive takes the armed I2C buses to their pads for good, one bit each.
+    i2c_inputs: u64,
 }
 
 impl Clone for Bridge {
@@ -153,6 +155,7 @@ impl Clone for Bridge {
             flash_free,
             ran,
             drove,
+            i2c_inputs,
         } = self;
         chip.copy_from(&source.chip);
         gpios.clone_from(&source.gpios);
@@ -173,6 +176,7 @@ impl Clone for Bridge {
         *flash_free = source.flash_free;
         *ran = source.ran;
         *drove = source.drove;
+        *i2c_inputs = source.i2c_inputs;
     }
 }
 
@@ -205,6 +209,7 @@ impl Bridge {
             flash_free: None,
             ran: false,
             drove: Drove::default(),
+            i2c_inputs: 0,
         };
         bridge.take_pads();
         bridge.load = bridge.drawn().index();
@@ -256,6 +261,9 @@ impl Bridge {
         self.image[output] = drive;
         self.pulled_down[output] = pulled_down;
         self.weaker[output] = weaker;
+        if matches!(drive, Drive::High | Drive::Low) && self.i2c_inputs >> output & 1 == 1 {
+            self.chip.soc.drop_i2c();
+        }
     }
 
     /// What its program drove up to now.
@@ -355,8 +363,10 @@ impl Bridge {
     }
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
-    /// as records, as [`Esp32::hold_i2c`] says.
-    pub fn hold_i2c(&mut self, buses: &[(usize, usize)], hold: mcu::I2cHold) {
+    /// as records, as [`Esp32::hold_i2c`] says, up to the first drive of an output of `inputs`
+    /// between two transfers.
+    pub fn hold_i2c(&mut self, buses: &[(usize, usize)], hold: mcu::I2cHold, inputs: &[usize]) {
+        self.i2c_inputs = inputs.iter().fold(0, |bits, &output| bits | 1 << output);
         let pads = |&(scl, sda): &(usize, usize)| (self.gpios[scl], self.gpios[sda]);
         self.chip.hold_i2c(buses.iter().map(pads).collect(), hold);
     }

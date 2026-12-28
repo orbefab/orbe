@@ -1,14 +1,10 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, headedSession, orbeJson, shot, startCards, test, waitState, type OrbeEnvelope } from "../../../e2e/support";
+import { collectLogs, expect, headedSession, orbeJson, ROUND_LUX, setLight, shot, startCards, test, waitState, type OrbeEnvelope } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
-const ROW = '[data-testid="world-light"]';
 const FIELD = '[data-testid="world-light-value"]';
-const MORE = '[data-testid="world-light-inc"]';
-/** The values the light's keys and buttons step through. */
-const ROUND_LUX = [0, 1, 2, 3, 5, 10, 20, 30, 50, 100, 200, 300, 500, 1000, 2000, 3000, 5000, 10_000, 20_000, 30_000, 50_000, 100_000];
 
 /** `10000 * (10 / light)` ohm, at most 1 Mohm. 0 lx is the dark rail. */
 function ldrOhm(light: number): number {
@@ -57,7 +53,7 @@ test.describe("light divider", () => {
   const orbe = (...args: string[]): OrbeEnvelope => orbeJson(process.env.ORBE ?? "", args, env);
 
   /** The `set`s sent since `from`, once the frame shows `light` and nothing more was sent for a
-   * while longer than the field waits after a key, and once the session's divider reads it. */
+   * while longer than a slider waits between two, and once the session's divider reads it. */
   async function landed(from: number, light: number) {
     await page.waitForFunction(
       ([field, light]) => document.querySelector(field)?.getAttribute("data-frame") === light,
@@ -71,12 +67,12 @@ test.describe("light divider", () => {
     return {
       sent: sets.slice(from),
       frame: await field.getAttribute("data-frame"),
-      field: await field.inputValue(),
+      field: await field.textContent(),
       divider: near(pinVoltage(orbe("get", "@ldr.a")), mid(light)),
     };
   }
 
-  const shown = (light: string) => ({ frame: light, field: light, divider: true });
+  const shown = (light: string) => ({ frame: light, field: `${light} lx`, divider: true });
 
   test.beforeAll(async ({ browser }) => {
     session = headedSession();
@@ -99,10 +95,10 @@ test.describe("light divider", () => {
     await context?.close();
   });
 
-  test("the page opens paused with the light at the scene's 300 lx in the Inputs card", async () => {
+  test("the page opens paused with the light at the scene's 300 lx in the list of inputs", async () => {
     expect(session.ok, JSON.stringify(session.error)).toBe(true);
     await page.goto(session.url ?? "");
-    await page.waitForSelector(ROW, { timeout: 30_000 });
+    await page.waitForSelector(FIELD, { timeout: 30_000 });
     await waitState(page, "paused");
     expect(await landed(0, 300)).toEqual({ sent: [], ...shown("300") });
     await shot(page, "world-opened");
@@ -119,89 +115,60 @@ test.describe("light divider", () => {
     expect({ ok: set.ok, paused, ...(await landed(from, 50)) }).toEqual({ ok: true, paused: "paused", sent: [], ...shown("50") });
   });
 
-  test("five quick ArrowUp presses in the field send one set, five round values up, to 1000 lx", async () => {
+  /** What a slider that goes from `from` to `to` may send: some of the values between, in order, the
+   * last one always. */
+  const onTheWay = (sent: readonly (number | string)[], from: number, to: number) => {
+    const at = sent.map((value) => ROUND_LUX.indexOf(Number(value)));
+    const way = Math.sign(ROUND_LUX.indexOf(to) - ROUND_LUX.indexOf(from));
+    return sent.at(-1) === to && at.every((each, k) => each >= 0 && (each - (at[k - 1] ?? ROUND_LUX.indexOf(from))) * way > 0);
+  };
+
+  test("five quick ArrowUp presses on the slider go five round values up, to 1000 lx", async () => {
     const from = sets.length;
-    await page.locator(FIELD).focus();
+    await page.getByRole("slider", { name: "Light" }).focus();
     for (let k = 0; k < 5; k += 1) await page.keyboard.press("ArrowUp");
-    expect(await landed(from, 1000)).toEqual({ sent: [1000], ...shown("1000") });
+    const { sent, ...after } = await landed(from, 1000);
+    expect(after).toEqual(shown("1000"));
+    expect(onTheWay(sent, 50, 1000), JSON.stringify(sent)).toBe(true);
   });
 
-  test("Home sends 0 lx once", async () => {
+  test("Home sends 0 lx once, and End the most", async () => {
     const from = sets.length;
     await page.keyboard.press("Home");
     expect(await landed(from, 0)).toEqual({ sent: [0], ...shown("0") });
-  });
-
-  test("End then four quick ArrowDown send one set, 10000 lx", async () => {
-    const from = sets.length;
     await page.keyboard.press("End");
-    for (let k = 0; k < 4; k += 1) await page.keyboard.press("ArrowDown");
-    expect(await landed(from, 10_000)).toEqual({ sent: [10_000], ...shown("10000") });
+    expect(await landed(from, 100_000)).toEqual({ sent: [0, 100_000], ...shown("100000") });
   });
 
-  test("the + button held walks round values up and sends one set, when it lets go, of the value it shows", async () => {
-    const box = await page.locator(MORE).boundingBox();
-    if (box === null) throw new Error("the light's + button has no box");
+  test("a hand on the slider changes the light as it goes, and the light stays where it lets go", async () => {
+    await setLight(page, 10);
+    await landed(sets.length, 10);
+    const thumb = await page.getByRole("slider", { name: "Light" }).evaluate((input) => {
+      const { x, y, width, height } = (input.closest("[data-index]") ?? input).getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    });
     const from = sets.length;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.move(thumb.x, thumb.y);
     await page.mouse.down();
-    await page.waitForTimeout(900);
+    for (let k = 1; k <= 10; k += 1) {
+      await page.mouse.move(thumb.x + 12 * k, thumb.y);
+      await page.waitForTimeout(60);
+    }
     const whileHeld = sets.length - from;
     await page.mouse.up();
-    await expect.poll(() => sets.length).toBeGreaterThan(from);
-    const sent = sets.slice(from);
-    const value = typeof sent[0] === "number" ? sent[0] : Number.NaN;
-    const after = await landed(from, value);
-    expect({ whileHeld, high: ROUND_LUX.includes(value) && value > 10_000, ...after }).toEqual({ whileHeld: 0, high: true, sent: [value], ...shown(String(value)) });
+    const last = Number(sets.at(-1));
+    const { sent, ...after } = await landed(from, last);
+    expect(whileHeld).toBeGreaterThan(2);
+    expect(after).toEqual(shown(String(last)));
+    expect(onTheWay(sent, 10, last), JSON.stringify(sent)).toBe(true);
+    await shot(page, "world-dragged");
   });
 
-  test("typed text applies once on Enter, Tab and a click away, Escape drops it, and an empty or unchanged field sends nothing", async () => {
-    const field = page.locator(FIELD);
-    const tabbed = sets.length;
-    await field.click();
-    await field.fill("30");
-    await field.press("Tab");
-    expect(await landed(tabbed, 30)).toEqual({ sent: ["30"], ...shown("30") });
-    await shot(page, "world-tab-30");
-
-    const left = sets.length;
-    await field.click();
-    await field.fill("50");
-    await page.locator('[data-testid="clock"]').click();
-    expect(await landed(left, 50)).toEqual({ sent: ["50"], ...shown("50") });
-
-    const entered = sets.length;
-    await field.click();
-    await field.fill("70");
-    await field.press("Enter");
-    await field.press("Tab");
-    expect(await landed(entered, 70)).toEqual({ sent: ["70"], ...shown("70") });
-
-    const dropped = sets.length;
-    await field.click();
-    await field.fill("20");
-    await field.press("Escape");
-    await field.press("Tab");
-    await page.waitForTimeout(800);
-    expect({ sent: sets.slice(dropped), field: await field.inputValue() }).toEqual({ sent: [], field: "70" });
-
-    // Enter on a field left empty, or showing the frame's value again, sends nothing, as Tab does.
-    const kept = sets.length;
-    const error = page.locator('[data-testid="world-light-error"]');
-    await field.click();
-    await field.fill("");
-    await field.press("Enter");
-    await page.waitForTimeout(800);
-    const empty = { field: await field.inputValue(), error: await error.count() };
-    await field.fill("30");
-    await field.fill("70");
-    await field.press("Enter");
-    await page.waitForTimeout(800);
-    expect({ sent: sets.slice(kept), empty, same: { field: await field.inputValue(), error: await error.count() } }).toEqual({
-      sent: [],
-      empty: { field: "70", error: 0 },
-      same: { field: "70", error: 0 },
-    });
+  test("Reset puts the light back to the scene's 300 lx, and goes", async () => {
+    const from = sets.length;
+    await page.getByTestId("input-reset").click();
+    expect(await landed(from, 300)).toEqual({ sent: [300], ...shown("300") });
+    await expect(page.getByTestId("input-reset")).toHaveCount(0);
   });
 
   test("the page refused no set", async () => {

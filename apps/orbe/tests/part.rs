@@ -217,29 +217,49 @@ fn a_chip_prints_its_summary_categories_and_datasheet_url() {
     }));
 }
 
+/// One line for each category, its name and its ids, then the Blocks. The whole list stays under
+/// the 8,000 characters a command prints, so none of it goes to a file.
 #[test]
 fn search_with_no_words_lists_the_parts_a_scene_can_place() {
     let (code, stdout, stderr) = orbe(&["search"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(stdout.contains("\nldr-5mm  "), "{stdout}");
-    assert!(stdout.contains("\nresistor-axial  "), "{stdout}");
-    assert!(stdout.contains("atmega328p-dip28"), "{stdout}");
-    assert!(stdout.contains("led-5mm"), "{stdout}");
-    assert!(!stdout.contains("atmega328p-tqfp32"), "{stdout}");
-    assert!(!stdout.contains("led-0603"), "{stdout}");
-    // A heading stands over several parts, or over one whose name does not say it.
-    assert!(stdout.contains("\n\nled\nled-3mm  "), "{stdout}");
-    assert!(
-        stdout.contains("\n\nbutton\ntactile-switch-6mm  "),
-        "{stdout}"
-    );
-    assert!(stdout.contains("\n\ndht22  DHT22"), "{stdout}");
-    let blocks = stdout
-        .rfind("\nblocks\n")
+    assert!(stdout.chars().count() < 8_000, "{stdout}");
+    let list = stdout
+        .strip_suffix("hint: `orbe search <word>` shows titles\n")
         .unwrap_or_else(|| panic!("{stdout}"));
-    assert!(stdout[..blocks].contains("resistor-axial"), "{stdout}");
-    assert!(stdout[blocks..].contains("nano-button-led"), "{stdout}");
-    assert!(!stdout[blocks..].contains("resistor-axial"), "{stdout}");
+    let listed: Vec<(&str, Vec<&str>)> = list
+        .lines()
+        .map(|line| {
+            let (name, ids) = line.split_once("  ").unwrap_or_else(|| panic!("{line}"));
+            (name, ids.split(' ').collect())
+        })
+        .collect();
+    let (last, parts) = listed.split_last().unwrap();
+    assert_eq!(last.0, "blocks");
+    assert_eq!(last.1, common::block_ids());
+
+    // Every part the registry offers is there once, under its first category.
+    let index: Value =
+        serde_json::from_slice(&fs::read(registry_env::dir().join("index.json")).unwrap()).unwrap();
+    let mut offered: Vec<(&str, &str)> = index["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["type"] == "part" && row["listed"] != false)
+        .map(|row| {
+            let category = row["categories"][0].as_str().unwrap_or("other");
+            (category, row["name"].as_str().unwrap())
+        })
+        .collect();
+    offered.sort();
+    offered.dedup();
+    let named: Vec<(&str, &str)> = parts
+        .iter()
+        .flat_map(|(category, ids)| ids.iter().map(|id| (*category, *id)))
+        .collect();
+    assert_eq!(named, offered);
+    assert!(named.iter().any(|(_, id)| *id == "led-5mm"), "{stdout}");
+    assert!(named.iter().all(|(_, id)| *id != "led-0603"), "{stdout}");
 
     let (code, stdout, stderr) = orbe(&["search", "--json"]);
     assert_eq!(code, 0, "{stderr}");

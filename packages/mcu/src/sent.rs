@@ -141,3 +141,38 @@ pub struct SpiPins {
     /// D0 to D3.
     pub data: [Option<usize>; 4],
 }
+
+/// The watches the host adds after the chip's own for one I2C bus it armed, by their index.
+#[derive(Clone, Debug, Default)]
+pub struct I2cWatches {
+    /// High while something feeds the regulator that feeds the bus's pull-ups, when one does.
+    pub fed: Option<usize>,
+    pub targets: Vec<I2cTargetWatches>,
+}
+
+/// The watches of one target on an armed bus.
+#[derive(Clone, Debug)]
+pub struct I2cTargetWatches {
+    /// Its address, and the watch of the pin that adds 1 to it while high.
+    pub address: u8,
+    pub address_high: Option<usize>,
+    /// Its supplies, all high while it is on.
+    pub power: Vec<usize>,
+}
+
+impl I2cWatches {
+    /// The addresses nothing answers any more as the watches' levels go from `before` to `now`.
+    pub fn lost(&self, before: &[bool], now: &[bool]) -> Vec<u8> {
+        let answered = |address| self.targets.iter().any(|t| t.answers(now) == Some(address));
+        let had = self.targets.iter().filter_map(|t| t.answers(before));
+        had.filter(|&address| !answered(address)).collect()
+    }
+}
+
+impl I2cTargetWatches {
+    /// The address it answers on `levels`, while it is on.
+    fn answers(&self, levels: &[bool]) -> Option<u8> {
+        let on = self.power.iter().all(|&watch| levels[watch]);
+        on.then(|| self.address + u8::from(self.address_high.is_some_and(|watch| levels[watch])))
+    }
+}

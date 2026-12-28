@@ -514,6 +514,14 @@ impl Soc {
         self.watch(self.latest);
     }
 
+    /// Has every I2C bus move its pads from now on, unless one is in a transfer.
+    pub(crate) fn drop_i2c(&mut self) {
+        if self.buses.armed.is_some() && !self.buses.in_transfer() {
+            self.buses.armed = None;
+            self.watch(self.latest);
+        }
+    }
+
     /// Sets the level of `pad`'s net from `at` on, or from the last tick a part of the chip saw.
     pub(crate) fn input(&mut self, at: Tick, pad: u8, level: bool) {
         self.latest = self.latest.max(at);

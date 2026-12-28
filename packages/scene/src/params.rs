@@ -31,18 +31,20 @@ pub(crate) struct Arg {
 
 pub(crate) type Converted = Result<Vec<(String, Value)>, (Code, String, String)>;
 
-fn fail(message: impl Into<String>, hint: impl Into<String>) -> (Code, String, String) {
+pub(crate) fn fail(message: impl Into<String>, hint: impl Into<String>) -> (Code, String, String) {
     (Code::Param, message.into(), hint.into())
 }
 
 /// The pointers a param's value sets in the model, and what goes at each. A blob param's bytes
 /// go into `blobs`, under their SHA-256. A file param reads only inside `home`, the folder
-/// `Project::home` gives for the file that wrote it.
+/// `Project::home` gives for the file that wrote it. `card` is the model's `blocks`, for a folder
+/// that goes on a card.
 pub(crate) fn convert(
     files: &Files,
     decl: &ParamDecl,
     arg: &Arg,
     home: &Path,
+    card: Option<u32>,
     blobs: &mut Blobs,
 ) -> Converted {
     let node = &arg.node;
@@ -102,6 +104,21 @@ pub(crate) fn convert(
                 }
             }
         }
+        ParamKind::File(FileAs::Fat32) => {
+            let items = if node.is_null() {
+                Vec::new()
+            } else {
+                let Some(rel) = node.str() else {
+                    return Err(fail(
+                        format!("a folder param takes a path, found {}", node.what()),
+                        "write the path of a folder, relative to the file that sets it",
+                    ));
+                };
+                crate::card::items(files, home, &arg.dir, rel)?
+            };
+            let image = crate::card::image(card, node.str().unwrap_or_default(), &items)?;
+            Ok(vec![(pointer, blob(blobs, image))])
+        }
         ParamKind::File(file_as) => {
             let Some(rel) = node.str() else {
                 return Err(fail(
@@ -119,14 +136,7 @@ pub(crate) fn convert(
                 },
             };
             match bytes {
-                Some(bytes) if *file_as == FileAs::Blob => {
-                    let length = bytes.len();
-                    let sha256 = blobs.add(bytes.into());
-                    Ok(vec![(
-                        pointer,
-                        json!({ "sha256": sha256.to_string(), "bytes": length }),
-                    )])
-                }
+                Some(bytes) if *file_as == FileAs::Blob => Ok(vec![(pointer, blob(blobs, bytes))]),
                 // A control character but a tab or a line end is no text a part reads, and
                 // JSON writes each as six bytes, so the netlist stays at most twice the file.
                 Some(bytes) => match String::from_utf8(bytes) {
@@ -151,6 +161,12 @@ pub(crate) fn convert(
         }
         ParamKind::Through => Ok(Vec::new()),
     }
+}
+
+/// `bytes` kept in `blobs`, as the model names them.
+fn blob(blobs: &mut Blobs, bytes: Vec<u8>) -> Value {
+    let length = bytes.len();
+    json!({ "sha256": blobs.add(bytes.into()).to_string(), "bytes": length })
 }
 
 /// Whether a text file param refuses `byte`, an ASCII control character but a tab, a line

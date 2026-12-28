@@ -12,7 +12,7 @@ use orbe_engine::name::Ref;
 use serde_json::Value;
 
 use super::fit;
-use super::footprint::{Aabb, BoxCache, Mat4};
+use super::footprint::{Aabb, BoxCache, Mat4, three};
 use super::frame::Frame;
 use super::plug::{Hole, Join};
 use super::view::{Placement, placement};
@@ -23,12 +23,13 @@ use crate::name::and_list;
 use crate::source::{FileId, Span};
 use crate::syntax::{self, Node};
 
-const RULES: [fn(&Scope, &mut Findings); 8] = [
+const RULES: [fn(&Scope, &mut Findings); 9] = [
     |s, out| s.circuit.part_files(out),
     unplaced,
     covered_hole,
     idle_wire,
     overlap,
+    through_board,
     mesh_fit,
     moving_wire,
     unconnected,
@@ -554,6 +555,9 @@ const HOLE_HEADROOM_MM: f64 = 11.5;
 /// Two bodies overlap when they intersect by more than this on all three axes, so parts sitting
 /// flush against each other (or on a board's silkscreen) do not warn.
 const OVERLAP_TOL_MM: f64 = 0.5;
+/// How far a jumper's housing slides over a lead's tip (`INSERT_MM` in
+/// `packages/session/src/built/wire.rs`).
+const INSERT_MM: f64 = 2.5;
 
 /// A breadboard hole a jumper or lead could not enter on a real bench: one used by a scene wire
 /// end or a seated part's lead that another part's body covers, or one a leg fills while a scene
@@ -865,6 +869,235 @@ fn overlap(s: &Scope, out: &mut Findings) {
             );
         }
     }
+}
+
+/// What is drawn through a breadboard, which nothing on a bench can do: the body of a part seated
+/// on it, a pair [`overlap`] leaves out, and a jumper whose plug points down into it. Leads and
+/// wire ends in its holes belong there. A plug that comes from the side is left out, as a person
+/// slides that part away a little.
+fn through_board(s: &Scope, out: &mut Findings) {
+    let mut trees = BTreeMap::new();
+    let mut boxes = BoxCache::default();
+    let mut leads = BTreeMap::new();
+    for board in s.placed.iter().filter(|p| p.part.holes.is_some()) {
+        let to_board = Mat4::inverse_placement(board.placement);
+        // Every placed part and each part inside it, with its frame in the board's.
+        let mut frames: BTreeMap<usize, (&Placed, Mat4)> = BTreeMap::new();
+        for top in &s.placed {
+            let world = to_board.mul(&Mat4::from_placement(top.placement));
+            let under = s.circuit.instance_frames(top.id, &world, &mut trees);
+            if s.circuit.seated.contains_key(&top.id) && top.board == Some(board.id) {
+                body_through(s, board, top, &under, &mut boxes, out);
+            }
+            frames.extend(under.into_iter().map(|(inst, frame)| (inst, (top, frame))));
+        }
+        wires_through(s, board, &frames, &mut leads, out);
+    }
+}
+
+/// Of `top`, seated on `board`, and the parts inside it, the one whose body reaches deepest into
+/// the board.
+fn body_through(
+    s: &Scope,
+    board: &Placed,
+    top: &Placed,
+    under: &[(usize, Mat4)],
+    cache: &mut BoxCache,
+    out: &mut Findings,
+) {
+    let mut deepest: Option<(f64, usize)> = None;
+    for (inst, frame) in under {
+        let Some(part) = s.circuit.part(*inst) else {
+            continue;
+        };
+        for body in s.circuit.part_body_boxes(part, cache) {
+            let placed = body.transform(frame);
+            let deep = (board.local_boxes.iter())
+                .filter(|solid| placed.overlap(solid).iter().all(|&mm| mm > OVERLAP_TOL_MM))
+                .map(|solid| solid.max[2] - placed.min[2])
+                .fold(0.0, f64::max);
+            if deep <= deepest.map_or(0.0, |(most, _)| most) {
+                continue;
+            }
+            // A model that names no node for its legs has them in a box that holds their tips.
+            let legs = s.circuit.anchors_of(part).iter().any(|anchor| {
+                let tip = three(&anchor["at"]).filter(|_| anchor["kind"] == "leg");
+                tip.is_some_and(|tip| {
+                    (0..3).all(|k| {
+                        tip[k] > body.min[k] - OVERLAP_TOL_MM
+                            && tip[k] < body.max[k] + OVERLAP_TOL_MM
+                    })
+                })
+            });
+            if !legs {
+                deepest = Some((deep, *inst));
+            }
+        }
+    }
+    let Some((deep, inst)) = deepest else {
+        return;
+    };
+    let up = (deep * 10.0).ceil() / 10.0;
+    let at = &s.circuit.insts[inst];
+    let owner = s.circuit.parents()[inst];
+    let inner = (s.circuit.part(owner))
+        .and_then(|part| (part.comp.parts.iter()).find(|i| Some(&i.name) == at.path.last()));
+    let hint = match inner {
+        Some(inner) => format!(
+            "raise `{}` by at least {up:.1} mm in the \"layout\" of `{}`",
+            inner.name,
+            s.circuit.insts[owner].dotted()
+        ),
+        None => {
+            format!("raise the body in its model by at least {up:.1} mm over the tips of its legs")
+        }
+    };
+    out.push(
+        Code::Lint(Lint::Overlap),
+        inner.map_or(top.instance.name_span, |inner| inner.name_span),
+        format!(
+            "`{}` goes through the breadboard `{}`",
+            at.dotted(),
+            board.instance.name
+        ),
+        hint,
+    );
+}
+
+/// The jumpers of the scene, and of each part, whose plug points down into `board`, in one
+/// warning for each file's wires. The viewer draws a wire between the two nearest leads of its
+/// ends.
+fn wires_through(
+    s: &Scope,
+    board: &Placed,
+    frames: &BTreeMap<usize, (&Placed, Mat4)>,
+    leads: &mut BTreeMap<FileId, Leads>,
+    out: &mut Findings,
+) {
+    let scene = (ROOT, &s.circuit.project.scene.comp.wires);
+    let inner = frames
+        .keys()
+        .filter_map(|&inst| Some((inst, &s.circuit.part(inst)?.comp.wires)));
+    for (owner, wires) in std::iter::once(scene).chain(inner) {
+        let mut through: Vec<(&Wire, &str)> = Vec::new();
+        for wire in wires.iter().filter(|wire| wire.kind == "jumper") {
+            let [from, to] = (wire.ends.each_ref()).map(|end| plugs(s, owner, end, frames, leads));
+            let far = |a: &Plug, b: &Plug| -> f64 {
+                let apart = [0, 1, 2].map(|k| a.at[k] - b.at[k]);
+                apart.iter().map(|mm| mm * mm).sum()
+            };
+            let pairs = from.iter().flat_map(|a| to.iter().map(move |b| [a, b]));
+            let Some(ends) = pairs.min_by(|a, b| far(a[0], a[1]).total_cmp(&far(b[0], b[1])))
+            else {
+                continue;
+            };
+            let sunk = ends.into_iter().find(|plug| {
+                // `covered_hole` and `unplaced` speak of a scene wire on a leg in a hole.
+                let told = owner == ROOT
+                    && (s.circuit.seated.contains_key(&plug.top.id)
+                        || s.hovering.contains_key(&plug.top.instance.name));
+                !told && plug.sinks_into(&board.local_boxes)
+            });
+            if let Some(plug) = sunk {
+                through.push((wire, &plug.top.instance.name));
+            }
+        }
+        let Some(&(first, top)) = through.first() else {
+            continue;
+        };
+        let lead = s.circuit.wire_lead(owner, &first.ends);
+        let name = &board.instance.name;
+        let message = match through.len() {
+            1 => format!("{lead} goes through the breadboard `{name}`"),
+            n => format!("{n} wires go through the breadboard `{name}`, such as {lead}"),
+        };
+        let [a, b] = &first.ends;
+        let hint = if owner == ROOT {
+            format!("seat `{top}` with \"on\", or place it clear of `{name}`")
+        } else {
+            format!(
+                "a wire inside a part is a trace on its circuit board, so give {} its kind, as [\"{}\", \"{}\", {{ \"kind\": \"trace\" }}]",
+                if through.len() == 1 { "it" } else { "each" },
+                a.text,
+                b.text
+            )
+        };
+        out.push(Code::Lint(Lint::Overlap), first.span, message, hint);
+    }
+}
+
+/// A lead a jumper's plug slides over, in a breadboard's frame.
+struct Plug<'a> {
+    top: &'a Placed<'a>,
+    /// The lead's tip.
+    at: [f64; 3],
+    /// Out of the part along the lead, a unit vector.
+    axis: [f64; 3],
+}
+
+impl Plug<'_> {
+    /// Whether the plug points down and its middle line runs through one of `solids`.
+    fn sinks_into(&self, solids: &[Aabb]) -> bool {
+        const STEPS: u32 = 28;
+        let on = |step: u32| {
+            let along = f64::from(step) / f64::from(STEPS) * (INSERT_MM + HOLE_HEADROOM_MM);
+            [0, 1, 2].map(|k| self.at[k] + self.axis[k] * (along - INSERT_MM))
+        };
+        self.axis[2] < -0.7
+            && (0..=STEPS).map(on).any(|p| {
+                solids.iter().any(|solid| {
+                    (0..3).all(|k| {
+                        p[k] > solid.min[k] + OVERLAP_TOL_MM && p[k] < solid.max[k] - OVERLAP_TOL_MM
+                    })
+                })
+            })
+    }
+}
+
+/// Each pin of a part with its leads, by tip and by the way out along the lead.
+type Leads = BTreeMap<String, Vec<[[f64; 3]; 2]>>;
+
+fn leads_of(circuit: &Circuit, part: &Part) -> Leads {
+    let anchors = circuit.anchors_of(part);
+    let tree = circuit.part_tree(part);
+    let on = |numbers: &Value| {
+        let numbers = numbers.as_array().into_iter().flatten();
+        let anchors = numbers.filter_map(|lead| anchors.iter().find(|a| a["lead"] == *lead));
+        (anchors.filter_map(|a| Some([three(&a["at"])?, three(&a["axis"])?]))).collect()
+    };
+    (tree["pins"].as_object().into_iter().flatten())
+        .map(|(pin, numbers)| (pin.clone(), on(numbers)))
+        .collect()
+}
+
+/// Each lead the wire end `end`, written in `owner`'s file, reaches.
+fn plugs<'a>(
+    s: &Scope,
+    owner: usize,
+    end: &crate::model::Ref,
+    frames: &BTreeMap<usize, (&'a Placed<'a>, Mat4)>,
+    leads: &mut BTreeMap<FileId, Leads>,
+) -> Vec<Plug<'a>> {
+    let key = s.circuit.lookup(owner, end).ok().flatten();
+    let mut out = Vec::new();
+    for key in key.into_iter().flat_map(|key| s.circuit.part_pins(key)) {
+        let pin = &s.circuit.pins[key];
+        let (Some(part), Some((top, frame))) = (s.circuit.part(pin.inst), frames.get(&pin.inst))
+        else {
+            continue;
+        };
+        let leads = (leads.entry(part.file)).or_insert_with(|| leads_of(s.circuit, part));
+        let zero = frame.apply([0.0; 3]);
+        for &[at, axis] in leads.get(&pin.name).into_iter().flatten() {
+            let turned = frame.apply(axis);
+            out.push(Plug {
+                top,
+                at: frame.apply(at),
+                axis: [0, 1, 2].map(|k| turned[k] - zero[k]),
+            });
+        }
+    }
+    out
 }
 
 fn keepouts_under(

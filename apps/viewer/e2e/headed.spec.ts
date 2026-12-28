@@ -10,6 +10,7 @@ import {
   headedSession,
   ledGlow,
   moved,
+  openInputs,
   orbeJson,
   pointOn,
   REPO,
@@ -245,7 +246,11 @@ test.describe("live session", () => {
     await waitState(page, "paused");
     await page.waitForTimeout(800);
     expect(await textOf(page, "time")).toBe("t = 0.000000 s");
-    expect(await page.locator('[data-testid="world-light"]').count()).toBe(0);
+    // Its button is all there is to change.
+    await openInputs(page);
+    await expect(page.getByTestId("input")).toHaveText(["ButtonHold to press"]);
+    await page.getByTestId("chip-inputs").click();
+    await expect(page.getByTestId("input")).toHaveCount(0);
     await shot(page, "headed-opened");
   });
 
@@ -302,13 +307,14 @@ test.describe("live session", () => {
     await shot(page, "headed-released");
   });
 
-  test("`orbe open` drops a button held on the board or in the bar, and the lift sends nothing", async () => {
+  test("`orbe open` drops a button held on the board or in the list, and the lift sends nothing", async () => {
     const name = (orbe("get", "@led1") as OrbeEnvelope & { session?: string }).session ?? "";
-    const bar = await page.getByTestId("hold-to-press").boundingBox();
-    if (bar === null) throw new Error("no Hold to press");
+    await openInputs(page);
+    const line = await page.getByTestId("hold-to-press").boundingBox();
+    if (line === null) throw new Error("no button in the list");
     const board = await pointOn(page, "@btn1", "stem");
-    const hold = { x: bar.x + bar.width / 2, y: bar.y + bar.height / 2 };
-    // The last scene has no button, so the bar's goes from under the hand.
+    const hold = { x: line.x + line.width / 2, y: line.y + line.height / 2 };
+    // The last scene has no button, so the list goes from under the hand.
     for (const [at, next] of [[board, SCENE], [hold, SCENE], [hold, "blocks/nano-led-fade/scene.jsonc"]] as const) {
       const from = sent.length;
       const before = await drawn(page);
@@ -325,6 +331,7 @@ test.describe("live session", () => {
     await expect(page.getByTestId("hold-to-press")).toHaveCount(0);
     expect(orbe("open", SCENE, "--session", name).ok).toBe(true);
     await expect(page.getByTestId("hold-to-press")).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId("chip-inputs").click();
   });
 
   test("`orbe open` of the same scene with a model the page has not loaded keeps the camera too", async () => {
@@ -515,7 +522,7 @@ test.describe("live session", () => {
     await shot(page, "headed-render-compare-dial");
   });
 
-  test("on a phone, a page opened after a warning shows it under Play, marks the part and counts it, and a press while paused says to press Play", async ({ browser }) => {
+  test("on a phone, a page opened after a warning lists it at the top, marks the part and keeps a small count once closed, and a press while paused says to press Play", async ({ browser }) => {
     const text = readFileSync(join(REPO, SCENE), "utf8")
       .replace('"led1": {', '"r9": { "type": "resistor-axial", "resistance": "47" }, "led9": { "type": "led-5mm" }, "led1": {')
       .replace('"wires": [', '"wires": [["r9.a", "nano.5V"], ["r9.b", "led9.anode"], ["led9.cathode", "nano.GND"],');
@@ -534,10 +541,9 @@ test.describe("live session", () => {
       await late.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@led9") !== undefined, null, { timeout: 30_000 });
       await expect(late.getByTestId("state")).toHaveText("paused", { timeout: 30_000 });
       await expect(late.getByTestId("project")).toHaveText("headed-burning");
-      await expect(late.getByTestId("newest-warning")).toContainText("led9.");
-      await expect(late.getByTestId("newest-warning")).toBeInViewport({ ratio: 1 });
-      await expect(late.locator('[data-testid="chip-warnings"] [data-testid="badge"]')).toHaveText("2");
-      await expect(late.getByTestId("chip-warnings")).toBeInViewport({ ratio: 1 });
+      await expect(late.getByTestId("warning")).toHaveText([/led9 averages 5\d.* mA, over its 30 mA rating1 more$/]);
+      await expect(late.getByTestId("warnings")).toBeInViewport({ ratio: 1 });
+      await expect(late.getByTestId("more")).toBeInViewport({ ratio: 1 });
       // The mark stands around the LED it names, wherever the camera draws it.
       const mark = late.getByTestId("warned-part");
       await expect(mark).toBeVisible();
@@ -550,17 +556,22 @@ test.describe("live session", () => {
       });
       const box = await mark.boundingBox();
       expect(box !== null && middle.x > box.x && middle.x < box.x + box.width && middle.y > box.y && middle.y < box.y + box.height, JSON.stringify({ middle, box })).toBe(true);
-      // The sketch prints nothing and the scene sets nothing.
+      // The sketch prints nothing.
       await expect(late.locator("[data-card]")).toHaveCount(0);
-      await expect(late.getByTestId("chip-inputs")).toHaveCount(0);
       await expect(late.getByTestId("paused-press")).toHaveCount(0);
+      await openInputs(late);
       await late.getByTestId("hold-to-press").click();
       await expect(late.getByTestId("paused-press")).toHaveText("Paused. Press Play first.");
       await shot(late, "headed-late-warning");
       await late.getByTestId("play").click();
       await expect(late.getByTestId("paused-press")).toHaveCount(0);
-      await late.getByTestId("newest-warning").click();
-      await expect(late.getByTestId("warnings")).toContainText("led9.");
+      await late.getByTestId("chip-inputs").click();
+      await late.getByRole("button", { name: "Close Warnings" }).click();
+      await expect(late.getByTestId("warnings")).toHaveCount(0);
+      await expect(late.getByTestId("warnings-mark")).toHaveText("!1");
+      await late.getByTestId("warnings-mark").click();
+      await late.getByTestId("warning").first().click();
+      await expect(late.getByTestId("warning").first()).toHaveText(/led9\.i averages .* time constant.*led9\.p averages .* W rating/);
       expect(orbe("pause").ok).toBe(true);
     } finally {
       await context.close();

@@ -147,6 +147,6 @@ for id in "${ids[@]}"; do
     missing+=("$id")
 done
 if ((${#missing[@]})); then
-  echo "scripts/release-checks.sh: no speed floor for $(printf '%s, ' "${missing[@]}" | sed 's/, $//') in scripts/block-speed-floors. Run the block timing workflow on main on two days with gh workflow run block-timing.yml -R orbefab/orbe --ref main, add each floor as that file's header says, and merge it before the tag." >&2
+  echo "scripts/release-checks.sh: no speed floor for $(printf '%s, ' "${missing[@]}" | sed 's/, $//') in scripts/block-speed-floors. Run the block timing workflow three times on the release's branch with gh workflow run block-timing.yml -R orbefab/orbe --ref <branch>, add each floor as that file's header says, and merge it before the tag." >&2
   exit 1
 fi

@@ -39,7 +39,7 @@ These cost much and nobody sees them. Leave out rounded edges, pointed pins, rid
 ## Check it
 
 1. `scripts/model.sh <id>` builds the model and checks it, its size limit and names that touch included. Rebuild only the parts you changed, and commit what it writes, since CI never builds a model. [A part's 3D model](../../../docs/registry.md#a-parts-3d-model) lists the checks.
-2. `scripts/part-pictures.sh <id>` puts main's model and the new one in one picture, main's on top. It shows no underside. Read the picture next to the photo and write down what the photo shows and yours doesn't. Then draw it or say why not. Each name sits at its own pin, pin 1 is at the right corner, and the names can be read close up.
+2. `scripts/part-pictures.sh <id>` puts main's model and the new one in one picture, main's on top, each with its underside last. Read the picture next to the photo and write down what the photo shows and yours doesn't. Then draw it or say why not. Each name sits at its own pin, pin 1 is at the right corner, and the names can be read close up.
 3. A change of looks moves no pin. `git diff` shows no change in `<id>.anchors.json`, and `orbe check` says the same as before on every Block that places the part.
 4. After a change in `packages/cad`, commit and run `scripts/check-assets.sh`, since it can move every part.
 5. The version goes up once, when the drawing is finished. [write-part](../write-part/SKILL.md) says how.

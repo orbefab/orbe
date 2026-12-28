@@ -1804,6 +1804,88 @@ fn overlapping_placed_parts_warn_until_moved_apart() {
     assert!(!run.stdout.contains("warning["), "{}", run.stdout);
 }
 
+/// What runs through a breadboard warns, and the scene still checks: a part's inner wire with no
+/// kind, which is drawn as a jumper that hangs from the header's leg under the board, a part
+/// inside a seated one that lies on its back in the board, and a jumper on a pot held over the board. The
+/// `parts` skill's own example, whose wires are traces, is quiet.
+#[test]
+fn what_goes_through_a_breadboard_warns() {
+    let skill = fs::read_to_string(common::repo().join("apps/orbe/skills/parts.md")).unwrap();
+    let (_, part) = skill.split_once("```jsonc probe/part.jsonc\n").unwrap();
+    let (traced, _) = part.split_once("```").unwrap();
+    let dir = project(
+        r#"{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "probe": { "type": "./probe" },
+    "pot": { "type": "potentiometer-wh148", "resistance": "10k" }
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "probe": { "on": { "VCC": "bb.c10" } },
+    "pot": { "at": [20, 60, 14] }
+  },
+  "ground": "probe.GND",
+  "wires": [["bb.a10", "pot.a"], ["bb.a12", "pot.b"]]
+}
+"#,
+    );
+    fs::create_dir(dir.path().join("probe")).unwrap();
+    let part = dir.path().join("probe/part.jsonc");
+    let scene = dir.path().join("scene.jsonc");
+    let through = || -> Vec<String> {
+        let run = orbe(dir.path(), &["check", "scene.jsonc"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let lines: Vec<&str> = run.stdout.lines().collect();
+        (lines.windows(2))
+            .filter(|two| two[0].contains("warning[scene.overlap]"))
+            .map(|two| two.join("\n"))
+            .collect()
+    };
+
+    fs::write(&part, traced).unwrap();
+    assert!(through().is_empty(), "{:?}", through());
+
+    let loose = traced.replace(r#", { "kind": "trace" }"#, "");
+    assert_ne!(loose, traced);
+    fs::write(&part, &loose).unwrap();
+    let line = line_of(&loose, r#"["hdr.1", "sense.b"]"#);
+    let said = through();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with(&format!("probe/part.jsonc:{line}:"))
+            && said[0].ends_with(
+                "warning[scene.overlap]: 3 wires go through the breadboard `bb`, such as the wire from `probe.hdr.1` to `probe.sense.b`\n  hint: a wire inside a part is a trace on its circuit board, so give each its kind, as [\"hdr.1\", \"sense.b\", { \"kind\": \"trace\" }]"
+            ),
+        "{said:?}"
+    );
+
+    let sunk = traced.replace("[0, 6, 6]", r#"[0, 6, 0], "rotate": [180, 0, 0]"#);
+    assert_ne!(sunk, traced);
+    fs::write(&part, &sunk).unwrap();
+    let said = through();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains(
+            "]: `probe.sense` goes through the breadboard `bb`\n  hint: raise `sense` by at least "
+        ) && said[0].ends_with(" mm in the \"layout\" of `probe`"),
+        "{said:?}"
+    );
+
+    fs::write(&part, traced).unwrap();
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(&scene, text.replace("[20, 60, 14]", "[20, 0, 14]")).unwrap();
+    let said = through();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].ends_with(
+            "]: 2 wires go through the breadboard `bb`, such as the wire from `bb.a10` to `pot.a`\n  hint: seat `pot` with \"on\", or place it clear of `bb`"
+        ),
+        "{said:?}"
+    );
+}
+
 /// Tight valid placements stay clean: an LED next to its resistor, adjacent-row resistors, an IC
 /// straddling the channel, a module seated on headers, a rotated breadboard, and the good
 /// breadboard fixture.

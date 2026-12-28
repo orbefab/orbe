@@ -136,7 +136,7 @@ const MODULE_LIGHTS: [&str; 6] = [
     "uno-board: x.led_l x.led_on",
 ];
 
-const SHOWN: [&str; 42] = [
+const SHOWN: [&str; 46] = [
     "buzzer-12mm: x",
     "dc-motor-rf300fa: x",
     "display-7seg-ca: x.seg_a x.seg_b x.seg_c x.seg_d x.seg_dp x.seg_e x.seg_f x.seg_g",
@@ -164,6 +164,10 @@ const SHOWN: [&str; 42] = [
     "max7219-8x8: x",
     "max7219-matrix-4in1: x.m0 x.m1 x.m2 x.m3",
     "max7219-matrix-8x8: x",
+    "microsd-card: x",
+    "microsd-module-3v3: x.card",
+    "microsd-module-5v: x.card",
+    "microsd-module-5v-shared-bus: x.card",
     "neopixel-ring-16: x.px1 x.px10 x.px11 x.px12 x.px13 x.px14 x.px15 x.px16 x.px2 x.px3 x.px4 x.px5 x.px6 x.px7 x.px8 x.px9",
     "neopixel-stick-8: x.px1 x.px2 x.px3 x.px4 x.px5 x.px6 x.px7 x.px8",
     "oled-sh1106-128x64: x",

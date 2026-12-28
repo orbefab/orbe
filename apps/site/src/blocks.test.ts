@@ -75,6 +75,8 @@ describe("the search over every Block", () => {
   it.each([
     ["thermometer", "nano-tmp36"],
     ["temperature sensor", "nano-tmp36"],
+    ["sd card", "nano-sd-logger"],
+    ["data logger", "nano-sd-logger"],
     ["oled", "nano-oled"],
     ["lcd", "nano-lcd1602-i2c"],
     ["led", "nano-led-fade"],

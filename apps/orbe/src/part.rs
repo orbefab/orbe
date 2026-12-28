@@ -324,46 +324,32 @@ pub fn block_text(card: &BlockCard) -> String {
     lines.join("\n")
 }
 
-/// Parts grouped by their first category, then the Blocks. Every part is listed: a part that
-/// only a board uses is still a part a scene can name.
+/// The ids of the parts by their first category, then those of the Blocks.
 pub fn catalog_groups(
-    parts: &[(String, Option<String>, String)],
-    blocks: &[(String, String)],
-) -> Vec<(String, Vec<(String, String)>)> {
-    let mut groups: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    for (id, categories, title) in parts {
-        let category = categories.clone().unwrap_or_else(|| "other".to_string());
-        groups
-            .entry(category)
-            .or_default()
-            .push((id.clone(), title.clone()));
+    parts: &[(String, Option<String>)],
+    blocks: &[String],
+) -> Vec<(String, Vec<String>)> {
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, category) in parts {
+        let category = category.clone().unwrap_or_else(|| "other".to_string());
+        groups.entry(category).or_default().push(id.clone());
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
-    for (_, items) in &mut groups {
-        items.sort();
+    groups.push(("blocks".to_string(), blocks.to_vec()));
+    for (_, ids) in &mut groups {
+        ids.sort();
     }
-    let mut blocks: Vec<_> = blocks.to_vec();
-    blocks.sort();
-    groups.push(("blocks".to_string(), blocks));
     groups
 }
 
-pub fn catalog_text(groups: &[(String, Vec<(String, String)>)]) -> String {
-    let mut lines = Vec::new();
-    for (index, (category, items)) in groups.iter().enumerate() {
-        if index > 0 {
-            lines.push(String::new());
-        }
-        // One part whose name starts with the heading says it already.
-        if !matches!(items.as_slice(), [(id, _)] if id.starts_with(category.as_str())) {
-            lines.push(category.clone());
-        }
-        for (id, title) in items {
-            lines.push(format!("{id}  {title}"));
-        }
+/// One line for each group, its name and its ids, so the whole catalog fits in one reply.
+pub fn catalog_text(groups: &[(String, Vec<String>)]) -> String {
+    let mut text = String::new();
+    for (name, ids) in groups.iter().filter(|(_, ids)| !ids.is_empty()) {
+        text.push_str(&format!("{name}  {}\n", ids.join(" ")));
     }
-    lines.push(String::new());
-    lines.join("\n")
+    text.push_str("hint: `orbe search <word>` shows titles\n");
+    text
 }
 
 /// What to do about a part orbe does not have.

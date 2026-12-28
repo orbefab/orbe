@@ -215,6 +215,11 @@ pub mod test_hooks {
         cpu.i2c_answered(byte);
     }
 
+    /// The target at `address` loses its supply now, and whether that ends the records.
+    pub fn lose_i2c_target(cpu: &mut Cpu, address: u8) -> bool {
+        cpu.lose_i2c_target(cpu.cycles(), address)
+    }
+
     /// Power-on here restarts this `Cpu`'s cycle counter.
     pub fn reset_cpu(cpu: &mut Cpu, kind: ResetKind) {
         match kind {

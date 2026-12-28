@@ -155,6 +155,12 @@ impl Answers {
         });
     }
 
+    /// The answer opened last sits on a line a part holds low.
+    pub(crate) fn hold_low(&mut self) {
+        let answer = self.0.last_mut().expect("an answer is open");
+        answer.miso.fill(0);
+    }
+
     /// A target drives `byte` as byte `index` of the answer to `row`'s record.
     pub(crate) fn drive(&mut self, row: &LinkRow, index: usize, byte: u8) {
         let answer = self

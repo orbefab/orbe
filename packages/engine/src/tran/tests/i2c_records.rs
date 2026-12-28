@@ -113,8 +113,8 @@ fn a_part_that_is_no_target_or_pull_up_keeps_the_bus_on_its_edges() {
 }
 
 /// The ATmega328P on 3.3 V takes 3.8 V on a pin, its 0.5 V rail margin over its supply, and is
-/// near from 3.75 V. Near and past it the bus runs as records only on a board that holds nothing
-/// but what `mcu::steady_rail` lists, and a second supply or a touch controller isn't there.
+/// near from 3.75 V. Near and past it the bus runs as records only in a circuit of the parts
+/// `mcu::extremes` knows, and a touch controller isn't one.
 #[test]
 fn pull_ups_near_a_pins_ceiling_keep_the_bus_on_its_edges() {
     for (volts, records) in [(3.7, true), (3.798, false), (5.0, false)] {

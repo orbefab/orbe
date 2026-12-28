@@ -38,7 +38,6 @@ for (const block of BLOCKS) {
 
     test("opens paused in the Worker, plays, and shows what it does", async () => {
       expect(await textOf(page, "time")).toBe("t = 0.000000 s");
-      expect(await page.locator('[data-testid="world-light"]').count()).toBe(0);
       expect(await page.evaluate(() => !("orbeFixture" in window))).toBe(true);
       await shot(page, `${block.id}-opened`);
       await showBlock(page, block, null);
@@ -238,12 +237,12 @@ test.describe("speed indicator", () => {
 });
 
 test.describe("live param controls", () => {
-  test("renders a stepped number with its unit, a bool switch, a detent stepper, and a collapsible >2-input part group", async ({ browser, host }) => {
+  test("the list has a slider for a distance, a switch, two buttons for a turn with no end, and one Lean for the six values of a tilt chip", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: VIEW });
     await startCards(context, ["inputs"]);
     const page = await context.newPage();
     const logs = collectLogs(page, "all");
-    const sent: { ref?: string; value?: number | boolean | string }[] = [];
+    const sent: { ref: string; value: number | boolean }[] = [];
     const params = [
       { ref: "@us1.distance", unit: "m", min: 0.02, max: 4, step: 0.01, start: 0.5 },
       { ref: "@pir1.motion", unit: "", bool: true, start: 0 },
@@ -255,7 +254,7 @@ test.describe("live param controls", () => {
       { ref: "@imu1.gy", unit: "deg/s", min: -250, max: 250, step: 0.5, start: 0 },
       { ref: "@imu1.gz", unit: "deg/s", min: -250, max: 250, step: 0.5, start: 0 },
     ] as const;
-    const state = params.map((p) => p.start);
+    const state: number[] = params.map((p) => p.start);
     let seq = 0;
     try {
       await page.routeWebSocket(/\/session\?t=/, (ws) => {
@@ -274,30 +273,12 @@ test.describe("live param controls", () => {
             diagnostics: 0,
           });
         ws.onMessage((raw) => {
-          const msg = JSON.parse(String(raw)) as { id: number; cmd: string; ref?: string; value?: number | boolean | string };
+          const msg = JSON.parse(String(raw)) as { id: number; cmd: string; ref?: string; value?: number | boolean };
           if (msg.cmd === "set" && msg.ref !== undefined && msg.value !== undefined) {
             sent.push({ ref: msg.ref, value: msg.value });
-            if (msg.ref === "@us1.distance" && msg.value === "0.025") {
-              push({
-                type: "reply",
-                id: msg.id,
-                reply: {
-                  ok: false,
-                  session: "live-controls",
-                  state: "paused",
-                  t_ps: 0,
-                  error: {
-                    code: "value",
-                    message: "us1.distance moves in steps of 0.01 m from 0.02 m, not 0.025",
-                    hint: "set us1.distance to a multiple of 0.01 m from 0.02 m",
-                  },
-                },
-              });
-              return;
-            }
             const idx = params.findIndex((p) => p.ref === msg.ref);
-            let accepted: number | boolean = msg.value === "50cm" ? 0.5 : typeof msg.value === "string" ? Number(msg.value) : msg.value;
-            if (idx >= 0) state[idx] = typeof accepted === "boolean" ? (accepted ? 1 : 0) : accepted;
+            const accepted = msg.value;
+            if (idx >= 0) state[idx] = Number(accepted);
             push({
               type: "reply",
               id: msg.id,
@@ -326,68 +307,57 @@ test.describe("live param controls", () => {
       await page.goto(`${host.base}/#t=${"0".repeat(64)}`);
       await waitState(page, "paused");
 
-      // A number with its unit and inclusive bounds: typed text goes verbatim to the session, and
-      // a refusal shows its message and the CLI's hint line.
-      const distValue = page.locator('[data-testid="param-us1-distance-value"]');
-      await expect(page.locator('label[for="param-us1-distance-value"]')).toHaveText("us1.distance (m)");
-      await expect(distValue).toHaveValue("0.5");
-      await distValue.click();
-      await distValue.fill("0.025");
-      await distValue.press("Enter");
-      await expect(page.locator('[data-testid="param-us1-distance-error"]')).toHaveText(
-        "us1.distance moves in steps of 0.01 m from 0.02 m, not 0.025"
-      );
-      await expect(page.locator('[data-testid="param-us1-distance-hint"]')).toHaveText(
-        "hint: set us1.distance to a multiple of 0.01 m from 0.02 m"
-      );
-      expect(await textOf(page, "errors")).toBeNull();
-      await distValue.fill("0.02");
-      await distValue.press("Enter");
-      await expect(distValue).toHaveValue("0.02");
-      await distValue.fill("50cm");
-      await distValue.press("Enter");
-      await expect(distValue).toHaveValue("0.5");
+      // One line each, called after what it is. The turns the tilt chip feels have none.
+      await expect(page.getByTestId("input")).toHaveText([/^Distance.*50 cm$/, /^Motion.*off$/, /^Detents/, /^Lean/]);
+      await expect(page.getByTestId("input-reset")).toHaveCount(0);
 
-      // Bool toggle switch.
-      const motion = page.locator('[data-testid="param-pir1-motion"]');
-      await expect(motion).toHaveAttribute("role", "switch");
+      const distance = page.locator('[data-testid="param-us1-distance-value"]');
+      await page.getByRole("slider", { name: "Distance" }).focus();
+      await page.keyboard.press("Home");
+      await expect(distance).toHaveAttribute("data-frame", "0.02");
+      await expect(distance).toHaveText("2 cm");
+      await page.keyboard.press("End");
+      await expect(distance).toHaveText("4 m");
+
+      const motion = page.getByRole("switch", { name: "Motion" });
       await expect(motion).toHaveAttribute("aria-checked", "false");
       await motion.click();
       await expect(motion).toHaveAttribute("aria-checked", "true");
-      await expect(page.locator('[data-testid="param-pir1-motion-value"]')).toHaveText("true");
+      await expect(page.locator('[data-testid="param-pir1-motion-value"]')).toHaveText("on");
 
-      // Detent stepper `-` / `+` buttons, disabled at inclusive upper bound +2.
-      const inc = page.locator('[data-testid="param-enc1-detents-inc"]');
-      const dec = page.locator('[data-testid="param-enc1-detents-dec"]');
-      await inc.click();
-      await expect(page.locator('[data-testid="param-enc1-detents-value"]')).toHaveValue("1");
-      await inc.click();
-      await expect(page.locator('[data-testid="param-enc1-detents-value"]')).toHaveValue("2");
-      await expect(inc).toBeDisabled();
-      await dec.click();
-      await expect(page.locator('[data-testid="param-enc1-detents-value"]')).toHaveValue("1");
-      await expect(inc).toBeEnabled();
-
-      // 6-axis IMU (> 2 inputs) starts collapsed and expands on click to show units g and deg/s.
-      const imuToggle = page.locator('[data-testid="param-group-imu1-toggle"]');
-      await expect(imuToggle).toHaveAttribute("aria-expanded", "false");
-      await expect(page.locator('[data-testid="param-imu1-ax"]')).toHaveCount(0);
-      await imuToggle.click();
-      await expect(imuToggle).toHaveAttribute("aria-expanded", "true");
-      await expect(page.locator('[data-testid="param-imu1-ax-value"]')).toHaveValue("0");
-      await expect(page.locator('label[for="param-imu1-ax-value"]')).toHaveText("ax (g)");
-      await expect(page.locator('[data-testid="param-imu1-az-value"]')).toHaveValue("1");
-      await expect(page.locator('label[for="param-imu1-gz-value"]')).toHaveText("gz (deg/s)");
-
+      // Off at the upper bound, +2.
+      const more = page.getByRole("button", { name: "More Detents" });
+      const detents = page.locator('[data-testid="param-enc1-detents-value"]');
+      await more.click();
+      await expect(detents).toHaveAttribute("data-frame", "1");
+      await more.click();
+      await expect(detents).toHaveAttribute("data-frame", "2");
+      await expect(more).toBeDisabled();
+      await page.getByRole("button", { name: "Less Detents" }).click();
+      await expect(detents).toHaveText("1");
+      await expect(more).toBeEnabled();
       expect(sent).toEqual([
-        { ref: "@us1.distance", value: "0.025" },
-        { ref: "@us1.distance", value: "0.02" },
-        { ref: "@us1.distance", value: "50cm" },
+        { ref: "@us1.distance", value: 0.02 },
+        { ref: "@us1.distance", value: 4 },
         { ref: "@pir1.motion", value: true },
         { ref: "@enc1.detents", value: 1 },
         { ref: "@enc1.detents", value: 2 },
         { ref: "@enc1.detents", value: 1 },
       ]);
+
+      // On its right edge the chip feels gravity along x alone.
+      await page.getByRole("slider", { name: "Lean to the side" }).focus();
+      await page.keyboard.press("End");
+      await expect(page.getByTestId("lean-side-value")).toHaveText("90° right");
+      await expect.poll(() => state.slice(3).map((value) => value + 0)).toEqual([-1, 0, 0, 0, 0, 0]);
+
+      // Each line that changed has a Reset of its own, and the lean one for both ways.
+      await expect(page.getByTestId("input-reset")).toHaveCount(4);
+      await page.getByRole("button", { name: "Reset Lean" }).click();
+      await expect.poll(() => state).toEqual([4, 1, 1, ...params.slice(3).map((p) => p.start)]);
+      for (const name of ["Distance", "Motion", "Detents"]) await page.getByRole("button", { name: `Reset ${name}` }).click();
+      await expect.poll(() => state).toEqual(params.map((p) => p.start));
+      await expect(page.getByTestId("input-reset")).toHaveCount(0);
       expect(await textOf(page, "errors")).toBeNull();
       expect(logs.some((line) => line.startsWith("pageerror"))).toBe(false);
     } finally {

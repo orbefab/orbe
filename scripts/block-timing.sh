@@ -38,7 +38,7 @@
 # has one row per Block: the runs, whether its tests passed, the median test time, the quickest
 # session time, the speed, the scaled speed, the floor, the result, and a note. The result is
 # `ok`, `slow`, `failed`, or `no floor` for a Block with no floor yet, such as a new one. A new
-# Block gets its floor from the block timing workflow's runs on main after it merges, and a
+# Block gets its floor from the block timing workflow's runs before the release, and a
 # release refuses a Block with none. It exits 1 when a Block's tests fail, its `open` or a `step`
 # errors, its scaled speed stays more than 25% below its floor, or it lost its floor. It times
 # every Block before it exits, and a failed row's note holds the error. It exits 2, before it
@@ -49,7 +49,7 @@
 # with a floor there and none in FLOORS lost it. --shard times every <m>th Block from the <n>th,
 # so <m> machines share the Blocks, and each measures its own ruler.
 #
-# --floors prints a floors file from tables of runs on two days or more, such as the block timing
+# --floors prints a floors file from the tables of three runs or more, such as the block timing
 # workflow's. It takes the median of each Block's runs in each table and scales it to the lowest
 # ruler score among the tables, which its ruler line holds. A Block's floor is the lowest of those
 # scaled medians, or SPREAD of the highest when that is more. So a speed 40% lower fails on every
@@ -537,7 +537,7 @@ if [[ $mode == check ]]; then
     echo "block-timing: below real time here, $(printf '%s, ' "${under[@]}" | sed 's/, $//')" >&2
   fi
   if ((${#unfloored[@]})); then
-    echo "block-timing: no floor yet for $(printf '%s, ' "${unfloored[@]}" | sed 's/, $//'). A new Block passes until its floor is set from the block timing workflow's runs on main after it merges, as scripts/block-speed-floors says, and a release refuses a Block with none." >&2
+    echo "block-timing: no floor yet for $(printf '%s, ' "${unfloored[@]}" | sed 's/, $//'). A new Block passes until its floor is set from the block timing workflow's runs, as scripts/block-speed-floors says, and a release refuses a Block with none." >&2
   fi
   if ((${#failed[@]})); then
     for line in "${failed[@]}"; do

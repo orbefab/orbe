@@ -2,21 +2,21 @@
   "part": "nano-board",
   "source": {
     "script": "model.py",
-    "sha256": "aac01b7cad22a9a01ecd9ad2b34e88cfe4b4bb7b25d7a2ddd004235fbf5702d9",
-    "bytes": 3499
+    "sha256": "9a18a58c2d42cf6df68adad4cea9064debf2a394cbc7570d620a8eb56a36e2be",
+    "bytes": 9386
   },
   "files": {
     "nano-board.glb": {
-      "sha256": "f42c53d5202174898effecd2ece6516fdf1edc44f40dab092cc9d20e54f7ebd8",
-      "bytes": 102280
+      "sha256": "27b1ac2ca19b207857980bff20b73422bc680cc07c7892a0465d542eee6cbd3d",
+      "bytes": 185816
     }
   },
   "box": {
-    "min": [-21.600001, -9, 2.54],
-    "max": [21.600001, 9, 4.59]
+    "min": [-21.600001, -9, 2.51],
+    "max": [21.600001, 9, 4.65]
   },
   "kept_nodes": [],
-  "draw_calls": 3,
+  "draw_calls": 5,
   "checks": {
     "frame": {
       "root_rotation": [-0.707107, 0, 0, 0.707107]
@@ -26,21 +26,21 @@
       "largest_miss_mm": 0
     },
     "seating": {
-      "lowest_node": "pcb",
-      "z_mm": 2.54
+      "lowest_node": "solder",
+      "z_mm": 2.51
     },
     "names": {
       "nodes": []
     },
     "merge": {
-      "primitives_in": 3,
-      "primitives_out": 3
+      "primitives_in": 5,
+      "primitives_out": 5
     },
     "composition": {
       "children": 28,
       "lowest_node": "usb_serial/(unnamed)",
       "z_mm": 0.77,
-      "draw_calls": 136
+      "draw_calls": 138
     }
   }
 }

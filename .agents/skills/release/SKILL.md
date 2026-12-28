@@ -43,7 +43,7 @@ rm -rf .scratch/site apps/site/dist
 df -h /
 ```
 
-3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged. `CI` on `main` covers every check in `scripts/check.sh full` but the replay test, whose capture host refuses CI runners. Its `block speed` job holds each Block with a speed floor to it and passes a Block with none, which `scripts/release-checks.sh` then refuses. After steps 5 and 6 merge, confirm `CI` on `main` is green on that commit too before tagging.
+3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged. `CI` on `main` covers every check in `scripts/check.sh full` but the replay test, whose capture host refuses CI runners. Its `block speed` job holds each Block with a speed floor to it and passes a Block with none, which `scripts/release-checks.sh` then refuses. After the release's pull request merges, confirm `CI` on `main` is green on that commit too before tagging.
 
 ```sh
 git fetch origin
@@ -63,29 +63,29 @@ scripts/queue.sh cargo nextest run -p orbe-net --test induction
 scripts/diff-qemu.sh
 ```
 
-5. Draw the card pictures from main and merge them before the tag, so the pictures match the catalog this release serves. `scripts/site.sh` builds the working tree at this commit's orbe version, on the catalog of the newest published release. For 1.0.0 that release is a 0.x one, so `scripts/registry.sh` starts the catalog again from the tree.
+5. Steps 5 and 6 go into one pull request, with the new Blocks' speed floors, so main's checks run once. Draw the card pictures there, so they match the catalog this release serves. `scripts/site.sh` builds the working tree at this commit's orbe version, on the catalog of the newest published release. For 1.0.0 that release is a 0.x one, so `scripts/registry.sh` starts the catalog again from the tree.
 
 ```sh
-git switch -c pictures-X.Y.Z origin/main
+git switch -c release-X.Y.Z origin/main
 scripts/site.sh
 pnpm --filter @orbe/site pictures
 node apps/site/scripts/pictures.ts check
 git status --short apps/site/pictures
 ```
 
-When it drew new pictures, open each one. No check judges how a picture looks, so a wrong one ships with the tag unless you see it. After an engine or viewer change, draw them all again with `pnpm --filter @orbe/site pictures -- --all`, since the check does not see such a change. Fix what is wrong, commit `apps/site/pictures`, open the pull request and merge it once CI passes. When `git status` lists nothing, there is no pull request. From this merge until publishing, a push to main does not deploy, and the site keeps the last release. The Site workflow builds on the published catalog, and its pictures check fails there. Its build may fail before that, when main refuses a part of that catalog, as after a rule for parts got stricter. Either one ends when the release is published, so there is nothing to fix.
+When it drew new pictures, open each one. No check judges how a picture looks, so a wrong one ships with the tag unless you see it. After an engine or viewer change, draw them all again with `pnpm --filter @orbe/site pictures -- --all`, since the check does not see such a change. Fix what is wrong and commit `apps/site/pictures`. From this pull request's merge until publishing, a push to main does not deploy, and the site keeps the last release. The Site workflow builds on the published catalog, and its pictures check fails there. Its build may fail before that, when main refuses a part of that catalog, as after a rule for parts got stricter. Either one ends when the release is published, so there is nothing to fix.
 
-6. Bump the workspace version with `scripts/bump-version.sh`, and merge that pull request before the tag. The script updates `Cargo.toml`, `docs/engine/run-folder.md`, `Cargo.lock` and the plugin's two `plugin.json` files, and fails if `Cargo.lock` changes anything other than workspace crate `version` lines.
+6. Bump the workspace version with `scripts/bump-version.sh`, and write the same version in [docs/ci.md](../../../docs/ci.md). The script updates `Cargo.toml`, `docs/engine/run-folder.md`, `Cargo.lock` and the plugin's two `plugin.json` files, and fails if `Cargo.lock` changes anything other than workspace crate `version` lines.
 
 ```sh
 scripts/bump-version.sh X.Y.Z
 ```
 
-Once it merges, run the Release workflow as a dry run of main and wait for it to pass. Download its `catalog` artifact and count its records by the orbe each needs. The rows at X.Y.Z are what this release publishes, and the rest is what the last release served. At 1.0.0 every row is at 1.0.0.
+Run the Release workflow as a dry run of the branch while its CI runs. Merge once both pass. The merge needs no second dry run when main has not moved. Download its `catalog` artifact and count its records by the orbe each needs. The rows at X.Y.Z are what this release publishes, and the rest is what the last release served. At 1.0.0 every row is at 1.0.0.
 
 ```sh
-gh workflow run release.yml --ref main
-gh run list --workflow release.yml --branch main --limit 1
+gh workflow run release.yml --ref release-X.Y.Z
+gh run list --workflow release.yml --branch release-X.Y.Z --limit 1
 gh run download RUN_ID --name catalog --dir .scratch/dry-run-catalog
 tar -xzf .scratch/dry-run-catalog/catalog.tar.gz -C .scratch/dry-run-catalog
 jq -r '.items[] | "\(.orbe) \(.type)"' .scratch/dry-run-catalog/index.json | sort | uniq -c
@@ -156,4 +156,4 @@ mkdir "$dir/project" && cd "$dir/project"
 "$dir/orbe" add <new Block> && "$dir/orbe" test
 ```
 
-13. Change the orbe version in [docs/ci.md](../../../docs/ci.md) to `X.Y.Z` and merge that. The guide installs a fixed version, so it can only name this one once it is published. Step 12's test run prints the version line for the guide's two samples.
+13. Compare the version line step 12's test run prints with the guide's two samples in [docs/ci.md](../../../docs/ci.md), and correct them when they differ.

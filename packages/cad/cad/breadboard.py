@@ -42,6 +42,8 @@ RAILS = (("W", -1, RAIL_OUTER, "+"), ("X", -1, RAIL_INNER, "-"), ("Y", 1, RAIL_I
 HOLE = 1.0  # square opening  # verify
 HOLE_DEPTH = 8.0  # how far a leg goes in  # verify
 GROOVE = (2.6, 1.5)  # centre channel wide, deep  # verify
+SEAM = (18.3, 0.22)  # |y| and width of the line where a rail strip clips onto the middle  # verify
+LAP = 0.01  # how far a piece of the top runs under its neighbour, so no gap shows between them
 STRIPE = 0.6  # wide
 PRINT_SIZE = 1.6  # the numbers and signs
 LETTER_SIZE = 1.45
@@ -92,11 +94,7 @@ def anchors(columns, rail_groups, height):
 
 
 def _face(*points):
-    return bd.Face(_loop(*points))
-
-
-def _loop(*points):
-    return bd.Wire.make_polygon([bd.Vector(*p) for p in points], close=True)
+    return bd.Face(bd.Wire.make_polygon([bd.Vector(*p) for p in points], close=True))
 
 
 def _square(x, y, z, sx, sy):
@@ -110,19 +108,47 @@ def _walls(top, bottom):
     return [_face(bottom[k - 1], bottom[k], top[k], top[k - 1]) for k in range(len(top))]
 
 
+def top(columns, rail_groups, length, width, height):
+    """The top face round the holes and the channel, as rectangles. One face with every hole cut
+    out of it would draw each breadboard with three times the triangles."""
+    half = HOLE / 2.0
+    rows = {}
+    for _, _, x, y in holes(columns, rail_groups):
+        rows.setdefault(y, []).append(x)
+    rows = sorted(rows.items())
+    groove = GROOVE[0] / 2.0
+    mouth = length / 2.0 - 3.0
+
+    def piece(x0, x1, y0, y1):
+        return _face(*_square((x0 + x1) / 2.0, (y0 + y1) / 2.0, height, x1 - x0, y1 - y0))
+
+    faces, under = [], -width / 2.0
+    for y, xs in rows:
+        low = y - half
+        if under < -groove < groove < low:  # the gap between rows e and f, with the channel in it
+            faces += [piece(-length / 2.0, length / 2.0, under - LAP, -groove)]
+            faces += [piece(-length / 2.0, -mouth, -groove - LAP, groove + LAP)]
+            faces += [piece(mouth, length / 2.0, -groove - LAP, groove + LAP)]
+            under = groove
+        faces.append(piece(-length / 2.0, length / 2.0, max(under - LAP, -width / 2.0), low + LAP))
+        edges = [-length / 2.0, *(edge for x in sorted(xs) for edge in (x - half, x + half)), length / 2.0]
+        faces += [piece(x0, x1, low, y + half) for x0, x1 in zip(edges[::2], edges[1::2], strict=True)]
+        under = y + half
+    faces.append(piece(-length / 2.0, length / 2.0, under - LAP, width / 2.0))
+    return faces
+
+
 def body(columns, rail_groups, length, width, height):
     """(shell, wells): the faces of the plastic, its top open at each hole, and the inside of
     the holes. A hole is four walls that meet at its bottom, which looks like a deep square
     one from any side and draws a third of its triangles."""
     gw, gd = GROOVE
-    top, bottom = _square(0, 0, height, length, width), _square(0, 0, 0.0, length, width)
+    above, bottom = _square(0, 0, height, length, width), _square(0, 0, 0.0, length, width)
     mouth, floor = (_square(0, 0, z, length - 6.0, gw) for z in (height, height - gd))
-    places = [(x, y) for _, _, x, y in holes(columns, rail_groups)]
-    openings = [_loop(*_square(x, y, height, HOLE, HOLE)) for x, y in places]
-    shell = [bd.Face(_loop(*top), [_loop(*mouth), *openings]), _face(*reversed(bottom)), _face(*floor)]
-    shell += _walls(top, bottom) + _walls(floor, mouth)
+    shell = [*top(columns, rail_groups, length, width, height), _face(*reversed(bottom)), _face(*floor)]
+    shell += _walls(above, bottom) + _walls(floor, mouth)
     wells = []
-    for x, y in places:
+    for _, _, x, y in holes(columns, rail_groups):
         rim = _square(x, y, height, HOLE, HOLE)
         wells += [_face(rim[k], rim[k - 1], (x, y, height - HOLE_DEPTH)) for k in range(4)]
     return shell, wells
@@ -144,6 +170,8 @@ def shape(columns, rail_groups, size, label):
         for end in (-1, 1):
             x = middle + end * (span / 2.0 + 1.6)
             ink[polarity] += mark.lines(x, side * y, height, polarity, PRINT_SIZE)
+    y, wide = SEAM
+    seams = [_face(*_square(0, side * y, height + mark.PRINT_T, length, wide)) for side in (-1, 1)]
     print_ = []
     letter_x = (columns + 1) / 2.0 * PITCH + 0.4
     for r in ROWS:
@@ -156,7 +184,7 @@ def shape(columns, rail_groups, size, label):
             print_ += mark.lines(x, y + side * 2.3, height, str(c), PRINT_SIZE)
     painted = (
         (shell, "body", _WHITE),
-        (wells, "wells", _WELL),
+        ([*wells, *seams], "wells", _WELL),
         (ink["+"], "plus", _RED),
         (ink["-"], "minus", _BLUE),
         (print_, "print", _PRINT),

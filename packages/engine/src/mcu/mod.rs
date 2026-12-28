@@ -11,9 +11,9 @@ pub(crate) mod atmega328p;
 pub(crate) mod esp32;
 pub(crate) mod esp32s3;
 pub(crate) mod espressif;
+mod extremes;
 pub(crate) mod i2c_records;
 mod report;
-mod steady_rail;
 
 use std::sync::Arc;
 

@@ -4,6 +4,7 @@
 //! its supply. `docs/engine/engine.md`, Active chips, holds the loop's protocol.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use orbe_mcu::{Frame, Phase};
@@ -948,7 +949,9 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Ili9341(panel) => tft::chip::<tft::model::Ili9341>(part, panel),
         Active::Gc9a01(panel) => tft::chip::<tft::model::Gc9a01>(part, panel),
         Active::St77916(panel) => st77916::chip(part, panel),
-        Active::SdCard(card) => crate::device::sd_card::chip(part, card, false),
+        Active::SdCard(card) => {
+            crate::device::sd_card::chip(part, card, crate::device::sd_card::On::Records)
+        }
         Active::Ssd1306(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Ssd1306),
         Active::Sh1106(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Sh1106),
         Active::Hd44780I2c(panel) => hd44780_i2c::chip(part, panel),
@@ -2166,6 +2169,18 @@ impl Actives {
             .collect()
     }
 
+    /// Keeps each I2C bus on its edges through `window`, which lies past the accepted step. A copy
+    /// that ran ahead runs again from its last commit.
+    pub(crate) fn keep_i2c_on_edges(&mut self, window: &Range<Time>) {
+        for (committed, ahead) in self.committed.iter_mut().zip(&mut self.ahead) {
+            if crate::mcu::i2c_records::keep_on_edges(committed, window) {
+                ahead.core.clone_from(committed);
+                ahead.reach = Reach::Twin(ahead.kept);
+                ahead.drop_snapshots();
+            }
+        }
+    }
+
     /// Each display part's committed core, in `displays` order.
     pub(crate) fn screens(&self) -> impl Iterator<Item = &dyn Hosted> {
         self.shown(|shows| matches!(shows, Shows::Screen { .. }))
@@ -3289,6 +3304,9 @@ impl Actives {
                     && spi.reads() > 0
                 {
                     answers.open(slot, ahead.delivered.sender, record.seq, spi.reads());
+                    if checked.miso_held {
+                        answers.hold_low();
+                    }
                 }
                 if let RecordKind::I2c { i2c, .. } = &record.kind
                     && i2c.reads()

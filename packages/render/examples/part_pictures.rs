@@ -6,7 +6,8 @@
 //!
 //! Each folder, such as `main=.scratch/main/parts`, is a band of the PNG under its name, the first
 //! on top. In a band are the viewer's usual view, a close-up of its middle and the view on a phone,
-//! and below them the part from above, a long one that stands across the band in two halves.
+//! below them the part from above and under that its underside, a long one that stands across the
+//! band in two halves each time.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -28,7 +29,7 @@ const NAME: usize = 30;
 /// The usual view and the close-up, and the same height at a phone's width.
 const VIEW: (usize, usize) = (700, 520);
 const PHONE: usize = 416;
-/// The most a band's view from above is high.
+/// The most a band's view from above, or of the underside, is high.
 const ABOVE: usize = 700;
 /// How much closer than the usual view the close-up is.
 const CLOSER: usize = 2;
@@ -127,7 +128,7 @@ fn read_parts(parts: &Path) -> io::Result<Files> {
 
 /// One band: what `scene` shows, under `name`.
 fn band(name: &str, scene: &Input) -> Result<Pixels, String> {
-    let draw = |view: View, width: usize, height: usize| {
+    let draw = |scene: &Input, view: View, width: usize, height: usize| {
         let picture = orbe_render::render(
             scene,
             &Options {
@@ -144,8 +145,8 @@ fn band(name: &str, scene: &Input) -> Result<Pixels, String> {
         }
         read_png(&picture.png).ok_or_else(|| "the drawn PNG does not read back".to_string())
     };
-    let usual = draw(View::Iso, VIEW.0, VIEW.1)?;
-    let near = draw(View::Iso, VIEW.0 * CLOSER, VIEW.1 * CLOSER)?;
+    let usual = draw(scene, View::Iso, VIEW.0, VIEW.1)?;
+    let near = draw(scene, View::Iso, VIEW.0 * CLOSER, VIEW.1 * CLOSER)?;
     let middle = |of: usize, cut: usize| (of - cut) / 2;
     let near = near.cut(
         middle(near.wide, VIEW.0),
@@ -153,21 +154,63 @@ fn band(name: &str, scene: &Input) -> Result<Pixels, String> {
         VIEW.0,
         VIEW.1,
     );
-    let phone = draw(View::Iso, PHONE, VIEW.1)?;
-    let above = from_above(scene, &draw)?;
+    let phone = draw(scene, View::Iso, PHONE, VIEW.1)?;
+    let above = from_above(scene, &|view, w, h| draw(scene, view, w, h))?;
+    let turned = turned_over(scene.scene);
+    let turned = Input {
+        scene: &turned,
+        frame: scene.frame,
+        models: scene.models,
+        pins: scene.pins,
+    };
+    let under = from_above(&turned, &|view, w, h| draw(&turned, view, w, h))?;
 
-    let mut out = Pixels::new(WIDE, NAME + VIEW.1 + above.high);
+    let mut out = Pixels::new(WIDE, NAME + VIEW.1 + above.high + NAME + under.high);
     out.put(&usual, 0, NAME);
     out.put(&near, VIEW.0, NAME);
     out.put(&phone, 2 * VIEW.0, NAME);
     out.put(&above, 0, NAME + VIEW.1);
-    let named = label::Label {
-        at: (6.0, NAME as f64 / 2.0),
-        text: name.to_string(),
-        swatch: None,
-    };
-    label::draw(&mut out.rgba, WIDE, NAME, &[named]);
+    out.put(&under, 0, out.high - under.high);
+    for (text, y) in [(name, 0), ("underside", NAME + VIEW.1 + above.high)] {
+        let named = label::Label {
+            at: (6.0, NAME as f64 / 2.0),
+            text: text.to_string(),
+            swatch: None,
+        };
+        label::draw(&mut out.rgba[y * WIDE * 4..], WIDE, NAME, &[named]);
+    }
     Ok(out)
+}
+
+/// `scene` with the part turned over, left to right, in the room it took, so a view from above
+/// sees its underside.
+fn turned_over(scene: &Value) -> Value {
+    let span = |axis: usize| {
+        let boxes = scene["built"]["boxes"].as_array();
+        let ends = |key: &'static str| {
+            (boxes.into_iter().flatten()).filter_map(move |b| b[key][axis].as_f64())
+        };
+        ends("min").fold(f64::MAX, f64::min) + ends("max").fold(f64::MIN, f64::max)
+    };
+    let (across, up) = (span(0), span(1));
+    let mut out = scene.clone();
+    let instances = out["built"]["instances"].as_array_mut();
+    for instance in instances.into_iter().flatten() {
+        // What hangs on another instance turns with it.
+        if instance["on"]["instance"].is_u64() {
+            continue;
+        }
+        // Columns of a 4 by 4 matrix with +z up, turned half round the axis that runs front to
+        // back. The boxes have +y up.
+        for column in 0..4 {
+            let at = |matrix: &Value, row: usize| matrix[column * 4 + row].as_f64().unwrap_or(0.0);
+            let matrix = &mut instance["matrix"];
+            let w = at(matrix, 3);
+            matrix[column * 4] = (across * w - at(matrix, 0)).into();
+            matrix[column * 4 + 2] = (up * w - at(matrix, 2)).into();
+        }
+    }
+    out
 }
 
 /// The part from straight above, as large as a band has room for: whole, or a long part that stands

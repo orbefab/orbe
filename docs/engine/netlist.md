@@ -1531,9 +1531,11 @@ An `hc_sr501`'s `ratings` object is optional, with optional `supply_min` and `su
 
 ### SD card
 
-`kind` is `sd_card`, a high capacity SD card (SDHC) on SPI. "SD" below is the SD Physical Layer Simplified Specification, version 3.01. A part file names the kind only in a build with the preview gate open, as [contributing.md](../contributing.md#unlaunched-features) says. It is an active chip with no clock of its own. Pins are `VCC`, `GND`, `CS`, `SCLK`, `DI` and `DO`. Every pin is required.
+`kind` is `sd_card`, a high capacity SD card (SDHC) on SPI. "SD" below is the SD Physical Layer Simplified Specification, version 3.01. It is an active chip with no clock of its own. Pins are `VCC`, `GND`, `CS`, `SCLK`, `DI` and `DO`. Every pin is required.
 
 `CS`, `SCLK` and `DI` read through `input_threshold`, fractions of `VCC`. Where the sender's bus runs as [records](engine.md#records), each record carries the card's answer, so `DO` stays off and its level is not checked. On a bus that keeps its edges `DO` drives through `output` while `CS` is low. There the card picks each byte it shifts out as the byte before it ends, as a mode 0 target does.
+
+`holds_output` is for a module whose buffer never lets go of `DO`. It drives `DO` low wherever the card drives nothing, with `CS` high or the card out, as long as it has its supply. The level a real buffer puts there is that of its own floating input, so low is a guess. A record's bytes from another chip on that net then read 0. When another chip but a microcontroller has an output on the net of `DO`, the first clock with `CS` high is [`chip.protocol`](diagnostics.md#chipprotocol) with rule `miso_held`.
 
 `inserted` is a live input: whether the card is in its socket, `0` or `1` in unit `1`, a value or a `steps` waveform as an [HC-SR501](#hc-sr501)'s `motion` is. It is `1` when left out.
 
@@ -1548,9 +1550,10 @@ A block holds its new bytes once the card is no longer busy with it. A card pull
 | `image` | a blob | optional, the card's first bytes, by the [Blobs](#blobs) rules. Every other byte is 0 |
 | `blocks` | count | blocks of 512 bytes, a multiple of 1024 from 1024 to 67108864 (32 GB) that holds `image`, else rule `range` |
 | `write_time` | `ps` | optional, 4 ms when left out, a whole number from 1 to 500 ms, else rule `range`. 4 ms is the typical time by the CSD, and 500 ms the longest (SD 4.6.2.2) |
+| `holds_output` | boolean | optional, `false` when left out |
 | `inserted` | `1` | optional, 0 or 1, else rule `range` |
 
-An `sd_card`'s `ratings` object is optional, with optional `rail_margin`, `supply_voltage` and `supply_min`. `VCC` takes from `-rail_margin` to `supply_voltage` over `GND`, and each input from `-rail_margin` to `VCC + rail_margin`.
+An `sd_card`'s `ratings` object is optional, with optional `rail_margin`, `input_voltage`, `supply_voltage` and `supply_min`. `VCC` takes from `-rail_margin` to `supply_voltage` over `GND`, and each input from `-rail_margin` to `VCC + rail_margin`, or to `input_voltage` over `GND` whatever `VCC` is when the part gives it, as a 5 V tolerant buffer in front of the card takes.
 
 `VCC` draws 0.3 mA idle, 65 mA while it reads and 76 mA while it is busy, an industrial card's typicals at 3.3 V. The card runs once `VCC` reaches 2.7 V (SD 2) and is off below 2.43 V, a band the specification does not give, so it is a guess. An `sd_card` has no `i`, `v`, or `p`. Its logic signals are `CS`, `DI` and `SCLK`.
 
@@ -1920,7 +1923,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `ds18b20` | optional `supply_min`, `supply_max`, `supply_voltage`, `pin_margin`, `temperature` | `VDD` and `DQ` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `hc_sr04` | optional `supply_min`, `supply_max` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `hc_sr501` | optional `supply_min`, `supply_max` | `VCC` voltage over `GND`, named `#<part>.pin.VCC` |
-| `sd_card` | optional `rail_margin`, `supply_voltage`, `supply_min` | `VCC`, `CS`, `SCLK` and `DI` voltage over `GND`, each named `#<part>.pin.<pin>` |
+| `sd_card` | optional `rail_margin`, `input_voltage`, `supply_voltage`, `supply_min` | `VCC`, `CS`, `SCLK` and `DI` voltage over `GND`, each named `#<part>.pin.<pin>` |
 | `sg90` | optional `supply_min`, `supply_max`, `supply_voltage` | `VCC` over `GND`, named `#<part>.pin.VCC` |
 | `relay` | optional `current`, `power`, `contact_current`, `contact_voltage` | `#<part>.i`, `#<part>.p`, and the current through and the voltage across `no` and `nc` over `com`, each named `#<part>.pin.<pin>` |
 | `changeover_switch` | `current`, `voltage` | `#<part>.i`, and the voltage across `a` and `b` over `com`, each named `#<part>.pin.<pin>` |

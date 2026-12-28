@@ -46,6 +46,7 @@ EXCLUSIONS = {
     "esp32-d0wd-v3-qfn48": "esp32 runs firmware, which a SPICE deck cannot",
     "esp32s3-qfn56": "esp32s3 runs firmware, which a SPICE deck cannot",
     "esp32s3r8-qfn56": "esp32s3 runs firmware, which a SPICE deck cannot",
+    "microsd-card": "digital SPI memory card behavioral model, not an analog SPICE device",
     "bme280": "digital I2C/SPI sensor behavioral model, not an analog SPICE device",
     "bmp280": "digital I2C/SPI sensor behavioral model, not an analog SPICE device",
     "cst816s-qfn20": "digital I2C touch controller behavioral model, not an analog SPICE device",

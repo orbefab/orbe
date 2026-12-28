@@ -20,13 +20,13 @@
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
-    ["bb.b12", "bb.g20", { "color": "#d12b2b" }], // 5V to VCC
-    ["bb.b14", "bb.g21", { "color": "#161616" }], // GND to GND
-    ["bb.j2", "bb.g22", { "color": "#e67e22" }], // D11 (MOSI) to DIN
-    ["bb.b1", "bb.g23", { "color": "#2980b9" }], // D13 (SCK) to CLK
-    ["bb.j3", "bb.h24", { "color": "#f1c40f" }], // D10 to CS
-    ["bb.j6", "bb.h25"], // D7 to DC
-    ["bb.j5", "bb.h26"], // D8 to RST
-    ["bb.j4", "bb.h27"], // D9 to BL
+    ["bb.b12", "bb.f20", { "color": "#d12b2b" }], // 5V to VCC
+    ["bb.b14", "bb.f21", { "color": "#161616" }], // GND to GND
+    ["bb.j2", "bb.i22", { "color": "#27ae60" }], // D11 (MOSI) to DIN
+    ["bb.a1", "bb.f23", { "color": "#2980b9" }], // D13 (SCK) to CLK
+    ["bb.i3", "bb.h24", { "color": "#f1c40f" }], // D10 to CS
+    ["bb.j6", "bb.g25", { "color": "#8e44ad" }], // D7 to DC
+    ["bb.i5", "bb.g26", { "color": "#ecf0f1" }], // D8 to RST
+    ["bb.j4", "bb.f27", { "color": "#e67e22" }], // D9 to BL
   ],
 }

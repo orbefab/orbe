@@ -3,7 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
-import { type CardId, defaultDesk, type DeskAction } from "./desk";
+import { type CardId, EMPTY_DESK } from "./desk";
 import { background } from "./backgrounds";
 import { ChipRow, MoreMenu, type ViewProps } from "./desk-view";
 
@@ -31,28 +31,25 @@ function render(node: React.ReactNode): HTMLElement {
   return host;
 }
 
-test("each chip opens its card, reads pressed while it is open, and counts what its card missed", () => {
-  const base = defaultDesk("cli");
-  const desk = { ...base, cards: { ...base.cards, serial: "open" as const }, raised: ["serial" as const] };
-  const dispatch = vi.fn<(action: DeskAction) => void>();
-  const cards: CardId[] = ["serial", "warnings"];
-  const host = render(<ChipRow cards={cards} desk={desk} dispatch={dispatch} folds={new Set()} phone={false} unread={{ serial: 4, warnings: 2 }} />);
-  const chip = (card: string) => host.querySelector<HTMLElement>(`[data-testid=chip-${card}]`);
-  expect(host.querySelectorAll("[data-testid^=chip-]")).toHaveLength(2);
-  expect(chip("serial")?.getAttribute("aria-pressed")).toBe("true");
-  expect(chip("serial")?.textContent).toBe("Serial");
-  expect(chip("warnings")?.getAttribute("aria-pressed")).toBe("false");
-  expect(chip("warnings")?.textContent).toBe("Warnings2");
-  act(() => chip("warnings")?.click());
-  expect(dispatch).toHaveBeenCalledWith({ type: "chip", card: "warnings", phone: false, folds: new Set() });
+test("each button is pressed while its card shows or the probe is on, counts what its card missed, and says whether a key pressed it", () => {
+  const setProbing = vi.fn();
+  const toggle = vi.fn<(card: CardId, keys: boolean) => void>();
+  const host = render(<ChipRow cards={["inputs", "serial"]} probing setProbing={setProbing} shown={new Set<CardId>(["inputs"])} toggle={toggle} unread={{ inputs: 9, serial: 4 }} />);
+  const chips = [...host.querySelectorAll<HTMLElement>("button")];
+  expect(chips.map((chip) => [chip.textContent, chip.getAttribute("aria-pressed")])).toEqual([["Inputs", "true"], ["Serial4", "false"], ["Probes", "true"]]);
+  act(() => void chips[1]?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+  act(() => void chips[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+  expect(toggle.mock.calls).toEqual([["serial", false], ["inputs", true]]);
+  act(() => chips[2]?.click());
+  expect(setProbing.mock.calls).toEqual([[false]]);
 });
 
 function view(more: Partial<ViewProps> = {}): ViewProps {
-  return { desk: defaultDesk("site"), dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), current: false, setCurrent: vi.fn(), full: null, ...more };
+  return { desk: EMPTY_DESK, dispatch: vi.fn(), printed: false, seeThrough: true, setSeeThrough: vi.fn(), current: false, setCurrent: vi.fn(), full: null, ...more };
 }
 
 function menu(props: Partial<Parameters<typeof MoreMenu>[0]> = {}) {
-  const host = render(<MoreMenu live probing={false} size={{ width: 700, height: 400 }} setProbing={() => {}} touch={false} view={view()} {...props} />);
+  const host = render(<MoreMenu live size={{ width: 700, height: 400 }} touch={false} view={view()} {...props} />);
   const more = host.querySelector<HTMLElement>("[data-testid=more]");
   act(() => more?.click());
   const open = () => host.querySelector("[data-testid=more-menu]");
@@ -70,22 +67,32 @@ test("More keeps open while a person tries backgrounds, and marks the one picked
 });
 
 test("More lists the controls the bar has no room for", () => {
-  expect(menu().labels()).toEqual(["Probe a pin", "Show the current", "View cube", "Only the circuit"]);
+  expect(menu().labels()).toEqual(["Show the current", "View cube", "Only the circuit"]);
   expect(menu({ view: view({ printed: true }) }).labels()).toContain("See through the case");
   // A part on its own runs no session, so nothing there can be probed or hidden.
   expect(menu({ live: false }).labels()).toEqual(["View cube"]);
 });
 
 test("a row names its key for a mouse and none for a finger", () => {
-  expect(menu().rows()[0]?.textContent).toBe("Probe a pinP");
-  expect(menu({ touch: true }).rows()[0]?.textContent).toBe("Probe a pin");
+  expect(menu().rows()[0]?.textContent).toBe("Show the currentC");
+  expect(menu({ touch: true }).rows()[0]?.textContent).toBe("Show the current");
+});
+
+test("More opens a card, and carries the count of what waits in it until it is open", () => {
+  const toggle = vi.fn<(card: CardId) => void>();
+  const { more, rows, open } = menu({ cards: ["network"], toggle, unread: { network: 3 } });
+  expect([rows()[0]?.textContent, rows()[0]?.getAttribute("aria-pressed")]).toEqual(["Network3", "false"]);
+  expect(more?.textContent).toBe("");
+  act(() => rows()[0]?.click());
+  expect(toggle).toHaveBeenCalledWith("network");
+  expect([open(), more?.textContent]).toEqual([null, "3"]);
 });
 
 test("a choice closes More and gives the focus back", () => {
-  const setProbing = vi.fn();
-  const { more, open, rows } = menu({ setProbing });
+  const setCurrent = vi.fn();
+  const { more, open, rows } = menu({ view: view({ setCurrent }) });
   act(() => rows()[0]?.click());
-  expect(setProbing).toHaveBeenCalledWith(true);
+  expect(setCurrent).toHaveBeenCalledWith(true);
   expect(open()).toBeNull();
   expect(document.activeElement).toBe(more);
 });

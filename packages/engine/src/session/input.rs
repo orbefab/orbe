@@ -178,6 +178,10 @@ impl Session {
             input_landing(&self.circuit.netlist, input, from, self.transient.stop)
         })?;
         self.circuit.netlist.append(id, at, appended);
+        let model = &self.circuit.netlist.part(id).model;
+        if let Some(window) = crate::mcu::i2c_records::moved(model, at) {
+            self.actives.keep_i2c_on_edges(&window);
+        }
         self.landed(at);
         Ok(self.land(Changer::Part(id), at))
     }

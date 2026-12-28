@@ -1428,7 +1428,7 @@ fn a_render_labels_the_pins_of_the_scene_open_and_not_of_the_file_on_disk() {
     assert!(open != plain, "`--labels pins` draws no label");
     let scene = dir.join("scene.jsonc");
     let text = fs::read_to_string(&scene).unwrap();
-    let edited = text.replacen("[\"bb.c1\"", "[\"bb.c2\"", 1);
+    let edited = text.replacen("[\"bb.a1\"", "[\"bb.a2\"", 1);
     assert_ne!(edited, text);
     fs::remove_file(&scene).unwrap();
     fs::write(&scene, edited).unwrap();

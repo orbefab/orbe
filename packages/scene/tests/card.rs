@@ -855,6 +855,10 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
         &["contact_current", "contact_voltage", "current", "power"],
     ),
     ("resistor", &["power"]),
+    (
+        "sd_card",
+        &["rail_margin", "supply_voltage", "input_voltage"],
+    ),
     ("sg90", &["supply_voltage"]),
     ("sh1106", &["rail_margin", "supply_voltage"]),
     ("ssd1306", &["rail_margin", "supply_voltage"]),

@@ -77,8 +77,7 @@ test.describe("touch", () => {
     delete env.ORBE_SESSION;
     delete env.ORBE_VIEWER_DIR;
     context = await browser.newContext({ viewport: VIEW });
-    // Serial opens by itself on the first print and the board slides aside. Open from the start,
-    // it leaves the glass where a test aims.
+    // Open from the start, Serial leaves the glass where a test aims.
     await startCards(context, ["serial"]);
     page = await context.newPage();
     logs = collectLogs(page, "all");
