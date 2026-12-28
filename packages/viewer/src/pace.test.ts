@@ -17,6 +17,15 @@ function device() {
       }
       return soft;
     },
+    /** `count` pictures of a moving view that each take `full` ms, or `soft` ms with fewer pixels. */
+    draws(count: number, full: number, soft: number): boolean[] {
+      let gap = full;
+      return every(count, 0).map(() => {
+        const drawn = pace.picture((now += gap), true).soft;
+        gap = drawn ? soft : full;
+        return drawn;
+      });
+    },
     wait: (ms: number) => (now += ms),
   };
 }
@@ -66,6 +75,29 @@ test("a device slow for a moment is sharp again from its next turn", () => {
   expect(busy.turn(every(300, 16.7))).not.toContain(true);
 });
 
-test("a screen of 30 pictures a second is no slow device", () => {
-  expect(device().turn(every(300, 33.3))).not.toContain(true);
+test.each([25, 33.3, 45])("a device that draws a full picture every %d ms goes soft and stays so", (full) => {
+  const slow = device();
+  expect(slow.draws(120, full, 16.7).at(-1)).toBe(true);
+  for (let k = 0; k < 5; k += 1) {
+    slow.rest(every(500, full));
+    expect(slow.draws(120, full, 16.7)).not.toContain(false);
+    slow.wait(11_000);
+  }
+});
+
+test("a slow device goes soft again after a turn in which all of it was busy", () => {
+  const slow = device();
+  slow.draws(120, 40, 40);
+  slow.rest(every(500, 25));
+  expect(slow.draws(180, 25, 16.7).at(-1)).toBe(true);
+});
+
+test("a screen of 30 pictures a second is soft for one turn, and one of 60 again is judged by 60", () => {
+  const phone = device();
+  expect(phone.turn(every(120, 33.3)).at(-1)).toBe(true);
+  phone.rest(every(500, 33.3));
+  expect(phone.turn(every(300, 33.3))).not.toContain(true);
+  phone.rest(every(500, 33.3));
+  expect(phone.turn(every(120, 16.7))).not.toContain(true);
+  expect(phone.turn(every(180, 25)).at(-1)).toBe(true);
 });

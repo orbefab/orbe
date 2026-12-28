@@ -14,19 +14,23 @@ const REST_MS = 150;
 /** How long after a slow device was tried in full it is tried again, in ms. */
 const RETRY_MS = 10_000;
 
-/** Whether pictures `gaps` ms apart are as quick as the screen shows them, or 60 a second. The
- * quickest tenth tell how quick the screen is, since a phone that saves power shows 30. */
-function keepsUp(gaps: readonly number[]): boolean {
+/** The time between two pictures the screen shows, in ms: at 30 a second when nine in ten of `gaps`
+ * are that long, and else at 60. */
+function screen(gaps: readonly number[]): number {
   const quick = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 10)] ?? 0;
-  const mean = gaps.reduce((sum, gap) => sum + Math.min(gap, STOP_MS), 0) / gaps.length;
-  return mean <= SLACK * Math.max(TICK_MS, quick);
+  return quick < 30 ? TICK_MS : 2 * TICK_MS;
 }
 
 /** Says for each picture whether to draw it with fewer pixels: while the view moves, on a device
  * that is slow. A turn only ever goes from sharp to soft. The way back is found at rest, where
- * the same picture is drawn in full a second long and nobody sees it. */
+ * the same picture is drawn in full a second long and nobody sees it. A phone that saves power
+ * shows 30 pictures a second however few pixels they have, so its first soft turn tells, and the
+ * next ones are sharp. */
 export class Pace {
   private slow = false;
+  private turning = false;
+  /** The time between two pictures the screen can show, in ms, as far as is known. */
+  private tick = TICK_MS;
   private gaps: number[] = [];
   private last = 0;
   private moved = Number.NEGATIVE_INFINITY;
@@ -39,11 +43,18 @@ export class Pace {
   picture(now: number, moves: boolean): { readonly soft: boolean; readonly again: boolean } {
     if (moves) this.moved = now;
     const turning = now - this.moved < REST_MS;
-    if (this.slow && turning) this.gaps = [];
-    else if (this.asked) this.gaps.push(now - this.last);
+    if (this.asked) this.gaps.push(now - this.last);
     this.last = now;
-    if (this.gaps.length === JUDGED) {
-      this.slow = !keepsUp(this.gaps);
+    if (this.slow && turning !== this.turning) {
+      // What a soft turn cannot beat, the screen cannot show.
+      if (!turning && this.gaps.length >= JUDGED / 2) this.tick = screen(this.gaps);
+      this.gaps = [];
+    }
+    this.turning = turning;
+    if (this.gaps.length >= JUDGED && !(this.slow && turning)) {
+      this.tick = Math.min(this.tick, screen(this.gaps));
+      const mean = this.gaps.reduce((sum, gap) => sum + Math.min(gap, STOP_MS), 0) / this.gaps.length;
+      this.slow = mean > SLACK * this.tick;
       this.gaps = [];
       if (!turning) this.retry = now + RETRY_MS;
     }
