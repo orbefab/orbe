@@ -1,6 +1,6 @@
 use orbe_model::{Drive, Time};
 
-use crate::active;
+use crate::active::{self, Core};
 use crate::chip::{self, Relay};
 use crate::diagnostic::{Diagnostic, InputLevel};
 use crate::finite::Finite;
@@ -546,6 +546,8 @@ struct Candidate {
     since: Option<Time>,
     /// The first step of that float where its firmware had read it.
     read: Option<Time>,
+    /// Whether its chip boots for longer than [`FLOAT_HOLD_PS`], as `Mcu::boots_long` says.
+    boots_long: bool,
 }
 
 /// Each chip input pin a typical part switches on and `chip.input_level` watches, as its
@@ -645,6 +647,7 @@ impl Inputs {
                     loose: false,
                     since: None,
                     read: None,
+                    boots_long: matches!(&chip.core, Core::Mcu(mcu) if mcu.boots_long()),
                 });
             }
         }
@@ -665,7 +668,7 @@ impl Inputs {
     /// net reaches ground through neither a closed contact nor another output's drive or
     /// pull-down. It warns once, when it has floated longer than [`FLOAT_HOLD_PS`] without a
     /// break and its firmware has read it, and names the first step of that float it had been
-    /// read by.
+    /// read by. A pin of a chip that `Mcu::boots_long` names counts from that step.
     ///
     /// Also checks each powered chip's driven logic inputs with a guaranteed band: an input
     /// that holds a level strictly inside `(VIL, VIH)`, within [`BAND_HOLD_SHARE`] of its
@@ -725,13 +728,21 @@ impl Inputs {
             let Some(first) = candidate.read else {
                 return true;
             };
-            if at.as_ps() - since.as_ps() <= FLOAT_HOLD_PS {
+            // No sketch can hold a pin while its chip boots, so a long boot is no part of the float.
+            let from = if candidate.boots_long {
+                since.max(first)
+            } else {
+                since
+            };
+            if at.as_ps() - from.as_ps() <= FLOAT_HOLD_PS {
                 return true;
             }
+            let output = &actives[candidate.active].outputs[candidate.output];
             found.push(Diagnostic::ChipFloatingInput {
                 pin: candidate.pin.clone(),
                 net: Ref::Net(netlist.net_name(candidate.net).clone()),
                 at: first,
+                pull_up: output.pull_up.is_some(),
             });
             false
         });

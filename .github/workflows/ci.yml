@@ -712,7 +712,7 @@ jobs:
             grep -v '^#' block-speed.tsv | tail -n +2 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
             if [[ -n $unfloored ]]; then
               echo
-              echo "No floor yet for $unfloored. Each passes here until its floor is set from the \`block timing\` workflow's runs on main after it merges, as scripts/block-speed-floors says. A release refuses a Block with none."
+              echo "No floor yet for $unfloored. Each passes here until its floor is set from the \`block timing\` workflow's runs, as scripts/block-speed-floors says. A release refuses a Block with none."
             fi
             if [[ -n $removed ]]; then
               echo

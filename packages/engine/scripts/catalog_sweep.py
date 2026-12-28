@@ -42,6 +42,7 @@ EXCLUSIONS = {
     # Firmware MCUs and digital/protocol behavioral devices: no SPICE analog equivalent.
     "atmega328p-dip28": "atmega328p runs firmware, which a SPICE deck cannot",
     "atmega328p-tqfp32": "atmega328p runs firmware, which a SPICE deck cannot",
+    "esp32-d0wd-v3-qfn48": "esp32 runs firmware, which a SPICE deck cannot",
     "esp32s3-qfn56": "esp32s3 runs firmware, which a SPICE deck cannot",
     "esp32s3r8-qfn56": "esp32s3 runs firmware, which a SPICE deck cannot",
     "microsd-card": "digital SPI memory card behavioral model, not an analog SPICE device",
@@ -270,13 +271,14 @@ def extract_single_model(label, kind, model, params):
     clean.pop("ratings", None)
     clean.pop("body_diode_forward_voltage", None)
 
-    if kind == "led" and "color" in params and "choices" in params["color"]:
+    choice = {"led": "color", "diode": "transistor"}.get(kind)
+    if choice in params and "choices" in params[choice]:
         out = []
-        for color, spec in sorted(params["color"]["choices"].items()):
+        for name, spec in sorted(params[choice]["choices"].items()):
             merged = dict(clean)
             for pointer, val in spec.get("sets", {}).items():
                 merged[pointer.lstrip("/")] = strip_sources(val)
-            out.append((f"{label}-{color}", kind, merged, label))
+            out.append((f"{label}-{name}", kind, merged, label))
         return out
 
     if kind == "potentiometer":

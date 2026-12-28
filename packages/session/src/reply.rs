@@ -1080,7 +1080,7 @@ pub(crate) fn protocol_margin(rule: &orbe_engine::diagnostic::ProtocolRule) -> O
 pub(crate) fn operating_supply_margin(max: f64) -> Value {
     json!({
         "fix": format!(
-            "Feed this pin from a supply that stays at or under {} V, such as a 5 V regulator. A fresh battery pack gives more than its nominal voltage.",
+            "Feed this pin from a supply that stays at or under {} V. A fresh battery pack gives more than its nominal voltage.",
             number(max)
         ),
         "odds": NO_ODDS,

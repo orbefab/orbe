@@ -40,7 +40,7 @@ pub(crate) const CORE_RST_EN: u32 = 0x3ff0_00d0;
 pub(crate) const MAC_RST: u32 = 1 << 2;
 /// `RTC_CNTL_ANA_CONF_REG`, `RTC_CNTL_DIG_PWC_REG` and `RTC_CNTL_DIG_ISO_REG`, whose bits for the
 /// radio are the S3's. IDF v5.5.5, `components/soc/esp32/register/soc/rtc_cntl_reg.h`.
-pub(crate) const ANA_CONF: u32 = 0x3ff4_8030;
+pub(crate) const ANA_CONF: u32 = super::kept::ANA_CONF;
 pub(crate) const DIG_PWC: u32 = super::kept::DIG_PWC;
 pub(crate) const DIG_ISO: u32 = 0x3ff4_8088;
 /// The bits of `RTC_CNTL_ANA_CONF_REG` the radio's code sets, 27 to 31, and
@@ -60,6 +60,7 @@ const RSSI_AT_0_DBM: i8 = 96;
 /// where the S3's reads them 1. When they do on a chip is not measured, so a run is done at once.
 const PEAK_DETECTOR: u32 = 0x3ff4_e050;
 const PEAK_DETECTOR_STATUS: u32 = 0xff << 24;
+const PEAK_DETECTOR_RUN: u32 = 1 << 1;
 /// An FE word whose bit 1 the PHY sets, and then polls until bit 31 reads 1. A run is done at
 /// once, a guess.
 const FE_RUN: u32 = 0x3ff4_607c;
@@ -88,7 +89,7 @@ const TSF: [(u32, u32); 3] = [
 ];
 
 /// The words with no meaning in the model, sorted.
-const OWN: [u32; 224] = [
+const OWN: [u32; 222] = [
     // `DPORT_WIFI_BB_CFG_REG`
     0x3ff0_0024,
     // FE2
@@ -148,9 +149,6 @@ const OWN: [u32; 224] = [
     0x3ff4_60e0,
     0x3ff4_60e4,
     0x3ff4_60f8,
-    // the temperature sensor, `SENS_SAR_SLAVE_ADDR3_REG` and `SENS_SAR_TSENS_CTRL_REG`
-    0x3ff4_8844,
-    0x3ff4_884c,
     // the analog I2C master, past the words `analog` keeps
     0x3ff4_e050,
     0x3ff4_e05c,
@@ -451,6 +449,11 @@ pub(crate) fn read(radio: &mut Radio, now: Tick, addr: u32) -> Option<u32> {
         FE_RUN if word & FE_RUN_START != 0 => word | FE_RUN_DONE,
         _ => word,
     })
+}
+
+/// Whether a store starts a run of the peak detector, which reads ADC2.
+pub(crate) fn measures(radio: &Radio, addr: u32, value: u32) -> bool {
+    addr == PEAK_DETECTOR && value & !radio.word(addr) & PEAK_DETECTOR_RUN != 0
 }
 
 /// Keeps `value` at `addr` at `now`, and runs what it starts, as [`Radio::write`] says.

@@ -154,6 +154,7 @@ naps            285312 a0d2a01d417e3220c04a786f31b494ce0e8eca5f69bd9d33ba59a7c48
 battery        1024064 c4c47a05c1ebc5fc526f5028186c54ad52cab634c0e033b8c5a9ff4d62a7dc7a
 lightsleep      899952 3723827c70ea13af944d1f73b2b686bd4a5f6fc7f240887a459c13f982b34c66
 nightlight      280096 f727a6a94019982cfc0ddf1c135a363ee03af2307f54b86cd03c53bd866cea77
+updates         273088 57e587209f6b0c279ecaf68310f68aa170fb371cb344a30431eec95b2fbd5763
 
 ESP32 mask ROMs, revisions 0 and 3
 ==================================

@@ -1,0 +1,50 @@
+{
+  "part": "esp32-wroom-32e",
+  "source": {
+    "script": "model.py",
+    "sha256": "036712f77e2fd3f08b51b881d5ff35c8241820ac8f343ca14cac7981e6d020b4",
+    "bytes": 4850
+  },
+  "files": {
+    "esp32-wroom-32e.glb": {
+      "sha256": "b7c2411baa7b82cc1f011ad767b3ae2e1e7f6a5ef5c31500dfe07532790d58ae",
+      "bytes": 135048
+    },
+    "esp32-wroom-32e.anchors.json": {
+      "sha256": "69c27772f0bd5e14feb94cd83ce92aa9a7a2a3061f4f26d00606dc23684dcc1c",
+      "bytes": 4641
+    }
+  },
+  "box": {
+    "min": [-9, -12.75, 0],
+    "max": [9, 12.75, 3.1]
+  },
+  "kept_nodes": [],
+  "draw_calls": 3,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 39,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "pcb",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 41,
+      "primitives_out": 3
+    },
+    "composition": {
+      "children": 10,
+      "lowest_node": "pcb",
+      "z_mm": 0,
+      "draw_calls": 24
+    }
+  }
+}

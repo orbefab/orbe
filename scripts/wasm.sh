@@ -2,8 +2,9 @@
 # Builds packages/wasm into one wasm-bindgen package that loads in a browser module Worker and in a
 # node worker thread. The folder holds orbe_wasm.js, orbe_wasm_bg.wasm, their two .d.ts files,
 # worker.js, package.json, LICENSE-MIT, LICENSE-APACHE, THIRD_PARTY_LICENSES, and each file orbe
-# carries for a chip, which the Worker reads only for a Block that needs it: the ESP32-S3 ROM,
-# esp32s3_rev0_rom.elf, with its licence LICENSE-esp32s3-rom and its notices NOTICE-esp32s3-rom.
+# carries for a chip, which the Worker reads only for a Block that needs it: the ESP32 ROM,
+# esp32_rev300_rom.elf, and the ESP32-S3 ROM, esp32s3_rev0_rom.elf, each with its licence, such as
+# LICENSE-esp32-rom, and its notices, such as NOTICE-esp32-rom.
 # docs/wasm.md says how to load it.
 #
 # Usage: scripts/wasm.sh [OUT_DIR]
@@ -356,9 +357,12 @@ cat >"$out/package.json" <<EOF
   "files": [
     "LICENSE-APACHE",
     "LICENSE-MIT",
+    "LICENSE-esp32-rom",
     "LICENSE-esp32s3-rom",
+    "NOTICE-esp32-rom",
     "NOTICE-esp32s3-rom",
     "THIRD_PARTY_LICENSES",
+    "esp32_rev300_rom.elf",
     "esp32s3_rev0_rom.elf",
     "package.json",
     "orbe_wasm.d.ts",
@@ -373,8 +377,11 @@ cat >"$out/package.json" <<EOF
 }
 EOF
 cp "$repo/LICENSE-APACHE" "$repo/LICENSE-MIT" "$repo/packages/wasm/worker.js" "$out/"
-cp "$repo/packages/scene/rom/esp32s3_rev0_rom.elf" "$out/"
+cp "$repo/packages/scene/rom/esp32_rev300_rom.elf" "$repo/packages/scene/rom/esp32s3_rev0_rom.elf" "$out/"
+cp "$repo/packages/scene/rom/LICENSE" "$out/LICENSE-esp32-rom"
 cp "$repo/packages/scene/rom/LICENSE" "$out/LICENSE-esp32s3-rom"
+# The ESP32 ROM's notice goes on in the ESP32-S3 one's, which names the third parties for both.
+cat "$repo/packages/scene/rom/NOTICE-esp32" "$repo/packages/scene/rom/NOTICE" >"$out/NOTICE-esp32-rom"
 cp "$repo/packages/scene/rom/NOTICE" "$out/NOTICE-esp32s3-rom"
 python3 "$repo/scripts/third-party-licenses.py" \
   --target wasm32-unknown-unknown \

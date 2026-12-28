@@ -221,6 +221,7 @@ fn a_chip_prints_its_summary_categories_and_datasheet_url() {
 fn search_with_no_words_lists_the_parts_a_scene_can_place() {
     let (code, stdout, stderr) = orbe(&["search"]);
     assert_eq!(code, 0, "{stderr}");
+    let stdout = whole(stdout);
     assert!(stdout.contains("\nldr-5mm  "), "{stdout}");
     assert!(stdout.contains("\nresistor-axial  "), "{stdout}");
     assert!(stdout.contains("atmega328p-dip28"), "{stdout}");
@@ -520,29 +521,28 @@ fn unknown_id_suggestions_skip_unlisted_parts() {
         )
     };
 
+    // The chip and the module of the same name are parts of the board alone, so neither is here.
+    let hint = "did you mean `esp32-bmp280-oled`, `esp32-button-led`, `esp32-devkitc-v4`, `esp32-ldr-led`, `esp32-wifi-bme280-sleep`, `esp32-wifi-mqtt-relay`?";
     let (code, stdout, stderr) = run_add(&["add", "esp32"]);
     assert_eq!(code, 1);
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "error[unknown_part]: no Block or part named `esp32`\n  hint: did you mean `esp32s3-devkitc-1`?\n"
+        format!("error[unknown_part]: no Block or part named `esp32`\n  hint: {hint}\n")
     );
 
     let (code, stdout, stderr) = run_add(&["add", "esp32", "--json"]);
     assert_eq!(code, 1, "{stderr}");
     let envelope: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(envelope["error"]["code"], "unknown_part");
-    assert_eq!(
-        envelope["error"]["hint"],
-        "did you mean `esp32s3-devkitc-1`?"
-    );
+    assert_eq!(envelope["error"]["hint"], hint);
 
     let (code, stdout, stderr) = orbe(&["part", "esp32"]);
     assert_eq!(code, 1);
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "error[unknown_part]: no Block or part named `esp32`\n  hint: did you mean `esp32s3-devkitc-1`, `esp32s3-n16r8-board`, `xiao-esp32s3`?\n"
+        format!("error[unknown_part]: no Block or part named `esp32`\n  hint: {hint}\n")
     );
 
     let (code, stdout, stderr) = orbe(&["part", "esp32s3-qfn56"]);
@@ -686,10 +686,10 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
     let (code, stdout, stderr) = orbe(&["part", "esp32s3-devkitc-1"]);
     assert_eq!(code, 0, "{stderr}");
     let gaps = not_simulated_of(&stdout);
-    assert!(gaps.starts_with("  GPIO35, GPIO36 and GPIO37 ("), "{gaps}");
-    assert!(!gaps.contains("RST (RST)"), "{gaps}");
+    assert!(gaps.starts_with("  GPIO35, GPIO36 and GPIO37: "), "{gaps}");
+    assert!(gaps.contains("\n  download boot (GPIO0): "), "{gaps}");
     assert!(
-        gaps.contains("\n  mod  esp32s3-wroom-1-n16r8\n    IO35, IO36 and IO37 ("),
+        gaps.contains("\n  mod  esp32s3-wroom-1-n16r8\n    IO35, IO36 and IO37\n"),
         "{gaps}"
     );
     assert!(
@@ -752,7 +752,7 @@ fn a_board_prints_what_the_chip_inside_its_module_does_not_simulate() {
     assert!(gaps.contains("    clamp diodes: "), "{gaps}");
     assert!(gaps.contains("    power-on restart: "), "{gaps}");
     assert!(
-        gaps.contains("    LNA_IN (LNA_IN): The real chip's radio works through this pin"),
+        gaps.contains("    LNA_IN: The real chip's radio works through this pin"),
         "{gaps}"
     );
     assert_eq!(gaps.matches("esp32s3-qfn56").count(), 1, "{gaps}");
@@ -789,6 +789,9 @@ fn seats_as_printed(
     let mut part_spec = serde_json::Map::new();
     part_spec.insert("type".into(), Value::String(id.to_string()));
     if let Some(params) = card["params"].as_array() {
+        // A part that takes a bootloader is an ESP32, whose files an ESP32-S3 does not run.
+        let esp32 = params.iter().any(|param| param["name"] == "bootloader");
+        let build = if esp32 { "build/esp32" } else { "build" };
         for param in params {
             if param["required"].as_bool() != Some(true) {
                 continue;
@@ -796,8 +799,9 @@ fn seats_as_printed(
             let name = param["name"].as_str().unwrap();
             let value = match name {
                 "firmware" => Value::String("build/button.ino.hex".into()),
-                "app" => Value::String("build/button.ino.bin".into()),
-                "partitions" => Value::String("build/button.ino.partitions.bin".into()),
+                "app" => Value::String(format!("{build}/button.ino.bin")),
+                "partitions" => Value::String(format!("{build}/button.ino.partitions.bin")),
+                "bootloader" => Value::String(format!("{build}/button.ino.bootloader.bin")),
                 _ => param["example"].clone(),
             };
             assert!(
@@ -926,6 +930,10 @@ fn every_part_card_breadboard_line_seats_as_printed() {
             project.path().join("build/button.ino.partitions.bin"),
         )
         .unwrap();
+        common::copy_dir(
+            &repo.join("blocks/esp32-button-led/build"),
+            &project.path().join("build/esp32"),
+        );
         project
     };
 
@@ -1081,8 +1089,9 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let boards = search_parts("board");
     let names = ids(&boards);
     assert_eq!(
-        &names[..7],
+        &names[..8],
         [
+            "esp32-devkitc-v4",
             "esp32s3-devkitc-1",
             "esp32s3-n16r8-board",
             "jc3636k718",

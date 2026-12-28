@@ -799,6 +799,17 @@ const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
     ("diode", &["current", "power"]),
     ("ds18b20", &["supply_voltage", "pin_margin"]),
     (
+        "esp32",
+        &[
+            "pin_current",
+            "sdio_current",
+            "sink_current",
+            "supply_current",
+            "rail_margin",
+            "supply_voltage",
+        ],
+    ),
+    (
         "esp32s3",
         &[
             "pin_current",

@@ -23,8 +23,9 @@ pub const SKILLS: &[Skill] = &[
     },
     Skill {
         name: "esp32",
-        about: "Load for ESP32-S3 firmware on an ESP32-S3 board such as esp32s3-devkitc-1, or the chip's errors.",
+        about: "Load for ESP32 or ESP32-S3 firmware on a board such as esp32-devkitc-v4 or esp32s3-devkitc-1, or the chip's errors.",
         boards: &[
+            "esp32-devkitc-v4",
             "esp32s3-devkitc-1",
             "esp32s3-n16r8-board",
             "jc3636k718",
@@ -34,7 +35,7 @@ pub const SKILLS: &[Skill] = &[
     },
     Skill {
         name: "wifi",
-        about: "Load when an ESP32-S3 sketch joins Wi-Fi, or a scene needs `network`.",
+        about: "Load when an ESP32 or ESP32-S3 sketch joins Wi-Fi, or a scene needs `network`.",
         boards: &[],
         text: include_str!("../skills/wifi.md"),
     },
@@ -434,6 +435,7 @@ mod tests {
             "nano-board",
             "pro-mini-board",
             "uno-board",
+            "esp32-devkitc-v4",
             "esp32s3-devkitc-1",
             "esp32s3-n16r8-board",
             "jc3636k718",

@@ -2,8 +2,8 @@
   "part": "ams1117-3v3-sot223",
   "source": {
     "script": "model.py",
-    "sha256": "31484e8d5deea287705e74471354ba187872ad625fc1ee014c20dbc67980aca2",
-    "bytes": 2147
+    "sha256": "e422f58f32e35e0425f2056510144a96d4ea173aebca2b4129e0e687718b5f9b",
+    "bytes": 2112
   },
   "files": {
     "ams1117-3v3-sot223.glb": {

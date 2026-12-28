@@ -7,12 +7,12 @@ use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 
-use orbe_engine::blob::Blobs;
+use orbe_engine::blob::{Blobs, Sha256};
 use orbe_engine::world::Quantity;
 
 use crate::diagnostic::{Code, Findings, Reported};
 use crate::model::{Body, Comp, ParamDecl, ParamKind, Part, PinDef, Ref, Scene, passed};
-use crate::name::did_you_mean;
+use crate::name::{and_list, did_you_mean};
 use crate::params::{Arg, Cover, blocked, convert, cover, dotted, set, within};
 use crate::project::{Owner, Project, Store};
 use crate::shape::NEWER_MAY_READ;
@@ -723,7 +723,19 @@ impl<'p> Circuit<'p> {
             self.insts.push(inst);
             let id = self.insts.len() - 1;
             let part_reported = part.and_then(|p| project.parts[p].reported);
-            if let Some(reported) = self.out.since(before).or(part_reported) {
+            // A required param the parent never got is a finding there, so what this part lacks
+            // for it is no finding of its own.
+            let never_got = instance.params.iter().any(|prop| {
+                passed(&prop.value).is_some_and(|name| {
+                    let parent = &self.insts[parent];
+                    let declared = parent.part.and_then(|p| project.parts[p].param(name));
+                    declared.is_some_and(|decl| decl.default.is_none())
+                        && !parent.args.contains_key(name)
+                        && !parent.unset.contains_key(name)
+                })
+            });
+            let parent_reported = self.failed.get(&parent).copied().filter(|_| never_got);
+            if let Some(reported) = self.out.since(before).or(part_reported).or(parent_reported) {
                 self.failed.insert(id, reported);
             }
             self.insts[parent]
@@ -874,12 +886,14 @@ impl<'p> Circuit<'p> {
             let Some(part) = self.part(inst) else {
                 continue;
             };
+            // A part whose engine model was refused has that finding, so its pins add none.
+            let refused = part.model.is_some() && part.bodies.is_empty();
             let mut found = Vec::new();
             for pin in &part.pins {
                 let listed = part
                     .not_simulated
                     .iter()
-                    .find(|(_, pins)| pins.contains(&pin.name))
+                    .find(|(_, pins)| !refused && pins.contains(&pin.name))
                     .map(|(why, _)| why.clone());
                 let reason = self.insts[inst].dropped.clone().or(listed);
                 found.push(PinInfo {
@@ -2157,6 +2171,11 @@ impl<'p> Circuit<'p> {
                 let mut object = Value::Object(object);
                 whole_numbers(&mut object);
                 drop_sources(&mut object);
+                if body.kind == "esp32"
+                    && let Some(Value::Array(flash)) = object.pointer_mut("/firmware/flash")
+                {
+                    crate::boot_record::add(flash, &mut self.blobs);
+                }
                 parts.push(Written {
                     inst,
                     body: body.name.clone(),
@@ -2479,6 +2498,69 @@ impl<'p> Circuit<'p> {
         }
     }
 
+    /// An error for the app and bootloader files built for another chip than the part's, one for
+    /// each chip they name. A chip runs only an image of its own.
+    fn other_chips(&mut self, inst: usize, model: &Value, writes: &[Write]) {
+        let kind = model["kind"].as_str().unwrap_or_default();
+        let mut found: BTreeMap<&str, (&str, Vec<&Setter>)> = BTreeMap::new();
+        for write in writes {
+            let image = (write.value["sha256"].as_str())
+                .and_then(Sha256::parse)
+                .and_then(|sha256| self.blobs.get(&sha256));
+            let Some((built_for, has)) = image.and_then(|i| orbe_engine::mcu::other_chip(kind, i))
+            else {
+                continue;
+            };
+            let (_, files) = found.entry(built_for).or_insert((has, Vec::new()));
+            files.push(&write.setter);
+        }
+        if found.is_empty() {
+            return;
+        }
+        // The board is the nearest part around the chip that says how to build for it.
+        let path = &self.insts[inst].path;
+        let board = (self.insts.iter())
+            .filter(|i| path.starts_with(&i.path))
+            .filter_map(|i| {
+                let fqbn = self.project.parts[i.part?].fqbn.as_deref()?;
+                Some((i.path.len(), i.dotted(), fqbn))
+            })
+            .max();
+        for (built_for, (has, files)) in found {
+            let names: Vec<String> = files
+                .iter()
+                .map(|file| format!("`{}` ({})", file.site, file.shown))
+                .collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let is = if names.len() == 1 { "is" } else { "are" };
+            let (holder, hint) = match &board {
+                Some((_, board, fqbn)) => (
+                    board.clone(),
+                    format!(
+                        "build the sketch again with `--fqbn {fqbn}`, and use the files of that build"
+                    ),
+                ),
+                None => (
+                    self.insts[inst].dotted(),
+                    format!(
+                        "build the sketch again for the {has}, and use the files of that build"
+                    ),
+                ),
+            };
+            // The app comes last on the flash, and it is the file a maker knows.
+            let span = files.last().expect("a chip has a file").span;
+            self.out.push(
+                Code::Param,
+                span,
+                format!(
+                    "{} {is} built for the {built_for}, and `{holder}` has the {has}",
+                    and_list(&names)
+                ),
+                hint,
+            );
+        }
+    }
+
     /// The part's model with every param set. Nothing here depends on the order params are
     /// declared or applied: each write is kept or dropped by what the other writes declare,
     /// the objects that end up on follow from the kept writes, and then each kept write goes
@@ -2557,6 +2639,7 @@ impl<'p> Circuit<'p> {
                 ),
             }
         }
+        self.other_chips(inst, &model, &writes);
         let mut kept: Vec<(&Write, bool)> = writes
             .iter()
             .filter_map(|w| match fate(w, &writes) {

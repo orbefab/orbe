@@ -16,7 +16,7 @@ A Block is a starter project that `orbe add <id>` installs into an empty folder.
 | `block.jsonc` | The catalog card, with exactly the keys `format`, `block`, `version`, `title`, `summary`, `board`, `tags` and `license`, since the registry build refuses any other. `block` is the folder's name. It stays behind on install. |
 | `scene.jsonc` | The circuit. It holds exactly one part of the `board` type, which the catalog card names, and names the image under `build/`. |
 | `firmware/<name>/<name>.ino` | The sketch, under MIT OR Apache-2.0. |
-| `build/` | The image, at the path `arduino-cli compile --output-dir build` writes, so a user's own rebuild overwrites it in place. A Nano or Uno runs `build/<name>.ino.hex` through `firmware`. An ESP32-S3 DevKitC-1 runs `build/<name>.ino.bin` through `app` and `build/<name>.ino.partitions.bin` through `partitions`. |
+| `build/` | The image, at the path `arduino-cli compile --output-dir build` writes, so a user's own rebuild overwrites it in place. A Nano or Uno runs `build/<name>.ino.hex` through `firmware`. An ESP32-S3 DevKitC-1 runs `build/<name>.ino.bin` through `app` and `build/<name>.ino.partitions.bin` through `partitions`. An ESP32-DevKitC V4 runs those two and `build/<name>.ino.bootloader.bin` through `bootloader`. |
 | `firmware/LICENSE-*` | One file per licence the image carries. |
 | `firmware/NOTICE` | How the image was built, each library with its version, source archive and SHA-256, which `LICENSE-*` file holds which licence, and the licence of every Block file. |
 | `tests/<name>.test` | One test file, since the Block tests expect `orbe test` to report `1 passed`. `orbe skills get testing` gives its syntax. |
@@ -46,7 +46,7 @@ The test drives the circuit and asserts what a user would see, because a test th
 
 A Block finishes its own tests inside the step limits on the CI runner, or it does not ship. A slow Block gets a lighter test, not heavy code.
 
-CI's `block speed` job holds each Block's session to its floor in `scripts/block-speed-floors`. A new Block has none yet, so the job passes it as `no floor`. After it merges, set its floor from the `block timing` workflow's runs on main on two days, as the header of `scripts/block-speed-floors` says. A release refuses a Block with no floor.
+CI's `block speed` job holds each Block's session to its floor in `scripts/block-speed-floors`. A new Block has none yet, so the job passes it as `no floor`. Set its floor before the release, from three or more runs of the `block timing` workflow on the code that ships, as the header of `scripts/block-speed-floors` says. A release refuses a Block with no floor.
 
 ## Versions
 

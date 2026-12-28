@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Orbefab. SPDX-License-Identifier: MIT OR Apache-2.0
-"""AMS1117-3.3 regulator, SOT-223, the same body as `ams1117-sot223`.
+"""AMS1117-3.3 regulator, SOT-223.
 
 Part frame: on the board at z = 0, upright, the body centred on the
 origin. The tab is at -X and the three leads at +X. Seen from the top,

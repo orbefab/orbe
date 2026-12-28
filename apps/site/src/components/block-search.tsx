@@ -33,7 +33,7 @@ function BoardSwitch({ board, pick }: { board: BoardKind | null; pick: (board: B
       {[{ id: null, name: "All" }, ...BOARD_KINDS].map(({ id, name }) => (
         <button
           aria-pressed={board === id}
-          className={cn(SWITCH_CHOICE, "px-[12px] pt-1.5 pb-[7px] max-lg:flex-1 lg:px-[18px] lg:pt-2 lg:pb-[9px]")}
+          className={cn(SWITCH_CHOICE, "px-[8px] pt-1.5 pb-[7px] max-[359px]:px-[4px] max-lg:flex-1 lg:px-[18px] lg:pt-2 lg:pb-[9px]", id === null && "min-w-[42px]")}
           key={name}
           onClick={() => pick(id)}
           type="button"

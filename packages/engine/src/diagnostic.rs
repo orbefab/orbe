@@ -1240,17 +1240,17 @@ pub enum Diagnostic {
     /// Refs is the chip's part. `t_ps` is `null`.
     ///
     /// `data` holds `pins`, the chip's supply pins as its kind names them: `["VCC", "AVCC"]` on an
-    /// ATmega328P and `["VCC"]` on an ESP32-S3.
+    /// ATmega328P and `["VCC"]` on an ESP32 or an ESP32-S3.
     ///
-    /// A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage source or
-    /// current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in
-    /// `packages/engine/src/topology.rs` holds the walk and says which parts it crosses. Like
-    /// `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always
-    /// `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws
-    /// nothing and runs none of its firmware. A supply can still come in a way the walk does not
-    /// cross, such as back through a regulator's diode, so the warning goes once the chip has
-    /// started its program. `orbe check` prints the same condition with the scene's names and a
-    /// hint that lists the inputs that would feed the chip.
+    /// A chip that runs firmware, an ATmega328P, an ESP32 or an ESP32-S3, gets it when no voltage
+    /// source or current source reaches its supply pins through the netlist's parts.
+    /// `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk and says which parts
+    /// it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its
+    /// `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it
+    /// drives nothing, draws nothing and runs none of its firmware. A supply can still come in a
+    /// way the walk does not cross, such as back through a regulator's diode, so the warning goes
+    /// once the chip has started its program. `orbe check` prints the same condition with the
+    /// scene's names and a hint that lists the inputs that would feed the chip.
     NoSupply { part: Ref, pins: Vec<&'static str> },
     /// A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
     ///
@@ -1660,7 +1660,9 @@ pub enum Diagnostic {
     /// A contact that changes over leaves its net open while it moves, and that is no mistake in
     /// the wiring. The slowest is a slide switch under a slow hand: 100 ms over 2 mm of travel,
     /// about half of it between the contacts. The time counts from when the net came loose, read
-    /// or not, runs on while the chip sleeps, and starts over whenever something holds the net.
+    /// or not, runs on while the chip sleeps, and starts over whenever something holds the net. An
+    /// ESP32 boots for about 105 ms, in which no sketch can hold a pin, so there it counts from
+    /// the firmware's first read at the earliest.
     ///
     /// A pin read only in floats of 50 ms or less, or in a run that ends sooner, stays unnamed.
     ///
@@ -1704,7 +1706,15 @@ pub enum Diagnostic {
     /// button has been open that long. With a pull-down, an external pull-up, `INPUT_PULLUP`, or a
     /// pin the firmware never reads, it does not. A sketch that calls `digitalRead` under
     /// `INPUT_PULLUP` and then sets `INPUT` without reading again does not warn.
-    ChipFloatingInput { pin: Ref, net: Ref, at: Time },
+    ///
+    /// The message says to add a resistor or to turn the pin's pull-up on. On a pin with no
+    /// pull-up of its own, it asks for the resistor alone.
+    ChipFloatingInput {
+        pin: Ref,
+        net: Ref,
+        at: Time,
+        pull_up: bool,
+    },
     /// A chip's core reached `op` at `pc`, which the model does not run there. `reason` says
     /// what is missing. It ends the run.
     ///
@@ -4829,7 +4839,12 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
-            Diagnostic::ChipFloatingInput { pin, net, at } => {
+            Diagnostic::ChipFloatingInput {
+                pin,
+                net,
+                at,
+                pull_up,
+            } => {
                 let pin = namer(pin);
                 let net = namer(net);
                 // A board pin and its net often share a scene name.
@@ -4838,8 +4853,13 @@ impl Diagnostic {
                 } else {
                     format!(" on {net}")
                 };
+                let (off, or_pull_up) = if *pull_up {
+                    (" with its pull-up off", ", or turn the pin's pull-up on")
+                } else {
+                    ("", ", since this pin has no pull-up of its own")
+                };
                 format!(
-                    "{pin} floats{on} at {}, and the firmware has taken in its level since the pin last became an input with its pull-up off, alone or with the rest of its port: there is no DC path to a supply or to ground, and a capacitor does not hold the pin's level, so the level is whatever leakage and noise leave; add a pull-up or a pull-down resistor, or turn the pin's pull-up on",
+                    "{pin} floats{on} at {}, and the firmware has taken in its level since the pin last became an input{off}, alone or with the rest of its port: there is no DC path to a supply or to ground, and a capacitor does not hold the pin's level, so the level is whatever leakage and noise leave; add a pull-up or a pull-down resistor{or_pull_up}",
                     time(at.as_ps())
                 )
             }

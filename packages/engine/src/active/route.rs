@@ -1533,6 +1533,17 @@ pub(crate) fn pulse_chain(netlist: &Netlist, actives: &[Chip]) -> Vec<PulseLink>
         .collect()
 }
 
+/// The slot of each part of `actives` that passes the pulses it takes on to a line that needs their
+/// edges, as [`PulseLink::carries`] says. A record it took would come too late there.
+pub(crate) fn passes_on_edges(netlist: &Netlist, actives: &[Chip]) -> Vec<usize> {
+    let relays =
+        |slot: usize| matches!(&actives[slot].core, Core::Device(core) if core.relay().is_some());
+    (pulse_chain(netlist, actives).into_iter())
+        .filter(|link| !link.carries && relays(link.slot))
+        .map(|link| link.slot)
+        .collect()
+}
+
 /// Tells each part of `actives` how `chain`, from [`pulse_chain`], runs its line and its output.
 pub(crate) fn link_pulses(chain: &[PulseLink], actives: &mut [Chip]) {
     for link in chain {

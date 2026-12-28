@@ -1,11 +1,12 @@
-//! An ESP32-S3's reset pin when its supply is switched off. Espressif's circuit, 10 kohm to the
-//! 3.3 V supply and 1 uF to ground, holds the pin over the falling supply for a few milliseconds
-//! at every switch-off, which is no fault. A pin another supply holds up is one. The DevKitC's
-//! USB bridge has the board's own supply, so its line falls with it.
+//! An Espressif chip's reset pin when its supply is switched off. Espressif's circuit, 10 kohm to
+//! the 3.3 V supply and 1 uF to ground, holds the pin over the falling supply for a few
+//! milliseconds at every switch-off, which is no fault. A pin another supply holds up is one. The
+//! DevKitC's USB bridge has the board's own supply, so its line falls with it.
 
 use crate::common;
 
 use std::fs;
+use std::path::Path;
 
 use orbe_engine::Session;
 use orbe_model::Time;
@@ -48,6 +49,13 @@ fn over(parts: &str, wires: &str) -> Vec<String> {
         fs::create_dir_all(dir.join(name)).unwrap();
         fs::write(dir.join(name).join("part.jsonc"), text).unwrap();
     }
+    let built = common::repo().join("packages/socs/espressif/tests/fixtures/esp32");
+    for file in ["bootloader.bin", "partitions.bin", "blink/blink.ino.bin"] {
+        let name = Path::new(file).file_name().unwrap();
+        let to = dir.join("classic").join(name);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::write(to, orbe_scratch::program(&built.join(file))).unwrap();
+    }
     let scene = format!(
         r#"{{ "format": 4, "parts": {{ "off": {{ "type": "./switched" }}, {parts} }},
           "wires": [{wires}], "ground": "off.neg" }}"#
@@ -89,6 +97,24 @@ fn a_switched_off_devkitc_does_not_warn_about_its_own_circuit() {
     assert_eq!(found, [""; 0]);
 }
 
+/// The ESP32-DevKitC V4's transistor that resets it for an upload pulls its `EN` up from the
+/// board's own 3.3 V while it idles.
+#[test]
+fn a_switched_off_devkitc_v4_does_not_warn_and_does_with_another_supply_on_en() {
+    let board = r#""board": { "type": "esp32-devkitc-v4", "app": "classic/blink.ino.bin",
+        "bootloader": "classic/bootloader.bin", "partitions": "classic/partitions.bin" }"#;
+    let off = r#"["off.pos", "board.3V3"], ["off.neg", "board.GND"]"#;
+    assert_eq!(over(board, off), [""; 0]);
+    let found = over(
+        &format!(r#"{board}, "v3": {{ "type": "./held", "voltage": "3.3" }}"#),
+        &format!(r#"{off}, ["v3.neg", "board.GND"], ["v3.pos", "board.EN"]"#),
+    );
+    assert!(
+        found.iter().any(|pin| pin.ends_with("CHIP_PU")),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn espressif_s_reset_circuit_does_not_warn_and_a_larger_capacitor_does() {
     assert_eq!(chip("1u", "", ""), [""; 0]);
@@ -123,4 +149,18 @@ fn a_reset_pin_another_supply_holds_up_warns() {
         "pull": { "type": "resistor-axial", "resistance": "1k" }"#;
     let pulled = r#", ["v3.neg", "u1.GND"], ["v3.pos", "pull.a"], ["pull.b", "u1.CHIP_PU"]"#;
     assert_eq!(chip("1u", v3, pulled), ["#u1.pin.CHIP_PU"]);
+}
+
+/// A diode from the chip's own supply adds nothing that supply does not hold up. One from another
+/// supply does, and one the other way round is no way for the supply to charge the capacitor.
+#[test]
+fn a_diode_keeps_the_ceiling_unless_it_points_from_the_chip_s_supply_to_the_reset_pin() {
+    let diode = r#", "d": { "type": "diode-1n4007" }"#;
+    let own = r#", ["u1.VCC", "d.anode"], ["d.cathode", "u1.CHIP_PU"]"#;
+    assert_eq!(chip("1u", diode, own), [""; 0]);
+    let turned = r#", ["u1.CHIP_PU", "d.anode"], ["d.cathode", "u1.VCC"]"#;
+    assert_eq!(chip("1u", diode, turned), ["#u1.pin.CHIP_PU"]);
+    let other = r#", ["v3.neg", "u1.GND"], ["v3.pos", "d.anode"], ["d.cathode", "u1.CHIP_PU"]"#;
+    let v3 = format!(r#"{diode}, "v3": {{ "type": "./held", "voltage": "3.3" }}"#);
+    assert_eq!(chip("1u", &v3, other), ["#u1.pin.CHIP_PU"]);
 }
