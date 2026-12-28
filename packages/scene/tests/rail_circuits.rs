@@ -1,6 +1,6 @@
 //! Random small circuits around a board whose I2C bus sits past its sensor's limit, or holds two
-//! modules that pull it up to a rail each. Each tells the same as it is and on its edges, whether or
-//! not the engine lets its bus send whole bytes.
+//! modules that pull it up to a rail each, or a module behind a switch. Each tells the same as it
+//! is and on its edges, whether or not the engine lets its bus send whole bytes.
 //!
 //! `RAIL_CIRCUITS=500` runs that many.
 
@@ -8,7 +8,9 @@ use orbe_engine::netlist::parse_with;
 use serde_json::{Value, json};
 
 use crate::common::in_parallel;
-use crate::i2c_pull_ups::{Told, armed, differ, keep_on_edges, module_json, told, two_buses_json};
+use crate::i2c_pull_ups::{
+    Told, armed, differ, keep_on_edges, module_json, told, turn, two_buses_json,
+};
 
 /// The first circuit. The 40 from here hold two that a looser rule let send whole bytes. One then
 /// lost both its warnings, and the other counted up to 5% too much time over.
@@ -514,6 +516,56 @@ fn singles(sketch: &str, lasts: u64) -> impl Iterator<Item = Base> {
         let wires = format!(r#"["b.{rail}", "m.VCC"]"#);
         Base::avr("nano", &parts, &wires, sketch, lasts)
     })
+}
+
+/// A GY-521 behind a switch `k` on a Nano, an Uno and a DevKitC. A display's rail climbs between
+/// its transfers on a bus of one module, which a switch then shows.
+fn switched() -> Vec<Base> {
+    let avrs = ["nano", "uno"].map(|board| {
+        let switch = r#""k": { "type": "tactile-switch-6mm", "bounce": null }"#;
+        let parts = format!(r#""m": {{ "type": "gy-521" }}, {switch}"#);
+        let wires = r#"["b.5V", "k.a"], ["k.b", "m.VCC"]"#;
+        let lasts = 16_000_000_000;
+        Base::avr(board, &parts, wires, "i2c_display_and_sensor", lasts)
+    });
+    let (json, blobs) = two_buses_json(
+        &[("m", "gy-521"), ("k", "tactile-switch-6mm")],
+        "b.GPIO9-m.SCL b.GPIO8-m.SDA b.GND-m.GND b.3V3-k.a k.b-m.VCC",
+    );
+    let devkitc = Base {
+        json,
+        blobs,
+        nets: DEVKITC,
+        from: 9_300_000_000,
+        lasts: 16_000_000_000,
+    };
+    avrs.into_iter().chain([devkitc]).collect()
+}
+
+/// A switch in a module's supply, open or closed at first and moved once or twice, tells the same
+/// as on the edges.
+#[test]
+fn a_switch_in_a_modules_supply_tells_the_same_whenever_it_moves() {
+    let bases = switched();
+    let seeds: Vec<u64> = (0..count(20)).collect();
+    assert_same(in_parallel(&seeds, |&seed| {
+        let mut random = Random(seed);
+        let base = &bases[random.below(bases.len())];
+        let mut beside = Beside {
+            parts: Vec::new(),
+            from: base.from,
+        };
+        if random.below(2) == 0 {
+            beside.plain(&mut random);
+        }
+        let mut json = base.with(beside, false);
+        let [first, then] = random.one_of(&[["open", "closed"], ["closed", "open"]]);
+        let at = base.from / 1000 + random.below(8_000_000) as u64;
+        let back = at + 1000 + random.below(8_000_000) as u64;
+        let moves = [(at, then), (back, first)];
+        turn(&mut json, first, &moves[..1 + random.below(2)]);
+        base.differs(seed, json)
+    }));
 }
 
 /// The first circuit near a limit, with a reset or with an analog reading. Before the build looked

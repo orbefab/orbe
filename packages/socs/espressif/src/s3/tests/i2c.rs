@@ -2340,11 +2340,7 @@ fn records_chip() -> (Esp32s3, crate::s3::i2c::Armed) {
         min_low_ps: 300_001,
         target_hold_ps: 300_000,
     };
-    let armed = crate::s3::i2c::Armed {
-        pads: vec![(SCL_PAD, SDA_PAD)],
-        hold,
-        unfed: Vec::new(),
-    };
+    let armed = crate::s3::i2c::Armed::new(vec![(SCL_PAD, SDA_PAD)], hold);
     let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
     arm(&mut chip);
     (chip, armed)

@@ -198,7 +198,7 @@ fn on(netlist: &Netlist, net: NetId) -> impl Iterator<Item = (PartId, &Model)> {
 }
 
 /// Whether something but large resistors, chips and other capacitors is on `net`.
-fn charges(netlist: &Netlist, net: NetId) -> bool {
+pub(super) fn charges(netlist: &Netlist, net: NetId) -> bool {
     net != NetId::GROUND
         && on(netlist, net).any(|(_, model)| match model {
             Model::Resistor(r) => r.resistance.fixed().is_none_or(|r| r.si.get() < APART_OHMS),

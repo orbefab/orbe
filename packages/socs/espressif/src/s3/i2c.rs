@@ -75,6 +75,8 @@
 //! values its field comments give. Only IDF's master setup runs, and every other setting the
 //! model meets ends the run by name.
 
+use std::ops::Range;
+
 use orbe_mcu::{I2cHold, I2cOp};
 use orbe_model::Time;
 
@@ -111,9 +113,22 @@ pub(crate) struct Armed {
     pub(crate) hold: I2cHold,
     /// The pairs of `pads` whose pull-ups have no supply now.
     pub(crate) unfed: Vec<(u8, u8)>,
+    /// The time around each move of a switch that may change a supply.
+    pub(crate) moves: Vec<Range<Tick>>,
 }
 
 impl Armed {
+    /// `pads` held to `hold`, all fed and with no switch that moves.
+    pub(crate) fn new(pads: Vec<(u8, u8)>, hold: I2cHold) -> Armed {
+        let (unfed, moves) = Default::default();
+        Armed {
+            pads,
+            hold,
+            unfed,
+            moves,
+        }
+    }
+
     /// Whether a transfer of `timing` has the SCL low the hold allows.
     fn allows(&self, timing: Timing) -> bool {
         let ps = u128::from(timing.low * timing.cycle) * 1_000_000_000_000 / u128::from(TICK_HZ);
@@ -950,7 +965,8 @@ impl I2c {
 
     /// Writes the register at `offset` at `now`. `Ok(false)` for one not kept, which drops the
     /// write, and `Err` names the setting the model does not run, writing nothing. A transfer
-    /// it starts on a pair of pads in `armed` runs as records while they are fed.
+    /// it starts on a pair of pads in `armed` runs as records while they are fed and no switch
+    /// moves.
     pub(crate) fn write(
         &mut self,
         now: Tick,
@@ -1008,7 +1024,8 @@ impl I2c {
                 regs[(offset / 4) as usize] = value;
                 let pair = armed.and_then(|armed| {
                     let pads = armed.pads.iter().find(|&&pads| self.drives(gpio, pads))?;
-                    Some((armed, !armed.unfed.contains(pads)))
+                    let moves = armed.moves.iter().any(|moves| moves.contains(&now));
+                    Some((armed, !moves && !armed.unfed.contains(pads)))
                 });
                 let records = pair
                     .filter(|&(_, fed)| self.goes_as_records(fed, gpio))

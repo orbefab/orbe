@@ -31,6 +31,8 @@
 //! its own address.
 
 use std::collections::VecDeque;
+use std::ops::Range;
+use std::sync::Arc;
 
 use orbe_mcu::{I2cHold, I2cOp};
 use orbe_model::Time;
@@ -253,9 +255,8 @@ pub(crate) struct Twi {
 }
 
 /// A TWI whose bus runs as records. It runs its bit table as before but moves no pad, except
-/// while the bus stands still, as [`Twi::stalled`] says, and, for a host that draws its lows, while
-/// its lines have no supply. Each bus event a target acts on ends a
-/// record, and a record that reads waits for the targets' answer, which the host hands over at
+/// while the bus stands still, as [`Twi::stalled`] says, and while its lines have no supply or a
+/// switch in it moves. Each bus event a target acts on ends a record, and a record that reads waits for the targets' answer, which the host hands over at
 /// the record's end. Its SDA, as this master reads it, is its own drive and the targets' answer,
 /// each target change landing [`I2cHold::target_hold_ps`] after the SCL fall that starts it, as a
 /// pin-level target drives it.
@@ -291,8 +292,13 @@ pub(crate) struct Records {
     held: Option<u64>,
     /// How many of the last record's edges the cut made, which end it.
     let_go: usize,
-    /// Marks each START in `outbox`.
+    /// Sends a record with no event at each START's SDA fall, and where a store clears `TWEN` with
+    /// a line low, so a host sees its lows from there.
     pub(crate) marks_start: bool,
+    /// Whether the lines' pull-ups have a supply.
+    pub(crate) fed: bool,
+    /// Oscillator cycles around each move of a switch that may change a supply.
+    pub(crate) moves: Arc<[Range<u64>]>,
 }
 
 /// What a record that reads asked for, and the oscillator cycle it ended at.
@@ -319,7 +325,14 @@ impl Records {
             held: None,
             let_go: 0,
             marks_start: false,
+            fed: true,
+            moves: Arc::default(),
         }
+    }
+
+    /// Whether the lows count at oscillator cycle `at`, with a supply that is off or changes.
+    fn away(&self, at: u64) -> bool {
+        !self.fed || self.moves.iter().any(|moves| moves.contains(&at))
     }
 
     /// The arming and the records that ended, which an in-run reset keeps.
@@ -330,6 +343,7 @@ impl Records {
         kept.outbox = self.outbox;
         kept.edges = self.edges;
         kept.marks_start = self.marks_start;
+        (kept.fed, kept.moves) = (self.fed, self.moves);
         kept
     }
 
@@ -442,6 +456,15 @@ impl Twi {
             ops: start.into_iter().chain([cut]).collect(),
             edges: std::mem::take(&mut rec.edges),
         });
+    }
+
+    /// Takes the transfer to its pins as SCL falls at CPU cycle `at`. The record says where in its
+    /// byte it is, so a target goes on on its own and the move loses nothing.
+    fn leave_records(&mut self, at: u64, ctx: &Ctx<'_>) {
+        let (clocks, bits) = self.stands();
+        self.emit(I2cOp::ToPins { clocks, bits }, at, ctx);
+        let rec = self.rec.as_deref_mut().expect("a bus of records");
+        (rec.pins, rec.target_low, rec.due) = (true, false, None);
     }
 
     /// How many clocks the byte on the bus has had, and the bits of the first 8. After a byte's
@@ -1059,6 +1082,10 @@ impl Twi {
         if was == high {
             return;
         }
+        let (idle, osc) = (self.step.is_none() && !self.owns, ctx.oscillator_cycles(at));
+        if let Some(rec) = self.rec.as_deref_mut().filter(|rec| idle && rec.away(osc)) {
+            rec.pins = true;
+        }
         // On a bus of records this master moves no pad, and a pad edge is only the line's
         // released level, which the next sense reads.
         if self.records_now().is_some() {
@@ -1135,9 +1162,10 @@ impl Twi {
                     self.cut_off(ctx.oscillator_cycles(at));
                 }
                 let free = self.sda_high && self.scl_high;
+                let osc = ctx.oscillator_cycles(at);
                 if let Some(rec) = self.rec.as_deref_mut() {
                     if !repeated {
-                        (rec.pins, rec.held) = (!free, None);
+                        (rec.pins, rec.held) = (!free || rec.away(osc), None);
                     }
                     rec.pending_start = !rec.pins;
                 }
@@ -1209,6 +1237,11 @@ impl Twi {
                 self.at(Step::Fall(byte), at + short);
             }
             Step::Fall(byte) => {
+                let osc = ctx.oscillator_cycles(at);
+                if self.records_now().is_some_and(|rec| rec.away(osc)) {
+                    self.step = Some(step);
+                    self.leave_records(at, ctx);
+                }
                 self.drive(None, Some(true), mux, ctx, at);
                 // On a bus of records the targets drive SDA from this SCL fall, with the ACK
                 // after a byte's last bit, a read byte's next bit, and a release after a read

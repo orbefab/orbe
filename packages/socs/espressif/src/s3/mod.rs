@@ -1553,8 +1553,7 @@ impl Esp32s3 {
     /// are fed, as [`Esp32s3::feed_i2c`] says, and sends each bus event a target acts on as a
     /// record. A chip reset keeps the arming.
     pub fn hold_i2c(&mut self, pads: Vec<(u8, u8)>, hold: orbe_mcu::I2cHold) {
-        let unfed = Vec::new();
-        self.soc.i2c_armed = Some(Box::new(i2c::Armed { pads, hold, unfed }));
+        self.soc.i2c_armed = Some(Box::new(i2c::Armed::new(pads, hold)));
     }
 
     /// Says whether the pull-ups of the I2C bus on `pads`, a pair [`Esp32s3::hold_i2c`] armed,

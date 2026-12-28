@@ -193,10 +193,10 @@ pub(crate) fn told(json: &serde_json::Value, blobs: &orbe_engine::blob::Blobs) -
     ((printed, warned), session.sent_i2c_records())
 }
 
-/// Keeps the bus of `json` on its edges, by 1 Gohm to ground on each of `lines`.
+/// Keeps the bus of `json` on its edges, by 10 Tohm to ground on each of `lines`.
 pub(crate) fn keep_on_edges(json: &mut serde_json::Value, lines: [&str; 2]) {
     let parts = json["parts"].as_array_mut().unwrap();
-    parts.extend(lines.map(|line| resistor(line, "GND", 1e9)));
+    parts.extend(lines.map(|line| resistor(line, "GND", 1e13)));
 }
 
 /// How two runs differ, past the bars [`assert_edges`] keeps.
@@ -365,6 +365,59 @@ fn any_part_near_its_own_limit_keeps_the_bus_on_its_edges() {
     };
     assert!(armed(&nano_beside(&[rated(0.1)])));
     assert!(!armed(&nano_beside(&[rated(0.2e-3)])));
+}
+
+/// A module behind a switch that opens in the middle of a transfer and closes again. While it has
+/// no supply its lines hang between the levels, and what the sketch reads there and the warnings
+/// come from the pads. With the switch closed for good the bus sends whole bytes.
+#[test]
+fn a_switch_in_a_modules_supply_tells_the_same_as_on_the_edges() {
+    let (mut json, blobs) = module_json(
+        "nano",
+        r#""m": { "type": "gy-521" }, "k": { "type": "tactile-switch-6mm", "bounce": null }"#,
+        r#"["b.5V", "k.a"], ["k.b", "m.VCC"]"#,
+        "i2c_display_and_sensor",
+    );
+    json["analysis"]["transient"]["stop_ps"] = 95_000_000_000u64.into();
+    turn(&mut json, "closed", &[]);
+    assert!(told(&json, &blobs).1);
+    turn(
+        &mut json,
+        "closed",
+        &[(72_037_300, "open"), (81_013_000, "closed")],
+    );
+    told_as_on_edges(json, &blobs);
+}
+
+/// A supply that falls in the run leaves the lines weak, so the bus keeps its edges.
+#[test]
+fn a_falling_supply_keeps_the_bus_on_its_edges() {
+    let module = (r#""m": { "type": "gy-521" }"#, r#"["b.5V", "m.VCC"]"#);
+    let (mut json, blobs) = module_json("nano", module.0, module.1, "bmp280");
+    let parts = json["parts"].as_array_mut().unwrap();
+    parts.retain(|part| part["name"] != "usb__host");
+    let mut vin = battery(9.0);
+    let armed_on = |vin: &serde_json::Value| {
+        let mut json = json.clone();
+        add(&mut json, std::slice::from_ref(vin));
+        armed(&parse_with(json.to_string().as_bytes(), &blobs).unwrap())
+    };
+    assert!(armed_on(&vin));
+    let volts = |volts: f64| serde_json::json!({ "value": volts, "unit": "V" });
+    vin["voltage"] = serde_json::json!({ "kind": "steps", "initial": volts(9.0),
+        "events": [{ "t_ps": 72_000_000_000u64, "level": volts(0.0) }] });
+    assert!(!armed_on(&vin));
+}
+
+/// Sets the switch `k` of `json`: how it starts, and each move, in nanoseconds.
+pub(crate) fn turn(json: &mut serde_json::Value, initial: &str, moves: &[(u64, &str)]) {
+    let parts = json["parts"].as_array_mut().unwrap().iter_mut();
+    for part in parts.filter(|part| part["name"] == "k" && part["kind"] == "switch") {
+        let event =
+            |&(ns, state): &(u64, &str)| serde_json::json!({ "t_ps": ns * 1000, "state": state });
+        part["initial"] = initial.into();
+        part["events"] = moves.iter().map(event).collect();
+    }
 }
 
 fn capacitor(net: &str, farads: f64) -> serde_json::Value {
@@ -636,10 +689,10 @@ fn devkitc_switched(initial: &str, events: &[(u64, &str)], stop_us: u64) -> (Vec
     json["nets"].as_array_mut().unwrap().push("vcc".into());
     let stop = stop_us * 1_000_000;
     json["analysis"]["transient"]["stop_ps"] = stop.into();
-    let mut session = Session::open_json(json.to_string().as_bytes(), &read.blobs)
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    let netlist = parse_with(json.to_string().as_bytes(), &read.blobs).unwrap();
+    assert!(armed(&netlist));
+    let mut session = Session::open(netlist).unwrap_or_else(|e| panic!("{e:?}"));
     session.advance_to(Time::from_ps(stop));
-    assert!(session.sent_i2c_records());
     let ended = (session.diagnostics().iter())
         .map(|d| serde_json::to_value(d).unwrap()["code"].to_string())
         .filter(|code| code.contains("unsupported"))

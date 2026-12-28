@@ -23,25 +23,26 @@
 //!   bus may run as records past a ceiling too.
 //! - Where a line is near a ceiling or past it, or its pull-ups go to several rails, the lows
 //!   decide nothing, as [`super::extremes`] finds by solving the circuit.
+//! - No source that feeds something changes in the run.
 //!
 //! A line whose pull-ups go to a rail only a regulator feeds is up while the regulator is fed, and
 //! that can change in the run, with a switch or a MOSFET in the module's supply. On its edges
 //! each low pulls an unfed rail down, but no line moves here, so the pull-ups alone would lift
 //! the rail and the module on it. So the build gives the master a form, [`Feed`], that is above 0
 //! while the rail its regulator's input can give, as solved now, puts the line over the master's
-//! own threshold. An ATmega328P and an ESP32 read the line high only then, and an ATmega328P that
-//! waits for `SCL` holds `SDA` as it does on its edges. A target reads its supply as solved, as
+//! own threshold. An ESP32 reads the line high only then. A target reads its supply as solved, as
 //! ever.
 //!
-//! An ESP32-S3 gets each bus's form as a watch of its own. While it is at or below 0 the port
-//! moves that bus's pads, as a bus on its edges does, so its lows load the rail and it reads the
-//! line that is left. A transfer that began with a supply does so from its next `SCL` fall. Its
-//! last record says where in its byte it is, and a target still up takes the rest on its pins. One
-//! that began without stays on the pads up to its STOP. The form reads the regulator's input,
-//! since the rail behind it can't tell. No low loads the rail while the bus runs as records, so a
-//! capacitor there would never run down. The ESP32-S3 also reads each target's supplies and
-//! address pin, since a target that loses its own supply forgets the byte it was in and lets go of
-//! `SDA`.
+//! An ATmega328P and an ESP32-S3 get each bus's form as a watch of its own. While it is at or below
+//! 0 the master moves that bus's pads, as a bus on its edges does, so its lows load the rail and it
+//! reads the line that is left. It does so too for [`AROUND_PS`] before and after each move of a
+//! switch that may be in a supply, since the rails take a while to settle and the lows count then.
+//! A transfer that began with a supply does so from its next `SCL` fall. Its last record says where
+//! in its byte it is, and a target still up takes the rest on its pins. One that began without
+//! stays on the pads up to its STOP. The form reads the regulator's input, since the rail behind it
+//! can't tell. No low loads the rail while the bus runs as records, so a capacitor there would
+//! never run down. The ESP32-S3 also reads each target's supplies and address pin, since a target
+//! that loses its own supply forgets the byte it was in and lets go of `SDA`.
 //!
 //! A regulator gives current and takes none back, so its rail is fixed only while something draws
 //! what the lines push into it. An ATmega328P's own pull-ups to 5 V push into a 3.3 V module's
@@ -73,11 +74,14 @@
 //! the pads. Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only
 //! while its hardware runs it.
 
+use std::ops::Range;
+
 use orbe_espressif::s3::{I2cTargetWatches, I2cWatches};
 use orbe_mcu::I2cHold;
+use orbe_model::Time;
 
 use super::Mcu;
-use super::extremes::lows_decide_nothing;
+use super::extremes::{charges, lows_decide_nothing};
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Output, Supply};
@@ -157,6 +161,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             _ => continue,
         };
         let s3 = matches!(chip.core, Core::Mcu(Mcu::Esp32s3(_)));
+        let avr = matches!(chip.core, Core::Mcu(Mcu::Atmega328p(_)));
         let first = chip.watches.len();
         let mut added = Vec::new();
         let mut watches = Vec::new();
@@ -172,11 +177,12 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             let mut fed = (lanes.iter())
                 .filter_map(|lane| lane.feed.as_ref())
                 .filter_map(|feed| feed.lifts(chip));
-            if !s3 {
+            if !s3 && !avr {
                 gates.extend(fed);
                 continue;
             }
-            // An ESP32-S3 reads what it needs of each bus after its own watches.
+            // Those two read whether a bus has a supply after their own watches, and an ESP32-S3 its
+            // targets' supplies too.
             let mut add = |watch: Watch| {
                 added.push(watch);
                 first + added.len() - 1
@@ -189,7 +195,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                     add(Watch { gate, ..form })
                 }),
                 targets: (actives.iter())
-                    .filter(|t| (t.takes.i2c).is_some_and(|take| [take.scl, take.sda] == nets))
+                    .filter(|t| s3 && t.takes.i2c.is_some_and(|take| [take.scl, take.sda] == nets))
                     .filter_map(|target| Some((target, target.core.i2c_bus()?)))
                     .map(|(target, bus)| {
                         let mut add = |&watch: &usize| add(target.watches[watch].clone());
@@ -213,6 +219,8 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         match &mut chip.core {
             Core::Mcu(Mcu::Atmega328p(host)) => {
                 host.mcu.hold_i2c(HOLD);
+                let fed = watches.iter().find_map(|watches| watches.fed);
+                host.mcu.watch_i2c_supply(fed, &moves(netlist));
                 if lows != [None; 2] {
                     host.mcu.mark_i2c_starts();
                     let (vcc, gnd) = (chip.outputs[0].vcc, chip.outputs[0].gnd);
@@ -221,11 +229,39 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                 }
             }
             Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD),
-            Core::Mcu(Mcu::Esp32s3(host)) => host.mcu.hold_i2c(&armed, HOLD, first, watches),
+            Core::Mcu(Mcu::Esp32s3(host)) => {
+                host.mcu
+                    .hold_i2c(&armed, HOLD, first, watches, &moves(netlist));
+            }
             _ => unreachable!("only a master has an I2C bus"),
         }
         chip.sends = true;
     }
+}
+
+/// Picoseconds before and after a switch moves that a bus runs on its edges. No transfer of
+/// `Wire` at 100 kHz lasts longer, and a module's rail settles in less.
+const AROUND_PS: u64 = 5_000_000_000;
+
+/// The time around each move of a switch that isn't a button to ground.
+fn moves(netlist: &Netlist) -> Vec<Range<Time>> {
+    let mut moves = Vec::new();
+    let mut around = |at: Time| {
+        let from = at.as_ps().saturating_sub(AROUND_PS);
+        moves.push(Time::from_ps(from)..Time::from_ps(at.as_ps() + AROUND_PS));
+    };
+    for (_, part) in netlist.parts() {
+        match &part.model {
+            Model::Switch(switch) if !switch.pins.contains(&NetId::GROUND) => {
+                (switch.schedule.events().iter()).for_each(|event| around(event.at));
+            }
+            Model::ChangeoverSwitch(switch) => {
+                (switch.joined.events().iter()).for_each(|event| around(event.at));
+            }
+            _ => {}
+        }
+    }
+    moves
 }
 
 /// The `SCL` and `SDA` nets of each bus the build armed `chip` to run as records, whether or
@@ -364,6 +400,13 @@ fn bus_qualifies(
     {
         return None;
     }
+    // A supply that changes can leave the lines weak for as long as it likes.
+    if netlist
+        .parts()
+        .any(|(_, part)| changes(netlist, &part.model))
+    {
+        return None;
+    }
     // The targets on both lines, by chip index.
     let targets: Vec<(usize, PartId, [usize; 2])> = (actives.iter().enumerate())
         .filter(|&(j, _)| j != k)
@@ -496,6 +539,16 @@ fn bus_qualifies(
         return None;
     }
     Some(lanes)
+}
+
+/// Whether `model` is a source that feeds something and changes in the run.
+fn changes(netlist: &Netlist, model: &Model) -> bool {
+    let Model::VoltageSource(source) = model else {
+        return false;
+    };
+    let steps = source.voltage.as_steps();
+    steps.is_some_and(|steps| !steps.events().is_empty())
+        && source.pins.iter().any(|&net| charges(netlist, net))
 }
 
 /// Ohm, the strongest pull-up `output`'s chip holds its pin up with.

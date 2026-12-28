@@ -16,6 +16,7 @@
 //! firmware flushed it.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::Arc;
 
 use orbe_mcu::{self as mcu, Frame, Mcu, Note, Phase, Sent, SentKind, SpiPins};
@@ -602,19 +603,25 @@ impl Bridge {
 
     /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
     /// as records, held to `hold`, as [`Esp32s3::hold_i2c`] says, with the watches of each in
-    /// `watches`, from index `first` on.
+    /// `watches`, from index `first` on. In each of `moves`, around a move of a switch
+    /// that may change a supply, they run on their pads.
     pub fn hold_i2c(
         &mut self,
         buses: &[(usize, usize)],
         hold: mcu::I2cHold,
         first: usize,
         watches: Vec<I2cWatches>,
+        moves: &[Range<Time>],
     ) {
         let pads = buses
             .iter()
             .map(|&(scl, sda)| (self.gpios[scl], self.gpios[sda]))
             .collect();
         self.chip.hold_i2c(pads, hold);
+        let ticks = |moves: &Range<Time>| self.to_tick(moves.start)..self.to_tick(moves.end);
+        let moves = moves.iter().map(ticks).collect();
+        let armed = self.chip.soc.i2c_armed.as_mut();
+        armed.expect("armed just now").moves = moves;
         self.i2c_watches = (first, watches);
     }
 

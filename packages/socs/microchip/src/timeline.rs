@@ -451,9 +451,9 @@ impl Timeline {
         Some(first.end)
     }
 
-    /// See [`Cpu::mark_i2c_starts`].
-    pub(crate) fn mark_i2c_starts(&mut self) {
-        self.cpu.mark_i2c_starts();
+    /// See [`Cpu::i2c_records_mut`].
+    pub(crate) fn i2c_records_mut(&mut self) -> &mut crate::periph::twi::Records {
+        self.cpu.i2c_records_mut()
     }
 
     /// See [`Cpu::hold_i2c`].

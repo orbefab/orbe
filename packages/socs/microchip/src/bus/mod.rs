@@ -880,10 +880,10 @@ impl Bus {
         }
     }
 
-    /// See [`crate::Cpu::mark_i2c_starts`].
-    pub(crate) fn mark_i2c_starts(&mut self) {
+    /// See [`crate::Cpu::i2c_records_mut`].
+    pub(crate) fn i2c_records_mut(&mut self) -> &mut crate::periph::twi::Records {
         let records = self.twi_mut().and_then(|twi| twi.records_mut());
-        records.expect("a TWI armed for records").marks_start = true;
+        records.expect("a TWI armed for records")
     }
 
     /// The oscillator cycle of the TWI's first record not taken.

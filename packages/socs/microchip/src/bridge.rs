@@ -4,6 +4,8 @@
 //! and notes. A host that arms [`Bridge::hold_spi`] takes each SPI master burst as one `Spi`
 //! record.
 
+use std::ops::Range;
+
 use orbe_mcu::{
     BangClock, Fault, Frame, I2cPhase, Mcu, Note, Pc, Phase, Sent, SentKind, Setting, SpiPins,
     Unsupported,
@@ -140,6 +142,8 @@ pub struct Bridge {
     refused: Option<Time>,
     /// Whether [`Bridge::hold_spi`] armed its SPI master, and [`Bridge::hold_i2c`] its TWI.
     held: [bool; 2],
+    /// The watch that tells whether the I2C lines' pull-ups have a supply.
+    fed: Option<usize>,
     /// The SPI record it last handed over reads, and has no answer yet.
     awaits_miso: bool,
     /// What the sketch drove in the whole run.
@@ -194,6 +198,7 @@ clone_fields!(Bridge {
     phases,
     refused,
     held,
+    fed,
     awaits_miso,
     drove,
     since_reset,
@@ -224,6 +229,7 @@ impl Bridge {
             phases: 0,
             refused: None,
             held: [false; 2],
+            fed: None,
             awaits_miso: false,
             drove: Drove::default(),
             since_reset: Drove::default(),
@@ -348,7 +354,16 @@ impl Bridge {
     /// Has the TWI [`Bridge::hold_i2c`] armed stop where the lows [`Mcu::i2c_low_spans`] gives
     /// start, at each START.
     pub fn mark_i2c_starts(&mut self) {
-        self.timeline.mark_i2c_starts();
+        self.timeline.i2c_records_mut().marks_start = true;
+    }
+
+    /// Has the TWI [`Bridge::hold_i2c`] armed run its bus on its pins while the lines' pull-ups have
+    /// no supply, as the level of watch `fed` says, and in each of `moves`, around a
+    /// move of a switch that may change a supply.
+    pub fn watch_i2c_supply(&mut self, fed: Option<usize>, moves: &[Range<Time>]) {
+        let cycles = |moves: &Range<Time>| self.cycle(moves.start)..self.cycle(moves.end);
+        self.timeline.i2c_records_mut().moves = moves.iter().map(cycles).collect();
+        self.fed = fed;
     }
 
     /// The outputs of the TWI's `SCL` and `SDA`.
@@ -595,6 +610,7 @@ impl Mcu for Bridge {
                 continue;
             }
             match DIE.get(k) {
+                _ if self.fed == Some(k) => self.timeline.i2c_records_mut().fed = level,
                 Some(&pin) => self.timeline.set_pad_inside(pin, level, inside),
                 None if brown_out && k == DIE.len() => self.timeline.set_brown_out(!level),
                 None => self.timeline.set_power_on_reset(!level),
